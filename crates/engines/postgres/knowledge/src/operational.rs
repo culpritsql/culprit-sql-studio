@@ -1,6 +1,6 @@
 //! Current native PostgreSQL operational counters, database session outcomes and replication error queries.
 //! Shared server views stay explicitly server-scoped.
-use crate::family::{iso_micros, quote_ident_for};
+use crate::family::{QuotedRelation, iso_micros};
 use crate::instance::{Metadata, endpoint, endpoint_json_sql};
 use crate::memory::{self, Access as MemoryAccess};
 use crate::replication_errors::PostgresReplicationError;
@@ -157,14 +157,12 @@ fn branch(name: &str, meta: &Metadata, profile: &Profile) -> String {
         ),
         _ => String::new(),
     };
-    let namespace = if name == "pg_stat_statements_info" {
-        quote_ident_for(profile, &meta.statements.as_ref().expect("declared statistics source").schema)
+    let relation = if name == "pg_stat_statements_info" {
+        QuotedRelation::qualified(profile, &meta.statements.as_ref().expect("declared statistics source").schema, name)
     } else {
-        "pg_catalog".into()
+        QuotedRelation::pg_catalog(profile, name)
     };
-    format!(
-        "SELECT '{name}'::text AS native_source, ({values})::text AS native_values FROM {namespace}.{name} s{filter}"
-    )
+    format!("SELECT '{name}'::text AS native_source, ({values})::text AS native_values FROM {relation} s{filter}")
 }
 
 fn subscription_values() -> String {

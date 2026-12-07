@@ -28,10 +28,14 @@ pub struct BriefRules {
     pub classify_fix_statement: fn(&[String]) -> Option<FixStatementClass>,
     /// Optional notice appended to non-actionable observations when the raw fix SQL starts a diagnostic session.
     pub diagnostic_session_notice: fn(&str) -> Option<&'static str>,
+    /// Engine-specific syntax label for database-scoped settings.
+    pub database_setting_syntax: Option<&'static str>,
     /// Engine-specific syntax label for transaction-local settings.
     pub local_setting_syntax: Option<&'static str>,
     /// Engine-specific syntax label for role settings.
     pub role_setting_syntax: Option<&'static str>,
+    /// Unwrap an engine-specific conditional guard (such as `IF NOT EXISTS (...) <stmt>`) to its inner statement.
+    pub unwrap_guarded_statement: fn(&str) -> &str,
     /// Engine-specific phrase when upkeep runs on connection close.
     pub connection_close_upkeep_phrase: Option<&'static str>,
     /// Engine-specific sentence when a fix pins or hints a plan in the database.
@@ -46,8 +50,10 @@ impl BriefRules {
         total_wait_metrics: &[],
         classify_fix_statement: |_| None,
         diagnostic_session_notice: |_| None,
+        database_setting_syntax: None,
         local_setting_syntax: None,
         role_setting_syntax: None,
+        unwrap_guarded_statement: |statement| statement,
         connection_close_upkeep_phrase: None,
         plan_pin_sentence: None,
         concurrent_ddl_note: None,

@@ -12,7 +12,7 @@ pub mod presentation;
 pub mod queries;
 pub mod writes;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use culprit_check_kit::evidence::ran_once as kit_ran_once;
 use culprit_check_kit::evidence::requirements::workload_absence_problem;
@@ -35,11 +35,28 @@ use culprit_model::workload::{PlanVariant, QueryCosts, QueryStat, StatementTempo
 use culprit_model::{CheckPlans, FindingId, Profile, ServerInfo, SnapshotBase};
 
 use crate::regression::PlanVariantTiming;
-use crate::sql_lint::{MAX_LINT_SQL_BYTES, identifier_parts_for_grammar, tokenize, unquote_ident_for_grammar};
+use crate::sql_lint::{
+    MAX_LINT_SQL_BYTES, MAX_LINT_TOKENS_PER_STATEMENT, TokenizeError, clean_identifier_for_grammar,
+    identifier_parts_for_grammar, try_tokenize_bounded, unquote_ident_for_grammar,
+};
 
 /// Maximum SQL statement or fix byte length lexed during refinement.
 /// When exceeded, refinement fails cautiously without downgrading a finding or clearing its fix.
 pub const MAX_REFINE_SQL_BYTES: usize = MAX_LINT_SQL_BYTES;
+
+/// Maximum tokens accepted when lexing a fix statement during refinement.
+pub const MAX_REFINE_TOKENS: usize = MAX_LINT_TOKENS_PER_STATEMENT;
+
+/// Maximum byte length accepted for a table name parsed during refinement catalog checks.
+pub const MAX_REFINE_TABLE_NAME_BYTES: usize = 512;
+
+/// Why refinement skipped a bounded check cautiously rather than downgrading or clearing a finding.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RefineLimitation {
+    SqlTooLarge { bytes: usize, max_bytes: usize },
+    TooManyTokens { max_tokens: usize },
+    TableNameTooLarge { bytes: usize, max_bytes: usize },
+}
 
 /// Access the portable finding facts carried by a finding.
 pub trait PortableFacts {
@@ -130,13 +147,85 @@ pub(crate) fn write_targets_portable<'g, P, C, V, W, T>(
     write_target_in(&q.text, grammar()).into_iter().collect()
 }
 
+fn refine_identifier_parts(value: &str, grammar: &GrammarProfile) -> Option<Vec<(String, bool)>> {
+    let mut raw_parts = Vec::new();
+    let mut part = String::new();
+    let mut quoted: Option<char> = None;
+    let mut chars = value.chars().peekable();
+    while let Some(c) = chars.next() {
+        part.push(c);
+        match quoted {
+            Some(close) => {
+                if c == close {
+                    if chars.peek().copied() == Some(close) {
+                        part.push(chars.next().expect("peeked"));
+                    } else {
+                        quoted = None;
+                    }
+                }
+            }
+            None => match c {
+                '[' if grammar.accept_bracket_identifiers => quoted = Some(']'),
+                '`' if grammar.accept_backtick_identifiers => quoted = Some('`'),
+                '"' => quoted = Some('"'),
+                '.' => {
+                    part.pop();
+                    raw_parts.push(std::mem::take(&mut part));
+                }
+                _ => {}
+            },
+        }
+    }
+    if quoted.is_some() {
+        return None;
+    }
+    raw_parts.push(part);
+    let mut parts = Vec::with_capacity(raw_parts.len());
+    for raw in raw_parts {
+        let trimmed = raw.trim();
+        let is_quoted = (trimmed.starts_with('"') && trimmed.ends_with('"'))
+            || (grammar.accept_backtick_identifiers && trimmed.starts_with('`') && trimmed.ends_with('`'))
+            || (grammar.accept_bracket_identifiers && trimmed.starts_with('[') && trimmed.ends_with(']'));
+        let cleaned = clean_identifier_for_grammar(trimmed, grammar);
+        if cleaned.trim().is_empty() {
+            return None;
+        }
+        parts.push((cleaned, is_quoted));
+    }
+    (!parts.is_empty()).then_some(parts)
+}
+
+fn normalized_refine_ident(spelling: &str, was_quoted: bool, grammar: &GrammarProfile) -> String {
+    if grammar.catalog_identifier_case_may_be_ambiguous || (!was_quoted && grammar.lowercase_bare_catalog_identifiers) {
+        spelling.to_ascii_lowercase()
+    } else {
+        spelling.to_owned()
+    }
+}
+
+fn normalized_catalog_ident(catalog: &str, grammar: &GrammarProfile) -> String {
+    if grammar.catalog_identifier_case_may_be_ambiguous { catalog.to_ascii_lowercase() } else { catalog.to_owned() }
+}
+
+fn ident_matches_catalog(spelling: &str, was_quoted: bool, catalog: &str, grammar: &GrammarProfile) -> bool {
+    if grammar.catalog_identifier_case_may_be_ambiguous {
+        spelling.eq_ignore_ascii_case(catalog)
+    } else if !was_quoted && grammar.lowercase_bare_catalog_identifiers {
+        spelling.to_ascii_lowercase() == catalog
+    } else {
+        spelling == catalog
+    }
+}
+
 pub(crate) fn names_table_for_grammar(object: &str, schema: &str, table: &str, grammar: &GrammarProfile) -> bool {
-    let Some(parts) = identifier_parts_for_grammar(object, grammar) else {
+    let Some(parts) = refine_identifier_parts(object, grammar) else {
         return false;
     };
     match parts.as_slice() {
-        [.., s, t] => s.eq_ignore_ascii_case(schema) && t.eq_ignore_ascii_case(table),
-        [t] => t.eq_ignore_ascii_case(table),
+        [.., (s, sq), (t, tq)] => {
+            ident_matches_catalog(s, *sq, schema, grammar) && ident_matches_catalog(t, *tq, table, grammar)
+        }
+        [(t, tq)] => ident_matches_catalog(t, *tq, table, grammar),
         [] => false,
     }
 }
@@ -507,10 +596,15 @@ pub fn without_database(text: &str, database: &str, grammar: &GrammarProfile) ->
 /// Whether two table references refer to the same table under `grammar`.
 /// When both include a schema qualifier, both schema and table must match; otherwise the table leaf must match.
 pub(crate) fn same_table_ref(a: &str, b: &str, grammar: &GrammarProfile) -> bool {
-    match (identifier_parts_for_grammar(a, grammar), identifier_parts_for_grammar(b, grammar)) {
+    match (refine_identifier_parts(a, grammar), refine_identifier_parts(b, grammar)) {
         (Some(pa), Some(pb)) => match (pa.as_slice(), pb.as_slice()) {
-            ([.., sa, ta], [.., sb, tb]) => sa.eq_ignore_ascii_case(sb) && ta.eq_ignore_ascii_case(tb),
-            ([.., ta], [.., tb]) => ta.eq_ignore_ascii_case(tb),
+            ([.., (sa, saq), (ta, taq)], [.., (sb, sbq), (tb, tbq)]) => {
+                normalized_refine_ident(sa, *saq, grammar) == normalized_refine_ident(sb, *sbq, grammar)
+                    && normalized_refine_ident(ta, *taq, grammar) == normalized_refine_ident(tb, *tbq, grammar)
+            }
+            ([.., (ta, taq)], [.., (tb, tbq)]) => {
+                normalized_refine_ident(ta, *taq, grammar) == normalized_refine_ident(tb, *tbq, grammar)
+            }
             _ => false,
         },
         _ => table_leaf_for_grammar(a, grammar) == table_leaf_for_grammar(b, grammar),
@@ -589,6 +683,159 @@ pub fn query_quiet<P, C, V, W, T>(
     Some((silence, last_text))
 }
 
+/// Pre-indexed catalog table lookup avoiding quadratic table scans across findings.
+pub(crate) struct TableCatalogIndex {
+    qualified: HashMap<(String, String), usize>,
+    leaf: HashMap<String, usize>,
+    empty: bool,
+}
+
+impl TableCatalogIndex {
+    pub(crate) fn build<Tb: RefineTable>(tables: &[Tb], grammar: &GrammarProfile) -> Self {
+        let mut qualified = HashMap::with_capacity(tables.len());
+        let mut leaf = HashMap::with_capacity(tables.len());
+        for (idx, t) in tables.iter().enumerate() {
+            let schema = normalized_catalog_ident(t.schema(), grammar);
+            let name = normalized_catalog_ident(t.name(), grammar);
+            qualified.entry((schema, name.clone())).or_insert(idx);
+            leaf.entry(name).or_insert(idx);
+        }
+        Self { qualified, leaf, empty: tables.is_empty() }
+    }
+
+    pub(crate) fn find_parts(&self, parts: &[(String, bool)], grammar: &GrammarProfile) -> Option<usize> {
+        match parts {
+            [.., (schema, sq), (name, nq)] => self
+                .qualified
+                .get(&(normalized_refine_ident(schema, *sq, grammar), normalized_refine_ident(name, *nq, grammar)))
+                .copied(),
+            [(name, nq)] => self.leaf.get(&normalized_refine_ident(name, *nq, grammar)).copied(),
+            [] => None,
+        }
+    }
+
+    pub(crate) fn find_target(&self, raw: &str, grammar: &GrammarProfile) -> Option<usize> {
+        if raw.len() > MAX_REFINE_TABLE_NAME_BYTES {
+            return None;
+        }
+        let parts = refine_identifier_parts(raw, grammar)?;
+        self.find_parts(&parts, grammar)
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.empty
+    }
+}
+
+/// Pre-indexed active write queries grouped by `(verb, table)` so successor lookup is linear in workload size.
+pub(crate) struct WriteSuccessorIndex<'a, P, C, V, W, T> {
+    by_qualified: HashMap<(&'static str, String, String), Vec<(usize, &'a QueryStat<P, C, V, W, T>)>>,
+    by_leaf: HashMap<(&'static str, String), Vec<(usize, &'a QueryStat<P, C, V, W, T>)>>,
+}
+
+impl<'a, P: RefinePlan, C, V, W, T> WriteSuccessorIndex<'a, P, C, V, W, T> {
+    pub(crate) fn build<Tb: RefineTable>(
+        snapshot: &RefineSnapshot<'a, P, C, V, W, T, Tb>,
+        profile: &Profile,
+        plans: Option<CheckPlans<'_>>,
+        is_monitoring_text: fn(&str) -> bool,
+    ) -> Self {
+        let grammar = profile.grammar();
+        let mut by_qualified: HashMap<(&'static str, String, String), Vec<(usize, &'a QueryStat<P, C, V, W, T>)>> =
+            HashMap::new();
+        let mut by_leaf: HashMap<(&'static str, String), Vec<(usize, &'a QueryStat<P, C, V, W, T>)>> = HashMap::new();
+        let monitoring_policy = (profile.unqualified_monitoring_relations(), grammar);
+        for (idx, o) in snapshot.queries().iter().enumerate() {
+            if o.executions <= 0.0
+                || o.text.len() > MAX_REFINE_SQL_BYTES
+                || query_is_history(snapshot.workload, snapshot.workload_absence_problem, o)
+                || culprit_check_kit::statement_handle::is_monitoring_with(
+                    &o.text,
+                    |text| is_monitoring_text(text),
+                    || monitoring_policy,
+                )
+            {
+                continue;
+            }
+            let Some((_, verb)) = first_verb(main_statement(&o.text)) else {
+                continue;
+            };
+            let plan = admitted_query_plan(o, plans);
+            let targets = write_targets_portable(o, plan, || grammar);
+            let mut seen_qual = HashSet::new();
+            let mut seen_leaf = HashSet::new();
+            for target in targets {
+                if target.len() > MAX_REFINE_TABLE_NAME_BYTES {
+                    continue;
+                }
+                let Some(parts) = refine_identifier_parts(&target, grammar) else {
+                    continue;
+                };
+                match parts.as_slice() {
+                    [.., (schema, sq), (name, nq)] => {
+                        let key = (
+                            normalized_refine_ident(schema, *sq, grammar),
+                            normalized_refine_ident(name, *nq, grammar),
+                        );
+                        if seen_qual.insert(key.clone()) {
+                            by_qualified.entry((verb, key.0, key.1)).or_default().push((idx, o));
+                        }
+                    }
+                    [(name, nq)] => {
+                        let key = normalized_refine_ident(name, *nq, grammar);
+                        if seen_leaf.insert(key.clone()) {
+                            by_leaf.entry((verb, key)).or_default().push((idx, o));
+                        }
+                    }
+                    [] => {}
+                }
+            }
+        }
+        Self { by_qualified, by_leaf }
+    }
+
+    pub(crate) fn find_for<Tb: RefineTable>(
+        &self,
+        snapshot: &RefineSnapshot<'a, P, C, V, W, T, Tb>,
+        table_index: &TableCatalogIndex,
+        q: &QueryStat<P, C, V, W, T>,
+        grammar: &GrammarProfile,
+        plans: Option<CheckPlans<'_>>,
+    ) -> std::result::Result<Option<&'a QueryStat<P, C, V, W, T>>, RefineLimitation> {
+        if q.text.len() > MAX_REFINE_SQL_BYTES {
+            return Err(RefineLimitation::SqlTooLarge { bytes: q.text.len(), max_bytes: MAX_REFINE_SQL_BYTES });
+        }
+        let plan = admitted_query_plan(q, plans);
+        let Some(table) = write_targets_portable(q, plan, || grammar)
+            .into_iter()
+            .find_map(|o| table_index.find_target(&o, grammar).map(|idx| &snapshot.tables[idx]))
+        else {
+            return Ok(None);
+        };
+        let Some((_, verb)) = first_verb(main_statement(&q.text)) else {
+            return Ok(None);
+        };
+        let schema_key = normalized_catalog_ident(table.schema(), grammar);
+        let name_key = normalized_catalog_ident(table.name(), grammar);
+        let qual_candidates =
+            self.by_qualified.get(&(verb, schema_key, name_key.clone())).map(Vec::as_slice).unwrap_or(&[]);
+        let leaf_candidates = self.by_leaf.get(&(verb, name_key)).map(Vec::as_slice).unwrap_or(&[]);
+        let best = qual_candidates
+            .iter()
+            .chain(leaf_candidates.iter())
+            .filter(|(_, o)| o.id != q.id)
+            .filter(|(_, o)| match (o.first_seen.as_deref(), q.first_seen.as_deref()) {
+                (Some(theirs), Some(ours)) => {
+                    parse_epoch_seconds(theirs).zip(parse_epoch_seconds(ours)).is_none_or(|(a, b)| a >= b)
+                }
+                _ => true,
+            })
+            .max_by(|(ia, a), (ib, b)| a.executions.total_cmp(&b.executions).then_with(|| ia.cmp(ib)))
+            .map(|(_, o)| *o);
+        Ok(best)
+    }
+}
+
 /// Once `q` stopped, the statement still running that writes the same table with the same verb and did not begin
 /// earlier than `q`; the one that runs most.
 pub fn query_successor_in<'a, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
@@ -598,16 +845,32 @@ pub fn query_successor_in<'a, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
     plans: Option<CheckPlans<'_>>,
     is_monitoring_text: fn(&str) -> bool,
 ) -> Option<&'a QueryStat<P, C, V, W, T>> {
+    try_query_successor_in(snapshot, q, profile, plans, is_monitoring_text).ok().flatten()
+}
+
+/// Like [`query_successor_in`], surfacing a typed limitation when `q.text` exceeds [`MAX_REFINE_SQL_BYTES`].
+pub fn try_query_successor_in<'a, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
+    snapshot: &RefineSnapshot<'a, P, C, V, W, T, Tb>,
+    q: &QueryStat<P, C, V, W, T>,
+    profile: &Profile,
+    plans: Option<CheckPlans<'_>>,
+    is_monitoring_text: fn(&str) -> bool,
+) -> std::result::Result<Option<&'a QueryStat<P, C, V, W, T>>, RefineLimitation> {
     if q.text.len() > MAX_REFINE_SQL_BYTES {
-        return None;
+        return Err(RefineLimitation::SqlTooLarge { bytes: q.text.len(), max_bytes: MAX_REFINE_SQL_BYTES });
     }
     let grammar = profile.grammar();
     let plan = admitted_query_plan(q, plans);
-    let table = write_targets_portable(q, plan, || grammar)
+    let Some(table) = write_targets_portable(q, plan, || grammar)
         .into_iter()
-        .find_map(|o| snapshot.tables.iter().find(|t| names_table_for_grammar(&o, t.schema(), t.name(), grammar)))?;
-    let verb = first_verb(main_statement(&q.text)).map(|(_, v)| v)?;
-    app_queries_with_profile(snapshot.queries(), profile, is_monitoring_text)
+        .find_map(|o| snapshot.tables.iter().find(|t| names_table_for_grammar(&o, t.schema(), t.name(), grammar)))
+    else {
+        return Ok(None);
+    };
+    let Some((_, verb)) = first_verb(main_statement(&q.text)) else {
+        return Ok(None);
+    };
+    let best = app_queries_with_profile(snapshot.queries(), profile, is_monitoring_text)
         .filter(|o| {
             o.id != q.id
                 && o.executions > 0.0
@@ -622,7 +885,8 @@ pub fn query_successor_in<'a, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
             }
             _ => true,
         })
-        .max_by(|a, b| a.executions.total_cmp(&b.executions))
+        .max_by(|a, b| a.executions.total_cmp(&b.executions));
+    Ok(best)
 }
 
 /// A statement seen once in the window.
@@ -675,29 +939,65 @@ pub(crate) fn about_queries<F: RefinableFinding>(f: &F) -> bool {
 }
 
 /// Whether fix SQL creates something in the database (an index or statistics, not an event watch or setting).
-/// Fails cautiously (`false`) when `sql` exceeds [`MAX_REFINE_SQL_BYTES`] or cannot be tokenized safely.
+/// Fails cautiously (`false`) when `sql` exceeds [`MAX_REFINE_SQL_BYTES`] or [`MAX_REFINE_TOKENS`].
 pub fn creates_something_for<F: RefinableFinding>(f: &F, grammar: &GrammarProfile) -> bool {
+    try_creates_something_for(f, grammar).unwrap_or(false)
+}
+
+/// Like [`creates_something_for`], surfacing a typed limitation when fix SQL exceeds refine bounds.
+pub fn try_creates_something_for<F: RefinableFinding>(
+    f: &F,
+    grammar: &GrammarProfile,
+) -> std::result::Result<bool, RefineLimitation> {
     if let Some(kind) = f.facts().fix_kind {
-        return matches!(kind, FixActionKind::CreateIndex | FixActionKind::AlterIndex);
+        return Ok(matches!(kind, FixActionKind::CreateIndex | FixActionKind::AlterIndex));
     }
-    f.finding().fix.as_ref().and_then(|fix| fix.sql.as_deref()).is_some_and(|sql| creates_something(sql, grammar))
+    match f.finding().fix.as_ref().and_then(|fix| fix.sql.as_deref()) {
+        Some(sql) => try_creates_something(sql, grammar),
+        None => Ok(false),
+    }
 }
 
 pub fn creates_something(sql: &str, grammar: &GrammarProfile) -> bool {
-    if sql.len() > MAX_REFINE_SQL_BYTES {
-        return false;
-    }
-    let Some(tokens) = tokenize(sql, grammar) else {
-        return false;
-    };
-    let words: Vec<String> = tokens.into_iter().map(|w| w.to_ascii_lowercase()).collect();
-    words.windows(2).any(|w| match (w[0].as_str(), w[1].as_str()) {
-        ("create", next) => next != "event",
-        ("alter", "table") | ("alter", "index") => {
-            words.iter().any(|w| w == "add" || w == "rebuild" || w.starts_with("include"))
+    try_creates_something(sql, grammar).unwrap_or(false)
+}
+
+pub fn try_creates_something(sql: &str, grammar: &GrammarProfile) -> std::result::Result<bool, RefineLimitation> {
+    let tokens = match try_tokenize_bounded(sql, grammar, MAX_REFINE_SQL_BYTES, MAX_REFINE_TOKENS) {
+        Ok(tokens) => tokens,
+        Err(TokenizeError::InputTooLarge { bytes, max_bytes }) => {
+            return Err(RefineLimitation::SqlTooLarge { bytes, max_bytes });
         }
-        _ => false,
-    })
+        Err(TokenizeError::TooManyTokens { max_tokens }) => {
+            return Err(RefineLimitation::TooManyTokens { max_tokens });
+        }
+        Err(TokenizeError::OpaqueIdentifier) => return Ok(false),
+    };
+    let mut has_alter_target = false;
+    let mut has_alter_action = false;
+    let mut prev: Option<&str> = None;
+    for token in &tokens {
+        let word = token.as_str();
+        if let Some(previous) = prev {
+            if previous.eq_ignore_ascii_case("create") && !word.eq_ignore_ascii_case("event") {
+                return Ok(true);
+            }
+            if previous.eq_ignore_ascii_case("alter")
+                && (word.eq_ignore_ascii_case("table") || word.eq_ignore_ascii_case("index"))
+            {
+                has_alter_target = true;
+            }
+        }
+        if !has_alter_action
+            && (word.eq_ignore_ascii_case("add")
+                || word.eq_ignore_ascii_case("rebuild")
+                || word.get(..7).is_some_and(|prefix| prefix.eq_ignore_ascii_case("include")))
+        {
+            has_alter_action = true;
+        }
+        prev = Some(word);
+    }
+    Ok(has_alter_target && has_alter_action)
 }
 
 /// Whether a statement's last run is only the oldest of Culprit's scans that tracked it.
@@ -749,21 +1049,28 @@ pub(crate) fn table_gone<P: RefinePlan, C, V, W, T, Tb: RefineTable>(
     grammar: &GrammarProfile,
     statements: &[&QueryStat<P, C, V, W, T>],
 ) -> bool {
-    let Some(parts) = identifier_parts_for_grammar(table, grammar) else {
-        return false;
-    };
-    if parts.is_empty() || parts.iter().any(|part| part.trim().is_empty()) {
-        return false;
+    let index = TableCatalogIndex::build(snapshot.tables, grammar);
+    try_table_gone_indexed(snapshot, &index, table, grammar, statements).unwrap_or(false)
+}
+
+pub(crate) fn try_table_gone_indexed<P: RefinePlan, C, V, W, T, Tb: RefineTable>(
+    snapshot: &RefineSnapshot<'_, P, C, V, W, T, Tb>,
+    table_index: &TableCatalogIndex,
+    table: &str,
+    grammar: &GrammarProfile,
+    statements: &[&QueryStat<P, C, V, W, T>],
+) -> std::result::Result<bool, RefineLimitation> {
+    if table.len() > MAX_REFINE_TABLE_NAME_BYTES {
+        return Err(RefineLimitation::TableNameTooLarge { bytes: table.len(), max_bytes: MAX_REFINE_TABLE_NAME_BYTES });
     }
-    let exists = snapshot.tables.iter().any(|t| match parts.as_slice() {
-        [.., schema, name] => t.schema().eq_ignore_ascii_case(schema) && t.name().eq_ignore_ascii_case(name),
-        [name] => t.name().eq_ignore_ascii_case(name),
-        [] => false,
-    });
-    !snapshot.tables.is_empty()
+    let Some(parts) = refine_identifier_parts(table, grammar) else {
+        return Ok(false);
+    };
+    let exists = table_index.find_parts(&parts, grammar).is_some();
+    Ok(!table_index.is_empty()
         && !exists
         && !statements.is_empty()
-        && statements.iter().all(|q| query_is_history(snapshot.workload, snapshot.workload_absence_problem, q))
+        && statements.iter().all(|q| query_is_history(snapshot.workload, snapshot.workload_absence_problem, q)))
 }
 
 #[cfg(test)]
@@ -810,6 +1117,7 @@ mod tests {
             bare_predicate_keywords: &[],
             reserved_identifiers: &[],
             dollar_quote: DollarQuote::Disabled,
+            as_dollar_routine_bodies: false,
             unicode_quotes: None,
             parenthesized_parameter_prefixes: b"",
             e_prefixed_string_escapes: false,
@@ -1036,5 +1344,69 @@ mod tests {
             facts: FindingFacts::default(),
         };
         assert!(!super::creates_something_for(&finding, &DOUBLE_GRAMMAR));
+    }
+
+    #[test]
+    fn creates_something_enforces_token_cap_before_unbounded_allocation() {
+        let wide_alter = format!("ALTER TABLE t {};", "ADD COLUMN c int, ".repeat(4_200));
+        assert!(wide_alter.len() <= MAX_REFINE_SQL_BYTES);
+        assert!(
+            !creates_something(&wide_alter, &DOUBLE_GRAMMAR),
+            "statements exceeding the refine token cap must fail closed rather than allocating unbounded tokens"
+        );
+        assert_eq!(
+            super::try_creates_something(&wide_alter, &DOUBLE_GRAMMAR),
+            Err(super::RefineLimitation::TooManyTokens { max_tokens: super::MAX_REFINE_TOKENS }),
+        );
+        let huge_table = "a".repeat(super::MAX_REFINE_TABLE_NAME_BYTES + 1);
+        let server = ServerInfo {
+            engine: EngineId::from_static("fixture"),
+            product: "Fixture".into(),
+            version: "1.0".into(),
+            edition: None,
+            cloud: None,
+            platform: None,
+            database: "fixture".into(),
+            database_size_bytes: None,
+            started_at: None,
+            read_only_session: false,
+            capabilities: Vec::new(),
+            missing: Vec::new(),
+        };
+        let empty: RefineSnapshot<'_, PortablePlan, (), (), (), (), TableStat> = RefineSnapshot {
+            server: &server,
+            tables: &[],
+            columns: &[],
+            sizes_before: None,
+            taken_at: "",
+            workload: None,
+            workload_absence_problem: false,
+        };
+        let index = super::TableCatalogIndex::build(empty.tables, &DOUBLE_GRAMMAR);
+        assert_eq!(
+            super::try_table_gone_indexed(&empty, &index, &huge_table, &DOUBLE_GRAMMAR, &[]),
+            Err(super::RefineLimitation::TableNameTooLarge {
+                bytes: huge_table.len(),
+                max_bytes: super::MAX_REFINE_TABLE_NAME_BYTES,
+            }),
+        );
+    }
+
+    #[test]
+    fn identifier_matching_respects_grammar_case_folding_and_sensitivity() {
+        let mut pg_like = test_grammar(IdentifierQuote::DoubleQuoteDoubling, false, false, HashLineComment::Disabled);
+        pg_like.lowercase_bare_catalog_identifiers = true;
+        pg_like.catalog_identifier_case_may_be_ambiguous = false;
+
+        assert!(names_table_for_grammar("public.Orders", "public", "orders", &pg_like));
+        assert!(!names_table_for_grammar(r#""public"."Orders""#, "public", "orders", &pg_like));
+        assert!(names_table_for_grammar(r#""public"."Orders""#, "public", "Orders", &pg_like));
+        assert!(super::same_table_ref("public.Orders", "public.orders", &pg_like));
+        assert!(!super::same_table_ref(r#""public"."Orders""#, r#""public"."orders""#, &pg_like));
+
+        let mut ci_like = test_grammar(IdentifierQuote::BracketDoubling, true, false, HashLineComment::Disabled);
+        ci_like.catalog_identifier_case_may_be_ambiguous = true;
+        assert!(names_table_for_grammar("[Shop].[Orders]", "shop", "orders", &ci_like));
+        assert!(super::same_table_ref("[Shop].[Orders]", "shop.orders", &ci_like));
     }
 }

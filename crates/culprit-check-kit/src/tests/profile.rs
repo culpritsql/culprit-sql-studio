@@ -363,6 +363,7 @@ static GRAMMAR: GrammarProfile = GrammarProfile {
     bare_predicate_keywords: &[],
     reserved_identifiers: &[],
     dollar_quote: culprit_model::dialect::DollarQuote::Disabled,
+    as_dollar_routine_bodies: false,
     unicode_quotes: None,
     parenthesized_parameter_prefixes: b"",
     e_prefixed_string_escapes: false,

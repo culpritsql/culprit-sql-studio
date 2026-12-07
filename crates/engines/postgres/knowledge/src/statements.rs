@@ -2,7 +2,7 @@
 pub mod recorded;
 pub mod workload;
 
-use crate::family::{CULPRIT_TAG, QuotedRelation, iso_micros, iso_seconds, quote_ident_for, statements as family};
+use crate::family::{CULPRIT_TAG, QuotedRelation, iso_micros, iso_seconds, statements as family};
 use crate::instance::{Metadata, StatementCatalog};
 use crate::row_helpers::{integer, invalid, number as opt_number, opt_text, text};
 use crate::scan::pressure::statements_io_column;
@@ -384,7 +384,7 @@ pub fn query(
         }
     }
     let database_oid = meta.database_oid;
-    let function = format!("{}.pg_stat_statements", quote_ident_for(profile, &catalog.schema));
+    let function = QuotedRelation::qualified(profile, &catalog.schema, "pg_stat_statements");
     Ok(family::point_sql(&function, database_oid, None, definitions, &columns, limit))
 }
 
@@ -495,9 +495,39 @@ pub fn definition(row: &impl NativeRow, meta: &Metadata) -> Result<(NativeQueryI
     Ok((identity, native))
 }
 
+/// A PostgreSQL `pg_stat_statements` aggregation subquery constructed solely from a [`QuotedRelation`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StatementsBase(String);
+
+impl StatementsBase {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for StatementsBase {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl AsRef<str> for StatementsBase {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::ops::Deref for StatementsBase {
+    type Target = str;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
 /// Every selected row remains one native userid/dbid/queryid/top-level entry and counter lifetime.
 /// Query text is still the native representative for that entry, never another role's preferred text.
-pub fn aggregated_base(relation: &str, c: &Layout) -> String {
+pub fn aggregated_base(relation: &QuotedRelation, c: &Layout) -> StatementsBase {
     let toplevel = if c.toplevel { " AND toplevel" } else { "" };
     let extrema = |aggregate: &str, column: &str| {
         let value = format!("{aggregate}({column})");
@@ -507,7 +537,7 @@ pub fn aggregated_base(relation: &str, c: &Layout) -> String {
             value
         }
     };
-    format!(
+    StatementsBase(format!(
         "SELECT {identity}, (array_agg(query ORDER BY {total} DESC))[1] AS query, sum(calls) AS calls,
                 sum({total}) AS total_ms, sum({total}) / nullif(sum(calls), 0)::float8 AS mean_ms,
                 {maximum} AS max_ms, {minimum} AS min_ms,
@@ -536,7 +566,7 @@ pub fn aggregated_base(relation: &str, c: &Layout) -> String {
         } else {
             ""
         },
-    )
+    ))
 }
 
 /// Shared by the workload and its later optional costs read, so neither can regroup another role/reset into it.
@@ -573,17 +603,17 @@ pub fn scan_identity_group(layout: &Layout) -> String {
     keys.join(", ")
 }
 
-pub fn statements_base(relation: &QuotedRelation, version_num: u32, parallel_workers: bool) -> String {
+pub fn statements_base(relation: &QuotedRelation, version_num: u32, parallel_workers: bool) -> StatementsBase {
     let mut layout = Layout::for_version(version_num);
     layout.parallel_workers = parallel_workers;
-    aggregated_base(relation.as_str(), &layout)
+    aggregated_base(relation, &layout)
 }
 
-pub fn statements_base_legacy(relation: &QuotedRelation) -> String {
-    aggregated_base(relation.as_str(), &Layout::legacy())
+pub fn statements_base_legacy(relation: &QuotedRelation) -> StatementsBase {
+    aggregated_base(relation, &Layout::legacy())
 }
 
-fn ranked_sql(base: &str, requested: u32) -> String {
+fn ranked_sql(base: &StatementsBase, requested: u32) -> String {
     let n = requested.max(1) as f64;
     let by_time = (n * 0.6).ceil() as u32;
     let by_other = (n * 0.2).ceil() as u32;
@@ -601,7 +631,11 @@ fn ranked_sql(base: &str, requested: u32) -> String {
 }
 
 /// The driver retains the existing hard wire cap while this read owns the ranked population.
-pub async fn acquire_ranked<R, F>(base: &str, requested: u32, query: impl FnOnce(String, usize) -> F) -> Result<Vec<R>>
+pub async fn acquire_ranked<R, F>(
+    base: &StatementsBase,
+    requested: u32,
+    query: impl FnOnce(String, usize) -> F,
+) -> Result<Vec<R>>
 where
     R: NativeRow,
     F: std::future::Future<Output = Result<Vec<R>>>,
@@ -767,5 +801,61 @@ mod tests {
         assert!(!costs_columns(140_000).iter().any(|c| c.contains("jit")));
         assert!(costs_columns(150_000).iter().any(|c| c.contains("jit_emission_time")));
         assert!(costs_columns(170_000).iter().any(|c| c.contains("jit_deform_time")));
+    }
+
+    #[test]
+    fn statement_sql_builders_require_typed_relations_and_base_subqueries() {
+        let normalize = |src: &str| {
+            src.split("#[cfg(test)]")
+                .next()
+                .unwrap()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .replace("( ", "(")
+        };
+        let statements = normalize(include_str!("statements.rs"));
+        let workload = normalize(include_str!("statements/workload.rs"));
+        let recorded = normalize(include_str!("statements/recorded.rs"));
+        let probe = normalize(include_str!("probe.rs"));
+        let operational = normalize(include_str!("operational.rs"));
+        assert!(
+            statements.contains("pub fn aggregated_base(relation: &QuotedRelation,"),
+            "aggregated_base must take &QuotedRelation"
+        );
+        assert!(
+            statements.contains("pub async fn acquire_ranked<R, F>(base: &StatementsBase,"),
+            "acquire_ranked must take &StatementsBase"
+        );
+        assert!(
+            !statements.contains("format!(\"{}.pg_stat_statements\", quote_ident_for("),
+            "statements::query must construct a QuotedRelation instead of ad-hoc format!"
+        );
+        assert!(workload.contains("pub fn totals_sql(base: &StatementsBase)"), "totals_sql must take &StatementsBase");
+        assert!(
+            workload.contains("pub fn families_sql(base: &StatementsBase)"),
+            "families_sql must take &StatementsBase"
+        );
+        assert!(
+            workload.contains("pub fn dealloc_sql(info_relation: &crate::family::QuotedRelation)")
+                || workload.contains("pub fn dealloc_sql(info_relation: &QuotedRelation)"),
+            "dealloc_sql must take &QuotedRelation"
+        );
+        assert!(
+            probe.contains("pub fn statements_access_sql(relation: &QuotedRelation)"),
+            "statements_access_sql must take &QuotedRelation"
+        );
+        assert!(
+            probe.contains("pub fn statements_info_reset_sql(info_relation: &QuotedRelation,"),
+            "statements_info_reset_sql must take &QuotedRelation"
+        );
+        assert!(
+            recorded.contains("QuotedRelation::qualified(") && !recorded.contains("FROM {schema}.pg_stat_statements"),
+            "recorded::NativeColumns::query must build its relation via QuotedRelation"
+        );
+        assert!(
+            operational.contains("QuotedRelation::qualified(") && !operational.contains("FROM {namespace}.{name}"),
+            "operational::branch must build its relation via QuotedRelation"
+        );
     }
 }

@@ -187,10 +187,14 @@ pub fn autovacuum_sql(database_oid: u32, limit: u32) -> String {
 
 /// Discovery and access to the extension-owned catalog precede construction of this query.
 pub fn cron_jobs_sql(extension_schema: &str, limit: u32) -> String {
-    let schema = culprit_postgres_portable::PROFILE.grammar().quote_strict(extension_schema);
+    let relation = crate::family::QuotedRelation::strict_schema(
+        culprit_postgres_portable::PROFILE.grammar(),
+        extension_schema,
+        "job",
+    );
     let limit = crate::bounded_rows(limit);
     format!(
-        "SELECT jobid::text,schedule,active FROM {schema}.job WHERE database=current_database() ORDER BY jobid LIMIT {limit}"
+        "SELECT jobid::text,schedule,active FROM {relation} WHERE database=current_database() ORDER BY jobid LIMIT {limit}"
     )
 }
 

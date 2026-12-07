@@ -13,6 +13,8 @@ pub mod target;
 #[cfg(test)]
 mod tests;
 
+use std::any::Any;
+use std::cell::OnceCell;
 use std::fmt;
 
 use culprit_model::catalog::ColumnInfo;
@@ -24,10 +26,11 @@ use culprit_model::{CheckId, FindingId, Metric, Profile, ServerInfo, Severity, U
 
 use alter_table::check_alter_table;
 pub use alter_table::{normalized_base_type, normalized_base_type_with};
-use index_ddl::{check_drop_or_truncate, collect_script_indexes};
+use index_ddl::{check_drop_or_truncate, collect_script_indexes, collect_statement_indexes};
 pub use lex::{
-    StatementSpan, compact_sql, contains_identifier, identifier_parts_for_grammar, parse_paren_list,
-    split_statement_spans, split_statements, split_top_level_commas, tokenize, try_split_statement_spans,
+    StatementSpan, TokenizeError, clean_identifier_for_grammar, compact_sql, contains_identifier,
+    identifier_parts_for_grammar, parse_paren_list, split_statement_spans, split_statements, split_top_level_commas,
+    tokenize, try_contains_identifier, try_split_statement_spans, try_tokenize, try_tokenize_bounded,
     unquote_ident_for_grammar,
 };
 pub use rewrite::{
@@ -45,13 +48,26 @@ pub const LARGE_TABLE_BYTES: f64 = 100.0 * MB;
 /// Maximum untrusted SQL script byte length accepted for DDL linting and lexical scanning.
 pub const MAX_LINT_SQL_BYTES: usize = 1_048_576;
 
+/// Maximum statements accepted in a single DDL script before refusing unbounded allocation.
+pub const MAX_LINT_STATEMENTS: usize = 2_048;
+
+/// Maximum tokens accepted per DDL statement before refusing unbounded allocation.
+pub const MAX_LINT_TOKENS_PER_STATEMENT: usize = 16_384;
+
 /// Maximum wire byte length permitted for a finding subject key (`<rule>:<subject>`).
 pub const MAX_SUBJECT_KEY_BYTES: usize = 512;
+
+/// Pre-tokenized statement shared across single-pass script analysis and engine-contributed rules.
+pub struct ScriptTokens {
+    pub tokens: Vec<String>,
+    pub upper: Vec<String>,
+}
 
 /// Typed refusal returned when untrusted SQL exceeds the linter's input bound before any lexing runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SqlLintRefusal {
     InputTooLarge { bytes: usize, max_bytes: usize },
+    TooManyStatements { max_statements: usize },
 }
 
 impl fmt::Display for SqlLintRefusal {
@@ -59,6 +75,9 @@ impl fmt::Display for SqlLintRefusal {
         match *self {
             Self::InputTooLarge { bytes, max_bytes } => {
                 write!(f, "SQL script size ({bytes} bytes) exceeds the {max_bytes}-byte lint limit")
+            }
+            Self::TooManyStatements { max_statements } => {
+                write!(f, "SQL script exceeds the {max_statements}-statement lint limit")
             }
         }
     }
@@ -111,6 +130,16 @@ impl<'a> SqlLintCatalog<'a> {
 /// Host-supplied workload queries that touch a catalog target.
 pub trait SqlLintWorkload: Send + Sync {
     fn active_queries_touching(&self, schema: &str, table: &str, column: Option<&str>) -> Vec<QueryRef>;
+
+    fn active_queries_touching_with_limitations(
+        &self,
+        schema: &str,
+        table: &str,
+        column: Option<&str>,
+        _limitations: &mut Vec<SqlLintLimitation>,
+    ) -> Vec<QueryRef> {
+        self.active_queries_touching(schema, table, column)
+    }
 }
 
 /// Statement-level rule supplied by an engine owner.
@@ -131,6 +160,18 @@ pub struct SqlLintContribution {
     pub volatile_default_functions: &'static [&'static str],
     /// Engine-specific column type aliases normalized before comparing FK parent/child types.
     pub type_aliases: &'static [(&'static str, &'static str)],
+    /// Engine-specific type-spec aliases normalized before checking metadata-only type widening.
+    pub type_spec_aliases: &'static [(&'static str, &'static str)],
+    /// Engine-specific keywords after `ALTER TABLE ... ADD` that start non-column clauses.
+    pub non_column_add_keywords: &'static [&'static str],
+    /// Engine-specific index modifier keywords accepted after `ALTER TABLE ... ADD` (besides `UNIQUE`).
+    pub alter_add_index_modifiers: &'static [&'static str],
+    /// Engine-specific index keywords accepted after `ALTER TABLE ... ADD [modifier]` (besides `INDEX`).
+    pub alter_add_index_keywords: &'static [&'static str],
+    /// Engine-specific trailing clause keywords that terminate a column type specification in `ALTER TABLE`.
+    pub column_type_terminators: &'static [&'static str],
+    /// Engine-specific keywords accepted immediately after `BEGIN` to start a transaction block.
+    pub transaction_begin_keywords: &'static [&'static str],
     /// Whether `ALTER TABLE ... ALTER COLUMN <col> <type>` omits the `TYPE` keyword.
     pub supports_bare_column_type_alter: bool,
     /// Whether `ALTER TABLE` accepts `MODIFY [COLUMN]` and `CHANGE [COLUMN]` clauses.
@@ -152,6 +193,12 @@ impl SqlLintContribution {
         auto_generated_column_keywords: &[],
         volatile_default_functions: &[],
         type_aliases: &[],
+        type_spec_aliases: &[],
+        non_column_add_keywords: &[],
+        alter_add_index_modifiers: &[],
+        alter_add_index_keywords: &[],
+        column_type_terminators: &[],
+        transaction_begin_keywords: &[],
         supports_bare_column_type_alter: false,
         supports_modify_change_column: false,
         fk_trailing_keywords: &[],
@@ -170,6 +217,8 @@ pub struct LintStatementContext<'a> {
     pub contribution: &'a SqlLintContribution,
     pub workload: &'a dyn SqlLintWorkload,
     pub statements: &'a [String],
+    pub script_tokens: &'a [Option<ScriptTokens>],
+    pub script_state: &'a OnceCell<Box<dyn Any>>,
     pub in_transaction: bool,
     pub stmt: &'a str,
     pub tokens: &'a [String],
@@ -191,6 +240,14 @@ pub struct AlterTableRuleContext<'a> {
 pub enum SqlLintLimitation {
     /// The input script exceeded [`MAX_LINT_SQL_BYTES`] before any lexing ran.
     InputTooLarge { bytes: usize, max_bytes: usize },
+    /// The input script exceeded [`MAX_LINT_STATEMENTS`].
+    TooManyStatements { max_statements: usize },
+    /// A single statement exceeded [`MAX_LINT_SQL_BYTES`] before tokenization.
+    StatementTooLarge { bytes: usize, max_bytes: usize },
+    /// A single statement exceeded [`MAX_LINT_TOKENS_PER_STATEMENT`].
+    TooManyTokens { max_tokens: usize },
+    /// A workload query exceeded [`MAX_LINT_SQL_BYTES`] during active-reference checking.
+    WorkloadQueryTooLarge { bytes: usize, max_bytes: usize },
     /// An identifier from the untrusted SQL statement was empty or whitespace-only after unquoting.
     EmptySubject { rule: &'static str },
     /// An identifier from the untrusted SQL statement contained a control character.
@@ -199,6 +256,40 @@ pub enum SqlLintLimitation {
     OversizedSubject { rule: &'static str, bytes: usize, max_bytes: usize },
     /// The formatted finding ID was rejected by the wire ID contract.
     InvalidSubject { rule: &'static str },
+}
+
+impl fmt::Display for SqlLintLimitation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Self::InputTooLarge { bytes, max_bytes } => {
+                write!(f, "SQL script size ({bytes} bytes) exceeds the {max_bytes}-byte lint limit")
+            }
+            Self::TooManyStatements { max_statements } => {
+                write!(f, "SQL script exceeds the {max_statements}-statement lint limit")
+            }
+            Self::StatementTooLarge { bytes, max_bytes } => {
+                write!(f, "SQL statement size ({bytes} bytes) exceeds the {max_bytes}-byte lint limit")
+            }
+            Self::TooManyTokens { max_tokens } => {
+                write!(f, "SQL statement exceeds the {max_tokens}-token lint limit")
+            }
+            Self::WorkloadQueryTooLarge { bytes, max_bytes } => {
+                write!(f, "Workload query size ({bytes} bytes) exceeds the {max_bytes}-byte lint limit")
+            }
+            Self::EmptySubject { rule } => {
+                write!(f, "SQL lint rule `{rule}` encountered an empty identifier subject")
+            }
+            Self::ControlCharacterSubject { rule } => {
+                write!(f, "SQL lint rule `{rule}` encountered a control character in an identifier subject")
+            }
+            Self::OversizedSubject { rule, bytes, max_bytes } => {
+                write!(f, "SQL lint rule `{rule}` subject key ({bytes} bytes) exceeds the {max_bytes}-byte limit")
+            }
+            Self::InvalidSubject { rule } => {
+                write!(f, "SQL lint rule `{rule}` encountered an invalid identifier subject")
+            }
+        }
+    }
 }
 
 /// Admitted DDL lint findings paired with typed limitations for any skipped findings.
@@ -315,7 +406,36 @@ pub fn lint_sql_outcome_with(
             findings: Vec::new(),
             limitations: vec![SqlLintLimitation::InputTooLarge { bytes, max_bytes }],
         },
+        Err(SqlLintRefusal::TooManyStatements { max_statements }) => SqlLintOutcome {
+            findings: Vec::new(),
+            limitations: vec![SqlLintLimitation::TooManyStatements { max_statements }],
+        },
     }
+}
+
+fn tokenize_script(
+    statements: &[String],
+    grammar: &GrammarProfile,
+    limitations: &mut Vec<SqlLintLimitation>,
+) -> Vec<Option<ScriptTokens>> {
+    statements
+        .iter()
+        .map(|stmt| match try_tokenize(stmt, grammar) {
+            Ok(tokens) => {
+                let upper = tokens.iter().map(|t| t.to_ascii_uppercase()).collect();
+                Some(ScriptTokens { tokens, upper })
+            }
+            Err(TokenizeError::InputTooLarge { bytes, max_bytes }) => {
+                limitations.push(SqlLintLimitation::StatementTooLarge { bytes, max_bytes });
+                None
+            }
+            Err(TokenizeError::TooManyTokens { max_tokens }) => {
+                limitations.push(SqlLintLimitation::TooManyTokens { max_tokens });
+                None
+            }
+            Err(TokenizeError::OpaqueIdentifier) => None,
+        })
+        .collect()
 }
 
 pub fn try_lint_sql_with(
@@ -333,11 +453,13 @@ pub fn try_lint_sql_with(
     let spans = try_split_statement_spans(sql, grammar)?;
     let confirmed_spans = try_confirmed_statement_spans(sql, grammar)?;
     let statements: Vec<String> = spans.iter().map(|span| span.statement.clone()).collect();
-    let created_indexes = collect_script_indexes(&statements, grammar);
     let mut outcome = SqlLintOutcome::default();
+    let script_tokens = tokenize_script(&statements, grammar, &mut outcome.limitations);
+    let script_state = OnceCell::new();
+    let created_indexes = collect_script_indexes(&script_tokens, grammar, contribution);
     let mut in_transaction = false;
     let (mut previous, mut utf16, mut line) = (0, 0, 1);
-    for span in &spans {
+    for (idx, span) in spans.iter().enumerate() {
         let prefix = &sql[previous..span.start];
         utf16 += prefix.encode_utf16().count();
         line += prefix.bytes().filter(|byte| *byte == b'\n').count();
@@ -347,19 +469,24 @@ pub fn try_lint_sql_with(
             StatementEvidence { sql: source.into(), start: utf16, end: utf16 + source.encode_utf16().count(), line };
         let first = outcome.findings.len();
         let confirmed = ConfirmedStatement::read(sql, span, &confirmed_spans);
-        lint_single_statement(
-            check_id,
-            catalog,
-            &span.statement,
-            confirmed,
-            profile,
-            contribution,
-            workload,
-            &statements,
-            &created_indexes,
-            &mut in_transaction,
-            &mut outcome,
-        );
+        if let Some(parsed) = script_tokens[idx].as_ref() {
+            lint_single_statement(
+                check_id,
+                catalog,
+                &span.statement,
+                parsed,
+                confirmed,
+                profile,
+                contribution,
+                workload,
+                &statements,
+                &script_tokens,
+                &script_state,
+                &created_indexes,
+                &mut in_transaction,
+                &mut outcome,
+            );
+        }
         for finding in &mut outcome.findings[first..] {
             finding.facts.statement = Some(evidence.clone());
         }
@@ -396,29 +523,37 @@ pub fn try_apply_sql_fixes_with(
         return Ok((sql.to_string(), 0));
     }
     let statements: Vec<String> = spans.iter().map(|span| span.statement.clone()).collect();
-    let mut created_indexes = collect_script_indexes(&statements, grammar);
+    let mut ignored_limitations = Vec::new();
+    let script_tokens = tokenize_script(&statements, grammar, &mut ignored_limitations);
+    let script_state = OnceCell::new();
+    let mut created_indexes = collect_script_indexes(&script_tokens, grammar, contribution);
     let confirmed_spans = try_confirmed_statement_spans(sql, grammar)?;
     let mut out = String::with_capacity(sql.len() + 128);
     let mut last_pos = 0usize;
     let mut applied = 0usize;
     let mut in_transaction = false;
 
-    for span in &spans {
+    for (idx, span) in spans.iter().enumerate() {
         let mut stmt_outcome = SqlLintOutcome::default();
         let confirmed = ConfirmedStatement::read(sql, span, &confirmed_spans);
-        lint_single_statement(
-            check_id,
-            catalog,
-            &span.statement,
-            confirmed,
-            profile,
-            contribution,
-            workload,
-            &statements,
-            &created_indexes,
-            &mut in_transaction,
-            &mut stmt_outcome,
-        );
+        if let Some(parsed) = script_tokens[idx].as_ref() {
+            lint_single_statement(
+                check_id,
+                catalog,
+                &span.statement,
+                parsed,
+                confirmed,
+                profile,
+                contribution,
+                workload,
+                &statements,
+                &script_tokens,
+                &script_state,
+                &created_indexes,
+                &mut in_transaction,
+                &mut stmt_outcome,
+            );
+        }
         let stmt_findings = stmt_outcome.findings;
 
         out.push_str(&sql[last_pos..span.start]);
@@ -433,7 +568,14 @@ pub fn try_apply_sql_fixes_with(
                 if !emitted_fk_fixes.iter().any(|prev| prev == trimmed) {
                     out.push_str(trimmed);
                     out.push('\n');
-                    created_indexes.extend(collect_script_indexes(&split_statements(trimmed, grammar), grammar));
+                    if let Ok(fix_spans) = try_split_statement_spans(trimmed, grammar) {
+                        for fix_span in fix_spans {
+                            if let Ok(tokens) = try_tokenize(&fix_span.statement, grammar) {
+                                let upper: Vec<String> = tokens.iter().map(|t| t.to_ascii_uppercase()).collect();
+                                collect_statement_indexes(&tokens, &upper, grammar, contribution, &mut created_indexes);
+                            }
+                        }
+                    }
                     emitted_fk_fixes.push(trimmed.to_string());
                     applied += 1;
                 }
@@ -463,25 +605,28 @@ fn lint_single_statement(
     check_id: &CheckId,
     catalog: &SqlLintCatalog<'_>,
     stmt: &str,
+    parsed: &ScriptTokens,
     confirmed: Option<ConfirmedStatement<'_>>,
     profile: &Profile,
     contribution: &SqlLintContribution,
     workload: &dyn SqlLintWorkload,
     statements: &[String],
+    script_tokens: &[Option<ScriptTokens>],
+    script_state: &OnceCell<Box<dyn Any>>,
     created_indexes: &[(String, Vec<String>)],
     in_transaction: &mut bool,
     outcome: &mut SqlLintOutcome,
 ) {
-    let Some(tokens) = tokenize(stmt, profile.grammar()) else { return };
+    let tokens = &parsed.tokens;
+    let upper = &parsed.upper;
     if tokens.is_empty() {
         return;
     }
-    let upper: Vec<String> = tokens.iter().map(|t| t.to_ascii_uppercase()).collect();
-    if is_transaction_begin(&upper) {
+    if is_transaction_begin(upper, contribution) {
         *in_transaction = true;
         return;
     }
-    if is_transaction_end(&upper) {
+    if is_transaction_end(upper) {
         *in_transaction = false;
         return;
     }
@@ -492,10 +637,12 @@ fn lint_single_statement(
         contribution,
         workload,
         statements,
+        script_tokens,
+        script_state,
         in_transaction: *in_transaction,
         stmt,
-        tokens: &tokens,
-        upper: &upper,
+        tokens,
+        upper,
         confirmed,
         statement_first: outcome.findings.len(),
     };
@@ -506,24 +653,12 @@ fn lint_single_statement(
     check_alter_table(&ctx, created_indexes, outcome);
 }
 
-fn is_transaction_begin(upper: &[String]) -> bool {
+fn is_transaction_begin(upper: &[String], contribution: &SqlLintContribution) -> bool {
     (upper.first().map(String::as_str) == Some("BEGIN")
-        && matches!(
-            upper.get(1).map(String::as_str),
-            None | Some(
-                "WORK"
-                    | "TRANSACTION"
-                    | "TRAN"
-                    | "ISOLATION"
-                    | "READ"
-                    | "DEFERRABLE"
-                    | "NOT"
-                    | "DEFERRED"
-                    | "IMMEDIATE"
-                    | "EXCLUSIVE"
-                    | "DISTRIBUTED"
-            )
-        ))
+        && match upper.get(1).map(String::as_str) {
+            None | Some("WORK" | "TRANSACTION" | "ISOLATION" | "READ" | "NOT") => true,
+            Some(word) => contribution.transaction_begin_keywords.iter().any(|kw| kw.eq_ignore_ascii_case(word)),
+        })
         || (upper.first().map(String::as_str) == Some("START")
             && upper.get(1).map(String::as_str) == Some("TRANSACTION"))
 }

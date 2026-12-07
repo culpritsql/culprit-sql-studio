@@ -7,30 +7,61 @@ use culprit_model::sql::lexer::{
     dollar_quote_end, dollar_quoted_end, escape_string_end, opaque_identifier_spans, skip_quoted_bytes,
 };
 
-use super::{MAX_LINT_SQL_BYTES, SqlLintRefusal};
+use super::{MAX_LINT_SQL_BYTES, MAX_LINT_STATEMENTS, MAX_LINT_TOKENS_PER_STATEMENT, SqlLintRefusal};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TokenizeError {
+    InputTooLarge { bytes: usize, max_bytes: usize },
+    TooManyTokens { max_tokens: usize },
+    OpaqueIdentifier,
+}
 
 pub fn compact_sql(stmt: &str) -> String {
     stmt.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 pub fn contains_identifier(sql_text: &str, ident: &str, grammar: &GrammarProfile) -> bool {
+    try_contains_identifier(sql_text, ident, grammar).unwrap_or(false)
+}
+
+pub fn try_contains_identifier(
+    sql_text: &str,
+    ident: &str,
+    grammar: &GrammarProfile,
+) -> std::result::Result<bool, SqlLintRefusal> {
     if sql_text.len() > MAX_LINT_SQL_BYTES {
-        return false;
+        return Err(SqlLintRefusal::InputTooLarge { bytes: sql_text.len(), max_bytes: MAX_LINT_SQL_BYTES });
+    }
+    if ident.len() > MAX_LINT_SQL_BYTES {
+        return Err(SqlLintRefusal::InputTooLarge { bytes: ident.len(), max_bytes: MAX_LINT_SQL_BYTES });
+    }
+    let lower_ident = ident.to_ascii_lowercase();
+    if lower_ident.is_empty() {
+        return Ok(false);
     }
     let lower_sql = sql_text.to_ascii_lowercase();
-    let lower_ident = ident.to_ascii_lowercase();
-    if lower_ident.is_empty() || !lower_sql.contains(&lower_ident) {
-        return false;
+    if !lower_sql.contains(&lower_ident) {
+        return Ok(false);
     }
-    let Ok(opaque) = opaque_identifier_spans(sql_text, grammar) else { return false };
-    lower_sql.match_indices(&lower_ident).any(|(at, matched)| {
-        let is_word = |ch: Option<char>| ch.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+    let Ok(opaque) = opaque_identifier_spans(sql_text, grammar) else { return Ok(false) };
+    let mut opaque_idx = 0usize;
+    let is_word = |ch: Option<char>| ch.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+    for (at, matched) in lower_sql.match_indices(&lower_ident) {
+        while opaque_idx < opaque.len() && opaque[opaque_idx].end <= at {
+            opaque_idx += 1;
+        }
+        let overlaps_opaque =
+            opaque.get(opaque_idx).is_some_and(|span| at < span.end && at + matched.len() > span.start);
+        if overlaps_opaque {
+            continue;
+        }
         let before = lower_sql[..at].chars().last();
         let after = lower_sql[at + lower_ident.len()..].chars().next();
-        !is_word(before)
-            && !is_word(after)
-            && !opaque.iter().any(|span| at < span.end && at + matched.len() > span.start)
-    })
+        if !is_word(before) && !is_word(after) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 pub fn split_statements(sql: &str, grammar: &GrammarProfile) -> Vec<String> {
@@ -68,7 +99,7 @@ fn extended_token_end(text: &str, start: usize, grammar: &GrammarProfile) -> Opt
         }
         return dollar_quote_end(grammar, sql)
             .unwrap_or(Some(sql.len()))
-            .or_else(|| opaque_routine_body_end(text, start));
+            .or_else(|| grammar.as_dollar_routine_bodies.then(|| opaque_routine_body_end(text, start)).flatten());
     }
     if first >= 0x80 {
         return grammar.unicode_quote(sql).map(|(_, len, _)| len);
@@ -162,6 +193,9 @@ pub fn try_split_statement_spans(
             if !trimmed.is_empty()
                 && let Some(start) = stmt_start.take()
             {
+                if out.len() >= MAX_LINT_STATEMENTS {
+                    return Err(SqlLintRefusal::TooManyStatements { max_statements: MAX_LINT_STATEMENTS });
+                }
                 out.push(StatementSpan {
                     start,
                     end: i + 1,
@@ -189,6 +223,9 @@ pub fn try_split_statement_spans(
     if !trimmed.is_empty()
         && let Some(start) = stmt_start.take()
     {
+        if out.len() >= MAX_LINT_STATEMENTS {
+            return Err(SqlLintRefusal::TooManyStatements { max_statements: MAX_LINT_STATEMENTS });
+        }
         out.push(StatementSpan {
             start,
             end: stmt_end,
@@ -201,14 +238,37 @@ pub fn try_split_statement_spans(
 }
 
 pub fn tokenize(stmt: &str, grammar: &GrammarProfile) -> Option<Vec<String>> {
-    if stmt.len() > MAX_LINT_SQL_BYTES {
-        return None;
+    try_tokenize(stmt, grammar).ok()
+}
+
+pub fn try_tokenize(stmt: &str, grammar: &GrammarProfile) -> std::result::Result<Vec<String>, TokenizeError> {
+    try_tokenize_bounded(stmt, grammar, MAX_LINT_SQL_BYTES, MAX_LINT_TOKENS_PER_STATEMENT)
+}
+
+pub fn try_tokenize_bounded(
+    stmt: &str,
+    grammar: &GrammarProfile,
+    max_bytes: usize,
+    max_tokens: usize,
+) -> std::result::Result<Vec<String>, TokenizeError> {
+    if stmt.len() > max_bytes {
+        return Err(TokenizeError::InputTooLarge { bytes: stmt.len(), max_bytes });
     }
     // Diagnostic tokens lose their identifier kind. Skip statements with an unresolved name
     // before that spelling can become a catalog match or cross-statement evidence.
-    if !opaque_identifier_spans(stmt, grammar).ok()?.is_empty() {
-        return None;
+    let Ok(opaque) = opaque_identifier_spans(stmt, grammar) else {
+        return Err(TokenizeError::OpaqueIdentifier);
+    };
+    if !opaque.is_empty() {
+        return Err(TokenizeError::OpaqueIdentifier);
     }
+    let push_token = |tokens: &mut Vec<String>, token: String| -> std::result::Result<(), TokenizeError> {
+        if tokens.len() >= max_tokens {
+            return Err(TokenizeError::TooManyTokens { max_tokens });
+        }
+        tokens.push(token);
+        Ok(())
+    };
     let bytes = stmt.as_bytes();
     let mut tokens = Vec::new();
     let mut current = String::new();
@@ -227,14 +287,14 @@ pub fn tokenize(stmt: &str, grammar: &GrammarProfile) -> Option<Vec<String>> {
         }
         if let Some(len) = line_comment_len(&stmt[i..], grammar) {
             if !current.is_empty() {
-                tokens.push(std::mem::take(&mut current));
+                push_token(&mut tokens, std::mem::take(&mut current))?;
             }
             i += len;
             continue;
         }
         if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'*') {
             if !current.is_empty() {
-                tokens.push(std::mem::take(&mut current));
+                push_token(&mut tokens, std::mem::take(&mut current))?;
             }
             i = block_comment_end(bytes, i, grammar.nested_block_comments).unwrap_or(bytes.len());
             continue;
@@ -243,22 +303,22 @@ pub fn tokenize(stmt: &str, grammar: &GrammarProfile) -> Option<Vec<String>> {
         let next_i = i + ch.len_utf8();
         if ch.is_whitespace() {
             if !current.is_empty() {
-                tokens.push(std::mem::take(&mut current));
+                push_token(&mut tokens, std::mem::take(&mut current))?;
             }
         } else if matches!(ch, '(' | ')' | ',' | '=') {
             if !current.is_empty() {
-                tokens.push(std::mem::take(&mut current));
+                push_token(&mut tokens, std::mem::take(&mut current))?;
             }
-            tokens.push(ch.to_string());
+            push_token(&mut tokens, ch.to_string())?;
         } else {
             current.push(ch);
         }
         i = next_i;
     }
     if !current.is_empty() {
-        tokens.push(current);
+        push_token(&mut tokens, current)?;
     }
-    Some(tokens)
+    Ok(tokens)
 }
 
 pub fn clean_identifier_for_grammar(raw: &str, grammar: &GrammarProfile) -> String {
