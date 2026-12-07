@@ -105,7 +105,7 @@ impl<'a> ActivityFrameEvidence<'a> {
     pub fn session_generation_is_disqualified(&self, session: &NativeActivityIdentity) -> bool {
         self.index.session_generation_is_disqualified(session)
     }
-    pub(super) fn index(&self) -> &ActivityIndex<'a> {
+    pub(crate) fn index(&self) -> &ActivityIndex<'a> {
         &self.index
     }
 

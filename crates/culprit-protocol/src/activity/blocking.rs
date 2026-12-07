@@ -86,12 +86,12 @@ impl NativeBlockingOwnerContext {
                 }
             })
     }
-    pub fn matches_row(&self, row: &impl ActivityFrameParticipant, has_session_generation_authority: bool) -> bool {
+    pub fn matches_row<Row: ActivityFrameParticipant>(&self, row: &Row, index: &super::ActivityIndex<'_, Row>) -> bool {
         self.is_valid()
             && self.actor.as_ref() == Some(row.activity_key())
             && self.statement.is_some()
             && self.statement.as_ref() == row.current_statement_identity()
-            && has_session_generation_authority
+            && index.has_session_generation_authority(&row.activity_key().session)
     }
     pub fn has_single_current_request(&self) -> bool {
         self.complete_request_population
@@ -167,6 +167,7 @@ mod tests {
         assert!(!mismatch.is_valid());
     }
 
+    #[derive(Clone)]
     struct StubRow {
         key: ActivityKey,
         statement: Option<NativeIdentity>,
@@ -192,22 +193,31 @@ mod tests {
     }
 
     #[test]
-    fn matches_row_honors_caller_established_session_generation_authority() {
+    fn matches_row_honors_frame_index_session_generation_authority() {
         let context = point();
-        let unscoped_denied = StubRow {
+        let denied = StubRow {
             key: context.actor.clone().unwrap(),
             statement: context.statement.clone(),
             unscoped_authority: false,
         };
-        assert!(!context.matches_row(&unscoped_denied, true));
-        assert!(!context.matches_row(&unscoped_denied, false));
+        let denied_index = super::super::ActivityIndex::new([&denied]).unwrap();
+        assert!(!context.matches_row(&denied, &denied_index));
 
-        let unscoped_allowed = StubRow {
+        let established = StubRow {
             key: context.actor.clone().unwrap(),
             statement: context.statement.clone(),
             unscoped_authority: true,
         };
-        assert!(!context.matches_row(&unscoped_allowed, false));
+        let established_index = super::super::ActivityIndex::new([&established]).unwrap();
+        assert!(context.matches_row(&established, &established_index));
+
+        let mut disqualified_peer = denied.clone();
+        disqualified_peer.key.request.as_mut().unwrap().id = "1".into();
+        let disqualified_index = super::super::ActivityIndex::new([&established, &disqualified_peer]).unwrap();
+        assert!(!context.matches_row(&established, &disqualified_index));
+
+        let empty_index = super::super::ActivityIndex::<StubRow>::new(std::iter::empty()).unwrap();
+        assert!(!context.matches_row(&established, &empty_index));
     }
 }
 

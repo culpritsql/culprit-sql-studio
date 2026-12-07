@@ -79,7 +79,7 @@ impl MysqlSessionContext {
     }
 
     pub fn key_has_established_generation(key: &ActivityKey) -> bool {
-        positive(&key.session.generation)
+        key.is_valid() && positive(&key.session.generation)
     }
 }
 impl culprit_protocol::activity::ActivitySession for MysqlSessionContext {

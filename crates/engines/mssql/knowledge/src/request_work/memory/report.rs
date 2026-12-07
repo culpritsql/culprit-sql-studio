@@ -607,14 +607,7 @@ mod tests {
             reason: None,
         };
         let obs = [&granted, &waiting];
-        let cases = qualified_participants(
-            &ctx,
-            &obs,
-            Some(&source),
-            |_| None,
-            culprit_protocol::activity::ActivityFrameParticipant::has_session_generation_authority,
-        )
-        .unwrap();
+        let cases = qualified_participants(&ctx, &obs, Some(&source), |_| None).unwrap();
         let presentation = render_participants(&ctx, &obs, cases, Some(&source), |_| false);
         assert_eq!(presentation.entries.len(), 2);
         assert_eq!(presentation.entries[0].observation_identity.id, "2");
@@ -701,11 +694,11 @@ mod tests {
         };
         for rejected in ["1900-01-01T00:00:00.0000000", "2020-01-01T11:50:00.000000Z"] {
             let obs = make_obs(rejected);
-            let cases = qualified_participants(&ctx, &[&obs], Some(&source), |_| None, |_| true).unwrap();
-            assert!(cases[0].qualified_request().is_none(), "must reject {rejected:?} despite caller claim");
+            let cases = qualified_participants(&ctx, &[&obs], Some(&source), |_| None).unwrap();
+            assert!(cases[0].qualified_request().is_none(), "must reject {rejected:?}");
         }
         let established = make_obs("2020-01-01T07:00:00.1533333");
-        let cases = qualified_participants(&ctx, &[&established], Some(&source), |_| None, |_| true).unwrap();
+        let cases = qualified_participants(&ctx, &[&established], Some(&source), |_| None).unwrap();
         assert!(cases[0].qualified_request().is_some());
     }
 }

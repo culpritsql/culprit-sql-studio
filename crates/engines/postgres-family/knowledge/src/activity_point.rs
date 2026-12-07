@@ -24,7 +24,7 @@ pub struct BackendSample {
 }
 
 pub fn key_has_established_generation(key: &ActivityKey) -> bool {
-    culprit_model::time::is_canonical_utc_instant(&key.session.generation)
+    key.is_valid() && culprit_model::time::is_canonical_utc_instant(&key.session.generation)
 }
 
 pub fn valid_backend(
