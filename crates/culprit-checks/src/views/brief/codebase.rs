@@ -6,6 +6,7 @@ use std::fmt::Write;
 
 use culprit_check_kit::statement_handle::{first_verb, names_table, write_targets_for_portable};
 use culprit_model::catalog::ForeignKey;
+use culprit_model::dialect::GrammarProfile;
 use culprit_model::finding::{
     AdviceDisposition, ApplicationAdvice, BriefRules, Category, Finding, FindingRole, FixActionKind, FixStatementClass,
     StatementQuote, SubjectKind, VerificationBasis,
@@ -35,7 +36,7 @@ pub(super) fn codebase<'a, P, C, V, W, T, Facts: PortableFacts>(
         statements.iter().copied().filter(|q| !culprit_model::sql::is_session_statement(&q.text)).collect();
     let reads_only =
         |statement: &str| input.owner.is_some_and(|owner| culprit_model::sql::reads_only_for_grammar(statement, owner));
-    let sql = FixSql::read(finding, input.all_rules, reads_only);
+    let sql = FixSql::read(finding, input.profile.grammar(), input.all_rules, reads_only);
     let waited = (!app.is_empty()).then(|| wait_investigation(input, finding, &app, &sql)).flatten();
     word_codebase(
         CodebaseInputs {
@@ -83,12 +84,8 @@ fn word_codebase<P, C, V, W, T, Facts: PortableFacts>(
     let CodebaseInputs { connection, workload, statements, app, sql, waited, owner_rules } = input;
     let once = !finding.inactive && !app.is_empty() && app.iter().all(|q| crate::refine::ran_once(q));
     if !finding.inactive && !finding.is_actionable() && !once {
-        let diagnostic = finding
-            .fix
-            .as_ref()
-            .and_then(|f| f.sql.as_deref())
-            .and_then(|raw| (owner_rules.diagnostic_session_notice)(raw))
-            .unwrap_or("");
+        let diagnostic =
+            sql.starts_diagnostic_session.then_some(owner_rules.diagnostic_session_notice).flatten().unwrap_or("");
         return format!(
             "{}: inspect the evidence and follow its verification guidance if the workload warrants it. This observation requests no immediate database change. Use `culprit scan {}` for a later comparison if needed, as *How to verify* describes.{diagnostic}",
             finding.actionability.label(),
@@ -614,6 +611,8 @@ pub struct FixSql {
     event_session: bool,
     /// A comment says how to stop the session.
     session_drop: bool,
+    /// A lexed statement starts a diagnostic event session (e.g. `CREATE EVENT SESSION`).
+    starts_diagnostic_session: bool,
     /// A statement that only reads (`sql::reads_only`): what the database keeps, or what an event session caught.
     reads: bool,
     /// Anything else: a query rewrite, a batch, an EXPLAIN of the statement.
@@ -633,6 +632,7 @@ impl FixSql {
         self.upkeep |= class.upkeep;
         self.plan_pin |= class.plan_pin;
         self.event_session |= class.event_session;
+        self.starts_diagnostic_session |= class.starts_diagnostic_session;
         self.schema |= class.schema;
         self.index |= class.index;
         self.creates_index |= class.creates_index;
@@ -641,25 +641,34 @@ impl FixSql {
 
     fn read<Facts: PortableFacts>(
         finding: &Finding<Facts>,
+        grammar: &GrammarProfile,
         rules: &[&BriefRules],
         reads_only: impl Fn(&str) -> bool,
     ) -> FixSql {
         let facts = finding.facts.portable();
         let sql = finding.fix.as_ref().and_then(|f| f.sql.as_deref()).unwrap_or_default();
-        let code: Vec<&str> = sql.lines().filter(|l| !l.trim_start().starts_with("--")).collect();
         let mut out = FixSql {
             in_the_application: facts.advice.application == ApplicationAdvice::Alternative,
             session_drop: facts.advice.diagnostic_cleanup,
             app_role: sql.contains("<app_role>"),
             ..FixSql::default()
         };
-        for statement in code.join("\n").split(';') {
-            let statement = rules.iter().fold(statement, |s, rule| (rule.unwrap_guarded_statement)(s));
-            let words: Vec<String> = statement
-                .split(|c: char| c.is_whitespace() || c == '(' || c == ',')
-                .filter(|w| !w.is_empty())
-                .map(str::to_ascii_uppercase)
-                .collect();
+        if sql.trim().is_empty() {
+            return out;
+        }
+        let Ok(spans) = crate::sql_lint::lex::try_split_statement_spans(sql, grammar) else {
+            out.other = true;
+            return out;
+        };
+        for span in spans {
+            let Ok(raw_tokens) = crate::sql_lint::lex::try_tokenize(&span.statement, grammar) else {
+                out.other = true;
+                continue;
+            };
+            let upper: Vec<String> = raw_tokens.iter().map(|token| token.to_ascii_uppercase()).collect();
+            let unwrapped = rules.iter().fold(upper.as_slice(), |tokens, rule| (rule.unwrap_guarded_tokens)(tokens));
+            let words: Vec<String> =
+                unwrapped.iter().filter(|token| !matches!(token.as_str(), "(" | ")" | "," | "=")).cloned().collect();
             let Some(first) = words.first().map(String::as_str) else { continue };
             out.fallback = facts.advice.application == ApplicationAdvice::Preferred;
             let word = |i: usize| words.get(i).map(String::as_str).unwrap_or_default();
@@ -672,7 +681,7 @@ impl FixSql {
                 out.schema = true;
                 out.index |= has("INDEX");
                 out.creates_index |= first == "CREATE" && has("INDEX");
-            } else if reads_only(statement) {
+            } else if reads_only(&span.statement) {
                 out.reads = true;
             } else {
                 match facts.fix_kind {

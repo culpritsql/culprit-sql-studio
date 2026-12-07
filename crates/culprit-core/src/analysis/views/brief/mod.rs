@@ -8,13 +8,6 @@ use crate::{CheckEngines, Finding, PlanNode, QueryRef, QueryStat, Report, Resolv
 use culprit_checks::views::brief::{self as portable, BriefInput};
 use culprit_model::Metric;
 
-/// Metrics that total a wait, by key: said to the second under an hour, matching their findings' titles and summaries.
-pub const TOTAL_WAIT_METRICS: &[&str] = &[
-    culprit_mssql_portable::TOTAL_WAIT_METRICS[0],
-    culprit_mssql_portable::TOTAL_WAIT_METRICS[1],
-    culprit_mysql_portable::TOTAL_WAIT_METRICS[0],
-];
-
 pub fn agent_brief_in(report: &ResolvedReport<'_>, finding: &Finding) -> crate::Result<String> {
     let snapshot = report.snapshot();
     let owner = snapshot.engine();
@@ -60,10 +53,15 @@ pub fn query_share(workload: &Workload, finding: &Finding, q: &QueryStat) -> f64
     portable::query_share(workload, &finding.base, q)
 }
 
+/// A finding's metric as its *Evidence* line says it, using the admitted roster's engine policies.
+pub fn metric_text_in(m: &Metric, policies: &culprit_check_kit::engine_policy::AnalysisPolicies) -> String {
+    let rules = policies.all_brief_rules();
+    portable::metric_text(m, &rules)
+}
+
 /// A finding's metric as its *Evidence* line says it, on every surface that lists one (the brief, the exports).
 pub fn metric_text(m: &Metric) -> String {
-    let rules = crate::engines::builtin_analysis_policies().all_brief_rules();
-    portable::metric_text(m, &rules)
+    metric_text_in(m, crate::engines::builtin_analysis_policies())
 }
 
 pub fn finding_step_in<'a>(

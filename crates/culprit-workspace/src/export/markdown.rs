@@ -4,9 +4,9 @@ use culprit_core::{Finding, Metric, Report, Verification, VerifyStatus, format, 
 use culprit_plans::export::markdown::{cell, code, fence, footer, notes_section, redaction_note, text};
 use std::fmt::Write;
 
-/// A finding's metric as the brief says it (`culprit_core::analysis::metric_text`): a total wait to the second, as its title.
-pub(crate) fn metric_text(m: &Metric) -> String {
-    culprit_core::analysis::metric_text(m)
+/// A finding's metric as the brief says it (`culprit_core::analysis::metric_text_in`): a total wait to the second, as its title.
+pub(crate) fn metric_text(m: &Metric, policies: &culprit_core::AnalysisPolicies) -> String {
+    culprit_core::analysis::metric_text_in(m, policies)
 }
 
 /// One finding in full for a digest (a chat thread, a ticket): the same pieces as [`finding_markdown`], always
@@ -66,7 +66,7 @@ fn detail(
             .metrics
             .iter()
             .take(6)
-            .map(|m| culprit_core::DigestMetric { label: m.label.clone(), value: metric_text(m) })
+            .map(|m| culprit_core::DigestMetric { label: m.label.clone(), value: metric_text(m, snapshot.policies()) })
             .collect(),
         queries,
         fix: f.fix,
@@ -133,7 +133,7 @@ fn finding_section(
     let _ = writeln!(out, "{}\n", text(&finding.summary));
     if !finding.metrics.is_empty() {
         for m in &finding.metrics {
-            let _ = writeln!(out, "- {}: **{}**", text(&m.label), text(&metric_text(m)));
+            let _ = writeln!(out, "- {}: **{}**", text(&m.label), text(&metric_text(m, export.snapshot.policies())));
         }
         let _ = writeln!(out);
     }
