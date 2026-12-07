@@ -1381,4 +1381,20 @@ mod relocated_predicate_tests {
         assert_eq!(alias, None);
         assert!(steps <= repeated_false_as.len(), "visited {steps} bytes for {} byte input", repeated_false_as.len());
     }
+
+    #[test]
+    fn column_operand_accepts_single_leading_redacted_qualifier_ellipsis() {
+        for accepted in [
+            "….[orders].[status]",
+            "….`status`",
+            "….[status]",
+            "….orders.status",
+            "….[orders].[status] AS [o].[status]",
+        ] {
+            assert!(is_column_operand(accepted), "expected redacted column operand acceptance for {accepted:?}");
+        }
+        for rejected in ["…", "….", "….….[status]", "….a..b", "….getdate()", "[orders].…"] {
+            assert!(!is_column_operand(rejected), "expected rejection for {rejected:?}");
+        }
+    }
 }
