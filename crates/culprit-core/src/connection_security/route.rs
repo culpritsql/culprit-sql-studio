@@ -5,13 +5,13 @@ use crate::{
     ResolvedConnection, Result, message, t,
 };
 
+pub(super) use culprit_protocol::connection::route_default;
 use culprit_protocol::connection::{
     effective_raw_mode, requires_verified_tls, resolve_ca_option, resolve_flag_option, resolve_single_option,
     unknown_raw_mode, validate_declared_options,
 };
 #[cfg(not(target_family = "wasm"))]
 use culprit_protocol::connection::{exclusive_ca_hint, resolve_raw_mode};
-pub(super) use culprit_protocol::connection::route_default;
 
 /// Describe the options and defaults for a route using the supplied TLS descriptor.
 pub fn describe_connection_security(

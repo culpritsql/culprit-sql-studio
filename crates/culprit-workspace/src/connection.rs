@@ -649,11 +649,7 @@ impl Connections<'_> {
     }
 
     /// Establish a target for a caller-admitted engine: driver installed -> profile supports auth kind.
-    fn establish_target_for_engine(
-        &self,
-        engine: ResolvedEngine,
-        auth: &AuthKind,
-    ) -> Result<EstablishedTarget> {
+    fn establish_target_for_engine(&self, engine: ResolvedEngine, auth: &AuthKind) -> Result<EstablishedTarget> {
         let registration = self.registration_in(engine)?;
         self.validate_supported_auth(engine, auth)?;
         Ok(EstablishedTarget { engine, registration })
@@ -705,10 +701,7 @@ impl Connections<'_> {
 
     fn validate_token_provider(&self, name: Option<&str>, _target: &EstablishedTarget, auth: &AuthKind) -> Result<()> {
         if auth.uses_token_provider() {
-            if let Some(registered) = name
-                .and_then(|name| self.connection_tokens.get(name))
-                .or(self.database_tokens)
-            {
+            if let Some(registered) = name.and_then(|name| self.connection_tokens.get(name)).or(self.database_tokens) {
                 if registered.auth_kind() != *auth {
                     return Err(Error::invalid(t!("engine.credentials.invalid_profile")));
                 }
@@ -921,7 +914,12 @@ impl Connections<'_> {
     /// Connections other tools on this machine keep (all tools when `source` is `None`), marked with the saved connection that
     /// already points at the same database. Reads metadata only; never passwords.
     pub(crate) fn import_candidates(&self, source: Option<ImportSource>) -> Result<Vec<ImportCandidate>> {
-        Ok(self.prepared_import_candidates(source)?.candidates.into_iter().map(import::PreparedImport::into_candidate).collect())
+        Ok(self
+            .prepared_import_candidates(source)?
+            .candidates
+            .into_iter()
+            .map(import::PreparedImport::into_candidate)
+            .collect())
     }
 
     pub(crate) fn prepared_import_candidates(
@@ -1602,16 +1600,15 @@ impl Connections<'_> {
             username: spec.user.as_deref(),
             region: spec.option("region"),
         };
-        let credential = if let Some(registered) =
-            name.and_then(|name| self.connection_tokens.get(name)).or(self.database_tokens)
-        {
-            if registered.auth_kind() != spec.auth {
-                return Err(Error::invalid(t!("engine.credentials.invalid_profile")));
-            }
-            registered.provider().database_token(request).await?
-        } else {
-            self.authentication.credential_in(ResolvedConnection::open(spec, owner)?, self.secrets).await?
-        };
+        let credential =
+            if let Some(registered) = name.and_then(|name| self.connection_tokens.get(name)).or(self.database_tokens) {
+                if registered.auth_kind() != spec.auth {
+                    return Err(Error::invalid(t!("engine.credentials.invalid_profile")));
+                }
+                registered.provider().database_token(request).await?
+            } else {
+                self.authentication.credential_in(ResolvedConnection::open(spec, owner)?, self.secrets).await?
+            };
         if spec.user.as_deref().is_none_or(str::is_empty) {
             spec.user = credential.username;
         }

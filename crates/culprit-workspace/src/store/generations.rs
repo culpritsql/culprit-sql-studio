@@ -173,9 +173,7 @@ impl Generations {
             }
         }
         let mut bytes = Vec::new();
-        file.take(MAX_GENERATIONS_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|error| io_error(&self.records, error))?;
+        file.take(MAX_GENERATIONS_BYTES + 1).read_to_end(&mut bytes).map_err(|error| io_error(&self.records, error))?;
         if bytes.len() as u64 > MAX_GENERATIONS_BYTES {
             return Err(io_error(&self.records, io::ErrorKind::InvalidData.into()));
         }

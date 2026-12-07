@@ -691,11 +691,9 @@ mod tests {
 
     #[test]
     fn open_refuses_undeclared_options_without_echoing_values() {
-        for (key, canary) in [
-            ("sslmode", "CANARY_SQLITE_SSL"),
-            ("cipher", "CANARY_SQLITE_CIPHER"),
-            ("key", "CANARY_SQLITE_SECRET_KEY"),
-        ] {
+        for (key, canary) in
+            [("sslmode", "CANARY_SQLITE_SSL"), ("cipher", "CANARY_SQLITE_CIPHER"), ("key", "CANARY_SQLITE_SECRET_KEY")]
+        {
             let mut spec = ConnectionSpec {
                 engine: Some(ID),
                 database: Some("/tmp/culprit-r43b-h10.sqlite3".into()),

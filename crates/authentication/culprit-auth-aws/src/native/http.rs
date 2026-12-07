@@ -244,7 +244,10 @@ mod tests {
                 .body(ureq::Body::builder().data(b"private-metadata-canary".to_vec()))
                 .unwrap();
             let error = reply(Ok(response), MAX_REPLY_BYTES, unavailable).unwrap_err();
-        assert_eq!(error.diagnostic().unwrap().class, Some(FailureClass::Http(HttpFailure::Throttled { retry_after_seconds: Some(23) })));
+            assert_eq!(
+                error.diagnostic().unwrap().class,
+                Some(FailureClass::Http(HttpFailure::Throttled { retry_after_seconds: Some(23) }))
+            );
             assert!(!format!("{error:?}").contains("canary"));
         }
     }

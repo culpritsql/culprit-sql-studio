@@ -853,9 +853,7 @@ fn route_apply_uses_exact_declared_aliases_and_errors_name_option_without_leakin
         ("applicationIntent".into(), "ReadOnly".into()),
     ]);
     let mssql_owner = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL);
-    ConnectionSecurity { mode: Some("true".into()), ..Default::default() }
-        .apply_in(&mut mssql, mssql_owner)
-        .unwrap();
+    ConnectionSecurity { mode: Some("true".into()), ..Default::default() }.apply_in(&mut mssql, mssql_owner).unwrap();
     assert_eq!(
         mssql.options,
         BTreeMap::from([("encrypt".into(), "true".into()), ("applicationIntent".into(), "ReadOnly".into())]),
@@ -877,9 +875,7 @@ fn route_apply_uses_exact_declared_aliases_and_errors_name_option_without_leakin
         ("region".into(), "eu-west-1".into()),
     ]);
     let pg_owner = crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES);
-    ConnectionSecurity { mode: Some("verify-full".into()), ..Default::default() }
-        .apply_in(&mut pg, pg_owner)
-        .unwrap();
+    ConnectionSecurity { mode: Some("verify-full".into()), ..Default::default() }.apply_in(&mut pg, pg_owner).unwrap();
     assert_eq!(
         pg.options,
         BTreeMap::from([("sslmode".into(), "verify-full".into()), ("region".into(), "eu-west-1".into())]),
@@ -955,10 +951,7 @@ fn route_apply_uses_exact_declared_aliases_and_errors_name_option_without_leakin
             "{engine}: error must name `{expected_option}`, got: {serialized}"
         );
         for canary in canaries {
-            assert!(
-                !serialized.contains(canary),
-                "{engine}: error must never echo `{canary}`, got: {serialized}"
-            );
+            assert!(!serialized.contains(canary), "{engine}: error must never echo `{canary}`, got: {serialized}");
         }
     }
 }
@@ -995,7 +988,10 @@ fn option_map_refuses_undeclared_foreign_and_ignored_driver_keys_across_all_engi
         let admitted = crate::test_support::connection(&roster, &s);
 
         for (surface, err) in [
-            ("validate_security", admitted.validate_security().expect_err(&format!("{engine} validate_security {key}"))),
+            (
+                "validate_security",
+                admitted.validate_security().expect_err(&format!("{engine} validate_security {key}")),
+            ),
             (
                 "connection_security",
                 admitted.connection_security().expect_err(&format!("{engine} connection_security {key}")),
@@ -1108,12 +1104,9 @@ fn describe_and_review_enforce_strict_booleans_raw_modes_and_refuse_empty_option
     // Single unrecognized mode is refused in ConnectionReview (never falls back to Default).
     let mut bogus_mode = spec(crate::engine_ids::POSTGRES);
     bogus_mode.options.insert("sslmode".into(), "CANARY_BOGUS_MODE".into());
-    let err = super::ConnectionReview::from_preview_in(
-        crate::test_support::connection(&roster, &bogus_mode),
-        false,
-        false,
-    )
-    .expect_err("unrecognized mode must be refused in ConnectionReview");
+    let err =
+        super::ConnectionReview::from_preview_in(crate::test_support::connection(&roster, &bogus_mode), false, false)
+            .expect_err("unrecognized mode must be refused in ConnectionReview");
     assert_eq!(err.code, crate::ErrorCode::InvalidInput);
     assert!(!serde_json::to_string(&err).unwrap().contains("CANARY_BOGUS_MODE"));
 
@@ -1263,13 +1256,7 @@ fn auth_option_support_flags_duplicate_option_conflicts_safe_key_bounds_and_revi
             "culprit_endpoints",
             vec!["CANARY_SITE_A", "CANARY_SITE_B"],
         ),
-        (
-            "pg-empty-entra-tenant",
-            crate::engine_ids::POSTGRES,
-            vec![("entra-tenant", "   ")],
-            "entra-tenant",
-            vec![],
-        ),
+        ("pg-empty-entra-tenant", crate::engine_ids::POSTGRES, vec![("entra-tenant", "   ")], "entra-tenant", vec![]),
     ] {
         let mut s = spec(engine.clone());
         for (k, v) in pairs {
@@ -1345,12 +1332,9 @@ fn review_resolves_spaced_application_intent_alias_and_refuses_blank_connection_
     for (key, value) in [("application intent", "ReadOnly"), ("Application Intent", " ReadOnly ")] {
         let mut s = spec(crate::engine_ids::MSSQL);
         s.options.insert(key.into(), value.into());
-        let review = super::ConnectionReview::from_preview_in(
-            crate::test_support::connection(&roster, &s),
-            false,
-            false,
-        )
-        .expect("declared spaced application-intent alias must be accepted");
+        let review =
+            super::ConnectionReview::from_preview_in(crate::test_support::connection(&roster, &s), false, false)
+                .expect("declared spaced application-intent alias must be accepted");
         assert_eq!(
             review.application_intent.as_deref(),
             Some("ReadOnly"),
@@ -1368,9 +1352,7 @@ fn review_resolves_spaced_application_intent_alias_and_refuses_blank_connection_
         let mut s = spec(engine.clone());
         s.options.insert(key.into(), blank.into());
         let admitted = crate::test_support::connection(&roster, &s);
-        let val_err = admitted
-            .validate_security()
-            .expect_err(&format!("{engine} must refuse blank `{key}`"));
+        let val_err = admitted.validate_security().expect_err(&format!("{engine} must refuse blank `{key}`"));
         assert_eq!(val_err.code, crate::ErrorCode::InvalidInput, "{engine} {key}");
         let rev_err = super::ConnectionReview::from_preview_in(admitted, false, false)
             .expect_err(&format!("{engine} ConnectionReview must refuse blank `{key}`"));

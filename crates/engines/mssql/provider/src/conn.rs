@@ -92,10 +92,7 @@ pub(crate) fn build_config(spec: &ConnectionSpec) -> Result<Config> {
     build_config_in(spec, standalone_owner()).map(|(config, _, _)| config)
 }
 
-pub(crate) fn build_config_in(
-    spec: &ConnectionSpec,
-    engine: ResolvedEngine,
-) -> Result<(Config, u16, RedirectPolicy)> {
+pub(crate) fn build_config_in(spec: &ConnectionSpec, engine: ResolvedEngine) -> Result<(Config, u16, RedirectPolicy)> {
     spec.check_transport()?;
     if spec.host.trim().is_empty() {
         return Err(Error::invalid(t!("provider.mssql.connect.host_required")));
@@ -293,9 +290,7 @@ fn build_routed_config(config: &Config, host: &str, port: u16, policy: RedirectP
         culprit_mssql_portable::redirect::RedirectDecision::InvalidPort => Err(redirect_invalid_port()),
         culprit_mssql_portable::redirect::RedirectDecision::InvalidTarget => Err(redirect_invalid_target()),
         culprit_mssql_portable::redirect::RedirectDecision::CloudOutsideOrigin => Err(redirect_refused()),
-        culprit_mssql_portable::redirect::RedirectDecision::RequiresReadOnlyIntent => {
-            Err(redirect_requires_readonly())
-        }
+        culprit_mssql_portable::redirect::RedirectDecision::RequiresReadOnlyIntent => Err(redirect_requires_readonly()),
     }
 }
 
@@ -1192,14 +1187,8 @@ mod tests {
         // 2. Second hop is refused without dialing a third endpoint and without leaking host text.
         let mut seen = Vec::new();
         let mut replies: VecDeque<tiberius::Result<&str>> = VecDeque::from([
-            Err(tiberius::error::Error::Routing {
-                host: "hop1.worker.database.windows.net".into(),
-                port: 11001,
-            }),
-            Err(tiberius::error::Error::Routing {
-                host: "hop2.worker.database.windows.net".into(),
-                port: 11002,
-            }),
+            Err(tiberius::error::Error::Routing { host: "hop1.worker.database.windows.net".into(), port: 11001 }),
+            Err(tiberius::error::Error::Routing { host: "hop2.worker.database.windows.net".into(), port: 11002 }),
         ]);
         let mut state = (&mut seen, &mut replies);
         let err = connect_with_one_redirect(
@@ -1225,12 +1214,10 @@ mod tests {
 
         // 3. Port 0 redirect is refused before dialing a second time.
         let mut seen = Vec::new();
-        let mut replies: VecDeque<tiberius::Result<&str>> = VecDeque::from([
-            Err(tiberius::error::Error::Routing {
-                host: "hop0.worker.database.windows.net".into(),
-                port: 0,
-            }),
-        ]);
+        let mut replies: VecDeque<tiberius::Result<&str>> = VecDeque::from([Err(tiberius::error::Error::Routing {
+            host: "hop0.worker.database.windows.net".into(),
+            port: 0,
+        })]);
         let mut state = (&mut seen, &mut replies);
         let err = connect_with_one_redirect(
             &azure_cfg,
@@ -1262,26 +1249,18 @@ mod tests {
             let (cfg, _, policy) = build_config_in(&onprem, standalone_owner()).unwrap();
             assert!(!policy.read_only_intent, "{intent:?}");
             let mut seen = Vec::new();
-            let mut replies: VecDeque<tiberius::Result<&str>> = VecDeque::from([
-                Err(tiberius::error::Error::Routing { host: "sql02.corp.local".into(), port: 1433 }),
-            ]);
+            let mut replies: VecDeque<tiberius::Result<&str>> =
+                VecDeque::from([Err(tiberius::error::Error::Routing { host: "sql02.corp.local".into(), port: 1433 })]);
             let mut state = (&mut seen, &mut replies);
-            let err = connect_with_one_redirect(
-                &cfg,
-                None,
-                policy,
-                None,
-                None,
-                &mut state,
-                |cfg, _, (seen, replies)| {
+            let err =
+                connect_with_one_redirect(&cfg, None, policy, None, None, &mut state, |cfg, _, (seen, replies)| {
                     seen.push(cfg.get_addr());
                     let reply = replies.pop_front().expect("refused redirect must not dial");
                     Box::pin(async move { Ok(reply) })
-                },
-            )
-            .await
-            .err()
-            .expect("non-ReadOnly redirect must be refused");
+                })
+                .await
+                .err()
+                .expect("non-ReadOnly redirect must be refused");
             assert_eq!(seen.len(), 1, "{intent:?}");
             assert_eq!(err.message, t!("provider.mssql.connect.redirect_requires_readonly"), "{intent:?}");
             assert_no_host_leak(&err, "sql02.corp.local");
@@ -1304,21 +1283,14 @@ mod tests {
             Ok("ro-connected"),
         ]);
         let mut state = (&mut seen, &mut replies);
-        let (connected, _) = connect_with_one_redirect(
-            &cfg,
-            None,
-            policy,
-            None,
-            None,
-            &mut state,
-            |cfg, _, (seen, replies)| {
+        let (connected, _) =
+            connect_with_one_redirect(&cfg, None, policy, None, None, &mut state, |cfg, _, (seen, replies)| {
                 seen.push((cfg.get_addr(), format!("{cfg:?}")));
                 let reply = replies.pop_front().expect("unexpected extra dial");
                 Box::pin(async move { Ok(reply) })
-            },
-        )
-        .await
-        .unwrap();
+            })
+            .await
+            .unwrap();
         assert_eq!(connected, "ro-connected");
         assert_eq!(seen.len(), 2);
         assert_eq!(seen[1].0, "sql02.corp.local:1434");
@@ -1368,26 +1340,18 @@ mod tests {
             "sql02.corp.local.",
         ] {
             let mut seen = Vec::new();
-            let mut replies: VecDeque<tiberius::Result<&str>> = VecDeque::from([
-                Err(tiberius::error::Error::Routing { host: forbidden.into(), port: 1434 }),
-            ]);
+            let mut replies: VecDeque<tiberius::Result<&str>> =
+                VecDeque::from([Err(tiberius::error::Error::Routing { host: forbidden.into(), port: 1434 })]);
             let mut state = (&mut seen, &mut replies);
-            let err = connect_with_one_redirect(
-                &cfg,
-                None,
-                policy,
-                None,
-                None,
-                &mut state,
-                |cfg, _, (seen, replies)| {
+            let err =
+                connect_with_one_redirect(&cfg, None, policy, None, None, &mut state, |cfg, _, (seen, replies)| {
                     seen.push(cfg.get_addr());
                     let reply = replies.pop_front().expect("forbidden redirect must never dial");
                     Box::pin(async move { Ok(reply) })
-                },
-            )
-            .await
-            .err()
-            .unwrap_or_else(|| panic!("direct ReadOnly redirect to {forbidden} must be refused"));
+                })
+                .await
+                .err()
+                .unwrap_or_else(|| panic!("direct ReadOnly redirect to {forbidden} must be refused"));
             assert_eq!(seen.len(), 1, "{forbidden}: must refuse before second dial");
             assert_eq!(err.message, t!("provider.mssql.connect.redirect_invalid_target"), "{forbidden}");
             assert!(!err.message.contains(forbidden), "{forbidden}: leaked in message");
@@ -1406,21 +1370,14 @@ mod tests {
             Ok("ipv6-ro-connected"),
         ]);
         let mut state = (&mut seen, &mut replies);
-        let (connected, _) = connect_with_one_redirect(
-            &cfg,
-            None,
-            policy,
-            None,
-            None,
-            &mut state,
-            |cfg, _, (seen, replies)| {
+        let (connected, _) =
+            connect_with_one_redirect(&cfg, None, policy, None, None, &mut state, |cfg, _, (seen, replies)| {
                 seen.push((cfg.get_addr(), format!("{cfg:?}")));
                 let reply = replies.pop_front().expect("unexpected extra dial");
                 Box::pin(async move { Ok(reply) })
-            },
-        )
-        .await
-        .unwrap();
+            })
+            .await
+            .unwrap();
         assert_eq!(connected, "ipv6-ro-connected");
         assert_eq!(seen.len(), 2);
         assert_eq!(seen[1].1, format!("{expected_ipv6_cfg:?}"));

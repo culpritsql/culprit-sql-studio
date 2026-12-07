@@ -440,10 +440,14 @@ impl Out {
             if !c.options_not_imported.is_empty() || c.unnamed_options_not_imported > 0 {
                 let mut parts: Vec<String> = c.options_not_imported.clone();
                 if c.unnamed_options_not_imported > 0 {
-                    parts.push(t!("cli.import.options_not_imported_more", count = c.unnamed_options_not_imported as i64));
+                    parts.push(t!(
+                        "cli.import.options_not_imported_more",
+                        count = c.unnamed_options_not_imported as i64
+                    ));
                 }
                 let list = parts.join(", ");
-                let _ = writeln!(out, "    {}", self.paint(DIM, &t!("cli.import.options_not_imported", options = list)));
+                let _ =
+                    writeln!(out, "    {}", self.paint(DIM, &t!("cli.import.options_not_imported", options = list)));
             }
         }
         for notice in skipped {

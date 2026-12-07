@@ -405,11 +405,8 @@ impl ArchiveWebApp {
 
     fn serve_static(&self, path: &str) -> HttpResponse {
         const MAX_STATIC_ASSET_BYTES: u64 = 16 * 1024 * 1024;
-        let not_found = || HttpResponse {
-            status: 404,
-            content_type: "text/plain; charset=utf-8",
-            body: b"Not Found".to_vec(),
-        };
+        let not_found =
+            || HttpResponse { status: 404, content_type: "text/plain; charset=utf-8", body: b"Not Found".to_vec() };
         let Some(root) = &self.ui_dist else {
             return HttpResponse {
                 status: 404,

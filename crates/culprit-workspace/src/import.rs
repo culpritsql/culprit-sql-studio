@@ -108,11 +108,7 @@ impl SkippedImport {
                 culprit_core::t!("engine.import.skipped.unsupported_auth_provider", name = &alias)
             }
             ImportSkipReason::UnsupportedEngineAuth { auth } => {
-                culprit_core::t!(
-                    "engine.import.skipped.unsupported_engine_auth",
-                    name = &alias,
-                    auth = auth.as_str()
-                )
+                culprit_core::t!("engine.import.skipped.unsupported_engine_auth", name = &alias, auth = auth.as_str())
             }
         };
         Self { alias, origin, source, file: file.to_string(), engine, reason, message }
@@ -268,10 +264,7 @@ pub(crate) fn scan_prepared_in(source: Option<ImportSource>, roster: &Roster) ->
         }
     }
     dedupe(&mut out);
-    PreparedImportScan {
-        candidates: out.into_iter().filter_map(|row| row.finish().ok()).collect(),
-        skipped,
-    }
+    PreparedImportScan { candidates: out.into_iter().filter_map(|row| row.finish().ok()).collect(), skipped }
 }
 
 /// Read one tool's file. `source` picks the format; `None` guesses it from the file name and contents.
@@ -451,13 +444,7 @@ fn parse_dbeaver_auth(raw: &str) -> ExternalAuth {
         | "activedirectoryinteractive"
         | "activedirectorydefault"
         | "activedirectorymanagedidentity" => ExternalAuth::Kind(AuthKind::ENTRA),
-        "aws-iam"
-        | "aws_iam"
-        | "awsiam"
-        | "rds-iam"
-        | "rds_iam"
-        | "aws_rds_iam"
-        | "postgresql_aws_iam"
+        "aws-iam" | "aws_iam" | "awsiam" | "rds-iam" | "rds_iam" | "aws_rds_iam" | "postgresql_aws_iam"
         | "mysql_aws_iam" => ExternalAuth::Kind(AuthKind::AWS_IAM),
         _ => ExternalAuth::Unsupported(known_unsupported_external_auth(raw)),
     }
@@ -513,12 +500,7 @@ fn resolve_import_auth(
     Ok(auth)
 }
 
-fn parse_vscode_settings(
-    source: ImportSource,
-    text: &str,
-    file: &str,
-    roster: &Roster,
-) -> Result<ParsedCandidates> {
+fn parse_vscode_settings(source: ImportSource, text: &str, file: &str, roster: &Roster) -> Result<ParsedCandidates> {
     let settings: Json = serde_json::from_str(&strip_jsonc(text)).map_err(|e| invalid_json(file, &e))?;
     let mut out = Vec::new();
     let mut skipped = Vec::new();
@@ -685,16 +667,7 @@ fn ads_profile(
         }
     };
     spec.auth = auth;
-    candidate(
-        source,
-        file,
-        origin,
-        spec,
-        None,
-        tls,
-        (options_not_imported, unnamed_options_not_imported),
-        roster,
-    )
+    candidate(source, file, origin, spec, None, tls, (options_not_imported, unnamed_options_not_imported), roster)
 }
 
 /// `tcp:host,1433`, `host,1433` or `host\instance` (named instances need their port).
@@ -1285,9 +1258,7 @@ fn dedupe(list: &mut Vec<SourceCandidate>) {
                     .row
                     .options
                     .keys()
-                    .filter(|key| {
-                        k.row.options_not_imported.iter().any(|existing| existing.eq_ignore_ascii_case(key))
-                    })
+                    .filter(|key| k.row.options_not_imported.iter().any(|existing| existing.eq_ignore_ascii_case(key)))
                     .cloned()
                     .collect();
                 for key in conflicted_keys.into_iter().chain(dropped_from_existing) {
@@ -1408,9 +1379,7 @@ fn to_stored_in(c: &ImportCandidate, admitted: ResolvedEngine) -> Result<(store:
     if admitted.id() != c.engine {
         return Err(culprit_core::EngineRefusal::InvalidSource.into());
     }
-    admitted
-        .spec()
-        .require_auth_kind(c.auth.as_str(), &culprit_core::t!("engine.credentials.auth_unavailable"))?;
+    admitted.spec().require_auth_kind(c.auth.as_str(), &culprit_core::t!("engine.credentials.auth_unavailable"))?;
     let auth = match c.auth.as_str() {
         "entra" if !import_entra_host_allowed(admitted, host) => {
             return Err(Error::invalid(culprit_core::t!("engine.import.entra_refused", alias = &c.alias, host = host)));
@@ -1967,7 +1936,8 @@ mod tests {
             {"providerName":"MSSQL","options":{"connectionString":"Server=shop.database.windows.net;Database=shop;Authentication=ActiveDirectoryIntegrated","connectionName":"ads-adi-cs"}},
             {"providerName":"MSSQL","options":{"connectionString":"Server=shop.database.windows.net;Database=shop;Authentication=CANARY_HOSTILE_CS","connectionName":"ads-hostile-cs"}}
         ]}"#;
-        let cs_parsed = super::parse_vscode_settings(ImportSource::Ads, ads_connstr_auth, "settings.json", roster).unwrap();
+        let cs_parsed =
+            super::parse_vscode_settings(ImportSource::Ads, ads_connstr_auth, "settings.json", roster).unwrap();
         let cs_rows = finish(cs_parsed.candidates).unwrap();
         assert_eq!(cs_rows.len(), 1, "only valid Authentication= survives: {cs_rows:?}");
         assert_eq!(cs_rows[0].alias, "ads-entra-cs");
@@ -2064,10 +2034,7 @@ mod tests {
             "Integrated + SqlPassword must report conflict or unsupported provider: {int_vs_sql:?}"
         );
         let pg_int = parsed.skipped.iter().find(|s| s.alias == "pg-integrated").unwrap();
-        assert_eq!(
-            pg_int.reason,
-            ImportSkipReason::UnsupportedAuthProvider { provider: Some("Integrated".into()) }
-        );
+        assert_eq!(pg_int.reason, ImportSkipReason::UnsupportedAuthProvider { provider: Some("Integrated".into()) });
         for alias in ["non-azure-entra-url", "non-azure-entra-struct"] {
             let notice = parsed
                 .skipped

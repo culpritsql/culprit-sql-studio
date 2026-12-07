@@ -126,22 +126,14 @@ impl ImportOptionClassifier {
                 return;
             }
             if profile.is_ignored_connection_option(key) {
-                record_not_imported_option(
-                    key,
-                    &mut self.options_not_imported,
-                    &mut self.unnamed_options_not_imported,
-                );
+                record_not_imported_option(key, &mut self.options_not_imported, &mut self.unnamed_options_not_imported);
                 return;
             }
         }
         // Credentials (user/password) are never stored, echoed, or surfaced; only safe key names
         // (<= 64 printable ASCII identifier chars) are carried, others counted.
         if !is_url_credential_key(key) {
-            record_not_imported_option(
-                key,
-                &mut self.options_not_imported,
-                &mut self.unnamed_options_not_imported,
-            );
+            record_not_imported_option(key, &mut self.options_not_imported, &mut self.unnamed_options_not_imported);
         }
     }
 
@@ -167,11 +159,7 @@ impl ImportOptionClassifier {
             return;
         }
         if !is_url_credential_key(key) {
-            record_not_imported_option(
-                key,
-                &mut self.options_not_imported,
-                &mut self.unnamed_options_not_imported,
-            );
+            record_not_imported_option(key, &mut self.options_not_imported, &mut self.unnamed_options_not_imported);
         }
     }
 
@@ -261,11 +249,7 @@ pub fn parse_with_roster(input: &str, roster: &Roster) -> Result<ConnectionSpec>
 /// deciding the final engine before `roster.require` and option classification. An explicit URL scheme that disagrees
 /// with `picked` (other than the YugabyteDB/PostgreSQL pair) is returned as `ImportUrlParse::ConflictingEngine`.
 /// `import::tls::SourceTls` inspects the raw source properties independently for TLS settings.
-pub(crate) fn parse_for_import_as(
-    input: &str,
-    picked: Option<EngineId>,
-    roster: &Roster,
-) -> Result<ImportUrlParse> {
+pub(crate) fn parse_for_import_as(input: &str, picked: Option<EngineId>, roster: &Roster) -> Result<ImportUrlParse> {
     let ParsedInput { syntax, spec } = read(input);
     let file_choice = picked.as_ref().and_then(|id| file_connections().find(|(owner, _)| *owner == id));
     let mut draft = match (spec, file_choice) {
@@ -279,8 +263,7 @@ pub(crate) fn parse_for_import_as(
     };
     let trimmed = input.trim();
     let explicit_url_scheme = syntax == ConnectionSyntax::Explicit
-        && (trimmed.contains("://")
-            || file_connections().any(|(_, file)| (file.prefixed_path)(trimmed).is_some()));
+        && (trimmed.contains("://") || file_connections().any(|(_, file)| (file.prefixed_path)(trimmed).is_some()));
     let final_engine = match (picked, draft.spec.engine.clone()) {
         (Some(picked_engine), Some(url_engine)) if explicit_url_scheme => {
             if picked_engine == url_engine {
@@ -980,9 +963,7 @@ fn security_values_agree(
         SecuritySlot::Authentication => parse_auth_selector(profile, existing)
             .zip(parse_auth_selector(profile, value))
             .is_some_and(|((left_mode, _), (right_mode, _))| left_mode == right_mode),
-        SecuritySlot::Hostname => {
-            !existing.trim().is_empty() && existing.trim().eq_ignore_ascii_case(value.trim())
-        }
+        SecuritySlot::Hostname => !existing.trim().is_empty() && existing.trim().eq_ignore_ascii_case(value.trim()),
         SecuritySlot::Mode => {
             if existing.trim().is_empty() || value.trim().is_empty() {
                 return false;
@@ -1685,7 +1666,9 @@ mod tests {
             if let Some(hint_source) = err.hint_source() {
                 collect_message_arg_values(&hint_source, &mut fields);
             }
-            for forbidden in ["/good.pem", "/evil.pem", "/Good.pem", "good.example", "evil.example", "invalid", "maybe", "bogus"] {
+            for forbidden in
+                ["/good.pem", "/evil.pem", "/Good.pem", "good.example", "evil.example", "invalid", "maybe", "bogus"]
+            {
                 assert!(
                     !fields.iter().any(|field| field.contains(forbidden)),
                     "{input}: error leaked `{forbidden}` in {fields:?}"
@@ -1988,10 +1971,7 @@ mod tests {
         ];
         for (file, source) in [("connstr.rs", connstr_prod.as_str()), ("route.rs", route_prod.as_str())] {
             for literal in forbidden_literals {
-                assert!(
-                    !source.contains(literal),
-                    "{file} must not hardcode TLS option literal {literal}"
-                );
+                assert!(!source.contains(literal), "{file} must not hardcode TLS option literal {literal}");
             }
         }
 
@@ -2015,7 +1995,8 @@ mod tests {
                         owner.id()
                     );
                     assert!(
-                        !profile.is_ignored_connection_option(spelling) && !profile.is_ignored_connection_option(&compact),
+                        !profile.is_ignored_connection_option(spelling)
+                            && !profile.is_ignored_connection_option(&compact),
                         "{:?} must not list security option `{spelling}` in ignored_connection_options",
                         owner.id()
                     );
@@ -2153,12 +2134,7 @@ mod tests {
                 "culprit_aggregate_freshness",
                 "CANARY_YB_FRESH",
             ),
-            (
-                "mysql-use-ssl",
-                "mysql://u@db.example:3306/shop?useSSL=CANARY_MY_USESSL",
-                "useSSL",
-                "CANARY_MY_USESSL",
-            ),
+            ("mysql-use-ssl", "mysql://u@db.example:3306/shop?useSSL=CANARY_MY_USESSL", "useSSL", "CANARY_MY_USESSL"),
             (
                 "mysql-sslcert",
                 "mysql://u@db.example:3306/shop?sslCert=/secret/CANARY_MY_CERT.pem",
@@ -2262,11 +2238,7 @@ mod tests {
             ("mssql-dup-empty-ca", "Server=db.example;TrustServerCertificateCA=;trustServerCertificateCA=", vec![]),
             ("ch-dup-empty-ca", "clickhouse://u@db.example/analytics?sslrootcert=&sslca=", vec![]),
             ("mssql-empty-hostname", "Server=db.example;HostNameInCertificate=", vec![]),
-            (
-                "mssql-dup-empty-hostname",
-                "Server=db.example;HostNameInCertificate=   ;hostNameInCertificate=",
-                vec![],
-            ),
+            ("mssql-dup-empty-hostname", "Server=db.example;HostNameInCertificate=   ;hostNameInCertificate=", vec![]),
             ("mssql-empty-auth", "Server=db.example;Authentication=", vec![]),
             ("mssql-bogus-auth", "Server=db.example;Authentication=CANARY_AUTH_BOGUS", vec!["CANARY_AUTH_BOGUS"]),
             ("mssql-kerberos-auth", "Server=db.example;Authentication=CANARY_KERBEROS", vec!["CANARY_KERBEROS"]),
@@ -2306,9 +2278,8 @@ mod tests {
                 vec!["CANARY_A", "CANARY_B"],
             ),
         ] {
-            let err = parse_as_in(input, None, &roster)
-                .err()
-                .unwrap_or_else(|| panic!("{label}: must refuse `{input}`"));
+            let err =
+                parse_as_in(input, None, &roster).err().unwrap_or_else(|| panic!("{label}: must refuse `{input}`"));
             assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput, "{label}");
             let serialized = serde_json::to_string(&err).unwrap();
             for canary in canaries {
@@ -2317,9 +2288,8 @@ mod tests {
         }
 
         // Valid Authentication=SqlPassword resolves explicitly to PASSWORD; valid Active Directory Default to ENTRA.
-        let sql_pw = parse_as_in("Server=db.example;Authentication=SqlPassword;User ID=reader", None, &roster)
-            .unwrap()
-            .0;
+        let sql_pw =
+            parse_as_in("Server=db.example;Authentication=SqlPassword;User ID=reader", None, &roster).unwrap().0;
         assert_eq!(sql_pw.auth, AuthKind::PASSWORD);
 
         // R43a-H8: Strip only #[cfg(test)] items (never truncating at line 210's helper function),
@@ -2377,10 +2347,7 @@ mod tests {
         ];
         for (file, source) in [("connstr.rs", connstr_prod.as_str()), ("route.rs", route_prod.as_str())] {
             for literal in forbidden {
-                assert!(
-                    !source.contains(literal),
-                    "{file} production code must not hardcode literal {literal}"
-                );
+                assert!(!source.contains(literal), "{file} production code must not hardcode literal {literal}");
             }
         }
     }
@@ -2493,12 +2460,7 @@ mod credential_boundaries {
                 "Authentication",
                 "CANARY_MY_AD",
             ),
-            (
-                "yb-region",
-                "yugabyte://u@db.example:5433/shop?region=CANARY_YB_REG",
-                "region",
-                "CANARY_YB_REG",
-            ),
+            ("yb-region", "yugabyte://u@db.example:5433/shop?region=CANARY_YB_REG", "region", "CANARY_YB_REG"),
             (
                 "yb-entra-tenant",
                 "yugabyte://u@db.example:5433/shop?entra-tenant=CANARY_YB_TENANT",
@@ -2518,12 +2480,7 @@ mod credential_boundaries {
                 "sslmode",
                 "CANARY_SQLITE_CIPHER",
             ),
-            (
-                "sqlite-uri-unknown",
-                "sqlite:///tmp/app.db?unknown=CANARY_SQLITE_OPT",
-                "unknown",
-                "CANARY_SQLITE_OPT",
-            ),
+            ("sqlite-uri-unknown", "sqlite:///tmp/app.db?unknown=CANARY_SQLITE_OPT", "unknown", "CANARY_SQLITE_OPT"),
             // R43b-M4: ClickHouse http_connection_provider leaves ignored list and is refused.
             (
                 "ch-http-connection-provider",
@@ -2532,9 +2489,7 @@ mod credential_boundaries {
                 "CANARY_CH_HTTP_PROV",
             ),
         ] {
-            let err = parse_as_in(input, None, &roster)
-                .err()
-                .unwrap_or_else(|| panic!("{label}: must be refused"));
+            let err = parse_as_in(input, None, &roster).err().unwrap_or_else(|| panic!("{label}: must be refused"));
             assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput, "{label}");
             let serialized = serde_json::to_string(&err).unwrap();
             assert!(serialized.contains(expected_key), "{label}: must name `{expected_key}`: {serialized}");
@@ -2583,16 +2538,9 @@ mod credential_boundaries {
                 "culprit_endpoints",
                 vec!["CANARY_A", "CANARY_B"],
             ),
-            (
-                "pg-empty-entra-tenant",
-                "postgres://u@db.example/shop?entra-tenant=",
-                "entra-tenant",
-                vec![],
-            ),
+            ("pg-empty-entra-tenant", "postgres://u@db.example/shop?entra-tenant=", "entra-tenant", vec![]),
         ] {
-            let err = parse_as_in(input, None, &roster)
-                .err()
-                .unwrap_or_else(|| panic!("{label}: must be refused"));
+            let err = parse_as_in(input, None, &roster).err().unwrap_or_else(|| panic!("{label}: must be refused"));
             assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput, "{label}");
             let serialized = serde_json::to_string(&err).unwrap();
             assert!(serialized.contains(expected_key), "{label}: must name `{expected_key}`: {serialized}");
@@ -2772,7 +2720,8 @@ mod credential_boundaries {
         );
 
         // R44b-L2 / R46a-L3 boundary: dead error-swallowing ConnectionSpec::flag must not exist in culprit-protocol.
-        let protocol_conn = super::tests::strip_cfg_test_items(include_str!("../../culprit-protocol/src/connection.rs"));
+        let protocol_conn =
+            super::tests::strip_cfg_test_items(include_str!("../../culprit-protocol/src/connection.rs"));
         assert!(
             !protocol_conn.contains("fn flag("),
             "culprit-protocol/src/connection.rs must not define dead error-swallowing ConnectionSpec::flag"
@@ -2796,31 +2745,27 @@ mod credential_boundaries {
             "jdbc:sqlserver://orders.example;database=shop#CANARY_FRAG",
             "jdbc:jtds:sqlserver://orders.example/shop;domain=x#CANARY_FRAG",
         ] {
-            let err = source_properties(malformed)
-                .err()
-                .unwrap_or_else(|| panic!("source_properties must refuse malformed JDBC SQL Server input: {malformed}"));
+            let err = source_properties(malformed).err().unwrap_or_else(|| {
+                panic!("source_properties must refuse malformed JDBC SQL Server input: {malformed}")
+            });
             assert!(
                 !serde_json::to_string(&err).unwrap().contains("CANARY_FRAG"),
                 "source_properties error leaked fragment: {err:?}"
             );
         }
-        for jdbc_frag in [
-            "jdbc:sqlserver://orders.example#CANARY_FRAG",
-            "jdbc:sqlserver://orders.example;database=shop#CANARY_FRAG",
-        ] {
+        for jdbc_frag in
+            ["jdbc:sqlserver://orders.example#CANARY_FRAG", "jdbc:sqlserver://orders.example;database=shop#CANARY_FRAG"]
+        {
             let jdbc_frag_err = parse_as_in(jdbc_frag, None, &roster)
                 .err()
                 .unwrap_or_else(|| panic!("JDBC SQL Server URL with #fragment must be refused: {jdbc_frag}"));
             assert_eq!(jdbc_frag_err.message, t!("engine.connstr.invalid_url"), "{jdbc_frag}");
             assert!(!serde_json::to_string(&jdbc_frag_err).unwrap().contains("CANARY_FRAG"), "{jdbc_frag}");
         }
-        let jtds_frag_err = parse_jtds_for_import_as(
-            "jdbc:jtds:sqlserver://orders.example/shop;domain=x#CANARY_FRAG",
-            None,
-            &roster,
-        )
-        .err()
-        .expect("jTDS SQL Server URL with #fragment in property tail must be refused");
+        let jtds_frag_err =
+            parse_jtds_for_import_as("jdbc:jtds:sqlserver://orders.example/shop;domain=x#CANARY_FRAG", None, &roster)
+                .err()
+                .expect("jTDS SQL Server URL with #fragment in property tail must be refused");
         assert!(!serde_json::to_string(&jtds_frag_err).unwrap().contains("CANARY_FRAG"));
 
         // R45a-M4: empty or blank declared connection options are refused on every engine (including MSSQL region=).
@@ -2845,20 +2790,12 @@ mod credential_boundaries {
         .unwrap();
         assert_eq!(mssql.option("applicationIntent"), Some("ReadOnly"));
 
-        let (mssql_first_padded, _) = parse_as_in(
-            "Server=db.example;region=\" us-east-1 \";REGION=us-east-1",
-            None,
-            &roster,
-        )
-        .unwrap();
+        let (mssql_first_padded, _) =
+            parse_as_in("Server=db.example;region=\" us-east-1 \";REGION=us-east-1", None, &roster).unwrap();
         assert_eq!(mssql_first_padded.option("region"), Some("us-east-1"));
 
-        let (pg, _) = parse_as_in(
-            "postgres://u@db.example/shop?entra-login=auto&ENTRA-LOGIN=%20auto%20",
-            None,
-            &roster,
-        )
-        .unwrap();
+        let (pg, _) =
+            parse_as_in("postgres://u@db.example/shop?entra-login=auto&ENTRA-LOGIN=%20auto%20", None, &roster).unwrap();
         assert_eq!(pg.option("entra-login"), Some("auto"));
     }
 }

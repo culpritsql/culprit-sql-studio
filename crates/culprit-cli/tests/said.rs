@@ -212,7 +212,9 @@ fn json_connection_warnings_stay_in_the_right_document() {
 fn unsupported_formats_refuse_conn_add_before_password_warning() {
     let h = home("unsupported-format-conn-add");
     let url = "postgres://reader:example-password@db.invalid/shop";
-    for (fmt, expected_msg) in [("md", culprit_core::t!("cli.no_markdown")), ("sarif", culprit_core::t!("cli.no_sarif"))] {
+    for (fmt, expected_msg) in
+        [("md", culprit_core::t!("cli.no_markdown")), ("sarif", culprit_core::t!("cli.no_sarif"))]
+    {
         let output = execute(&h, &["--format", fmt, "conn", "add", "shop", "--no-test", "--url", url], None);
         assert_eq!(output.status.code(), Some(1), "{fmt}");
         assert!(output.stdout.is_empty(), "{fmt}");

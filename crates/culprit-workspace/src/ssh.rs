@@ -122,8 +122,7 @@ impl Manager {
         let configured = Target::new(spec.host.trim(), configured_port)?;
         // Fail before database credentials are requested when OpenSSH is missing. This constructs a command only.
         (self.factory)(&ssh, &configured)?;
-        let options: Vec<(String, String)> =
-            spec.options.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        let options: Vec<(String, String)> = spec.options.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         let key = Key {
             engine: spec.engine.clone(),
             host: configured.host.clone(),
@@ -217,12 +216,7 @@ impl Route {
             return Err(Error::new(ErrorCode::ConnectionFailed, t!("engine.ssh.target_refused")));
         }
         let option_refs: Vec<(&str, &str)> = self.options.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-        if !self.engine_profile.allows_redirect_target(
-            &self.configured.host,
-            &target.host,
-            target.port,
-            &option_refs,
-        ) {
+        if !self.engine_profile.allows_redirect_target(&self.configured.host, &target.host, target.port, &option_refs) {
             return Err(Error::new(ErrorCode::ConnectionFailed, t!("engine.ssh.target_refused")));
         }
         Ok(())

@@ -268,16 +268,9 @@ mod tests {
         // and bounded streaming read (never reads an unbounded 2 MiB body into memory).
         let read_total = Arc::new(AtomicUsize::new(0));
         let prefix = br#"{"device_code":"CANARY_OVERCAP_TOKEN"}"#.to_vec();
-        let reader = CountingReader {
-            remaining: 2 * 1024 * 1024,
-            prefix,
-            prefix_pos: 0,
-            read_total: read_total.clone(),
-        };
-        let oversized = ureq::http::Response::builder()
-            .status(400)
-            .body(ureq::Body::builder().reader(reader))
-            .unwrap();
+        let reader =
+            CountingReader { remaining: 2 * 1024 * 1024, prefix, prefix_pos: 0, read_total: read_total.clone() };
+        let oversized = ureq::http::Response::builder().status(400).body(ureq::Body::builder().reader(reader)).unwrap();
         let err = finish(Ok(oversized)).err().expect("reply over 256 KiB cap must return typed Err");
         assert_eq!(err.code, ErrorCode::ConnectionFailed);
         assert_eq!(err.diagnostic().and_then(|d| d.class), Some(FailureClass::Http(HttpFailure::Other)));
@@ -298,13 +291,14 @@ mod tests {
         assert_no_canary(&err, "CANARY_CAP_PLUS_ONE", "cap+1");
 
         // 3. Mid-stream read error / truncated transport returns typed Err with zero body or io::Error leak.
-        let failing = ureq::http::Response::builder()
-            .status(503)
-            .body(ureq::Body::builder().reader(FailingReader {
-                chunk: br#"{"access_token":"CANARY_STREAM_PARTIAL""#.to_vec(),
-                sent: false,
-            }))
-            .unwrap();
+        let failing =
+            ureq::http::Response::builder()
+                .status(503)
+                .body(ureq::Body::builder().reader(FailingReader {
+                    chunk: br#"{"access_token":"CANARY_STREAM_PARTIAL""#.to_vec(),
+                    sent: false,
+                }))
+                .unwrap();
         let err = finish(Ok(failing)).err().expect("mid-stream read error must return typed Err");
         assert_eq!(err.code, ErrorCode::ConnectionFailed);
         assert_eq!(err.diagnostic().and_then(|d| d.class), Some(FailureClass::Http(HttpFailure::Server)));
@@ -323,10 +317,7 @@ mod tests {
         // 5. Non-UTF-8 body returns typed Err with zero body leak.
         let mut non_utf8 = vec![0xff, 0xfe];
         non_utf8.extend_from_slice(b"CANARY_NONUTF8_BODY");
-        let response = ureq::http::Response::builder()
-            .status(401)
-            .body(ureq::Body::builder().data(non_utf8))
-            .unwrap();
+        let response = ureq::http::Response::builder().status(401).body(ureq::Body::builder().data(non_utf8)).unwrap();
         let err = finish(Ok(response)).err().expect("non-UTF-8 body must return typed Err");
         assert_eq!(err.code, ErrorCode::ConnectionFailed);
         assert_eq!(err.diagnostic().and_then(|d| d.class), Some(FailureClass::Http(HttpFailure::Authentication)));

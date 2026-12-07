@@ -190,11 +190,7 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
         ("ActiveDirectoryMSI", "active_directory_managed_identity", culprit_model::AuthKind::ENTRA_ID),
         ("Active Directory MSI", "active_directory_managed_identity", culprit_model::AuthKind::ENTRA_ID),
         ("ActiveDirectoryWorkloadIdentity", "active_directory_workload_identity", culprit_model::AuthKind::ENTRA_ID),
-        (
-            "Active Directory Workload Identity",
-            "active_directory_workload_identity",
-            culprit_model::AuthKind::ENTRA_ID,
-        ),
+        ("Active Directory Workload Identity", "active_directory_workload_identity", culprit_model::AuthKind::ENTRA_ID),
         ("ActiveDirectoryAzCli", "active_directory_azcli", culprit_model::AuthKind::ENTRA_ID),
         ("Active Directory AzCli", "active_directory_azcli", culprit_model::AuthKind::ENTRA_ID),
         ("ActiveDirectoryDeviceCodeFlow", "active_directory_device_code_flow", culprit_model::AuthKind::ENTRA_ID),

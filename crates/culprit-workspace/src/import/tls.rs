@@ -86,8 +86,10 @@ impl SourceTls {
             .flatten()
             .map(|mode| security.mode_with_imported_ca(mode, ca_declared))
             .filter(|mode| !token || mode.verifies_identity);
-        let mut result =
-            ImportTls { imported_mode: mode.is_some(), omitted: self.parse_failed || (mode_was_stated && mode.is_none()) };
+        let mut result = ImportTls {
+            imported_mode: mode.is_some(),
+            omitted: self.parse_failed || (mode_was_stated && mode.is_none()),
+        };
 
         let Some(mode) = mode else {
             result.omitted |= !matches!((ca, hostname, trust), (Ok(None), Ok(None), Ok(None | Some(false))));

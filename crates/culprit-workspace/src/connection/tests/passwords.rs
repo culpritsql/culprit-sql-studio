@@ -933,7 +933,11 @@ async fn import_reviewed_save_normal_provider_and_draft_validators_enforce_targe
         .connection_service()
         .save_reviewed_rows(vec![("bad-tls".into(), bad_tls_row.clone())], &mut || {})
         .unwrap_err();
-    assert_eq!(err.code, ErrorCode::InvalidInput, "save_reviewed_rows must validate route security when roster is None");
+    assert_eq!(
+        err.code,
+        ErrorCode::InvalidInput,
+        "save_reviewed_rows must validate route security when roster is None"
+    );
     assert!(full.store.list().unwrap().is_empty());
 
     bad_tls_row.options.clear();

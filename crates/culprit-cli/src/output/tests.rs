@@ -1763,19 +1763,13 @@ fn cli_import_review_renders_not_imported_options_counts_and_skipped_notices_wit
     )
     .unwrap();
     let roster = culprit_portable_roster::builtin_roster();
-    let scan = culprit_workspace::import::read_file_with_skipped(
-        culprit_workspace::ImportSource::Datagrip,
-        &file,
-        &roster,
-    )
-    .unwrap();
+    let scan =
+        culprit_workspace::import::read_file_with_skipped(culprit_workspace::ImportSource::Datagrip, &file, &roster)
+            .unwrap();
     assert_eq!(scan.candidates.len(), 1);
     assert_eq!(scan.skipped.len(), 2);
-    let rows: Vec<_> = scan
-        .candidates
-        .iter()
-        .map(|candidate| (candidate, roster.require(&candidate.engine).unwrap()))
-        .collect();
+    let rows: Vec<_> =
+        scan.candidates.iter().map(|candidate| (candidate, roster.require(&candidate.engine).unwrap())).collect();
     let out = Out { format: Format::Text, color: false };
     let rendered = out.format_imported_text(&rows, &[], &scan.skipped, true);
     assert!(rendered.contains("Options not imported:"), "{rendered}");

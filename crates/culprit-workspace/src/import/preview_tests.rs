@@ -1103,10 +1103,8 @@ fn import_classifies_url_options_reports_not_imported_keys_and_marks_unparseable
     assert!(!pg_review.weaker_than_default);
     assert!(pg.options.is_empty());
     let pg_json = serde_json::to_value(pg).unwrap();
-    let not_imported: Vec<String> = pg_json
-        .get("options_not_imported")
-        .and_then(|v| serde_json::from_value(v.clone()).ok())
-        .unwrap_or_default();
+    let not_imported: Vec<String> =
+        pg_json.get("options_not_imported").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
     assert!(not_imported.iter().any(|k| k == "connect_timeout"), "missing ignored key: {pg_json}");
     assert!(not_imported.iter().any(|k| k == "trustServerCertificate"), "missing undeclared key: {pg_json}");
     assert_eq!(pg_json.get("unnamed_options_not_imported").and_then(|v| v.as_u64()), Some(1), "{pg_json}");
@@ -1120,10 +1118,8 @@ fn import_classifies_url_options_reports_not_imported_keys_and_marks_unparseable
     assert!(!ms.options.contains_key("applicationIntent"), "conflicting intent must not be imported");
     assert_eq!(ms.review.as_ref().unwrap().application_intent, None);
     let ms_json = serde_json::to_value(ms).unwrap();
-    let ms_not_imported: Vec<String> = ms_json
-        .get("options_not_imported")
-        .and_then(|v| serde_json::from_value(v.clone()).ok())
-        .unwrap_or_default();
+    let ms_not_imported: Vec<String> =
+        ms_json.get("options_not_imported").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
     assert!(ms_not_imported.iter().any(|k| k == "applicationIntent"), "missing conflicted intent: {ms_json}");
     assert!(ms_not_imported.iter().any(|k| k.eq_ignore_ascii_case("MultiSubnetFailover")), "{ms_json}");
 
@@ -1155,7 +1151,11 @@ fn import_classifies_url_options_reports_not_imported_keys_and_marks_unparseable
     // are counted in unnamed_options_not_imported without ever echoing key text.
     let pg_bad = rows.iter().find(|r| r.alias == "pg-bad-tls-short-unsafe").unwrap();
     assert_default(pg_bad.review.as_ref().unwrap(), "verify-full", true);
-    assert!(pg_bad.options_not_imported.is_empty(), "short unsafe keys must not be named: {:?}", pg_bad.options_not_imported);
+    assert!(
+        pg_bad.options_not_imported.is_empty(),
+        "short unsafe keys must not be named: {:?}",
+        pg_bad.options_not_imported
+    );
     assert_eq!(pg_bad.unnamed_options_not_imported, 2);
     let pg_bad_text = serde_json::to_string(pg_bad).unwrap();
     for secret in ["CANARY_NL", "CANARY_COL"] {
@@ -1173,11 +1173,8 @@ fn import_classifies_url_options_reports_not_imported_keys_and_marks_unparseable
         (culprit_core::engine_ids::MSSQL, "jdbc:sqlserver://orders.example;encrypt=true;app='unterminated"),
         (culprit_core::engine_ids::MSSQL, "jdbc:sqlserver://orders.example;encrypt=true;barekey"),
     ] {
-        let mut spec = ConnectionSpec {
-            engine: Some(engine.clone()),
-            host: "orders.example".into(),
-            ..Default::default()
-        };
+        let mut spec =
+            ConnectionSpec { engine: Some(engine.clone()), host: "orders.example".into(), ..Default::default() };
         let security = ws.roster().require(&engine).unwrap().spec().connection_security().unwrap();
         let tls = SourceTls::from_url(Some(bad_url));
         let result = tls.apply_in(&mut spec, Some(&security));
@@ -1476,9 +1473,10 @@ fn round_47b_conflicting_url_engine_dbeaver_url_props_conflict_and_pending_clear
         let db_skipped = ws.last_import_skipped();
         assert_eq!(db_skipped.len(), 2, "{roster_label}: DBeaver conflicting URL schemes must emit 2 notices");
         for alias in ["db-mysql-sqlserver-url", "db-mysql-jtds-url"] {
-            let notice = db_skipped.iter().find(|s| s.alias == alias).unwrap_or_else(|| {
-                panic!("{roster_label}: missing skip notice for {alias} in {db_skipped:?}")
-            });
+            let notice = db_skipped
+                .iter()
+                .find(|s| s.alias == alias)
+                .unwrap_or_else(|| panic!("{roster_label}: missing skip notice for {alias} in {db_skipped:?}"));
             assert_eq!(notice.engine, engine_ids::MYSQL, "{roster_label}: {alias}");
             assert_eq!(
                 notice.reason,
@@ -1540,10 +1538,7 @@ fn round_47b_conflicting_url_engine_dbeaver_url_props_conflict_and_pending_clear
     let _ = preview_file(&ws, ImportSource::Datagrip, "dataSources.xml", skipped_scan);
     assert_eq!(ws.last_import_skipped().len(), 1, "skipped notice published");
     ws.pending_imports.expire();
-    assert!(
-        ws.last_import_skipped().is_empty(),
-        "expired import scan must not retain stale skipped notices"
-    );
+    assert!(ws.last_import_skipped().is_empty(), "expired import scan must not retain stale skipped notices");
 
     let _ = preview_file(&ws, ImportSource::Datagrip, "dataSources.xml", skipped_scan);
     assert_eq!(ws.last_import_skipped().len(), 1, "skipped notice published before failed publish");
@@ -1563,8 +1558,5 @@ fn round_47b_conflicting_url_engine_dbeaver_url_props_conflict_and_pending_clear
         ws.pending_imports.publish_scan(over_cap_scan).is_err(),
         "513 candidates must fail PendingPreview::publish"
     );
-    assert!(
-        ws.last_import_skipped().is_empty(),
-        "failed publish_scan must clear stale skipped notices"
-    );
+    assert!(ws.last_import_skipped().is_empty(), "failed publish_scan must clear stale skipped notices");
 }

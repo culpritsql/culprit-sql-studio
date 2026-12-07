@@ -262,8 +262,7 @@ pub fn resolve_ca_option<'a>(
             return Err(invalid_option_value(&security.ca_option));
         }
         if let Some((_, existing)) = selected {
-            let same = existing == value.as_str()
-                || (security.is_system_ca(existing) && security.is_system_ca(value));
+            let same = existing == value.as_str() || (security.is_system_ca(existing) && security.is_system_ca(value));
             if !same {
                 return Err(certificate_conflict(&security.ca_option));
             }

@@ -761,9 +761,8 @@ impl Profile {
     /// Resolve an authentication option key declared by an authentication kind supported by this engine.
     pub fn auth_option(&self, key: &str) -> Option<&'static str> {
         let policy = self.connection.authentication?;
-        let check = |kind: crate::AuthKind| {
-            kind.declared_options().iter().copied().find(|opt| key.eq_ignore_ascii_case(opt))
-        };
+        let check =
+            |kind: crate::AuthKind| kind.declared_options().iter().copied().find(|opt| key.eq_ignore_ascii_case(opt));
         if policy.aws_iam_token_supported
             && let Some(canonical) = check(crate::AuthKind::AWS_IAM)
         {
