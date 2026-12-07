@@ -273,9 +273,6 @@ async fn run_add_command(
 ) -> culprit_core::Result<u8> {
     let engine = args.engine.clone();
     let argv_warning = args.argv_password_warning(engine.clone());
-    if let Some(warning) = &argv_warning {
-        emit_warning(warning);
-    }
     if !args.replace && ws.connection_id(&args.name).is_ok() {
         return Err(Error::invalid(culprit_core::t!("engine.connection.name_taken", name = &args.name))
             .with_hint(culprit_core::t!("engine.connection.replace_hint")));
@@ -304,7 +301,14 @@ async fn run_add_command(
         password_env: args.password_env,
         auth,
     };
-    read_password_stdin_if_requested(ws, &mut new, args.password_stdin, stdin)?;
+    if args.password_stdin {
+        read_password_stdin_if_requested(ws, &mut new, true, stdin)?;
+    } else {
+        ws.validate_connection_draft_in(&new)?;
+    }
+    if let Some(warning) = &argv_warning {
+        emit_warning(warning);
+    }
     let attempt = if args.no_test {
         None
     } else {
