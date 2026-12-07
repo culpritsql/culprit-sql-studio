@@ -2512,6 +2512,11 @@ mod credential_boundaries {
                 .err()
                 .unwrap_or_else(|| panic!("{label}: distinct Authentication= modes must conflict"));
             assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput, "{label}");
+            assert_eq!(
+                err.message,
+                t!("core.connection_security.conflicting_option", option = "authentication"),
+                "{label}: distinct mechanisms must report conflicting_option, not invalid_option_value"
+            );
             let serialized = serde_json::to_string(&err).unwrap();
             assert!(serialized.to_ascii_lowercase().contains("authentication"), "{label}: {serialized}");
             assert!(!serialized.contains(left_canary), "{label}: must not echo {left_canary}: {serialized}");
@@ -2542,6 +2547,11 @@ mod credential_boundaries {
                 .err()
                 .unwrap_or_else(|| panic!("unsupported AD flow `{unsupported}` must be refused"));
             assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput, "{unsupported}");
+            assert_eq!(
+                err.message,
+                t!("core.connection_security.invalid_option_value", option = "authentication"),
+                "{unsupported}: unsupported AD flow must report invalid_option_value"
+            );
             let serialized = serde_json::to_string(&err).unwrap();
             assert!(!serialized.contains(unsupported), "{unsupported}: must not echo value: {serialized}");
         }
@@ -2556,18 +2566,22 @@ mod credential_boundaries {
             assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput, "{label}");
         }
 
-        // R44b-M1 boundary: SQL Server ADO.NET selector grammar must live in mssql-portable, not culprit-model.
+        // R44b-M1 / R46a-L3 boundary: SQL Server ADO.NET selector grammar must live in mssql-portable, not culprit-model.
         let auth_kind_prod = super::tests::strip_cfg_test_items(include_str!("../../culprit-model/src/auth_kind.rs"));
         assert!(
             !auth_kind_prod.to_ascii_lowercase().contains("sqlpassword"),
             "culprit-model/src/auth_kind.rs must not contain SQL Server 'sqlpassword' grammar"
         );
+        assert!(
+            !auth_kind_prod.to_ascii_lowercase().contains("activedirectory"),
+            "culprit-model/src/auth_kind.rs must not contain SQL Server 'activedirectory' grammar"
+        );
 
-        // R44b-L2 boundary: dead error-swallowing ConnectionSpec::flag must not exist in culprit-protocol.
+        // R44b-L2 / R46a-L3 boundary: dead error-swallowing ConnectionSpec::flag must not exist in culprit-protocol.
         let protocol_conn = super::tests::strip_cfg_test_items(include_str!("../../culprit-protocol/src/connection.rs"));
         assert!(
-            !protocol_conn.contains("pub fn flag("),
-            "culprit-protocol/src/connection.rs must not expose dead error-swallowing ConnectionSpec::flag"
+            !protocol_conn.contains("fn flag("),
+            "culprit-protocol/src/connection.rs must not define dead error-swallowing ConnectionSpec::flag"
         );
     }
 
@@ -2575,18 +2589,30 @@ mod credential_boundaries {
     fn round_45a_source_properties_braced_values_blank_declared_options_and_trimmed_duplicates() {
         let roster = culprit_portable_roster::builtin_roster();
 
-        // R45a-H5: source_properties refuses malformed JDBC SQL Server properties including unterminated `{`.
+        // R45a-H5 / R45b-H4 / R46b-L4: source_properties refuses malformed JDBC SQL Server properties
+        // including unterminated `{` and `#fragment` in the authority (without echoing the fragment).
         for malformed in [
             "jdbc:sqlserver://orders.example;encrypt=true;unterminated={abc",
             "jdbc:sqlserver://orders.example;encrypt=true;databaseName={shop;encrypt=false}",
             "jdbc:sqlserver://orders.example;encrypt=true;app='unterminated",
             "jdbc:sqlserver://orders.example;encrypt=true;barekey",
+            "jdbc:sqlserver://orders.example#CANARY_FRAG",
+            "jdbc:jtds:sqlserver://orders.example#CANARY_FRAG",
+            "jdbc:sqlserver://orders.example#CANARY_FRAG;encrypt=true",
         ] {
+            let err = source_properties(malformed)
+                .err()
+                .unwrap_or_else(|| panic!("source_properties must refuse malformed JDBC SQL Server input: {malformed}"));
             assert!(
-                source_properties(malformed).is_err(),
-                "source_properties must refuse malformed JDBC SQL Server input: {malformed}"
+                !serde_json::to_string(&err).unwrap().contains("CANARY_FRAG"),
+                "source_properties error leaked fragment: {err:?}"
             );
         }
+        let jdbc_frag_err = parse_as_in("jdbc:sqlserver://orders.example#CANARY_FRAG", None, &roster)
+            .err()
+            .expect("JDBC SQL Server URL with #fragment must be refused");
+        assert_eq!(jdbc_frag_err.message, t!("engine.connstr.invalid_url"));
+        assert!(!serde_json::to_string(&jdbc_frag_err).unwrap().contains("CANARY_FRAG"));
 
         // R45a-M4: empty or blank declared connection options are refused on every engine (including MSSQL region=).
         for (label, input) in [

@@ -1167,6 +1167,8 @@ fn import_classifies_url_options_reports_not_imported_keys_and_marks_unparseable
     // paired with each URL's matching engine.
     for (engine, bad_url) in [
         (culprit_core::engine_ids::POSTGRES, "jdbc:postgresql://orders.example/shop?sslmode=verify-full#frag"),
+        (culprit_core::engine_ids::MSSQL, "jdbc:sqlserver://orders.example#CANARY_FRAG"),
+        (culprit_core::engine_ids::MSSQL, "jdbc:jtds:sqlserver://orders.example#CANARY_FRAG"),
         (culprit_core::engine_ids::MSSQL, "jdbc:sqlserver://orders.example;encrypt=true;unterminated={abc"),
         (culprit_core::engine_ids::MSSQL, "jdbc:sqlserver://orders.example;encrypt=true;app='unterminated"),
         (culprit_core::engine_ids::MSSQL, "jdbc:sqlserver://orders.example;encrypt=true;barekey"),
@@ -1181,5 +1183,219 @@ fn import_classifies_url_options_reports_not_imported_keys_and_marks_unparseable
         let result = tls.apply_in(&mut spec, Some(&security));
         assert!(result.omitted, "SourceTls::from_url must set omitted=true on malformed URL: {bad_url}");
         assert!(spec.options.is_empty(), "malformed URL must not carry any TLS option: {bad_url}: {:?}", spec.options);
+    }
+}
+
+#[test]
+fn round_45b_structured_properties_jtds_bare_flags_final_engine_and_dedupe_conflicts() {
+    use culprit_core::engine_ids;
+
+    let home = tempfile::tempdir().unwrap();
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
+
+    // 1. R45b-H6: ADS JSON non-URL options classify honoured options (stored), TLS (SourceTls), and
+    // unhonoured keys (named in options_not_imported without echoing values).
+    let ads_rows = preview_file(
+        &ws,
+        ImportSource::Ads,
+        "settings.json",
+        r#"{"datasource.connections":[
+            {"providerName":"MSSQL","options":{
+                "connectionName":"ads-structured",
+                "server":"orders.example",
+                "database":"shop",
+                "encrypt":"Strict",
+                "serverCertificate":"/certs/ads.pem",
+                "applicationIntent":"ReadOnly"
+            }},
+            {"providerName":"MYSQL","options":{
+                "connectionName":"ads-mysql-ado",
+                "connectionString":"Server=mysql-ado.example;Database=shop;ApplicationIntent=ReadOnly"
+            }},
+            {"providerName":"MYSQL","options":{
+                "connectionName":"ads-mysql-jdbc",
+                "connectionString":"jdbc:sqlserver://mysql-jdbc.example;Database=shop;ApplicationIntent=ReadOnly"
+            }}
+        ]}"#,
+    );
+    let ads_ms = ads_rows.iter().find(|r| r.alias == "ads-structured").expect("ads-structured row");
+    assert_eq!(ads_ms.options.get("applicationIntent").map(String::as_str), Some("ReadOnly"));
+    assert!(
+        ads_ms.options_not_imported.iter().any(|k| k == "serverCertificate"),
+        "ADS unhonoured serverCertificate must be named in options_not_imported: {ads_ms:?}"
+    );
+    assert!(!serde_json::to_string(ads_ms).unwrap().contains("/certs/ads.pem"));
+
+    // R45b-H7: ADS MYSQL override classifies foreign ApplicationIntent against MYSQL (keeping row, naming key).
+    for alias in ["ads-mysql-ado", "ads-mysql-jdbc"] {
+        let row = ads_rows.iter().find(|r| r.alias == alias).unwrap_or_else(|| panic!("{alias} must not be dropped"));
+        assert_eq!(row.engine, engine_ids::MYSQL, "{alias}");
+        assert!(!row.options.contains_key("applicationIntent"), "{alias}: foreign option must not be stored");
+        assert!(
+            row.options_not_imported.iter().any(|k| k.eq_ignore_ascii_case("applicationIntent")),
+            "{alias}: foreign ApplicationIntent must be named in options_not_imported: {row:?}"
+        );
+    }
+
+    // 2. R45b-H6 & R45b-H7: DBeaver configuration.properties and enabled handlers.*.properties go through
+    // the same classifier (honoured stored, unhonoured named, foreign applicationIntent never dropped/crashing).
+    let dbeaver_rows = preview_dbeaver(
+        &ws,
+        json!({
+            "pg-props": {
+                "provider": "postgresql",
+                "name": "db-pg-props",
+                "configuration": {
+                    "host": "pg-props.example",
+                    "database": "shop",
+                    "properties": {
+                        "region": "us-east-1",
+                        "trustStore": "/certs/db.jks",
+                        "applicationIntent": "ReadOnly"
+                    },
+                    "handlers": {
+                        "ssl": {
+                            "enabled": true,
+                            "properties": {
+                                "ssl.sslMode": "VERIFY_IDENTITY",
+                                "customHandlerOpt": "CANARY_HANDLER_VAL"
+                            }
+                        }
+                    }
+                }
+            }
+        }),
+    );
+    assert_eq!(dbeaver_rows.len(), 1);
+    let db_pg = &dbeaver_rows[0];
+    assert_eq!(db_pg.options.get("region").map(String::as_str), Some("us-east-1"));
+    assert!(!db_pg.options.contains_key("applicationIntent"));
+    for expected in ["trustStore", "applicationIntent", "ssl.sslMode", "customHandlerOpt"] {
+        assert!(
+            db_pg.options_not_imported.iter().any(|k| k == expected),
+            "DBeaver unhonoured property `{expected}` must be named: {:?}",
+            db_pg.options_not_imported
+        );
+    }
+    let db_pg_text = serde_json::to_string(db_pg).unwrap();
+    for secret in ["/certs/db.jks", "CANARY_HANDLER_VAL"] {
+        assert!(!db_pg_text.contains(secret), "DBeaver value `{secret}` leaked: {db_pg_text}");
+    }
+
+    // 3. R45b-H6 & R45b-H7: DataGrip <driver-properties>, cross-layer conflicts, jTDS ;props, and bare query flags.
+    let dg_rows = preview_file(
+        &ws,
+        ImportSource::Datagrip,
+        "dataSources.xml",
+        r#"<project>
+            <data-source name="dg-props">
+                <driver-ref>sqlserver</driver-ref>
+                <jdbc-url>jdbc:sqlserver://dg-props.example;encrypt=strict</jdbc-url>
+                <driver-properties>
+                    <property name="trustStore" value="/certs/dg.jks"/>
+                    <property name="applicationIntent" value="ReadOnly"/>
+                </driver-properties>
+            </data-source>
+            <data-source name="dg-cross-conflict">
+                <driver-ref>sqlserver</driver-ref>
+                <jdbc-url>jdbc:sqlserver://dg-conflict.example;ApplicationIntent=ReadOnly</jdbc-url>
+                <driver-properties>
+                    <property name="applicationIntent" value="ReadWrite"/>
+                </driver-properties>
+            </data-source>
+            <data-source name="dg-jtds">
+                <driver-ref>sqlserver.jb</driver-ref>
+                <jdbc-url>jdbc:jtds:sqlserver://reports.example:1433/reports;ssl=require;domain=CANARY_DOMAIN</jdbc-url>
+            </data-source>
+            <data-source name="dg-bare-flag">
+                <driver-ref>postgresql</driver-ref>
+                <jdbc-url>jdbc:postgresql://bareflag.example/shop?ssl</jdbc-url>
+            </data-source>
+            <data-source name="dg-honoured-pg">
+                <driver-ref>postgresql</driver-ref>
+                <jdbc-url>jdbc:postgresql://honoured.example/shop?region=us-east-1&amp;culprit_aggregate_freshness=2h</jdbc-url>
+            </data-source>
+        </project>"#,
+    );
+    let dg_props = dg_rows.iter().find(|r| r.alias == "dg-props").expect("dg-props");
+    assert_eq!(dg_props.options.get("applicationIntent").map(String::as_str), Some("ReadOnly"));
+    assert!(dg_props.options_not_imported.iter().any(|k| k == "trustStore"), "{dg_props:?}");
+    assert!(!serde_json::to_string(dg_props).unwrap().contains("/certs/dg.jks"));
+
+    let dg_conflict = dg_rows.iter().find(|r| r.alias == "dg-cross-conflict").expect("dg-cross-conflict");
+    assert!(
+        !dg_conflict.options.contains_key("applicationIntent"),
+        "URL vs driver-properties conflict must omit applicationIntent: {:?}",
+        dg_conflict.options
+    );
+    assert!(
+        dg_conflict.options_not_imported.iter().any(|k| k.eq_ignore_ascii_case("applicationIntent")),
+        "cross-layer conflict must name applicationIntent: {dg_conflict:?}"
+    );
+
+    let dg_jtds = dg_rows.iter().find(|r| r.alias == "dg-jtds").expect("dg-jtds");
+    assert!(dg_jtds.options_not_imported.iter().any(|k| k == "ssl"), "jTDS ssl not named: {dg_jtds:?}");
+    assert!(dg_jtds.options_not_imported.iter().any(|k| k == "domain"), "jTDS domain not named: {dg_jtds:?}");
+    assert!(!serde_json::to_string(dg_jtds).unwrap().contains("CANARY_DOMAIN"));
+
+    let dg_bare = dg_rows.iter().find(|r| r.alias == "dg-bare-flag").expect("bare query flag must NOT drop row");
+    assert_eq!(dg_bare.unnamed_options_not_imported, 1, "bare query flag must be counted: {dg_bare:?}");
+    assert!(dg_bare.review.as_ref().unwrap().source_tls_not_imported, "bare ?ssl query marks TLS omitted");
+
+    let dg_honoured = dg_rows.iter().find(|r| r.alias == "dg-honoured-pg").expect("dg-honoured-pg");
+    assert_eq!(dg_honoured.options.get("region").map(String::as_str), Some("us-east-1"));
+    assert_eq!(dg_honoured.options.get("culprit_aggregate_freshness").map(String::as_str), Some("2h"));
+    assert!(dg_honoured.options_not_imported.is_empty(), "{dg_honoured:?}");
+
+    // 4. R45b-H7: DataGrip YugabyteDB profile on a Yugabyte-only roster must not fail looking up POSTGRES.
+    let yb_home = tempfile::tempdir().unwrap();
+    let yb_roster = std::sync::Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::YUGABYTE]).unwrap());
+    let yb_ws = Workspace::open_in(yb_home.path(), yb_roster);
+    let yb_rows = preview_file(
+        &yb_ws,
+        ImportSource::Datagrip,
+        "dataSources.xml",
+        r#"<data-source name="yb-only"><driver-ref>yugabytedb</driver-ref>
+           <jdbc-url>jdbc:postgresql://yb.example/shop?region=us-east-1</jdbc-url></data-source>"#,
+    );
+    assert_eq!(yb_rows.len(), 1, "YugabyteDB profile must survive on a Yugabyte-only roster");
+    assert_eq!(yb_rows[0].engine, engine_ids::YUGABYTE);
+
+    // 5. R45b-M2: dedupe must conflict-check honoured options instead of silent first-wins.
+    let dedupe_rows = preview_file(
+        &ws,
+        ImportSource::Datagrip,
+        "dataSources.xml",
+        r#"<project>
+            <data-source name="dup-one">
+                <driver-ref>postgresql</driver-ref>
+                <jdbc-url>jdbc:postgresql://dedupe.example/shop?region=us-east-1</jdbc-url>
+            </data-source>
+            <data-source name="dup-two">
+                <driver-ref>postgresql</driver-ref>
+                <jdbc-url>jdbc:postgresql://dedupe.example/shop?region=eu-west-1</jdbc-url>
+            </data-source>
+            <data-source name="dup-conflict-first">
+                <driver-ref>postgresql</driver-ref>
+                <jdbc-url>jdbc:postgresql://dedupe2.example/shop?region=us-east-1&amp;region=ap-south-1</jdbc-url>
+            </data-source>
+            <data-source name="dup-conflict-second">
+                <driver-ref>postgresql</driver-ref>
+                <jdbc-url>jdbc:postgresql://dedupe2.example/shop?region=eu-west-1</jdbc-url>
+            </data-source>
+        </project>"#,
+    );
+    assert_eq!(dedupe_rows.len(), 2);
+    for host in ["dedupe.example", "dedupe2.example"] {
+        let row = dedupe_rows.iter().find(|r| r.host == host).unwrap();
+        assert!(
+            !row.options.contains_key("region"),
+            "dedupe must omit conflicting honoured option on {host}: {:?}",
+            row.options
+        );
+        assert!(
+            row.options_not_imported.iter().any(|k| k == "region"),
+            "dedupe must name conflicting option `region` on {host}: {row:?}"
+        );
     }
 }

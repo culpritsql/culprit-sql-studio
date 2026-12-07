@@ -1345,17 +1345,25 @@ mod tests {
             "169.254.169.254",
             "127.0.0.1",
             "0.0.0.0",
+            "0.1.2.3",
             "::1",
             "[::1]",
             "fe80::1",
+            "febf::1",
+            "fe80::1%eth0",
             "::ffff:169.254.169.254",
+            "::ffff:7f00:1",
+            "::ffff:0.1.2.3",
             "::127.0.0.1",
+            "::0.1.2.3",
             "localhost",
             "sub.localhost",
+            "sub.localhost.",
             "localhost.",
             "127.1",
             "2130706433",
             "0x7f000001",
+            "0X7F000001",
             "0177.0.0.1",
             "sql02.corp.local.",
         ] {
@@ -1416,5 +1424,68 @@ mod tests {
         assert_eq!(connected, "ipv6-ro-connected");
         assert_eq!(seen.len(), 2);
         assert_eq!(seen[1].1, format!("{expected_ipv6_cfg:?}"));
+
+        // R45b-L1: bracketed IPv6 redirect without explicit hostNameInCertificate still strips brackets on routed host.
+        let mut onprem_no_hnic = spec();
+        onprem_no_hnic.host = "sql01.corp.local".into();
+        onprem_no_hnic.options.insert("applicationIntent".into(), "ReadOnly".into());
+        onprem_no_hnic.options.insert("encrypt".into(), "true".into());
+        let (cfg_no_hnic, _, policy_no_hnic) = build_config_in(&onprem_no_hnic, standalone_owner()).unwrap();
+        assert!(!policy_no_hnic.explicit_hostname_in_cert);
+        let mut expected_no_hnic = onprem_no_hnic.copy_with_credentials();
+        expected_no_hnic.host = "2001:db8::1".into();
+        expected_no_hnic.port = Some(1434);
+        let (expected_no_hnic_cfg, _, _) = build_config_in(&expected_no_hnic, standalone_owner()).unwrap();
+        let mut seen = Vec::new();
+        let mut replies: VecDeque<tiberius::Result<&str>> = VecDeque::from([
+            Err(tiberius::error::Error::Routing { host: "[2001:db8::1]".into(), port: 1434 }),
+            Ok("ipv6-no-hnic-connected"),
+        ]);
+        let mut state = (&mut seen, &mut replies);
+        let (connected, _) = connect_with_one_redirect(
+            &cfg_no_hnic,
+            None,
+            policy_no_hnic,
+            None,
+            None,
+            &mut state,
+            |cfg, _, (seen, replies)| {
+                seen.push((cfg.get_addr(), format!("{cfg:?}")));
+                let reply = replies.pop_front().expect("unexpected extra dial");
+                Box::pin(async move { Ok(reply) })
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(connected, "ipv6-no-hnic-connected");
+        assert_eq!(seen.len(), 2);
+        assert_eq!(seen[1].1, format!("{expected_no_hnic_cfg:?}"));
+
+        // R45b-L1 positive control: user-configured 127.0.0.1 and localhost without redirect stay allowed.
+        for local_host in ["127.0.0.1", "localhost"] {
+            let mut local_spec = spec();
+            local_spec.host = local_host.into();
+            let (local_cfg, _, local_policy) = build_config_in(&local_spec, standalone_owner()).unwrap();
+            let mut seen = Vec::new();
+            let mut replies: VecDeque<tiberius::Result<&str>> = VecDeque::from([Ok("local-ok")]);
+            let mut state = (&mut seen, &mut replies);
+            let (connected, _) = connect_with_one_redirect(
+                &local_cfg,
+                None,
+                local_policy,
+                None,
+                None,
+                &mut state,
+                |cfg, _, (seen, replies)| {
+                    seen.push(cfg.get_addr());
+                    let reply = replies.pop_front().expect("unexpected extra dial");
+                    Box::pin(async move { Ok(reply) })
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(connected, "local-ok", "configured {local_host} without redirect must stay allowed");
+            assert_eq!(seen.len(), 1);
+        }
     }
 }
