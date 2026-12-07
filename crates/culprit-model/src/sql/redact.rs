@@ -2533,7 +2533,7 @@ fn prose_backtick_run_end(bytes: &[u8], start: usize) -> usize {
 fn scan_prose_backtick(text: &str, open_pos: usize, run_len: usize) -> Option<usize> {
     let bytes = text.as_bytes();
     let mut j = open_pos + run_len;
-    let mut in_block_comment = false;
+    let mut block_comment_depth: usize = 0;
     while j < bytes.len() {
         let ch = text[j..].chars().next()?;
         if ch == '\\' {
@@ -2542,7 +2542,7 @@ fn scan_prose_backtick(text: &str, open_pos: usize, run_len: usize) -> Option<us
         if ch == '`' {
             let end = prose_backtick_run_end(bytes, j);
             if end - j == run_len {
-                return (!in_block_comment).then_some(end);
+                return (block_comment_depth == 0).then_some(end);
             }
             return None;
         }
@@ -2552,13 +2552,13 @@ fn scan_prose_backtick(text: &str, open_pos: usize, run_len: usize) -> Option<us
         if ch == '$' && prose_dollar_tag_len(bytes, j).is_some() {
             return None;
         }
-        if !in_block_comment && bytes[j] == b'/' && bytes.get(j + 1) == Some(&b'*') {
-            in_block_comment = true;
+        if bytes[j] == b'/' && bytes.get(j + 1) == Some(&b'*') {
+            block_comment_depth = block_comment_depth.saturating_add(1);
             j += 2;
             continue;
         }
-        if in_block_comment && bytes[j] == b'*' && bytes.get(j + 1) == Some(&b'/') {
-            in_block_comment = false;
+        if block_comment_depth > 0 && bytes[j] == b'*' && bytes.get(j + 1) == Some(&b'/') {
+            block_comment_depth -= 1;
             j += 2;
             continue;
         }
@@ -2750,6 +2750,11 @@ fn scan_prose_unicode_quote(text: &str, open_pos: usize, open: char, closers: &[
                 continue;
             }
             if ch == '\u{2019}' && is_contraction_tail(&text[after..]) {
+                return None;
+            }
+            if !matches!(open, '\u{ff07}' | '\u{ff02}' | '\u{ff3b}')
+                && text[after..].chars().next().is_some_and(|c| c.is_alphanumeric() || c == '_')
+            {
                 return None;
             }
             return Some(after);
