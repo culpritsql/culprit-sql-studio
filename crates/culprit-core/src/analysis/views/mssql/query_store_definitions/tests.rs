@@ -530,6 +530,7 @@ fn both_consumers_reject_duplicate_receipts_changed_payloads_and_valid_sha_unred
         text: text.into(),
         sha256: culprit_model::Digest::sha256(text.as_bytes()),
         redaction_version: *redaction_version,
+        recompile_on_execution: None,
     };
     assert!(changed.is_valid());
     let replacement = [QueryStoreDefinitionRecord { reference: rows[0].reference.clone(), definition: &changed }];

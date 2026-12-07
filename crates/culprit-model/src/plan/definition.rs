@@ -33,6 +33,11 @@ pub enum DefinitionPayload {
         text: String,
         sha256: Digest,
         redaction_version: u32,
+        /// Typed ingress fact derived from the original statement before option cut clauses run.
+        /// `Some(bool)` on grammars that declare a statement recompile directive; `None` otherwise or for non-statements.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        recompile_on_execution: Option<bool>,
     },
     Unavailable {
         reason: PayloadUnavailable,
@@ -40,12 +45,47 @@ pub enum DefinitionPayload {
 }
 
 impl DefinitionPayload {
+    fn detect_recompile_on_execution(raw: &str, grammar: &crate::GrammarProfile) -> Option<bool> {
+        let directive = grammar.compilation_recheck_directive.as_ref()?;
+        Some(
+            crate::sql::single_statement_for_grammar(crate::sql::without_parameter_list(raw), grammar).is_ok()
+                && crate::sql::has_compilation_directive(raw, grammar, directive),
+        )
+    }
+
     pub fn partition_bound_for_grammar(raw: &str, grammar: &crate::GrammarProfile) -> Self {
         Self::from_redacted_text(crate::sql::redact_partition_bound_for_grammar(raw, grammar))
     }
     /// Redact an observed statement using the admitted grammar of its capture.
     pub fn sql_with_grammar(raw: &str, grammar: &crate::GrammarProfile) -> Self {
-        Self::from_redacted_text(crate::sql::redact_sql_with_grammar(raw, grammar))
+        let recompile_on_execution = Self::detect_recompile_on_execution(raw, grammar);
+        let text = crate::sql::redact_sql_with_grammar(raw, grammar);
+        Self::Available {
+            sha256: Digest::sha256(text.as_bytes()),
+            text,
+            redaction_version: REDACTION_VERSION,
+            recompile_on_execution,
+        }
+    }
+
+    /// Re-redact an existing SQL payload idempotently while preserving an already-derived ingress fact.
+    pub fn redact_for_grammar(&mut self, grammar: &crate::GrammarProfile) {
+        if let Self::Available { text, sha256, redaction_version, recompile_on_execution } = self {
+            *recompile_on_execution = if grammar.compilation_recheck_directive.is_some() {
+                recompile_on_execution.or_else(|| Self::detect_recompile_on_execution(text, grammar))
+            } else {
+                None
+            };
+            *text = crate::sql::redact_sql_with_grammar(text, grammar);
+            *sha256 = Digest::sha256(text.as_bytes());
+            *redaction_version = REDACTION_VERSION;
+        }
+    }
+
+    pub fn clone_redacted_for_grammar(&self, grammar: &crate::GrammarProfile) -> Self {
+        let mut cloned = self.clone();
+        cloned.redact_for_grammar(grammar);
+        cloned
     }
 
     /// Redact a standalone SQL expression (predicate, check constraint, default, filter) using the admitted grammar.
@@ -54,11 +94,24 @@ impl DefinitionPayload {
     }
 
     pub fn from_redacted_text(text: String) -> Self {
-        Self::Available { sha256: Digest::sha256(text.as_bytes()), text, redaction_version: REDACTION_VERSION }
+        Self::Available {
+            sha256: Digest::sha256(text.as_bytes()),
+            text,
+            redaction_version: REDACTION_VERSION,
+            recompile_on_execution: None,
+        }
     }
+
+    pub fn recompile_on_execution(&self) -> Option<bool> {
+        match self {
+            Self::Available { recompile_on_execution, .. } => *recompile_on_execution,
+            Self::Unavailable { .. } => None,
+        }
+    }
+
     pub fn is_valid(&self) -> bool {
         match self {
-            Self::Available { text, sha256, redaction_version } => {
+            Self::Available { text, sha256, redaction_version, .. } => {
                 *redaction_version == REDACTION_VERSION && *sha256 == Digest::sha256(text.as_bytes())
             }
             Self::Unavailable { .. } => true,

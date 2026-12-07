@@ -315,6 +315,7 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
     redact_pattern_operators: family::REDACT_PATTERN_OPERATORS,
     two_part_relation_leads_with_database: false,
     redact_two_part_builtin_qualifiers: &[],
+    compilation_recheck_directive: None,
 };
 
 pub(crate) static READ_SAFETY: ReadSafetyProfile = ReadSafetyProfile {
@@ -515,7 +516,6 @@ pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
     wait_log_category_meaning: TextSpec { key: catalog_key!("core.waits.category.log.meaning.postgres"), args: &[] },
     wait_log_category_gist: TextSpec { key: catalog_key!("core.waits.category.log.gist.postgres"), args: &[] },
     explain_aggregate_run_variation: true,
-    compilation_recheck_directive: None,
     retains_statement_family_entries: true,
     monitoring_markers: family::MONITORING_MARKERS,
     monitoring_prefixes: &[],

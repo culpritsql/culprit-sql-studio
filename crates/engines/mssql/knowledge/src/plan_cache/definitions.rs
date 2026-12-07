@@ -53,6 +53,17 @@ impl MssqlCachedPayload {
                 _ => true,
             }
     }
+    fn redact_sql(&mut self, grammar: &culprit_model::GrammarProfile) {
+        if self.payload.is_available() {
+            let payload = self.payload.clone_redacted_for_grammar(grammar);
+            self.payload = if matches!(&payload,DefinitionPayload::Available {text,..} if text.len()>MAX_CACHED_TEXT_BYTES)
+            {
+                DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized }
+            } else {
+                payload
+            };
+        }
+    }
     fn redact(&mut self, redact: impl FnOnce(&str) -> DefinitionPayload) {
         if let DefinitionPayload::Available { text, .. } = &self.payload {
             let payload = redact(text);
@@ -119,8 +130,7 @@ impl MssqlCachedDefinition {
             )
     }
     pub fn redact(&mut self) {
-        self.statement
-            .redact(|text| DefinitionPayload::sql_with_grammar(text, culprit_mssql_portable::PROFILE.grammar()));
+        self.statement.redact_sql(culprit_mssql_portable::PROFILE.grammar());
         self.estimated_plan.redact(redact_showplan_payload);
     }
 }
@@ -184,8 +194,7 @@ impl MssqlRetainedPlanDefinition {
             )
     }
     pub fn redact(&mut self) {
-        self.statement
-            .redact(|text| DefinitionPayload::sql_with_grammar(text, culprit_mssql_portable::PROFILE.grammar()));
+        self.statement.redact_sql(culprit_mssql_portable::PROFILE.grammar());
         self.batch_plan.redact(redact_showplan_payload);
     }
 }
@@ -247,6 +256,7 @@ mod tests {
             text: "<ShowPlanXML/>".into(),
             sha256: culprit_model::Digest::parse(&"b".repeat(64)).unwrap(),
             redaction_version: 1,
+            recompile_on_execution: None,
         };
         let not_collected = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
         let oversized = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized };

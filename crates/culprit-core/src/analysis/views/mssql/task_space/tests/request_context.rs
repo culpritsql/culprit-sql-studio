@@ -159,6 +159,7 @@ fn sql_is_redacted_again_without_mutating_the_original_point_or_choosing_a_cause
         text: raw.into(),
         sha256: culprit_model::Digest::sha256(raw.as_bytes()),
         redaction_version: REDACTION_VERSION,
+        recompile_on_execution: None,
     };
     assert!(row.is_valid());
     let original = row.clone();

@@ -46,9 +46,7 @@ pub fn request_work_key(
 }
 
 pub fn redact_request_statement(statement: &mut DefinitionPayload, grammar: &culprit_model::GrammarProfile) {
-    if let DefinitionPayload::Available { text, .. } = statement {
-        *statement = DefinitionPayload::sql_with_grammar(text, grammar);
-    }
+    statement.redact_for_grammar(grammar);
 }
 
 /// The native coordinates of a participant selected by an authenticated host.

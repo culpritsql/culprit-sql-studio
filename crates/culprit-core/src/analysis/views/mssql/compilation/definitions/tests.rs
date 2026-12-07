@@ -180,9 +180,21 @@ fn an_exact_original_definition_supplies_policy_without_rewriting_counter_origin
     assert_eq!(statement.binding, QueryStoreStatementBinding::Matched);
     assert_eq!(statement.definition.as_ref(), Some(&expected_ref));
     assert_eq!(statement.origin, StatementOrigin::Application);
-    assert!(statement.preview.as_ref().unwrap().contains("OPTION(RECOMPILE)"));
+    assert_eq!(fixture.definitions[0].sql.recompile_on_execution(), Some(true));
+    assert_eq!(
+        statement.preview.as_deref(),
+        Some("SELECT id FROM dbo.original_compile_input WHERE tenant_id=? …")
+    );
+    assert!(!statement.preview.as_ref().unwrap().contains("OPTION"));
     assert!(!statement.preview.as_ref().unwrap().contains("81724"));
-    assert!(entry.title.contains("OPTION(RECOMPILE)"));
+    assert_eq!(
+        entry.title,
+        crate::t!(
+            "view.compilation.entry.recompile_title",
+            statement = "SELECT id FROM dbo.original_compile_input WHERE tenant_id=? …"
+        )
+    );
+    assert!(!entry.title.contains("OPTION"));
     assert!(entry.metrics.iter().any(|metric| metric.is("view.compilation.metric.lifetime_duration")));
     let selection = report.definition_read.unwrap();
     assert_eq!(selection.namespace, QueryStoreDefinitionNamespace::Matched);
@@ -344,6 +356,7 @@ fn a_valid_noncanonical_body_cannot_be_repaired_into_a_redacted_receipt_then_ren
         text: text.into(),
         sha256: culprit_model::Digest::sha256(text.as_bytes()),
         redaction_version: *redaction_version,
+        recompile_on_execution: None,
     };
     assert!(noncanonical.is_valid());
     let record = TelemetryRecord::QueryDefinition(noncanonical.clone());

@@ -225,13 +225,11 @@ fn require_original_incident(focus: &ActivityWaitFocus, report: &PageWaitReport)
     let Some(incident) = &report.recorded_incident else {
         return Err(Error::invalid("sealed original incident was lost after retirement"));
     };
-    let expected_sql = match &focus.participant.original.statement {
-        DefinitionPayload::Available { text, .. } => DefinitionPayload::sql_with_grammar(
-            text,
-            roster.require(&focus.participant.target.engine()).unwrap().grammar(),
-        ),
-        unavailable @ DefinitionPayload::Unavailable { .. } => unavailable.clone(),
-    };
+    let expected_sql = focus
+        .participant
+        .original
+        .statement
+        .clone_redacted_for_grammar(roster.require(&focus.participant.target.engine()).unwrap().grammar());
     if incident.original != focus.participant.parent
         || incident.request != focus.participant.original.key
         || incident.resource != focus.resource

@@ -48,8 +48,10 @@ fn mask_strings(values: &mut [String], policy: SqlDisclosure) {
 
 fn project_definition(payload: &mut DefinitionPayload, policy: SqlDisclosure) {
     match payload {
-        DefinitionPayload::Available { text, sha256: _, redaction_version: _ } => {
-            *payload = DefinitionPayload::from_redacted_text(policy.sql(text).into_owned());
+        DefinitionPayload::Available { text, sha256, redaction_version, recompile_on_execution: _ } => {
+            *text = policy.sql(text).into_owned();
+            *sha256 = culprit_model::Digest::sha256(text.as_bytes());
+            *redaction_version = culprit_core::telemetry::REDACTION_VERSION;
         }
         DefinitionPayload::Unavailable { reason: _ } => {}
     }

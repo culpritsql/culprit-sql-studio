@@ -54,6 +54,7 @@ fn original_grant() -> StatementGrantStatistics {
             sha256: culprit_model::Digest::sha256(text.as_bytes()),
             text,
             redaction_version: REDACTION_VERSION,
+            recompile_on_execution: None,
         },
         available_columns: vec!["execution_count".into(), "total_grant_kb".into(), "total_used_grant_kb".into()],
         executions: Some("40".into()),

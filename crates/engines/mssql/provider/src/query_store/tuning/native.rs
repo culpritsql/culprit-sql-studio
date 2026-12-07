@@ -262,6 +262,7 @@ fn unredacted_payload(text: String) -> DefinitionPayload {
         sha256: culprit_model::Digest::sha256(text.as_bytes()),
         text,
         redaction_version: REDACTION_VERSION,
+        recompile_on_execution: None,
     }
 }
 

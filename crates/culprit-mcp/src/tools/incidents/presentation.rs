@@ -377,7 +377,7 @@ enum Sql<'a> {
 impl<'a> Sql<'a> {
     fn new(row: &'a DefinitionPayload) -> Self {
         match row {
-            DefinitionPayload::Available { text, sha256, redaction_version } => Self::Available {
+            DefinitionPayload::Available { text, sha256, redaction_version, .. } => Self::Available {
                 text: preview(text),
                 sha256,
                 redaction_version: *redaction_version,

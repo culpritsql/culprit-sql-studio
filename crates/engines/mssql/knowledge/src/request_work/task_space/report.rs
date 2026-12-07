@@ -199,14 +199,14 @@ fn qualified<R: TaskSpaceRequest>(
         return None;
     }
     let statement = match request.statement() {
-        DefinitionPayload::Available { text, .. } => {
+        payload @ DefinitionPayload::Available { .. } => {
             // The native TaskSpace contract is SQL Server's guarded task/request projection. Both original
             // and checked locators must agree before this available statement can become shared context.
             let original = request.statement_identity()?;
             if row.statement_identity.as_ref() != Some(original) {
                 return None;
             }
-            DefinitionPayload::sql_with_grammar(text, grammar)
+            payload.clone_redacted_for_grammar(grammar)
         }
         unavailable @ DefinitionPayload::Unavailable { .. } => unavailable.clone(),
     };

@@ -114,9 +114,7 @@ impl NativeQueryHint {
 }
 
 fn redact_payload(payload: &mut DefinitionPayload, grammar: &culprit_model::GrammarProfile) {
-    if let DefinitionPayload::Available { text, .. } = payload {
-        *payload = DefinitionPayload::sql_with_grammar(text, grammar);
-    }
+    payload.redact_for_grammar(grammar);
 }
 
 pub fn tuning_scoped_key(key: &str, scope: &QueryStoreScope) -> String {

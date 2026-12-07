@@ -159,6 +159,7 @@ pub static GRAMMAR: GrammarProfile = GrammarProfile {
     redact_pattern_operators: &["LIKE"],
     two_part_relation_leads_with_database: true,
     redact_two_part_builtin_qualifiers: &["main", "temp"],
+    compilation_recheck_directive: None,
 };
 
 pub(super) static READ_SAFETY: ReadSafetyProfile = ReadSafetyProfile {

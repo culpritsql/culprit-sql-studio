@@ -446,7 +446,6 @@ static REPORTING: ReportingProfile = ReportingProfile {
     wait_log_category_meaning: TextSpec { key: catalog_key!("core.waits.category.log.meaning.mysql"), args: &[] },
     wait_log_category_gist: TextSpec { key: catalog_key!("core.waits.category.log.gist.mysql"), args: &[] },
     explain_aggregate_run_variation: false,
-    compilation_recheck_directive: None,
     retains_statement_family_entries: false,
     monitoring_markers: &["performance_schema.", " mysql.", "(mysql.", " sys.", "(sys."],
     monitoring_prefixes: &[],
@@ -951,6 +950,7 @@ static GRAMMAR: GrammarProfile = GrammarProfile {
     redact_pattern_operators: &["LIKE"],
     two_part_relation_leads_with_database: true,
     redact_two_part_builtin_qualifiers: &[],
+    compilation_recheck_directive: None,
 };
 
 static READ_SAFETY: ReadSafetyProfile = ReadSafetyProfile {

@@ -416,6 +416,7 @@ async fn an_oversized_original_statement_cannot_consume_unbounded_journal_metada
         sha256: culprit_model::Digest::sha256(text.as_bytes()),
         text,
         redaction_version: REDACTION_VERSION,
+        recompile_on_execution: None,
     };
     assert!(intent.is_valid(), "the metadata owner enforces its own byte ceiling");
     let update = enrollment(&mut scheduler, fixture.focused_job(&intent), 0);

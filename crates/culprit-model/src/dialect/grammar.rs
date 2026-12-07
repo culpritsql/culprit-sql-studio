@@ -111,6 +111,8 @@ pub struct GrammarProfile {
     pub two_part_relation_leads_with_database: bool,
     /// Fixed built-in leading qualifiers always kept under N2 (lowercase ASCII).
     pub redact_two_part_builtin_qualifiers: &'static [&'static str],
+    /// Optional statement-level recompile directive extracted as a typed boolean at ingress before cut clauses run.
+    pub compilation_recheck_directive: Option<CompilationDirective>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

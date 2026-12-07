@@ -12,6 +12,7 @@ fn payload(text: &str) -> MssqlCachedPayload {
             text: text.into(),
             sha256: culprit_model::Digest::sha256(text.as_bytes()),
             redaction_version: REDACTION_VERSION,
+            recompile_on_execution: None,
         },
     }
 }
@@ -72,6 +73,7 @@ fn retained_module_metadata_must_match_its_own_original_database_and_sql_handle(
                     text: "SELECT 1".into(),
                     sha256: culprit_model::Digest::sha256(b"other"),
                     redaction_version: REDACTION_VERSION,
+                    recompile_on_execution: None,
                 }
             }
         }

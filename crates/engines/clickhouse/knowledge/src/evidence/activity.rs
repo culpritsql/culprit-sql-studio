@@ -271,9 +271,7 @@ impl CurrentRequestWork {
     }
 
     pub(super) fn redact_statement(&mut self) {
-        if let DefinitionPayload::Available { text, .. } = &self.statement {
-            self.statement = DefinitionPayload::sql_with_grammar(text, culprit_clickhouse_portable::PROFILE.grammar);
-        }
+        self.statement.redact_for_grammar(culprit_clickhouse_portable::PROFILE.grammar);
     }
 
     pub fn redact_for_sharing(&mut self, lookup: &culprit_model::StampLookup<'_>) -> Result<()> {

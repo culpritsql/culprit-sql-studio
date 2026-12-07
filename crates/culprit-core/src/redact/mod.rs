@@ -561,9 +561,7 @@ fn redact_snapshot_with<E>(
             // A shared artifact retains read distinction, not an address into the owner's private outbox.
             read.capture.revision = None;
             for row in &mut read.observations {
-                if let crate::telemetry::DefinitionPayload::Available { text, .. } = &row.statement {
-                    row.statement = crate::telemetry::DefinitionPayload::sql_with_grammar(text, grammar);
-                }
+                row.statement.redact_for_grammar(grammar);
             }
         }
         for file in &mut p.files {

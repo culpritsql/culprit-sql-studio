@@ -7,9 +7,7 @@ use crate::{
 };
 
 fn sql(payload: &mut DefinitionPayload, grammar: &GrammarProfile) {
-    if let DefinitionPayload::Available { text, .. } = payload {
-        *payload = DefinitionPayload::sql_with_grammar(text, grammar);
-    }
+    payload.redact_for_grammar(grammar);
 }
 fn words(value: &mut String, grammar: &GrammarProfile, source: ProseSource) {
     *value = redact_prose_for_grammar(value, grammar, source);

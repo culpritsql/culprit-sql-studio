@@ -470,9 +470,7 @@ fn native_address(value: &str) -> bool {
     value.len() == 16 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 fn redact_sql(payload: &mut DefinitionPayload) {
-    if let DefinitionPayload::Available { text, .. } = payload {
-        *payload = DefinitionPayload::sql_with_grammar(text, culprit_mssql_portable::PROFILE.grammar());
-    }
+    payload.redact_for_grammar(culprit_mssql_portable::PROFILE.grammar());
 }
 fn redact_expr(payload: &mut DefinitionPayload) {
     if let DefinitionPayload::Available { text, .. } = payload {

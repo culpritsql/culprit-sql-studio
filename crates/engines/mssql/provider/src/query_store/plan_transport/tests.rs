@@ -57,7 +57,7 @@ fn original_plan_text_read_accounting_and_redacted_evidence_are_identical_across
             r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT &apos;?&apos;"><QueryPlan><ParameterList><ColumnReference Column="@p" ParameterCompiledValue="&apos;?&apos;"/></ParameterList></QueryPlan></StmtSimple></Statements></Batch></BatchSequence>{}</ShowPlanXML>"#,
             " ".repeat(padding),
         );
-        let DefinitionPayload::Available { text, sha256, redaction_version } = archived else {
+        let DefinitionPayload::Available { text, sha256, redaction_version, .. } = archived else {
             panic!("expected redacted XML")
         };
         assert_eq!(text, expected);

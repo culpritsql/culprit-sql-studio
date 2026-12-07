@@ -63,6 +63,7 @@ fn local_overhead_uses_the_shared_safe_json_and_human_formatter_without_exportin
                     text: private.into(),
                     sha256: culprit_model::Digest::sha256(private.as_bytes()),
                     redaction_version: REDACTION_VERSION,
+                    recompile_on_execution: None,
                 },
                 completed_tasks: 1,
                 failures: 1,

@@ -76,8 +76,11 @@ fn row_facts(source: &CollectionDescription, record: &TelemetryRecord) -> Value 
                 "has_relational_proof":value.relational_input_proof.is_some(),
                 "has_parameter_proof":value.parameter_context_proof.is_some(),
                 "proofs_match_source":row.fact.native_plan_proofs_match(source),
-                "statement_redaction_stable":stable(&value.statement.payload, |text| DefinitionPayload::sql_with_grammar(text, owner.grammar())),
-                "plan_redaction_stable":stable(&value.batch_plan.payload, |text| culprit_core::telemetry::plan_in(text, owner.plan_policy())),
+                "statement_redaction_stable":stable(&value.statement.payload, |payload| payload.clone_redacted_for_grammar(owner.grammar())),
+                "plan_redaction_stable":stable(&value.batch_plan.payload, |payload| match payload {
+                    DefinitionPayload::Available { text, .. } => culprit_core::telemetry::plan_in(text, owner.plan_policy()),
+                    unavailable => unavailable.clone(),
+                }),
             })),
             _ => None,
         },
@@ -94,9 +97,9 @@ fn row_facts(source: &CollectionDescription, record: &TelemetryRecord) -> Value 
         "retained":retained,
     })
 }
-fn stable(payload: &DefinitionPayload, redact: impl FnOnce(&str) -> DefinitionPayload) -> Option<bool> {
+fn stable(payload: &DefinitionPayload, redact: impl FnOnce(&DefinitionPayload) -> DefinitionPayload) -> Option<bool> {
     match payload {
-        DefinitionPayload::Available { text, .. } => Some(&redact(text) == payload),
+        DefinitionPayload::Available { .. } => Some(&redact(payload) == payload),
         DefinitionPayload::Unavailable { .. } => None,
     }
 }

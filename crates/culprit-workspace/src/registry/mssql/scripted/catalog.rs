@@ -259,6 +259,7 @@ async fn catalog_sql_bodies_obey_the_capture_budget_and_the_export_boundary_reda
             text: raw.into(),
             sha256: culprit_model::Digest::sha256(raw.as_bytes()),
             redaction_version: REDACTION_VERSION,
+            recompile_on_execution: None,
         },
     });
     let record = ObjectDefinitionRecord::new(sources::COLUMNS.name.into(), fact).unwrap();

@@ -28,9 +28,7 @@ impl TelemetryRecord {
         let grammar = profile.grammar();
         match self {
             Self::QueryDefinition(row) => {
-                if let DefinitionPayload::Available { text, .. } = &row.sql {
-                    row.sql = DefinitionPayload::sql_with_grammar(text, grammar);
-                }
+                row.sql.redact_for_grammar(grammar);
                 require_rule(row.matches_source(source)?, || {
                     locate_error!(invalid_page(), "telemetry.export.query_definition_matches_source")
                 })?;

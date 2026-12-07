@@ -429,6 +429,7 @@ impl TelemetrySource for TestSource {
                     text: raw.into(),
                     sha256: culprit_model::Digest::sha256(raw.as_bytes()),
                     redaction_version: 1,
+                    recompile_on_execution: None,
                 };
                 match &mut record {
                     TelemetryRecord::QueryDefinition(row) => row.sql = payload,
@@ -1420,6 +1421,7 @@ fn activity_row() -> culprit_core::telemetry::ActivityObservation {
             text: "SELECT N'activity-canary-secret'".into(),
             sha256: culprit_model::Digest::sha256(b"SELECT N'activity-canary-secret'"),
             redaction_version: 1,
+            recompile_on_execution: None,
         },
     }
 }

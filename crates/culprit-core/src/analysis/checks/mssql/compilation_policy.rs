@@ -2,8 +2,7 @@
 
 use crate::analysis::evidence::Requirement as Evidence;
 use crate::{
-    EngineAccess, Finding, QueryStat, ResolvedSnapshot, SnapshotBase, SnapshotDraft as Snapshot, SourceOutcome, key,
-    source_id, t,
+    Finding, QueryStat, ResolvedSnapshot, SnapshotBase, SnapshotDraft as Snapshot, SourceOutcome, key, source_id, t,
 };
 use culprit_check_kit::{Contributed, Scan};
 use culprit_model::finding::{Category, CheckInfo};
@@ -40,10 +39,7 @@ pub(super) struct CapturedCompilations<'s> {
     pub cases: Vec<QualifiedCompilationCase<'s>>,
 }
 
-pub(super) fn captured_compilations<'s>(
-    snapshot: &'s Snapshot,
-    access: EngineAccess,
-) -> Option<CapturedCompilations<'s>> {
+pub(super) fn captured_compilations<'s>(snapshot: &'s Snapshot) -> Option<CapturedCompilations<'s>> {
     let read = crate::facts::mssql::query_compilation(snapshot)
         .filter(|read| read.is_valid() && read.fits_database(&snapshot.database_identity()))?;
     let source = snapshot.source_outcome(&read.source);
@@ -60,7 +56,7 @@ pub(super) fn captured_compilations<'s>(
         };
         observations.push(CompilationObservation { source: row.source.as_str(), key: row.key.as_str(), native });
     }
-    let cases = qualify_cases(&observations, source, access.grammar(), crate::sql::has_mssql_recompile_hint).ok()?;
+    let cases = qualify_cases(&observations, source).ok()?;
     Some(CapturedCompilations { read, source, cases })
 }
 
@@ -77,8 +73,7 @@ pub(super) fn workload_query<'s>(
 
 fn evidence(source: ResolvedSnapshot<'_>) -> Option<PolicyEvidence> {
     let snapshot = source.wire();
-    let access = EngineAccess::admitted(source.engine());
-    let CapturedCompilations { read, source, cases } = captured_compilations(snapshot, access)?;
+    let CapturedCompilations { read, source, cases } = captured_compilations(snapshot)?;
     let natives = cases.iter().map(|case| case.native).collect::<Vec<_>>();
     let coverage = coverage(&natives, source, cases.iter().any(|row| !row.native.statement.is_available()));
     let recordings = cases

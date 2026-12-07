@@ -236,9 +236,7 @@ impl ActivityObservation {
     }
 
     pub fn redact_for_grammar(&mut self, grammar: &crate::dialect::GrammarProfile) {
-        if let DefinitionPayload::Available { text, .. } = &self.statement {
-            self.statement = DefinitionPayload::sql_with_grammar(text, grammar);
-        }
+        self.statement.redact_for_grammar(grammar);
     }
     pub fn counters(&self) -> &ActivityCounters {
         self.request_counters.as_ref().unwrap_or(&self.session_counters)

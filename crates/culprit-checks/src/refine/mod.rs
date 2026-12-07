@@ -1376,6 +1376,7 @@ mod tests {
             redact_pattern_operators: &[],
             two_part_relation_leads_with_database: false,
             redact_two_part_builtin_qualifiers: &[],
+            compilation_recheck_directive: None,
         }
     }
 

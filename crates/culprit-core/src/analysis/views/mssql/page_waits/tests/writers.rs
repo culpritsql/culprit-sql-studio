@@ -525,6 +525,7 @@ fn guarded_sql_is_redacted_for_presentation_without_rewriting_its_native_proof()
         text: text.into(),
         sha256: culprit_model::Digest::sha256(text.as_bytes()),
         redaction_version: REDACTION_VERSION,
+        recompile_on_execution: None,
     };
     candidate.binding = Some(
         MssqlPageWritePlanProof::new(

@@ -344,6 +344,7 @@ mod tests {
             text: "<ShowPlanXML/>".into(),
             sha256: culprit_model::Digest::parse(&"a".repeat(64)).unwrap(),
             redaction_version: 1,
+            recompile_on_execution: None,
         };
         WarehouseArtifactReport {
             query: WarehouseArtifactQuery {

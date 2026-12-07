@@ -45,8 +45,23 @@ fn recorded_policy_needs_no_runtime_denominator_and_cannot_borrow_live_waits_or_
     assert!(finding.queries.is_empty());
     assert!(finding.metrics.iter().all(|metric| metric.unit != Unit::Ratio));
     assert!(finding.fix.as_ref().unwrap().sql.is_none());
+    let recorded_statement = match &crate::facts::mssql::query_compilation(&snapshot).unwrap().observations[0].body {
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+            crate::facts::MssqlFact::MssqlQueryCompilation(row),
+        )) => &row.statement,
+        _ => panic!(),
+    };
+    assert_eq!(recorded_statement.recompile_on_execution(), Some(true));
     assert_eq!(finding.facts.workload_dependency, Some(WorkloadDependency::Independent));
-    assert!(finding.title.contains("OPTION (RECOMPILE)"));
+    assert_eq!(
+        finding.title,
+        t!(
+            "view.compilation.entry.recompile_title",
+            statement = "SELECT id FROM dbo.orders WHERE customer_id = ? …"
+        )
+    );
+    assert!(!finding.title.contains("OPTION"));
+    assert!(!finding.title.contains("91234"));
     assert!(finding.caveats.contains(&t!("view.compilation.limit.lifetime")));
     assert!(finding.caveats.contains(&t!("view.compilation.limit.admission")));
 }

@@ -422,7 +422,6 @@ pub struct ReportingProfile {
     pub wait_log_category_meaning: TextSpec,
     pub wait_log_category_gist: TextSpec,
     pub explain_aggregate_run_variation: bool,
-    pub compilation_recheck_directive: Option<CompilationDirective>,
     pub retains_statement_family_entries: bool,
     pub monitoring_markers: &'static [&'static str],
     pub monitoring_prefixes: &'static [&'static str],
@@ -1299,7 +1298,7 @@ impl Profile {
     }
 
     pub fn compilation_recheck_directive(&self) -> Option<&'static CompilationDirective> {
-        self.reporting.compilation_recheck_directive.as_ref()
+        self.grammar.compilation_recheck_directive.as_ref()
     }
 
     pub fn retains_statement_family_entries(&self) -> bool {

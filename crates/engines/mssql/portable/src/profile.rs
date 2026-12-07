@@ -4,7 +4,7 @@ use crate::{
     ID,
     dialect::{GRAMMAR, Mssql, READ_SAFETY},
 };
-use culprit_model::dialect::{CompilationDirective, Dialect};
+use culprit_model::dialect::Dialect;
 use culprit_model::profile::{
     CapabilityProfile, CatalogProfile, ConnectValues, ConnectionProfile, DateCastIndexUse, EvidenceValues,
     ParallelWorkerRows, ParallelWorkerUnit, PlanCostInput, PlanCoverageWording, PlanProfile, RefusalKeys,
@@ -401,7 +401,6 @@ static REPORTING: ReportingProfile = ReportingProfile {
     wait_log_category_meaning: TextSpec { key: catalog_key!("core.waits.category.log.meaning.mssql"), args: &[] },
     wait_log_category_gist: TextSpec { key: catalog_key!("core.waits.category.log.gist.mssql"), args: &[] },
     explain_aggregate_run_variation: false,
-    compilation_recheck_directive: Some(CompilationDirective { clause: "option", word: "recompile" }),
     retains_statement_family_entries: false,
     monitoring_markers: &["sys.dm_", "sys.query_store", "query_store_", "sys.objects", "sys.columns", " sys.", "(sys."],
     monitoring_prefixes: &[],

@@ -40,9 +40,8 @@ pub(crate) fn bind(source: ResolvedSnapshot<'_>, base: &SnapshotBase) -> Compila
 
 fn compilation_evidence(source: ResolvedSnapshot<'_>) -> Option<Compilers> {
     let snapshot = source.wire();
-    let access = EngineAccess::admitted(source.engine());
     let plans = crate::CheckEngines::Admitted(source.roster()).plans();
-    let CapturedCompilations { read, source, cases } = captured_compilations(snapshot, access)?;
+    let CapturedCompilations { read, source, cases } = captured_compilations(snapshot)?;
     if !source.is_some_and(|source| matches!(source.state, SourceState::Collected | SourceState::Partial)) {
         return None;
     }

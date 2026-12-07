@@ -4,10 +4,8 @@ use std::collections::BTreeSet;
 use culprit_model::{
     Error, Metric, Result, SourceOutcome,
     coverage::consistent_source,
-    dialect::GrammarProfile,
     format, key, locate_error,
     plan::DefinitionPayload,
-    sql::{single_statement_for_grammar, without_parameter_list},
     t,
     workload::{QueryStat, StatementOrigin},
 };
@@ -36,22 +34,16 @@ pub struct QualifiedCompilationCase<'a> {
     pub recompile: Option<RepeatedRecompile<'a>>,
 }
 
-pub fn repeated_recompile<'a>(
-    native: &'a MssqlQueryCompilation,
-    grammar: &GrammarProfile,
-    has_recompile_hint: impl Fn(&str) -> bool,
-) -> Option<RepeatedRecompile<'a>> {
-    repeated_recompile_with_statement(native, &native.statement, native.origin, grammar, has_recompile_hint)
+pub fn repeated_recompile<'a>(native: &'a MssqlQueryCompilation) -> Option<RepeatedRecompile<'a>> {
+    repeated_recompile_with_statement(native, &native.statement, native.origin)
 }
 
 pub fn repeated_recompile_with_statement<'a>(
     native: &'a MssqlQueryCompilation,
     statement: &'a DefinitionPayload,
     origin: StatementOrigin,
-    grammar: &GrammarProfile,
-    has_recompile_hint: impl Fn(&str) -> bool,
 ) -> Option<RepeatedRecompile<'a>> {
-    let statement = recompile_statement(native, statement, origin, grammar, has_recompile_hint)?;
+    let statement = recompile_statement(native, statement, origin)?;
     let count = native.compilations.parse::<u64>().ok()?;
     let total_milliseconds = native.average_duration_us / 1_000.0 * count as f64;
     has_material_compile_cost(count, native.average_duration_us, total_milliseconds)
@@ -62,24 +54,19 @@ pub fn recompile_statement<'a>(
     native: &'a MssqlQueryCompilation,
     statement: &'a DefinitionPayload,
     origin: StatementOrigin,
-    grammar: &GrammarProfile,
-    has_recompile_hint: impl Fn(&str) -> bool,
 ) -> Option<&'a str> {
     if !native.is_valid() || origin != StatementOrigin::Application {
         return None;
     }
-    let DefinitionPayload::Available { text, .. } = statement else { return None };
-    if single_statement_for_grammar(without_parameter_list(text), grammar).is_err() || !has_recompile_hint(text) {
+    let DefinitionPayload::Available { text, recompile_on_execution: Some(true), .. } = statement else {
         return None;
-    }
+    };
     Some(text)
 }
 
 pub fn qualify_cases<'a>(
     observations: &[CompilationObservation<'a>],
     source: Option<&SourceOutcome>,
-    grammar: &GrammarProfile,
-    has_recompile_hint: impl Fn(&str) -> bool,
 ) -> Result<Vec<QualifiedCompilationCase<'a>>> {
     if observations.len() > MAX_QUERY_COMPILATION_OBSERVATIONS
         || !consistent_source(source, observations.iter().map(|row| row.source))
@@ -95,7 +82,7 @@ pub fn qualify_cases<'a>(
             }
             let count = row.native.compilations.parse().map_err(|_| locate_error!(invalid()))?;
             let first_compile_at = row.native.first_compile_at().map_err(|_| locate_error!(invalid()))?;
-            let recompile = repeated_recompile(row.native, grammar, &has_recompile_hint);
+            let recompile = repeated_recompile(row.native);
             Ok(QualifiedCompilationCase { key: row.key, native: row.native, count, first_compile_at, recompile })
         })
         .collect()
