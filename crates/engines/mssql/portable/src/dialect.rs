@@ -570,13 +570,61 @@ mod tests {
 
     #[test]
     fn quote_event_session_identifier_quotes_special_names_and_rejects_control_chars() {
-        assert_eq!(quote_event_session_identifier("culprit_errors").unwrap(), "culprit_errors");
+        assert_eq!(quote_event_session_identifier("culprit_errors").unwrap(), "[culprit_errors]");
         assert_eq!(quote_event_session_identifier("my]session").unwrap(), "[my]]session]");
         assert_eq!(quote_event_session_identifier("select").unwrap(), "[select]");
         assert_eq!(quote_event_session_identifier("a'b").unwrap(), "[a'b]");
         for bad in ["", "a\0b", "a\nDROP DATABASE master", "a\r\nGO"] {
             let err = quote_event_session_identifier(bad).expect_err(&format!("must reject {bad:?}"));
             assert_eq!(err.code, culprit_model::ErrorCode::InvalidInput, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn quote_event_session_and_unicode_string_always_bracket_enforce_sysname_and_refuse_bidi_format_chars() {
+        for word in [
+            "culprit_errors",
+            "culprit_lock_escalation",
+            "on",
+            "table",
+            "from",
+            "where",
+            "order",
+            "group",
+            "database",
+            "user",
+            "index",
+            "default",
+        ] {
+            assert_eq!(quote_event_session_identifier(word).unwrap(), format!("[{word}]"));
+        }
+
+        let max_len = "a".repeat(128);
+        assert_eq!(quote_event_session_identifier(&max_len).unwrap(), format!("[{max_len}]"));
+        assert_eq!(quote_unicode_string(&max_len).unwrap(), format!("N'{max_len}'"));
+
+        let too_long = "a".repeat(129);
+        assert_eq!(quote_event_session_identifier(&too_long).unwrap_err().code, culprit_model::ErrorCode::InvalidInput);
+        assert_eq!(quote_unicode_string(&too_long).unwrap_err().code, culprit_model::ErrorCode::InvalidInput);
+
+        let bidi_and_format = [
+            '\u{200E}', '\u{200F}', '\u{202A}', '\u{202B}', '\u{202C}', '\u{202D}', '\u{202E}', '\u{2066}', '\u{2067}',
+            '\u{2068}', '\u{2069}', '\u{FEFF}',
+        ];
+        for ch in bidi_and_format {
+            let value = format!("db{ch}name");
+            assert_eq!(
+                quote_event_session_identifier(&value).unwrap_err().code,
+                culprit_model::ErrorCode::InvalidInput,
+                "identifier must reject U+{:04X}",
+                ch as u32
+            );
+            assert_eq!(
+                quote_unicode_string(&value).unwrap_err().code,
+                culprit_model::ErrorCode::InvalidInput,
+                "unicode string must reject U+{:04X}",
+                ch as u32
+            );
         }
     }
 }
