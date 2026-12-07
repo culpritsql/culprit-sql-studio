@@ -600,3 +600,121 @@ fn explain_text_and_json_redaction_closes_all_five_round36_leaks_and_enforces_bo
     assert_eq!(culprit_model::plan::redact_json_plan(&oversize_json, pg_policy.grammar()), None);
     assert_eq!(crate::redact::redact_native_in(&oversize_json, pg_policy), "…");
 }
+
+#[test]
+fn plan_tree_props_and_facts_redact_by_owner_vocabulary_across_all_six_engines() {
+    use culprit_model::plan::{
+        NodeKind, PlanConversion, PlanConversionIssue, PlanExecutionMode, PlanFacts, PlanKind, PlanNode, PlanNodeFacts,
+        PlanNodeNames, PlanParentRelationship, PortablePlan, TriggerTiming,
+    };
+
+    let roster = culprit_portable_roster::builtin_roster();
+    for owner in roster.engines() {
+        let id = owner.id();
+        let mut root = PlanNode {
+            id: 0,
+            names: PlanNodeNames::default(),
+            op: "Custom CANARY_OP".into(),
+            kind: NodeKind::Scan,
+            detail: Some("FILTER secret = 'CANARY_DETAIL' AND pin = 987654321".into()),
+            object: Some("orders WHERE tok = 'CANARY_OBJ'".into()),
+            index: Some("ix; CANARY_IDX".into()),
+            seek_predicate: None,
+            predicate: Some("note = 'SubPlan 1' AND (SubPlan 987654321) AND /* SubPlan 2 */ x = 1".into()),
+            est_rows: 10.0,
+            est_executions: 1.0,
+            act_rows: None,
+            act_executions: None,
+            rows_read: None,
+            table_rows: None,
+            subtree_cost: 1.0,
+            self_cost: 1.0,
+            act_time_ms: None,
+            runtime: None,
+            warnings: vec![],
+            props: culprit_model::Properties::new(),
+            facts: PlanNodeFacts {
+                selectivity_guess: Some("CANARY_SEL".into()),
+                partition_pruning: Some("CANARY_PRUNE".into()),
+                table_kind: Some("CANARY_TKIND".into()),
+                index_method: Some("CANARY_IMETH".into()),
+                storage: Some("CANARY_STOR".into()),
+                join_buffer: Some("CANARY_JBUF".into()),
+                join_buffer_join_type: Some("CANARY_JBUFT".into()),
+                table_alias: Some("t; CANARY_ALIAS".into()),
+                subplan_name: Some("SubPlan CANARY_SP".into()),
+                aggregate_strategy: Some("CANARY_AGG".into()),
+                table_missing: Some("t; CANARY_TMISS".into()),
+                parent_relationship: Some(PlanParentRelationship::Other("CANARY_PREL".into())),
+                actual_execution_mode: Some(PlanExecutionMode::Other("CANARY_AMODE".into())),
+                estimated_execution_mode: Some(PlanExecutionMode::Other("CANARY_EMODE".into())),
+                conversions: vec![PlanConversion {
+                    issue: PlanConversionIssue::Other("CANARY_NCONV".into()),
+                    expression: "a = 'CANARY_NCONV_E'".into(),
+                }],
+                possible_index_names: vec!["good_idx".into(), "bad; CANARY_PIDX".into()],
+                ..Default::default()
+            },
+            children: vec![],
+        };
+        root.props.insert("Rows".into(), "1200".into());
+        root.props.insert("Filter".into(), "987654321".into());
+        root.props.insert("SecretMetric".into(), "8kB".into());
+        root.props.insert("SecretNumber".into(), "987654321".into());
+
+        let mut plan_props = culprit_model::Properties::new();
+        plan_props.insert("ElapsedMs".into(), "12.5".into());
+        plan_props.insert("Rows".into(), "CANARY_BAD_METRIC".into());
+        plan_props.insert("UnlistedProp".into(), "8kB".into());
+
+        let portable = PortablePlan {
+            engine: id.clone(),
+            kind: PlanKind::Estimated,
+            statement: Some("SELECT * FROM orders WHERE token = 'CANARY_STMT'".into()),
+            total_cost: 1.0,
+            root,
+            warnings: vec![],
+            index_hints: vec![],
+            props: plan_props,
+            facts: PlanFacts {
+                flavor: Some("CANARY_FLAVOR".into()),
+                server_version: Some("CANARY_VER".into()),
+                parallelism_blocker: Some("CANARY_PBLOCK".into()),
+                optimization_early_abort: Some("CANARY_EABORT".into()),
+                memory_grant_warning: Some("CANARY_MWARN".into()),
+                generic_plan_reason: Some("CANARY_GEN".into()),
+                cost_basis: Some("CANARY_CBASIS".into()),
+                statistics_maintenance: Some("CANARY_SMAINT".into()),
+                query_hash: Some("CANARY_QHASH".into()),
+                query_identifier: Some("CANARY_QID".into()),
+                virtual_indexes: vec!["valid_vidx".into(), "bad; CANARY_VIDX".into()],
+                trigger_timings: vec![TriggerTiming {
+                    name: "bad; CANARY_TNAME".into(),
+                    relation: Some("bad; CANARY_TREL".into()),
+                    time_ms: 2.0,
+                    calls: Some(1.0),
+                }],
+                ..Default::default()
+            },
+            raw: None,
+            insights: None,
+            view: None,
+        };
+        let plan = crate::Plan::new(portable).unwrap();
+        let redacted = crate::redact::redact_plan_in(crate::test_support::plan(&roster, &plan));
+        let wire = serde_json::to_string(&redacted).unwrap();
+        assert!(!wire.contains("CANARY_"), "{id:?} leaked canary: {wire}");
+        assert!(!wire.contains("987654321"), "{id:?} leaked numeric canary: {wire}");
+        assert!(!wire.contains("8kB"), "{id:?} leaked unlisted measurement: {wire}");
+        assert!(!wire.contains("SubPlan 1"), "{id:?} leaked quoted SubPlan 1: {wire}");
+        assert!(!wire.contains("SubPlan 2"), "{id:?} leaked commented SubPlan 2: {wire}");
+        assert_eq!(redacted.portable().root.props.get("Rows").map(String::as_str), Some("1200"), "{id:?}");
+        assert_eq!(redacted.portable().root.props.get("Filter").map(String::as_str), Some("?"), "{id:?}");
+        assert_eq!(redacted.portable().root.props.get("SecretMetric").map(String::as_str), Some("…"), "{id:?}");
+        assert_eq!(redacted.portable().props.get("ElapsedMs").map(String::as_str), Some("12.5"), "{id:?}");
+        assert_eq!(redacted.portable().props.get("Rows").map(String::as_str), Some("…"), "{id:?}");
+        assert_eq!(redacted.portable().props.get("UnlistedProp").map(String::as_str), Some("…"), "{id:?}");
+        let again = crate::redact::redact_plan_in(crate::test_support::plan(&roster, &redacted));
+        assert_eq!(serde_json::to_string(&again).unwrap(), wire, "{id:?} not idempotent");
+    }
+}

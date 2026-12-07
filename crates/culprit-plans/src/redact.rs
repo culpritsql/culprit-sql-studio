@@ -530,4 +530,229 @@ mod tests {
         });
         assert!(!text.contains("SECRET-TEXT"));
     }
+
+    #[test]
+    fn props_require_declared_metric_key_and_redact_by_key_role() {
+        let mut root = PlanNode {
+            id: 0,
+            names: PlanNodeNames::default(),
+            op: "Index Scan".into(),
+            kind: NodeKind::Scan,
+            detail: None,
+            object: None,
+            index: None,
+            seek_predicate: None,
+            predicate: None,
+            est_rows: 10.0,
+            est_executions: 1.0,
+            act_rows: None,
+            act_executions: None,
+            rows_read: None,
+            table_rows: None,
+            subtree_cost: 1.0,
+            self_cost: 1.0,
+            act_time_ms: None,
+            runtime: None,
+            warnings: vec![],
+            props: Properties::new(),
+            facts: PlanNodeFacts::default(),
+            children: vec![],
+        };
+        root.props.insert("Filter".into(), "987654321".into());
+        root.props.insert("Rows".into(), "1200".into());
+        root.props.insert("UnknownMetric".into(), "8kB".into());
+        root.props.insert("SecretNumber".into(), "987654321".into());
+        let mut plan_props = Properties::new();
+        plan_props.insert("Filter".into(), "987654321".into());
+        plan_props.insert("Rows".into(), "SELECT 'CANARY_BAD_METRIC'".into());
+        plan_props.insert("UnknownPlanMetric".into(), "4MB".into());
+        let plan = PortablePlan {
+            engine: TEST_ENGINE.clone(),
+            kind: PlanKind::Estimated,
+            statement: None,
+            total_cost: 1.0,
+            root,
+            warnings: vec![],
+            index_hints: vec![],
+            props: plan_props,
+            facts: PlanFacts::default(),
+            raw: None,
+            insights: None,
+            view: None,
+        };
+        let redacted = redact_portable_plan(&plan, test_policy(), None);
+        assert_eq!(redacted.root.props.get("Filter").map(String::as_str), Some("?"));
+        assert_eq!(redacted.root.props.get("Rows").map(String::as_str), Some("1200"));
+        assert_eq!(redacted.root.props.get("UnknownMetric").map(String::as_str), Some("…"));
+        assert_eq!(redacted.root.props.get("SecretNumber").map(String::as_str), Some("…"));
+        assert_eq!(redacted.props.get("Filter").map(String::as_str), Some("?"));
+        assert_eq!(redacted.props.get("Rows").map(String::as_str), Some("…"));
+        assert_eq!(redacted.props.get("UnknownPlanMetric").map(String::as_str), Some("…"));
+    }
+
+    #[test]
+    fn redact_plan_expression_uses_scanner_and_bounds_subplan_number() {
+        let policy = PlanRedaction::from_policy(test_policy(), None);
+        let expr = "(SubPlan 1) AND note = 'SubPlan 1' AND /* SubPlan 2 */ (SubPlan 987654321) AND x = 42";
+        let once = redact_plan_expression(expr, policy);
+        assert!(once.contains("(SubPlan 1)"), "{once}");
+        assert!(once.contains("note = '?'"), "{once}");
+        assert!(!once.contains("SubPlan 2"), "{once}");
+        assert!(!once.contains("987654321"), "{once}");
+        assert_eq!(redact_plan_expression(&once, policy), once);
+
+        let repeated = "(SubPlan 1) AND ".repeat(2_048);
+        let linear = redact_plan_expression(&repeated, policy);
+        assert_eq!(linear, repeated);
+    }
+
+    #[test]
+    fn plan_facts_and_node_facts_allow_list_closes_all_unstructured_strings() {
+        use culprit_model::plan::{
+            PlanAutomaticIndex, PlanChangedColumn, PlanConversion, PlanConversionIssue, PlanExecutionMode,
+            PlanIndexColumns, PlanIndexHint, PlanParentRelationship, TriggerTiming,
+        };
+
+        let root = PlanNode {
+            id: 0,
+            names: PlanNodeNames {
+                relation: Some(PlanRelationName {
+                    catalog: Some(SqlIdent::new("CANARY_CATALOG").unwrap()),
+                    schema: Some(SqlIdent::new("CANARY_SCHEMA'").unwrap()),
+                    relation: SqlIdent::new("orders WHERE x = 'CANARY_REL'").unwrap(),
+                }),
+                index: Some(SqlIdent::new("ix; CANARY_NAMES_IDX").unwrap()),
+                alias: Some(SqlIdent::new("a; CANARY_NAMES_ALIAS").unwrap()),
+                partition_parent: Some(PlanRelationName {
+                    catalog: Some(SqlIdent::new("CANARY_PARENT_CAT").unwrap()),
+                    schema: None,
+                    relation: SqlIdent::new("parent WHERE s = 'CANARY_PARENT'").unwrap(),
+                }),
+            },
+            op: "Custom CANARY_NODE_OP".into(),
+            kind: NodeKind::Scan,
+            detail: None,
+            object: Some("orders WHERE x = 'CANARY_NODE_OBJECT'".into()),
+            index: Some("idx; CANARY_NODE_INDEX".into()),
+            seek_predicate: None,
+            predicate: None,
+            est_rows: 10.0,
+            est_executions: 1.0,
+            act_rows: None,
+            act_executions: None,
+            rows_read: None,
+            table_rows: None,
+            subtree_cost: 1.0,
+            self_cost: 1.0,
+            act_time_ms: None,
+            runtime: None,
+            warnings: vec![],
+            props: Properties::new(),
+            facts: PlanNodeFacts {
+                serial_execution_count: Some("CANARY_SERIAL_COUNT".into()),
+                selectivity_guess: Some("CANARY_SELECTIVITY".into()),
+                partition_pruning: Some("CANARY_PRUNING".into()),
+                table_kind: Some("CANARY_TABLE_KIND".into()),
+                index_method: Some("CANARY_INDEX_METHOD".into()),
+                parent_relationship: Some(PlanParentRelationship::Other("CANARY_PARENT_REL".into())),
+                actual_execution_mode: Some(PlanExecutionMode::Other("CANARY_ACT_MODE".into())),
+                estimated_execution_mode: Some(PlanExecutionMode::Other("CANARY_EST_MODE".into())),
+                storage: Some("CANARY_STORAGE".into()),
+                join_buffer: Some("CANARY_JOIN_BUF".into()),
+                join_buffer_join_type: Some("CANARY_JOIN_BUF_TYPE".into()),
+                table_alias: Some("a WHERE x = 'CANARY_TABLE_ALIAS'".into()),
+                join_filter: Some("x = 'CANARY_JOIN_FILTER'".into()),
+                subplan_name: Some("SubPlan CANARY_SUBPLAN".into()),
+                aggregate_strategy: Some("CANARY_AGG_STRATEGY".into()),
+                table_missing: Some("missing WHERE x = 'CANARY_MISSING'".into()),
+                conversions: vec![PlanConversion {
+                    issue: PlanConversionIssue::Other("CANARY_NODE_CONV_ISSUE".into()),
+                    expression: "x = 'CANARY_NODE_CONV_EXPR'".into(),
+                }],
+                possible_index_names: vec!["valid_ix".into(), "bad; CANARY_POSS_IDX".into()],
+                possible_index_columns: Some(vec![PlanIndexColumns {
+                    name: "bad; CANARY_POSS_COL_IX".into(),
+                    columns: vec!["bad; CANARY_POSS_COL".into()],
+                    hash_columns: Some(vec!["bad; CANARY_POSS_HASH".into()]),
+                }]),
+                table_indexes: Some(vec![PlanIndexColumns {
+                    name: "valid_ix".into(),
+                    columns: vec!["good_col".into(), "bad; CANARY_TBL_COL".into()],
+                    hash_columns: Some(vec!["bad; CANARY_TBL_HASH".into()]),
+                }]),
+                automatic_index: Some(PlanAutomaticIndex {
+                    table: "bad; CANARY_AUTO_TBL".into(),
+                    columns: vec!["bad; CANARY_AUTO_COL".into()],
+                }),
+                ..Default::default()
+            },
+            children: vec![],
+        };
+        let plan = PortablePlan {
+            engine: TEST_ENGINE.clone(),
+            kind: PlanKind::Estimated,
+            statement: None,
+            total_cost: 1.0,
+            root,
+            warnings: vec![],
+            index_hints: vec![PlanIndexHint {
+                target: Some(PlanRelationName {
+                    catalog: Some(SqlIdent::new("CANARY_HINT_CAT").unwrap()),
+                    schema: None,
+                    relation: SqlIdent::new("bad; CANARY_HINT_REL").unwrap(),
+                }),
+                equality: vec![SqlIdent::new("good_eq").unwrap(), SqlIdent::new("bad; CANARY_HINT_EQ").unwrap()],
+                inequality: vec![SqlIdent::new("bad; CANARY_HINT_INEQ").unwrap()],
+                include: vec![SqlIdent::new("bad; CANARY_HINT_INC").unwrap()],
+                impact_pct: 50.0,
+            }],
+            props: Properties::new(),
+            facts: PlanFacts {
+                trigger_timings: vec![TriggerTiming {
+                    name: "bad; CANARY_TRIG_NAME".into(),
+                    relation: Some("bad; CANARY_TRIG_REL".into()),
+                    time_ms: 1.0,
+                    calls: Some(1.0),
+                }],
+                parallelism_blocker: Some("CANARY_PAR_BLOCKER".into()),
+                optimization_early_abort: Some("CANARY_EARLY_ABORT".into()),
+                server_version: Some("CANARY_SERVER_VER".into()),
+                flavor: Some("CANARY_FLAVOR".into()),
+                cost_basis: Some("CANARY_COST_BASIS".into()),
+                generic_plan_reason: Some("CANARY_GENERIC_REASON".into()),
+                statistics_maintenance: Some("CANARY_STATS_MAINT".into()),
+                compiled_parameters: Some("@p1 = 'CANARY_COMPILED_PARAM'".into()),
+                memory_grant_warning: Some("CANARY_MEM_WARN".into()),
+                conversions: vec![PlanConversion {
+                    issue: PlanConversionIssue::Other("CANARY_PLAN_CONV_ISSUE".into()),
+                    expression: "y = 'CANARY_PLAN_CONV_EXPR'".into(),
+                }],
+                changed_columns: vec![PlanChangedColumn {
+                    schema: Some(SqlIdent::new("bad; CANARY_CHG_SCH").unwrap()),
+                    table: SqlIdent::new("orders").unwrap(),
+                    column: SqlIdent::new("email").unwrap(),
+                    data_type: "varchar(200) /* CANARY_CHG_TYPE */".into(),
+                }],
+                query_hash: Some("CANARY_QUERY_HASH".into()),
+                query_identifier: Some("CANARY_QUERY_ID".into()),
+                virtual_indexes: vec!["good_hypo".into(), "bad; CANARY_VIRT_IDX".into()],
+                ..Default::default()
+            },
+            raw: None,
+            insights: None,
+            view: None,
+        };
+
+        let redacted = redact_portable_plan(&plan, test_policy(), None);
+        let wire = serde_json::to_string(&redacted).unwrap();
+        assert!(!wire.contains("CANARY_"), "plan tree redaction leaked canary: {wire}");
+        assert_eq!(redacted.root.op, "…");
+        assert_eq!(redacted.root.object, None);
+        assert_eq!(redacted.root.index, None);
+        assert_eq!(redacted.facts.virtual_indexes, vec!["good_hypo"]);
+        assert_eq!(redacted.root.facts.possible_index_names, vec!["valid_ix"]);
+        assert_eq!(redacted.index_hints[0].equality, vec![SqlIdent::new("good_eq").unwrap()]);
+        let again = redact_portable_plan(&redacted, test_policy(), None);
+        assert_eq!(serde_json::to_string(&again).unwrap(), wire);
+    }
 }
