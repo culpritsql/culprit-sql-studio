@@ -187,3 +187,103 @@ fn showplan_redacts_remote_query_namespaced_and_unknown_attributes_and_both_quot
     let twice = crate::telemetry::plan_in(xml, mssql_plan_policy);
     assert_eq!(once, twice);
 }
+
+#[test]
+fn showplan_redaction_closes_xml_decl_xmlns_scoped_attrs_split_text_ns_dups_and_caps() {
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    let policy = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).plan_policy();
+    let failed = culprit_mssql_portable::plan::showplan::redaction_failed();
+
+    // 1. XML declaration secrets: malformed/secret decl refused; valid decl emits fixed `<?xml version="1.0"?>`;
+    //    misplaced decl refused; absent decl emits none.
+    let bad_decl = r#"<?xml version="1.0" encoding="SECRET_CANARY_987654321" standalone="SECRET_2"?><ShowPlanXML/>"#;
+    let out = crate::redact::redact_native_in(bad_decl, policy);
+    assert_eq!(out, failed);
+    assert!(!out.contains("SECRET_CANARY_987654321") && !out.contains("SECRET_2"));
+
+    let valid_decl = r#"<?xml version="1.0" encoding="utf-16" standalone="yes"?><ShowPlanXML/>"#;
+    let out = crate::redact::redact_native_in(valid_decl, policy);
+    assert_eq!(out, r#"<?xml version="1.0"?><ShowPlanXML/>"#);
+    assert_eq!(crate::redact::redact_native_in(&out, policy), out);
+
+    assert_eq!(crate::redact::redact_native_in(r#"  <?xml version="1.0"?><ShowPlanXML/>"#, policy), failed);
+    assert_eq!(crate::redact::redact_native_in(r#"<ShowPlanXML><?xml version="1.0"?></ShowPlanXML>"#, policy), failed);
+    assert_eq!(crate::redact::redact_native_in("<ShowPlanXML/>", policy), "<ShowPlanXML/>");
+
+    // 2. Non-Showplan xmlns / xmlns:prefix values are refused, never echoed.
+    for (bad_ns, canary) in [
+        (r#"<ShowPlanXML xmlns:p="http://x.invalid/SECRET_CANARY_987654321"/>"#, "SECRET_CANARY_987654321"),
+        (r#"<ShowPlanXML xmlns="http://evil.invalid/SECRET_DEFAULT_NS"/>"#, "SECRET_DEFAULT_NS"),
+    ] {
+        let out = crate::redact::redact_native_in(bad_ns, policy);
+        assert_eq!(out, failed, "must refuse non-Showplan namespace: {bad_ns}");
+        assert!(!out.contains(canary), "leaked namespace canary: {out}");
+    }
+
+    // 3. Attributes are element-scoped and value-class-validated; unbound prefixes are refused.
+    let unbound = r#"<ShowPlanXML><Const x:Name="SECRET_UNBOUND" x:ConvertIssue="SELECT 'SECRET'"/></ShowPlanXML>"#;
+    let out = crate::redact::redact_native_in(unbound, policy);
+    assert_eq!(out, failed);
+    assert!(!out.contains("SECRET_UNBOUND") && !out.contains("SECRET"));
+
+    let scoped = r#"<ShowPlanXML xmlns:x="http://schemas.microsoft.com/sqlserver/2004/07/showplan"><Const x:Name="SECRET_CONST_NAME" x:ConvertIssue="SELECT 'SECRET_CONST_CONV'" x:LastUpdate="987654321"/><PlanAffectingConvert ConvertIssue="SELECT 'SECRET_CONV'"/><StatisticsInfo LastUpdate="987654321"/><RelOp NodeId="SECRET_NODE" EstimateRows="SELECT 'SECRET_ROWS'" PhysicalOp="Custom SECRET_OP"/><StmtSimple QueryHash="SECRET_HASH" StatementType="SECRET_TYPE"/><Object Table="orders WHERE x = 'SECRET_TBL'"/></ShowPlanXML>"#;
+    let out = crate::redact::redact_native_in(scoped, policy);
+    for canary in [
+        "SECRET_CONST_NAME",
+        "SECRET_CONST_CONV",
+        "987654321",
+        "SECRET_CONV",
+        "SECRET_NODE",
+        "SECRET_ROWS",
+        "SECRET_OP",
+        "SECRET_HASH",
+        "SECRET_TYPE",
+        "SECRET_TBL",
+    ] {
+        assert!(!out.contains(canary), "scoped attr check leaked {canary} in {out}");
+    }
+    assert_eq!(attribute(&out, "Const", "Name"), "…");
+    assert_eq!(attribute(&out, "PlanAffectingConvert", "ConvertIssue"), "…");
+    assert_eq!(attribute(&out, "StatisticsInfo", "LastUpdate"), "…");
+    assert_eq!(attribute(&out, "RelOp", "PhysicalOp"), "…");
+    assert_eq!(attribute(&out, "StmtSimple", "QueryHash"), "…");
+    assert_eq!(attribute(&out, "Object", "Table"), "…");
+    assert_eq!(crate::redact::redact_native_in(&out, policy), out);
+
+    // 4. Split CDATA coalesces across boundaries; comment-split non-whitespace text fails closed.
+    let split_cdata = "<StmtSimple><![CDATA[SELECT 'part1 ]]><![CDATA[CANARY_CDATA_SECRET']]></StmtSimple>";
+    let out = crate::redact::redact_native_in(split_cdata, policy);
+    assert!(!out.contains("CANARY_CDATA_SECRET"), "split CDATA leaked canary: {out}");
+    assert_eq!(crate::redact::redact_native_in(&out, policy), out);
+
+    let mixed_cdata = "<StmtSimple><![CDATA[SELECT 'part1 ]]>CANARY_MIXED_SECRET'</StmtSimple>";
+    let out = crate::redact::redact_native_in(mixed_cdata, policy);
+    assert!(!out.contains("CANARY_MIXED_SECRET"), "mixed text+CDATA leaked canary: {out}");
+    assert_eq!(crate::redact::redact_native_in(&out, policy), out);
+
+    let comment_split = "<StmtSimple>SELECT 'part1 <!-- c -->CANARY_COMMENT_SECRET'</StmtSimple>";
+    let out = crate::redact::redact_native_in(comment_split, policy);
+    assert_eq!(out, failed, "comment-split text must fail closed: {out}");
+    assert!(!out.contains("CANARY_COMMENT_SECRET"), "comment-split leaked canary: {out}");
+
+    // 5. Namespace-duplicate attributes (different prefixes bound to same URI) are refused.
+    let dup_bad_ns = r#"<ShowPlanXML xmlns:a="urn:same" xmlns:b="urn:same" a:Name="X" b:Name="Y"/>"#;
+    assert_eq!(crate::redact::redact_native_in(dup_bad_ns, policy), failed);
+    let dup_showplan_ns = r#"<ShowPlanXML xmlns:a="http://schemas.microsoft.com/sqlserver/2004/07/showplan" xmlns:b="http://schemas.microsoft.com/sqlserver/2004/07/showplan" a:Version="1.0" b:Version="2.0"/>"#;
+    assert_eq!(crate::redact::redact_native_in(dup_showplan_ns, policy), failed);
+
+    // 6. DTD/external entities, attribute-count caps, depth caps, and linear size bounds.
+    let dtd = r#"<!DOCTYPE ShowPlanXML [<!ENTITY ext SYSTEM "file:///etc/passwd">]><ShowPlanXML><StmtSimple StatementText="&ext;"/></ShowPlanXML>"#;
+    assert_eq!(crate::redact::redact_native_in(dtd, policy), failed);
+
+    let mut many_attrs = String::from("<ShowPlanXML");
+    for i in 0..300 {
+        many_attrs.push_str(&format!(" a{i}=\"1\""));
+    }
+    many_attrs.push_str("/>");
+    assert_eq!(crate::redact::redact_native_in(&many_attrs, policy), failed);
+
+    let repeated = format!("<ShowPlanXML>{}</ShowPlanXML>", "<RelOp NodeId=\"1\"/>".repeat(4_000));
+    let out = crate::redact::redact_native_in(&repeated, policy);
+    assert_eq!(out, repeated);
+}

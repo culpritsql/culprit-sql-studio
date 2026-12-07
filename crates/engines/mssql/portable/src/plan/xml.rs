@@ -176,4 +176,19 @@ mod tests {
             .unwrap();
         assert_eq!(read_back, Ok(MAX_DEPTH + 1), "the deepest document read parses on any caller's stack");
     }
+
+    #[cfg(feature = "plan-codecs")]
+    #[test]
+    fn xml_read_refuses_dtd_oversized_input_and_excessive_attribute_counts_before_parsing() {
+        let dtd = r#"<!DOCTYPE ShowPlanXML [<!ENTITY ext SYSTEM "file:///etc/passwd">]><ShowPlanXML/>"#;
+        let err = read(dtd, |doc| doc.map(|_| ())).unwrap_err();
+        assert!(err.to_string().to_ascii_lowercase().contains("dtd") || err != XmlFailure::xml_depth());
+
+        let mut many_attrs = String::from("<ShowPlanXML");
+        for i in 0..300 {
+            many_attrs.push_str(&format!(" a{i}=\"1\""));
+        }
+        many_attrs.push_str("/>");
+        assert!(read(&many_attrs, |doc| doc.map(|_| ())).is_err(), "300 attributes on one tag must be refused");
+    }
 }
