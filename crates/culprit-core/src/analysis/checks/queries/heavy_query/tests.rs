@@ -54,7 +54,12 @@ fn with_context<T>(
     let scan = Scan::open(base, access.resolved(), &supplied).unwrap();
     let source = ResolvedSnapshot::resolve(&draft, &roster).unwrap();
     let diagnosis = bind(source, base);
-    let support = Readings { snapshot, access, plans: crate::CheckEngines::Admitted(&roster).plans() };
+    let support = Readings {
+        snapshot,
+        access,
+        plans: crate::CheckEngines::Admitted(&roster).plans(),
+        policies: crate::engines::builtin_analysis_policies(),
+    };
     let cx = Context {
         snapshot: base.fields(),
         profile: access.profile(),
@@ -94,7 +99,12 @@ fn verify_line(snapshot: &Snapshot, q: &QueryStat, expect: Expect) -> String {
     let pair = snapshot.checked_pair().unwrap();
     let roster = culprit_portable_roster::builtin_roster();
     let access = test_access(snapshot);
-    let support = Readings { snapshot, access, plans: crate::CheckEngines::Admitted(&roster).plans() };
+    let support = Readings {
+        snapshot,
+        access,
+        plans: crate::CheckEngines::Admitted(&roster).plans(),
+        policies: crate::engines::builtin_analysis_policies(),
+    };
     let cx = Context {
         snapshot: pair.base().fields(),
         profile: access.profile(),
@@ -3755,7 +3765,12 @@ fn refused_plan_whole_scan_matches_missing_plan() {
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
     let access = EngineAccess::admitted(roster.require(&snapshot.server.engine).unwrap());
     assert!(ResolvedSnapshot::resolve(&snapshot, &roster).is_err());
-    let readings = Readings { snapshot: &snapshot, access, plans: crate::CheckEngines::Admitted(&roster).plans() };
+    let readings = Readings {
+        snapshot: &snapshot,
+        access,
+        plans: crate::CheckEngines::Admitted(&roster).plans(),
+        policies: crate::engines::builtin_analysis_policies(),
+    };
     let refused = readings.read(0);
     assert!(refused.plan_policy.is_none() && refused.indexable_scans.is_empty() && refused.key_lookups.is_none());
     snapshot.workload.as_mut().unwrap().queries[0].plan = None;

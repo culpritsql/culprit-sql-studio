@@ -83,9 +83,14 @@ pub(super) fn storage(report: &Report, profile: &Profile) -> Tile {
     }))
 }
 
-pub(super) fn connections(report: &Report, owner: crate::ResolvedEngine, profile: &Profile) -> Tile {
+pub(super) fn connections(
+    report: &Report,
+    owner: crate::ResolvedEngine,
+    profile: &Profile,
+    policies: &crate::AnalysisPolicies,
+) -> Tile {
     let s = &report.snapshot;
-    let detail_signal_keys = crate::engines::builtin_analysis_policies().connection_detail_signals_for(owner);
+    let detail_signal_keys = policies.connection_detail_signals_for(owner);
     map_tile(portable::connections(ConnectionsTileInput {
         signals: s.pressure.as_ref().map(|p| p.signals.as_slice()),
         server_version: &s.server.version,

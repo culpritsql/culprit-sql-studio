@@ -285,4 +285,84 @@ mod tests {
             "guarded T-SQL CREATE INDEX with ')' inside string literal must still classify as schema migration: {guarded_brief}"
         );
     }
+
+    #[test]
+    fn custom_analysis_policies_drive_brief_drift_and_history_diff_without_builtins() {
+        use culprit_check_kit::engine_policy::{AnalysisPolicies, EngineAnalysisPolicy, PlanAnalysisPolicy};
+        use culprit_model::finding::BriefRules;
+
+        static PG_ID: crate::EngineId = crate::engine_ids::POSTGRES;
+        static CUSTOM_BRIEF: BriefRules =
+            BriefRules { total_wait_metrics: &["custom.total.wait.metric"], ..BriefRules::EMPTY };
+        static CUSTOM_PG_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
+            id: &PG_ID,
+            plan: &PlanAnalysisPolicy::DEFAULT,
+            brief_rules: &CUSTOM_BRIEF,
+            non_config_settings: &["custom_non_config_metric"],
+            short_plan_rule_labels: &[],
+            connection_detail_signals: &[],
+        };
+        let policies = AnalysisPolicies::new([
+            &CUSTOM_PG_POLICY as &'static dyn culprit_check_kit::engine_policy::EngineAnalysisPolicyProvider
+        ])
+        .unwrap();
+
+        let custom_wait = Metric::new("Custom wait", 152_000.0, Unit::Ms).keyed("custom.total.wait.metric");
+        assert_eq!(super::metric_text_in(&custom_wait, &policies), crate::analysis::signals::total_wait(152_000.0));
+        assert_ne!(metric_text(&custom_wait), crate::analysis::signals::total_wait(152_000.0));
+
+        let mut report_a: Report =
+            serde_json::from_str(include_str!("../../../../../../fixtures/pg-demo.report.json")).unwrap();
+        report_a.snapshot.taken_at = "2026-04-01T10:00:00Z".into();
+        report_a.snapshot.settings.push(crate::Setting {
+            name: "custom_non_config_metric".into(),
+            value: "10".into(),
+            default_value: None,
+            scope: String::new(),
+        });
+        let mut report_b = report_a.clone();
+        report_b.snapshot.taken_at = "2026-04-01T11:00:00Z".into();
+        report_b.snapshot.settings.last_mut().unwrap().value = "20".into();
+        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+        let owner = roster.require(&crate::engine_ids::POSTGRES).unwrap();
+        let access = crate::EngineAccess::admitted(owner);
+        let default_drift = crate::analysis::drift_with_policies(
+            &report_a,
+            &report_b,
+            access,
+            access,
+            crate::engines::builtin_analysis_policies(),
+        );
+        assert!(
+            default_drift.items.iter().any(|item| item.subject == "custom_non_config_metric"),
+            "default policy must report custom_non_config_metric as changed"
+        );
+        let drift = crate::analysis::drift_with_policies(&report_a, &report_b, access, access, &policies);
+        assert!(
+            drift.items.iter().all(|item| item.subject != "custom_non_config_metric"),
+            "custom non_config_settings policy must filter out custom_non_config_metric from drift"
+        );
+        let default_events = crate::analysis::history_diff::diff_with_policies(
+            Some(&report_a.snapshot),
+            &report_b.snapshot,
+            Vec::new(),
+            access,
+            crate::engines::builtin_analysis_policies(),
+        );
+        assert!(
+            default_events.iter().any(|event| event.object.as_deref() == Some("custom_non_config_metric")),
+            "default policy must emit a history_diff event for custom_non_config_metric"
+        );
+        let events = crate::analysis::history_diff::diff_with_policies(
+            Some(&report_a.snapshot),
+            &report_b.snapshot,
+            Vec::new(),
+            access,
+            &policies,
+        );
+        assert!(
+            events.iter().all(|event| event.object.as_deref() != Some("custom_non_config_metric")),
+            "custom non_config_settings policy must filter out custom_non_config_metric from history_diff"
+        );
+    }
 }

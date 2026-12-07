@@ -1234,7 +1234,7 @@ pub fn drift_reports_in(a: &Report, b: &Report, roster: &culprit_core::Roster) -
 /// The dashboard of an admitted report, without a live read.
 pub fn dashboard_report_in(report: &culprit_core::ResolvedReport<'_>) -> Result<culprit_core::Dashboard> {
     let (engine, plans) = reporting::scope(report.snapshot().engine(), report.snapshot().roster());
-    culprit_core::analysis::dashboard_in(report.wire(), engine, plans)
+    culprit_core::analysis::dashboard_with_policies(report.wire(), engine, plans, report.policies())
 }
 
 /// Explain waits with the snapshot's admitted policy.
