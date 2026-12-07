@@ -113,13 +113,22 @@ pub struct FindingMessages {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub summary: Option<crate::i18n::Message>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub fix_summary: Option<crate::i18n::Message>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub verify: Vec<crate::i18n::Message>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub metric_texts: std::collections::BTreeMap<u32, crate::i18n::MessageValue>,
 }
 
 impl FindingMessages {
     pub fn is_empty(&self) -> bool {
-        self.title.is_none() && self.summary.is_none() && self.metric_texts.is_empty()
+        self.title.is_none()
+            && self.summary.is_none()
+            && self.fix_summary.is_none()
+            && self.verify.is_empty()
+            && self.metric_texts.is_empty()
     }
 }
 

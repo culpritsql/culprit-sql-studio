@@ -106,14 +106,31 @@ pub fn project_with(finding: &mut Finding, policy: SqlDisclosure, fix_sql: FixSq
         *note = note.as_deref().map(|text| policy.opaque(text).into());
     }
     if let Some(Fix { summary, sql, cost }) = fix {
-        *summary = policy.opaque(summary).into();
+        if !policy.allows_original()
+            && let Some(recorded) = &mut facts.base.messages.fix_summary
+        {
+            culprit_model::redact::redact_recorded_message(recorded, &redact_text);
+            *summary = recorded.render();
+        } else {
+            *summary = policy.opaque(summary).into();
+        }
         *sql = match fix_sql {
             FixSql::ReportGrammar => sql.as_deref().map(|raw| policy.sql(raw).into_owned()),
             FixSql::Unproven => sql.take().filter(|_| policy.allows_original()),
         };
         *cost = cost.as_deref().map(|text| policy.opaque(text).into());
     }
-    for text in verify.iter_mut().chain(caveats.iter_mut()) {
+    for (idx, text) in verify.iter_mut().enumerate() {
+        if !policy.allows_original()
+            && let Some(recorded) = facts.base.messages.verify.get_mut(idx)
+        {
+            culprit_model::redact::redact_recorded_message(recorded, &redact_text);
+            *text = recorded.render();
+        } else {
+            *text = policy.opaque(text).into();
+        }
+    }
+    for text in caveats.iter_mut() {
         *text = policy.opaque(text).into();
     }
 

@@ -45,8 +45,8 @@ impl Gauge {
     }
 
     pub fn change(self, subject: &str, before: u64, after: u64) -> Message {
-        let before = self.format_value(before);
-        let after = self.format_value(after);
+        let before = self.typed_value(before);
+        let after = self.typed_value(after);
         match self {
             Self::ChannelLag => {
                 culprit_model::message!("incident.trend.channel", name = subject, before = before, after = after)
@@ -62,6 +62,15 @@ impl Gauge {
             }
             Self::GaleraSendQueue => {
                 culprit_model::message!("incident.trend.galera_send", name = subject, before = before, after = after)
+            }
+        }
+    }
+
+    fn typed_value(self, value: u64) -> culprit_model::i18n::MessageValue {
+        match self {
+            Self::ChannelLag => culprit_model::i18n::MessageValue::Duration(value as f64 * 1000.),
+            Self::CertificationQueue | Self::ApplierQueue | Self::GaleraReceiveQueue | Self::GaleraSendQueue => {
+                culprit_model::i18n::MessageValue::Digits(value.to_string())
             }
         }
     }

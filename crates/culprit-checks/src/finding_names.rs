@@ -59,7 +59,14 @@ pub fn redact_finding_fields<F>(
         finding.summary = user_prose(&finding.summary);
     }
     finding.caveats = finding.caveats.iter().map(|c| user_prose(c)).collect();
-    finding.verify = finding.verify.iter().map(|v| user_prose(v)).collect();
+    for (idx, v) in finding.verify.iter_mut().enumerate() {
+        if let Some(recorded) = facts.messages.verify.get_mut(idx) {
+            culprit_model::redact::redact_recorded_message(recorded, &user_prose);
+            *v = recorded.render();
+        } else {
+            *v = user_prose(v);
+        }
+    }
     let impact_source =
         if check_id == "log-reuse-blocked" { ProseSource::User } else { ProseSource::Product };
     redact_label(&mut finding.impact.label, impact_source);
@@ -83,7 +90,12 @@ pub fn redact_finding_fields<F>(
         q.note = q.note.as_deref().map(user_prose);
     }
     if let Some(fix) = &mut finding.fix {
-        fix.summary = user_prose(&fix.summary);
+        if let Some(recorded) = &mut facts.messages.fix_summary {
+            culprit_model::redact::redact_recorded_message(recorded, &user_prose);
+            fix.summary = recorded.render();
+        } else {
+            fix.summary = user_prose(&fix.summary);
+        }
         fix.cost = fix.cost.as_deref().map(user_prose);
         fix.sql = fix.sql.as_deref().and_then(sql);
     }

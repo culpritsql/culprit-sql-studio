@@ -78,4 +78,20 @@ impl<'a> WorkComparison<'a> {
             new_rate = format::digits(format!("{:.3}", self.new_rate))
         )
     }
+
+    pub fn describe_message(&self, measure: culprit_model::i18n::Message) -> culprit_model::i18n::Message {
+        use culprit_model::i18n::MessageValue;
+        culprit_model::message!(
+            "check.work_comparison.measured",
+            from = self.before.from.as_str(),
+            until = self.before.until.as_str(),
+            old_ms = MessageValue::Duration(self.before.mean_time_ms),
+            new_ms = MessageValue::Duration(self.after.mean_time_ms),
+            old_calls = MessageValue::Count(self.before.executions),
+            new_calls = MessageValue::Count(self.after.executions),
+            measure = measure,
+            old_rate = MessageValue::Digits(format!("{:.3}", self.old_rate)),
+            new_rate = MessageValue::Digits(format!("{:.3}", self.new_rate))
+        )
+    }
 }

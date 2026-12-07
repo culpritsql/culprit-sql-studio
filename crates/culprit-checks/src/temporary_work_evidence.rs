@@ -60,6 +60,14 @@ pub fn measurements(
     metrics
 }
 
+pub fn summary_message(evidence: &TemporaryWorkEvidence<'_>) -> culprit_model::i18n::Message {
+    match evidence.0 {
+        StatementTemporaryWork::BlockIo { .. } => culprit_model::message!("view.temporary_work.blocks.summary"),
+        StatementTemporaryWork::TableCreation { .. } => culprit_model::message!("view.temporary_work.tables.summary"),
+        StatementTemporaryWork::SpaceUsage { .. } => culprit_model::message!("view.temporary_work.space.summary"),
+    }
+}
+
 pub fn words(evidence: &TemporaryWorkEvidence<'_>) -> (String, String, Vec<String>) {
     let (title, summary, qualification) = match evidence.0 {
         StatementTemporaryWork::BlockIo { .. } => (
