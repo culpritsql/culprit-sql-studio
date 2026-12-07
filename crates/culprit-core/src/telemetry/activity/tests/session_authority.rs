@@ -397,3 +397,84 @@ fn postgres_and_yugabyte_session_generation_requires_canonical_utc_z() {
         }
     }
 }
+
+#[test]
+fn invalid_activity_key_refuses_session_generation_authority_even_with_native_context() {
+    use crate::telemetry::activity::session_context::{
+        MysqlSessionContext, PostgresSessionContext, SessionNativeContext,
+    };
+    use culprit_model::NativeActivityIdentity;
+
+    let roster = culprit_portable_roster::builtin_roster();
+    let mut mssql = request("42");
+    native_session_context(&mut mssql, "Running", LOGIN);
+
+    let mut postgres = request("42");
+    postgres.key.session.generation = "2020-01-01T11:50:00.000001Z".into();
+    postgres.session_context = Some(Box::new(ActivitySessionContext {
+        lifecycle: SessionLifecycle::Running,
+        login_age_ms: None,
+        last_request_end_age_ms: None,
+        client_library: None,
+        client_process_id: None,
+        native: Some(Box::new(SessionNativeContext::Postgres(PostgresSessionContext {
+            database_oid: Some("16384".into()),
+            database_name: Some("shop".into()),
+            backend_type: Some("client backend".into()),
+        }))),
+    }));
+
+    let mut mysql = request("42");
+    mysql.key.session.generation = "1001".into();
+    mysql.session_context = Some(Box::new(ActivitySessionContext {
+        lifecycle: SessionLifecycle::Running,
+        login_age_ms: None,
+        last_request_end_age_ms: None,
+        client_library: None,
+        client_process_id: None,
+        native: Some(Box::new(SessionNativeContext::Mysql(MysqlSessionContext {
+            default_database: Some("shop".into()),
+            request_schema: None,
+            thread_type: Some("FOREGROUND".into()),
+            thread_name: Some("thread/sql/one_connection".into()),
+        }))),
+    }));
+
+    let cases: [(&str, crate::EngineId, ActivityObservation); 3] = [
+        ("mssql", crate::engine_ids::MSSQL, mssql),
+        ("postgres", crate::engine_ids::POSTGRES, postgres),
+        ("mysql", crate::engine_ids::MYSQL, mysql),
+    ];
+
+    for (label, engine_id, base) in cases {
+        let profile = roster.require(&engine_id).unwrap().spec();
+        assert!(base.key.is_valid(), "{label} baseline valid");
+        assert!(base.has_session_generation_authority(), "{label} baseline unscoped native");
+        assert!(base.has_session_generation_authority_for_profile(profile), "{label} baseline scoped");
+
+        let mut empty_session_id = base.clone();
+        empty_session_id.key.session.id.clear();
+
+        let mut empty_request_id = base.clone();
+        empty_request_id.key.request = Some(NativeActivityIdentity { id: String::new(), generation: "g".into() });
+
+        let mut request_and_tx = base.clone();
+        request_and_tx.key.transaction = Some("tx-1".into());
+
+        for (kind, corrupt) in [
+            ("empty_session_id", empty_session_id),
+            ("empty_request_id", empty_request_id),
+            ("request_and_tx", request_and_tx),
+        ] {
+            assert!(!corrupt.key.is_valid(), "{label}/{kind} key must be invalid");
+            assert!(
+                !corrupt.has_session_generation_authority(),
+                "{label}/{kind} unscoped authority must refuse invalid key"
+            );
+            assert!(
+                !corrupt.has_session_generation_authority_for_profile(profile),
+                "{label}/{kind} scoped authority must refuse invalid key"
+            );
+        }
+    }
+}
