@@ -529,7 +529,7 @@ mod tests {
             assert!(!serialized_snapshot.contains(needle), "leaked {needle} into shared snapshot");
         }
         assert!(shared_a.snapshot.redaction_stamps.as_ref().is_some_and(RedactionStamps::is_already_shared));
-        assert!(shared_a.snapshot.redaction_stamps.as_ref().is_some_and(RedactionStamps::is_empty));
+        assert_eq!(shared_a.snapshot.redaction_stamps.as_ref().map(RedactionStamps::len), Some(0));
 
         // Repeat redaction of an already-shared snapshot is idempotent.
         let again = culprit_core::redact::redact_snapshot_in(
@@ -570,5 +570,34 @@ mod tests {
         let shared = crate::analysis::shared_in(snapshot.into(), &[], &both, owner).unwrap();
         let wire = serde_json::to_string(&shared).unwrap();
         assert!(!wire.contains("secret-val"));
+    }
+
+    #[test]
+    fn redaction_ingress_zeroizes_on_drop_and_matches_rfc2104_hmac_sha256() {
+        assert!(
+            std::mem::needs_drop::<RedactionIngress>(),
+            "RedactionIngress must own zeroizing key material instead of non-Drop ring::hmac::Key"
+        );
+        let key_hex = "a9b8c7d6e5f40312a9b8c7d6e5f40312a9b8c7d6e5f40312a9b8c7d6e5f40312";
+        let ingress = RedactionIngress::from_secret(&Secret::new(key_hex.to_owned())).unwrap();
+        let reference_key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, key_hex.as_bytes());
+        let expected_key_id = hex(&ring::hmac::sign(&reference_key, KEY_ID_DOMAIN).as_ref()[..KEY_ID_BYTES]);
+        assert_eq!(ingress.key_id(), expected_key_id);
+
+        for (kind, raw) in [
+            (SensitiveKind::FilePath, "/volume/data.db"),
+            (SensitiveKind::HostEndpoint, "db.internal.invalid:5432"),
+            (SensitiveKind::Incarnation, "incarnation-991"),
+            (SensitiveKind::Node, ""),
+            (SensitiveKind::Replica, "replica-east-01"),
+        ] {
+            let mut ctx = ring::hmac::Context::with_key(&reference_key);
+            ctx.update(TOKEN_DOMAIN);
+            ctx.update(kind.domain_tag().as_bytes());
+            ctx.update(b"\0");
+            ctx.update(raw.as_bytes());
+            let expected = format!("redacted-{}", hex(ctx.sign().as_ref()));
+            assert_eq!(ingress.stamp_kind(kind, raw).as_str(), expected);
+        }
     }
 }
