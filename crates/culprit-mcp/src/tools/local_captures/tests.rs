@@ -809,3 +809,118 @@ async fn analyze_capture_on_stats_with_uninitialized_outbox_returns_same_not_fou
         "absent valid-shaped token on uninitialized outbox must match raw-id NotFound reply"
     );
 }
+
+#[tokio::test]
+async fn analyze_capture_enforces_roster_admission_and_captured_engine_equality() {
+    use culprit_collector_host::analytical::test_support::{LocalCaptureFixture, SourceAcquisitionCase};
+    use culprit_collector_host::outbox::CompletedCaptureBudget;
+    use culprit_workspace::{LocalCaptureRoute, LocalCapturedAnalysis, OutboxCaptureReader};
+    use std::sync::Mutex;
+
+    // 1. Saved connection whose engine (MSSQL) is excluded from the host's roster must be refused
+    // before invoking the local capture reader.
+    let dir = std::env::temp_dir().join(format!(
+        "culprit-mcp-local-capture-roster-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+    ));
+    let ws_full = Workspace::open_in(&dir, Arc::new(culprit_portable_roster::builtin_roster()));
+    ws_full
+        .add_connection(NewConnection {
+            name: "mssql-conn".into(),
+            input: "Server=localhost,14333;Database=fixture".into(),
+            engine: Some(culprit_core::engine_ids::MSSQL),
+            auth: Some(AuthKind::PASSWORD),
+            ..Default::default()
+        })
+        .unwrap();
+    ws_full.set_agent_access("mssql-conn", AgentAccess::Query).unwrap();
+    drop(ws_full);
+
+    let pg_only = Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap());
+    let ws_pg = Arc::new(Workspace::open_in(&dir, pg_only));
+    let calls = Arc::new(AtomicUsize::new(0));
+    struct CountingReader(Arc<AtomicUsize>);
+    impl LocalCaptureReader for CountingReader {
+        fn timeout(&self) -> Duration {
+            Duration::from_secs(1)
+        }
+        fn analyze<'a>(&'a self, _: LocalCaptureRequest<'a>) -> LocalCaptureTask<'a> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async { Err(DeliveryProblem::Integrity.error()) })
+        }
+    }
+    let server_pg = CulpritMcp::new(ws_pg, crate::Options::default())
+        .with_local_captures(Arc::new(CountingReader(calls.clone())));
+    let args = json!({
+        "connection": "mssql-conn",
+        "observation_id": "a".repeat(32),
+        "analysis": "source_overhead",
+    });
+    let reply = server_pg.handle("fixture", LOCAL_CAPTURE_TOOL, args.as_object().unwrap().clone()).await;
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(
+        reply.is_error,
+        Some(true),
+        "analyze_capture must refuse connection whose engine is excluded from roster: {}",
+        body(&reply)
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 0, "reader must not be invoked when saved connection engine is unadmitted");
+
+    // 2. Saved connection is POSTGRES (full roster), custom LocalCaptureReader returns an MSSQL
+    // capture -> analyze_capture must refuse engine mismatch.
+    let fixture = LocalCaptureFixture::source_acquisition(SourceAcquisitionCase::Complete).await;
+    let outbox_reader = OutboxCaptureReader::delivery(
+        fixture.outbox.as_ref().unwrap().delivery(),
+        CompletedCaptureBudget::default(),
+        Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
+    let guard = culprit_core::limits::OperationGuard::new(outbox_reader.timeout()).unwrap();
+    let mssql_analysis = outbox_reader
+        .analyze(LocalCaptureRequest {
+            route: Some(LocalCaptureRoute {
+                id: "local-evidence",
+                generation: culprit_collector_host::analytical::test_support::FIXTURE_ROUTE_GENERATION,
+            }),
+            connection: "local-evidence",
+            observation_id: &fixture.manifest.capture.observation_id,
+            analysis: LocalCaptureAnalysisKind::SourceOverhead,
+            operation: guard.handle(),
+        })
+        .await
+        .unwrap();
+
+    struct ForeignEngineReader(Mutex<Option<LocalCapturedAnalysis>>);
+    impl LocalCaptureReader for ForeignEngineReader {
+        fn timeout(&self) -> Duration {
+            Duration::from_secs(1)
+        }
+        fn analyze<'a>(&'a self, _: LocalCaptureRequest<'a>) -> LocalCaptureTask<'a> {
+            let value = self.0.lock().unwrap().take();
+            Box::pin(async move { value.ok_or_else(|| DeliveryProblem::Integrity.error()) })
+        }
+    }
+
+    let mut host = Host::with_saved_connection(
+        culprit_core::engine_ids::POSTGRES,
+        "postgres://reader@localhost:5432/fixture",
+    );
+    host.server.ws.set_agent_access("local-evidence", AgentAccess::Query).unwrap();
+    host.server = host
+        .server
+        .clone()
+        .with_local_captures(Arc::new(ForeignEngineReader(Mutex::new(Some(mssql_analysis)))));
+    let args = json!({
+        "connection": "local-evidence",
+        "observation_id": fixture.manifest.capture.observation_id,
+        "analysis": "source_overhead",
+    });
+    let reply = host.server.handle("fixture", LOCAL_CAPTURE_TOOL, args.as_object().unwrap().clone()).await;
+    assert_eq!(
+        reply.is_error,
+        Some(true),
+        "analyze_capture must refuse MSSQL capture returned for a POSTGRES connection: {}",
+        body(&reply)
+    );
+}

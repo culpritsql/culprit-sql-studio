@@ -900,3 +900,27 @@ async fn completed_resource_success_is_withheld_after_cancellation_or_revocation
         host.assert_source_free();
     }
 }
+
+#[tokio::test]
+async fn incident_tool_refuses_report_for_engine_excluded_from_roster() {
+    let host_full = Host::new();
+    let dir = std::env::temp_dir().join(format!(
+        "culprit-mcp-incident-roster-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+    ));
+    let pg_only = Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap());
+    let ws = Arc::new(Workspace::open_in(&dir, pg_only));
+    let delegation = Arc::new(WarehouseDelegation::read_only(reader(&host_full)));
+    let server = CulpritMcp::new(ws, crate::Options { tool_mode: ToolMode::EvidenceOnly, ..Default::default() })
+        .with_warehouse(delegation);
+    let result = server.handle("fixture", INCIDENT_TOOL, arguments(&host_full)).await;
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(
+        result.is_error,
+        Some(true),
+        "MCP incident tool must refuse report carrying unadmitted MSSQL engine: {}",
+        body(&result)
+    );
+    assert!(body(&result).get("incidents").is_none());
+}
