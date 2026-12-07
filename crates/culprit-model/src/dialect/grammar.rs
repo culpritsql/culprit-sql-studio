@@ -81,6 +81,34 @@ pub struct GrammarProfile {
     pub counter_update_last_insert_id: bool,
     pub implicit_statement_boundary: Option<ImplicitStatementBoundary>,
     pub maintenance: Option<&'static MaintenanceGrammar>,
+    /// Leading query/DML template statement verbs (uppercase ASCII) (S5).
+    pub redact_template_leads: &'static [&'static str],
+    /// Closed per-grammar modifier keywords allowed between `CREATE`/`ALTER`/`DROP` and a template DDL kind (S5).
+    pub redact_ddl_modifiers: &'static [&'static str],
+    /// Whether a leading `(@name type, ...)` parameter header is admitted before a template statement (S5).
+    pub redact_parameter_header: bool,
+    /// Closed per-grammar `EXPLAIN` option sequences admitted before a template statement (S5).
+    pub redact_explain_forms: &'static [&'static [&'static str]],
+    /// Closed option keywords permitted inside parenthesized `EXPLAIN (...)` (uppercase ASCII) (S5).
+    pub redact_explain_paren_options: &'static [&'static str],
+    /// Closed per-grammar table of known non-template statement leads (1- or 2-word uppercase sequences) (S5).
+    pub redact_known_non_template_leads: &'static [&'static [&'static str]],
+    /// Optional standalone batch-terminator line word (uppercase ASCII) resetting statement state (S6).
+    pub redact_batch_terminator: Option<&'static str>,
+    /// Words that start a new statement at paren depth 0 inside an active template statement (S6).
+    pub redact_implicit_boundary_words: &'static [&'static str],
+    /// Closed clause-level exceptions to `redact_implicit_boundary_words` (S6).
+    pub redact_implicit_boundary_exceptions: &'static [&'static [&'static str]],
+    /// Cut clauses inside template statements at paren depth 0 as `(uppercase_words, requires_open_paren)` (S7).
+    pub redact_cut_clauses: &'static [(&'static [&'static str], bool)],
+    /// External relation functions matched as `name (` at any depth (lowercase ASCII; trailing `*` matches prefix) (S7).
+    pub redact_external_relation_functions: &'static [&'static str],
+    /// Declared parameter-marker forms kept by redaction (`"?"`, `"$N"`, `"@name"`, `":name"`) (S4).
+    pub redact_parameter_markers: &'static [&'static str],
+    /// Whether a two-part relation name leads with a database rather than a schema (N2).
+    pub two_part_relation_leads_with_database: bool,
+    /// Fixed built-in leading qualifiers always kept under N2 (lowercase ASCII).
+    pub redact_two_part_builtin_qualifiers: &'static [&'static str],
 }
 
 pub enum IdentifierQuote {

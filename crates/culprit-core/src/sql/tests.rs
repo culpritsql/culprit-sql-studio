@@ -1381,7 +1381,8 @@ fn slash_comments_follow_the_engine_grammar() {
     assert_eq!(
         crate::redact::redact_prose_for_grammar(
             &format!("Query `{sql}` done"),
-            fixture_engine(&roster, &engine).grammar()
+            fixture_engine(&roster, &engine).grammar(),
+            crate::redact::ProseSource::Product,
         ),
         "Query `SELECT ? // …\n+ ?;\nSELECT ?` done",
     );
@@ -1438,7 +1439,8 @@ fn line_comment_end_follows_the_engine_grammar() {
         assert_eq!(
             crate::redact::redact_prose_for_grammar(
                 &format!("Query `{sql}` done"),
-                fixture_engine(&roster, &engine).grammar()
+                fixture_engine(&roster, &engine).grammar(),
+                crate::redact::ProseSource::Product,
             ),
             "Query `SELECT ? -- …\n+ ?;\nSELECT ?` done",
         );
@@ -1488,7 +1490,8 @@ fn hash_comments_follow_the_engine_grammar() {
         assert_eq!(
             crate::redact::redact_prose_for_grammar(
                 &format!("Query `{sql}` done"),
-                fixture_engine(&roster, &engine).grammar()
+                fixture_engine(&roster, &engine).grammar(),
+                crate::redact::ProseSource::Product,
             ),
             "Query `SELECT sample# …\n+ ?;\nSELECT ?` done",
         );
@@ -1568,7 +1571,8 @@ fn block_comment_ends_at_the_first_close_on_sqlite() {
     assert_eq!(
         crate::redact::redact_prose_for_grammar(
             &format!("Query `{first}` done"),
-            fixture_engine(&roster, &engine).grammar()
+            fixture_engine(&roster, &engine).grammar(),
+            crate::redact::ProseSource::Product,
         ),
         "Query `SELECT ? /* … */ + ?` done"
     );
@@ -1643,7 +1647,11 @@ fn native_quote_boundaries_keep_archive_values_opaque() {
     let name = "SELECT 1 AS “a//sample”, 2";
     assert_eq!(crate::redact::redact_sql_for_grammar(name, clickhouse.grammar()), "SELECT ? AS …, ?");
     assert_eq!(
-        crate::redact::redact_prose_for_grammar(&format!("Query `{name}` done"), clickhouse.grammar()),
+        crate::redact::redact_prose_for_grammar(
+            &format!("Query `{name}` done"),
+            clickhouse.grammar(),
+            crate::redact::ProseSource::Product,
+        ),
         "Query `SELECT ? AS …, ?` done",
     );
     assert_eq!(crate::dialect::statement_identifier_prefix_for_grammar(clickhouse.grammar(), "“sample”"), None);
@@ -1860,7 +1868,11 @@ fn overlapping_comment_openers_stay_masked() {
     let sql = "SELECT 1 /*+ F60_SENTINEL /*/ + 2";
     assert_eq!(crate::redact::redact_sql_for_grammar(sql, sqlite_grammar), "SELECT ? /* … */ + ?");
     assert_eq!(
-        crate::redact::redact_prose_for_grammar(&format!("Query `{sql}` done"), sqlite_grammar),
+        crate::redact::redact_prose_for_grammar(
+            &format!("Query `{sql}` done"),
+            sqlite_grammar,
+            crate::redact::ProseSource::Product,
+        ),
         "Query `SELECT ? /* … */ + ?` done",
     );
 }

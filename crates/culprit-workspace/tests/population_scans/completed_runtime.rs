@@ -566,6 +566,121 @@ async fn ordinary_scans_do_not_read_or_attach_existing_local_captures() {
     assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1);
 }
 
+#[tokio::test]
+async fn captured_evidence_rejects_unadmitted_or_mismatched_engine_before_opening_provider() {
+    use culprit_collector_host::analytical::test_support::{LocalCaptureFixture, SourceAcquisitionCase};
+    use culprit_core::evidence::test_support::{
+        FullTextPopulationCase, GaleraCase, GroupReplicationCase, MemoryClerkCase, TableMemoryCase,
+        TempdbMetadataMemoryCase, full_text_population_evidence, galera_evidence, group_replication_evidence,
+        hyperscale_log_component_evidence_cases, memory_clerk_evidence, table_memory_evidence,
+        tempdb_metadata_memory_evidence,
+    };
+    use culprit_core::limits::OperationGuard;
+    use culprit_core::local_capture_analysis::{MssqlCaptureAnalysis, MysqlCaptureAnalysis};
+    use culprit_workspace::{CapturedEvidenceInput, LocalCaptureReader};
+
+    let analyze_snapshot =
+        |source: CollectionDescription, rows: Vec<TelemetryRecord>, kind: LocalCaptureAnalysisKind| async move {
+            let captured = Captured::from_source("shop", source, rows).await;
+            let LocalCapturedAnalysis::Snapshot(analysis) = captured.analyze(kind).await else {
+                panic!("expected snapshot analysis for {kind:?}");
+            };
+            analysis
+        };
+
+    // MSSQL captures sent to a MySQL-only workspace (both unadmitted in roster and mismatched with route engine).
+    let (tm_src, tm_rows) = table_memory_evidence(TableMemoryCase::Exact);
+    let tm =
+        analyze_snapshot(tm_src, tm_rows, LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::TableMemory)).await;
+
+    let (ft_src, ft_rows) = full_text_population_evidence(FullTextPopulationCase::ALL[0]);
+    let ft =
+        analyze_snapshot(ft_src, ft_rows, LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::FullTextPopulations))
+            .await;
+
+    let (td_src, td_rows) = tempdb_metadata_memory_evidence(TempdbMetadataMemoryCase::ALL[0]);
+    let td =
+        analyze_snapshot(td_src, td_rows, LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::TempdbMetadataMemory))
+            .await;
+
+    let (mc_src, mc_rows) = memory_clerk_evidence(MemoryClerkCase::SharedInstance);
+    let mc_captured = Captured::from_source("shop", mc_src, mc_rows).await;
+    let LocalCapturedAnalysis::Mssql(culprit_workspace::MssqlCapturedAnalysis::MemoryClerks(mc)) =
+        mc_captured.analyze(LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::MemoryClerks)).await
+    else {
+        panic!("expected memory clerks");
+    };
+
+    let (hs_src, hs_rows) = hyperscale_log_component_evidence_cases().remove(0);
+    let hs_captured = Captured::from_source("shop", hs_src, hs_rows).await;
+    let LocalCapturedAnalysis::Mssql(culprit_workspace::MssqlCapturedAnalysis::HyperscaleLogComponents(hs)) =
+        hs_captured.analyze(LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::HyperscaleLogComponents)).await
+    else {
+        panic!("expected hyperscale log components");
+    };
+
+    let so_fixture = LocalCaptureFixture::source_acquisition_for("shop", SourceAcquisitionCase::Complete).await;
+    let so_reader = OutboxCaptureReader::delivery(
+        so_fixture.outbox.as_ref().unwrap().delivery(),
+        Default::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
+    let so_guard = OperationGuard::new(so_reader.timeout()).unwrap();
+    let LocalCapturedAnalysis::SourceOverhead(so) = so_reader
+        .analyze(LocalCaptureRequest {
+            route: Some(local_capture_fixture_route("shop")),
+            connection: "shop",
+            observation_id: &so_fixture.manifest.capture.observation_id,
+            analysis: LocalCaptureAnalysisKind::SourceOverhead,
+            operation: so_guard.handle(),
+        })
+        .await
+        .unwrap()
+    else {
+        panic!("expected source overhead");
+    };
+
+    let mssql_cases: [(&str, CapturedEvidenceInput); 6] = [
+        ("table_memory", CapturedEvidenceInput::TableMemory(tm)),
+        ("full_text_populations", CapturedEvidenceInput::FullTextPopulations(ft)),
+        ("tempdb_metadata_memory", CapturedEvidenceInput::TempdbMetadataMemory(td)),
+        ("memory_clerks", CapturedEvidenceInput::MemoryClerks(mc)),
+        ("hyperscale_log_components", CapturedEvidenceInput::HyperscaleLogComponents(hs)),
+        ("source_overhead", CapturedEvidenceInput::SourceOverhead(*so)),
+    ];
+    for (label, input) in mssql_cases {
+        let (_home, workspace, state) = workspace(mysql_snapshots(), SourceShutdown::Quiescent);
+        let result = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+            workspace.scan_with_captured_evidence("shop", &options(), None, input, operation).await
+        })
+        .await;
+        assert!(result.is_err(), "{label}: unadmitted MSSQL capture must be rejected on MySQL workspace");
+        assert_eq!(state.factories.load(Ordering::SeqCst), 0, "{label}: rejected capture must not open provider");
+    }
+
+    // MySQL captures sent to an MSSQL-only workspace.
+    let (gr_src, gr_rows) = group_replication_evidence(GroupReplicationCase::Queued);
+    let gr = analyze_snapshot(gr_src, gr_rows, LocalCaptureAnalysisKind::Mysql(MysqlCaptureAnalysis::GroupReplication))
+        .await;
+
+    let (ga_src, ga_rows) = galera_evidence(GaleraCase::Queued);
+    let ga = analyze_snapshot(ga_src, ga_rows, LocalCaptureAnalysisKind::Mysql(MysqlCaptureAnalysis::Galera)).await;
+
+    for (label, input) in [
+        ("group_replication", CapturedEvidenceInput::GroupReplication(gr)),
+        ("galera", CapturedEvidenceInput::Galera(ga)),
+    ] {
+        let (_home, workspace, state) = workspace(snapshots(), SourceShutdown::Quiescent);
+        let result = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+            workspace.scan_with_captured_evidence("shop", &options(), None, input, operation).await
+        })
+        .await;
+        assert!(result.is_err(), "{label}: unadmitted MySQL capture must be rejected on MSSQL workspace");
+        assert_eq!(state.factories.load(Ordering::SeqCst), 0, "{label}: rejected capture must not open provider");
+    }
+}
+
 mod group_replication;
 
 mod galera;

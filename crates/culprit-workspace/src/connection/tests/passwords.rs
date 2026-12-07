@@ -245,7 +245,7 @@ fn password_fixture() -> (tempfile::TempDir, crate::Workspace, std::sync::Arc<Re
     let home = tempfile::tempdir().unwrap();
     let secrets = std::sync::Arc::new(Refusing::default());
     let roster = std::sync::Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap());
-    let workspace = crate::Workspace::open_in(home.path(), roster).with_secrets(secrets.clone());
+    let workspace = crate::Workspace::open_in(home.path(), roster).with_secrets(secrets.clone()).unwrap();
     workspace
         .add_connection_in(NewConnection {
             name: "orders".into(),
@@ -416,7 +416,8 @@ fn a_copied_credential_registry_cannot_authorize_another_workspace() {
     let (_home, original, keychain) = password_fixture();
     let home = tempfile::tempdir().unwrap();
     let copied = Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()))
-        .with_secrets(keychain.clone());
+        .with_secrets(keychain.clone())
+        .unwrap();
     let from = original.paths().connections_file();
     let to = copied.paths().connections_file();
     crate::private_fs::create_dir(to.parent().unwrap()).unwrap();
@@ -517,7 +518,8 @@ fn the_registry_alone_cannot_schedule_another_workspaces_password_for_deletion()
     let (_home, first, keychain) = password_fixture();
     let home = tempfile::tempdir().unwrap();
     let second = Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()))
-        .with_secrets(keychain.clone());
+        .with_secrets(keychain.clone())
+        .unwrap();
     second.add_connection_in(connection("other", true)).unwrap();
     let foreign = second.store.get("other").unwrap().password_account.unwrap();
     let from = second.paths().connections_file().with_extension("credentials.json");
@@ -670,6 +672,7 @@ async fn target_establishment_precedes_password_tls_ssh_and_keychain_work_and_re
     let nodriver_roster = Arc::new(culprit_core::Roster::new([nodriver_profile], &[&NO_DRIVER_ID]).unwrap());
     let seeder = Workspace::open_in(home.path(), nodriver_roster.clone())
         .with_secrets(keychain.clone())
+        .unwrap()
         .with_provider(
             NO_DRIVER_ID.clone(),
             crate::ProviderRegistration::new(
@@ -694,7 +697,7 @@ async fn target_establishment_precedes_password_tls_ssh_and_keychain_work_and_re
     assert!(keychain.secrets.get(&seeded_account).unwrap().is_some());
 
     // Workspace with NO driver installed for NO_DRIVER_ID.
-    let ws = Workspace::open_in(home.path(), nodriver_roster).with_secrets(keychain.clone());
+    let ws = Workspace::open_in(home.path(), nodriver_roster).with_secrets(keychain.clone()).unwrap();
     let bad_ssh = culprit_core::SshConfig { destination: "host;bad".into(), port: None, identity_file: None };
     let bad_security = ConnectionSecurity { ca_certificate: Some("/nonexistent/ca.pem".into()), ..Default::default() };
 
@@ -725,7 +728,8 @@ async fn target_establishment_precedes_password_tls_ssh_and_keychain_work_and_re
     // 2. With MSSQL driver present, unsupported auth kind (NONE) must fail (Unsupported) BEFORE password-vs-kind, TLS, or SSH.
     let full_home = tempfile::tempdir().unwrap();
     let full = Workspace::open_in(full_home.path(), Arc::new(culprit_portable_roster::builtin_roster()))
-        .with_secrets(keychain.clone());
+        .with_secrets(keychain.clone())
+        .unwrap();
     let unsupported_mssql_draft = || NewConnection {
         name: "mssql-none".into(),
         input: "mssql://reader:pw@db.invalid:1433/shop".into(),
@@ -818,7 +822,8 @@ async fn target_establishment_precedes_password_tls_ssh_and_keychain_work_and_re
         full_home.path(),
         Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap()),
     )
-    .with_secrets(keychain.clone());
+    .with_secrets(keychain.clone())
+    .unwrap();
     let deletes_before_rm = keychain.deletions.load(Ordering::SeqCst);
     let removed = sqlite_only.remove_connection("pg-orphan").unwrap();
     assert!(removed.warning.is_none());

@@ -142,7 +142,7 @@ fn bind_sources(
         if stored.auth.uses_token_provider()
             && let Some(profile) = config.source_credentials.get(connection)
         {
-            workspace = workspace.with_connection_tokens(connection, credentials.database(profile)?);
+            workspace = workspace.with_connection_tokens(connection, credentials.database(profile)?)?;
         }
         workspace.validate_target(connection)?;
     }

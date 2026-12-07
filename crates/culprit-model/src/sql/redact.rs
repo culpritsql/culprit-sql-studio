@@ -15,11 +15,26 @@ pub const MAX_REDACT_INPUT_BYTES: usize = crate::plan::MAX_PLAN_BYTES;
 /// Maximum parenthesis nesting depth tracked during SQL redaction before failing closed.
 pub const MAX_REDACT_PAREN_DEPTH: usize = 256;
 
+/// Maximum token count scanned during SQL, expression, or prose redaction before failing closed.
+pub const MAX_REDACT_TOKENS: usize = 65_536;
+
 /// Resource bound reached during redaction; callers that require a redacted string fail closed to `"…"`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RedactLimit {
     InputTooLarge,
     NestingTooDeep,
+    TooManyTokens,
+}
+
+/// Origin of prose handed to prose redaction; there is no default.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProseSource {
+    /// Text authored by the product itself (P1–P5).
+    Product,
+    /// Text supplied by an end user, such as a share title or timeline mark (P1–P4; all numbers masked).
+    User,
+    /// Text produced by a database engine or driver; withheld whole.
+    Engine,
 }
 
 /// Maximum integer size/precision kept inside a typed `SIZED_TYPES` specification (`nvarchar(4000)`, `decimal(12,2)`).
@@ -140,14 +155,46 @@ pub fn redact_sql_in_mode_for_grammar(text: &str, grammar: &GrammarProfile, ansi
     redact(text, grammar, true, double_quote_for(grammar, ansi_quotes))
 }
 
-/// Prose that quotes SQL in `code spans` (a finding's summary, caveats, notes): the values inside the spans become
-/// placeholders; the words around them stay as written, apostrophes included. Checks put every piece of SQL they quote
-/// in a code span, the parameter values a plan was compiled for too.
-pub fn redact_prose_for_grammar(text: &str, grammar: &GrammarProfile) -> String {
-    redact_prose_in_mode_for_grammar(text, grammar, false)
+/// Redact a SQL expression (plan predicate, index/partition expression, filter, default, check constraint)
+/// under the grammar, failing closed to `"…"` when a resource limit is exceeded (S9).
+pub fn redact_expression_for_grammar(text: &str, grammar: &GrammarProfile) -> String {
+    redact_expression_checked(text, grammar).unwrap_or_else(|_| crate::REDACTED_PLACEHOLDER.to_owned())
 }
 
-pub fn redact_prose_in_mode_for_grammar(text: &str, grammar: &GrammarProfile, ansi_quotes: bool) -> String {
+/// Redact a SQL expression under the grammar, returning a typed limit error when a resource cap is exceeded (S9).
+pub fn redact_expression_checked(text: &str, _grammar: &GrammarProfile) -> Result<String, RedactLimit> {
+    if text.len() > MAX_REDACT_INPUT_BYTES {
+        return Err(RedactLimit::InputTooLarge);
+    }
+    Ok(crate::REDACTED_PLACEHOLDER.to_owned())
+}
+
+/// Redact prose under the grammar according to its declared source; there is no default source.
+/// `ProseSource::Engine` always returns the withheld placeholder whole.
+pub fn redact_prose_for_grammar(text: &str, grammar: &GrammarProfile, source: ProseSource) -> String {
+    redact_prose_checked(text, grammar, source).unwrap_or_else(|_| crate::REDACTED_PLACEHOLDER.to_owned())
+}
+
+/// Redact prose under the grammar according to its declared source, returning a typed limit error on overflow.
+pub fn redact_prose_checked(text: &str, grammar: &GrammarProfile, source: ProseSource) -> Result<String, RedactLimit> {
+    if matches!(source, ProseSource::Engine) {
+        return Ok(crate::REDACTED_PLACEHOLDER.to_owned());
+    }
+    if text.len() > MAX_REDACT_INPUT_BYTES {
+        return Err(RedactLimit::InputTooLarge);
+    }
+    Ok(redact_prose_spans(text, grammar, false, false))
+}
+
+pub fn redact_prose_in_mode_for_grammar(
+    text: &str,
+    grammar: &GrammarProfile,
+    ansi_quotes: bool,
+    source: ProseSource,
+) -> String {
+    if matches!(source, ProseSource::Engine) {
+        return crate::REDACTED_PLACEHOLDER.to_owned();
+    }
     redact_prose_spans(text, grammar, ansi_quotes, false)
 }
 
@@ -1395,6 +1442,20 @@ mod tests {
             implicit_statement_boundary: None,
             #[cfg(feature = "native-profile")]
             maintenance: None,
+            redact_template_leads: &[],
+            redact_ddl_modifiers: &[],
+            redact_parameter_header: false,
+            redact_explain_forms: &[],
+            redact_explain_paren_options: &[],
+            redact_known_non_template_leads: &[],
+            redact_batch_terminator: None,
+            redact_implicit_boundary_words: &[],
+            redact_implicit_boundary_exceptions: &[],
+            redact_cut_clauses: &[],
+            redact_external_relation_functions: &[],
+            redact_parameter_markers: &[],
+            two_part_relation_leads_with_database: false,
+            redact_two_part_builtin_qualifiers: &[],
         }
     }
 

@@ -172,6 +172,7 @@ async fn configured_with_secrets(
     .unwrap();
     let ws = Workspace::open_in(dir, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
         .with_secrets(secrets)
+        .unwrap()
         .with_warehouse_runtime(Arc::new(runtime));
     let saved = ws.add_warehouse_connection(input("archive")).unwrap();
     (ws, saved, store, configured)

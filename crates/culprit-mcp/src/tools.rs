@@ -981,11 +981,23 @@ impl CulpritMcp {
                 Ok(crate::locks::deadlocks(&result, self.publication_sql(&source, &connection)?))
             }),
             Some(ToolId::Waits) => tool_task(move || async move {
-                let ((a, window), receipt) = input.prepare(with_window!(WaitsArgs))?;
+                let ((a, window, seconds), receipt) = input.prepare(|a: WaitsArgs| {
+                    let window = window_minutes(a.window.as_deref(), a.window_days)?;
+                    let seconds = a
+                        .seconds
+                        .map(|seconds| {
+                            validate_argument(culprit_workspace::window::validate_wait_sample_seconds(
+                                seconds,
+                                culprit_workspace::window::MAX_AGENT_WAIT_SAMPLE_SECONDS,
+                            ))
+                        })
+                        .transpose()?;
+                    Ok((a, window, seconds))
+                })?;
                 if a.now.unwrap_or(false) {
                     receipt.admit()?;
                     let source = self.start_agent_read(&connections, &a.connection)?;
-                    let sample = source.wait_sample(a.seconds.unwrap_or(10).clamp(1, 30)).await;
+                    let sample = source.wait_sample(seconds.unwrap_or(10)).await;
                     let sample = self.authorized_result(&source, &a.connection, sample)?;
                     let engine = self.roster().require(&source.engine())?;
                     let sample = culprit_workspace::presentation::waits::wire::LiveSample::new(&sample, engine)?;

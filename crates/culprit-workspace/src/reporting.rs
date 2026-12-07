@@ -831,11 +831,12 @@ pub(crate) fn drift_reports_in(a: &ResolvedReport<'_>, b: &ResolvedReport<'_>) -
     let a_engine = a.snapshot().engine();
     let b_engine = b.snapshot().engine();
     require_same_drift_engine(a.wire(), b.wire(), || (a_engine.label(), b_engine.label()))?;
-    Ok(culprit_core::analysis::drift_in(
+    Ok(culprit_core::analysis::drift_with_policies(
         a.wire(),
         b.wire(),
         EngineAccess::admitted(a_engine),
         EngineAccess::admitted(b_engine),
+        a.policies(),
     ))
 }
 

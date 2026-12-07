@@ -16,8 +16,18 @@ pub fn same_database(p: &Snapshot, c: &Snapshot) -> bool {
 pub fn diff_in(
     previous: Option<&Snapshot>,
     current: &Snapshot,
+    recorded: Vec<ChangeEvent>,
+    engine: crate::EngineAccess,
+) -> Vec<ChangeEvent> {
+    diff_with_policies(previous, current, recorded, engine, crate::engines::builtin_analysis_policies())
+}
+
+pub fn diff_with_policies(
+    previous: Option<&Snapshot>,
+    current: &Snapshot,
     mut recorded: Vec<ChangeEvent>,
     engine: crate::EngineAccess,
+    policies: &crate::AnalysisPolicies,
 ) -> Vec<ChangeEvent> {
     for event in &mut recorded {
         event.refresh_language();
@@ -49,7 +59,7 @@ pub fn diff_in(
         })
         .collect();
 
-    let non_config_settings = crate::engines::builtin_analysis_policies().non_config_settings_for(engine.resolved());
+    let non_config_settings = policies.non_config_settings_for(engine.resolved());
     let foreign_key_sources = &[crate::source_id::FOREIGN_KEYS, crate::source_id::CATALOG];
     let constraint_sources = &[crate::source_id::CONSTRAINTS, crate::source_id::CATALOG];
     let compare_sharding =

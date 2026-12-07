@@ -101,7 +101,8 @@ impl NativeSynthesis {
             super::super::super::CollectorRuntime::new(std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
         let real = runtime.synthesizer(workspace)?;
         let expected = Arc::new(Mutex::new(vec![]));
-        let runtime = runtime.with_synthesizer(Arc::new(ObservingSynthesizer { real, expected: expected.clone() }));
+        let runtime =
+            runtime.with_synthesizer(Arc::new(ObservingSynthesizer { real, expected: expected.clone() })).unwrap();
         let automatic = super::super::super::synthesis::configured(&runtime, workspace)?;
         super::super::super::synthesis::install(outbox, &automatic, cancellation).await?;
         Ok(Self { automatic, expected })

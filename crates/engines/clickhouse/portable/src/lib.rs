@@ -1,8 +1,10 @@
 //! Portable ClickHouse profile and dialect.
 
+mod brief_rules;
 mod dialect;
 mod profile;
 
+pub use brief_rules::BRIEF_RULES;
 pub use dialect::ClickHouse;
 pub use profile::{PLAN_POLICY, PRIMARY_PRODUCT, PRODUCTS, PROFILE};
 

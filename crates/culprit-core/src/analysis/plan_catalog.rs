@@ -11,16 +11,17 @@ use std::collections::HashMap;
 /// The recorded operation is authoritative when an engine captures its internal scan/sort instead of the
 /// enclosing statistics-maintenance statement. A user SELECT with a similar shape establishes no maintenance operation.
 pub fn statistics_maintenance_note(engine: EngineId, statement: &str) -> Option<String> {
-    statistics_maintenance_note_with(engine, statement, crate::engines::builtin_analysis_policies())
+    let owner = culprit_portable_roster::builtin_roster().resolve(&engine).ok()?;
+    statistics_maintenance_note_for_policy(owner.plan_policy(), statement, crate::engines::builtin_analysis_policies())
 }
 
-pub fn statistics_maintenance_note_with(
-    engine: EngineId,
+pub fn statistics_maintenance_note_for_policy(
+    policy: crate::PlanPolicy,
     statement: &str,
     policies: &AnalysisPolicies,
 ) -> Option<String> {
     policies
-        .plan_for_id(&engine)
+        .plan_for_policy(policy)
         .statistics_maintenance_operation(statement)
         .map(|_| crate::t!("insight.note.statistics_maintenance"))
 }
@@ -38,13 +39,13 @@ pub fn mark_query_with(
     policy: crate::PlanPolicy,
     policies: &AnalysisPolicies,
 ) -> crate::Result<()> {
-    let owner = crate::engines::PlanView::open(plan, policy)?.id();
-    mark_query_for(plan, statement, &owner, policies);
+    let _ = crate::engines::PlanView::open(plan, policy)?;
+    mark_query_for(plan, statement, policy, policies);
     Ok(())
 }
 
-fn mark_query_for(plan: &mut Plan, statement: &str, owner: &EngineId, policies: &AnalysisPolicies) {
-    let operation = policies.plan_for_id(owner).statistics_maintenance_operation(statement);
+fn mark_query_for(plan: &mut Plan, statement: &str, policy: crate::PlanPolicy, policies: &AnalysisPolicies) {
+    let operation = policies.plan_for_policy(policy).statistics_maintenance_operation(statement);
     culprit_checks::plan_catalog::mark_statistics_maintenance(plan, operation);
 }
 
@@ -60,12 +61,17 @@ fn apply_catalog_for(plan: &mut Plan, context: CatalogContext<'_>, policy: crate
 
 /// Recompute catalog-backed conversion context. A qualified operand never inherits another schema's column type.
 pub fn apply_changed_columns(plan: &mut Plan, columns: &[CatalogColumn<'_>]) {
-    apply_changed_columns_with(plan, columns, crate::engines::builtin_analysis_policies());
+    let Ok(owner) = culprit_portable_roster::builtin_roster().resolve(&plan.engine) else { return };
+    apply_changed_columns_with(plan, columns, owner.plan_policy(), crate::engines::builtin_analysis_policies());
 }
 
-pub fn apply_changed_columns_with(plan: &mut Plan, columns: &[CatalogColumn<'_>], policies: &AnalysisPolicies) {
-    let owner = plan.engine.clone();
-    if policies.plan_for_id(&owner).checks_changed_columns {
+pub fn apply_changed_columns_with(
+    plan: &mut Plan,
+    columns: &[CatalogColumn<'_>],
+    policy: crate::PlanPolicy,
+    policies: &AnalysisPolicies,
+) {
+    if policies.plan_for_policy(policy).checks_changed_columns {
         culprit_checks::plan_catalog::apply_changed_columns(plan, columns);
     }
 }
@@ -74,17 +80,17 @@ pub fn apply_changed_columns_with(plan: &mut Plan, columns: &[CatalogColumn<'_>]
 /// an index on the filtered column can be told from one on the join column when the plan rule reads the resulting
 /// column facts. A key the catalog doesn't show, or shows on two tables of that name, leaves the scan unmarked.
 pub fn apply_possible_keys(plan: &mut Plan, indexes: &[CatalogIndex<'_>]) {
-    let owner = plan.engine.clone();
-    apply_possible_keys_for(plan, indexes, &owner, crate::engines::builtin_analysis_policies());
+    let Ok(owner) = culprit_portable_roster::builtin_roster().resolve(&plan.engine) else { return };
+    apply_possible_keys_for(plan, indexes, owner.plan_policy(), crate::engines::builtin_analysis_policies());
 }
 
 fn apply_possible_keys_for(
     plan: &mut Plan,
     indexes: &[CatalogIndex<'_>],
-    owner: &EngineId,
+    policy: crate::PlanPolicy,
     policies: &AnalysisPolicies,
 ) {
-    if policies.plan_for_id(owner).expands_possible_keys {
+    if policies.plan_for_policy(policy).expands_possible_keys {
         culprit_checks::plan_catalog::apply_possible_keys(plan, indexes);
     }
 }

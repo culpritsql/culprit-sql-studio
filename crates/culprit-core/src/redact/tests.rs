@@ -439,15 +439,22 @@ fn prose_keeps_its_words_and_loses_the_values_it_quotes() {
     let mssql_grammar = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar();
     let summary = "Plan 7 isn't the fast one: it was compiled for `@p0 = N'9b9143e3-90c5-f111-bf5b-000d3aacaa10', @p1 = (42)` \
                    and filters on `[status] = N'active'`.";
-    let out = crate::redact::redact_prose_for_grammar(summary, mssql_grammar);
+    let out = crate::redact::redact_prose_for_grammar(summary, mssql_grammar, crate::redact::ProseSource::Product);
     assert!(out.starts_with("Plan 7 isn't the fast one"), "{out}");
     assert!(out.contains("compiled for `@p0 = N'?', …`"), "{out}");
     assert!(out.contains("`[status] = N'?'`"), "{out}");
     assert!(!out.contains("9b9143e3") && !out.contains("active") && !out.contains("42"), "{out}");
     // One parameter, or a list that still says something, stays as it is.
-    assert_eq!(crate::redact::redact_prose_for_grammar("`@p0 = ?`", mssql_grammar), "`@p0 = ?`");
     assert_eq!(
-        crate::redact::redact_prose_for_grammar("`nvarchar(4000), @p1 = ?`", mssql_grammar),
+        crate::redact::redact_prose_for_grammar("`@p0 = ?`", mssql_grammar, crate::redact::ProseSource::Product),
+        "`@p0 = ?`"
+    );
+    assert_eq!(
+        crate::redact::redact_prose_for_grammar(
+            "`nvarchar(4000), @p1 = ?`",
+            mssql_grammar,
+            crate::redact::ProseSource::Product
+        ),
         "`nvarchar(4000), @p1 = ?`"
     );
 }
@@ -459,24 +466,35 @@ fn a_value_holding_a_backtick_cannot_unmask_the_values_after_it() {
     let out = crate::redact::redact_prose_for_grammar(
         "compiled for `@p0 = N'a`b', @p1 = N'secret', @p2 = 4242`. Then `x = 'y'`.",
         mssql_grammar,
+        crate::redact::ProseSource::Product,
     );
     assert!(!out.contains("secret") && !out.contains("4242") && !out.contains("a`b"), "{out}");
     // A literal that never closes hides everything after it.
-    let out = crate::redact::redact_prose_for_grammar("compiled for `@p0 = 1, @p1 = N'secret and more", mssql_grammar);
+    let out = crate::redact::redact_prose_for_grammar(
+        "compiled for `@p0 = 1, @p1 = N'secret and more",
+        mssql_grammar,
+        crate::redact::ProseSource::Product,
+    );
     assert!(!out.contains("secret") && !out.contains("more"), "{out}");
     // A doubled quote is part of its value.
-    let out = crate::redact::redact_prose_for_grammar("`@p0 = N'it''s secret'` done", mssql_grammar);
+    let out = crate::redact::redact_prose_for_grammar(
+        "`@p0 = N'it''s secret'` done",
+        mssql_grammar,
+        crate::redact::ProseSource::Product,
+    );
     assert!(!out.contains("secret") && out.ends_with("done"), "{out}");
     // GUIDs go wherever they are; apostrophes and words stay.
     let out = crate::redact::redact_prose_for_grammar(
         "tenant 9b9143e3-90c5-f111-bf5b-000d3aacaa10 isn't the plan's problem",
         mssql_grammar,
+        crate::redact::ProseSource::Product,
     );
     assert_eq!(out, "tenant ? isn't the plan's problem");
     // MySQL escapes quotes with backslashes.
     let out = crate::redact::redact_prose_for_grammar(
         r"`status = 'it\'s `secret`'` done",
         crate::test_support::engine(&roster, &crate::engine_ids::MYSQL).grammar(),
+        crate::redact::ProseSource::Product,
     );
     assert!(!out.contains("secret"), "{out}");
 }
@@ -1092,11 +1110,15 @@ fn fuzz_redact_sql_and_prose_are_idempotent_and_never_leak_planted_literals() {
         let prose_no_bs = crate::redact::redact_prose_for_grammar(
             "Plan 7 isn't slow: `SELECT 'C:\\path\\', ' PLANTED_PROSE_NO_BS'` isn't fast",
             fixture_owner.grammar(),
+            crate::redact::ProseSource::Product,
         );
         assert!(!prose_no_bs.contains("PLANTED_PROSE_NO_BS"), "{engine:?}: {prose_no_bs}");
     }
-    let mysql_dq_backtick =
-        crate::redact::redact_prose_for_grammar("Query `SELECT \"a`b\", \"PLANTED_MYSQL_DQ\"` done", mysql.grammar());
+    let mysql_dq_backtick = crate::redact::redact_prose_for_grammar(
+        "Query `SELECT \"a`b\", \"PLANTED_MYSQL_DQ\"` done",
+        mysql.grammar(),
+        crate::redact::ProseSource::Product,
+    );
     assert!(!mysql_dq_backtick.contains("PLANTED_MYSQL_DQ"), "{mysql_dq_backtick}");
     let sqlite_ident_quote = crate::redact::redact_sql_for_grammar(
         "SELECT [user's id], `item's id` FROM t WHERE s = 'PLANTED_SQLITE_IDENT'",
@@ -1106,6 +1128,7 @@ fn fuzz_redact_sql_and_prose_are_idempotent_and_never_leak_planted_literals() {
     let mssql_prose_bracket = crate::redact::redact_prose_for_grammar(
         "Query `SELECT [user's `id`], 'PLANTED_MSSQL_BRACKET'` done",
         crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar(),
+        crate::redact::ProseSource::Product,
     );
     assert!(!mssql_prose_bracket.contains("PLANTED_MSSQL_BRACKET"), "{mssql_prose_bracket}");
     let bom_json = crate::redact::redact_native_in(
@@ -1117,6 +1140,7 @@ fn fuzz_redact_sql_and_prose_are_idempotent_and_never_leak_planted_literals() {
         let prose = crate::redact::redact_prose_for_grammar(
             "Predicate used $$PLANTED_PROSE_DOLLAR$$ and $tag$PLANTED_PROSE_TAG$tag$.",
             crate::test_support::engine(&roster, &engine).grammar(),
+            crate::redact::ProseSource::Product,
         );
         assert!(!prose.contains("PLANTED_PROSE_DOLLAR"));
         assert!(!prose.contains("PLANTED_PROSE_TAG"));
@@ -1167,8 +1191,13 @@ fn fuzz_redact_sql_and_prose_are_idempotent_and_never_leak_planted_literals() {
             let prose_once = crate::redact::redact_prose_for_grammar(
                 &format!("Query `{sql}` with 'PLANTED_OUTSIDE_SPAN'"),
                 fixture_owner.grammar(),
+                crate::redact::ProseSource::Product,
             );
-            let prose_twice = crate::redact::redact_prose_for_grammar(&prose_once, fixture_owner.grammar());
+            let prose_twice = crate::redact::redact_prose_for_grammar(
+                &prose_once,
+                fixture_owner.grammar(),
+                crate::redact::ProseSource::Product,
+            );
             assert_eq!(prose_once, prose_twice, "redact_prose must be idempotent on {engine:?}");
             assert!(!prose_once.contains("PLANTED_OUTSIDE_SPAN"));
 

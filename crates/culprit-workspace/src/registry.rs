@@ -257,7 +257,7 @@ fn mssql_registration() -> Result<ProviderRegistration> {
         Arc::new(|evidence| {
             culprit_core::facts::mssql::assess_recipe_qualification(evidence.manifest, evidence.captured.source())
         }),
-    );
+    )?;
     profile_intake(registration)
 }
 
