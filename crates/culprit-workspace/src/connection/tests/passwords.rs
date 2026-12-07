@@ -1049,3 +1049,58 @@ async fn import_reviewed_save_normal_provider_and_draft_validators_enforce_targe
         "validate_connection_password_draft_in must reject non-password auth before TLS/SSH checks"
     );
 }
+
+#[test]
+fn import_connections_never_coerces_aws_iam_and_refuses_unsupported_engine_auth() {
+    let home = tempfile::tempdir().unwrap();
+    let ws = Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()));
+    let make_candidate = |alias: &str, engine: EngineId, host: &str, auth: AuthKind| crate::import::ImportCandidate {
+        notice: None,
+        candidate_id: None,
+        alias: alias.into(),
+        source: crate::import::ImportSource::Dbeaver,
+        origin: alias.into(),
+        file: "data-sources.json".into(),
+        engine,
+        environment: culprit_core::Environment::Development,
+        host: host.into(),
+        port: None,
+        database: Some("shop".into()),
+        user: Some("reader".into()),
+        auth,
+        options: Default::default(),
+        options_not_imported: Vec::new(),
+        unnamed_options_not_imported: 0,
+        note: None,
+        saved_as: None,
+        review: None,
+    };
+
+    // R44a-H2: supported engines keep AWS_IAM verbatim (never coerced to PASSWORD).
+    for (alias, engine, host) in [
+        ("pg-iam", engine_ids::POSTGRES, "orders.abc.us-east-1.rds.amazonaws.com"),
+        ("mysql-iam", engine_ids::MYSQL, "events.abc.us-east-1.rds.amazonaws.com"),
+    ] {
+        let row = make_candidate(alias, engine, host, AuthKind::AWS_IAM);
+        let saved = ws.import_connections_in(&[row]).expect("supported AWS_IAM import must succeed");
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].auth, AuthKind::AWS_IAM, "{alias} info must retain AWS_IAM");
+        let stored = ws.store.get(alias).unwrap();
+        assert_eq!(stored.auth, AuthKind::AWS_IAM, "{alias} stored row must retain AWS_IAM");
+    }
+
+    // R44a-H2: engines that do not support AWS_IAM refuse it with Unsupported (never coerce to PASSWORD).
+    for (alias, engine, host) in [
+        ("mssql-iam", engine_ids::MSSQL, "reports.abc.us-east-1.rds.amazonaws.com"),
+        ("yb-iam", engine_ids::YUGABYTE, "yb.example.invalid"),
+        ("ch-iam", engine_ids::CLICKHOUSE, "ch.example.invalid"),
+    ] {
+        let row = make_candidate(alias, engine, host, AuthKind::AWS_IAM);
+        let err = ws
+            .import_connections_in(&[row])
+            .err()
+            .unwrap_or_else(|| panic!("{alias}: unsupported AWS_IAM must be refused"));
+        assert_eq!(err.code, ErrorCode::Unsupported, "{alias}");
+        assert!(ws.store.get(alias).is_err(), "{alias} must not be stored on refusal");
+    }
+}

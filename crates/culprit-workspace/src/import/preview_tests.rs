@@ -1051,13 +1051,37 @@ fn import_classifies_url_options_reports_not_imported_keys_and_marks_unparseable
           <data-source name="mssql-conflict-intent"><driver-ref>sqlserver</driver-ref>
             <jdbc-url>jdbc:sqlserver://orders.example;database=shop;applicationIntent=ReadOnly;application intent=ReadWrite;MultiSubnetFailover=True</jdbc-url>
           </data-source>
-          <data-source name="pg-fragment"><driver-ref>postgresql</driver-ref>
-            <jdbc-url>jdbc:postgresql://orders.example/other?sslmode=verify-full</jdbc-url>
+          <data-source name="mssql-conflict-auth"><driver-ref>sqlserver</driver-ref>
+            <jdbc-url>jdbc:sqlserver://conflict-auth.database.windows.net;database=shop;Authentication=ActiveDirectoryDefault;Authentication=SqlPassword</jdbc-url>
+          </data-source>
+          <data-source name="mssql-unsupported-auth"><driver-ref>sqlserver</driver-ref>
+            <jdbc-url>jdbc:sqlserver://krb-auth.database.windows.net;database=shop;Authentication=Kerberos</jdbc-url>
+          </data-source>
+          <data-source name="mssql-hostile-auth"><driver-ref>sqlserver</driver-ref>
+            <jdbc-url>jdbc:sqlserver://hostile-auth.database.windows.net;database=shop;Authentication=CANARY_HOSTILE_AUTH</jdbc-url>
+          </data-source>
+          <data-source name="pg-foreign-auth"><driver-ref>postgresql</driver-ref>
+            <jdbc-url>jdbc:postgresql://foreign-auth.example/shop?authentication=entra</jdbc-url>
+          </data-source>
+          <data-source name="pg-url-creds"><driver-ref>postgresql</driver-ref>
+            <jdbc-url>jdbc:postgresql://alice:CANARY_USERINFO_PASS@creds.example/shop?password=CANARY_QUERY_PASS&amp;region=us-east-1</jdbc-url>
+          </data-source>
+          <data-source name="mssql-url-pwd"><driver-ref>sqlserver</driver-ref>
+            <jdbc-url>jdbc:sqlserver://pwd.example;database=shop;pwd=CANARY_ADO_PWD;applicationIntent=ReadOnly</jdbc-url>
+          </data-source>
+          <data-source name="pg-bad-tls-short-unsafe"><driver-ref>postgresql</driver-ref>
+            <jdbc-url>jdbc:postgresql://badtls.example/shop?sslmode=verify-full&amp;sslmode=disable&amp;bad%0aCANARY_NL=v&amp;password:CANARY_COL=v</jdbc-url>
           </data-source>
         </project>"#
         ),
     );
-    assert_eq!(rows.len(), 3);
+    assert_eq!(rows.len(), 6, "conflicting/unsupported auth-selector rows must be skipped: {rows:?}");
+    for skipped_alias in ["mssql-conflict-auth", "mssql-unsupported-auth", "mssql-hostile-auth"] {
+        assert!(
+            !rows.iter().any(|r| r.alias == skipped_alias),
+            "{skipped_alias} must not appear as a coerced candidate"
+        );
+    }
 
     // 1. Undeclared security-looking key keeps row + safe default TLS policy, names key in options_not_imported,
     // counts unsafe/overlong key in unnamed_options_not_imported, and never echoes any value or overlong key.
@@ -1091,7 +1115,42 @@ fn import_classifies_url_options_reports_not_imported_keys_and_marks_unparseable
     assert!(ms_not_imported.iter().any(|k| k == "applicationIntent"), "missing conflicted intent: {ms_json}");
     assert!(ms_not_imported.iter().any(|k| k.eq_ignore_ascii_case("MultiSubnetFailover")), "{ms_json}");
 
-    // 3. R42b-M3 + R45a-H5: SourceTls::from_url marks omitted = true and leaves spec.options empty
+    // 3. Non-declaring engine auth key (PG ?authentication=entra): row kept, key named as not imported, never selects Entra.
+    let pg_auth = rows.iter().find(|r| r.alias == "pg-foreign-auth").unwrap();
+    assert_eq!(pg_auth.auth, AuthKind::PASSWORD);
+    assert_eq!(pg_auth.review.as_ref().unwrap().auth, AuthKind::PASSWORD);
+    assert!(pg_auth.options_not_imported.iter().any(|k| k == "authentication"), "{pg_auth:?}");
+
+    // 4. URL credentials (userinfo, ?password=, ;pwd=) keep the row, never store or echo credentials,
+    // and non-conflicting honoured options are kept and absent from options_not_imported.
+    let pg_creds = rows.iter().find(|r| r.alias == "pg-url-creds").unwrap();
+    assert_eq!(pg_creds.options.get("region").map(String::as_str), Some("us-east-1"));
+    assert_eq!(pg_creds.review.as_ref().unwrap().aws_region.as_deref(), Some("us-east-1"));
+    assert!(!pg_creds.options_not_imported.iter().any(|k| k == "region"), "{pg_creds:?}");
+    let pg_creds_text = serde_json::to_string(pg_creds).unwrap();
+    for secret in ["CANARY_USERINFO_PASS", "CANARY_QUERY_PASS"] {
+        assert!(!pg_creds_text.contains(secret), "URL credential leaked `{secret}`: {pg_creds_text}");
+    }
+
+    let ms_pwd = rows.iter().find(|r| r.alias == "mssql-url-pwd").unwrap();
+    assert_eq!(ms_pwd.options.get("applicationIntent").map(String::as_str), Some("ReadOnly"));
+    assert_eq!(ms_pwd.review.as_ref().unwrap().application_intent.as_deref(), Some("ReadOnly"));
+    assert!(!ms_pwd.options_not_imported.iter().any(|k| k.eq_ignore_ascii_case("applicationIntent")), "{ms_pwd:?}");
+    let ms_pwd_text = serde_json::to_string(ms_pwd).unwrap();
+    assert!(!ms_pwd_text.contains("CANARY_ADO_PWD"), "ADO pwd leaked: {ms_pwd_text}");
+
+    // 5. Conflicting TLS falls back to product default with source_tls_not_imported, and short unsafe keys
+    // are counted in unnamed_options_not_imported without ever echoing key text.
+    let pg_bad = rows.iter().find(|r| r.alias == "pg-bad-tls-short-unsafe").unwrap();
+    assert_default(pg_bad.review.as_ref().unwrap(), "verify-full", true);
+    assert!(pg_bad.options_not_imported.is_empty(), "short unsafe keys must not be named: {:?}", pg_bad.options_not_imported);
+    assert_eq!(pg_bad.unnamed_options_not_imported, 2);
+    let pg_bad_text = serde_json::to_string(pg_bad).unwrap();
+    for secret in ["CANARY_NL", "CANARY_COL"] {
+        assert!(!pg_bad_text.contains(secret), "short unsafe key leaked `{secret}`: {pg_bad_text}");
+    }
+
+    // 6. R42b-M3 + R45a-H5: SourceTls::from_url marks omitted = true and leaves spec.options empty
     // when source_properties fails (malformed URL, unterminated `{`, unterminated quote, bare key, or #fragment),
     // paired with each URL's matching engine.
     for (engine, bad_url) in [

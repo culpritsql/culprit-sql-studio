@@ -1336,6 +1336,114 @@ mod tests {
             target_key(engine_ids::YUGABYTE, "db.example", Some(5433), Some("shop"), Some("app"))
         );
     }
+
+    #[test]
+    fn import_never_coerces_auth_kind_and_enforces_engine_support() {
+        let make = |alias: &str, engine: EngineId, host: &str, auth: AuthKind| ImportCandidate {
+            alias: alias.into(),
+            source: ImportSource::Dbeaver,
+            origin: alias.into(),
+            file: "data-sources.json".into(),
+            engine,
+            environment: Environment::Development,
+            host: host.into(),
+            port: None,
+            database: Some("shop".into()),
+            user: Some("reader".into()),
+            auth,
+            options: BTreeMap::new(),
+            options_not_imported: Vec::new(),
+            unnamed_options_not_imported: 0,
+            note: None,
+            saved_as: None,
+            notice: None,
+            review: None,
+            candidate_id: None,
+        };
+
+        // R42b-H7: to_stored_in preserves AWS_IAM on supported engines and refuses unsupported auth kinds.
+        let pg_stored = to_stored(&make("pg-iam", engine_ids::POSTGRES, "db.rds.amazonaws.com", AuthKind::AWS_IAM))
+            .expect("Postgres supports AWS_IAM");
+        assert_eq!(pg_stored.auth, AuthKind::AWS_IAM);
+        let my_stored = to_stored(&make("my-iam", engine_ids::MYSQL, "db.rds.amazonaws.com", AuthKind::AWS_IAM))
+            .expect("MySQL supports AWS_IAM");
+        assert_eq!(my_stored.auth, AuthKind::AWS_IAM);
+        for (label, engine, auth) in [
+            ("mssql-aws-iam", engine_ids::MSSQL, AuthKind::AWS_IAM),
+            ("yb-aws-iam", engine_ids::YUGABYTE, AuthKind::AWS_IAM),
+            ("ch-aws-iam", engine_ids::CLICKHOUSE, AuthKind::AWS_IAM),
+            ("mssql-none", engine_ids::MSSQL, AuthKind::NONE),
+        ] {
+            let err = to_stored(&make(label, engine, "db.example", auth))
+                .err()
+                .unwrap_or_else(|| panic!("{label}: to_stored must refuse unsupported auth"));
+            assert_eq!(err.code, culprit_core::ErrorCode::Unsupported, "{label}");
+        }
+
+        // R42b-H7: unknown external auth providers are skipped, never coerced to PASSWORD.
+        let ads_unknown = r#"{"datasource.connections":[
+            {"providerName":"MSSQL","options":{"server":"sql.example","authenticationType":"Kerberos","connectionName":"ads-krb"}},
+            {"providerName":"MSSQL","options":{"server":"sql.example","authenticationType":"ActiveDirectoryIntegrated","connectionName":"ads-adi"}},
+            {"providerName":"PGSQL","options":{"server":"pg.example","authenticationType":"GSSAPI","connectionName":"ads-gss"}},
+            {"providerName":"PGSQL","options":{"server":"pg.example","authenticationType":"CANARY_UNKNOWN_ADS","connectionName":"ads-hostile"}}
+        ]}"#;
+        assert!(parse_vscode_settings(ImportSource::Ads, ads_unknown, "settings.json").unwrap().is_empty());
+
+        let dbeaver_unknown = r#"{"connections":{
+            "a":{"provider":"sqlserver","name":"db-krb","configuration":{"host":"sql.example","auth-model":"sqlserver_kerberos"}},
+            "b":{"provider":"postgresql","name":"db-x509","configuration":{"host":"pg.example","auth-model":"x509"}},
+            "c":{"provider":"mysql","name":"db-hostile","configuration":{"host":"my.example","auth-model":"CANARY_UNKNOWN_DB"}}
+        }}"#;
+        assert!(parse_dbeaver(dbeaver_unknown, "data-sources.json").unwrap().is_empty());
+
+        let datagrip_unknown = r#"<project>
+            <data-source name="dg-krb"><driver-ref>postgresql</driver-ref><auth-provider>kerberos</auth-provider>
+              <jdbc-url>jdbc:postgresql://pg.example/shop</jdbc-url></data-source>
+            <data-source name="dg-okta"><driver-ref>sqlserver</driver-ref><auth-provider>okta</auth-provider>
+              <jdbc-url>jdbc:sqlserver://sql.example;database=shop</jdbc-url></data-source>
+            <data-source name="dg-hostile"><driver-ref>mysql</driver-ref><auth-provider>CANARY_UNKNOWN_DG</auth-provider>
+              <jdbc-url>jdbc:mysql://my.example/shop</jdbc-url></data-source>
+        </project>"#;
+        assert!(parse_datagrip(datagrip_unknown, "dataSources.xml", &BTreeMap::new()).unwrap().is_empty());
+
+        // R42b-H7: aws-iam maps to AuthKind::AWS_IAM when engine supports it, else skipped (never PASSWORD).
+        let dbeaver_iam = r#"{"connections":{
+            "pg":{"provider":"postgresql","name":"pg-iam","configuration":{"host":"pg.rds.amazonaws.com","database":"shop","user":"iam_user","auth-model":"aws-iam"}},
+            "my":{"provider":"mysql","name":"my-iam","configuration":{"host":"my.rds.amazonaws.com","database":"shop","user":"iam_user","auth-model":"aws_iam"}},
+            "ms":{"provider":"sqlserver","name":"ms-iam","configuration":{"host":"ms.rds.amazonaws.com","database":"shop","auth-model":"aws-iam"}},
+            "yb":{"provider":"postgresql","driver":"yugabytedb","name":"yb-iam","configuration":{"host":"yb.example","database":"shop","auth-model":"aws-iam"}}
+        }}"#;
+        let iam_rows = parse_dbeaver(dbeaver_iam, "data-sources.json").unwrap();
+        assert_eq!(iam_rows.len(), 2, "only PG and MySQL support aws-iam: {iam_rows:?}");
+        for row in &iam_rows {
+            assert_eq!(row.auth, AuthKind::AWS_IAM, "{}", row.alias);
+        }
+
+        // R42b-H7: Authentication= in embedded connection strings survives parse_for_import,
+        // and conflicting/unsupported Authentication= selectors are skipped, never coerced to PASSWORD.
+        let ads_connstr_auth = r#"{"datasource.connections":[
+            {"providerName":"MSSQL","options":{"connectionString":"Server=shop.database.windows.net;Database=shop;Authentication=Active Directory Default","connectionName":"ads-entra-cs"}},
+            {"providerName":"MSSQL","options":{"connectionString":"Server=shop.database.windows.net;Database=shop;Authentication=ActiveDirectoryDefault;Authentication=SqlPassword","connectionName":"ads-conflict-cs"}},
+            {"providerName":"MSSQL","options":{"connectionString":"Server=shop.database.windows.net;Database=shop;Authentication=ActiveDirectoryIntegrated","connectionName":"ads-adi-cs"}}
+        ]}"#;
+        let cs_rows = parse_vscode_settings(ImportSource::Ads, ads_connstr_auth, "settings.json").unwrap();
+        assert_eq!(cs_rows.len(), 1, "only valid Authentication= survives: {cs_rows:?}");
+        assert_eq!(cs_rows[0].alias, "ads-entra-cs");
+        assert_eq!(cs_rows[0].auth, AuthKind::ENTRA);
+
+        // Final-engine classification: YugabyteDB entry with jdbc:postgresql:// URL classifies options against YUGABYTE.
+        let yb_region = r#"<project><data-source name="yb-region"><driver-ref>yugabytedb</driver-ref>
+            <jdbc-url>jdbc:postgresql://yb.example/shop?region=us-east-1</jdbc-url></data-source></project>"#;
+        let yb_rows = parse_datagrip(yb_region, "dataSources.xml", &BTreeMap::new()).unwrap();
+        assert_eq!(yb_rows.len(), 1);
+        assert_eq!(yb_rows[0].engine, engine_ids::YUGABYTE);
+        assert!(!yb_rows[0].options.contains_key("region"), "YugabyteDB must not honour Postgres-only region option");
+        assert!(
+            yb_rows[0].options_not_imported.iter().any(|k| k == "region"),
+            "region must be reported as not imported under YugabyteDB: {:?}",
+            yb_rows[0].options_not_imported
+        );
+    }
 }
 
 #[cfg(test)]
