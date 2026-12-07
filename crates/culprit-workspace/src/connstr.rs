@@ -113,8 +113,9 @@ impl ConnectionDraft {
                 continue;
             }
             if let Some(profile) = profile {
-                if let Some(canonical) = profile.auth_option(&key) {
-                    if value.trim().is_empty() {
+                if let Some(canonical) = profile.auth_option(&key).or_else(|| profile.connection_option(&key)) {
+                    let trimmed = value.trim();
+                    if trimmed.is_empty() {
                         honoured.insert(canonical, None);
                         record_not_imported_option(
                             canonical,
@@ -124,9 +125,9 @@ impl ConnectionDraft {
                     } else {
                         match honoured.get(canonical) {
                             None => {
-                                honoured.insert(canonical, Some(value));
+                                honoured.insert(canonical, Some(trimmed.to_owned()));
                             }
-                            Some(Some(existing)) if existing.trim() == value.trim() => {}
+                            Some(Some(existing)) if existing == trimmed => {}
                             Some(_) => {
                                 honoured.insert(canonical, None);
                                 record_not_imported_option(
@@ -135,23 +136,6 @@ impl ConnectionDraft {
                                     &mut unnamed_options_not_imported,
                                 );
                             }
-                        }
-                    }
-                    continue;
-                }
-                if let Some(canonical) = profile.connection_option(&key) {
-                    match honoured.get(canonical) {
-                        None => {
-                            honoured.insert(canonical, Some(value));
-                        }
-                        Some(Some(existing)) if existing.trim() == value.trim() => {}
-                        Some(_) => {
-                            honoured.insert(canonical, None);
-                            record_not_imported_option(
-                                canonical,
-                                &mut options_not_imported,
-                                &mut unnamed_options_not_imported,
-                            );
                         }
                     }
                     continue;
@@ -460,7 +444,11 @@ pub(crate) fn source_properties(input: &str) -> Result<Vec<(String, String)>> {
     let lower = input.to_ascii_lowercase();
     let properties = if lower.starts_with("jdbc:sqlserver:") || lower.starts_with("jdbc:jtds:sqlserver:") {
         let input = input.split_once(';').map_or("", |(_, properties)| properties);
-        properties::parse(input, properties::Grammar::Ado)
+        let parsed = properties::parse(input, properties::Grammar::Ado)?;
+        if parsed.iter().any(|(_, value)| value.starts_with('{')) {
+            return Err(invalid_url());
+        }
+        Ok(parsed)
     } else if let Some((_, address)) = input.split_once("://") {
         if address.contains('#') {
             return Err(invalid_url());
@@ -834,23 +822,10 @@ fn validate_and_classify_options(
             continue;
         }
         if let Some(profile) = profile {
-            if let Some(canonical) = profile.auth_option(key) {
+            if let Some(canonical) = profile.auth_option(key).or_else(|| profile.connection_option(key)) {
                 if value.trim().is_empty() {
                     return Err(culprit_protocol::connection::invalid_option_value(canonical));
                 }
-                if let Some(&existing) = seen_honoured.get(canonical) {
-                    if existing.trim() != value.trim() {
-                        return Err(Error::invalid(culprit_core::message!(
-                            "core.connection_security.conflicting_option",
-                            option = canonical
-                        )));
-                    }
-                } else {
-                    seen_honoured.insert(canonical, value.as_str());
-                }
-                continue;
-            }
-            if let Some(canonical) = profile.connection_option(key) {
                 if let Some(&existing) = seen_honoured.get(canonical) {
                     if existing.trim() != value.trim() {
                         return Err(Error::invalid(culprit_core::message!(
@@ -912,7 +887,7 @@ fn absorb_option(
     }
     if let Some(profile) = profile {
         if let Some(canonical) = profile.connection_option(key).or_else(|| profile.auth_option(key)) {
-            spec.options.insert(canonical.into(), value.to_owned());
+            spec.options.entry(canonical.into()).or_insert_with(|| value.trim().to_owned());
         } else if profile.is_ignored_connection_option(key)
             && !ignored_options.iter().any(|existing| existing.eq_ignore_ascii_case(key))
         {

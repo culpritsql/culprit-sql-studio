@@ -401,14 +401,10 @@ pub fn validate_declared_options(profile: &culprit_model::Profile, spec: &Connec
         if is_security {
             continue;
         }
-        let (canonical, is_auth) = if let Some(canonical) = profile.auth_option(key) {
-            (canonical, true)
-        } else if let Some(canonical) = profile.connection_option(key) {
-            (canonical, false)
-        } else {
+        let Some(canonical) = profile.auth_option(key).or_else(|| profile.connection_option(key)) else {
             return Err(unknown_option_error(key));
         };
-        if is_auth && value.trim().is_empty() {
+        if value.trim().is_empty() {
             return Err(invalid_option_value(canonical));
         }
         if let Some(&existing) = seen_non_security.get(canonical) {

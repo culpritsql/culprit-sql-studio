@@ -116,14 +116,23 @@ impl ConnectionReview {
             tls_mode,
             certificate_hostname,
             trust_server_certificate,
-            application_intent: profile
-                .application_intent_option()
-                .and_then(|key| spec.option(key))
-                .map(str::to_owned),
+            application_intent: profile.application_intent_option().and_then(|canonical| {
+                spec.options
+                    .iter()
+                    .find(|(key, _)| profile.connection_option(key) == Some(canonical))
+                    .map(|(_, value)| value.trim().to_owned())
+            }),
             bundled_rds_ca,
             weaker_than_default,
             default_port: spec.port.is_none().then(|| profile.default_port()).flatten(),
-            aws_region: spec.option(culprit_model::auth_kind::AWS_REGION_OPTION).map(str::to_owned),
+            aws_region: spec
+                .options
+                .iter()
+                .find(|(key, _)| {
+                    profile.auth_option(key) == Some(culprit_model::auth_kind::AWS_REGION_OPTION)
+                        || profile.connection_option(key) == Some(culprit_model::auth_kind::AWS_REGION_OPTION)
+                })
+                .map(|(_, value)| value.trim().to_owned()),
             ca_certificate,
             ca_extends_default_roots,
             source_tls_not_imported,
