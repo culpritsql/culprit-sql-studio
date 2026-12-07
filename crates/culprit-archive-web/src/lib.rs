@@ -404,6 +404,12 @@ impl ArchiveWebApp {
     }
 
     fn serve_static(&self, path: &str) -> HttpResponse {
+        const MAX_STATIC_ASSET_BYTES: u64 = 16 * 1024 * 1024;
+        let not_found = || HttpResponse {
+            status: 404,
+            content_type: "text/plain; charset=utf-8",
+            body: b"Not Found".to_vec(),
+        };
         let Some(root) = &self.ui_dist else {
             return HttpResponse {
                 status: 404,
@@ -411,18 +417,28 @@ impl ArchiveWebApp {
                 body: b"UI bundle not configured (--ui-dist)".to_vec(),
             };
         };
+        let Ok(canonical_root) = root.canonicalize() else {
+            return not_found();
+        };
         let relative = path.trim_start_matches('/');
         let requested = if relative.is_empty() { "index.html" } else { relative };
         let Some(target) = safe_join(root, requested) else {
             return HttpResponse { status: 400, content_type: "text/plain; charset=utf-8", body: b"Bad path".to_vec() };
         };
-        let resolved = if target.is_file() { target } else { root.join("index.html") };
-        let Ok(bytes) = std::fs::read(&resolved) else {
-            return HttpResponse {
-                status: 404,
-                content_type: "text/plain; charset=utf-8",
-                body: b"Not Found".to_vec(),
-            };
+        let resolved = match std::fs::symlink_metadata(&target) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => root.join("index.html"),
+            Ok(meta) if meta.file_type().is_dir() => root.join("index.html"),
+            Ok(_) => target,
+            Err(_) => return not_found(),
+        };
+        let Ok(canonical_resolved) = resolved.canonicalize() else {
+            return not_found();
+        };
+        if !canonical_resolved.starts_with(&canonical_root) {
+            return not_found();
+        }
+        let Ok(bytes) = culprit_admission::durable_fs::read_regular_bounded(&resolved, MAX_STATIC_ASSET_BYTES) else {
+            return not_found();
         };
         if resolved.file_name().and_then(|n| n.to_str()) == Some("index.html")
             && let Ok(html) = String::from_utf8(bytes.clone())

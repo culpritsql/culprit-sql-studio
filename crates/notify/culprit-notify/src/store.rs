@@ -251,8 +251,10 @@ impl DurableFileDeduplicationStore {
             durable_fs::create_directory(directory).map_err(|_| Error::internal(t!("notify.store.failed")))?;
         }
         let lock_path = directory.join("notify-dedup.lock");
-        if !lock_path.exists() {
-            let _ = durable_fs::create_file(&lock_path);
+        match durable_fs::create_file(&lock_path) {
+            Ok(_) => {}
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(_) => return Err(Error::internal(t!("notify.store.failed"))),
         }
         let owner = durable_fs::own_file(&lock_path).map_err(|err| match err {
             durable_fs::OwnershipError::Contended => Error::invalid(t!("notify.store.contended")),

@@ -209,7 +209,7 @@ impl NotifyRunOptions<'_> {
 impl NotifierConfig {
     pub fn from_file(path: &Path) -> Result<Self> {
         let mut bytes = Vec::new();
-        std::fs::File::open(path)
+        crate::private_fs::open_regular(path)
             .map_err(|_| Error::invalid(t!("notify.config.invalid_file")))?
             .take(NOTIFY_CONFIG_MAX_BYTES + 1)
             .read_to_end(&mut bytes)

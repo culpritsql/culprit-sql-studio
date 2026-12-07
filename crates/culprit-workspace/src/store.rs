@@ -232,7 +232,7 @@ impl Store {
 
     fn load(&self) -> Result<ConnectionsFile> {
         let (mut file, digest) = self.load_declaration()?;
-        if Generations::beside(&self.file).attach_unchanged(&mut file.connections, &digest) {
+        if Generations::beside(&self.file).attach_unchanged(&mut file.connections, &digest)? {
             return Ok(file);
         }
         let _lock = private_fs::lock(&self.file).map_err(|e| io_error(&self.file, e))?;
@@ -250,25 +250,26 @@ impl Store {
     }
 
     fn read_declaration(&self) -> Result<(ConnectionsFile, String)> {
-        let text = match fs::read_to_string(&self.file) {
+        const MAX_CONNECTIONS_BYTES: u64 = 4 * 1024 * 1024;
+        let text = match private_fs::read_regular_string_bounded(&self.file, MAX_CONNECTIONS_BYTES) {
             Ok(text) => text,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => match fs::symlink_metadata(&self.file) {
-                Err(missing) if missing.kind() == std::io::ErrorKind::NotFound => {
-                    if !PasswordAccounts::load(self)?.is_empty() {
-                        return Err(self.disputed_id());
-                    }
-                    return Ok((ConnectionsFile::default(), culprit_core::telemetry::digest(b"")));
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if !PasswordAccounts::load(self)?.is_empty() {
+                    return Err(self.disputed_id());
                 }
-                Ok(metadata) if metadata.file_type().is_symlink() => {
+                return Ok((ConnectionsFile::default(), culprit_core::telemetry::digest(b"")));
+            }
+            Err(error) => {
+                if fs::symlink_metadata(&self.file).is_ok_and(|meta| meta.file_type().is_symlink())
+                    && fs::metadata(&self.file).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+                {
                     return Err(Error::invalid(culprit_core::t!(
                         "engine.store.dangling_symlink",
                         file = self.file.display().to_string(),
                     )));
                 }
-                Ok(_) => return Err(io_error(&self.file, error)),
-                Err(error) => return Err(io_error(&self.file, error)),
-            },
-            Err(error) => return Err(io_error(&self.file, error)),
+                return Err(io_error(&self.file, error));
+            }
         };
         let mut parsed: ConnectionsFile = toml::from_str(&text).map_err(|e| {
             Error::invalid(culprit_core::t!(
@@ -307,7 +308,7 @@ impl Store {
         let result = match &file.observed {
             None => private_fs::write_new(&self.file, text.as_bytes()),
             Some(expected) => private_fs::write_checked(&self.file, text.as_bytes(), || {
-                let current = fs::read(&self.file)?;
+                let current = private_fs::read_regular_bounded(&self.file, 4 * 1024 * 1024)?;
                 if culprit_core::telemetry::digest(&current) != *expected {
                     return Err(std::io::ErrorKind::AlreadyExists.into());
                 }
@@ -367,7 +368,7 @@ impl Store {
             return Ok(Vec::new());
         }
         let generations = Generations::beside(&self.file);
-        if !generations.attach_unchanged(&mut file.connections, &declaration) {
+        if !generations.attach_unchanged(&mut file.connections, &declaration)? {
             let _lock = private_fs::lock(&self.file).map_err(|error| io_error(&self.file, error))?;
             if self.load_declaration()?.1 != declaration {
                 return Ok(Vec::new());

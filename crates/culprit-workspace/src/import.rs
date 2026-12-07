@@ -336,11 +336,22 @@ pub fn guess_source(path: &Path) -> Result<ImportSource> {
 }
 
 fn read_limited(path: &Path) -> Result<String> {
-    let meta = std::fs::metadata(path).map_err(|e| Error::not_found(format!("{}: {e}", path.display())))?;
-    if meta.len() > MAX_FILE_BYTES {
+    use std::io::Read;
+    let file = crate::private_fs::open_regular(path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            Error::not_found(format!("{}: {e}", path.display()))
+        } else {
+            Error::invalid(format!("{}: {e}", path.display()))
+        }
+    })?;
+    let mut bytes = Vec::new();
+    file.take(MAX_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| Error::invalid(format!("{}: {e}", path.display())))?;
+    if bytes.len() as u64 > MAX_FILE_BYTES {
         return Err(Error::invalid(culprit_core::t!("engine.import.too_large", file = path.display().to_string())));
     }
-    std::fs::read_to_string(path).map_err(|e| Error::invalid(format!("{}: {e}", path.display())))
+    String::from_utf8(bytes).map_err(|e| Error::invalid(format!("{}: {e}", path.display())))
 }
 
 fn file_name(path: &Path) -> String {

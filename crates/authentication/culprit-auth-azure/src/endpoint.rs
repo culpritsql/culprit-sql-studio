@@ -104,9 +104,16 @@ fn agent(metadata: bool) -> &'static ureq::Agent {
     let agent = if metadata { &METADATA } else { &LOGIN };
     agent.get_or_init(|| culprit_http::direct_agent(!metadata, IDENTITY_TIMEOUT))
 }
-// Projected Kubernetes tokens rotate by replacing a symlink. Reopen on every refresh, with a complete bounded read.
+// Projected Kubernetes tokens rotate by replacing a symlink. Reopen on every refresh, with non-blocking open and bounded read.
 pub(super) fn read_assertion(path: &std::path::Path) -> Result<Secret> {
-    let file = std::fs::File::open(path).map_err(|_| assertion_error())?;
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC);
+    }
+    let file = options.open(path).map_err(|_| assertion_error())?;
     if !file.metadata().is_ok_and(|metadata| metadata.is_file()) {
         return Err(assertion_error());
     }

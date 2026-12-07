@@ -141,21 +141,26 @@ fn display(path: &Path) -> String {
     path.display().to_string()
 }
 
+const MAX_INIT_FILE_BYTES: u64 = 4 * 1024 * 1024;
+
 fn write_file(path: &Path, content: &str) -> Result<InitFile> {
-    let existing = fs::read_to_string(path).ok();
+    let existing = culprit_admission::durable_fs::read_regular_string_bounded(path, MAX_INIT_FILE_BYTES).ok();
     if existing.as_deref() == Some(content) {
         return Ok(InitFile { path: display(path), action: "unchanged" });
     }
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(|e| Error::internal(format!("{}: {e}", dir.display())))?;
     }
-    fs::write(path, content).map_err(|e| Error::internal(format!("{}: {e}", path.display())))?;
+    culprit_admission::durable_fs::replace_file_with_mode(path, content.as_bytes(), 0o644)
+        .and_then(|replaced| replaced.sync_parent())
+        .map_err(|e| Error::internal(format!("{}: {e}", path.display())))?;
     Ok(InitFile { path: display(path), action: if existing.is_some() { "updated" } else { "created" } })
 }
 
 /// The markdown file with Culprit's marked section replaced or appended, everything else as it was.
 fn with_section(path: &Path, section: &str) -> Result<String> {
-    let Some(existing) = fs::read_to_string(path).ok() else {
+    let Some(existing) = culprit_admission::durable_fs::read_regular_string_bounded(path, MAX_INIT_FILE_BYTES).ok()
+    else {
         return Ok(format!("# Agents\n\n{section}"));
     };
     let next = match (existing.find(START), existing.find(END)) {

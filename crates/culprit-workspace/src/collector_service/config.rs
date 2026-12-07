@@ -50,7 +50,7 @@ pub struct CollectorConfig {
 impl CollectorConfig {
     pub fn from_file(path: &Path) -> Result<Self> {
         let mut bytes = Vec::new();
-        std::fs::File::open(path)
+        crate::private_fs::open_regular(path)
             .map_err(|_| invalid())?
             .take(MAX_CONFIG_BYTES + 1)
             .read_to_end(&mut bytes)

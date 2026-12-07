@@ -1,9 +1,104 @@
 //! Exclusive private artifacts; data reaches disk before a directory entry is published.
 use std::{
     fs::{self, File, OpenOptions},
-    io::{self, Write},
+    io::{self, Read, Write},
     path::Path,
 };
+
+#[cfg(windows)]
+const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+#[cfg(windows)]
+const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
+
+#[cfg(unix)]
+fn apply_no_follow(options: &mut OpenOptions) {
+    use std::os::unix::fs::OpenOptionsExt;
+    options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
+}
+
+#[cfg(windows)]
+fn apply_no_follow(options: &mut OpenOptions) {
+    use std::os::windows::fs::OpenOptionsExt;
+    options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+}
+
+#[cfg(not(any(unix, windows)))]
+fn apply_no_follow(_options: &mut OpenOptions) {}
+
+fn verify_regular_descriptor(file: &File) -> io::Result<fs::Metadata> {
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+    }
+    Ok(metadata)
+}
+
+#[cfg(unix)]
+fn verify_private_metadata(metadata: &fs::Metadata) -> io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    // SAFETY: geteuid takes no arguments and performs no caller-controlled memory access.
+    let owner = unsafe { libc::geteuid() };
+    if metadata.uid() != owner || metadata.mode() & 0o077 != 0 {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    Ok(())
+}
+
+/// Create `path` and any missing parents with mode `0o700` on Unix, hardening the leaf descriptor via `O_DIRECTORY | O_NOFOLLOW`.
+pub fn create_private_dir(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+        fs::DirBuilder::new().recursive(true).mode(0o700).create(path)?;
+        let dir = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
+            .open(path)?;
+        dir.set_permissions(fs::Permissions::from_mode(0o700))?;
+    }
+    #[cfg(not(unix))]
+    fs::create_dir_all(path)?;
+    Ok(())
+}
+
+/// Harden an existing Culprit-owned directory to `0o700` via its opened `O_DIRECTORY | O_NOFOLLOW` descriptor.
+/// Missing directories return `Ok(())`; symlinks and foreign-owned directories return an error without modifying targets.
+pub fn tighten_private_dir(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+        let dir = match OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
+            .open(path)
+        {
+            Ok(dir) => dir,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        let meta = dir.metadata()?;
+        // SAFETY: geteuid takes no arguments and performs no caller-controlled memory access.
+        if meta.uid() != unsafe { libc::geteuid() } {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        if meta.permissions().mode() & 0o077 != 0 {
+            dir.set_permissions(fs::Permissions::from_mode(0o700))?;
+        }
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        Ok(())
+    }
+}
 
 pub fn create_directory(path: &Path) -> io::Result<()> {
     let builder = fs::DirBuilder::new();
@@ -20,6 +115,7 @@ pub fn create_directory(path: &Path) -> io::Result<()> {
     sync_directory(path)?;
     Ok(())
 }
+
 pub fn create_file(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true).write(true).create_new(true);
@@ -28,13 +124,79 @@ pub fn create_file(path: &Path) -> io::Result<File> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
+    apply_no_follow(&mut options);
     options.open(path)
 }
-pub fn regular_file(path: &Path) -> io::Result<File> {
-    if !fs::symlink_metadata(path)?.file_type().is_file() {
+
+/// Open a regular file without following symlinks or blocking on FIFOs/special files.
+pub fn open_regular(path: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    apply_no_follow(&mut options);
+    let file = options.open(path)?;
+    verify_regular_descriptor(&file)?;
+    Ok(file)
+}
+
+/// Open a private (`0o600`, current-user-owned) regular file inside a private non-symlinked parent directory.
+pub fn open_private_regular(path: &Path) -> io::Result<File> {
+    let file = open_regular(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        verify_private_metadata(&file.metadata()?)?;
+        let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+        let parent_dir = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
+            .open(parent)?;
+        let parent_meta = parent_dir.metadata()?;
+        if !parent_meta.is_dir() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        verify_private_metadata(&parent_meta)?;
+    }
+    Ok(file)
+}
+
+/// Open or create a private (`0o600`, current-user-owned) regular lock file without following symlinks or blocking on FIFOs.
+pub fn open_private_lock(path: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    apply_no_follow(&mut options);
+    let file = options.open(path)?;
+    let meta = verify_regular_descriptor(&file)?;
+    #[cfg(unix)]
+    verify_private_metadata(&meta)?;
+    #[cfg(not(unix))]
+    let _ = meta;
+    Ok(file)
+}
+
+/// Read a regular file (refusing symlinks and FIFOs) up to `max_bytes`.
+pub fn read_regular_bounded(path: &Path, max_bytes: u64) -> io::Result<Vec<u8>> {
+    let file = open_regular(path)?;
+    let mut bytes = Vec::new();
+    file.take(max_bytes.saturating_add(1)).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > max_bytes {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    File::open(path)
+    Ok(bytes)
+}
+
+/// Read a UTF-8 regular file (refusing symlinks and FIFOs) up to `max_bytes`.
+pub fn read_regular_string_bounded(path: &Path, max_bytes: u64) -> io::Result<String> {
+    let bytes = read_regular_bounded(path, max_bytes)?;
+    String::from_utf8(bytes).map_err(|_| io::ErrorKind::InvalidData.into())
+}
+
+pub fn regular_file(path: &Path) -> io::Result<File> {
+    open_regular(path)
 }
 pub fn sync_directory(path: &Path) -> io::Result<bool> {
     #[cfg(unix)]
@@ -65,15 +227,58 @@ impl ReplacedFile<'_> {
 }
 
 pub fn replace_file<'a>(path: &'a Path, bytes: &[u8]) -> io::Result<ReplacedFile<'a>> {
+    replace_file_with_mode(path, bytes, 0o600)
+}
+
+/// Atomically write `bytes` through a randomized, exclusively created sibling temp file (`O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC`),
+/// applying `unix_mode` on the file descriptor (never by path) and syncing before rename. Any failure cleans up the temp file.
+pub fn replace_file_with_mode<'a>(path: &'a Path, bytes: &[u8], unix_mode: u32) -> io::Result<ReplacedFile<'a>> {
     let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?.to_string_lossy();
-    let temporary = path.with_file_name(format!(".{name}.new"));
-    let mut file = create_file(&temporary)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(temporary, path)?;
-    Ok(ReplacedFile { parent })
+    let mut last_error = None;
+    for _ in 0..16 {
+        let suffix = random_id().map_err(|_| io::Error::other("random_id failed"))?;
+        let temporary = path.with_file_name(format!(".{name}.{suffix}.tmp"));
+        let mut options = OpenOptions::new();
+        options.read(true).write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(unix_mode);
+        }
+        apply_no_follow(&mut options);
+        let mut file = match options.open(&temporary) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                last_error = Some(error);
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
+        let written = (|| -> io::Result<()> {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                file.set_permissions(fs::Permissions::from_mode(unix_mode))?;
+            }
+            #[cfg(not(unix))]
+            let _ = unix_mode;
+            file.write_all(bytes)?;
+            file.sync_all()?;
+            Ok(())
+        })();
+        drop(file);
+        if let Err(error) = written {
+            let _ = fs::remove_file(&temporary);
+            return Err(error);
+        }
+        if let Err(error) = fs::rename(&temporary, path) {
+            let _ = fs::remove_file(&temporary);
+            return Err(error);
+        }
+        return Ok(ReplacedFile { parent });
+    }
+    Err(last_error.unwrap_or_else(|| io::Error::from(io::ErrorKind::AlreadyExists)))
 }
 pub fn random_id() -> culprit_model::Result<String> {
     let mut random = [0u8; 16];
@@ -141,11 +346,34 @@ impl Drop for ExclusiveFile {
 }
 /// One ownership primitive, with enough structure for each journal to report its own policy failure.
 pub fn own_file(path: &Path) -> Result<ExclusiveFile, OwnershipError> {
-    let metadata = fs::symlink_metadata(path).map_err(OwnershipError::Io)?;
-    if !metadata.file_type().is_file() {
+    let mut options = OpenOptions::new();
+    options.read(true).write(true);
+    apply_no_follow(&mut options);
+    let file = options.open(path).map_err(|error| {
+        #[cfg(unix)]
+        if matches!(error.raw_os_error(), Some(libc::ELOOP | libc::EISDIR)) {
+            return OwnershipError::InvalidFile;
+        }
+        if error.kind() == io::ErrorKind::IsADirectory {
+            return OwnershipError::InvalidFile;
+        }
+        OwnershipError::Io(error)
+    })?;
+    let metadata = file.metadata().map_err(OwnershipError::Io)?;
+    if !metadata.is_file() {
         return Err(OwnershipError::InvalidFile);
     }
-    let file = OpenOptions::new().read(true).write(true).open(path).map_err(OwnershipError::Io)?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(OwnershipError::InvalidFile);
+        }
+    }
+    #[cfg(unix)]
+    if verify_private_metadata(&metadata).is_err() {
+        return Err(OwnershipError::InvalidFile);
+    }
     match file.try_lock() {
         Ok(()) => Ok(ExclusiveFile { file }),
         Err(fs::TryLockError::WouldBlock) => Err(OwnershipError::Contended),

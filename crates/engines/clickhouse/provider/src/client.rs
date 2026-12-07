@@ -341,7 +341,28 @@ pub(crate) fn invalid_response() -> Error {
 }
 
 fn load_ca_certificates(path: &std::path::Path) -> Result<Vec<ureq::tls::Certificate<'static>>> {
-    let pem = std::fs::read_to_string(path).map_err(|_| Error::invalid(message!("provider.clickhouse.endpoint")))?;
+    use std::io::Read;
+    const MAX_CA_BUNDLE_BYTES: u64 = 4 * 1024 * 1024;
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // System CA bundles are frequently symlinks (e.g. /etc/ssl/certs); allow symlinks while refusing FIFOs.
+        options.custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC);
+    }
+    let file = options.open(path).map_err(|_| Error::invalid(message!("provider.clickhouse.endpoint")))?;
+    if !file.metadata().is_ok_and(|meta| meta.is_file()) {
+        return Err(Error::invalid(message!("provider.clickhouse.endpoint")));
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_CA_BUNDLE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| Error::invalid(message!("provider.clickhouse.endpoint")))?;
+    if bytes.len() as u64 > MAX_CA_BUNDLE_BYTES {
+        return Err(Error::invalid(message!("provider.clickhouse.endpoint")));
+    }
+    let pem = String::from_utf8(bytes).map_err(|_| Error::invalid(message!("provider.clickhouse.endpoint")))?;
     let mut certs = Vec::new();
     const BEGIN: &str = "-----BEGIN CERTIFICATE-----";
     const END: &str = "-----END CERTIFICATE-----";

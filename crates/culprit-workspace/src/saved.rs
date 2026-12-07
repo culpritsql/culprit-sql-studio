@@ -69,10 +69,12 @@ impl SavedQueries {
     }
 
     fn load(&self) -> Result<QueriesFile> {
-        if !self.file.exists() {
-            return Ok(QueriesFile::default());
-        }
-        let text = fs::read_to_string(&self.file).map_err(|e| io_error(&self.file, e))?;
+        const MAX_SAVED_QUERIES_BYTES: u64 = 4 * 1024 * 1024;
+        let text = match private_fs::read_regular_string_bounded(&self.file, MAX_SAVED_QUERIES_BYTES) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(QueriesFile::default()),
+            Err(e) => return Err(io_error(&self.file, e)),
+        };
         toml::from_str(&text).map_err(|e| {
             Error::invalid(culprit_core::t!(
                 "engine.saved.file_invalid",

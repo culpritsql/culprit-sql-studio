@@ -368,14 +368,25 @@ fn read_password_stdin_if_requested<R: Read>(
     ws: &Workspace,
     new: &mut NewConnection,
     password_stdin: bool,
-    mut stdin: R,
+    stdin: R,
 ) -> culprit_core::Result<()> {
+    const MAX_STDIN_PASSWORD_BYTES: u64 = 64 * 1024;
     if !password_stdin {
         return Ok(());
     }
     ws.validate_connection_password_draft_in(new)?;
-    let mut buf = String::new();
-    stdin.read_to_string(&mut buf).map_err(|e| Error::invalid(e.to_string()))?;
+    let mut raw = zeroize::Zeroizing::new(Vec::new());
+    stdin
+        .take(MAX_STDIN_PASSWORD_BYTES + 1)
+        .read_to_end(&mut raw)
+        .map_err(|_| Error::invalid(culprit_core::t!("cli.password_read_failed")))?;
+    if raw.len() as u64 > MAX_STDIN_PASSWORD_BYTES {
+        return Err(Error::invalid(culprit_core::t!("cli.password_read_failed")));
+    }
+    let buf = zeroize::Zeroizing::new(
+        String::from_utf8(std::mem::take(&mut *raw))
+            .map_err(|_| Error::invalid(culprit_core::t!("cli.password_read_failed")))?,
+    );
     new.password = Some(buf.trim_end_matches(['\r', '\n']).into());
     Ok(())
 }

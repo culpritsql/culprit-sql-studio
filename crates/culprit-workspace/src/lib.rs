@@ -241,10 +241,13 @@ impl Workspace {
         // Folders older versions created with the default permissions. Only Culprit's own: the reports folder, and the
         // data and config folders when they are the default `…/culprit` ones (never a CULPRIT_HOME someone pointed
         // at a folder of their own).
-        private_fs::tighten(&paths.data.join("reports"));
+        let reports_dir = paths.data.join("reports");
+        private_fs::tighten_checked(&reports_dir)
+            .map_err(|error| culprit_core::Error::internal(format!("{}: {error}", reports_dir.display())))?;
         for dir in [&paths.data, &paths.config] {
             if dir.file_name().is_some_and(|n| n == "culprit") {
-                private_fs::tighten(dir);
+                private_fs::tighten_checked(dir)
+                    .map_err(|error| culprit_core::Error::internal(format!("{}: {error}", dir.display())))?;
             }
         }
         Ok(Workspace::with_paths(paths, secrets, roster))

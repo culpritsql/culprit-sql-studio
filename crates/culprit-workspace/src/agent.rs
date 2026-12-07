@@ -287,7 +287,8 @@ impl Queue {
     }
 
     fn read<T: for<'de> Deserialize<'de>>(&self, path: &Path) -> Option<T> {
-        serde_json::from_slice(&fs::read(path).ok()?).ok()
+        const MAX_APPROVAL_BYTES: u64 = 256 * 1024;
+        serde_json::from_slice(&private_fs::read_regular_bounded(path, MAX_APPROVAL_BYTES).ok()?).ok()
     }
 
     // A desktop decision that read the request must publish before withdrawal removes both files.

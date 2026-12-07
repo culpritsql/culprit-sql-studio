@@ -305,4 +305,13 @@ fn azure_credential_from_file_and_read_assertion_harden_symlinks_fifos_and_permi
         }
     };
     assert_eq!(assert_fifo.err().expect("FIFO assertion must fail").code, ErrorCode::AuthFailed);
+
+    // Exhaustive secret-mode gate: a secret-bearing config refuses 0o644 and accepts 0o600;
+    // a non-secret config accepts 0o644 and refuses group/world-writable modes.
+    assert!(!super::unix_config_mode_allowed(0o644, true));
+    assert!(!super::unix_config_mode_allowed(0o640, true));
+    assert!(super::unix_config_mode_allowed(0o600, true));
+    assert!(super::unix_config_mode_allowed(0o644, false));
+    assert!(!super::unix_config_mode_allowed(0o664, false));
+    assert!(!super::unix_config_mode_allowed(0o666, false));
 }

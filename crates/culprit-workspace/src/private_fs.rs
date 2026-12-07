@@ -7,32 +7,18 @@ use std::path::Path;
 /// Create `path` and any missing parents, each readable by the current user only (not just the last one: a parent
 /// left at the default 0755 lets other local users list connection names).
 pub fn create_dir(path: &Path) -> io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-        fs::DirBuilder::new().recursive(true).mode(0o700).create(path)?;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
-    }
-    #[cfg(not(unix))]
-    fs::create_dir_all(path)?;
-    Ok(())
+    culprit_admission::durable_fs::create_private_dir(path)
 }
 
-/// Make an existing directory Culprit owns readable by the current user only (folders older versions created with
-/// the default permissions). Missing directories are left alone.
+/// Make an existing directory Culprit owns readable by the current user only, via its opened descriptor (never following
+/// symlinks). Missing directories are left alone; symlinks and non-directories return an error.
+pub fn tighten_checked(path: &Path) -> io::Result<()> {
+    culprit_admission::durable_fs::tighten_private_dir(path)
+}
+
+/// Best-effort wrapper around `tighten_checked` that still never follows symlinks.
 pub fn tighten(path: &Path) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if let Ok(meta) = fs::metadata(path)
-            && meta.is_dir()
-            && meta.permissions().mode() & 0o077 != 0
-        {
-            let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o700));
-        }
-    }
-    #[cfg(not(unix))]
-    let _ = path;
+    let _ = tighten_checked(path);
 }
 
 #[cfg(all(test, unix))]
@@ -131,7 +117,10 @@ fn link_new(source: &Path, target: &Path) -> io::Result<()> {
 
 fn write_exclusive(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut file = private_options().write(true).create_new(true).open(path)?;
-    let result = io::Write::write_all(&mut file, bytes);
+    let result = (|| {
+        io::Write::write_all(&mut file, bytes)?;
+        file.sync_all()
+    })();
     drop(file);
     if result.is_err() {
         let _ = fs::remove_file(path);
@@ -162,6 +151,7 @@ fn write_with(path: &Path, bytes: &[u8], publish: impl FnOnce(&Path, &Path) -> i
         };
         let result = (|| {
             io::Write::write_all(&mut file, bytes)?;
+            file.sync_all()?;
             drop(file);
             publish(&tmp, path)
         })();
@@ -177,63 +167,33 @@ pub(crate) fn create_empty_file(path: &Path) -> io::Result<()> {
 
 /// Refuse links, reparse points, pipes and other non-regular objects before reading them.
 pub(crate) fn open_regular(path: &Path) -> io::Result<fs::File> {
+    culprit_admission::durable_fs::open_regular(path)
+}
+
+pub(crate) fn open_private_regular(path: &Path) -> io::Result<fs::File> {
+    culprit_admission::durable_fs::open_private_regular(path)
+}
+
+pub(crate) fn read_regular_bounded(path: &Path, max_bytes: u64) -> io::Result<Vec<u8>> {
+    culprit_admission::durable_fs::read_regular_bounded(path, max_bytes)
+}
+
+pub(crate) fn read_regular_string_bounded(path: &Path, max_bytes: u64) -> io::Result<String> {
+    culprit_admission::durable_fs::read_regular_string_bounded(path, max_bytes)
+}
+
+fn private_options() -> fs::OpenOptions {
     let mut options = fs::OpenOptions::new();
-    options.read(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+        options.mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
     }
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
-        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x00200000;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
         options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
-    }
-    let file = options.open(path)?;
-    let metadata = file.metadata()?;
-    if !metadata.is_file() {
-        return Err(io::ErrorKind::InvalidInput.into());
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return Err(io::ErrorKind::InvalidInput.into());
-        }
-    }
-    Ok(file)
-}
-
-pub(crate) fn open_private_regular(path: &Path) -> io::Result<fs::File> {
-    let file = open_regular(path)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        // SAFETY: geteuid has no arguments or memory access supplied by the caller.
-        let owner = unsafe { libc::geteuid() };
-        let metadata = file.metadata()?;
-        if metadata.uid() != owner || metadata.mode() & 0o077 != 0 {
-            return Err(io::ErrorKind::PermissionDenied.into());
-        }
-        let directory = fs::metadata(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
-        if directory.uid() != owner || directory.mode() & 0o077 != 0 {
-            return Err(io::ErrorKind::PermissionDenied.into());
-        }
-    }
-    Ok(file)
-}
-
-fn private_options() -> fs::OpenOptions {
-    #[cfg(unix)]
-    let mut options = fs::OpenOptions::new();
-    #[cfg(not(unix))]
-    let options = fs::OpenOptions::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
     }
     options
 }
@@ -284,7 +244,7 @@ fn open_lock(path: &Path) -> io::Result<fs::File> {
         .ok_or_else(|| io::Error::other(culprit_core::t!("engine.private_fs.no_file_name")))?
         .to_os_string();
     name.push(".lock");
-    private_options().read(true).write(true).create(true).truncate(false).open(path.with_file_name(name))
+    culprit_admission::durable_fs::open_private_lock(&path.with_file_name(name))
 }
 
 #[cfg(test)]

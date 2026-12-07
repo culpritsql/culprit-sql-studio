@@ -139,7 +139,9 @@ pub fn export(ws: &Workspace, args: ExportArgs) -> Result<u8> {
 pub fn write_file(file: &ExportFile, path: Option<&PathBuf>) -> Result<u8> {
     match path {
         Some(path) => {
-            std::fs::write(path, &file.contents).map_err(|e| Error::invalid(format!("{}: {e}", path.display())))?;
+            culprit_admission::durable_fs::replace_file_with_mode(path, file.contents.as_bytes(), 0o644)
+                .and_then(|replaced| replaced.sync_parent())
+                .map_err(|e| Error::invalid(format!("{}: {e}", path.display())))?;
             eprintln!("{}", t!("cli.wrote", path = path.display().to_string()));
         }
         None => {
