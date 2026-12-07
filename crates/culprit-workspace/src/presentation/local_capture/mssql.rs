@@ -29,23 +29,45 @@ pub(super) fn snapshot_with(
     masker: &IdentityMasker<'_>,
 ) -> Result<Value> {
     Ok(match report {
-        MssqlSnapshotReport::PerformanceCounters(report) => wire::performance_counters::value(report),
+        MssqlSnapshotReport::PerformanceCounters(report) => {
+            super::requires_query_grant(policy)?;
+            wire::performance_counters::value(report)
+        }
         MssqlSnapshotReport::Cdc(report) => {
+            super::requires_query_grant(policy)?;
             let mut value = change_capture::value(analysis, report.as_ref().into());
             value["enabled"] = json!(report.enabled);
             value
         }
-        MssqlSnapshotReport::ChangeFeed(report) => change_capture::value(analysis, report.as_ref().into()),
+        MssqlSnapshotReport::ChangeFeed(report) => {
+            super::requires_query_grant(policy)?;
+            change_capture::value(analysis, report.as_ref().into())
+        }
         MssqlSnapshotReport::TableMemory(report) => table_memory::value_with(analysis, report, policy, masker)?,
-        MssqlSnapshotReport::ColumnstoreRowgroups(report) => columnstore_rowgroups::value(analysis, report),
-        MssqlSnapshotReport::FullTextPopulations(report) => full_text_populations::value(analysis, report),
-        MssqlSnapshotReport::BackupHistory(report) => backup_history::value(analysis, report),
-        MssqlSnapshotReport::TempdbMetadataMemory(report) => tempdb_metadata_memory::value(analysis, report),
+        MssqlSnapshotReport::ColumnstoreRowgroups(report) => {
+            super::requires_query_grant(policy)?;
+            columnstore_rowgroups::value(analysis, report)
+        }
+        MssqlSnapshotReport::FullTextPopulations(report) => {
+            super::requires_query_grant(policy)?;
+            full_text_populations::value(analysis, report)
+        }
+        MssqlSnapshotReport::BackupHistory(report) => {
+            super::requires_query_grant(policy)?;
+            backup_history::value(analysis, report)
+        }
+        MssqlSnapshotReport::TempdbMetadataMemory(report) => {
+            super::requires_query_grant(policy)?;
+            tempdb_metadata_memory::value(analysis, report)
+        }
         MssqlSnapshotReport::InstanceResources(report) => match policy {
             Some(policy) => wire::instance_resources::value_with(report, policy, masker),
             None => wire::instance_resources::local_operator_value(report),
         },
-        MssqlSnapshotReport::DatabaseProperties(report) => database_properties(report),
+        MssqlSnapshotReport::DatabaseProperties(report) => {
+            super::requires_query_grant(policy)?;
+            database_properties(report)
+        }
         MssqlSnapshotReport::SuspectPages(report) => {
             let mut section = culprit_model::presentation::section::public_generic(report);
             if let Some(policy) = policy {
@@ -53,7 +75,10 @@ pub(super) fn snapshot_with(
             }
             json!(section)
         }
-        MssqlSnapshotReport::TableFullText(report) => table_full_text::value(report),
+        MssqlSnapshotReport::TableFullText(report) => {
+            super::requires_query_grant(policy)?;
+            table_full_text::value(report)
+        }
         MssqlSnapshotReport::IndexedViews(report) => match policy {
             Some(policy) => wire::indexed_views::value_with(report, policy, masker),
             None => wire::indexed_views::local_operator_value(report),
@@ -62,12 +87,30 @@ pub(super) fn snapshot_with(
             Some(policy) => wire::index_configuration::value_with(report, policy, masker),
             None => wire::index_configuration::local_operator_value(report),
         },
-        MssqlSnapshotReport::TableTemporal(report) => table_temporal::value(report),
-        MssqlSnapshotReport::Compilation(report) => compilation(analysis, report),
-        MssqlSnapshotReport::ConfiguredLogRates(report) => wire::configured_log_rates::value(report),
-        MssqlSnapshotReport::RequestMemory(report) => request_memory(analysis, report)?,
-        MssqlSnapshotReport::TaskSpace(report) => task_space(analysis, report)?,
-        MssqlSnapshotReport::CompletedSpills(report) => return completed_spills(analysis, report),
+        MssqlSnapshotReport::TableTemporal(report) => {
+            super::requires_query_grant(policy)?;
+            table_temporal::value(report)
+        }
+        MssqlSnapshotReport::Compilation(report) => {
+            super::requires_query_grant(policy)?;
+            compilation(analysis, report)
+        }
+        MssqlSnapshotReport::ConfiguredLogRates(report) => {
+            super::requires_query_grant(policy)?;
+            wire::configured_log_rates::value(report)
+        }
+        MssqlSnapshotReport::RequestMemory(report) => {
+            super::requires_query_grant(policy)?;
+            request_memory(analysis, report)?
+        }
+        MssqlSnapshotReport::TaskSpace(report) => {
+            super::requires_query_grant(policy)?;
+            task_space(analysis, report)?
+        }
+        MssqlSnapshotReport::CompletedSpills(report) => {
+            super::requires_query_grant(policy)?;
+            return completed_spills(analysis, report);
+        }
     })
 }
 
@@ -285,10 +328,19 @@ pub(super) fn captured_with(
             wire::managed_instance_resources::captured_with(&analysis, policy)
         }
         MssqlCapturedAnalysis::PageServerReads(analysis) => wire::page_server_reads::captured_with(&analysis, policy)?,
-        MssqlCapturedAnalysis::MemoryClerks(analysis) => memory_clerks::captured(&analysis)?,
-        MssqlCapturedAnalysis::HyperscaleLogComponents(analysis) => hyperscale_log_components::captured(&analysis)?,
+        MssqlCapturedAnalysis::MemoryClerks(analysis) => {
+            super::requires_query_grant(policy)?;
+            memory_clerks::captured(&analysis)?
+        }
+        MssqlCapturedAnalysis::HyperscaleLogComponents(analysis) => {
+            super::requires_query_grant(policy)?;
+            hyperscale_log_components::captured(&analysis)?
+        }
         MssqlCapturedAnalysis::PoolSettings(analysis) => wire::pool_settings::captured_with(&analysis, policy, masker)?,
-        MssqlCapturedAnalysis::WaitCounters(analysis) => wire::wait_counters::captured(&analysis)?,
+        MssqlCapturedAnalysis::WaitCounters(analysis) => {
+            super::requires_query_grant(policy)?;
+            wire::wait_counters::captured(&analysis)?
+        }
     })
 }
 

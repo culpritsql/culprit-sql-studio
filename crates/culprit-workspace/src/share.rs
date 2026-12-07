@@ -469,7 +469,14 @@ impl Workspace {
                             .findings
                             .iter()
                             .chain(&after.requested.findings)
-                            .find(|finding| crate::presentation::mask::matches_finding_id(finding, requested, &masker))
+                            .find(|finding| {
+                                crate::presentation::mask::matches_finding_id(
+                                    finding,
+                                    requested,
+                                    allows_original,
+                                    &masker,
+                                )
+                            })
                             .map(|finding| finding.id.to_string())
                             .unwrap_or_else(|| {
                                 if allows_original { requested.clone() } else { "[unknown]".to_owned() }

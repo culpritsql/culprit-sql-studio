@@ -103,9 +103,13 @@ impl<'a> ReportSelection<'a> {
     pub fn finding_index_with_masker(
         &self,
         id: &str,
+        allows_original: bool,
         masker: &crate::presentation::mask::IdentityMasker<'_>,
     ) -> Option<usize> {
-        self.0.findings.iter().position(|finding| crate::presentation::mask::matches_finding_id(finding, id, masker))
+        self.0
+            .findings
+            .iter()
+            .position(|finding| crate::presentation::mask::matches_finding_id(finding, id, allows_original, masker))
     }
 
     /// `None` means there is no query history. Otherwise, whether that history contains the id.

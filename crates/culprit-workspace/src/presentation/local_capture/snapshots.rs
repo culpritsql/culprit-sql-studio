@@ -50,14 +50,27 @@ fn report_value(
     masker: &IdentityMasker<'_>,
 ) -> Result<Value> {
     Ok(match analysis.report() {
-        LocalSnapshotReport::ConnectionOutcomes(report) => connection_outcomes(analysis, report),
+        LocalSnapshotReport::ConnectionOutcomes(report) => {
+            super::requires_query_grant(policy)?;
+            connection_outcomes(analysis, report)
+        }
         LocalSnapshotReport::Jobs { report, section } => jobs(analysis, report, section, policy, masker)?,
-        LocalSnapshotReport::CurrentRequestWork(report) => current_request_work(analysis, report)?,
+        LocalSnapshotReport::CurrentRequestWork(report) => {
+            super::requires_query_grant(policy)?;
+            current_request_work(analysis, report)?
+        }
         LocalSnapshotReport::StatementWork(report) => {
+            super::requires_query_grant(policy)?;
             crate::presentation::waits::wire::statement_work::captured(analysis, report)?
         }
-        LocalSnapshotReport::MaintenanceProgress(report) => maintenance_progress(analysis, report),
-        LocalSnapshotReport::Storage(report) => storage(analysis, report),
+        LocalSnapshotReport::MaintenanceProgress(report) => {
+            super::requires_query_grant(policy)?;
+            maintenance_progress(analysis, report)
+        }
+        LocalSnapshotReport::Storage(report) => {
+            super::requires_query_grant(policy)?;
+            storage(analysis, report)
+        }
         _ => return native_snapshot_with(analysis, policy, masker),
     })
 }
@@ -119,12 +132,20 @@ fn jobs(
             }))
         })
         .collect::<Result<Vec<_>>>()?;
+    let summary_text = match policy.filter(|policy| !policy.allows_original()) {
+        Some(policy) => policy.opaque(&report.summary).to_owned(),
+        None => report.summary.clone(),
+    };
+    let limitations = match policy.filter(|policy| !policy.allows_original()) {
+        Some(policy) => report.limitations.iter().map(|line| policy.opaque(line).to_owned()).collect::<Vec<_>>(),
+        None => report.limitations.clone(),
+    };
     let mut value = summary(
         section.header.title.text(),
-        &report.summary,
+        &summary_text,
         None,
         &None,
-        &report.limitations,
+        &limitations,
         section.rows.len(),
         entries,
     );

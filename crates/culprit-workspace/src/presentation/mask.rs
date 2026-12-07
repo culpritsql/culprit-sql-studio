@@ -178,6 +178,10 @@ pub fn finding_id_embeds_identity(finding: &Finding) -> bool {
             let Some((_, suffix)) = finding.id.as_str().split_once(':') else {
                 return false;
             };
+            // A 64-hex lowercase SHA-256 custody digest already hides underlying file/object names.
+            if suffix.len() == 64 && suffix.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f')) {
+                return false;
+            }
             !finding.facts.storage_files.is_empty()
                 || finding.facts.cleanup_holder.is_some()
                 || finding.facts.cleanup_retention_key.is_some()
@@ -269,12 +273,23 @@ pub fn mask_finding_id_str(
     format!("{check}:{token}")
 }
 
-/// Resolve either a raw finding ID or a workspace-keyed tokenized finding ID against `finding` in constant time.
-pub fn matches_finding_id(finding: &Finding, requested: &str, masker: &IdentityMasker<'_>) -> bool {
-    if finding.id == requested {
-        return true;
+/// Resolve either a raw finding ID (when `allows_original`) or a workspace-keyed tokenized finding ID
+/// against `finding` in constant time. Under `!allows_original`, raw identity-bearing IDs are refused.
+pub fn matches_finding_id(
+    finding: &Finding,
+    requested: &str,
+    allows_original: bool,
+    masker: &IdentityMasker<'_>,
+) -> bool {
+    let embeds_identity = finding_id_embeds_identity(finding);
+    if allows_original {
+        if finding.id == requested {
+            return true;
+        }
+    } else if !embeds_identity {
+        return finding.id == requested;
     }
-    if !masker.is_keyed() || !finding_id_embeds_identity(finding) {
+    if !masker.is_keyed() || !embeds_identity {
         return false;
     }
     let Some((orig_check, orig_suffix)) = finding.id.as_str().split_once(':') else {
