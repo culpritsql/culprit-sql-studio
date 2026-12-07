@@ -400,8 +400,8 @@ impl AdvicePresentation {
         disclosure: AdviceDisclosure,
         dialect: &'static dyn Dialect,
         grammar: &'static GrammarProfile,
+        ident_keep_parts: u8,
     ) -> Self {
-        let ident_keep_parts = if grammar.two_part_relation_leads_with_database { 1 } else { 2 };
         Self { engine: None, disclosure, dialect, grammar, ident_keep_parts }
     }
 
@@ -423,12 +423,12 @@ impl AdvicePresentation {
         Self::for_owner(AdviceDisclosure::Redacted, owner)
     }
 
-    pub fn granted(dialect: &'static dyn Dialect, grammar: &'static GrammarProfile) -> Self {
-        Self::new(AdviceDisclosure::Granted, dialect, grammar)
+    pub fn granted(dialect: &'static dyn Dialect, grammar: &'static GrammarProfile, ident_keep_parts: u8) -> Self {
+        Self::new(AdviceDisclosure::Granted, dialect, grammar, ident_keep_parts)
     }
 
-    pub fn redacted(dialect: &'static dyn Dialect, grammar: &'static GrammarProfile) -> Self {
-        Self::new(AdviceDisclosure::Redacted, dialect, grammar)
+    pub fn redacted(dialect: &'static dyn Dialect, grammar: &'static GrammarProfile, ident_keep_parts: u8) -> Self {
+        Self::new(AdviceDisclosure::Redacted, dialect, grammar, ident_keep_parts)
     }
 }
 
@@ -498,9 +498,19 @@ impl<'a> SettingValue<'a> {
     }
 }
 
+enum AdviceReadPin {
+    /// A multi-owner container (or explicit roster read) that admits any engine in `by_engine`.
+    RosterMultiOwner,
+    /// A single-engine container (`Report`, `Snapshot`, or explicit `with_engine_advice_fragments`)
+    /// whose pinned engine MUST match any nested deadlock `advice_engine` before consulting `by_engine`.
+    SingleEngine(Option<String>),
+    /// An anonymous fragment scope without an owning engine identifier.
+    AnonymousFragments,
+}
+
 struct AdviceReadFrame {
     current: Option<AdviceFragmentSet>,
-    current_engine: Option<String>,
+    pin: AdviceReadPin,
     by_engine: Option<Vec<(EngineId, AdviceFragmentSet)>>,
 }
 
@@ -528,10 +538,14 @@ fn intern_for_active_read(candidate: &str) -> Option<AdviceFragment> {
 
 /// Resolve the owning engine's [`AdviceFragmentSet`] for a deserialized deadlock.
 ///
-/// - When an explicit roster map is active on the read stack, `owner` MUST be admitted by that
-///   roster (even if the deadlock has no advice SQL) and its own fragment registry is returned.
-/// - When a single engine scope is active without a roster map, `owner` MUST match that engine.
-/// - When no fragment scope is active, returns `Err` if `has_advice_sql` is true (fail closed).
+/// - When a single-engine container pins an engine (`Report`, `Snapshot`, or
+///   `with_engine_advice_fragments`), `owner` MUST match that pinned engine FIRST, regardless of
+///   any enclosing roster map; if a roster map is also active, `owner` must additionally be
+///   admitted by that roster.
+/// - When a multi-owner roster scope is active (`with_roster_advice_fragments`), `owner` MUST be
+///   admitted by that roster (even if the deadlock has no advice SQL) and its own fragment
+///   registry is returned.
+/// - When no engine or roster scope is active, returns `Err` if `has_advice_sql` is true.
 pub(crate) fn resolve_deadlock_owner_fragments(
     owner: &EngineId,
     has_advice_sql: bool,
@@ -545,26 +559,42 @@ pub(crate) fn resolve_deadlock_owner_fragments(
                 Ok(None)
             };
         };
-        if let Some(map) = &top.by_engine {
-            return match map.iter().find(|(id, _)| id == owner) {
-                Some((_, set)) => Ok(Some(*set)),
-                None => Err("deadlock advice_engine is not admitted by the active roster"),
-            };
-        }
-        if let Some(active) = &top.current_engine {
-            if active.as_str() != owner.as_str() {
-                return Err("deadlock advice_engine does not match the enclosing engine");
+        match &top.pin {
+            AdviceReadPin::SingleEngine(None) => {
+                Err("deadlock advice_engine requires a valid enclosing engine")
             }
-            return match top.current {
-                Some(set) => Ok(Some(set)),
-                None if has_advice_sql => Err("deadlock advice_engine has no registered advice fragments"),
+            AdviceReadPin::SingleEngine(Some(pinned)) => {
+                if pinned.as_str() != owner.as_str() {
+                    return Err("deadlock advice_engine does not match the enclosing engine");
+                }
+                if let Some(map) = &top.by_engine {
+                    match map.iter().find(|(id, _)| id == owner) {
+                        Some((_, set)) => Ok(Some(*set)),
+                        None => Err("deadlock advice_engine is not admitted by the active roster"),
+                    }
+                } else {
+                    match top.current {
+                        Some(set) => Ok(Some(set)),
+                        None if has_advice_sql => Err("deadlock advice_engine has no registered advice fragments"),
+                        None => Ok(None),
+                    }
+                }
+            }
+            AdviceReadPin::RosterMultiOwner => match &top.by_engine {
+                Some(map) => match map.iter().find(|(id, _)| id == owner) {
+                    Some((_, set)) => Ok(Some(*set)),
+                    None => Err("deadlock advice_engine is not admitted by the active roster"),
+                },
+                None if has_advice_sql => Err("deadlock advice sql requires an admitted engine or roster read scope"),
                 None => Ok(None),
-            };
-        }
-        if has_advice_sql {
-            Err("deadlock advice sql requires an admitted engine or roster read scope")
-        } else {
-            Ok(None)
+            },
+            AdviceReadPin::AnonymousFragments => {
+                if has_advice_sql {
+                    Err("deadlock advice sql requires an admitted engine or roster read scope")
+                } else {
+                    Ok(None)
+                }
+            }
         }
     })
 }
@@ -589,19 +619,36 @@ pub fn resolve_read_advice_fragments(
     }
 }
 
+fn push_advice_read_frame<R>(
+    current: Option<AdviceFragmentSet>,
+    pin: AdviceReadPin,
+    by_engine: Option<Vec<(EngineId, AdviceFragmentSet)>>,
+    f: impl FnOnce() -> R,
+) -> R {
+    ADVICE_READ_STACK.with(|stack| {
+        stack.borrow_mut().push(AdviceReadFrame { current, pin, by_engine });
+    });
+    let _guard = AdviceReadGuard;
+    f()
+}
+
 /// Deserialize advice SQL within a single engine's closed [`AdviceFragmentSet`].
 pub fn with_advice_fragments<R>(fragments: AdviceFragmentSet, f: impl FnOnce() -> R) -> R {
-    with_optional_engine_advice_fragments(None, Some(fragments), f)
+    with_optional_advice_fragments(Some(fragments), f)
 }
 
 /// Deserialize advice SQL with an optional engine fragment set (`None` refuses every product part).
 /// Preserves any enclosing roster map for nested lookups.
 pub fn with_optional_advice_fragments<R>(fragments: Option<AdviceFragmentSet>, f: impl FnOnce() -> R) -> R {
-    with_optional_engine_advice_fragments(None, fragments, f)
+    let inherited_map = ADVICE_READ_STACK.with(|stack| {
+        stack.borrow().last().and_then(|frame| frame.by_engine.clone())
+    });
+    push_advice_read_frame(fragments, AdviceReadPin::AnonymousFragments, inherited_map, f)
 }
 
-/// Deserialize advice SQL for an optional engine tag and its fragment set.
-/// Preserves any enclosing roster map for nested lookups.
+/// Deserialize advice SQL for an optional single-engine container tag and its fragment set.
+/// Pins the container engine so a foreign deadlock `advice_engine` is refused even inside a roster
+/// scope, while preserving any enclosing roster map for roster admission checks.
 pub fn with_optional_engine_advice_fragments<R>(
     engine_tag: Option<&str>,
     fragments: Option<AdviceFragmentSet>,
@@ -610,15 +657,12 @@ pub fn with_optional_engine_advice_fragments<R>(
     let inherited_map = ADVICE_READ_STACK.with(|stack| {
         stack.borrow().last().and_then(|frame| frame.by_engine.clone())
     });
-    ADVICE_READ_STACK.with(|stack| {
-        stack.borrow_mut().push(AdviceReadFrame {
-            current: fragments,
-            current_engine: engine_tag.map(str::to_owned),
-            by_engine: inherited_map,
-        });
-    });
-    let _guard = AdviceReadGuard;
-    f()
+    push_advice_read_frame(
+        fragments,
+        AdviceReadPin::SingleEngine(engine_tag.map(str::to_owned)),
+        inherited_map,
+        f,
+    )
 }
 
 /// Deserialize advice SQL for one admitted [`crate::Engine`].
@@ -632,8 +676,8 @@ pub fn with_engine_advice_fragments<R>(engine: crate::Engine, f: impl FnOnce() -
 
 /// Deserialize advice SQL using an explicit [`crate::Roster`] (and optional default engine).
 ///
-/// While active, container deserializers (`Report`, `SnapshotDraft`, `Deadlock`) resolve their
-/// engine's fragment set strictly from `roster`.
+/// While active, multi-owner container deserializers resolve each admitted engine's fragment set
+/// strictly from `roster`; single-engine containers inside this scope still pin their own engine.
 pub fn with_roster_advice_fragments<R>(
     roster: &crate::Roster,
     default_engine: Option<crate::Engine>,
@@ -642,12 +686,7 @@ pub fn with_roster_advice_fragments<R>(
     let map: Vec<(EngineId, AdviceFragmentSet)> =
         roster.engines().map(|engine| (engine.id(), engine.dialect().advice_fragments())).collect();
     let current = default_engine.map(|engine| engine.dialect().advice_fragments());
-    let current_engine = default_engine.map(|engine| engine.spec().id.as_str().to_owned());
-    ADVICE_READ_STACK.with(|stack| {
-        stack.borrow_mut().push(AdviceReadFrame { current, current_engine, by_engine: Some(map) });
-    });
-    let _guard = AdviceReadGuard;
-    f()
+    push_advice_read_frame(current, AdviceReadPin::RosterMultiOwner, Some(map), f)
 }
 
 /// Crate-internal bounded wire buffer for [`AdviceSql`] used only by [`crate::Deadlock`]'s
@@ -1060,6 +1099,12 @@ impl AdviceSql {
 
     pub fn from_parts(parts: Vec<AdvicePart>) -> Self {
         Self { parts }
+    }
+
+    /// Canary-free invalid placeholder used by infallible in-place redaction when an advice value
+    /// fails validation so subsequent presentation still fails closed without leaking original text.
+    pub(crate) fn fail_closed_invalid() -> Self {
+        Self { parts: vec![AdvicePart::schema_object(String::new(), AdviceIdentifierQuote::Engine)] }
     }
 
     /// Join non-empty advice blocks with an engine-registered static separator fragment.
@@ -2273,7 +2318,7 @@ mod tests {
         assert!(wire_val.is_object(), "default wire form must be object: {wire_val}");
         let presented_granted = present_json_value(
             &suggested,
-            AdvicePresentation::granted(&QuoteDoubleDialect, &TEST_GRAMMAR),
+            AdvicePresentation::granted(&QuoteDoubleDialect, &TEST_GRAMMAR, 2),
         )
         .unwrap();
         assert_eq!(
@@ -2284,12 +2329,16 @@ mod tests {
         );
         let presented_redacted = present_json_value(
             &suggested,
-            AdvicePresentation::redacted(&QuoteDoubleDialect, &TEST_GRAMMAR),
+            AdvicePresentation::redacted(&QuoteDoubleDialect, &TEST_GRAMMAR, 2),
         )
         .unwrap();
         assert_eq!(
             presented_redacted,
             serde_json::Value::String("ALTER DATABASE [database] SET log_output = ? /* '64MB' */;".into())
+        );
+        assert_eq!(
+            AdvicePresentation::redacted(&QuoteDoubleDialect, &TEST_GRAMMAR, 1).ident_keep_parts,
+            1
         );
     }
 
@@ -2523,13 +2572,13 @@ mod tests {
         // Active single-target presentation (`by_engine` empty): a nested foreign engine must fail
         // closed instead of inheriting the enclosing dialect/grammar.
         assert!(
-            present_json_value(&foreign, AdvicePresentation::granted(&QuoteDoubleDialect, &TEST_GRAMMAR)).is_err(),
+            present_json_value(&foreign, AdvicePresentation::granted(&QuoteDoubleDialect, &TEST_GRAMMAR, 2)).is_err(),
             "foreign engine must fail closed under present_json_value"
         );
 
         // Active presentation map containing only `alpha`: a nested `foreign` engine must fail closed.
         let alpha_id = EngineId::from_static("alpha");
-        let alpha_target = AdvicePresentation::granted(&QuoteDoubleDialect, &TEST_GRAMMAR);
+        let alpha_target = AdvicePresentation::granted(&QuoteDoubleDialect, &TEST_GRAMMAR, 2);
         assert!(
             present_json_value_with_map(&foreign, alpha_target, vec![(alpha_id.clone(), alpha_target)]).is_err(),
             "foreign engine absent from by_engine must fail closed instead of inheriting enclosing target"

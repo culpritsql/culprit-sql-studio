@@ -350,9 +350,11 @@ impl Serialize for Deadlock {
         let serialize_scoped = || match crate::advice_sql::active_presentation_state() {
             Some(crate::advice_sql::ActivePresentation::Target(target)) if !target.disclosure.allows_original() => {
                 // Presentation at a redacted level applies the idempotent redaction transform
-                // itself so no caller can accidentally emit unredacted deadlock fields.
+                // itself so no caller can accidentally emit unredacted deadlock fields, and fails
+                // closed on invalid or foreign advice SQL identically to the granted level.
                 let mut redacted = self.clone();
-                redact_with_parts(target.dialect, target.grammar, target.ident_keep_parts, &mut redacted);
+                redact_with_parts(target.dialect, target.grammar, target.ident_keep_parts, &mut redacted)
+                    .map_err(|_| serde::ser::Error::custom("invalid deadlock advice sql"))?;
                 redacted.serialize_wire(serializer)
             }
             Some(crate::advice_sql::ActivePresentation::Unscoped)
@@ -1160,25 +1162,11 @@ pub fn redact_processes_and_resources_in(
     redact_resources_with_keep(resources, grammar, keep_parts);
 }
 
-/// The single shared deadlock redaction path.
-///
-/// Redaction transforms an already-classified (or raw) deadlock in place without re-classifying:
-/// it scrubs process statements, procedures, client actors, database names, resource objects and
-/// indexes, derived `objects`, recorded message arguments (re-rendering `headline`, `explanation`,
-/// and `fixes[].title/detail`, or withholding unrecorded prose whole), and every `DeadlockFix.sql`,
-/// and is idempotent across repeated invocations.
-pub fn redact_for(profile: &crate::Profile, deadlock: &mut Deadlock) {
-    redact_with_parts(profile.dialect(), profile.grammar(), profile.plan.plan_ident_keep_parts, deadlock);
-}
-
-pub(crate) fn redact_with_parts(
-    dialect: &dyn crate::Dialect,
+fn redact_deadlock_body(
     grammar: &crate::dialect::GrammarProfile,
-    plan_ident_keep_parts: u8,
+    keep_parts: usize,
     deadlock: &mut Deadlock,
 ) {
-    let keep_parts = deadlock_ident_keep_parts(grammar, plan_ident_keep_parts);
-
     redact_processes_with_keep(&mut deadlock.processes, grammar, keep_parts);
     redact_resources_with_keep(&mut deadlock.resources, grammar, keep_parts);
     deadlock.objects = deadlock
@@ -1194,9 +1182,41 @@ pub(crate) fn redact_with_parts(
     for fix in &mut deadlock.fixes {
         redact_recorded_prose(&mut fix.title, &mut fix.messages.title, grammar, keep_parts);
         redact_recorded_prose(&mut fix.detail, &mut fix.messages.detail, grammar, keep_parts);
-        fix.sql = fix
-            .sql
-            .as_ref()
-            .and_then(|sql| sql.redact(crate::AdviceDisclosure::Redacted, dialect, grammar).ok());
     }
+}
+
+/// The single shared deadlock redaction path.
+///
+/// Redaction transforms an already-classified (or raw) deadlock in place without re-classifying:
+/// it scrubs process statements, procedures, client actors, database names, resource objects and
+/// indexes, derived `objects`, recorded message arguments (re-rendering `headline`, `explanation`,
+/// and `fixes[].title/detail`, or withholding unrecorded prose whole), and every `DeadlockFix.sql`,
+/// and is idempotent across repeated invocations.
+pub fn redact_for(profile: &crate::Profile, deadlock: &mut Deadlock) {
+    let dialect = profile.dialect();
+    let grammar = profile.grammar();
+    let keep_parts = deadlock_ident_keep_parts(grammar, profile.plan.plan_ident_keep_parts);
+    redact_deadlock_body(grammar, keep_parts, deadlock);
+    for fix in &mut deadlock.fixes {
+        fix.sql = fix.sql.as_ref().map(|sql| {
+            sql.redact(crate::AdviceDisclosure::Redacted, dialect, grammar)
+                .unwrap_or_else(|_| crate::AdviceSql::fail_closed_invalid())
+        });
+    }
+}
+
+pub(crate) fn redact_with_parts(
+    dialect: &dyn crate::Dialect,
+    grammar: &crate::dialect::GrammarProfile,
+    plan_ident_keep_parts: u8,
+    deadlock: &mut Deadlock,
+) -> crate::Result<()> {
+    let keep_parts = deadlock_ident_keep_parts(grammar, plan_ident_keep_parts);
+    redact_deadlock_body(grammar, keep_parts, deadlock);
+    for fix in &mut deadlock.fixes {
+        if let Some(sql) = &fix.sql {
+            fix.sql = Some(sql.redact(crate::AdviceDisclosure::Redacted, dialect, grammar)?);
+        }
+    }
+    Ok(())
 }
