@@ -84,6 +84,7 @@ fn open_findings(count: usize) -> DeduplicationState {
         consecutive_windows: 1,
         last_window_until: STAMP.into(),
         alerted: true,
+        engine: None,
         resource_alias: "shop".into(),
         database_name: None,
         environment: None,
