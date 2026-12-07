@@ -2263,4 +2263,44 @@ mod credential_boundaries {
             assert!(!serde_json::to_string(&err).unwrap().contains(canary), "{label}: must not echo {canary}");
         }
     }
+
+    #[test]
+    fn parsed_connection_exposes_ignored_options_and_url_fragments_are_refused() {
+        let roster = culprit_portable_roster::builtin_roster();
+
+        // R43b-M6: ignored driver keys reach ParsedConnection (names only, never values).
+        let preview = crate::connection::parse_connection_for_roster(
+            "postgres://reader@db.example:5432/shop?sslmode=verify-full&connect_timeout=CANARY_TMO&application_name=CANARY_APP",
+            None,
+            false,
+            &roster,
+        )
+        .unwrap();
+        let json = serde_json::to_value(&preview).unwrap();
+        assert_eq!(
+            json.get("options_not_imported"),
+            Some(&serde_json::json!(["connect_timeout", "application_name"])),
+            "ParsedConnection must expose ignored option key names: {json}"
+        );
+        let serialized = serde_json::to_string(&preview).unwrap();
+        assert!(!serialized.contains("CANARY_TMO") && !serialized.contains("CANARY_APP"), "{serialized}");
+
+        // R42a-M7 / R42b-M3: #fragment in a URL is refused everywhere, never attached to the last value.
+        for (label, input) in [
+            ("pg-query-fragment", "postgres://u@db.example:5432/shop?application_name=ok#CANARY_FRAG"),
+            ("pg-ssl-fragment", "postgres://u@db.example:5432/shop?sslmode=verify-full#CANARY_FRAG"),
+            ("mysql-fragment", "mysql://u@db.example:3306/shop?connectTimeout=5#CANARY_FRAG"),
+            ("sqlite-fragment", "sqlite:///tmp/app.db#CANARY_FRAG"),
+        ] {
+            let err = parse_as_in(input, None, &roster)
+                .err()
+                .unwrap_or_else(|| panic!("{label}: URL #fragment must be refused"));
+            assert_eq!(err.message, t!("engine.connstr.invalid_url"), "{label}");
+            assert!(!serde_json::to_string(&err).unwrap().contains("CANARY_FRAG"), "{label}");
+        }
+        assert!(
+            source_properties("postgres://u@db.example:5432/shop?sslmode=verify-full#CANARY_FRAG").is_err(),
+            "source_properties must refuse URL #fragment instead of attaching it to the last value"
+        );
+    }
 }

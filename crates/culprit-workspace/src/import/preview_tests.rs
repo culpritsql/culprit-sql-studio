@@ -1033,3 +1033,83 @@ fn raw_mode_spellings_do_not_widen_import_aliases() {
         assert!(import_and_read(&ws, row, &row.alias).options.is_empty());
     }
 }
+
+#[test]
+fn import_classifies_url_options_reports_not_imported_keys_and_marks_unparseable_source_tls() {
+    let home = tempfile::tempdir().unwrap();
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
+    let long_key = format!("CANARY_LONG_{}", "k".repeat(60));
+    let rows = preview_file(
+        &ws,
+        ImportSource::Datagrip,
+        "dataSources.xml",
+        &format!(
+            r#"<project>
+          <data-source name="pg-security-like"><driver-ref>postgresql</driver-ref>
+            <jdbc-url>jdbc:postgresql://orders.example/shop?connect_timeout=CANARY_TMO&amp;trustServerCertificate=CANARY_SPOOF&amp;{long_key}=CANARY_LONG_VAL</jdbc-url>
+          </data-source>
+          <data-source name="mssql-conflict-intent"><driver-ref>sqlserver</driver-ref>
+            <jdbc-url>jdbc:sqlserver://orders.example;database=shop;applicationIntent=ReadOnly;application intent=ReadWrite;MultiSubnetFailover=True</jdbc-url>
+          </data-source>
+          <data-source name="pg-fragment"><driver-ref>postgresql</driver-ref>
+            <jdbc-url>jdbc:postgresql://orders.example/other?sslmode=verify-full</jdbc-url>
+          </data-source>
+        </project>"#
+        ),
+    );
+    assert_eq!(rows.len(), 3);
+
+    // 1. Undeclared security-looking key keeps row + safe default TLS policy, names key in options_not_imported,
+    // counts unsafe/overlong key in unnamed_options_not_imported, and never echoes any value or overlong key.
+    let pg = rows.iter().find(|r| r.alias == "pg-security-like").unwrap();
+    let pg_review = pg.review.as_ref().unwrap();
+    assert_default(pg_review, "verify-full", false);
+    assert!(!pg_review.weaker_than_default);
+    assert!(pg.options.is_empty());
+    let pg_json = serde_json::to_value(pg).unwrap();
+    let not_imported: Vec<String> = pg_json
+        .get("options_not_imported")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
+    assert!(not_imported.iter().any(|k| k == "connect_timeout"), "missing ignored key: {pg_json}");
+    assert!(not_imported.iter().any(|k| k == "trustServerCertificate"), "missing undeclared key: {pg_json}");
+    assert_eq!(pg_json.get("unnamed_options_not_imported").and_then(|v| v.as_u64()), Some(1), "{pg_json}");
+    let pg_text = serde_json::to_string(pg).unwrap();
+    for secret in ["CANARY_TMO", "CANARY_SPOOF", "CANARY_LONG_VAL", &long_key] {
+        assert!(!pg_text.contains(secret), "leaked {secret}: {pg_text}");
+    }
+
+    // 2. Conflicting duplicate honoured non-TLS option is NOT imported and IS named in options_not_imported.
+    let ms = rows.iter().find(|r| r.alias == "mssql-conflict-intent").unwrap();
+    assert!(!ms.options.contains_key("applicationIntent"), "conflicting intent must not be imported");
+    assert_eq!(ms.review.as_ref().unwrap().application_intent, None);
+    let ms_json = serde_json::to_value(ms).unwrap();
+    let ms_not_imported: Vec<String> = ms_json
+        .get("options_not_imported")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
+    assert!(ms_not_imported.iter().any(|k| k == "applicationIntent"), "missing conflicted intent: {ms_json}");
+    assert!(ms_not_imported.iter().any(|k| k.eq_ignore_ascii_case("MultiSubnetFailover")), "{ms_json}");
+
+    // 3. R42b-M3: SourceTls::from_url marks omitted = true when source_properties fails (malformed URL or #fragment).
+    for bad_url in [
+        "jdbc:postgresql://orders.example/shop?sslmode=verify-full#frag",
+        "jdbc:sqlserver://orders.example;encrypt=true;unterminated={abc",
+    ] {
+        let mut spec = ConnectionSpec {
+            engine: Some(culprit_core::engine_ids::POSTGRES),
+            host: "orders.example".into(),
+            ..Default::default()
+        };
+        let security = ws
+            .roster()
+            .require(&culprit_core::engine_ids::POSTGRES)
+            .unwrap()
+            .spec()
+            .connection_security()
+            .unwrap();
+        let tls = SourceTls::from_url(Some(bad_url));
+        let result = tls.apply_in(&mut spec, Some(&security));
+        assert!(result.omitted, "SourceTls::from_url must set omitted=true on malformed URL: {bad_url}");
+    }
+}
