@@ -468,7 +468,8 @@ pub fn try_lint_sql_with(
         let evidence =
             StatementEvidence { sql: source.into(), start: utf16, end: utf16 + source.encode_utf16().count(), line };
         let first = outcome.findings.len();
-        let confirmed = ConfirmedStatement::read(sql, span, &confirmed_spans);
+        let confirmed =
+            if outcome.limitations.is_empty() { ConfirmedStatement::read(sql, span, &confirmed_spans) } else { None };
         if let Some(parsed) = script_tokens[idx].as_ref() {
             lint_single_statement(
                 check_id,
@@ -489,6 +490,13 @@ pub fn try_lint_sql_with(
         }
         for finding in &mut outcome.findings[first..] {
             finding.facts.statement = Some(evidence.clone());
+        }
+    }
+    if !outcome.limitations.is_empty() {
+        for finding in &mut outcome.findings {
+            if let Some(fix) = finding.fix.as_mut() {
+                fix.sql = None;
+            }
         }
     }
     Ok(outcome)
@@ -523,8 +531,11 @@ pub fn try_apply_sql_fixes_with(
         return Ok((sql.to_string(), 0));
     }
     let statements: Vec<String> = spans.iter().map(|span| span.statement.clone()).collect();
-    let mut ignored_limitations = Vec::new();
-    let script_tokens = tokenize_script(&statements, grammar, &mut ignored_limitations);
+    let mut limitations = Vec::new();
+    let script_tokens = tokenize_script(&statements, grammar, &mut limitations);
+    if !limitations.is_empty() {
+        return Ok((sql.to_string(), 0));
+    }
     let script_state = OnceCell::new();
     let mut created_indexes = collect_script_indexes(&script_tokens, grammar, contribution);
     let confirmed_spans = try_confirmed_statement_spans(sql, grammar)?;
@@ -553,6 +564,9 @@ pub fn try_apply_sql_fixes_with(
                 &mut in_transaction,
                 &mut stmt_outcome,
             );
+        }
+        if !stmt_outcome.limitations.is_empty() {
+            return Ok((sql.to_string(), 0));
         }
         let stmt_findings = stmt_outcome.findings;
 

@@ -246,4 +246,63 @@ mod tests {
         assert!(VariableSet::Configuration.query(&["Uptime"]).is_err());
         assert!(VariableSet::Status.query(&["innodb_buffer_pool_size"]).is_err());
     }
+
+    #[test]
+    fn extra_variable_allowlists_match_declared_consumers_without_overlap_or_drift() {
+        use std::collections::BTreeSet;
+
+        let config_base: BTreeSet<String> = all_setting_names().map(str::to_ascii_lowercase).collect();
+        let mut config_extra = BTreeSet::new();
+        for &name in EXTRA_CONFIGURATION_NAMES {
+            assert!(
+                !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
+                "invalid configuration variable name: {name}"
+            );
+            let lower = name.to_ascii_lowercase();
+            assert!(config_extra.insert(lower.clone()), "duplicate EXTRA_CONFIGURATION_NAMES entry: {name}");
+            assert!(!config_base.contains(&lower), "EXTRA_CONFIGURATION_NAMES duplicates all_setting_names(): {name}");
+        }
+        let expected_config_extra: BTreeSet<String> = crate::scan::signals::SERVER_VARIABLE_NAMES
+            .iter()
+            .copied()
+            .chain(["wsrep_on"])
+            .filter(|name| !config_base.contains(&name.to_ascii_lowercase()))
+            .map(str::to_ascii_lowercase)
+            .collect();
+        assert_eq!(config_extra, expected_config_extra, "EXTRA_CONFIGURATION_NAMES drifted from consumer lists");
+        for &name in crate::scan::signals::SERVER_VARIABLE_NAMES {
+            assert!(VariableSet::Configuration.query(&[name]).is_ok(), "missing config allowlist entry: {name}");
+        }
+
+        let status_base: BTreeSet<String> = STATUS
+            .iter()
+            .map(|spec| spec.name)
+            .chain(MARIADB_GALERA_FIELDS.iter().copied())
+            .map(str::to_ascii_lowercase)
+            .collect();
+        let mut status_extra = BTreeSet::new();
+        for &name in EXTRA_STATUS_NAMES {
+            assert!(
+                !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
+                "invalid status variable name: {name}"
+            );
+            let lower = name.to_ascii_lowercase();
+            assert!(status_extra.insert(lower.clone()), "duplicate EXTRA_STATUS_NAMES entry: {name}");
+            assert!(
+                !status_base.contains(&lower),
+                "EXTRA_STATUS_NAMES duplicates STATUS or MARIADB_GALERA_FIELDS: {name}"
+            );
+        }
+        let expected_status_extra: BTreeSet<String> = crate::scan::pressure::STATUS_NAMES
+            .iter()
+            .copied()
+            .chain(["Performance_schema_digest_lost"])
+            .filter(|name| !status_base.contains(&name.to_ascii_lowercase()))
+            .map(str::to_ascii_lowercase)
+            .collect();
+        assert_eq!(status_extra, expected_status_extra, "EXTRA_STATUS_NAMES drifted from consumer lists");
+        for &name in crate::scan::pressure::STATUS_NAMES {
+            assert!(VariableSet::Status.query(&[name]).is_ok(), "missing status allowlist entry: {name}");
+        }
+    }
 }

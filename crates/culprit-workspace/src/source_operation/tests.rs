@@ -300,7 +300,7 @@ fn provisioned_workspace(home: &std::path::Path, roster: culprit_core::Roster) -
     let store = stores.entry(dir.clone()).or_insert_with(|| Arc::new(crate::secrets::Memory::default())).clone();
     drop(stores);
     if dir.exists() {
-        Workspace::open_in(&dir, Arc::new(roster)).with_secrets(store)
+        Workspace::open_in(&dir, Arc::new(roster)).with_secrets(store).unwrap()
     } else {
         Workspace::create_in(&dir, Arc::new(roster), store).unwrap()
     }
@@ -308,11 +308,17 @@ fn provisioned_workspace(home: &std::path::Path, roster: culprit_core::Roster) -
 
 fn workspace_with_roster(home: &std::path::Path, state: &Arc<State>, roster: culprit_core::Roster) -> Workspace {
     let state = state.clone();
-    provisioned_workspace(home, roster)
+    let engine = state.engine.clone().unwrap_or(engine_ids::POSTGRES);
+    let admitted = roster.resolve(&engine).is_ok();
+    let workspace = provisioned_workspace(home, roster);
+    if !admitted {
+        return workspace;
+    }
+    workspace
         .with_provider(
-            state.engine.clone().unwrap_or(engine_ids::POSTGRES),
+            engine.clone(),
             crate::ProviderRegistration::new(
-                state.engine.clone().unwrap_or(engine_ids::POSTGRES),
+                engine,
                 Arc::new(move |_, _context| {
                     state.factories.fetch_add(1, Ordering::Relaxed);
                     Ok(Box::new(FixtureProvider(state.clone())))

@@ -218,11 +218,14 @@ impl QueryAgg {
 }
 
 pub(crate) fn parse_query_ids(ids: &[String]) -> culprit_model::Result<Vec<i64>> {
+    if ids.len() > culprit_mssql_knowledge::query_store::timeline::MAX_PER_QUERY_IDS {
+        return Err(crate::read::invalid_data());
+    }
     ids.iter()
         .map(|id| {
             id.parse::<i64>()
                 .ok()
-                .filter(|value| *value >= 0 && value.to_string() == *id)
+                .filter(|value| *value > 0 && value.to_string() == *id)
                 .ok_or_else(crate::read::invalid_data)
         })
         .collect()

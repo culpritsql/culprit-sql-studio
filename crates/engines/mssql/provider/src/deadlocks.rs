@@ -79,7 +79,19 @@ pub(crate) fn system_health_files() -> String {
 /// Azure SQL Database uses its explicit database event session. Unavailable configuration remains a note and unknown
 /// scope, without a runtime-target or server ring fallback. Neither source proves a complete retention horizon.
 pub(crate) async fn recent<R: NativeRead>(io: &mut R, since_hours: f64) -> Result<DeadlockReport> {
-    let hours = since_hours.clamp(1.0, 24.0 * 30.0).round() as u32;
+    const MIN_RECENT_HOURS: f64 = 1.0;
+    const MAX_RECENT_HOURS: f64 = 24.0 * 30.0;
+    let label = format!("{since_hours}h");
+    if !since_hours.is_finite() || since_hours < 0.0 {
+        return Err(culprit_model::Error::invalid(t!("model.window_input.invalid", text = &label)));
+    }
+    if since_hours < MIN_RECENT_HOURS {
+        return Err(culprit_model::Error::invalid(t!("model.window_input.empty", text = &label)));
+    }
+    if since_hours > MAX_RECENT_HOURS {
+        return Err(culprit_model::Error::invalid(t!("model.window_input.too_long", text = &label)));
+    }
+    let hours = since_hours.round() as u32;
     let mut report = DeadlockReport { since_hours: hours as f64, ..Default::default() };
     let server = io.query(native::SERVER, vec![], 1).await.map_err(ReadError::into_error)?;
     let server = server.first().ok_or_else(invalid_data)?;
@@ -287,6 +299,18 @@ pub(crate) mod tests {
         assert_eq!(report.scope, Some(MeasurementScope::Server));
         assert!(report.deadlocks.is_empty() && report.recent_only && report.note.is_some());
         assert_eq!(io.calls.len(), 4);
+    }
+
+    #[tokio::test]
+    async fn recent_refuses_invalid_and_out_of_range_windows_without_clamping() {
+        for invalid_hours in [0.0, 0.5, -1.0, f64::NAN, f64::INFINITY, 24.0 * 30.0 + 1.0] {
+            let mut io = FakeRead::new(vec![]);
+            let err = recent(&mut io, invalid_hours)
+                .await
+                .expect_err("out-of-range deadlock window must be refused without clamping");
+            assert_eq!(err.code, culprit_model::ErrorCode::InvalidInput, "hours={invalid_hours}");
+            assert!(io.calls.is_empty(), "invalid window must fail before querying");
+        }
     }
 }
 

@@ -54,7 +54,7 @@ impl crate::Workspace {
     /// Resolve a supplied identity file through the installed database authentication adapter.
     pub fn with_azure_identity_file(self, path: &std::path::Path) -> culprit_core::Result<Self> {
         let credential = culprit_auth_azure::AzureCredential::from_file(path)?;
-        Ok(self.with_database_tokens(std::sync::Arc::new(credential)))
+        self.with_database_tokens(std::sync::Arc::new(credential))
     }
 }
 

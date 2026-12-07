@@ -7,8 +7,12 @@ use serde_json::{Value, json};
 use super::{BLUE, BOLD, DIM, Format, GREEN, Out, RED, YELLOW, bar, kb, plan_kind};
 use std::fmt::Write as _;
 
-fn plan_json(view: culprit_core::engines::PlanView<'_>, found: &culprit_core::PlanInsights) -> Value {
-    let mut value = json!(view.wire());
+fn plan_json(
+    plan: &culprit_core::Plan,
+    view: culprit_core::engines::PlanView<'_>,
+    found: &culprit_core::PlanInsights,
+) -> Value {
+    let mut value = json!(plan);
     value["raw"] = Value::Null;
     value["insights"] = json!(found);
     if let Some(summary) = culprit_core::actual::actual_summary_in(view) {
@@ -49,7 +53,7 @@ impl Out {
         let input = PlanInput::from_view(view);
         let plan = view.wire();
         if self.format == Format::Json {
-            return self.json(&plan_json(view, found));
+            return self.json(&plan_json(&published, view, found));
         }
         let summary = culprit_core::actual::actual_summary_in(view);
         let own = culprit_core::self_times(plan);
@@ -193,7 +197,10 @@ impl Out {
 
     #[cfg(test)]
     pub(crate) fn prepared_insight_output(&self, plan: &culprit_workspace::PreparedPlan) -> (Value, String) {
-        (plan_json(plan.view(), plan.insights()), self.plan_insights_text(plan.insights(), |i| plan.stated_share(i)))
+        (
+            plan_json(plan.view().wire(), plan.view(), plan.insights()),
+            self.plan_insights_text(plan.insights(), |i| plan.stated_share(i)),
+        )
     }
 
     fn plan_node(

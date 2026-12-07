@@ -43,7 +43,10 @@ pub fn run<'a>(ws: &'a Workspace, args: WaitsArgs, out: &'a Out) -> crate::Comma
 
 async fn sample_now(ws: &Workspace, args: WaitsArgs, out: &Out) -> Result<u8> {
     let connection = args.connection.ok_or_else(|| Error::invalid(t!("cli.waits.name_one")))?;
-    let seconds = args.seconds.clamp(1, 60);
+    let seconds = culprit_workspace::window::validate_wait_sample_seconds(
+        args.seconds,
+        culprit_workspace::window::MAX_WAIT_SAMPLE_SECONDS,
+    )?;
     if out.format() == Format::Text {
         eprintln!("{}", t!("cli.waits.sampling", connection = &connection, seconds = seconds.to_string()));
     }

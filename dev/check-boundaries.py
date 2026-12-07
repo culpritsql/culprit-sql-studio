@@ -3278,17 +3278,19 @@ CORE_CUT_BRIDGE_CEILING = 72
 CORE_CUT_BRIDGE = re.compile(r"\bbridge\s*\(\s*core-cut\s*\)")
 
 HTTP_AGENT_CONSTRUCTION = re.compile(
-    r"\b(?:ureq\s*::\s*)?Agent\s*::\s*(?:config_builder|new_with_config|new_with_defaults)\b"
-    r"|\bureq\s*::\s*(?:config\s*::\s*Config\s*::\s*builder|get|post|put|delete|head|patch|request|call)\b"
+    r"\b(?:ureq\s*::\s*)?Agent\s*::\s*(?:config_builder|new_with_config|new_with_defaults|new)\b"
+    r"|\bureq\s*::\s*(?:config\s*::\s*Config\s*::\s*(?:builder|default)|agent|run|get|post|put|delete|head|patch|request|call)\b"
     r"|\b(?:ureq\s*::\s*tls\s*::\s*)?TlsConfig\s*::\s*builder\b"
 )
 HTTP_TLS_DISABLE = re.compile(
-    r"\b(?:disable_verification|danger_accept_invalid\w*|disable_hostname_verification|ServerCertVerifier)\b"
+    r"\b(?:disable_verification|danger_accept_invalid\w*|disable_hostname_verification|"
+    r"ServerCertVerifier|DangerousClientConfigBuilder|with_custom_certificate_verifier|"
+    r"NoCertificateVerification)\b|\.\s*dangerous\s*\("
 )
-HTTP_UREQ_TOP_LEVEL_CALLS = frozenset({"get", "post", "put", "delete", "head", "patch", "request", "call"})
+HTTP_UREQ_TOP_LEVEL_CALLS = frozenset({"agent", "run", "get", "post", "put", "delete", "head", "patch", "request", "call"})
 
 MCP_WS_ALLOWED_METHODS = frozenset({
-    "roster", "clone", "agent_connection_snapshot", "begin_provider_read", "plan_view",
+    "roster", "agent_connection_snapshot", "begin_provider_read", "plan_view",
 })
 MCP_WS_CALL = re.compile(r"\b(?:self|server)\s*\.\s*ws\s*\.\s*([A-Za-z_]\w*)\s*(?:<[^>]*>)?\s*\(")
 MCP_WS_BORROW = re.compile(r"&\s*(?:self|server)\s*\.\s*ws\b")
@@ -3305,18 +3307,19 @@ TS_VIEWS_ALIAS = re.compile(r"^(?:@/|~/|src/|app/src/)?views(?:/|$)")
 FRONT_DOOR_WINDOW_CRATES = ("crates/culprit-cli", "crates/culprit-mcp", "app/src-tauri")
 FORBIDDEN_FRONT_DOOR_WINDOW = re.compile(r"\b(?:MINUTES_PER_DAY|MAX_WINDOW_MINUTES|parse_window)\b")
 RAW_WINDOW_ARITHMETIC = re.compile(
-    r"\b(?:window_days|window_minutes)\s*\.\s*(?:max|min|clamp|saturating_mul)\s*\("
+    r"\b(?:window_days|window_minutes|since_hours|seconds)\s*\.\s*(?:max|min|clamp|saturating_mul)\s*\("
 )
-FRONT_DOOR_WINDOW_USAGE = re.compile(r"\b(?:window_days|window_minutes|parse_since)\b")
+FRONT_DOOR_WINDOW_USAGE = re.compile(r"\b(?:window_days|window_minutes|parse_since|since_hours)\b")
 WORKSPACE_WINDOW_REF = re.compile(r"\bculprit_workspace\s*::\s*window\b")
 
 REPORTS_DISPLAY_CALL = re.compile(r"\breports\s*::\s*display\s*\(")
-WIRE_SERIALIZE_CALL = re.compile(
-    r"\bserde_json\s*::\s*to_(?:string|string_pretty|value|vec|vec_pretty|writer|writer_pretty)\s*\([^;]*\.\s*wire\s*\("
+WIRE_SERIALIZE_HEAD = re.compile(
+    r"\b(?:serde_json\s*::\s*to_(?:string|string_pretty|value|vec|vec_pretty|writer|writer_pretty)"
+    r"|(?:serde_json\s*::\s*)?json\s*!)\s*([(\[{])"
 )
 
 THREAD_LOCAL_MACRO = re.compile(r"\bthread_local\s*!\s*\{")
-STATIC_ITEM = re.compile(r"(?<!')\bstatic\s+(?:(mut)\s+)?([A-Za-z_]\w*)\s*:\s*([^=;{]+)")
+STATIC_ITEM = re.compile(r"(?<!')\bstatic\s+(?:(mut|ref)\s+)?([A-Za-z_]\w*)\s*:\s*([^=;{]+)")
 LANGUAGE_STATE_TYPE = re.compile(
     r"\b(?:Lang|Language|LanguageContext|Locale|AppLanguage|CatalogLanguage|I18nLanguage)\b"
 )
@@ -3324,7 +3327,7 @@ LANGUAGE_STATE_NAME = re.compile(
     r"\b(?:\w*(?:LANG|LANGUAGE|LOCALE)\w*|(?:CURRENT|SELECTED|ACTIVE|GLOBAL|DEFAULT)_CATALOG)\b",
     re.I,
 )
-MUTABLE_OR_LAZY_STATIC = re.compile(r"\b(?:Mutex|RwLock|OnceLock|LazyLock|OnceCell|RefCell|Cell|Atomic\w+)\b")
+MUTABLE_OR_LAZY_STATIC = re.compile(r"\b(?:Mutex|RwLock|OnceLock|LazyLock|OnceCell|RefCell|Cell|Lazy|Atomic\w+)\b")
 IMMUTABLE_CATALOG_CACHE_TYPE = re.compile(r"OnceLock\s*<\s*HashMap\s*<\s*String\s*,\s*Arc\s*<\s*Lang\s*>\s*>\s*>")
 
 
@@ -3530,10 +3533,33 @@ def verify_no_core_cut_bridges(root=ROOT):
         )
 
 
-def verify_http_agent_boundary(root, rust):
+def _workspace_all_non_unit_test_sources(root, rust):
+    root_resolved = root.resolve()
+    files = dict(_non_unit_test_workspace_files(root, rust))
     for path in workspace_production_rust_paths(root, rust):
-        rel = path.relative_to(root)
-        code = rust.read(path).code
+        resolved = path.resolve()
+        if resolved not in files:
+            files[resolved] = rust.read(path).code
+    return root_resolved, sorted(files.items())
+
+
+def verify_http_agent_boundary(root, rust):
+    root_resolved, sources = _workspace_all_non_unit_test_sources(root, rust)
+    for manifest in sorted(root_resolved.glob("**/Cargo.toml")):
+        if "target" in manifest.parts or "node_modules" in manifest.parts:
+            continue
+        rel = manifest.relative_to(root_resolved)
+        if rel.as_posix() in ("Cargo.toml", "crates/culprit-http/Cargo.toml"):
+            continue
+        data = tomllib.loads(manifest.read_text())
+        for section in ("dependencies", "dev-dependencies", "build-dependencies"):
+            for alias, spec in (data.get(section) or {}).items():
+                if isinstance(spec, dict) and spec.get("package") == "ureq" and alias != "ureq":
+                    raise RuntimeError(
+                        f"{rel}: renamed ureq dependency `{alias}` outside culprit-http bypasses HTTP agent boundary"
+                    )
+    for path, code in sources:
+        rel = path.relative_to(root_resolved)
         syntax = mask_tokens(code, literals=True)
         if rel.as_posix().startswith("crates/culprit-http/src/"):
             if match := HTTP_TLS_DISABLE.search(syntax):
@@ -3549,7 +3575,8 @@ def verify_http_agent_boundary(root, rust):
                 continue
             for parts, alias in import_paths(syntax[decl.end():end]):
                 if (
-                    (parts == ("ureq", "Agent") and alias != "Agent")
+                    parts == ("ureq", "*")
+                    or (parts == ("ureq", "Agent") and alias != "Agent")
                     or parts[:2] == ("ureq", "config")
                     or parts == ("ureq", "tls", "TlsConfig")
                     or (len(parts) == 2 and parts[0] == "ureq" and parts[1] in HTTP_UREQ_TOP_LEVEL_CALLS)
@@ -3620,6 +3647,13 @@ def verify_mcp_single_route_admission(root, rust):
         syntax = mask_tokens(code, literals=True)
         for call in MCP_WS_CALL.finditer(syntax):
             method = call[1]
+            if method == "clone":
+                prefix = syntax[max(0, call.start() - 40):call.start()]
+                if (
+                    rel.as_posix() == "crates/culprit-mcp/src/lib.rs"
+                    and re.search(r"\bRequestAudit\s*::\s*start\s*\(\s*$", prefix)
+                ):
+                    continue
             if method not in MCP_WS_ALLOWED_METHODS:
                 raise RuntimeError(
                     location(rel, code, call.start(),
@@ -3662,7 +3696,7 @@ def verify_mcp_single_route_admission(root, rust):
             for arm in MCP_TOOL_ARM.finditer(syntax):
                 arm_end = _match_arm_end(syntax, arm.end())
                 body = syntax[arm.end():arm_end]
-                if not re.search(r"\.\s*connection\b", body):
+                if not re.search(r"\.\s*connection(?:_[ab])?\b|\b(?:let\s+[^=;]*\bconnection\b|\(\s*connection\b)", body):
                     continue
                 if MCP_START_AGENT_READ.search(body) or MCP_SINGLE_ADMISSION_HELPERS.search(body):
                     continue
@@ -3685,11 +3719,12 @@ def verify_ui_component_layer(root):
         for pattern in (TS_FROM_IMPORT, TS_SIDE_EFFECT_IMPORT, TS_DYNAMIC_IMPORT):
             for match in pattern.finditer(code):
                 spec = match[2]
-                if spec.startswith("."):
-                    resolved = posixpath.normpath(posixpath.join(rel.parent.as_posix(), spec))
+                spec_path = re.split(r"[?#]", spec, maxsplit=1)[0]
+                if spec_path.startswith("."):
+                    resolved = posixpath.normpath(posixpath.join(rel.parent.as_posix(), spec_path))
                     forbidden = resolved == "app/src/views" or resolved.startswith("app/src/views/")
                 else:
-                    forbidden = bool(TS_VIEWS_ALIAS.match(spec))
+                    forbidden = bool(TS_VIEWS_ALIAS.match(spec_path))
                 if forbidden:
                     raise RuntimeError(
                         location(rel, source.text, match.start(), f"UI component imports view module {spec!r}")
@@ -3700,7 +3735,13 @@ def verify_front_door_window_boundary(root, rust):
     window_mod = root / "crates/culprit-workspace/src/window.rs"
     if window_mod.is_file():
         window_syntax = mask_tokens(rust.read(window_mod).code, literals=True)
-        for required in (r"\bpub\s+struct\s+WindowMinutes\b", r"\bpub\s+fn\s+resolve_window\b", r"\bpub\s+fn\s+parse_since_hours\b"):
+        for required in (
+            r"\bpub\s+struct\s+WindowMinutes\b",
+            r"\bpub\s+fn\s+resolve_window\b",
+            r"\bpub\s+fn\s+parse_since_hours\b",
+            r"\bpub\s+fn\s+validate_since_hours\b",
+            r"\bpub\s+fn\s+validate_wait_sample_seconds\b",
+        ):
             if not re.search(required, window_syntax):
                 raise RuntimeError(f"crates/culprit-workspace/src/window.rs: missing bounded window entry matching {required}")
     elif rust.strict:
@@ -3759,6 +3800,11 @@ def verify_report_disclosure_exit(root, rust):
                         location(projector.relative_to(root), code, match.start(),
                                  f"{struct_name} disclosure destructuring cannot use '..' rest pattern")
                     )
+        if rest := re.search(r"(?:\{|,)\s*\.\.\s*\}", syntax):
+            raise RuntimeError(
+                location(projector.relative_to(root), code, rest.start(),
+                         "disclosure destructuring cannot use '..' rest pattern")
+            )
     elif rust.strict:
         raise RuntimeError("missing crates/culprit-workspace/src/presentation/disclosure.rs")
 
@@ -3801,11 +3847,15 @@ def verify_report_disclosure_exit(root, rust):
                             f"{rel}: Out::{fn_name} must project its report through disclosure::report before rendering"
                         )
             if crate_rel != "app/src-tauri":
-                if match := WIRE_SERIALIZE_CALL.search(syntax):
-                    raise RuntimeError(
-                        location(rel, code, match.start(),
-                                 "serializing ResolvedReport::wire() directly bypasses report disclosure")
-                    )
+                for match in WIRE_SERIALIZE_HEAD.finditer(syntax):
+                    delim = match[1]
+                    pairs = PARENTHESES if delim == "(" else (BRACES if delim == "{" else BRACKETS)
+                    end = after_balanced(syntax, match.end(), pairs, delim) - 1
+                    if re.search(r"\.\s*wire\s*\(", syntax[match.end():end]):
+                        raise RuntimeError(
+                            location(rel, code, match.start(),
+                                     "serializing ResolvedReport::wire() directly bypasses report disclosure")
+                        )
 
 
 def verify_browser_catalog_ownership(root, *, strict=False):
@@ -3844,9 +3894,9 @@ def verify_browser_catalog_ownership(root, *, strict=False):
 
 
 def verify_no_global_language_state(root, rust):
-    for path in workspace_production_rust_paths(root, rust):
-        rel = path.relative_to(root)
-        code = rust.read(path).code
+    root_resolved, sources = _workspace_all_non_unit_test_sources(root, rust)
+    for path, code in sources:
+        rel = path.relative_to(root_resolved)
         syntax = mask_tokens(code, literals=True)
         thread_locals = []
         for macro in THREAD_LOCAL_MACRO.finditer(syntax):
@@ -3854,10 +3904,10 @@ def verify_no_global_language_state(root, rust):
             thread_locals.append((macro.start(), end))
         scoped = blank_ranges(syntax, thread_locals) if thread_locals else syntax
         for match in STATIC_ITEM.finditer(scoped):
-            is_mut, name, raw_type = match[1], match[2], match[3].strip()
+            modifier, name, raw_type = match[1], match[2], match[3].strip()
             if (
                 rel.as_posix() == "crates/culprit-model/src/i18n/mod.rs"
-                and not is_mut
+                and not modifier
                 and name == "ALL"
                 and IMMUTABLE_CATALOG_CACHE_TYPE.fullmatch(raw_type)
             ):
@@ -3867,7 +3917,7 @@ def verify_no_global_language_state(root, rust):
                     location(rel, code, match.start(),
                              f"process-global language state forbidden: static {name}: {raw_type}")
                 )
-            if (is_mut or MUTABLE_OR_LAZY_STATIC.search(raw_type)) and LANGUAGE_STATE_NAME.search(name):
+            if (modifier or MUTABLE_OR_LAZY_STATIC.search(raw_type)) and LANGUAGE_STATE_NAME.search(name):
                 raise RuntimeError(
                     location(rel, code, match.start(),
                              f"process-global language selection forbidden: static {name}: {raw_type}")

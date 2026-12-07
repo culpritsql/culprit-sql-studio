@@ -297,6 +297,7 @@ async fn pre_native_alias_reassignment_stops_blocking_and_both_explain_paths() {
         let ws = Arc::new(
             Workspace::open_in(&dir, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
                 .with_secrets(secrets.clone())
+                .unwrap()
                 .with_provider(
                     culprit_core::engine_ids::POSTGRES,
                     culprit_workspace::ProviderRegistration::new(

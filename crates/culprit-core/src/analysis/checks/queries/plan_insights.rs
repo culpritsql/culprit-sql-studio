@@ -82,7 +82,7 @@ fn bind_for(
         let view = input.admitted_view();
         let plan = view.wire();
         for (insight, plan_share) in
-            crate::analysis::plan_advice::catalog_insights_with_shares(snapshot, q, view, context)
+            crate::analysis::plan_advice::catalog_insights_with_shares_in(snapshot, q, view, context, source.policies())
         {
             if COVERED.contains(&insight.rule) {
                 continue;

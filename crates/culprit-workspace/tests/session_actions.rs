@@ -243,7 +243,7 @@ async fn a_saved_route_change_refuses_before_credentials_factory_or_new_admissio
     let directory = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let credentials = Arc::new(Credentials::default());
-    let workspace = workspace(directory.path(), &state).with_database_tokens(credentials.clone());
+    let workspace = workspace(directory.path(), &state).with_database_tokens(credentials.clone()).unwrap();
     add(&workspace, Environment::Development, AuthKind::ENTRA);
     let request = request(&workspace, SessionAction::Cancel).await;
     let factories = state.factories.load(Ordering::SeqCst);
@@ -263,7 +263,7 @@ async fn a_route_replaced_during_credential_acquisition_cannot_reach_a_provider_
     let directory = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let credentials = Arc::new(Credentials::default());
-    let workspace = Arc::new(workspace(directory.path(), &state).with_database_tokens(credentials.clone()));
+    let workspace = Arc::new(workspace(directory.path(), &state).with_database_tokens(credentials.clone()).unwrap());
     add(&workspace, Environment::Development, AuthKind::ENTRA);
     let request = request(&workspace, SessionAction::Cancel).await;
     let factories = state.factories.load(Ordering::SeqCst);
