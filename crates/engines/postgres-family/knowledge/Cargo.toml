@@ -16,3 +16,6 @@ culprit-model = { path = "../../../culprit-model", default-features = false }
 culprit-protocol = { path = "../../../culprit-protocol" }
 serde.workspace = true
 ts-rs.workspace = true
+
+[dev-dependencies]
+culprit-yugabyte-portable = { path = "../../yugabyte/portable", default-features = false, features = ["native-profile"] }
