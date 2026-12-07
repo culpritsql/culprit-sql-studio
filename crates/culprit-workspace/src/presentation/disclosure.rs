@@ -565,10 +565,10 @@ pub fn report(source: &ResolvedReport<'_>) -> Result<Report> {
         }
     }
     for column in &mut snapshot.columns {
-        column.default = column.default.as_deref().map(|sql| policy.sql(sql).into_owned());
+        column.default = column.default.as_deref().map(|sql| policy.expression(sql).into_owned());
     }
     for index in &mut snapshot.indexes {
-        index.filter = index.filter.as_deref().map(|sql| policy.sql(sql).into_owned());
+        index.filter = index.filter.as_deref().map(|sql| policy.expression(sql).into_owned());
     }
 
     let mut finding_ids = BTreeMap::new();

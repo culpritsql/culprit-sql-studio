@@ -356,15 +356,26 @@ fn redact_snapshot_with<E>(
         }
     }
     s.render_observation_messages();
+    let sanitize_expiry = |facts: &culprit_model::catalog::PartitionExpiryFacts| {
+        if !facts.is_valid() {
+            return None;
+        }
+        let parent = culprit_model::sql::redact_identifier_chain_for_grammar(&facts.parent, grammar)?;
+        let last_part = culprit_model::sql::redact_identifier_chain_for_grammar(&facts.last_part, grammar)?;
+        let sanitized = culprit_model::catalog::PartitionExpiryFacts {
+            parent,
+            parts: facts.parts,
+            last_part,
+            ends_on: facts.ends_on.clone(),
+            days_remaining: facts.days_remaining,
+        };
+        sanitized.is_valid().then_some(sanitized)
+    };
     let precomputed_expiry = crate::analysis::partition_tail::compute_partition_expiry_facts(&s, profile);
     for table in &mut s.tables {
         table.definition = table.definition.as_deref().map(redact_stmt);
         if let Some(storage) = &mut table.storage {
-            if let Some(existing) = &storage.partition_expiry
-                && !existing.is_valid()
-            {
-                storage.partition_expiry = None;
-            }
+            storage.partition_expiry = storage.partition_expiry.as_ref().and_then(sanitize_expiry);
             for option in &mut storage.options {
                 if let Some(bound) = option.strip_prefix("partition_bound=") {
                     *option = format!("partition_bound={}", redact_partition_bound_for_grammar(bound, grammar));
@@ -374,7 +385,7 @@ fn redact_snapshot_with<E>(
     }
     for (idx, facts) in precomputed_expiry {
         if let Some(storage) = s.tables.get_mut(idx).and_then(|table| table.storage.as_mut()) {
-            storage.partition_expiry = Some(facts);
+            storage.partition_expiry = sanitize_expiry(&facts);
         }
     }
     for index in &mut s.indexes {

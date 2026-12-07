@@ -9,6 +9,262 @@ use culprit_model::sql::{
     redact_strings_for_grammar,
 };
 
+/// Closed positive allowlist of built-in checks whose `impact.label` is constructed solely from product words and
+/// measured numbers (rulings.md:59, R43b-H1). Explicitly excludes `log-reuse-blocked` (embeds SQL Server's raw
+/// `log_reuse_wait_desc`), unknown checks, future checks, and external plugins — all of which default to `User`.
+const PRODUCT_IMPACT_LABEL_CHECKS: &[&str] = &[
+    "audit-disabled",
+    "backup-retention-short",
+    "big-result",
+    "chatty-query",
+    "checkpoint-pressure",
+    "cluster-health",
+    "compilation-policy",
+    "compile-pressure",
+    "compile-queue",
+    "config",
+    "connection-churn",
+    "dead-rows",
+    "deadlocks",
+    "duplicate-index",
+    "failing-query",
+    "filtered-scan",
+    "heap-table",
+    "heavy-query",
+    "held-cleanup",
+    "hot-rows",
+    "hot-updates",
+    "integrity-check-overdue",
+    "internal-retries",
+    "jit-overhead",
+    "large-rows",
+    "last-actual-plans",
+    "last-page-insert",
+    "lock-escalations",
+    "lock-time",
+    "log-volume",
+    "logged-errors",
+    "memory-grant",
+    "memory-queue",
+    "missing-histogram",
+    "missing-index",
+    "multixact-age",
+    "network-wait",
+    "operational-errors",
+    "over-indexed",
+    "overlapping-index",
+    "parallel-worker-shortfall",
+    "parameter-sensitive",
+    "password-auth-enabled",
+    "plan-insights",
+    "plan-regression",
+    "plan-warnings",
+    "planning-time",
+    "public-endpoint",
+    "query-family",
+    "regression",
+    "repeated-request",
+    "replica-lag",
+    "row-lock-waits",
+    "scan-heavy",
+    "sequence-capacity",
+    "slow-storage",
+    "sql-lint",
+    "stale-stats",
+    "storage-capacity",
+    "sync-stats-refresh",
+    "table-bloat",
+    "temp-spill",
+    "tier-limit",
+    "tuning-advice",
+    "unencrypted-connections",
+    "unindexed-fk",
+    "unstable-query",
+    "untrusted-constraint",
+    "unused-index",
+    "worker-pressure",
+    "xid-age",
+];
+
+/// Closed positive allowlist of built-in checks whose keyed metrics (when `m.key` is also a registered catalog key and
+/// not `check.slow_storage.metric.native_file`) carry product metric labels.
+const PRODUCT_KEYED_METRIC_LABEL_CHECKS: &[&str] = &[
+    "audit-disabled",
+    "backup-retention-short",
+    "big-result",
+    "chatty-query",
+    "checkpoint-pressure",
+    "cluster-health",
+    "compilation-policy",
+    "compile-pressure",
+    "compile-queue",
+    "config",
+    "connection-churn",
+    "dead-rows",
+    "deadlocks",
+    "duplicate-index",
+    "failing-query",
+    "filtered-scan",
+    "heap-table",
+    "heavy-query",
+    "held-cleanup",
+    "hot-rows",
+    "hot-updates",
+    "integrity-check-overdue",
+    "internal-retries",
+    "jit-overhead",
+    "large-rows",
+    "last-actual-plans",
+    "last-page-insert",
+    "lock-escalations",
+    "lock-time",
+    "log-reuse-blocked",
+    "log-volume",
+    "logged-errors",
+    "memory-grant",
+    "memory-queue",
+    "missing-histogram",
+    "missing-index",
+    "multixact-age",
+    "network-wait",
+    "operational-errors",
+    "over-indexed",
+    "overlapping-index",
+    "parallel-worker-shortfall",
+    "parameter-sensitive",
+    "password-auth-enabled",
+    "plan-insights",
+    "plan-regression",
+    "plan-warnings",
+    "planning-time",
+    "public-endpoint",
+    "query-family",
+    "regression",
+    "repeated-request",
+    "replica-lag",
+    "row-lock-waits",
+    "scan-heavy",
+    "sequence-capacity",
+    "slow-storage",
+    "sql-lint",
+    "stale-stats",
+    "storage-capacity",
+    "sync-stats-refresh",
+    "table-bloat",
+    "temp-spill",
+    "tier-limit",
+    "tuning-advice",
+    "unencrypted-connections",
+    "unindexed-fk",
+    "unstable-query",
+    "untrusted-constraint",
+    "unused-index",
+    "worker-pressure",
+    "xid-age",
+];
+
+/// Closed positive allowlist of built-in checks whose unkeyed metrics (`m.key.is_empty()`) carry product labels only.
+/// Explicitly excludes `memory-queue`, `slow-storage`, `storage-capacity`, and all unknown/plugin/future checks.
+const PRODUCT_UNKEYED_METRIC_LABEL_CHECKS: &[&str] = &[
+    "audit-disabled",
+    "backup-retention-short",
+    "big-result",
+    "chatty-query",
+    "checkpoint-pressure",
+    "cluster-health",
+    "compilation-policy",
+    "compile-pressure",
+    "compile-queue",
+    "config",
+    "connection-churn",
+    "dead-rows",
+    "deadlocks",
+    "duplicate-index",
+    "failing-query",
+    "filtered-scan",
+    "heap-table",
+    "heavy-query",
+    "held-cleanup",
+    "hot-rows",
+    "hot-updates",
+    "integrity-check-overdue",
+    "internal-retries",
+    "jit-overhead",
+    "large-rows",
+    "last-actual-plans",
+    "last-page-insert",
+    "lock-escalations",
+    "lock-time",
+    "log-reuse-blocked",
+    "log-volume",
+    "logged-errors",
+    "memory-grant",
+    "missing-histogram",
+    "missing-index",
+    "multixact-age",
+    "network-wait",
+    "operational-errors",
+    "over-indexed",
+    "overlapping-index",
+    "parallel-worker-shortfall",
+    "parameter-sensitive",
+    "password-auth-enabled",
+    "plan-insights",
+    "plan-regression",
+    "plan-warnings",
+    "planning-time",
+    "public-endpoint",
+    "query-family",
+    "regression",
+    "repeated-request",
+    "replica-lag",
+    "row-lock-waits",
+    "scan-heavy",
+    "sequence-capacity",
+    "sql-lint",
+    "stale-stats",
+    "sync-stats-refresh",
+    "table-bloat",
+    "temp-spill",
+    "tier-limit",
+    "tuning-advice",
+    "unencrypted-connections",
+    "unindexed-fk",
+    "unstable-query",
+    "untrusted-constraint",
+    "unused-index",
+    "worker-pressure",
+    "xid-age",
+];
+
+fn impact_label_source(check_id: &str) -> ProseSource {
+    if PRODUCT_IMPACT_LABEL_CHECKS.binary_search(&check_id).is_ok() {
+        ProseSource::Product
+    } else {
+        ProseSource::User
+    }
+}
+
+fn metric_label_source(check_id: &str, metric_key: &str) -> ProseSource {
+    if metric_key == "check.slow_storage.metric.native_file" {
+        return ProseSource::Engine;
+    }
+    if metric_key.is_empty() {
+        return if PRODUCT_UNKEYED_METRIC_LABEL_CHECKS.binary_search(&check_id).is_ok() {
+            ProseSource::Product
+        } else {
+            ProseSource::User
+        };
+    }
+    if PRODUCT_KEYED_METRIC_LABEL_CHECKS.binary_search(&check_id).is_ok()
+        && culprit_model::i18n::english().message(metric_key).is_some()
+    {
+        ProseSource::Product
+    } else {
+        ProseSource::User
+    }
+}
+
 /// Borrowed catalog names from an admitted scan used to corroborate display names on a shared finding.
 pub struct CatalogNameEvidence<'a> {
     pub database: &'a str,
@@ -67,17 +323,10 @@ pub fn redact_finding_fields<F>(
             *v = user_prose(v);
         }
     }
-    let impact_source =
-        if check_id == "log-reuse-blocked" { ProseSource::User } else { ProseSource::Product };
+    let impact_source = impact_label_source(check_id);
     redact_label(&mut finding.impact.label, impact_source);
     for (idx, m) in finding.metrics.iter_mut().enumerate() {
-        let metric_source = if m.key == "check.slow_storage.metric.native_file" {
-            ProseSource::Engine
-        } else if m.key.is_empty() && matches!(check_id, "storage-capacity" | "memory-queue") {
-            ProseSource::User
-        } else {
-            ProseSource::Product
-        };
+        let metric_source = metric_label_source(check_id, &m.key);
         redact_label(&mut m.label, metric_source);
         if let Some(recorded) = u32::try_from(idx).ok().and_then(|i| facts.messages.metric_texts.get_mut(&i)) {
             culprit_model::redact::redact_recorded_value(recorded, &user_prose);
@@ -412,5 +661,19 @@ mod tests {
             finding.metrics[0].label, "…",
             "unknown/plugin check metric label must not get ProseSource::Product"
         );
+        for list in [
+            PRODUCT_IMPACT_LABEL_CHECKS,
+            PRODUCT_KEYED_METRIC_LABEL_CHECKS,
+            PRODUCT_UNKEYED_METRIC_LABEL_CHECKS,
+        ] {
+            assert!(list.windows(2).all(|w| w[0] < w[1]), "producer allowlist must be strictly sorted");
+        }
+        assert_eq!(impact_label_source("log-reuse-blocked"), ProseSource::User);
+        assert_eq!(metric_label_source("slow-storage", "check.slow_storage.metric.native_file"), ProseSource::Engine);
+        assert_eq!(metric_label_source("storage-capacity", ""), ProseSource::User);
+        assert_eq!(metric_label_source("memory-queue", ""), ProseSource::User);
+        assert_eq!(metric_label_source("memory-queue", "request-context:1"), ProseSource::User);
+        assert_eq!(metric_label_source("heavy-query", "unregistered.fake.key"), ProseSource::User);
+        assert_eq!(impact_label_source("heavy-query"), ProseSource::Product);
     }
 }

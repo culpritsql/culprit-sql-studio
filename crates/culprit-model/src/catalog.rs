@@ -304,11 +304,18 @@ pub struct PartitionExpiryFacts {
     pub days_remaining: f64,
 }
 
+const MAX_PARTITION_EXPIRY_NAME_BYTES: usize = 256;
+const MAX_PARTITION_EXPIRY_PARTS: u32 = 100_000;
+
 impl PartitionExpiryFacts {
     pub fn is_valid(&self) -> bool {
         !self.parent.is_empty()
-            && self.parts > 0
+            && self.parent.len() <= MAX_PARTITION_EXPIRY_NAME_BYTES
+            && !self.parent.chars().any(char::is_control)
+            && (1..=MAX_PARTITION_EXPIRY_PARTS).contains(&self.parts)
             && !self.last_part.is_empty()
+            && self.last_part.len() <= MAX_PARTITION_EXPIRY_NAME_BYTES
+            && !self.last_part.chars().any(char::is_control)
             && is_iso_date(&self.ends_on)
             && self.days_remaining.is_finite()
             && (-7.0..=7.0).contains(&self.days_remaining)
@@ -323,9 +330,7 @@ fn is_iso_date(value: &str) -> bool {
     if !b[0..4].iter().chain(&b[5..7]).chain(&b[8..10]).all(u8::is_ascii_digit) {
         return false;
     }
-    let month: u32 = value[5..7].parse().unwrap_or(0);
-    let day: u32 = value[8..10].parse().unwrap_or(0);
-    (1..=12).contains(&month) && (1..=31).contains(&day)
+    chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d").is_ok()
 }
 
 /// Normalized table storage and update statistics.

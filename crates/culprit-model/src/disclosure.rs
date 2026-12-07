@@ -2,7 +2,10 @@
 
 use std::borrow::Cow;
 
-use crate::{Engine, EngineId, GrammarProfile, sql::redact_sql_for_grammar};
+use crate::{
+    Engine, EngineId, GrammarProfile,
+    sql::{redact_expression_for_grammar, redact_sql_for_grammar},
+};
 
 /// Implement this at a composition boundary with a current, verified query grant.
 /// A request's choice of output format or redaction option never supplies this witness.
@@ -20,6 +23,7 @@ pub struct SqlDisclosure {
 /// Distinguish SQL syntax from a value whose spelling may never have been quoted.
 pub enum SqlFragment<'a> {
     Statement(&'a str),
+    Expression(&'a str),
     Literal(&'a str),
 }
 
@@ -45,10 +49,17 @@ impl SqlDisclosure {
         self.project(SqlFragment::Statement(sql))
     }
 
+    pub fn expression<'a>(self, sql: &'a str) -> Cow<'a, str> {
+        self.project(SqlFragment::Expression(sql))
+    }
+
     pub fn project<'a>(self, fragment: SqlFragment<'a>) -> Cow<'a, str> {
         match (self.allows_original(), fragment) {
-            (true, SqlFragment::Statement(text) | SqlFragment::Literal(text)) => Cow::Borrowed(text),
+            (true, SqlFragment::Statement(text) | SqlFragment::Expression(text) | SqlFragment::Literal(text)) => {
+                Cow::Borrowed(text)
+            }
             (false, SqlFragment::Statement(text)) => Cow::Owned(mask_statement(text, self.grammar)),
+            (false, SqlFragment::Expression(text)) => Cow::Owned(mask_expression(text, self.grammar)),
             (false, SqlFragment::Literal(_)) => Cow::Borrowed("?"),
         }
     }
@@ -105,8 +116,8 @@ pub fn project_insights(insights: &mut crate::plan::PlanInsights, policy: SqlDis
 fn project_plan_node(node: &mut crate::plan::PlanNode, policy: SqlDisclosure) {
     node.op = format!("{:?}", node.kind);
     node.detail = node.detail.as_deref().map(|text| policy.opaque(text).into());
-    node.predicate = node.predicate.as_deref().map(|sql| policy.sql(sql).into_owned());
-    node.seek_predicate = node.seek_predicate.as_deref().map(|sql| policy.sql(sql).into_owned());
+    node.predicate = node.predicate.as_deref().map(|sql| policy.expression(sql).into_owned());
+    node.seek_predicate = node.seek_predicate.as_deref().map(|sql| policy.expression(sql).into_owned());
     node.props.clear();
     node.facts = crate::plan::PlanNodeFacts {
         estimated_rows_unavailable: node.facts.estimated_rows_unavailable,
@@ -122,4 +133,8 @@ fn project_plan_node(node: &mut crate::plan::PlanNode, policy: SqlDisclosure) {
 
 fn mask_statement(text: &str, grammar: &GrammarProfile) -> String {
     redact_sql_for_grammar(text, grammar)
+}
+
+fn mask_expression(text: &str, grammar: &GrammarProfile) -> String {
+    redact_expression_for_grammar(text, grammar)
 }

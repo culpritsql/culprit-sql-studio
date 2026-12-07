@@ -2193,6 +2193,66 @@ pub fn redact_partition_bound_for_grammar(bound: &str, grammar: &GrammarProfile)
     redact_expression_for_grammar(bound, grammar)
 }
 
+/// Validate and redact a standalone single dotted identifier chain (1..=4 parts, e.g. `dbo.orders` or
+/// `secret_db.dbo.orders`) through the canonical multi-mode scanner and N1/N2 database-qualifier rules.
+/// Returns `None` if the input contains whitespace, comments, literals, quotes that can be strings in any modeled
+/// mode, control characters, extra punctuation, or anything other than an unambiguous identifier chain.
+pub fn redact_identifier_chain_for_grammar(name: &str, grammar: &GrammarProfile) -> Option<String> {
+    if name.is_empty() || name.len() > 256 || name.chars().any(char::is_control) || grammar.modes.is_empty() {
+        return None;
+    }
+    let mut scanner = MultiModeScanner::new(name, grammar);
+    let mut items: Vec<StmtItem<'_>> = Vec::with_capacity(7);
+    let mut expect_part = true;
+    let mut parts = 0usize;
+    let mut saw_real_ident = false;
+
+    loop {
+        match scanner.pop().ok()? {
+            RawStep::Eof => break,
+            RawStep::Withhold => return None,
+            RawStep::Token(tok) => {
+                if expect_part {
+                    match tok.kind {
+                        TokenKind::Word(w) => {
+                            items.push(StmtItem::Word(w));
+                            saw_real_ident = true;
+                        }
+                        TokenKind::QuotedIdentifier(raw) => {
+                            items.push(StmtItem::QuotedIdent(raw));
+                            saw_real_ident = true;
+                        }
+                        TokenKind::Punct("…") if parts == 0 => {
+                            items.push(StmtItem::Ellipsis);
+                        }
+                        _ => return None,
+                    }
+                    parts += 1;
+                    if parts > 4 {
+                        return None;
+                    }
+                    expect_part = false;
+                } else {
+                    match tok.kind {
+                        TokenKind::Punct(".") => {
+                            items.push(StmtItem::Dot("."));
+                            expect_part = true;
+                        }
+                        _ => return None,
+                    }
+                }
+            }
+        }
+    }
+
+    if expect_part || !saw_real_ident {
+        return None;
+    }
+    let mut out = String::with_capacity(name.len());
+    flush_statement(&items, grammar, &mut out);
+    (!out.is_empty() && out.len() <= 256).then_some(out)
+}
+
 /// Redact literals, comments, and markers in an identifier or fragment without statement classification or N2 stripping.
 pub fn redact_strings_for_grammar(text: &str, grammar: &GrammarProfile) -> String {
     if text.len() > MAX_REDACT_INPUT_BYTES || grammar.modes.is_empty() {

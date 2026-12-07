@@ -633,7 +633,7 @@ pub fn table_at_publication(
         let mut cols: Vec<_> = s.columns.iter().filter(|c| mine(&c.schema, &c.table)).collect();
         cols.sort_by_key(|c| c.ordinal);
         cols.into_iter()
-            .map(|c| json!({ "name": c.name, "type": policy.sql(&c.data_type), "nullable": c.nullable, "default": c.default.as_deref().map(|sql| policy.sql(sql)), "generated": c.generated.then_some(true) }))
+            .map(|c| json!({ "name": c.name, "type": policy.expression(&c.data_type), "nullable": c.nullable, "default": c.default.as_deref().map(|sql| policy.expression(sql)), "generated": c.generated.then_some(true) }))
             .collect()
     };
     let indexes: Vec<Value> = s
@@ -652,7 +652,7 @@ pub fn table_at_publication(
                 "columnstore_configuration": native_catalog.as_ref().and_then(|catalog| catalog.columnstore_configuration(i)),
                 "columns": i.columns,
                 "include": (!i.include.is_empty()).then_some(&i.include),
-                "filter": i.filter.as_deref().map(|sql| policy.sql(sql)),
+                "filter": i.filter.as_deref().map(|sql| policy.expression(sql)),
                 "unique": i.is_unique,
                 "primary_key": i.is_primary_key.then_some(true),
                 "disabled": i.is_disabled.then_some(true),
@@ -743,7 +743,7 @@ pub fn table_at_publication(
         out["partition_of"] = json!(parent);
     }
     if !partition_bounds.is_empty() {
-        out["partition_bounds"] = json!(partition_bounds.iter().map(|sql| policy.sql(sql)).collect::<Vec<_>>());
+        out["partition_bounds"] = json!(partition_bounds.iter().map(|sql| policy.expression(sql)).collect::<Vec<_>>());
     }
     Ok(out)
 }
