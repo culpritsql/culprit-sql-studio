@@ -298,10 +298,6 @@ pub struct ActivityEvidence {
 }
 impl ActivityEvidence {
     /// All native owner relationships in one validated frame, without applying incident-age selection policy.
-    pub fn blocking_observations(rows: &[ActivityObservation]) -> Result<Vec<BlockingObservation>> {
-        let index = ActivityIndex::new(rows)?;
-        Ok(blocking_observations(&index, rows))
-    }
     pub fn blocking_observations_for_profile(
         rows: &[ActivityObservation],
         profile: &crate::Profile,
