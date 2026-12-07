@@ -133,15 +133,15 @@ pub(crate) async fn read_from(
     let source_message = culprit_model::message!(
         "model.observation.source.ysql",
         relation = "yb_terminated_queries",
-        scope = if cluster {
+        scope = culprit_model::i18n::MessageValue::keyword(if cluster {
             "cluster"
         } else if probe.node.is_some() {
             "node"
         } else {
             "unknown"
-        },
+        }),
         node = probe.node.as_deref().unwrap_or_default(),
-        limited = "no",
+        limited = culprit_model::i18n::MessageValue::keyword("no"),
         role = ""
     );
     let visibility_message = match probe.statement_role {

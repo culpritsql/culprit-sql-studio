@@ -212,7 +212,11 @@ fn event(entry: &JobExecution) -> Option<Result<ChangeEvent>> {
                 _ => "unknown",
             };
             (
-                crate::message!("view.jobs.execution.event.title", job = &job, status = status),
+                crate::message!(
+                    "view.jobs.execution.event.title",
+                    job = &job,
+                    status = culprit_model::i18n::MessageValue::keyword(status)
+                ),
                 crate::message!("view.jobs.execution.event.detail"),
             )
         };

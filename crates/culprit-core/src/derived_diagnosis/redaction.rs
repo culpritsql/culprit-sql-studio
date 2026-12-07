@@ -71,16 +71,37 @@ fn redact_event_message(message: &mut crate::i18n::Message, grammar: &GrammarPro
     match message {
         Message::Text { text } => words(text, grammar, source),
         Message::Sequence { messages, separator } => {
-            words(separator, grammar, source);
+            if !culprit_model::redact::is_allowed_sequence_separator(separator) {
+                *separator = " ".into();
+            }
             for message in messages {
                 redact_event_message(message, grammar, source);
             }
         }
-        Message::Catalog { arguments, .. } => {
-            for value in arguments.values_mut() {
+        Message::Catalog { key, arguments } => {
+            let key_str = culprit_model::i18n::catalog_key_text(culprit_model::i18n::borrow_catalog_key(key));
+            let Some(branches) = culprit_model::i18n::catalog_select_branches(key_str) else {
+                *message = Message::Text { text: culprit_model::REDACTED_PLACEHOLDER.into() };
+                return;
+            };
+            for (name, value) in arguments.iter_mut() {
                 match value {
                     MessageValue::EngineError(text) => *text = culprit_model::REDACTED_PLACEHOLDER.into(),
                     MessageValue::Text(text) => words(text, grammar, source),
+                    MessageValue::Keyword(kw) => {
+                        if !branches.get(name).is_some_and(|allowed| allowed.contains(kw.as_str())) {
+                            kw.clamp_to_other();
+                        }
+                    }
+                    MessageValue::Digits(raw) if !culprit_model::redact::is_valid_digits(raw) => {
+                        *value = MessageValue::Text(culprit_model::REDACTED_PLACEHOLDER.into());
+                    }
+                    MessageValue::DateSpan { from, to }
+                        if !(culprit_model::redact::is_valid_timestamp(from)
+                            && culprit_model::redact::is_valid_timestamp(to)) =>
+                    {
+                        *value = MessageValue::Text(culprit_model::REDACTED_PLACEHOLDER.into());
+                    }
                     MessageValue::Message(message) => redact_event_message(message, grammar, source),
                     _ => {}
                 }

@@ -30,10 +30,11 @@ fn safe_audit_error_message(error: &Error) -> String {
     let code = error_code_str(error.code);
     if let culprit_model::i18n::Message::Catalog { key, .. } = error.message_source() {
         let key_text = culprit_model::i18n::catalog_key_text(culprit_model::i18n::borrow_catalog_key(&key));
-        format!("{code}: {key_text}")
-    } else {
-        code.to_owned()
+        if culprit_model::i18n::has_registered_catalog_key(key_text) {
+            return format!("{code}: {key_text}");
+        }
     }
+    code.to_owned()
 }
 
 impl From<&Error> for Failure {

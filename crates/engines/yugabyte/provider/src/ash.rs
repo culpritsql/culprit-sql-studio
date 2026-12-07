@@ -193,15 +193,15 @@ async fn read_history(
     let source_message = culprit_model::message!(
         "model.observation.source.ysql",
         relation = "yb_active_session_history",
-        scope = if probe.global {
+        scope = culprit_model::i18n::MessageValue::keyword(if probe.global {
             "cluster"
         } else if probe.node.is_some() {
             "node"
         } else {
             "unknown"
-        },
+        }),
         node = probe.node.as_deref().unwrap_or_default(),
-        limited = if probe.statement_role.is_some() { "yes" } else { "no" },
+        limited = culprit_model::i18n::MessageValue::keyword(if probe.statement_role.is_some() { "yes" } else { "no" }),
         role = probe.statement_role.map(|id| id.to_string()).unwrap_or_default()
     );
     let from = window.string("start");

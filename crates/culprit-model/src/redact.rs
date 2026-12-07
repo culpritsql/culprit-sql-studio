@@ -197,16 +197,84 @@ pub fn visit_scope(text: &str, visit: &mut dyn FnMut(SensitiveKind, &str)) {
     }
 }
 
+/// Closed allow-list of separators permitted on `Message::Sequence` across redaction boundaries.
+pub fn is_allowed_sequence_separator(separator: &str) -> bool {
+    matches!(separator, "" | " " | ", " | "\n" | " · ")
+}
+
+/// True when `raw` is a canonical ASCII signed integer or decimal (`^-?[0-9]+(\.[0-9]+)?$`).
+pub fn is_valid_digits(raw: &str) -> bool {
+    let body = raw.strip_prefix('-').unwrap_or(raw);
+    if body.is_empty() {
+        return false;
+    }
+    match body.split_once('.') {
+        Some((whole, frac)) => {
+            !whole.is_empty()
+                && whole.bytes().all(|b| b.is_ascii_digit())
+                && !frac.is_empty()
+                && frac.bytes().all(|b| b.is_ascii_digit())
+        }
+        None => body.bytes().all(|b| b.is_ascii_digit()),
+    }
+}
+
+/// True when `raw` is an ISO-8601 / RFC-3339 or SQL offset-free timestamp (`YYYY-MM-DD[T ]HH:MM:SS...`).
+pub fn is_valid_timestamp(raw: &str) -> bool {
+    let bytes = raw.as_bytes();
+    if bytes.len() < 19 {
+        return false;
+    }
+    let digits = |range: std::ops::Range<usize>| bytes[range].iter().all(u8::is_ascii_digit);
+    if !(digits(0..4)
+        && bytes[4] == b'-'
+        && digits(5..7)
+        && bytes[7] == b'-'
+        && digits(8..10)
+        && matches!(bytes[10], b'T' | b' ')
+        && digits(11..13)
+        && bytes[13] == b':'
+        && digits(14..16)
+        && bytes[16] == b':'
+        && digits(17..19))
+    {
+        return false;
+    }
+    let mut rest = &bytes[19..];
+    if let Some(after_dot) = rest.strip_prefix(b".") {
+        let frac = after_dot.iter().take_while(|b| b.is_ascii_digit()).count();
+        if frac == 0 {
+            return false;
+        }
+        rest = &after_dot[frac..];
+    }
+    rest.is_empty()
+        || rest == b"Z"
+        || (rest.len() == 6
+            && matches!(rest[0], b'+' | b'-')
+            && rest[1..3].iter().all(u8::is_ascii_digit)
+            && rest[3] == b':'
+            && rest[4..6].iter().all(u8::is_ascii_digit))
+}
+
 /// Retained observation labels carry private scope identifiers separately from translated words.
 pub fn redact_scoped_message(message: &mut Message, lookup: &StampLookup<'_>) {
     match message {
         Message::Text { text } => *text = redact_scope(text, lookup),
-        Message::Sequence { messages, .. } => {
+        Message::Sequence { messages, separator } => {
+            if !is_allowed_sequence_separator(separator) {
+                *separator = " ".into();
+            }
             for message in messages {
                 redact_scoped_message(message, lookup);
             }
         }
-        Message::Catalog { arguments, .. } => {
+        Message::Catalog { key, arguments } => {
+            let key_str = crate::i18n::catalog_key_text(crate::i18n::borrow_catalog_key(key));
+            let Some(branches) = crate::i18n::catalog_select_branches(key_str) else {
+                *message = Message::Text { text: REDACTED_PLACEHOLDER.into() };
+                return;
+            };
             for (name, value) in arguments {
                 match value {
                     MessageValue::Text(text) if name == "node" && !text.is_empty() => {
@@ -214,6 +282,17 @@ pub fn redact_scoped_message(message: &mut Message, lookup: &StampLookup<'_>) {
                     }
                     MessageValue::Text(text) if name == "role" && !text.is_empty() => {
                         *text = REDACTED_PLACEHOLDER.into();
+                    }
+                    MessageValue::Keyword(kw) => {
+                        if !branches.get(name).is_some_and(|allowed| allowed.contains(kw.as_str())) {
+                            kw.clamp_to_other();
+                        }
+                    }
+                    MessageValue::Digits(raw) if !is_valid_digits(raw) => {
+                        *value = MessageValue::Text(REDACTED_PLACEHOLDER.into());
+                    }
+                    MessageValue::DateSpan { from, to } if !(is_valid_timestamp(from) && is_valid_timestamp(to)) => {
+                        *value = MessageValue::Text(REDACTED_PLACEHOLDER.into());
                     }
                     MessageValue::EngineError(text) => {
                         *text = REDACTED_PLACEHOLDER.into();
@@ -226,19 +305,36 @@ pub fn redact_scoped_message(message: &mut Message, lookup: &StampLookup<'_>) {
     }
 }
 
-/// Redact a recorded catalog message by each argument's declared kind: engine error text is withheld,
-/// text arguments pass through `redact_text`, nested messages recurse, and measurements are kept.
+/// Redact a recorded catalog message by each argument's declared kind: unregistered catalog keys
+/// become `[redacted]`, arbitrary separators are replaced, keywords are clamped to declared select
+/// branches, engine error text is withheld, text arguments pass through `redact_text`, nested
+/// messages recurse, and validated measurements are kept.
 pub fn redact_recorded_message(message: &mut Message, redact_text: &impl Fn(&str) -> String) {
     match message {
         Message::Text { text } => *text = redact_text(text),
-        Message::Sequence { messages, .. } => {
+        Message::Sequence { messages, separator } => {
+            if !is_allowed_sequence_separator(separator) {
+                *separator = " ".into();
+            }
             for message in messages {
                 redact_recorded_message(message, redact_text);
             }
         }
-        Message::Catalog { arguments, .. } => {
-            for value in arguments.values_mut() {
-                redact_recorded_value(value, redact_text);
+        Message::Catalog { key, arguments } => {
+            let key_str = crate::i18n::catalog_key_text(crate::i18n::borrow_catalog_key(key));
+            let Some(branches) = crate::i18n::catalog_select_branches(key_str) else {
+                *message = Message::Text { text: REDACTED_PLACEHOLDER.into() };
+                return;
+            };
+            for (name, value) in arguments.iter_mut() {
+                match value {
+                    MessageValue::Keyword(kw) => {
+                        if !branches.get(name).is_some_and(|allowed| allowed.contains(kw.as_str())) {
+                            kw.clamp_to_other();
+                        }
+                    }
+                    other => redact_recorded_value(other, redact_text),
+                }
             }
         }
     }
@@ -249,14 +345,23 @@ pub fn redact_recorded_value(value: &mut MessageValue, redact_text: &impl Fn(&st
     match value {
         MessageValue::EngineError(text) => *text = REDACTED_PLACEHOLDER.into(),
         MessageValue::Text(text) => *text = redact_text(text),
+        MessageValue::Keyword(kw) => kw.clamp_to_other(),
         MessageValue::Message(nested) => redact_recorded_message(nested, redact_text),
+        MessageValue::Digits(raw) => {
+            if !is_valid_digits(raw) {
+                *value = MessageValue::Text(REDACTED_PLACEHOLDER.into());
+            }
+        }
+        MessageValue::DateSpan { from, to } => {
+            if !(is_valid_timestamp(from) && is_valid_timestamp(to)) {
+                *value = MessageValue::Text(REDACTED_PLACEHOLDER.into());
+            }
+        }
         MessageValue::Number(_)
         | MessageValue::Count(_)
         | MessageValue::Duration(_)
         | MessageValue::Bytes(_)
-        | MessageValue::Percent(_)
-        | MessageValue::Digits(_)
-        | MessageValue::DateSpan { .. } => {}
+        | MessageValue::Percent(_) => {}
     }
 }
 

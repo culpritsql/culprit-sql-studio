@@ -409,7 +409,10 @@ pub(crate) fn connection_reuse_signals(logins: Option<f64>, resets: Option<f64>,
             }),
             ..Signal::new(
                 culprit_model::resources::signal_id::POOLED_REUSE,
-                culprit_model::message!("provider.mssql.signal.pooled_reuse", whole = whole),
+                culprit_model::message!(
+                    "provider.mssql.signal.pooled_reuse",
+                    whole = culprit_model::i18n::MessageValue::keyword(whole)
+                ),
                 resets / (logins + resets) * 100.0,
                 SignalUnit::Percent,
                 SignalScope::Cumulative,

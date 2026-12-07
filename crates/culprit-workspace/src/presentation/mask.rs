@@ -356,16 +356,36 @@ fn mask_message(message: &mut Message, policy: SqlDisclosure, masker: &IdentityM
         Message::Text { text } => {
             *text = policy.opaque(text).to_owned();
         }
-        Message::Catalog { key: _, arguments } => {
+        Message::Catalog { key, arguments } => {
+            let key_str = culprit_model::i18n::catalog_key_text(culprit_model::i18n::borrow_catalog_key(key));
+            let Some(branches) = culprit_model::i18n::catalog_select_branches(key_str) else {
+                *message = Message::Text { text: REDACTED_PLACEHOLDER.to_owned() };
+                return;
+            };
             for (arg_name, value) in arguments.iter_mut() {
                 match value {
                     MessageValue::Number(_)
                     | MessageValue::Count(_)
                     | MessageValue::Duration(_)
                     | MessageValue::Bytes(_)
-                    | MessageValue::Percent(_)
-                    | MessageValue::Digits(_)
-                    | MessageValue::DateSpan { .. } => {}
+                    | MessageValue::Percent(_) => {}
+                    MessageValue::Keyword(kw) => {
+                        if !branches.get(arg_name).is_some_and(|allowed| allowed.contains(kw.as_str())) {
+                            kw.clamp_to_other();
+                        }
+                    }
+                    MessageValue::Digits(raw) => {
+                        if !culprit_model::redact::is_valid_digits(raw) {
+                            *value = MessageValue::Text(REDACTED_PLACEHOLDER.to_owned());
+                        }
+                    }
+                    MessageValue::DateSpan { from, to } => {
+                        if !(culprit_model::redact::is_valid_timestamp(from)
+                            && culprit_model::redact::is_valid_timestamp(to))
+                        {
+                            *value = MessageValue::Text(REDACTED_PLACEHOLDER.to_owned());
+                        }
+                    }
                     MessageValue::Message(nested) => mask_message(nested, policy, masker),
                     MessageValue::EngineError(raw) => {
                         *raw = culprit_model::REDACTED_PLACEHOLDER.to_owned();
@@ -382,7 +402,10 @@ fn mask_message(message: &mut Message, policy: SqlDisclosure, masker: &IdentityM
                 }
             }
         }
-        Message::Sequence { messages, separator: _ } => {
+        Message::Sequence { messages, separator } => {
+            if !culprit_model::redact::is_allowed_sequence_separator(separator) {
+                *separator = " ".to_owned();
+            }
             for part in messages {
                 mask_message(part, policy, masker);
             }

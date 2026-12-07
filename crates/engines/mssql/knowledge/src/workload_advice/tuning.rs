@@ -680,7 +680,7 @@ fn correction_not_running_words(plan: &AutomaticTuningOption, database: &str, au
     let summary_message = culprit_model::message!(
         "check.tuning_advice.correction_not_running.summary",
         actual = &plan.actual,
-        reasoned = if plan.reason.is_some() { "yes" } else { "no" },
+        reasoned = MessageValue::keyword(if plan.reason.is_some() { "yes" } else { "no" }),
         reason = reason_value.clone()
     );
     f.summary = summary_message.render();

@@ -185,7 +185,10 @@ impl FailureReason {
 
     pub fn to_message_value(&self) -> culprit_model::i18n::MessageValue {
         match self {
-            Self::Code(code) => culprit_model::i18n::MessageValue::Text(code.as_str().into()),
+            Self::Code(code) => culprit_model::i18n::MessageValue::Message(Box::new(culprit_model::message!(
+                "view.tuning.failure_code",
+                code = culprit_model::i18n::MessageValue::keyword(code.as_str())
+            ))),
             Self::Other(text) => culprit_model::i18n::MessageValue::EngineError(text.clone()),
         }
     }
@@ -253,7 +256,10 @@ impl AutomaticTuningReason {
 
     pub fn to_message_value(&self) -> culprit_model::i18n::MessageValue {
         match self {
-            Self::Code(code) => culprit_model::i18n::MessageValue::Text(code.as_str().into()),
+            Self::Code(code) => culprit_model::i18n::MessageValue::Message(Box::new(culprit_model::message!(
+                "view.tuning.option_reason_code",
+                code = culprit_model::i18n::MessageValue::keyword(code.as_str())
+            ))),
             Self::Other(text) => culprit_model::i18n::MessageValue::EngineError(text.clone()),
         }
     }
