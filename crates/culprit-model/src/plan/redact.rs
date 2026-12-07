@@ -2,11 +2,15 @@
 
 use crate::{
     GrammarProfile, PlanPolicy, PlanProfile,
-    dialect::{HashLineComment, SqlMode},
+    dialect::{HashLineComment, SqlMode, is_forbidden_identifier_char},
     sql::{
         redact_sql_for_grammar,
         scanner::{RawSpan, ScanOptions, scan_spanned},
     },
+};
+
+pub use crate::dialect::{
+    MAX_IDENTIFIER_COMPONENT_BYTES, is_unicode_format_char, is_valid_quoted_identifier_content,
 };
 
 /// Primitive grammar and role codes shared between engine-declared [`PlanProfile`] vocabularies
@@ -66,9 +70,6 @@ const MAX_JSON_PLAN_DEPTH: usize = 256;
 
 /// Maximum byte length of a full dotted identifier accepted by [`sanitize_scanner_identifier`].
 const MAX_IDENTIFIER_BYTES: usize = 1024;
-
-/// Maximum character length of a single digit-leading identifier part in a closed plan name slot.
-const MAX_IDENTIFIER_PART_CHARS: usize = 128;
 
 /// Units a plan writes after a measured number: sizes ("106M", "1G", "8kB", "4MB"),
 /// times ("0.5ms") and shares ("10%").
@@ -273,12 +274,63 @@ fn redact_json_plan_with(raw: &str, grammar: &GrammarProfile, vocab: &PlanVocab<
     if pretty { serde_json::to_string_pretty(&value).ok() } else { serde_json::to_string(&value).ok() }
 }
 
+/// Replace any closed quoted identifier token whose decoded content fails the shared Class-1
+/// predicate ([`is_valid_quoted_identifier_content`]) in any active grammar mode with `…`.
+fn mask_invalid_quoted_identifiers<'a>(text: &'a str, grammar: &GrammarProfile) -> std::borrow::Cow<'a, str> {
+    let mut bad_spans: Vec<(usize, usize)> = Vec::new();
+    let mut scan_mode = |mode: SqlMode| {
+        scan_spanned(text, ScanOptions::for_redact_mode(grammar, mode), |start, end, span| {
+            if matches!(span, RawSpan::QuotedIdentifier { closed: true, .. })
+                && !grammar.is_valid_quoted_identifier_token(&text[start..end])
+            {
+                bad_spans.push((start, end));
+            }
+            true
+        });
+    };
+    if grammar.modes.is_empty() {
+        let double_quote = crate::sql::redact::double_quote_for(grammar, false);
+        for backslash in crate::sql::redact::redact_backslash_modes(grammar).into_iter().flatten() {
+            scan_mode(SqlMode { backslash, double_quote });
+        }
+    } else {
+        for &mode in grammar.modes {
+            scan_mode(mode);
+        }
+    }
+    if bad_spans.is_empty() {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    bad_spans.sort_unstable();
+    let mut merged: Vec<(usize, usize)> = Vec::with_capacity(bad_spans.len());
+    for (s, e) in bad_spans {
+        if let Some(last) = merged.last_mut()
+            && s <= last.1
+        {
+            last.1 = last.1.max(e);
+        } else {
+            merged.push((s, e));
+        }
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut cursor = 0usize;
+    for (s, e) in merged {
+        out.push_str(&text[cursor..s]);
+        out.push('…');
+        cursor = e;
+    }
+    out.push_str(&text[cursor..]);
+    std::borrow::Cow::Owned(out)
+}
+
 /// Redact a plan expression while preserving standalone `SubPlan <1..=65535>` references identified
 /// by the canonical SQL scanner outside string literals and comments, in strictly linear time.
 pub fn redact_plan_expression_for_grammar(text: &str, grammar: &GrammarProfile) -> String {
     if text.len() > super::MAX_PLAN_BYTES {
         return "…".into();
     }
+    let sanitized = mask_invalid_quoted_identifiers(text, grammar);
+    let text = sanitized.as_ref();
     let double_quote = crate::sql::redact::double_quote_for(grammar, false);
     let modes = crate::sql::redact::redact_backslash_modes(grammar);
     let Some(first_bs) = modes[0] else {
@@ -440,7 +492,7 @@ fn fixed_subplan_sentinel(text: &str) -> String {
 /// statements, and arbitrary expressions.
 pub fn sanitize_sql_type_name(text: &str, grammar: &GrammarProfile, strip_schema: bool) -> Option<String> {
     let trimmed = text.trim();
-    if trimmed.is_empty() || trimmed.len() > 256 || trimmed.chars().any(char::is_control) {
+    if trimmed.is_empty() || trimmed.len() > 256 || trimmed.chars().any(is_forbidden_identifier_char) {
         return None;
     }
     let double_quote = crate::sql::redact::double_quote_for(grammar, false);
@@ -485,7 +537,18 @@ fn scan_sql_type_tokens(text: &str, grammar: &GrammarProfile, mode: SqlMode) -> 
             return false;
         }
         match span {
-            RawSpan::Word(_) | RawSpan::QuotedIdentifier { closed: true, .. } => {
+            RawSpan::Word(_) => {
+                if end - start > MAX_IDENTIFIER_COMPONENT_BYTES {
+                    valid = false;
+                    return false;
+                }
+                saw_word = true;
+            }
+            RawSpan::QuotedIdentifier { closed: true, .. } => {
+                if !grammar.is_valid_quoted_identifier_token(&text[start..end]) {
+                    valid = false;
+                    return false;
+                }
                 saw_word = true;
             }
             RawSpan::Number(_) if paren_depth > 0 => {
@@ -562,7 +625,7 @@ pub fn sanitize_scanner_identifier_keep(
     if text.is_empty() || text.len() > MAX_IDENTIFIER_BYTES || max_parts == 0 || keep_parts == 0 {
         return None;
     }
-    if text.contains(['/', '\\']) || text.chars().any(|c| c.is_control() || is_unicode_format_char(c)) {
+    if text.contains(['/', '\\']) || text.chars().any(is_forbidden_identifier_char) {
         return None;
     }
     let double_quote = crate::sql::redact::double_quote_for(grammar, false);
@@ -589,43 +652,12 @@ pub fn sanitize_scanner_identifier_keep(
     }
 }
 
-/// True iff `c` is a Unicode Format (`Cf`) character (BiDi overrides/isolates, zero-width
-/// spaces/joiners, soft hyphen, BOM, tag characters, etc.).
-pub fn is_unicode_format_char(c: char) -> bool {
-    matches!(
-        c as u32,
-        0x00AD
-            | 0x0600..=0x0605
-            | 0x061C
-            | 0x06DD
-            | 0x070F
-            | 0x0890..=0x0891
-            | 0x08E2
-            | 0x180E
-            | 0x200B..=0x200F
-            | 0x202A..=0x202E
-            | 0x2060..=0x206F
-            | 0xFEFF
-            | 0xFFF9..=0xFFFB
-            | 0x110BD
-            | 0x110CD
-            | 0x13430..=0x1343F
-            | 0x1BCA0..=0x1BCA3
-            | 0x1D173..=0x1D17A
-            | 0xE0001
-            | 0xE0020..=0xE007F
-    )
-}
-
 /// Validate a single format-delimited (Class-1) SQL identifier component (`SqlIdent`, JSON
 /// single-name identifier key, Showplan bracketed attribute, or decoded quoted identifier token):
-/// non-empty, within `MAX_IDENTIFIER_BYTES`, and free of Unicode control (`Cc`) and format (`Cf`)
-/// characters. Dots, spaces, quotes, and digits are valid component characters; database
-/// qualifiers are cut structurally and non-plain components render quoted via `quote_strict`.
+/// delegates to [`is_valid_quoted_identifier_content`] (non-empty, within
+/// [`MAX_IDENTIFIER_COMPONENT_BYTES`], and free of Unicode `Cc`, `Cf`, `U+2028`, and `U+2029`).
 pub fn is_valid_decoded_plan_ident(raw: &str) -> bool {
-    !raw.is_empty()
-        && raw.len() <= MAX_IDENTIFIER_BYTES
-        && !raw.chars().any(|c| c.is_control() || is_unicode_format_char(c))
+    is_valid_quoted_identifier_content(raw)
 }
 
 /// True iff a single decoded plan identifier can be rendered bare without quoting: a bounded plain
@@ -633,7 +665,7 @@ pub fn is_valid_decoded_plan_ident(raw: &str) -> bool {
 /// with at least one ASCII letter (such as `14_sensor_readings_pkey`). Everything else must render
 /// inside the engine grammar's strict identifier quotes.
 pub fn is_plain_unquoted_plan_ident(name: &str) -> bool {
-    if name.is_empty() || name.len() > MAX_IDENTIFIER_PART_CHARS {
+    if name.is_empty() || name.len() > MAX_IDENTIFIER_COMPONENT_BYTES {
         return false;
     }
     let bytes = name.as_bytes();
@@ -728,11 +760,11 @@ pub fn is_valid_subplan_name(value: &str, grammar: &GrammarProfile) -> bool {
 
 /// True iff a digit-leading scanner token is a single bounded unquoted identifier token for a
 /// closed plan name slot (relation, index, or alias position): ASCII word characters only, at most
-/// `MAX_IDENTIFIER_PART_CHARS` bytes, and at least one ASCII letter (rejecting pure digits,
+/// `MAX_IDENTIFIER_COMPONENT_BYTES` bytes, and at least one ASCII letter (rejecting pure digits,
 /// underscore-grouped digits, decimals, signed exponents, and any punctuation or whitespace).
 fn is_name_slot_digit_token(token: &str) -> bool {
     !token.is_empty()
-        && token.len() <= MAX_IDENTIFIER_PART_CHARS
+        && token.len() <= MAX_IDENTIFIER_COMPONENT_BYTES
         && token.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
         && token.bytes().any(|b| b.is_ascii_alphabetic())
 }
@@ -764,7 +796,7 @@ fn take_scanner_identifier_prefix<'a>(
     let raw = &text[..consumed_end];
     if raw.len() > MAX_IDENTIFIER_BYTES
         || raw.contains(['/', '\\'])
-        || raw.chars().any(|c| c.is_control() || is_unicode_format_char(c))
+        || raw.chars().any(is_forbidden_identifier_char)
     {
         return None;
     }
@@ -816,7 +848,9 @@ fn scan_identifier_prefix_in_mode(
                     } else {
                         start
                     };
-                    if !parts.is_empty() && part_start != consumed_end + 1 {
+                    if end - part_start > MAX_IDENTIFIER_COMPONENT_BYTES
+                        || (!parts.is_empty() && part_start != consumed_end + 1)
+                    {
                         valid = false;
                         return false;
                     }
@@ -825,8 +859,7 @@ fn scan_identifier_prefix_in_mode(
                     expect_ident = false;
                 }
                 RawSpan::QuotedIdentifier { closed: true, .. }
-                    if pending_hashes == 0
-                        && is_valid_decoded_plan_ident(&crate::dialect::clean_identifier(&text[start..end])) =>
+                    if pending_hashes == 0 && grammar.is_valid_quoted_identifier_token(&text[start..end]) =>
                 {
                     if !parts.is_empty() && start != consumed_end + 1 {
                         valid = false;
@@ -972,12 +1005,15 @@ fn scan_identifier_parts(
                     } else {
                         start
                     };
+                    if end - part_start > MAX_IDENTIFIER_COMPONENT_BYTES {
+                        valid = false;
+                        return false;
+                    }
                     parts.push((part_start, end));
                     expect_ident = false;
                 }
                 RawSpan::QuotedIdentifier { closed: true, .. }
-                    if pending_hashes == 0
-                        && is_valid_decoded_plan_ident(&crate::dialect::clean_identifier(&text[start..end])) =>
+                    if pending_hashes == 0 && grammar.is_valid_quoted_identifier_token(&text[start..end]) =>
                 {
                     parts.push((start, end));
                     expect_ident = false;
@@ -1541,55 +1577,132 @@ fn redact_object_label_list(value: &str, grammar: &GrammarProfile, keep_parts: u
     Some(items.join(", "))
 }
 
+/// When `grammar` supports both `Backslash::Escapes` and `Backslash::Literal` and `expr` contains
+/// `\`, return the earliest byte offset where the two backslash readings diverge on any token span
+/// (matching `redact_stream`'s fail-closed truncation to `…`). Returns `expr.len()` when all
+/// backslash readings agree throughout or `grammar` has a single backslash mode.
+fn find_backslash_divergence_cut(expr: &str, grammar: &GrammarProfile) -> usize {
+    let [Some(bs0), Some(bs1)] = crate::sql::redact::redact_backslash_modes(grammar) else {
+        return expr.len();
+    };
+    if !expr.as_bytes().contains(&b'\\') {
+        return expr.len();
+    }
+    let mut dq_modes: Vec<crate::dialect::DoubleQuote> = Vec::new();
+    for m in grammar.modes {
+        if !dq_modes.contains(&m.double_quote) {
+            dq_modes.push(m.double_quote);
+        }
+    }
+    if dq_modes.is_empty() {
+        dq_modes.push(crate::sql::redact::double_quote_for(grammar, false));
+    }
+    let mut min_cut = expr.len();
+    for dq in dq_modes {
+        let scan = |backslash| {
+            let mut spans = Vec::new();
+            scan_spanned(
+                expr,
+                ScanOptions::for_redact_mode(grammar, SqlMode { backslash, double_quote: dq }),
+                |start, end, span| {
+                    let closed = match span {
+                        RawSpan::StringLiteral { closed, .. }
+                        | RawSpan::QuotedIdentifier { closed, .. }
+                        | RawSpan::DollarString { closed, .. }
+                        | RawSpan::BlockComment { closed, .. } => closed,
+                        _ => true,
+                    };
+                    spans.push((start, end, std::mem::discriminant(&span), closed));
+                    true
+                },
+            );
+            spans
+        };
+        let a = scan(bs0);
+        let b = scan(bs1);
+        let mut idx = 0usize;
+        while idx < a.len() && idx < b.len() {
+            if a[idx] != b[idx] {
+                min_cut = min_cut.min(a[idx].0.min(b[idx].0));
+                break;
+            }
+            idx += 1;
+        }
+        if idx == a.len() && idx < b.len() {
+            min_cut = min_cut.min(b[idx].0);
+        } else if idx == b.len() && idx < a.len() {
+            min_cut = min_cut.min(a[idx].0);
+        }
+    }
+    min_cut
+}
+
+fn apply_qualifier_edits(text: &str, edits: &[(usize, usize, &'static str)]) -> Option<String> {
+    let mut out = String::with_capacity(text.len() + edits.len() * 4);
+    let mut cursor = 0usize;
+    for &(start, end, replacement) in edits {
+        if start < cursor || end > text.len() || start > end {
+            return None;
+        }
+        out.push_str(&text[cursor..start]);
+        out.push_str(replacement);
+        cursor = end;
+    }
+    out.push_str(&text[cursor..]);
+    Some(out)
+}
+
 /// Strip leading server/database qualifier components from dotted identifier chains on the raw
 /// SQL token stream BEFORE masking, skipping comments like whitespace:
-/// - relation targets (`FROM`/`JOIN`/`STRAIGHT_JOIN`/`INTO`/`UPDATE`/`TABLE`, including through
-///   `,`, `ONLY`, `LATERAL`, and an opening parenthesis of the same table list), type targets
-///   (after `::`, after `AS` inside `CAST`), function calls (`chain(`), and wildcards (`chain.*`)
-///   keep at most `keep_parts` parts (`1` for `table`, `2` for `schema.table`);
+/// - relation targets (`FROM`/`JOIN`/`STRAIGHT_JOIN`/`INTO`/`UPDATE`/`TABLE`, `USING` not followed
+///   by `(`, including through `,`, `ONLY`, `LATERAL`, and an opening parenthesis of the same table
+///   list), type targets (after `::`, after `AS` inside `CAST`), function calls (`chain(`),
+///   wildcards (`chain.*`), and composite field access before one or more `)` followed by `.` keep
+///   at most `keep_parts` parts (`1` for `table`, `2` for `schema.table`);
 /// - plain column references keep at most `keep_parts + 1` parts (`2` for `table.col`, `3` for
 ///   `schema.table.col`);
-/// - chains with an empty part (`db..table`, `db..*`, `db...*`) drop everything up to and
-///   including the empty part regardless of length, then enforce the position cap on any tail;
+/// - dropped leading qualifiers of any length (including empty parts `db..table`, `db..*`) become
+///   ONE `…` placeholder (`….public.orders.id`, `….*`) and pass through idempotently on a second
+///   pass; closed quoted identifiers failing [`is_valid_quoted_identifier_content`] become `…`;
 /// - backstop: returns `None` (withhold expression) on unclosed strings/comments, mode
 ///   disagreement, unclassifiable tokens or dangling dots in a chain, or if a post-strip
-///   verification pass still finds any chain exceeding its cap or any empty part.
+///   verification pass still finds any required edits.
 pub fn strip_expression_db_qualifiers(expr: &str, grammar: &GrammarProfile, keep_parts: usize) -> Option<String> {
     if expr.len() > super::MAX_PLAN_BYTES || expr.as_bytes().contains(&b'\0') {
         return None;
     }
     let keep_parts = keep_parts.max(1);
-    let drop_ranges = compute_qualifier_drop_ranges(expr, grammar, keep_parts)?;
-    if drop_ranges.is_empty() {
+    let cut = find_backslash_divergence_cut(expr, grammar);
+    let truncated = cut < expr.len();
+    let working = &expr[..cut];
+    if truncated && working.is_empty() {
+        return Some("…".to_owned());
+    }
+    let edits = compute_qualifier_edits(working, grammar, keep_parts)?;
+    if edits.is_empty() && !truncated {
         return Some(expr.to_owned());
     }
-    let mut out = String::with_capacity(expr.len());
-    let mut cursor = 0usize;
-    for (start, end) in drop_ranges {
-        if start < cursor || end > expr.len() || start > end {
-            return None;
-        }
-        out.push_str(&expr[cursor..start]);
-        cursor = end;
+    let mut out = apply_qualifier_edits(working, &edits)?;
+    if truncated && !out.ends_with('…') {
+        out.push('…');
     }
-    out.push_str(&expr[cursor..]);
     // Backstop verification: re-scan stripped output and withhold if any chain still exceeds its
-    // cap, retains an empty part, or fails classification across modes.
-    let verify = compute_qualifier_drop_ranges(&out, grammar, keep_parts)?;
+    // cap, retains an empty part, retains an invalid quoted identifier, or fails across modes.
+    let verify = compute_qualifier_edits(&out, grammar, keep_parts)?;
     if !verify.is_empty() {
         return None;
     }
     Some(out)
 }
 
-fn compute_qualifier_drop_ranges(
+fn compute_qualifier_edits(
     expr: &str,
     grammar: &GrammarProfile,
     keep_parts: usize,
-) -> Option<Vec<(usize, usize)>> {
+) -> Option<Vec<(usize, usize, &'static str)>> {
     let modes = grammar.modes;
     if modes.is_empty() {
-        return compute_qualifier_drop_ranges_in_mode(
+        return compute_qualifier_edits_in_mode(
             expr,
             grammar,
             SqlMode {
@@ -1599,9 +1712,9 @@ fn compute_qualifier_drop_ranges(
             keep_parts,
         );
     }
-    let first = compute_qualifier_drop_ranges_in_mode(expr, grammar, modes[0], keep_parts)?;
+    let first = compute_qualifier_edits_in_mode(expr, grammar, modes[0], keep_parts)?;
     for &mode in &modes[1..] {
-        let next = compute_qualifier_drop_ranges_in_mode(expr, grammar, mode, keep_parts)?;
+        let next = compute_qualifier_edits_in_mode(expr, grammar, mode, keep_parts)?;
         if next != first {
             return None;
         }
@@ -1609,12 +1722,12 @@ fn compute_qualifier_drop_ranges(
     Some(first)
 }
 
-fn compute_qualifier_drop_ranges_in_mode(
+fn compute_qualifier_edits_in_mode(
     expr: &str,
     grammar: &GrammarProfile,
     mode: SqlMode,
     keep_parts: usize,
-) -> Option<Vec<(usize, usize)>> {
+) -> Option<Vec<(usize, usize, &'static str)>> {
     const RELATION_MODIFIERS: &[&str] = &[
         "ONLY", "LATERAL", "NATURAL", "LEFT", "RIGHT", "FULL", "INNER", "OUTER", "CROSS", "SEMI", "ANTI", "ANY", "ALL",
         "ASOF", "GLOBAL",
@@ -1628,12 +1741,14 @@ fn compute_qualifier_drop_ranges_in_mode(
     enum RawKind<'a> {
         Word(&'a str),
         QuotedIdent,
+        InvalidQuotedIdent,
         DoubleQuoted,
         NumberNoDot,
         NumberWithDot,
         NumberLeadingDot,
         NumberTrailingDot,
-        MaskedPlaceholder,
+        QuestionPlaceholder,
+        Ellipsis,
         Dot,
         DoubleColon,
         LParen,
@@ -1655,6 +1770,9 @@ fn compute_qualifier_drop_ranges_in_mode(
     enum TokKind<'a> {
         Word(&'a str),
         ChainPart,
+        NumberPart,
+        EllipsisPart,
+        InvalidQuotedIdent,
         Dot,
         DoubleColon,
         LParen,
@@ -1671,6 +1789,86 @@ fn compute_qualifier_drop_ranges_in_mode(
         end: usize,
         kind: TokKind<'a>,
     }
+
+    #[derive(Clone, Copy)]
+    struct ChainItem {
+        start: usize,
+        end: usize,
+        is_ellipsis: bool,
+        is_invalid_quoted: bool,
+        is_number: bool,
+    }
+    impl ChainItem {
+        fn from_tok(tok: Tok<'_>) -> Self {
+            Self {
+                start: tok.start,
+                end: tok.end,
+                is_ellipsis: matches!(tok.kind, TokKind::EllipsisPart),
+                is_invalid_quoted: matches!(tok.kind, TokKind::InvalidQuotedIdent),
+                is_number: matches!(tok.kind, TokKind::NumberPart),
+            }
+        }
+        fn becomes_ellipsis(self, in_dotted_chain: bool) -> bool {
+            self.is_invalid_quoted || (in_dotted_chain && self.is_number)
+        }
+    }
+
+    let emit_chain_edits = |edits: &mut Vec<(usize, usize, &'static str)>,
+                            parts: &[ChainItem],
+                            max_keep: usize,
+                            after_last_empty: Option<usize>,
+                            star_start: Option<usize>,
+                            drop_to_star: Option<usize>| {
+        if let Some(star) = drop_to_star {
+            edits.push((parts[0].start, star, "…."));
+            return;
+        }
+        let in_dotted_chain = parts.len() >= 2 || star_start.is_some();
+        let leading_ellipses = parts.iter().take_while(|p| p.is_ellipsis).count();
+        let base = after_last_empty.unwrap_or(leading_ellipses);
+        let mut keep_from_idx = if parts.len() - base > max_keep { parts.len() - max_keep } else { base };
+        if keep_from_idx > 0 || parts[0].becomes_ellipsis(in_dotted_chain) {
+            while keep_from_idx < parts.len()
+                && (parts[keep_from_idx].is_ellipsis || parts[keep_from_idx].becomes_ellipsis(in_dotted_chain))
+            {
+                keep_from_idx += 1;
+            }
+        }
+
+        if keep_from_idx == parts.len() {
+            if let Some(star) = star_start {
+                let already_canonical = parts.len() == 1
+                    && parts[0].is_ellipsis
+                    && after_last_empty.is_none()
+                    && expr.get(parts[0].start..star) == Some("….");
+                if !already_canonical {
+                    edits.push((parts[0].start, star, "…."));
+                }
+            } else {
+                let already_canonical = parts.len() == 1 && parts[0].is_ellipsis;
+                if !already_canonical {
+                    edits.push((parts[0].start, parts[parts.len() - 1].end, "…"));
+                }
+            }
+            return;
+        }
+
+        if keep_from_idx > 0 {
+            let keep_start = parts[keep_from_idx].start;
+            let already_canonical = keep_from_idx == 1
+                && parts[0].is_ellipsis
+                && after_last_empty.is_none()
+                && expr.get(parts[0].start..keep_start) == Some("….");
+            if !already_canonical {
+                edits.push((parts[0].start, keep_start, "…."));
+            }
+        }
+        for part in &parts[keep_from_idx..] {
+            if part.becomes_ellipsis(in_dotted_chain) {
+                edits.push((part.start, part.end, "…"));
+            }
+        }
+    };
 
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum ParenKind {
@@ -1710,7 +1908,13 @@ fn compute_qualifier_drop_ranges_in_mode(
         }
         let kind = match span {
             RawSpan::Word(w) => RawKind::Word(w),
-            RawSpan::QuotedIdentifier { closed: true, .. } => RawKind::QuotedIdent,
+            RawSpan::QuotedIdentifier { closed: true, .. } => {
+                if grammar.is_valid_quoted_identifier_token(&expr[start..end]) {
+                    RawKind::QuotedIdent
+                } else {
+                    RawKind::InvalidQuotedIdent
+                }
+            }
             RawSpan::StringLiteral { quote: '"', closed: true, .. } => RawKind::DoubleQuoted,
             RawSpan::Number(raw) => {
                 if raw.starts_with('.') {
@@ -1723,7 +1927,8 @@ fn compute_qualifier_drop_ranges_in_mode(
                     RawKind::NumberNoDot
                 }
             }
-            RawSpan::Marker("?") => RawKind::MaskedPlaceholder,
+            RawSpan::Punct("?") | RawSpan::Marker("?") => RawKind::QuestionPlaceholder,
+            RawSpan::Punct("…") => RawKind::Ellipsis,
             RawSpan::Punct("::") => RawKind::DoubleColon,
             RawSpan::Punct("(") => RawKind::LParen,
             RawSpan::Punct(")") => RawKind::RParen,
@@ -1741,10 +1946,10 @@ fn compute_qualifier_drop_ranges_in_mode(
         return None;
     }
 
-    // Resolve dot-bearing numeric spans into `Dot` + `ChainPart` whenever they participate in a
-    // dotted chain (e.g. `prod_db.2026orders.k`, `prod_db..2026orders`, `2026.orders`), while
-    // leaving standalone decimal literals (`SELECT .5`, `THEN 1.5`, `1. FROM t`, `1. + 2`) as
-    // `Other`.
+    // Resolve dot-bearing numeric spans into `Dot` + `NumberPart`/`ChainPart` whenever they
+    // participate in a dotted chain (e.g. `prod_db.2026orders.k`, `prod_db..2026orders`,
+    // `2026.orders`), while leaving standalone decimal literals (`SELECT .5`, `THEN 1.5`,
+    // `1. FROM t`, `1. + 2`) as `Other`. Likewise, `?` and `…` only join chains when adjacent to `.`.
     let is_plain_decimal_tail = |tail: &str| -> bool {
         let bytes = tail.as_bytes();
         let mut idx = 0usize;
@@ -1775,7 +1980,7 @@ fn compute_qualifier_drop_ranges_in_mode(
         let prev_is_dot = tokens.last().is_some_and(|t| matches!(t.kind, TokKind::Dot));
         let prev_part_adjacent_or_comment = tokens.last().is_some_and(|t| {
             let is_non_kw_part = match t.kind {
-                TokKind::ChainPart => true,
+                TokKind::ChainPart | TokKind::NumberPart | TokKind::EllipsisPart | TokKind::InvalidQuotedIdent => true,
                 TokKind::Word(w) => {
                     t.end == rt.start
                         || !(CLAUSE_TERMINATORS.iter().any(|kw| w.eq_ignore_ascii_case(kw))
@@ -1820,12 +2025,14 @@ fn compute_qualifier_drop_ranges_in_mode(
                 t.kind,
                 RawKind::Word(_)
                     | RawKind::QuotedIdent
+                    | RawKind::InvalidQuotedIdent
                     | RawKind::DoubleQuoted
                     | RawKind::NumberNoDot
                     | RawKind::NumberWithDot
                     | RawKind::NumberLeadingDot
                     | RawKind::NumberTrailingDot
-                    | RawKind::MaskedPlaceholder
+                    | RawKind::QuestionPlaceholder
+                    | RawKind::Ellipsis
                     | RawKind::Star
             );
             chain_like
@@ -1833,15 +2040,29 @@ fn compute_qualifier_drop_ranges_in_mode(
         });
         match rt.kind {
             RawKind::Word(w) => tokens.push(Tok { start: rt.start, end: rt.end, kind: TokKind::Word(w) }),
-            RawKind::QuotedIdent | RawKind::DoubleQuoted | RawKind::NumberNoDot | RawKind::MaskedPlaceholder => {
+            RawKind::QuotedIdent | RawKind::DoubleQuoted => {
                 tokens.push(Tok { start: rt.start, end: rt.end, kind: TokKind::ChainPart });
+            }
+            RawKind::InvalidQuotedIdent => {
+                tokens.push(Tok { start: rt.start, end: rt.end, kind: TokKind::InvalidQuotedIdent });
+            }
+            RawKind::NumberNoDot => {
+                tokens.push(Tok { start: rt.start, end: rt.end, kind: TokKind::NumberPart });
+            }
+            RawKind::QuestionPlaceholder => {
+                let kind = if prev_is_dot || next_is_dot { TokKind::ChainPart } else { TokKind::Other };
+                tokens.push(Tok { start: rt.start, end: rt.end, kind });
+            }
+            RawKind::Ellipsis => {
+                let kind = if prev_is_dot || next_is_dot { TokKind::EllipsisPart } else { TokKind::Other };
+                tokens.push(Tok { start: rt.start, end: rt.end, kind });
             }
             RawKind::NumberLeadingDot => {
                 let tail = &expr[rt.start + 1..rt.end];
                 if prev_is_dot || prev_part_adjacent_or_comment || next_is_dot || !is_plain_decimal_tail(tail) {
                     tokens.push(Tok { start: rt.start, end: rt.start + 1, kind: TokKind::Dot });
                     if rt.start + 1 < rt.end {
-                        tokens.push(Tok { start: rt.start + 1, end: rt.end, kind: TokKind::ChainPart });
+                        tokens.push(Tok { start: rt.start + 1, end: rt.end, kind: TokKind::NumberPart });
                     }
                 } else {
                     tokens.push(Tok { start: rt.start, end: rt.end, kind: TokKind::Other });
@@ -1850,7 +2071,7 @@ fn compute_qualifier_drop_ranges_in_mode(
             RawKind::NumberTrailingDot => {
                 if prev_is_dot || next_is_dot || next_adjacent_chain_or_star {
                     if rt.start < rt.end - 1 {
-                        tokens.push(Tok { start: rt.start, end: rt.end - 1, kind: TokKind::ChainPart });
+                        tokens.push(Tok { start: rt.start, end: rt.end - 1, kind: TokKind::NumberPart });
                     }
                     tokens.push(Tok { start: rt.end - 1, end: rt.end, kind: TokKind::Dot });
                 } else {
@@ -1865,13 +2086,14 @@ fn compute_qualifier_drop_ranges_in_mode(
                     .get(dot_off + 1)
                     .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_');
                 if prev_is_dot || next_is_dot || after_dot_starts_ident {
-                    tokens.push(Tok { start: rt.start, end: rt.start + dot_off, kind: TokKind::ChainPart });
+                    tokens.push(Tok { start: rt.start, end: rt.start + dot_off, kind: TokKind::NumberPart });
                     tokens.push(Tok {
                         start: rt.start + dot_off,
                         end: rt.start + dot_off + 1,
                         kind: TokKind::Dot,
                     });
-                    tokens.push(Tok { start: rt.start + dot_off + 1, end: rt.end, kind: TokKind::ChainPart });
+                    let tail_kind = if after_dot_starts_ident { TokKind::ChainPart } else { TokKind::NumberPart };
+                    tokens.push(Tok { start: rt.start + dot_off + 1, end: rt.end, kind: tail_kind });
                 } else {
                     tokens.push(Tok { start: rt.start, end: rt.end, kind: TokKind::Other });
                 }
@@ -1888,10 +2110,21 @@ fn compute_qualifier_drop_ranges_in_mode(
         }
     }
 
+    let is_chain_tok = |kind: TokKind<'_>| {
+        matches!(
+            kind,
+            TokKind::Word(_)
+                | TokKind::ChainPart
+                | TokKind::NumberPart
+                | TokKind::EllipsisPart
+                | TokKind::InvalidQuotedIdent
+        )
+    };
+
     let mut stack = vec![ParenFrame { kind: ParenKind::Normal, in_from_clause: false, expect_relation: false }];
     let mut expect_cast_lparen = false;
     let mut expect_type = false;
-    let mut drop_ranges: Vec<(usize, usize)> = Vec::new();
+    let mut edits: Vec<(usize, usize, &'static str)> = Vec::new();
     let mut i = 0usize;
 
     while i < tokens.len() {
@@ -1920,10 +2153,10 @@ fn compute_qualifier_drop_ranges_in_mode(
                     dots += 1;
                     k += 1;
                 }
-                if dots != 1 || k >= tokens.len() || !matches!(tokens[k].kind, TokKind::Word(_) | TokKind::ChainPart) {
+                if dots != 1 || k >= tokens.len() || !is_chain_tok(tokens[k].kind) {
                     return None;
                 }
-                let mut parts: Vec<(usize, usize)> = vec![(tokens[k].start, tokens[k].end)];
+                let mut parts: Vec<ChainItem> = vec![ChainItem::from_tok(tokens[k])];
                 k += 1;
                 while k < tokens.len() && matches!(tokens[k].kind, TokKind::Dot) {
                     let mut mid_dots = 0usize;
@@ -1931,16 +2164,13 @@ fn compute_qualifier_drop_ranges_in_mode(
                         mid_dots += 1;
                         k += 1;
                     }
-                    if mid_dots != 1 || k >= tokens.len() || !matches!(tokens[k].kind, TokKind::Word(_) | TokKind::ChainPart) {
+                    if mid_dots != 1 || k >= tokens.len() || !is_chain_tok(tokens[k].kind) {
                         return None;
                     }
-                    parts.push((tokens[k].start, tokens[k].end));
+                    parts.push(ChainItem::from_tok(tokens[k]));
                     k += 1;
                 }
-                if parts.len() > keep_parts {
-                    let keep_from = parts[parts.len() - keep_parts].0;
-                    drop_ranges.push((parts[0].0, keep_from));
-                }
+                emit_chain_edits(&mut edits, &parts, keep_parts, None, None, None);
                 stack.last_mut().expect("non-empty stack").expect_relation = false;
                 expect_cast_lparen = false;
                 expect_type = false;
@@ -1990,8 +2220,22 @@ fn compute_qualifier_drop_ranges_in_mode(
                     i += 1;
                     continue;
                 }
-                if w.eq_ignore_ascii_case("ON") || w.eq_ignore_ascii_case("USING") {
+                if w.eq_ignore_ascii_case("ON") {
                     frame.expect_relation = false;
+                    expect_type = false;
+                    expect_cast_lparen = false;
+                    i += 1;
+                    continue;
+                }
+                if w.eq_ignore_ascii_case("USING") {
+                    // `USING (` is a join column list; `USING` followed by anything else is a
+                    // relation position (`DELETE ... USING rel`, `MERGE ... USING rel`) (R46b-M1).
+                    if tokens.get(i + 1).is_some_and(|t| matches!(t.kind, TokKind::LParen)) {
+                        frame.expect_relation = false;
+                    } else {
+                        frame.in_from_clause = true;
+                        frame.expect_relation = true;
+                    }
                     expect_type = false;
                     expect_cast_lparen = false;
                     i += 1;
@@ -2011,10 +2255,14 @@ fn compute_qualifier_drop_ranges_in_mode(
                 expect_cast_lparen = false;
                 i += 1;
             }
-            TokKind::Word(_) | TokKind::ChainPart => {
-                let mut parts: Vec<(usize, usize)> = vec![(tok.start, tok.end)];
+            TokKind::Word(_)
+            | TokKind::ChainPart
+            | TokKind::NumberPart
+            | TokKind::EllipsisPart
+            | TokKind::InvalidQuotedIdent => {
+                let mut parts: Vec<ChainItem> = vec![ChainItem::from_tok(tok)];
                 let mut after_last_empty: Option<usize> = None;
-                let mut next_is_dot_star = false;
+                let mut star_start: Option<usize> = None;
                 let mut drop_to_star: Option<usize> = None;
                 let mut k = i + 1;
                 while k < tokens.len() && matches!(tokens[k].kind, TokKind::Dot) {
@@ -2023,17 +2271,17 @@ fn compute_qualifier_drop_ranges_in_mode(
                         dots += 1;
                         k += 1;
                     }
-                    if k < tokens.len() && matches!(tokens[k].kind, TokKind::Word(_) | TokKind::ChainPart) {
+                    if k < tokens.len() && is_chain_tok(tokens[k].kind) {
                         if dots > 1 {
                             after_last_empty = Some(parts.len());
                         }
-                        parts.push((tokens[k].start, tokens[k].end));
+                        parts.push(ChainItem::from_tok(tokens[k]));
                         k += 1;
                     } else if k < tokens.len() && matches!(tokens[k].kind, TokKind::Star) {
                         if dots > 1 {
                             drop_to_star = Some(tokens[k].start);
                         } else {
-                            next_is_dot_star = true;
+                            star_start = Some(tokens[k].start);
                         }
                         k += 1;
                         break;
@@ -2042,15 +2290,20 @@ fn compute_qualifier_drop_ranges_in_mode(
                         return None;
                     }
                 }
-                let next_is_lparen = !next_is_dot_star
+                let next_is_lparen = star_start.is_none()
                     && drop_to_star.is_none()
                     && k < tokens.len()
                     && matches!(tokens[k].kind, TokKind::LParen);
-                let next_is_rparen_dot = !next_is_dot_star
+                // Any number of closing parens immediately before `.` is composite field access (R46b-M2 item 3).
+                let next_is_rparen_dot = star_start.is_none()
                     && drop_to_star.is_none()
-                    && k + 1 < tokens.len()
-                    && matches!(tokens[k].kind, TokKind::RParen)
-                    && matches!(tokens[k + 1].kind, TokKind::Dot);
+                    && {
+                        let mut m = k;
+                        while m < tokens.len() && matches!(tokens[m].kind, TokKind::RParen) {
+                            m += 1;
+                        }
+                        m > k && m < tokens.len() && matches!(tokens[m].kind, TokKind::Dot)
+                    };
                 let frame = stack.last_mut().expect("non-empty stack");
                 let in_relation_pos = frame.expect_relation;
                 let in_type_pos = expect_type;
@@ -2058,25 +2311,17 @@ fn compute_qualifier_drop_ranges_in_mode(
                 expect_type = false;
                 expect_cast_lparen = false;
 
-                if let Some(star_start) = drop_to_star {
-                    drop_ranges.push((parts[0].0, star_start));
+                let max_keep = if in_relation_pos
+                    || in_type_pos
+                    || next_is_lparen
+                    || star_start.is_some()
+                    || next_is_rparen_dot
+                {
+                    keep_parts
                 } else {
-                    let max_keep = if in_relation_pos
-                        || in_type_pos
-                        || next_is_lparen
-                        || next_is_dot_star
-                        || next_is_rparen_dot
-                    {
-                        keep_parts
-                    } else {
-                        keep_parts + 1
-                    };
-                    let base = after_last_empty.unwrap_or(0);
-                    let keep_from_idx = if parts.len() - base > max_keep { parts.len() - max_keep } else { base };
-                    if keep_from_idx > 0 {
-                        drop_ranges.push((parts[0].0, parts[keep_from_idx].0));
-                    }
-                }
+                    keep_parts + 1
+                };
+                emit_chain_edits(&mut edits, &parts, max_keep, after_last_empty, star_start, drop_to_star);
                 i = k;
             }
             TokKind::DoubleColon => {
@@ -2134,7 +2379,7 @@ fn compute_qualifier_drop_ranges_in_mode(
         }
     }
 
-    Some(drop_ranges)
+    Some(edits)
 }
 
 fn expression_contains_disallowed_colon(expr: &str, grammar: &GrammarProfile) -> bool {
@@ -2292,14 +2537,19 @@ fn is_declared_synthetic_target(token: &str, patterns: &[&str]) -> bool {
 }
 
 fn redact_operator_line_with_figures(line: &str, grammar: &GrammarProfile, vocab: &PlanVocab<'_>) -> Option<String> {
-    if let Some(at) = find_trailing_figures(line, grammar, vocab.trailing_metric_keys) {
+    let rendered = if let Some(at) = find_trailing_figures(line, grammar, vocab.trailing_metric_keys) {
         let prefix = &line[..at];
         let trimmed_prefix = prefix.trim_end();
         let gap = &prefix[trimmed_prefix.len()..];
         let redacted = redact_operator_line(trimmed_prefix, grammar, vocab)?;
-        return Some(format!("{redacted}{gap}{}", &line[at..]));
+        format!("{redacted}{gap}{}", &line[at..])
+    } else {
+        redact_operator_line(line, grammar, vocab)?
+    };
+    if rendered.chars().any(|c| matches!(c, '\0' | '\x0b' | '\x0c' | '\u{0085}' | '\u{2028}' | '\u{2029}')) {
+        return None;
     }
-    redact_operator_line(line, grammar, vocab)
+    Some(rendered)
 }
 
 /// Strictly parse and redact an EXPLAIN text operator line under the engine's declared closed

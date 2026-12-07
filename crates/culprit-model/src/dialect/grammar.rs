@@ -409,6 +409,49 @@ impl GrammarProfile {
         }
     }
 
+    /// Decode one closed quoted identifier token (`"..."`, `` `...` ``, or `[...]`) under this
+    /// grammar's escaping rules and return `true` iff its decoded body satisfies
+    /// [`is_valid_quoted_identifier_content`]. Rejects oversized tokens without allocating.
+    pub fn is_valid_quoted_identifier_token(&self, token: &str) -> bool {
+        let Some((open, close, backslash_escapes)) = (match token.as_bytes().first() {
+            Some(b'"') => Some(('"', '"', self.double_quoted_identifier_backslash_escapes)),
+            Some(b'`') if self.accept_backtick_identifiers => {
+                Some(('`', '`', self.backtick_identifier_backslash_escapes))
+            }
+            Some(b'[') if self.accept_bracket_identifiers => Some(('[', ']', false)),
+            _ => None,
+        }) else {
+            return false;
+        };
+        let Some(body) = token.strip_prefix(open).and_then(|s| s.strip_suffix(close)) else {
+            return false;
+        };
+        if body.is_empty() || body.len() > MAX_IDENTIFIER_COMPONENT_BYTES * 2 {
+            return false;
+        }
+        let mut decoded = String::with_capacity(body.len());
+        let mut chars = body.chars();
+        while let Some(c) = chars.next() {
+            if backslash_escapes && c == '\\' {
+                let Some(escaped) = chars.next() else {
+                    return false;
+                };
+                decoded.push(escaped);
+            } else if c == close {
+                if chars.next() != Some(close) {
+                    return false;
+                }
+                decoded.push(close);
+            } else {
+                decoded.push(c);
+            }
+            if decoded.len() > MAX_IDENTIFIER_COMPONENT_BYTES {
+                return false;
+            }
+        }
+        is_valid_quoted_identifier_content(&decoded)
+    }
+
     pub fn folds_bare_predicate_identifiers(&self, qualified: bool) -> bool {
         match self.predicate_case {
             PredicateCase::Preserve => false,
@@ -456,6 +499,54 @@ impl GrammarProfile {
             _ => format!("'{quoted}'"),
         })
     }
+}
+
+/// Maximum byte length of a single delimited or bare SQL identifier component across plan and
+/// SQL scanner acceptance.
+pub const MAX_IDENTIFIER_COMPONENT_BYTES: usize = 128;
+
+/// True iff `c` is a Unicode Format (`Cf`) character (BiDi overrides/isolates, zero-width
+/// spaces/joiners, soft hyphen, BOM, tag characters, etc.).
+pub fn is_unicode_format_char(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x00AD
+            | 0x0600..=0x0605
+            | 0x061C
+            | 0x06DD
+            | 0x070F
+            | 0x0890..=0x0891
+            | 0x08E2
+            | 0x180E
+            | 0x200B..=0x200F
+            | 0x202A..=0x202E
+            | 0x2060..=0x206F
+            | 0xFEFF
+            | 0xFFF9..=0xFFFB
+            | 0x110BD
+            | 0x110CD
+            | 0x13430..=0x1343F
+            | 0x1BCA0..=0x1BCA3
+            | 0x1D173..=0x1D17A
+            | 0xE0001
+            | 0xE0020..=0xE007F
+    )
+}
+
+/// True iff `c` is forbidden inside any accepted SQL identifier component: Unicode control (`Cc`),
+/// format (`Cf`), or line/paragraph separators (`Zl`/`Zp`: U+2028, U+2029).
+pub fn is_forbidden_identifier_char(c: char) -> bool {
+    c.is_control() || is_unicode_format_char(c) || matches!(c, '\u{2028}' | '\u{2029}')
+}
+
+/// Shared Class-1 acceptance predicate for the decoded content of a delimited SQL identifier
+/// component (and single-part plan identifier): non-empty, at most
+/// [`MAX_IDENTIFIER_COMPONENT_BYTES`] bytes, and free of Unicode `Cc`, `Cf`, `U+2028`, and
+/// `U+2029` characters.
+pub fn is_valid_quoted_identifier_content(raw: &str) -> bool {
+    !raw.is_empty()
+        && raw.len() <= MAX_IDENTIFIER_COMPONENT_BYTES
+        && !raw.chars().any(is_forbidden_identifier_char)
 }
 
 fn is_unsigned_decimal(value: &str) -> bool {

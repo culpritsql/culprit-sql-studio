@@ -256,11 +256,10 @@ fn node_name(name: &str, map: &mut Map<String, Value>) {
                     && let Some((schema, name)) = relation_parts(qualified)
                     && alias.is_none_or(valid_component)
                 {
-                    let func = match schema {
-                        Some(schema) => format!("{schema}.{name}"),
-                        None => name,
-                    };
-                    map.insert("Function Name".into(), json!(func));
+                    if let Some(schema) = schema {
+                        map.insert("Schema".into(), json!(schema));
+                    }
+                    map.insert("Function Name".into(), json!(name));
                     if let Some(alias) = alias {
                         map.insert("Alias".into(), json!(unquote(alias)));
                     }

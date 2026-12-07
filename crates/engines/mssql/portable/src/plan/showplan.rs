@@ -971,11 +971,13 @@ fn redact_attr_value(element: &str, attr: &str, decoded: &str, grammar: &Grammar
 fn is_valid_showplan_ident(decoded: &str, grammar: &GrammarProfile) -> bool {
     // A single bracket- or double-quoted Showplan attribute (`[s.on]`, `[PK]]_Orders]`, `[x"y]`) is
     // a Class-1 delimited component decided by the shared `is_valid_decoded_plan_ident` rule.
+    // Check the component upper bound before allocating the unescaped buffer (R47a-L1).
     if let Some((open, close)) = match decoded.as_bytes().first() {
         Some(b'[') => Some(('[', ']')),
         Some(b'"') => Some(('"', '"')),
         _ => None,
     } && let Some(body) = decoded.strip_prefix(open).and_then(|s| s.strip_suffix(close))
+        && body.len() <= culprit_model::dialect::MAX_IDENTIFIER_COMPONENT_BYTES * 2
     {
         let mut chars = body.chars();
         let mut unescaped = String::with_capacity(body.len());
