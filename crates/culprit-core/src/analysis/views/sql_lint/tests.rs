@@ -2509,6 +2509,54 @@ fn postgres_array_boundaries_cannot_supply_editable_statements() {
 }
 
 #[test]
+fn ambiguous_double_quotes_refuse_edits_on_sql_server_and_mysql() {
+    let lint_in = |snapshot: &Snapshot, sql: &str| {
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        crate::analysis::lint_sql_in(
+            snapshot,
+            sql,
+            crate::EngineAccess::admitted(owner),
+            crate::CheckEngines::Admitted(&roster).plans(),
+        )
+        .unwrap()
+    };
+    let apply_in = |snapshot: &Snapshot, sql: &str| {
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        crate::analysis::apply_sql_fixes_in(
+            snapshot,
+            sql,
+            crate::EngineAccess::admitted(owner),
+            crate::CheckEngines::Admitted(&roster).plans(),
+        )
+        .unwrap()
+    };
+
+    let main_orders = lint_target_snapshot("main", "orders");
+    let mut mysql = main_orders.clone();
+    mysql.server.engine = crate::engine_ids::MYSQL;
+    let mut mssql: Snapshot = serde_json::from_str(include_str!("../../../../../../fixtures/mssql-demo.json")).unwrap();
+    mssql.tables = main_orders.tables.clone();
+
+    for snapshot in [&mssql, &mysql] {
+        for sql in [
+            r#"CREATE INDEX "idx" ON "orders" (id);"#,
+            r#"ALTER TABLE "orders" ADD FOREIGN KEY ("ParentId") REFERENCES "parent" ("id");"#,
+            r#"SELECT "orders" FROM t; CREATE INDEX idx ON orders (id);"#,
+        ] {
+            let findings = lint_in(snapshot, sql);
+            assert!(
+                findings.iter().all(|finding| finding.fix.as_ref().is_none_or(|fix| fix.sql.is_none())),
+                "{:?}: double-quoted ambiguity must refuse fix SQL for {sql}, got {findings:?}",
+                snapshot.server.engine
+            );
+            assert_eq!(apply_in(snapshot, sql), (sql.into(), 0), "{:?}: {sql}", snapshot.server.engine);
+        }
+    }
+}
+
+#[test]
 fn core_boundaries_allow_edits_for_ordinary_scripts() {
     let postgres = lint_target_snapshot("main", "orders");
     let mut yugabyte = postgres.clone();
