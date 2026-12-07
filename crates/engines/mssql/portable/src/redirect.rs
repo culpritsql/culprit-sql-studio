@@ -227,4 +227,56 @@ mod tests {
             RedirectDecision::InvalidTarget
         );
     }
+
+    #[test]
+    fn redirect_refuses_forbidden_addresses_and_trailing_dots_even_with_readonly_intent() {
+        for forbidden in [
+            "169.254.169.254",
+            "127.0.0.1",
+            "127.0.0.2",
+            "0.0.0.0",
+            "::1",
+            "[::1]",
+            "::",
+            "[::]",
+            "fe80::1",
+            "[fe80::1]",
+            "::ffff:169.254.169.254",
+            "[::ffff:127.0.0.1]",
+            "::127.0.0.1",
+            "::169.254.169.254",
+            "::0.0.0.0",
+            "localhost",
+            "LOCALHOST",
+            "sub.localhost",
+            "localhost.",
+            "127.1",
+            "2130706433",
+            "0x7f000001",
+            "0177.0.0.1",
+            "sql02.corp.local.",
+            "worker.database.windows.net.",
+        ] {
+            assert_eq!(
+                evaluate_redirect("sql01.corp.local", forbidden, 1433, &[("applicationIntent", "ReadOnly")]),
+                RedirectDecision::InvalidTarget,
+                "on-prem ReadOnly redirect must refuse {forbidden}"
+            );
+        }
+        assert_eq!(
+            evaluate_redirect(
+                "shop.database.windows.net",
+                "worker.database.windows.net.",
+                11001,
+                &[("applicationIntent", "ReadOnly")],
+            ),
+            RedirectDecision::InvalidTarget,
+            "trailing dot must be refused on cloud redirect too"
+        );
+        // Non-forbidden bracketed IPv6 on ReadOnly on-prem is syntactically valid and allowed.
+        assert_eq!(
+            evaluate_redirect("sql01.corp.local", "[2001:db8::1]", 1433, &[("applicationIntent", "ReadOnly")]),
+            RedirectDecision::Allowed
+        );
+    }
 }

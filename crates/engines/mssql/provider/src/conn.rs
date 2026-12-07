@@ -1323,4 +1323,96 @@ mod tests {
         assert_eq!(seen[1].1, format!("{expected_onprem_cfg:?}"));
         assert!(seen[1].1.contains("bypass: false"), "{}", seen[1].1);
     }
+
+    #[tokio::test]
+    async fn direct_readonly_redirects_refuse_forbidden_addresses_and_normalize_target_host() {
+        use std::collections::VecDeque;
+
+        let mut onprem_ro = spec();
+        onprem_ro.host = "sql01.corp.local".into();
+        onprem_ro.options.insert("applicationIntent".into(), "ReadOnly".into());
+        onprem_ro.options.insert("encrypt".into(), "strict".into());
+        onprem_ro.options.insert("hostNameInCertificate".into(), "sql01.corp.local".into());
+        let (cfg, _, policy) = build_config_in(&onprem_ro, standalone_owner()).unwrap();
+        assert!(policy.read_only_intent);
+        assert!(policy.explicit_hostname_in_cert);
+
+        // R44a-H1 & R44a-M1: every forbidden address and trailing-dot hostname is refused on the direct path
+        // without dialing a second time and without echoing server-supplied host text.
+        for forbidden in [
+            "169.254.169.254",
+            "127.0.0.1",
+            "0.0.0.0",
+            "::1",
+            "[::1]",
+            "fe80::1",
+            "::ffff:169.254.169.254",
+            "::127.0.0.1",
+            "localhost",
+            "sub.localhost",
+            "localhost.",
+            "127.1",
+            "2130706433",
+            "0x7f000001",
+            "0177.0.0.1",
+            "sql02.corp.local.",
+        ] {
+            let mut seen = Vec::new();
+            let mut replies: VecDeque<tiberius::Result<&str>> = VecDeque::from([
+                Err(tiberius::error::Error::Routing { host: forbidden.into(), port: 1434 }),
+            ]);
+            let mut state = (&mut seen, &mut replies);
+            let err = connect_with_one_redirect(
+                &cfg,
+                None,
+                policy,
+                None,
+                None,
+                &mut state,
+                |cfg, _, (seen, replies)| {
+                    seen.push(cfg.get_addr());
+                    let reply = replies.pop_front().expect("forbidden redirect must never dial");
+                    Box::pin(async move { Ok(reply) })
+                },
+            )
+            .await
+            .err()
+            .unwrap_or_else(|| panic!("direct ReadOnly redirect to {forbidden} must be refused"));
+            assert_eq!(seen.len(), 1, "{forbidden}: must refuse before second dial");
+            assert_eq!(err.message, t!("provider.mssql.connect.redirect_invalid_target"), "{forbidden}");
+            assert!(!err.message.contains(forbidden), "{forbidden}: leaked in message");
+            assert!(!format!("{err:?}").contains(forbidden), "{forbidden}: leaked in debug");
+        }
+
+        // R44a-M1: bracketed non-forbidden IPv6 target is normalized (brackets stripped) before driver/cert config.
+        let mut expected_ipv6 = onprem_ro.copy_with_credentials();
+        expected_ipv6.host = "2001:db8::1".into();
+        expected_ipv6.port = Some(1434);
+        expected_ipv6.options.insert("hostNameInCertificate".into(), "2001:db8::1".into());
+        let (expected_ipv6_cfg, _, _) = build_config_in(&expected_ipv6, standalone_owner()).unwrap();
+        let mut seen = Vec::new();
+        let mut replies: VecDeque<tiberius::Result<&str>> = VecDeque::from([
+            Err(tiberius::error::Error::Routing { host: "[2001:db8::1]".into(), port: 1434 }),
+            Ok("ipv6-ro-connected"),
+        ]);
+        let mut state = (&mut seen, &mut replies);
+        let (connected, _) = connect_with_one_redirect(
+            &cfg,
+            None,
+            policy,
+            None,
+            None,
+            &mut state,
+            |cfg, _, (seen, replies)| {
+                seen.push((cfg.get_addr(), format!("{cfg:?}")));
+                let reply = replies.pop_front().expect("unexpected extra dial");
+                Box::pin(async move { Ok(reply) })
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(connected, "ipv6-ro-connected");
+        assert_eq!(seen.len(), 2);
+        assert_eq!(seen[1].1, format!("{expected_ipv6_cfg:?}"));
+    }
 }
