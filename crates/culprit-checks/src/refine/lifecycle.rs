@@ -12,9 +12,9 @@ use culprit_model::workload::QueryStat;
 use culprit_model::{Fix, Severity, format, t};
 
 use super::{
-    MAX_REFINE_SQL_BYTES, PortableFacts, RefinableFinding, RefineContext, RefinePlan, RefineSnapshot, RefineTable,
-    about_queries, admitted_query_plan, creates_something_for, last_ran_by_first_scan, query_quiet, query_stopped,
-    query_successor_in, ran_once, table_gone, write_targets_portable,
+    MAX_REFINE_SQL_BYTES, PortableFacts, RefinableFinding, RefineContext, RefineLimitation, RefinePlan, RefineSnapshot,
+    RefineTable, TableCatalogIndex, WriteSuccessorIndex, about_queries, admitted_query_plan, last_ran_by_first_scan,
+    query_quiet, query_stopped, ran_once, try_creates_something_for, try_table_gone_indexed, write_targets_portable,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,8 +109,22 @@ pub fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
     cx: &RefineContext<'_, F, P, C, V, W, T, Tb>,
     findings: &[F],
 ) -> Vec<Decision> {
+    decide_with_limitations(policy, cx, findings).0
+}
+
+pub fn decide_with_limitations<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
+    policy: Policy,
+    cx: &RefineContext<'_, F, P, C, V, W, T, Tb>,
+    findings: &[F],
+) -> (Vec<Decision>, Vec<(usize, RefineLimitation)>) {
     let s = &cx.snapshot;
+    let grammar = cx.profile.grammar();
+    let table_index =
+        matches!(policy, Policy::Gone | Policy::Stopped | Policy::Creation).then(|| TableCatalogIndex::build(s.tables));
+    let successor_index = matches!(policy, Policy::Stopped | Policy::Creation)
+        .then(|| WriteSuccessorIndex::build(s, cx.profile, cx.plans, cx.host.is_monitoring_text));
     let mut decisions = Vec::new();
+    let mut limitations = Vec::new();
     let mut push = |at: usize, change, tables| {
         decisions.push(Decision {
             at,
@@ -148,10 +162,23 @@ pub fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
                     && let Some((seconds, last)) = silences.into_iter().min_by(|a, b| a.0.total_cmp(&b.0))
                 {
                     let by_first_scan = last_ran_by_first_scan(w, &last);
-                    let successor = one
-                        .then(|| query_successor_in(s, queries[0], cx.profile, cx.plans, cx.host.is_monitoring_text))
-                        .flatten()
-                        .map(|q| q.id.clone());
+                    let successor = if one {
+                        match successor_index.as_ref().expect("built for Stopped").find_for(
+                            s,
+                            table_index.as_ref().expect("built for Stopped"),
+                            queries[0],
+                            grammar,
+                            cx.plans,
+                        ) {
+                            Ok(found) => found.map(|q| q.id.clone()),
+                            Err(limitation) => {
+                                limitations.push((at, limitation));
+                                None
+                            }
+                        }
+                    } else {
+                        None
+                    };
                     push(at, Change::Stopped { seconds, last, one, by_first_scan, successor }, Vec::new());
                 } else {
                     let quiet: Vec<_> =
@@ -171,10 +198,13 @@ pub fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
             }
             Policy::Gone if about_queries(f_entry) => {
                 let Some(statements) = known_queries(s, f_entry) else { continue };
-                if statements.iter().any(|q| q.text.len() > MAX_REFINE_SQL_BYTES) {
+                if let Some(oversized) = statements.iter().find(|q| q.text.len() > MAX_REFINE_SQL_BYTES) {
+                    limitations.push((
+                        at,
+                        RefineLimitation::SqlTooLarge { bytes: oversized.text.len(), max_bytes: MAX_REFINE_SQL_BYTES },
+                    ));
                     continue;
                 }
-                let grammar = cx.profile.grammar();
                 let tables: BTreeSet<String> = statements
                     .iter()
                     .flat_map(|q| {
@@ -186,20 +216,52 @@ pub fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
                         plan.into_iter().flat_map(|p| p.nodes()).filter_map(|n| n.object.clone()).collect()
                     })
                     .collect();
-                if !tables.is_empty() && tables.iter().all(|t| table_gone(s, t, grammar, &statements)) {
+                let mut all_gone = !tables.is_empty();
+                let ti = table_index.as_ref().expect("built for Gone");
+                for t in &tables {
+                    match try_table_gone_indexed(s, ti, t, grammar, &statements) {
+                        Ok(true) => {}
+                        Ok(false) => {
+                            all_gone = false;
+                            break;
+                        }
+                        Err(limitation) => {
+                            limitations.push((at, limitation));
+                            all_gone = false;
+                            break;
+                        }
+                    }
+                }
+                if all_gone {
                     push(at, Change::Gone, tables.into_iter().collect());
                 }
             }
-            Policy::Creation if f.inactive && s.workload.is_some() => {
-                if creates_something_for(f_entry, cx.profile.grammar()) {
+            Policy::Creation if f.inactive && s.workload.is_some() => match try_creates_something_for(f_entry, grammar)
+            {
+                Ok(true) => {
                     let q = known_queries(s, f_entry).unwrap_or_default();
-                    let successor = (q.len() == 1)
-                        .then(|| query_successor_in(s, q[0], cx.profile, cx.plans, cx.host.is_monitoring_text))
-                        .flatten()
-                        .map(|q| q.id.clone());
+                    let successor = if q.len() == 1 {
+                        match successor_index.as_ref().expect("built for Creation").find_for(
+                            s,
+                            table_index.as_ref().expect("built for Creation"),
+                            q[0],
+                            grammar,
+                            cx.plans,
+                        ) {
+                            Ok(found) => found.map(|q| q.id.clone()),
+                            Err(limitation) => {
+                                limitations.push((at, limitation));
+                                None
+                            }
+                        }
+                    } else {
+                        None
+                    };
                     push(at, Change::Creation { one: f.queries.len() <= 1, successor }, Vec::new());
                 }
-            }
+                Ok(false) => {}
+                Err(limitation) => limitations.push((at, limitation)),
+            },
             Policy::Verification if f.inactive => push(at, Change::Verification, Vec::new()),
             Policy::IndexWork if !f.inactive => {
                 let f_facts = f_entry.facts();
@@ -220,9 +282,17 @@ pub fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
                 let creates_idx = match f_facts.fix_kind {
                     Some(FixActionKind::CreateIndex) => true,
                     Some(_) => false,
-                    None => f.fix.as_ref().and_then(|fix| fix.sql.as_deref()).is_some_and(|sql| {
-                        sql.len() <= MAX_REFINE_SQL_BYTES && creates_index_for_grammar(sql, cx.profile.grammar())
-                    }),
+                    None => match f.fix.as_ref().and_then(|fix| fix.sql.as_deref()) {
+                        Some(sql) if sql.len() > MAX_REFINE_SQL_BYTES => {
+                            limitations.push((
+                                at,
+                                RefineLimitation::SqlTooLarge { bytes: sql.len(), max_bytes: MAX_REFINE_SQL_BYTES },
+                            ));
+                            false
+                        }
+                        Some(sql) => creates_index_for_grammar(sql, grammar),
+                        None => false,
+                    },
                 };
                 if creates_idx && !has_measured_index_work(s, f_entry) {
                     push(at, Change::IndexWork, Vec::new());
@@ -231,7 +301,7 @@ pub fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
             _ => {}
         }
     }
-    decisions
+    (decisions, limitations)
 }
 
 pub fn apply<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
@@ -239,7 +309,15 @@ pub fn apply<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
     cx: &RefineContext<'_, F, P, C, V, W, T, Tb>,
     findings: &mut [F],
 ) -> Vec<RefinementDecision> {
-    let decisions = decide(policy, cx, findings);
+    apply_with_limitations(policy, cx, findings).0
+}
+
+pub fn apply_with_limitations<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
+    policy: Policy,
+    cx: &RefineContext<'_, F, P, C, V, W, T, Tb>,
+    findings: &mut [F],
+) -> (Vec<RefinementDecision>, Vec<(usize, RefineLimitation)>) {
+    let (decisions, limitations) = decide_with_limitations(policy, cx, findings);
     let trace = decisions.iter().map(|d| d.record(policy, &findings[d.at])).collect();
     // All policy state is settled before rendering. Prose never chooses whether a finding is current or actionable.
     for decision in &decisions {
@@ -248,7 +326,7 @@ pub fn apply<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
     for decision in &decisions {
         decision.render(cx, &mut findings[decision.at]);
     }
-    trace
+    (trace, limitations)
 }
 
 impl Decision {
