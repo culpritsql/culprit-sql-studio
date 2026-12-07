@@ -1063,6 +1063,20 @@ mod tests {
             implicit_statement_boundary: None,
             #[cfg(feature = "native-profile")]
             maintenance: None,
+            redact_template_leads: &[],
+            redact_ddl_modifiers: &[],
+            redact_parameter_header: false,
+            redact_explain_forms: &[],
+            redact_explain_paren_options: &[],
+            redact_known_non_template_leads: &[],
+            redact_batch_terminator: None,
+            redact_implicit_boundary_words: &[],
+            redact_implicit_boundary_exceptions: &[],
+            redact_cut_clauses: &[],
+            redact_external_relation_functions: &[],
+            redact_parameter_markers: &[],
+            two_part_relation_leads_with_database: false,
+            redact_two_part_builtin_qualifiers: &[],
         }
     }
 

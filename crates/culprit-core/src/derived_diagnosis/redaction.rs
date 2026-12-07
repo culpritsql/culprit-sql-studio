@@ -3,7 +3,7 @@
 use super::{DefinitionPayload, DerivedChange, DerivedFinding, DerivedIncident};
 use crate::{
     dialect::GrammarProfile,
-    redact::{redact_finding_for_grammar, redact_prose_for_grammar},
+    redact::{ProseSource, redact_finding_for_grammar, redact_prose_for_grammar},
 };
 
 fn sql(payload: &mut DefinitionPayload, grammar: &GrammarProfile) {
@@ -11,8 +11,8 @@ fn sql(payload: &mut DefinitionPayload, grammar: &GrammarProfile) {
         *payload = DefinitionPayload::sql_with_grammar(text, grammar);
     }
 }
-fn words(value: &mut String, grammar: &GrammarProfile) {
-    *value = redact_prose_for_grammar(value, grammar);
+fn words(value: &mut String, grammar: &GrammarProfile, source: ProseSource) {
+    *value = redact_prose_for_grammar(value, grammar, source);
 }
 impl DerivedIncident {
     pub fn redact_for_grammar(&mut self, grammar: &GrammarProfile) {
@@ -24,17 +24,17 @@ impl DerivedIncident {
             &mut self.entry.phase,
             &mut self.entry.next_step,
         ] {
-            words(value, grammar);
+            words(value, grammar, ProseSource::Product);
         }
         if let Some(value) = &mut self.mechanism {
-            words(value, grammar);
+            words(value, grammar, ProseSource::Product);
         }
         for evidence in &mut self.entry.evidence {
-            words(&mut evidence.label, grammar);
-            words(&mut evidence.availability, grammar);
+            words(&mut evidence.label, grammar, ProseSource::Product);
+            words(&mut evidence.availability, grammar, ProseSource::Product);
         }
         for value in &mut self.entry.reasons {
-            words(value, grammar);
+            words(value, grammar, ProseSource::Product);
         }
         for query in
             self.affected_queries.iter_mut().chain(&mut self.culprit_queries).chain(&mut self.candidate_queries)
@@ -50,36 +50,38 @@ impl DerivedFinding {
             sql(&mut query.sql, grammar);
         }
         if let Some(cause) = &mut self.cause {
-            words(&mut cause.summary, grammar);
+            words(&mut cause.summary, grammar, ProseSource::Product);
         }
     }
 }
 impl DerivedChange {
     pub fn redact_for_grammar(&mut self, grammar: &GrammarProfile) {
-        self.change.title.redact(|message| redact_event_message(message, grammar));
+        let source =
+            if self.change.source == crate::EventSource::Mark { ProseSource::User } else { ProseSource::Product };
+        self.change.title.redact(|message| redact_event_message(message, grammar, source));
         if let Some(detail) = &mut self.change.detail {
-            detail.redact(|message| redact_event_message(message, grammar));
+            detail.redact(|message| redact_event_message(message, grammar, source));
         }
     }
 }
 
 /// Retain catalog authority while redacting the saved arguments, not just the cached English rendering.
-fn redact_event_message(message: &mut crate::i18n::Message, grammar: &GrammarProfile) {
+fn redact_event_message(message: &mut crate::i18n::Message, grammar: &GrammarProfile, source: ProseSource) {
     use crate::i18n::{Message, MessageValue};
     match message {
-        Message::Text { text } => words(text, grammar),
+        Message::Text { text } => words(text, grammar, source),
         Message::Sequence { messages, separator } => {
-            words(separator, grammar);
+            words(separator, grammar, source);
             for message in messages {
-                redact_event_message(message, grammar);
+                redact_event_message(message, grammar, source);
             }
         }
         Message::Catalog { arguments, .. } => {
             for value in arguments.values_mut() {
                 match value {
                     MessageValue::EngineError(text) => *text = culprit_model::REDACTED_PLACEHOLDER.into(),
-                    MessageValue::Text(text) => words(text, grammar),
-                    MessageValue::Message(message) => redact_event_message(message, grammar),
+                    MessageValue::Text(text) => words(text, grammar, source),
+                    MessageValue::Message(message) => redact_event_message(message, grammar, source),
                     _ => {}
                 }
             }

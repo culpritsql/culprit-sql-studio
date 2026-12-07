@@ -34,10 +34,10 @@ mod wait_counters;
 pub use plan::is_showplan_xml_document;
 pub(crate) use plan::redact_native_for_profile;
 pub use plan::{redact_native_in, redact_parameter_context_in, redact_plan_in};
-pub use sql::{redact_prose_for_grammar, strip_database};
+pub use sql::{ProseSource, RedactLimit, redact_prose_for_grammar, strip_database};
 pub use sql::{
-    redact_prose_in_mode_for_grammar, redact_sql_for_grammar, redact_sql_in_mode_for_grammar,
-    redact_strings_for_grammar,
+    redact_expression_checked, redact_expression_for_grammar, redact_prose_checked, redact_prose_in_mode_for_grammar,
+    redact_sql_checked, redact_sql_for_grammar, redact_sql_in_mode_for_grammar, redact_strings_for_grammar,
 };
 pub use visit::visit_snapshot_sensitive;
 

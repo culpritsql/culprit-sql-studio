@@ -10,7 +10,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     NativeReadContext, SourcePartition,
-    activity::{ActivityFrameParticipant, ActivityIndex},
+    activity::{ActivityFrameEntry, ActivityIndex},
 };
 
 use super::{
@@ -150,7 +150,7 @@ fn has_mssql_session_generation_authority(request: &(impl RequestObservation + ?
     }
 }
 
-pub fn qualified_participants<'a, Request: RequestObservation + ActivityFrameParticipant>(
+pub fn qualified_participants<'a, Request: RequestObservation + ActivityFrameEntry>(
     context: &NativeReadContext,
     observations: &[&'a ExecutionGrantObservation<Request>],
     source: Option<&SourceOutcome>,
