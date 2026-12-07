@@ -7,6 +7,8 @@ pub use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 #[derive(Default)]
 pub struct Secret<T: Zeroize = String>(Zeroizing<T>);
 
+impl<T: Zeroize> ZeroizeOnDrop for Secret<T> {}
+
 impl<T: Zeroize> Secret<T> {
     pub fn new(value: T) -> Self {
         Self(Zeroizing::new(value))

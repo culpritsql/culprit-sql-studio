@@ -138,8 +138,8 @@ pub(crate) fn detach_baseline(reference: &mut BaselineReference) {
 }
 
 pub(crate) struct RedactionIngress {
-    ipad: Secret<[u8; HMAC_BLOCK_BYTES]>,
-    opad: Secret<[u8; HMAC_BLOCK_BYTES]>,
+    ipad: Secret<Box<[u8]>>,
+    opad: Secret<Box<[u8]>>,
 }
 
 impl RedactionIngress {
@@ -171,7 +171,7 @@ impl RedactionIngress {
         if store.get(&account).map_err(|_| RedactionKeyUnavailable)?.is_some() {
             return Err(RedactionKeyUnavailable);
         }
-        let mut raw = Secret::new([0u8; KEY_BYTES]);
+        let mut raw = Secret::new(vec![0u8; KEY_BYTES].into_boxed_slice());
         SystemRandom::new().fill(raw.expose_value_mut()).map_err(|_| RedactionKeyUnavailable)?;
         let mut material = Secret::new(String::with_capacity(KEY_BYTES * 2));
         write_hex(raw.expose_value(), material.expose_value_mut());
@@ -225,8 +225,9 @@ impl RedactionIngress {
             return Err(RedactionKeyUnavailable);
         }
         // RFC 2104 HMAC-SHA-256 pads over the 64-byte hex key (exact SHA-256 block size).
-        let mut ipad = Secret::new([0x36u8; HMAC_BLOCK_BYTES]);
-        let mut opad = Secret::new([0x5cu8; HMAC_BLOCK_BYTES]);
+        // Heap-boxed slices never reallocate and never copy key bytes across stack frames on move.
+        let mut ipad = Secret::new(vec![0x36u8; HMAC_BLOCK_BYTES].into_boxed_slice());
+        let mut opad = Secret::new(vec![0x5cu8; HMAC_BLOCK_BYTES].into_boxed_slice());
         for (i, &byte) in bytes.iter().enumerate() {
             ipad.expose_value_mut()[i] ^= byte;
             opad.expose_value_mut()[i] ^= byte;
@@ -239,19 +240,19 @@ impl RedactionIngress {
         hex(&mac[..KEY_ID_BYTES])
     }
 
-    fn hmac_sha256(&self, parts: &[&[u8]]) -> [u8; 32] {
+    fn hmac_sha256(&self, parts: &[&[u8]]) -> culprit_model::Zeroizing<Box<[u8]>> {
         let mut inner = Sha256::new();
         inner.update(self.ipad.expose_value());
         for part in parts {
             inner.update(part);
         }
-        let mut inner_digest = Secret::new([0u8; 32]);
-        inner_digest.expose_value_mut().copy_from_slice(&inner.finalize());
+        let mut inner_digest = culprit_model::Zeroizing::new(vec![0u8; 32].into_boxed_slice());
+        inner.finalize_into((&mut inner_digest[..]).try_into().expect("32-byte SHA-256 digest"));
         let mut outer = Sha256::new();
         outer.update(self.opad.expose_value());
-        outer.update(inner_digest.expose_value());
-        let mut mac = [0u8; 32];
-        mac.copy_from_slice(&outer.finalize());
+        outer.update(inner_digest.as_ref());
+        let mut mac = culprit_model::Zeroizing::new(vec![0u8; 32].into_boxed_slice());
+        outer.finalize_into((&mut mac[..]).try_into().expect("32-byte SHA-256 digest"));
         mac
     }
 }
@@ -687,11 +688,13 @@ mod tests {
         );
         assert!(std::mem::needs_drop::<Sha256>(), "Sha256 must run Drop to wipe its internal state and block buffer");
 
-        // RedactionIngress and its boxed pad holder must wipe on drop and stay heap-boxed (never inline 64-byte arrays).
-        assert!(
-            TraitProbe::<RedactionIngress>::new().is_zeroize_on_drop(),
-            "RedactionIngress must implement ZeroizeOnDrop"
-        );
+        // Every field of RedactionIngress must be a ZeroizeOnDrop holder (exhaustive destructure; no `..`),
+        // and the pads must stay heap-boxed (never inline 64-byte arrays).
+        fn assert_zeroize_on_drop<T: culprit_model::ZeroizeOnDrop>(_: &T) {}
+        let ingress = RedactionIngress::from_secret(&Secret::new("a".repeat(64))).unwrap();
+        let RedactionIngress { ref ipad, ref opad } = ingress;
+        assert_zeroize_on_drop(ipad);
+        assert_zeroize_on_drop(opad);
         assert!(
             TraitProbe::<Secret<Box<[u8]>>>::new().is_zeroize_on_drop(),
             "boxed pad holder must implement ZeroizeOnDrop"
