@@ -45,6 +45,14 @@ impl XmlFailure {
         Self { category: Category::XmlDepth, position: None }
     }
 
+    pub(crate) fn xml_limit() -> Self {
+        Self { category: Category::XmlLimit, position: None }
+    }
+
+    pub(crate) fn xml_dtd() -> Self {
+        Self { category: Category::XmlDtd, position: None }
+    }
+
     pub(crate) fn xml(error: roxmltree::Error) -> Self {
         use roxmltree::Error::*;
         let (category, position) = match error {
