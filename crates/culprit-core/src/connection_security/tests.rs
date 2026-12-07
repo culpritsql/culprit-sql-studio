@@ -434,31 +434,83 @@ fn file_connections_refuse_network_security_settings() {
 }
 
 #[test]
+#[cfg(not(target_family = "wasm"))]
 fn imported_trust_flags_use_the_same_boolean_semantics_as_the_driver() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut connection = spec(crate::engine_ids::MSSQL);
-    for value in ["true", "YES", "1", "on", "mandatory", "strict"] {
+    for value in ["true", "YES", "1", "on"] {
         connection.options.insert("trustServerCertificate".into(), value.into());
-        assert!(
-            crate::test_support::connection(&roster, &connection)
-                .connection_security()
-                .unwrap()
-                .unwrap()
-                .settings
-                .trust_server_certificate,
+        let admitted = crate::test_support::connection(&roster, &connection);
+        assert!(admitted.connection_security().unwrap().unwrap().settings.trust_server_certificate, "{value}");
+        assert!(admitted.validate_security().is_ok(), "{value}");
+        assert_eq!(
+            culprit_protocol::connection::resolve_flag_option(&connection, &["trustServerCertificate"]).unwrap(),
+            Some(true),
+            "{value}"
+        );
+        assert_eq!(
+            super::ConnectionReview::from_preview_in(admitted, false, false).unwrap().trust_server_certificate,
+            Some(true),
             "{value}"
         );
     }
-    for value in ["false", "no", "0", "unsupported"] {
+    for value in ["false", "no", "0", "off"] {
         connection.options.insert("trustServerCertificate".into(), value.into());
-        assert!(
-            !crate::test_support::connection(&roster, &connection)
-                .connection_security()
-                .unwrap()
-                .unwrap()
-                .settings
-                .trust_server_certificate,
+        let admitted = crate::test_support::connection(&roster, &connection);
+        assert!(!admitted.connection_security().unwrap().unwrap().settings.trust_server_certificate, "{value}");
+        assert!(admitted.validate_security().is_ok(), "{value}");
+        assert_eq!(
+            culprit_protocol::connection::resolve_flag_option(&connection, &["trustServerCertificate"]).unwrap(),
+            Some(false),
             "{value}"
+        );
+        assert_eq!(
+            super::ConnectionReview::from_preview_in(admitted, false, false).unwrap().trust_server_certificate,
+            Some(false),
+            "{value}"
+        );
+    }
+    for value in ["mandatory", "strict", "unsupported", ""] {
+        connection.options.insert("trustServerCertificate".into(), value.into());
+        let admitted = crate::test_support::connection(&roster, &connection);
+        assert_eq!(admitted.connection_security().unwrap_err().code, crate::ErrorCode::InvalidInput, "{value}");
+        assert_eq!(admitted.validate_security().unwrap_err().code, crate::ErrorCode::InvalidInput, "{value}");
+        assert_eq!(
+            culprit_protocol::connection::resolve_flag_option(&connection, &["trustServerCertificate"])
+                .unwrap_err()
+                .code,
+            crate::ErrorCode::InvalidInput,
+            "{value}"
+        );
+        assert_eq!(
+            super::ConnectionReview::from_preview_in(admitted, false, false).unwrap_err().code,
+            crate::ErrorCode::InvalidInput,
+            "{value}"
+        );
+    }
+
+    // Encrypt keeps its own declared mode vocabulary (mandatory/strict/optional are mode values, not booleans).
+    connection.options.remove("trustServerCertificate");
+    for (raw, canonical) in [
+        ("mandatory", "true"),
+        ("strict", "strict"),
+        ("optional", "false"),
+        ("true", "true"),
+        ("false", "false"),
+        ("yes", "true"),
+        ("no", "false"),
+        ("1", "true"),
+        ("0", "false"),
+    ] {
+        connection.options.insert("encrypt".into(), raw.into());
+        let admitted = crate::test_support::connection(&roster, &connection);
+        assert_eq!(admitted.connection_security().unwrap().unwrap().effective_mode, canonical, "encrypt={raw}");
+        assert!(admitted.validate_security().is_ok(), "encrypt={raw}");
+        let review = super::ConnectionReview::from_preview_in(admitted, true, false).unwrap();
+        assert!(
+            matches!(&review.tls_mode, super::ReviewedTlsMode::Explicit { id, .. } if id == canonical),
+            "encrypt={raw}: {:?}",
+            review.tls_mode
         );
     }
 }

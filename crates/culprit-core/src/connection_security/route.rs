@@ -7,7 +7,7 @@ use crate::{
 
 use culprit_protocol::connection::{
     effective_raw_mode, requires_verified_tls, resolve_ca_option, resolve_flag_option, resolve_single_option,
-    validate_declared_options,
+    unknown_raw_mode, validate_declared_options,
 };
 #[cfg(not(target_family = "wasm"))]
 use culprit_protocol::connection::{exclusive_ca_hint, resolve_raw_mode};
@@ -20,7 +20,6 @@ pub fn describe_connection_security(
 ) -> Result<ConnectionSecurityInfo> {
     let requires_verified_tls = requires_verified_tls(spec);
     let (default_mode, _) = route_default(security, spec);
-    let mut saw_empty = false;
     let mut raw: Option<&str> = None;
     let mut requested: Option<&ConnectionSecurityMode> = None;
     for (key, value) in &spec.options {
@@ -30,8 +29,7 @@ pub fn describe_connection_security(
             continue;
         }
         if value.trim().is_empty() {
-            saw_empty = true;
-            continue;
+            return Err(unknown_raw_mode(security, &security.mode_option));
         }
         let parsed = security.raw_mode(value);
         match (raw, requested, parsed) {
@@ -49,25 +47,9 @@ pub fn describe_connection_security(
             }
         }
     }
-    if saw_empty && raw.is_some() {
-        return Err(Error::invalid(message!(
-            "core.connection_security.conflicting_option",
-            option = &security.mode_option
-        )));
-    }
     let mode = raw.map(|value| requested.map_or_else(|| value.to_owned(), |mode| mode.value.clone()));
     let trust_server_certificate = match security.trust_certificate_option.as_deref() {
-        Some(target) => {
-            let mut matches = spec.options.iter().filter(|(key, _)| key.eq_ignore_ascii_case(target));
-            match (matches.next(), matches.next()) {
-                (None, _) => false,
-                (Some((_, value)), None) => matches!(
-                    value.trim().to_ascii_lowercase().as_str(),
-                    "true" | "yes" | "1" | "on" | "mandatory" | "strict"
-                ),
-                (Some(_), Some(_)) => resolve_flag_option(spec, &[target])?.unwrap_or(false),
-            }
-        }
+        Some(target) => resolve_flag_option(spec, &[target])?.unwrap_or(false),
         None => false,
     };
     let ca_certificate = resolve_ca_option(security, spec)?.map(|(_, value)| value.to_owned());

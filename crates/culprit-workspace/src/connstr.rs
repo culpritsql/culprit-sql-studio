@@ -564,12 +564,57 @@ fn slot_option_name(slot: SecuritySlot, security: Option<&culprit_core::Connecti
     }
 }
 
-fn parse_strict_bool(value: &str) -> Option<bool> {
-    match value.trim().to_ascii_lowercase().as_str() {
-        "true" | "yes" | "1" | "on" => Some(true),
-        "false" | "no" | "0" | "off" => Some(false),
-        _ => None,
+fn matched_mode_option_name<'a>(key: &str, security: &'a culprit_core::ConnectionSecuritySpec) -> &'a str {
+    if key.eq_ignore_ascii_case(&security.mode_option) {
+        security.mode_option.as_str()
+    } else {
+        security
+            .mode_aliases
+            .iter()
+            .find(|alias| key.eq_ignore_ascii_case(alias))
+            .map_or(security.mode_option.as_str(), String::as_str)
     }
+}
+
+fn validate_security_value(
+    slot: SecuritySlot,
+    key: &str,
+    option: &str,
+    value: &str,
+    security: Option<&culprit_core::ConnectionSecuritySpec>,
+) -> Result<()> {
+    match slot {
+        SecuritySlot::TrustCertificate => {
+            if culprit_protocol::connection::parse_bool_flag(value).is_none() {
+                return Err(culprit_protocol::connection::invalid_flag_option(option));
+            }
+        }
+        SecuritySlot::Mode => {
+            let mode_option = security.map_or(option, |s| matched_mode_option_name(key, s));
+            if value.trim().is_empty() {
+                return Err(match security {
+                    Some(security) => culprit_protocol::connection::unknown_raw_mode(security, mode_option),
+                    None => culprit_protocol::connection::invalid_option_value(option),
+                });
+            }
+            if let Some(security) = security
+                && security.raw_mode(value).is_none()
+            {
+                return Err(culprit_protocol::connection::unknown_raw_mode(security, mode_option));
+            }
+        }
+        SecuritySlot::Ca | SecuritySlot::Hostname => {
+            if value.trim().is_empty() {
+                return Err(culprit_protocol::connection::invalid_option_value(option));
+            }
+        }
+        SecuritySlot::Authentication => {
+            if culprit_model::auth_kind::parse_connection_authentication(value).is_none() {
+                return Err(culprit_protocol::connection::invalid_option_value(option));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn security_values_agree(
@@ -579,7 +624,11 @@ fn security_values_agree(
     security: Option<&culprit_core::ConnectionSecuritySpec>,
 ) -> bool {
     match slot {
-        SecuritySlot::Authentication | SecuritySlot::Hostname => {
+        SecuritySlot::Authentication => {
+            culprit_model::auth_kind::parse_connection_authentication(existing)
+                .is_some_and(|left| culprit_model::auth_kind::parse_connection_authentication(value) == Some(left))
+        }
+        SecuritySlot::Hostname => {
             !existing.trim().is_empty() && existing.trim().eq_ignore_ascii_case(value.trim())
         }
         SecuritySlot::Mode => {
@@ -594,11 +643,12 @@ fn security_values_agree(
                 None => existing.trim().eq_ignore_ascii_case(value.trim()),
             }
         }
-        SecuritySlot::TrustCertificate => {
-            parse_strict_bool(existing).is_some_and(|left| parse_strict_bool(value) == Some(left))
-        }
+        SecuritySlot::TrustCertificate => culprit_protocol::connection::parse_bool_flag(existing)
+            .is_some_and(|left| culprit_protocol::connection::parse_bool_flag(value) == Some(left)),
         SecuritySlot::Ca => {
-            existing == value || security.is_some_and(|s| s.is_system_ca(existing) && s.is_system_ca(value))
+            !existing.trim().is_empty()
+                && !value.trim().is_empty()
+                && (existing == value || security.is_some_and(|s| s.is_system_ca(existing) && s.is_system_ca(value)))
         }
     }
 }
@@ -612,11 +662,7 @@ fn validate_and_classify_options(
     for (key, value) in options {
         if let Some(slot) = security_slot(key, profile, security) {
             let option = slot_option_name(slot, security);
-            if slot == SecuritySlot::TrustCertificate && parse_strict_bool(value).is_none() {
-                return Err(Error::invalid(t!("core.connection_security.unsupported_certificate_options")).with_hint(
-                    culprit_core::message!("core.connection_security.invalid_flag_option_hint", option = option),
-                ));
-            }
+            validate_security_value(slot, key, option, value, security)?;
             if let Some(&existing) = seen.get(&slot) {
                 if !security_values_agree(slot, existing, value, security) {
                     return Err(Error::invalid(culprit_core::message!(
@@ -652,9 +698,8 @@ fn absorb_option(
     if let Some(slot) = security_slot(key, profile, security) {
         match slot {
             SecuritySlot::Authentication => {
-                let v = value.to_ascii_lowercase();
-                if v.contains("activedirectory") || v.contains("active directory") || v.contains("entra") {
-                    spec.auth = AuthKind::ENTRA;
+                if let Some(auth) = culprit_model::auth_kind::parse_connection_authentication(value) {
+                    spec.auth = auth;
                 }
             }
             SecuritySlot::Mode => {
@@ -1283,6 +1328,115 @@ mod tests {
         assert_eq!(mssql.option("hostNameInCertificate"), Some("db.example"));
     }
 
+    fn strip_cfg_test_items(source: &str) -> String {
+        let lines: Vec<&str> = source.lines().collect();
+        let mut out = String::with_capacity(source.len());
+        let mut i = 0;
+        while i < lines.len() {
+            if lines[i].trim() == "#[cfg(test)]" {
+                i += 1;
+                let mut depth: i32 = 0;
+                let mut saw_brace = false;
+                let mut block_comment_depth: usize = 0;
+                let mut in_str = false;
+                let mut raw_hashes: Option<usize> = None;
+                while i < lines.len() {
+                    let bytes = lines[i].as_bytes();
+                    let mut j = 0;
+                    while j < bytes.len() {
+                        if block_comment_depth > 0 {
+                            if j + 1 < bytes.len() && bytes[j] == b'/' && bytes[j + 1] == b'*' {
+                                block_comment_depth += 1;
+                                j += 2;
+                            } else if j + 1 < bytes.len() && bytes[j] == b'*' && bytes[j + 1] == b'/' {
+                                block_comment_depth -= 1;
+                                j += 2;
+                            } else {
+                                j += 1;
+                            }
+                            continue;
+                        }
+                        if let Some(hashes) = raw_hashes {
+                            if bytes[j] == b'"'
+                                && j + hashes < bytes.len()
+                                && bytes[j + 1..=j + hashes].iter().all(|&b| b == b'#')
+                            {
+                                raw_hashes = None;
+                                j += 1 + hashes;
+                            } else {
+                                j += 1;
+                            }
+                            continue;
+                        }
+                        if in_str {
+                            if bytes[j] == b'\\' {
+                                j += 2;
+                            } else if bytes[j] == b'"' {
+                                in_str = false;
+                                j += 1;
+                            } else {
+                                j += 1;
+                            }
+                            continue;
+                        }
+                        if j + 1 < bytes.len() && bytes[j] == b'/' && bytes[j + 1] == b'/' {
+                            break;
+                        }
+                        if j + 1 < bytes.len() && bytes[j] == b'/' && bytes[j + 1] == b'*' {
+                            block_comment_depth += 1;
+                            j += 2;
+                            continue;
+                        }
+                        if bytes[j] == b'r' {
+                            let mut k = j + 1;
+                            while k < bytes.len() && bytes[k] == b'#' {
+                                k += 1;
+                            }
+                            if k < bytes.len() && bytes[k] == b'"' {
+                                raw_hashes = Some(k - (j + 1));
+                                j = k + 1;
+                                continue;
+                            }
+                        }
+                        if bytes[j] == b'"' {
+                            in_str = true;
+                            j += 1;
+                            continue;
+                        }
+                        if bytes[j] == b'\'' {
+                            // Skip char literal like `'{'` or `'\''` without confusing lifetimes `'a`.
+                            if j + 2 < bytes.len() && bytes[j + 1] != b'\\' && bytes[j + 2] == b'\'' {
+                                j += 3;
+                                continue;
+                            }
+                            if j + 3 < bytes.len() && bytes[j + 1] == b'\\' && bytes[j + 3] == b'\'' {
+                                j += 4;
+                                continue;
+                            }
+                        }
+                        if bytes[j] == b'{' {
+                            depth += 1;
+                            saw_brace = true;
+                        } else if bytes[j] == b'}' {
+                            depth -= 1;
+                        }
+                        j += 1;
+                    }
+                    let ends_stmt = !saw_brace && lines[i].trim_end().ends_with(';');
+                    i += 1;
+                    if (saw_brace && depth <= 0) || ends_stmt {
+                        break;
+                    }
+                }
+                continue;
+            }
+            out.push_str(lines[i]);
+            out.push('\n');
+            i += 1;
+        }
+        out
+    }
+
     #[test]
     fn tls_options_are_engine_owned_isolated_non_leaking_and_free_of_generic_literals() {
         let roster = culprit_portable_roster::builtin_roster();
@@ -1402,9 +1556,8 @@ mod tests {
         }
 
         // (c) Boundary: generic connstr.rs and route.rs must contain none of the hardcoded TLS option literals.
-        let connstr_src = include_str!("connstr.rs");
-        let connstr_prod = connstr_src.split("#[cfg(test)]").next().expect("connstr.rs has test module");
-        let route_src = include_str!("../../culprit-core/src/connection_security/route.rs");
+        let connstr_prod = strip_cfg_test_items(include_str!("connstr.rs"));
+        let route_prod = strip_cfg_test_items(include_str!("../../culprit-core/src/connection_security/route.rs"));
         let forbidden_literals = [
             "\"sslmode\"",
             "\"ssl-mode\"",
@@ -1421,7 +1574,7 @@ mod tests {
             "\"trustservercertificateca\"",
             "\"hostnameincertificate\"",
         ];
-        for (file, source) in [("connstr.rs", connstr_prod), ("route.rs", route_src)] {
+        for (file, source) in [("connstr.rs", connstr_prod.as_str()), ("route.rs", route_prod.as_str())] {
             for literal in forbidden_literals {
                 assert!(
                     !source.contains(literal),
@@ -1642,9 +1795,9 @@ mod tests {
 
         // 3. Boundary: generic connstr.rs and route.rs contain no engine or auth option literals,
         // and engine portable crates contain no auth option literals.
-        let connstr_prod = include_str!("connstr.rs").split("#[cfg(test)]").next().unwrap();
-        let route_src = include_str!("../../culprit-core/src/connection_security/route.rs");
-        for (file, source) in [("connstr.rs", connstr_prod), ("route.rs", route_src)] {
+        let connstr_prod = strip_cfg_test_items(include_str!("connstr.rs"));
+        let route_prod = strip_cfg_test_items(include_str!("../../culprit-core/src/connection_security/route.rs"));
+        for (file, source) in [("connstr.rs", connstr_prod.as_str()), ("route.rs", route_prod.as_str())] {
             for literal in [
                 "\"applicationIntent\"",
                 "\"applicationintent\"",
@@ -1669,7 +1822,7 @@ mod tests {
             ("clickhouse/portable/profile.rs", include_str!("../../engines/clickhouse/portable/src/profile.rs")),
             ("sqlite/portable/profile.rs", include_str!("../../engines/sqlite/portable/src/profile.rs")),
         ] {
-            let prod = source.split("#[cfg(test)]").next().unwrap_or(source);
+            let prod = strip_cfg_test_items(source);
             for literal in ["\"region\"", "\"entra-tenant\"", "\"entra-client-id\"", "\"entra-login\""] {
                 assert!(!prod.contains(literal), "{file} must not contain auth option literal {literal}");
             }
@@ -1760,44 +1913,6 @@ mod tests {
         // R43a-H8: Strip only #[cfg(test)] items (never truncating at line 210's helper function),
         // verify it covers lines past `fn security_slot`, prove it catches a planted literal,
         // and verify zero hardcoded option/auth-value/mode literals exist in production code.
-        fn strip_cfg_test_items(source: &str) -> String {
-            let lines: Vec<&str> = source.lines().collect();
-            let mut out = String::with_capacity(source.len());
-            let mut i = 0;
-            while i < lines.len() {
-                let trimmed = lines[i].trim();
-                if trimmed == "#[cfg(test)]" {
-                    // Skip the attribute and its attached item (tracking balanced `{` `}`).
-                    i += 1;
-                    let mut depth: i32 = 0;
-                    let mut saw_brace = false;
-                    while i < lines.len() {
-                        let line = lines[i];
-                        for ch in line.chars() {
-                            if ch == '{' {
-                                depth += 1;
-                                saw_brace = true;
-                            } else if ch == '}' {
-                                depth -= 1;
-                            }
-                        }
-                        i += 1;
-                        if saw_brace && depth <= 0 {
-                            break;
-                        }
-                        if !saw_brace && line.trim_end().ends_with(';') {
-                            break;
-                        }
-                    }
-                    continue;
-                }
-                out.push_str(lines[i]);
-                out.push('\n');
-                i += 1;
-            }
-            out
-        }
-
         let connstr_src = include_str!("connstr.rs");
         let connstr_prod = strip_cfg_test_items(connstr_src);
         assert!(

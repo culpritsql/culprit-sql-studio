@@ -3,11 +3,10 @@ use ts_rs::TS;
 
 use super::route::route_default;
 use crate::{
-    AuthKind, ConnectionSecurityMode, ConnectionSpec, EngineId, Error, ResolvedConnection, Result,
-    cloud::aws::RDS_CA, engines::Profile, message,
+    AuthKind, ConnectionSpec, EngineId, ResolvedConnection, Result, cloud::aws::RDS_CA, engines::Profile,
 };
 use culprit_protocol::connection::{
-    resolve_ca_option, resolve_flag_option, resolve_single_option, validate_declared_options,
+    resolve_ca_option, resolve_explicit_raw_mode, resolve_flag_option, resolve_single_option, validate_declared_options,
 };
 
 /// The TLS policy expressed by the stored connection options.
@@ -80,51 +79,8 @@ impl ConnectionReview {
         let mut tls_mode = ReviewedTlsMode::NotApplicable;
         if let Some(security) = profile.connection_security() {
             let (default, local) = route_default(&security, spec);
-            let default = security.import_mode(default).expect("a descriptor declares its route defaults");
-            let mut saw_empty = false;
-            let mut raw_unrecognized: Option<&str> = None;
-            let mut explicit: Option<&ConnectionSecurityMode> = None;
-            for (key, value) in &spec.options {
-                if !key.eq_ignore_ascii_case(&security.mode_option)
-                    && !security.mode_aliases.iter().any(|name| key.eq_ignore_ascii_case(name))
-                {
-                    continue;
-                }
-                if value.trim().is_empty() {
-                    saw_empty = true;
-                    continue;
-                }
-                match security.import_mode(value) {
-                    Some(parsed) => {
-                        if raw_unrecognized.is_some()
-                            || explicit.is_some_and(|existing| existing.value != parsed.value)
-                        {
-                            return Err(Error::invalid(message!(
-                                "core.connection_security.conflicting_option",
-                                option = &security.mode_option
-                            )));
-                        }
-                        explicit = Some(parsed);
-                    }
-                    None => {
-                        if explicit.is_some()
-                            || raw_unrecognized.is_some_and(|existing| !existing.eq_ignore_ascii_case(value))
-                        {
-                            return Err(Error::invalid(message!(
-                                "core.connection_security.conflicting_option",
-                                option = &security.mode_option
-                            )));
-                        }
-                        raw_unrecognized = Some(value);
-                    }
-                }
-            }
-            if saw_empty && (explicit.is_some() || raw_unrecognized.is_some()) {
-                return Err(Error::invalid(message!(
-                    "core.connection_security.conflicting_option",
-                    option = &security.mode_option
-                )));
-            }
+            let default = security.raw_mode(default).expect("a descriptor declares its route defaults");
+            let explicit = resolve_explicit_raw_mode(&security, spec)?;
             trust_server_certificate = security
                 .trust_certificate_option
                 .as_deref()
@@ -164,7 +120,7 @@ impl ConnectionReview {
             bundled_rds_ca,
             weaker_than_default,
             default_port: spec.port.is_none().then(|| profile.default_port()).flatten(),
-            aws_region: spec.option("region").map(str::to_owned),
+            aws_region: spec.option(culprit_model::auth_kind::AWS_REGION_OPTION).map(str::to_owned),
             ca_certificate,
             ca_extends_default_roots,
             source_tls_not_imported,

@@ -3570,6 +3570,7 @@
   "core.connection_security.exclusive_ca_file_hint": "This connection trusts only certificates that chain to the configured CA file. Check that the file contains a trusted root for the server's certificate chain and that the server sends any required intermediate certificates.",
   "core.connection_security.exclusive_rds_ca_hint": "This connection trusts only the bundled Amazon RDS certificate authorities. Check that the server presents a chain to one of them. If it uses a different trusted authority, configure a CA file for that chain.",
   "core.connection_security.invalid_flag_option_hint": "Use true or false for {option}.",
+  "core.connection_security.invalid_option_value": "The value given for {option} is empty or not supported.",
   "core.connection_security.not_applicable": "TLS settings do not apply to a local database file.",
   "core.connection_security.system_ca_needs_identity_hint": "{option}=system needs a TLS mode that verifies the server's identity.",
   "core.connection_security.trust_override_unsupported_hint": "Turn off {option} to use {mode}.",

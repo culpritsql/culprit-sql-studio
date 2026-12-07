@@ -57,13 +57,10 @@ impl SourceTls {
             self.agreed(keys(&security.mode_option, &security.mode_aliases), |value| security.import_mode(value));
         let ca = self.agreed(keys(&security.ca_option, &security.ca_aliases), ca_path);
         let hostname = self.agreed(security.hostname_option.iter().map(String::as_str), single_line);
-        let trust = self.agreed(security.trust_certificate_option.iter().map(String::as_str), |value| {
-            match value.trim().to_ascii_lowercase().as_str() {
-                "true" => Some(true),
-                "false" => Some(false),
-                _ => None,
-            }
-        });
+        let trust = self.agreed(
+            security.trust_certificate_option.iter().map(String::as_str),
+            culprit_protocol::connection::parse_bool_flag,
+        );
         let token = spec.auth.uses_token_provider();
         let mode_was_stated = !matches!(mode, Ok(None));
         let ca_declared = !matches!(ca, Ok(None));
