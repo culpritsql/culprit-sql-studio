@@ -4,7 +4,7 @@
 //! MySQL `ANSI_QUOTES` mode agree with statement safety and fingerprinting.
 
 use super::scanner::{
-    RawSpan, ScanOptions, archive_dollar_quote_end, has_apparent_inner_block_opener, is_guid, scan_spanned,
+    ProseSpan, RawSpan, ScanOptions, has_apparent_inner_block_opener, scan_prose, scan_spanned,
     skip_quoted_closed_bytes,
 };
 use crate::dialect::{Backslash, DoubleQuote, GrammarProfile, LineCommentKind, SqlMode};
@@ -42,10 +42,8 @@ pub const SIZED_TYPES: &[&str] = &[
     "interval",
 ];
 
-pub(crate) fn double_quote_for(grammar: &GrammarProfile, ansi_quotes: bool) -> DoubleQuote {
-    if grammar.ansi_quotes_sql_mode && ansi_quotes {
-        DoubleQuote::Identifier
-    } else if grammar.modes.iter().any(|mode| mode.double_quote == DoubleQuote::String) {
+pub(crate) fn double_quote_for(grammar: &GrammarProfile, _ansi_quotes: bool) -> DoubleQuote {
+    if grammar.modes.iter().any(|mode| mode.double_quote == DoubleQuote::String) {
         DoubleQuote::String
     } else {
         grammar.default_double_quote
@@ -86,85 +84,66 @@ fn redact_prose_spans(text: &str, grammar: &GrammarProfile, ansi_quotes: bool, w
         return "…".into();
     }
     let dq = double_quote_for(grammar, ansi_quotes);
-    let bytes = text.as_bytes();
-    let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
     let mut out = String::with_capacity(text.len());
-    let mut i = 0usize;
-    while i < bytes.len() {
-        let ch = text[i..].chars().next().unwrap_or('\0');
-        let prev = text[..i].chars().next_back();
-        if ch == '`' {
-            out.push('`');
-            match redact_code_span(&text[i + 1..], grammar, dq) {
+    let mut withheld = false;
+    scan_prose(text, grammar, dq, |_start, end, span| match span {
+        ProseSpan::Plain(chunk) => {
+            out.push_str(chunk);
+            Some(end)
+        }
+        ProseSpan::CodeFence { fence, content_start } => {
+            out.push_str(fence);
+            match redact_code_span(&text[content_start..], fence.len(), grammar, dq) {
                 CodeSpanResult::Closed { text: span_text, consumed_until_backtick } => {
                     out.push_str(&collapse_parameters(span_text));
-                    out.push('`');
-                    i += 1 + consumed_until_backtick + 1;
-                    continue;
+                    out.push_str(fence);
+                    Some(content_start + consumed_until_backtick + fence.len())
                 }
                 CodeSpanResult::FailClosedToEof(span_text) => {
                     out.push_str(&span_text);
-                    return out;
+                    None
                 }
             }
         }
-        if !ch.is_ascii()
-            && let Some((_, len, _)) = grammar.unicode_quote(&text[i..])
-        {
+        ProseSpan::UnicodeQuote => {
             if withhold_outer_literal {
-                return "…".into();
+                withheld = true;
+                return None;
             }
             out.push('…');
-            i += len;
-            continue;
+            Some(end)
         }
-        if withhold_outer_literal && dq == DoubleQuote::String && ch == '"' {
-            return "…".into();
-        }
-        if ch == '\'' {
-            let prev2 = prev.and_then(|p| text[..i - p.len_utf8()].chars().next_back());
-            let prefix = prev.is_some_and(|p| matches!(p.to_ascii_uppercase(), 'N' | 'E' | 'X' | 'B')) && !word(prev2);
-            if !word(prev) || prefix {
-                if withhold_outer_literal {
-                    return "…".into();
+        ProseSpan::OuterString { quote, is_e_quote, quote_start } => {
+            if withhold_outer_literal {
+                withheld = true;
+                return None;
+            }
+            let placeholder = if quote == '"' { "\"?\"" } else { "'?'" };
+            match scan_outer_quote(text, quote, quote_start, is_e_quote, grammar, dq) {
+                Some(literal_end) => {
+                    out.push_str(placeholder);
+                    Some(literal_end)
                 }
-                let is_e_quote =
-                    grammar.e_prefixed_string_escapes && prefix && prev.is_some_and(|p| p.eq_ignore_ascii_case(&'E'));
-                match scan_outer_single_quote(text, i, is_e_quote, grammar, dq) {
-                    Some(end) => {
-                        out.push_str("'?'");
-                        i = end;
-                        continue;
-                    }
-                    None => {
-                        out.push_str("'?'");
-                        return out;
-                    }
+                None => {
+                    out.push_str(placeholder);
+                    None
                 }
             }
         }
-        if ch == '$'
-            && let Some((len, closed)) = archive_dollar_quote_end(grammar, &text[i..])
-        {
+        ProseSpan::DollarString { closed } => {
             if withhold_outer_literal {
-                return "…".into();
+                withheld = true;
+                return None;
             }
             out.push_str("'?'");
-            if !closed {
-                return out;
-            }
-            i += len;
-            continue;
+            closed.then_some(end)
         }
-        if !word(prev) && is_guid(&text[i..]) {
+        ProseSpan::Guid => {
             out.push('?');
-            i += 36;
-            continue;
+            Some(end)
         }
-        out.push(ch);
-        i += ch.len_utf8();
-    }
-    out
+    });
+    if withheld { "…".into() } else { out }
 }
 
 enum CodeSpanResult {
@@ -172,9 +151,15 @@ enum CodeSpanResult {
     FailClosedToEof(String),
 }
 
-fn redact_code_span(tail: &str, grammar: &GrammarProfile, double_quote: DoubleQuote) -> CodeSpanResult {
+fn redact_code_span(
+    tail: &str,
+    fence_len: usize,
+    grammar: &GrammarProfile,
+    double_quote: DoubleQuote,
+) -> CodeSpanResult {
     let modes = redact_backslash_modes(grammar);
-    let primary = redact_mode(tail, grammar, true, SqlMode { backslash: modes[0].unwrap(), double_quote }, true, false);
+    let primary =
+        redact_mode(tail, grammar, true, SqlMode { backslash: modes[0].unwrap(), double_quote }, fence_len, false);
     let Some(alt_backslash) = modes[1] else {
         return match primary.closed_backtick {
             Some(at) if !primary.unclosed_or_cutoff => {
@@ -183,7 +168,8 @@ fn redact_code_span(tail: &str, grammar: &GrammarProfile, double_quote: DoubleQu
             _ => CodeSpanResult::FailClosedToEof(primary.out),
         };
     };
-    let alternative = redact_mode(tail, grammar, true, SqlMode { backslash: alt_backslash, double_quote }, true, false);
+    let alternative =
+        redact_mode(tail, grammar, true, SqlMode { backslash: alt_backslash, double_quote }, fence_len, false);
     let common = common_piece_prefix(&primary, &alternative);
     let all_pieces_match = common == primary.pieces.len() && common == alternative.pieces.len();
     if all_pieces_match
@@ -205,8 +191,9 @@ fn redact_code_span(tail: &str, grammar: &GrammarProfile, double_quote: DoubleQu
     CodeSpanResult::FailClosedToEof(out)
 }
 
-fn scan_outer_single_quote(
+fn scan_outer_quote(
     text: &str,
+    quote: char,
     quote_pos: usize,
     is_e_quote: bool,
     grammar: &GrammarProfile,
@@ -221,7 +208,7 @@ fn scan_outer_single_quote(
             slice,
             ScanOptions::for_redact_mode(grammar, SqlMode { backslash, double_quote }),
             |_, end, span| match span {
-                RawSpan::StringLiteral { closed: true, .. } => {
+                RawSpan::StringLiteral { quote: q, closed: true, .. } if q == quote => {
                     found = Some(scan_from + end);
                     false
                 }
@@ -457,20 +444,14 @@ fn redact_inner(
         grammar,
         numbers,
         SqlMode { backslash: modes[0].unwrap(), double_quote },
-        false,
+        0,
         preserve_iso_dates,
     );
     let Some(alt_backslash) = modes[1] else {
         return primary.out;
     };
-    let alternative = redact_mode(
-        text,
-        grammar,
-        numbers,
-        SqlMode { backslash: alt_backslash, double_quote },
-        false,
-        preserve_iso_dates,
-    );
+    let alternative =
+        redact_mode(text, grammar, numbers, SqlMode { backslash: alt_backslash, double_quote }, 0, preserve_iso_dates);
     let common = common_piece_prefix(&primary, &alternative);
     if common == primary.pieces.len() && common == alternative.pieces.len() {
         return primary.out;
@@ -488,7 +469,7 @@ fn redact_mode(
     grammar: &GrammarProfile,
     numbers: bool,
     mode: SqlMode,
-    stop_at_backtick: bool,
+    stop_at_backtick_run: usize,
     preserve_iso_dates: bool,
 ) -> RedactedRun {
     let mut out = String::with_capacity(text.len());
@@ -509,13 +490,15 @@ fn redact_mode(
     let mut unclosed_or_cutoff = false;
     let mut closed_backtick = None;
 
-    let options = if stop_at_backtick {
-        ScanOptions::for_redact_mode(grammar, mode).stop_at_backtick()
+    let options = if stop_at_backtick_run > 0 {
+        ScanOptions::for_redact_mode(grammar, mode).stop_at_backtick_run(stop_at_backtick_run)
     } else {
         ScanOptions::for_redact_mode(grammar, mode)
     };
     scan_spanned(text, options, |start, end, span| {
-        if stop_at_backtick && span == RawSpan::Punct("`") {
+        if stop_at_backtick_run > 0
+            && matches!(span, RawSpan::Punct(p) if p.len() == stop_at_backtick_run && p.bytes().all(|b| b == b'`'))
+        {
             closed_backtick = Some(start);
             return false;
         }
