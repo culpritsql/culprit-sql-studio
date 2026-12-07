@@ -2092,4 +2092,110 @@ mod tests {
             "[database].\"dbo\".\"orders\""
         );
     }
+
+    #[test]
+    fn qualified_relation_classifies_by_position_and_refuses_empty_components() {
+        static TWO_PART_DB_GRAMMAR: GrammarProfile = test_grammar(true, &["main", "temp"]);
+
+        for grammar in [&TEST_GRAMMAR, &TWO_PART_DB_GRAMMAR] {
+            // Empty interior component (`db..orders`): `secret_db` must NEVER land in a SchemaObject slot,
+            // and render/redact must fail closed.
+            let mut db_gap = AdviceSql::builder();
+            db_gap.qualified_relation(
+                &["secret_db", "", "orders"],
+                &TEST_SYNTAX,
+                grammar,
+                AdviceIdentifierQuote::Engine,
+            );
+            let db_gap = db_gap.build();
+            assert!(
+                !db_gap
+                    .parts()
+                    .iter()
+                    .any(|p| matches!(p, AdvicePart::SchemaObject { name, .. } if name == "secret_db")),
+                "empty middle component must not shift database qualifier into SchemaObject: {:?}",
+                db_gap.parts()
+            );
+            assert!(db_gap.render(AdviceDisclosure::Granted, &QuoteDoubleDialect, grammar).is_err());
+            assert!(db_gap.render(AdviceDisclosure::Redacted, &QuoteDoubleDialect, grammar).is_err());
+            assert!(db_gap.redact(AdviceDisclosure::Redacted, &QuoteDoubleDialect, grammar).is_err());
+
+            // 4-part with empty interior component (`srv.secret_db..orders`): neither `srv` nor `secret_db`
+            // may land in SchemaObject, and render/redact must fail closed.
+            let mut four_gap = AdviceSql::builder();
+            four_gap.qualified_relation(
+                &["srv", "secret_db", "", "orders"],
+                &TEST_SYNTAX,
+                grammar,
+                AdviceIdentifierQuote::Engine,
+            );
+            let four_gap = four_gap.build();
+            assert!(
+                !four_gap.parts().iter().any(|p| {
+                    matches!(p, AdvicePart::SchemaObject { name, .. } if name == "srv" || name == "secret_db")
+                }),
+                "4-part empty middle component must not shift server/database into SchemaObject: {:?}",
+                four_gap.parts()
+            );
+            assert!(four_gap.render(AdviceDisclosure::Granted, &QuoteDoubleDialect, grammar).is_err());
+            assert!(four_gap.render(AdviceDisclosure::Redacted, &QuoteDoubleDialect, grammar).is_err());
+            assert!(four_gap.redact(AdviceDisclosure::Redacted, &QuoteDoubleDialect, grammar).is_err());
+
+            // Empty trailing leaf (`secret_db.`): must be refused, and on two-part DB grammars
+            // `secret_db` must never be classified as SchemaObject.
+            let mut trailing_empty = AdviceSql::builder();
+            trailing_empty.qualified_relation(
+                &["secret_db", ""],
+                &TEST_SYNTAX,
+                grammar,
+                AdviceIdentifierQuote::Engine,
+            );
+            let trailing_empty = trailing_empty.build();
+            if grammar.two_part_relation_leads_with_database {
+                assert!(
+                    !trailing_empty
+                        .parts()
+                        .iter()
+                        .any(|p| matches!(p, AdvicePart::SchemaObject { name, .. } if name == "secret_db")),
+                    "empty trailing component must not shift two-part DB qualifier into SchemaObject: {:?}",
+                    trailing_empty.parts()
+                );
+            }
+            assert!(trailing_empty.render(AdviceDisclosure::Granted, &QuoteDoubleDialect, grammar).is_err());
+            assert!(trailing_empty.render(AdviceDisclosure::Redacted, &QuoteDoubleDialect, grammar).is_err());
+            assert!(trailing_empty.redact(AdviceDisclosure::Redacted, &QuoteDoubleDialect, grammar).is_err());
+
+            // Multiple leading empties (`..orders`) and empty inputs must fail closed.
+            for invalid in [&["", "", "orders"][..], &[""][..], &[][..]] {
+                let mut b = AdviceSql::builder();
+                b.qualified_relation(invalid, &TEST_SYNTAX, grammar, AdviceIdentifierQuote::Engine);
+                let sql = b.build();
+                assert!(sql.render(AdviceDisclosure::Granted, &QuoteDoubleDialect, grammar).is_err());
+                assert!(sql.render(AdviceDisclosure::Redacted, &QuoteDoubleDialect, grammar).is_err());
+                assert!(sql.redact(AdviceDisclosure::Redacted, &QuoteDoubleDialect, grammar).is_err());
+            }
+
+            // Legitimate absent optional schema (`&["", "orders"]` / `AdviceRelation::Qualified { schema: "", table }`).
+            let mut optional_schema = AdviceSql::builder();
+            optional_schema.relation(
+                AdviceRelation::Qualified { schema: "", table: "orders" },
+                &TEST_SYNTAX,
+                grammar,
+                AdviceIdentifierQuote::Engine,
+            );
+            assert_eq!(
+                optional_schema.build().render(AdviceDisclosure::Redacted, &QuoteDoubleDialect, grammar).unwrap(),
+                "\"orders\""
+            );
+        }
+
+        // `qualified_object` must also refuse interior and trailing empty components.
+        for invalid in [&["public", "", "orders"][..], &["public", ""][..], &["", "", "orders"][..]] {
+            let mut b = AdviceSql::builder();
+            b.qualified_object(invalid, &TEST_SYNTAX, AdviceIdentifierQuote::Engine);
+            let sql = b.build();
+            assert!(sql.render(AdviceDisclosure::Granted, &QuoteDoubleDialect, &TEST_GRAMMAR).is_err());
+            assert!(sql.render(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &TEST_GRAMMAR).is_err());
+        }
+    }
 }

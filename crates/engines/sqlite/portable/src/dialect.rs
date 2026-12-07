@@ -291,4 +291,51 @@ mod tests {
         assert!(READ_SAFETY.deny_explain_pragma);
         assert!(READ_SAFETY.deny_next_value_for);
     }
+
+    #[test]
+    fn create_index_advice_refuses_empty_interior_and_trailing_relation_components() {
+        use culprit_model::{AdviceDisclosure, AdvicePart, AdviceRelation, NewIndexSpec};
+
+        let keys = vec!["id".to_string()];
+        for invalid_parts in [&["secret_db", "", "orders"][..], &["secret_db", ""][..], &["", "", "orders"][..]] {
+            let spec = NewIndexSpec {
+                target: AdviceRelation::Parts(invalid_parts),
+                unique: false,
+                name: "ix_orders",
+                keys: &keys,
+                include: &[],
+                filter: None,
+                online: Online::No,
+            };
+            let advice = Sqlite.create_index_advice(&spec).unwrap();
+            if invalid_parts.len() == 3 && invalid_parts[0] == "secret_db" {
+                assert!(
+                    !advice
+                        .parts()
+                        .iter()
+                        .any(|p| matches!(p, AdvicePart::SchemaObject { name, .. } if name == "secret_db")),
+                    "SQLite create_index_advice shifted database qualifier into SchemaObject: {:?}",
+                    advice.parts()
+                );
+            }
+            assert!(advice.render(AdviceDisclosure::Granted, &Sqlite, &GRAMMAR).is_err());
+            assert!(advice.render(AdviceDisclosure::Redacted, &Sqlite, &GRAMMAR).is_err());
+            assert!(advice.redact(AdviceDisclosure::Redacted, &Sqlite, &GRAMMAR).is_err());
+        }
+
+        // Absent optional schema (`["", "orders"]`) still succeeds cleanly.
+        let valid = Sqlite
+            .create_index_advice(&NewIndexSpec {
+                target: AdviceRelation::Parts(&["", "orders"]),
+                unique: false,
+                name: "ix_orders",
+                keys: &keys,
+                include: &[],
+                filter: None,
+                online: Online::No,
+            })
+            .unwrap();
+        let rendered = valid.render(AdviceDisclosure::Redacted, &Sqlite, &GRAMMAR).unwrap();
+        assert!(rendered.starts_with("CREATE INDEX IF NOT EXISTS \"ix_orders\"\n    ON \"orders\" (\"id\")"), "{rendered}");
+    }
 }
