@@ -2,7 +2,7 @@
 
 use std::{
     collections::BTreeMap,
-    fmt::{self, Write},
+    fmt::Write,
     fs,
     io::Read,
     path::{Path, PathBuf},
@@ -140,12 +140,6 @@ pub(crate) fn detach_baseline(reference: &mut BaselineReference) {
 pub(crate) struct RedactionIngress {
     ipad: Secret<[u8; HMAC_BLOCK_BYTES]>,
     opad: Secret<[u8; HMAC_BLOCK_BYTES]>,
-}
-
-impl fmt::Debug for RedactionIngress {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("RedactionIngress { .. }")
-    }
 }
 
 impl RedactionIngress {
@@ -420,10 +414,8 @@ mod tests {
     #[test]
     fn stamp_is_domain_separated_by_kind_and_authenticates_token_shaped_input() {
         let key_hex = "1".repeat(64);
-        let ingress = RedactionIngress::from_secret(&Secret::new(key_hex.clone())).unwrap();
+        let ingress = RedactionIngress::from_secret(&Secret::new(key_hex)).unwrap();
         let other_key = RedactionIngress::from_secret(&Secret::new("2".repeat(64))).unwrap();
-        assert_eq!(format!("{ingress:?}"), "RedactionIngress { .. }");
-        assert!(!format!("{ingress:?}").contains(&key_hex));
 
         let file = ingress.stamp(SensitiveKind::FilePath, "/volume/data.db".into());
         let file_token = file.token.as_ref().unwrap();
