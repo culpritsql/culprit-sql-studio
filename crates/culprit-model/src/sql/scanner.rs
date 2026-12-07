@@ -534,8 +534,17 @@ impl<'a, 'grammar> Scanner<'a, 'grammar> {
                 }
             }
             if b == b'@' {
-                let prefix_len = if next == Some(b'@') { 2 } else { 1 };
+                let mut prefix_len = 1usize;
+                while bytes.get(i + prefix_len) == Some(&b'@') {
+                    prefix_len += 1;
+                }
                 let after = bytes.get(i + prefix_len).copied();
+                if prefix_len >= 3 {
+                    let end = sigil_value_run_end(bytes, i + prefix_len);
+                    self.prev_word_is_e = false;
+                    self.i = end;
+                    return Some((i, end, RawSpan::Number(&text[i..end])));
+                }
                 if after.is_some_and(|c| c.is_ascii_alphabetic() || c == b'_') {
                     self.prev_word_is_e = false;
                     if grammar.redact_parameter_markers.contains(&"@name") && !sigil_attached_to_prev(text, i) {
@@ -863,7 +872,7 @@ fn word_before(text: &str, byte_idx: usize) -> bool {
 
 fn sigil_attached_to_prev(text: &str, byte_idx: usize) -> bool {
     text[..byte_idx].chars().next_back().is_some_and(|c| {
-        c.is_alphanumeric() || matches!(c, '_' | ')' | ']' | '\'' | '"' | '`' | '\u{2019}' | '\u{201d}')
+        c.is_alphanumeric() || matches!(c, '_' | '@' | ')' | ']' | '\'' | '"' | '`' | '\u{2019}' | '\u{201d}')
     })
 }
 
@@ -885,14 +894,14 @@ fn sigil_value_run_end(bytes: &[u8], from: usize) -> usize {
     i
 }
 
-/// True when `bytes[i..]` begins with `$$` or `$<ascii-word-chars>$` (a dollar-quote opener on an engine that
-/// did not accept it as a dollar-quoted string literal).
+/// True when `bytes[i..]` begins with `$$` or `$<tag-bytes>$` (ASCII word chars or UTF-8 non-ASCII bytes),
+/// i.e. a dollar-quote opener on an engine that did not accept it as a dollar-quoted string literal.
 fn looks_like_dollar_quote_opener(bytes: &[u8], i: usize) -> bool {
     if bytes.get(i) != Some(&b'$') {
         return false;
     }
     let mut j = i + 1;
-    while j < bytes.len() && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_') {
+    while j < bytes.len() && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_' || bytes[j] >= 0x80) {
         j += 1;
     }
     bytes.get(j) == Some(&b'$')

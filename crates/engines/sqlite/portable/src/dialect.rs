@@ -153,7 +153,7 @@ pub static GRAMMAR: GrammarProfile = GrammarProfile {
     redact_batch_terminator: None,
     redact_implicit_boundary_words: &[],
     redact_implicit_boundary_exceptions: &[],
-    redact_cut_clauses: &[(&["PASSWORD"], false)],
+    redact_cut_clauses: &[culprit_model::dialect::RedactCutClause::any_depth(&["PASSWORD"])],
     redact_external_relation_functions: &["load_extension", "readfile", "writefile", "edit", "fts3_tokenizer"],
     redact_parameter_markers: &["?", "$N", "@name", ":name"],
     redact_pattern_operators: &["LIKE"],

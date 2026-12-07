@@ -455,18 +455,18 @@ pub const REDACT_KNOWN_NON_TEMPLATE_LEADS: &[&[&str]] = &[
     &["DECLARE"],
 ];
 
-pub const REDACT_CUT_CLAUSES: &[(&[&str], bool)] = &[
-    (&["FROM", "STDIN"], false),
-    (&["FROM", "PROGRAM"], false),
-    (&["TO", "PROGRAM"], false),
-    (&["OWNER", "TO"], false),
-    (&["AUTHORIZATION"], false),
-    (&["PASSWORD"], false),
-    (&["OPTIONS"], true),
-    (&["SERVER"], false),
-    (&["TABLESPACE"], false),
-    (&["AS", "EXECUTE"], false),
-    (&["EXECUTE", "AS"], false),
+pub const REDACT_CUT_CLAUSES: &[culprit_model::dialect::RedactCutClause] = &[
+    culprit_model::dialect::RedactCutClause::depth_zero(&["FROM", "STDIN"]),
+    culprit_model::dialect::RedactCutClause::depth_zero(&["FROM", "PROGRAM"]),
+    culprit_model::dialect::RedactCutClause::depth_zero(&["TO", "PROGRAM"]),
+    culprit_model::dialect::RedactCutClause::depth_zero(&["OWNER", "TO"]),
+    culprit_model::dialect::RedactCutClause::depth_zero(&["AUTHORIZATION"]),
+    culprit_model::dialect::RedactCutClause::any_depth(&["PASSWORD"]),
+    culprit_model::dialect::RedactCutClause::any_depth_paren(&["OPTIONS"]),
+    culprit_model::dialect::RedactCutClause::depth_zero(&["SERVER"]),
+    culprit_model::dialect::RedactCutClause::depth_zero(&["TABLESPACE"]),
+    culprit_model::dialect::RedactCutClause::depth_zero(&["AS", "EXECUTE"]),
+    culprit_model::dialect::RedactCutClause::depth_zero(&["EXECUTE", "AS"]),
 ];
 
 pub const REDACT_EXTERNAL_RELATION_FUNCTIONS: &[&str] = &["dblink*"];

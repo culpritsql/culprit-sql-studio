@@ -397,7 +397,7 @@ fn is_boolean_word(word: &str) -> bool {
 }
 
 fn is_unquoted_hex_hash(word: &str) -> bool {
-    word.len() >= 16 && word.bytes().all(|b| b.is_ascii_hexdigit()) && word.bytes().any(|b| b.is_ascii_digit())
+    word.len() >= 16 && word.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 // ---------------------------------------------------------------------------
@@ -484,12 +484,20 @@ fn flush_statement(items: &[StmtItem<'_>], grammar: &GrammarProfile, out: &mut S
                     end = m;
                     cursor = m + 1;
                 }
-                Some(StmtItem::Dot(_)) if !is_triple_dot => {
+                Some(StmtItem::Dot(_)) => {
+                    if is_triple_dot {
+                        parts.push(ChainPart::Empty);
+                        parts.push(ChainPart::Empty);
+                    }
                     parts.push(ChainPart::Empty);
                     end = k;
                     cursor = k + 1;
                 }
-                Some(StmtItem::Raw("*")) if !is_triple_dot => {
+                Some(StmtItem::Raw("*")) => {
+                    if is_triple_dot {
+                        parts.push(ChainPart::Empty);
+                        parts.push(ChainPart::Empty);
+                    }
                     parts.push(ChainPart::Wildcard);
                     end = m;
                     break;
@@ -680,6 +688,7 @@ struct ActiveStmtState {
     update_awaits_set: bool,
     is_update_first_token: bool,
     is_alter_table: bool,
+    alter_table_awaits_action: bool,
     drop_awaits_if: bool,
     is_insert: bool,
     is_merge: bool,
@@ -716,6 +725,7 @@ impl ActiveStmtState {
     fn from_ddl(verb_upper: &str, kind_upper: &str) -> Self {
         let mut s = Self::default();
         s.is_alter_table = verb_upper == "ALTER" && kind_upper == "TABLE";
+        s.alter_table_awaits_action = s.is_alter_table;
         s.drop_awaits_if = verb_upper == "DROP";
         s.create_view_awaits_as_select = verb_upper == "CREATE" && matches!(kind_upper, "VIEW" | "MATERIALIZED VIEW");
         s
@@ -1471,12 +1481,16 @@ fn run_template_statement<'a>(
                 PeekNonTrivia::Token { tok: Token { kind: TokenKind::Punct("(") }, .. }
             )
         {
-            return Ok(TemplateOutcome::CutClause(CutMode::ToTerminator));
+            let mode = if state.is_insert && grammar.insert_format_has_raw_payload {
+                CutMode::ToEof
+            } else {
+                CutMode::ToTerminator
+            };
+            return Ok(TemplateOutcome::CutClause(mode));
         }
 
-        // S7: Cut clauses at paren depth 0, never after `.`.
-        if state.paren_depth == 0
-            && !state.prev_was_dot
+        // S7: Cut clauses (depth 0 by default, or any paren depth when declared), never after `.`.
+        if !state.prev_was_dot
             && let TokenKind::Word(_) = tok.kind
             && let Some(cut_mode) = match_cut_clause(scanner, grammar, state)?
         {
@@ -1489,8 +1503,11 @@ fn run_template_statement<'a>(
             && !grammar.redact_implicit_boundary_words.is_empty()
             && let TokenKind::Word(w) = tok.kind
         {
-            // T-SQL GOTO label (`my_secret_label:`): bare word immediately followed by single `:` at depth 0.
-            if matches!(scanner.peek(1)?, RawStep::Token(Token { kind: TokenKind::Punct(":") })) {
+            // T-SQL GOTO label (`my_secret_label:` or `my_secret_label :`): bare word followed by single `:` at depth 0.
+            if matches!(
+                scanner.peek_non_trivia_from(1, 0)?,
+                PeekNonTrivia::Token { tok: Token { kind: TokenKind::Punct(":") }, .. }
+            ) {
                 return Ok(TemplateOutcome::CutClause(CutMode::ToTerminator));
             }
             if starts_implicit_statement(scanner, grammar, state, w)? {
@@ -1552,6 +1569,19 @@ fn run_template_statement<'a>(
                 state.is_update_first_token = false;
 
                 if state.paren_depth == 0 && !state.prev_was_dot {
+                    if state.cte_awaits_main {
+                        if w.eq_ignore_ascii_case("INSERT") {
+                            state.is_insert = true;
+                            state.cte_awaits_main = false;
+                        } else if w.eq_ignore_ascii_case("SELECT")
+                            || w.eq_ignore_ascii_case("UPDATE")
+                            || w.eq_ignore_ascii_case("DELETE")
+                            || w.eq_ignore_ascii_case("MERGE")
+                            || w.eq_ignore_ascii_case("REPLACE")
+                        {
+                            state.cte_awaits_main = false;
+                        }
+                    }
                     if w.eq_ignore_ascii_case("CASE") {
                         state.case_depth_0 += 1;
                     } else if w.eq_ignore_ascii_case("END") && state.case_depth_0 > 0 {
@@ -1639,9 +1669,10 @@ fn is_external_relation_call_head(kind: TokenKind<'_>, grammar: &GrammarProfile)
 }
 
 fn matches_external_relation_function(grammar: &GrammarProfile, word: &str) -> bool {
+    let bytes = word.as_bytes();
     grammar.redact_external_relation_functions.iter().any(|entry| {
         if let Some(prefix) = entry.strip_suffix('*') {
-            word.len() >= prefix.len() && word[..prefix.len()].eq_ignore_ascii_case(prefix)
+            bytes.get(..prefix.len()).is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes()))
         } else {
             word.eq_ignore_ascii_case(entry)
         }
@@ -1653,22 +1684,26 @@ fn match_cut_clause(
     grammar: &GrammarProfile,
     state: &ActiveStmtState,
 ) -> Result<Option<CutMode>, RedactLimit> {
-    for &(words, requires_open_paren) in grammar.redact_cut_clauses {
-        let Some(after_idx) = match_token_sequence(scanner, 0, words)? else {
+    for clause in grammar.redact_cut_clauses {
+        if state.paren_depth > 0 && !clause.any_paren_depth {
+            continue;
+        }
+        let Some(after_idx) = match_token_sequence(scanner, 0, clause.words)? else {
             continue;
         };
         let next_is_open_paren = matches!(
             scanner.peek_non_trivia_from(after_idx, 0)?,
             PeekNonTrivia::Token { tok: Token { kind: TokenKind::Punct("(") }, .. }
         );
-        if requires_open_paren != next_is_open_paren {
+        if clause.requires_open_paren != next_is_open_paren {
             continue;
         }
-        let is_raw_payload = (state.is_insert
-            && grammar.insert_format_has_raw_payload
-            && words.len() == 1
-            && words[0].eq_ignore_ascii_case("FORMAT"))
-            || (words.len() == 2 && words[0].eq_ignore_ascii_case("FROM") && words[1].eq_ignore_ascii_case("STDIN"));
+        // Any cut clause inside an INSERT on a grammar whose INSERT FORMAT introduces raw non-SQL payloads
+        // must withhold to EOF so semicolons inside a subsequent FORMAT payload cannot break out of the cut.
+        let is_raw_payload = (state.is_insert && grammar.insert_format_has_raw_payload)
+            || (clause.words.len() == 2
+                && clause.words[0].eq_ignore_ascii_case("FROM")
+                && clause.words[1].eq_ignore_ascii_case("STDIN"));
         return Ok(Some(if is_raw_payload { CutMode::ToEof } else { CutMode::ToTerminator }));
     }
     Ok(None)
@@ -1698,8 +1733,37 @@ fn starts_implicit_statement(
                     false
                 }
             }
-            ImplicitBoundaryException::AlterTableAction(kw) => {
-                state.is_alter_table && word.eq_ignore_ascii_case(kw)
+            ImplicitBoundaryException::AlterTableActionBefore { word: kw, next } => {
+                if state.is_alter_table
+                    && state.alter_table_awaits_action
+                    && word.eq_ignore_ascii_case(kw)
+                    && matches!(
+                        next_non_trivia,
+                        PeekNonTrivia::Token { tok: Token { kind: TokenKind::Word(nw) }, .. }
+                            if next.iter().any(|allowed| allowed.eq_ignore_ascii_case(nw))
+                    )
+                {
+                    state.alter_table_awaits_action = false;
+                    true
+                } else {
+                    false
+                }
+            }
+            ImplicitBoundaryException::AlterTableActionUnlessNext { word: kw, forbidden_next } => {
+                if state.is_alter_table
+                    && state.alter_table_awaits_action
+                    && word.eq_ignore_ascii_case(kw)
+                    && !matches!(
+                        next_non_trivia,
+                        PeekNonTrivia::Token { tok: Token { kind: TokenKind::Word(nw) }, .. }
+                            if forbidden_next.iter().any(|denied| denied.eq_ignore_ascii_case(nw))
+                    )
+                {
+                    state.alter_table_awaits_action = false;
+                    true
+                } else {
+                    false
+                }
             }
             ImplicitBoundaryException::DropIf => state.drop_awaits_if && word.eq_ignore_ascii_case("IF"),
             ImplicitBoundaryException::CaseClause(kw) => state.case_depth_0 > 0 && word.eq_ignore_ascii_case(kw),
@@ -1890,10 +1954,10 @@ fn redact_expression_checked_inner(text: &str, grammar: &GrammarProfile) -> Resu
             break;
         }
 
-        // S9: S7 cut clauses and non-template statement leads withhold the remainder at depth 0 (never after `.`).
-        if paren_depth == 0 && !prev_was_dot && matches!(tok.kind, TokenKind::Word(_)) {
-            if match_cut_clause_expr(&mut scanner, grammar)?
-                || match_expr_non_template_lead(&mut scanner, grammar, case_depth_0)?
+        // S9: S7 cut clauses (depth 0 by default, or any depth when declared) and depth-0 non-template leads withhold.
+        if !prev_was_dot && matches!(tok.kind, TokenKind::Word(_)) {
+            if match_cut_clause_expr(&mut scanner, grammar, paren_depth)?
+                || (paren_depth == 0 && match_expr_non_template_lead(&mut scanner, grammar, case_depth_0)?)
             {
                 withheld = true;
                 break;
@@ -1971,16 +2035,20 @@ fn redact_expression_checked_inner(text: &str, grammar: &GrammarProfile) -> Resu
 fn match_cut_clause_expr(
     scanner: &mut MultiModeScanner<'_, '_>,
     grammar: &GrammarProfile,
+    paren_depth: usize,
 ) -> Result<bool, RedactLimit> {
-    for &(words, requires_open_paren) in grammar.redact_cut_clauses {
-        let Some(after_idx) = match_token_sequence(scanner, 0, words)? else {
+    for clause in grammar.redact_cut_clauses {
+        if paren_depth > 0 && !clause.any_paren_depth {
+            continue;
+        }
+        let Some(after_idx) = match_token_sequence(scanner, 0, clause.words)? else {
             continue;
         };
         let next_is_open_paren = matches!(
             scanner.peek_non_trivia_from(after_idx, 0)?,
             PeekNonTrivia::Token { tok: Token { kind: TokenKind::Punct("(") }, .. }
         );
-        if requires_open_paren == next_is_open_paren {
+        if clause.requires_open_paren == next_is_open_paren {
             return Ok(true);
         }
     }
@@ -2627,7 +2695,7 @@ fn prose_dollar_tag_len(bytes: &[u8], start: usize) -> Option<usize> {
         return None;
     }
     let mut j = start + 1;
-    while j < bytes.len() && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_') {
+    while j < bytes.len() && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_' || bytes[j] >= 0x80) {
         j += 1;
     }
     if bytes.get(j) == Some(&b'$') { Some(j + 1 - start) } else { None }

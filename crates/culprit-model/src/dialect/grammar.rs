@@ -99,8 +99,8 @@ pub struct GrammarProfile {
     pub redact_implicit_boundary_words: &'static [&'static str],
     /// Closed clause-level exceptions to `redact_implicit_boundary_words` (S6).
     pub redact_implicit_boundary_exceptions: &'static [ImplicitBoundaryException],
-    /// Cut clauses inside template statements at paren depth 0 as `(uppercase_words, requires_open_paren)` (S7).
-    pub redact_cut_clauses: &'static [(&'static [&'static str], bool)],
+    /// Cut clauses inside template statements (S7): keyword sequence, `(` requirement, and paren-depth rule.
+    pub redact_cut_clauses: &'static [RedactCutClause],
     /// External relation functions matched as `name (` at any depth (lowercase ASCII; trailing `*` matches prefix) (S7).
     pub redact_external_relation_functions: &'static [&'static str],
     /// Declared parameter-marker forms kept by redaction (`"?"`, `"$N"`, `"@name"`, `":name"`) (S4).
@@ -114,11 +114,38 @@ pub struct GrammarProfile {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RedactCutClause {
+    pub words: &'static [&'static str],
+    pub requires_open_paren: bool,
+    pub any_paren_depth: bool,
+}
+
+impl RedactCutClause {
+    pub const fn depth_zero(words: &'static [&'static str]) -> Self {
+        Self { words, requires_open_paren: false, any_paren_depth: false }
+    }
+
+    pub const fn depth_zero_paren(words: &'static [&'static str]) -> Self {
+        Self { words, requires_open_paren: true, any_paren_depth: false }
+    }
+
+    pub const fn any_depth(words: &'static [&'static str]) -> Self {
+        Self { words, requires_open_paren: false, any_paren_depth: true }
+    }
+
+    pub const fn any_depth_paren(words: &'static [&'static str]) -> Self {
+        Self { words, requires_open_paren: true, any_paren_depth: true }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ImplicitBoundaryException {
     /// `SET` inside `UPDATE` or `MERGE ... THEN UPDATE` (once per update clause).
     SetAfterUpdate,
-    /// `DROP`, `ADD`, `ENABLE`, or `DISABLE` inside `ALTER TABLE`.
-    AlterTableAction(&'static str),
+    /// Single-use `ALTER TABLE` action keyword exempt only when followed by one of `next` (uppercase ASCII).
+    AlterTableActionBefore { word: &'static str, next: &'static [&'static str] },
+    /// Single-use `ALTER TABLE` action keyword exempt unless followed by one of `forbidden_next` (uppercase ASCII).
+    AlterTableActionUnlessNext { word: &'static str, forbidden_next: &'static [&'static str] },
     /// `IF` immediately after `DROP <template-ddl-kind>`.
     DropIf,
     /// `END` or `ELSE` inside an open `CASE` expression at parenthesis depth 0.
