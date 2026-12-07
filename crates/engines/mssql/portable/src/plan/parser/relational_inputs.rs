@@ -136,3 +136,214 @@ pub(super) fn direct_statement_scope(statement: Node<'_, '_>) -> bool {
                 && node.descendants().any(|descendant| descendant.has_tag_name_local("RelOp"))
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use culprit_model::error_detail::DeliveryProblem;
+    use culprit_model::plan::ParsedPlan;
+    use culprit_model::plan::plan_facts::{
+        RelationalInput, RelationalInputKind as Kind, RelationalInputProvenance as Provenance,
+    };
+
+    use crate::plan::parser::{ExpectedBindings, StatementInput, StatementOrigin, read_selected_statement};
+    use crate::plan::showplan::redact_showplan;
+
+    const LOCAL_SINGLE: &str = r#"<ShowPlanXML Version="1.539" Build="16.0.1000.6" xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan"><BatchSequence><Batch><Statements><StmtSimple StatementId="1" StatementText="DECLARE @Rows TABLE (value int NOT NULL)" StatementType="DECLARE TABLE"/><StmtSimple StatementId="2" StatementText="SELECT value FROM @Rows WHERE value = 9264" QueryHash="0x0123456789ABCDEF" StatementType="SELECT" StatementSubTreeCost="15"><QueryPlan>
+<RelOp NodeId="0" PhysicalOp="Sort" LogicalOp="Sort" Parallel="false" EstimateRows="1" EstimatedTotalSubtreeCost="15">
+  <OutputList><ColumnReference Table="[@Rows]" Column="value"/></OutputList>
+  <Sort Distinct="false"><OrderBy><OrderByColumn Ascending="true"><ColumnReference Table="[@Rows]" Column="value"/></OrderByColumn></OrderBy>
+    <RelOp NodeId="1" PhysicalOp="Table Scan" LogicalOp="Table Scan" Parallel="false" EstimateRows="1" EstimatedRowsRead="1" EstimatedTotalSubtreeCost="1">
+      <OutputList><ColumnReference Table="[@Rows]" Column="value"/></OutputList>
+      <TableScan Ordered="false"><Object Table="[@Rows]"/></TableScan>
+    </RelOp>
+  </Sort>
+</RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#;
+
+    const LOCAL_TWO: &str = r#"<ShowPlanXML Version="1.539" Build="16.0.1000.6" xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan"><BatchSequence><Batch><Statements>
+  <StmtSimple StatementId="1" StatementText="DECLARE @BuildRows TABLE (id int)" StatementType="DECLARE"/>
+  <StmtSimple StatementId="2" StatementText="/* comment */ DECLARE @ProbeRows TABLE (id int)" StatementType="DECLARE"/>
+  <StmtSimple StatementId="3" StatementText="SELECT b.id FROM @BuildRows b JOIN @ProbeRows p ON b.id = p.id" QueryHash="0x0123456789ABCDEF" StatementType="SELECT">
+    <QueryPlan>
+      <RelOp NodeId="0" PhysicalOp="Hash Match" LogicalOp="Inner Join" Parallel="false">
+        <Hash>
+          <RelOp NodeId="1" PhysicalOp="Table Scan" LogicalOp="Table Scan"><TableScan><Object Table="[@BuildRows]" Alias="[b]"/></TableScan></RelOp>
+          <RelOp NodeId="2" PhysicalOp="Table Scan" LogicalOp="Table Scan"><TableScan><Object Table="[@ProbeRows]" Alias="[p]"/></TableScan></RelOp>
+        </Hash>
+      </RelOp>
+    </QueryPlan>
+  </StmtSimple>
+</Statements></Batch></BatchSequence></ShowPlanXML>"#;
+
+    fn stored_input<'a>(
+        bindings: Option<ExpectedBindings>,
+        text: Option<&'a str>,
+        table_parameters: Option<&'a BTreeMap<String, Vec<String>>>,
+    ) -> StatementInput<'a> {
+        StatementInput {
+            query_hash: Some("0x0123456789ABCDEF"),
+            text,
+            table_parameters,
+            origin: StatementOrigin::StoredRedacted { bindings },
+        }
+    }
+
+    fn expect_integrity_error(result: culprit_model::Result<ParsedPlan<crate::plan::MssqlPlanFacts>>, label: &str) {
+        let err = result.err().unwrap_or_else(|| panic!("{label}: expected Integrity error"));
+        assert_eq!(
+            err.detail,
+            Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
+            "{label}: {err:?}"
+        );
+    }
+
+    #[test]
+    fn stored_redacted_corroborates_local_table_variable_structurally_and_refuses_forgeries() {
+        let grammar = crate::PROFILE.grammar();
+        let local = RelationalInput { kind: Kind::LocalTableVariable, provenance: Provenance::NativeDeclaration };
+        let unresolved = RelationalInput { kind: Kind::Unknown, provenance: Provenance::Unresolved };
+
+        // 1. Single local table variable after S5 redacts DECLARE @Rows TABLE (...) to "DECLARE …".
+        let redacted_single = redact_showplan(LOCAL_SINGLE, grammar);
+        assert!(redacted_single.contains(r#"StatementText="DECLARE …""#), "{redacted_single}");
+        assert!(!redacted_single.contains("DECLARE @Rows"), "{redacted_single}");
+        let parsed = read_selected_statement(
+            &redacted_single,
+            stored_input(Some(ExpectedBindings::Checked(vec![(1, local)])), None, None),
+        )
+        .expect("stored redacted local table variable corroborates structurally");
+        assert_eq!(parsed.plan.root.children[0].facts.relational_input, Some(local));
+
+        // 2. Two distinct local table variables with two preceding redacted DECLARE statements (including leading comment).
+        let redacted_two = redact_showplan(LOCAL_TWO, grammar);
+        assert!(redacted_two.contains(r#"StatementText="DECLARE …""#), "{redacted_two}");
+        assert!(redacted_two.contains(r#"StatementText="/* … */ DECLARE …""#), "{redacted_two}");
+        let parsed_two = read_selected_statement(
+            &redacted_two,
+            stored_input(Some(ExpectedBindings::Checked(vec![(1, local), (2, local)])), None, None),
+        )
+        .expect("two redacted DECLARE statements corroborate two distinct local table variables");
+        assert!(parsed_two.plan.root.children.iter().all(|node| node.facts.relational_input == Some(local)));
+
+        // 3. Uncorroborated StoredRedacted { bindings: None } stays Unknown/Unresolved.
+        let uncorroborated = read_selected_statement(&redacted_single, stored_input(None, None, None)).unwrap();
+        assert_eq!(uncorroborated.plan.root.children[0].facts.relational_input, Some(unresolved));
+
+        // 4. ExpectedBindings::Invalid fails closed with Integrity.
+        expect_integrity_error(
+            read_selected_statement(&redacted_single, stored_input(Some(ExpectedBindings::Invalid), None, None)),
+            "invalid",
+        );
+
+        // 5. Forged NodeId (wrong operator / nonexistent id) fails closed with Integrity.
+        for forged_id in [0u32, 99u32] {
+            expect_integrity_error(
+                read_selected_statement(
+                    &redacted_single,
+                    stored_input(Some(ExpectedBindings::Checked(vec![(forged_id, local)])), None, None),
+                ),
+                &format!("forged_id={forged_id}"),
+            );
+        }
+
+        // 6. Wrong kind or provenance is never corroborated structurally.
+        for wrong in [
+            RelationalInput { kind: Kind::TableValuedParameter, provenance: Provenance::NativeParameterMetadata },
+            RelationalInput { kind: Kind::LocalTableVariable, provenance: Provenance::NativePlan },
+            RelationalInput { kind: Kind::TemporaryTable, provenance: Provenance::NativePlan },
+        ] {
+            expect_integrity_error(
+                read_selected_statement(
+                    &redacted_single,
+                    stored_input(Some(ExpectedBindings::Checked(vec![(1, wrong)])), None, None),
+                ),
+                &format!("wrong={wrong:?}"),
+            );
+        }
+
+        // 7. Missing preceding DECLARE statement fails closed.
+        let no_declare = redact_showplan(
+            &LOCAL_SINGLE.replace(
+                r#"<StmtSimple StatementId="1" StatementText="DECLARE @Rows TABLE (value int NOT NULL)" StatementType="DECLARE TABLE"/>"#,
+                "",
+            ),
+            grammar,
+        );
+        expect_integrity_error(
+            read_selected_statement(
+                &no_declare,
+                stored_input(Some(ExpectedBindings::Checked(vec![(1, local)])), None, None),
+            ),
+            "no_declare",
+        );
+
+        // 8. Preceding non-DECLARE redacted statement (e.g. EXEC … or SET …) cannot corroborate DECLARE.
+        let exec_preceding = redact_showplan(
+            &LOCAL_SINGLE.replace(
+                r#"StatementText="DECLARE @Rows TABLE (value int NOT NULL)" StatementType="DECLARE TABLE""#,
+                r#"StatementText="EXEC dbo.setup" StatementType="EXEC""#,
+            ),
+            grammar,
+        );
+        expect_integrity_error(
+            read_selected_statement(
+                &exec_preceding,
+                stored_input(Some(ExpectedBindings::Checked(vec![(1, local)])), None, None),
+            ),
+            "exec_preceding",
+        );
+
+        // 9. Preceding DECLARE in a different <Batch> is outside direct statement scope and fails closed.
+        let other_batch = redact_showplan(
+            &LOCAL_SINGLE.replace(
+                r#"<StmtSimple StatementId="1" StatementText="DECLARE @Rows TABLE (value int NOT NULL)" StatementType="DECLARE TABLE"/>"#,
+                r#"</Statements></Batch><Batch><Statements>"#,
+            ),
+            grammar,
+        );
+        let other_batch = other_batch.replacen(
+            "<Batch><Statements>",
+            r#"<Batch><Statements><StmtSimple StatementId="1" StatementText="DECLARE …" StatementType="DECLARE"/>"#,
+            1,
+        );
+        expect_integrity_error(
+            read_selected_statement(
+                &other_batch,
+                stored_input(Some(ExpectedBindings::Checked(vec![(1, local)])), None, None),
+            ),
+            "other_batch",
+        );
+
+        // 10. One preceding DECLARE cannot corroborate two distinct claimed local table variables.
+        let only_one_declare = redact_showplan(
+            &LOCAL_TWO.replace(
+                r#"<StmtSimple StatementId="2" StatementText="/* comment */ DECLARE @ProbeRows TABLE (id int)" StatementType="DECLARE"/>"#,
+                "",
+            ),
+            grammar,
+        );
+        expect_integrity_error(
+            read_selected_statement(
+                &only_one_declare,
+                stored_input(Some(ExpectedBindings::Checked(vec![(1, local), (2, local)])), None, None),
+            ),
+            "only_one_declare",
+        );
+
+        // 11. Conflicting module TVP parameter metadata refuses LocalTableVariable corroboration.
+        let mut tvp_params = BTreeMap::new();
+        tvp_params.insert("@rows".to_string(), vec!["value".to_string()]);
+        expect_integrity_error(
+            read_selected_statement(
+                &redacted_single,
+                stored_input(
+                    Some(ExpectedBindings::Checked(vec![(1, local)])),
+                    Some("SELECT value FROM @Rows WHERE value = ?"),
+                    Some(&tvp_params),
+                ),
+            ),
+            "tvp_conflict",
+        );
+    }
+}
