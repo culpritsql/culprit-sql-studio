@@ -1,0 +1,587 @@
+//! Shared identity tokenization and catalog-aware disclosure helpers across report, finding, section, and MCP projections.
+
+use std::collections::BTreeMap;
+
+use culprit_core::{
+    Finding, FindingId, GenericSection, JobEntryRow, JobsSection, LocalizedText, Metric, SectionCell, SnapshotDraft,
+    SourceOutcome, SubjectKind,
+    i18n::{Message, MessageValue},
+    telemetry::{ActivityKey, NativeActivityIdentity, NativeIdentity},
+};
+use culprit_model::{
+    REDACTED_PLACEHOLDER, RedactionToken, SectionBody, SectionColumn, SectionEntry, SectionHeader, SectionProvenance,
+    SectionReason, SectionTable, SectionValue, SensitiveKind, disclosure::SqlDisclosure, redaction_token::StampLookup,
+};
+
+use crate::redaction_ingress::RedactionIngress;
+
+/// Resolves raw identities to keyed workspace redaction tokens (when provisioned), pre-stamped tokens,
+/// or [`REDACTED_PLACEHOLDER`] when unstamped.
+pub struct IdentityMasker<'a>(IdentityMaskerInner<'a>);
+
+enum IdentityMaskerInner<'a> {
+    Unstamped,
+    Stamps(StampLookup<'a>),
+    Keyed(RedactionIngress),
+}
+
+impl IdentityMasker<'static> {
+    pub fn unstamped() -> Self {
+        Self(IdentityMaskerInner::Unstamped)
+    }
+
+    pub(crate) fn keyed(ingress: RedactionIngress) -> Self {
+        Self(IdentityMaskerInner::Keyed(ingress))
+    }
+}
+
+impl<'a> IdentityMasker<'a> {
+    pub fn from_snapshot(snapshot: &'a SnapshotDraft) -> Self {
+        match snapshot.redaction_stamps.as_ref() {
+            Some(stamps) => Self(IdentityMaskerInner::Stamps(stamps.lookup())),
+            None => Self(IdentityMaskerInner::Unstamped),
+        }
+    }
+
+    pub fn is_keyed(&self) -> bool {
+        matches!(self.0, IdentityMaskerInner::Keyed(_))
+    }
+
+    pub fn stamp(&self, kind: SensitiveKind, raw: &str) -> Option<RedactionToken> {
+        match &self.0 {
+            IdentityMaskerInner::Keyed(ingress) => Some(ingress.stamp_kind(kind, raw)),
+            IdentityMaskerInner::Stamps(_) | IdentityMaskerInner::Unstamped => None,
+        }
+    }
+
+    pub fn mask(&self, kind: SensitiveKind, raw: &str) -> String {
+        if raw.is_empty() {
+            return String::new();
+        }
+        match &self.0 {
+            IdentityMaskerInner::Keyed(ingress) => ingress.stamp_kind(kind, raw).as_str().to_owned(),
+            IdentityMaskerInner::Stamps(lookup) => lookup.mask(kind, raw),
+            IdentityMaskerInner::Unstamped => REDACTED_PLACEHOLDER.to_owned(),
+        }
+    }
+
+    pub fn mask_if(&self, policy: SqlDisclosure, kind: SensitiveKind, raw: &str) -> String {
+        if policy.allows_original() { raw.to_owned() } else { self.mask(kind, raw) }
+    }
+
+    pub fn mask_opt(&self, policy: SqlDisclosure, kind: SensitiveKind, raw: Option<&str>) -> Option<String> {
+        raw.map(|value| self.mask_if(policy, kind, value))
+    }
+}
+
+impl crate::Workspace {
+    /// Load the workspace's keyed identity masker when provisioned; falls back to unstamped masking otherwise.
+    pub fn identity_masker(&self) -> IdentityMasker<'static> {
+        match RedactionIngress::load(&self.paths.config, self.secrets.as_ref()) {
+            Ok(ingress) => IdentityMasker::keyed(ingress),
+            Err(_) => IdentityMasker::unstamped(),
+        }
+    }
+}
+
+/// True when `value` is a pure ASCII signed integer, decimal, or grouped integer (such as `format::digits`).
+pub fn is_exact_measurement(value: &str) -> bool {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let body = trimmed.strip_prefix('-').unwrap_or(trimmed);
+    let mut digits = 0usize;
+    let mut saw_dot = false;
+    for ch in body.chars() {
+        if ch.is_ascii_digit() {
+            digits += 1;
+        } else if ch == '.' && !saw_dot && digits > 0 {
+            saw_dot = true;
+        } else if matches!(ch, ',' | '_' | ' ' | '\u{a0}' | '\u{202f}') && digits > 0 {
+            continue;
+        } else {
+            return false;
+        }
+    }
+    digits > 0
+}
+
+/// True when `value` is an ISO-8601 / RFC-3339 or SQL offset-free timestamp (`YYYY-MM-DD[T ]HH:MM:SS...`).
+pub fn is_timestamp(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.len() < 19 {
+        return false;
+    }
+    let digits = |range: std::ops::Range<usize>| bytes[range].iter().all(u8::is_ascii_digit);
+    if !(digits(0..4)
+        && bytes[4] == b'-'
+        && digits(5..7)
+        && bytes[7] == b'-'
+        && digits(8..10)
+        && matches!(bytes[10], b'T' | b' ')
+        && digits(11..13)
+        && bytes[13] == b':'
+        && digits(14..16)
+        && bytes[16] == b':'
+        && digits(17..19))
+    {
+        return false;
+    }
+    let mut rest = &bytes[19..];
+    if let Some(after_dot) = rest.strip_prefix(b".") {
+        let frac = after_dot.iter().take_while(|b| b.is_ascii_digit()).count();
+        if frac == 0 {
+            return false;
+        }
+        rest = &after_dot[frac..];
+    }
+    rest.is_empty()
+        || rest == b"Z"
+        || (rest.len() == 6
+            && matches!(rest[0], b'+' | b'-')
+            && rest[1..3].iter().all(u8::is_ascii_digit)
+            && rest[3] == b':'
+            && rest[4..6].iter().all(u8::is_ascii_digit))
+}
+
+/// True when `scan_id` is strictly a product timestamp-shaped scan ID (e.g. `20261011T120001.000Z` or RFC-3339).
+pub fn is_timestamp_scan_id(value: &str) -> bool {
+    if is_timestamp(value) {
+        return true;
+    }
+    let bytes = value.as_bytes();
+    if bytes.len() < 15 {
+        return false;
+    }
+    if !(bytes[0..8].iter().all(u8::is_ascii_digit) && bytes[8] == b'T' && bytes[9..15].iter().all(u8::is_ascii_digit))
+    {
+        return false;
+    }
+    let mut rest = &bytes[15..];
+    if let Some(after_dot) = rest.strip_prefix(b".") {
+        let frac = after_dot.iter().take_while(|b| b.is_ascii_digit()).count();
+        if frac == 0 {
+            return false;
+        }
+        rest = &after_dot[frac..];
+    }
+    rest.is_empty() || rest == b"Z"
+}
+
+/// Whether `finding.id` (`<check>:<subject_key>`) embeds a database, table, index, file, or holder identity.
+pub fn finding_id_embeds_identity(finding: &Finding) -> bool {
+    match finding.subject.kind {
+        SubjectKind::Table | SubjectKind::Index => true,
+        SubjectKind::Query | SubjectKind::Setting => false,
+        SubjectKind::Database => {
+            let Some((_, suffix)) = finding.id.as_str().split_once(':') else {
+                return false;
+            };
+            !finding.facts.storage_files.is_empty()
+                || finding.facts.cleanup_holder.is_some()
+                || finding.facts.cleanup_retention_key.is_some()
+                || finding.facts.table.is_some()
+                || !finding.facts.catalog_refs.is_empty()
+                || suffix.contains(['/', '\\', '.'])
+                || (!finding.subject.name.is_empty()
+                    && suffix.to_ascii_lowercase().contains(&finding.subject.name.to_ascii_lowercase()))
+        }
+    }
+}
+
+/// Fallback classifier for finding IDs when only the ID string is available (e.g. absorbed refinement targets or dashboard items).
+pub fn finding_id_str_embeds_identity(id: &str) -> bool {
+    let Some((check, suffix)) = id.split_once(':') else {
+        return false;
+    };
+    if matches!(
+        check,
+        "config"
+            | "last-actual-plans"
+            | "heavy-query"
+            | "chatty-query"
+            | "failing-query"
+            | "lock-time"
+            | "big-result"
+            | "temp-spill"
+            | "regression"
+            | "planning-time"
+            | "jit-overhead"
+            | "log-volume"
+    ) {
+        return false;
+    }
+    if matches!(suffix, "server" | "counter") {
+        return false;
+    }
+    // Pure integer query IDs, 16-char hex query hashes, or `*:query-<digits>` plan-insight IDs carry no object identity.
+    let signed_int = suffix.strip_prefix('-').unwrap_or(suffix);
+    if !signed_int.is_empty() && signed_int.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    if suffix.len() == 16 && suffix.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return false;
+    }
+    if suffix.rsplit_once(':').is_some_and(|(_, tail)| {
+        tail.strip_prefix("query-").is_some_and(|n| {
+            let digits = n.strip_prefix('-').unwrap_or(n);
+            !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+        })
+    }) {
+        return false;
+    }
+    true
+}
+
+/// Mask an identity-bearing [`FindingId`] under `!policy.allows_original()`, keeping identity-free IDs unchanged.
+pub fn mask_finding_id(finding: &Finding, policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> FindingId {
+    if policy.allows_original() || !finding_id_embeds_identity(finding) {
+        return finding.id.clone();
+    }
+    let Some((check, suffix)) = finding.id.as_str().split_once(':') else {
+        return finding.id.clone();
+    };
+    let token = masker.mask(SensitiveKind::NativeIdentity, suffix);
+    FindingId::parse(&format!("{check}:{token}")).unwrap_or_else(|_| finding.id.clone())
+}
+
+/// Mask a finding ID string using an optional precomputed map from original finding IDs to projected IDs.
+pub fn mask_finding_id_str(
+    raw: &str,
+    policy: SqlDisclosure,
+    masker: &IdentityMasker<'_>,
+    known: Option<&BTreeMap<String, String>>,
+) -> String {
+    if policy.allows_original() {
+        return raw.to_owned();
+    }
+    if let Some(mapped) = known.and_then(|map| map.get(raw)) {
+        return mapped.clone();
+    }
+    if !finding_id_str_embeds_identity(raw) {
+        return raw.to_owned();
+    }
+    let Some((check, suffix)) = raw.split_once(':') else {
+        return raw.to_owned();
+    };
+    let token = masker.mask(SensitiveKind::NativeIdentity, suffix);
+    format!("{check}:{token}")
+}
+
+/// Resolve either a raw finding ID or a workspace-keyed tokenized finding ID against `finding` in constant time.
+pub fn matches_finding_id(finding: &Finding, requested: &str, masker: &IdentityMasker<'_>) -> bool {
+    if finding.id == requested {
+        return true;
+    }
+    if !masker.is_keyed() || !finding_id_embeds_identity(finding) {
+        return false;
+    }
+    let Some((orig_check, orig_suffix)) = finding.id.as_str().split_once(':') else {
+        return false;
+    };
+    let Some((req_check, req_suffix)) = requested.split_once(':') else {
+        return false;
+    };
+    if orig_check != req_check {
+        return false;
+    }
+    let Ok(req_token) = RedactionToken::parse(req_suffix) else {
+        return false;
+    };
+    masker.stamp(SensitiveKind::NativeIdentity, orig_suffix).is_some_and(|expected| expected.ct_eq(&req_token))
+}
+
+fn identity_kind_for_key(key: &str) -> Option<SensitiveKind> {
+    let lower = key.to_ascii_lowercase();
+    if matches!(lower.as_str(), "database" | "database_name" | "db" | "member_database") {
+        Some(SensitiveKind::DatabaseName)
+    } else if matches!(lower.as_str(), "file" | "path" | "file_path" | "source_log_file" | "relay_log_file") {
+        Some(SensitiveKind::FilePath)
+    } else if matches!(lower.as_str(), "host" | "server" | "logical_server" | "endpoint" | "address") {
+        Some(SensitiveKind::HostEndpoint)
+    } else if matches!(lower.as_str(), "login" | "user" | "username" | "owner") {
+        Some(SensitiveKind::LoginName)
+    } else if matches!(lower.as_str(), "replica" | "member" | "channel") {
+        Some(SensitiveKind::Replica)
+    } else if matches!(lower.as_str(), "slot" | "replication_slot") {
+        Some(SensitiveKind::ReplicationSlot)
+    } else if matches!(lower.as_str(), "node" | "node_id") {
+        Some(SensitiveKind::Node)
+    } else if matches!(lower.as_str(), "session" | "session_id") {
+        Some(SensitiveKind::SessionId)
+    } else if matches!(
+        lower.as_str(),
+        "table"
+            | "schema"
+            | "index"
+            | "parent"
+            | "parent_name"
+            | "parent_schema"
+            | "index_name"
+            | "object"
+            | "job"
+            | "job_id"
+            | "pool"
+            | "holder"
+            | "application"
+            | "program"
+            | "procedure"
+            | "native_database_id"
+            | "name"
+    ) {
+        Some(SensitiveKind::NativeIdentity)
+    } else {
+        None
+    }
+}
+
+fn mask_message(message: &mut Message, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
+    match message {
+        Message::Text { text } => {
+            *text = policy.opaque(text).to_owned();
+        }
+        Message::Catalog { key: _, arguments } => {
+            for (arg_name, value) in arguments.iter_mut() {
+                match value {
+                    MessageValue::Number(_)
+                    | MessageValue::Count(_)
+                    | MessageValue::Duration(_)
+                    | MessageValue::Bytes(_)
+                    | MessageValue::Percent(_)
+                    | MessageValue::Digits(_)
+                    | MessageValue::DateSpan { .. } => {}
+                    MessageValue::Message(nested) => mask_message(nested, policy, masker),
+                    MessageValue::Text(raw) => {
+                        if let Some(kind) = identity_kind_for_key(arg_name) {
+                            *raw = masker.mask(kind, raw);
+                        } else if is_exact_measurement(raw) || is_timestamp(raw) {
+                            // Keep exact big-integer measurements and timestamps.
+                        } else {
+                            *raw = policy.opaque(raw).to_owned();
+                        }
+                    }
+                }
+            }
+        }
+        Message::Sequence { messages, separator: _ } => {
+            for part in messages {
+                mask_message(part, policy, masker);
+            }
+        }
+    }
+}
+
+/// Mask a [`LocalizedText`] per disclosure level: catalog-built text keeps its catalog key with arguments masked by kind;
+/// uncataloged free text is withheld (`"…"` when non-empty).
+pub fn mask_localized_text(text: &mut LocalizedText, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
+    if policy.allows_original() {
+        return;
+    }
+    if text.source().is_some() {
+        text.redact(|message| mask_message(message, policy, masker));
+    } else {
+        let masked = policy.opaque(text.text()).to_owned();
+        *text = LocalizedText::raw(masked);
+    }
+}
+
+pub fn mask_section_cell(key: &str, cell: &mut SectionCell, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
+    if policy.allows_original() {
+        return;
+    }
+    match cell {
+        SectionCell::Number { value: _, unit: _ } => {}
+        SectionCell::Text { text } => {
+            if text.source().is_some() {
+                mask_localized_text(text, policy, masker);
+            } else if let Some(kind) = identity_kind_for_key(key) {
+                *text = LocalizedText::raw(masker.mask(kind, text.text()));
+            } else if is_exact_measurement(text.text()) || is_timestamp(text.text()) {
+                // Keep exact numeric measurements and timestamps verbatim.
+            } else {
+                *text = LocalizedText::raw(policy.opaque(text.text()).to_owned());
+            }
+        }
+    }
+}
+
+fn project_section_header(header: &mut SectionHeader, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
+    let SectionHeader {
+        id: _,
+        title,
+        provenance,
+        status: _,
+        sources: _,
+        observed_rows: _,
+        unavailable_reasons,
+        limitations,
+    } = header;
+    let SectionProvenance { engine: _, scan_id, database, taken_at: _ } = provenance;
+    *database = None;
+    if policy.allows_original() {
+        return;
+    }
+    if let Some(id) = scan_id
+        && !is_timestamp_scan_id(id)
+    {
+        *id = masker.mask(SensitiveKind::ScanId, id);
+    }
+    mask_localized_text(title, policy, masker);
+    for SectionReason { source: _, message } in unavailable_reasons {
+        mask_localized_text(message, policy, masker);
+    }
+    for limitation in limitations {
+        mask_localized_text(limitation, policy, masker);
+    }
+}
+
+fn project_section_value(value: &mut SectionValue, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
+    let SectionValue { key, label, cell } = value;
+    mask_localized_text(label, policy, masker);
+    mask_section_cell(key, cell, policy, masker);
+}
+
+fn project_section_entry(entry: &mut SectionEntry, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
+    let SectionEntry { title, explanation, values, investigation, verification } = entry;
+    mask_localized_text(title, policy, masker);
+    mask_localized_text(explanation, policy, masker);
+    for value in values {
+        project_section_value(value, policy, masker);
+    }
+    for step in investigation {
+        mask_localized_text(step, policy, masker);
+    }
+    for step in verification {
+        mask_localized_text(step, policy, masker);
+    }
+}
+
+/// Exhaustively project a [`GenericSection`] according to `policy` and `masker`.
+pub fn project_generic_section(section: &mut GenericSection, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
+    let GenericSection { header, body } = section;
+    project_section_header(header, policy, masker);
+    if policy.allows_original() {
+        return;
+    }
+    let SectionBody { summary, values, entries, tables, prose } = body;
+    if let Some(summary) = summary {
+        mask_localized_text(summary, policy, masker);
+    }
+    for value in values {
+        project_section_value(value, policy, masker);
+    }
+    for entry in entries {
+        project_section_entry(entry, policy, masker);
+    }
+    for SectionTable { columns, rows } in tables {
+        for SectionColumn { key: _, label } in columns {
+            mask_localized_text(label, policy, masker);
+        }
+        for row in rows {
+            for (col_key, cell) in row.iter_mut() {
+                mask_section_cell(col_key, cell, policy, masker);
+            }
+        }
+    }
+    for line in prose {
+        mask_localized_text(line, policy, masker);
+    }
+}
+
+/// Exhaustively project a [`JobsSection<JobEntryRow>`] according to `policy` and `masker`.
+pub fn project_jobs_section(
+    section: &mut JobsSection<JobEntryRow>,
+    policy: SqlDisclosure,
+    masker: &IdentityMasker<'_>,
+) {
+    let JobsSection { header, rows } = section;
+    project_section_header(header, policy, masker);
+    if policy.allows_original() {
+        return;
+    }
+    for JobEntryRow { source: _, job_id, observation_key, state: _, occurred_at: _, entry, metrics } in rows {
+        if let Some(id) = job_id {
+            *id = masker.mask(SensitiveKind::NativeIdentity, id);
+        }
+        *observation_key = masker.mask(SensitiveKind::ObservationId, observation_key);
+        project_section_entry(entry, policy, masker);
+        for Metric { label, value: _, unit: _, text, key: _ } in metrics {
+            *label = policy.opaque(label).to_owned();
+            if let Some(raw) = text
+                && !is_exact_measurement(raw)
+                && !is_timestamp(raw)
+            {
+                *raw = policy.opaque(raw).to_owned();
+            }
+        }
+    }
+}
+
+pub fn mask_activity_identity(
+    identity: &NativeActivityIdentity,
+    id_kind: SensitiveKind,
+    policy: SqlDisclosure,
+    masker: &IdentityMasker<'_>,
+) -> NativeActivityIdentity {
+    if policy.allows_original() {
+        return identity.clone();
+    }
+    NativeActivityIdentity {
+        id: masker.mask(id_kind, &identity.id),
+        generation: masker.mask(SensitiveKind::SessionGeneration, &identity.generation),
+    }
+}
+
+pub fn mask_activity_key(key: &ActivityKey, policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> ActivityKey {
+    if policy.allows_original() {
+        return key.clone();
+    }
+    ActivityKey {
+        session: mask_activity_identity(&key.session, SensitiveKind::SessionId, policy, masker),
+        request: key
+            .request
+            .as_ref()
+            .map(|req| mask_activity_identity(req, SensitiveKind::NativeIdentity, policy, masker)),
+        transaction: key.transaction.as_deref().map(|tx| masker.mask(SensitiveKind::NativeIdentity, tx)),
+    }
+}
+
+pub fn mask_native_identity(
+    identity: &NativeIdentity,
+    kind: SensitiveKind,
+    policy: SqlDisclosure,
+    masker: &IdentityMasker<'_>,
+) -> NativeIdentity {
+    if policy.allows_original() {
+        return identity.clone();
+    }
+    NativeIdentity {
+        id: masker.mask(kind, &identity.id),
+        qualifiers: identity
+            .qualifiers
+            .iter()
+            .map(|(k, v)| (k.clone(), masker.mask(SensitiveKind::NativeQualifierValue, v)))
+            .collect(),
+    }
+}
+
+pub fn mask_source_outcome(
+    outcome: &SourceOutcome,
+    policy: SqlDisclosure,
+    masker: &IdentityMasker<'_>,
+) -> SourceOutcome {
+    if policy.allows_original() {
+        return outcome.clone();
+    }
+    let mut masked = outcome.clone();
+    masked.reason = masked.reason.and_then(|mut text| {
+        if text.source().is_some() {
+            mask_localized_text(&mut text, policy, masker);
+            Some(text)
+        } else {
+            None
+        }
+    });
+    masked
+}

@@ -3,6 +3,12 @@ use crate::presentation::waits::wire::member_replication::value as public_json;
 use culprit_core::GaleraReport;
 use culprit_core::evidence::test_support::GaleraCase;
 use culprit_core::evidence::test_support::galera_evidence;
+use culprit_model::disclosure::SqlDisclosure;
+
+fn redacted_policy() -> SqlDisclosure {
+    let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MYSQL).unwrap();
+    SqlDisclosure::redacted(engine.grammar())
+}
 fn report(case: GaleraCase) -> GaleraReport {
     let (source, records) = galera_evidence(case);
     let rows = records
@@ -31,7 +37,7 @@ fn canonical_member_state_exact_wide_totals_queues_and_next_steps_are_bounded_wi
     }
     assert!(text.contains("2020-01-01T00:00:00Z"));
     assert!(text.chars().count() < 8192);
-    let value = public_json(report.public_view());
+    let value = public_json(report.public_view(), redacted_policy());
     assert_eq!(value["native_rows"], 1);
     assert_eq!(
         value["entries"][0]["groups"][1]["fields"][0]["value"],
@@ -60,7 +66,7 @@ fn independent_denied_partial_native_null_and_zero_remain_distinct_in_canonical_
         GaleraCase::Disabled,
     ] {
         let report = report(case);
-        let value = public_json(report.public_view());
+        let value = public_json(report.public_view(), redacted_policy());
         assert_eq!(value["sources"], serde_json::to_value(&report.sources).unwrap());
         assert_eq!(value["read_complete"], true);
         assert_eq!(value["native_rows"], report.native_rows.unwrap());
@@ -102,7 +108,7 @@ fn shared_output_projects_only_declared_fields_and_keeps_native_group_order() {
     };
     entry.fields.push(unknown.clone());
     entry.groups[0].fields.push(unknown);
-    let value = public_json(report.public_view());
+    let value = public_json(report.public_view(), redacted_policy());
     let fields = value["entries"][0]["fields"].as_array().unwrap();
     let keys = fields.iter().map(|field| field["key"].as_str().unwrap()).collect::<Vec<_>>();
     assert_eq!(

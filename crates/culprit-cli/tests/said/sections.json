@@ -4,7 +4,7 @@
       "header": {
         "id": "suspect_pages",
         "title": {
-          "text": "Retained page-error history"
+          "text": "…"
         },
         "provenance": {
           "engine": "mssql",
@@ -25,25 +25,25 @@
       },
       "body": {
         "summary": {
-          "text": "Retained page-error entries: 3. Still marked with an error: 0."
+          "text": "…"
         },
         "values": [
           {
             "key": "database",
             "label": {
-              "text": "Database selected for this read"
+              "text": "…"
             },
             "cell": {
               "kind": "text",
               "text": {
-                "text": "culprit_demo"
+                "text": "[redacted]"
               }
             }
           },
           {
             "key": "retained_rows",
             "label": {
-              "text": "All retained history entries"
+              "text": "…"
             },
             "cell": {
               "kind": "text",
@@ -55,7 +55,7 @@
           {
             "key": "active_rows",
             "label": {
-              "text": "Entries still marked with an error"
+              "text": "…"
             },
             "cell": {
               "kind": "text",
@@ -75,7 +75,7 @@
     "header": {
       "id": "jobs",
       "title": {
-        "text": "Recorded SQL Server Agent jobs"
+        "text": "…"
       },
       "provenance": {
         "engine": "mssql",
@@ -97,16 +97,16 @@
     "rows": [
       {
         "source": "mssql-agent-job-history",
-        "job_id": "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb",
-        "observation_key": "original-agent-history",
+        "job_id": "[redacted]",
+        "observation_key": "[redacted]",
         "state": "failed",
         "occurred_at": null,
         "entry": {
           "title": {
-            "text": "Retained SQL Server Agent execution"
+            "text": "…"
           },
           "explanation": {
-            "text": "This retained execution failed."
+            "text": "…"
           },
           "values": [],
           "investigation": [],

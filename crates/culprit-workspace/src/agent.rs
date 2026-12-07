@@ -12,9 +12,9 @@ std::thread_local! {
     pub(crate) static REPORT_SELECTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs;
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
@@ -37,6 +37,14 @@ const POLL: Duration = Duration::from_millis(200);
 /// Requests and decisions nobody picked up are removed after this long.
 const STALE: Duration = Duration::from_secs(300);
 const AUDIT_ROTATE_BYTES: u64 = 10 * 1024 * 1024;
+const MAX_AUDIT_LABEL_CHARS: usize = 128;
+const MAX_AUDIT_MESSAGE_CHARS: usize = 512;
+const MAX_AUDIT_SQL_CHARS: usize = 2048;
+const MAX_AUDIT_INDEXES: usize = 16;
+const MAX_AUDIT_INDEX_CHARS: usize = 512;
+const MAX_AUDIT_ENTRY_BYTES: usize = 8 * 1024;
+const MAX_AUDIT_LINE_BYTES: usize = 64 * 1024;
+const MAX_AUDIT_READ_BYTES: u64 = AUDIT_ROTATE_BYTES + 64 * 1024;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
@@ -423,6 +431,10 @@ impl AgentRead<'_> {
         self.admission.route().stored.environment
     }
 
+    pub fn identity_masker(&self) -> crate::presentation::mask::IdentityMasker<'static> {
+        self.workspace.identity_masker()
+    }
+
     pub fn local_capture_route(&self) -> crate::LocalCaptureRoute<'_> {
         let route = self.admission.route();
         crate::LocalCaptureRoute { id: &route.stored.id, generation: &route.stored.generation }
@@ -581,7 +593,10 @@ impl AgentRead<'_> {
         id: &str,
         missing: Error,
     ) -> Result<Option<(Report, usize)>> {
-        self.select_saved_report(window_minutes, report_id, |view| view.finding_index(id).ok_or(missing))
+        let masker = self.workspace.identity_masker();
+        self.select_saved_report(window_minutes, report_id, |view| {
+            view.finding_index_with_masker(id, &masker).ok_or(missing)
+        })
     }
 
     pub fn select_report_query(
@@ -640,8 +655,14 @@ impl AgentRead<'_> {
         options: &culprit_core::export::ExportOptions,
     ) -> Result<culprit_core::export::ExportFile> {
         let name = &self.admission.route().name;
+        let masker = self.workspace.identity_masker();
         let (report, index) = self
-            .select_saved_report(None, None, |report| crate::share::finding_index(report, name, id))?
+            .select_saved_report(None, None, |report| {
+                report.finding_index_with_masker(id, &masker).ok_or_else(|| {
+                    Error::not_found(t!("engine.share.no_finding", id = id, name = name))
+                        .with_hint(t!("engine.share.no_finding_hint", name = name))
+                })
+            })?
             .ok_or_else(|| crate::share::not_scanned(name))?;
         crate::share::finding_export(&report, self.workspace.roster(), index, format, options)
     }
@@ -1049,79 +1070,266 @@ impl Workspace {
         Some(ingress.stamp_kind(culprit_model::SensitiveKind::QueryId, raw_sql).as_str().to_owned())
     }
 
-    fn sanitize_audit_entry(&self, entry: &AuditEntry) -> AuditEntry {
+    fn sanitize_audit_entry(&self, entry: &AuditEntry, already_redacted: bool) -> AuditEntry {
         let mut sanitized = entry.clone();
-        if sanitized.sql.is_none() && sanitized.with_indexes.is_none() {
-            return sanitized;
+        sanitized.client = sanitize_audit_text(&sanitized.client, MAX_AUDIT_LABEL_CHARS, false);
+        if sanitized.client.is_empty() {
+            sanitized.client = "unknown client".into();
         }
-        let grammar = sanitized
+        sanitized.tool = sanitize_audit_text(&sanitized.tool, MAX_AUDIT_LABEL_CHARS, false);
+        sanitized.connection = sanitized
             .connection
             .as_deref()
-            .and_then(|name| self.store.get(name).ok())
-            .and_then(|conn| self.roster.resolve(&conn.engine).ok())
-            .or_else(|| self.roster.resolve(&culprit_core::engine_ids::POSTGRES).ok())
-            .or_else(|| self.roster.engines().next())
-            .map(|engine| engine.grammar());
-        if let Some(raw) = sanitized.sql.as_deref() {
-            if sanitized.sql_len.is_none() {
-                sanitized.sql_len = Some(raw.len());
-            }
-            if sanitized.sql_fingerprint.is_none() {
-                sanitized.sql_fingerprint = self.audit_sql_fingerprint(raw);
-            }
-            sanitized.sql = Some(match grammar {
-                Some(grammar) => culprit_model::disclosure::SqlDisclosure::redacted(grammar).sql(raw).into_owned(),
-                None => "…".into(),
-            });
-        }
-        if let Some(indexes) = sanitized.with_indexes.as_ref() {
-            sanitized.with_indexes = Some(match grammar {
-                Some(grammar) => {
-                    let policy = culprit_model::disclosure::SqlDisclosure::redacted(grammar);
-                    indexes.iter().map(|ddl| policy.sql(ddl).into_owned()).collect()
+            .map(|value| sanitize_audit_text(value, MAX_AUDIT_LABEL_CHARS, false))
+            .filter(|value| !value.is_empty());
+        sanitized.message = sanitized
+            .message
+            .as_deref()
+            .map(|value| sanitize_audit_text(value, MAX_AUDIT_MESSAGE_CHARS, true))
+            .filter(|value| !value.is_empty());
+
+        if !already_redacted && (sanitized.sql.is_some() || sanitized.with_indexes.is_some()) {
+            // Never fall back to another engine's grammar when the connection cannot be resolved.
+            let grammar = sanitized
+                .connection
+                .as_deref()
+                .and_then(|name| self.store.get(name).ok())
+                .and_then(|conn| self.roster.resolve(&conn.engine).ok())
+                .map(|engine| engine.grammar());
+            if let Some(raw) = sanitized.sql.as_deref() {
+                if sanitized.sql_len.is_none() {
+                    sanitized.sql_len = Some(raw.len());
                 }
-                None => indexes.iter().map(|_| "…".into()).collect(),
-            });
+                if sanitized.sql_fingerprint.is_none() {
+                    sanitized.sql_fingerprint = self.audit_sql_fingerprint(raw);
+                }
+                sanitized.sql = Some(match grammar {
+                    Some(grammar) => culprit_model::disclosure::SqlDisclosure::redacted(grammar).sql(raw).into_owned(),
+                    None => "…".into(),
+                });
+            }
+            if let Some(indexes) = sanitized.with_indexes.as_ref() {
+                sanitized.with_indexes = Some(match grammar {
+                    Some(grammar) => {
+                        let policy = culprit_model::disclosure::SqlDisclosure::redacted(grammar);
+                        indexes.iter().take(MAX_AUDIT_INDEXES).map(|ddl| policy.sql(ddl).into_owned()).collect()
+                    }
+                    None => indexes.iter().take(MAX_AUDIT_INDEXES).map(|_| "…".into()).collect(),
+                });
+            }
+        }
+
+        if let Some(sql) = sanitized.sql.as_deref() {
+            sanitized.sql = Some(truncate_audit_chars(sql, MAX_AUDIT_SQL_CHARS));
+        }
+        if let Some(indexes) = sanitized.with_indexes.as_mut() {
+            indexes.truncate(MAX_AUDIT_INDEXES);
+            for ddl in indexes {
+                *ddl = truncate_audit_chars(ddl, MAX_AUDIT_INDEX_CHARS);
+            }
         }
         sanitized
     }
 
+    fn serialize_bounded_audit(&self, entry: &AuditEntry, already_redacted: bool) -> Result<Vec<u8>> {
+        let mut sanitized = self.sanitize_audit_entry(entry, already_redacted);
+        let encode = |row: &AuditEntry| -> Result<Vec<u8>> {
+            let mut line = serde_json::to_vec(row).map_err(|e| Error::internal(e.to_string()))?;
+            line.push(b'\n');
+            Ok(line)
+        };
+        let mut line = encode(&sanitized)?;
+        if line.len() <= MAX_AUDIT_ENTRY_BYTES {
+            return Ok(line);
+        }
+        // Shrink optional templates while preserving exact `sql_len` and keyed `sql_fingerprint`.
+        if let Some(indexes) = sanitized.with_indexes.as_mut() {
+            for ddl in indexes.iter_mut() {
+                *ddl = truncate_audit_chars(ddl, 128);
+            }
+            indexes.truncate(4);
+            line = encode(&sanitized)?;
+            if line.len() <= MAX_AUDIT_ENTRY_BYTES {
+                return Ok(line);
+            }
+            sanitized.with_indexes = Some(vec!["…".into()]);
+            line = encode(&sanitized)?;
+            if line.len() <= MAX_AUDIT_ENTRY_BYTES {
+                return Ok(line);
+            }
+        }
+        for sql_cap in [1024usize, 256, 64, 0] {
+            if let Some(sql) = sanitized.sql.as_deref() {
+                sanitized.sql = Some(if sql_cap == 0 { "…".into() } else { truncate_audit_chars(sql, sql_cap) });
+                line = encode(&sanitized)?;
+                if line.len() <= MAX_AUDIT_ENTRY_BYTES {
+                    return Ok(line);
+                }
+            }
+        }
+        if let Some(msg) = sanitized.message.as_deref() {
+            sanitized.message = Some(truncate_audit_chars(msg, 128));
+            line = encode(&sanitized)?;
+        }
+        Ok(line)
+    }
+
     /// Append one agent tool call to the audit log (readable by the current user only).
     pub fn audit(&self, entry: &AuditEntry) -> Result<()> {
-        let sanitized = self.sanitize_audit_entry(entry);
+        self.audit_inner(entry, false)
+    }
+
+    /// Append an audit row whose `sql` / `with_indexes` were already grammar-redacted by the front door.
+    /// Still sanitizes/caps all fields, enforces entry size bounds, and preserves `sql_len` and `sql_fingerprint`.
+    pub fn audit_redacted(&self, entry: &AuditEntry) -> Result<()> {
+        self.audit_inner(entry, true)
+    }
+
+    fn audit_inner(&self, entry: &AuditEntry, already_redacted: bool) -> Result<()> {
+        let line = self.serialize_bounded_audit(entry, already_redacted)?;
         let path = self.audit_file();
         private_fs::create_dir(&self.paths.data).map_err(|e| io_error(&self.paths.data, e))?;
-        if fs::metadata(&path).map(|m| m.len() > AUDIT_ROTATE_BYTES).unwrap_or(false) {
-            let _ = fs::rename(&path, path.with_extension("jsonl.1"));
+        let _lock = private_fs::lock(&path).map_err(|e| io_error(&path, e))?;
+
+        match fs::symlink_metadata(&path) {
+            Ok(meta) => {
+                if !meta.file_type().is_file() {
+                    return Err(Error::new(ErrorCode::PermissionDenied, "Audit path is not a regular file"));
+                }
+                if meta.len().saturating_add(line.len() as u64) > AUDIT_ROTATE_BYTES {
+                    let rotated = path.with_extension("jsonl.1");
+                    match fs::symlink_metadata(&rotated) {
+                        Ok(rot_meta) if !rot_meta.file_type().is_file() => {
+                            return Err(Error::new(
+                                ErrorCode::PermissionDenied,
+                                "Audit rotation target is not a regular file",
+                            ));
+                        }
+                        Ok(_) => {}
+                        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                        Err(e) => return Err(io_error(&rotated, e)),
+                    }
+                    fs::rename(&path, &rotated).map_err(|e| io_error(&rotated, e))?;
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(io_error(&path, e)),
         }
+
         let mut options = fs::OpenOptions::new();
         options.create(true).append(true);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
+            options.mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
         }
-        let mut line = serde_json::to_vec(&sanitized).map_err(|e| Error::internal(e.to_string()))?;
-        line.push(b'\n');
-        options.open(&path).and_then(|mut f| f.write_all(&line)).map_err(|e| io_error(&path, e))
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x00200000;
+            options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+        }
+        let mut file = options.open(&path).map_err(|e| io_error(&path, e))?;
+        let meta = file.metadata().map_err(|e| io_error(&path, e))?;
+        if !meta.is_file() {
+            return Err(Error::new(ErrorCode::PermissionDenied, "Audit file is not a regular file"));
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+            if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                return Err(Error::new(ErrorCode::PermissionDenied, "Audit file is a reparse point"));
+            }
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{MetadataExt, PermissionsExt};
+            // SAFETY: geteuid takes no arguments and reads no caller-supplied memory.
+            let owner = unsafe { libc::geteuid() };
+            if meta.uid() != owner {
+                return Err(Error::new(ErrorCode::PermissionDenied, "Audit file is not owned by the current user"));
+            }
+            if meta.mode() & 0o077 != 0 {
+                file.set_permissions(fs::Permissions::from_mode(0o600)).map_err(|e| io_error(&path, e))?;
+            }
+        }
+        file.write_all(&line).and_then(|()| file.flush()).map_err(|e| io_error(&path, e))
     }
 
     /// The most recent `limit` audit entries, oldest first.
     pub fn audit_log(&self, limit: usize) -> Result<Vec<AuditEntry>> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
         let path = self.audit_file();
-        let file = match fs::File::open(&path) {
+        let mut file = match private_fs::open_regular(&path) {
             Ok(f) => f,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(e) => return Err(io_error(&path, e)),
         };
-        let entries: Vec<AuditEntry> = io::BufReader::new(file)
-            .lines()
-            .map_while(|l| l.ok())
-            .filter_map(|l| serde_json::from_str(&l).ok())
-            .collect();
-        let skip = entries.len().saturating_sub(limit);
-        Ok(entries.into_iter().skip(skip).collect())
+        let len = file.metadata().map_err(|e| io_error(&path, e))?.len();
+        let seeked = len > MAX_AUDIT_READ_BYTES;
+        if seeked {
+            file.seek(SeekFrom::Start(len - MAX_AUDIT_READ_BYTES)).map_err(|e| io_error(&path, e))?;
+        }
+        let mut reader = io::BufReader::new(file);
+        let mut skipped_partial = !seeked;
+        let mut entries = VecDeque::with_capacity(limit.min(256));
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            let read = reader
+                .by_ref()
+                .take((MAX_AUDIT_LINE_BYTES + 1) as u64)
+                .read_until(b'\n', &mut line)
+                .map_err(|e| io_error(&path, e))?;
+            if read == 0 {
+                break;
+            }
+            let oversized = line.len() > MAX_AUDIT_LINE_BYTES && !line.ends_with(b"\n");
+            if oversized {
+                // Drain the rest of the oversized line without buffering it.
+                let mut discard = Vec::new();
+                loop {
+                    discard.clear();
+                    let n =
+                        reader.by_ref().take(4096).read_until(b'\n', &mut discard).map_err(|e| io_error(&path, e))?;
+                    if n == 0 || discard.ends_with(b"\n") {
+                        break;
+                    }
+                }
+                skipped_partial = true;
+                continue;
+            }
+            if !skipped_partial {
+                skipped_partial = true;
+                continue;
+            }
+            if let Ok(entry) = serde_json::from_slice::<AuditEntry>(&line) {
+                if entries.len() == limit {
+                    entries.pop_front();
+                }
+                entries.push_back(entry);
+            }
+        }
+        Ok(entries.into_iter().collect())
     }
+}
+
+fn sanitize_audit_text(raw: &str, max_chars: usize, ellipsis: bool) -> String {
+    let cleaned: String = raw.chars().filter(|ch| !ch.is_control()).collect();
+    let trimmed = cleaned.trim();
+    if ellipsis { truncate_audit_chars(trimmed, max_chars) } else { trimmed.chars().take(max_chars).collect() }
+}
+
+fn truncate_audit_chars(raw: &str, max_chars: usize) -> String {
+    let mut chars = raw.chars();
+    let mut out: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        out.push('…');
+    }
+    out
 }
 
 #[cfg(test)]
@@ -1353,6 +1561,121 @@ mod tests {
         assert!(!fs::read_to_string(root_a.join("audit.jsonl")).unwrap().contains("keyed-audit-canary"));
         let _ = fs::remove_dir_all(root_a);
         let _ = fs::remove_dir_all(root_b);
+    }
+
+    #[test]
+    fn audit_refuses_symlinks_tightens_mode_bounds_fields_and_fails_closed_without_connection_grammar() {
+        let dir = tempfile::tempdir().unwrap();
+        let roster = std::sync::Arc::new(culprit_portable_roster::builtin_roster());
+        let ws =
+            Workspace::create_in(dir.path().join("ws"), roster, std::sync::Arc::new(crate::secrets::Memory::default()))
+                .unwrap();
+        ws.add_connection(NewConnection {
+            name: "pg-demo".into(),
+            input: "postgres://app@localhost:55432/shop".into(),
+            ..Default::default()
+        })
+        .unwrap();
+
+        // 1. Unknown connection must fail closed ("…"), NEVER fall back to Postgres grammar (which preserves "...").
+        let unknown_sql = r#"SELECT * FROM orders WHERE token = "SECRET_DOUBLE_QUOTED_CANARY""#;
+        let unknown_index = r#"CREATE INDEX ix ON orders (c) WHERE note = "SECRET_IDX_CANARY""#;
+        ws.audit(&AuditEntry {
+            ts: rfc3339(now()),
+            client: format!("evil\nclient\u{1b}[31m{}", "C".repeat(500)),
+            tool: format!("evil\ttool\r{}", "T".repeat(500)),
+            connection: Some("nonexistent-connection".into()),
+            outcome: AuditOutcome::Error,
+            duration_ms: 1.0,
+            sql: Some(unknown_sql.into()),
+            sql_len: None,
+            sql_fingerprint: None,
+            with_indexes: Some(vec![unknown_index.into()]),
+            message: Some(format!("err\nmsg{}", "M".repeat(2000))),
+        })
+        .unwrap();
+        let raw = fs::read_to_string(ws.audit_file()).unwrap();
+        assert!(!raw.contains("SECRET_DOUBLE_QUOTED_CANARY"), "unknown connection leaked double-quoted literal: {raw}");
+        assert!(!raw.contains("SECRET_IDX_CANARY"), "unknown connection leaked index literal: {raw}");
+        let row = ws.audit_log(1).unwrap().pop().unwrap();
+        assert_eq!(row.sql.as_deref(), Some("…"));
+        assert_eq!(row.with_indexes.as_deref(), Some(&["…".to_string()][..]));
+        assert_eq!(row.sql_len, Some(unknown_sql.len()));
+        assert!(row.sql_fingerprint.as_deref().is_some_and(|fp| fp.starts_with("redacted-")));
+        assert!(!row.client.chars().any(char::is_control) && row.client.chars().count() <= 128);
+        assert!(!row.tool.chars().any(char::is_control) && row.tool.chars().count() <= 128);
+        assert!(!row.message.as_deref().unwrap_or("").chars().any(char::is_control));
+        assert!(row.message.as_deref().unwrap_or("").chars().count() <= 513);
+
+        // 2. Oversized SQL is capped in the serialized entry while keeping exact sql_len and fingerprint.
+        let huge_sql = format!("SELECT '{}' AS {}", "secret-val", "a".repeat(20_000));
+        ws.audit(&AuditEntry {
+            ts: rfc3339(now()),
+            client: "ok-client".into(),
+            tool: "explain".into(),
+            connection: Some("pg-demo".into()),
+            outcome: AuditOutcome::Ok,
+            duration_ms: 2.0,
+            sql: Some(huge_sql.clone()),
+            sql_len: None,
+            sql_fingerprint: None,
+            with_indexes: None,
+            message: None,
+        })
+        .unwrap();
+        let last_line = fs::read_to_string(ws.audit_file()).unwrap().lines().last().unwrap().to_owned();
+        assert!(last_line.len() <= 8 * 1024, "serialized audit line exceeded 8 KiB cap: {}", last_line.len());
+        let latest = ws.audit_log(1).unwrap().pop().unwrap();
+        assert_eq!(latest.sql_len, Some(huge_sql.len()));
+        assert!(latest.sql_fingerprint.as_deref().is_some_and(|fp| fp.starts_with("redacted-")));
+
+        // 3. Pre-existing loose permissions are tightened back to 0o600, and symlinks are refused on write & read.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{PermissionsExt, symlink};
+            fs::set_permissions(ws.audit_file(), fs::Permissions::from_mode(0o644)).unwrap();
+            ws.audit(&AuditEntry {
+                ts: rfc3339(now()),
+                client: "tighten".into(),
+                tool: "findings".into(),
+                connection: None,
+                outcome: AuditOutcome::Ok,
+                duration_ms: 0.5,
+                sql: None,
+                sql_len: None,
+                sql_fingerprint: None,
+                with_indexes: None,
+                message: None,
+            })
+            .unwrap();
+            let mode = fs::symlink_metadata(ws.audit_file()).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "pre-existing loose audit file permissions must be tightened to 0600");
+
+            // Symlink at audit.jsonl must be refused by both audit() and audit_log().
+            let victim = dir.path().join("victim.txt");
+            fs::write(&victim, b"untouched").unwrap();
+            fs::remove_file(ws.audit_file()).unwrap();
+            symlink(&victim, ws.audit_file()).unwrap();
+            assert!(
+                ws.audit(&AuditEntry {
+                    ts: rfc3339(now()),
+                    client: "symlink-test".into(),
+                    tool: "findings".into(),
+                    connection: None,
+                    outcome: AuditOutcome::Ok,
+                    duration_ms: 0.1,
+                    sql: None,
+                    sql_len: None,
+                    sql_fingerprint: None,
+                    with_indexes: None,
+                    message: None,
+                })
+                .is_err(),
+                "audit() must refuse a symlink at audit.jsonl"
+            );
+            assert_eq!(fs::read_to_string(&victim).unwrap(), "untouched");
+            assert!(ws.audit_log(10).is_err(), "audit_log() must refuse a symlink at audit.jsonl");
+        }
     }
 
     // What the person answering in the app reads, word for word: its messages come from locales/en.json.
