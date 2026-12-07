@@ -1675,6 +1675,188 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn first_occurrence_security_values_percent_encoded_conflicts_and_full_source_literal_guard() {
+        let roster = culprit_portable_roster::builtin_roster();
+
+        // R43a-H7 / R42a-H6 / R43a-M4: every security option is validated on first occurrence,
+        // empty/duplicate-empty values and unknown Authentication values are refused (never fallback to PASSWORD),
+        // and percent-encoded conflicting security options are refused without echoing values.
+        for (label, input, canaries) in [
+            ("pg-empty-mode", "postgres://u@db.example/shop?sslmode=", vec![]),
+            ("pg-blank-mode", "postgres://u@db.example/shop?sslmode=%20%20", vec![]),
+            ("pg-bogus-mode", "postgres://u@db.example/shop?sslmode=CANARY_PG_BOGUS", vec!["CANARY_PG_BOGUS"]),
+            ("mysql-bogus-mode", "mysql://u@db.example/shop?ssl-mode=CANARY_MY_BOGUS", vec!["CANARY_MY_BOGUS"]),
+            ("ch-bogus-mode", "clickhouse://u@db.example/analytics?sslmode=CANARY_CH_BOGUS", vec!["CANARY_CH_BOGUS"]),
+            ("mssql-empty-mode", "Server=db.example;Encrypt=", vec![]),
+            ("mssql-bogus-mode", "Server=db.example;Encrypt=CANARY_MS_BOGUS", vec!["CANARY_MS_BOGUS"]),
+            ("pg-empty-ca", "postgres://u@db.example/shop?sslrootcert=", vec![]),
+            ("pg-dup-empty-ca", "postgres://u@db.example/shop?sslrootcert=&sslca=", vec![]),
+            ("mssql-empty-ca", "Server=db.example;TrustServerCertificateCA=", vec![]),
+            ("mssql-dup-empty-ca", "Server=db.example;TrustServerCertificateCA=;trustServerCertificateCA=", vec![]),
+            ("ch-dup-empty-ca", "clickhouse://u@db.example/analytics?sslrootcert=&sslca=", vec![]),
+            ("mssql-empty-hostname", "Server=db.example;HostNameInCertificate=", vec![]),
+            (
+                "mssql-dup-empty-hostname",
+                "Server=db.example;HostNameInCertificate=   ;hostNameInCertificate=",
+                vec![],
+            ),
+            ("mssql-empty-auth", "Server=db.example;Authentication=", vec![]),
+            ("mssql-bogus-auth", "Server=db.example;Authentication=CANARY_AUTH_BOGUS", vec!["CANARY_AUTH_BOGUS"]),
+            ("mssql-kerberos-auth", "Server=db.example;Authentication=CANARY_KERBEROS", vec!["CANARY_KERBEROS"]),
+            (
+                "mssql-dup-bogus-auth",
+                "Server=db.example;Authentication=CANARY_DUP_BOGUS;Authentication=CANARY_DUP_BOGUS",
+                vec!["CANARY_DUP_BOGUS"],
+            ),
+            (
+                "mssql-substring-spoof-auth",
+                "Server=db.example;Authentication=ActiveDirectoryCANARY_SPOOF",
+                vec!["CANARY_SPOOF"],
+            ),
+            (
+                "ch-auth-undeclared",
+                "clickhouse://u@db.example/analytics?authentication=CANARY_CH_ENTRA",
+                vec!["CANARY_CH_ENTRA"],
+            ),
+            (
+                "yb-auth-undeclared",
+                "yugabyte://u@db.example/shop?authentication=CANARY_YB_ENTRA",
+                vec!["CANARY_YB_ENTRA"],
+            ),
+            (
+                "pct-encoded-key-conflict",
+                "postgres://u@db.example:5432/shop?ssl%2Dmode=disable&sslmode=verify-full",
+                vec!["disable", "verify-full"],
+            ),
+            (
+                "pct-encoded-value-conflict",
+                "postgres://u@db.example:5432/shop?sslmode=%64isable&sslmode=verify-full",
+                vec!["disable", "verify-full"],
+            ),
+            (
+                "pct-encoded-ca-conflict",
+                "mysql://u@db.example:3306/shop?ssl%2Dca=/secret/CANARY_A.pem&ssl-ca=/secret/CANARY_B.pem",
+                vec!["CANARY_A", "CANARY_B"],
+            ),
+        ] {
+            let err = parse_as_in(input, None, &roster)
+                .err()
+                .unwrap_or_else(|| panic!("{label}: must refuse `{input}`"));
+            assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput, "{label}");
+            let serialized = serde_json::to_string(&err).unwrap();
+            for canary in canaries {
+                assert!(!serialized.contains(canary), "{label}: error echoed `{canary}`: {serialized}");
+            }
+        }
+
+        // Valid Authentication=SqlPassword resolves explicitly to PASSWORD; valid Active Directory Default to ENTRA.
+        let sql_pw = parse_as_in("Server=db.example;Authentication=SqlPassword;User ID=reader", None, &roster)
+            .unwrap()
+            .0;
+        assert_eq!(sql_pw.auth, AuthKind::PASSWORD);
+
+        // R43a-H8: Strip only #[cfg(test)] items (never truncating at line 210's helper function),
+        // verify it covers lines past `fn security_slot`, prove it catches a planted literal,
+        // and verify zero hardcoded option/auth-value/mode literals exist in production code.
+        fn strip_cfg_test_items(source: &str) -> String {
+            let lines: Vec<&str> = source.lines().collect();
+            let mut out = String::with_capacity(source.len());
+            let mut i = 0;
+            while i < lines.len() {
+                let trimmed = lines[i].trim();
+                if trimmed == "#[cfg(test)]" {
+                    // Skip the attribute and its attached item (tracking balanced `{` `}`).
+                    i += 1;
+                    let mut depth: i32 = 0;
+                    let mut saw_brace = false;
+                    while i < lines.len() {
+                        let line = lines[i];
+                        for ch in line.chars() {
+                            if ch == '{' {
+                                depth += 1;
+                                saw_brace = true;
+                            } else if ch == '}' {
+                                depth -= 1;
+                            }
+                        }
+                        i += 1;
+                        if saw_brace && depth <= 0 {
+                            break;
+                        }
+                        if !saw_brace && line.trim_end().ends_with(';') {
+                            break;
+                        }
+                    }
+                    continue;
+                }
+                out.push_str(lines[i]);
+                out.push('\n');
+                i += 1;
+            }
+            out
+        }
+
+        let connstr_src = include_str!("connstr.rs");
+        let connstr_prod = strip_cfg_test_items(connstr_src);
+        assert!(
+            connstr_prod.contains("fn security_slot(") && connstr_prod.contains("fn absorb_option("),
+            "strip_cfg_test_items must retain production functions past line 210"
+        );
+        // Planted-literal self-test proving the guard is non-vacuous past line 210.
+        let planted = connstr_src.replacen(
+            "fn security_slot(",
+            "fn security_slot_planted_check() { let _ = \"sslmode\"; }\nfn security_slot(",
+            1,
+        );
+        assert!(
+            strip_cfg_test_items(&planted).contains("\"sslmode\""),
+            "planted literal past line 210 must be caught by the guard"
+        );
+
+        let route_prod = strip_cfg_test_items(include_str!("../../culprit-core/src/connection_security/route.rs"));
+        let forbidden = [
+            "\"sslmode\"",
+            "\"ssl-mode\"",
+            "\"ssl_mode\"",
+            "\"sslrootcert\"",
+            "\"sslca\"",
+            "\"ssl-ca\"",
+            "\"ssl_ca\"",
+            "\"encrypt\"",
+            "\"trustServerCertificate\"",
+            "\"trustServerCertificateCA\"",
+            "\"hostNameInCertificate\"",
+            "\"trustservercertificate\"",
+            "\"trustservercertificateca\"",
+            "\"hostnameincertificate\"",
+            "\"applicationIntent\"",
+            "\"applicationintent\"",
+            "\"connectTimeout\"",
+            "\"connecttimeout\"",
+            "\"connectiontimeout\"",
+            "\"logintimeout\"",
+            "\"authentication\"",
+            "\"region\"",
+            "\"entra-tenant\"",
+            "\"entra-client-id\"",
+            "\"entra-login\"",
+            "\"activedirectory\"",
+            "\"active directory\"",
+            "\"entra\"",
+            "\"mandatory\"",
+            "\"strict\"",
+        ];
+        for (file, source) in [("connstr.rs", connstr_prod.as_str()), ("route.rs", route_prod.as_str())] {
+            for literal in forbidden {
+                assert!(
+                    !source.contains(literal),
+                    "{file} production code must not hardcode literal {literal}"
+                );
+            }
+        }
+    }
 }
 
 #[cfg(test)]

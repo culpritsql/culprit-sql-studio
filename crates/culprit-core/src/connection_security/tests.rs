@@ -965,3 +965,176 @@ fn option_map_refuses_undeclared_foreign_and_ignored_driver_keys_across_all_engi
         assert_eq!(mutable.options, s.options, "{engine} apply_in must not mutate options on refusal");
     }
 }
+
+#[test]
+fn describe_and_review_enforce_strict_booleans_raw_modes_and_refuse_empty_options() {
+    let roster = culprit_portable_roster::builtin_roster();
+
+    // R43a-H5: single invalid boolean in describe_connection_security is a typed refusal (never Ok(false) or Ok(true)).
+    for invalid in ["mandatory", "strict", "unsupported", "", "maybe", "2"] {
+        let mut s = spec(crate::engine_ids::MSSQL);
+        s.options.insert("trustServerCertificate".into(), invalid.into());
+        let admitted = crate::test_support::connection(&roster, &s);
+        let desc_err = admitted
+            .connection_security()
+            .expect_err(&format!("connection_security must refuse invalid trustServerCertificate={invalid:?}"));
+        assert_eq!(desc_err.code, crate::ErrorCode::InvalidInput, "describe {invalid:?}");
+        let val_err = admitted
+            .validate_security()
+            .expect_err(&format!("validate_security must refuse invalid trustServerCertificate={invalid:?}"));
+        assert_eq!(val_err.code, crate::ErrorCode::InvalidInput, "validate {invalid:?}");
+        let rev_err = super::ConnectionReview::from_preview_in(admitted, false, false)
+            .expect_err(&format!("ConnectionReview must refuse invalid trustServerCertificate={invalid:?}"));
+        assert_eq!(rev_err.code, crate::ErrorCode::InvalidInput, "review {invalid:?}");
+    }
+
+    // R43a-H6: ConnectionReview uses raw_mode so weaker raw aliases never display as Default/non-weaker,
+    // agreeing raw aliases never conflict, and unrecognized modes are refused.
+    let mut mysql_raw_weaker = spec(crate::engine_ids::MYSQL);
+    mysql_raw_weaker.options.insert("ssl-mode".into(), "require".into());
+    let review = super::ConnectionReview::from_preview_in(
+        crate::test_support::connection(&roster, &mysql_raw_weaker),
+        true,
+        false,
+    )
+    .expect("MySQL raw alias `require` must resolve in ConnectionReview");
+    assert!(review.weaker_than_default, "MySQL ssl-mode=require is weaker than VERIFY_IDENTITY");
+    assert!(
+        matches!(&review.tls_mode, super::ReviewedTlsMode::Explicit { id, .. } if id == "REQUIRED"),
+        "{:?}",
+        review.tls_mode
+    );
+
+    for raw_off in ["0", "no"] {
+        let mut mssql_raw_off = spec(crate::engine_ids::MSSQL);
+        mssql_raw_off.options.insert("encrypt".into(), raw_off.into());
+        let review = super::ConnectionReview::from_preview_in(
+            crate::test_support::connection(&roster, &mssql_raw_off),
+            true,
+            false,
+        )
+        .expect("MSSQL raw alias must resolve in ConnectionReview");
+        assert!(review.weaker_than_default, "MSSQL encrypt={raw_off} is weaker than true");
+        assert!(
+            matches!(&review.tls_mode, super::ReviewedTlsMode::Explicit { id, .. } if id == "false"),
+            "{:?}",
+            review.tls_mode
+        );
+    }
+
+    // Agreeing raw spellings are NOT a conflict in ConnectionReview.
+    let mut mssql_agreeing = spec(crate::engine_ids::MSSQL);
+    mssql_agreeing.options.insert("encrypt".into(), "0".into());
+    mssql_agreeing.options.insert("Encrypt".into(), "false".into());
+    let review = super::ConnectionReview::from_preview_in(
+        crate::test_support::connection(&roster, &mssql_agreeing),
+        true,
+        false,
+    )
+    .expect("MSSQL agreeing raw aliases 0 and false must not conflict");
+    assert!(review.weaker_than_default);
+
+    let mut mysql_agreeing = spec(crate::engine_ids::MYSQL);
+    mysql_agreeing.options.insert("ssl-mode".into(), "require".into());
+    mysql_agreeing.options.insert("sslmode".into(), "REQUIRED".into());
+    let review = super::ConnectionReview::from_preview_in(
+        crate::test_support::connection(&roster, &mysql_agreeing),
+        true,
+        false,
+    )
+    .expect("MySQL agreeing raw aliases require and REQUIRED must not conflict");
+    assert!(review.weaker_than_default);
+
+    // Single unrecognized mode is refused in ConnectionReview (never falls back to Default).
+    let mut bogus_mode = spec(crate::engine_ids::POSTGRES);
+    bogus_mode.options.insert("sslmode".into(), "CANARY_BOGUS_MODE".into());
+    let err = super::ConnectionReview::from_preview_in(
+        crate::test_support::connection(&roster, &bogus_mode),
+        false,
+        false,
+    )
+    .expect_err("unrecognized mode must be refused in ConnectionReview");
+    assert_eq!(err.code, crate::ErrorCode::InvalidInput);
+    assert!(!serde_json::to_string(&err).unwrap().contains("CANARY_BOGUS_MODE"));
+
+    // R43a-M4 + R42b-H5: single empty, blank, and duplicate-empty mode/CA/hostname options are refused everywhere
+    // (never silently falling back to default or Ok(None), and independent of BTreeMap key sort order).
+    for (label, engine, entries) in [
+        ("pg-empty-mode", crate::engine_ids::POSTGRES, vec![("sslmode", "")]),
+        ("pg-blank-mode", crate::engine_ids::POSTGRES, vec![("sslmode", "   ")]),
+        ("pg-dup-empty-mode", crate::engine_ids::POSTGRES, vec![("sslmode", ""), ("ssl-mode", "")]),
+        ("pg-empty-ca", crate::engine_ids::POSTGRES, vec![("sslrootcert", "")]),
+        ("pg-blank-ca", crate::engine_ids::POSTGRES, vec![("sslrootcert", "   ")]),
+        ("pg-dup-empty-ca", crate::engine_ids::POSTGRES, vec![("sslrootcert", ""), ("sslca", "")]),
+        ("mysql-empty-mode", crate::engine_ids::MYSQL, vec![("ssl-mode", "")]),
+        ("mysql-dup-empty-ca", crate::engine_ids::MYSQL, vec![("ssl-ca", ""), ("ssl_ca", "")]),
+        ("ch-empty-mode", crate::engine_ids::CLICKHOUSE, vec![("sslmode", "   ")]),
+        ("ch-dup-empty-ca", crate::engine_ids::CLICKHOUSE, vec![("sslrootcert", ""), ("sslca", "")]),
+        ("mssql-empty-mode", crate::engine_ids::MSSQL, vec![("encrypt", "")]),
+        ("mssql-empty-ca", crate::engine_ids::MSSQL, vec![("trustServerCertificateCA", "")]),
+        ("mssql-empty-hostname", crate::engine_ids::MSSQL, vec![("hostNameInCertificate", "")]),
+        (
+            "mssql-blank-then-empty-hostname",
+            crate::engine_ids::MSSQL,
+            vec![("HostNameInCertificate", "   "), ("hostNameInCertificate", "")],
+        ),
+        (
+            "mssql-empty-then-blank-hostname",
+            crate::engine_ids::MSSQL,
+            vec![("HostNameInCertificate", ""), ("hostNameInCertificate", "   ")],
+        ),
+    ] {
+        let mut s = spec(engine);
+        for (k, v) in entries {
+            s.options.insert(k.into(), v.into());
+        }
+        let admitted = crate::test_support::connection(&roster, &s);
+        assert_eq!(
+            admitted.validate_security().expect_err(&format!("{label}: validate_security must refuse")).code,
+            crate::ErrorCode::InvalidInput,
+            "{label} validate_security"
+        );
+        assert_eq!(
+            admitted.connection_security().expect_err(&format!("{label}: connection_security must refuse")).code,
+            crate::ErrorCode::InvalidInput,
+            "{label} connection_security"
+        );
+        assert_eq!(
+            super::ConnectionReview::from_preview_in(admitted, false, false)
+                .expect_err(&format!("{label}: ConnectionReview must refuse"))
+                .code,
+            crate::ErrorCode::InvalidInput,
+            "{label} ConnectionReview"
+        );
+    }
+
+    // R42b-H6: foreign certificate-option guards fire both directly and through validate_security.
+    for engine in [
+        crate::engine_ids::POSTGRES,
+        crate::engine_ids::YUGABYTE,
+        crate::engine_ids::MYSQL,
+        crate::engine_ids::CLICKHOUSE,
+    ] {
+        let owner = crate::test_support::engine(&roster, &engine);
+        let security = owner.spec().connection_security().unwrap();
+        let default_mode = security.raw_mode(&security.default_mode).unwrap();
+        assert_eq!(
+            culprit_protocol::connection::validate_certificate_options(&security, Some(default_mode), None, None, true)
+                .expect_err(&format!("{engine}: direct trust_override guard must fire"))
+                .code,
+            crate::ErrorCode::InvalidInput
+        );
+        assert_eq!(
+            culprit_protocol::connection::validate_certificate_options(
+                &security,
+                Some(default_mode),
+                None,
+                Some("pinned.example"),
+                false,
+            )
+            .expect_err(&format!("{engine}: direct hostname guard must fire"))
+            .code,
+            crate::ErrorCode::InvalidInput
+        );
+    }
+}
