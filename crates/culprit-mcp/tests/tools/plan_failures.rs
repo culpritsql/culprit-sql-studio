@@ -699,8 +699,13 @@ async fn malformed_saved_plan_keeps_its_value_out_of_the_stats_response_and_audi
     let rows = f.ws.audit_log(20).unwrap();
     for tool in ["query_plan", "plan_insights"] {
         let entry = rows.iter().find(|entry| entry.tool == tool).expect("a failed saved-plan read is audited");
-        assert!(!serde_json::to_string(entry).unwrap().contains("marker-plan"), "{entry:?}");
-        assert_eq!(entry.message.as_deref(), Some(expected.as_str()));
+        let serialized = serde_json::to_string(entry).unwrap();
+        assert!(!serialized.contains("marker-plan"), "{entry:?}");
+        assert!(!serialized.contains(&path.display().to_string()), "audit row leaked filesystem path: {entry:?}");
+        assert!(
+            entry.message.as_deref().is_some_and(|m| m == "invalid_input" || m.starts_with("invalid_input: ")),
+            "audit row must record typed error code (and optional catalog key only): {entry:?}"
+        );
     }
 }
 

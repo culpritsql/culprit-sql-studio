@@ -8,6 +8,7 @@ use culprit_core::{
     },
     telemetry::{CapturedReadRef, DeliveryProblem},
 };
+use culprit_model::disclosure::SqlDisclosure;
 use serde_json::{Value, json};
 
 const ENTRY_LIMIT: usize = 5;
@@ -31,7 +32,7 @@ impl Origin<'_> {
     }
 }
 
-pub(super) fn attach(response: &mut Value, report: &Report) -> Result<()> {
+pub(super) fn attach(response: &mut Value, report: &Report, policy: SqlDisclosure) -> Result<()> {
     let view = match crate::explain_page_server_reads(&report.snapshot) {
         Ok(Some(view)) => view,
         _ => {
@@ -39,7 +40,7 @@ pub(super) fn attach(response: &mut Value, report: &Report) -> Result<()> {
             return Ok(());
         }
     };
-    let mut compact = compact(&view, Origin::Scan(&report.snapshot.id))?;
+    let mut compact = compact(&view, Origin::Scan(&report.snapshot.id), Some(policy))?;
     compact["definition_evidence_unavailable"] = json!(
         report.page_server_reads.as_ref().is_some_and(|previous| previous.definition_read.is_some())
             && view.definition_read.is_none()
@@ -50,9 +51,13 @@ pub(super) fn attach(response: &mut Value, report: &Report) -> Result<()> {
 
 /// Only the private original-capture owner can construct this input. No cached derived report is accepted here.
 pub fn captured(analysis: &crate::LocalPageServerReads) -> Result<Value> {
+    captured_with(analysis, None)
+}
+
+pub(crate) fn captured_with(analysis: &crate::LocalPageServerReads, policy: Option<SqlDisclosure>) -> Result<Value> {
     let view = analysis.report();
     let read = view.runtime_read.as_deref().filter(|read| read.is_valid()).ok_or_else(invalid)?;
-    let view = compact(view, Origin::Capture(read))?;
+    let view = compact(view, Origin::Capture(read), policy)?;
     Ok(json!({
         "page_server_reads": view,
         "native_history_window": {"from": analysis.history_from(), "until": analysis.history_until()},
@@ -62,20 +67,24 @@ pub fn captured(analysis: &crate::LocalPageServerReads) -> Result<Value> {
     }))
 }
 
-pub fn collected(analysis: &CollectedPageServerReadsAnalysis) -> Result<Value> {
+pub fn collected(analysis: &CollectedPageServerReadsAnalysis, policy: SqlDisclosure) -> Result<Value> {
     let view = &analysis.report;
     let read = view.runtime_read.as_deref().filter(|read| read.is_valid()).ok_or_else(invalid)?;
-    let mut reply = super::collected_section(&analysis.context, compact(view, Origin::Capture(read))?);
+    let mut reply = super::collected_section(&analysis.context, compact(view, Origin::Capture(read), Some(policy))?);
     if let Some(context) = &analysis.definition_context {
         reply["definition_context"] = super::collected_context(context);
     }
     Ok(reply)
 }
 
-fn compact(view: &PageServerReadReport, origin: Origin<'_>) -> Result<Value> {
+fn compact(view: &PageServerReadReport, origin: Origin<'_>, policy: Option<SqlDisclosure>) -> Result<Value> {
     let source = origin.source_reference(&view.source)?;
     let entries =
-        view.entries.iter().take(ENTRY_LIMIT).map(|entry| point(&origin, entry)).collect::<Result<Vec<_>>>()?;
+        view.entries.iter().take(ENTRY_LIMIT).map(|entry| point(&origin, entry, policy)).collect::<Result<Vec<_>>>()?;
+    let definition_read = match policy {
+        Some(policy) if !policy.allows_original() => None,
+        _ => view.definition_read.as_deref(),
+    };
     Ok(json!({
         "title": view.title, "summary": view.summary, "availability": view.availability, "source_reference": source,
         "source_state": view.source_state, "read_complete": view.read_complete,
@@ -87,12 +96,16 @@ fn compact(view: &PageServerReadReport, origin: Origin<'_>) -> Result<Value> {
         "plan_references": view.reference_coverage.as_ref().map(|coverage|&coverage.plans),
         "presentation_limited": view.presentation_limited, "entries_retained": view.entries.len(), "entries_presented": entries.len(),
         "entries_limited": view.presentation_limited || view.entries.len() > ENTRY_LIMIT, "historical_context": true,
-        "entries": entries, "limitations": view.limitations, "definition_read": view.definition_read,
+        "entries": entries, "limitations": view.limitations, "definition_read": definition_read,
     }))
 }
 
 /// Publish the exact text of an admitted page-server read count, without a rounded numeric substitute.
-pub fn explanation(report: &PageServerReadExplanation) -> Value {
+pub fn explanation(report: &PageServerReadExplanation, _policy: SqlDisclosure) -> Value {
+    explanation_inner(report)
+}
+
+fn explanation_inner(report: &PageServerReadExplanation) -> Value {
     json!({
         "availability": report.availability, "title": report.title, "summary": report.summary,
         "metrics": report.metrics.iter().map(|metric| json!({"key":metric.key,"label":metric.label,"text":metric.text})).collect::<Vec<_>>(),
@@ -100,8 +113,8 @@ pub fn explanation(report: &PageServerReadExplanation) -> Value {
     })
 }
 
-fn point(origin: &Origin<'_>, entry: &PageServerReadEntry) -> Result<Value> {
-    let mut value = explanation(&entry.explanation);
+fn point(origin: &Origin<'_>, entry: &PageServerReadEntry, policy: Option<SqlDisclosure>) -> Result<Value> {
+    let mut value = explanation_inner(&entry.explanation);
     value["reference"] = json!(origin.entry_reference(entry)?);
     value["executions"] = json!(entry.executions);
     value["statement_binding"] = json!(entry.statement.as_ref().map(|statement| statement.binding));
@@ -111,7 +124,14 @@ fn point(origin: &Origin<'_>, entry: &PageServerReadEntry) -> Result<Value> {
     if matches!(origin, Origin::Capture(_)) {
         let statement = entry.statement.as_ref();
         // The original binder owns SQL redaction and its shared 512-character preview limit.
-        value["sql_preview"] = json!(statement.and_then(|statement| statement.preview.as_ref()));
+        // Under a redacted policy, a truncated prefix is withheld so it cannot end inside a literal.
+        let preview = statement.and_then(|statement| match policy {
+            Some(policy) if !policy.allows_original() => (!statement.preview_truncated)
+                .then(|| statement.preview.as_deref().map(|sql| policy.sql(sql).into_owned()))
+                .flatten(),
+            _ => statement.preview.clone(),
+        });
+        value["sql_preview"] = json!(preview);
         value["sql_preview_truncated"] = json!(statement.is_some_and(|statement| statement.preview_truncated));
         if let culprit_core::page_server_read_report::PageServerReadEntryIdentity::RuntimeFragment {
             reference, ..

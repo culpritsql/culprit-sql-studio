@@ -1424,6 +1424,7 @@ dependencies = [
  "culprit-model",
  "serde",
  "serde_json",
+ "ts-rs",
 ]
 
 [[package]]

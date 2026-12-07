@@ -73,6 +73,4 @@ fn export_engine_declarations() {
     InnodbWait::export(&config).unwrap();
     InnodbWaitInterval::export(&config).unwrap();
     InnodbWaitReading::export(&config).unwrap();
-    crate::runtime_distribution_report::RuntimeDistributionExplanation::export(&config).unwrap();
-    crate::runtime_distribution_report::RuntimeDistributionReport::export(&config).unwrap();
 }

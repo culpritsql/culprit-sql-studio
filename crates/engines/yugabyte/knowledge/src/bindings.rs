@@ -8,7 +8,6 @@ fn export_engine_declarations() {
     let config = Config::from_env().with_out_dir(directory);
     crate::catalog_scan::DocdbTable::export(&config).unwrap();
     crate::catalog_scan::DocdbIndex::export(&config).unwrap();
-    crate::retries::StatementRetryCounts::export(&config).unwrap();
     crate::statement_metrics::DocdbStatementMetrics::export(&config).unwrap();
     crate::evidence::MemoryLimit::export(&config).unwrap();
     crate::evidence::NodeResource::export(&config).unwrap();

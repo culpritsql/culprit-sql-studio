@@ -1,5 +1,5 @@
 //! Public projections of authenticated local captures. Tool transports keep their own authorization and limits.
-use super::query_history::Fragment;
+use super::{mask::IdentityMasker, query_history::Fragment};
 use crate::{LocalCapturedAnalysis, LocalSnapshotAnalysis, LocalSnapshotReport};
 use culprit_core::{
     Result,
@@ -8,6 +8,7 @@ use culprit_core::{
         FocusedRequestBinding, digest,
     },
 };
+use culprit_model::disclosure::SqlDisclosure;
 use serde_json::{Value, json};
 
 use super::statement::public_json as statement;
@@ -22,8 +23,25 @@ mod snapshots;
 
 pub const ENTRY_LIMIT: usize = 5;
 
-/// Project an authenticated capture for a public JSON reader.
+/// Project an authenticated capture for a local operator JSON reader.
 pub fn public_json(analysis: LocalCapturedAnalysis) -> Result<Value> {
+    public_json_inner(analysis, None, &IdentityMasker::unstamped())
+}
+
+/// Project an authenticated capture under an explicit disclosure policy (such as an MCP agent grant).
+pub fn public_json_with(
+    analysis: LocalCapturedAnalysis,
+    policy: SqlDisclosure,
+    masker: &IdentityMasker<'_>,
+) -> Result<Value> {
+    public_json_inner(analysis, Some(policy), masker)
+}
+
+fn public_json_inner(
+    analysis: LocalCapturedAnalysis,
+    policy: Option<SqlDisclosure>,
+    masker: &IdentityMasker<'_>,
+) -> Result<Value> {
     Ok(match analysis {
         LocalCapturedAnalysis::IncidentHistory(analysis) => incident_history::captured(&analysis)?,
         LocalCapturedAnalysis::SourceOverhead(analysis) => json!({
@@ -37,24 +55,38 @@ pub fn public_json(analysis: LocalCapturedAnalysis) -> Result<Value> {
         LocalCapturedAnalysis::QueryWaitFragments(analysis) => {
             json!({"query_wait_fragments": Fragment::Waits(analysis.report()).public_json().inspect_err(|_| crate::RequestOperation::presentation_failed())?, "local_verification_bytes": analysis.bytes_read()})
         }
-        LocalCapturedAnalysis::Catalog(analysis) => json!({
-            "section": culprit_model::presentation::section::public_generic(analysis.section()),
-            "original": analysis.original(),
-            "collected_from": analysis.collected_from(),
-            "collected_until": analysis.collected_until(),
-            "local_verification_bytes": analysis.bytes_read(),
-        }),
-        LocalCapturedAnalysis::Snapshot(analysis) => snapshots::captured(&analysis)?,
+        LocalCapturedAnalysis::Catalog(analysis) => {
+            let mut section = culprit_model::presentation::section::public_generic(analysis.section());
+            if let Some(policy) = policy {
+                super::mask::project_generic_section(&mut section, policy, masker);
+            }
+            json!({
+                "section": section,
+                "original": analysis.original(),
+                "collected_from": analysis.collected_from(),
+                "collected_until": analysis.collected_until(),
+                "local_verification_bytes": analysis.bytes_read(),
+            })
+        }
+        LocalCapturedAnalysis::Snapshot(analysis) => snapshots::captured_with(&analysis, policy, masker)?,
         LocalCapturedAnalysis::Blocking(analysis) => blocking::captured(&analysis)?,
         LocalCapturedAnalysis::SessionCensus(analysis) => session_census::captured(&analysis)?,
         LocalCapturedAnalysis::Replication(analysis) => replication::captured(&analysis)?,
-        LocalCapturedAnalysis::Mssql(native) => mssql::captured(native)?,
+        LocalCapturedAnalysis::Mssql(native) => mssql::captured_with(native, policy, masker)?,
     })
 }
 
 pub fn native_snapshot(analysis: &LocalSnapshotAnalysis) -> Result<Value> {
+    native_snapshot_with(analysis, None, &IdentityMasker::unstamped())
+}
+
+pub(crate) fn native_snapshot_with(
+    analysis: &LocalSnapshotAnalysis,
+    policy: Option<SqlDisclosure>,
+    masker: &IdentityMasker<'_>,
+) -> Result<Value> {
     match analysis.report() {
-        LocalSnapshotReport::Mssql(report) => mssql::snapshot(analysis, report),
+        LocalSnapshotReport::Mssql(report) => mssql::snapshot_with(analysis, report, policy, masker),
         LocalSnapshotReport::Mysql(report) => Ok(mysql::snapshot(analysis, report)),
         _ => Err(DeliveryProblem::InvalidContract.error()),
     }
@@ -65,7 +97,7 @@ fn member_snapshot(
     view: culprit_check_kit::replication::MemberReportView<'_>,
 ) -> Value {
     let original_entries = view.entries;
-    let mut value = super::waits::wire::member_replication::value(view);
+    let mut value = super::waits::wire::member_replication::local_operator_value(view);
     if let Some(entries) = value["entries"].as_array_mut() {
         for (entry, original) in entries.iter_mut().zip(original_entries) {
             entry["reference"] = json!(entry_reference(analysis, &original.reference.observation_key));

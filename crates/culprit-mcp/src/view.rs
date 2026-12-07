@@ -11,7 +11,11 @@ use culprit_core::{
 use culprit_model::disclosure::{SqlDisclosure, SqlFragment};
 #[cfg(test)]
 use culprit_workspace::AgentAccess;
-use culprit_workspace::presentation::{catalog::NativeCatalog, text::compact_label as clip};
+use culprit_workspace::presentation::{
+    catalog::NativeCatalog,
+    mask::{IdentityMasker, mask_finding_id},
+    text::compact_label as clip,
+};
 use serde_json::{Value, json};
 
 use crate::disclosure::unproven_fix_sql;
@@ -65,6 +69,7 @@ pub fn findings(
     min: Severity,
     limit: usize,
     policy: SqlDisclosure,
+    masker: &IdentityMasker<'_>,
 ) -> Value {
     let matching: Vec<&Finding> = culprit_workspace::presentation::findings::select(report, category, min).collect();
     let shown: Vec<Value> = matching
@@ -72,7 +77,7 @@ pub fn findings(
         .take(limit)
         .map(|f| {
             json!({
-                "id": f.id,
+                "id": mask_finding_id(f, policy, masker),
                 "severity": f.severity,
                 "confidence": f.confidence,
                 "category": f.category,
@@ -96,13 +101,13 @@ pub fn findings(
     })
 }
 
-pub fn lint_sql(report: &Report, findings: &[Finding], policy: SqlDisclosure) -> Value {
+pub fn lint_sql(report: &Report, findings: &[Finding], policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> Value {
     let shown: Vec<Value> = findings
         .iter()
         .map(|f| {
             let fix_sql = unproven_fix_sql(f.fix.as_ref().and_then(|fix| fix.sql.as_deref()), policy);
             json!({
-                "id": f.id,
+                "id": mask_finding_id(f, policy, masker),
                 "severity": f.severity,
                 "confidence": f.confidence,
                 "category": f.category,
@@ -128,14 +133,19 @@ pub fn lint_sql(report: &Report, findings: &[Finding], policy: SqlDisclosure) ->
     })
 }
 
-pub fn finding_in(report: &culprit_core::ResolvedReport<'_>, f: &Finding, policy: SqlDisclosure) -> Result<Value> {
+pub fn finding_in(
+    report: &culprit_core::ResolvedReport<'_>,
+    f: &Finding,
+    policy: SqlDisclosure,
+    masker: &IdentityMasker<'_>,
+) -> Result<Value> {
     let brief = if policy.allows_original() {
         json!(culprit_workspace::agent_brief_in(report, f)?)
     } else {
         json!(policy.opaque(&f.summary))
     };
     Ok(json!({
-        "id": f.id,
+        "id": mask_finding_id(f, policy, masker),
         "title": policy.opaque(&f.title),
         "severity": f.severity,
         "confidence": f.confidence,
@@ -178,7 +188,12 @@ fn query_row(w: &Workload, q: &QueryStat, policy: SqlDisclosure) -> Value {
 
 pub fn top_queries(report: &Report, by: QueryOrder, limit: usize, policy: SqlDisclosure) -> Value {
     let Some(w) = report.snapshot.workload.as_ref() else {
-        let note = report.summary.no_workload.clone().unwrap_or_else(|| "This scan has no query history.".into());
+        let note = report
+            .summary
+            .no_workload
+            .as_deref()
+            .map(|text| policy.opaque(text).to_owned())
+            .unwrap_or_else(|| "This scan has no query history.".into());
         return json!({ "scan": scan_header(report, policy), "queries": [], "note": note });
     };
     json!({
@@ -207,6 +222,7 @@ pub fn query_at_publication(
     id: &str,
     policy: SqlDisclosure,
     roster: &culprit_core::Roster,
+    masker: &IdentityMasker<'_>,
 ) -> Result<Value> {
     query_with(
         report,
@@ -216,6 +232,7 @@ pub fn query_at_publication(
             Ok(policy.for_owner(&engine.id(), engine.grammar()))
         },
         |plan| Ok(plan_summary_in(PlanView::resolve(plan, roster)?, policy)),
+        masker,
     )
 }
 
@@ -224,6 +241,7 @@ fn query_with(
     id: &str,
     policy: impl FnOnce() -> Result<SqlDisclosure>,
     summarize: impl FnOnce(&Plan) -> Result<Value>,
+    masker: &IdentityMasker<'_>,
 ) -> Result<Value> {
     let (w, q) = select_query(report, id)?;
     let policy = policy()?;
@@ -263,7 +281,7 @@ fn query_with(
             .findings
             .iter()
             .filter(|f| f.queries.iter().any(|r| r.id == id))
-            .map(|f| json!({ "id": f.id, "title": policy.opaque(&f.title), "severity": f.severity }))
+            .map(|f| json!({ "id": mask_finding_id(f, policy, masker), "title": policy.opaque(&f.title), "severity": f.severity }))
             .collect::<Vec<_>>()
     );
     Ok(json!({ "scan": scan_header(report, policy), "query": row }))
@@ -440,7 +458,7 @@ pub fn progress_at_publication(
         "cpu_ms": progress.cpu_ms,
         "logical_reads": progress.logical_reads,
         "page_server_reads": progress.page_server_reads,
-        "page_server_reads_report": progress.page_server_reads_report.as_deref().map(culprit_workspace::presentation::waits::wire::page_server_reads::explanation),
+        "page_server_reads_report": progress.page_server_reads_report.as_deref().map(|report| culprit_workspace::presentation::waits::wire::page_server_reads::explanation(report, policy)),
         "rows_examined": progress.rows_examined,
         "percent": progress.percent.map(|p| round(p * 100.0, 1)),
         "percent_basis": progress.percent_basis,
@@ -581,6 +599,7 @@ pub fn table_at_publication(
     wanted: &str,
     owner: culprit_core::ResolvedEngine,
     policy: SqlDisclosure,
+    masker: &IdentityMasker<'_>,
 ) -> Result<Value> {
     let s = &report.snapshot;
     culprit_core::ResolvedServer::open(&s.server, owner)?;
@@ -624,7 +643,7 @@ pub fn table_at_publication(
         .map(|i| -> Result<Value> {
             let configuration = culprit_workspace::explain_index_configuration(s, i)?
                 .as_ref()
-                .map(culprit_workspace::presentation::waits::wire::index_configuration::value);
+                .map(|config| culprit_workspace::presentation::waits::wire::index_configuration::value_with(config, policy, masker));
             let used_by = usage.get(&bare(&i.name)).cloned().unwrap_or_default();
             Ok(json!({
                 "name": i.name,
@@ -702,8 +721,11 @@ pub fn table_at_publication(
         out["change_data_capture"] = enrollment;
     }
     if let Some(configuration) = culprit_workspace::explain_heap_configuration(s, t)? {
-        out["heap_configuration"] =
-            culprit_workspace::presentation::waits::wire::index_configuration::value(&configuration);
+        out["heap_configuration"] = culprit_workspace::presentation::waits::wire::index_configuration::value_with(
+            &configuration,
+            policy,
+            masker,
+        );
     }
     if let Some(temporal) = culprit_workspace::presentation::catalog::table_temporal(s, t)? {
         out["temporal_configuration"] = temporal;
@@ -915,7 +937,7 @@ pub fn cloud(s: &culprit_core::CloudSignals) -> Value {
 fn query_in(report: &Report, id: &str, access: AgentAccess, roster: &culprit_core::Roster) -> Result<Value> {
     select_query(report, id)?;
     let engine = roster.require(&report.snapshot.server.engine)?;
-    query_at_publication(report, id, test_policy(engine, access), roster)
+    query_at_publication(report, id, test_policy(engine, access), roster, &IdentityMasker::unstamped())
 }
 
 #[cfg(test)]
@@ -932,7 +954,7 @@ fn test_policy(engine: culprit_core::ResolvedEngine, access: AgentAccess) -> Sql
 #[cfg(test)]
 pub(crate) fn table(report: &Report, wanted: &str) -> Result<Value> {
     let engine = culprit_portable_roster::builtin_roster().require(&report.snapshot.server.engine)?;
-    table_at_publication(report, wanted, engine, test_policy(engine, AgentAccess::Query))
+    table_at_publication(report, wanted, engine, test_policy(engine, AgentAccess::Query), &IdentityMasker::unstamped())
 }
 
 #[cfg(test)]
@@ -988,7 +1010,8 @@ mod tests {
         assert_eq!(
             value["page_server_reads_report"],
             culprit_workspace::presentation::waits::wire::page_server_reads::explanation(
-                observed.page_server_reads_report.as_deref().unwrap()
+                observed.page_server_reads_report.as_deref().unwrap(),
+                SqlDisclosure::redacted(grammar),
             ),
         );
         assert_eq!(value["page_server_reads_report"]["metrics"][0]["text"], "9007199254740993");

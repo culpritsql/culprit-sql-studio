@@ -13,34 +13,7 @@ const MIN_CALLS: u64 = 10;
 const MIN_RETRIES: u64 = 10;
 const CALLS_PER_RETRY: u64 = 2;
 
-/// Native retry attempts recorded for one statement population. A call can retry more than once.
-#[derive(
-    Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners,
-)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_yugabyte_portable::ID)]
-pub struct StatementRetryCounts {
-    pub total: Option<String>,
-    pub conflicts: Option<String>,
-    pub read_restarts: Option<String>,
-}
-
-impl StatementRetryCounts {
-    pub fn recorded(total: Option<String>, conflicts: Option<String>, read_restarts: Option<String>) -> Option<Self> {
-        if total.is_none() && conflicts.is_none() && read_restarts.is_none() {
-            return None;
-        }
-        if let Some(total) = total.as_ref() {
-            let known = [&conflicts, &read_restarts]
-                .into_iter()
-                .flatten()
-                .try_fold(0u64, |sum, count| sum.checked_add(count.parse().ok()?))?;
-            if known > total.parse::<u64>().ok()? {
-                return None;
-            }
-        }
-        Some(Self { total, conflicts, read_restarts })
-    }
-}
+pub use culprit_yugabyte_portable::reports::StatementRetryCounts;
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_yugabyte_portable::ID)]

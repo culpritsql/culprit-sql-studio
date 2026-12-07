@@ -11,6 +11,31 @@ struct Failure {
     message: String,
 }
 
+fn error_code_str(code: culprit_core::ErrorCode) -> &'static str {
+    match code {
+        culprit_core::ErrorCode::InvalidInput => "invalid_input",
+        culprit_core::ErrorCode::NotFound => "not_found",
+        culprit_core::ErrorCode::ConnectionFailed => "connection_failed",
+        culprit_core::ErrorCode::AuthFailed => "auth_failed",
+        culprit_core::ErrorCode::PermissionDenied => "permission_denied",
+        culprit_core::ErrorCode::Timeout => "timeout",
+        culprit_core::ErrorCode::Unsupported => "unsupported",
+        culprit_core::ErrorCode::QueryFailed => "query_failed",
+        culprit_core::ErrorCode::Internal => "internal",
+        culprit_core::ErrorCode::ConfirmationRequired => "confirmation_required",
+    }
+}
+
+fn safe_audit_error_message(error: &Error) -> String {
+    let code = error_code_str(error.code);
+    if let culprit_model::i18n::Message::Catalog { key, .. } = error.message_source() {
+        let key_text = culprit_model::i18n::catalog_key_text(culprit_model::i18n::borrow_catalog_key(&key));
+        format!("{code}: {key_text}")
+    } else {
+        code.to_owned()
+    }
+}
+
 impl From<&Error> for Failure {
     fn from(error: &Error) -> Self {
         let outcome = if error.code == culprit_core::ErrorCode::PermissionDenied {
@@ -18,7 +43,7 @@ impl From<&Error> for Failure {
         } else {
             AuditOutcome::Error
         };
-        Self { outcome, message: error.message.clone() }
+        Self { outcome, message: safe_audit_error_message(error) }
     }
 }
 
@@ -114,6 +139,7 @@ impl RequestAudit {
                 sql_fingerprint: None,
                 with_indexes: None,
             };
+            let mut pre_redacted = false;
             if admitted {
                 while let Ok(update) = staged.try_recv() {
                     match update {
@@ -123,11 +149,13 @@ impl RequestAudit {
                             entry.sql_len = Some(sql_len);
                             entry.sql_fingerprint = ws.audit_sql_fingerprint(&raw_for_fingerprint);
                             entry.with_indexes = indexes;
+                            pre_redacted = true;
                         }
                     }
                 }
             }
-            if ws.audit(&entry).is_err() {
+            let write = if pre_redacted { ws.audit_redacted(&entry) } else { ws.audit(&entry) };
+            if write.is_err() {
                 warn_audit_unavailable();
             }
         });

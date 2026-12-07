@@ -459,8 +459,23 @@ impl Workspace {
         };
         let verification = match observation.finish_call(result).into_result() {
             Ok(after) => {
-                let ids = ids.to_vec();
-                crate::run_blocking(move || Ok(compare_reports(before.as_ref(), after.requested.as_ref(), &ids))).await
+                let masker = self.identity_masker();
+                let resolved_ids: Vec<String> = ids
+                    .iter()
+                    .map(|requested| {
+                        before
+                            .findings
+                            .iter()
+                            .chain(&after.requested.findings)
+                            .find(|finding| crate::presentation::mask::matches_finding_id(finding, requested, &masker))
+                            .map(|finding| finding.id.to_string())
+                            .unwrap_or_else(|| requested.clone())
+                    })
+                    .collect();
+                crate::run_blocking(move || {
+                    Ok(compare_reports(before.as_ref(), after.requested.as_ref(), &resolved_ids))
+                })
+                .await
             }
             Err(error) => Err(error),
         };

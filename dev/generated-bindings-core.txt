@@ -216,7 +216,7 @@ SpacePart.ts SpaceUsage.ts
 StateSnapshotDescription.ts
 StatementCounterSnapshot.ts StatementEvidence.ts
 StatementGrantReference.ts StatementGrantSnapshot.ts
-StatementOutcomeCounts.ts StatementProblem.ts StatementQuote.ts
+StatementProblem.ts StatementQuote.ts
 StatementRuntimeDistribution.ts StatementTemporaryWork.ts
 StatementWorkBaseline.ts StatementWorkEntry.ts StatementWorkReport.ts
 StorageEntry.ts StoragePointRef.ts StorageRead.ts StorageReport.ts
