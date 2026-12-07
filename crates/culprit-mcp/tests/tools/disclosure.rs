@@ -858,3 +858,52 @@ fn audit_row_without_hypothetical_indexes_keeps_its_original_bytes() {
     let row: culprit_workspace::AuditEntry = serde_json::from_str(encoded).unwrap();
     assert_eq!(serde_json::to_string(&row).unwrap(), encoded);
 }
+
+#[tokio::test]
+async fn verify_never_signs_unknown_caller_ids_on_stats() {
+    let f = fixture("verify-no-signing-oracle");
+    f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
+    let s = server(&f, Options::default());
+
+    let list = success(&s, "findings", json!({ "connection": CONNECTION })).await;
+    let real_id = list["findings"][0]["id"].as_str().unwrap().to_owned();
+
+    let forged_token = format!("missing-index:redacted-{}", "0".repeat(64));
+    let probes = ["x:public.orders", "x:public.customers", forged_token.as_str()];
+    let body = success(
+        &s,
+        "verify",
+        json!({
+            "connection": CONNECTION,
+            "finding_ids": [real_id, probes[0], probes[1], probes[2]],
+        }),
+    )
+    .await;
+
+    let findings = body["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 4, "{body}");
+    assert_eq!(findings[0]["id"], real_id);
+    assert_eq!(findings[0]["status"], "still-present");
+
+    let masker = f.ws.identity_masker();
+    let orders_token = masker.mask(culprit_model::SensitiveKind::NativeIdentity, "public.orders");
+    let customers_token = masker.mask(culprit_model::SensitiveKind::NativeIdentity, "public.customers");
+    let raw_reply = body.to_string();
+    assert!(!raw_reply.contains(&orders_token), "verify signed attacker string public.orders: {body}");
+    assert!(!raw_reply.contains(&customers_token), "verify signed attacker string public.customers: {body}");
+    assert!(!raw_reply.contains("public.orders"), "verify echoed attacker string public.orders: {body}");
+    assert!(!raw_reply.contains("public.customers"), "verify echoed attacker string public.customers: {body}");
+    assert!(!raw_reply.contains(&forged_token), "verify echoed forged token: {body}");
+
+    for entry in &findings[1..] {
+        assert_eq!(entry["status"], "unknown", "{entry}");
+        assert_eq!(entry["id"], "[unknown]", "{entry}");
+        assert_eq!(entry["title"], "…", "{entry}");
+    }
+
+    // Granted callers keep their original unknown-ID echo semantics.
+    f.ws.set_agent_access(CONNECTION, AgentAccess::Query).unwrap();
+    let granted = success(&s, "verify", json!({ "connection": CONNECTION, "finding_ids": ["x:public.orders"] })).await;
+    assert_eq!(granted["findings"][0]["status"], "unknown");
+    assert_eq!(granted["findings"][0]["id"], "x:public.orders");
+}

@@ -395,13 +395,13 @@ impl Workspace {
     /// finding the earlier scan had.
     pub async fn verify(&self, name: &str, ids: &[String]) -> Result<Verification> {
         let route = self.verification_route(name, None)?;
-        Box::pin(self.verify_on(&route, ids)).await?.0
+        Box::pin(self.verify_on(&route, ids, true)).await?.0
     }
 
     /// Re-scan and compare the exact saved report's native population and window, without a default-report fallback.
     pub async fn verify_at(&self, name: &str, report_id: &str, ids: &[String]) -> Result<Verification> {
         let route = self.verification_route(name, Some(report_id))?;
-        Box::pin(self.verify_observation_on(&route, Some(report_id), ids)).await?.0
+        Box::pin(self.verify_observation_on(&route, Some(report_id), ids, true)).await?.0
     }
 
     fn verification_route(&self, name: &str, report_id: Option<&str>) -> Result<crate::connection::SavedRoute> {
@@ -418,8 +418,9 @@ impl Workspace {
         &self,
         route: &crate::connection::SavedRoute,
         ids: &[String],
+        allows_original: bool,
     ) -> Result<(Result<Verification>, crate::connection::SavedRoute)> {
-        Box::pin(self.verify_observation_on(route, None, ids)).await
+        Box::pin(self.verify_observation_on(route, None, ids, allows_original)).await
     }
 
     async fn verify_observation_on(
@@ -427,6 +428,7 @@ impl Workspace {
         route: &crate::connection::SavedRoute,
         report_id: Option<&str>,
         ids: &[String],
+        allows_original: bool,
     ) -> Result<(Result<Verification>, crate::connection::SavedRoute)> {
         let connections = self.connection_service();
         connections.require_current_route(route)?;
@@ -469,7 +471,9 @@ impl Workspace {
                             .chain(&after.requested.findings)
                             .find(|finding| crate::presentation::mask::matches_finding_id(finding, requested, &masker))
                             .map(|finding| finding.id.to_string())
-                            .unwrap_or_else(|| requested.clone())
+                            .unwrap_or_else(|| {
+                                if allows_original { requested.clone() } else { "[unknown]".to_owned() }
+                            })
                     })
                     .collect();
                 crate::run_blocking(move || {

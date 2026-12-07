@@ -47,6 +47,16 @@ pub enum MessageValue {
     Message(Box<Message>),
 }
 
+pub(crate) enum MessageLeaf<'a> {
+    Text(&'a str),
+    Argument(&'a str, &'a MessageValue),
+}
+
+pub(crate) enum MessageLeafMut<'a> {
+    Text(&'a mut String),
+    Argument(&'a str, &'a mut MessageValue),
+}
+
 impl Message {
     pub fn is_translatable(&self) -> bool {
         match self {
@@ -106,6 +116,46 @@ impl Message {
             }
             Self::Sequence { messages, separator } => {
                 messages.iter().map(Self::render).collect::<Vec<_>>().join(separator)
+            }
+        }
+    }
+
+    /// Walk every leaf `Message::Text` and every non-message catalog argument recursively.
+    pub(crate) fn visit_leaves(&self, visit: &mut dyn FnMut(MessageLeaf<'_>)) {
+        match self {
+            Self::Text { text } => visit(MessageLeaf::Text(text)),
+            Self::Sequence { messages, .. } => {
+                for message in messages {
+                    message.visit_leaves(visit);
+                }
+            }
+            Self::Catalog { arguments, .. } => {
+                for (name, value) in arguments {
+                    match value {
+                        MessageValue::Message(nested) => nested.visit_leaves(visit),
+                        other => visit(MessageLeaf::Argument(name, other)),
+                    }
+                }
+            }
+        }
+    }
+
+    /// Mutably walk every leaf `Message::Text` and every non-message catalog argument recursively.
+    pub(crate) fn visit_leaves_mut(&mut self, visit: &mut dyn FnMut(MessageLeafMut<'_>)) {
+        match self {
+            Self::Text { text } => visit(MessageLeafMut::Text(text)),
+            Self::Sequence { messages, .. } => {
+                for message in messages {
+                    message.visit_leaves_mut(visit);
+                }
+            }
+            Self::Catalog { arguments, .. } => {
+                for (name, value) in arguments {
+                    match value {
+                        MessageValue::Message(nested) => nested.visit_leaves_mut(visit),
+                        other => visit(MessageLeafMut::Argument(name, other)),
+                    }
+                }
             }
         }
     }
@@ -237,5 +287,59 @@ mod tests {
         let stored = serde_json::to_string(&message).unwrap();
         let error = serde_json::from_str::<Message>(&stored).unwrap_err();
         assert!(error.to_string().contains("browser catalog keys require a checked literal"), "{error}");
+    }
+
+    #[cfg(not(culprit_browser_catalog))]
+    #[test]
+    fn visit_leaves_and_visit_leaves_mut_walk_nested_messages_and_arguments() {
+        let nested = Message::catalog(
+            "no.such.inner",
+            &[("node", MessageValue::Text("node-1".into())), ("error", MessageValue::EngineError("secret err".into()))],
+        );
+        let mut root = Message::sequence(
+            vec![
+                Message::from("plain"),
+                Message::catalog("no.such.outer", &[("inner", nested.into()), ("count", MessageValue::Count(3.0))]),
+            ],
+            " ",
+        );
+
+        let mut texts = Vec::new();
+        let mut args = Vec::new();
+        root.visit_leaves(&mut |leaf| match leaf {
+            MessageLeaf::Text(text) => texts.push(text.to_owned()),
+            MessageLeaf::Argument(name, value) => args.push((name.to_owned(), value.clone())),
+        });
+        assert_eq!(texts, vec!["plain"]);
+        assert_eq!(
+            args,
+            vec![
+                ("count".to_owned(), MessageValue::Count(3.0)),
+                ("error".to_owned(), MessageValue::EngineError("secret err".into())),
+                ("node".to_owned(), MessageValue::Text("node-1".into())),
+            ]
+        );
+
+        root.visit_leaves_mut(&mut |leaf| match leaf {
+            MessageLeafMut::Text(text) => *text = format!("masked:{text}"),
+            MessageLeafMut::Argument(name, MessageValue::Text(text)) if name == "node" => *text = "masked-node".into(),
+            MessageLeafMut::Argument(_, MessageValue::EngineError(text)) => *text = "[redacted]".into(),
+            MessageLeafMut::Argument(_, _) => {}
+        });
+        let mut after_texts = Vec::new();
+        let mut after_args = Vec::new();
+        root.visit_leaves(&mut |leaf| match leaf {
+            MessageLeaf::Text(text) => after_texts.push(text.to_owned()),
+            MessageLeaf::Argument(name, value) => after_args.push((name.to_owned(), value.clone())),
+        });
+        assert_eq!(after_texts, vec!["masked:plain"]);
+        assert_eq!(
+            after_args,
+            vec![
+                ("count".to_owned(), MessageValue::Count(3.0)),
+                ("error".to_owned(), MessageValue::EngineError("[redacted]".into())),
+                ("node".to_owned(), MessageValue::Text("masked-node".into())),
+            ]
+        );
     }
 }

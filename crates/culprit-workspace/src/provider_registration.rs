@@ -15,11 +15,6 @@ use culprit_core::telemetry::{
     CollectionRequest, RecipePurpose, RecipeSelector, SourceProfileAdmission, TelemetrySource,
 };
 
-/// Interpret authenticated native cost facts for this source implementation. The verifier must substantiate
-/// native work and receipt accounting; a bounded request or successful client timing alone is insufficient.
-pub type RecipeCostVerifier =
-    Arc<dyn Fn(&RecipeCostReceipt, &CollectionDescription, &ExportedRecord) -> Result<bool> + Send + Sync>;
-
 #[cfg(feature = "collector")]
 pub type RecipeQualificationFactory = Arc<
     dyn Fn(
@@ -69,18 +64,11 @@ pub enum ProviderConstructionPolicy {
 }
 
 #[derive(Clone)]
-struct QualificationAuthority {
-    component: ComponentVersion,
-    verifier: RecipeCostVerifier,
-}
-
-#[derive(Clone)]
 pub struct ProviderRegistration {
     engine: EngineId,
     factory: ProviderFactory,
     construction: ProviderConstructionPolicy,
     recipes: Vec<RecipeDescriptor>,
-    qualification: Option<QualificationAuthority>,
     builtin_safety: Option<(ComponentVersion, BuiltinSafetyVerifier)>,
     #[cfg(feature = "collector")]
     profile_source: Option<ProfileSourceIntake>,
@@ -106,7 +94,6 @@ impl ProviderRegistration {
             factory,
             construction,
             recipes,
-            qualification: None,
             builtin_safety: None,
             #[cfg(feature = "collector")]
             profile_source: None,
@@ -125,29 +112,11 @@ impl ProviderRegistration {
         &self.recipes
     }
 
-    /// Attach a pure authority to this exact selected registration. Construction performs no source work.
-    /// Set-once: a second call is refused.
-    pub fn with_qualification_authority(
-        mut self,
-        component: ComponentVersion,
-        verifier: RecipeCostVerifier,
-    ) -> Result<Self> {
-        if self.qualification.is_some()
-            || !qualification_component_is_valid(&component)
-            || self.builtin_safety.as_ref().is_some_and(|(selected, _)| selected != &component)
-        {
-            return Err(Error::invalid(culprit_core::t!("engine.registry.invalid_qualification")));
-        }
-        self.qualification = Some(QualificationAuthority { component, verifier });
-        Ok(self)
-    }
-
     /// Trusted source code supplies this verifier. Structural/deserialized policy data cannot install it.
     /// Set-once: a second call is refused.
     pub fn with_builtin_safety(mut self, component: ComponentVersion, verifier: BuiltinSafetyVerifier) -> Result<Self> {
         if self.builtin_safety.is_some()
             || !culprit_core::telemetry::BuiltinRecipeSafety::component_is_valid(&component)
-            || self.qualification.as_ref().is_some_and(|authority| authority.component != component)
         {
             return Err(Error::invalid(culprit_core::t!("engine.registry.invalid_qualification")));
         }
@@ -233,25 +202,23 @@ impl ProviderRegistration {
     }
 
     pub fn qualification_component(&self) -> Option<&ComponentVersion> {
-        self.qualification
-            .as_ref()
-            .map(|authority| &authority.component)
-            .or_else(|| self.builtin_safety.as_ref().map(|(component, _)| component))
+        self.builtin_safety.as_ref().map(|(component, _)| component)
     }
 
     /// The caller first authenticates the artifact's manifest membership and ordinal through outbox/recovery.
-    /// This gate checks exact selected receipt/source/payload consistency, then invokes only this registration's
-    /// pure native-cost verifier. It never runs the factory, discovers credentials or authorizes live native work.
+    /// This gate checks exact selected receipt/source/payload consistency against this registration's declared
+    /// component and native qualification issuer. It never runs the factory, discovers credentials or authorizes
+    /// live native work.
     pub fn verify_cost(
         &self,
         receipt: &RecipeCostReceipt,
         source: &CollectionDescription,
         record: &ExportedRecord,
     ) -> Result<bool> {
-        let Some(authority) = &self.qualification else {
+        let Some(component) = self.qualification_component() else {
             return Ok(false);
         };
-        if !receipt.is_valid() || receipt.component != authority.component {
+        if !qualification_component_is_valid(component) || !receipt.is_valid() || &receipt.component != component {
             return Ok(false);
         }
         let Some(recipe) = self
@@ -274,16 +241,21 @@ impl ProviderRegistration {
         self.verify_candidate(receipt, source, record)
     }
 
-    /// Bootstrap only through selected trusted native issuance code. This does not install or activate a recipe.
+    /// Verify structural receipt, component, recipe, target, canonical-record and export-reference gates
+    /// for a candidate approved by the registration's native qualification issuer.
     pub(crate) fn verify_candidate(
         &self,
         receipt: &RecipeCostReceipt,
         source: &CollectionDescription,
         record: &ExportedRecord,
     ) -> Result<bool> {
-        let Some(authority) = &self.qualification else {
+        let Some(component) = self.qualification_component() else {
             return Ok(false);
         };
+        #[cfg(feature = "collector")]
+        if self.issuer.is_none() {
+            return Ok(false);
+        }
         let Some(recipe) = self
             .recipes
             .iter()
@@ -291,8 +263,9 @@ impl ProviderRegistration {
         else {
             return Ok(false);
         };
-        if !receipt.is_valid()
-            || receipt.component != authority.component
+        if !qualification_component_is_valid(component)
+            || !receipt.is_valid()
+            || &receipt.component != component
             || !receipt.matches_recipe(recipe)
             || source.target.telemetry_id()? != receipt.scope.target().telemetry_id()?
             || receipt.evidence.validate_canonical_record(source, &record.record).is_err()
@@ -308,15 +281,12 @@ impl ProviderRegistration {
             Ok(reference) => reference,
             Err(_) => return Ok(false),
         };
-        if reference != receipt.evidence {
-            return Ok(false);
-        }
-        (authority.verifier)(receipt, source, record)
+        Ok(reference == receipt.evidence)
     }
 
     #[cfg(feature = "collector")]
-    /// Installing a measurement issuer grants no acceptance authority. Its Approve result additionally requires
-    /// this registration's independently declared pure native-cost verifier.
+    /// Attach the native qualification source factory and issuer for this registration. Approvals are
+    /// gated by the registration's declared qualification component and structural admission checks.
     /// Set-once: a second call is refused.
     pub fn with_native_qualification_issuer(
         mut self,
@@ -351,11 +321,16 @@ impl ProviderRegistration {
 
     #[cfg(feature = "collector")]
     pub(crate) fn with_installed(mut self, receipts: impl IntoIterator<Item = RecipeCostReceipt>) -> Result<Self> {
+        let Some(component) =
+            self.qualification_component().filter(|component| qualification_component_is_valid(component)).cloned()
+        else {
+            return Ok(self);
+        };
+        if self.issuer.is_none() {
+            return Ok(self);
+        }
         for receipt in receipts {
-            let Some(authority) = &self.qualification else {
-                continue;
-            };
-            if receipt.component != authority.component {
+            if !receipt.is_valid() || receipt.component != component {
                 continue;
             }
             if let Some(recipe) = self

@@ -4,16 +4,16 @@ use std::collections::BTreeMap;
 
 use culprit_core::{
     Dashboard, Drift, DriftKind, EngineId, Finding, IndexAdvice, ItemKind, ResolvedEngine, ResolvedReport, Result,
-    TileKey, Verification, t,
+    TileKey, Verification, VerifyStatus, t,
 };
 use culprit_model::{
-    SensitiveKind,
+    REDACTED_PLACEHOLDER, SensitiveKind,
     disclosure::{QueryAccess, SqlDisclosure, SqlFragment},
 };
 use culprit_workspace::{
     AgentAccess,
     agent::AgentConnectionMetadata,
-    presentation::mask::{IdentityMasker, mask_finding_id, mask_finding_id_str},
+    presentation::mask::{IdentityMasker, is_timestamp_scan_id, mask_finding_id, mask_finding_id_str},
 };
 
 struct CurrentGrant<'a>(&'a AgentConnectionMetadata);
@@ -100,9 +100,28 @@ pub(super) fn verification(verification: &mut Verification, policy: SqlDisclosur
     if policy.allows_original() {
         return;
     }
-    for finding in verification.findings.iter_mut().chain(&mut verification.new_findings) {
+    for report_id in [&mut verification.before_report_id, &mut verification.after_report_id] {
+        if let Some(id) = report_id
+            && !is_timestamp_scan_id(id)
+        {
+            *id = masker.mask(SensitiveKind::ScanId, id);
+        }
+    }
+    for finding in &mut verification.findings {
+        if finding.status == VerifyStatus::Unknown && finding.before.is_none() && finding.after.is_none() {
+            finding.id = "[unknown]".into();
+            finding.title = REDACTED_PLACEHOLDER.into();
+            mask_optional_text(&mut finding.note, policy);
+            continue;
+        }
         finding.id = mask_finding_id_str(&finding.id, policy, masker, None);
         finding.title = policy.opaque(&finding.title).to_owned();
+        mask_optional_text(&mut finding.note, policy);
+    }
+    for finding in &mut verification.new_findings {
+        finding.id = mask_finding_id_str(&finding.id, policy, masker, None);
+        finding.title = policy.opaque(&finding.title).to_owned();
+        mask_optional_text(&mut finding.note, policy);
     }
 }
 

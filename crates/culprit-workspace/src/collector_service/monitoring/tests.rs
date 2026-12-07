@@ -139,13 +139,7 @@ fn registration(
         vec![fixture.recipe.clone()],
     )
     .unwrap();
-    let policy = fixture.clone();
-    registration = registration
-        .with_qualification_authority(
-            fixture.component.clone(),
-            Arc::new(move |receipt, source, row| Ok(policy.verifies(receipt, source, row))),
-        )
-        .unwrap();
+    registration = registration.with_builtin_safety(fixture.component.clone(), Arc::new(|_| Ok(false))).unwrap();
     let source = fixture.clone();
     let issuer = fixture.clone();
     registration = registration
