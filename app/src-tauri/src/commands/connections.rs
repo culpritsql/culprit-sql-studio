@@ -179,8 +179,7 @@ pub(crate) async fn rename_connection(
 }
 #[tauri::command]
 pub(crate) async fn validate_password_target(ws: Ws<'_>, lang: AppLang<'_>, name: String) -> Result<()> {
-    let _ = (ws, lang, name);
-    Ok(())
+    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.validate_password_target_in(&name)).await
 }
 #[tauri::command]
 pub(crate) async fn set_password(

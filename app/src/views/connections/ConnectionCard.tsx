@@ -7,7 +7,8 @@ import type { AgentAccess } from "../../gen/AgentAccess";
 import type { AuthKind } from "../../gen/AuthKind";
 import type { ConnectionInfo } from "../../gen/ConnectionInfo";
 import { api, errorMessage, isDesktop } from "../../lib/api";
-import type { ConnectionsApi } from "../../lib/api/connections";
+import { requestPasswordPrompt } from "../../lib/password-prompt";
+export { requestPasswordPrompt };
 import { admitEngine, serverName, unsupportedEngineMessage } from "../../lib/engines";
 import { ago, hostAndPort } from "../../lib/format";
 import { t } from "../../lib/i18n";
@@ -350,18 +351,20 @@ function QueryLogSetting({ connection: c }: { connection: ConnectionInfo }) {
   );
 }
 
-export async function requestPasswordPrompt(
-  _name: string,
-  _client: Pick<ConnectionsApi, "validatePasswordTarget">,
-): Promise<{ ok: true } | { ok: false; error: string }> {
-  return { ok: true };
-}
-
 /** Discovered password-auth databases arrive without a secret; this stores one in the OS keychain. */
 function SetPassword({ name }: { name: string }) {
   const [open, setOpen] = useState(false);
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const openPrompt = async () => {
+    const result = await requestPasswordPrompt(name, await api());
+    if (result.ok) {
+      setError(null);
+      setOpen(true);
+    } else {
+      setError(result.error);
+    }
+  };
   const save = async () => {
     try {
       await (await api()).setPassword(name, password);
@@ -374,15 +377,18 @@ function SetPassword({ name }: { name: string }) {
   };
   if (!open) {
     return (
-      <button type="button"
-        className="btn ghost conn-key" title={t("ui.connection_card.set_password")} aria-label={t("ui.connection_card.set_password_for", { name })}
-        onClick={(e) => {
-          e.stopPropagation();
-          setOpen(true);
-        }}
-      >
-        <KeyRound size={12} />
-      </button>
+      <>
+        <button type="button"
+          className="btn ghost conn-key" title={t("ui.connection_card.set_password")} aria-label={t("ui.connection_card.set_password_for", { name })}
+          onClick={(e) => {
+            e.stopPropagation();
+            void openPrompt();
+          }}
+        >
+          <KeyRound size={12} />
+        </button>
+        {error && <span className="muted">{error}</span>}
+      </>
     );
   }
   return (
