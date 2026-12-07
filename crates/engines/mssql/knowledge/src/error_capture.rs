@@ -50,3 +50,41 @@ pub fn event_session_drop(name: &str, azure_sql_database: bool) -> String {
     let scope = if azure_sql_database { "DATABASE" } else { "SERVER" };
     format!("-- Once it has caught what you need, stop and remove it: DROP EVENT SESSION {name} ON {scope};")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn server(database: &str) -> ServerInfo {
+        ServerInfo {
+            engine: crate::ID,
+            product: "SQL Server 2022".into(),
+            version: "16.0.4150.1".into(),
+            edition: None,
+            cloud: None,
+            platform: None,
+            database: database.into(),
+            database_size_bytes: None,
+            started_at: None,
+            read_only_session: true,
+            capabilities: Vec::new(),
+            missing: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn capture_errors_omits_sql_for_control_chars_or_batch_splitting_database_name() {
+        let escaped = capture_errors(&server("o'brien")).sql.expect("ordinary quoted database name emits DDL");
+        assert!(escaped.contains("sqlserver.database_name = N'o''brien')"), "{escaped}");
+
+        for bad in [
+            "shop')\nGO\nDROP DATABASE master;--",
+            "shop\r\nGO\r\nEXEC xp_cmdshell 'x'",
+            "shop\0evil",
+            "shop\u{2028}GO",
+        ] {
+            let fix = capture_errors(&server(bad));
+            assert!(fix.sql.is_none(), "unsafe database name {bad:?} must not emit advice DDL: {:?}", fix.sql);
+        }
+    }
+}

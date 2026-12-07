@@ -869,6 +869,22 @@ fn the_fix_starts_an_event_session_that_keeps_the_statement() {
 }
 
 #[test]
+fn lock_escalations_fix_omits_event_session_for_control_char_or_batch_splitting_database_name() {
+    let mut quoted = escalations_on("orders", escalating(2.0, 0.0, 0.0), IndexContention::default());
+    quoted.server.database = "o'brien".into();
+    let sql =
+        crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &quoted)[0].fix.clone().unwrap().sql.unwrap();
+    assert!(sql.contains("WHERE sqlserver.database_name = N'o''brien')"), "{sql}");
+
+    for bad in ["shop')\nGO\nDROP DATABASE master;--", "shop\r\nGO\r\nEXEC xp_cmdshell 'x'", "shop\0evil"] {
+        let mut s = escalations_on("orders", escalating(2.0, 0.0, 0.0), IndexContention::default());
+        s.server.database = bad.into();
+        let fix = crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s)[0].fix.clone().unwrap();
+        assert!(fix.sql.is_none(), "unsafe database name {bad:?} must not emit event session DDL: {:?}", fix.sql);
+    }
+}
+
+#[test]
 fn untrusted_constraints_group_per_table() {
     let mut s = snapshot_with(crate::engine_ids::MSSQL);
     let c = |name: &str, kind, disabled| ConstraintIssue {
