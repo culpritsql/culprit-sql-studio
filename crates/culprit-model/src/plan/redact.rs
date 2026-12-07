@@ -51,6 +51,13 @@ pub mod plan_redaction_codes {
     pub const PROP_HEX_HASH: u8 = 8;
     pub const PROP_VERSION: u8 = 9;
     pub const PROP_JSON: u8 = 10;
+
+    // EXPLAIN text operator-line syntax families.
+    pub const TEXT_SYNTAX_NONE: u8 = 0;
+    pub const TEXT_SYNTAX_COSTED_TREE: u8 = 1;
+    pub const TEXT_SYNTAX_ARROW_TREE: u8 = 2;
+    pub const TEXT_SYNTAX_BAR_TREE: u8 = 3;
+    pub const TEXT_SYNTAX_PARENTHESIZED: u8 = 4;
 }
 
 use plan_redaction_codes as codes;
@@ -80,6 +87,9 @@ struct PlanVocab<'a> {
     json_keys: &'a [(&'a str, u8)],
     json_enums: &'a [(&'a str, &'a [&'a str])],
     redact_database_qualifiers: bool,
+    ident_keep_parts: usize,
+    text_syntax: u8,
+    sensitive_operators: &'a [&'a str],
 }
 
 impl<'a> PlanVocab<'a> {
@@ -92,6 +102,9 @@ impl<'a> PlanVocab<'a> {
             json_keys: profile.plan_json_keys,
             json_enums: profile.plan_json_enums,
             redact_database_qualifiers: profile.redact_database_qualifiers,
+            ident_keep_parts: usize::from(profile.plan_ident_keep_parts.max(1)),
+            text_syntax: profile.plan_text_syntax,
+            sensitive_operators: profile.plan_sensitive_operators,
         }
     }
 
@@ -104,6 +117,9 @@ impl<'a> PlanVocab<'a> {
             json_keys: DEFAULT_JSON_KEYS,
             json_enums: &[],
             redact_database_qualifiers: false,
+            ident_keep_parts: 2,
+            text_syntax: codes::TEXT_SYNTAX_COSTED_TREE,
+            sensitive_operators: &[],
         }
     }
 }
@@ -451,7 +467,7 @@ pub fn redact_text_plan(raw: &str, grammar: &GrammarProfile) -> String {
 /// Keeps only 1..=`max_parts` identifier tokens separated by `.` (plus optional parameter marker
 /// when `allow_marker` is set, and optional leading `#`/`##` temp prefix on grammars where `#`
 /// does not start a comment). Rejects strings, numbers, comments, paths, and multi-token SQL.
-/// When `strip_third_part` is true and there are 3 parts (`db.schema.table`), drops the first part.
+/// When `strip_third_part` is true and there are 3 or more parts (`db.schema.table`), keeps the last 2 parts.
 pub fn sanitize_scanner_identifier(
     text: &str,
     grammar: &GrammarProfile,
@@ -459,7 +475,20 @@ pub fn sanitize_scanner_identifier(
     strip_third_part: bool,
     allow_marker: bool,
 ) -> Option<String> {
-    if text.is_empty() || text.len() > MAX_IDENTIFIER_BYTES || max_parts == 0 {
+    let keep_parts = if strip_third_part { 2 } else { max_parts };
+    sanitize_scanner_identifier_keep(text, grammar, max_parts, keep_parts, allow_marker)
+}
+
+/// Validate a dotted SQL identifier via the canonical scanner and retain at most the trailing `keep_parts`
+/// segments, stripping leading server/database qualifiers cleanly.
+pub fn sanitize_scanner_identifier_keep(
+    text: &str,
+    grammar: &GrammarProfile,
+    max_parts: usize,
+    keep_parts: usize,
+    allow_marker: bool,
+) -> Option<String> {
+    if text.is_empty() || text.len() > MAX_IDENTIFIER_BYTES || max_parts == 0 || keep_parts == 0 {
         return None;
     }
     if text.contains(['/', '\\']) || text.chars().any(char::is_control) {
@@ -481,12 +510,236 @@ pub fn sanitize_scanner_identifier(
             return None;
         }
     }
-    if strip_third_part && first.len() >= 3 {
-        let keep_from = first[first.len() - 2].0;
+    if first.len() > keep_parts {
+        let keep_from = first[first.len() - keep_parts].0;
         Some(text[keep_from..].to_owned())
     } else {
         Some(text.to_owned())
     }
+}
+
+/// True iff `value` is a canonical subplan header (`SubPlan <u16 >= 1>`,
+/// `InitPlan <u16 >= 1> [(returns $<u16>, ...)]`, or `CTE <single_ident>`).
+pub fn is_valid_subplan_name(value: &str, grammar: &GrammarProfile) -> bool {
+    let trimmed = value.trim();
+    if let Some(cte_name) = trimmed.strip_prefix("CTE ") {
+        return is_scanner_identifier(cte_name, grammar, 1, false);
+    }
+    if let Some(num_str) = trimmed.strip_prefix("SubPlan ") {
+        return num_str.parse::<u16>().ok().is_some_and(|n| n >= 1);
+    }
+    let Some(rest) = trimmed.strip_prefix("InitPlan ") else { return false };
+    let (num_str, tail) = rest.split_once(' ').map_or((rest, ""), |(n, t)| (n, t));
+    if num_str.parse::<u16>().ok().is_none_or(|n| n == 0) {
+        return false;
+    }
+    if tail.is_empty() {
+        return true;
+    }
+    let Some(returns) = tail.strip_prefix("(returns ").and_then(|s| s.strip_suffix(')')) else {
+        return false;
+    };
+    let mut count = 0usize;
+    for part in returns.split(',') {
+        let Some(param_num) = part.trim().strip_prefix('$') else { return false };
+        if param_num.is_empty() || !param_num.bytes().all(|b| b.is_ascii_digit()) || param_num.parse::<u16>().is_err() {
+            return false;
+        }
+        count += 1;
+    }
+    count > 0
+}
+
+fn take_scanner_identifier_prefix<'a>(
+    text: &'a str,
+    grammar: &GrammarProfile,
+    max_parts: usize,
+    keep_parts: usize,
+) -> Option<(String, &'a str)> {
+    if text.is_empty() || max_parts == 0 || keep_parts == 0 {
+        return None;
+    }
+    let double_quote = crate::sql::redact::double_quote_for(grammar, false);
+    let modes = crate::sql::redact::redact_backslash_modes(grammar);
+    let first_mode = SqlMode { backslash: modes[0]?, double_quote };
+    let (parts, consumed_end) = scan_identifier_prefix_in_mode(text, grammar, first_mode, max_parts)?;
+    if let Some(alt_backslash) = modes[1] {
+        let second =
+            scan_identifier_prefix_in_mode(text, grammar, SqlMode { backslash: alt_backslash, double_quote }, max_parts)?;
+        if (parts.as_slice(), consumed_end) != (second.0.as_slice(), second.1) {
+            return None;
+        }
+    }
+    let raw = &text[..consumed_end];
+    if raw.len() > MAX_IDENTIFIER_BYTES || raw.contains(['/', '\\']) || raw.chars().any(char::is_control) {
+        return None;
+    }
+    let stripped = if parts.len() > keep_parts {
+        let keep_from = parts[parts.len() - keep_parts].0;
+        text[keep_from..consumed_end].to_owned()
+    } else {
+        raw.to_owned()
+    };
+    Some((stripped, &text[consumed_end..]))
+}
+
+fn scan_identifier_prefix_in_mode(
+    text: &str,
+    grammar: &GrammarProfile,
+    mode: SqlMode,
+    max_parts: usize,
+) -> Option<(Vec<(usize, usize)>, usize)> {
+    let mut parts: Vec<(usize, usize)> = Vec::new();
+    let mut expect_ident = true;
+    let mut pending_hashes = 0usize;
+    let mut pending_hash_start = 0usize;
+    let mut pending_digit_prefix: Option<(usize, usize)> = None;
+    let mut consumed_end = 0usize;
+    let mut valid = true;
+    let allows_temp_hash = grammar.hash_line_comment == HashLineComment::Disabled;
+
+    scan_spanned(text, ScanOptions::for_redact_mode(grammar, mode), |start, end, span| {
+        if expect_ident {
+            match span {
+                RawSpan::Punct("#") if allows_temp_hash && pending_hashes < 2 && pending_digit_prefix.is_none() => {
+                    if pending_hashes == 0 {
+                        pending_hash_start = start;
+                    }
+                    pending_hashes += 1;
+                }
+                RawSpan::Number(num)
+                    if pending_hashes == 0
+                        && pending_digit_prefix.is_none()
+                        && num.ends_with('_')
+                        && num.bytes().all(|b| b.is_ascii_digit() || b == b'_') =>
+                {
+                    pending_digit_prefix = Some((start, end));
+                }
+                RawSpan::Word(_) => {
+                    let part_start = if let Some((prefix_start, prefix_end)) = pending_digit_prefix.take() {
+                        if prefix_end != start {
+                            valid = false;
+                            return false;
+                        }
+                        prefix_start
+                    } else if pending_hashes > 0 {
+                        pending_hashes = 0;
+                        pending_hash_start
+                    } else {
+                        start
+                    };
+                    if !parts.is_empty() && part_start != consumed_end + 1 {
+                        valid = false;
+                        return false;
+                    }
+                    parts.push((part_start, end));
+                    consumed_end = end;
+                    expect_ident = false;
+                }
+                RawSpan::QuotedIdentifier { closed: true, .. }
+                    if pending_hashes == 0 && pending_digit_prefix.is_none() =>
+                {
+                    if !parts.is_empty() && start != consumed_end + 1 {
+                        valid = false;
+                        return false;
+                    }
+                    parts.push((start, end));
+                    consumed_end = end;
+                    expect_ident = false;
+                }
+                _ => {
+                    valid = false;
+                    return false;
+                }
+            }
+            if parts.len() > max_parts {
+                valid = false;
+                return false;
+            }
+        } else {
+            match span {
+                RawSpan::Punct(".") if start == consumed_end => {
+                    expect_ident = true;
+                }
+                RawSpan::Whitespace(_) | RawSpan::Punct("(" | ")" | ",") => {
+                    return false;
+                }
+                _ => {
+                    valid = false;
+                    return false;
+                }
+            }
+        }
+        true
+    });
+
+    if valid
+        && !expect_ident
+        && pending_hashes == 0
+        && pending_digit_prefix.is_none()
+        && !parts.is_empty()
+        && parts.len() <= max_parts
+    {
+        Some((parts, consumed_end))
+    } else {
+        None
+    }
+}
+
+/// Consume one balanced `(...)` SQL expression starting at byte 0 of `text`, verifying that all
+/// scanner modes agree on the closing `)` and that no string/comment stays unclosed.
+fn take_balanced_parens<'a>(text: &'a str, grammar: &GrammarProfile) -> Option<(&'a str, &'a str)> {
+    if !text.starts_with('(') {
+        return None;
+    }
+    let double_quote = crate::sql::redact::double_quote_for(grammar, false);
+    let modes = crate::sql::redact::redact_backslash_modes(grammar);
+    let first = scan_balanced_parens_in_mode(text, grammar, SqlMode { backslash: modes[0]?, double_quote })?;
+    if let Some(alt_backslash) = modes[1] {
+        let second = scan_balanced_parens_in_mode(text, grammar, SqlMode { backslash: alt_backslash, double_quote })?;
+        if first != second {
+            return None;
+        }
+    }
+    Some((&text[..first], &text[first..]))
+}
+
+fn scan_balanced_parens_in_mode(text: &str, grammar: &GrammarProfile, mode: SqlMode) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut close_end = None;
+    let mut valid = true;
+    scan_spanned(text, ScanOptions::for_redact_mode(grammar, mode), |_start, end, span| {
+        match span {
+            RawSpan::StringLiteral { closed: false, .. }
+            | RawSpan::QuotedIdentifier { closed: false, .. }
+            | RawSpan::DollarString { closed: false, .. }
+            | RawSpan::BlockComment { closed: false, .. } => {
+                valid = false;
+                return false;
+            }
+            RawSpan::Punct("(") => {
+                depth += 1;
+                if depth > crate::sql::MAX_REDACT_PAREN_DEPTH {
+                    valid = false;
+                    return false;
+                }
+            }
+            RawSpan::Punct(")") => {
+                let Some(next) = depth.checked_sub(1) else {
+                    valid = false;
+                    return false;
+                };
+                depth = next;
+                if depth == 0 {
+                    close_end = Some(end);
+                    return false;
+                }
+            }
+            _ => {}
+        }
+        true
+    });
+    if valid { close_end } else { None }
 }
 
 /// True iff `text` is a valid SQL identifier (up to `max_parts` dot-separated parts) under `grammar`.
@@ -1000,15 +1253,21 @@ fn redact_text_plan_with(raw: &str, grammar: &GrammarProfile, vocab: &PlanVocab<
             let first_body = first_line.trim_start();
             let indent = &first_line[..first_line.len() - first_body.len()];
             let redacted = if let Some((key, _)) = first_body.split_once(": ") {
-                if is_known_text_label(key.trim(), vocab.text_labels) {
+                if is_known_text_label(key.trim(), vocab) {
                     let prefix_len = indent.len() + key.len() + 2;
                     let value_block = &block[prefix_len..];
-                    format!("{indent}{key}: {}", redact_sql_for_grammar(value_block, grammar))
+                    if has_unlisted_label_after_multiline_span(value_block, grammar) {
+                        format!("{indent}…")
+                    } else {
+                        format!("{indent}{key}: {}", redact_sql_for_grammar(value_block, grammar))
+                    }
                 } else {
                     format!("{indent}…")
                 }
-            } else if starts_with_known_operator_prefix(first_body, vocab) {
-                redact_sql_for_grammar(block, grammar)
+            } else if has_unlisted_label_after_multiline_span(block, grammar) {
+                format!("{indent}…")
+            } else if let Some(rendered) = redact_operator_line_with_figures(block, grammar, vocab) {
+                rendered
             } else {
                 format!("{indent}…")
             };
@@ -1028,18 +1287,58 @@ fn redact_text_plan_with(raw: &str, grammar: &GrammarProfile, vocab: &PlanVocab<
     out.join("\n")
 }
 
-fn is_known_text_label(key: &str, labels: &[&str]) -> bool {
-    if labels.iter().any(|known| known.eq_ignore_ascii_case(key)) {
+fn has_unlisted_label_after_multiline_span(block: &str, grammar: &GrammarProfile) -> bool {
+    let double_quote = crate::sql::redact::double_quote_for(grammar, false);
+    let modes = crate::sql::redact::redact_backslash_modes(grammar);
+    for backslash in modes.into_iter().flatten() {
+        let mode = SqlMode { backslash, double_quote };
+        let mut closed_multiline = false;
+        let mut smuggled = false;
+        scan_spanned(block, ScanOptions::for_redact_mode(grammar, mode), |start, end, span| {
+            match span {
+                RawSpan::BlockComment { closed: true, .. }
+                | RawSpan::StringLiteral { closed: true, .. }
+                | RawSpan::DollarString { closed: true, .. }
+                | RawSpan::QuotedIdentifier { closed: true, .. }
+                    if block[start..end].contains(['\n', '\r']) =>
+                {
+                    closed_multiline = true;
+                }
+                RawSpan::Punct(":") if closed_multiline => {
+                    let prev_colon = start > 0 && block.as_bytes()[start - 1] == b':';
+                    let next_colon = block.as_bytes().get(end) == Some(&b':');
+                    if !prev_colon
+                        && !next_colon
+                        && (end == block.len() || block[end..].starts_with([' ', '\t', '\r', '\n']))
+                    {
+                        smuggled = true;
+                        return false;
+                    }
+                }
+                _ => {}
+            }
+            true
+        });
+        if smuggled {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_known_text_label(key: &str, vocab: &PlanVocab<'_>) -> bool {
+    if vocab.text_labels.iter().any(|known| known.eq_ignore_ascii_case(key)) {
         return true;
     }
     // Tree-prefixed label such as `-> Filter`.
     if let Some(after_arrow) = key.strip_prefix("->")
-        && labels.iter().any(|known| known.eq_ignore_ascii_case(after_arrow.trim()))
+        && vocab.text_labels.iter().any(|known| known.eq_ignore_ascii_case(after_arrow.trim()))
     {
         return true;
     }
-    // Parallel worker label such as `Worker 0`.
-    if let Some(rest) = key.strip_prefix("Worker ")
+    // Parallel worker label such as `Worker 0` (costed-tree EXPLAIN text only).
+    if vocab.text_syntax == codes::TEXT_SYNTAX_COSTED_TREE
+        && let Some(rest) = key.strip_prefix("Worker ")
         && is_unsigned_int(rest)
     {
         return true;
@@ -1047,54 +1346,471 @@ fn is_known_text_label(key: &str, labels: &[&str]) -> bool {
     false
 }
 
-fn strip_tree_prefix(body: &str) -> &str {
-    let mut s = body;
+fn split_tree_prefix(line: &str, allow_bar_prefixes: bool) -> (&str, &str) {
+    let trimmed = line.trim_start();
+    let indent_len = line.len() - trimmed.len();
+    let mut pos = indent_len;
     loop {
+        let s = &line[pos..];
         if let Some(rest) = s.strip_prefix("->") {
-            s = rest.trim_start();
-        } else if let Some(rest) = s.strip_prefix("|--").or_else(|| s.strip_prefix("`--")) {
-            s = rest.trim_start();
-        } else if let Some(rest) = s.strip_prefix('|') {
-            s = rest.trim_start();
+            let after_ws = rest.trim_start();
+            pos = line.len() - after_ws.len();
+        } else if allow_bar_prefixes
+            && let Some(rest) = s.strip_prefix("|--").or_else(|| s.strip_prefix("`--"))
+        {
+            let after_ws = rest.trim_start();
+            pos = line.len() - after_ws.len();
+        } else if allow_bar_prefixes && let Some(rest) = s.strip_prefix('|') {
+            let after_ws = rest.trim_start();
+            pos = line.len() - after_ws.len();
         } else {
             break;
         }
     }
-    s
+    (&line[..pos], &line[pos..])
 }
 
-fn starts_with_known_operator_prefix(body: &str, vocab: &PlanVocab<'_>) -> bool {
-    let trimmed = strip_tree_prefix(body);
-    let candidate = trimmed.strip_prefix("Parallel ").or_else(|| trimmed.strip_prefix("Async ")).unwrap_or(trimmed);
-    for op in vocab.operators {
-        if let Some(rest) = strip_ascii_prefix(candidate, op)
+fn match_longest_operator<'a>(text: &'a str, operators: &[&str]) -> Option<(&'a str, &'a str)> {
+    let mut best_len = 0usize;
+    for op in operators {
+        if op.len() > best_len
+            && let Some(rest) = strip_ascii_prefix(text, op)
             && (rest.is_empty() || rest.starts_with([' ', '(']))
         {
-            return true;
+            best_len = op.len();
         }
     }
-    for label in vocab.text_labels {
-        if let Some(rest) = strip_ascii_prefix(candidate, label)
-            && rest.starts_with(": ")
+    (best_len > 0).then(|| (&text[..best_len], &text[best_len..]))
+}
+
+fn is_synthetic_angle_target(token: &str) -> bool {
+    let Some(inner) = token.strip_prefix('<').and_then(|s| s.strip_suffix('>')) else {
+        return false;
+    };
+    let mut bytes = inner.bytes();
+    bytes.next().is_some_and(|b| b.is_ascii_lowercase())
+        && bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b','))
+}
+
+fn redact_operator_line_with_figures(line: &str, grammar: &GrammarProfile, vocab: &PlanVocab<'_>) -> Option<String> {
+    if let Some(at) = find_trailing_figures(line, grammar, vocab.trailing_metric_keys) {
+        let prefix = &line[..at];
+        let trimmed_prefix = prefix.trim_end();
+        let gap = &prefix[trimmed_prefix.len()..];
+        let redacted = redact_operator_line(trimmed_prefix, grammar, vocab)?;
+        return Some(format!("{redacted}{gap}{}", &line[at..]));
+    }
+    redact_operator_line(line, grammar, vocab)
+}
+
+/// Strictly parse and redact an EXPLAIN text operator line under the engine's declared closed
+/// text-plan syntax, stripping leading server/database qualifiers and failing closed on any
+/// unrecognized clause, endpoint, path, or arbitrary trailing text.
+fn redact_operator_line(line: &str, grammar: &GrammarProfile, vocab: &PlanVocab<'_>) -> Option<String> {
+    match vocab.text_syntax {
+        codes::TEXT_SYNTAX_COSTED_TREE => redact_costed_tree_operator_line(line, grammar, vocab),
+        codes::TEXT_SYNTAX_ARROW_TREE => redact_arrow_tree_operator_line(line, grammar, vocab),
+        codes::TEXT_SYNTAX_BAR_TREE => redact_bar_tree_operator_line(line, grammar, vocab),
+        codes::TEXT_SYNTAX_PARENTHESIZED => redact_parenthesized_operator_line(line, grammar, vocab),
+        _ => None,
+    }
+}
+
+fn redact_costed_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab: &PlanVocab<'_>) -> Option<String> {
+    let (prefix, body) = split_tree_prefix(line, false);
+    let body = body.trim_end();
+    if body.is_empty() {
+        return None;
+    }
+    // Tree-prefixed expression labels (e.g. `-> Filter: (o.note = 'x')` in portable default mode).
+    if prefix.contains("->")
+        && let Some((key, value)) = body.split_once(": ")
+        && vocab.text_labels.iter().any(|known| known.eq_ignore_ascii_case(key.trim()))
+    {
+        if has_unlisted_label_after_multiline_span(value, grammar) {
+            return None;
+        }
+        return Some(format!("{prefix}{key}: {}", redact_sql_for_grammar(value, grammar)));
+    }
+    // Canonical SubPlan / InitPlan / CTE headers only.
+    if body.starts_with("SubPlan ") || body.starts_with("InitPlan ") || body.starts_with("CTE ") {
+        return is_valid_subplan_name(body, grammar).then(|| format!("{prefix}{body}"));
+    }
+
+    let mut out = String::with_capacity(line.len());
+    out.push_str(prefix);
+    let mut rest = body;
+    for modifier in ["Parallel ", "Async ", "Partial ", "Finalize "] {
+        if let Some(after) = strip_ascii_prefix(rest, modifier) {
+            out.push_str(&rest[..modifier.len()]);
+            rest = after.trim_start();
+        }
+    }
+
+    // Match operator name (DML `Insert/Update/Delete/Merge`, typed joins, SetOp, Custom Scan, or declared operator).
+    let (op_text, after_op) = match_costed_tree_operator(rest, vocab)?;
+    out.push_str(op_text);
+    rest = after_op.trim_start();
+
+    if let Some(after) = strip_ascii_prefix(rest, "Backward")
+        && (after.is_empty() || after.starts_with(' '))
+    {
+        out.push_str(" Backward");
+        rest = after.trim_start();
+    }
+
+    if let Some(after) = strip_ascii_prefix(rest, "using ") {
+        let (idx, tail) = take_scanner_identifier_prefix(after.trim_start(), grammar, 4, vocab.ident_keep_parts)?;
+        out.push_str(" using ");
+        out.push_str(&idx);
+        rest = tail.trim_start();
+    }
+
+    if let Some(after) = strip_ascii_prefix(rest, "on ") {
+        let (rel, tail) = take_scanner_identifier_prefix(after.trim_start(), grammar, 4, vocab.ident_keep_parts)?;
+        out.push_str(" on ");
+        out.push_str(&rel);
+        rest = tail.trim_start();
+        if !rest.is_empty() {
+            let (alias, alias_tail) = take_scanner_identifier_prefix(rest, grammar, 1, 1)?;
+            out.push(' ');
+            out.push_str(&alias);
+            rest = alias_tail.trim_start();
+        }
+    }
+
+    rest.is_empty().then_some(out)
+}
+
+fn match_costed_tree_operator<'a>(text: &'a str, vocab: &PlanVocab<'_>) -> Option<(&'a str, &'a str)> {
+    for dml in ["Insert", "Update", "Delete", "Merge"] {
+        if let Some(after) = strip_ascii_prefix(text, dml)
+            && strip_ascii_prefix(after, " on ").is_some()
         {
-            return true;
+            return Some((&text[..dml.len()], after));
         }
     }
-    // Plan sub-section headers like `SubPlan 1`, `InitPlan 1 (returns $0)`, `CTE orders_cte`.
-    if let Some(rest) = candidate.strip_prefix("SubPlan ")
-        && is_unsigned_int(rest.trim())
+    for set_op in [
+        "HashSetOp Intersect All",
+        "HashSetOp Intersect",
+        "HashSetOp Except All",
+        "HashSetOp Except",
+        "SetOp Intersect All",
+        "SetOp Intersect",
+        "SetOp Except All",
+        "SetOp Except",
+    ] {
+        if let Some(after) = strip_ascii_prefix(text, set_op)
+            && (after.is_empty() || after.starts_with(' '))
+        {
+            return Some((&text[..set_op.len()], after));
+        }
+    }
+    for join_head in ["Nested Loop", "Hash", "Merge"] {
+        if let Some(after_head) = strip_ascii_prefix(text, join_head) {
+            for join_kind in [
+                " Right Semi Join",
+                " Right Anti Join",
+                " Left Join",
+                " Right Join",
+                " Full Join",
+                " Semi Join",
+                " Anti Join",
+                " Inner Join",
+                " Join",
+                " Right Semi",
+                " Right Anti",
+                " Left",
+                " Right",
+                " Full",
+                " Semi",
+                " Anti",
+            ] {
+                if join_head != "Nested Loop" && !join_kind.ends_with(" Join") {
+                    continue;
+                }
+                if let Some(after) = strip_ascii_prefix(after_head, join_kind)
+                    && (after.is_empty() || after.starts_with(' '))
+                {
+                    let len = join_head.len() + join_kind.len();
+                    return Some((&text[..len], after));
+                }
+            }
+        }
+    }
+    if let Some(after_custom) = strip_ascii_prefix(text, "Custom Scan")
+        && let Some(after_lparen) = after_custom.strip_prefix(" (")
+        && let Some(close) = after_lparen.find(')')
     {
-        return true;
+        let provider = &after_lparen[..close];
+        let allowed = vocab
+            .json_enums
+            .iter()
+            .find(|(k, _)| *k == "Custom Plan Provider")
+            .is_some_and(|(_, vals)| vals.iter().any(|v| v.eq_ignore_ascii_case(provider)));
+        if allowed {
+            let len = "Custom Scan (".len() + close + 1;
+            let tail = &text[len..];
+            if tail.is_empty() || tail.starts_with(' ') {
+                return Some((&text[..len], tail));
+            }
+        }
     }
-    if let Some(rest) = candidate.strip_prefix("InitPlan ")
-        && rest.split_whitespace().next().is_some_and(is_unsigned_int)
+    match_longest_operator(text, vocab.operators)
+}
+
+fn redact_arrow_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab: &PlanVocab<'_>) -> Option<String> {
+    let (prefix, body) = split_tree_prefix(line, false);
+    let body = body.trim_end();
+    if body.is_empty() {
+        return None;
+    }
+    // Labelled EXPLAIN TREE lines: `-> Filter: (o.customer_id = 7)`, `-> Sort: o.total DESC`, `-> Limit: 10 row(s)`.
+    if let Some((key, value)) = body.split_once(": ") {
+        if vocab.text_labels.iter().any(|known| known.eq_ignore_ascii_case(key.trim())) {
+            if has_unlisted_label_after_multiline_span(value, grammar) {
+                return None;
+            }
+            return Some(format!("{prefix}{key}: {}", redact_sql_for_grammar(value, grammar)));
+        }
+        return None;
+    }
+
+    let (op_text, after_op) = match_longest_operator(body, vocab.operators)?;
+    let mut out = String::with_capacity(line.len());
+    out.push_str(prefix);
+    out.push_str(op_text);
+    let mut rest = after_op.trim_start();
+
+    if let Some(after) = strip_ascii_prefix(rest, "on ") {
+        let target_text = after.trim_start();
+        if let Some(close) = target_text.starts_with('<').then(|| target_text.find('>')).flatten() {
+            let tag = &target_text[..=close];
+            if !is_synthetic_angle_target(tag) {
+                return None;
+            }
+            out.push_str(" on ");
+            out.push_str(tag);
+            rest = target_text[close + 1..].trim_start();
+        } else {
+            let (rel, tail) = take_scanner_identifier_prefix(target_text, grammar, 4, vocab.ident_keep_parts)?;
+            out.push_str(" on ");
+            out.push_str(&rel);
+            rest = tail.trim_start();
+        }
+    }
+
+    if let Some(after) = strip_ascii_prefix(rest, "using ") {
+        let (idx, tail) = take_scanner_identifier_prefix(after.trim_start(), grammar, 2, vocab.ident_keep_parts)?;
+        out.push_str(" using ");
+        out.push_str(&idx);
+        rest = tail.trim_start();
+    }
+
+    if let Some(after) = strip_ascii_prefix(rest, "over ") {
+        let (expr, tail) = take_balanced_parens(after.trim_start(), grammar)?;
+        if !tail.trim().is_empty() {
+            return None;
+        }
+        out.push_str(" over ");
+        out.push_str(&redact_sql_for_grammar(expr, grammar));
+        return Some(out);
+    }
+
+    if rest.starts_with('(') {
+        let (expr, tail) = take_balanced_parens(rest, grammar)?;
+        if !tail.trim().is_empty() {
+            return None;
+        }
+        out.push(' ');
+        out.push_str(&redact_sql_for_grammar(expr, grammar));
+        return Some(out);
+    }
+
+    rest.is_empty().then_some(out)
+}
+
+fn redact_bar_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab: &PlanVocab<'_>) -> Option<String> {
+    let (prefix, body) = split_tree_prefix(line, true);
+    let body = body.trim_end();
+    if body.is_empty() {
+        return None;
+    }
+    if body.eq_ignore_ascii_case("QUERY PLAN") {
+        return Some(format!("{prefix}{body}"));
+    }
+    if let Some(after) = strip_ascii_prefix(body, "USE TEMP B-TREE") {
+        const PURPOSES: &[&str] = &[" FOR ORDER BY", " FOR GROUP BY", " FOR DISTINCT", " FOR RIGHT PART OF ORDER BY"];
+        return PURPOSES.iter().any(|p| after.eq_ignore_ascii_case(p)).then(|| format!("{prefix}{body}"));
+    }
+    if let Some(after) = strip_ascii_prefix(body, "BLOOM FILTER ON ") {
+        let (rel, tail) = take_scanner_identifier_prefix(after.trim_start(), grammar, 3, vocab.ident_keep_parts)?;
+        let (expr, rem) = take_balanced_parens(tail.trim_start(), grammar)?;
+        return rem
+            .trim()
+            .is_empty()
+            .then(|| format!("{prefix}BLOOM FILTER ON {rel} {}", redact_sql_for_grammar(expr, grammar)));
+    }
+    for auto_prefix in ["AUTOMATIC COVERING INDEX ON ", "AUTOMATIC INDEX ON "] {
+        if let Some(after) = strip_ascii_prefix(body, auto_prefix) {
+            let (rel, tail) = take_scanner_identifier_prefix(after.trim_start(), grammar, 3, vocab.ident_keep_parts)?;
+            let (expr, rem) = take_balanced_parens(tail.trim_start(), grammar)?;
+            return rem
+                .trim()
+                .is_empty()
+                .then(|| format!("{prefix}{auto_prefix}{rel}{}", redact_sql_for_grammar(expr, grammar)));
+        }
+    }
+    for named_op in ["CO-ROUTINE ", "MATERIALIZE "] {
+        if let Some(after) = strip_ascii_prefix(body, named_op) {
+            let clean = sanitize_scanner_identifier_keep(after.trim(), grammar, 1, 1, false)?;
+            return Some(format!("{prefix}{named_op}{clean}"));
+        }
+    }
+    if let Some(after) = strip_ascii_prefix(body, "SCALAR SUBQUERY ") {
+        return is_unsigned_int(after.trim()).then(|| format!("{prefix}SCALAR SUBQUERY {}", after.trim()));
+    }
+    for fixed_op in [
+        "LIST SUBQUERIES",
+        "COMPOUND SUBQUERIES",
+        "MERGE",
+        "MULTI-INDEX OR",
+        "UNION ALL",
+        "UNION",
+        "INTERSECT",
+        "EXCEPT",
+    ] {
+        if let Some(after) = strip_ascii_prefix(body, fixed_op) {
+            let tail = after.trim();
+            if tail.is_empty()
+                || tail.eq_ignore_ascii_case("(LEFT-MOST SUBQUERY)")
+                || tail.eq_ignore_ascii_case("(RIGHT-MOST SUBQUERY)")
+            {
+                return Some(format!("{prefix}{body}"));
+            }
+        }
+    }
+
+    // `SCAN` / `SEARCH` [TABLE] <relation> [AS <alias>] [VIRTUAL TABLE INDEX ... | USING ...] [LEFT-JOIN|RIGHT-JOIN]
+    let op_word = if strip_ascii_prefix(body, "SCAN ").is_some() {
+        &body[..4]
+    } else if strip_ascii_prefix(body, "SEARCH ").is_some() {
+        &body[..6]
+    } else {
+        return None;
+    };
+    let mut out = String::with_capacity(line.len());
+    out.push_str(prefix);
+    out.push_str(op_word);
+    let mut rest = body[op_word.len()..].trim_start();
+    if let Some(after) = strip_ascii_prefix(rest, "TABLE ") {
+        out.push_str(" TABLE");
+        rest = after.trim_start();
+    }
+    let (rel, tail) = take_scanner_identifier_prefix(rest, grammar, 3, vocab.ident_keep_parts)?;
+    out.push(' ');
+    out.push_str(&rel);
+    rest = tail.trim_start();
+
+    if let Some(after) = strip_ascii_prefix(rest, "AS ") {
+        let (alias, alias_tail) = take_scanner_identifier_prefix(after.trim_start(), grammar, 1, 1)?;
+        out.push_str(" AS ");
+        out.push_str(&alias);
+        rest = alias_tail.trim_start();
+    }
+
+    if let Some(after) = strip_ascii_prefix(rest, "VIRTUAL TABLE INDEX")
+        && (after.is_empty() || after.starts_with([' ', ':']))
     {
-        return true;
+        out.push_str(" VIRTUAL TABLE INDEX …");
+        return Some(out);
     }
-    if candidate.starts_with("CTE ") && !candidate.contains(": ") {
-        return true;
+
+    if let Some(after_using) = strip_ascii_prefix(rest, "USING ") {
+        rest = after_using.trim_start();
+        let mut matched_using = false;
+        for idx_kw in ["COVERING INDEX ", "INDEX "] {
+            if let Some(after_kw) = strip_ascii_prefix(rest, idx_kw) {
+                let (idx, idx_tail) = take_scanner_identifier_prefix(after_kw.trim_start(), grammar, 2, 1)?;
+                out.push_str(" USING ");
+                out.push_str(idx_kw.trim_end());
+                out.push(' ');
+                out.push_str(&idx);
+                rest = idx_tail.trim_start();
+                matched_using = true;
+                break;
+            }
+        }
+        if !matched_using {
+            for fixed_kw in ["AUTOMATIC COVERING INDEX", "AUTOMATIC INDEX", "INTEGER PRIMARY KEY", "PRIMARY KEY"] {
+                if let Some(after_kw) = strip_ascii_prefix(rest, fixed_kw)
+                    && (after_kw.is_empty() || after_kw.starts_with([' ', '(']))
+                {
+                    out.push_str(" USING ");
+                    out.push_str(fixed_kw);
+                    rest = after_kw.trim_start();
+                    matched_using = true;
+                    break;
+                }
+            }
+        }
+        if !matched_using {
+            return None;
+        }
+        if rest.starts_with('(') {
+            let (expr, expr_tail) = take_balanced_parens(rest, grammar)?;
+            out.push(' ');
+            out.push_str(&redact_sql_for_grammar(expr, grammar));
+            rest = expr_tail.trim_start();
+        }
     }
-    false
+
+    for join_flag in ["LEFT-JOIN", "RIGHT-JOIN"] {
+        if let Some(after_flag) = strip_ascii_prefix(rest, join_flag)
+            && after_flag.trim().is_empty()
+        {
+            out.push(' ');
+            out.push_str(join_flag);
+            rest = "";
+            break;
+        }
+    }
+
+    rest.is_empty().then_some(out)
+}
+
+fn redact_parenthesized_operator_line(line: &str, grammar: &GrammarProfile, vocab: &PlanVocab<'_>) -> Option<String> {
+    const SAFE_PHASE_DESCRIPTIONS: &[&str] = &[
+        "After GROUP BY",
+        "Before GROUP BY",
+        "Before LIMIT BY",
+        "Before ORDER BY",
+        "Before WINDOW",
+        "Change column names to column identifiers",
+        "Having",
+        "Projection",
+        "Where",
+        "…",
+    ];
+    let body = line.trim_start();
+    let indent = &line[..line.len() - body.len()];
+    let body = body.trim_end();
+    let (op_text, after_op) = match_longest_operator(body, vocab.operators)?;
+    let rest = after_op.trim_start();
+    if rest.is_empty() {
+        return Some(format!("{indent}{op_text}"));
+    }
+    let inner = rest.strip_prefix('(')?.strip_suffix(')')?;
+    if vocab.sensitive_operators.iter().any(|op| op.eq_ignore_ascii_case(op_text)) {
+        return Some(format!("{indent}{op_text} (…)"));
+    }
+    if let Some(clean_ident) = sanitize_scanner_identifier_keep(inner.trim(), grammar, 3, vocab.ident_keep_parts, false) {
+        return Some(format!("{indent}{op_text} ({clean_ident})"));
+    }
+    if SAFE_PHASE_DESCRIPTIONS.iter().any(|desc| desc.eq_ignore_ascii_case(inner.trim())) {
+        return Some(format!("{indent}{op_text} ({})", inner.trim()));
+    }
+    Some(format!("{indent}{op_text} (…)"))
 }
 
 fn strip_ascii_prefix<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
@@ -1118,8 +1834,10 @@ fn redact_single_text_line(
 
     if let Some(at) = find_trailing_figures(line, grammar, vocab.trailing_metric_keys) {
         let prefix = &line[..at];
-        if starts_with_known_operator_prefix(prefix.trim_start(), vocab) {
-            return (format!("{}{}", redact_sql_for_grammar(prefix, grammar), &line[at..]), false);
+        let trimmed_prefix = prefix.trim_end();
+        let gap = &prefix[trimmed_prefix.len()..];
+        if let Some(redacted_prefix) = redact_operator_line(trimmed_prefix, grammar, vocab) {
+            return (format!("{redacted_prefix}{gap}{}", &line[at..]), false);
         }
         return (format!("{indent}…"), false);
     }
@@ -1132,7 +1850,7 @@ fn redact_single_text_line(
             }
             return (format!("{indent}{key}: …"), false);
         }
-        if is_known_text_label(trimmed_key, vocab.text_labels) {
+        if is_known_text_label(trimmed_key, vocab) {
             return (format!("{indent}{key}: {}", redact_sql_for_grammar(value, grammar)), true);
         }
         // Fail closed on any unrecognized `Key: value` line (never keep arbitrary keys verbatim).
@@ -1142,15 +1860,15 @@ fn redact_single_text_line(
     if let Some(header) = body.strip_suffix(':') {
         let trimmed_header = header.trim();
         if vocab.text_measures.iter().any(|(m, _)| m.eq_ignore_ascii_case(trimmed_header))
-            || is_known_text_label(trimmed_header, vocab.text_labels)
+            || is_known_text_label(trimmed_header, vocab)
         {
             return (line.to_owned(), false);
         }
         return (format!("{indent}…"), false);
     }
 
-    if starts_with_known_operator_prefix(body, vocab) {
-        return (redact_sql_for_grammar(line, grammar), false);
+    if let Some(rendered) = redact_operator_line(line, grammar, vocab) {
+        return (rendered, false);
     }
 
     // Wrapped SQL predicate continuation immediately below a validated expression label
@@ -1163,10 +1881,14 @@ fn redact_single_text_line(
 }
 
 fn is_sql_continuation_start(body: &str) -> bool {
-    body.starts_with(['(', ')'])
-        || ["AND ", "OR ", "NOT ", "WHEN ", "THEN ", "ELSE ", "END"]
-            .iter()
-            .any(|kw| strip_ascii_prefix(body, kw).is_some())
+    if body.starts_with(['(', ')']) {
+        return true;
+    }
+    if ["AND ", "OR ", "NOT ", "WHEN ", "THEN ", "ELSE "].iter().any(|kw| strip_ascii_prefix(body, kw).is_some()) {
+        return true;
+    }
+    strip_ascii_prefix(body, "END")
+        .is_some_and(|rest| rest.is_empty() || !rest.as_bytes()[0].is_ascii_alphanumeric() && rest.as_bytes()[0] != b'_')
 }
 
 fn find_trailing_figures(line: &str, grammar: &GrammarProfile, metric_keys: &[&str]) -> Option<usize> {

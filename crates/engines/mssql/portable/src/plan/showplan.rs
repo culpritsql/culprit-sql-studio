@@ -635,7 +635,7 @@ impl<'a> XmlScanner<'a> {
     ) -> Result<(), ShowplanRedactionError> {
         let Some(run) = pending.take() else { return Ok(()) };
         let non_ws = !run.decoded.trim().is_empty();
-        if self.strict_document && stack.is_empty() && non_ws {
+        if stack.is_empty() && (non_ws || run.has_cdata) && (self.strict_document || grammar.is_some()) {
             return Err(ShowplanRedactionError::MalformedXml);
         }
         if self.inspect
@@ -682,7 +682,7 @@ impl<'a> XmlScanner<'a> {
             if s[pos..].starts_with('<') {
                 let rest = &s[pos..];
                 if let Some(after_open) = rest.strip_prefix("<![CDATA[") {
-                    if self.strict_document && stack.is_empty() {
+                    if stack.is_empty() && (self.strict_document || grammar.is_some()) {
                         return Err(ShowplanRedactionError::MalformedXml);
                     }
                     let end_rel = after_open.find("]]>").ok_or(ShowplanRedactionError::MalformedXml)?;
