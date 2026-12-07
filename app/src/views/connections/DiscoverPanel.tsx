@@ -226,14 +226,6 @@ function importKey(c: ImportCandidate): string {
   return c.candidate_id ?? `${c.source}/${c.engine}/${reviewedTarget(c)}/${c.user ?? ""}`;
 }
 
-function importNote(candidate: ImportCandidate): string | null {
-  switch (candidate.notice) {
-    case "windows-authentication": return t("engine.import.windows_auth");
-    case "entra-from-another-host": return t("engine.import.entra_elsewhere");
-    default: return candidate.note;
-  }
-}
-
 /** Connections saved in Azure Data Studio, VS Code, DBeaver and DataGrip on this computer. Metadata only; never passwords. */
 export function ImportPanel({ onDone }: { onDone: () => void }) {
   const [state, setImport] = useState<ImportState>({ status: "busy" });
@@ -295,7 +287,7 @@ export function ImportPanel({ onDone }: { onDone: () => void }) {
     const key = importKey(c);
     return (
       <CandidateRow key={key} row={c} alias={aliases[key] ?? c.alias} checked={Boolean(picked[key])} busy={adding}
-        identity={reviewedIdentity(c.review ?? c)} note={(c.notice || c.note) && !c.saved_as ? importNote(c) : null}
+        identity={reviewedIdentity(c.review ?? c)} note={c.note && !c.saved_as ? c.note : null}
         title={t("ui.import_panel.origin", { origin: c.origin, tool: SOURCE_LABEL[c.source], file: c.file })}
         onPick={(checked) => setPicked((p) => ({ ...p, [key]: checked }))}
         onAlias={(alias) => setAliases((a) => ({ ...a, [key]: alias }))} />

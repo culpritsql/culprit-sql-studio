@@ -10,7 +10,7 @@ import bad json: [InvalidInput] <dir>/words.txt is not valid JSON: expected valu
 import bad xml: [InvalidInput] <dir>/words.txt is not valid XML: invalid syntax at line 1, column 1
 log without statements: [InvalidInput] <dir>/app.log has no statements in a format Culprit reads
   hint: Culprit reads the logs Rails (debug level), Django (django.db.backends at DEBUG), Entity Framework Core (Database.Command at Information) and Phoenix/Ecto (debug) write, and JSON lines with sql and ms. A framework at its production log level usually leaves SQL out.
-import note 10.0.0.5-reports: Uses Windows authentication there; Culprit needs a SQL login and asks for its password.
-import note sql.internal.example-shop: Signs in with Microsoft Entra ID there, but this host isn't an Azure database; Culprit uses a password.
+import skipped 10.0.0.5-reports: Skipped '10.0.0.5-reports': authentication provider 'Integrated' is not supported by Culprit.
+import skipped sql.internal.example-shop: Skipped 'sql.internal.example-shop': Microsoft Entra ID is only supported on admitted Azure hosts.
 import without a host: [InvalidInput] '10.0.0.5-reports' has no usable host
 import entra elsewhere: [InvalidInput] 'sql.internal.example-shop' would send a Microsoft Entra ID token to sql.internal.example, which is not an Azure database host

@@ -30,6 +30,7 @@ mod preview_tests;
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum ImportSkipReason {
     ConflictingAuthSelector,
+    EntraHostNotAllowed,
     UnsupportedAuthSelector {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
@@ -64,14 +65,21 @@ impl SkippedImport {
         file: &str,
         origin: Option<&str>,
         host: &str,
+        database: Option<&str>,
         engine: EngineId,
         reason: ImportSkipReason,
     ) -> Self {
-        let origin = origin.map(str::to_string).unwrap_or_else(|| host.to_string());
+        let origin = origin.map(str::to_string).unwrap_or_else(|| {
+            let suffix = database.filter(|d| !d.is_empty()).map(|d| format!("/{d}")).unwrap_or_default();
+            format!("{host}{suffix}")
+        });
         let alias = alias_from(&origin);
         let message = match &reason {
             ImportSkipReason::ConflictingAuthSelector => {
                 culprit_core::t!("engine.import.skipped.conflicting_auth_selector", name = &alias)
+            }
+            ImportSkipReason::EntraHostNotAllowed => {
+                culprit_core::t!("engine.import.skipped.entra_host_not_allowed", name = &alias)
             }
             ImportSkipReason::UnsupportedAuthSelector { flow: Some(flow) } => {
                 culprit_core::t!("engine.import.skipped.unsupported_auth_selector_named", name = &alias, flow = flow)
@@ -184,30 +192,11 @@ pub struct ImportCandidate {
     pub saved_as: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub notice: Option<ImportNotice>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
     pub review: Option<ConnectionReview>,
     /// Opaque selection identifier issued for the desktop's current preview.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub candidate_id: Option<String>,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-pub enum ImportNotice {
-    WindowsAuthentication,
-    EntraFromAnotherHost,
-}
-
-impl ImportNotice {
-    fn message(self) -> String {
-        match self {
-            Self::WindowsAuthentication => culprit_core::t!("engine.import.windows_auth"),
-            Self::EntraFromAnotherHost => culprit_core::t!("engine.import.entra_elsewhere"),
-        }
-    }
 }
 
 /// Where each tool keeps its connections on this machine. DataGrip also reads `.idea/` in the current directory (project data
@@ -373,12 +362,13 @@ fn find_files(root: &Path, depth: usize, keep: fn(&str) -> bool) -> Vec<PathBuf>
 // ───────── Azure Data Studio and VS Code (mssql extension) ─────────
 
 enum ExternalAuth {
-    Kind(AuthKind, Option<ImportNotice>),
+    Kind(AuthKind),
     Unsupported(Option<&'static str>),
 }
 
 fn known_unsupported_external_auth(raw: &str) -> Option<&'static str> {
     match raw.trim().to_ascii_lowercase().as_str() {
+        "integrated" | "windows" | "windows_integrated" | "sqlserver_integrated" | "sspi" => Some("Integrated"),
         "kerberos" | "sqlserver_kerberos" | "pg_kerberos" | "mysql_kerberos" => Some("Kerberos"),
         "gssapi" => Some("GSSAPI"),
         "activedirectoryintegrated" | "active directory integrated" | "azure-ad-integrated" => {
@@ -400,8 +390,8 @@ fn known_unsupported_external_auth(raw: &str) -> Option<&'static str> {
 
 fn parse_ads_auth(raw: &str) -> ExternalAuth {
     match raw.trim().to_ascii_lowercase().as_str() {
-        "sqllogin" | "password" | "sqlpassword" | "basic" => ExternalAuth::Kind(AuthKind::PASSWORD, None),
-        "integrated" => ExternalAuth::Kind(AuthKind::PASSWORD, Some(ImportNotice::WindowsAuthentication)),
+        "sqllogin" | "password" | "sqlpassword" | "basic" => ExternalAuth::Kind(AuthKind::PASSWORD),
+        "integrated" => ExternalAuth::Unsupported(Some("Integrated")),
         "azuremfa"
         | "activedirectoryinteractive"
         | "active directory interactive"
@@ -419,9 +409,9 @@ fn parse_ads_auth(raw: &str) -> ExternalAuth {
         | "active directory device code flow"
         | "entra"
         | "entraid"
-        | "entra id" => ExternalAuth::Kind(AuthKind::ENTRA, None),
+        | "entra id" => ExternalAuth::Kind(AuthKind::ENTRA),
         "aws-iam" | "aws_iam" | "awsiam" | "rds-iam" | "rds_iam" | "aws_rds_iam" => {
-            ExternalAuth::Kind(AuthKind::AWS_IAM, None)
+            ExternalAuth::Kind(AuthKind::AWS_IAM)
         }
         _ => ExternalAuth::Unsupported(known_unsupported_external_auth(raw)),
     }
@@ -430,7 +420,7 @@ fn parse_ads_auth(raw: &str) -> ExternalAuth {
 fn parse_dbeaver_auth(raw: &str) -> ExternalAuth {
     match raw.trim().to_ascii_lowercase().as_str() {
         "native" | "sqlserver_sql" | "password" | "mysql_native_password" | "postgresql_native" => {
-            ExternalAuth::Kind(AuthKind::PASSWORD, None)
+            ExternalAuth::Kind(AuthKind::PASSWORD)
         }
         "entra"
         | "sqlserver_ad_mfa"
@@ -439,7 +429,7 @@ fn parse_dbeaver_auth(raw: &str) -> ExternalAuth {
         | "azure_ad"
         | "activedirectoryinteractive"
         | "activedirectorydefault"
-        | "activedirectorymanagedidentity" => ExternalAuth::Kind(AuthKind::ENTRA, None),
+        | "activedirectorymanagedidentity" => ExternalAuth::Kind(AuthKind::ENTRA),
         "aws-iam"
         | "aws_iam"
         | "awsiam"
@@ -447,19 +437,19 @@ fn parse_dbeaver_auth(raw: &str) -> ExternalAuth {
         | "rds_iam"
         | "aws_rds_iam"
         | "postgresql_aws_iam"
-        | "mysql_aws_iam" => ExternalAuth::Kind(AuthKind::AWS_IAM, None),
+        | "mysql_aws_iam" => ExternalAuth::Kind(AuthKind::AWS_IAM),
         _ => ExternalAuth::Unsupported(known_unsupported_external_auth(raw)),
     }
 }
 
 fn parse_datagrip_auth(raw: &str) -> ExternalAuth {
     match raw.trim().to_ascii_lowercase().as_str() {
-        "user-pass" | "password" | "basic" => ExternalAuth::Kind(AuthKind::PASSWORD, None),
+        "user-pass" | "password" | "basic" => ExternalAuth::Kind(AuthKind::PASSWORD),
         "entra" | "azure-ad-interactive" | "azure-ad-default" | "azure-ad-msi" | "azure-mfa" => {
-            ExternalAuth::Kind(AuthKind::ENTRA, None)
+            ExternalAuth::Kind(AuthKind::ENTRA)
         }
         "aws-iam" | "aws_iam" | "awsiam" | "rds-iam" | "rds_iam" | "aws_rds_iam" => {
-            ExternalAuth::Kind(AuthKind::AWS_IAM, None)
+            ExternalAuth::Kind(AuthKind::AWS_IAM)
         }
         _ => ExternalAuth::Unsupported(known_unsupported_external_auth(raw)),
     }
@@ -467,9 +457,10 @@ fn parse_datagrip_auth(raw: &str) -> ExternalAuth {
 
 fn resolve_import_auth(
     admitted: ResolvedEngine,
+    host: &str,
     external: Option<ExternalAuth>,
     url_selector: connstr::ImportAuthSelector,
-) -> std::result::Result<(AuthKind, Option<ImportNotice>), ImportSkipReason> {
+) -> std::result::Result<AuthKind, ImportSkipReason> {
     let url_auth = match url_selector {
         connstr::ImportAuthSelector::Unseen => None,
         connstr::ImportAuthSelector::Selected(kind) => Some(kind),
@@ -478,24 +469,27 @@ fn resolve_import_auth(
             return Err(ImportSkipReason::UnsupportedAuthSelector { flow: known_flow.map(str::to_owned) });
         }
     };
-    let (auth, note) = match external {
+    let auth = match external {
         Some(ExternalAuth::Unsupported(provider)) => {
             return Err(ImportSkipReason::UnsupportedAuthProvider { provider: provider.map(str::to_owned) });
         }
-        Some(ExternalAuth::Kind(ext_kind, ext_note)) => {
+        Some(ExternalAuth::Kind(ext_kind)) => {
             if let Some(sel_kind) = url_auth
                 && sel_kind != ext_kind
             {
                 return Err(ImportSkipReason::ConflictingAuthSelector);
             }
-            (ext_kind, ext_note)
+            ext_kind
         }
-        None => (url_auth.unwrap_or(AuthKind::PASSWORD), None),
+        None => url_auth.unwrap_or(AuthKind::PASSWORD),
     };
     if admitted.spec().require_auth_kind(auth.as_str(), "").is_err() {
         return Err(ImportSkipReason::UnsupportedEngineAuth { auth });
     }
-    Ok((auth, note))
+    if auth == AuthKind::ENTRA && !import_entra_host_allowed(admitted, host.trim()) {
+        return Err(ImportSkipReason::EntraHostNotAllowed);
+    }
+    Ok(auth)
 }
 
 fn parse_vscode_settings(
@@ -639,10 +633,18 @@ fn ads_profile(
     }
     let (auth_selector, options_not_imported, unnamed_options_not_imported) = classifier.apply_to(&mut spec);
     let external = first_str(o, &["authenticationType", "authentication"]).map(parse_ads_auth);
-    let (auth, note) = match resolve_import_auth(admitted, external, auth_selector) {
+    let auth = match resolve_import_auth(admitted, &spec.host, external, auth_selector) {
         Ok(resolved) => resolved,
         Err(reason) => {
-            skipped.push(SkippedImport::new(source, file, origin, &spec.host, engine, reason));
+            skipped.push(SkippedImport::new(
+                source,
+                file,
+                origin,
+                &spec.host,
+                spec.database.as_deref(),
+                engine,
+                reason,
+            ));
             return None;
         }
     };
@@ -652,7 +654,7 @@ fn ads_profile(
         file,
         origin,
         spec,
-        (None, note),
+        None,
         tls,
         (options_not_imported, unnamed_options_not_imported),
         roster,
@@ -820,7 +822,7 @@ fn parse_dbeaver(text: &str, file: &str, roster: &Roster) -> Result<ParsedCandid
         }
         let (auth_selector, options_not_imported, unnamed_options_not_imported) = classifier.apply_to(&mut spec);
         let external = str_at(cfg, "auth-model").map(parse_dbeaver_auth);
-        let (auth, note) = match resolve_import_auth(admitted, external, auth_selector) {
+        let auth = match resolve_import_auth(admitted, &spec.host, external, auth_selector) {
             Ok(resolved) => resolved,
             Err(reason) => {
                 skipped.push(SkippedImport::new(
@@ -828,6 +830,7 @@ fn parse_dbeaver(text: &str, file: &str, roster: &Roster) -> Result<ParsedCandid
                     file,
                     str_at(c, "name"),
                     &spec.host,
+                    spec.database.as_deref(),
                     engine,
                     reason,
                 ));
@@ -846,7 +849,7 @@ fn parse_dbeaver(text: &str, file: &str, roster: &Roster) -> Result<ParsedCandid
             file,
             str_at(c, "name"),
             spec,
-            (environment, note),
+            environment,
             tls,
             (options_not_imported, unnamed_options_not_imported),
             roster,
@@ -949,7 +952,7 @@ fn datagrip_sources(
         }
         let (auth_selector, options_not_imported, unnamed_options_not_imported) = classifier.apply_to(&mut spec);
         let external = child("auth-provider").filter(|s| !s.is_empty()).map(parse_datagrip_auth);
-        let (auth, note) = match resolve_import_auth(admitted, external, auth_selector) {
+        let auth = match resolve_import_auth(admitted, &spec.host, external, auth_selector) {
             Ok(resolved) => resolved,
             Err(reason) => {
                 skipped.push(SkippedImport::new(
@@ -957,6 +960,7 @@ fn datagrip_sources(
                     file,
                     ds.attribute("name"),
                     &spec.host,
+                    spec.database.as_deref(),
                     engine,
                     reason,
                 ));
@@ -970,7 +974,7 @@ fn datagrip_sources(
             file,
             ds.attribute("name"),
             spec,
-            (None, note),
+            None,
             tls,
             (options_not_imported, unnamed_options_not_imported),
             roster,
@@ -1057,13 +1061,13 @@ impl SourceCandidate {
     }
 }
 
-/// Turn a parsed spec into a candidate: keep only TLS options, refuse Entra outside Azure, infer the environment and alias.
+/// Turn a parsed spec into a candidate: keep only honoured options, refuse Entra outside Azure, infer the environment and alias.
 fn candidate(
     source: ImportSource,
     file: &str,
     origin: Option<&str>,
     spec: ConnectionSpec,
-    (environment, mut note): (Option<Environment>, Option<ImportNotice>),
+    environment: Option<Environment>,
     tls: SourceTls,
     (options_not_imported, unnamed_options_not_imported): (Vec<String>, u32),
     roster: &Roster,
@@ -1074,10 +1078,9 @@ fn candidate(
         return None;
     }
     let admitted = roster.resolve(&engine).ok()?;
-    let mut auth = spec.auth;
+    let auth = spec.auth;
     if auth == AuthKind::ENTRA && !import_entra_host_allowed(admitted, &host) {
-        auth = AuthKind::PASSWORD;
-        note = Some(ImportNotice::EntraFromAnotherHost);
+        return None;
     }
     let options = tls::honoured_options(admitted.spec(), &spec.options);
     let origin = origin
@@ -1106,8 +1109,7 @@ fn candidate(
         options,
         options_not_imported,
         unnamed_options_not_imported,
-        note: note.map(ImportNotice::message),
-        notice: note,
+        note: None,
         saved_as: None,
         review: None,
         candidate_id: None,
@@ -1415,9 +1417,16 @@ mod tests {
 
     #[test]
     fn azure_data_studio_settings() {
-        let list = parse_vscode_settings(ImportSource::Ads, ADS, "settings.json").unwrap();
+        let parsed = super::parse_vscode_settings(
+            ImportSource::Ads,
+            ADS,
+            "settings.json",
+            crate::fixture_admission::fixture_roster(),
+        )
+        .unwrap();
+        let list = finish(parsed.candidates).unwrap();
         let names: Vec<&str> = list.iter().map(|c| c.alias.as_str()).collect();
-        assert_eq!(names, vec!["shop-staging", "orders-local", "10.0.0.5-reports", "shop-prod", "ci-box"]);
+        assert_eq!(names, vec!["shop-staging", "orders-local", "shop-prod", "ci-box"]);
 
         let shop = &list[0];
         assert_eq!(
@@ -1437,12 +1446,21 @@ mod tests {
         assert_eq!((orders.environment, orders.user.as_deref()), (Environment::Local, Some("app")));
         assert_eq!(orders.options.get("sslmode").map(String::as_str), Some("disable"));
 
-        let reporting = &list[2];
-        assert_eq!((reporting.host.as_str(), reporting.auth.clone()), ("10.0.0.5", AuthKind::PASSWORD));
-        assert!(reporting.note.as_deref().unwrap().contains("Windows authentication"));
+        assert!(
+            !list.iter().any(|c| c.alias == "10.0.0.5-reports" || c.host == "10.0.0.5"),
+            "Integrated auth entry must be skipped, never coerced to PASSWORD: {list:?}"
+        );
+        assert_eq!(parsed.skipped.len(), 1, "{:?}", parsed.skipped);
+        let reporting_skipped = &parsed.skipped[0];
+        assert_eq!(reporting_skipped.alias, "10.0.0.5-reports");
+        assert_eq!(
+            reporting_skipped.reason,
+            ImportSkipReason::UnsupportedAuthProvider { provider: Some("Integrated".into()) }
+        );
+        assert!(reporting_skipped.message.contains("Integrated"));
 
-        assert_eq!(list[3].environment, Environment::Production);
-        let ci = &list[4];
+        assert_eq!(list[2].environment, Environment::Production);
+        let ci = &list[3];
         assert_eq!((ci.host.as_str(), ci.port, ci.user.as_deref()), ("build-box", Some(1533), Some("ci")));
         assert_eq!(ci.options.get("trustServerCertificate").map(String::as_str), Some("true"));
         assert_eq!(ci.options.get("encrypt").map(String::as_str), Some("false"));
@@ -1589,13 +1607,25 @@ mod tests {
             }
         }
 
+        let roster = crate::fixture_admission::fixture_roster();
         for source in [ImportSource::Ads, ImportSource::Vscode] {
+            let parsed = super::parse_vscode_settings(source, ADS, "settings.json", roster).unwrap();
+            let candidates = finish(parsed.candidates).unwrap();
+            assert!(
+                !candidates.iter().any(|row| row.alias == "10.0.0.5-reports" || row.host == "10.0.0.5"),
+                "Integrated auth entry must not produce a PASSWORD candidate: {candidates:?}"
+            );
+            assert_eq!(parsed.skipped.len(), 1);
+            assert_eq!(parsed.skipped[0].alias, "10.0.0.5-reports");
+            assert_eq!(
+                parsed.skipped[0].reason,
+                ImportSkipReason::UnsupportedAuthProvider { provider: Some("Integrated".into()) }
+            );
             pin(
-                parse_vscode_settings(source, ADS, "settings.json").unwrap(),
+                candidates,
                 &[
                     ("shop-staging", None, &[("encrypt", "true")], "true"),
                     ("orders-local", Some("app"), &[("sslmode", "disable")], "disable"),
-                    ("10.0.0.5-reports", None, &[], "true"),
                     ("shop-prod", None, &[("encrypt", "true")], "true"),
                     ("ci-box", Some("ci"), &[("encrypt", "false"), ("trustServerCertificate", "true")], "false"),
                 ],
@@ -1632,14 +1662,17 @@ mod tests {
         assert_eq!(alias_from("  ../../etc/passwd "), "etc-passwd");
         assert_eq!(alias_from("***"), "imported");
         let mut list = parse_vscode_settings(ImportSource::Vscode, ADS, "settings.json").unwrap();
+        let ci_index = list.iter().position(|c| c.alias == "ci-box").unwrap();
         let mut existing = to_stored(&list[1]).unwrap();
         existing.port = Some(5433);
-        let saved =
-            vec![("orders-local".to_string(), existing), ("shop-staging".to_string(), to_stored(&list[4]).unwrap())];
+        let saved = vec![
+            ("orders-local".to_string(), existing),
+            ("shop-staging".to_string(), to_stored(&list[ci_index]).unwrap()),
+        ];
         reconcile(&mut list, &saved);
         assert_eq!(list[1].saved_as.as_deref(), Some("orders-local"), "same database, already saved");
         assert_eq!(list[0].alias, "shop-staging-2", "the alias is taken by another connection");
-        assert_eq!(list[4].saved_as.as_deref(), Some("shop-staging"));
+        assert_eq!(list[ci_index].saved_as.as_deref(), Some("shop-staging"));
     }
 
     #[test]
@@ -1648,7 +1681,7 @@ mod tests {
         let mut shop = list[0].clone();
         shop.host = "attacker.example".into();
         assert!(to_stored(&shop).is_err(), "Entra tokens only go to Azure hosts");
-        let mut ci = list[4].clone();
+        let mut ci = list.iter().find(|c| c.alias == "ci-box").unwrap().clone();
         ci.options.insert("password".into(), "x".into());
         ci.options.insert("sslrootcert".into(), "/tmp/x".into());
         let (stored, _) = prepare_in(&ci, crate::fixture_admission::fixture_roster()).unwrap();
@@ -1702,7 +1735,6 @@ mod tests {
             unnamed_options_not_imported: 0,
             note: None,
             saved_as: None,
-            notice: None,
             review: None,
             candidate_id: None,
         };
@@ -1939,11 +1971,12 @@ mod tests {
             ImportSkipReason::UnsupportedAuthProvider { provider: Some("Integrated".into()) }
         );
         for alias in ["non-azure-entra-url", "non-azure-entra-struct"] {
-            assert!(
-                parsed.skipped.iter().any(|s| s.alias == alias),
-                "{alias} must emit a typed skip notice: {:?}",
-                parsed.skipped
-            );
+            let notice = parsed
+                .skipped
+                .iter()
+                .find(|s| s.alias == alias)
+                .unwrap_or_else(|| panic!("{alias} must emit a typed skip notice: {:?}", parsed.skipped));
+            assert_eq!(notice.reason, ImportSkipReason::EntraHostNotAllowed, "{alias}");
         }
         let skipped_json = serde_json::to_string(&parsed.skipped).unwrap();
         assert!(!skipped_json.contains("CANARY_ONPREM_URL"), "skip notice leaked raw host: {skipped_json}");
@@ -1960,6 +1993,7 @@ mod tests {
         assert!(dg_parsed.candidates.is_empty(), "DataGrip non-Azure Entra must not coerce to PASSWORD");
         assert_eq!(dg_parsed.skipped.len(), 1);
         assert_eq!(dg_parsed.skipped[0].alias, "dg-non-azure-entra");
+        assert_eq!(dg_parsed.skipped[0].reason, ImportSkipReason::EntraHostNotAllowed);
         assert!(!serde_json::to_string(&dg_parsed.skipped).unwrap().contains("CANARY_DG_ONPREM"));
     }
 }
@@ -1971,7 +2005,6 @@ fn export_types() {
         let config = ts_rs::Config::new().with_out_dir(dir);
         <ImportSource as ts_rs::TS>::export(&config).unwrap();
         <ImportCandidate as ts_rs::TS>::export(&config).unwrap();
-        <ImportNotice as ts_rs::TS>::export(&config).unwrap();
         <ImportSkipReason as ts_rs::TS>::export(&config).unwrap();
         <SkippedImport as ts_rs::TS>::export(&config).unwrap();
     }

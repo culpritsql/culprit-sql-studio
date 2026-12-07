@@ -4,4 +4,4 @@ import type { AuthKind } from "./AuthKind";
 /**
  * Why an entry in an external tool's settings file was skipped instead of imported.
  */
-export type ImportSkipReason = { "kind": "conflicting-auth-selector" } | { "kind": "unsupported-auth-selector", flow?: string, } | { "kind": "unsupported-auth-provider", provider?: string, } | { "kind": "unsupported-engine-auth", auth: AuthKind, };
+export type ImportSkipReason = { "kind": "conflicting-auth-selector" } | { "kind": "entra-host-not-allowed" } | { "kind": "unsupported-auth-selector", flow?: string, } | { "kind": "unsupported-auth-provider", provider?: string, } | { "kind": "unsupported-engine-auth", auth: AuthKind, };

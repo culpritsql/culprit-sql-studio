@@ -3,7 +3,8 @@
     "source_hashes": {
       "engine.execution.actual_identity_unverified": "541e3d58f97122a96f2b1e452309e03efb071b43b1a71e4ddd2095a0eddeac4c",
       "engine.execution.actual_identity_unverified_hint": "52361017eb3ef5d002a5bda4a261279d009a16304282345a93dc32b1756c97cb",
-      "engine.execution.retained.actual_independent": "74f23491e57a559c2fe5f535347fc94f2e9d952f5e84abc5316a21671ffd5f25"
+      "engine.execution.retained.actual_independent": "74f23491e57a559c2fe5f535347fc94f2e9d952f5e84abc5316a21671ffd5f25",
+      "engine.import.skipped.entra_host_not_allowed": "5439194d75f1f777ec42768c9249ce66c4c01707bffa1185c0c9b464baa0b11a"
     }
   },
   "engine.agent.changed": "The statement changed after it was shown, so it was denied",
@@ -110,13 +111,13 @@
   "engine.http.azure_databases_too_large": "Listing Azure databases response could not be read within its size limit",
   "engine.http.reader_stopped": "The cloud HTTP reader stopped",
   "engine.http.readers_unavailable": "Cloud HTTP readers are unavailable",
-  "engine.import.entra_elsewhere": "Signs in with Microsoft Entra ID there, but this host isn't an Azure database; Culprit uses a password.",
   "engine.import.entra_refused": "'{alias}' would send a Microsoft Entra ID token to {host}, which is not an Azure database host",
   "engine.import.invalid_json": "{file} is not valid JSON: {why}",
   "engine.import.invalid_xml": "{file} is not valid XML: {why}",
   "engine.import.no_host": "'{alias}' has no usable host",
   "engine.import.preview_changed": "This import selection no longer matches the preview. Open the import list again and review the connection before saving it.",
   "engine.import.skipped.conflicting_auth_selector": "Skipped '{name}': conflicting authentication settings were found in the source connection string.",
+  "engine.import.skipped.entra_host_not_allowed": "Skipped '{name}': Microsoft Entra ID is only supported on admitted Azure hosts.",
   "engine.import.skipped.unsupported_auth_provider": "Skipped '{name}': its authentication provider is not supported by Culprit.",
   "engine.import.skipped.unsupported_auth_provider_named": "Skipped '{name}': authentication provider '{provider}' is not supported by Culprit.",
   "engine.import.skipped.unsupported_auth_selector": "Skipped '{name}': its authentication selector is not supported by Culprit.",
@@ -125,7 +126,6 @@
   "engine.import.too_large": "{file} is too large to be a connection list",
   "engine.import.unknown_tool": "Can't tell which tool wrote {file}",
   "engine.import.unknown_tool_hint": "Pass --from ads, vscode, dbeaver or datagrip",
-  "engine.import.windows_auth": "Uses Windows authentication there; Culprit needs a SQL login and asks for its password.",
   "engine.marks.bad_timestamp": "`{at}` isn't a timestamp",
   "engine.marks.empty": "A mark needs a few words, e.g. \"deploy v1.4.2\"",
   "engine.marks.future": "A mark can't be in the future",

@@ -3,7 +3,6 @@ import type { AuthKind } from "./AuthKind";
 import type { ConnectionReview } from "./ConnectionReview";
 import type { Engine } from "./Engine";
 import type { Environment } from "./Environment";
-import type { ImportNotice } from "./ImportNotice";
 import type { ImportSource } from "./ImportSource";
 
 /**
@@ -41,7 +40,7 @@ note: string | null,
 /**
  * The saved connection that already points at the same database, if any.
  */
-saved_as: string | null, notice?: ImportNotice, review?: ConnectionReview, 
+saved_as: string | null, review?: ConnectionReview, 
 /**
  * Opaque selection identifier issued for the desktop's current preview.
  */

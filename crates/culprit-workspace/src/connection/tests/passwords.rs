@@ -858,7 +858,6 @@ async fn import_reviewed_save_normal_provider_and_draft_validators_enforce_targe
     let nodriver_roster = Arc::new(culprit_core::Roster::new([nodriver_profile], &[&NO_DRIVER_4A_ID]).unwrap());
     let nodriver_ws = Workspace::open_in(home.path(), nodriver_roster);
     let nodriver_candidate = crate::import::ImportCandidate {
-        notice: None,
         candidate_id: None,
         alias: "imp-nodriver".into(),
         source: crate::import::ImportSource::Ads,
@@ -885,7 +884,6 @@ async fn import_reviewed_save_normal_provider_and_draft_validators_enforce_targe
     let full_home = tempfile::tempdir().unwrap();
     let full = Workspace::open_in(full_home.path(), Arc::new(culprit_portable_roster::builtin_roster()));
     let bad_auth_candidate = crate::import::ImportCandidate {
-        notice: None,
         candidate_id: None,
         alias: "imp-bad-auth".into(),
         source: crate::import::ImportSource::Ads,
@@ -1055,7 +1053,6 @@ fn import_connections_never_coerces_aws_iam_and_refuses_unsupported_engine_auth(
     let home = tempfile::tempdir().unwrap();
     let ws = Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()));
     let make_candidate = |alias: &str, engine: EngineId, host: &str, auth: AuthKind| crate::import::ImportCandidate {
-        notice: None,
         candidate_id: None,
         alias: alias.into(),
         source: crate::import::ImportSource::Dbeaver,
