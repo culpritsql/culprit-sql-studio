@@ -768,4 +768,60 @@ mod tests {
         assert!(costs_columns(150_000).iter().any(|c| c.contains("jit_emission_time")));
         assert!(costs_columns(170_000).iter().any(|c| c.contains("jit_deform_time")));
     }
+
+    #[test]
+    fn statement_sql_builders_require_typed_relations_and_base_subqueries() {
+        let normalize = |src: &str| {
+            src.split("#[cfg(test)]")
+                .next()
+                .unwrap()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .replace("( ", "(")
+        };
+        let statements = normalize(include_str!("statements.rs"));
+        let workload = normalize(include_str!("statements/workload.rs"));
+        let recorded = normalize(include_str!("statements/recorded.rs"));
+        let probe = normalize(include_str!("probe.rs"));
+        let operational = normalize(include_str!("operational.rs"));
+        assert!(
+            statements.contains("pub fn aggregated_base(relation: &QuotedRelation,"),
+            "aggregated_base must take &QuotedRelation"
+        );
+        assert!(
+            statements.contains("pub async fn acquire_ranked<R, F>(base: &StatementsBase,"),
+            "acquire_ranked must take &StatementsBase"
+        );
+        assert!(
+            !statements.contains("format!(\"{}.pg_stat_statements\", quote_ident_for("),
+            "statements::query must construct a QuotedRelation instead of ad-hoc format!"
+        );
+        assert!(workload.contains("pub fn totals_sql(base: &StatementsBase)"), "totals_sql must take &StatementsBase");
+        assert!(
+            workload.contains("pub fn families_sql(base: &StatementsBase)"),
+            "families_sql must take &StatementsBase"
+        );
+        assert!(
+            workload.contains("pub fn dealloc_sql(info_relation: &crate::family::QuotedRelation)")
+                || workload.contains("pub fn dealloc_sql(info_relation: &QuotedRelation)"),
+            "dealloc_sql must take &QuotedRelation"
+        );
+        assert!(
+            probe.contains("pub fn statements_access_sql(relation: &QuotedRelation)"),
+            "statements_access_sql must take &QuotedRelation"
+        );
+        assert!(
+            probe.contains("pub fn statements_info_reset_sql(info_relation: &QuotedRelation,"),
+            "statements_info_reset_sql must take &QuotedRelation"
+        );
+        assert!(
+            recorded.contains("QuotedRelation::qualified(") && !recorded.contains("FROM {schema}.pg_stat_statements"),
+            "recorded::NativeColumns::query must build its relation via QuotedRelation"
+        );
+        assert!(
+            operational.contains("QuotedRelation::qualified(") && !operational.contains("FROM {namespace}.{name}"),
+            "operational::branch must build its relation via QuotedRelation"
+        );
+    }
 }

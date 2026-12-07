@@ -96,4 +96,21 @@ mod tests {
         assert!(definitions.contains("octet_length(s.query)<=40 THEN s.query ELSE NULL END AS sql"));
         assert!(definitions.ends_with("pg_stat_statements(true) s WHERE s.dbid=23 AND s.userid=7 LIMIT 21"));
     }
+
+    #[test]
+    fn point_sql_takes_quoted_relation() {
+        let prod = include_str!("statements.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .replace("( ", "(");
+        assert!(
+            prod.contains("pub fn point_sql(qualified_function: &QuotedRelation,")
+                || prod.contains("pub fn point_sql(qualified_function: &crate::QuotedRelation,"),
+            "point_sql must take &QuotedRelation rather than a raw pre-quoted &str"
+        );
+    }
 }
