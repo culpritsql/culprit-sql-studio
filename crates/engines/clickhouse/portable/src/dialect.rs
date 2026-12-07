@@ -22,6 +22,33 @@ impl Dialect for ClickHouse {
             format!("KILL QUERY WHERE query_id = '{}' SYNC;", session.replace('\\', "\\\\").replace('\'', "\\'"))
         })
     }
+
+    fn create_index_advice(&self, _: &culprit_model::NewIndexSpec<'_>) -> Option<culprit_model::AdviceSql> {
+        None
+    }
+
+    fn drop_index_advice(&self, schema: &str, table: &str, index: &str) -> Option<culprit_model::AdviceSql> {
+        use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
+        let mut b = AdviceSql::builder();
+        b.text("ALTER TABLE ")
+            .qualified_relation(&[schema, table], &crate::profile::GRAMMAR, Engine)
+            .text(" DROP INDEX ")
+            .schema_object(index, Engine)
+            .text(";");
+        Some(b.build())
+    }
+
+    fn refresh_statistics_advice(&self, _: culprit_model::AdviceRelation<'_>) -> Option<culprit_model::AdviceSql> {
+        None
+    }
+
+    fn end_session_advice(&self, session: &str) -> Option<culprit_model::AdviceSql> {
+        use culprit_model::{AdviceIdentifierQuote::StringLiteral, AdviceSql, SensitiveKind};
+        validate_session_id(session).ok()?;
+        let mut b = AdviceSql::builder();
+        b.text("KILL QUERY WHERE query_id = ").sensitive(SensitiveKind::QueryId, session, StringLiteral).text(" SYNC;");
+        Some(b.build())
+    }
 }
 
 pub(super) fn validate_session_id(id: &str) -> Result<()> {

@@ -53,7 +53,8 @@ pub use redact::{
 pub use serialization::{JsonSizeError, json_size};
 pub use view::*;
 pub use wire::{
-    PLAN_WIRE_VERSION, PlanAdmission, PlanWire, WireDepth, WireShape, admit_plan_owners, require_plan_owners,
+    PLAN_WIRE_VERSION, PlanAdmission, PlanInputWire, PlanWire, WireDepth, WireShape, admit_plan_owners,
+    require_plan_owners,
 };
 
 pub const MAX_PLAN_BYTES: usize = 32 * 1024 * 1024;

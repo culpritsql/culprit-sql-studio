@@ -22,15 +22,43 @@ mod buffer;
 
 pub const PLAN_WIRE_VERSION: u32 = 1;
 
-#[derive(Clone, Debug, Serialize, TS, EngineOwners)]
+#[derive(Clone, Debug, TS, EngineOwners)]
 #[engine_owners(api = crate, owner = Self::claimed_owner, validate = Self::validate_owner_walk)]
 #[ts(rename = "Plan", type = "Plan", concrete(F = super::NoNativePlanFacts))]
 pub struct PlanWire<F: NativePlanFacts> {
     plan_version: u32,
-    #[serde(flatten)]
     portable: PortablePlan,
-    #[serde(skip_serializing_if = "Option::is_none", serialize_with = "serialize_native")]
     native: Option<F>,
+}
+
+impl<F: NativePlanFacts> Serialize for PlanWire<F> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct Wire<'a, F: NativePlanFacts> {
+            plan_version: u32,
+            #[serde(flatten)]
+            portable: &'a PortablePlan,
+            #[serde(skip_serializing_if = "Option::is_none", serialize_with = "serialize_native")]
+            native: &'a Option<F>,
+        }
+        crate::advice_sql::with_engine_presentation(&self.portable.engine, || {
+            Wire { plan_version: self.plan_version, portable: &self.portable, native: &self.native }
+                .serialize(serializer)
+        })
+    }
+}
+
+/// Caller-supplied plan input without advice text (`diff_plans`, `export_plan`, `diffPlansJson`, `exportPlanJson`).
+///
+/// Discards any caller-supplied `insights` or `view` fields during deserialization so front doors
+/// never accept presented string advice text as saved wire form and always re-derive insights from plan facts.
+#[derive(Clone, Debug)]
+pub struct PlanInputWire<F: NativePlanFacts>(PlanWire<F>);
+
+impl<F: NativePlanFacts> PlanInputWire<F> {
+    pub fn into_plan(self) -> PlanWire<F> {
+        self.0
+    }
 }
 
 fn serialize_native<F: NativePlanFacts, S: Serializer>(
@@ -330,6 +358,19 @@ impl<'a> WireShape<'a> {
         admit_owners(&plan, |id| if id == &self.engine { Ok(()) } else { admission.admit(id) })?;
         Ok(plan)
     }
+
+    /// Decode a caller-supplied plan without accepting advice text (`insights` and `view` are ignored).
+    pub fn decode_input_in<F: NativePlanFacts>(
+        self,
+        admission: &dyn PlanAdmission,
+        expected: Option<&EngineId>,
+    ) -> Result<PlanWire<F>> {
+        self.admit(admission, expected)?;
+        let input: PlanInputWire<F> = decode_json(self.bytes, self.depth, self.positioned)?;
+        let plan = input.into_plan();
+        admit_owners(&plan, |id| if id == &self.engine { Ok(()) } else { admission.admit(id) })?;
+        Ok(plan)
+    }
 }
 
 /// Feed Serde only documents whose maximum nesting is bounded. A saved operator occupies an object and a
@@ -453,6 +494,71 @@ struct WirePlan {
     portable: PortablePlan,
     #[serde(default, deserialize_with = "present")]
     native: Option<NativeEnvelope<buffer::NativeFacts>>,
+}
+
+#[derive(Deserialize)]
+struct PortablePlanInput {
+    engine: EngineId,
+    kind: PlanKind,
+    statement: Option<String>,
+    total_cost: f64,
+    root: PlanNode,
+    warnings: Vec<PlanWarning>,
+    index_hints: Vec<PlanIndexHint>,
+    props: crate::Properties,
+    facts: PlanFacts,
+    raw: Option<std::sync::Arc<str>>,
+    #[serde(default)]
+    #[allow(dead_code, reason = "Caller-supplied advice text is discarded on plan input")]
+    insights: Option<IgnoredAny>,
+    #[serde(default)]
+    #[allow(dead_code, reason = "Caller-supplied presentation view is discarded on plan input")]
+    view: Option<IgnoredAny>,
+}
+
+impl PortablePlanInput {
+    fn into_portable(self) -> PortablePlan {
+        PortablePlan {
+            engine: self.engine,
+            kind: self.kind,
+            statement: self.statement,
+            total_cost: self.total_cost,
+            root: self.root,
+            warnings: self.warnings,
+            index_hints: self.index_hints,
+            props: self.props,
+            facts: self.facts,
+            raw: self.raw,
+            insights: None,
+            view: None,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct WirePlanInput {
+    plan_version: u32,
+    #[serde(flatten)]
+    portable: PortablePlanInput,
+    #[serde(default, deserialize_with = "present")]
+    native: Option<NativeEnvelope<buffer::NativeFacts>>,
+}
+
+impl<'de, F: NativePlanFacts> Deserialize<'de> for PlanInputWire<F> {
+    fn deserialize<D: Deserializer<'de>>(input: D) -> std::result::Result<Self, D::Error> {
+        with_plan_decode_stack(|| {
+            let wire = WirePlanInput::deserialize(input)?;
+            let portable = wire.portable.into_portable();
+            validate_header(wire.plan_version, &portable.engine, wire.native.as_ref().map(|facts| &facts.engine))
+                .map_err(de::Error::custom)?;
+            if portable.depth() > WireDepth::Saved.limit() {
+                return Err(de::Error::custom(crate::Error::from(crate::EngineRefusal::DepthLimit)));
+            }
+            node_ids(&portable.root).map_err(de::Error::custom)?;
+            let native = wire.native.map(NativeEnvelope::decode).transpose().map_err(de::Error::custom)?;
+            PlanWire::from_parts(portable, native).map(Self).map_err(de::Error::custom)
+        })
+    }
 }
 
 fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(input: D) -> std::result::Result<Option<T>, D::Error> {

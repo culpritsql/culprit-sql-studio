@@ -60,6 +60,77 @@ impl Dialect for Sqlite {
     fn end_session(&self, _session: &str) -> Option<String> {
         None
     }
+
+    fn create_index_advice(&self, index: &culprit_model::NewIndexSpec<'_>) -> Option<culprit_model::AdviceSql> {
+        use culprit_model::{AdviceIdentifierQuote::Engine, AdviceRelation, AdviceSql};
+        let mut b = AdviceSql::builder();
+        b.text("CREATE ");
+        if index.unique {
+            b.text("UNIQUE ");
+        }
+        b.text("INDEX IF NOT EXISTS ");
+        let leaf_table = match index.target {
+            AdviceRelation::Table(table) => {
+                b.schema_object(index.name, Engine);
+                table
+            }
+            AdviceRelation::Qualified { schema, table } => {
+                if schema.is_empty() {
+                    b.schema_object(index.name, Engine);
+                } else {
+                    b.qualified_relation(&[schema, index.name], &GRAMMAR, Engine);
+                }
+                table
+            }
+            AdviceRelation::Parts(parts) => {
+                let non_empty: Vec<&str> = parts.iter().copied().filter(|p| !p.is_empty()).collect();
+                match non_empty.split_last() {
+                    Some((&table, prefix)) if !prefix.is_empty() => {
+                        let mut index_parts = prefix.to_vec();
+                        index_parts.push(index.name);
+                        b.qualified_relation(&index_parts, &GRAMMAR, Engine);
+                        table
+                    }
+                    Some((&table, _)) => {
+                        b.schema_object(index.name, Engine);
+                        table
+                    }
+                    None => {
+                        b.schema_object(index.name, Engine);
+                        ""
+                    }
+                }
+            }
+        };
+        b.text("\n    ON ")
+            .schema_object(leaf_table, Engine)
+            .text(" (")
+            .index_keys(index.keys, false, Engine)
+            .text(")");
+        if let Some(filter) = index.filter {
+            b.text("\n    WHERE ").expression(filter);
+        }
+        b.text(";\n-- SQLite builds an index under the database's write lock: writers wait until it finishes.");
+        Some(b.build())
+    }
+
+    fn drop_index_advice(&self, schema: &str, _table: &str, index: &str) -> Option<culprit_model::AdviceSql> {
+        use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
+        let mut b = AdviceSql::builder();
+        b.text("DROP INDEX IF EXISTS ").qualified_relation(&[schema, index], &GRAMMAR, Engine).text(";");
+        Some(b.build())
+    }
+
+    fn refresh_statistics_advice(&self, target: culprit_model::AdviceRelation<'_>) -> Option<culprit_model::AdviceSql> {
+        use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
+        let mut b = AdviceSql::builder();
+        b.text("ANALYZE ").relation(target, &GRAMMAR, Engine).text(";");
+        Some(b.build())
+    }
+
+    fn end_session_advice(&self, _session: &str) -> Option<culprit_model::AdviceSql> {
+        None
+    }
 }
 
 pub static GRAMMAR: GrammarProfile = GrammarProfile {

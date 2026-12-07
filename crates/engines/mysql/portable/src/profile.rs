@@ -771,7 +771,7 @@ fn classify_mysql_lock(
     })
 }
 
-static GRAMMAR: GrammarProfile = GrammarProfile {
+pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
     editor_batch_word: None,
     editor_configuration_section: Some("[mysqld]"),
     strict_identifier_quote: IdentifierQuote::BacktickDoubling,

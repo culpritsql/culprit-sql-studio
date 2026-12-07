@@ -118,9 +118,11 @@ pub mod derived_diagnosis;
 pub mod reports;
 
 pub use advice_sql::{
-    AdviceIdentifierQuote, AdviceLiteralStyle, AdvicePart, AdviceProductText, AdviceSizeUnit, AdviceSql,
-    AdviceSqlBuilder, MAX_ADVICE_EXPRESSION_BYTES, MAX_ADVICE_IDENTIFIER_BYTES, MAX_ADVICE_VALUE_BYTES,
-    StatementSqlSource, SuggestedSql,
+    AdviceDisclosure, AdviceIdentifierQuote, AdviceLiteralStyle, AdvicePart, AdvicePresentation, AdviceProductText,
+    AdviceRelation, AdviceSizeUnit, AdviceSql, AdviceSqlBuilder, MAX_ADVICE_EXPRESSION_BYTES,
+    MAX_ADVICE_IDENTIFIER_BYTES, MAX_ADVICE_VALUE_BYTES, NewIndexSpec, PresentedJson, SettingValue, StatementSqlSource,
+    SuggestedSql, present_advice, present_json_pretty_with_map, present_json_string, present_json_string_with_map,
+    present_json_value, present_json_value_with_map, present_suggested, with_presentation, with_presentation_map,
 };
 #[cfg(not(culprit_browser_catalog))]
 pub use analysis_provenance::{

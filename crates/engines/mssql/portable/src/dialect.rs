@@ -66,6 +66,59 @@ impl Dialect for Mssql {
     fn end_session(&self, session: &str) -> Option<String> {
         Some(format!("KILL {session};"))
     }
+
+    fn create_index_advice(&self, index: &culprit_model::NewIndexSpec<'_>) -> Option<culprit_model::AdviceSql> {
+        use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
+        let mut b = AdviceSql::builder();
+        b.text("CREATE ");
+        if index.unique {
+            b.text("UNIQUE ");
+        }
+        b.text("NONCLUSTERED INDEX ")
+            .schema_object(index.name, Engine)
+            .text("\n    ON ")
+            .relation(index.target, &GRAMMAR, Engine)
+            .text(" (")
+            .index_keys(index.keys, false, Engine)
+            .text(")")
+            .index_include(index.keys, index.include, Engine);
+        if let Some(filter) = index.filter {
+            b.text("\n    WHERE ").expression(filter);
+        }
+        match index.online {
+            Online::Yes => b.text("\n    WITH (ONLINE = ON);"),
+            Online::No => b.text(";"),
+            Online::Unknown => b.text(
+                ";\n-- Add WITH (ONLINE = ON) on Enterprise or Azure SQL to keep the table available while it builds.",
+            ),
+        };
+        Some(b.build())
+    }
+
+    fn drop_index_advice(&self, schema: &str, table: &str, index: &str) -> Option<culprit_model::AdviceSql> {
+        use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
+        let mut b = AdviceSql::builder();
+        b.text("DROP INDEX ")
+            .schema_object(index, Engine)
+            .text(" ON ")
+            .qualified_relation(&[schema, table], &GRAMMAR, Engine)
+            .text(";");
+        Some(b.build())
+    }
+
+    fn refresh_statistics_advice(&self, target: culprit_model::AdviceRelation<'_>) -> Option<culprit_model::AdviceSql> {
+        use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
+        let mut b = AdviceSql::builder();
+        b.text("UPDATE STATISTICS ").relation(target, &GRAMMAR, Engine).text(";");
+        Some(b.build())
+    }
+
+    fn end_session_advice(&self, session: &str) -> Option<culprit_model::AdviceSql> {
+        use culprit_model::{AdviceIdentifierQuote::UnquotedDigits, AdviceSql, SensitiveKind};
+        let mut b = AdviceSql::builder();
+        b.text("KILL ").sensitive(SensitiveKind::SessionId, session, UnquotedDigits).text(";");
+        Some(b.build())
+    }
 }
 
 /// SQL Server's `sysname` identifier length limit (128 UTF-16/Unicode characters).

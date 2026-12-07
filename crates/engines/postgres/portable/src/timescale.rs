@@ -55,6 +55,46 @@ impl Dialect for Timescale {
     fn end_session(&self, session: &str) -> Option<String> {
         Postgres.end_session(session)
     }
+
+    fn create_index_advice(&self, index: &culprit_model::NewIndexSpec<'_>) -> Option<culprit_model::AdviceSql> {
+        use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
+        let mut b = AdviceSql::builder();
+        b.text("CREATE ");
+        if index.unique {
+            b.text("UNIQUE ");
+        }
+        b.text("INDEX ")
+            .schema_object(index.name, Engine)
+            .text("\n    ON ")
+            .relation(index.target, &crate::profile::GRAMMAR, Engine)
+            .text(" (")
+            .index_keys(index.keys, false, Engine)
+            .text(")")
+            .index_include(index.keys, index.include, Engine);
+        if self.per_chunk && !index.unique {
+            b.text("\n    WITH (timescaledb.transaction_per_chunk)");
+        }
+        if let Some(filter) = index.filter {
+            b.text("\n    WHERE ").expression(filter);
+        }
+        b.text(";");
+        Some(b.build())
+    }
+
+    fn drop_index_advice(&self, schema: &str, _table: &str, index: &str) -> Option<culprit_model::AdviceSql> {
+        use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
+        let mut b = AdviceSql::builder();
+        b.text("DROP INDEX ").qualified_relation(&[schema, index], &crate::profile::GRAMMAR, Engine).text(";");
+        Some(b.build())
+    }
+
+    fn refresh_statistics_advice(&self, target: culprit_model::AdviceRelation<'_>) -> Option<culprit_model::AdviceSql> {
+        Postgres.refresh_statistics_advice(target)
+    }
+
+    fn end_session_advice(&self, session: &str) -> Option<culprit_model::AdviceSql> {
+        Postgres.end_session_advice(session)
+    }
 }
 
 #[cfg(test)]

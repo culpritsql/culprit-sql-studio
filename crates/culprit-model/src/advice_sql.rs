@@ -6,13 +6,15 @@
 //! user-derived expressions, and user-derived values.
 
 use std::borrow::Cow;
+use std::cell::RefCell;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 use ts_rs::TS;
 
 use crate::Result;
-use crate::dialect::{Dialect, GrammarProfile, SettingTextLiteral};
+use crate::dialect::{Dialect, GrammarProfile, Online, SettingTextLiteral, strip_direction};
 use crate::disclosure::SqlDisclosure;
+use crate::engine::EngineId;
 use crate::redaction_token::SensitiveKind;
 
 /// Maximum UTF-8 byte length accepted for an identifier rendered into product advice SQL.
@@ -190,15 +192,273 @@ impl AdvicePart {
     }
 }
 
+/// Explicit disclosure level required whenever product advice SQL is rendered or redacted.
+///
+/// There is no default: callers must pass either an explicit [`SqlDisclosure`] or an explicit
+/// [`AdviceDisclosure`] level.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AdviceDisclosure {
+    Granted,
+    Redacted,
+}
+
+impl AdviceDisclosure {
+    pub const fn allows_original(self) -> bool {
+        matches!(self, Self::Granted)
+    }
+}
+
+impl From<SqlDisclosure> for AdviceDisclosure {
+    fn from(policy: SqlDisclosure) -> Self {
+        if policy.allows_original() { Self::Granted } else { Self::Redacted }
+    }
+}
+
+/// Engine target and disclosure level for the ONE front-door presentation function.
+#[derive(Clone, Copy)]
+pub struct AdvicePresentation {
+    pub disclosure: AdviceDisclosure,
+    pub dialect: &'static dyn Dialect,
+    pub grammar: &'static GrammarProfile,
+}
+
+impl AdvicePresentation {
+    pub fn new(
+        disclosure: impl Into<AdviceDisclosure>,
+        dialect: &'static dyn Dialect,
+        grammar: &'static GrammarProfile,
+    ) -> Self {
+        Self { disclosure: disclosure.into(), dialect, grammar }
+    }
+
+    pub fn granted(dialect: &'static dyn Dialect, grammar: &'static GrammarProfile) -> Self {
+        Self { disclosure: AdviceDisclosure::Granted, dialect, grammar }
+    }
+
+    pub fn redacted(dialect: &'static dyn Dialect, grammar: &'static GrammarProfile) -> Self {
+        Self { disclosure: AdviceDisclosure::Redacted, dialect, grammar }
+    }
+}
+
+/// Structured target table for product-generated advice SQL.
+#[derive(Clone, Copy, Debug)]
+pub enum AdviceRelation<'a> {
+    /// Unqualified relation name (`orders`).
+    Table(&'a str),
+    /// Schema- or database-qualified relation (`schema`, `table`).
+    Qualified { schema: &'a str, table: &'a str },
+    /// Arbitrary dot-separated relation components (e.g. `[database, schema, table]`).
+    Parts(&'a [&'a str]),
+}
+
+/// Structured index specification for product-generated `CREATE INDEX` advice SQL.
+pub struct NewIndexSpec<'a> {
+    pub target: AdviceRelation<'a>,
+    pub unique: bool,
+    pub name: &'a str,
+    pub keys: &'a [String],
+    pub include: &'a [String],
+    pub filter: Option<&'a str>,
+    pub online: Online,
+}
+
+/// Typed setting value for product-generated configuration SQL.
+///
+/// Product-chosen constants, numbers, and sizes stay visible at the redacted disclosure level;
+/// snapshot- or user-derived values are masked to `?`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SettingValue<'a> {
+    /// Static product-chosen setting text (`"ON"`, `"off"`, `"WAL"`, `"16MB"`, `"5000ms"`).
+    Static(&'static str),
+    /// Product-computed integer recommendation (`1`, `50`, `4096`).
+    ProductNumber(i64),
+    /// Product-computed size recommendation with a closed unit (`4GB`, `64MB`, `256kB`).
+    ProductSize(u64, AdviceSizeUnit),
+    /// Snapshot- or user-derived literal value (quoted at granted level, `?` at redacted level).
+    UserDerived(Cow<'a, str>),
+}
+
+impl<'a> SettingValue<'a> {
+    pub const fn static_str(value: &'static str) -> Self {
+        Self::Static(value)
+    }
+
+    pub const fn number(value: i64) -> Self {
+        Self::ProductNumber(value)
+    }
+
+    pub const fn size(value: u64, unit: AdviceSizeUnit) -> Self {
+        Self::ProductSize(value, unit)
+    }
+
+    pub fn user(value: impl Into<Cow<'a, str>>) -> Self {
+        Self::UserDerived(value.into())
+    }
+
+    /// Human-readable representation for catalog message parameters (prose wording, not SQL).
+    pub fn display_text(&self) -> Cow<'a, str> {
+        match self {
+            Self::Static(s) => Cow::Borrowed(s),
+            Self::ProductNumber(n) => Cow::Owned(n.to_string()),
+            Self::ProductSize(v, u) => Cow::Owned(format!("{v}{}", u.suffix())),
+            Self::UserDerived(s) => s.clone(),
+        }
+    }
+}
+
+/// Front-door JSON payload already serialized through the ONE advice presentation function.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct PresentedJson(pub serde_json::Value);
+
+struct PresentationFrame {
+    current: AdvicePresentation,
+    by_engine: Vec<(EngineId, AdvicePresentation)>,
+}
+
+thread_local! {
+    static PRESENTATION_STACK: RefCell<Vec<PresentationFrame>> = const { RefCell::new(Vec::new()) };
+}
+
+struct PresentationGuard;
+
+impl Drop for PresentationGuard {
+    fn drop(&mut self) {
+        PRESENTATION_STACK.with(|stack| {
+            stack.borrow_mut().pop();
+        });
+    }
+}
+
+/// Read the active front-door presentation target, if any.
+pub fn active_presentation() -> Option<AdvicePresentation> {
+    PRESENTATION_STACK.with(|stack| stack.borrow().last().map(|frame| frame.current))
+}
+
+/// Execute `f` with `target` installed as the active front-door presentation context.
+pub fn with_presentation<R>(target: AdvicePresentation, f: impl FnOnce() -> R) -> R {
+    with_presentation_map(target, Vec::new(), f)
+}
+
+/// Execute `f` with a default target plus per-engine targets for multi-engine containers
+/// (such as reports containing plans or warehouse artifact batches).
+pub fn with_presentation_map<R>(
+    default: AdvicePresentation,
+    by_engine: Vec<(EngineId, AdvicePresentation)>,
+    f: impl FnOnce() -> R,
+) -> R {
+    PRESENTATION_STACK.with(|stack| {
+        stack.borrow_mut().push(PresentationFrame { current: default, by_engine });
+    });
+    let _guard = PresentationGuard;
+    f()
+}
+
+/// Temporarily switch the active presentation target to `engine` if the enclosing presentation map
+/// registered one, otherwise keep the current frame unchanged.
+pub(crate) fn with_engine_presentation<R>(engine: &EngineId, f: impl FnOnce() -> R) -> R {
+    let override_target = PRESENTATION_STACK.with(|stack| {
+        let borrow = stack.borrow();
+        let top = borrow.last()?;
+        top.by_engine.iter().find(|(id, _)| id == engine).map(|(_, target)| (*target, top.by_engine.clone()))
+    });
+    match override_target {
+        Some((target, map)) => with_presentation_map(target, map, f),
+        None => f(),
+    }
+}
+
+/// The ONE presentation function for product-generated [`AdviceSql`].
+pub fn present_advice(
+    sql: &AdviceSql,
+    disclosure: impl Into<AdviceDisclosure>,
+    dialect: &dyn Dialect,
+    grammar: &GrammarProfile,
+) -> Result<String> {
+    sql.render(disclosure, dialect, grammar)
+}
+
+/// The ONE presentation function for [`SuggestedSql`] (product advice or user/engine statement).
+pub fn present_suggested(
+    sql: &SuggestedSql,
+    disclosure: impl Into<AdviceDisclosure>,
+    dialect: &dyn Dialect,
+    grammar: &GrammarProfile,
+) -> Result<String> {
+    sql.render(disclosure, dialect, grammar)
+}
+
+/// Serialize a front-door JSON value through the ONE advice presentation function.
+pub fn present_json_value<T: Serialize + ?Sized>(
+    value: &T,
+    target: AdvicePresentation,
+) -> Result<serde_json::Value> {
+    present_json_value_with_map(value, target, Vec::new())
+}
+
+/// Serialize a front-door JSON value with per-engine presentation targets.
+pub fn present_json_value_with_map<T: Serialize + ?Sized>(
+    value: &T,
+    default: AdvicePresentation,
+    by_engine: Vec<(EngineId, AdvicePresentation)>,
+) -> Result<serde_json::Value> {
+    with_presentation_map(default, by_engine, || {
+        serde_json::to_value(value).map_err(|_| crate::invalid_source())
+    })
+}
+
+/// Serialize a front-door JSON string through the ONE advice presentation function.
+pub fn present_json_string<T: Serialize + ?Sized>(value: &T, target: AdvicePresentation) -> Result<String> {
+    present_json_string_with_map(value, target, Vec::new())
+}
+
+/// Serialize a front-door JSON string with per-engine presentation targets.
+pub fn present_json_string_with_map<T: Serialize + ?Sized>(
+    value: &T,
+    default: AdvicePresentation,
+    by_engine: Vec<(EngineId, AdvicePresentation)>,
+) -> Result<String> {
+    with_presentation_map(default, by_engine, || {
+        serde_json::to_string(value).map_err(|_| crate::invalid_source())
+    })
+}
+
+/// Serialize a pretty-printed front-door JSON string through the ONE advice presentation function.
+pub fn present_json_pretty_with_map<T: Serialize + ?Sized>(
+    value: &T,
+    default: AdvicePresentation,
+    by_engine: Vec<(EngineId, AdvicePresentation)>,
+) -> Result<String> {
+    with_presentation_map(default, by_engine, || {
+        serde_json::to_string_pretty(value).map_err(|_| crate::invalid_source())
+    })
+}
+
 /// Ordered typed parts forming product-authored advice SQL.
 ///
 /// Never constructible from a dynamic `String` or `&str`, never implements `Display` or `Deref`,
-/// and serializes as a typed JSON object (`{"parts": [...]}`) rather than rendered SQL text.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, crate::EngineOwners)]
+/// and serializes as a typed JSON object (`{"parts": [...]}`) in saved/wire form. Inside a
+/// front-door [`with_presentation`] scope it serializes as rendered SQL text via [`present_advice`].
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, TS, crate::EngineOwners)]
 #[serde(deny_unknown_fields)]
 #[engine_owners(api = crate)]
 pub struct AdviceSql {
     parts: Vec<AdvicePart>,
+}
+
+impl Serialize for AdviceSql {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        if let Some(target) = active_presentation() {
+            let rendered = present_advice(self, target.disclosure, target.dialect, target.grammar)
+                .map_err(serde::ser::Error::custom)?;
+            return serializer.serialize_str(&rendered);
+        }
+        #[derive(Serialize)]
+        struct Wire<'a> {
+            parts: &'a [AdvicePart],
+        }
+        Wire { parts: &self.parts }.serialize(serializer)
+    }
 }
 
 impl AdviceSql {
@@ -250,7 +510,13 @@ impl AdviceSql {
     ///
     /// Any identifier or literal refused by the quoter (empty, NUL, control, BiDi, or oversized)
     /// turns the entire advice into a typed refusal, never partial SQL.
-    pub fn render(&self, policy: SqlDisclosure, dialect: &dyn Dialect, grammar: &GrammarProfile) -> Result<String> {
+    pub fn render(
+        &self,
+        policy: impl Into<AdviceDisclosure>,
+        dialect: &dyn Dialect,
+        grammar: &GrammarProfile,
+    ) -> Result<String> {
+        let disclosure = policy.into();
         let mut out = String::new();
         for part in &self.parts {
             match part {
@@ -269,7 +535,7 @@ impl AdviceSql {
                 AdvicePart::SensitiveIdentifier { sensitive, value, quote } => {
                     // Always validate the identifier shape so a malformed name is refused at every level.
                     let rendered = render_identifier(value, *quote, dialect, grammar)?;
-                    if policy.allows_original() {
+                    if disclosure.allows_original() {
                         out.push_str(&rendered);
                     } else {
                         out.push_str(sensitive.sql_placeholder());
@@ -279,7 +545,7 @@ impl AdviceSql {
                     if text.len() > MAX_ADVICE_EXPRESSION_BYTES || text.contains('\0') {
                         return Err(crate::invalid_source());
                     }
-                    if policy.allows_original() {
+                    if disclosure.allows_original() {
                         out.push_str(text);
                     } else {
                         out.push_str(&crate::sql::redact_expression_for_grammar(text, grammar));
@@ -289,7 +555,7 @@ impl AdviceSql {
                     if value.len() > MAX_ADVICE_VALUE_BYTES {
                         return Err(crate::invalid_source());
                     }
-                    if policy.allows_original() {
+                    if disclosure.allows_original() {
                         out.push_str(&render_literal(value, *style, grammar)?);
                     } else {
                         out.push('?');
@@ -298,6 +564,49 @@ impl AdviceSql {
             }
         }
         Ok(out)
+    }
+
+    /// Scrub sensitive identifiers, user expressions, and user values in place so redacted wire
+    /// JSON retains zero canary bytes. Idempotent and fail-closed on malformed identifiers.
+    pub fn redact(
+        &self,
+        policy: impl Into<AdviceDisclosure>,
+        dialect: &dyn Dialect,
+        grammar: &GrammarProfile,
+    ) -> Result<Self> {
+        let disclosure = policy.into();
+        if disclosure.allows_original() {
+            return Ok(self.clone());
+        }
+        let mut parts = Vec::with_capacity(self.parts.len());
+        for part in &self.parts {
+            match part {
+                AdvicePart::Product { .. } | AdvicePart::ProductNumber { .. } | AdvicePart::ProductSize { .. } => {
+                    parts.push(part.clone());
+                }
+                AdvicePart::SchemaObject { name, quote } => {
+                    render_identifier(name, *quote, dialect, grammar)?;
+                    parts.push(part.clone());
+                }
+                AdvicePart::SensitiveIdentifier { sensitive, value, quote } => {
+                    render_identifier(value, *quote, dialect, grammar)?;
+                    parts.push(AdvicePart::product(sensitive.sql_placeholder()));
+                }
+                AdvicePart::UserExpression { text } => {
+                    if text.len() > MAX_ADVICE_EXPRESSION_BYTES || text.contains('\0') {
+                        return Err(crate::invalid_source());
+                    }
+                    parts.push(AdvicePart::user_expression(crate::sql::redact_expression_for_grammar(text, grammar)));
+                }
+                AdvicePart::UserValue { value, .. } => {
+                    if value.len() > MAX_ADVICE_VALUE_BYTES {
+                        return Err(crate::invalid_source());
+                    }
+                    parts.push(AdvicePart::product("?"));
+                }
+            }
+        }
+        Ok(Self { parts })
     }
 }
 
@@ -369,6 +678,162 @@ impl AdviceSqlBuilder {
         self
     }
 
+    /// Push a dot-qualified relation reference obeying N1/N2/N3 grammar rules:
+    /// - 3+ components: leading components before the last two are database/server qualifiers (`SensitiveKind::DatabaseName`).
+    /// - 2 components on grammars with `two_part_relation_leads_with_database`: the leading component is
+    ///   `SensitiveKind::DatabaseName` unless it appears in `redact_two_part_builtin_qualifiers` (e.g. SQLite `main`/`temp`).
+    /// - All schema-object components (schema, table, index) use `SchemaObject`.
+    pub fn qualified_relation(
+        &mut self,
+        components: &[&str],
+        grammar: &GrammarProfile,
+        quote: AdviceIdentifierQuote,
+    ) -> &mut Self {
+        let non_empty: Vec<&str> = components.iter().copied().filter(|c| !c.is_empty()).collect();
+        if non_empty.is_empty() {
+            self.parts.push(AdvicePart::schema_object(String::new(), quote));
+            return self;
+        }
+        let len = non_empty.len();
+        for (idx, &component) in non_empty.iter().enumerate() {
+            if idx > 0 {
+                self.parts.push(AdvicePart::product("."));
+            }
+            let is_sensitive_qualifier = if len >= 3 {
+                idx < len - 2
+            } else if len == 2 && idx == 0 && grammar.two_part_relation_leads_with_database {
+                !grammar.redact_two_part_builtin_qualifiers.iter().any(|b| b.eq_ignore_ascii_case(component))
+            } else {
+                false
+            };
+            if is_sensitive_qualifier {
+                self.parts.push(AdvicePart::sensitive(SensitiveKind::DatabaseName, component, quote));
+            } else {
+                self.parts.push(AdvicePart::schema_object(component, quote));
+            }
+        }
+        self
+    }
+
+    /// Push a structured [`AdviceRelation`] obeying the grammar's N1/N2/N3 rules.
+    pub fn relation(
+        &mut self,
+        relation: AdviceRelation<'_>,
+        grammar: &GrammarProfile,
+        quote: AdviceIdentifierQuote,
+    ) -> &mut Self {
+        match relation {
+            AdviceRelation::Table(table) => self.schema_object(table, quote),
+            AdviceRelation::Qualified { schema, table } => self.qualified_relation(&[schema, table], grammar, quote),
+            AdviceRelation::Parts(parts) => self.qualified_relation(parts, grammar, quote),
+        }
+    }
+
+    /// Push index key columns (handling trailing `DESC`, and explicit `ASC` when `force_order` is set).
+    pub fn index_keys(&mut self, keys: &[String], force_order: bool, quote: AdviceIdentifierQuote) -> &mut Self {
+        let asc = if force_order { " ASC" } else { "" };
+        for (idx, key) in keys.iter().enumerate() {
+            if idx > 0 {
+                self.text(", ");
+            }
+            let name = strip_direction(key);
+            let descending =
+                if force_order { key.to_ascii_uppercase().ends_with(" DESC") } else { name.len() != key.len() };
+            let direction = if descending { " DESC" } else { asc };
+            self.schema_object(name, quote);
+            self.text(direction);
+        }
+        self
+    }
+
+    /// Push `INCLUDE (...)` clause for columns not already present in `keys`.
+    pub fn index_include(
+        &mut self,
+        keys: &[String],
+        include: &[String],
+        quote: AdviceIdentifierQuote,
+    ) -> &mut Self {
+        let mut count = 0usize;
+        for col in include {
+            if keys.iter().any(|k| k.eq_ignore_ascii_case(col)) {
+                continue;
+            }
+            if count == 0 {
+                self.text("\n    INCLUDE (");
+            } else {
+                self.text(", ");
+            }
+            self.schema_object(col, quote);
+            count += 1;
+        }
+        if count > 0 {
+            self.text(")");
+        }
+        self
+    }
+
+    /// Push a typed [`SettingValue`] formatted with standard engine setting literal rules
+    /// (unsigned decimals unquoted, product text/sizes single-quoted, user values masked to `?`).
+    pub fn setting_value_literal(&mut self, value: &SettingValue<'_>) -> &mut Self {
+        match value {
+            SettingValue::Static(s) => {
+                if is_unsigned_decimal_text(s) {
+                    self.text(s);
+                } else {
+                    self.text("'").text(s).text("'");
+                }
+            }
+            SettingValue::ProductNumber(n) => {
+                self.number(*n);
+            }
+            SettingValue::ProductSize(v, u) => {
+                self.text("'").size(*v, *u).text("'");
+            }
+            SettingValue::UserDerived(s) => {
+                self.value(s.as_ref(), AdviceLiteralStyle::Setting);
+            }
+        }
+        self
+    }
+
+    /// Push a typed [`SettingValue`] always wrapped in single quotes (Yugabyte `ALTER DATABASE ... SET`).
+    pub fn setting_value_quoted(&mut self, value: &SettingValue<'_>) -> &mut Self {
+        match value {
+            SettingValue::Static(s) => {
+                self.text("'").text(s).text("'");
+            }
+            SettingValue::ProductNumber(n) => {
+                self.text("'").number(*n).text("'");
+            }
+            SettingValue::ProductSize(v, u) => {
+                self.text("'").size(*v, *u).text("'");
+            }
+            SettingValue::UserDerived(s) => {
+                self.value(s.as_ref(), AdviceLiteralStyle::String);
+            }
+        }
+        self
+    }
+
+    /// Push a typed [`SettingValue`] for SQLite `PRAGMA name = value;` (product constants unquoted).
+    pub fn setting_value_pragma(&mut self, value: &SettingValue<'_>) -> &mut Self {
+        match value {
+            SettingValue::Static(s) => {
+                self.text(s);
+            }
+            SettingValue::ProductNumber(n) => {
+                self.number(*n);
+            }
+            SettingValue::ProductSize(v, u) => {
+                self.size(*v, *u);
+            }
+            SettingValue::UserDerived(s) => {
+                self.value(s.as_ref(), AdviceLiteralStyle::Setting);
+            }
+        }
+        self
+    }
+
     pub fn push_advice(&mut self, advice: AdviceSql) -> &mut Self {
         self.parts.extend(advice.parts);
         self
@@ -396,13 +861,35 @@ pub enum StatementSqlSource {
 /// passing through the statement redactor. User- or engine-supplied SQL uses [`SuggestedSql::Statement`],
 /// which passes through the statement redactor at the redacted disclosure level.
 ///
-/// Serializes as a tagged JSON object, never a bare string, refusing legacy string-form saved advice.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, crate::EngineOwners)]
+/// Serializes as a tagged JSON object in saved/wire form, refusing legacy bare strings. Inside a
+/// front-door [`with_presentation`] scope it serializes as rendered SQL text via [`present_suggested`].
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, TS, crate::EngineOwners)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[engine_owners(api = crate)]
 pub enum SuggestedSql {
     Advice(AdviceSql),
     Statement { text: String, source: StatementSqlSource },
+}
+
+impl Serialize for SuggestedSql {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        if let Some(target) = active_presentation() {
+            let rendered = present_suggested(self, target.disclosure, target.dialect, target.grammar)
+                .map_err(serde::ser::Error::custom)?;
+            return serializer.serialize_str(&rendered);
+        }
+        #[derive(Serialize)]
+        #[serde(tag = "kind", rename_all = "kebab-case")]
+        enum Wire<'a> {
+            Advice { parts: &'a [AdvicePart] },
+            Statement { text: &'a str, source: StatementSqlSource },
+        }
+        let wire = match self {
+            Self::Advice(sql) => Wire::Advice { parts: &sql.parts },
+            Self::Statement { text, source } => Wire::Statement { text, source: *source },
+        };
+        wire.serialize(serializer)
+    }
 }
 
 impl SuggestedSql {
@@ -429,12 +916,48 @@ impl SuggestedSql {
         }
     }
 
-    pub fn render(&self, policy: SqlDisclosure, dialect: &dyn Dialect, grammar: &GrammarProfile) -> Result<String> {
+    pub fn render(
+        &self,
+        policy: impl Into<AdviceDisclosure>,
+        dialect: &dyn Dialect,
+        grammar: &GrammarProfile,
+    ) -> Result<String> {
+        let disclosure = policy.into();
         match self {
-            Self::Advice(sql) => sql.render(policy, dialect, grammar),
-            Self::Statement { text, .. } => Ok(policy.sql(text).into_owned()),
+            Self::Advice(sql) => sql.render(disclosure, dialect, grammar),
+            Self::Statement { text, .. } => {
+                if disclosure.allows_original() {
+                    Ok(text.clone())
+                } else {
+                    Ok(crate::sql::redact_sql_for_grammar(text, grammar))
+                }
+            }
         }
     }
+
+    /// Scrub sensitive data in place so redacted wire JSON carries zero canary bytes.
+    pub fn redact(
+        &self,
+        policy: impl Into<AdviceDisclosure>,
+        dialect: &dyn Dialect,
+        grammar: &GrammarProfile,
+    ) -> Result<Self> {
+        let disclosure = policy.into();
+        if disclosure.allows_original() {
+            return Ok(self.clone());
+        }
+        match self {
+            Self::Advice(sql) => Ok(Self::Advice(sql.redact(disclosure, dialect, grammar)?)),
+            Self::Statement { text, source } => {
+                Ok(Self::Statement { text: crate::sql::redact_sql_for_grammar(text, grammar), source: *source })
+            }
+        }
+    }
+}
+
+fn is_unsigned_decimal_text(value: &str) -> bool {
+    let (whole, fraction) = value.split_once('.').unwrap_or((value, ""));
+    !(whole.is_empty() && fraction.is_empty()) && whole.bytes().chain(fraction.bytes()).all(|c| c.is_ascii_digit())
 }
 
 fn is_forbidden_sql_char(ch: char) -> bool {
@@ -579,66 +1102,73 @@ mod tests {
         }
     }
 
-    static TEST_GRAMMAR: GrammarProfile = GrammarProfile {
-        editor_batch_word: None,
-        editor_configuration_section: None,
-        strict_identifier_quote: IdentifierQuote::DoubleQuoteDoubling,
-        modes: &[SqlMode { backslash: Backslash::Literal, double_quote: DoubleQuote::Identifier }],
-        default_double_quote: DoubleQuote::Identifier,
-        default_string_backslash_escapes: false,
-        ansi_quotes_sql_mode: false,
-        accept_bracket_identifiers: false,
-        accept_backtick_identifiers: false,
-        unambiguous_double_quoted_identifiers: true,
-        backtick_identifier_backslash_escapes: false,
-        double_quoted_identifier_backslash_escapes: false,
-        reject_identifier_backslashes_for_catalog_lookup: false,
-        lowercase_bare_catalog_identifiers: false,
-        catalog_identifier_case_may_be_ambiguous: false,
-        statement_word_extra_continue: b"",
-        predicate_case: PredicateCase::FoldAll,
-        bare_predicate_keywords: &[],
-        reserved_identifiers: &[],
-        dollar_quote: DollarQuote::Disabled,
-        as_dollar_routine_bodies: false,
-        unicode_quotes: None,
-        parenthesized_parameter_prefixes: b"",
-        e_prefixed_string_escapes: false,
-        escape_string_continuation_space: b"",
-        hash_line_comment: HashLineComment::Disabled,
-        slash_line_comments: false,
-        line_comment_end: LineCommentEnd::Lf,
-        read_dash_comment: DashCommentRule::Always,
-        span_dash_comment: DashCommentRule::Always,
-        nested_block_comments: false,
-        executable_comments: false,
-        unclosed_quote_after_separator_is_error: false,
-        fingerprint_named_parameters: b"",
-        fingerprint_dollar_number_parameters: false,
-        fingerprint_fold_unary_sign: true,
-        fingerprint_interval_unit_prefix: None,
-        insert_format_has_raw_payload: false,
-        setting_text_literal: SettingTextLiteral::EscapePrefixRejectNul,
-        preview_limit: PreviewLimit::TrailingLimit,
-        limit_offset_comma: false,
-        counter_update_last_insert_id: false,
-        implicit_statement_boundary: None,
-        maintenance: None,
-        redact_template_leads: &[],
-        redact_ddl_modifiers: &[],
-        redact_parameter_header: false,
-        redact_explain_forms: &[],
-        redact_explain_paren_options: &[],
-        redact_known_non_template_leads: &[],
-        redact_batch_terminator: None,
-        redact_implicit_boundary_words: &[],
-        redact_implicit_boundary_exceptions: &[],
-        redact_cut_clauses: &[],
-        redact_external_relation_functions: &[],
-        redact_parameter_markers: &[],
-        two_part_relation_leads_with_database: false,
-        redact_two_part_builtin_qualifiers: &[],
-    };
+    const fn test_grammar(
+        two_part_relation_leads_with_database: bool,
+        redact_two_part_builtin_qualifiers: &'static [&'static str],
+    ) -> GrammarProfile {
+        GrammarProfile {
+            editor_batch_word: None,
+            editor_configuration_section: None,
+            strict_identifier_quote: IdentifierQuote::DoubleQuoteDoubling,
+            modes: &[SqlMode { backslash: Backslash::Literal, double_quote: DoubleQuote::Identifier }],
+            default_double_quote: DoubleQuote::Identifier,
+            default_string_backslash_escapes: false,
+            ansi_quotes_sql_mode: false,
+            accept_bracket_identifiers: false,
+            accept_backtick_identifiers: false,
+            unambiguous_double_quoted_identifiers: true,
+            backtick_identifier_backslash_escapes: false,
+            double_quoted_identifier_backslash_escapes: false,
+            reject_identifier_backslashes_for_catalog_lookup: false,
+            lowercase_bare_catalog_identifiers: false,
+            catalog_identifier_case_may_be_ambiguous: false,
+            statement_word_extra_continue: b"",
+            predicate_case: PredicateCase::FoldAll,
+            bare_predicate_keywords: &[],
+            reserved_identifiers: &[],
+            dollar_quote: DollarQuote::Disabled,
+            as_dollar_routine_bodies: false,
+            unicode_quotes: None,
+            parenthesized_parameter_prefixes: b"",
+            e_prefixed_string_escapes: false,
+            escape_string_continuation_space: b"",
+            hash_line_comment: HashLineComment::Disabled,
+            slash_line_comments: false,
+            line_comment_end: LineCommentEnd::Lf,
+            read_dash_comment: DashCommentRule::Always,
+            span_dash_comment: DashCommentRule::Always,
+            nested_block_comments: false,
+            executable_comments: false,
+            unclosed_quote_after_separator_is_error: false,
+            fingerprint_named_parameters: b"",
+            fingerprint_dollar_number_parameters: false,
+            fingerprint_fold_unary_sign: true,
+            fingerprint_interval_unit_prefix: None,
+            insert_format_has_raw_payload: false,
+            setting_text_literal: SettingTextLiteral::EscapePrefixRejectNul,
+            preview_limit: PreviewLimit::TrailingLimit,
+            limit_offset_comma: false,
+            counter_update_last_insert_id: false,
+            implicit_statement_boundary: None,
+            maintenance: None,
+            redact_template_leads: &[],
+            redact_ddl_modifiers: &[],
+            redact_parameter_header: false,
+            redact_explain_forms: &[],
+            redact_explain_paren_options: &[],
+            redact_known_non_template_leads: &[],
+            redact_batch_terminator: None,
+            redact_implicit_boundary_words: &[],
+            redact_implicit_boundary_exceptions: &[],
+            redact_cut_clauses: &[],
+            redact_external_relation_functions: &[],
+            redact_parameter_markers: &[],
+            two_part_relation_leads_with_database,
+            redact_two_part_builtin_qualifiers,
+        }
+    }
+
+    static TEST_GRAMMAR: GrammarProfile = test_grammar(false, &[]);
 
     fn granted_disclosure() -> SqlDisclosure {
         // Test-only disclosure helper via public SqlDisclosure::at_publication on a synthetic engine.
@@ -980,5 +1510,86 @@ mod tests {
         let wire = serde_json::to_string(&typed).unwrap();
         assert!(wire.contains("\"parts\""), "wire form must carry typed parts: {wire}");
         assert_eq!(serde_json::from_str::<SuggestedSql>(&wire).unwrap(), typed);
+    }
+
+    #[test]
+    fn advice_sql_redact_is_idempotent_zero_canary_and_presentation_switches_wire_to_string() {
+        let mut b = AdviceSql::builder();
+        b.text("ALTER DATABASE ")
+            .sensitive(SensitiveKind::DatabaseName, "canary_secret_db", AdviceIdentifierQuote::Engine)
+            .text(" SET log_output = ")
+            .setting_value_literal(&SettingValue::user("canary_secret_val"))
+            .text(" /* ")
+            .setting_value_literal(&SettingValue::size(64, AdviceSizeUnit::Megabytes))
+            .text(" */;");
+        let advice = b.build();
+
+        let redacted_once = advice.redact(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &TEST_GRAMMAR).unwrap();
+        let redacted_twice =
+            redacted_once.redact(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &TEST_GRAMMAR).unwrap();
+        assert_eq!(redacted_once, redacted_twice, "AdviceSql::redact must be idempotent");
+        let wire = serde_json::to_string(&redacted_once).unwrap();
+        assert!(!wire.contains("canary_secret_db") && !wire.contains("canary_secret_val"), "wire leaked: {wire}");
+
+        let rendered_from_redacted =
+            redacted_once.render(AdviceDisclosure::Granted, &QuoteDoubleDialect, &TEST_GRAMMAR).unwrap();
+        assert_eq!(rendered_from_redacted, "ALTER DATABASE [database] SET log_output = ? /* '64MB' */;");
+
+        // Presentation wrapper renders SQL as JSON string while default serialization keeps typed wire form.
+        let suggested = SuggestedSql::advice(advice);
+        let wire_val = serde_json::to_value(&suggested).unwrap();
+        assert!(wire_val.is_object(), "default wire form must be object: {wire_val}");
+        let presented_granted = present_json_value(
+            &suggested,
+            AdvicePresentation::granted(&QuoteDoubleDialect, &TEST_GRAMMAR),
+        )
+        .unwrap();
+        assert_eq!(
+            presented_granted,
+            serde_json::Value::String(
+                "ALTER DATABASE \"canary_secret_db\" SET log_output = 'canary_secret_val' /* '64MB' */;".into()
+            )
+        );
+        let presented_redacted = present_json_value(
+            &suggested,
+            AdvicePresentation::redacted(&QuoteDoubleDialect, &TEST_GRAMMAR),
+        )
+        .unwrap();
+        assert_eq!(
+            presented_redacted,
+            serde_json::Value::String("ALTER DATABASE [database] SET log_output = ? /* '64MB' */;".into())
+        );
+    }
+
+    #[test]
+    fn qualified_relation_obeys_two_part_database_grammar_and_builtin_qualifiers() {
+        static TWO_PART_DB_GRAMMAR: GrammarProfile = test_grammar(true, &["main", "temp"]);
+        let mut user_db = AdviceSql::builder();
+        user_db.qualified_relation(&["canary_db", "orders"], &TWO_PART_DB_GRAMMAR, AdviceIdentifierQuote::Engine);
+        let user_db = user_db.build();
+        assert_eq!(
+            user_db.render(AdviceDisclosure::Granted, &QuoteDoubleDialect, &TWO_PART_DB_GRAMMAR).unwrap(),
+            "\"canary_db\".\"orders\""
+        );
+        assert_eq!(
+            user_db.render(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &TWO_PART_DB_GRAMMAR).unwrap(),
+            "[database].\"orders\""
+        );
+
+        let mut builtin_db = AdviceSql::builder();
+        builtin_db.qualified_relation(&["main", "orders"], &TWO_PART_DB_GRAMMAR, AdviceIdentifierQuote::Engine);
+        let builtin_db = builtin_db.build();
+        assert_eq!(
+            builtin_db.render(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &TWO_PART_DB_GRAMMAR).unwrap(),
+            "\"main\".\"orders\""
+        );
+
+        let mut three_part = AdviceSql::builder();
+        three_part.qualified_relation(&["canary_db", "dbo", "orders"], &TEST_GRAMMAR, AdviceIdentifierQuote::Engine);
+        let three_part = three_part.build();
+        assert_eq!(
+            three_part.render(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &TEST_GRAMMAR).unwrap(),
+            "[database].\"dbo\".\"orders\""
+        );
     }
 }

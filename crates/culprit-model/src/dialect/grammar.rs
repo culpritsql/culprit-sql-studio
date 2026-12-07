@@ -540,6 +540,26 @@ pub trait Dialect: Send + Sync {
     fn plan_column_reference_alias_suffix(&self) -> bool {
         false
     }
+
+    /// Typed product-generated `CREATE INDEX` advice (never passes through the statement redactor).
+    fn create_index_advice(&self, _index: &crate::NewIndexSpec<'_>) -> Option<crate::AdviceSql> {
+        None
+    }
+
+    /// Typed product-generated `DROP INDEX` advice.
+    fn drop_index_advice(&self, _schema: &str, _table: &str, _index: &str) -> Option<crate::AdviceSql> {
+        None
+    }
+
+    /// Typed product-generated statistics refresh advice (`ANALYZE`, `UPDATE STATISTICS`, `ANALYZE TABLE`).
+    fn refresh_statistics_advice(&self, _target: crate::AdviceRelation<'_>) -> Option<crate::AdviceSql> {
+        None
+    }
+
+    /// Typed product-generated session termination advice (`KILL`, `pg_terminate_backend`, `KILL QUERY`).
+    fn end_session_advice(&self, _session: &str) -> Option<crate::AdviceSql> {
+        None
+    }
 }
 
 #[cfg(feature = "native-profile")]

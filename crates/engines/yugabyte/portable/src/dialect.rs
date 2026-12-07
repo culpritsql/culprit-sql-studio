@@ -146,4 +146,54 @@ impl Dialect for Yugabyte {
             node
         ))
     }
+
+    fn create_index_advice(&self, index: &culprit_model::NewIndexSpec<'_>) -> Option<culprit_model::AdviceSql> {
+        use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
+        let mut b = AdviceSql::builder();
+        b.text("CREATE ");
+        if index.unique {
+            b.text("UNIQUE ");
+        }
+        b.text("INDEX ")
+            .schema_object(index.name, Engine)
+            .text("\n    ON ")
+            .relation(index.target, &crate::profile::GRAMMAR, Engine)
+            .text(" (")
+            .index_keys(index.keys, true, Engine)
+            .text(")")
+            .index_include(index.keys, index.include, Engine);
+        if let Some(filter) = index.filter {
+            b.text("\n    WHERE ").expression(filter);
+        }
+        b.text(";");
+        Some(b.build())
+    }
+
+    fn drop_index_advice(&self, schema: &str, _: &str, name: &str) -> Option<culprit_model::AdviceSql> {
+        use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
+        let mut b = AdviceSql::builder();
+        b.text("DROP INDEX ").qualified_relation(&[schema, name], &crate::profile::GRAMMAR, Engine).text(";");
+        Some(b.build())
+    }
+
+    fn refresh_statistics_advice(&self, target: culprit_model::AdviceRelation<'_>) -> Option<culprit_model::AdviceSql> {
+        use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
+        let mut b = AdviceSql::builder();
+        b.text("ANALYZE ").relation(target, &crate::profile::GRAMMAR, Engine).text(";");
+        Some(b.build())
+    }
+
+    fn end_session_advice(&self, session: &str) -> Option<culprit_model::AdviceSql> {
+        use culprit_model::{AdviceIdentifierQuote, AdviceLiteralStyle, AdviceSql, SensitiveKind};
+        let (node, pid, started) = session_target(session).ok()?;
+        let mut b = AdviceSql::builder();
+        b.text("SELECT pg_catalog.pg_terminate_backend(a.pid) FROM pg_catalog.pg_stat_activity a\nWHERE a.pid = ")
+            .sensitive(SensitiveKind::SessionId, pid.to_string(), AdviceIdentifierQuote::UnquotedDigits)
+            .text(" AND a.datname = pg_catalog.current_database()\n  AND a.backend_type = 'client backend' AND a.pid <> pg_catalog.pg_backend_pid()\n  AND COALESCE(a.application_name, '') <> 'culprit' AND a.backend_start = ")
+            .value(started, AdviceLiteralStyle::String)
+            .text("::timestamptz\n  AND pg_catalog.replace(pg_catalog.yb_get_local_tserver_uuid()::text, '-', '') = ")
+            .sensitive(SensitiveKind::Node, node, AdviceIdentifierQuote::StringLiteral)
+            .text(";");
+        Some(b.build())
+    }
 }
