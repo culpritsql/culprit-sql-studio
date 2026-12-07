@@ -26,7 +26,8 @@ struct ConnectionDraft {
 }
 
 impl ConnectionDraft {
-    fn complete(mut self, profile: Option<&culprit_core::Profile>) -> ConnectionSpec {
+    fn complete(mut self, profile: Option<&culprit_core::Profile>) -> Result<ConnectionSpec> {
+        validate_security_options(&self.options, profile)?;
         for (key, value) in self.options {
             absorb_option(&mut self.spec, &key, &value, profile);
         }
@@ -36,12 +37,29 @@ impl ConnectionDraft {
                 self.spec.auth = AuthKind::ENTRA;
             }
         }
+        Ok(self.spec)
+    }
+
+    fn complete_for_import(mut self) -> ConnectionSpec {
+        for (key, value) in self.options {
+            if normalize_option_key(&key) == "applicationintent" {
+                self.spec.options.insert("applicationIntent".into(), value);
+            }
+        }
         self.spec
     }
 }
 
 pub fn parse_with_roster(input: &str, roster: &Roster) -> Result<ConnectionSpec> {
     parse_as_in(input, None, roster).map(|(spec, _)| spec)
+}
+
+/// Parse connection identity and non-TLS metadata for external tool import, where `import::tls::SourceTls`
+/// inspects the raw source properties independently and omits conflicting or unrecognized TLS settings.
+pub(crate) fn parse_for_import(input: &str, roster: &Roster) -> Result<ConnectionSpec> {
+    let draft = select_engine(input, None)?;
+    let _engine = draft.spec.engine.as_ref().map(|id| roster.require(id)).transpose()?;
+    Ok(draft.complete_for_import())
 }
 
 /// Parse credential-bearing input at the point where its connection and owner are resolved.
@@ -101,7 +119,7 @@ pub(crate) fn parse_as_in(
 ) -> Result<(ConnectionSpec, Option<ResolvedEngine>)> {
     let draft = select_engine(input, picked)?;
     let engine = draft.spec.engine.as_ref().map(|id| roster.require(id)).transpose()?;
-    Ok((draft.complete(engine.map(|owner| owner.spec())), engine))
+    Ok((draft.complete(engine.map(|owner| owner.spec()))?, engine))
 }
 
 fn select_engine(input: &str, picked: Option<EngineId>) -> Result<ConnectionDraft> {
@@ -179,8 +197,8 @@ fn read_properties(input: &str) -> ParsedInput {
 #[cfg(test)]
 fn parse_sqlite(input: &str) -> Result<ConnectionSpec> {
     let owner = crate::fixture_admission::fixture_roster().require(&engine_ids::SQLITE)?;
-    Ok(parse_file_draft(input, &owner.id(), owner.spec().connection.connect.file.unwrap())?
-        .complete(Some(owner.spec())))
+    parse_file_draft(input, &owner.id(), owner.spec().connection.connect.file.unwrap())?
+        .complete(Some(owner.spec()))
 }
 
 fn parse_file_draft(input: &str, id: &EngineId, file: &FileConnection) -> Result<ConnectionDraft> {
@@ -486,8 +504,102 @@ fn parse_port(port: &str) -> Result<u16> {
     port.trim().parse().map_err(|_| Error::invalid(t!("engine.connstr.bad_port")))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum SecuritySlot {
+    Authentication,
+    Encrypt,
+    TrustServerCertificate,
+    TrustServerCertificateCa,
+    HostNameInCertificate,
+    SslMode,
+    SslRootCert,
+}
+
+fn normalize_option_key(key: &str) -> String {
+    key.to_ascii_lowercase().replace([' ', '_', '-'], "")
+}
+
+fn security_slot(normalized: &str) -> Option<SecuritySlot> {
+    match normalized {
+        "authentication" => Some(SecuritySlot::Authentication),
+        "encrypt" => Some(SecuritySlot::Encrypt),
+        "trustservercertificate" => Some(SecuritySlot::TrustServerCertificate),
+        "trustservercertificateca" => Some(SecuritySlot::TrustServerCertificateCa),
+        "hostnameincertificate" => Some(SecuritySlot::HostNameInCertificate),
+        "sslmode" => Some(SecuritySlot::SslMode),
+        "sslrootcert" | "sslca" => Some(SecuritySlot::SslRootCert),
+        _ => None,
+    }
+}
+
+fn parse_strict_bool(value: &str) -> Option<bool> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "true" | "yes" | "1" | "on" => Some(true),
+        "false" | "no" | "0" | "off" => Some(false),
+        _ => None,
+    }
+}
+
+fn security_values_agree(
+    slot: SecuritySlot,
+    existing: &str,
+    value: &str,
+    security: Option<&culprit_core::ConnectionSecuritySpec>,
+) -> bool {
+    match slot {
+        SecuritySlot::Authentication | SecuritySlot::HostNameInCertificate => {
+            !existing.trim().is_empty() && existing.trim().eq_ignore_ascii_case(value.trim())
+        }
+        SecuritySlot::Encrypt | SecuritySlot::SslMode => {
+            if existing.trim().is_empty() || value.trim().is_empty() {
+                return false;
+            }
+            let target = if slot == SecuritySlot::Encrypt { "encrypt" } else { "sslmode" };
+            let owned = security.filter(|security| {
+                normalize_option_key(&security.mode_option) == target
+                    || security.mode_aliases.iter().any(|alias| normalize_option_key(alias) == target)
+            });
+            match owned {
+                Some(security) => matches!(
+                    (security.raw_mode(existing), security.raw_mode(value)),
+                    (Some(left), Some(right)) if left.value == right.value
+                ),
+                None => existing.trim().eq_ignore_ascii_case(value.trim()),
+            }
+        }
+        SecuritySlot::TrustServerCertificate => {
+            parse_strict_bool(existing).is_some_and(|left| parse_strict_bool(value) == Some(left))
+        }
+        SecuritySlot::TrustServerCertificateCa | SecuritySlot::SslRootCert => {
+            existing == value || security.is_some_and(|s| s.is_system_ca(existing) && s.is_system_ca(value))
+        }
+    }
+}
+
+fn validate_security_options(options: &[(String, String)], profile: Option<&culprit_core::Profile>) -> Result<()> {
+    let security = profile.and_then(culprit_core::Profile::connection_security);
+    let mut seen: std::collections::BTreeMap<SecuritySlot, &str> = std::collections::BTreeMap::new();
+    for (key, value) in options {
+        let normalized = normalize_option_key(key);
+        let Some(slot) = security_slot(&normalized) else {
+            continue;
+        };
+        if slot == SecuritySlot::TrustServerCertificate && parse_strict_bool(value).is_none() {
+            return Err(Error::invalid(t!("core.connection_security.unsupported_certificate_options")));
+        }
+        if let Some(&existing) = seen.get(&slot) {
+            if !security_values_agree(slot, existing, value, security.as_ref()) {
+                return Err(Error::invalid(t!("core.connection_security.unsupported_certificate_options")));
+            }
+        } else {
+            seen.insert(slot, value.as_str());
+        }
+    }
+    Ok(())
+}
+
 fn absorb_option(spec: &mut ConnectionSpec, key: &str, value: &str, profile: Option<&culprit_core::Profile>) {
-    let normalized = key.to_ascii_lowercase().replace([' ', '_', '-'], "");
+    let normalized = normalize_option_key(key);
     match normalized.as_str() {
         "authentication" => {
             let v = value.to_ascii_lowercase();
@@ -496,22 +608,22 @@ fn absorb_option(spec: &mut ConnectionSpec, key: &str, value: &str, profile: Opt
             }
         }
         "encrypt" => {
-            spec.options.insert("encrypt".into(), value.to_string());
+            spec.options.entry("encrypt".into()).or_insert_with(|| value.to_string());
         }
         "trustservercertificate" => {
-            spec.options.insert("trustServerCertificate".into(), value.to_string());
+            spec.options.entry("trustServerCertificate".into()).or_insert_with(|| value.to_string());
         }
         "trustservercertificateca" => {
-            spec.options.insert("trustServerCertificateCA".into(), value.to_string());
+            spec.options.entry("trustServerCertificateCA".into()).or_insert_with(|| value.to_string());
         }
         "hostnameincertificate" => {
-            spec.options.insert("hostNameInCertificate".into(), value.to_string());
+            spec.options.entry("hostNameInCertificate".into()).or_insert_with(|| value.to_string());
         }
         "sslmode" => {
-            spec.options.insert("sslmode".into(), value.to_string());
+            spec.options.entry("sslmode".into()).or_insert_with(|| value.to_string());
         }
         "sslrootcert" | "sslca" => {
-            spec.options.insert("sslrootcert".into(), value.to_string());
+            spec.options.entry("sslrootcert".into()).or_insert_with(|| value.to_string());
         }
         "applicationintent" => {
             spec.options.insert("applicationIntent".into(), value.to_string());
