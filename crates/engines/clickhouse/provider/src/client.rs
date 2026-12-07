@@ -7,7 +7,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CollectionBudget, CollectionStop, SourceShutdown,
-    connection::{ConnectionSpec, expand_home, option, resolve_raw_mode},
+    connection::{ConnectionSpec, expand_home, resolve_ca_option, resolve_raw_mode, validate_certificate_options},
 };
 use culprit_read::{ReadApproval, StatementObserver};
 use ring::rand::{SecureRandom, SystemRandom};
@@ -100,11 +100,14 @@ impl Client {
         }
         let host = authority(&spec.host).ok_or_else(invalid)?;
         let security = engine.spec().connection_security().ok_or_else(invalid)?;
-        let scheme = match resolve_raw_mode(&security, spec)?.value.as_str() {
+        let mode = resolve_raw_mode(&security, spec)?;
+        let scheme = match mode.value.as_str() {
             "verify-full" => "https",
             "disable" => "http",
             _ => return Err(invalid()),
         };
+        let ca = resolve_ca_option(&security, spec)?.map(|(_, path)| path);
+        validate_certificate_options(&security, Some(mode), ca, None, false)?;
         let user = spec.user.as_deref().unwrap_or("default");
         let password = spec.password.as_ref().map(Secret::expose_secret).unwrap_or("");
         if [user, password].iter().any(|v| ureq::http::HeaderValue::from_str(v).is_err()) {
@@ -113,9 +116,8 @@ impl Client {
         let port = spec.port.or_else(|| engine.spec().default_port()).ok_or_else(invalid)?;
         let mut options = culprit_http::HttpClientOptions::direct(limits::OBSERVE_TIMEOUT + Duration::from_secs(2))
             .https_only(scheme == "https");
-        let ca = option(spec, &security.ca_aliases.iter().map(String::as_str).collect::<Vec<_>>());
         if let Some(path) = ca {
-            let certs = load_ca_certificates(&expand_home(&path))?;
+            let certs = load_ca_certificates(&expand_home(path))?;
             options = options.root_certs(Arc::new(certs));
         }
         let agent = options.build();

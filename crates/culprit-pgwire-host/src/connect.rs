@@ -1,4 +1,6 @@
-use culprit_protocol::connection::{exclusive_ca_hint, resolve_raw_mode, validate_certificate_options};
+use culprit_protocol::connection::{
+    exclusive_ca_hint, resolve_ca_option, resolve_raw_mode, validate_certificate_options,
+};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -161,7 +163,8 @@ impl Connector {
         let security =
             wire.connection_security().ok_or_else(|| Error::invalid(t!("core.connection_security.not_applicable")))?;
         let (ssl_mode, tls, verifier_ca) = tls_for_in(spec, &security)?;
-        let certificate_hint = exclusive_ca_hint(&security, spec, verifier_ca.map(|_| "sslrootcert"));
+        let verifier_ca_key = verifier_ca.and_then(|_| resolve_ca_option(&security, spec).ok().flatten().map(|(key, _)| key));
+        let certificate_hint = exclusive_ca_hint(&security, spec, verifier_ca_key);
         config.ssl_mode(ssl_mode);
         // tokio-postgres copies the exposed credential into the configuration retained by this connector.
         match spec.auth.as_str() {
@@ -295,7 +298,7 @@ fn tls_policy_in<'a>(
 ) -> Result<(SslMode, Verification, Option<&'a str>)> {
     // Entra and IAM tokens are bearer credentials: never send them over unverified TLS.
     let mode = resolve_raw_mode(security, spec)?;
-    let ca = spec.option("sslrootcert").filter(|path| !path.is_empty());
+    let ca = resolve_ca_option(security, spec)?.map(|(_, path)| path);
     let system_ca = ca.is_some_and(|ca| security.is_system_ca(ca));
     let root_cert = ca.filter(|_| !system_ca);
     let (ssl_mode, verification) = match mode.value.as_str() {

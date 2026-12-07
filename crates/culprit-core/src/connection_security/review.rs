@@ -1,8 +1,12 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::route::{option, route_default};
-use crate::{AuthKind, ConnectionSpec, EngineId, ResolvedConnection, cloud::aws::RDS_CA, engines::Profile};
+use super::route::route_default;
+use crate::{
+    AuthKind, ConnectionSecurityMode, ConnectionSpec, EngineId, ResolvedConnection, cloud::aws::RDS_CA,
+    engines::Profile,
+};
+use culprit_protocol::connection::{resolve_ca_option, resolve_flag_option, resolve_single_option};
 
 /// The TLS policy expressed by the stored connection options.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -74,21 +78,41 @@ impl ConnectionReview {
         if let Some(security) = profile.connection_security() {
             let (default, local) = route_default(&security, spec);
             let default = security.import_mode(default).expect("a descriptor declares its route defaults");
-            let explicit = security
-                .mode_aliases
-                .iter()
-                .find_map(|key| spec.option(key))
-                .and_then(|mode| security.import_mode(mode));
-            trust_server_certificate = security.trust_certificate_option.as_deref().and_then(|key| spec.flag(key));
-            certificate_hostname = security.hostname_option.as_deref().and_then(|key| option(spec, &[key]));
-            let aliases: Vec<&str> = security.ca_aliases.iter().map(String::as_str).collect();
-            let ca = option(spec, &aliases);
+            let mut explicit: Option<&ConnectionSecurityMode> = None;
+            let mut mode_conflict = false;
+            for (_, value) in security.raw_mode_options(&spec.options) {
+                let Some(parsed) = security.import_mode(value) else {
+                    mode_conflict = true;
+                    break;
+                };
+                if let Some(existing) = explicit {
+                    if existing.value != parsed.value {
+                        mode_conflict = true;
+                        break;
+                    }
+                } else {
+                    explicit = Some(parsed);
+                }
+            }
+            if mode_conflict {
+                explicit = None;
+            }
+            trust_server_certificate = security
+                .trust_certificate_option
+                .as_deref()
+                .and_then(|key| resolve_flag_option(spec, &[key]).ok().flatten());
+            certificate_hostname = security
+                .hostname_option
+                .as_deref()
+                .and_then(|key| resolve_single_option(spec, &[key], true).ok().flatten())
+                .map(|(_, value)| value.to_owned());
+            let ca = resolve_ca_option(&security, spec).ok().flatten().map(|(_, value)| value.to_owned());
             bundled_rds_ca = ca.as_deref() == Some(RDS_CA);
             ca_extends_default_roots = ca.is_some() && !security.ca_is_exclusive;
             ca_certificate = ca.filter(|_| !bundled_rds_ca);
             let mode = explicit.unwrap_or(default);
             weaker_than_default = mode.is_weaker_than(default, trust_server_certificate == Some(true));
-            tls_mode = if imported_mode {
+            tls_mode = if imported_mode && explicit.is_some() {
                 ReviewedTlsMode::Explicit { id: mode.value.clone(), label_key: mode.label.clone() }
             } else {
                 ReviewedTlsMode::Default { id: mode.value.clone(), label_key: mode.label.clone(), local }

@@ -208,9 +208,17 @@ pub fn resolve_raw_mode<'a>(
     descriptor: &'a ConnectionSecuritySpec,
     spec: &ConnectionSpec,
 ) -> Result<&'a ConnectionSecurityMode> {
+    let mut saw_empty = false;
     let mut selected: Option<&ConnectionSecurityMode> = None;
     let requires_verified = requires_verified_tls(spec);
-    for (option, value) in descriptor.raw_mode_options(&spec.options) {
+    for (key, value) in &spec.options {
+        let Some(option) = descriptor.mode_aliases.iter().find(|name| key.eq_ignore_ascii_case(name)) else {
+            continue;
+        };
+        if value.trim().is_empty() {
+            saw_empty = true;
+            continue;
+        }
         let mode = descriptor.raw_mode(value).ok_or_else(|| unknown_raw_mode(descriptor, option))?;
         if requires_verified && !mode.verifies_identity {
             return Err(Error::invalid(culprit_model::t!("core.connection_security.verified_required")));
@@ -222,6 +230,9 @@ pub fn resolve_raw_mode<'a>(
         } else {
             selected = Some(mode);
         }
+    }
+    if saw_empty && selected.is_some() {
+        return Err(unknown_raw_mode(descriptor, &descriptor.mode_option));
     }
     let resolved = effective_raw_mode(descriptor, spec, selected)
         .ok_or_else(|| unknown_raw_mode(descriptor, &descriptor.mode_option))?;
@@ -236,20 +247,96 @@ pub fn resolve_ca_option<'a>(
     security: &ConnectionSecuritySpec,
     spec: &'a ConnectionSpec,
 ) -> Result<Option<(&'a str, &'a str)>> {
+    let mut saw_empty = false;
     let mut selected: Option<(&'a str, &'a str)> = None;
-    for (key, value) in security.raw_ca_options(&spec.options) {
+    for (key, value) in &spec.options {
+        if !security.ca_aliases.iter().any(|name| key.eq_ignore_ascii_case(name)) {
+            continue;
+        }
+        if value.is_empty() {
+            saw_empty = true;
+            continue;
+        }
         if let Some((_, existing)) = selected {
-            let same = existing == value || (security.is_system_ca(existing) && security.is_system_ca(value));
+            let same = existing == value.as_str()
+                || (security.is_system_ca(existing) && security.is_system_ca(value));
             if !same {
                 return Err(Error::invalid(culprit_model::t!(
                     "core.connection_security.unsupported_certificate_options"
                 )));
             }
         } else {
-            selected = Some((key, value));
+            selected = Some((key.as_str(), value.as_str()));
+        }
+    }
+    if saw_empty && selected.is_some() {
+        return Err(Error::invalid(culprit_model::t!(
+            "core.connection_security.unsupported_certificate_options"
+        )));
+    }
+    Ok(selected)
+}
+
+fn parse_bool_flag(value: &str) -> Option<bool> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "true" | "yes" | "1" | "on" => Some(true),
+        "false" | "no" | "0" | "off" => Some(false),
+        _ => None,
+    }
+}
+
+/// Resolve a boolean security option across all ASCII case-insensitive matches in `spec.options`.
+/// Refuses invalid booleans (never silently `false`) and conflicting duplicate values.
+pub fn resolve_flag_option(spec: &ConnectionSpec, names: &[&str]) -> Result<Option<bool>> {
+    let mut selected: Option<bool> = None;
+    for (key, value) in &spec.options {
+        if !names.iter().any(|name| key.eq_ignore_ascii_case(name)) {
+            continue;
+        }
+        let parsed = parse_bool_flag(value).ok_or_else(|| {
+            Error::invalid(culprit_model::t!("core.connection_security.unsupported_certificate_options"))
+        })?;
+        if let Some(existing) = selected {
+            if existing != parsed {
+                return Err(Error::invalid(culprit_model::t!(
+                    "core.connection_security.unsupported_certificate_options"
+                )));
+            }
+        } else {
+            selected = Some(parsed);
         }
     }
     Ok(selected)
+}
+
+/// Resolve a single security option across all ASCII case-insensitive matches in `spec.options`,
+/// refusing conflicting values (including empty vs. non-empty).
+pub fn resolve_single_option<'a>(
+    spec: &'a ConnectionSpec,
+    names: &[&str],
+    case_insensitive_value: bool,
+) -> Result<Option<(&'a str, &'a str)>> {
+    let mut selected: Option<(&'a str, &'a str)> = None;
+    for (key, value) in &spec.options {
+        if !names.iter().any(|name| key.eq_ignore_ascii_case(name)) {
+            continue;
+        }
+        if let Some((_, existing)) = selected {
+            let same = if case_insensitive_value {
+                existing.trim().eq_ignore_ascii_case(value.trim())
+            } else {
+                existing == value.as_str()
+            };
+            if !same {
+                return Err(Error::invalid(culprit_model::t!(
+                    "core.connection_security.unsupported_certificate_options"
+                )));
+            }
+        } else {
+            selected = Some((key.as_str(), value.as_str()));
+        }
+    }
+    Ok(selected.filter(|(_, value)| !value.is_empty()))
 }
 
 fn unknown_raw_mode(descriptor: &ConnectionSecuritySpec, option: &str) -> Error {

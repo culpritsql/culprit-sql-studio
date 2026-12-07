@@ -6,10 +6,12 @@ use crate::{
     ResolvedConnection, Result, t,
 };
 
-use culprit_protocol::connection::{effective_raw_mode, requires_verified_tls};
+use culprit_protocol::connection::{
+    effective_raw_mode, requires_verified_tls, resolve_ca_option, resolve_flag_option, resolve_single_option,
+};
 #[cfg(not(target_family = "wasm"))]
-use culprit_protocol::connection::{exclusive_ca_hint, resolve_ca_option, resolve_raw_mode};
-pub(super) use culprit_protocol::connection::{option, route_default};
+use culprit_protocol::connection::{exclusive_ca_hint, resolve_raw_mode};
+pub(super) use culprit_protocol::connection::route_default;
 
 /// Describe the options and defaults for a route using the supplied TLS descriptor.
 pub fn describe_connection_security(
@@ -18,11 +20,41 @@ pub fn describe_connection_security(
 ) -> ConnectionSecurityInfo {
     let requires_verified_tls = requires_verified_tls(spec);
     let (default_mode, _) = route_default(security, spec);
-    let raw = security.raw_mode_options(&spec.options).next().map(|(_, value)| value);
-    let requested = raw.and_then(|value| security.raw_mode(value));
+    let mut raw: Option<&str> = None;
+    let mut requested: Option<&ConnectionSecurityMode> = None;
+    let mut mode_conflict = false;
+    for (_, value) in security.raw_mode_options(&spec.options) {
+        let parsed = security.raw_mode(value);
+        match (raw, requested, parsed) {
+            (None, _, _) => {
+                raw = Some(value);
+                requested = parsed;
+            }
+            (Some(_), Some(existing), Some(next)) if existing.value == next.value => {}
+            (Some(existing), None, None) if existing.eq_ignore_ascii_case(value) => {}
+            _ => {
+                mode_conflict = true;
+                break;
+            }
+        }
+    }
+    if mode_conflict {
+        raw = None;
+        requested = None;
+    }
     let mode = raw.map(|value| requested.map_or_else(|| value.to_owned(), |mode| mode.value.clone()));
-    let trust_server_certificate =
-        security.trust_certificate_option.as_deref().and_then(|key| spec.flag(key)).unwrap_or(false);
+    let trust_server_certificate = security
+        .trust_certificate_option
+        .as_deref()
+        .is_some_and(|target| {
+            spec.options.iter().any(|(key, value)| {
+                key.eq_ignore_ascii_case(target)
+                    && matches!(
+                        value.to_ascii_lowercase().as_str(),
+                        "true" | "yes" | "1" | "on" | "mandatory" | "strict"
+                    )
+            })
+        });
     let effective_mode = match (raw, requested) {
         // An existing row can still be displayed so it can be repaired.
         (Some(unlisted), None) if !requires_verified_tls => unlisted.to_owned(),
@@ -32,9 +64,13 @@ pub fn describe_connection_security(
     ConnectionSecurityInfo {
         settings: ConnectionSecurity {
             mode,
-            ca_certificate: option(spec, &security.ca_aliases.iter().map(String::as_str).collect::<Vec<_>>()),
+            ca_certificate: resolve_ca_option(security, spec).ok().flatten().map(|(_, value)| value.to_owned()),
             trust_server_certificate,
-            certificate_hostname: security.hostname_option.as_deref().and_then(|key| option(spec, &[key])),
+            certificate_hostname: security
+                .hostname_option
+                .as_deref()
+                .and_then(|key| resolve_single_option(spec, &[key], true).ok().flatten())
+                .map(|(_, value)| value.to_owned()),
         },
         default_mode: default_mode.into(),
         effective_mode,
@@ -78,8 +114,14 @@ impl ConnectionSecuritySpecExt for ConnectionSecuritySpec {
     #[cfg(not(target_family = "wasm"))]
     fn validate_route(&self, spec: &ConnectionSpec) -> Result<()> {
         let mode = resolve_raw_mode(self, spec)?;
-        let trust_override = self.trust_certificate_option.as_deref().and_then(|key| spec.flag(key)).unwrap_or(false);
-        let hostname = self.hostname_option.as_deref().and_then(|key| spec.option(key));
+        let trust_override = match self.trust_certificate_option.as_deref() {
+            Some(key) => resolve_flag_option(spec, &[key])?.unwrap_or(false),
+            None => false,
+        };
+        let hostname = match self.hostname_option.as_deref() {
+            Some(key) => resolve_single_option(spec, &[key], true)?.map(|(_, value)| value),
+            None => None,
+        };
         // A native client can receive a raw path as supplied, including a whitespace-only filename.
         let ca = resolve_ca_option(self, spec)?.map(|(_, value)| value);
         self.validate_certificate_options(Some(mode), ca, hostname, trust_override)?;

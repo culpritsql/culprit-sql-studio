@@ -152,7 +152,7 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
         mode_option: "ssl-mode",
         mode_aliases: &["sslmode", "ssl-mode", "ssl_mode"],
         ca_option: "ssl-ca",
-        ca_aliases: &["sslrootcert", "ssl-ca", "ssl_ca"],
+        ca_aliases: &["sslrootcert", "ssl-ca", "ssl_ca", "sslca"],
         ca_is_exclusive: true,
         system_ca_selector: true,
         trust_certificate_option: None,

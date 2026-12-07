@@ -165,9 +165,9 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
         default_mode: "verify-full",
         local_default_mode: "verify-full",
         mode_option: "sslmode",
-        mode_aliases: &["sslmode"],
+        mode_aliases: &["sslmode", "ssl-mode", "ssl_mode"],
         ca_option: "sslrootcert",
-        ca_aliases: &["sslrootcert", "sslca"],
+        ca_aliases: &["sslrootcert", "sslca", "ssl-ca", "ssl_ca"],
         ca_is_exclusive: true,
         system_ca_selector: false,
         trust_certificate_option: None,
@@ -589,7 +589,7 @@ mod tests {
         let tls = PROFILE.connection_security().unwrap();
         assert_eq!(tls.default_mode, "verify-full");
         assert_eq!(tls.local_default_mode, "verify-full");
-        assert_eq!(tls.ca_aliases, ["sslrootcert", "sslca"]);
+        assert_eq!(tls.ca_aliases, ["sslrootcert", "sslca", "ssl-ca", "ssl_ca"]);
         let verified = tls.mode(&tls.default_mode).unwrap();
         assert!(verified.verifies_identity && verified.uses_ca);
         let disabled = tls.mode("disable").unwrap();

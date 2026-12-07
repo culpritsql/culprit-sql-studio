@@ -6,8 +6,8 @@ use culprit_model::{
     AuthKind, Error, ErrorCode, ResolvedEngine, Result, authentication_endpoint::entra_host_allowed_for_suffixes, t,
 };
 use culprit_protocol::connection::{
-    ConnectionEndpoint, ConnectionSpec, ConnectionTransport, requires_verified_tls, resolve_raw_mode, transport_error,
-    validate_certificate_options,
+    ConnectionEndpoint, ConnectionSpec, ConnectionTransport, requires_verified_tls, resolve_ca_option,
+    resolve_flag_option, resolve_raw_mode, resolve_single_option, transport_error, validate_certificate_options,
 };
 use culprit_protocol::{ReadConnectionStage, ReadConnectionUse};
 use culprit_read::ReadConnectionAttemptRecorder;
@@ -144,8 +144,8 @@ fn auth_method(spec: &ConnectionSpec, engine: ResolvedEngine) -> Result<AuthMeth
 fn configure_tls(config: &mut Config, spec: &ConnectionSpec, engine: ResolvedEngine) -> Result<EncryptionLevel> {
     let security = engine.spec().connection_security().expect("SQL Server has network security settings");
     let (level, mode, trust_any_certificate) = encryption_policy(spec, &security)?;
-    let ca = spec.option("trustServerCertificateCA").filter(|path| !path.is_empty());
-    let hostname = spec.option("hostNameInCertificate");
+    let ca = resolve_ca_option(&security, spec)?.map(|(_, path)| path);
+    let hostname = resolve_single_option(spec, &["hostNameInCertificate"], true)?.map(|(_, name)| name);
     validate_certificate_options(&security, Some(mode), ca, hostname, trust_any_certificate)?;
     config.encryption(level);
     if trust_any_certificate {
@@ -165,7 +165,7 @@ fn encryption_policy<'a>(
 ) -> Result<(EncryptionLevel, &'a culprit_model::ConnectionSecurityMode, bool)> {
     let mode = resolve_raw_mode(security, spec)?;
     let entra = spec.auth == AuthKind::ENTRA;
-    let trust_any_certificate = spec.flag("trustServerCertificate").unwrap_or(false);
+    let trust_any_certificate = resolve_flag_option(spec, &["trustServerCertificate"])?.unwrap_or(false);
     if entra && trust_any_certificate {
         return Err(Error::invalid(t!("provider.mssql.connect.entra_certificate"))
             .with_hint(t!("provider.mssql.connect.entra_certificate.hint")));
