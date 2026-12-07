@@ -18,3 +18,4 @@ native-profile = ["culprit-model/native-profile"]
 culprit-model = { path = "../../../culprit-model", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
+ts-rs.workspace = true

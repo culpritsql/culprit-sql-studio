@@ -19,3 +19,5 @@ use culprit_model::EngineId;
 pub const ID: EngineId = EngineId::from_static("mysql");
 
 pub mod plan;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod reports;
