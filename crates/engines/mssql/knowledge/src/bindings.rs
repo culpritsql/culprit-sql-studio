@@ -99,6 +99,7 @@ fn export_engine_declarations() {
     crate::request_work::workers::WorkerContributionKind::export(&config).unwrap();
     crate::request_work::workers::WorkerBlockingContribution::<()>::export(&config).unwrap();
     crate::request_work::workers::WorkerStarvationEvidence::<()>::export(&config).unwrap();
+    crate::request_work::workers::report::WorkerStarvationReport::export(&config).unwrap();
     crate::request_work::compiler::CompilerWaiterObservation::<()>::export(&config).unwrap();
     crate::request_work::page_waits::MappedPageTarget::export(&config).unwrap();
     crate::request_work::page_waits::MssqlPageTaskWait::export(&config).unwrap();

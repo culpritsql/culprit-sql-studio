@@ -5,9 +5,12 @@ use std::borrow::Cow;
 use culprit_core::{OperationalReports, ResolvedReport, Result};
 use culprit_model::{
     GenericSection, JobEntryRow, JobsSection,
+    disclosure::SqlDisclosure,
     presentation::section::{Section, public_generic, public_jobs},
 };
 use serde_json::{Value, json};
+
+use crate::presentation::mask::{IdentityMasker, project_generic_section, project_jobs_section};
 
 pub struct ReportSections<'a> {
     generic: Option<&'a [GenericSection]>,
@@ -44,6 +47,37 @@ impl<'a> ReportSections<'a> {
                 section.rows.truncate(limit);
                 output["job_rows"] = json!({"available": available, "presented": section.rows.len()});
             }
+            output["job_section"] = json!(section);
+        }
+    }
+
+    /// Project generic and job sections according to `policy` and `masker`.
+    pub fn write_json_with(
+        &self,
+        output: &mut Value,
+        job_limit: Option<usize>,
+        policy: SqlDisclosure,
+        masker: &IdentityMasker<'_>,
+    ) {
+        if let Some(generic) = self.generic {
+            let projected: Vec<GenericSection> = generic
+                .iter()
+                .map(|section| {
+                    let mut section = public_generic(section);
+                    project_generic_section(&mut section, policy, masker);
+                    section
+                })
+                .collect();
+            output["sections"] = json!(projected);
+        }
+        if let Some(jobs) = &self.jobs {
+            let mut section = public_jobs(jobs);
+            if let Some(limit) = job_limit {
+                let available = section.rows.len();
+                section.rows.truncate(limit);
+                output["job_rows"] = json!({"available": available, "presented": section.rows.len()});
+            }
+            project_jobs_section(&mut section, policy, masker);
             output["job_section"] = json!(section);
         }
     }

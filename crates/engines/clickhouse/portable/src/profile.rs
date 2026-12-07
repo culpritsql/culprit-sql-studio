@@ -64,6 +64,7 @@ static GRAMMAR: GrammarProfile = GrammarProfile {
     bare_predicate_keywords: &[],
     reserved_identifiers: &[],
     dollar_quote: culprit_model::dialect::DollarQuote::AsciiWordTag,
+    as_dollar_routine_bodies: false,
     unicode_quotes: Some(culprit_model::dialect::UnicodeQuotes { string: ('‘', '’'), identifier: ('“', '”') }),
     parenthesized_parameter_prefixes: b"",
     e_prefixed_string_escapes: false,

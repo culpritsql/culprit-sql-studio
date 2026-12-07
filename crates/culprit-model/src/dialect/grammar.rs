@@ -35,6 +35,7 @@ pub struct GrammarProfile {
     pub ansi_quotes_sql_mode: bool,
     pub accept_bracket_identifiers: bool,
     pub accept_backtick_identifiers: bool,
+    /// A double-quoted token in a name position is an identifier in every modeled mode; expression positions may still fall back to a string.
     pub unambiguous_double_quoted_identifiers: bool,
     pub backtick_identifier_backslash_escapes: bool,
     pub double_quoted_identifier_backslash_escapes: bool,
@@ -46,6 +47,8 @@ pub struct GrammarProfile {
     pub bare_predicate_keywords: &'static [&'static str],
     pub reserved_identifiers: &'static [&'static str],
     pub dollar_quote: DollarQuote,
+    /// Whether `AS $$...$$` starts an opaque routine body even when ordinary dollar quoting is disabled.
+    pub as_dollar_routine_bodies: bool,
     /// Asymmetric quotes in ClickHouse 25.8.12.129's `src/Parsers/Lexer.cpp:55–76,437–453`.
     pub unicode_quotes: Option<UnicodeQuotes>,
     /// Prefixes that permit a parenthesized bind name suffix. See SQLite's `src/tokenize.c`, `CC_VARALPHA`.

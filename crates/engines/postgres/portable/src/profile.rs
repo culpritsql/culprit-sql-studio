@@ -259,6 +259,7 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
     bare_predicate_keywords: &[],
     reserved_identifiers: RESERVED_IDENTIFIERS,
     dollar_quote: culprit_model::dialect::DollarQuote::IdentifierTag,
+    as_dollar_routine_bodies: false,
     unicode_quotes: None,
     parenthesized_parameter_prefixes: b"",
     e_prefixed_string_escapes: true,

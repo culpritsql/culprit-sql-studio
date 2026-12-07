@@ -3,6 +3,12 @@ use crate::presentation::waits::wire::instance_resources::value as public_json;
 use culprit_core::evidence::test_support::InstanceResourceCase;
 use culprit_core::evidence::test_support::instance_resource_evidence;
 use culprit_core::{SourceState, telemetry::*};
+use culprit_model::disclosure::SqlDisclosure;
+
+fn granted_policy() -> SqlDisclosure {
+    let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+    crate::presentation::waits::wire::granted_policy_for(engine)
+}
 
 #[test]
 fn processor_cpu_text_uses_the_canonical_point_with_exact_totals_and_independent_native_clock() {
@@ -242,7 +248,7 @@ fn numa_cli_bounds_each_field_and_entry_without_hiding_the_other_native_populati
     assert!(!text.contains(&"x".repeat(141)));
     assert!(text.contains("9007199254740993"));
     assert!(!text.contains(&t!("view.numa_nodes.entry", id = "3")));
-    let compact = public_json(&report);
+    let compact = public_json(&report, granted_policy());
     let populations = compact["numa_nodes"]["populations"].as_array().unwrap();
     assert_eq!(populations.len(), 2);
     assert_eq!(populations[0]["entries"].as_array().unwrap().len(), expected_entries);

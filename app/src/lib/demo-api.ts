@@ -386,6 +386,11 @@ export async function demoApi(): Promise<Api> {
     ),
     // The demo's reports were worded when they were saved: the app's own words follow the language.
     setLanguage: async () => {},
+    validatePasswordTarget: async (name) => {
+      const current = knownConnection(name);
+      if (!current) return Promise.reject(noConnection(name));
+      if (current.auth !== "password") return Promise.reject({ code: "invalid_input", message: t("ui.demo_api.unsupported"), hint: null });
+    },
     setPassword: async (name, password) => {
       const current = knownConnection(name);
       if (!current) return Promise.reject(noConnection(name));

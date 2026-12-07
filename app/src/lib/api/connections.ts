@@ -23,6 +23,7 @@ export interface ConnectionsApi {
   addConnection(input: NewConnection): Promise<ConnectionInfo>;
   removeConnection(name: string): Promise<void>;
   renameConnection(old: string, next: string): Promise<ConnectionInfo>;
+  validatePasswordTarget(name: string): Promise<void>;
   setPassword(name: string, password: string): Promise<ConnectionInfo>;
   setSsh(name: string, ssh: SshConfig | null): Promise<ConnectionInfo>;
   testSsh(name: string, ssh: SshConfig | null, signal?: AbortSignal, acquisition?: (report: ProviderAcquisitionReport) => void, askedFor?: boolean): Promise<ServerInfo>;
@@ -47,6 +48,7 @@ export function desktopConnections(invoke: Invoke): ConnectionsApi {
     addConnection: (input) => invoke("add_connection", { input }),
     removeConnection: (name) => invoke("remove_connection", { name }),
     renameConnection: (old, next) => invoke("rename_connection", { old, new: next }),
+    validatePasswordTarget: (name) => invoke("validate_password_target", { name }),
     setPassword: (name, password) => invoke("set_password", { name, password }),
     setSsh: (name, ssh) => invoke("set_ssh", { name, ssh }),
     testSsh: async (name, ssh, signal, acquisition, askedFor) => requireProbe(

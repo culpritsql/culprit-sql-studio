@@ -570,7 +570,8 @@ async fn capped_denial_keeps_its_operational_audit_row() {
     assert_eq!(rows.len(), 1);
     let row = &rows[0];
     assert_eq!(row.outcome, AuditOutcome::Denied);
-    assert_eq!(row.message.as_deref(), Some("access refused"));
+    assert_eq!(row.message.as_deref(), Some("permission_denied"));
+    assert!(!row.message.as_deref().unwrap_or("").contains("access refused"));
     assert_eq!(row.sql.as_deref(), Some("SELECT 1"));
 }
 

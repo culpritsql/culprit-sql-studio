@@ -57,7 +57,11 @@ fn report(incident: Option<PageWaitRecordedIncident>) -> Report {
 }
 
 fn compact(report: &Report) -> Value {
-    crate::presentation::waits::wire::render_fixture_report(report).unwrap()["page_waits"].clone()
+    crate::presentation::waits::wire::render_granted_fixture_report(report).unwrap()["page_waits"].clone()
+}
+
+fn compact_redacted(report: &Report) -> Value {
+    crate::presentation::waits::wire::render_redacted_fixture_report(report).unwrap()["page_waits"].clone()
 }
 
 fn task_report(sql: DefinitionPayload) -> Report {
@@ -105,16 +109,13 @@ fn zero_current_waits_retain_only_the_recorded_context_without_private_receipts_
     assert_eq!(recorded["observed_at"], original.observed_at);
     assert_eq!(recorded["request"], json!(original.request));
     assert_eq!(recorded["resource"], json!(original.resource));
-    assert!(recorded["client"].is_null());
+    assert_eq!(recorded["client"], json!(original.client));
     assert_eq!(recorded["statement"]["availability"], "available");
     assert!(recorded["statement"]["preview"].as_str().unwrap().contains("recorded_waiter_payload"));
     let encoded = serde_json::to_string(&value).unwrap();
     for private in [
         "private-literal-canary",
         "private-original-capture-canary",
-        "observed-app",
-        "observed-user",
-        "observed-host",
         original.original.manifest_sha256.as_str(),
         original.original.source_scope_id.as_str(),
         original.original.batch_id.as_str(),
@@ -205,7 +206,7 @@ fn task_request_context_has_an_earlier_clock_and_bounded_sql_without_receipts_or
     assert_eq!(context["observed_at"], original.observed_at);
     assert_eq!(context["qualification"], culprit_core::t!("view.page_waits.recorded_request.qualification"));
     assert_eq!(context["request"], json!(original.request));
-    assert!(context["client"].is_null());
+    assert_eq!(context["client"], json!(original.client));
     assert_eq!(context["statement"]["preview"].as_str().unwrap().chars().count(), 512);
     assert_eq!(context["statement"]["preview_truncated"], true);
     for field in ["resource", "original", "capture", "current_state", "owner", "target"] {
@@ -215,9 +216,6 @@ fn task_request_context_has_an_earlier_clock_and_bounded_sql_without_receipts_or
     for private in [
         "private_tail",
         "private-original-capture-canary",
-        "observed-app",
-        "observed-user",
-        "observed-host",
         original.original.manifest_sha256.as_str(),
         original.original.source_scope_id.as_str(),
         original.original.batch_id.as_str(),
@@ -225,6 +223,55 @@ fn task_request_context_has_an_earlier_clock_and_bounded_sql_without_receipts_or
         original.original.payload_sha256.as_str(),
     ] {
         assert!(!encoded.contains(private), "{private}");
+    }
+}
+
+#[test]
+fn redacted_page_waits_withhold_client_and_source_reason_and_mask_identities() {
+    let original = incident(DefinitionPayload::sql_with_grammar(
+        "SELECT recorded_waiter_payload FROM dbo.orders WHERE customer=N'private-literal-canary'",
+        culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+    ));
+    let incident_report = report(Some(original.clone()));
+    let redacted_incident = compact_redacted(&incident_report);
+    assert_eq!(redacted_incident["source_state"], "partial");
+    assert!(redacted_incident["source_reason"].is_null());
+    assert!(redacted_incident["recorded_incident"]["client"].is_null());
+    assert_eq!(redacted_incident["recorded_incident"]["observed_at"], original.observed_at);
+    let incident_encoded = serde_json::to_string(&redacted_incident).unwrap();
+    for secret in [
+        "observed-app",
+        "observed-user",
+        "observed-host",
+        "original-login-generation",
+        "original-request-generation",
+        "5:1:42",
+        "Current page visibility is partial.",
+        "private-literal-canary",
+    ] {
+        assert!(!incident_encoded.contains(secret), "redacted recorded_incident leaked `{secret}`");
+    }
+
+    let task = task_report(DefinitionPayload::sql_with_grammar(
+        "SELECT earlier_marker WHERE secret = 'top-secret'",
+        culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+    ));
+    let redacted_task = compact_redacted(&task);
+    assert!(redacted_task["entries"][0]["recorded_request"]["client"].is_null());
+    assert_eq!(redacted_task["entries"][0]["task"]["execution_context_id"], 1);
+    let task_encoded = serde_json::to_string(&redacted_task).unwrap();
+    for secret in [
+        "observed-app",
+        "observed-user",
+        "observed-host",
+        "original-login-generation",
+        "original-request-generation",
+        "later-task-reference",
+        "0000000000000001",
+        "5:1:84",
+        "top-secret",
+    ] {
+        assert!(!task_encoded.contains(secret), "redacted task page_wait leaked `{secret}`");
     }
 }
 

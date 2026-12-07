@@ -12,16 +12,70 @@ use culprit_model::sql::lexer::{LexError, is_word_start, lex_with_spans};
 use culprit_model::sql::scanner::{RawSpan, ScanOptions, scan_spanned};
 
 use super::lex::StatementSpan;
-use super::{MAX_LINT_SQL_BYTES, SqlLintContribution, SqlLintRefusal};
+use super::{MAX_LINT_SQL_BYTES, MAX_LINT_STATEMENTS, SqlLintContribution, SqlLintRefusal};
 
 pub fn confirmed_statement_spans(sql: &str, grammar: &GrammarProfile) -> Vec<Range<usize>> {
     try_confirmed_statement_spans(sql, grammar).unwrap_or_default()
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SpanKind {
+    Whitespace,
+    LineComment,
+    OpaqueText,
+    BlockComment,
+    StringLiteral { double_quoted: bool },
+    QuotedIdentifier { double_quoted: bool },
+    DollarString,
+    Placeholder,
+    Marker,
+    Guid,
+    Number,
+    Word,
+    Semicolon,
+    Punct,
+}
+
+impl SpanKind {
+    fn of(span: RawSpan<'_>) -> Self {
+        match span {
+            RawSpan::Whitespace(_) => Self::Whitespace,
+            RawSpan::LineComment { .. } => Self::LineComment,
+            RawSpan::OpaqueText(_) => Self::OpaqueText,
+            RawSpan::BlockComment { .. } => Self::BlockComment,
+            RawSpan::StringLiteral { quote, .. } => Self::StringLiteral { double_quoted: quote == '"' },
+            RawSpan::QuotedIdentifier { open, .. } => Self::QuotedIdentifier { double_quoted: open == '"' },
+            RawSpan::DollarString { .. } => Self::DollarString,
+            RawSpan::Placeholder(_) => Self::Placeholder,
+            RawSpan::Marker(_) => Self::Marker,
+            RawSpan::Guid(_) => Self::Guid,
+            RawSpan::Number(_) => Self::Number,
+            RawSpan::Word(_) => Self::Word,
+            RawSpan::Semicolon => Self::Semicolon,
+            RawSpan::Punct(_) => Self::Punct,
+        }
+    }
+}
+
+fn spans_agree(a: (usize, usize, SpanKind), b: (usize, usize, SpanKind), grammar: &GrammarProfile) -> bool {
+    if a == b {
+        return true;
+    }
+    grammar.unambiguous_double_quoted_identifiers
+        && a.0 == b.0
+        && a.1 == b.1
+        && matches!(
+            (a.2, b.2),
+            (SpanKind::QuotedIdentifier { double_quoted: true }, SpanKind::StringLiteral { double_quoted: true })
+                | (SpanKind::StringLiteral { double_quoted: true }, SpanKind::QuotedIdentifier { double_quoted: true })
+        )
+}
+
 /// Fail closed when the canonical scanner in `culprit-model` sees an unclosed delimiter or
-/// diverging token spans across the engine's modeled quoting and backslash modes.
+/// diverging token spans (position or kind) across the engine's modeled quoting and backslash modes.
 fn canonical_scanner_is_unambiguous(sql: &str, grammar: &GrammarProfile) -> bool {
-    let mut baseline: Option<Vec<(usize, usize)>> = None;
+    let compare_modes = grammar.modes.len() > 1;
+    let mut baseline: Option<Vec<(usize, usize, SpanKind)>> = None;
     for &mode in grammar.modes {
         let mut bounds = Vec::new();
         let mut unclosed = false;
@@ -37,16 +91,25 @@ fn canonical_scanner_is_unambiguous(sql: &str, grammar: &GrammarProfile) -> bool
                 unclosed = true;
                 return false;
             }
-            bounds.push((start, end));
+            if compare_modes {
+                bounds.push((start, end, SpanKind::of(span)));
+            }
             true
         });
         if unclosed {
             return false;
         }
-        match &baseline {
-            None => baseline = Some(bounds),
-            Some(expected) if *expected != bounds => return false,
-            Some(_) => {}
+        if compare_modes {
+            match &baseline {
+                None => baseline = Some(bounds),
+                Some(expected)
+                    if expected.len() != bounds.len()
+                        || !expected.iter().zip(&bounds).all(|(&a, &b)| spans_agree(a, b, grammar)) =>
+                {
+                    return false;
+                }
+                Some(_) => {}
+            }
         }
     }
     true
@@ -73,14 +136,22 @@ pub fn try_confirmed_statement_spans(
 
     for &mode in grammar.modes {
         let mut spans = Vec::new();
+        let mut too_many = false;
         let mut start = None;
         let mut end = 0;
         let mut mode_hash: Option<usize> = None;
         let mut stmt_hash: Option<usize> = None;
         let result = lex_with_spans(sql, grammar, mode, &mut Vec::new(), &mut |_| {}, &mut |_| {}, &mut |token| {
+            if too_many {
+                return;
+            }
             let first = bytes[token.start];
             if first == b';' {
                 if let Some(s) = start.take() {
+                    if spans.len() >= MAX_LINT_STATEMENTS {
+                        too_many = true;
+                        return;
+                    }
                     spans.push(s..token.end);
                     if let Some(h) = stmt_hash.take() {
                         mode_hash = Some(mode_hash.map_or(h, |prev| prev.min(h)));
@@ -100,10 +171,16 @@ pub fn try_confirmed_statement_spans(
                 }
             }
         });
+        if too_many {
+            return Err(SqlLintRefusal::TooManyStatements { max_statements: MAX_LINT_STATEMENTS });
+        }
         if result.is_err() {
             return Ok(Vec::new());
         }
         if let Some(s) = start {
+            if spans.len() >= MAX_LINT_STATEMENTS {
+                return Err(SqlLintRefusal::TooManyStatements { max_statements: MAX_LINT_STATEMENTS });
+            }
             spans.push(s..end);
             if let Some(h) = stmt_hash.take() {
                 mode_hash = Some(mode_hash.map_or(h, |prev| prev.min(h)));

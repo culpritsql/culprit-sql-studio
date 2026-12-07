@@ -342,6 +342,7 @@ const fn make_grammar(
         bare_predicate_keywords: &[],
         reserved_identifiers: &[],
         dollar_quote,
+        as_dollar_routine_bodies: false,
         unicode_quotes: None,
         parenthesized_parameter_prefixes: b"",
         e_prefixed_string_escapes: false,
@@ -636,4 +637,80 @@ fn confirmed_spans_fail_closed_on_mode_ambiguity_and_unclosed_delimiters() {
     ] {
         assert!(confirmed_statement_spans(sql, &DUAL_BACKSLASH_GRAMMAR).is_empty(), "{sql}");
     }
+}
+
+#[test]
+fn script_over_statement_cap_and_statement_over_token_cap_are_bounded() {
+    let many_statements = "SELECT 1;".repeat(2_049);
+    assert_eq!(
+        try_split_statement_spans(&many_statements, &GRAMMAR).err(),
+        Some(SqlLintRefusal::TooManyStatements { max_statements: super::MAX_LINT_STATEMENTS }),
+        "scripts over the statement cap must be refused before unbounded allocation"
+    );
+    assert_eq!(
+        try_confirmed_statement_spans(&many_statements, &GRAMMAR),
+        Err(SqlLintRefusal::TooManyStatements { max_statements: super::MAX_LINT_STATEMENTS }),
+    );
+
+    let wide_statement = format!("SELECT {};", "1, ".repeat(9_000));
+    assert!(wide_statement.len() <= MAX_LINT_SQL_BYTES);
+    let outcome = lint(&wide_statement);
+    assert_eq!(
+        outcome.limitations,
+        vec![SqlLintLimitation::TooManyTokens { max_tokens: super::MAX_LINT_TOKENS_PER_STATEMENT }],
+        "statements over the token cap must record a typed limitation instead of allocating unbounded tokens"
+    );
+}
+
+#[test]
+fn confirmed_spans_compare_span_kind_with_double_quote_tolerance_only_when_declared() {
+    static AMBIGUOUS_DOUBLE_QUOTE_GRAMMAR: GrammarProfile = GrammarProfile {
+        unambiguous_double_quoted_identifiers: false,
+        ..make_grammar(
+            &[
+                SqlMode { backslash: Backslash::Literal, double_quote: DoubleQuote::Identifier },
+                SqlMode { backslash: Backslash::Literal, double_quote: DoubleQuote::String },
+            ],
+            false,
+            false,
+            DollarQuote::Disabled,
+            HashLineComment::Disabled,
+        )
+    };
+    static UNAMBIGUOUS_DQ_DUAL_BACKSLASH_GRAMMAR: GrammarProfile = GrammarProfile {
+        unambiguous_double_quoted_identifiers: true,
+        ..make_grammar(
+            &[
+                SqlMode { backslash: Backslash::Literal, double_quote: DoubleQuote::Identifier },
+                SqlMode { backslash: Backslash::Literal, double_quote: DoubleQuote::String },
+                SqlMode { backslash: Backslash::Escapes, double_quote: DoubleQuote::Identifier },
+                SqlMode { backslash: Backslash::Escapes, double_quote: DoubleQuote::String },
+            ],
+            false,
+            false,
+            DollarQuote::Disabled,
+            HashLineComment::Disabled,
+        )
+    };
+
+    // Without unambiguous_double_quoted_identifiers, a double-quoted token disagrees in span kind
+    // across DoubleQuote::{Identifier, String} even when byte ranges match.
+    assert!(
+        confirmed_statement_spans(r#"SELECT "orders" FROM t; SELECT 2;"#, &AMBIGUOUS_DOUBLE_QUOTE_GRAMMAR).is_empty()
+    );
+    assert_eq!(confirmed_statement_spans("SELECT orders FROM t; SELECT 2;", &AMBIGUOUS_DOUBLE_QUOTE_GRAMMAR).len(), 2);
+
+    // With unambiguous_double_quoted_identifiers, identical-range QuotedIdentifier/StringLiteral
+    // disagreement on double-quoted tokens is tolerated, while any byte-range disagreement still refuses.
+    assert_eq!(
+        confirmed_statement_spans(r#"SELECT "orders" FROM t; SELECT 2;"#, &UNAMBIGUOUS_DQ_DUAL_BACKSLASH_GRAMMAR).len(),
+        2
+    );
+    assert!(
+        confirmed_statement_spans(r"SELECT 'a\'', 'b\''; SELECT 2;", &UNAMBIGUOUS_DQ_DUAL_BACKSLASH_GRAMMAR).is_empty()
+    );
+    assert!(
+        confirmed_statement_spans(r#"SELECT "a\"b", "c\"d"; SELECT 2;"#, &UNAMBIGUOUS_DQ_DUAL_BACKSLASH_GRAMMAR)
+            .is_empty()
+    );
 }

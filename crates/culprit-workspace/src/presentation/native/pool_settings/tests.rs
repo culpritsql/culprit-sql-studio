@@ -1,5 +1,23 @@
 use super::*;
 use crate::presentation::waits::wire::pool_settings::value as public_json;
+use culprit_model::disclosure::{QueryAccess, SqlDisclosure};
+
+struct GrantedAccess;
+impl QueryAccess for GrantedAccess {
+    fn allows_original_sql(&self, _: &culprit_core::EngineId) -> bool {
+        true
+    }
+}
+
+fn granted_policy() -> SqlDisclosure {
+    let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+    SqlDisclosure::at_publication(engine, &GrantedAccess)
+}
+
+fn redacted_policy() -> SqlDisclosure {
+    let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+    SqlDisclosure::redacted(engine.grammar())
+}
 use crate::{
     LocalCaptureAnalysisKind, LocalCaptureReader, LocalCaptureRequest, LocalCapturedAnalysis, LocalPoolSettings,
     OutboxCaptureReader,
@@ -52,7 +70,10 @@ async fn canonical_original_to_cli_keeps_all_six_meanings_nullable_zero_and_sour
         let original = original(case).await;
         let report = original.report();
         let text = pool_settings(report);
-        let value = public_json(report);
+        let value = public_json(report, granted_policy());
+        let redacted = public_json(report, redacted_policy());
+        assert_eq!(redacted["member_database"], culprit_model::REDACTED_PLACEHOLDER);
+        assert!(!redacted.to_string().contains("recorded-member"));
         assert!(text.contains(&report.summary));
         assert!(text.contains(&report.investigation));
         assert!(text.contains(&report.verify));
@@ -99,7 +120,7 @@ async fn cli_bounds_every_native_name_field_and_final_action_without_terminal_co
     assert!(!text.contains(&"x".repeat(1025)));
     assert!(!text.contains(&"v".repeat(1025)));
     assert!(text.contains("verify-"));
-    let value = public_json(&report);
+    let value = public_json(&report, granted_policy());
     assert_eq!(value["fields"].as_array().unwrap().len(), 6);
     assert_eq!(value["fields_available"], 12);
     assert_eq!(value["fields_limited"], true);

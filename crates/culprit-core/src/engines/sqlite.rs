@@ -77,6 +77,7 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = &crate::source_id::ordered_archive_sources
 static SQL_LINT_CONTRIBUTION: culprit_checks::sql_lint::SqlLintContribution =
     culprit_checks::sql_lint::SqlLintContribution {
         volatile_default_functions: &["RANDOM"],
+        transaction_begin_keywords: &["DEFERRED", "IMMEDIATE", "EXCLUSIVE"],
         ..culprit_checks::sql_lint::SqlLintContribution::EMPTY
     };
 
