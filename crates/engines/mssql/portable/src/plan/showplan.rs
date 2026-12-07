@@ -702,7 +702,6 @@ impl<'a> XmlScanner<'a> {
                             pending_text = Some(PendingText { start: pos, end, decoded, has_cdata: true });
                         }
                     }
-                    self.saw_markup = true;
                     pos = end;
                     continue;
                 }
@@ -725,7 +724,6 @@ impl<'a> XmlScanner<'a> {
                         }
                         replacements.push((pos..end, "<!-- … -->".to_string()));
                     }
-                    self.saw_markup = true;
                     pos = end;
                 } else if rest.starts_with("<?xml") {
                     return Err(ShowplanRedactionError::InvalidXmlDecl);
@@ -1227,6 +1225,10 @@ mod tests {
             try_redact_showplan("<ShowPlanXML/><![CDATA[SECRET_TOP_CDATA]]>", grammar),
             Err(ShowplanRedactionError::MalformedXml)
         );
+        assert_eq!(try_redact_showplan(&redaction_failed(), grammar), Err(ShowplanRedactionError::NoMarkup));
+        assert_eq!(redact_showplan(&redaction_failed(), grammar), redaction_failed());
+        assert_eq!(try_redact_showplan("<!-- SECRET_ONLY_COMMENT -->", grammar), Err(ShowplanRedactionError::NoMarkup));
+        assert_eq!(redact_showplan("<!-- SECRET_ONLY_COMMENT -->", grammar), redaction_failed());
         let mut many_attrs = String::from("<ShowPlanXML");
         for i in 0..=MAX_XML_ATTRS_PER_ELEMENT {
             many_attrs.push_str(&format!(" a{i}=\"1\""));
