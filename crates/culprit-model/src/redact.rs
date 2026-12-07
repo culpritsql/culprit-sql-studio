@@ -962,8 +962,40 @@ mod tests {
         redact_recorded_value(&mut valid_digits, &mask_all);
         assert_eq!(valid_digits, MessageValue::Digits("12.345".into()));
 
-        let mut tampered_digits = MessageValue::Digits("CANARY_DIGITS_999".into());
-        redact_recorded_value(&mut tampered_digits, &mask_all);
-        assert_eq!(tampered_digits, MessageValue::Digits(REDACTED_PLACEHOLDER.into()));
+        let mut max_digits = MessageValue::Digits("9".repeat(39));
+        redact_recorded_value(&mut max_digits, &mask_all);
+        assert_eq!(max_digits, MessageValue::Digits("9".repeat(39)));
+
+        for bad in ["CANARY_DIGITS_999".to_owned(), "1".repeat(40), format!("{}.{}", "1".repeat(20), "2".repeat(20))] {
+            let mut tampered_digits = MessageValue::Digits(bad);
+            redact_recorded_value(&mut tampered_digits, &mask_all);
+            assert_eq!(tampered_digits, MessageValue::Digits(REDACTED_PLACEHOLDER.into()));
+        }
+    }
+
+    #[test]
+    fn redact_scoped_message_validates_timestamp_date_span_and_digits_r46a_h1() {
+        let mut msg = Message::catalog(
+            crate::catalog_key!("engine.query_log.statements"),
+            &[
+                ("ts_bad", MessageValue::Timestamp("CANARY_TS_999".into())),
+                ("ts_bad_date", MessageValue::Timestamp("2026-02-31T00:00:00Z".into())),
+                ("ts_ok", MessageValue::Timestamp("2020-01-01T10:00:00Z".into())),
+                (
+                    "span_bad",
+                    MessageValue::DateSpan { from: "2020-01-01T10:00:00Z".into(), to: "CANARY_SPAN_999".into() },
+                ),
+                ("digits_bad", MessageValue::Digits("CANARY_DIGITS_999".into())),
+                ("digits_long", MessageValue::Digits("1".repeat(40))),
+                ("digits_ok", MessageValue::Digits("12.345".into())),
+            ],
+        );
+        redact_scoped_message(&mut msg, &StampLookup::unstamped());
+        let wire = serde_json::to_string(&msg).unwrap();
+        for leak in ["CANARY_TS_999", "2026-02-31T00:00:00Z", "CANARY_SPAN_999", "CANARY_DIGITS_999", &"1".repeat(40)] {
+            assert!(!wire.contains(leak), "redact_scoped_message leaked {leak:?} in {wire}");
+        }
+        assert!(wire.contains("2020-01-01T10:00:00Z"), "valid timestamp must survive: {wire}");
+        assert!(wire.contains("12.345"), "valid digits must survive: {wire}");
     }
 }

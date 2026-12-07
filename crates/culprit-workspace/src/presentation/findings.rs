@@ -354,4 +354,38 @@ mod tests {
         assert!(a2.verify[0].contains("pick \"Last run\""), "A2 Last run lost: {}", a2.verify[0]);
         assert!(a2.verify[1].contains("Find \"deadlock detected\""), "A2 deadlock detected lost: {}", a2.verify[1]);
     }
+
+    #[test]
+    fn mask_localized_text_uses_bounded_model_validators_for_timestamp_span_and_digits_r46a_m6() {
+        use crate::presentation::mask::mask_localized_text;
+        use culprit_model::LocalizedText;
+
+        let roster = culprit_portable_roster::builtin_roster();
+        let engine = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
+        let policy = SqlDisclosure::redacted(engine.spec().grammar());
+        let masker = IdentityMasker::unstamped();
+
+        let msg = Message::catalog(
+            culprit_model::catalog_key!("engine.query_log.statements"),
+            &[
+                ("ts_bad_date", MessageValue::Timestamp("2026-02-31T00:00:00Z".into())),
+                ("ts_bad_frac", MessageValue::Timestamp("2026-01-01T00:00:00.1234567890Z".into())),
+                ("ts_ok", MessageValue::Timestamp("2020-01-01T10:00:00Z".into())),
+                (
+                    "span_bad",
+                    MessageValue::DateSpan { from: "2020-01-01T10:00:00Z".into(), to: "2026-02-31T00:00:00Z".into() },
+                ),
+                ("digits_long", MessageValue::Digits("1".repeat(40))),
+                ("digits_ok", MessageValue::Digits("12.345".into())),
+            ],
+        );
+        let mut localized = LocalizedText::new(msg);
+        mask_localized_text(&mut localized, policy, &masker);
+        let wire = serde_json::to_string(&localized).unwrap();
+        for leak in ["2026-02-31T00:00:00Z", "2026-01-01T00:00:00.1234567890Z", &"1".repeat(40)] {
+            assert!(!wire.contains(leak), "mask_localized_text leaked invalid value {leak:?} in {wire}");
+        }
+        assert!(wire.contains("2020-01-01T10:00:00Z"), "valid timestamp must survive: {wire}");
+        assert!(wire.contains("12.345"), "valid digits must survive: {wire}");
+    }
 }
