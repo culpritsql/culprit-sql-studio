@@ -165,7 +165,8 @@ async fn original_native_member_and_request_bind_all_owner_roles_through_one_fro
             row.as_ref().clone()
         })
         .collect::<Vec<_>>();
-    let edges = ActivityEvidence::blocking_observations(&observations).unwrap();
+    let edges =
+        ActivityEvidence::blocking_observations_for_engine(&observations, &culprit_core::engine_ids::POSTGRES).unwrap();
     assert_eq!(edges.len(), 2);
     assert!(edges.iter().any(|edge| matches!(
         edge.owner,

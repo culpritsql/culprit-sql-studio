@@ -29,7 +29,7 @@ impl TransactionActor for ActivityObservation {
             _ => return None,
         };
         (self.is_valid()
-            && self.has_session_generation_authority()
+            && self.has_session_generation_authority_for_profile(crate::engines::native_policy::postgres())
             && matches!(self.scope, ActivityScopeBasis::SessionDatabase | ActivityScopeBasis::RequestDatabase))
         .then_some(ActorWitness {
             key: &self.key,

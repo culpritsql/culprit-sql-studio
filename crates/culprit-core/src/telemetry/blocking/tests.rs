@@ -129,7 +129,7 @@ fn qualified_native_frame_preserves_every_owner_and_unresolved_prepared_transact
     let (source, result, rows) = fixture(true);
     let frame = ActivityFrameEvidence::new(&source, &borrowed(&rows), true).unwrap();
     assert!(result.accepts_frame(&frame));
-    let edges = ActivityEvidence::blocking_observations(&rows).unwrap();
+    let edges = ActivityEvidence::blocking_observations_for_engine(&rows, &source.target.engine()).unwrap();
     assert_eq!(edges.len(), 2);
     assert!(edges.iter().any(|edge| edge.owner_observed));
     assert!(edges.iter().any(|edge| !edge.owner_observed && matches!(&edge.owner, ActivityWaitOwner::Transaction { native_id, owner: TransactionWaitOwner::Prepared } if native_id == "0")));
@@ -252,7 +252,10 @@ fn final_request_disappearance_preserves_the_observed_frame_without_claiming_inc
         let frame = ActivityFrameEvidence::new(&source, &borrowed(&rows), true).unwrap();
         assert!(result.accepts_frame(&frame));
         assert_eq!(result.membership, FocusedRequestMembership::Observed);
-        assert_eq!(ActivityEvidence::blocking_observations(&rows).unwrap().len(), 2);
+        assert_eq!(
+            ActivityEvidence::blocking_observations_for_engine(&rows, &source.target.engine()).unwrap().len(),
+            2
+        );
     }
 }
 
@@ -560,7 +563,7 @@ fn a_same_session_relationship_keeps_both_requests_but_never_selects_an_owner_re
     let result = result.as_ref().clone();
     let frame = ActivityFrameEvidence::new(&source, &borrowed(&rows), true).unwrap();
     assert!(result.accepts_frame(&frame));
-    let relationships = ActivityEvidence::blocking_observations(&rows).unwrap();
+    let relationships = ActivityEvidence::blocking_observations_for_engine(&rows, &source.target.engine()).unwrap();
     assert_eq!(relationships.len(), 1);
     assert!(relationships[0].reports_waiter_session_id());
     assert!(relationships[0].owner_observed);
