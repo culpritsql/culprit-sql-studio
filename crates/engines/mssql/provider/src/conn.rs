@@ -965,4 +965,50 @@ mod tests {
         assert!(serialized.contains("ColumnEncryptionSetting"), "{serialized}");
         assert!(!serialized.contains("CANARY_MS_CE"), "{serialized}");
     }
+
+    #[test]
+    fn redirect_refusals_and_cross_cloud_suffix_checks_fail_closed_without_leaking_host() {
+        // Cross-sovereign-cloud and lookalike Azure suffixes must be refused.
+        for (origin, target) in [
+            ("shop.database.windows.net:1433", "worker.database.usgovcloudapi.net"),
+            ("shop.database.windows.net:1433", "worker.database.chinacloudapi.cn"),
+            ("shop.database.windows.net:1433", "worker.sql.azuresynapse.net"),
+            ("shop.database.windows.net:1433", "worker.datawarehouse.fabric.microsoft.com"),
+            ("shop.database.usgovcloudapi.net:1433", "worker.database.windows.net"),
+            ("shop.database.windows.net:1433", "database.windows.net.evil.example"),
+            ("shop.database.windows.net:1433", "evildatabase.windows.net"),
+            ("shop.database.windows.net:1433", ".database.windows.net"),
+            ("shop.database.windows.net:1433", "database.windows.net"),
+            ("shop.database.windows.net:1433", "shop..database.windows.net"),
+            ("shop.database.windows.net:1433", "shop.database.windows.net.."),
+        ] {
+            assert!(
+                !redirect_allowed(origin, target, standalone_owner()),
+                "must refuse redirect {origin} -> {target}"
+            );
+        }
+
+        // Server-supplied host text must not appear anywhere on redirect refusal or second-hop errors.
+        const CANARY_HOST: &str = "canary-redirect-host.evil.example";
+        let refused = redirect_refused(CANARY_HOST);
+        assert!(!refused.message.contains(CANARY_HOST), "{refused:?}");
+        assert!(!format!("{refused:?}").contains(CANARY_HOST), "{refused:?}");
+        assert!(!serde_json::to_string(&refused).unwrap().contains(CANARY_HOST));
+        assert!(
+            culprit_model::error::local_operation_error_detail(&refused)
+                .is_none_or(|detail| !detail.contains(CANARY_HOST)),
+            "redirect_refused leaked server host into native detail"
+        );
+
+        let second_hop = map_error(tiberius::error::Error::Routing { host: CANARY_HOST.into(), port: 11001 });
+        assert_eq!(second_hop.code, ErrorCode::ConnectionFailed);
+        assert!(!second_hop.message.contains(CANARY_HOST), "{second_hop:?}");
+        assert!(!format!("{second_hop:?}").contains(CANARY_HOST), "{second_hop:?}");
+        assert!(!serde_json::to_string(&second_hop).unwrap().contains(CANARY_HOST));
+        assert!(
+            culprit_model::error::local_operation_error_detail(&second_hop)
+                .is_none_or(|detail| !detail.contains(CANARY_HOST)),
+            "second-hop error leaked server host into native detail"
+        );
+    }
 }

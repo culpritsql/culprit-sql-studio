@@ -1019,3 +1019,160 @@ async fn refusal_paths_never_materialize_certs_invoke_ssh_factory_or_clean_passw
         assert_eq!(token_calls.load(Ordering::SeqCst), 0, "{label}: refusal must not mint tokens");
     }
 }
+
+#[tokio::test]
+async fn ssh_route_endpoint_enforces_configured_destination_engine_redirect_policy_and_forbidden_addresses() {
+    fn assert_no_host_leak(error: &Error, host: &str) {
+        assert!(!error.message.contains(host), "message leaked {host}: {error:?}");
+        assert!(error.hint.as_deref().is_none_or(|h| !h.contains(host)), "hint leaked {host}: {error:?}");
+        assert!(!format!("{error:?}").contains(host), "debug leaked {host}: {error:?}");
+        assert!(!serde_json::to_string(error).unwrap().contains(host), "json leaked {host}: {error:?}");
+        assert!(
+            culprit_core::error::local_operation_error_detail(error).is_none_or(|d| !d.contains(host)),
+            "native detail leaked {host}: {error:?}"
+        );
+    }
+
+    let manager = manager("echo", None);
+
+    // 1. PostgreSQL has no redirect policy: only the exact configured host + port is admitted.
+    let mut pg = spec();
+    attach_fixture(&manager, &mut pg).unwrap();
+    let pg_route = pg.transport.as_ref().unwrap();
+    assert!(pg_route.endpoint("shop.internal.example", 5432).await.is_ok());
+    for (host, port) in [
+        ("shop.internal.example", 5433),
+        ("other.internal.example", 5432),
+        ("worker-0.database.windows.net", 11001),
+        ("169.254.169.254", 80),
+        ("127.0.0.1", 5432),
+    ] {
+        let err = pg_route.endpoint(host, port).await.err().unwrap_or_else(|| {
+            panic!("postgres SSH route must refuse forwarding to {host}:{port}")
+        });
+        assert_no_host_leak(&err, host);
+    }
+
+    // 2. User-configured loopback destination behind a bastion remains allowed on its exact port,
+    //    but forwarding elsewhere is still refused.
+    let mut local_behind_bastion = ConnectionSpec {
+        engine: Some(engine_ids::POSTGRES),
+        host: "127.0.0.1".into(),
+        port: Some(5432),
+        ssh: Some(ssh("prod-bastion")),
+        ..Default::default()
+    };
+    attach_fixture(&manager, &mut local_behind_bastion).unwrap();
+    let local_route = local_behind_bastion.transport.as_ref().unwrap();
+    assert!(local_route.endpoint("127.0.0.1", 5432).await.is_ok());
+    let err = local_route.endpoint("127.0.0.1", 5433).await.err().expect("different port must be refused");
+    assert_no_host_leak(&err, "127.0.0.1");
+    let err = local_route.endpoint("169.254.169.254", 80).await.err().expect("IMDS must be refused");
+    assert_no_host_leak(&err, "169.254.169.254");
+
+    // 3. Azure SQL (MSSQL cloud origin): same declared cloud suffix is admitted; cross-cloud, lookalikes,
+    //    external hosts, forbidden addresses, and port 0 are refused (even with ReadOnly intent).
+    let mut azure = ConnectionSpec {
+        engine: Some(engine_ids::MSSQL),
+        host: "shop.database.windows.net".into(),
+        ssh: Some(ssh("prod-bastion")),
+        ..Default::default()
+    };
+    azure.options.insert("applicationIntent".into(), "ReadOnly".into());
+    attach_fixture(&manager, &mut azure).unwrap();
+    let azure_route = azure.transport.as_ref().unwrap();
+    assert!(azure_route.endpoint("shop.database.windows.net", 1433).await.is_ok());
+    assert!(azure_route.endpoint("tr5.westeurope1-a.worker.database.windows.net", 11001).await.is_ok());
+    for (host, port) in [
+        ("worker.database.usgovcloudapi.net", 11001),
+        ("worker.database.chinacloudapi.cn", 11001),
+        ("worker.sql.azuresynapse.net", 11001),
+        ("database.windows.net.evil.example", 11001),
+        ("evildatabase.windows.net", 11001),
+        (".database.windows.net", 11001),
+        ("shop..database.windows.net", 11001),
+        ("attacker.example", 1433),
+        ("169.254.169.254", 80),
+        ("worker.database.windows.net", 0),
+    ] {
+        let err = azure_route.endpoint(host, port).await.err().unwrap_or_else(|| {
+            panic!("Azure SQL SSH route must refuse forwarding to {host}:{port}")
+        });
+        assert_no_host_leak(&err, host);
+    }
+
+    // 4. On-prem SQL Server without ReadOnly intent refuses every redirect target.
+    let mut onprem_rw = ConnectionSpec {
+        engine: Some(engine_ids::MSSQL),
+        host: "sql01.corp.local".into(),
+        port: Some(1433),
+        ssh: Some(ssh("prod-bastion")),
+        ..Default::default()
+    };
+    attach_fixture(&manager, &mut onprem_rw).unwrap();
+    let onprem_rw_route = onprem_rw.transport.as_ref().unwrap();
+    assert!(onprem_rw_route.endpoint("sql01.corp.local", 1433).await.is_ok());
+    for (host, port) in [("sql02.corp.local", 1433), ("169.254.169.254", 80), ("sql01.corp.local", 1434)] {
+        let err = onprem_rw_route.endpoint(host, port).await.err().unwrap_or_else(|| {
+            panic!("non-ReadOnly MSSQL SSH route must refuse redirect to {host}:{port}")
+        });
+        assert_no_host_leak(&err, host);
+    }
+
+    // 5. On-prem SQL Server WITH ReadOnly intent admits a normal secondary host,
+    //    does NOT share a route with the non-ReadOnly connection, and STILL refuses
+    //    every loopback, link-local, unspecified, IPv4-mapped IPv6, localhost, and port-0 target.
+    let mut onprem_ro = ConnectionSpec {
+        engine: Some(engine_ids::MSSQL),
+        host: "sql01.corp.local".into(),
+        port: Some(1433),
+        ssh: Some(ssh("prod-bastion")),
+        ..Default::default()
+    };
+    onprem_ro.options.insert("applicationIntent".into(), "ReadOnly".into());
+    attach_fixture(&manager, &mut onprem_ro).unwrap();
+    let onprem_ro_route = onprem_ro.transport.as_ref().unwrap();
+    assert!(!Arc::ptr_eq(onprem_rw_route, onprem_ro_route), "ReadOnly route must not be shared with ReadWrite");
+    assert!(onprem_ro_route.endpoint("sql01.corp.local", 1433).await.is_ok());
+    assert!(onprem_ro_route.endpoint("sql02.corp.local", 1433).await.is_ok());
+    assert!(onprem_rw_route.endpoint("sql02.corp.local", 1433).await.is_err());
+
+    for (host, port) in [
+        ("169.254.169.254", 80),
+        ("169.254.0.1", 1433),
+        ("127.0.0.1", 1433),
+        ("127.0.0.2", 22),
+        ("0.0.0.0", 1433),
+        ("::1", 1433),
+        ("[::1]", 1433),
+        ("fe80::1", 1433),
+        ("[fe80::1]", 1433),
+        ("febf::1", 1433),
+        ("::", 1433),
+        ("[::]", 1433),
+        ("::ffff:127.0.0.1", 1433),
+        ("[::ffff:127.0.0.1]", 1433),
+        ("::ffff:169.254.169.254", 80),
+        ("[::ffff:169.254.169.254]", 80),
+        ("::ffff:0.0.0.0", 1433),
+        ("[::ffff:0.0.0.0]", 1433),
+        ("::ffff:7f00:1", 1433),
+        ("::ffff:a9fe:a9fe", 80),
+        ("::ffff:0:0", 1433),
+        ("localhost", 1433),
+        ("LOCALHOST", 1433),
+        ("localhost.", 1433),
+        ("sub.localhost", 1433),
+        ("sub.localhost.", 1433),
+        ("127.1", 1433),
+        ("2130706433", 1433),
+        ("0x7f000001", 1433),
+        ("0177.0.0.1", 1433),
+        ("sql02.corp.local", 0),
+    ] {
+        let err = onprem_ro_route.endpoint(host, port).await.err().unwrap_or_else(|| {
+            panic!("ReadOnly MSSQL SSH route must refuse forbidden redirect target {host}:{port}")
+        });
+        assert_no_host_leak(&err, host);
+    }
+}
