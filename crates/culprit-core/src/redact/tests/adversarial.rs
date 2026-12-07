@@ -449,3 +449,154 @@ fn untrusted_sql_utf8_nul_deep_nesting_size_cap_and_missing_literal_families_fai
         );
     }
 }
+
+#[test]
+fn explain_text_and_json_redaction_closes_all_five_round36_leaks_and_enforces_bounds() {
+    let roster = culprit_portable_roster::builtin_roster();
+
+    for owner in roster.engines() {
+        let id = owner.id();
+        let grammar = owner.grammar();
+        let policy = owner.plan_policy();
+
+        // 1. Multi-line quotes and block comments carry scanner state across lines; unclosed quotes mask to EOF.
+        let mut multiline_cases: Vec<(&str, &str)> = vec![
+            ("Filter: (col = 'line1\nCANARY_ML_SINGLE')", "CANARY_ML_SINGLE"),
+            ("Filter: (col = 'line1\nCANARY_ML_UNCLOSED", "CANARY_ML_UNCLOSED"),
+            ("Filter: (col = /* line1\nCANARY_ML_COMMENT */ 1)", "CANARY_ML_COMMENT"),
+            ("Filter: (col = /* line1\nCANARY_ML_COMMENT_UNCLOSED", "CANARY_ML_COMMENT_UNCLOSED"),
+        ];
+        if grammar.dollar_quote != culprit_model::dialect::DollarQuote::Disabled {
+            multiline_cases.push(("Filter: (col = $$line1\nCANARY_ML_DOLLAR$$)", "CANARY_ML_DOLLAR"));
+            multiline_cases.push(("Filter: (col = $$line1\nCANARY_ML_DOLLAR_OPEN", "CANARY_ML_DOLLAR_OPEN"));
+        }
+        for (plan, canary) in multiline_cases {
+            for (label, once, twice) in [
+                (
+                    "redact_text_plan",
+                    culprit_model::plan::redact_text_plan(plan, grammar),
+                    culprit_model::plan::redact_text_plan(
+                        &culprit_model::plan::redact_text_plan(plan, grammar),
+                        grammar,
+                    ),
+                ),
+                (
+                    "redact_native_in",
+                    crate::redact::redact_native_in(plan, policy),
+                    crate::redact::redact_native_in(&crate::redact::redact_native_in(plan, policy), policy),
+                ),
+            ] {
+                assert!(!once.contains(canary), "{id:?} {label} leaked {canary} in {once:?} (from {plan:?})");
+                assert_eq!(once, twice, "{id:?} {label} must be idempotent for {plan:?}");
+            }
+        }
+
+        // 2. Trailing figures accept only exact metric keys, strict numeric/range syntax, and ASCII space separators.
+        for (plan, canary) in [
+            ("Seq Scan on orders (cost=0.00..1.00\tssn=123-45-6789 secret=987654321token)", "123-45-6789"),
+            ("Seq Scan on orders (cost=0.00..1.00\tssn=123-45-6789 secret=987654321token)", "987654321"),
+            ("Seq Scan on orders (cost=0.00..1.00 secret=987654321token)", "987654321"),
+            ("Seq Scan on orders (cost=0.00..1.00\trows=987654321)", "987654321"),
+            ("Seq Scan on orders (cost=123-45-6789 rows=1)", "123-45-6789"),
+        ] {
+            let direct = culprit_model::plan::redact_text_plan(plan, grammar);
+            assert!(!direct.contains(canary), "{id:?} redact_text_plan leaked {canary} in {direct:?}");
+            assert_eq!(culprit_model::plan::redact_text_plan(&direct, grammar), direct);
+            let native = crate::redact::redact_native_in(plan, policy);
+            assert!(!native.contains(canary), "{id:?} redact_native_in leaked {canary} in {native:?}");
+            assert_eq!(crate::redact::redact_native_in(&native, policy), native);
+        }
+
+        // 3. MEASURES lines enforce strict per-measure value grammars.
+        for (plan, canary) in [
+            ("Options: user_token=SECRET987654321", "SECRET987654321"),
+            ("Options: user_token=SECRET987654321", "user_token"),
+            ("Sort Method: quicksort SECRET_CANARY 987654321", "SECRET_CANARY"),
+            ("Sort Method: quicksort SECRET_CANARY 987654321", "987654321"),
+            ("Buffers: shared hit=1 SECRET_CANARY", "SECRET_CANARY"),
+            ("Planning Time: 0.2 ms SECRET_CANARY", "SECRET_CANARY"),
+        ] {
+            let direct = culprit_model::plan::redact_text_plan(plan, grammar);
+            assert!(!direct.contains(canary), "{id:?} redact_text_plan leaked {canary} in {direct:?}");
+            assert_eq!(culprit_model::plan::redact_text_plan(&direct, grammar), direct);
+            let native = crate::redact::redact_native_in(plan, policy);
+            assert!(!native.contains(canary), "{id:?} redact_native_in leaked {canary} in {native:?}");
+            assert_eq!(crate::redact::redact_native_in(&native, policy), native);
+        }
+
+        // 4. Unlisted Key: labels on continuation lines are withheld.
+        for (plan, canary) in [
+            ("  CANARY_SECRET: continuation", "CANARY_SECRET"),
+            ("  CANARY_SECRET: continuation", "continuation"),
+            ("  user_token: SECRET_VAL", "user_token"),
+            ("  user_token: SECRET_VAL", "SECRET_VAL"),
+        ] {
+            let direct = culprit_model::plan::redact_text_plan(plan, grammar);
+            assert!(!direct.contains(canary), "{id:?} redact_text_plan leaked {canary} in {direct:?}");
+            assert_eq!(culprit_model::plan::redact_text_plan(&direct, grammar), direct);
+            let native = crate::redact::redact_native_in(plan, policy);
+            assert!(!native.contains(canary), "{id:?} redact_native_in leaked {canary} in {native:?}");
+            assert_eq!(crate::redact::redact_native_in(&native, policy), native);
+        }
+
+        // 5. EXPLAIN JSON numbers and numeric/unit strings survive only under declared metric keys.
+        let json_num = r#"{"value": 987654321, "Plan": {"Node Type": "Seq Scan", "Plan Rows": 100}}"#;
+        let json_filter =
+            r#"{"Filter": "987654321", "Secret": "8kB", "query_block": {"cost_info": {"query_cost": "1.25"}}}"#;
+        let json_params = r#"{"Parameters": [987654321, "8kB", "SECRET_CANARY"]}"#;
+        for (raw, canaries) in [
+            (json_num, &["987654321"][..]),
+            (json_filter, &["987654321", "8kB"][..]),
+            (json_params, &["987654321", "8kB", "SECRET_CANARY"][..]),
+        ] {
+            let direct = culprit_model::plan::redact_json_plan(raw, grammar).expect("valid JSON");
+            let native = crate::redact::redact_native_in(raw, policy);
+            for canary in canaries {
+                assert!(!direct.contains(canary), "{id:?} redact_json_plan leaked {canary} in {direct:?}");
+                assert!(!native.contains(canary), "{id:?} redact_native_in leaked {canary} in {native:?}");
+            }
+            assert_eq!(culprit_model::plan::redact_json_plan(&direct, grammar).as_deref(), Some(direct.as_str()));
+            assert_eq!(crate::redact::redact_native_in(&native, policy), native);
+        }
+
+        // 6. Resource caps: oversized inputs fail closed; deep JSON fails closed; linear output bound holds.
+        let deep_json = format!("{}{}", "[".repeat(600), "]".repeat(600));
+        assert_eq!(
+            culprit_model::plan::redact_json_plan(&deep_json, grammar),
+            None,
+            "{id:?} deep JSON must fail closed"
+        );
+        let repeated = "  Filter: (col = 'CANARY_LINEAR')\n".repeat(4_096);
+        let masked = crate::redact::redact_native_in(&repeated, policy);
+        assert!(!masked.contains("CANARY_LINEAR"), "{id:?} linear plan leaked canary");
+        assert!(masked.len() <= repeated.len() + 64, "{id:?} linear plan grew unexpectedly: {}", masked.len());
+    }
+
+    // Valid engine-declared measures and metric keys still survive cleanly.
+    let pg_policy = roster.require(&crate::engine_ids::POSTGRES).unwrap().plan_policy();
+    let pg_measures = "Planning Time: 0.2 ms\nExecution Time: 12.5 ms\nBuffers: shared hit=10 read=2, temp written=5\nSort Method: quicksort  Memory: 25kB\nOptions: Inlining false, Optimization false, Expressions true, Deforming true\nHeap Blocks: exact=42 lossy=3\nRows Removed by Filter: 12";
+    assert_eq!(crate::redact::redact_native_in(pg_measures, pg_policy), pg_measures);
+    let pg_json = crate::redact::redact_native_in(
+        r#"{"value": 987654321, "Plan": {"Node Type": "Seq Scan", "Plan Rows": 100}}"#,
+        pg_policy,
+    );
+    assert!(!pg_json.contains("987654321"), "{pg_json}");
+    assert!(pg_json.contains("\"Plan Rows\": 100"), "{pg_json}");
+
+    let mysql_policy = roster.require(&crate::engine_ids::MYSQL).unwrap().plan_policy();
+    let mysql_json = crate::redact::redact_native_in(
+        r#"{"Filter": "987654321", "Secret": "8kB", "query_block": {"cost_info": {"query_cost": "1.25"}}}"#,
+        mysql_policy,
+    );
+    assert!(!mysql_json.contains("987654321") && !mysql_json.contains("8kB"), "{mysql_json}");
+    assert!(mysql_json.contains("\"query_cost\": \"1.25\""), "{mysql_json}");
+
+    let oversize_text = "x".repeat(culprit_model::plan::MAX_PLAN_BYTES + 1);
+    assert_eq!(crate::redact::redact_native_in(&oversize_text, pg_policy), "…");
+    let mut oversize_json = String::with_capacity(culprit_model::plan::MAX_PLAN_BYTES + 2);
+    oversize_json.push('{');
+    oversize_json.push_str(&" ".repeat(culprit_model::plan::MAX_PLAN_BYTES));
+    oversize_json.push('}');
+    assert_eq!(culprit_model::plan::redact_json_plan(&oversize_json, pg_policy.grammar()), None);
+    assert_eq!(crate::redact::redact_native_in(&oversize_json, pg_policy), "…");
+}
