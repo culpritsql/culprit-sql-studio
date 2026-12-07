@@ -74,16 +74,20 @@ pub const JSON_ENUMS: &[(&str, &[&str])] =
 
 pub const PROP_KEYS: &[(&str, u8)] = &[
     ("Bytes", c::PROP_METRIC),
+    ("Columns changed since capture", c::PROP_EXPR),
     ("ElapsedMs", c::PROP_METRIC),
     ("Filter", c::PROP_EXPR),
+    ("Indexes on the table (catalog)", c::PROP_EXPR),
     ("Initial Granules", c::PROP_METRIC),
     ("Initial Parts", c::PROP_METRIC),
+    ("LIMIT rows (sample)", c::PROP_METRIC),
     ("LastRunAt", c::PROP_TIMESTAMP),
     ("LimitRows", c::PROP_METRIC),
     ("Rows", c::PROP_METRIC),
     ("Selected Granules", c::PROP_METRIC),
     ("Selected Parts", c::PROP_METRIC),
     ("Table Missing", c::PROP_IDENT),
+    ("Table not in the catalog", c::PROP_IDENT),
 ];
 
 pub const PROP_ENUMS: &[(&str, &[&str])] = &[("Index Kind", &["minmax", "primary", "set", "skip"])];

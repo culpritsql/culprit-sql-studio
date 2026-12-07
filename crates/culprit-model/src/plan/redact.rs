@@ -50,6 +50,7 @@ pub mod plan_redaction_codes {
     pub const PROP_SIGNED_INT: u8 = 7;
     pub const PROP_HEX_HASH: u8 = 8;
     pub const PROP_VERSION: u8 = 9;
+    pub const PROP_JSON: u8 = 10;
 }
 
 use plan_redaction_codes as codes;
@@ -215,15 +216,21 @@ pub fn redact_json_plan_for_policy(raw: &str, policy: &PlanPolicy) -> Option<Str
 
 /// Mask literal text in a valid JSON plan using an explicit [`PlanProfile`] and [`GrammarProfile`].
 pub fn redact_json_plan_for_profile(raw: &str, plan: &PlanProfile, grammar: &GrammarProfile) -> Option<String> {
-    redact_json_plan_with(raw, grammar, &PlanVocab::from_profile(plan))
+    redact_json_plan_with(raw, grammar, &PlanVocab::from_profile(plan), true)
+}
+
+/// Mask literal text in a compact JSON display property (such as PostgreSQL `JIT` or `Triggers`)
+/// using an explicit [`PlanProfile`] and [`GrammarProfile`].
+pub fn redact_json_prop_for_profile(raw: &str, plan: &PlanProfile, grammar: &GrammarProfile) -> Option<String> {
+    redact_json_plan_with(raw, grammar, &PlanVocab::from_profile(plan), false)
 }
 
 /// Mask literal text in a valid JSON plan using the minimal portable default vocabulary.
 pub fn redact_json_plan(raw: &str, grammar: &GrammarProfile) -> Option<String> {
-    redact_json_plan_with(raw, grammar, &PlanVocab::portable_default())
+    redact_json_plan_with(raw, grammar, &PlanVocab::portable_default(), true)
 }
 
-fn redact_json_plan_with(raw: &str, grammar: &GrammarProfile, vocab: &PlanVocab<'_>) -> Option<String> {
+fn redact_json_plan_with(raw: &str, grammar: &GrammarProfile, vocab: &PlanVocab<'_>, pretty: bool) -> Option<String> {
     if raw.len() > super::MAX_PLAN_BYTES {
         return None;
     }
@@ -236,7 +243,192 @@ fn redact_json_plan_with(raw: &str, grammar: &GrammarProfile, vocab: &PlanVocab<
     }
     let mut value: serde_json::Value = serde_json::from_str(trimmed).ok()?;
     redact_json_root(&mut value, grammar, vocab, 0);
-    serde_json::to_string_pretty(&value).ok()
+    if pretty { serde_json::to_string_pretty(&value).ok() } else { serde_json::to_string(&value).ok() }
+}
+
+/// Redact a plan expression while preserving standalone `SubPlan <1..=65535>` references identified
+/// by the canonical SQL scanner outside string literals and comments, in strictly linear time.
+pub fn redact_plan_expression_for_grammar(text: &str, grammar: &GrammarProfile) -> String {
+    if text.len() > super::MAX_PLAN_BYTES {
+        return "…".into();
+    }
+    let double_quote = crate::sql::redact::double_quote_for(grammar, false);
+    let modes = crate::sql::redact::redact_backslash_modes(grammar);
+    let Some(first_bs) = modes[0] else {
+        return redact_sql_for_grammar(text, grammar);
+    };
+    let mut spans = scan_subplan_refs(text, grammar, SqlMode { backslash: first_bs, double_quote });
+    if let Some(alt_bs) = modes[1]
+        && !spans.is_empty()
+    {
+        let second = scan_subplan_refs(text, grammar, SqlMode { backslash: alt_bs, double_quote });
+        spans.retain(|span| second.contains(span));
+    }
+    if spans.is_empty() {
+        return redact_sql_for_grammar(text, grammar);
+    }
+    let prefix = unique_subplan_sentinel(text);
+    let mut mapped = String::with_capacity(text.len() + spans.len() * (prefix.len() + 8));
+    let mut cursor = 0usize;
+    let mut originals = Vec::with_capacity(spans.len());
+    for (idx, &(start, end)) in spans.iter().enumerate() {
+        mapped.push_str(&text[cursor..start]);
+        mapped.push_str(&prefix);
+        mapped.push_str(&idx.to_string());
+        mapped.push_str("END");
+        originals.push(&text[start..end]);
+        cursor = end;
+    }
+    mapped.push_str(&text[cursor..]);
+    let masked = redact_sql_for_grammar(&mapped, grammar);
+    let mut out = String::with_capacity(masked.len());
+    let mut pos = 0usize;
+    let mut expected_idx = 0usize;
+    while let Some(rel) = masked[pos..].find(&prefix) {
+        let hit = pos + rel;
+        out.push_str(&masked[pos..hit]);
+        let after_prefix = hit + prefix.len();
+        let Some(end_rel) = masked[after_prefix..].find("END") else {
+            return redact_sql_for_grammar(text, grammar);
+        };
+        let digits = &masked[after_prefix..after_prefix + end_rel];
+        let Ok(idx) = digits.parse::<usize>() else {
+            return redact_sql_for_grammar(text, grammar);
+        };
+        if idx != expected_idx || idx >= originals.len() {
+            return redact_sql_for_grammar(text, grammar);
+        }
+        out.push_str(originals[idx]);
+        expected_idx += 1;
+        pos = after_prefix + end_rel + 3;
+    }
+    if expected_idx != originals.len() {
+        return redact_sql_for_grammar(text, grammar);
+    }
+    out.push_str(&masked[pos..]);
+    out
+}
+
+fn scan_subplan_refs(text: &str, grammar: &GrammarProfile, mode: SqlMode) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut pending_word: Option<(usize, usize)> = None;
+    scan_spanned(text, ScanOptions::for_redact_mode(grammar, mode), |start, end, span| {
+        match span {
+            RawSpan::Word(word) if word == "SubPlan" => {
+                pending_word = Some((start, end));
+            }
+            RawSpan::Number(_) => {
+                if let Some((word_start, word_end)) = pending_word.take()
+                    && text.get(word_end..start) == Some(" ")
+                    && text[start..end].parse::<u16>().ok().is_some_and(|n| n >= 1)
+                {
+                    out.push((word_start, end));
+                }
+            }
+            _ => {
+                pending_word = None;
+            }
+        }
+        true
+    });
+    out
+}
+
+fn unique_subplan_sentinel(text: &str) -> String {
+    const BASE: &str = "__culprit_subplan";
+    let mut max_run = 0usize;
+    let mut pos = 0usize;
+    while let Some(rel) = text[pos..].find(BASE) {
+        let after = pos + rel + BASE.len();
+        let run = text[after..].bytes().take_while(|&b| b == b'_').count();
+        max_run = max_run.max(run);
+        pos = after + run;
+    }
+    let mut prefix = String::with_capacity(BASE.len() + max_run + 2);
+    prefix.push_str(BASE);
+    for _ in 0..=max_run {
+        prefix.push('_');
+    }
+    prefix
+}
+
+/// Validate a SQL column/parameter type name (e.g. `nvarchar(200)`, `numeric(10, 2)`,
+/// `timestamp with time zone`, `integer[]`) via the canonical scanner. Rejects strings, comments,
+/// statements, and arbitrary expressions.
+pub fn sanitize_sql_type_name(text: &str, grammar: &GrammarProfile, strip_schema: bool) -> Option<String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() || trimmed.len() > 256 || trimmed.chars().any(char::is_control) {
+        return None;
+    }
+    let double_quote = crate::sql::redact::double_quote_for(grammar, false);
+    let modes = crate::sql::redact::redact_backslash_modes(grammar);
+    let first_mode = SqlMode { backslash: modes[0]?, double_quote };
+    let first = scan_sql_type_tokens(trimmed, grammar, first_mode)?;
+    if let Some(alt_bs) = modes[1] {
+        let second = scan_sql_type_tokens(trimmed, grammar, SqlMode { backslash: alt_bs, double_quote })?;
+        if first != second {
+            return None;
+        }
+    }
+    if strip_schema {
+        if let Some(dot) = first.last_dot_outside_parens {
+            return Some(trimmed[dot + 1..].trim().to_owned());
+        }
+    }
+    Some(trimmed.to_owned())
+}
+
+#[derive(PartialEq, Eq)]
+struct SqlTypeScan {
+    tokens: usize,
+    last_dot_outside_parens: Option<usize>,
+}
+
+fn scan_sql_type_tokens(text: &str, grammar: &GrammarProfile, mode: SqlMode) -> Option<SqlTypeScan> {
+    let mut valid = true;
+    let mut tokens = 0usize;
+    let mut paren_depth = 0usize;
+    let mut bracket_depth = 0usize;
+    let mut last_dot_outside_parens = None;
+    let mut saw_word = false;
+
+    scan_spanned(text, ScanOptions::for_redact_mode(grammar, mode), |start, end, span| {
+        tokens += 1;
+        if tokens > 32 {
+            valid = false;
+            return false;
+        }
+        match span {
+            RawSpan::Word(_) | RawSpan::QuotedIdentifier { closed: true, .. } => {
+                saw_word = true;
+            }
+            RawSpan::Number(_) if paren_depth > 0 => {
+                if text[start..end].parse::<u32>().ok().is_none_or(|n| n > 65535) {
+                    valid = false;
+                    return false;
+                }
+            }
+            RawSpan::Punct("(") => paren_depth += 1,
+            RawSpan::Punct(")") if paren_depth > 0 => paren_depth -= 1,
+            RawSpan::Punct("[") => bracket_depth += 1,
+            RawSpan::Punct("]") if bracket_depth > 0 => bracket_depth -= 1,
+            RawSpan::Punct(",") if paren_depth > 0 => {}
+            RawSpan::Punct(".") if paren_depth == 0 => {
+                last_dot_outside_parens = Some(start);
+            }
+            _ => {
+                valid = false;
+                return false;
+            }
+        }
+        true
+    });
+
+    if valid && saw_word && paren_depth == 0 && bracket_depth == 0 {
+        Some(SqlTypeScan { tokens, last_dot_outside_parens })
+    } else {
+        None
+    }
 }
 
 /// Redact an EXPLAIN text plan using the engine's declared plan vocabulary.
@@ -289,9 +481,9 @@ pub fn sanitize_scanner_identifier(
             return None;
         }
     }
-    if strip_third_part && first.len() == 3 {
-        let second_start = first[1].0;
-        Some(text[second_start..].to_owned())
+    if strip_third_part && first.len() >= 3 {
+        let keep_from = first[first.len() - 2].0;
+        Some(text[keep_from..].to_owned())
     } else {
         Some(text.to_owned())
     }
@@ -313,29 +505,52 @@ fn scan_identifier_parts(
     let mut expect_ident = true;
     let mut pending_hashes = 0usize;
     let mut pending_hash_start = 0usize;
+    let mut pending_digit_prefix: Option<(usize, usize)> = None;
     let mut valid = true;
     let allows_temp_hash = grammar.hash_line_comment == HashLineComment::Disabled;
 
     scan_spanned(text, ScanOptions::for_redact_mode(grammar, mode), |start, end, span| {
         if expect_ident {
             match span {
-                RawSpan::Punct("#") if allows_temp_hash && pending_hashes < 2 => {
+                RawSpan::Punct("#") if allows_temp_hash && pending_hashes < 2 && pending_digit_prefix.is_none() => {
                     if pending_hashes == 0 {
                         pending_hash_start = start;
                     }
                     pending_hashes += 1;
                 }
+                RawSpan::Number(num)
+                    if pending_hashes == 0
+                        && pending_digit_prefix.is_none()
+                        && num.ends_with('_')
+                        && num.bytes().all(|b| b.is_ascii_digit() || b == b'_') =>
+                {
+                    pending_digit_prefix = Some((start, end));
+                }
                 RawSpan::Word(_) => {
-                    let part_start = if pending_hashes > 0 { pending_hash_start } else { start };
-                    pending_hashes = 0;
+                    let part_start = if let Some((prefix_start, prefix_end)) = pending_digit_prefix.take() {
+                        if prefix_end != start {
+                            valid = false;
+                            return false;
+                        }
+                        prefix_start
+                    } else if pending_hashes > 0 {
+                        pending_hashes = 0;
+                        pending_hash_start
+                    } else {
+                        start
+                    };
                     parts.push((part_start, end));
                     expect_ident = false;
                 }
-                RawSpan::QuotedIdentifier { closed: true, .. } if pending_hashes == 0 => {
+                RawSpan::QuotedIdentifier { closed: true, .. }
+                    if pending_hashes == 0 && pending_digit_prefix.is_none() =>
+                {
                     parts.push((start, end));
                     expect_ident = false;
                 }
-                RawSpan::Marker(_) if allow_marker && pending_hashes == 0 && parts.is_empty() => {
+                RawSpan::Marker(_)
+                    if allow_marker && pending_hashes == 0 && pending_digit_prefix.is_none() && parts.is_empty() =>
+                {
                     parts.push((start, end));
                     expect_ident = false;
                 }
@@ -362,7 +577,13 @@ fn scan_identifier_parts(
         true
     });
 
-    if valid && !expect_ident && pending_hashes == 0 && !parts.is_empty() && parts.len() <= max_parts {
+    if valid
+        && !expect_ident
+        && pending_hashes == 0
+        && pending_digit_prefix.is_none()
+        && !parts.is_empty()
+        && parts.len() <= max_parts
+    {
         Some(parts)
     } else {
         None

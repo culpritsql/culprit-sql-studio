@@ -49,13 +49,17 @@ pub const JSON_ENUMS: &[(&str, &[&str])] = &[];
 pub const PROP_KEYS: &[(&str, u8)] = &[
     ("Alias", c::PROP_IDENT),
     ("Automatic Index", c::PROP_EXPR),
+    ("Columns changed since capture", c::PROP_EXPR),
     ("Covering", c::PROP_BOOL),
     ("ElapsedMs", c::PROP_METRIC),
     ("Filter", c::PROP_EXPR),
+    ("Indexes on the table (catalog)", c::PROP_EXPR),
+    ("LIMIT rows (sample)", c::PROP_METRIC),
     ("LastRunAt", c::PROP_TIMESTAMP),
     ("LimitRows", c::PROP_METRIC),
     ("Rows", c::PROP_METRIC),
     ("Table Missing", c::PROP_IDENT),
+    ("Table not in the catalog", c::PROP_IDENT),
 ];
 
 pub const PROP_ENUMS: &[(&str, &[&str])] = &[
@@ -74,8 +78,10 @@ pub const FACT_ENUMS: &[(&str, &[&str])] = &[
 ];
 
 #[cfg(feature = "native-profile")]
-pub const FACT_CATALOG_KEYS: &[(&str, &[CatalogKey<'static>])] =
-    &[("generic_plan_reason", &[culprit_model::catalog_key!("provider.sqlite.plan.without_values")])];
+pub const FACT_CATALOG_KEYS: &[(&str, &[CatalogKey<'static>])] = &[
+    ("Generic Plan", &[culprit_model::catalog_key!("provider.sqlite.plan.without_values")]),
+    ("generic_plan_reason", &[culprit_model::catalog_key!("provider.sqlite.plan.without_values")]),
+];
 
 #[cfg(not(feature = "native-profile"))]
 pub const FACT_CATALOG_KEYS: &[(&str, &[CatalogKey<'static>])] = &[];
