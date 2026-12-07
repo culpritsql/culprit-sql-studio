@@ -10,8 +10,6 @@ pub use portable::session_target;
 
 pub(super) struct Yugabyte;
 
-pub use culprit_yugabyte_knowledge::statements::node_member;
-
 const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
     crate::source_id::TABLES,
     crate::source_id::INDEXES,
@@ -41,9 +39,17 @@ pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnaly
         connection_detail_signals: &[crate::signal_id::SESSION_LENGTH, crate::signal_id::SESSIONS_ABANDONED],
     };
 
+static SQL_LINT_CONTRIBUTION: culprit_checks::sql_lint::SqlLintContribution =
+    culprit_checks::sql_lint::SqlLintContribution {
+        auto_generated_column_keywords: super::postgres::sql_lint::AUTO_GENERATED_COLUMN_KEYWORDS,
+        volatile_default_functions: super::postgres::sql_lint::VOLATILE_DEFAULT_FUNCTIONS,
+        type_aliases: super::postgres::sql_lint::TYPE_ALIASES,
+        ..culprit_checks::sql_lint::SqlLintContribution::EMPTY
+    };
+
 impl NativeEngineSpec for Yugabyte {
     fn sql_lint_contribution(&self) -> &'static culprit_checks::sql_lint::SqlLintContribution {
-        &super::postgres::sql_lint::CONTRIBUTION
+        &SQL_LINT_CONTRIBUTION
     }
 
     fn fix_refreshes_statistics(&self) -> Option<fn(&str, &culprit_model::dialect::GrammarProfile) -> bool> {

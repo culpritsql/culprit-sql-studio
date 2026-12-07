@@ -1611,6 +1611,7 @@ dependencies = [
  "culprit-check-kit",
  "culprit-model",
  "culprit-protocol",
+ "culprit-yugabyte-portable",
  "serde",
  "serde_json",
  "ts-rs",

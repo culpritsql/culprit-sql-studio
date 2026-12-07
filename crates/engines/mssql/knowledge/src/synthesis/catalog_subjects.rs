@@ -1,0 +1,308 @@
+//! Numeric SQL Server object generations and exact local ticks establish catalog agreement;
+//! display names never repair a generation or parent mismatch.
+use std::collections::{BTreeMap, BTreeSet};
+
+use chrono::NaiveDateTime;
+use culprit_mssql_portable::plan::MssqlObjectIdentity;
+
+use crate::catalog::{
+    check_constraints::MssqlCheckConstraint,
+    columns::MssqlColumnDefinition,
+    foreign_keys::MssqlForeignKey,
+    indexes::{MssqlIndexParentKind, MssqlIndexSnapshot},
+    objects::MssqlCatalogObject,
+    partitions::MssqlPartitionBoundary,
+    statistics::MssqlStatisticsSnapshot,
+    tables::MssqlTableSnapshot,
+    triggers::MssqlDmlTrigger,
+};
+
+type ObjectId = (u32, u32);
+
+struct Subject<'a> {
+    identity: &'a MssqlObjectIdentity,
+    schema: &'a str,
+    name: &'a str,
+    modified: Option<&'a str>,
+    native_type: &'a str,
+}
+
+#[derive(PartialEq, Eq)]
+struct Parent<'a> {
+    id: Option<u32>,
+    schema: Option<&'a str>,
+    name: Option<&'a str>,
+}
+
+/// Parse an offset-free SQL Server catalog timestamp (`%Y-%m-%dT%H:%M:%S%.f`).
+pub fn local_timestamp(value: &str) -> Option<NaiveDateTime> {
+    NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f").ok()
+}
+
+/// Cross-dataset coherence tracker for retained SQL Server catalog objects and columns.
+#[derive(Default)]
+pub struct MssqlCatalogSubjects<'a> {
+    objects: BTreeMap<ObjectId, Subject<'a>>,
+    names: BTreeMap<(String, String), ObjectId>,
+    tables: BTreeSet<ObjectId>,
+    columns: BTreeMap<(u32, u32, u32), &'a str>,
+    parents: BTreeMap<ObjectId, Parent<'a>>,
+    databases: BTreeSet<u32>,
+}
+
+impl<'a> MssqlCatalogSubjects<'a> {
+    pub fn observe_table(&mut self, table: &'a MssqlTableSnapshot) -> bool {
+        self.tables.insert((table.identity.database_id, table.identity.object_id))
+            && self.insert(Subject {
+                identity: &table.identity,
+                schema: &table.schema,
+                name: &table.name,
+                modified: Some(&table.modified_without_offset),
+                native_type: "U",
+            })
+    }
+
+    pub fn observe_index(&mut self, index: &'a MssqlIndexSnapshot) -> bool {
+        self.insert(Subject {
+            identity: &index.parent_object,
+            schema: &index.parent_schema,
+            name: &index.parent_name,
+            modified: Some(&index.parent_modified_without_offset),
+            native_type: match index.parent_kind {
+                MssqlIndexParentKind::Table => "U",
+                MssqlIndexParentKind::IndexedView => "V",
+            },
+        })
+    }
+
+    pub fn observe_statistics(&mut self, statistic: &'a MssqlStatisticsSnapshot) -> bool {
+        self.insert(Subject {
+            identity: &statistic.table,
+            schema: &statistic.schema,
+            name: &statistic.table_name,
+            modified: None,
+            native_type: "U",
+        })
+    }
+
+    pub fn observe_column(&mut self, column: &'a MssqlColumnDefinition) -> bool {
+        self.insert(Subject {
+            identity: &column.table,
+            schema: &column.schema,
+            name: &column.table_name,
+            modified: Some(&column.table_modified_without_offset),
+            native_type: "U",
+        }) && self
+            .columns
+            .insert((column.table.database_id, column.table.object_id, column.column_id), &column.name)
+            .is_none()
+    }
+
+    pub fn observe_foreign_key(&mut self, key: &'a MssqlForeignKey) -> bool {
+        self.insert(Subject {
+            identity: &key.identity,
+            schema: &key.schema,
+            name: &key.name,
+            modified: Some(&key.modified_without_offset),
+            native_type: "F",
+        }) && self.insert(Subject {
+            identity: &key.parent,
+            schema: &key.parent_schema,
+            name: &key.parent_table,
+            modified: None,
+            native_type: "U",
+        }) && self.insert(Subject {
+            identity: &key.referenced,
+            schema: &key.referenced_schema,
+            name: &key.referenced_table,
+            modified: None,
+            native_type: "U",
+        })
+    }
+
+    pub fn observe_check_constraint(&mut self, check: &'a MssqlCheckConstraint) -> bool {
+        self.insert(Subject {
+            identity: &check.identity,
+            schema: &check.schema,
+            name: &check.name,
+            modified: Some(&check.modified_without_offset),
+            native_type: "C",
+        }) && self.insert(Subject {
+            identity: &check.parent,
+            schema: &check.parent_schema,
+            name: &check.parent_table,
+            modified: None,
+            native_type: "U",
+        })
+    }
+
+    pub fn observe_trigger(&mut self, trigger: &'a MssqlDmlTrigger) -> bool {
+        self.insert(Subject {
+            identity: &trigger.identity,
+            schema: &trigger.schema,
+            name: &trigger.name,
+            modified: Some(&trigger.modified_without_offset),
+            native_type: &trigger.native_type,
+        }) && self.insert(Subject {
+            identity: &trigger.parent,
+            schema: &trigger.parent_schema,
+            name: &trigger.parent_name,
+            modified: None,
+            native_type: &trigger.parent_type,
+        }) && self.parent(
+            &trigger.identity,
+            Parent {
+                id: Some(trigger.parent.object_id),
+                schema: Some(&trigger.parent_schema),
+                name: Some(&trigger.parent_name),
+            },
+        )
+    }
+
+    pub fn observe_object(&mut self, object: &'a MssqlCatalogObject) -> bool {
+        self.insert(Subject {
+            identity: &object.identity,
+            schema: &object.schema,
+            name: &object.name,
+            modified: Some(&object.modified_without_offset),
+            native_type: &object.native_type,
+        }) && self.parent(
+            &object.identity,
+            Parent {
+                id: object.parent_object_id,
+                schema: object.parent_schema.as_deref(),
+                name: object.parent_name.as_deref(),
+            },
+        )
+    }
+
+    pub fn observe_partition_boundary(&mut self, boundary: &'a MssqlPartitionBoundary) -> bool {
+        self.insert(Subject {
+            identity: &boundary.table,
+            schema: &boundary.schema,
+            name: &boundary.table_name,
+            modified: None,
+            native_type: "U",
+        })
+    }
+
+    pub fn columns_match_index(&self, index: &MssqlIndexSnapshot) -> bool {
+        index.parent_kind == MssqlIndexParentKind::IndexedView
+            || index
+                .columns
+                .iter()
+                .all(|column| self.column(&index.parent_object, column.column_id, Some(&column.name)))
+    }
+
+    pub fn columns_match_foreign_key(&self, key: &MssqlForeignKey) -> bool {
+        key.columns.iter().all(|column| {
+            self.column(&key.parent, column.parent_column_id, Some(&column.parent_column))
+                && self.column(&key.referenced, column.referenced_column_id, Some(&column.referenced_column))
+        })
+    }
+
+    pub fn columns_match_check_constraint(&self, check: &MssqlCheckConstraint) -> bool {
+        check.parent_column_id == 0 || self.column(&check.parent, check.parent_column_id, None)
+    }
+
+    /// Verify single-database membership and (when the Tables dataset is present) that every
+    /// user-table (`"U"`) reference resolves to a recorded table row.
+    pub fn tables_and_database_coherent(&self, have_tables: bool) -> bool {
+        self.databases.len() <= 1
+            && (!have_tables
+                || self.objects.iter().all(|(key, subject)| subject.native_type != "U" || self.tables.contains(key)))
+    }
+
+    fn insert(&mut self, subject: Subject<'a>) -> bool {
+        let identity = subject.identity;
+        let key = (identity.database_id, identity.object_id);
+        self.databases.insert(identity.database_id);
+        let name = (subject.schema.to_ascii_lowercase(), subject.name.to_ascii_lowercase());
+        if self.names.insert(name, key).is_some_and(|known| known != key) {
+            return false;
+        }
+        if let Some(existing) = self.objects.get_mut(&key) {
+            if !same(existing, &subject) {
+                return false;
+            }
+            // A weak parent/statistics reference must never erase a later observed modification witness.
+            if existing.modified.is_none() {
+                existing.modified = subject.modified;
+            }
+            true
+        } else {
+            self.objects.insert(key, subject);
+            true
+        }
+    }
+
+    fn parent(&mut self, identity: &MssqlObjectIdentity, parent: Parent<'a>) -> bool {
+        let key = (identity.database_id, identity.object_id);
+        if let Some(existing) = self.parents.get_mut(&key) {
+            if existing.id != parent.id
+                || existing.schema.zip(parent.schema).is_some_and(|(a, b)| a != b)
+                || existing.name.zip(parent.name).is_some_and(|(a, b)| a != b)
+            {
+                return false;
+            }
+            existing.schema = existing.schema.or(parent.schema);
+            existing.name = existing.name.or(parent.name);
+            true
+        } else {
+            self.parents.insert(key, parent);
+            true
+        }
+    }
+
+    fn column(&self, parent: &MssqlObjectIdentity, id: u32, name: Option<&str>) -> bool {
+        self.columns
+            .get(&(parent.database_id, parent.object_id, id))
+            .is_some_and(|known| name.is_none_or(|name| name == *known))
+    }
+}
+
+fn same(left: &Subject<'_>, right: &Subject<'_>) -> bool {
+    left.native_type == right.native_type
+        && left.schema == right.schema
+        && left.name == right.name
+        && local_timestamp(&left.identity.created_without_offset)
+            .zip(local_timestamp(&right.identity.created_without_offset))
+            .is_some_and(|(a, b)| a == b)
+        && match (left.modified, right.modified) {
+            (Some(a), Some(b)) => local_timestamp(a).zip(local_timestamp(b)).is_some_and(|(a, b)| a == b),
+            _ => true,
+        }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MssqlCatalogSubjects, local_timestamp};
+    use crate::catalog::objects::MssqlCatalogObject;
+    use culprit_mssql_portable::plan::MssqlObjectIdentity;
+
+    #[test]
+    fn parses_local_timestamps_and_rejects_conflicting_object_generations() {
+        assert!(local_timestamp("2026-10-01T12:34:56.123").is_some());
+        assert!(local_timestamp("2026-10-01T12:34:56Z").is_none());
+
+        let first = MssqlCatalogObject {
+            identity: MssqlObjectIdentity {
+                database_id: 5,
+                object_id: 100,
+                created_without_offset: "2026-10-01T10:00:00.000".into(),
+            },
+            schema: "dbo".into(),
+            name: "orders".into(),
+            native_type: "U".into(),
+            modified_without_offset: "2026-10-01T10:00:00.000".into(),
+            parent_object_id: None,
+            parent_schema: None,
+            parent_name: None,
+        };
+        let modified =
+            MssqlCatalogObject { modified_without_offset: "2026-10-01T11:00:00.000".into(), ..first.clone() };
+        let mut subjects = MssqlCatalogSubjects::default();
+        assert!(subjects.observe_object(&first));
+        assert!(!subjects.observe_object(&modified));
+    }
+}

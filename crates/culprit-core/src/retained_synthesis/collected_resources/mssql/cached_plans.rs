@@ -1,8 +1,8 @@
 //! Plan definitions are analyzed inside their authenticated capture, without live metadata or counter joins.
 use super::super::{
     CapturedState, CollectionDescription, DefinitionPayload, DeliveryProblem, EvidenceCapture, EvidenceFamily,
-    NativePlanIdentityExt, NativeRetainedPlan, ObjectDefinitionFact, ObjectDefinitionRecord, PayloadUnavailable,
-    Result, SnapshotDataset, SourceObservation, invalid,
+    NativePlanIdentityExt, NativeRetainedPlan, ObjectDefinitionFact, ObjectDefinitionRecord, Result, SnapshotDataset,
+    SourceObservation, invalid,
 };
 use crate::retained_synthesis::retained_access::RetainedAccess;
 use crate::telemetry::MssqlDataset;
@@ -12,6 +12,7 @@ use crate::{
 };
 use crate::{Roster, engines::PlanView};
 use culprit_core::analysis::plan_presentation::PlanInput;
+use culprit_mssql::synthesis::cached_plans::{CachedPlanPayloadKind, payload_unavailable_explanation};
 use std::collections::BTreeSet;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -285,11 +286,11 @@ fn add_limit(entry: &mut CachedPlanEntry, reason: CachedPlanLimit) {
         CachedPlanLimit::UnsupportedDefinition => crate::t!("engine.cached_plans.limit.unsupported"),
         CachedPlanLimit::PayloadUnavailable { payload, reason } => {
             let payload = match payload {
-                CachedPlanPayload::Statement => crate::t!("engine.cached_plans.payload.statement"),
-                CachedPlanPayload::EstimatedPlan => crate::t!("engine.cached_plans.payload.estimated"),
-                CachedPlanPayload::RetainedPlan => crate::t!("engine.cached_plans.payload.retained"),
+                CachedPlanPayload::Statement => CachedPlanPayloadKind::Statement,
+                CachedPlanPayload::EstimatedPlan => CachedPlanPayloadKind::EstimatedPlan,
+                CachedPlanPayload::RetainedPlan => CachedPlanPayloadKind::RetainedPlan,
             };
-            crate::t!("engine.cached_plans.limit.payload", payload = payload, reason = payload_reason(reason))
+            payload_unavailable_explanation(payload, reason)
         }
         CachedPlanLimit::UnusablePlan => crate::t!("engine.cached_plans.limit.unusable"),
         CachedPlanLimit::MissingActualMeasurements => crate::t!("engine.cached_plans.limit.actual"),
@@ -297,16 +298,4 @@ fn add_limit(entry: &mut CachedPlanEntry, reason: CachedPlanLimit) {
         CachedPlanLimit::MissingCurrentPrerequisites => crate::t!("engine.cached_plans.limit.prerequisites"),
     };
     entry.limitations.push(CachedPlanLimitation { reason, explanation });
-}
-
-fn payload_reason(reason: PayloadUnavailable) -> String {
-    match reason {
-        PayloadUnavailable::Missing => crate::t!("engine.cached_plans.reason.missing"),
-        PayloadUnavailable::Restricted => crate::t!("engine.cached_plans.reason.restricted"),
-        PayloadUnavailable::Encrypted => crate::t!("engine.cached_plans.reason.encrypted"),
-        PayloadUnavailable::Oversized => crate::t!("engine.cached_plans.reason.oversized"),
-        PayloadUnavailable::RedactionFailed => crate::t!("engine.cached_plans.reason.redaction"),
-        PayloadUnavailable::NotCollected => crate::t!("engine.cached_plans.reason.not_collected"),
-        PayloadUnavailable::SourceUnavailable => crate::t!("engine.cached_plans.reason.source"),
-    }
 }

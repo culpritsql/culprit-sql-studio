@@ -154,6 +154,7 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
         ca_option: "ssl-ca",
         ca_aliases: &["sslrootcert", "ssl-ca", "ssl_ca"],
         ca_is_exclusive: true,
+        system_ca_selector: true,
         trust_certificate_option: None,
         hostname_option: None,
     }),

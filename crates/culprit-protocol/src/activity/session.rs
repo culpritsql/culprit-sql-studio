@@ -62,7 +62,8 @@ impl<Native: NativeSessionDetails> ActivitySession for ActivitySessionContext<Na
     }
 
     fn has_session_generation_authority(&self, key: &ActivityKey) -> bool {
-        !matches!(self.lifecycle, SessionLifecycle::PoolResetPrelogin | SessionLifecycle::Connecting)
+        key.is_valid()
+            && !matches!(self.lifecycle, SessionLifecycle::PoolResetPrelogin | SessionLifecycle::Connecting)
             && match self.native.as_deref() {
                 Some(native) => native.has_established_generation(key),
                 None => Native::key_has_established_generation(key),
@@ -70,6 +71,6 @@ impl<Native: NativeSessionDetails> ActivitySession for ActivitySessionContext<Na
     }
 
     fn key_has_session_generation_authority(key: &ActivityKey) -> bool {
-        Native::key_has_established_generation(key)
+        key.is_valid() && Native::key_has_established_generation(key)
     }
 }

@@ -87,8 +87,8 @@ pub fn grantee(login: &str) -> Result<String> {
     let (user, host) = login.rsplit_once('@').ok_or_else(invalid)?;
     Ok(format!(
         "{}@{}",
-        culprit_mysql_portable::quote_string_literal(user),
-        culprit_mysql_portable::quote_string_literal(host),
+        culprit_mysql_portable::quote_string_literal(user)?,
+        culprit_mysql_portable::quote_string_literal(host)?,
     ))
 }
 
@@ -177,5 +177,13 @@ mod tests {
     fn grantee_escapes_backslashes_and_quotes_in_user_and_host() {
         assert_eq!(grantee(r"app\@host\").unwrap(), r"'app\\'@'host\\'");
         assert_eq!(grantee(r"o'brien\@10.0.0.1\").unwrap(), r"'o''brien\\'@'10.0.0.1\\'");
+    }
+
+    #[test]
+    fn grantee_rejects_nul_and_ctrl_z() {
+        for bad in ["app\0@host", "app@host\0", "app\x1a@host", "app@host\x1a"] {
+            let err = grantee(bad).expect_err(&format!("grantee must reject {bad:?}"));
+            assert_eq!(err.code, culprit_model::ErrorCode::InvalidInput, "{bad:?}");
+        }
     }
 }

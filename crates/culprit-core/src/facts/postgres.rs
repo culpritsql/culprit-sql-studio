@@ -4,6 +4,7 @@ use crate::facts::EngineFact;
 use crate::operations::FreezeAge;
 use crate::telemetry::*;
 use crate::{MeasurementScope, Observation, ObservationBody, SnapshotDraft as Snapshot, source_id};
+use culprit_postgres_knowledge::request_work::copy::PostgresCopyWorkObservation;
 
 /// Compose the owner's native tags with the host's checked activity and receipt carriers.
 pub type PostgresFact = culprit_postgres_knowledge::facts::PostgresFact<

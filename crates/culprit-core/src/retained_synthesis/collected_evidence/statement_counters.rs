@@ -5,10 +5,11 @@ use super::{
     Roster, catalogs, finish_retained_report, groups, invalid, limit, validation,
 };
 use crate::evidence::NativeProjection;
-use crate::{
-    DatabaseIdentity, QueryStat, ResetMarker, WaitStat, Workload, WorkloadKind, locate_error, t, telemetry::*,
-};
+use crate::{DatabaseIdentity, QueryStat, WaitStat, Workload, WorkloadKind, locate_error, telemetry::*};
 use culprit_evidence::original_projection::OriginalProjection;
+use culprit_postgres_knowledge::synthesis::statement_counters::{
+    difference_sample, entry_is_guarded, exact_calls, is_top_level, non_zero_executions, postgres_sample_metrics,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub enum StatementCounterOutcome {
@@ -169,22 +170,7 @@ fn precision_or_duration_reason(sample: &StatementCounterSample) -> CollectedAna
 }
 
 fn all_entries_guarded(rows: &[CounterRow<'_>]) -> bool {
-    rows.iter().all(|row| {
-        let sample = row.sample;
-        let Some(raw_since) = sample.identity.qualifiers.get("stats_since") else { return false };
-        let Ok(since) = canonical_time(raw_since) else { return false };
-        let Some(raw_started) = sample.identity.qualifiers.get("postmaster_started_at") else { return false };
-        let Ok(started) = canonical_time(raw_started) else { return false };
-        sample.member.is_none()
-            && sample.scope == crate::MeasurementScope::Database
-            && raw_since == &since
-            && raw_started == &started
-            && sample.reset == ResetMarker::At(since.clone())
-            && ObservationBounds::new(&since, &sample.observed_at).is_some()
-            && sample.identity.qualifiers.get("dbid").is_some_and(|db| db.parse::<u32>().is_ok_and(|id| id > 0))
-            && sample.identity.qualifiers.get("userid").is_some_and(|u| u.parse::<u32>().is_ok_and(|id| id > 0))
-            && matches!(sample.identity.qualifiers.get("toplevel").map(String::as_str), Some("true" | "false"))
-    })
+    rows.iter().all(|row| entry_is_guarded(row.sample))
 }
 
 type EntryKey = (String, BTreeMap<String, String>);
@@ -428,7 +414,8 @@ impl DeltaWindow {
         let Some((prior, Some(reference))) = self.samples.get(key) else { return Ok(None) };
         let Some(metrics) = StatementQueryMetrics::from_sample(prior)? else { return Ok(None) };
         let temporary_work = statement_temporary_work(prior, "pg_stat_statements")?.into_iter().next();
-        let parallel_workers = crate::telemetry::ParallelWorkerCounts::from_postgres_counters(&prior.totals);
+        let parallel_workers =
+            culprit_postgres_knowledge::parallel_workers::ParallelWorkerCounts::from_postgres_counters(&prior.totals);
         if temporary_work.is_none() && parallel_workers.is_none() {
             return Ok(None);
         }
@@ -443,70 +430,6 @@ impl DeltaWindow {
             }));
         Ok(Some(reference.clone()))
     }
-}
-
-fn non_zero_executions(sample: &StatementCounterSample) -> bool {
-    sample
-        .totals
-        .iter()
-        .find(|counter| counter.key == RuntimeMetricKey::Executions)
-        .and_then(|counter| match &counter.total {
-            MeasurementValue::Integer(v) => v.parse::<u128>().ok(),
-            MeasurementValue::Real(_) => None,
-        })
-        .is_none_or(|calls| calls > 0)
-}
-
-fn difference_sample(
-    before: &StatementCounterSample,
-    after: &StatementCounterSample,
-) -> Option<StatementCounterSample> {
-    if before.identity != after.identity || before.reset != after.reset {
-        return None;
-    }
-    let before_map: BTreeMap<&RuntimeMetricKey, &StatementCounter> =
-        before.totals.iter().map(|counter| (&counter.key, counter)).collect();
-    let mut totals = Vec::with_capacity(after.totals.len());
-    for current in &after.totals {
-        let Some(prev) = before_map.get(&current.key) else {
-            // Instrumentation may have appeared since the earlier capture. Its lifetime value is not a delta.
-            continue;
-        };
-        if prev.unit != current.unit {
-            return None;
-        }
-        let total = match (&prev.total, &current.total) {
-            (MeasurementValue::Integer(a), MeasurementValue::Integer(b)) => {
-                let a = a.parse::<u128>().ok()?;
-                let b = b.parse::<u128>().ok()?;
-                MeasurementValue::Integer(b.checked_sub(a)?.to_string())
-            }
-            (MeasurementValue::Real(a), MeasurementValue::Real(b)) => {
-                let diff = *b - *a;
-                if !diff.is_finite() || diff < 0.0 {
-                    return None;
-                }
-                MeasurementValue::Real(diff)
-            }
-            _ => return None,
-        };
-        totals.push(StatementCounter { key: current.key.clone(), unit: current.unit, total });
-    }
-    let distributions = if exact_calls(before) == Some(0) { after.distributions.clone() } else { vec![] };
-    let sample = StatementCounterSample {
-        member: after.member.clone(),
-        scope: after.scope,
-        identity: after.identity.clone(),
-        observed_at: after.observed_at.clone(),
-        reset: after.reset.clone(),
-        totals,
-        distributions,
-    };
-    sample.is_valid().then_some(sample)
-}
-
-fn is_top_level(sample: &StatementCounterSample) -> bool {
-    sample.identity.qualifiers.get("toplevel").map(String::as_str) == Some("true")
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -704,12 +627,6 @@ fn record_definition_gap(
     }
 }
 
-fn exact_calls(sample: &StatementCounterSample) -> Option<u64> {
-    let counter = sample.totals.iter().find(|counter| counter.key == RuntimeMetricKey::Executions)?;
-    let MeasurementValue::Integer(value) = &counter.total else { return None };
-    value.parse::<u64>().ok().filter(|calls| *calls <= groups::MAX_EXACT_COUNT)
-}
-
 fn build_query_stat(
     id: String,
     text: String,
@@ -720,52 +637,17 @@ fn build_query_stat(
     let mut query = metrics.into_query(id, text, costs);
     query.native_identity = Some(sample.identity.clone());
     query.temporary_work = statement_temporary_work(sample, "pg_stat_statements")?.into_iter().next();
-    let hits = page_counter(sample, "postgres.shared-block-hits");
-    let reads = page_counter(sample, "postgres.shared-block-reads");
-    if let Some(reads) = reads {
-        query.physical_reads = Some(reads as f64);
-        if let Some(hits) = hits
-            && let Some(logical) = hits.checked_add(reads).filter(|sum| *sum <= groups::MAX_EXACT_COUNT)
-        {
-            query.logical_reads = Some(logical as f64);
-        }
-    }
-    if let Some(wait_ms) = io_wait_ms(sample).filter(|ms| *ms > 0.0) {
+    let pg = postgres_sample_metrics(sample);
+    query.physical_reads = pg.physical_reads;
+    query.logical_reads = pg.logical_reads;
+    if let Some(wait_ms) = pg.io_wait_ms {
         query.waits.push(WaitStat {
             mechanism: None,
             category: "IO".into(),
-            wait_type: Some(t!("provider.postgres.wait.data_files")),
+            wait_type: pg.io_wait_type,
             wait_ms: Some(wait_ms),
             tasks: None,
         });
     }
     Ok(query)
-}
-
-fn page_counter(sample: &StatementCounterSample, name: &str) -> Option<u64> {
-    let key = RuntimeMetricKey::Native(name.into());
-    let counter = sample.totals.iter().find(|counter| counter.key == key)?;
-    if !matches!(counter.unit, RuntimeMetricUnit::Pages { .. }) {
-        return None;
-    }
-    let MeasurementValue::Integer(value) = &counter.total else { return None };
-    value.parse::<u64>().ok().filter(|pages| *pages <= groups::MAX_EXACT_COUNT)
-}
-
-fn io_wait_ms(sample: &StatementCounterSample) -> Option<f64> {
-    let ms = |name: &str| -> Option<f64> {
-        let key = RuntimeMetricKey::Native(name.into());
-        let counter = sample.totals.iter().find(|counter| counter.key == key)?;
-        counter.total.exact_real().and_then(|value| counter.unit.milliseconds(value))
-    };
-    let shared = match (ms("postgres.shared-io-read-time"), ms("postgres.shared-io-write-time")) {
-        (None, None) => None,
-        (read, write) => Some(read.unwrap_or(0.0) + write.unwrap_or(0.0)),
-    };
-    shared
-        .or_else(|| match (ms("postgres.io-read-time"), ms("postgres.io-write-time")) {
-            (None, None) => None,
-            (read, write) => Some(read.unwrap_or(0.0) + write.unwrap_or(0.0)),
-        })
-        .filter(|total| total.is_finite())
 }

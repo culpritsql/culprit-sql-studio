@@ -487,3 +487,101 @@ fn admitted_tls_validation_preserves_saved_result() {
     }
     assert!(expected.next().is_none());
 }
+
+#[test]
+#[cfg(not(target_family = "wasm"))]
+fn token_authentication_refuses_explicit_downgraded_raw_routes() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let custom = AuthKind::parse("custom-idp").unwrap();
+    for owner in roster.engines() {
+        let Some(security) = owner.spec().connection_security() else { continue };
+        for auth in [AuthKind::ENTRA, AuthKind::AWS_IAM, custom.clone()] {
+            // Absent mode defaults to full verification even on localhost.
+            for host in ["db.example", "localhost"] {
+                let mut absent = spec(owner.id());
+                absent.auth = auth.clone();
+                absent.host = host.into();
+                let admitted = crate::test_support::connection(&roster, &absent);
+                assert!(admitted.validate_security().is_ok(), "{:?} {auth:?} absent on {host}", owner.id());
+                let info = admitted.connection_security().unwrap();
+                assert_eq!(info.effective_mode, security.default_mode, "{:?} {auth:?} on {host}", owner.id());
+            }
+
+            // Explicit verifying modes succeed; explicit non-verifying modes are refused rather than upgraded.
+            for mode in &security.modes {
+                let mut route = spec(owner.id());
+                route.auth = auth.clone();
+                route.options.insert(security.mode_option.clone(), mode.value.clone());
+                let admitted = crate::test_support::connection(&roster, &route);
+                if mode.verifies_identity {
+                    assert!(admitted.validate_security().is_ok(), "{:?} {auth:?} {}", owner.id(), mode.value);
+                } else {
+                    let error = admitted.validate_security().expect_err(&format!(
+                        "{:?} {auth:?} with {} must be refused rather than silently upgraded",
+                        owner.id(),
+                        mode.value
+                    ));
+                    assert_eq!(error.code, crate::ErrorCode::InvalidInput, "{:?} {auth:?} {}", owner.id(), mode.value);
+                    assert_eq!(
+                        error.message,
+                        t!("core.connection_security.verified_required"),
+                        "{:?} {auth:?} {}",
+                        owner.id(),
+                        mode.value
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+#[cfg(not(target_family = "wasm"))]
+fn mysql_system_ca_and_conflicting_aliases_match_connector_in_validate_route() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = roster.require(&crate::engine_ids::MYSQL).unwrap();
+    let security = owner.spec().connection_security().unwrap();
+    assert!(security.has_system_ca_selector());
+    for selector in ["system", "SYSTEM", "System"] {
+        assert!(security.is_system_ca(selector), "{selector}");
+        let mut verified = spec(crate::engine_ids::MYSQL);
+        verified.options.insert("ssl-mode".into(), "VERIFY_IDENTITY".into());
+        verified.options.insert("ssl-ca".into(), selector.into());
+        assert!(crate::test_support::connection(&roster, &verified).validate_security().is_ok(), "{selector}");
+
+        for mode in ["DISABLED", "PREFERRED", "REQUIRED", "VERIFY_CA"] {
+            let mut weaker = spec(crate::engine_ids::MYSQL);
+            weaker.options.insert("ssl-mode".into(), mode.into());
+            weaker.options.insert("ssl-ca".into(), selector.into());
+            let error = crate::test_support::connection(&roster, &weaker)
+                .validate_security()
+                .expect_err(&format!("validate_route must refuse ssl-mode={mode}&ssl-ca={selector}"));
+            assert_eq!(error.code, crate::ErrorCode::InvalidInput, "{mode} {selector}");
+            assert_eq!(
+                error.message,
+                t!("core.connection_security.unsupported_certificate_options"),
+                "{mode} {selector}"
+            );
+        }
+    }
+
+    for (first, second) in
+        [(("sslrootcert", "/test/a.pem"), ("ssl-ca", "/test/b.pem")), (("ssl-ca", "system"), ("ssl_ca", "/test/b.pem"))]
+    {
+        let mut conflict = spec(crate::engine_ids::MYSQL);
+        conflict.options.insert("ssl-mode".into(), "VERIFY_IDENTITY".into());
+        conflict.options.insert(first.0.into(), first.1.into());
+        conflict.options.insert(second.0.into(), second.1.into());
+        let error = crate::test_support::connection(&roster, &conflict)
+            .validate_security()
+            .expect_err(&format!("validate_route must refuse conflicting CA aliases {first:?} and {second:?}"));
+        assert_eq!(error.code, crate::ErrorCode::InvalidInput);
+        assert_eq!(error.message, t!("core.connection_security.unsupported_certificate_options"));
+    }
+
+    let mut agreed = spec(crate::engine_ids::MYSQL);
+    agreed.options.insert("ssl-mode".into(), "VERIFY_IDENTITY".into());
+    agreed.options.insert("sslrootcert".into(), "system".into());
+    agreed.options.insert("ssl-ca".into(), "SYSTEM".into());
+    assert!(crate::test_support::connection(&roster, &agreed).validate_security().is_ok());
+}

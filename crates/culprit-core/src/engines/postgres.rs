@@ -11,8 +11,6 @@ pub(super) use portable::PRIMARY_PRODUCT;
 
 pub(super) mod sql_lint;
 
-pub use culprit_postgres_knowledge::family::activity::statement_identity as activity_statement_identity;
-
 pub(super) struct Postgres;
 
 pub(super) const EDITOR_CATALOG: EditorCatalogQueries = EditorCatalogQueries {

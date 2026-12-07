@@ -12,7 +12,6 @@ pub use cached_definitions::{parse_cached_definition, parse_retained_definition}
 pub use capture_input::{
     CachedInputContext, OriginalStatementEvidence, PlanInputOrigin, original_statement_evidence, parse_cached_statement,
 };
-pub use culprit_mssql::plan_capture::{native_statement_from_prefix, statement_from_prefix};
 
 pub use plan::{deadlocks, events};
 pub use plan::{is_empty, operator_element, query_plan_of, select_native_statement, statement_types};
@@ -37,8 +36,6 @@ pub fn parse_statement_observed(
 ) -> Result<Plan> {
     lift(plan::parse_statement_observed(xml, query_hash, positioned, observe)?)
 }
-
-pub use culprit_mssql::plan_capture::clear_unrecorded_times;
 
 fn lift(parsed: ParsedPlan<MssqlPlanFacts>) -> Result<Plan> {
     crate::facts::mssql::bind_plan(culprit_mssql::plan_capture::finish(parsed)?)

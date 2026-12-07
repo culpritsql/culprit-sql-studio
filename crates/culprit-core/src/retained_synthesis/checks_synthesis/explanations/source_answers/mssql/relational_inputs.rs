@@ -1,10 +1,10 @@
 //! A later retained plan supplies context and candidates, never the affected request's executing plan.
 use super::super::{Explanation, OriginalProjection, Result, Roster, TelemetryRecord, invalid, resolve};
 use crate::evidence::NativeProjection;
-use crate::t;
 use crate::telemetry::{ObjectDefinitionFact, RelationalInputAnswer, RelationalInputSelection, SnapshotDataset};
-use crate::{DerivedIncidentQuery, DerivedQueryIdentity, Plan};
+use crate::{DerivedIncidentQuery, DerivedQueryIdentity};
 use culprit_model::locate_error;
+use culprit_mssql::synthesis::relational_inputs::{MssqlParameterMechanism, explain_relational_and_parameter_insights};
 use culprit_plans::insights::{RetainedParameterMechanism, retained_parameter_mechanism_in};
 
 pub fn append(
@@ -80,6 +80,15 @@ pub fn append(
             )?)
             .portable(),
         )
+        .map(|mechanism| match mechanism {
+            RetainedParameterMechanism::CachedLookup { lookup_nodes } => {
+                MssqlParameterMechanism::CachedLookup { lookup_nodes }
+            }
+            RetainedParameterMechanism::UnderestimatedSeek { .. } => MssqlParameterMechanism::UnderestimatedSeek,
+            RetainedParameterMechanism::CachedSelectiveScan { scan_nodes } => {
+                MssqlParameterMechanism::CachedSelectiveScan { scan_nodes }
+            }
+        })
     } else {
         None
     };
@@ -95,103 +104,20 @@ pub fn append(
         evidence: vec![observation.as_ref().clone(), answer.work.clone()],
     });
 
-    let mut mechanisms = Vec::new();
-    let mut actions = Vec::new();
-    let mut verifies = Vec::new();
-
-    if !qualified_relational.is_empty() {
-        let all_items = plan.insights.as_ref().map(|insights| insights.items.as_slice()).unwrap_or(&[]);
-        let relational_insights = all_items
-            .iter()
-            .filter(|insight| insight.nodes.iter().any(|node| qualified_relational.contains(node)))
-            .collect::<Vec<_>>();
-        let competing_insights = all_items
-            .iter()
-            .filter(|insight| {
-                !insight.nodes.iter().any(|node| qualified_relational.contains(node))
-                    && matches!(
-                        insight.rule.as_str(),
-                        "implicit-conversion"
-                            | "spill"
-                            | "memory-grant"
-                            | "memory-grant-feedback"
-                            | "misestimate"
-                            | "nested-loops"
-                    )
-            })
-            .collect::<Vec<_>>();
-        let details = relational_insights
-            .iter()
-            .chain(&competing_insights)
-            .map(|insight| insight.detail.as_str())
-            .collect::<Vec<_>>();
-        let context = t!("view.relational_input_question.retained_context");
-        mechanisms.push(if details.is_empty() { context } else { format!("{context} {}", details.join(" ")) });
-        push_once(&mut actions, t!("view.relational_input_question.action"));
-        for insight in relational_insights.into_iter().chain(competing_insights) {
-            if !insight.fix.is_empty() {
-                push_once(&mut actions, insight.fix.clone());
-            }
-        }
-        verifies.push(t!("view.relational_input_question.verify"));
+    let all_items = plan.insights.as_ref().map(|insights| insights.items.as_slice()).unwrap_or(&[]);
+    let rendered =
+        explain_relational_and_parameter_insights(all_items, &qualified_relational, parameter_mechanism.as_ref());
+    if let Some(mechanism) = rendered.mechanism {
+        explanation.mechanism = Some(mechanism);
     }
-
-    if let Some(mechanism) = parameter_mechanism
-        && let Some((param_mech, param_action, param_verify)) = render_parameter_mechanism(&plan, &mechanism)
-    {
-        mechanisms.push(param_mech);
-        actions.push(param_action);
-        verifies.push(param_verify);
+    if let Some(action) = rendered.action {
+        explanation.action = Some(action);
     }
-
-    if !mechanisms.is_empty() {
-        explanation.mechanism = Some(mechanisms.join("\n\n"));
+    if let Some(verify) = rendered.verify {
+        explanation.verify = Some(verify);
     }
-    if !actions.is_empty() {
-        explanation.action = Some(actions.join("\n\n"));
-    }
-    if !verifies.is_empty() {
-        explanation.verify = Some(verifies.join("\n\n"));
-    }
-    push_once(&mut explanation.limitations, t!("view.relational_input_question.execution_limit"));
+    push_once(&mut explanation.limitations, rendered.execution_limit);
     Ok(())
-}
-
-fn render_parameter_mechanism(plan: &Plan, mechanism: &RetainedParameterMechanism) -> Option<(String, String, String)> {
-    let items = &plan.insights.as_ref()?.items;
-    let param_ctx = items.iter().find(|item| item.rule.as_str() == "parameter-context")?;
-    match mechanism {
-        RetainedParameterMechanism::CachedLookup { lookup_nodes } => {
-            let lookup = items.iter().find(|item| {
-                item.rule.as_str() == "key-lookups" && item.nodes.iter().any(|id| lookup_nodes.contains(id))
-            });
-            let detail = match lookup {
-                Some(lookup) => format!("{} {}", param_ctx.detail, lookup.detail),
-                None => param_ctx.detail.clone(),
-            };
-            let action = lookup.map_or_else(|| param_ctx.fix.clone(), |item| item.fix.clone());
-            let verify = lookup.map_or_else(|| param_ctx.verify.clone(), |item| item.verify.clone());
-            Some((detail, action, verify))
-        }
-        RetainedParameterMechanism::UnderestimatedSeek { .. } => {
-            let action = format!("{} {}", param_ctx.fix, t!("insight.parameter_context.access_fix"));
-            Some((param_ctx.detail.clone(), action, param_ctx.verify.clone()))
-        }
-        RetainedParameterMechanism::CachedSelectiveScan { scan_nodes } => {
-            let scan = items.iter().find(|item| {
-                item.rule.as_str() == "scan-filter" && item.nodes.iter().any(|id| scan_nodes.contains(id))
-            });
-            let detail = match scan {
-                Some(scan) => format!("{} {}", param_ctx.detail, scan.detail),
-                None => param_ctx.detail.clone(),
-            };
-            let action = match scan {
-                Some(scan) => format!("{} {}", param_ctx.fix, scan.fix),
-                None => param_ctx.fix.clone(),
-            };
-            Some((detail, action, param_ctx.verify.clone()))
-        }
-    }
 }
 
 fn push_once(values: &mut Vec<String>, value: String) {

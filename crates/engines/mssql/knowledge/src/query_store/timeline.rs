@@ -37,13 +37,15 @@ GROUP BY {bucket}{population_group} OPTION(MAXDOP 1)
 
 pub fn per_query_sql(
     minutes: u32,
-    ids: &str,
+    ids: &[i64],
     population: &super::sql::PopulationSql,
     window: &str,
     membership: &str,
     identity: &str,
 ) -> String {
     let bucket = bucket_expr(minutes);
+    let ids =
+        if ids.is_empty() { "NULL".to_owned() } else { ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",") };
     format!(
         r#"
 {window}
@@ -63,4 +65,22 @@ GROUP BY p.query_id, {bucket}{population_group},q.context_settings_id,q.object_i
         population_group = population.group_by,
         relation = super::sql::relation(false)
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn per_query_sql_formats_typed_integer_ids() {
+        let population = super::super::sql::PopulationSql {
+            projection: "NULL AS replica_group_id".into(),
+            predicate: "1=1".into(),
+            group_by: String::new(),
+        };
+        let sql = per_query_sql(15, &[3, 8], &population, "", "1=1", "p.query_id");
+        assert!(sql.contains("AND p.query_id IN (3,8)"), "{sql}");
+        let empty = per_query_sql(15, &[], &population, "", "1=1", "p.query_id");
+        assert!(empty.contains("AND p.query_id IN (NULL)"), "{empty}");
+    }
 }

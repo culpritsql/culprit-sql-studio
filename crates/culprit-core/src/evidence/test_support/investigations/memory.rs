@@ -227,8 +227,10 @@ fn peer(original: &TelemetryRecord, index: usize) -> TelemetryRecord {
         grant.native_null_columns.push("wait_time_ms".into());
     }
     let request = grant.request.as_mut().unwrap();
-    request.key.session =
-        NativeActivityIdentity { id: (1000 + index).to_string(), generation: format!("peer-login-{index}") };
+    request.key.session = NativeActivityIdentity {
+        id: (1000 + index).to_string(),
+        generation: format!("2020-01-01T07:{:02}:{:02}.1533333", 1 + (index / 60) % 59, index % 60),
+    };
     request.key.request = Some(NativeActivityIdentity { id: "0".into(), generation: format!("peer-request-{index}") });
     request.statement_identity = Some(NativeIdentity::new(format!("peer-statement-{index}")));
     request.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };

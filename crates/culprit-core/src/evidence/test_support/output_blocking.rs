@@ -10,6 +10,8 @@ use super::{
     request_memory_investigation_fixture,
 };
 use crate::{LockWait, blocking::*};
+use culprit_postgres_knowledge::relation_locks::{PostgresLockBlocker, PostgresLockPoint};
+use culprit_protocol::MAX_FOCUSED_LOCK_SNAPSHOT_ROWS;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OutputBlockingCaseFixture {
     Mssql,
@@ -72,7 +74,7 @@ pub fn output_blocking_fixture(case: OutputBlockingCaseFixture) -> OutputBlockin
         let TelemetryRecord::Activity(victim) = fixture.baseline_record.record else { unreachable!() };
         let mut owner = victim.as_ref().clone();
         owner.key.session.id = "77".into();
-        owner.key.session.generation = "native-output-holder-login".into();
+        owner.key.session.generation = "2020-01-01T07:00:17.1533333".into();
         owner.key.request.as_mut().unwrap().id = "1".into();
         owner.statement_identity = Some(NativeIdentity::new("observed-output-holder-statement"));
         (fixture.baseline_source, *victim, owner)
@@ -184,7 +186,7 @@ pub fn output_blocking_fixture(case: OutputBlockingCaseFixture) -> OutputBlockin
         context.statement = None;
     }
     if case == OutputBlockingCaseFixture::ChangedOwner {
-        owner.key.session.generation = "another-output-holder-login".into();
+        owner.key.session.generation = if pg { "2020-01-01T11:05:00Z" } else { "2020-01-01T07:05:00.1533333" }.into();
     }
     let native = if pg {
         let single = case != OutputBlockingCaseFixture::Parallel;
@@ -250,7 +252,8 @@ pub fn output_blocking_fixture(case: OutputBlockingCaseFixture) -> OutputBlockin
     if case == OutputBlockingCaseFixture::UnrelatedOutput {
         let mut unrelated = rows[1].clone();
         unrelated.key.session.id = "78".into();
-        unrelated.key.session.generation = "unrelated-output-login".into();
+        unrelated.key.session.generation =
+            if pg { "2020-01-01T11:06:00Z" } else { "2020-01-01T07:06:00.1533333" }.into();
         unrelated.wait.as_mut().unwrap().native_type = Some("ASYNC_NETWORK_IO".into());
         rows.push(unrelated);
     }

@@ -99,7 +99,7 @@ impl<Session: ActivitySession, Lock: ActivityLock> ActivityFrameParticipant for 
     }
 
     fn has_session_generation_authority(&self) -> bool {
-        self.session.has_session_generation_authority(&self.key)
+        self.key.is_valid() && self.session.has_session_generation_authority(&self.key)
     }
 }
 

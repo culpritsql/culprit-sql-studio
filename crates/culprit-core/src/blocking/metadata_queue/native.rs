@@ -3,7 +3,8 @@ use super::{
     ActivityKey, ActivityObservation, ActivityWaitOwner, MAX_BLOCKING_PARTICIPANTS, MetadataQueueIssue,
     MetadataQueueResource, NativeRelationLockEdge,
 };
-use crate::blocking::{MssqlObjectLockAvailability, MssqlObjectLockPoint, NativeLockEvidence, PostgresLockPoint};
+use crate::blocking::{MssqlObjectLockAvailability, MssqlObjectLockPoint, NativeLockEvidence};
+use culprit_postgres_knowledge::relation_locks::PostgresLockPoint;
 pub(super) struct QueuePoint {
     pub observed_at: String,
     pub object_label: Option<String>,

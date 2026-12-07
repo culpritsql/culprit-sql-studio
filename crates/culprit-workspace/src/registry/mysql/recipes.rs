@@ -330,6 +330,8 @@ fn current_request_work_requires_its_database_subject_and_exact_source_statement
             focus.target =
                 culprit_core::DatabaseIdentity::server(engine_ids::POSTGRES, "db", "fixture.invalid", 5432, None)
                     .into();
+            focus.original.key.session.generation = "2020-01-01T11:55:00Z".into();
+            focus.parent.native_key = NativeRecordIdentity::Activity(focus.original.key.clone());
             assert!(focus.is_valid(), "a structurally valid other-engine focus is not a MySQL event selector");
             request
         },

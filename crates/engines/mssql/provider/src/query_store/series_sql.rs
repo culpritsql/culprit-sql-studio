@@ -13,7 +13,7 @@ pub(super) fn totals_sql(minutes: u32, population: super::replicas::Population, 
 
 pub(super) fn per_query_sql(
     minutes: u32,
-    ids: &str,
+    ids: &[i64],
     population: super::replicas::Population,
     window: &IntervalFilter,
 ) -> String {

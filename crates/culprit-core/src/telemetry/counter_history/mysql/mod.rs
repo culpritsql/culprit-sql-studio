@@ -8,10 +8,9 @@ use culprit_mysql_knowledge::innodb_waits::InnodbWaitReadings;
 mod mysql_admission;
 mod mysql_digest;
 
-pub use mysql_admission::{MysqlConnectionRefusalInterval, MysqlStatusReading};
-pub use mysql_digest::{MYSQL_DIGEST_SOURCE, MysqlDigestFrame, MysqlDigestReading, MysqlDigestRegression};
+pub use mysql_digest::MysqlDigestFrame;
 
-use culprit_mysql_knowledge::admission_history::MysqlAdmissionFrame;
+use culprit_mysql_knowledge::admission_history::{MysqlAdmissionFrame, MysqlConnectionRefusalInterval};
 
 #[derive(Clone, Debug)]
 pub struct MysqlOperationalFrame {

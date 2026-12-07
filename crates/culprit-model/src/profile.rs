@@ -589,6 +589,7 @@ pub struct TlsValues {
     pub ca_option: &'static str,
     pub ca_aliases: &'static [&'static str],
     pub ca_is_exclusive: bool,
+    pub system_ca_selector: bool,
     pub trust_certificate_option: Option<&'static str>,
     pub hostname_option: Option<&'static str>,
 }
@@ -599,6 +600,7 @@ impl TlsValues {
             modes: self.modes.iter().map(TlsModeValues::to_wire).collect(),
             raw_mode_trims_whitespace: self.raw_mode_trims_whitespace,
             raw_mode_ignores_separators: self.raw_mode_ignores_separators,
+            supports_system_ca_selector: self.system_ca_selector,
             default_mode: self.default_mode.to_owned(),
             local_default_mode: self.local_default_mode.to_owned(),
             mode_option: self.mode_option.to_owned(),
