@@ -1075,7 +1075,8 @@ impl CulpritMcp {
                     let sample = self.authorized_result(&source, &a.connection, sample)?;
                     let engine = self.roster().require(&source.engine())?;
                     let sample = culprit_workspace::presentation::waits::wire::LiveSample::new(&sample, engine)?;
-                    let published = sample.compact_json();
+                    let policy = self.publication_sql(&source, &a.connection)?;
+                    let published = sample.compact_json_with(policy);
                     return Ok(self.authorized_result(&source, &a.connection, Ok(published))?);
                 }
                 let server = self.clone();

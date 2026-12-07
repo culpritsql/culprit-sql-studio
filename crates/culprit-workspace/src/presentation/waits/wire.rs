@@ -180,14 +180,34 @@ pub fn collected_section(context: &culprit_core::collected_analysis::CollectedEv
 }
 
 fn signal(s: &Signal) -> Value {
+    signal_with(s, None)
+}
+
+fn signal_with(s: &Signal, policy: Option<SqlDisclosure>) -> Value {
+    let (label, healthy) = match policy {
+        Some(policy) if !policy.allows_original() => {
+            let label = if s.label_message.is_translatable() {
+                let mut msg = s.label_message.clone();
+                culprit_model::redact::redact_message_with(&mut msg, &mut |_, _| {
+                    culprit_model::REDACTED_PLACEHOLDER.to_owned()
+                });
+                msg.render()
+            } else {
+                policy.opaque(&s.label).to_owned()
+            };
+            let healthy = s.healthy.as_deref().map(|h| policy.opaque(h).to_owned());
+            (label, healthy)
+        }
+        _ => (s.label.clone(), s.healthy.clone()),
+    };
     json!({
         "key": s.key,
-        "label": s.label,
+        "label": label,
         "value": s.value,
         "unit": s.unit,
         "scope": s.scope,
         "status": s.status,
-        "healthy": s.healthy,
+        "healthy": healthy,
     })
 }
 
@@ -748,11 +768,27 @@ impl<'a> LiveSample<'a> {
     }
 
     pub fn compact_json(&self) -> Value {
+        self.compact_json_inner(None)
+    }
+
+    pub fn compact_json_with(&self, policy: SqlDisclosure) -> Value {
+        self.compact_json_inner(Some(policy))
+    }
+
+    fn compact_json_inner(&self, policy: Option<SqlDisclosure>) -> Value {
         let s = self.sample;
+        let method = match policy {
+            Some(policy) => policy.opaque(&s.method).to_owned(),
+            None => s.method.clone(),
+        };
+        let notes: Vec<String> = match policy {
+            Some(policy) => s.notes.iter().map(|note| policy.opaque(note).to_owned()).collect(),
+            None => s.notes.clone(),
+        };
         json!({
             "taken_at": s.taken_at,
             "seconds": s.seconds.round(),
-            "method": s.method,
+            "method": method,
             "categories": self.categories().map(|category| json!({
                 "category": category.label,
                 "share": category.share.map(format::percent),
@@ -761,8 +797,8 @@ impl<'a> LiveSample<'a> {
             })).collect::<Vec<_>>(),
             // An empty sum is -0.0; a count of sessions is never negative.
             "busy_sessions_on_average": s.active_sessions.map(|v| v.max(0.0)),
-            "signals": s.signals.iter().map(signal).collect::<Vec<_>>(),
-            "notes": s.notes,
+            "signals": s.signals.iter().map(|sig| signal_with(sig, policy)).collect::<Vec<_>>(),
+            "notes": notes,
         })
     }
 }
@@ -814,6 +850,50 @@ mod tests {
         assert_eq!(categories[1]["share"], json!(format::percent(0.0)));
         assert_eq!(categories[2]["time"], json!(format::duration(20.0)));
         assert_eq!(categories[2]["share"], json!(format::percent(1.0)));
+    }
+
+    #[test]
+    fn live_sample_compact_json_with_withholds_method_notes_and_untranslatable_signals_on_redacted_policy() {
+        let engine = culprit_core::engine_ids::MSSQL;
+        let roster = culprit_portable_roster::builtin_roster();
+        let owner = roster.require(&engine).unwrap();
+        let sample = WaitSample {
+            engine,
+            taken_at: "2026-03-01T10:00:00Z".into(),
+            seconds: 5.0,
+            method: "raw-method-canary".into(),
+            total_ms: 20.0,
+            categories: vec![],
+            signals: vec![culprit_core::Signal {
+                key: "cpu".into(),
+                label: "raw-signal-label-canary".into(),
+                value: 42.0,
+                unit: SignalUnit::Percent,
+                scope: SignalScope::Sampled,
+                healthy: Some("raw-healthy-canary".into()),
+                status: culprit_core::SignalStatus::Good,
+                measurement_scope: None,
+                label_message: culprit_model::i18n::Message::from("raw-signal-label-canary"),
+            }],
+            active_sessions: Some(2.0),
+            notes: vec!["raw-note-canary".into()],
+        };
+        let live = LiveSample::new(&sample, owner).unwrap();
+        let granted = live.compact_json_with(granted_policy_for(owner));
+        assert_eq!(granted["method"], "raw-method-canary");
+        assert_eq!(granted["notes"][0], "raw-note-canary");
+        assert_eq!(granted["signals"][0]["label"], "raw-signal-label-canary");
+        assert_eq!(granted["signals"][0]["healthy"], "raw-healthy-canary");
+
+        let redacted = live.compact_json_with(SqlDisclosure::redacted(owner.grammar()));
+        for canary in ["raw-method-canary", "raw-note-canary", "raw-signal-label-canary", "raw-healthy-canary"] {
+            assert!(!redacted.to_string().contains(canary), "redacted LiveSample leaked `{canary}`: {redacted}");
+        }
+        assert_eq!(redacted["method"], "…");
+        assert_eq!(redacted["notes"][0], "…");
+        assert_eq!(redacted["signals"][0]["label"], "…");
+        assert_eq!(redacted["signals"][0]["healthy"], "…");
+        assert_eq!(redacted["signals"][0]["value"], 42.0);
     }
 
     #[test]
