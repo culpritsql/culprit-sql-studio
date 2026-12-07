@@ -915,6 +915,54 @@ mod tests {
     }
 
     #[test]
+    fn saved_waits_report_withholds_untranslatable_signals_and_healthy_on_redacted_policy() {
+        let mut saved: Report = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/mssql-demo.report.json"
+        )))
+        .unwrap();
+        let pressure = saved.snapshot.pressure.as_mut().expect("demo report has pressure");
+        pressure.signals.push(culprit_core::Signal {
+            key: "custom-canary".into(),
+            label: "raw-saved-signal-label-canary".into(),
+            value: 73.5,
+            unit: SignalUnit::Percent,
+            scope: SignalScope::Sampled,
+            healthy: Some("raw-saved-healthy-canary".into()),
+            status: culprit_core::SignalStatus::Good,
+            measurement_scope: None,
+            label_message: culprit_model::i18n::Message::from("raw-saved-signal-label-canary"),
+        });
+        let roster = culprit_portable_roster::builtin_roster();
+        let admitted = crate::resolve_report(&saved, &roster).unwrap();
+        let owner = admitted.snapshot().engine();
+        let waits = crate::explain_waits_in(admitted.snapshot()).unwrap();
+
+        let granted = report_in(&admitted, Some(waits.clone()), granted_policy_for(owner)).unwrap();
+        let granted_sig = granted["signals"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["key"] == "custom-canary")
+            .expect("granted saved waits includes canary signal");
+        assert_eq!(granted_sig["label"], "raw-saved-signal-label-canary");
+        assert_eq!(granted_sig["healthy"], "raw-saved-healthy-canary");
+
+        let redacted = report_in(&admitted, Some(waits), SqlDisclosure::redacted(owner.grammar())).unwrap();
+        let redacted_sig = redacted["signals"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["key"] == "custom-canary")
+            .expect("redacted saved waits includes canary signal");
+        assert!(!redacted.to_string().contains("raw-saved-signal-label-canary"), "saved waits leaked label: {redacted}");
+        assert!(!redacted.to_string().contains("raw-saved-healthy-canary"), "saved waits leaked healthy: {redacted}");
+        assert_eq!(redacted_sig["label"], "…");
+        assert_eq!(redacted_sig["healthy"], "…");
+        assert_eq!(redacted_sig["value"], 73.5);
+    }
+
+    #[test]
     fn participant_views_bound_entries_and_retain_task_identity_without_raw_payloads() {
         use culprit_core::{
             ObservedWaitResource, PageWaitExplanation, PageWaitReport, PageWaitTaskReference, SourceState,
