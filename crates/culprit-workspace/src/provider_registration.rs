@@ -3,8 +3,8 @@ use crate::ProviderFactory;
 use culprit_core::{
     ComponentVersion, ConnectionSpec, EngineId, Error, Provider, ProviderOperationObservation, Result,
     telemetry::{
-        CollectionDescription, DiagnosticEvidenceRef, ExportedRecord, RecipeAdmission, RecipeCostReceipt,
-        RecipeDescriptor, qualification_component_is_valid, recipe_catalog_is_valid,
+        CollectionDescription, ExportedRecord, RecipeAdmission, RecipeCostReceipt, RecipeDescriptor,
+        qualification_component_is_valid, recipe_catalog_is_valid,
     },
 };
 use std::sync::Arc;
@@ -12,7 +12,7 @@ use std::sync::Arc;
 mod profile;
 #[cfg(feature = "collector")]
 use culprit_core::telemetry::{
-    CollectionRequest, RecipePurpose, RecipeSelector, SourceProfileAdmission, TelemetrySource,
+    CollectionRequest, DiagnosticEvidenceRef, RecipePurpose, RecipeSelector, SourceProfileAdmission, TelemetrySource,
 };
 
 #[cfg(feature = "collector")]
@@ -249,39 +249,47 @@ impl ProviderRegistration {
         source: &CollectionDescription,
         record: &ExportedRecord,
     ) -> Result<bool> {
-        let Some(component) = self.qualification_component() else {
-            return Ok(false);
-        };
-        #[cfg(feature = "collector")]
-        if self.issuer.is_none() {
-            return Ok(false);
-        }
-        let Some(recipe) = self
-            .recipes
-            .iter()
-            .find(|recipe| recipe.id == receipt.recipe_id && recipe.version == receipt.recipe_version)
-        else {
-            return Ok(false);
-        };
-        if !qualification_component_is_valid(component)
-            || !receipt.is_valid()
-            || &receipt.component != component
-            || !receipt.matches_recipe(recipe)
-            || source.target.telemetry_id()? != receipt.scope.target().telemetry_id()?
-            || receipt.evidence.validate_canonical_record(source, &record.record).is_err()
+        #[cfg(not(feature = "collector"))]
         {
-            return Ok(false);
+            let _ = (receipt, source, record);
+            Ok(false)
         }
-        let reference = match DiagnosticEvidenceRef::from_export(
-            source,
-            &receipt.evidence.manifest_sha256,
-            record,
-            receipt.evidence.row_ordinal,
-        ) {
-            Ok(reference) => reference,
-            Err(_) => return Ok(false),
-        };
-        Ok(reference == receipt.evidence)
+        #[cfg(feature = "collector")]
+        {
+            let Some(component) = self.qualification_component() else {
+                return Ok(false);
+            };
+            if self.issuer.is_none() {
+                return Ok(false);
+            }
+            let Some(recipe) = self
+                .recipes
+                .iter()
+                .find(|recipe| recipe.id == receipt.recipe_id && recipe.version == receipt.recipe_version)
+            else {
+                return Ok(false);
+            };
+            if !qualification_component_is_valid(component)
+                || !receipt.is_valid()
+                || &receipt.component != component
+                || !receipt.matches_recipe(recipe)
+                || source.target.telemetry_id()? != receipt.scope.target().telemetry_id()?
+                || receipt.evidence.validate_canonical_record(source, &record.record).is_err()
+                || !has_native_cost_measurement(receipt, record)
+            {
+                return Ok(false);
+            }
+            let reference = match DiagnosticEvidenceRef::from_export(
+                source,
+                &receipt.evidence.manifest_sha256,
+                record,
+                receipt.evidence.row_ordinal,
+            ) {
+                Ok(reference) => reference,
+                Err(_) => return Ok(false),
+            };
+            Ok(reference == receipt.evidence)
+        }
     }
 
     #[cfg(feature = "collector")]
@@ -407,6 +415,22 @@ impl ProviderRegistration {
         })();
         span.finish(&result);
         result
+    }
+}
+
+/// Require native server-side cost measurements rather than client-only accounting properties.
+#[cfg(feature = "collector")]
+fn has_native_cost_measurement(receipt: &RecipeCostReceipt, record: &ExportedRecord) -> bool {
+    if receipt.read_metrics.native_session_work.is_some() {
+        return true;
+    }
+    match &record.record {
+        culprit_core::telemetry::TelemetryRecord::Operational(culprit_core::Observation {
+            body: culprit_core::ObservationBody::CounterSet(point),
+            ..
+        }) => !point.counters.is_empty(),
+        culprit_core::telemetry::TelemetryRecord::Activity(_) => receipt.purpose == RecipePurpose::Baseline,
+        _ => false,
     }
 }
 
