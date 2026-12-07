@@ -27,6 +27,14 @@ user: string | null, auth: AuthKind,
  */
 options: { [key in string]: string }, 
 /**
+ * Safe key names of source options that were not imported (names only, never values).
+ */
+options_not_imported?: Array<string>, 
+/**
+ * Count of additional non-imported source option keys whose names were omitted as unsafe or overlong.
+ */
+unnamed_options_not_imported?: number, 
+/**
  * Something the person should know before importing it, in plain language.
  */
 note: string | null, 

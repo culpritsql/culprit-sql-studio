@@ -1942,11 +1942,16 @@ pub(crate) fn parse_connection_for_roster(
     via_ssh: bool,
     roster: &Roster,
 ) -> Result<ParsedConnection> {
-    let (spec, engine) = connstr::parse_as_in(input, engine, roster)?;
-    parsed_connection(spec, engine, via_ssh)
+    let (spec, engine, options_not_imported) = connstr::parse_as_with_ignored_in(input, engine, roster)?;
+    parsed_connection(spec, engine, via_ssh, options_not_imported)
 }
 
-fn parsed_connection(spec: ConnectionSpec, engine: Option<ResolvedEngine>, via_ssh: bool) -> Result<ParsedConnection> {
+fn parsed_connection(
+    spec: ConnectionSpec,
+    engine: Option<ResolvedEngine>,
+    via_ssh: bool,
+    options_not_imported: Vec<String>,
+) -> Result<ParsedConnection> {
     let security = security_for_route(engine);
     if let Some(engine) = engine {
         ResolvedConnection::open(&spec, engine)?.validate_security()?;
@@ -1975,6 +1980,7 @@ fn parsed_connection(spec: ConnectionSpec, engine: Option<ResolvedEngine>, via_s
         display: connstr::describe_in(&spec, is_file_route(&spec, engine)),
         suggested_name: suggest_name(&spec, is_file_route(&spec, engine), via_ssh),
         environment,
+        options_not_imported,
     })
 }
 

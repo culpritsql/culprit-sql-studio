@@ -369,7 +369,7 @@ function reviewedIdentity(target: Pick<ConnectionReview, "engine" | "host" | "po
 }
 
 type CandidateRowProps = {
-  row: Candidate & { review?: ConnectionReview };
+  row: Candidate & { review?: ConnectionReview; options_not_imported?: string[]; unnamed_options_not_imported?: number };
   alias: string;
   checked: boolean;
   busy: boolean;
@@ -384,8 +384,10 @@ function CandidateRow({ row, alias, checked, busy, identity, title, note, onPick
   const id = useId();
   const identityId = `${id}-identity`;
   const review = row.saved_as ? undefined : row.review;
+  const notImported = row.saved_as ? [] : (row.options_not_imported ?? []);
+  const unnamedNotImported = row.saved_as ? 0 : (row.unnamed_options_not_imported ?? 0);
   const unavailable = !row.saved_as && !row.review && row.candidate_id === undefined;
-  const reviewId = unavailable || (review && hasReviewDetails(review)) ? `${id}-review` : undefined;
+  const reviewId = unavailable || (review && hasReviewDetails(review, notImported, unnamedNotImported)) ? `${id}-review` : undefined;
   const selectable = canSelect(row);
   return <div role="group" aria-labelledby={identityId}>
     <div className={`discover-row ${row.saved_as ? "saved" : ""}`}>
@@ -397,7 +399,7 @@ function CandidateRow({ row, alias, checked, busy, identity, title, note, onPick
       <span className="where muted" id={identityId} title={title ?? identity}>{identity}</span>
       <span className="muted">{!admitEngine(row.engine) ? unsupportedEngineMessage(row.engine) : row.saved_as ? t("ui.discover_panel.saved") : t("ui.common.environment", { environment: row.environment })}</span>
     </div>
-    {review && reviewId && <ReviewSecurity review={review} id={reviewId} />}
+    {review && reviewId && <ReviewSecurity review={review} id={reviewId} optionsNotImported={notImported} unnamedOptionsNotImported={unnamedNotImported} />}
     {unavailable && <p className="connection-review" id={reviewId}>{t("ui.discover_panel.review_unavailable")}</p>}
     {note && <div className="import-note">{note}</div>}
   </div>;
@@ -407,13 +409,34 @@ function ReviewField({ label, value }: { label: string; value: string }) {
   return <div><dt>{label}</dt><dd>{value}</dd></div>;
 }
 
-function hasReviewDetails(review: ConnectionReview): boolean {
-  return review.tls_mode.kind !== "not_applicable" || review.source_tls_not_imported || Boolean(review.application_intent);
+function hasReviewDetails(review: ConnectionReview, optionsNotImported: string[], unnamedOptionsNotImported: number): boolean {
+  return review.tls_mode.kind !== "not_applicable"
+    || review.source_tls_not_imported
+    || Boolean(review.application_intent)
+    || optionsNotImported.length > 0
+    || unnamedOptionsNotImported > 0;
 }
 
-function ReviewSecurity({ review, id }: { review: ConnectionReview; id: string }) {
+function formatOptionsNotImported(names: string[], unnamed: number): string | null {
+  const parts = [...names];
+  if (unnamed > 0) parts.push(t("ui.import_panel.options_not_imported_more", { count: unnamed }));
+  return parts.length > 0 ? parts.join(", ") : null;
+}
+
+function ReviewSecurity({
+  review,
+  id,
+  optionsNotImported,
+  unnamedOptionsNotImported,
+}: {
+  review: ConnectionReview;
+  id: string;
+  optionsNotImported: string[];
+  unnamedOptionsNotImported: number;
+}) {
   const mode = review.tls_mode;
   const ca = review.bundled_rds_ca ? t("ui.discover_panel.aws.ca_certificate") : review.ca_certificate;
+  const omittedOptions = formatOptionsNotImported(optionsNotImported, unnamedOptionsNotImported);
   return <div className="connection-review" id={id}>
     <dl>
       {mode.kind === "explicit" && <ReviewField label={t("ui.connection_security.tls_mode")} value={t(mode.label_key)} />}
@@ -422,6 +445,7 @@ function ReviewSecurity({ review, id }: { review: ConnectionReview; id: string }
       {review.certificate_hostname && <ReviewField label={t("ui.connection_security.hostname")} value={review.certificate_hostname} />}
       {review.trust_server_certificate !== null && <ReviewField label={t("ui.connection_security.trust")} value={review.trust_server_certificate ? t("ui.common.yes") : t("ui.common.no")} />}
       {review.application_intent && <ReviewField label={t("ui.import_panel.application_intent")} value={review.application_intent} />}
+      {omittedOptions && <ReviewField label={t("ui.import_panel.options_not_imported")} value={omittedOptions} />}
     </dl>
     {ca && review.ca_extends_default_roots && <p>{t("ui.connection_security.ca_extends_default_roots")}</p>}
     {review.source_tls_not_imported && <p>{t("ui.connection_security.source_tls_not_imported")}</p>}

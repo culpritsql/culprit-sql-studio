@@ -401,6 +401,8 @@ async fn what_cannot_be_done_with_a_connection_says_why_in_english() {
         user: Some("app".into()),
         auth: AuthKind::PASSWORD,
         options: Default::default(),
+        options_not_imported: Vec::new(),
+        unnamed_options_not_imported: 0,
         note: None,
         saved_as: None,
         review: None,

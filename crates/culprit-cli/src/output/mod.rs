@@ -412,6 +412,14 @@ impl Out {
             if let Some(note) = &c.note {
                 println!("    {}", self.paint(YELLOW, note));
             }
+            if !c.options_not_imported.is_empty() || c.unnamed_options_not_imported > 0 {
+                let mut parts: Vec<String> = c.options_not_imported.clone();
+                if c.unnamed_options_not_imported > 0 {
+                    parts.push(t!("cli.import.options_not_imported_more", count = c.unnamed_options_not_imported as i64));
+                }
+                let list = parts.join(", ");
+                println!("    {}", self.paint(DIM, &t!("cli.import.options_not_imported", options = list)));
+            }
         }
         if dry_run && found.iter().any(|(c, _)| c.saved_as.is_none()) {
             println!();

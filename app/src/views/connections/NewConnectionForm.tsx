@@ -297,6 +297,9 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
               {switched && <b>{t("ui.new_connection_form.switched", { engine: facts?.choice ?? "" })} </b>}
               <span className="mono">{parsed.display}</span>
               {parsed.auth === "entra" && ` · ${t("ui.new_connection_form.entra")}`}
+              {parsed.options_not_imported && parsed.options_not_imported.length > 0 && (
+                <> · {t("ui.import_panel.options_not_imported")}: {parsed.options_not_imported.join(", ")}</>
+              )}
             </>
           ) : (
             <>

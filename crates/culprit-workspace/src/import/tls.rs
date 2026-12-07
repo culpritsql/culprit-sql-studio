@@ -8,7 +8,10 @@ use crate::connstr;
 use crate::json::Json;
 
 #[derive(Default)]
-pub(super) struct SourceTls(Vec<(String, Option<String>)>);
+pub(super) struct SourceTls {
+    entries: Vec<(String, Option<String>)>,
+    parse_failed: bool,
+}
 
 #[derive(Default)]
 pub(super) struct ImportTls {
@@ -18,14 +21,16 @@ pub(super) struct ImportTls {
 
 impl SourceTls {
     pub(super) fn from_url(input: Option<&str>) -> Self {
-        Self(
-            input
-                .and_then(|url| connstr::source_properties(url).ok())
-                .into_iter()
-                .flatten()
-                .map(|(key, value)| (key, Some(value)))
-                .collect(),
-        )
+        match input {
+            None => Self::default(),
+            Some(url) => match connstr::source_properties(url) {
+                Ok(props) => Self {
+                    entries: props.into_iter().map(|(key, value)| (key, Some(value))).collect(),
+                    parse_failed: false,
+                },
+                Err(_) => Self { entries: Vec::new(), parse_failed: true },
+            },
+        }
     }
 
     pub(super) fn json(&mut self, values: &Json) {
@@ -35,23 +40,24 @@ impl SourceTls {
                 Some(Value::String(value)) => Some(value.clone()),
                 _ => None,
             };
-            self.0.push((key.clone(), value));
+            self.entries.push((key.clone(), value));
         }
     }
 
     pub(super) fn record(&mut self, key: &str, value: Option<&str>) {
-        self.0.push((key.into(), value.map(str::to_owned)));
+        self.entries.push((key.into(), value.map(str::to_owned)));
     }
 
     pub(super) fn combine(&mut self, other: Self) {
-        self.0.extend(other.0);
+        self.entries.extend(other.entries);
+        self.parse_failed |= other.parse_failed;
     }
 
     /// The parser's options map is lossy. Use the original property pairs to detect disagreement.
     pub(super) fn apply_in(&self, spec: &mut ConnectionSpec, security: Option<&ConnectionSecuritySpec>) -> ImportTls {
         spec.options = application_intent(&spec.options);
         let Some(security) = security else {
-            return ImportTls::default();
+            return ImportTls { imported_mode: false, omitted: self.parse_failed };
         };
         let mode =
             self.agreed(keys(&security.mode_option, &security.mode_aliases), |value| security.import_mode(value));
@@ -69,7 +75,8 @@ impl SourceTls {
             .flatten()
             .map(|mode| security.mode_with_imported_ca(mode, ca_declared))
             .filter(|mode| !token || mode.verifies_identity);
-        let mut result = ImportTls { imported_mode: mode.is_some(), omitted: mode_was_stated && mode.is_none() };
+        let mut result =
+            ImportTls { imported_mode: mode.is_some(), omitted: self.parse_failed || (mode_was_stated && mode.is_none()) };
 
         let Some(mode) = mode else {
             result.omitted |= !matches!((ca, hostname, trust), (Ok(None), Ok(None), Ok(None | Some(false))));
@@ -103,7 +110,7 @@ impl SourceTls {
     ) -> Result<Option<T>, ()> {
         let names = names.collect::<Vec<_>>();
         let mut agreed = None;
-        for (key, value) in &self.0 {
+        for (key, value) in &self.entries {
             if names.iter().any(|name| name.eq_ignore_ascii_case(key)) {
                 let value = value.as_deref().and_then(&parse).ok_or(())?;
                 if agreed.as_ref().is_some_and(|earlier| earlier != &value) {
@@ -118,7 +125,10 @@ impl SourceTls {
 
 impl From<&BTreeMap<String, String>> for SourceTls {
     fn from(options: &BTreeMap<String, String>) -> Self {
-        Self(options.iter().map(|(key, value)| (key.clone(), Some(value.clone()))).collect())
+        Self {
+            entries: options.iter().map(|(key, value)| (key.clone(), Some(value.clone()))).collect(),
+            parse_failed: false,
+        }
     }
 }
 

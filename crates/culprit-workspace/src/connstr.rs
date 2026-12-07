@@ -26,6 +26,33 @@ struct ConnectionDraft {
     ignored_options: Vec<String>,
 }
 
+pub(crate) struct ImportedConnection {
+    pub(crate) spec: ConnectionSpec,
+    /// Explicit authentication kind from a single valid declared `Authentication=` selector, if present.
+    pub(crate) explicit_auth: Option<AuthKind>,
+    /// True when `Authentication=` was present with a conflicting or unsupported value.
+    #[allow(dead_code)]
+    pub(crate) auth_selector_invalid: bool,
+    /// Safe key names (<= 64 printable ASCII identifier chars) not imported (never values).
+    pub(crate) options_not_imported: Vec<String>,
+    /// Count of non-imported option keys whose names were omitted as unsafe or overlong.
+    pub(crate) unnamed_options_not_imported: u32,
+}
+
+fn record_not_imported_option(key: &str, named: &mut Vec<String>, unnamed: &mut u32) {
+    if culprit_protocol::connection::is_safe_option_name(key) {
+        if !named.iter().any(|existing| existing.eq_ignore_ascii_case(key)) {
+            named.push(key.to_owned());
+        }
+    } else {
+        *unnamed = unnamed.saturating_add(1);
+    }
+}
+
+fn is_url_credential_key(key: &str) -> bool {
+    matches!(key.to_ascii_lowercase().as_str(), "user" | "username" | "uid" | "password" | "pwd")
+}
+
 impl ConnectionDraft {
     fn complete(mut self, profile: Option<&culprit_core::Profile>) -> Result<(ConnectionSpec, Vec<String>)> {
         let security = profile.and_then(culprit_core::Profile::connection_security);
@@ -44,13 +71,122 @@ impl ConnectionDraft {
         Ok((self.spec, self.ignored_options))
     }
 
-    fn complete_for_import(mut self, profile: Option<&culprit_core::Profile>) -> ConnectionSpec {
+    fn complete_for_import(mut self, profile: Option<&culprit_core::Profile>) -> ImportedConnection {
+        let security = profile.and_then(culprit_core::Profile::connection_security);
+        let mut options_not_imported = Vec::new();
+        let mut unnamed_options_not_imported = 0u32;
+        let mut honoured: std::collections::BTreeMap<&'static str, Option<String>> = std::collections::BTreeMap::new();
+        enum AuthSelectorState {
+            Unseen,
+            Single(AuthKind),
+            Invalid,
+        }
+        let mut auth_selector = AuthSelectorState::Unseen;
+
         for (key, value) in self.options {
-            if let Some(canonical) = profile.and_then(|profile| profile.connection_option(&key)) {
+            if let Some(slot) = security_slot(&key, profile, security.as_ref()) {
+                if slot == SecuritySlot::Authentication {
+                    match culprit_model::auth_kind::parse_connection_authentication(&value) {
+                        Some(kind) => match &auth_selector {
+                            AuthSelectorState::Unseen => auth_selector = AuthSelectorState::Single(kind),
+                            AuthSelectorState::Single(existing) if *existing == kind => {}
+                            AuthSelectorState::Single(_) | AuthSelectorState::Invalid => {
+                                auth_selector = AuthSelectorState::Invalid;
+                                record_not_imported_option(
+                                    &key,
+                                    &mut options_not_imported,
+                                    &mut unnamed_options_not_imported,
+                                );
+                            }
+                        },
+                        None => {
+                            auth_selector = AuthSelectorState::Invalid;
+                            record_not_imported_option(
+                                &key,
+                                &mut options_not_imported,
+                                &mut unnamed_options_not_imported,
+                            );
+                        }
+                    }
+                }
+                // TLS slots (Mode, Ca, TrustCertificate, Hostname) are decided by `import::tls::SourceTls`.
+                continue;
+            }
+            if let Some(profile) = profile {
+                if let Some(canonical) = profile.auth_option(&key) {
+                    if value.trim().is_empty() {
+                        honoured.insert(canonical, None);
+                        record_not_imported_option(
+                            canonical,
+                            &mut options_not_imported,
+                            &mut unnamed_options_not_imported,
+                        );
+                    } else {
+                        match honoured.get(canonical) {
+                            None => {
+                                honoured.insert(canonical, Some(value));
+                            }
+                            Some(Some(existing)) if existing.trim() == value.trim() => {}
+                            Some(_) => {
+                                honoured.insert(canonical, None);
+                                record_not_imported_option(
+                                    canonical,
+                                    &mut options_not_imported,
+                                    &mut unnamed_options_not_imported,
+                                );
+                            }
+                        }
+                    }
+                    continue;
+                }
+                if let Some(canonical) = profile.connection_option(&key) {
+                    match honoured.get(canonical) {
+                        None => {
+                            honoured.insert(canonical, Some(value));
+                        }
+                        Some(Some(existing)) if existing.trim() == value.trim() => {}
+                        Some(_) => {
+                            honoured.insert(canonical, None);
+                            record_not_imported_option(
+                                canonical,
+                                &mut options_not_imported,
+                                &mut unnamed_options_not_imported,
+                            );
+                        }
+                    }
+                    continue;
+                }
+                if profile.is_ignored_connection_option(&key) {
+                    record_not_imported_option(&key, &mut options_not_imported, &mut unnamed_options_not_imported);
+                    continue;
+                }
+            }
+            // Credentials in the URL (user/password) and undeclared keys are never stored or echoed;
+            // only safe key names (<= 64 printable ASCII identifier chars) are carried, others counted.
+            let _ = is_url_credential_key(&key);
+            record_not_imported_option(&key, &mut options_not_imported, &mut unnamed_options_not_imported);
+        }
+
+        for (canonical, value) in honoured {
+            if let Some(value) = value {
                 self.spec.options.insert(canonical.into(), value);
             }
         }
-        self.spec
+        let (explicit_auth, auth_selector_invalid) = match auth_selector {
+            AuthSelectorState::Unseen => (None, false),
+            AuthSelectorState::Single(kind) => {
+                self.spec.auth = kind.clone();
+                (Some(kind), false)
+            }
+            AuthSelectorState::Invalid => (None, true),
+        };
+        ImportedConnection {
+            spec: self.spec,
+            explicit_auth,
+            auth_selector_invalid,
+            options_not_imported,
+            unnamed_options_not_imported,
+        }
     }
 }
 
@@ -58,9 +194,9 @@ pub fn parse_with_roster(input: &str, roster: &Roster) -> Result<ConnectionSpec>
     parse_as_in(input, None, roster).map(|(spec, _)| spec)
 }
 
-/// Parse connection identity and non-TLS metadata for external tool import, where `import::tls::SourceTls`
-/// inspects the raw source properties independently and omits conflicting or unrecognized TLS settings.
-pub(crate) fn parse_for_import(input: &str, roster: &Roster) -> Result<ConnectionSpec> {
+/// Parse connection identity, classified options, and optional explicit auth selector for external tool import,
+/// where `import::tls::SourceTls` inspects the raw source properties independently for TLS settings.
+pub(crate) fn parse_for_import(input: &str, roster: &Roster) -> Result<ImportedConnection> {
     let draft = select_engine(input, None)?;
     let engine = draft.spec.engine.as_ref().map(|id| roster.require(id)).transpose()?;
     Ok(draft.complete_for_import(engine.map(|owner| owner.spec())))
@@ -234,6 +370,9 @@ fn parse_file_draft(input: &str, id: &EngineId, file: &FileConnection) -> Result
 }
 
 fn file_draft(id: &EngineId, file: &FileConnection, raw_input: &str, path: &str) -> Result<ConnectionDraft> {
+    if path.contains('#') {
+        return Err(invalid_url());
+    }
     let (file_path, query) = path.split_once('?').unwrap_or((path, ""));
     let file_path = file_path.trim();
     if has_password_syntax(raw_input) || file_path.is_empty() {
@@ -323,6 +462,9 @@ pub(crate) fn source_properties(input: &str) -> Result<Vec<(String, String)>> {
         let input = input.split_once(';').map_or("", |(_, properties)| properties);
         properties::parse(input, properties::Grammar::Ado)
     } else if let Some((_, address)) = input.split_once("://") {
+        if address.contains('#') {
+            return Err(invalid_url());
+        }
         let query = address.split_once('?').map_or("", |(_, query)| query);
         return url_properties(query);
     } else if input.contains('=') {
@@ -346,6 +488,9 @@ fn url_properties(query: &str) -> Result<Vec<(String, String)>> {
 }
 
 fn parse_url(engine: EngineId, rest: &str) -> Result<ConnectionDraft> {
+    if rest.contains('#') {
+        return Err(invalid_url());
+    }
     let (main, query) = rest.split_once('?').unwrap_or((rest, ""));
     let (authority, path) = main.split_once('/').unwrap_or((main, ""));
     let (userinfo, hostport) = match authority.rsplit_once('@') {
