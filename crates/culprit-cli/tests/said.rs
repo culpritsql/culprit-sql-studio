@@ -206,6 +206,24 @@ fn json_connection_warnings_stay_in_the_right_document() {
 }
 
 #[test]
+fn unsupported_formats_refuse_conn_add_before_password_warning() {
+    let h = home("unsupported-format-conn-add");
+    let url = "postgres://reader:example-password@db.invalid/shop";
+    for (fmt, expected_msg) in [("md", culprit_core::t!("cli.no_markdown")), ("sarif", culprit_core::t!("cli.no_sarif"))] {
+        let output = execute(&h, &["--format", fmt, "conn", "add", "shop", "--no-test", "--url", url], None);
+        assert_eq!(output.status.code(), Some(1), "{fmt}");
+        assert!(output.stdout.is_empty(), "{fmt}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(&expected_msg), "{fmt}: stderr missing expected refusal: {stderr}");
+        assert!(
+            !stderr.contains(&culprit_core::t!("cli.password_in_url_warning")),
+            "{fmt}: unsupported format must not emit password warning before target establishment: {stderr}"
+        );
+        assert!(!stderr.contains("example-password"), "{fmt}: stderr leaked password: {stderr}");
+    }
+}
+
+#[test]
 fn sqlite_add_rejects_credentials_without_echoing_or_saving_the_input() {
     let h = home("sqlite-input");
     let saved = execute(&h, &["--format", "json", "conn", "add", "keep", "--no-test", "--url", "sqlite:keep.db"], None);

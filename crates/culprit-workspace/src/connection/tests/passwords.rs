@@ -830,3 +830,210 @@ async fn target_establishment_precedes_password_tls_ssh_and_keychain_work_and_re
     assert!(keychain.deletions.load(Ordering::SeqCst) > deletes_before_rm);
     assert!(keychain.secrets.get(&orphan_account).unwrap().is_none());
 }
+
+#[tokio::test]
+async fn import_reviewed_save_normal_provider_and_draft_validators_enforce_target_and_order() {
+    use culprit_core::ConnectionSecurity;
+
+    static NO_DRIVER_4A_ID: culprit_core::EngineId = culprit_core::EngineId::from_static("fixture-4a-nodriver");
+    static NO_DRIVER_4A_PROFILE: std::sync::OnceLock<&'static culprit_core::Profile> = std::sync::OnceLock::new();
+    let nodriver_profile = *NO_DRIVER_4A_PROFILE.get_or_init(|| {
+        let base = culprit_portable_roster::builtin_roster().require(&engine_ids::MSSQL).unwrap().spec();
+        Box::leak(Box::new(culprit_core::Profile {
+            id: &NO_DRIVER_4A_ID,
+            debug_name: "Fixture4aNoDriver",
+            products: base.products,
+            connection: base.connection,
+            plan: base.plan,
+            grammar: base.grammar,
+            wire_sql_syntax: base.wire_sql_syntax,
+            catalog: base.catalog,
+            capabilities: base.capabilities,
+            reporting: base.reporting,
+        }))
+    });
+
+    // 1. import_connections (roster = None) must check driver & auth support BEFORE host/TLS validation and saving.
+    let home = tempfile::tempdir().unwrap();
+    let nodriver_roster = Arc::new(culprit_core::Roster::new([nodriver_profile], &[&NO_DRIVER_4A_ID]).unwrap());
+    let nodriver_ws = Workspace::open_in(home.path(), nodriver_roster);
+    let nodriver_candidate = crate::import::ImportCandidate {
+        notice: None,
+        candidate_id: None,
+        alias: "imp-nodriver".into(),
+        source: crate::import::ImportSource::Ads,
+        origin: "imp-nodriver".into(),
+        file: "settings.json".into(),
+        engine: NO_DRIVER_4A_ID.clone(),
+        environment: culprit_core::Environment::Development,
+        host: " ".into(), // invalid host must NOT mask missing driver
+        port: Some(1433),
+        database: Some("shop".into()),
+        user: Some("reader".into()),
+        auth: AuthKind::PASSWORD,
+        options: Default::default(),
+        note: None,
+        saved_as: None,
+        review: None,
+    };
+    let err = nodriver_ws.import_connections(&[nodriver_candidate]).unwrap_err();
+    assert_eq!(err.code, ErrorCode::Unsupported, "import_connections must refuse missing driver before host/TLS");
+    assert!(nodriver_ws.store.list().unwrap().is_empty());
+
+    let full_home = tempfile::tempdir().unwrap();
+    let full = Workspace::open_in(full_home.path(), Arc::new(culprit_portable_roster::builtin_roster()));
+    let bad_auth_candidate = crate::import::ImportCandidate {
+        notice: None,
+        candidate_id: None,
+        alias: "imp-bad-auth".into(),
+        source: crate::import::ImportSource::Ads,
+        origin: "imp-bad-auth".into(),
+        file: "settings.json".into(),
+        engine: engine_ids::MSSQL,
+        environment: culprit_core::Environment::Development,
+        host: " ".into(),
+        port: Some(1433),
+        database: Some("shop".into()),
+        user: Some("reader".into()),
+        auth: AuthKind::NONE,
+        options: Default::default(),
+        note: None,
+        saved_as: None,
+        review: None,
+    };
+    let err = full.import_connections(&[bad_auth_candidate]).unwrap_err();
+    assert_eq!(err.code, ErrorCode::Unsupported, "import_connections must refuse unsupported auth before host/TLS");
+    assert!(full.store.list().unwrap().is_empty());
+
+    // save_reviewed_rows (roster = None) must enforce roster admission, driver, auth, and route security.
+    let mut bad_tls_row = crate::store::StoredConnection {
+        id: String::new(),
+        generation: String::new(),
+        engine: engine_ids::POSTGRES,
+        environment: culprit_core::Environment::Production,
+        host: "db.example.invalid".into(),
+        port: Some(5432),
+        database: Some("shop".into()),
+        user: Some("reader".into()),
+        auth: AuthKind::PASSWORD,
+        password_env: None,
+        password_account: None,
+        options: std::collections::BTreeMap::from([
+            ("sslmode".into(), "disable".into()),
+            ("sslrootcert".into(), "/test/ca.pem".into()),
+        ]),
+        ssh: None,
+        agent: None,
+        query_log: None,
+        no_query_log: false,
+    };
+    let err = full
+        .connection_service()
+        .save_reviewed_rows(vec![("bad-tls".into(), bad_tls_row.clone())], &mut || {})
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidInput, "save_reviewed_rows must validate route security when roster is None");
+    assert!(full.store.list().unwrap().is_empty());
+
+    bad_tls_row.options.clear();
+    let sqlite_home = tempfile::tempdir().unwrap();
+    let sqlite_ws = Workspace::open_in(
+        sqlite_home.path(),
+        Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap()),
+    );
+    let err = sqlite_ws
+        .connection_service()
+        .save_reviewed_rows(vec![("excluded-pg".into(), bad_tls_row)], &mut || {})
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidInput, "save_reviewed_rows must enforce self.roster when roster is None");
+    assert!(sqlite_ws.store.list().unwrap().is_empty());
+
+    // 2. normal_provider_on must use caller's admitted ResolvedEngine rather than dropping it via None.
+    let route_home = tempfile::tempdir().unwrap();
+    let pg_owner = culprit_portable_roster::builtin_roster().require(&engine_ids::POSTGRES).unwrap();
+    let opened = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let opened_flag = opened.clone();
+    let sqlite_with_pg_driver = Workspace::open_in(
+        route_home.path(),
+        Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap()),
+    )
+    .with_provider(
+        engine_ids::POSTGRES,
+        crate::ProviderRegistration::new(
+            engine_ids::POSTGRES,
+            Arc::new(move |_, _| {
+                opened_flag.store(true, Ordering::SeqCst);
+                Err(Error::new(ErrorCode::ConnectionFailed, "driver-reached"))
+            }),
+            crate::ProviderConstructionPolicy::DeferredNativeWork,
+            vec![],
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let seeded_pg = crate::store::StoredConnection {
+        id: "id-pg-route".into(),
+        generation: String::new(),
+        engine: engine_ids::POSTGRES,
+        environment: culprit_core::Environment::Development,
+        host: "db.example.invalid".into(),
+        port: Some(5432),
+        database: Some("shop".into()),
+        user: Some("reader".into()),
+        auth: AuthKind::PASSWORD,
+        password_env: None,
+        password_account: None,
+        options: Default::default(),
+        ssh: None,
+        agent: None,
+        query_log: None,
+        no_query_log: false,
+    };
+    sqlite_with_pg_driver.store.put("pg-route", seeded_pg).unwrap();
+    let route = sqlite_with_pg_driver.connection_service().saved_route("pg-route").unwrap();
+    let obs = sqlite_with_pg_driver.begin_provider_read(culprit_core::ProviderReadKind::Probe).unwrap();
+    let err = sqlite_with_pg_driver
+        .connection_service()
+        .normal_provider_on(&route, pg_owner, &obs.operation().unwrap())
+        .await
+        .err()
+        .expect("fixture driver returns Unavailable");
+    assert!(opened.load(Ordering::SeqCst), "normal_provider_on dropped admitted engine instead of using it: {err:?}");
+    assert_eq!(err.code, ErrorCode::ConnectionFailed);
+
+    // 3. Draft validators must validate connection name and (for password draft) password auth BEFORE TLS/SSH.
+    let bad_ssh = culprit_core::SshConfig { destination: "host;bad".into(), port: None, identity_file: None };
+    let bad_security = ConnectionSecurity {
+        mode: Some("disable".into()),
+        ca_certificate: Some("/test/ca.pem".into()),
+        ..Default::default()
+    };
+    let bad_name_draft = NewConnection {
+        name: "../bad-name".into(),
+        input: "postgres://reader@db.invalid:5432/shop".into(),
+        auth: Some(AuthKind::PASSWORD),
+        security: Some(bad_security.clone()),
+        ssh: Some(bad_ssh.clone()),
+        ..Default::default()
+    };
+    let expected_name_err = crate::store::validate_name(&bad_name_draft.name).unwrap_err();
+    assert_eq!(full.validate_connection_draft_in(&bad_name_draft).unwrap_err().message, expected_name_err.message);
+    assert_eq!(
+        full.validate_connection_password_draft_in(&bad_name_draft).unwrap_err().message,
+        expected_name_err.message
+    );
+
+    let entra_with_bad_tls_and_ssh = NewConnection {
+        name: "pg-entra-bad-tls".into(),
+        input: "postgres://reader@db.invalid:5432/shop".into(),
+        auth: Some(AuthKind::ENTRA),
+        security: Some(bad_security),
+        ssh: Some(bad_ssh),
+        ..Default::default()
+    };
+    let pw_err = full.validate_connection_password_draft_in(&entra_with_bad_tls_and_ssh).unwrap_err();
+    assert_eq!(
+        pw_err.message,
+        culprit_core::t!("engine.connection.not_password_auth", name = "pg-entra-bad-tls"),
+        "validate_connection_password_draft_in must reject non-password auth before TLS/SSH checks"
+    );
+}
