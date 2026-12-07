@@ -131,3 +131,36 @@ fn ssms_utf16_boms_share_the_existing_decoder_and_truncation_dtd_binary_and_malf
     let too_deep = format!("{}{}", "<events>".repeat(1025), "</events>".repeat(1025));
     assert!(parse_xml(too_deep.as_bytes(), Default::default()).is_err());
 }
+
+#[test]
+fn xe_xml_key_lookup_deadlock_redacts_fix_sql_and_clears_process_database() {
+    let canary_db = "canary_xe_xml_secret_db";
+    let xdl = KEY_LOOKUP_XDL.replace("currentdbname=\"shop\"", &format!("currentdbname=\"{canary_db}\""));
+    let xml = event(
+        "xml_deadlock_report",
+        Some("2026-10-25T03:30:00Z"),
+        &format!("<data name=\"xml_report\"><value>{xdl}</value></data>"),
+    );
+    let batch = parse(&xml);
+    assert!(batch.issues.is_empty(), "{:?}", batch.issues);
+    assert_eq!(batch.deadlocks.len(), 1);
+    let graph = &batch.deadlocks[0].1;
+    assert!(
+        graph.processes.iter().all(|p| p.database.is_none()),
+        "redacted XE XML deadlock must clear process.database: {:?}",
+        graph.processes
+    );
+    let rcsi = graph
+        .fixes
+        .iter()
+        .find(|f| f.kind == Some(culprit_model::deadlock::DeadlockFixKind::ReadCommittedSnapshot))
+        .expect("key-lookup deadlock produces RCSI fix");
+    let sql = rcsi.sql.as_ref().expect("RCSI fix carries AdviceSql");
+    for disclosure in [culprit_model::AdviceDisclosure::Granted, culprit_model::AdviceDisclosure::Redacted] {
+        let rendered = sql.render(disclosure, crate::profile::PLAN.dialect, &crate::GRAMMAR).unwrap();
+        assert_eq!(rendered, "ALTER DATABASE [database] SET READ_COMMITTED_SNAPSHOT ON;");
+        assert!(!rendered.contains(canary_db), "rendered RCSI fix leaked canary db: {rendered}");
+    }
+    let wire = serde_json::to_string(graph).unwrap();
+    assert!(!wire.contains(canary_db), "serialized XE XML deadlock leaked canary db: {wire}");
+}

@@ -216,3 +216,51 @@ fn malformed_truncated_version_unknown_and_budget_limited_xel_inputs_preserve_ex
         Some(NativeLogProblem::InputLimit)
     );
 }
+
+#[test]
+fn binary_xel_key_lookup_deadlock_redacts_fix_sql_and_clears_process_database() {
+    use crate::plan::test_support::deadlocks::KEY_LOOKUP_XDL;
+
+    let canary_db = "canary_xel_secret_db";
+    let mut patched = SAMPLE_EVENTS_XEL.to_vec();
+    let block4_hdr = 0x7000 + EVENT_HEADER_BYTES;
+    let payload_len = u32::from_le_bytes(patched[block4_hdr + 20..block4_hdr + 24].try_into().unwrap()) as usize;
+    let edata_start = block4_hdr + 24;
+    let voff = u32::from_le_bytes(patched[edata_start..edata_start + 4].try_into().unwrap()) as usize;
+    let vlen = u32::from_le_bytes(patched[edata_start + 4..edata_start + 8].try_into().unwrap()) as usize;
+    assert!(voff + vlen <= payload_len);
+
+    let xdl = KEY_LOOKUP_XDL
+        .replace("<deadlock-list>", "")
+        .replace("</deadlock-list>", "")
+        .replace("currentdbname=\"shop\"", &format!("currentdbname=\"{canary_db}\""));
+    let mut utf16_bytes: Vec<u8> = xdl.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    assert!(utf16_bytes.len() <= vlen);
+    while utf16_bytes.len() < vlen {
+        utf16_bytes.extend_from_slice(&(b' ' as u16).to_le_bytes());
+    }
+    patched[edata_start + voff..edata_start + voff + vlen].copy_from_slice(&utf16_bytes);
+
+    let batch = parse_xel(&patched, NativeLogLimits::default()).unwrap();
+    assert!(batch.stopped.is_none());
+    assert_eq!(batch.deadlocks.len(), 1);
+    let graph = &batch.deadlocks[0].1;
+    assert!(
+        graph.processes.iter().all(|p| p.database.is_none()),
+        "redacted .xel deadlock must clear process.database: {:?}",
+        graph.processes
+    );
+    let rcsi = graph
+        .fixes
+        .iter()
+        .find(|f| f.kind == Some(culprit_model::deadlock::DeadlockFixKind::ReadCommittedSnapshot))
+        .expect("key-lookup .xel deadlock produces RCSI fix");
+    let sql = rcsi.sql.as_ref().expect("RCSI fix carries AdviceSql");
+    for disclosure in [culprit_model::AdviceDisclosure::Granted, culprit_model::AdviceDisclosure::Redacted] {
+        let rendered = sql.render(disclosure, crate::profile::PLAN.dialect, &crate::GRAMMAR).unwrap();
+        assert_eq!(rendered, "ALTER DATABASE [database] SET READ_COMMITTED_SNAPSHOT ON;");
+        assert!(!rendered.contains(canary_db), "rendered .xel RCSI fix leaked canary db: {rendered}");
+    }
+    let wire = serde_json::to_string(graph).unwrap();
+    assert!(!wire.contains(canary_db), "serialized .xel deadlock leaked canary db: {wire}");
+}

@@ -997,3 +997,116 @@ fn table_ddl_refuses_legacy_text_serializes_empty_items_and_redacts_notes() {
     );
     assert!(presented_redacted.get("text").is_none(), "presented TableDdl must not emit `text`: {presented_redacted}");
 }
+
+#[test]
+fn deadlock_redaction_uses_one_path_scrubbing_fix_sql_and_process_database_across_live_xe_xml_and_event_history() {
+    use culprit_model::deadlock::{DeadlockFixKind, DeadlockPattern, DeadlockProcess};
+
+    let roster = culprit_portable_roster::builtin_roster();
+    let mssql = roster.require(&EngineId::from_static("mssql")).unwrap();
+
+    let canary_live = "canary_live_deadlock_db";
+    let key_lookup_xdl = format!(
+        r#"<deadlock-list><deadlock victim="p1">
+         <process-list>
+          <process id="p1" spid="61" lockMode="S" isolationlevel="read committed (2)" currentdbname="{canary_live}" loginname="app" hostname="web-1" clientapp="api" logused="0">
+           <executionStack><frame procname="adhoc" line="1">SELECT id FROM dbo.customers WHERE email = 'secret'</frame></executionStack>
+          </process>
+          <process id="p2" spid="64" lockMode="X" isolationlevel="read committed (2)" currentdbname="{canary_live}" loginname="app" hostname="worker-2" clientapp="billing" logused="1240">
+           <executionStack><frame procname="adhoc" line="1">UPDATE dbo.customers SET email = 'secret2' WHERE id = 1</frame></executionStack>
+          </process>
+         </process-list>
+         <resource-list>
+          <keylock hobtid="1" dbid="5" objectname="{canary_live}.dbo.customers" indexname="ix_customers_email" id="lock1" mode="X">
+           <owner-list><owner id="p2" mode="X"/></owner-list>
+           <waiter-list><waiter id="p1" mode="S" requestType="wait"/></waiter-list>
+          </keylock>
+          <keylock hobtid="2" dbid="5" objectname="{canary_live}.dbo.customers" indexname="PK_customers" id="lock2" mode="S">
+           <owner-list><owner id="p1" mode="S"/></owner-list>
+           <waiter-list><waiter id="p2" mode="X" requestType="wait"/></waiter-list>
+          </keylock>
+         </resource-list>
+        </deadlock></deadlock-list>"#
+    );
+
+    // 1. Live deadlock redaction path (`deadlock::redact_in`).
+    let mut live_graph =
+        culprit_mssql_portable::plan::deadlocks::parse_deadlock_xml(&key_lookup_xdl, "system_health")
+            .unwrap()
+            .remove(0);
+    culprit_model::deadlock::redact_in(&mut live_graph, mssql.spec());
+    assert!(
+        live_graph.processes.iter().all(|p| p.database.is_none()),
+        "live redacted deadlock must clear process.database"
+    );
+    let live_wire = serde_json::to_string(&live_graph).unwrap();
+    assert!(!live_wire.contains(canary_live), "live redacted deadlock wire leaked db canary: {live_wire}");
+    let live_rcsi = live_graph
+        .fixes
+        .iter()
+        .find(|f| f.kind == Some(DeadlockFixKind::ReadCommittedSnapshot))
+        .expect("live deadlock keeps RCSI fix");
+    assert_eq!(
+        live_rcsi
+            .sql
+            .as_ref()
+            .unwrap()
+            .render(culprit_model::AdviceDisclosure::Granted, mssql.dialect(), mssql.grammar())
+            .unwrap(),
+        "ALTER DATABASE [database] SET READ_COMMITTED_SNAPSHOT ON;"
+    );
+
+    // 2. XE XML import path via culprit_plans::events::parse_in (reaches WASM, Tauri, and CLI logs).
+    let canary_xml = "canary_xe_xml_plan_db";
+    let xe_xml = format!(
+        r#"<events><event name="xml_deadlock_report" package="sqlserver" timestamp="2026-10-25T03:30:00Z"><data name="xml_report"><value>{}</value></data></event></events>"#,
+        key_lookup_xdl.replace(canary_live, canary_xml)
+    );
+    let scope = culprit_plans::PlanScope {
+        registrations: culprit_portable_roster::PLAN_REGISTRATIONS,
+        admission: Some(&roster),
+    };
+    let batch = culprit_plans::events::parse_in(
+        "xml",
+        xe_xml.as_bytes(),
+        &culprit_model::plan::NativeLogLimits::portable_events(),
+        scope,
+    )
+    .unwrap();
+    let batch_presented = culprit_model::present_json_for_engine(
+        &batch,
+        mssql,
+        &roster,
+        culprit_model::AdviceDisclosure::Granted,
+    )
+    .unwrap();
+    let batch_json = serde_json::to_string(&batch_presented).unwrap();
+    assert!(!batch_json.contains(canary_xml), "XE XML batch leaked db canary at Granted: {batch_json}");
+    assert!(
+        batch_json.contains("ALTER DATABASE [database] SET READ_COMMITTED_SNAPSHOT ON;"),
+        "XE XML batch must render redacted RCSI placeholder: {batch_json}"
+    );
+
+    // 3. Retained DeadlockEvent::redact_for_grammar must clear process.database as well.
+    let canary_event = "canary_deadlock_event_db";
+    let mut event = culprit_protocol::DeadlockEvent {
+        position: culprit_model::plan::digest(b"pos"),
+        file_id: culprit_model::plan::digest(b"file"),
+        file_offset: "1".into(),
+        graph_ordinal: 0,
+        at: "2026-10-25T03:30:00Z".into(),
+        processes: vec![DeadlockProcess {
+            id: "p1".into(),
+            statement: Some("SELECT 'secret'".into()),
+            database: Some(canary_event.into()),
+            login: Some("sa".into()),
+            ..Default::default()
+        }],
+        resources: vec![],
+        pattern: DeadlockPattern::Cycle,
+    };
+    event.redact_for_grammar(mssql.grammar());
+    assert!(event.processes[0].database.is_none(), "DeadlockEvent::redact_for_grammar must clear process.database");
+    let event_json = serde_json::to_string(&event).unwrap();
+    assert!(!event_json.contains(canary_event), "redacted DeadlockEvent leaked db canary: {event_json}");
+}
