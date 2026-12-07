@@ -235,7 +235,7 @@ async fn query_detail_cap_is_explicit_while_the_full_bounded_worker_point_remain
         for id in 80..100 {
             let mut request = point.requests[2].clone();
             request.observation.key.session.id = id.to_string();
-            request.observation.key.session.generation = format!("native-login-{id}");
+            request.observation.key.session.generation = format!("2020-01-01T07:01:{:02}.1533333", id % 60);
             let mut task = point.tasks[2].clone();
             task.address = format!("{id:016X}");
             task.session_id = Some(id as i16);
