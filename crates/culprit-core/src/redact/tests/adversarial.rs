@@ -2425,3 +2425,51 @@ fn round43b_h6_h7_position_decides_digit_leading_plan_names_and_masks_numbers_in
         "TimescaleDB compare diff lost 14_sensor_readings_pkey: {diff_json}"
     );
 }
+
+#[test]
+fn round43b_h4_h5_sqlite_opaque_text_and_strict_ascii_colon_params() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let sqlite = roster.require(&crate::engine_ids::SQLITE).unwrap().plan_policy();
+    let sqlite_grammar = roster.require(&crate::engine_ids::SQLITE).unwrap().grammar();
+
+    for (input, canaries) in [
+        (
+            "|--SEARCH orders USING INDEX ix (k = 1  Remote:host(prod) prod_billing_srv)",
+            &["Remote", "host", "prod_billing_srv"][..],
+        ),
+        ("|--SEARCH orders USING INDEX ix (k = :host(prod))", &["host", "prod"][..]),
+        ("|--SEARCH orders USING INDEX ix (k = :user@prod_billing_srv)", &["user", "prod_billing_srv"][..]),
+        ("|--SEARCH orders USING INDEX ix (k = :a#prod_secret)", &["prod_secret"][..]),
+        ("|--SEARCH orders USING INDEX ix (k = :a$prod_secret)", &["prod_secret"][..]),
+        ("|--SEARCH orders USING INDEX ix (k = :α_prod_secret)", &["α", "prod_secret"][..]),
+        ("|--SEARCH orders USING INDEX ix (k = 1; :prod_secret)", &["prod_secret"][..]),
+        ("|--SEARCH orders USING INDEX ix (k = 1; AND :prod_secret)", &["prod_secret"][..]),
+        ("|--SEARCH orders USING INDEX ix (k = :id(prod secret))", &["prod", "secret"][..]),
+        ("|--SEARCH orders USING INDEX ix (k = :1bad)", &["1bad"][..]),
+    ] {
+        let out = crate::redact::redact_native_in(input, sqlite);
+        assert_eq!(out, "…", "SQLite must withhold disallowed colon/OpaqueText line {input:?}, got {out:?}");
+        for &canary in canaries {
+            assert!(!out.contains(canary), "SQLite leaked {canary} in {out:?}");
+        }
+        assert_eq!(crate::redact::redact_native_in(&out, sqlite), out);
+
+        let filter_variant = format!("Filter: ({})", input.split_once('(').unwrap().1);
+        let text_out = culprit_model::plan::redact_text_plan(&filter_variant, sqlite_grammar);
+        assert_eq!(text_out, "…", "SQLite redact_text_plan must withhold {filter_variant:?}, got {text_out:?}");
+    }
+
+    // Valid SQLite parameters (`:ascii_ident`, `?`, `?N`, `@name`, `$name`) stay preserved.
+    for good in [
+        "|--SEARCH orders USING INDEX ix (k = :id)",
+        "|--SEARCH orders USING INDEX ix (k = :_user_id_2)",
+        "|--SEARCH orders USING INDEX ix (k = ?)",
+        "|--SEARCH orders USING INDEX ix (k = @p1)",
+        "|--SEARCH orders USING INDEX ix (k = $p1)",
+    ] {
+        assert_eq!(crate::redact::redact_native_in(good, sqlite), good, "SQLite valid param must survive: {good}");
+    }
+    let qnum = crate::redact::redact_native_in("|--SEARCH orders USING INDEX ix (k = ?1)", sqlite);
+    assert!(qnum.starts_with("|--SEARCH orders USING INDEX ix (k = ?"), "SQLite ?1 must not withhold: {qnum:?}");
+    assert_eq!(crate::redact::redact_native_in(&qnum, sqlite), qnum);
+}
