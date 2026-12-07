@@ -850,6 +850,9 @@ fn plan_tree_props_and_facts_redact_by_owner_vocabulary_across_all_six_engines()
     let roster = culprit_portable_roster::builtin_roster();
     for owner in roster.engines() {
         let id = owner.id();
+        let is_pg_family = id == crate::engine_ids::POSTGRES || id == crate::engine_ids::YUGABYTE;
+        let is_mysql = id == crate::engine_ids::MYSQL;
+        let is_mssql = id == crate::engine_ids::MSSQL;
         let mut root = PlanNode {
             id: 0,
             names: PlanNodeNames::default(),
@@ -878,20 +881,28 @@ fn plan_tree_props_and_facts_redact_by_owner_vocabulary_across_all_six_engines()
                 table_kind: Some("CANARY_TKIND".into()),
                 index_method: Some("CANARY_IMETH".into()),
                 storage: Some("CANARY_STOR".into()),
-                join_buffer: Some("CANARY_JBUF".into()),
-                join_buffer_join_type: Some("CANARY_JBUFT".into()),
+                join_buffer: is_mysql.then(|| "CANARY_JBUF".into()),
+                join_buffer_join_type: is_mysql.then(|| "CANARY_JBUFT".into()),
                 table_alias: Some("t; CANARY_ALIAS".into()),
-                subplan_name: Some("SubPlan CANARY_SP".into()),
-                aggregate_strategy: Some("CANARY_AGG".into()),
+                subplan_name: is_pg_family.then(|| "SubPlan CANARY_SP".into()),
+                aggregate_strategy: is_pg_family.then(|| "CANARY_AGG".into()),
                 table_missing: Some("t; CANARY_TMISS".into()),
-                parent_relationship: Some(PlanParentRelationship::Other("CANARY_PREL".into())),
-                actual_execution_mode: Some(PlanExecutionMode::Other("CANARY_AMODE".into())),
-                estimated_execution_mode: Some(PlanExecutionMode::Other("CANARY_EMODE".into())),
-                conversions: vec![PlanConversion {
-                    issue: PlanConversionIssue::Other("CANARY_NCONV".into()),
-                    expression: "a = 'CANARY_NCONV_E'".into(),
-                }],
-                possible_index_names: vec!["good_idx".into(), "bad; CANARY_PIDX".into()],
+                parent_relationship: is_pg_family.then(|| PlanParentRelationship::Other("CANARY_PREL".into())),
+                actual_execution_mode: is_mssql.then(|| PlanExecutionMode::Other("CANARY_AMODE".into())),
+                estimated_execution_mode: is_mssql.then(|| PlanExecutionMode::Other("CANARY_EMODE".into())),
+                conversions: if is_mssql {
+                    vec![PlanConversion {
+                        issue: PlanConversionIssue::Other("CANARY_NCONV".into()),
+                        expression: "a = 'CANARY_NCONV_E'".into(),
+                    }]
+                } else {
+                    vec![]
+                },
+                possible_index_names: if is_mysql {
+                    vec!["good_idx".into(), "bad; CANARY_PIDX".into()]
+                } else {
+                    vec![]
+                },
                 ..Default::default()
             },
             children: vec![],
@@ -918,21 +929,25 @@ fn plan_tree_props_and_facts_redact_by_owner_vocabulary_across_all_six_engines()
             facts: PlanFacts {
                 flavor: Some("CANARY_FLAVOR".into()),
                 server_version: Some("CANARY_VER".into()),
-                parallelism_blocker: Some("CANARY_PBLOCK".into()),
-                optimization_early_abort: Some("CANARY_EABORT".into()),
-                memory_grant_warning: Some("CANARY_MWARN".into()),
+                parallelism_blocker: is_mssql.then(|| "CANARY_PBLOCK".into()),
+                optimization_early_abort: is_mssql.then(|| "CANARY_EABORT".into()),
+                memory_grant_warning: is_mssql.then(|| "CANARY_MWARN".into()),
                 generic_plan_reason: Some("CANARY_GEN".into()),
                 cost_basis: Some("CANARY_CBASIS".into()),
-                statistics_maintenance: Some("CANARY_SMAINT".into()),
-                query_hash: Some("CANARY_QHASH".into()),
+                statistics_maintenance: is_mssql.then(|| "CANARY_SMAINT".into()),
+                query_hash: is_mssql.then(|| "CANARY_QHASH".into()),
                 query_identifier: Some("CANARY_QID".into()),
                 virtual_indexes: vec!["valid_vidx".into(), "bad; CANARY_VIDX".into()],
-                trigger_timings: vec![TriggerTiming {
-                    name: "bad; CANARY_TNAME".into(),
-                    relation: Some("bad; CANARY_TREL".into()),
-                    time_ms: 2.0,
-                    calls: Some(1.0),
-                }],
+                trigger_timings: if is_pg_family {
+                    vec![TriggerTiming {
+                        name: "bad; CANARY_TNAME".into(),
+                        relation: Some("bad; CANARY_TREL".into()),
+                        time_ms: 2.0,
+                        calls: Some(1.0),
+                    }]
+                } else {
+                    vec![]
+                },
                 ..Default::default()
             },
             raw: None,
@@ -955,6 +970,345 @@ fn plan_tree_props_and_facts_redact_by_owner_vocabulary_across_all_six_engines()
         assert_eq!(redacted.portable().props.get("UnlistedProp").map(String::as_str), Some("…"), "{id:?}");
         let again = crate::redact::redact_plan_in(crate::test_support::plan(&roster, &redacted));
         assert_eq!(serde_json::to_string(&again).unwrap(), wire, "{id:?} not idempotent");
+    }
+}
+
+#[test]
+fn portable_plan_redaction_strips_all_cross_engine_canaries_across_all_six_engines() {
+    use culprit_model::plan::{
+        NodeKind, PlanAutomaticIndex, PlanConversion, PlanConversionIssue, PlanExecutionMode, PlanFacts, PlanKind,
+        PlanNode, PlanNodeFacts, PlanNodeNames, PlanParentRelationship, PortablePlan, TriggerTiming,
+    };
+
+    let roster = culprit_portable_roster::builtin_roster();
+    for owner in roster.engines() {
+        let id = owner.id();
+        let policy = owner.plan_policy();
+        let portable = PortablePlan {
+            engine: id.clone(),
+            kind: PlanKind::Estimated,
+            statement: Some("SELECT * FROM orders WHERE token = 'CANARY_XENG_STMT'".into()),
+            total_cost: 1.0,
+            root: PlanNode {
+                id: 0,
+                names: PlanNodeNames::default(),
+                op: "Custom CANARY_XENG_OP".into(),
+                kind: NodeKind::Scan,
+                detail: Some("FILTER secret = 'CANARY_XENG_DETAIL'".into()),
+                object: Some("orders WHERE tok = 'CANARY_XENG_OBJ'".into()),
+                index: Some("ix; CANARY_XENG_IDX".into()),
+                seek_predicate: None,
+                predicate: Some("note = 'SubPlan 1' AND (SubPlan 987654321)".into()),
+                est_rows: 10.0,
+                est_executions: 1.0,
+                act_rows: None,
+                act_executions: None,
+                rows_read: None,
+                table_rows: None,
+                subtree_cost: 1.0,
+                self_cost: 1.0,
+                act_time_ms: None,
+                runtime: None,
+                warnings: vec![],
+                props: culprit_model::Properties::new(),
+                facts: PlanNodeFacts {
+                    join_buffer: Some("CANARY_XENG_JBUF".into()),
+                    join_buffer_join_type: Some("CANARY_XENG_JBUFT".into()),
+                    subplan_name: Some("SubPlan CANARY_XENG_SP".into()),
+                    aggregate_strategy: Some("CANARY_XENG_AGG".into()),
+                    parent_relationship: Some(PlanParentRelationship::Other("CANARY_XENG_PREL".into())),
+                    actual_execution_mode: Some(PlanExecutionMode::Other("CANARY_XENG_AMODE".into())),
+                    estimated_execution_mode: Some(PlanExecutionMode::Other("CANARY_XENG_EMODE".into())),
+                    conversions: vec![PlanConversion {
+                        issue: PlanConversionIssue::Other("CANARY_XENG_CONV".into()),
+                        expression: "a = 'CANARY_XENG_CONVE'".into(),
+                    }],
+                    possible_index_names: vec!["good_idx".into(), "bad; CANARY_XENG_PIDX".into()],
+                    automatic_index: Some(PlanAutomaticIndex {
+                        table: "prod_db.orders".into(),
+                        columns: vec!["customer_id".into(), "bad; CANARY_XENG_ACOL".into()],
+                    }),
+                    ..Default::default()
+                },
+                children: vec![],
+            },
+            warnings: vec![],
+            index_hints: vec![],
+            props: culprit_model::Properties::new(),
+            facts: PlanFacts {
+                parallelism_blocker: Some("CANARY_XENG_PBLOCK".into()),
+                optimization_early_abort: Some("CANARY_XENG_EABORT".into()),
+                memory_grant_warning: Some("CANARY_XENG_MWARN".into()),
+                statistics_maintenance: Some("CANARY_XENG_SMAINT".into()),
+                query_hash: Some("CANARY_XENG_QHASH".into()),
+                trigger_timings: vec![TriggerTiming {
+                    name: "bad; CANARY_XENG_TNAME".into(),
+                    relation: Some("bad; CANARY_XENG_TREL".into()),
+                    time_ms: 2.0,
+                    calls: Some(1.0),
+                }],
+                ..Default::default()
+            },
+            raw: None,
+            insights: None,
+            view: None,
+        };
+        let redacted = culprit_plans::redact::redact_portable_plan(&portable, policy, None);
+        let wire = serde_json::to_string(&redacted).unwrap();
+        assert!(!wire.contains("CANARY_XENG_"), "{id:?} cross-engine portable redact leaked: {wire}");
+        assert!(!wire.contains("987654321"), "{id:?} cross-engine portable redact leaked numeric: {wire}");
+        let again = culprit_plans::redact::redact_portable_plan(&redacted, policy, None);
+        assert_eq!(serde_json::to_string(&again).unwrap(), wire, "{id:?} portable redact not idempotent");
+    }
+}
+
+#[test]
+fn owner_scoped_plan_new_and_redact_plan_in_redacts_every_engine_native_fact_field() {
+    use culprit_model::plan::{
+        NodeKind, PlanAutomaticIndex, PlanConversion, PlanConversionIssue, PlanExecutionMode, PlanFacts, PlanKind,
+        PlanNode, PlanNodeFacts, PlanNodeNames, PlanParentRelationship, PortablePlan, TriggerTiming,
+    };
+
+    let roster = culprit_portable_roster::builtin_roster();
+
+    // PG & YB owner-admitted facts: valid enums/names survive, canaries drop.
+    for id in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE] {
+        let portable = PortablePlan {
+            engine: id.clone(),
+            kind: PlanKind::Estimated,
+            statement: None,
+            total_cost: 1.0,
+            root: PlanNode {
+                id: 1,
+                names: PlanNodeNames::default(),
+                op: "Seq Scan".into(),
+                kind: NodeKind::Scan,
+                detail: None,
+                object: Some("prod_db.public.orders".into()),
+                index: None,
+                seek_predicate: None,
+                predicate: None,
+                est_rows: 10.0,
+                est_executions: 1.0,
+                act_rows: None,
+                act_executions: None,
+                rows_read: None,
+                table_rows: None,
+                subtree_cost: 1.0,
+                self_cost: 1.0,
+                act_time_ms: None,
+                runtime: None,
+                warnings: vec![],
+                props: culprit_model::Properties::new(),
+                facts: PlanNodeFacts {
+                    subplan_name: Some("SubPlan 1".into()),
+                    aggregate_strategy: Some("Hashed".into()),
+                    parent_relationship: Some(PlanParentRelationship::Other("CANARY_PG_PREL".into())),
+                    ..Default::default()
+                },
+                children: vec![],
+            },
+            warnings: vec![],
+            index_hints: vec![],
+            props: culprit_model::Properties::new(),
+            facts: PlanFacts {
+                trigger_timings: vec![TriggerTiming {
+                    name: "trg_audit".into(),
+                    relation: Some("prod_db.public.orders".into()),
+                    time_ms: 1.5,
+                    calls: Some(2.0),
+                }],
+                ..Default::default()
+            },
+            raw: None,
+            insights: None,
+            view: None,
+        };
+        let plan = crate::Plan::new(portable).unwrap();
+        let redacted = crate::redact::redact_plan_in(crate::test_support::plan(&roster, &plan));
+        let wire = serde_json::to_string(&redacted).unwrap();
+        assert!(!wire.contains("CANARY_") && !wire.contains("prod_db"), "{id:?} leaked: {wire}");
+        assert_eq!(redacted.portable().root.object.as_deref(), Some("public.orders"), "{id:?}");
+        assert_eq!(redacted.portable().root.facts.subplan_name.as_deref(), Some("SubPlan 1"), "{id:?}");
+        assert_eq!(redacted.portable().root.facts.aggregate_strategy.as_deref(), Some("Hashed"), "{id:?}");
+        assert_eq!(redacted.portable().facts.trigger_timings[0].relation.as_deref(), Some("public.orders"), "{id:?}");
+    }
+
+    // MySQL owner-admitted facts.
+    {
+        let id = crate::engine_ids::MYSQL;
+        let portable = PortablePlan {
+            engine: id.clone(),
+            kind: PlanKind::Estimated,
+            statement: None,
+            total_cost: 1.0,
+            root: PlanNode {
+                id: 1,
+                names: PlanNodeNames::default(),
+                op: "Table scan".into(),
+                kind: NodeKind::Scan,
+                detail: None,
+                object: Some("prod_db.orders".into()),
+                index: None,
+                seek_predicate: None,
+                predicate: None,
+                est_rows: 10.0,
+                est_executions: 1.0,
+                act_rows: None,
+                act_executions: None,
+                rows_read: None,
+                table_rows: None,
+                subtree_cost: 1.0,
+                self_cost: 1.0,
+                act_time_ms: None,
+                runtime: None,
+                warnings: vec![],
+                props: culprit_model::Properties::new(),
+                facts: PlanNodeFacts {
+                    join_buffer: Some("hash join".into()),
+                    join_buffer_join_type: Some("CANARY_MY_JBUFT".into()),
+                    possible_index_names: vec!["ix_orders_cust".into(), "bad; CANARY_MY_IDX".into()],
+                    ..Default::default()
+                },
+                children: vec![],
+            },
+            warnings: vec![],
+            index_hints: vec![],
+            props: culprit_model::Properties::new(),
+            facts: PlanFacts::default(),
+            raw: None,
+            insights: None,
+            view: None,
+        };
+        let plan = crate::Plan::new(portable).unwrap();
+        let redacted = crate::redact::redact_plan_in(crate::test_support::plan(&roster, &plan));
+        let wire = serde_json::to_string(&redacted).unwrap();
+        assert!(!wire.contains("CANARY_") && !wire.contains("prod_db"), "MySQL leaked: {wire}");
+        assert_eq!(redacted.portable().root.object.as_deref(), Some("orders"));
+        assert_eq!(redacted.portable().root.facts.join_buffer.as_deref(), Some("hash join"));
+        assert_eq!(redacted.portable().root.facts.possible_index_names, vec!["ix_orders_cust".to_string()]);
+    }
+
+    // MSSQL owner-admitted facts.
+    {
+        let id = crate::engine_ids::MSSQL;
+        let portable = PortablePlan {
+            engine: id.clone(),
+            kind: PlanKind::Estimated,
+            statement: None,
+            total_cost: 1.0,
+            root: PlanNode {
+                id: 1,
+                names: PlanNodeNames::default(),
+                op: "Index Seek".into(),
+                kind: NodeKind::Seek,
+                detail: None,
+                object: Some("[prod_db].[dbo].[orders]".into()),
+                index: None,
+                seek_predicate: None,
+                predicate: None,
+                est_rows: 10.0,
+                est_executions: 1.0,
+                act_rows: None,
+                act_executions: None,
+                rows_read: None,
+                table_rows: None,
+                subtree_cost: 1.0,
+                self_cost: 1.0,
+                act_time_ms: None,
+                runtime: None,
+                warnings: vec![],
+                props: culprit_model::Properties::new(),
+                facts: PlanNodeFacts {
+                    actual_execution_mode: Some(PlanExecutionMode::Other("CANARY_MS_AMODE".into())),
+                    estimated_execution_mode: Some(PlanExecutionMode::Row),
+                    conversions: vec![PlanConversion {
+                        issue: PlanConversionIssue::Other("CANARY_MS_CONV".into()),
+                        expression: "CONVERT(int, 'CANARY_MS_VAL')".into(),
+                    }],
+                    ..Default::default()
+                },
+                children: vec![],
+            },
+            warnings: vec![],
+            index_hints: vec![],
+            props: culprit_model::Properties::new(),
+            facts: PlanFacts {
+                parallelism_blocker: Some("MaxDOPSetToOne".into()),
+                optimization_early_abort: Some("TimeOut".into()),
+                memory_grant_warning: Some("CANARY_MS_MWARN".into()),
+                statistics_maintenance: Some("UPDATE STATISTICS".into()),
+                query_hash: Some("0x0123456789ABCDEF".into()),
+                ..Default::default()
+            },
+            raw: None,
+            insights: None,
+            view: None,
+        };
+        let plan = crate::Plan::new(portable).unwrap();
+        let redacted = crate::redact::redact_plan_in(crate::test_support::plan(&roster, &plan));
+        let wire = serde_json::to_string(&redacted).unwrap();
+        assert!(!wire.contains("CANARY_") && !wire.contains("prod_db"), "MSSQL leaked: {wire}");
+        assert_eq!(redacted.portable().root.object.as_deref(), Some("[dbo].[orders]"));
+        assert_eq!(redacted.portable().facts.parallelism_blocker.as_deref(), Some("MaxDOPSetToOne"));
+        assert_eq!(redacted.portable().facts.query_hash.as_deref(), Some("0x0123456789ABCDEF"));
+    }
+
+    // SQLite owner-admitted `automatic_index`.
+    {
+        let id = crate::engine_ids::SQLITE;
+        let portable = PortablePlan {
+            engine: id.clone(),
+            kind: PlanKind::Estimated,
+            statement: None,
+            total_cost: 1.0,
+            root: PlanNode {
+                id: 1,
+                names: PlanNodeNames::default(),
+                op: "SEARCH".into(),
+                kind: NodeKind::Seek,
+                detail: None,
+                object: Some("attached_vault.orders".into()),
+                index: None,
+                seek_predicate: None,
+                predicate: None,
+                est_rows: 10.0,
+                est_executions: 1.0,
+                act_rows: None,
+                act_executions: None,
+                rows_read: None,
+                table_rows: None,
+                subtree_cost: 1.0,
+                self_cost: 1.0,
+                act_time_ms: None,
+                runtime: None,
+                warnings: vec![],
+                props: culprit_model::Properties::new(),
+                facts: PlanNodeFacts {
+                    automatic_index: Some(PlanAutomaticIndex {
+                        table: "attached_vault.orders".into(),
+                        columns: vec!["customer_id".into(), "bad; CANARY_SQ_COL".into()],
+                    }),
+                    ..Default::default()
+                },
+                children: vec![],
+            },
+            warnings: vec![],
+            index_hints: vec![],
+            props: culprit_model::Properties::new(),
+            facts: PlanFacts::default(),
+            raw: None,
+            insights: None,
+            view: None,
+        };
+        let plan = crate::Plan::new(portable).unwrap();
+        let redacted = crate::redact::redact_plan_in(crate::test_support::plan(&roster, &plan));
+        let wire = serde_json::to_string(&redacted).unwrap();
+        assert!(!wire.contains("CANARY_") && !wire.contains("attached_vault"), "SQLite leaked: {wire}");
+        assert_eq!(redacted.portable().root.object.as_deref(), Some("orders"));
+        let auto = redacted.portable().root.facts.automatic_index.as_ref().unwrap();
+        assert_eq!(auto.table, "orders");
+        assert_eq!(auto.columns, vec!["customer_id".to_string()]);
     }
 }
 
