@@ -12,6 +12,16 @@ use culprit_checks::views::drift::{
 };
 
 pub fn drift_in(a: &Report, b: &Report, a_engine: crate::EngineAccess, b_engine: crate::EngineAccess) -> Drift {
+    drift_with_policies(a, b, a_engine, b_engine, crate::engines::builtin_analysis_policies())
+}
+
+pub fn drift_with_policies(
+    a: &Report,
+    b: &Report,
+    a_engine: crate::EngineAccess,
+    b_engine: crate::EngineAccess,
+    policies: &crate::AnalysisPolicies,
+) -> Drift {
     let (sa, sb) = (&a.snapshot, &b.snapshot);
     let a_tables = build_tables(sa);
     let b_tables = build_tables(sb);
@@ -20,7 +30,7 @@ pub fn drift_in(a: &Report, b: &Report, a_engine: crate::EngineAccess, b_engine:
     let snap_a = build_snapshot(sa, &a_tables, &a_indexes);
     let snap_b = build_snapshot(sb, &b_tables, &b_indexes);
 
-    let non_config_settings = crate::engines::builtin_analysis_policies().non_config_settings_for(a_engine.resolved());
+    let non_config_settings = policies.non_config_settings_for(a_engine.resolved());
     let compare_sharding = |ai: usize, bi: usize| match (sa.indexes.get(ai), sb.indexes.get(bi)) {
         (Some(i), Some(j)) if i.same_sharding(j) => IndexDefinitionMatch::Same,
         (Some(i), Some(j)) if i.docdb.is_none() || j.docdb.is_none() => IndexDefinitionMatch::Unknown,

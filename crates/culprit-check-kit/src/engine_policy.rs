@@ -154,7 +154,7 @@ impl AnalysisPolicies {
         self.plan_for_id(policy.id)
     }
 
-    pub fn plan_for_id(&self, id: &EngineId) -> &'static PlanAnalysisPolicy {
+    fn plan_for_id(&self, id: &EngineId) -> &'static PlanAnalysisPolicy {
         self.entries.get(id.as_str()).map_or(&PlanAnalysisPolicy::DEFAULT, |entry| entry.plan_analysis())
     }
 

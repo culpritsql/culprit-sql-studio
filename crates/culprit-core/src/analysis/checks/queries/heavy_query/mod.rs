@@ -60,7 +60,12 @@ pub(crate) fn bind<'a>(source: ResolvedSnapshot<'a>, base: &crate::SnapshotBase)
     HeavyDiagnosis::bind(
         crate::CheckId::parse(portable::ID).expect("declared check ID"),
         Contributed::new(crate::analysis::portable::scan_origin(source, base), positions),
-        Box::new(Readings { snapshot, access: EngineAccess::admitted(source.engine()), plans }),
+        Box::new(Readings {
+            snapshot,
+            access: EngineAccess::admitted(source.engine()),
+            plans,
+            policies: source.policies(),
+        }),
         query_handle_of,
         super::recorded_waits::wait_source_label,
         crate::native_spec(source.engine()).interval_history_policy(),
@@ -75,6 +80,7 @@ struct Readings<'a> {
     snapshot: &'a Snapshot,
     access: EngineAccess,
     plans: CheckPlans<'a>,
+    policies: &'a crate::AnalysisPolicies,
 }
 
 impl Readings<'_> {
@@ -106,7 +112,7 @@ impl Readings<'_> {
                 .flat_map(|group| &group.queries)
                 .filter_map(|(candidate, step)| (candidate.id == query.id).then_some(*step))
                 .collect();
-            proof.key_lookups = key_lookups(snapshot, query, input, engine, self.plans);
+            proof.key_lookups = key_lookups(snapshot, query, input, engine, self.plans, self.policies);
             proof.material_index_work = index_work_is_material(snapshot, &[query]);
         }
         if kind == StatementKind::Write {
@@ -151,6 +157,7 @@ fn key_lookups(
     input: PlanInput<'_>,
     engine: EngineAccess,
     plans: CheckPlans<'_>,
+    policies: &crate::AnalysisPolicies,
 ) -> Option<culprit_model::plan::PlanInsight> {
     let owner = plans.roster().require(&input.admitted_view().id()).ok()?;
     let rule = crate::native_spec(owner).key_lookup_rule()?;
@@ -160,7 +167,7 @@ fn key_lookups(
     {
         return None;
     }
-    crate::analysis::plan_advice::catalog_insights_in(snapshot, query, input, Some(engine))
+    crate::analysis::plan_advice::catalog_insights_with_policies(snapshot, query, input, Some(engine), policies)
         .into_iter()
         .find(|item| item.rule == rule && item.nodes.contains(&working.id))
 }

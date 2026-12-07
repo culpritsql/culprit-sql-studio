@@ -36,7 +36,7 @@ pub(super) fn codebase<'a, P, C, V, W, T, Facts: PortableFacts>(
         statements.iter().copied().filter(|q| !culprit_model::sql::is_session_statement(&q.text)).collect();
     let reads_only =
         |statement: &str| input.owner.is_some_and(|owner| culprit_model::sql::reads_only_for_grammar(statement, owner));
-    let sql = FixSql::read(finding, input.profile.grammar(), input.all_rules, reads_only);
+    let sql = FixSql::read(finding, input.profile.grammar(), input.owner_rules, input.all_rules, reads_only);
     let waited = (!app.is_empty()).then(|| wait_investigation(input, finding, &app, &sql)).flatten();
     word_codebase(
         CodebaseInputs {
@@ -642,6 +642,7 @@ impl FixSql {
     fn read<Facts: PortableFacts>(
         finding: &Finding<Facts>,
         grammar: &GrammarProfile,
+        owner_rules: &BriefRules,
         rules: &[&BriefRules],
         reads_only: impl Fn(&str) -> bool,
     ) -> FixSql {
@@ -666,7 +667,7 @@ impl FixSql {
                 continue;
             };
             let upper: Vec<String> = raw_tokens.iter().map(|token| token.to_ascii_uppercase()).collect();
-            let unwrapped = rules.iter().fold(upper.as_slice(), |tokens, rule| (rule.unwrap_guarded_tokens)(tokens));
+            let unwrapped = (owner_rules.unwrap_guarded_tokens)(upper.as_slice());
             let words: Vec<String> =
                 unwrapped.iter().filter(|token| !matches!(token.as_str(), "(" | ")" | "," | "=")).cloned().collect();
             let Some(first) = words.first().map(String::as_str) else { continue };
