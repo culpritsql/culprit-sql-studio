@@ -3258,11 +3258,16 @@ LIBC_PROCESS_FNS = (
 )
 LIBC_PROCESS_SET = frozenset(LIBC_PROCESS_FNS)
 RAW_PROCESS_CALL = re.compile(
-    r"\bCommand\s*::\s*new\b|\btokio\s*::\s*process\b"
-    r"|\btype\s+[A-Za-z_]\w*[^;]*\b(?:std|tokio)\s*::\s*process\s*::\s*Command\b"
+    r"\bCommand\s*::\s*new\b|\btokio\s*::\s*process\b|\bprocess_wrap\s*::|\bCommandWrap\s*::"
+    r"|\btype\s+[A-Za-z_]\w*[^;]*\b(?:(?:std|tokio)\s*::\s*process\s*::\s*Command|process_wrap\s*::\s*(?:std|tokio)\s*::\s*CommandWrap)\b"
     rf"|\blibc\s*::\s*(?:{'|'.join(LIBC_PROCESS_FNS)})\b"
 )
-REQUIRED_CLIPPY_DISALLOWED_TYPES = frozenset({"std::process::Command", "tokio::process::Command"})
+REQUIRED_CLIPPY_DISALLOWED_TYPES = frozenset({
+    "std::process::Command",
+    "tokio::process::Command",
+    "process_wrap::std::CommandWrap",
+    "process_wrap::tokio::CommandWrap",
+})
 REQUIRED_CLIPPY_DISALLOWED_METHODS = frozenset(f"libc::{name}" for name in LIBC_PROCESS_FNS)
 ALLOWED_PROCESS_DISALLOW_PATHS = frozenset({
     "crates/culprit-cli/src/conn_cmd/password.rs",
@@ -3333,13 +3338,84 @@ def workspace_production_rust_paths(root, rust):
     return sorted(paths)
 
 
+def _non_unit_test_workspace_files(root, rust):
+    """Return {resolved_path: code} for every non-#[cfg(test)] module across workspace crates, keeping feature-gated
+    code (including test-support and native-test-support) visible."""
+    cached = getattr(rust, "_non_unit_test_files", None)
+    if cached is not None:
+        return cached
+    root_resolved = root.resolve()
+    crates = []
+    if (root_resolved / "crates").is_dir():
+        for manifest in sorted((root_resolved / "crates").rglob("Cargo.toml")):
+            if "target" not in manifest.parts and "node_modules" not in manifest.parts:
+                crates.append(manifest.parent)
+        if not rust.strict:
+            known = {crate.resolve() for crate in crates}
+            for pattern in ("*/src", "*/*/src", "engines/*/provider/src"):
+                for src in (root_resolved / "crates").glob(pattern):
+                    if src.parent.resolve() not in known:
+                        crates.append(src.parent)
+                        known.add(src.parent.resolve())
+    desktop = root_resolved / "app/src-tauri"
+    if (desktop / "src").is_dir():
+        crates.append(desktop)
+
+    files = {}
+
+    def walk(path, module_name, module_dir, visited):
+        resolved = path.resolve()
+        key = (resolved, module_name)
+        if key in visited or not resolved.is_file():
+            return
+        visited.add(key)
+        raw = resolved.read_text()
+        masked = mask_tokens(raw)
+        code = blank_ranges(masked, _unit_test_only_ranges(masked))
+        files[resolved] = code
+        group = list(modules_in_file(resolved, module_name, code, mask_tokens(code, literals=True)))
+        for module in group:
+            inline = module.name[len(module_name):]
+            base = module_dir.joinpath(*inline)
+            for decl in MOD.finditer(module.surface):
+                if decl[2] != ";":
+                    continue
+                prefix = module.body[:decl.start()].rsplit(";", 1)[-1].rsplit("}", 1)[-1]
+                override = PATH_ATTR.search(prefix)
+                if override:
+                    child = ((base if inline else resolved.parent) / override[1]).resolve()
+                    child_dir = child.parent if child.name == "mod.rs" else child.with_suffix("")
+                else:
+                    child_dir = base / decl[1]
+                    candidates = [p for p in (child_dir.with_suffix(".rs"), child_dir / "mod.rs") if p.is_file()]
+                    if len(candidates) != 1:
+                        continue
+                    child, = candidates
+                walk(child, (*module.name, decl[1]), child_dir, visited)
+
+    for crate in crates:
+        targets = rust._production_targets(crate)
+        if targets:
+            visited = set()
+            for target in sorted(targets):
+                walk(target, (), target.parent, visited)
+        elif (crate / "src").is_dir():
+            for path in sorted((crate / "src").rglob("*.rs")):
+                resolved = path.resolve()
+                raw = resolved.read_text()
+                masked = mask_tokens(raw)
+                files[resolved] = blank_ranges(masked, _unit_test_only_ranges(masked))
+    rust._non_unit_test_files = files
+    return files
+
+
 def raw_process_spawn_sites(root, rust):
+    root_resolved = root.resolve()
     sites = []
-    for path in workspace_production_rust_paths(root, rust):
-        rel = path.relative_to(root)
+    for path, code in sorted(_non_unit_test_workspace_files(root, rust).items()):
+        rel = path.relative_to(root_resolved)
         if rel.as_posix().startswith("crates/culprit-process/src/"):
             continue
-        code = rust.read(path).code
         syntax = mask_tokens(code, literals=True)
         seen_lines = set()
         for match in RAW_PROCESS_CALL.finditer(syntax):
@@ -3355,6 +3431,7 @@ def raw_process_spawn_sites(root, rust):
             for parts, alias in import_paths(syntax[decl.end():end]):
                 if (
                     parts[:2] == ("tokio", "process")
+                    or parts[:1] == ("process_wrap",)
                     or (parts == ("std", "process") and (alias != "process" or is_pub))
                     or (parts == ("std", "process", "Command") and (alias != "Command" or is_pub))
                     or (parts[:2] == ("std", "process") and parts[-1] == "*")
@@ -3398,7 +3475,9 @@ def verify_process_spawn_boundary(root, rust):
                 raise RuntimeError(f"{rel} [{site}]: forbidden process helper crate {pkg!r}")
             if pkg == "tokio" and alias != "tokio":
                 raise RuntimeError(f"{rel} [{site}]: renamed tokio dependency {alias!r} cannot bypass process boundary")
-            if rel == "crates/culprit-core/Cargo.toml" and pkg in {"culprit-process", "process-wrap"}:
+            if pkg == "process-wrap" and rel != "crates/culprit-process/Cargo.toml":
+                raise RuntimeError(f"{rel} [{site}]: process-wrap dependency is reserved for culprit-process")
+            if rel == "crates/culprit-core/Cargo.toml" and pkg == "culprit-process":
                 raise RuntimeError(f"{rel} [{site}]: culprit-core cannot depend on {pkg!r}")
         for alias, spec in manifest.get("workspace", {}).get("dependencies", {}).items():
             pkg = spec.get("package", alias) if isinstance(spec, dict) else alias
@@ -3407,12 +3486,12 @@ def verify_process_spawn_boundary(root, rust):
             if pkg == "tokio" and alias != "tokio":
                 raise RuntimeError(f"{rel} [workspace.dependencies.{alias}]: renamed tokio dependency {alias!r}")
 
-    for path in workspace_production_rust_paths(root, rust):
-        rel = path.relative_to(root)
+    root_resolved = root.resolve()
+    for path, code in sorted(_non_unit_test_workspace_files(root, rust).items()):
+        rel = path.relative_to(root_resolved)
         rel_posix = rel.as_posix()
         if rel_posix.startswith("crates/culprit-process/src/") or rel_posix in ALLOWED_PROCESS_DISALLOW_PATHS:
             continue
-        code = rust.read(path).code
         syntax = mask_tokens(code, literals=True)
         for attr in ATTR.finditer(syntax):
             end = after_balanced(syntax, attr.end(), BRACKETS, "[")

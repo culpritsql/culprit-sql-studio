@@ -119,8 +119,6 @@ pub const BASE_ENV: &[&str] = &[
     "XDG_RUNTIME_DIR",
     "SSL_CERT_FILE",
     "SSL_CERT_DIR",
-    "NO_PROXY",
-    "no_proxy",
     "SystemRoot",
     "WINDIR",
     "COMSPEC",
@@ -134,7 +132,10 @@ pub const BASE_ENV: &[&str] = &[
 ];
 
 /// Proxy URL environment variables that may only be forwarded after rejecting embedded credentials.
-pub const PROXY_ENV: &[&str] = &["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"];
+pub const PROXY_ENV: &[&str] = &["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"];
+
+/// Proxy bypass list variables forwarded only alongside validated proxy settings.
+pub const NO_PROXY_ENV: &[&str] = &["NO_PROXY", "no_proxy"];
 
 /// Non-secret AWS CLI configuration, profile, region, and federation-file path variables.
 pub const AWS_CLI_ENV: &[&str] = &[
@@ -231,18 +232,52 @@ fn invalid_proxy_error() -> Error {
     DeliveryProblem::InvalidContract.error()
 }
 
+fn is_valid_dns_host(host: &str) -> bool {
+    if host.is_empty() || host.len() > 253 || host.starts_with('.') || host.ends_with('.') {
+        return false;
+    }
+    let mut last = "";
+    for label in host.split('.') {
+        if label.is_empty()
+            || label.len() > 63
+            || label.starts_with('-')
+            || label.ends_with('-')
+            || !label.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        {
+            return false;
+        }
+        last = label;
+    }
+    !last.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+fn parse_proxy_port(port: &str) -> Result<u16> {
+    if port.is_empty() || !port.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(invalid_proxy_error());
+    }
+    port.parse::<u16>().ok().filter(|&p| p > 0).ok_or_else(invalid_proxy_error)
+}
+
 /// Validate a proxy URL from an environment variable, refusing embedded userinfo (`user:pass@`),
-/// malformed schemes/authorities, and control characters without echoing the URL in the error.
+/// queries, fragments, non-root paths, malformed schemes/authorities, and control characters
+/// without echoing the URL in the error.
 pub fn validate_proxy_url(raw: &str) -> Result<&str> {
-    if raw.is_empty() || raw.bytes().any(|byte| byte <= 0x20 || byte == 0x7f) || raw.contains('\\') {
+    if raw.is_empty() || raw.bytes().any(|byte| byte <= 0x20 || byte >= 0x7f) || raw.contains('\\') {
         return Err(invalid_proxy_error());
     }
     let (scheme, rest) = raw.split_once("://").ok_or_else(invalid_proxy_error)?;
     if !matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https" | "socks4" | "socks4a" | "socks5" | "socks5h") {
         return Err(invalid_proxy_error());
     }
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    if authority.is_empty() || authority.contains('@') || authority.to_ascii_lowercase().contains("%40") {
+    if rest.contains('?') || rest.contains('#') {
+        return Err(invalid_proxy_error());
+    }
+    let authority = match rest.split_once('/') {
+        Some((authority, "")) => authority,
+        Some(_) => return Err(invalid_proxy_error()),
+        None => rest,
+    };
+    if authority.is_empty() || authority.contains('@') || authority.contains('%') {
         return Err(invalid_proxy_error());
     }
     if let Some(ipv6_rest) = authority.strip_prefix('[') {
@@ -252,22 +287,49 @@ pub fn validate_proxy_url(raw: &str) -> Result<&str> {
         }
         if !tail.is_empty() {
             let port = tail.strip_prefix(':').ok_or_else(invalid_proxy_error)?;
-            if port.parse::<u16>().ok().filter(|&p| p > 0).is_none() {
-                return Err(invalid_proxy_error());
-            }
+            parse_proxy_port(port)?;
         }
     } else {
-        let (host, port) = match authority.split_once(':') {
+        let host = match authority.split_once(':') {
             Some((host, port)) => {
-                if port.contains(':') || port.parse::<u16>().ok().filter(|&p| p > 0).is_none() {
+                if port.contains(':') {
                     return Err(invalid_proxy_error());
                 }
-                (host, Some(port))
+                parse_proxy_port(port)?;
+                host
             }
-            None => (authority, None),
+            None => authority,
         };
-        let _ = port;
-        if host.is_empty() || !host.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-')) {
+        if host.parse::<std::net::Ipv4Addr>().is_err() && !is_valid_dns_host(host) {
+            return Err(invalid_proxy_error());
+        }
+    }
+    Ok(raw)
+}
+
+/// Validate a `NO_PROXY`/`no_proxy` bypass list without echoing its contents on error.
+pub fn validate_no_proxy(raw: &str) -> Result<&str> {
+    if raw.bytes().any(|byte| byte < 0x20 || byte >= 0x7f)
+        || raw.contains('@')
+        || raw.contains('%')
+        || raw.contains('?')
+        || raw.contains('#')
+        || raw.contains('\\')
+        || raw.contains("://")
+    {
+        return Err(invalid_proxy_error());
+    }
+    for entry in raw.split(',') {
+        let entry = entry.trim();
+        if entry.is_empty() || entry == "*" {
+            continue;
+        }
+        if entry.bytes().any(|byte| byte.is_ascii_whitespace())
+            || entry.contains("//")
+            || !entry.bytes().all(|byte| {
+                byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b':' | b'[' | b']' | b'*' | b'/')
+            })
+        {
             return Err(invalid_proxy_error());
         }
     }
@@ -291,6 +353,17 @@ pub fn forward_validated_proxy_env_from(command: &mut Command, env: impl Fn(&str
             continue;
         }
         let validated = validate_proxy_url(text)?;
+        command.env(name, validated);
+    }
+    for &name in NO_PROXY_ENV {
+        let Some(value) = env(name) else {
+            continue;
+        };
+        let text = value.to_str().ok_or_else(invalid_proxy_error)?;
+        if text.is_empty() {
+            continue;
+        }
+        let validated = validate_no_proxy(text)?;
         command.env(name, validated);
     }
     Ok(())
@@ -638,7 +711,7 @@ mod tests {
             "https://proxy.example.test",
             "http://[::1]:3128",
             "socks5://127.0.0.1:1080",
-            "socks5h://proxy.internal:1080/path",
+            "socks5h://proxy.internal:1080/",
         ] {
             assert_eq!(validate_proxy_url(ok).unwrap(), ok, "expected valid proxy {ok}");
         }
@@ -708,6 +781,27 @@ mod tests {
             let serialized = serde_json::to_string(&err).unwrap();
             assert!(!serialized.contains("canary"), "error leaked canary for {bad}: {serialized}");
             assert!(!serialized.contains(bad), "error echoed proxy URL for {bad}: {serialized}");
+        }
+
+        let mut cmd = command("example-binary", &[]);
+        forward_validated_proxy_env_from(&mut cmd, |name| match name {
+            "NO_PROXY" => Some("localhost,127.0.0.1,.corp.example".into()),
+            _ => None,
+        })
+        .unwrap();
+        let envs: Vec<_> = cmd
+            .get_envs()
+            .map(|(k, v)| (k.to_string_lossy().into_owned(), v.map(|v| v.to_string_lossy().into_owned())))
+            .collect();
+        assert_eq!(envs, vec![("NO_PROXY".into(), Some("localhost,127.0.0.1,.corp.example".into()))]);
+
+        for bad_no_proxy in ["localhost\r\nX-Inject: canary", "http://user:canary@proxy.test:8080", "a@b"] {
+            let mut cmd = command("example-binary", &[]);
+            let err =
+                forward_validated_proxy_env_from(&mut cmd, |name| (name == "NO_PROXY").then(|| bad_no_proxy.into()))
+                    .unwrap_err();
+            assert_eq!(err.code, ErrorCode::InvalidInput, "bad_no_proxy={bad_no_proxy}");
+            assert!(!serde_json::to_string(&err).unwrap().contains("canary"));
         }
     }
 

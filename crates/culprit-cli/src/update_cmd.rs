@@ -202,15 +202,15 @@ fn rate_limited(response: &ureq::http::Response<ureq::Body>) -> bool {
 }
 
 fn map_check_error(error: &ureq::Error) -> Error {
-    offline(t!("cli.update.check_failed", why = error.to_string()))
+    offline(t!("cli.update.check_failed", why = culprit_http::safe_error_reason(error)))
 }
 
 fn map_read_error(error: &ureq::Error) -> Error {
-    Error::new(ErrorCode::ConnectionFailed, t!("cli.update.read_failed", why = error.to_string()))
+    Error::new(ErrorCode::ConnectionFailed, t!("cli.update.read_failed", why = culprit_http::safe_error_reason(error)))
 }
 
 fn map_download_error(name: &str, error: &ureq::Error, with_offline_hint: bool) -> Error {
-    let message = t!("cli.update.download_failed", name = name, why = error.to_string());
+    let message = t!("cli.update.download_failed", name = name, why = culprit_http::safe_error_reason(error));
     if with_offline_hint { offline(message) } else { Error::new(ErrorCode::ConnectionFailed, message) }
 }
 
