@@ -249,11 +249,19 @@ fn validate_native<F: NativePlanFacts>(plan: &PortablePlan, native: Option<F>) -
 
 pub trait PlanAdmission {
     fn admit(&self, id: &EngineId) -> ResolveResult<()>;
+
+    fn advice_fragments(&self, _id: &EngineId) -> Option<crate::AdviceFragmentSet> {
+        None
+    }
 }
 
 impl PlanAdmission for Roster {
     fn admit(&self, id: &EngineId) -> ResolveResult<()> {
         self.resolve(id).map(|_| ())
+    }
+
+    fn advice_fragments(&self, id: &EngineId) -> Option<crate::AdviceFragmentSet> {
+        self.resolve(id).ok().map(|engine| engine.dialect().advice_fragments())
     }
 }
 
@@ -354,7 +362,10 @@ impl<'a> WireShape<'a> {
         expected: Option<&EngineId>,
     ) -> Result<PlanWire<F>> {
         self.admit(admission, expected)?;
-        let plan: PlanWire<F> = decode_json(self.bytes, self.depth, self.positioned)?;
+        let fragments = admission.advice_fragments(self.engine_id());
+        let plan: PlanWire<F> = crate::advice_sql::with_optional_advice_fragments(fragments, || {
+            decode_json(self.bytes, self.depth, self.positioned)
+        })?;
         admit_owners(&plan, |id| if id == &self.engine { Ok(()) } else { admission.admit(id) })?;
         Ok(plan)
     }

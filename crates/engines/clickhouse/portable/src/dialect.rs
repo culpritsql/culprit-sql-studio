@@ -28,13 +28,14 @@ impl Dialect for ClickHouse {
     }
 
     fn drop_index_advice(&self, schema: &str, table: &str, index: &str) -> Option<culprit_model::AdviceSql> {
+        use crate::advice_fragments as frag;
         use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
         let mut b = AdviceSql::builder();
-        b.text("ALTER TABLE ")
-            .qualified_relation(&[schema, table], &crate::profile::GRAMMAR, Engine)
-            .text(" DROP INDEX ")
+        b.fragment(frag::ALTER_TABLE)
+            .qualified_relation(&[schema, table], &frag::ADVICE_SYNTAX, &crate::profile::GRAMMAR, Engine)
+            .fragment(frag::DROP_INDEX_MID)
             .schema_object(index, Engine)
-            .text(";");
+            .fragment(frag::SEMICOLON);
         Some(b.build())
     }
 
@@ -43,11 +44,22 @@ impl Dialect for ClickHouse {
     }
 
     fn end_session_advice(&self, session: &str) -> Option<culprit_model::AdviceSql> {
+        use crate::advice_fragments as frag;
         use culprit_model::{AdviceIdentifierQuote::StringLiteral, AdviceSql, SensitiveKind};
         validate_session_id(session).ok()?;
         let mut b = AdviceSql::builder();
-        b.text("KILL QUERY WHERE query_id = ").sensitive(SensitiveKind::QueryId, session, StringLiteral).text(" SYNC;");
+        b.fragment(frag::KILL_QUERY_PREFIX)
+            .sensitive(SensitiveKind::QueryId, session, StringLiteral)
+            .fragment(frag::SYNC_SEMI);
         Some(b.build())
+    }
+
+    fn advice_fragments(&self) -> culprit_model::AdviceFragmentSet {
+        crate::advice_fragments::ADVICE_FRAGMENTS
+    }
+
+    fn advice_syntax(&self) -> Option<&'static culprit_model::AdviceSyntax> {
+        Some(&crate::advice_fragments::ADVICE_SYNTAX)
     }
 }
 

@@ -1,5 +1,6 @@
 //! Portable PostgreSQL profile and dialect.
 
+pub mod advice_fragments;
 pub mod failure_kind;
 pub mod plan;
 

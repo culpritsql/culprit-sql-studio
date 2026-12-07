@@ -81,4 +81,8 @@ impl<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static> PlanAdmission for 
     fn admit(&self, id: &EngineId) -> ResolveResult<()> {
         self.registration(id).map(|_| ())
     }
+
+    fn advice_fragments(&self, id: &EngineId) -> Option<culprit_model::AdviceFragmentSet> {
+        self.registration(id).ok().map(|reg| reg.policy.dialect().advice_fragments())
+    }
 }

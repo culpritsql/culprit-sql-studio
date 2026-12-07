@@ -62,13 +62,14 @@ impl Dialect for Sqlite {
     }
 
     fn create_index_advice(&self, index: &culprit_model::NewIndexSpec<'_>) -> Option<culprit_model::AdviceSql> {
+        use crate::advice_fragments as frag;
         use culprit_model::{AdviceIdentifierQuote::Engine, AdviceRelation, AdviceSql};
         let mut b = AdviceSql::builder();
-        b.text("CREATE ");
+        b.fragment(frag::CREATE_KW);
         if index.unique {
-            b.text("UNIQUE ");
+            b.fragment(frag::UNIQUE_KW);
         }
-        b.text("INDEX IF NOT EXISTS ");
+        b.fragment(frag::INDEX_IF_NOT_EXISTS);
         let leaf_table = match index.target {
             AdviceRelation::Table(table) => {
                 b.schema_object(index.name, Engine);
@@ -78,7 +79,7 @@ impl Dialect for Sqlite {
                 if schema.is_empty() {
                     b.schema_object(index.name, Engine);
                 } else {
-                    b.qualified_relation(&[schema, index.name], &GRAMMAR, Engine);
+                    b.qualified_relation(&[schema, index.name], &frag::ADVICE_SYNTAX, &GRAMMAR, Engine);
                 }
                 table
             }
@@ -88,7 +89,7 @@ impl Dialect for Sqlite {
                     Some((&table, prefix)) if !prefix.is_empty() => {
                         let mut index_parts = prefix.to_vec();
                         index_parts.push(index.name);
-                        b.qualified_relation(&index_parts, &GRAMMAR, Engine);
+                        b.qualified_relation(&index_parts, &frag::ADVICE_SYNTAX, &GRAMMAR, Engine);
                         table
                     }
                     Some((&table, _)) => {
@@ -102,30 +103,44 @@ impl Dialect for Sqlite {
                 }
             }
         };
-        b.text("\n    ON ")
+        b.fragment(frag::ON_NEWLINE)
             .schema_object(leaf_table, Engine)
-            .text(" (")
-            .index_keys(index.keys, false, Engine)
-            .text(")");
+            .fragment(frag::SPACE_OPEN_PAREN)
+            .index_keys(index.keys, false, &frag::ADVICE_SYNTAX, Engine)
+            .fragment(frag::CLOSE_PAREN);
         if let Some(filter) = index.filter {
-            b.text("\n    WHERE ").expression(filter);
+            b.fragment(frag::WHERE_NEWLINE).expression(filter);
         }
-        b.text(";\n-- SQLite builds an index under the database's write lock: writers wait until it finishes.");
+        b.fragment(frag::WRITE_LOCK_NOTE);
         Some(b.build())
     }
 
     fn drop_index_advice(&self, schema: &str, _table: &str, index: &str) -> Option<culprit_model::AdviceSql> {
+        use crate::advice_fragments as frag;
         use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
         let mut b = AdviceSql::builder();
-        b.text("DROP INDEX IF EXISTS ").qualified_relation(&[schema, index], &GRAMMAR, Engine).text(";");
+        b.fragment(frag::DROP_INDEX_IF_EXISTS)
+            .qualified_relation(&[schema, index], &frag::ADVICE_SYNTAX, &GRAMMAR, Engine)
+            .fragment(frag::SEMICOLON);
         Some(b.build())
     }
 
     fn refresh_statistics_advice(&self, target: culprit_model::AdviceRelation<'_>) -> Option<culprit_model::AdviceSql> {
+        use crate::advice_fragments as frag;
         use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
         let mut b = AdviceSql::builder();
-        b.text("ANALYZE ").relation(target, &GRAMMAR, Engine).text(";");
+        b.fragment(frag::ANALYZE)
+            .relation(target, &frag::ADVICE_SYNTAX, &GRAMMAR, Engine)
+            .fragment(frag::SEMICOLON);
         Some(b.build())
+    }
+
+    fn advice_fragments(&self) -> culprit_model::AdviceFragmentSet {
+        crate::advice_fragments::ADVICE_FRAGMENTS
+    }
+
+    fn advice_syntax(&self) -> Option<&'static culprit_model::AdviceSyntax> {
+        Some(&crate::advice_fragments::ADVICE_SYNTAX)
     }
 
     fn end_session_advice(&self, _session: &str) -> Option<culprit_model::AdviceSql> {

@@ -37,45 +37,59 @@ impl Dialect for Mysql {
     }
 
     fn create_index_advice(&self, index: &culprit_model::NewIndexSpec<'_>) -> Option<culprit_model::AdviceSql> {
+        use crate::advice_fragments as frag;
         use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
         let mut b = AdviceSql::builder();
-        b.text("CREATE ");
+        b.fragment(frag::CREATE_KW);
         if index.unique {
-            b.text("UNIQUE ");
+            b.fragment(frag::UNIQUE_KW);
         }
-        b.text("INDEX ")
+        b.fragment(frag::INDEX_KW)
             .schema_object(index.name, Engine)
-            .text("\n    ON ")
-            .relation(index.target, &crate::profile::GRAMMAR, Engine)
-            .text(" (")
-            .index_keys(index.keys, false, Engine)
-            .text(")\n    ALGORITHM=INPLACE LOCK=NONE;");
+            .fragment(frag::ON_NEWLINE)
+            .relation(index.target, &frag::ADVICE_SYNTAX, &crate::profile::GRAMMAR, Engine)
+            .fragment(frag::SPACE_OPEN_PAREN)
+            .index_keys(index.keys, false, &frag::ADVICE_SYNTAX, Engine)
+            .fragment(frag::INPLACE_CREATE_SUFFIX);
         Some(b.build())
     }
 
     fn drop_index_advice(&self, schema: &str, table: &str, index: &str) -> Option<culprit_model::AdviceSql> {
+        use crate::advice_fragments as frag;
         use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
         let mut b = AdviceSql::builder();
-        b.text("ALTER TABLE ")
-            .qualified_relation(&[schema, table], &crate::profile::GRAMMAR, Engine)
-            .text(" DROP INDEX ")
+        b.fragment(frag::ALTER_TABLE)
+            .qualified_relation(&[schema, table], &frag::ADVICE_SYNTAX, &crate::profile::GRAMMAR, Engine)
+            .fragment(frag::DROP_INDEX_MID)
             .schema_object(index, Engine)
-            .text(", ALGORITHM=INPLACE, LOCK=NONE;");
+            .fragment(frag::INPLACE_DROP_SUFFIX);
         Some(b.build())
     }
 
     fn refresh_statistics_advice(&self, target: culprit_model::AdviceRelation<'_>) -> Option<culprit_model::AdviceSql> {
+        use crate::advice_fragments as frag;
         use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
         let mut b = AdviceSql::builder();
-        b.text("ANALYZE TABLE ").relation(target, &crate::profile::GRAMMAR, Engine).text(";");
+        b.fragment(frag::ANALYZE_TABLE)
+            .relation(target, &frag::ADVICE_SYNTAX, &crate::profile::GRAMMAR, Engine)
+            .fragment(frag::SEMICOLON);
         Some(b.build())
     }
 
     fn end_session_advice(&self, session: &str) -> Option<culprit_model::AdviceSql> {
+        use crate::advice_fragments as frag;
         use culprit_model::{AdviceIdentifierQuote::UnquotedDigits, AdviceSql, SensitiveKind};
         let mut b = AdviceSql::builder();
-        b.text("KILL ").sensitive(SensitiveKind::SessionId, session, UnquotedDigits).text(";");
+        b.fragment(frag::KILL).sensitive(SensitiveKind::SessionId, session, UnquotedDigits).fragment(frag::SEMICOLON);
         Some(b.build())
+    }
+
+    fn advice_fragments(&self) -> culprit_model::AdviceFragmentSet {
+        crate::advice_fragments::ADVICE_FRAGMENTS
+    }
+
+    fn advice_syntax(&self) -> Option<&'static culprit_model::AdviceSyntax> {
+        Some(&crate::advice_fragments::ADVICE_SYNTAX)
     }
 }
 

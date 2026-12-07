@@ -210,20 +210,28 @@ impl NativeEngineSpec for Yugabyte {
         vec![t!("view.waits.note.yugabyte")]
     }
 
-    fn table_ddl_primary_key_columns(&self, pk: &crate::IndexStat, out: &mut culprit_model::AdviceSqlBuilder) {
+    fn table_ddl_primary_key_columns(
+        &self,
+        pk: &crate::IndexStat,
+        _syntax: &culprit_model::AdviceSyntax,
+        out: &mut culprit_model::AdviceSqlBuilder,
+    ) {
         ysql_native_keys(pk, out);
     }
 
     fn table_ddl_table_suffix(&self, table: &crate::TableStat, out: &mut culprit_model::AdviceSqlBuilder) {
+        use culprit_yugabyte_portable::advice_fragments::{self as frag, family as fam};
         let Some(native) = table.storage.as_ref().and_then(|s| s.docdb.as_ref()) else {
             return;
         };
-        out.text(" WITH (colocation = ").text(if native.colocated { "true" } else { "false" }).text(")");
+        out.fragment(frag::WITH_COLOCATION_OPEN)
+            .fragment(if native.colocated { frag::TRUE } else { frag::FALSE })
+            .fragment(fam::CLOSE_PAREN);
         if !native.colocated
             && native.hash_key_columns.unwrap_or(0) > 0
             && let Some(tablets) = native.tablets.filter(|t| *t > 1)
         {
-            out.text(" SPLIT INTO ").number(i64::from(tablets)).text(" TABLETS");
+            out.fragment(frag::SPLIT_INTO).number(i64::from(tablets)).fragment(frag::TABLETS);
         }
     }
 
@@ -243,20 +251,21 @@ fn ysql_native_keys(index: &crate::IndexStat, out: &mut culprit_model::AdviceSql
             .replace(['[', ']', '"', '`'], "")
             .to_ascii_lowercase()
     };
+    use culprit_yugabyte_portable::advice_fragments::{self as frag, family as fam};
     let hashes = index.docdb.as_ref().map(|d| d.hash_columns.as_slice()).unwrap_or(&[]);
     let mut emitted = 0usize;
     if hashes.len() == 1 {
-        out.schema_object(&hashes[0], Strict).text(" HASH");
+        out.schema_object(&hashes[0], Strict).fragment(frag::HASH);
         emitted += 1;
     } else if hashes.len() > 1 {
-        out.text("(");
+        out.fragment(fam::OPEN_PAREN);
         for (i, h) in hashes.iter().enumerate() {
             if i > 0 {
-                out.text(", ");
+                out.fragment(fam::COMMA_SPACE);
             }
             out.schema_object(h, Strict);
         }
-        out.text(") HASH");
+        out.fragment(frag::CLOSE_PAREN_HASH);
         emitted += 1;
     }
     for col in &index.columns {
@@ -265,10 +274,10 @@ fn ysql_native_keys(index: &crate::IndexStat, out: &mut culprit_model::AdviceSql
             continue;
         }
         if emitted > 0 {
-            out.text(", ");
+            out.fragment(fam::COMMA_SPACE);
         }
         let (name, desc) = crate::dialect::strip_asc_desc(col);
-        out.schema_object(name, Strict).text(if desc { " DESC" } else { " ASC" });
+        out.schema_object(name, Strict).fragment(if desc { fam::DESC } else { frag::ASC });
         emitted += 1;
     }
 }

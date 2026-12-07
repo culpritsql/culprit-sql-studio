@@ -68,56 +68,68 @@ impl Dialect for Mssql {
     }
 
     fn create_index_advice(&self, index: &culprit_model::NewIndexSpec<'_>) -> Option<culprit_model::AdviceSql> {
+        use crate::advice_fragments as frag;
         use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
         let mut b = AdviceSql::builder();
-        b.text("CREATE ");
+        b.fragment(frag::CREATE_KW);
         if index.unique {
-            b.text("UNIQUE ");
+            b.fragment(frag::UNIQUE_KW);
         }
-        b.text("NONCLUSTERED INDEX ")
+        b.fragment(frag::NONCLUSTERED_INDEX)
             .schema_object(index.name, Engine)
-            .text("\n    ON ")
-            .relation(index.target, &GRAMMAR, Engine)
-            .text(" (")
-            .index_keys(index.keys, false, Engine)
-            .text(")")
-            .index_include(index.keys, index.include, Engine);
+            .fragment(frag::ON_NEWLINE)
+            .relation(index.target, &frag::ADVICE_SYNTAX, &GRAMMAR, Engine)
+            .fragment(frag::SPACE_OPEN_PAREN)
+            .index_keys(index.keys, false, &frag::ADVICE_SYNTAX, Engine)
+            .fragment(frag::CLOSE_PAREN)
+            .index_include(index.keys, index.include, &frag::ADVICE_SYNTAX, Engine);
         if let Some(filter) = index.filter {
-            b.text("\n    WHERE ").expression(filter);
+            b.fragment(frag::WHERE_NEWLINE).expression(filter);
         }
         match index.online {
-            Online::Yes => b.text("\n    WITH (ONLINE = ON);"),
-            Online::No => b.text(";"),
-            Online::Unknown => b.text(
-                ";\n-- Add WITH (ONLINE = ON) on Enterprise or Azure SQL to keep the table available while it builds.",
-            ),
+            Online::Yes => b.fragment(frag::WITH_ONLINE_ON),
+            Online::No => b.fragment(frag::SEMICOLON),
+            Online::Unknown => b.fragment(frag::ONLINE_UNKNOWN_NOTE),
         };
         Some(b.build())
     }
 
     fn drop_index_advice(&self, schema: &str, table: &str, index: &str) -> Option<culprit_model::AdviceSql> {
+        use crate::advice_fragments as frag;
         use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
         let mut b = AdviceSql::builder();
-        b.text("DROP INDEX ")
+        b.fragment(frag::DROP_INDEX)
             .schema_object(index, Engine)
-            .text(" ON ")
-            .qualified_relation(&[schema, table], &GRAMMAR, Engine)
-            .text(";");
+            .fragment(frag::ON_INLINE)
+            .qualified_relation(&[schema, table], &frag::ADVICE_SYNTAX, &GRAMMAR, Engine)
+            .fragment(frag::SEMICOLON);
         Some(b.build())
     }
 
     fn refresh_statistics_advice(&self, target: culprit_model::AdviceRelation<'_>) -> Option<culprit_model::AdviceSql> {
+        use crate::advice_fragments as frag;
         use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
         let mut b = AdviceSql::builder();
-        b.text("UPDATE STATISTICS ").relation(target, &GRAMMAR, Engine).text(";");
+        b.fragment(frag::UPDATE_STATISTICS)
+            .relation(target, &frag::ADVICE_SYNTAX, &GRAMMAR, Engine)
+            .fragment(frag::SEMICOLON);
         Some(b.build())
     }
 
     fn end_session_advice(&self, session: &str) -> Option<culprit_model::AdviceSql> {
+        use crate::advice_fragments as frag;
         use culprit_model::{AdviceIdentifierQuote::UnquotedDigits, AdviceSql, SensitiveKind};
         let mut b = AdviceSql::builder();
-        b.text("KILL ").sensitive(SensitiveKind::SessionId, session, UnquotedDigits).text(";");
+        b.fragment(frag::KILL).sensitive(SensitiveKind::SessionId, session, UnquotedDigits).fragment(frag::SEMICOLON);
         Some(b.build())
+    }
+
+    fn advice_fragments(&self) -> culprit_model::AdviceFragmentSet {
+        crate::advice_fragments::ADVICE_FRAGMENTS
+    }
+
+    fn advice_syntax(&self) -> Option<&'static culprit_model::AdviceSyntax> {
+        Some(&crate::advice_fragments::ADVICE_SYNTAX)
     }
 }
 

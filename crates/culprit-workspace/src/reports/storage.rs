@@ -507,6 +507,7 @@ pub(super) fn read_snapshot(
             return Err(SavedInputError::Plan(culprit_core::EngineRefusal::InvalidSource.into()));
         }
         preflight_plans(&snapshot, Some(roster))?;
+        return culprit_model::with_roster_advice_fragments(roster, None, || decode_snapshot(&snapshot));
     }
     decode_snapshot(&snapshot)
 }
@@ -514,8 +515,14 @@ pub(super) fn read_snapshot(
 fn decode_snapshot(snapshot: &Value) -> Result<Box<culprit_core::SnapshotDraft>, SavedInputError> {
     // The remote derive reads the DTO. Pair validation stays separate from Serde so an invalid
     // identity or native association has the same typed refusal on every roster.
-    let draft = culprit_core::SnapshotDraft::deserialize(snapshot)
-        .map_err(|error| culprit_plans::json_parse_message(&error, None))?;
+    let fragments = snapshot
+        .pointer("/server/engine")
+        .and_then(Value::as_str)
+        .and_then(culprit_core::engines::advice_fragments_for_read);
+    let draft = culprit_model::with_optional_advice_fragments(fragments, || {
+        culprit_core::SnapshotDraft::deserialize(snapshot)
+    })
+    .map_err(|error| culprit_plans::json_parse_message(&error, None))?;
     culprit_core::Snapshot::try_from(draft.clone())
         .map_err(|_| SavedInputError::Plan(culprit_core::EngineRefusal::InvalidSource.into()))?;
     Ok(Box::new(draft))

@@ -560,6 +560,16 @@ pub trait Dialect: Send + Sync {
     fn end_session_advice(&self, _session: &str) -> Option<crate::AdviceSql> {
         None
     }
+
+    /// Closed static set of product-authored SQL fragments owned by this engine.
+    fn advice_fragments(&self) -> crate::AdviceFragmentSet {
+        crate::AdviceFragmentSet::EMPTY
+    }
+
+    /// Engine-owned punctuation and structural SQL fragments for portable advice builders.
+    fn advice_syntax(&self) -> Option<&'static crate::AdviceSyntax> {
+        None
+    }
 }
 
 #[cfg(feature = "native-profile")]

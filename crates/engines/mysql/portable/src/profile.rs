@@ -626,11 +626,13 @@ fn no_large_value_column_type(_: &str) -> bool {
 
 #[cfg(feature = "native-profile")]
 fn table_ddl_generated_column_clauses(
-    nullability: &'static str,
+    nullable: bool,
     _: Option<&str>,
 ) -> Option<culprit_model::AdviceSql> {
+    use crate::advice_fragments as frag;
+    let nullability = if nullable { frag::NULL_KW } else { frag::NOT_NULL };
     let mut b = culprit_model::AdviceSql::builder();
-    b.text("AUTO_INCREMENT ").text(nullability);
+    b.fragment(frag::AUTO_INCREMENT).fragment(nullability);
     Some(b.build())
 }
 

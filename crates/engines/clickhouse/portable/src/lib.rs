@@ -1,5 +1,6 @@
 //! Portable ClickHouse profile and dialect.
 
+pub mod advice_fragments;
 mod brief_rules;
 mod dialect;
 mod profile;

@@ -19,10 +19,12 @@ pub fn redact_in(deadlock: &mut Deadlock, profile: &crate::Profile) {
 }
 
 pub fn classify_in(profile: &crate::Profile, deadlock: &mut Deadlock) {
+    let syntax = profile.dialect().advice_syntax();
     classify_for(
         DeadlockPolicy {
             key_lookup_uses_rcsi: profile.deadlock_key_lookup_uses_rcsi(),
-            write_lock_hint_sql: profile.deadlock_write_lock_hint_sql(),
+            write_lock_hint_sql: syntax.and_then(|s| s.deadlock_write_lock_hint),
+            rcsi_sql: syntax.and_then(|s| s.deadlock_rcsi),
             retry_detail: profile.deadlock_retry_detail(),
         },
         deadlock,

@@ -7,10 +7,12 @@ use culprit_model::deadlock::{Deadlock, DeadlockPolicy, DeadlockProcess, Deadloc
 
 fn classify(deadlock: &mut Deadlock) {
     let policy = crate::PLAN_POLICY.plan;
+    let syntax = &crate::advice_fragments::ADVICE_SYNTAX;
     classify_for(
         DeadlockPolicy {
             key_lookup_uses_rcsi: policy.deadlock_key_lookup_uses_rcsi,
-            write_lock_hint_sql: policy.deadlock_write_lock_hint_sql,
+            write_lock_hint_sql: syntax.deadlock_write_lock_hint,
+            rcsi_sql: syntax.deadlock_rcsi,
             retry_detail: policy.deadlock_retry_detail.as_ref().map(culprit_model::TextSpec::render),
         },
         deadlock,

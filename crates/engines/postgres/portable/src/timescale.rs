@@ -57,34 +57,38 @@ impl Dialect for Timescale {
     }
 
     fn create_index_advice(&self, index: &culprit_model::NewIndexSpec<'_>) -> Option<culprit_model::AdviceSql> {
+        use crate::advice_fragments::{self as frag, family as fam};
         use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
         let mut b = AdviceSql::builder();
-        b.text("CREATE ");
+        b.fragment(fam::CREATE_KW);
         if index.unique {
-            b.text("UNIQUE ");
+            b.fragment(fam::UNIQUE_KW);
         }
-        b.text("INDEX ")
+        b.fragment(fam::INDEX_KW)
             .schema_object(index.name, Engine)
-            .text("\n    ON ")
-            .relation(index.target, &crate::profile::GRAMMAR, Engine)
-            .text(" (")
-            .index_keys(index.keys, false, Engine)
-            .text(")")
-            .index_include(index.keys, index.include, Engine);
+            .fragment(fam::ON_NEWLINE)
+            .relation(index.target, &frag::ADVICE_SYNTAX, &crate::profile::GRAMMAR, Engine)
+            .fragment(fam::SPACE_OPEN_PAREN)
+            .index_keys(index.keys, false, &frag::ADVICE_SYNTAX, Engine)
+            .fragment(fam::CLOSE_PAREN)
+            .index_include(index.keys, index.include, &frag::ADVICE_SYNTAX, Engine);
         if self.per_chunk && !index.unique {
-            b.text("\n    WITH (timescaledb.transaction_per_chunk)");
+            b.fragment(frag::TIMESCALE_TX_PER_CHUNK);
         }
         if let Some(filter) = index.filter {
-            b.text("\n    WHERE ").expression(filter);
+            b.fragment(fam::WHERE_NEWLINE).expression(filter);
         }
-        b.text(";");
+        b.fragment(fam::SEMICOLON);
         Some(b.build())
     }
 
     fn drop_index_advice(&self, schema: &str, _table: &str, index: &str) -> Option<culprit_model::AdviceSql> {
+        use crate::advice_fragments::{self as frag, family as fam};
         use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
         let mut b = AdviceSql::builder();
-        b.text("DROP INDEX ").qualified_relation(&[schema, index], &crate::profile::GRAMMAR, Engine).text(";");
+        b.fragment(fam::DROP_INDEX)
+            .qualified_relation(&[schema, index], &frag::ADVICE_SYNTAX, &crate::profile::GRAMMAR, Engine)
+            .fragment(fam::SEMICOLON);
         Some(b.build())
     }
 
@@ -94,6 +98,14 @@ impl Dialect for Timescale {
 
     fn end_session_advice(&self, session: &str) -> Option<culprit_model::AdviceSql> {
         Postgres.end_session_advice(session)
+    }
+
+    fn advice_fragments(&self) -> culprit_model::AdviceFragmentSet {
+        Postgres.advice_fragments()
+    }
+
+    fn advice_syntax(&self) -> Option<&'static culprit_model::AdviceSyntax> {
+        Postgres.advice_syntax()
     }
 }
 

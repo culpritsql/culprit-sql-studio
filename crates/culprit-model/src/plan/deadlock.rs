@@ -239,9 +239,10 @@ fn fnv(text: &str) -> u64 {
 }
 
 /// Presentation facts selected by the owner at the deadlock boundary.
-pub struct DeadlockPolicy<'a> {
+pub struct DeadlockPolicy {
     pub key_lookup_uses_rcsi: bool,
-    pub write_lock_hint_sql: &'a str,
+    pub write_lock_hint_sql: Option<crate::AdviceFragment>,
+    pub rcsi_sql: Option<(crate::AdviceFragment, crate::AdviceFragment)>,
     pub retry_detail: Option<String>,
 }
 
@@ -259,7 +260,7 @@ fn row_level(kind: &str) -> bool {
     k == "keylock" || k == "ridlock" || k == "pagelock" || k == "record" || k == "transaction" || k == "tuple"
 }
 
-pub fn classify_for(policy: DeadlockPolicy<'static>, deadlock: &mut Deadlock) {
+pub fn classify_for(policy: DeadlockPolicy, deadlock: &mut Deadlock) {
     let d = &*deadlock;
     let objects: Vec<String> =
         d.resources.iter().filter_map(|r| r.object.clone()).collect::<BTreeSet<_>>().into_iter().collect();
@@ -376,7 +377,7 @@ pub fn classify_for(policy: DeadlockPolicy<'static>, deadlock: &mut Deadlock) {
                 finding: None,
                 kind: Some(DeadlockFixKind::SkipLookup),
             },
-            rcsi(d),
+            rcsi(d, policy.rcsi_sql),
         ],
         DeadlockPattern::KeyLookup => vec![DeadlockFix {
             title: t!("core.deadlock.fix.primary_key.title"),
@@ -388,7 +389,7 @@ pub fn classify_for(policy: DeadlockPolicy<'static>, deadlock: &mut Deadlock) {
         DeadlockPattern::LockConversion => vec![DeadlockFix {
             title: t!("core.deadlock.fix.write_lock.title"),
             detail: t!("core.deadlock.fix.write_lock.detail"),
-            sql: Some(crate::AdviceSql::static_sql(policy.write_lock_hint_sql)),
+            sql: policy.write_lock_hint_sql.map(crate::AdviceSql::from_fragment),
             finding: None,
             kind: Some(DeadlockFixKind::WriteLock),
         }],
@@ -499,16 +500,16 @@ fn who_ran_what(d: &Deadlock) -> Option<String> {
     ))
 }
 
-fn rcsi(d: &Deadlock) -> DeadlockFix {
+fn rcsi(d: &Deadlock, rcsi_sql: Option<(crate::AdviceFragment, crate::AdviceFragment)>) -> DeadlockFix {
     let database = d.processes.iter().find_map(|p| p.database.clone());
     DeadlockFix {
         title: t!("core.deadlock.fix.rcsi.title"),
         detail: t!("core.deadlock.fix.rcsi.detail"),
-        sql: database.map(|db| {
+        sql: database.zip(rcsi_sql).map(|(db, (prefix, suffix))| {
             let mut b = crate::AdviceSql::builder();
-            b.text("ALTER DATABASE ")
+            b.fragment(prefix)
                 .sensitive(crate::SensitiveKind::DatabaseName, db, crate::AdviceIdentifierQuote::Strict)
-                .text(" SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE;");
+                .fragment(suffix);
             b.build()
         }),
         finding: Some("config:read-committed-snapshot".into()),

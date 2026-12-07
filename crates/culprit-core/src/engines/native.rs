@@ -348,10 +348,15 @@ pub trait NativeEngineSpec: Send + Sync {
     }
 
     /// Primary-key column list rendered inside `CONSTRAINT ... PRIMARY KEY (...)` in synthesized `CREATE TABLE` DDL.
-    fn table_ddl_primary_key_columns(&self, pk: &crate::IndexStat, out: &mut culprit_model::AdviceSqlBuilder) {
+    fn table_ddl_primary_key_columns(
+        &self,
+        pk: &crate::IndexStat,
+        syntax: &culprit_model::AdviceSyntax,
+        out: &mut culprit_model::AdviceSqlBuilder,
+    ) {
         for (i, col) in pk.columns.iter().enumerate() {
             if i > 0 {
-                out.text(", ");
+                out.fragment(syntax.comma_space);
             }
             out.schema_object(crate::dialect::strip_asc_desc(col).0, culprit_model::AdviceIdentifierQuote::Strict);
         }

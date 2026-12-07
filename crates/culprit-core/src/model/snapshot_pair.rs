@@ -436,9 +436,20 @@ impl Serialize for SnapshotDraft {
     }
 }
 
+fn deserialize_snapshot_wire<'de, D: Deserializer<'de>>(input: D) -> std::result::Result<SnapshotDraft, D::Error> {
+    let value = serde_json::Value::deserialize(input)?;
+    let fragments = value
+        .pointer("/server/engine")
+        .and_then(serde_json::Value::as_str)
+        .and_then(crate::engines::advice_fragments_for_read);
+    culprit_model::with_optional_advice_fragments(fragments, || {
+        serde_json::from_value::<SnapshotWire>(value).map(|wire| wire.0).map_err(serde::de::Error::custom)
+    })
+}
+
 impl<'de> Deserialize<'de> for SnapshotDraft {
     fn deserialize<D: Deserializer<'de>>(input: D) -> std::result::Result<Self, D::Error> {
-        let draft = SnapshotWire::deserialize(input)?.0;
+        let draft = deserialize_snapshot_wire(input)?;
         Snapshot::try_from(draft.clone()).map_err(serde::de::Error::custom)?;
         Ok(draft)
     }
@@ -452,7 +463,7 @@ impl Serialize for Snapshot {
 
 impl<'de> Deserialize<'de> for Snapshot {
     fn deserialize<D: Deserializer<'de>>(input: D) -> std::result::Result<Self, D::Error> {
-        Self::try_from(SnapshotWire::deserialize(input)?.0).map_err(serde::de::Error::custom)
+        Self::try_from(deserialize_snapshot_wire(input)?).map_err(serde::de::Error::custom)
     }
 }
 

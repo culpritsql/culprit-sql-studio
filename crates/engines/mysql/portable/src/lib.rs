@@ -1,5 +1,6 @@
 //! Portable MySQL and MariaDB profile and dialect.
 
+pub mod advice_fragments;
 #[cfg(feature = "native-profile")]
 mod brief_rules;
 mod dialect;

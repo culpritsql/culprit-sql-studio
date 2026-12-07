@@ -26,22 +26,180 @@ pub const MAX_ADVICE_EXPRESSION_BYTES: usize = 65_536;
 /// Maximum decimal digit length accepted for an unquoted unsigned integer identifier or value.
 const MAX_UNSIGNED_DIGITS: usize = 20;
 
-/// Static product-authored SQL text (keywords, punctuation, chosen static constants, guidance comments).
+/// A static product-authored SQL fragment declared inside an engine's portable fragment registry.
 ///
-/// Constructible in Rust only from `&'static str`. Has no `Display`, `Deref`, `From<String>`, or `From<&str>`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, crate::EngineOwners)]
-#[serde(transparent)]
-#[ts(type = "string")]
-#[engine_owners(api = crate)]
-pub struct AdviceProductText(#[engine_owners(ignore = "static product SQL text")] Cow<'static, str>);
+/// Constructible only through [`crate::declare_advice_fragments!`], which simultaneously defines
+/// the constant and includes it in that engine's static [`AdviceFragmentSet`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct AdviceFragment {
+    text: &'static str,
+}
 
-impl AdviceProductText {
-    pub const fn new(text: &'static str) -> Self {
-        Self(Cow::Borrowed(text))
+impl AdviceFragment {
+    #[doc(hidden)]
+    pub const fn __from_registry(text: &'static str) -> Self {
+        Self { text }
     }
 
-    pub fn as_str(&self) -> &str {
-        &self.0
+    pub const fn as_str(self) -> &'static str {
+        self.text
+    }
+
+    pub const fn is_empty(self) -> bool {
+        self.text.is_empty()
+    }
+}
+
+/// Closed set of static product-authored SQL fragments owned by one engine.
+#[derive(Clone, Copy, Debug)]
+pub struct AdviceFragmentSet {
+    groups: &'static [&'static [AdviceFragment]],
+}
+
+impl AdviceFragmentSet {
+    pub const EMPTY: Self = Self { groups: &[] };
+
+    pub const fn new(groups: &'static [&'static [AdviceFragment]]) -> Self {
+        Self { groups }
+    }
+
+    /// Return the checked-in static [`AdviceFragment`] byte-equal to `candidate`, if registered.
+    pub fn intern(self, candidate: &str) -> Option<AdviceFragment> {
+        for group in self.groups {
+            for &fragment in *group {
+                if fragment.text == candidate {
+                    return Some(fragment);
+                }
+            }
+        }
+        None
+    }
+
+    pub fn contains_str(self, candidate: &str) -> bool {
+        self.intern(candidate).is_some()
+    }
+
+    pub fn contains(self, fragment: AdviceFragment) -> bool {
+        self.intern(fragment.text).is_some()
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.groups.iter().all(|g| g.is_empty())
+    }
+}
+
+/// Declare a closed list of static [`AdviceFragment`] constants and their table together so every
+/// fragment constant an engine portable crate defines is registered in that engine's fragment set.
+#[macro_export]
+macro_rules! declare_advice_fragments {
+    (
+        $vis:vis const $table:ident : &[AdviceFragment] = {
+            $( $name:ident => $lit:literal ),* $(,)?
+        };
+    ) => {
+        $(
+            $vis const $name: $crate::AdviceFragment = $crate::AdviceFragment::__from_registry($lit);
+        )*
+        $vis const $table: &[$crate::AdviceFragment] = &[
+            $( $name ),*
+        ];
+    };
+}
+
+/// Engine-owned table DDL reconstruction fragments. Every field is a registered [`AdviceFragment`]
+/// from the engine's portable crate.
+#[derive(Clone, Copy, Debug)]
+pub struct TableDdlSyntax {
+    pub create_table: AdviceFragment,
+    pub open_body: AdviceFragment,
+    pub col_sep: AdviceFragment,
+    pub col_indent: AdviceFragment,
+    pub not_null: AdviceFragment,
+    pub null_kw: AdviceFragment,
+    pub default_kw: AdviceFragment,
+    pub constraint_kw: AdviceFragment,
+    pub primary_key_open: AdviceFragment,
+    pub foreign_key_open: AdviceFragment,
+    pub references_kw: AdviceFragment,
+    pub close_body: AdviceFragment,
+    pub create_kw: AdviceFragment,
+    pub unique_kw: AdviceFragment,
+    pub index_kw: AdviceFragment,
+    pub on_kw: AdviceFragment,
+    pub include_open: AdviceFragment,
+    pub where_kw: AdviceFragment,
+    /// `[nonclustered, clustered]` keywords inserted before `INDEX `. `None` emits no extra keyword.
+    pub clustering_keywords: [Option<AdviceFragment>; 2],
+}
+
+/// Engine-owned syntax fragments used by portable advice builders. Generic code holds no SQL
+/// fragment text; every fragment comes from the engine's portable registry.
+#[derive(Clone, Copy, Debug)]
+pub struct AdviceSyntax {
+    pub dot: AdviceFragment,
+    pub space: AdviceFragment,
+    pub comma_space: AdviceFragment,
+    pub semicolon: AdviceFragment,
+    pub newline: AdviceFragment,
+    pub single_quote: AdviceFragment,
+    pub open_paren: AdviceFragment,
+    pub space_open_paren: AdviceFragment,
+    pub close_paren: AdviceFragment,
+    pub asc: Option<AdviceFragment>,
+    pub desc: AdviceFragment,
+    pub include_open: Option<AdviceFragment>,
+    pub deadlock_write_lock_hint: Option<AdviceFragment>,
+    pub deadlock_rcsi: Option<(AdviceFragment, AdviceFragment)>,
+    pub ddl: Option<&'static TableDdlSyntax>,
+}
+
+/// Static product-authored SQL text (keywords, punctuation, chosen static constants, guidance comments).
+///
+/// Holds only an interned `&'static str` from an engine's closed [`AdviceFragmentSet`].
+/// Has no `Display`, `Deref`, `From<String>`, `From<&str>`, or constructor from a string.
+/// On deserialization, accepts a text string only when an engine [`AdviceFragmentSet`] is active
+/// on the read stack and the string is byte-equal to a registered fragment of that engine,
+/// interning it back to the static fragment. Anything else is a typed refusal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, TS, crate::EngineOwners)]
+#[ts(type = "string")]
+#[engine_owners(api = crate)]
+pub struct AdviceProductText(#[engine_owners(ignore = "interned static engine advice fragment")] &'static str);
+
+impl AdviceProductText {
+    pub const fn from_fragment(fragment: AdviceFragment) -> Self {
+        Self(fragment.text)
+    }
+
+    pub const fn as_str(&self) -> &'static str {
+        self.0
+    }
+}
+
+impl Serialize for AdviceProductText {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for AdviceProductText {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        struct FragmentVisitor;
+
+        impl serde::de::Visitor<'_> for FragmentVisitor {
+            type Value = AdviceProductText;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a registered engine advice SQL fragment")
+            }
+
+            fn visit_str<E: serde::de::Error>(self, value: &str) -> std::result::Result<Self::Value, E> {
+                intern_for_active_read(value)
+                    .map(AdviceProductText::from_fragment)
+                    .ok_or_else(|| E::custom("unregistered or unscoped advice product fragment"))
+            }
+        }
+
+        deserializer.deserialize_str(FragmentVisitor)
     }
 }
 
@@ -160,11 +318,16 @@ pub enum AdvicePart {
         #[serde(default)]
         style: AdviceLiteralStyle,
     },
+    /// Scrubbed sensitive-identifier placeholder emitted by [`AdviceSql::redact`].
+    /// Carries zero sensitive bytes on the wire and renders via [`SensitiveKind::sql_placeholder`].
+    RedactedIdentifier { sensitive: SensitiveKind },
+    /// Scrubbed user-value placeholder (`?`) emitted by [`AdviceSql::redact`].
+    RedactedValue,
 }
 
 impl AdvicePart {
-    pub const fn product(text: &'static str) -> Self {
-        Self::Product { text: AdviceProductText::new(text) }
+    pub const fn fragment(fragment: AdviceFragment) -> Self {
+        Self::Product { text: AdviceProductText::from_fragment(fragment) }
     }
 
     pub const fn product_number(value: i64) -> Self {
@@ -189,6 +352,14 @@ impl AdvicePart {
 
     pub fn user_value(value: impl Into<String>, style: AdviceLiteralStyle) -> Self {
         Self::UserValue { value: value.into(), style }
+    }
+
+    pub const fn redacted_identifier(sensitive: SensitiveKind) -> Self {
+        Self::RedactedIdentifier { sensitive }
+    }
+
+    pub const fn redacted_value() -> Self {
+        Self::RedactedValue
     }
 }
 
@@ -268,8 +439,8 @@ pub struct NewIndexSpec<'a> {
 /// snapshot- or user-derived values are masked to `?`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SettingValue<'a> {
-    /// Static product-chosen setting text (`"ON"`, `"off"`, `"WAL"`, `"16MB"`, `"5000ms"`).
-    Static(&'static str),
+    /// Engine-declared static product setting fragment (`ON`, `off`, `WAL`, `16MB`, `5000ms`).
+    Static(AdviceFragment),
     /// Product-computed integer recommendation (`1`, `50`, `4096`).
     ProductNumber(i64),
     /// Product-computed size recommendation with a closed unit (`4GB`, `64MB`, `256kB`).
@@ -279,7 +450,7 @@ pub enum SettingValue<'a> {
 }
 
 impl<'a> SettingValue<'a> {
-    pub const fn static_str(value: &'static str) -> Self {
+    pub const fn static_fragment(value: AdviceFragment) -> Self {
         Self::Static(value)
     }
 
@@ -298,12 +469,101 @@ impl<'a> SettingValue<'a> {
     /// Human-readable representation for catalog message parameters (prose wording, not SQL).
     pub fn display_text(&self) -> Cow<'a, str> {
         match self {
-            Self::Static(s) => Cow::Borrowed(s),
+            Self::Static(s) => Cow::Borrowed(s.as_str()),
             Self::ProductNumber(n) => Cow::Owned(n.to_string()),
             Self::ProductSize(v, u) => Cow::Owned(format!("{v}{}", u.suffix())),
             Self::UserDerived(s) => s.clone(),
         }
     }
+}
+
+struct AdviceReadFrame {
+    current: Option<AdviceFragmentSet>,
+    by_engine: Option<Vec<(EngineId, AdviceFragmentSet)>>,
+}
+
+thread_local! {
+    static ADVICE_READ_STACK: RefCell<Vec<AdviceReadFrame>> = const { RefCell::new(Vec::new()) };
+}
+
+struct AdviceReadGuard;
+
+impl Drop for AdviceReadGuard {
+    fn drop(&mut self) {
+        ADVICE_READ_STACK.with(|stack| {
+            stack.borrow_mut().pop();
+        });
+    }
+}
+
+fn intern_for_active_read(candidate: &str) -> Option<AdviceFragment> {
+    ADVICE_READ_STACK.with(|stack| {
+        let borrow = stack.borrow();
+        let top = borrow.last()?;
+        top.current?.intern(candidate)
+    })
+}
+
+/// Resolve the active [`AdviceFragmentSet`] for an engine tag during deserialization.
+///
+/// When an explicit roster read scope is installed on the stack, resolves strictly within that
+/// roster; otherwise delegates to `fallback` (such as the host's built-in roster).
+pub fn resolve_read_advice_fragments(
+    engine_tag: &str,
+    fallback: impl FnOnce(&str) -> Option<AdviceFragmentSet>,
+) -> Option<AdviceFragmentSet> {
+    let explicit = ADVICE_READ_STACK.with(|stack| {
+        let borrow = stack.borrow();
+        let top = borrow.last()?;
+        let map = top.by_engine.as_ref()?;
+        Some(map.iter().find(|(id, _)| id.as_str() == engine_tag).map(|(_, set)| *set))
+    });
+    match explicit {
+        Some(found) => found,
+        None => fallback(engine_tag),
+    }
+}
+
+/// Deserialize advice SQL within a single engine's closed [`AdviceFragmentSet`].
+pub fn with_advice_fragments<R>(fragments: AdviceFragmentSet, f: impl FnOnce() -> R) -> R {
+    with_optional_advice_fragments(Some(fragments), f)
+}
+
+/// Deserialize advice SQL with an optional engine fragment set (`None` refuses every product part).
+/// Preserves any enclosing roster map for nested lookups.
+pub fn with_optional_advice_fragments<R>(fragments: Option<AdviceFragmentSet>, f: impl FnOnce() -> R) -> R {
+    let inherited_map = ADVICE_READ_STACK.with(|stack| {
+        stack.borrow().last().and_then(|frame| frame.by_engine.clone())
+    });
+    ADVICE_READ_STACK.with(|stack| {
+        stack.borrow_mut().push(AdviceReadFrame { current: fragments, by_engine: inherited_map });
+    });
+    let _guard = AdviceReadGuard;
+    f()
+}
+
+/// Deserialize advice SQL for one admitted [`crate::Engine`].
+pub fn with_engine_advice_fragments<R>(engine: crate::Engine, f: impl FnOnce() -> R) -> R {
+    with_advice_fragments(engine.dialect().advice_fragments(), f)
+}
+
+/// Deserialize advice SQL using an explicit [`crate::Roster`] (and optional default engine).
+///
+/// While active, container deserializers (`Report`, `SnapshotDraft`) resolve their engine's
+/// fragment set strictly from `roster`.
+pub fn with_roster_advice_fragments<R>(
+    roster: &crate::Roster,
+    default_engine: Option<crate::Engine>,
+    f: impl FnOnce() -> R,
+) -> R {
+    let map: Vec<(EngineId, AdviceFragmentSet)> =
+        roster.engines().map(|engine| (engine.id(), engine.dialect().advice_fragments())).collect();
+    let current = default_engine.map(|engine| engine.dialect().advice_fragments());
+    ADVICE_READ_STACK.with(|stack| {
+        stack.borrow_mut().push(AdviceReadFrame { current, by_engine: Some(map) });
+    });
+    let _guard = AdviceReadGuard;
+    f()
 }
 
 /// Front-door JSON payload already serialized through the ONE advice presentation function.
@@ -549,9 +809,9 @@ impl AdviceSql {
         AdviceSqlBuilder { parts: Vec::new() }
     }
 
-    pub fn static_sql(text: &'static str) -> Self {
+    pub fn from_fragment(fragment: AdviceFragment) -> Self {
         let mut builder = Self::builder();
-        builder.text(text);
+        builder.fragment(fragment);
         builder.build()
     }
 
@@ -559,8 +819,8 @@ impl AdviceSql {
         Self { parts }
     }
 
-    /// Join non-empty advice blocks with a static separator (such as `"\n"`).
-    pub fn join(items: impl IntoIterator<Item = Self>, separator: &'static str) -> Option<Self> {
+    /// Join non-empty advice blocks with an engine-registered static separator fragment.
+    pub fn join(items: impl IntoIterator<Item = Self>, separator: AdviceFragment) -> Option<Self> {
         let mut parts = Vec::new();
         let mut first = true;
         for item in items {
@@ -568,7 +828,7 @@ impl AdviceSql {
                 continue;
             }
             if !first && !separator.is_empty() {
-                parts.push(AdvicePart::product(separator));
+                parts.push(AdvicePart::fragment(separator));
             }
             parts.extend(item.parts);
             first = false;
@@ -591,8 +851,8 @@ impl AdviceSql {
 
     /// Render the advice SQL under `policy` using the engine's quoter and grammar.
     ///
-    /// Any identifier or literal refused by the quoter (empty, NUL, control, BiDi, or oversized)
-    /// turns the entire advice into a typed refusal, never partial SQL.
+    /// Every product fragment is verified against `dialect.advice_fragments()`, and any identifier
+    /// or literal refused by the quoter turns the entire advice into a typed refusal, never partial SQL.
     pub fn render(
         &self,
         policy: impl Into<AdviceDisclosure>,
@@ -600,10 +860,16 @@ impl AdviceSql {
         grammar: &GrammarProfile,
     ) -> Result<String> {
         let disclosure = policy.into();
+        let fragments = dialect.advice_fragments();
         let mut out = String::new();
         for part in &self.parts {
             match part {
-                AdvicePart::Product { text } => out.push_str(text.as_str()),
+                AdvicePart::Product { text } => {
+                    if !fragments.contains_str(text.as_str()) {
+                        return Err(crate::invalid_source());
+                    }
+                    out.push_str(text.as_str());
+                }
                 AdvicePart::ProductNumber { value } => {
                     use std::fmt::Write;
                     let _ = write!(out, "{value}");
@@ -644,13 +910,20 @@ impl AdviceSql {
                         out.push('?');
                     }
                 }
+                AdvicePart::RedactedIdentifier { sensitive } => {
+                    out.push_str(sensitive.sql_placeholder());
+                }
+                AdvicePart::RedactedValue => {
+                    out.push('?');
+                }
             }
         }
         Ok(out)
     }
 
     /// Scrub sensitive identifiers, user expressions, and user values in place so redacted wire
-    /// JSON retains zero canary bytes. Idempotent and fail-closed on malformed identifiers.
+    /// JSON retains zero canary bytes. Idempotent and fail-closed on malformed identifiers or
+    /// unregistered product fragments.
     pub fn redact(
         &self,
         policy: impl Into<AdviceDisclosure>,
@@ -658,13 +931,30 @@ impl AdviceSql {
         grammar: &GrammarProfile,
     ) -> Result<Self> {
         let disclosure = policy.into();
+        let fragments = dialect.advice_fragments();
         if disclosure.allows_original() {
+            for part in &self.parts {
+                if let AdvicePart::Product { text } = part
+                    && !fragments.contains_str(text.as_str())
+                {
+                    return Err(crate::invalid_source());
+                }
+            }
             return Ok(self.clone());
         }
         let mut parts = Vec::with_capacity(self.parts.len());
         for part in &self.parts {
             match part {
-                AdvicePart::Product { .. } | AdvicePart::ProductNumber { .. } | AdvicePart::ProductSize { .. } => {
+                AdvicePart::Product { text } => {
+                    if !fragments.contains_str(text.as_str()) {
+                        return Err(crate::invalid_source());
+                    }
+                    parts.push(part.clone());
+                }
+                AdvicePart::ProductNumber { .. }
+                | AdvicePart::ProductSize { .. }
+                | AdvicePart::RedactedIdentifier { .. }
+                | AdvicePart::RedactedValue => {
                     parts.push(part.clone());
                 }
                 AdvicePart::SchemaObject { name, quote } => {
@@ -673,7 +963,7 @@ impl AdviceSql {
                 }
                 AdvicePart::SensitiveIdentifier { sensitive, value, quote } => {
                     render_identifier(value, *quote, dialect, grammar)?;
-                    parts.push(AdvicePart::product(sensitive.sql_placeholder()));
+                    parts.push(AdvicePart::redacted_identifier(*sensitive));
                 }
                 AdvicePart::UserExpression { text } => {
                     if text.len() > MAX_ADVICE_EXPRESSION_BYTES || text.contains('\0') {
@@ -685,7 +975,7 @@ impl AdviceSql {
                     if value.len() > MAX_ADVICE_VALUE_BYTES {
                         return Err(crate::invalid_source());
                     }
-                    parts.push(AdvicePart::product("?"));
+                    parts.push(AdvicePart::redacted_value());
                 }
             }
         }
@@ -693,16 +983,17 @@ impl AdviceSql {
     }
 }
 
-/// Incremental builder for [`AdviceSql`]. Every method accepts only typed parts.
+/// Incremental builder for [`AdviceSql`]. Every method accepts only typed parts and engine-declared
+/// [`AdviceFragment`] constants.
 #[derive(Clone, Debug, Default)]
 pub struct AdviceSqlBuilder {
     parts: Vec<AdvicePart>,
 }
 
 impl AdviceSqlBuilder {
-    pub fn text(&mut self, text: &'static str) -> &mut Self {
-        if !text.is_empty() {
-            self.parts.push(AdvicePart::product(text));
+    pub fn fragment(&mut self, fragment: AdviceFragment) -> &mut Self {
+        if !fragment.is_empty() {
+            self.parts.push(AdvicePart::fragment(fragment));
         }
         self
     }
@@ -723,14 +1014,19 @@ impl AdviceSqlBuilder {
     }
 
     /// Push a dot-qualified schema-object reference (e.g. `schema.table`), skipping empty leading parts.
-    pub fn qualified_object(&mut self, components: &[&str], quote: AdviceIdentifierQuote) -> &mut Self {
+    pub fn qualified_object(
+        &mut self,
+        components: &[&str],
+        syntax: &AdviceSyntax,
+        quote: AdviceIdentifierQuote,
+    ) -> &mut Self {
         let mut count = 0usize;
         for &component in components {
             if component.is_empty() {
                 continue;
             }
             if count > 0 {
-                self.parts.push(AdvicePart::product("."));
+                self.fragment(syntax.dot);
             }
             self.parts.push(AdvicePart::schema_object(component, quote));
             count += 1;
@@ -769,6 +1065,7 @@ impl AdviceSqlBuilder {
     pub fn qualified_relation(
         &mut self,
         components: &[&str],
+        syntax: &AdviceSyntax,
         grammar: &GrammarProfile,
         quote: AdviceIdentifierQuote,
     ) -> &mut Self {
@@ -780,7 +1077,7 @@ impl AdviceSqlBuilder {
         let len = non_empty.len();
         for (idx, &component) in non_empty.iter().enumerate() {
             if idx > 0 {
-                self.parts.push(AdvicePart::product("."));
+                self.fragment(syntax.dot);
             }
             let is_sensitive_qualifier = if len >= 3 {
                 idx < len - 2
@@ -802,29 +1099,42 @@ impl AdviceSqlBuilder {
     pub fn relation(
         &mut self,
         relation: AdviceRelation<'_>,
+        syntax: &AdviceSyntax,
         grammar: &GrammarProfile,
         quote: AdviceIdentifierQuote,
     ) -> &mut Self {
         match relation {
             AdviceRelation::Table(table) => self.schema_object(table, quote),
-            AdviceRelation::Qualified { schema, table } => self.qualified_relation(&[schema, table], grammar, quote),
-            AdviceRelation::Parts(parts) => self.qualified_relation(parts, grammar, quote),
+            AdviceRelation::Qualified { schema, table } => {
+                self.qualified_relation(&[schema, table], syntax, grammar, quote)
+            }
+            AdviceRelation::Parts(parts) => self.qualified_relation(parts, syntax, grammar, quote),
         }
     }
 
     /// Push index key columns (handling trailing `DESC`, and explicit `ASC` when `force_order` is set).
-    pub fn index_keys(&mut self, keys: &[String], force_order: bool, quote: AdviceIdentifierQuote) -> &mut Self {
-        let asc = if force_order { " ASC" } else { "" };
+    pub fn index_keys(
+        &mut self,
+        keys: &[String],
+        force_order: bool,
+        syntax: &AdviceSyntax,
+        quote: AdviceIdentifierQuote,
+    ) -> &mut Self {
         for (idx, key) in keys.iter().enumerate() {
             if idx > 0 {
-                self.text(", ");
+                self.fragment(syntax.comma_space);
             }
             let name = strip_direction(key);
             let descending =
                 if force_order { key.to_ascii_uppercase().ends_with(" DESC") } else { name.len() != key.len() };
-            let direction = if descending { " DESC" } else { asc };
             self.schema_object(name, quote);
-            self.text(direction);
+            if descending {
+                self.fragment(syntax.desc);
+            } else if force_order
+                && let Some(asc) = syntax.asc
+            {
+                self.fragment(asc);
+            }
         }
         self
     }
@@ -834,43 +1144,47 @@ impl AdviceSqlBuilder {
         &mut self,
         keys: &[String],
         include: &[String],
+        syntax: &AdviceSyntax,
         quote: AdviceIdentifierQuote,
     ) -> &mut Self {
+        let Some(include_open) = syntax.include_open else {
+            return self;
+        };
         let mut count = 0usize;
         for col in include {
             if keys.iter().any(|k| k.eq_ignore_ascii_case(col)) {
                 continue;
             }
             if count == 0 {
-                self.text("\n    INCLUDE (");
+                self.fragment(include_open);
             } else {
-                self.text(", ");
+                self.fragment(syntax.comma_space);
             }
             self.schema_object(col, quote);
             count += 1;
         }
         if count > 0 {
-            self.text(")");
+            self.fragment(syntax.close_paren);
         }
         self
     }
 
     /// Push a typed [`SettingValue`] formatted with standard engine setting literal rules
     /// (unsigned decimals unquoted, product text/sizes single-quoted, user values masked to `?`).
-    pub fn setting_value_literal(&mut self, value: &SettingValue<'_>) -> &mut Self {
+    pub fn setting_value_literal(&mut self, value: &SettingValue<'_>, syntax: &AdviceSyntax) -> &mut Self {
         match value {
             SettingValue::Static(s) => {
-                if is_unsigned_decimal_text(s) {
-                    self.text(s);
+                if is_unsigned_decimal_text(s.as_str()) {
+                    self.fragment(*s);
                 } else {
-                    self.text("'").text(s).text("'");
+                    self.fragment(syntax.single_quote).fragment(*s).fragment(syntax.single_quote);
                 }
             }
             SettingValue::ProductNumber(n) => {
                 self.number(*n);
             }
             SettingValue::ProductSize(v, u) => {
-                self.text("'").size(*v, *u).text("'");
+                self.fragment(syntax.single_quote).size(*v, *u).fragment(syntax.single_quote);
             }
             SettingValue::UserDerived(s) => {
                 self.value(s.as_ref(), AdviceLiteralStyle::Setting);
@@ -880,16 +1194,16 @@ impl AdviceSqlBuilder {
     }
 
     /// Push a typed [`SettingValue`] always wrapped in single quotes (Yugabyte `ALTER DATABASE ... SET`).
-    pub fn setting_value_quoted(&mut self, value: &SettingValue<'_>) -> &mut Self {
+    pub fn setting_value_quoted(&mut self, value: &SettingValue<'_>, syntax: &AdviceSyntax) -> &mut Self {
         match value {
             SettingValue::Static(s) => {
-                self.text("'").text(s).text("'");
+                self.fragment(syntax.single_quote).fragment(*s).fragment(syntax.single_quote);
             }
             SettingValue::ProductNumber(n) => {
-                self.text("'").number(*n).text("'");
+                self.fragment(syntax.single_quote).number(*n).fragment(syntax.single_quote);
             }
             SettingValue::ProductSize(v, u) => {
-                self.text("'").size(*v, *u).text("'");
+                self.fragment(syntax.single_quote).size(*v, *u).fragment(syntax.single_quote);
             }
             SettingValue::UserDerived(s) => {
                 self.value(s.as_ref(), AdviceLiteralStyle::String);
@@ -902,7 +1216,7 @@ impl AdviceSqlBuilder {
     pub fn setting_value_pragma(&mut self, value: &SettingValue<'_>) -> &mut Self {
         match value {
             SettingValue::Static(s) => {
-                self.text(s);
+                self.fragment(*s);
             }
             SettingValue::ProductNumber(n) => {
                 self.number(*n);
@@ -986,8 +1300,8 @@ impl SuggestedSql {
         Self::Advice(sql)
     }
 
-    pub fn static_advice(text: &'static str) -> Self {
-        Self::Advice(AdviceSql::static_sql(text))
+    pub fn from_fragment(fragment: AdviceFragment) -> Self {
+        Self::Advice(AdviceSql::from_fragment(fragment))
     }
 
     pub fn user_statement(text: impl Into<String>) -> Self {
@@ -1175,6 +1489,54 @@ mod tests {
         }
     }
 
+    declare_advice_fragments! {
+        const TEST_FRAGMENT_TABLE: &[AdviceFragment] = {
+            DOT => ".",
+            SPACE => " ",
+            COMMA_SPACE => ", ",
+            SEMICOLON => ";",
+            NEWLINE => "\n",
+            SINGLE_QUOTE => "'",
+            OPEN_PAREN => "(",
+            SPACE_OPEN_PAREN => " (",
+            CLOSE_PAREN => ")",
+            DESC => " DESC",
+            GUIDANCE_ALTER_DB => "-- keep guidance comment\nALTER DATABASE ",
+            SET_FILLFACTOR => " SET fillfactor = ",
+            MEMORY_EQ_OPEN => ", memory = '",
+            CREATE_INDEX_NL => "';\nCREATE INDEX ",
+            ON_KW => " ON ",
+            WHERE_CLAUSE => ") WHERE ",
+            AND_LOG_OUTPUT => " AND log_output = ",
+            ANALYZE_KW => "ANALYZE ",
+            ALTER_DB => "ALTER DATABASE ",
+            VACUUM_ANALYZE => "VACUUM ANALYZE;",
+            SET_LOG_OUTPUT => " SET log_output = ",
+            COMMENT_OPEN => " /* ",
+            COMMENT_CLOSE => " */;",
+        };
+    }
+
+    const TEST_FRAGMENTS: AdviceFragmentSet = AdviceFragmentSet::new(&[TEST_FRAGMENT_TABLE]);
+
+    static TEST_SYNTAX: AdviceSyntax = AdviceSyntax {
+        dot: DOT,
+        space: SPACE,
+        comma_space: COMMA_SPACE,
+        semicolon: SEMICOLON,
+        newline: NEWLINE,
+        single_quote: SINGLE_QUOTE,
+        open_paren: OPEN_PAREN,
+        space_open_paren: SPACE_OPEN_PAREN,
+        close_paren: CLOSE_PAREN,
+        asc: None,
+        desc: DESC,
+        include_open: None,
+        deadlock_write_lock_hint: None,
+        deadlock_rcsi: None,
+        ddl: None,
+    };
+
     struct QuoteDoubleDialect;
     impl Dialect for QuoteDoubleDialect {
         fn quote(&self, ident: &str) -> String {
@@ -1188,6 +1550,12 @@ mod tests {
         }
         fn end_session(&self, _: &str) -> Option<String> {
             None
+        }
+        fn advice_fragments(&self) -> AdviceFragmentSet {
+            TEST_FRAGMENTS
+        }
+        fn advice_syntax(&self) -> Option<&'static AdviceSyntax> {
+            Some(&TEST_SYNTAX)
         }
     }
 
@@ -1509,10 +1877,23 @@ mod tests {
             monitoring_relation_prefix: None,
             unqualified_monitoring_relations: &[],
         };
+        static PRODUCTS: [crate::products::ProductDescriptor; 1] = [crate::products::ProductDescriptor {
+            id: "advice-test",
+            label: "AdviceTest",
+            plan_format: KEY,
+            prefix: None,
+            wait_history_override: None,
+            index_visibility: None,
+            allows_set_persist: false,
+            sequence_advice: None,
+            histogram: None,
+            slow_log_table_lock_time_counts_run: false,
+            has_userstat_index_counters: false,
+        }];
         static PROFILE: Profile = Profile {
             id: &ID,
             debug_name: "AdviceTest",
-            products: &[],
+            products: &PRODUCTS,
             connection: &CONNECTION,
             plan: &PLAN,
             grammar: &TEST_GRAMMAR,
@@ -1528,23 +1909,23 @@ mod tests {
     #[test]
     fn advice_sql_renders_all_part_kinds_at_granted_and_redacted_levels() {
         let mut b = AdviceSql::builder();
-        b.text("-- keep guidance comment\nALTER DATABASE ")
+        b.fragment(GUIDANCE_ALTER_DB)
             .sensitive(SensitiveKind::DatabaseName, "canary_prod_db", AdviceIdentifierQuote::Engine)
-            .text(" SET fillfactor = ")
+            .fragment(SET_FILLFACTOR)
             .number(85)
-            .text(", memory = '")
+            .fragment(MEMORY_EQ_OPEN)
             .size(4, AdviceSizeUnit::Gigabytes)
-            .text("';\nCREATE INDEX ")
+            .fragment(CREATE_INDEX_NL)
             .schema_object("ix_orders_status", AdviceIdentifierQuote::Engine)
-            .text(" ON ")
-            .qualified_object(&["public", "orders"], AdviceIdentifierQuote::Engine)
-            .text(" (")
+            .fragment(ON_KW)
+            .qualified_object(&["public", "orders"], &TEST_SYNTAX, AdviceIdentifierQuote::Engine)
+            .fragment(SPACE_OPEN_PAREN)
             .schema_object("status", AdviceIdentifierQuote::Engine)
-            .text(") WHERE ")
+            .fragment(WHERE_CLAUSE)
             .expression("tenant = 'canary_expr_secret'")
-            .text(" AND log_output = ")
+            .fragment(AND_LOG_OUTPUT)
             .value("canary_val_secret", AdviceLiteralStyle::Setting)
-            .text(";");
+            .fragment(SEMICOLON);
         let advice = b.build();
 
         let granted = advice.render(granted_disclosure(), &QuoteDoubleDialect, &TEST_GRAMMAR).unwrap();
@@ -1568,7 +1949,7 @@ mod tests {
     fn advice_sql_refuses_bad_identifiers_wholly_and_rejects_legacy_string_wire_form() {
         for bad in ["", "bad\0name", "bad\nGO\nDROP", "bad\u{202E}bidi", &"a".repeat(MAX_ADVICE_IDENTIFIER_BYTES + 1)] {
             let mut b = AdviceSql::builder();
-            b.text("ANALYZE ").schema_object(bad, AdviceIdentifierQuote::Engine).text(";");
+            b.fragment(ANALYZE_KW).schema_object(bad, AdviceIdentifierQuote::Engine).fragment(SEMICOLON);
             let advice = b.build();
             assert!(
                 advice.render(granted_disclosure(), &QuoteDoubleDialect, &TEST_GRAMMAR).is_err(),
@@ -1580,9 +1961,9 @@ mod tests {
             );
 
             let mut sb = AdviceSql::builder();
-            sb.text("ALTER DATABASE ")
+            sb.fragment(ALTER_DB)
                 .sensitive(SensitiveKind::DatabaseName, bad, AdviceIdentifierQuote::Engine)
-                .text(";");
+                .fragment(SEMICOLON);
             let sadvice = sb.build();
             assert!(
                 sadvice.render(granted_disclosure(), &QuoteDoubleDialect, &TEST_GRAMMAR).is_err(),
@@ -1598,22 +1979,34 @@ mod tests {
         assert!(serde_json::from_str::<AdviceSql>("\"VACUUM ANALYZE;\"").is_err());
         assert!(serde_json::from_str::<SuggestedSql>("\"VACUUM ANALYZE;\"").is_err());
 
-        let typed = SuggestedSql::static_advice("VACUUM ANALYZE;");
+        // Forged and unscoped product fragments must always be refused on read.
+        let forged = r#"{"kind":"advice","parts":[{"kind":"product","text":"SELECT 'x'"}]}"#;
+        assert!(serde_json::from_str::<SuggestedSql>(forged).is_err());
+        assert!(with_advice_fragments(TEST_FRAGMENTS, || serde_json::from_str::<SuggestedSql>(forged)).is_err());
+
+        let typed = SuggestedSql::from_fragment(VACUUM_ANALYZE);
         let wire = serde_json::to_string(&typed).unwrap();
         assert!(wire.contains("\"parts\""), "wire form must carry typed parts: {wire}");
-        assert_eq!(serde_json::from_str::<SuggestedSql>(&wire).unwrap(), typed);
+        // Unscoped read must fail even for a valid fragment string.
+        assert!(serde_json::from_str::<SuggestedSql>(&wire).is_err());
+        // Scoped read interns back to the exact static fragment.
+        let decoded = with_advice_fragments(TEST_FRAGMENTS, || serde_json::from_str::<SuggestedSql>(&wire)).unwrap();
+        assert_eq!(decoded, typed);
+        let SuggestedSql::Advice(decoded_advice) = &decoded else { panic!("expected Advice") };
+        let AdvicePart::Product { text } = &decoded_advice.parts()[0] else { panic!("expected Product") };
+        assert!(std::ptr::eq(text.as_str(), VACUUM_ANALYZE.as_str()), "deserialized fragment must intern to static");
     }
 
     #[test]
     fn advice_sql_redact_is_idempotent_zero_canary_and_presentation_switches_wire_to_string() {
         let mut b = AdviceSql::builder();
-        b.text("ALTER DATABASE ")
+        b.fragment(ALTER_DB)
             .sensitive(SensitiveKind::DatabaseName, "canary_secret_db", AdviceIdentifierQuote::Engine)
-            .text(" SET log_output = ")
-            .setting_value_literal(&SettingValue::user("canary_secret_val"))
-            .text(" /* ")
-            .setting_value_literal(&SettingValue::size(64, AdviceSizeUnit::Megabytes))
-            .text(" */;");
+            .fragment(SET_LOG_OUTPUT)
+            .setting_value_literal(&SettingValue::user("canary_secret_val"), &TEST_SYNTAX)
+            .fragment(COMMENT_OPEN)
+            .setting_value_literal(&SettingValue::size(64, AdviceSizeUnit::Megabytes), &TEST_SYNTAX)
+            .fragment(COMMENT_CLOSE);
         let advice = b.build();
 
         let redacted_once = advice.redact(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &TEST_GRAMMAR).unwrap();
@@ -1657,7 +2050,12 @@ mod tests {
     fn qualified_relation_obeys_two_part_database_grammar_and_builtin_qualifiers() {
         static TWO_PART_DB_GRAMMAR: GrammarProfile = test_grammar(true, &["main", "temp"]);
         let mut user_db = AdviceSql::builder();
-        user_db.qualified_relation(&["canary_db", "orders"], &TWO_PART_DB_GRAMMAR, AdviceIdentifierQuote::Engine);
+        user_db.qualified_relation(
+            &["canary_db", "orders"],
+            &TEST_SYNTAX,
+            &TWO_PART_DB_GRAMMAR,
+            AdviceIdentifierQuote::Engine,
+        );
         let user_db = user_db.build();
         assert_eq!(
             user_db.render(AdviceDisclosure::Granted, &QuoteDoubleDialect, &TWO_PART_DB_GRAMMAR).unwrap(),
@@ -1669,7 +2067,12 @@ mod tests {
         );
 
         let mut builtin_db = AdviceSql::builder();
-        builtin_db.qualified_relation(&["main", "orders"], &TWO_PART_DB_GRAMMAR, AdviceIdentifierQuote::Engine);
+        builtin_db.qualified_relation(
+            &["main", "orders"],
+            &TEST_SYNTAX,
+            &TWO_PART_DB_GRAMMAR,
+            AdviceIdentifierQuote::Engine,
+        );
         let builtin_db = builtin_db.build();
         assert_eq!(
             builtin_db.render(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &TWO_PART_DB_GRAMMAR).unwrap(),
@@ -1677,7 +2080,12 @@ mod tests {
         );
 
         let mut three_part = AdviceSql::builder();
-        three_part.qualified_relation(&["canary_db", "dbo", "orders"], &TEST_GRAMMAR, AdviceIdentifierQuote::Engine);
+        three_part.qualified_relation(
+            &["canary_db", "dbo", "orders"],
+            &TEST_SYNTAX,
+            &TEST_GRAMMAR,
+            AdviceIdentifierQuote::Engine,
+        );
         let three_part = three_part.build();
         assert_eq!(
             three_part.render(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &TEST_GRAMMAR).unwrap(),
