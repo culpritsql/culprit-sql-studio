@@ -2,7 +2,7 @@
 use culprit_model::{
     Error, Result,
     deadlock::{
-        Deadlock, DeadlockPolicy, DeadlockProcess, DeadlockResource, LockHolder, classify_for, redact_for,
+        Deadlock, DeadlockPolicy, DeadlockProcess, DeadlockResource, LockHolder, classify_for, redact_in,
     },
     message, t,
 };
@@ -223,7 +223,7 @@ fn classify(deadlock: &mut Deadlock) {
 }
 
 pub(super) fn redact(deadlock: &mut Deadlock) {
-    redact_for(deadlock_policy(), crate::profile::PLAN.dialect, &crate::GRAMMAR, deadlock);
+    redact_in(deadlock, &crate::PROFILE);
 }
 
 #[cfg(test)]

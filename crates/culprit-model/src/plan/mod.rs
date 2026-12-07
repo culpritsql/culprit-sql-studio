@@ -18,6 +18,8 @@ mod node_map;
 mod parse_failure;
 mod portable;
 mod redact;
+#[cfg(test)]
+pub(crate) use redact::sanitize_deadlock_identifier;
 mod serialization;
 pub mod view;
 mod wire;

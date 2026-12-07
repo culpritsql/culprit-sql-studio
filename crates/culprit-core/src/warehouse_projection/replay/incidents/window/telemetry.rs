@@ -188,6 +188,7 @@ pub(in crate::warehouse_projection::replay) fn project(
                     );
                     deadlock.pattern = event.pattern;
                     crate::deadlock::classify_in(owner.spec(), &mut deadlock);
+                    crate::deadlock::redact_in(&mut deadlock, owner.spec());
                     if seen_deadlocks.insert(deadlock.id.clone()) {
                         telemetry.deadlocks.push(deadlock);
                     }

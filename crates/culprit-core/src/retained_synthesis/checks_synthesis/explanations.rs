@@ -531,6 +531,7 @@ fn deadlock_observation(
         event.resources.clone(),
     );
     let spec = engine.owner().spec();
+    crate::deadlock::classify_in(spec, &mut graph);
     crate::deadlock::redact_in(&mut graph, spec);
     let mut actions = Vec::new();
     for fix in &graph.fixes {

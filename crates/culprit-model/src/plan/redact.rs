@@ -518,6 +518,64 @@ pub fn sanitize_scanner_identifier_keep(
     }
 }
 
+/// Validate a dotted SQL object/procedure/index identifier from a deadlock graph under `grammar`
+/// and strip leading server/database qualifiers while preserving declared two-part built-in
+/// qualifiers (such as `main`/`temp`) when `keep_parts == 1`. Returns `None` for empty,
+/// malformed, empty-component, control/BiDi, path-like, or multi-token inputs.
+pub(crate) fn sanitize_deadlock_identifier(
+    text: &str,
+    grammar: &GrammarProfile,
+    keep_parts: usize,
+) -> Option<String> {
+    if text.is_empty() || text.len() > MAX_IDENTIFIER_BYTES || keep_parts == 0 {
+        return None;
+    }
+    if text.contains(['/', '\\']) || text.chars().any(is_deadlock_ident_forbidden_char) {
+        return None;
+    }
+    let double_quote = crate::sql::redact::double_quote_for(grammar, false);
+    let modes = crate::sql::redact::redact_backslash_modes(grammar);
+    let first_mode = SqlMode { backslash: modes[0]?, double_quote };
+    let first = scan_identifier_parts(text, grammar, first_mode, 4, false)?;
+    if let Some(alt_backslash) = modes[1] {
+        let second =
+            scan_identifier_parts(text, grammar, SqlMode { backslash: alt_backslash, double_quote }, 4, false)?;
+        if first != second {
+            return None;
+        }
+    }
+    if first.iter().any(|&(start, end)| crate::dialect::lexical::clean_identifier(&text[start..end]).is_empty()) {
+        return None;
+    }
+    if keep_parts == 1 && first.len() == 2 {
+        let lead = crate::dialect::lexical::clean_identifier(&text[first[0].0..first[0].1]);
+        if grammar.redact_two_part_builtin_qualifiers.iter().any(|b| b.eq_ignore_ascii_case(&lead)) {
+            return Some(text.to_owned());
+        }
+        return Some(text[first[1].0..].to_owned());
+    }
+    if first.len() > keep_parts {
+        let keep_from = first[first.len() - keep_parts].0;
+        Some(text[keep_from..].to_owned())
+    } else {
+        Some(text.to_owned())
+    }
+}
+
+fn is_deadlock_ident_forbidden_char(ch: char) -> bool {
+    ch.is_control()
+        || matches!(
+            ch,
+            '\u{00AD}'
+                | '\u{061C}'
+                | '\u{180E}'
+                | '\u{200B}'..='\u{200F}'
+                | '\u{202A}'..='\u{202E}'
+                | '\u{2060}'..='\u{2069}'
+                | '\u{FEFF}'
+        )
+}
+
 /// True iff `value` is a canonical subplan header (`SubPlan <u16 >= 1>`,
 /// `InitPlan <u16 >= 1> [(returns $<u16>, ...)]`, or `CTE <single_ident>`).
 pub fn is_valid_subplan_name(value: &str, grammar: &GrammarProfile) -> bool {

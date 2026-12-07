@@ -548,19 +548,20 @@ fn who_held_what(d: &Deadlock) -> Option<String> {
 
 /// "Each transaction had already changed rows the other one wanted next: session 539 was running “UPDATE customers …”
 /// and session 545 “UPDATE orders …”".
+fn clip_statement(sql: &str) -> String {
+    let flat = sql.split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.chars().count() > 60 { format!("{}…", flat.chars().take(59).collect::<String>()) } else { flat }
+}
+
 fn who_ran_what(d: &Deadlock) -> Option<String> {
-    let clip = |sql: &str| {
-        let flat = sql.split_whitespace().collect::<Vec<_>>().join(" ");
-        if flat.chars().count() > 60 { format!("{}…", flat.chars().take(59).collect::<String>()) } else { flat }
-    };
     let [a, b] = d.processes.as_slice() else { return None };
     let (sa, sb) = (a.statement.as_deref()?, b.statement.as_deref()?);
     Some(t!(
         "core.deadlock.story.ran",
         first = d.participant_label(&a.id, false),
-        first_sql = clip(sa),
+        first_sql = clip_statement(sa),
         second = d.participant_label(&b.id, false),
-        second_sql = clip(sb)
+        second_sql = clip_statement(sb)
     ))
 }
 
@@ -581,40 +582,315 @@ fn rcsi(d: &Deadlock, rcsi_sql: Option<(crate::AdviceFragment, crate::AdviceFrag
     }
 }
 
-fn redact_process_statements_and_actors(processes: &mut [DeadlockProcess], grammar: &crate::dialect::GrammarProfile) {
+fn deadlock_ident_keep_parts(grammar: &crate::dialect::GrammarProfile, plan_ident_keep_parts: u8) -> usize {
+    if grammar.two_part_relation_leads_with_database { 1 } else { usize::from(plan_ident_keep_parts.max(1)).min(2) }
+}
+
+fn grammar_ident_keep_parts(grammar: &crate::dialect::GrammarProfile) -> usize {
+    if grammar.two_part_relation_leads_with_database { 1 } else { 2 }
+}
+
+fn redact_processes_with_keep(
+    processes: &mut [DeadlockProcess],
+    grammar: &crate::dialect::GrammarProfile,
+    keep_parts: usize,
+) {
     for process in processes {
         process.statement = process.statement.as_deref().map(|sql| crate::sql::redact_sql_for_grammar(sql, grammar));
+        process.procedure = process
+            .procedure
+            .as_deref()
+            .and_then(|proc_name| crate::plan::redact::sanitize_deadlock_identifier(proc_name, grammar, keep_parts));
         process.login = None;
         process.host = None;
         process.application = None;
-    }
-}
-
-pub fn redact_processes_for_grammar(processes: &mut [DeadlockProcess], grammar: &crate::dialect::GrammarProfile) {
-    redact_process_statements_and_actors(processes, grammar);
-    for process in processes {
         process.database = None;
     }
 }
 
-/// The single shared deadlock redaction path: scrubs process statements and client actors, classifies
-/// patterns and fixes while database presence is still visible, scrubs every `DeadlockFix.sql` in place,
-/// and clears `DeadlockProcess.database` so no canary database name survives on the wire.
-pub fn redact_for(
-    policy: DeadlockPolicy,
-    dialect: &dyn crate::Dialect,
+fn redact_resources_with_keep(
+    resources: &mut [DeadlockResource],
     grammar: &crate::dialect::GrammarProfile,
-    deadlock: &mut Deadlock,
+    keep_parts: usize,
 ) {
-    redact_process_statements_and_actors(&mut deadlock.processes, grammar);
-    classify_for(policy, deadlock);
+    for resource in resources {
+        resource.object = resource
+            .object
+            .as_deref()
+            .and_then(|obj| crate::plan::redact::sanitize_deadlock_identifier(obj, grammar, keep_parts));
+        resource.index =
+            resource.index.as_deref().and_then(|idx| crate::plan::redact::sanitize_deadlock_identifier(idx, grammar, 1));
+    }
+}
+
+pub fn redact_processes_for_grammar(processes: &mut [DeadlockProcess], grammar: &crate::dialect::GrammarProfile) {
+    redact_processes_with_keep(processes, grammar, grammar_ident_keep_parts(grammar));
+}
+
+pub fn redact_resources_for_grammar(resources: &mut [DeadlockResource], grammar: &crate::dialect::GrammarProfile) {
+    redact_resources_with_keep(resources, grammar, grammar_ident_keep_parts(grammar));
+}
+
+pub fn redact_processes_and_resources_in(
+    processes: &mut [DeadlockProcess],
+    resources: &mut [DeadlockResource],
+    profile: &crate::Profile,
+) {
+    let grammar = profile.grammar();
+    let keep_parts = deadlock_ident_keep_parts(grammar, profile.plan.plan_ident_keep_parts);
+    redact_processes_with_keep(processes, grammar, keep_parts);
+    redact_resources_with_keep(resources, grammar, keep_parts);
+}
+
+/// The single shared deadlock redaction path.
+///
+/// Redaction transforms an already-classified (or raw) deadlock in place without re-classifying:
+/// it scrubs process statements, procedures, client actors, database names, resource objects and
+/// indexes, derived `objects`, prose fields (`headline`, `explanation`, `fixes[].title/detail`),
+/// and every `DeadlockFix.sql` in place, and is idempotent across repeated invocations.
+pub fn redact_for(profile: &crate::Profile, deadlock: &mut Deadlock) {
+    let grammar = profile.grammar();
+    let dialect = profile.dialect();
+    let keep_parts = deadlock_ident_keep_parts(grammar, profile.plan.plan_ident_keep_parts);
+
+    // Collect pre-mutation replacements so derived prose loses every stripped qualifier or
+    // malformed identifier that classification previously copied from resources/processes.
+    let mut ident_replacements: Vec<(String, String)> = Vec::new();
+    let mut record_ident = |raw: &str, keep: usize| {
+        if raw.is_empty() {
+            return;
+        }
+        let redacted = crate::plan::redact::sanitize_deadlock_identifier(raw, grammar, keep);
+        if redacted.as_deref() != Some(raw) {
+            ident_replacements.push((raw.to_owned(), redacted.unwrap_or_else(|| crate::REDACTED_PLACEHOLDER.to_owned())));
+        }
+    };
+    for resource in &deadlock.resources {
+        if let Some(obj) = resource.object.as_deref() {
+            record_ident(obj, keep_parts);
+        }
+        if let Some(idx) = resource.index.as_deref() {
+            record_ident(idx, 1);
+        }
+    }
+    for obj in &deadlock.objects {
+        record_ident(obj, keep_parts);
+    }
+    for process in &deadlock.processes {
+        if let Some(proc_name) = process.procedure.as_deref() {
+            record_ident(proc_name, keep_parts);
+        }
+    }
+    ident_replacements.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.0.cmp(&b.0)));
+    ident_replacements.dedup_by(|a, b| a.0 == b.0);
+
+    let mut clip_replacements: Vec<(String, String)> = Vec::new();
+    for process in &deadlock.processes {
+        if let Some(raw_sql) = process.statement.as_deref() {
+            let raw_clip = clip_statement(raw_sql);
+            let redacted_sql = crate::sql::redact_sql_for_grammar(raw_sql, grammar);
+            let redacted_clip = redact_clipped_statement(&redacted_sql, grammar);
+            if raw_clip != redacted_clip {
+                clip_replacements.push((raw_clip, redacted_clip));
+            }
+        }
+    }
+
+    redact_processes_with_keep(&mut deadlock.processes, grammar, keep_parts);
+    redact_resources_with_keep(&mut deadlock.resources, grammar, keep_parts);
+    deadlock.objects = deadlock
+        .objects
+        .iter()
+        .filter_map(|obj| crate::plan::redact::sanitize_deadlock_identifier(obj, grammar, keep_parts))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+
+    deadlock.headline =
+        redact_deadlock_prose(&deadlock.headline, &ident_replacements, &clip_replacements, grammar, keep_parts);
+    deadlock.explanation =
+        redact_deadlock_prose(&deadlock.explanation, &ident_replacements, &clip_replacements, grammar, keep_parts);
     for fix in &mut deadlock.fixes {
+        fix.title = redact_deadlock_prose(&fix.title, &ident_replacements, &clip_replacements, grammar, keep_parts);
+        fix.detail = redact_deadlock_prose(&fix.detail, &ident_replacements, &clip_replacements, grammar, keep_parts);
         fix.sql = fix
             .sql
             .as_ref()
             .and_then(|sql| sql.redact(crate::AdviceDisclosure::Redacted, dialect, grammar).ok());
     }
-    for process in &mut deadlock.processes {
-        process.database = None;
+}
+
+fn redact_clipped_statement(redacted_sql: &str, grammar: &crate::dialect::GrammarProfile) -> String {
+    let clipped = clip_statement(redacted_sql);
+    // Re-run statement redaction after clipping so a clip cutting mid-token (e.g. inside `'?'`)
+    // settles on pass 1 and remains idempotent on pass 2.
+    crate::sql::redact_sql_for_grammar(&clipped, grammar)
+}
+
+fn redact_deadlock_prose(
+    text: &str,
+    ident_replacements: &[(String, String)],
+    clip_replacements: &[(String, String)],
+    grammar: &crate::dialect::GrammarProfile,
+    keep_parts: usize,
+) -> String {
+    if text.is_empty() {
+        return String::new();
     }
+    let mut out = String::with_capacity(text.len());
+    let mut cursor = 0usize;
+    while let Some(rel_open) = text[cursor..].find('\u{201C}') {
+        let open = cursor + rel_open;
+        let plain = &text[cursor..open];
+        out.push_str(&redact_deadlock_plain(plain, ident_replacements, grammar, keep_parts));
+        let body_start = open + '\u{201C}'.len_utf8();
+        if let Some(rel_close) = text[body_start..].find('\u{201D}') {
+            let close = body_start + rel_close;
+            let inner = &text[body_start..close];
+            out.push('\u{201C}');
+            if let Some((_, replacement)) = clip_replacements.iter().find(|(raw, _)| raw == inner) {
+                out.push_str(replacement);
+            } else {
+                out.push_str(&crate::sql::redact_sql_for_grammar(inner, grammar));
+            }
+            out.push('\u{201D}');
+            cursor = close + '\u{201D}'.len_utf8();
+        } else {
+            // Unclosed curly quote in prose: fail closed on the remainder.
+            out.push_str(crate::REDACTED_PLACEHOLDER);
+            cursor = text.len();
+            break;
+        }
+    }
+    if cursor < text.len() {
+        out.push_str(&redact_deadlock_plain(&text[cursor..], ident_replacements, grammar, keep_parts));
+    }
+    crate::sql::redact_prose_for_grammar(&out, grammar, crate::sql::ProseSource::Product)
+}
+
+fn redact_deadlock_plain(
+    plain: &str,
+    ident_replacements: &[(String, String)],
+    grammar: &crate::dialect::GrammarProfile,
+    keep_parts: usize,
+) -> String {
+    let mut text = plain.to_owned();
+    for (raw, replacement) in ident_replacements {
+        text = replace_bounded_token(&text, raw, replacement);
+    }
+    strip_qualified_identifiers_in_plain(&text, grammar, keep_parts)
+}
+
+fn is_ident_boundary_char(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '_' || ch == '$'
+}
+
+fn replace_bounded_token(text: &str, needle: &str, replacement: &str) -> String {
+    if needle.is_empty() || !text.contains(needle) {
+        return text.to_owned();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut cursor = 0usize;
+    while let Some(rel) = text[cursor..].find(needle) {
+        let start = cursor + rel;
+        let end = start + needle.len();
+        let left_ok = text[..start].chars().next_back().is_none_or(|c| !is_ident_boundary_char(c));
+        let right_ok = text[end..].chars().next().is_none_or(|c| !is_ident_boundary_char(c));
+        if left_ok && right_ok {
+            out.push_str(&text[cursor..start]);
+            out.push_str(replacement);
+            cursor = end;
+        } else {
+            let step = text[start..].chars().next().map_or(1, char::len_utf8);
+            out.push_str(&text[cursor..start + step]);
+            cursor = start + step;
+        }
+    }
+    out.push_str(&text[cursor..]);
+    out
+}
+
+fn consume_prose_ident_part(text: &str, grammar: &crate::dialect::GrammarProfile) -> Option<usize> {
+    let first = *text.as_bytes().first()?;
+    if let Some(close) = grammar.plan_identifier_delimiter_close(first) {
+        let escapes = match close {
+            b'`' => grammar.backtick_identifier_backslash_escapes,
+            b'"' => grammar.double_quoted_identifier_backslash_escapes,
+            _ => false,
+        };
+        return crate::dialect::lexical::quoted_end(text.as_bytes(), 0, close, escapes).ok();
+    }
+    let ch = text.chars().next()?;
+    if !(ch.is_alphabetic() || ch == '_') {
+        return None;
+    }
+    let mut end = ch.len_utf8();
+    for c in text[end..].chars() {
+        if c.is_alphanumeric() || c == '_' || c == '$' {
+            end += c.len_utf8();
+        } else {
+            break;
+        }
+    }
+    Some(end)
+}
+
+fn strip_qualified_identifiers_in_plain(
+    text: &str,
+    grammar: &crate::dialect::GrammarProfile,
+    keep_parts: usize,
+) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0usize;
+    let mut prev_char: Option<char> = None;
+    while i < text.len() {
+        let can_start = prev_char.is_none_or(|c| !is_ident_boundary_char(c) && !matches!(c, '.' | '/' | '\\' | '\''));
+        if can_start && let Some(first_len) = consume_prose_ident_part(&text[i..], grammar) {
+            let mut end = i + first_len;
+            let mut parts_count = 1usize;
+            let mut had_empty_component = false;
+            loop {
+                let tail = &text[end..];
+                if tail.starts_with("...") {
+                    break;
+                }
+                if let Some(after_double_dot) = tail.strip_prefix("..")
+                    && let Some(next_len) = consume_prose_ident_part(after_double_dot, grammar)
+                {
+                    had_empty_component = true;
+                    parts_count += 1;
+                    end += 2 + next_len;
+                    continue;
+                }
+                if let Some(after_dot) = tail.strip_prefix('.')
+                    && let Some(next_len) = consume_prose_ident_part(after_dot, grammar)
+                {
+                    parts_count += 1;
+                    end += 1 + next_len;
+                    continue;
+                }
+                break;
+            }
+            if parts_count >= 2 {
+                let candidate = &text[i..end];
+                if had_empty_component {
+                    out.push_str(crate::REDACTED_PLACEHOLDER);
+                } else if let Some(clean) =
+                    crate::plan::redact::sanitize_deadlock_identifier(candidate, grammar, keep_parts)
+                {
+                    out.push_str(&clean);
+                } else {
+                    out.push_str(crate::REDACTED_PLACEHOLDER);
+                }
+                prev_char = candidate.chars().next_back();
+                i = end;
+                continue;
+            }
+        }
+        let ch = text[i..].chars().next().unwrap();
+        out.push(ch);
+        prev_char = Some(ch);
+        i += ch.len_utf8();
+    }
+    out
 }

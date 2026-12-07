@@ -4,7 +4,8 @@
 
 pub use crate::plan::deadlock::{
     Deadlock, DeadlockFix, DeadlockFixKind, DeadlockPattern, DeadlockPolicy, DeadlockProcess, DeadlockReport,
-    DeadlockResource, LockHolder, classify_for, redact_for, redact_processes_for_grammar,
+    DeadlockResource, LockHolder, classify_for, redact_for, redact_processes_and_resources_in,
+    redact_processes_for_grammar, redact_resources_for_grammar,
 };
 
 fn policy_for(profile: &crate::Profile) -> DeadlockPolicy {
@@ -19,7 +20,7 @@ fn policy_for(profile: &crate::Profile) -> DeadlockPolicy {
 }
 
 pub fn redact_in(deadlock: &mut Deadlock, profile: &crate::Profile) {
-    redact_for(policy_for(profile), profile.dialect(), profile.grammar(), deadlock);
+    redact_for(profile, deadlock);
 }
 
 pub fn classify_in(profile: &crate::Profile, deadlock: &mut Deadlock) {
