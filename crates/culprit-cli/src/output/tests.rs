@@ -1745,9 +1745,8 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
 
 #[test]
 fn cli_import_review_renders_not_imported_options_counts_and_skipped_notices_without_leaking_values() {
-    let dir = std::env::temp_dir().join(format!("culprit-cli-import-review-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let file = dir.join("dataSources.xml");
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("dataSources.xml");
     std::fs::write(
         &file,
         r#"<project>
@@ -1770,7 +1769,6 @@ fn cli_import_review_renders_not_imported_options_counts_and_skipped_notices_wit
         &roster,
     )
     .unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(scan.candidates.len(), 1);
     assert_eq!(scan.skipped.len(), 2);
     let rows: Vec<_> = scan

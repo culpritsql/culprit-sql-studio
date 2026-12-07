@@ -1226,16 +1226,27 @@ fn round_45b_structured_properties_jtds_bare_flags_final_engine_and_dedupe_confl
     );
     assert!(!serde_json::to_string(ads_ms).unwrap().contains("/certs/ads.pem"));
 
-    // R45b-H7: ADS MYSQL override classifies foreign ApplicationIntent against MYSQL (keeping row, naming key).
-    for alias in ["ads-mysql-ado", "ads-mysql-jdbc"] {
-        let row = ads_rows.iter().find(|r| r.alias == alias).unwrap_or_else(|| panic!("{alias} must not be dropped"));
-        assert_eq!(row.engine, engine_ids::MYSQL, "{alias}");
-        assert!(!row.options.contains_key("applicationIntent"), "{alias}: foreign option must not be stored");
-        assert!(
-            row.options_not_imported.iter().any(|k| k.eq_ignore_ascii_case("applicationIntent")),
-            "{alias}: foreign ApplicationIntent must be named in options_not_imported: {row:?}"
-        );
-    }
+    // R45b-H7 / R47b-H3: ADS MYSQL + ADO server properties (no URL scheme) classifies foreign ApplicationIntent
+    // against MYSQL (keeping row, naming key); ADS MYSQL + explicit jdbc:sqlserver:// URL scheme disagrees with
+    // MYSQL and is skipped with a typed ConflictingUrlEngine notice.
+    let ads_ado = ads_rows.iter().find(|r| r.alias == "ads-mysql-ado").expect("ads-mysql-ado must not be dropped");
+    assert_eq!(ads_ado.engine, engine_ids::MYSQL);
+    assert!(!ads_ado.options.contains_key("applicationIntent"), "foreign option must not be stored");
+    assert!(
+        ads_ado.options_not_imported.iter().any(|k| k.eq_ignore_ascii_case("applicationIntent")),
+        "foreign ApplicationIntent must be named in options_not_imported: {ads_ado:?}"
+    );
+    assert!(
+        !ads_rows.iter().any(|r| r.alias == "ads-mysql-jdbc"),
+        "conflicting explicit jdbc:sqlserver:// URL under MYSQL must be skipped, not guessed: {ads_rows:?}"
+    );
+    let ads_skipped = ws.last_import_skipped();
+    let jdbc_skip = ads_skipped
+        .iter()
+        .find(|s| s.alias == "ads-mysql-jdbc")
+        .unwrap_or_else(|| panic!("ads-mysql-jdbc must emit a typed skip notice: {ads_skipped:?}"));
+    assert_eq!(jdbc_skip.engine, engine_ids::MYSQL);
+    assert_eq!(jdbc_skip.reason, ImportSkipReason::ConflictingUrlEngine { url_engine: engine_ids::MSSQL });
 
     // 2. R45b-H6 & R45b-H7: DBeaver configuration.properties and enabled handlers.*.properties go through
     // the same classifier (honoured stored, unhonoured named, foreign applicationIntent never dropped/crashing).
@@ -1454,6 +1465,11 @@ fn round_47b_conflicting_url_engine_dbeaver_url_props_conflict_and_pending_clear
         assert_eq!(ads_skipped.len(), 1, "{roster_label}: ADS conflicting URL scheme must not vanish silently");
         assert_eq!(ads_skipped[0].alias, "ads-mysql-sqlserver-url", "{roster_label}");
         assert_eq!(ads_skipped[0].engine, engine_ids::MYSQL, "{roster_label}");
+        assert_eq!(
+            ads_skipped[0].reason,
+            ImportSkipReason::ConflictingUrlEngine { url_engine: engine_ids::MSSQL },
+            "{roster_label}"
+        );
 
         let db_rows = preview_dbeaver(&ws, dbeaver_mismatch.clone());
         assert!(db_rows.is_empty(), "{roster_label}: DBeaver conflicting URL schemes must be skipped: {db_rows:?}");
@@ -1464,6 +1480,11 @@ fn round_47b_conflicting_url_engine_dbeaver_url_props_conflict_and_pending_clear
                 panic!("{roster_label}: missing skip notice for {alias} in {db_skipped:?}")
             });
             assert_eq!(notice.engine, engine_ids::MYSQL, "{roster_label}: {alias}");
+            assert_eq!(
+                notice.reason,
+                ImportSkipReason::ConflictingUrlEngine { url_engine: engine_ids::MSSQL },
+                "{roster_label}: {alias}"
+            );
         }
 
         let dg_rows = preview_file(&ws, ImportSource::Datagrip, "dataSources.xml", datagrip_mismatch);
@@ -1472,6 +1493,11 @@ fn round_47b_conflicting_url_engine_dbeaver_url_props_conflict_and_pending_clear
         assert_eq!(dg_skipped.len(), 1, "{roster_label}: DataGrip conflicting URL scheme must emit notice");
         assert_eq!(dg_skipped[0].alias, "dg-mysql-sqlserver-url", "{roster_label}");
         assert_eq!(dg_skipped[0].engine, engine_ids::MYSQL, "{roster_label}");
+        assert_eq!(
+            dg_skipped[0].reason,
+            ImportSkipReason::ConflictingUrlEngine { url_engine: engine_ids::MSSQL },
+            "{roster_label}"
+        );
     }
 
     // 2. R47b-M2: DBeaver URL vs configuration.properties conflict omits the honoured option and names it.

@@ -82,19 +82,30 @@ test("skipped import notices render closed reasons and known flows without raw u
     },
     {
       alias: "mssql-hostile",
-      origin: "mssql-hostile",
+      origin: "CANARY_RAW_SELECTOR",
       source: "datagrip",
       file: "dataSources.xml",
       engine: "mssql",
       reason: { kind: "unsupported-auth-selector" },
       message: "Skipped 'mssql-hostile': its authentication selector is not supported by Culprit.",
     },
+    {
+      alias: "mssql-hostile",
+      origin: "CANARY_RAW_ORIGIN_DUP",
+      source: "datagrip",
+      file: "dataSources.xml",
+      engine: "mysql",
+      reason: { kind: "conflicting-url-engine", url_engine: "mssql" },
+      message: "Skipped 'mssql-hostile': the connection URL engine 'mssql' does not match this profile.",
+    },
   ];
   const html = renderToStaticMarkup(<SkippedImportNotices items={skipped} />);
-  expect(html).toContain("3 connections skipped");
+  expect(html).toContain("4 connections skipped");
   expect(html).toContain("mssql-conflict-auth");
   expect(html).toContain("mssql-krb");
   expect(html).toContain("Kerberos");
   expect(html).toContain("mssql-hostile");
+  expect(html).toContain("the connection URL engine &#x27;mssql&#x27; does not match this profile");
   expect(html).not.toContain("CANARY_RAW_SELECTOR");
+  expect(html).not.toContain("CANARY_RAW_ORIGIN_DUP");
 });

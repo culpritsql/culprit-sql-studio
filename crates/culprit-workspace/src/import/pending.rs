@@ -38,16 +38,22 @@ struct PendingImport {
 
 impl PendingImports {
     pub(crate) fn publish_scan(&self, scan: PreparedImportScan) -> Result<Vec<ImportCandidate>> {
+        self.skipped.lock().unwrap_or_else(|e| e.into_inner()).clear();
         let published = self.publish(scan.candidates)?;
         *self.skipped.lock().unwrap_or_else(|e| e.into_inner()) = scan.skipped;
         Ok(published)
     }
 
     pub(crate) fn last_skipped(&self) -> Vec<SkippedImport> {
+        if !self.preview.is_active() {
+            self.skipped.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            return Vec::new();
+        }
         self.skipped.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub(crate) fn publish(&self, mut candidates: Vec<PreparedImport>) -> Result<Vec<ImportCandidate>> {
+        self.skipped.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.preview.publish(&mut candidates, preview_changed, |candidate, id| {
             candidate.row.candidate_id = Some(id);
             let echo = echo_digest(&candidate.row).ok_or_else(preview_changed)?;
@@ -82,6 +88,7 @@ impl PendingImports {
     #[cfg(test)]
     pub(crate) fn expire(&self) {
         self.preview.expire();
+        self.skipped.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
 }
 

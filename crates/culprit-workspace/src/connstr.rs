@@ -201,6 +201,11 @@ pub(crate) struct ImportedConnection {
     pub(crate) classifier: ImportOptionClassifier,
 }
 
+pub(crate) enum ImportUrlParse {
+    Parsed(ImportedConnection),
+    ConflictingEngine { host: String, url_engine: EngineId },
+}
+
 fn record_not_imported_option(key: &str, named: &mut Vec<String>, unnamed: &mut u32) {
     if culprit_protocol::connection::is_safe_option_name(key) {
         if !named.iter().any(|existing| existing.eq_ignore_ascii_case(key)) {
@@ -253,47 +258,81 @@ pub fn parse_with_roster(input: &str, roster: &Roster) -> Result<ConnectionSpec>
 }
 
 /// Parse connection identity, classified options, and optional explicit auth selector for external tool import,
-/// classifying options against the final engine (`picked` when supplied by the external tool's driver metadata).
+/// deciding the final engine before `roster.require` and option classification. An explicit URL scheme that disagrees
+/// with `picked` (other than the YugabyteDB/PostgreSQL pair) is returned as `ImportUrlParse::ConflictingEngine`.
 /// `import::tls::SourceTls` inspects the raw source properties independently for TLS settings.
 pub(crate) fn parse_for_import_as(
     input: &str,
     picked: Option<EngineId>,
     roster: &Roster,
-) -> Result<ImportedConnection> {
-    let mut draft = select_engine(input, picked.clone())?;
-    if let Some(picked_engine) = picked {
-        let final_engine = if picked_engine == engine_ids::POSTGRES && draft.spec.engine == Some(engine_ids::YUGABYTE) {
-            engine_ids::YUGABYTE
-        } else {
-            picked_engine
-        };
-        draft.spec.engine = Some(final_engine);
-    }
+) -> Result<ImportUrlParse> {
+    let ParsedInput { syntax, spec } = read(input);
+    let file_choice = picked.as_ref().and_then(|id| file_connections().find(|(owner, _)| *owner == id));
+    let mut draft = match (spec, file_choice) {
+        (spec, Some((id, file)))
+            if syntax != ConnectionSyntax::Explicit && syntax != ConnectionSyntax::ServerProperties =>
+        {
+            let _ = spec;
+            parse_file_draft(input, id, file)?
+        }
+        (spec, _) => spec?,
+    };
+    let trimmed = input.trim();
+    let explicit_url_scheme = syntax == ConnectionSyntax::Explicit
+        && (trimmed.contains("://")
+            || file_connections().any(|(_, file)| (file.prefixed_path)(trimmed).is_some()));
+    let final_engine = match (picked, draft.spec.engine.clone()) {
+        (Some(picked_engine), Some(url_engine)) if explicit_url_scheme => {
+            if picked_engine == url_engine {
+                Some(picked_engine)
+            } else if (picked_engine == engine_ids::POSTGRES && url_engine == engine_ids::YUGABYTE)
+                || (picked_engine == engine_ids::YUGABYTE && url_engine == engine_ids::POSTGRES)
+            {
+                Some(engine_ids::YUGABYTE)
+            } else {
+                return Ok(ImportUrlParse::ConflictingEngine { host: draft.spec.host, url_engine });
+            }
+        }
+        (Some(picked_engine), Some(url_engine))
+            if picked_engine == engine_ids::POSTGRES && url_engine == engine_ids::YUGABYTE =>
+        {
+            Some(engine_ids::YUGABYTE)
+        }
+        (Some(picked_engine), _) => Some(picked_engine),
+        (None, url_engine) => url_engine,
+    };
+    draft.spec.engine = final_engine;
     let engine = draft.spec.engine.as_ref().map(|id| roster.require(id)).transpose()?;
-    Ok(draft.complete_for_import(engine.map(|owner| owner.spec())))
+    Ok(ImportUrlParse::Parsed(draft.complete_for_import(engine.map(|owner| owner.spec()))))
 }
 
 /// Parse a jTDS SQL Server JDBC URL (`jdbc:jtds:sqlserver://host:port/db;k=v;...`) for bulk import,
-/// refusing `#fragment` in the authority and classifying all `;props` against the target engine profile.
+/// refusing `#fragment` anywhere in the URL, flagging conflicting picked engines, and classifying all `;props`
+/// against the target engine profile.
 pub(crate) fn parse_jtds_for_import_as(
     input: &str,
     picked: Option<EngineId>,
     roster: &Roster,
-) -> Result<ImportedConnection> {
+) -> Result<ImportUrlParse> {
     const PREFIX: &str = "jdbc:jtds:sqlserver://";
     let input = input.trim();
     if input.get(..PREFIX.len()).is_none_or(|prefix| !prefix.eq_ignore_ascii_case(PREFIX)) {
         return Err(invalid_url());
     }
     let rest = &input[PREFIX.len()..];
-    let (authority_and_db, props) = rest.split_once(';').unwrap_or((rest, ""));
-    if authority_and_db.contains('#') {
+    if rest.contains('#') {
         return Err(invalid_url());
     }
+    let (authority_and_db, props) = rest.split_once(';').unwrap_or((rest, ""));
     let (hostport, db) = authority_and_db.split_once('/').unwrap_or((authority_and_db, ""));
     let (host, port) = split_url_host_port(hostport)?;
     if host.is_empty() {
         return Err(invalid_url());
+    }
+    if let Some(picked_engine) = &picked
+        && *picked_engine != engine_ids::MSSQL
+    {
+        return Ok(ImportUrlParse::ConflictingEngine { host, url_engine: engine_ids::MSSQL });
     }
     let final_engine = picked.unwrap_or(engine_ids::MSSQL);
     let owner = roster.require(&final_engine)?;
@@ -331,7 +370,7 @@ pub(crate) fn parse_jtds_for_import_as(
             }
         }
     }
-    Ok(ImportedConnection { spec, classifier })
+    Ok(ImportUrlParse::Parsed(ImportedConnection { spec, classifier }))
 }
 
 /// Parse credential-bearing input at the point where its connection and owner are resolved.
@@ -592,10 +631,10 @@ pub(crate) fn source_properties(input: &str) -> Result<Vec<(String, String)>> {
     let input = input.trim();
     let lower = input.to_ascii_lowercase();
     let properties = if lower.starts_with("jdbc:sqlserver:") || lower.starts_with("jdbc:jtds:sqlserver:") {
-        let (authority, props) = input.split_once(';').unwrap_or((input, ""));
-        if authority.contains('#') {
+        if input.contains('#') {
             return Err(invalid_url());
         }
+        let (_, props) = input.split_once(';').unwrap_or((input, ""));
         let parsed = properties::parse(props, properties::Grammar::Ado)?;
         if parsed.iter().any(|(_, value)| value.starts_with('{')) {
             return Err(invalid_url());
@@ -707,6 +746,9 @@ fn parse_ado(input: &str) -> Result<ConnectionDraft> {
 }
 
 fn parse_jdbc_sqlserver(rest: &str) -> Result<ConnectionDraft> {
+    if rest.contains('#') {
+        return Err(invalid_url());
+    }
     let (hostport, props) = rest.split_once(';').unwrap_or((rest, ""));
     let (host, port) = split_url_host_port(hostport)?;
     let mut spec = ConnectionSpec { engine: Some(engine_ids::MSSQL), host, port, ..Default::default() };

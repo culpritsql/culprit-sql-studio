@@ -387,8 +387,8 @@ export function SkippedImportNotices({ items }: { items: SkippedImport[] }) {
     <div className="notice" style={{ marginTop: 12 }}>
       <div>
         <b>{t("ui.import_panel.skipped_heading", { count: items.length })}</b>
-        {items.map((item) => (
-          <div key={`${item.source}/${item.file}/${item.alias}`} className="import-note">
+        {items.map((item, index) => (
+          <div key={`${item.source}/${item.file}/${item.alias}/${index}`} className="import-note">
             {item.message}
           </div>
         ))}

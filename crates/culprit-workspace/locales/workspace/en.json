@@ -4,6 +4,7 @@
       "engine.execution.actual_identity_unverified": "541e3d58f97122a96f2b1e452309e03efb071b43b1a71e4ddd2095a0eddeac4c",
       "engine.execution.actual_identity_unverified_hint": "52361017eb3ef5d002a5bda4a261279d009a16304282345a93dc32b1756c97cb",
       "engine.execution.retained.actual_independent": "74f23491e57a559c2fe5f535347fc94f2e9d952f5e84abc5316a21671ffd5f25",
+      "engine.import.skipped.conflicting_url_engine": "8e00651af07538e389fe43fc8f57d5be70825131c43b97108f3e919cc0b5e88b",
       "engine.import.skipped.entra_host_not_allowed": "5439194d75f1f777ec42768c9249ce66c4c01707bffa1185c0c9b464baa0b11a"
     }
   },
@@ -117,6 +118,7 @@
   "engine.import.no_host": "'{alias}' has no usable host",
   "engine.import.preview_changed": "This import selection no longer matches the preview. Open the import list again and review the connection before saving it.",
   "engine.import.skipped.conflicting_auth_selector": "Skipped '{name}': conflicting authentication settings were found in the source connection string.",
+  "engine.import.skipped.conflicting_url_engine": "Skipped '{name}': the connection URL engine '{url_engine}' does not match this profile.",
   "engine.import.skipped.entra_host_not_allowed": "Skipped '{name}': Microsoft Entra ID is only supported on admitted Azure hosts.",
   "engine.import.skipped.unsupported_auth_provider": "Skipped '{name}': its authentication provider is not supported by Culprit.",
   "engine.import.skipped.unsupported_auth_provider_named": "Skipped '{name}': authentication provider '{provider}' is not supported by Culprit.",

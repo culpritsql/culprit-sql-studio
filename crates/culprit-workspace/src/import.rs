@@ -30,6 +30,9 @@ mod preview_tests;
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum ImportSkipReason {
     ConflictingAuthSelector,
+    ConflictingUrlEngine {
+        url_engine: EngineId,
+    },
     EntraHostNotAllowed,
     UnsupportedAuthSelector {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -77,6 +80,13 @@ impl SkippedImport {
         let message = match &reason {
             ImportSkipReason::ConflictingAuthSelector => {
                 culprit_core::t!("engine.import.skipped.conflicting_auth_selector", name = &alias)
+            }
+            ImportSkipReason::ConflictingUrlEngine { url_engine } => {
+                culprit_core::t!(
+                    "engine.import.skipped.conflicting_url_engine",
+                    name = &alias,
+                    url_engine = url_engine.as_str()
+                )
             }
             ImportSkipReason::EntraHostNotAllowed => {
                 culprit_core::t!("engine.import.skipped.entra_host_not_allowed", name = &alias)
@@ -596,12 +606,27 @@ fn ads_profile(
     };
     let origin = first_str(o, &["connectionName", "profileName", "databaseDisplayName"]);
     let (mut spec, mut classifier, admitted) = match str_at(o, "connectionString") {
-        Some(cs) => {
-            let parsed = connstr::parse_for_import_as(cs, Some(engine.clone()), roster).ok()?;
-            let final_engine = parsed.spec.engine.clone()?;
-            let admitted = roster.resolve(&final_engine).ok()?;
-            (parsed.spec, parsed.classifier, admitted)
-        }
+        Some(cs) => match connstr::parse_for_import_as(cs, Some(engine.clone()), roster).ok()? {
+            connstr::ImportUrlParse::Parsed(parsed) => {
+                let final_engine = parsed.spec.engine.clone()?;
+                let admitted = roster.resolve(&final_engine).ok()?;
+                (parsed.spec, parsed.classifier, admitted)
+            }
+            connstr::ImportUrlParse::ConflictingEngine { host, url_engine } => {
+                if roster.resolve(&engine).is_ok() {
+                    skipped.push(SkippedImport::new(
+                        source,
+                        file,
+                        origin,
+                        &host,
+                        None,
+                        engine,
+                        ImportSkipReason::ConflictingUrlEngine { url_engine },
+                    ));
+                }
+                return None;
+            }
+        },
         None => {
             let server = first_str(o, &["server", "host"])?;
             let admitted = roster.resolve(&engine).ok()?;
@@ -768,18 +793,46 @@ fn parse_dbeaver(text: &str, file: &str, roster: &Roster) -> Result<ParsedCandid
         let url = str_at(cfg, "url").filter(|_| !manual);
         let (mut spec, mut classifier, admitted) = match url {
             Some(url) if jtds_url(url) => match datagrip_url(url, Some(engine.clone()), roster) {
-                Some(parsed) => {
+                Some(connstr::ImportUrlParse::Parsed(parsed)) => {
                     let Some(final_engine) = parsed.spec.engine.clone() else { continue };
                     let Ok(admitted) = roster.resolve(&final_engine) else { continue };
                     (parsed.spec, parsed.classifier, admitted)
                 }
+                Some(connstr::ImportUrlParse::ConflictingEngine { host, url_engine }) => {
+                    if roster.resolve(&engine).is_ok() {
+                        skipped.push(SkippedImport::new(
+                            ImportSource::Dbeaver,
+                            file,
+                            str_at(c, "name"),
+                            &host,
+                            None,
+                            engine,
+                            ImportSkipReason::ConflictingUrlEngine { url_engine },
+                        ));
+                    }
+                    continue;
+                }
                 None => continue,
             },
             Some(url) => match connstr::parse_for_import_as(url, Some(engine.clone()), roster) {
-                Ok(parsed) => {
+                Ok(connstr::ImportUrlParse::Parsed(parsed)) => {
                     let Some(final_engine) = parsed.spec.engine.clone() else { continue };
                     let Ok(admitted) = roster.resolve(&final_engine) else { continue };
                     (parsed.spec, parsed.classifier, admitted)
+                }
+                Ok(connstr::ImportUrlParse::ConflictingEngine { host, url_engine }) => {
+                    if roster.resolve(&engine).is_ok() {
+                        skipped.push(SkippedImport::new(
+                            ImportSource::Dbeaver,
+                            file,
+                            str_at(c, "name"),
+                            &host,
+                            None,
+                            engine,
+                            ImportSkipReason::ConflictingUrlEngine { url_engine },
+                        ));
+                    }
+                    continue;
                 }
                 Err(_) => continue,
             },
@@ -913,15 +966,39 @@ fn datagrip_sources(
         let child = |tag: &str| ds.children().find(|n| n.has_tag_name(tag)).and_then(|n| n.text()).map(str::trim);
         let Some(url) = child("jdbc-url") else { continue };
         let driver = child("driver-ref").unwrap_or("").to_ascii_lowercase();
-        if !driver.is_empty()
-            && !["postgres", "sqlserver", "azure", "mysql", "mariadb", "yugabyte", "ysql"]
-                .iter()
-                .any(|k| driver.contains(k))
-        {
+        let picked = if driver.is_empty() {
+            None
+        } else if yugabyte_driver(&driver) {
+            Some(engine_ids::YUGABYTE)
+        } else if driver.contains("postgres") {
+            Some(engine_ids::POSTGRES)
+        } else if driver.contains("mysql") || driver.contains("mariadb") {
+            Some(engine_ids::MYSQL)
+        } else if driver.contains("sqlserver") || driver.contains("azure") {
+            Some(engine_ids::MSSQL)
+        } else {
             continue;
-        }
-        let picked = yugabyte_driver(&driver).then_some(engine_ids::YUGABYTE);
-        let Some(parsed) = datagrip_url(url, picked, roster) else { continue };
+        };
+        let parsed = match datagrip_url(url, picked.clone(), roster) {
+            Some(connstr::ImportUrlParse::Parsed(parsed)) => parsed,
+            Some(connstr::ImportUrlParse::ConflictingEngine { host, url_engine }) => {
+                if let Some(picked_engine) = picked
+                    && roster.resolve(&picked_engine).is_ok()
+                {
+                    skipped.push(SkippedImport::new(
+                        ImportSource::Datagrip,
+                        file,
+                        ds.attribute("name"),
+                        &host,
+                        None,
+                        picked_engine,
+                        ImportSkipReason::ConflictingUrlEngine { url_engine },
+                    ));
+                }
+                continue;
+            }
+            None => continue,
+        };
         let mut spec = parsed.spec;
         let mut classifier = parsed.classifier;
         let engine = if spec.engine == Some(engine_ids::POSTGRES) && yugabyte_driver(&driver) {
@@ -1004,11 +1081,21 @@ fn datagrip_user_names(doc: &roxmltree::Document) -> BTreeMap<String, String> {
 }
 
 /// JDBC URLs, including jTDS (`jdbc:jtds:sqlserver://host:port/db;k=v`) which `connstr` parses for import.
-fn datagrip_url(url: &str, picked: Option<EngineId>, roster: &Roster) -> Option<connstr::ImportedConnection> {
-    if jtds_url(url) {
-        return connstr::parse_jtds_for_import_as(url, picked, roster).ok();
+fn datagrip_url(url: &str, picked: Option<EngineId>, roster: &Roster) -> Option<connstr::ImportUrlParse> {
+    let parsed = if jtds_url(url) {
+        connstr::parse_jtds_for_import_as(url, picked, roster).ok()?
+    } else {
+        connstr::parse_for_import_as(url, picked, roster).ok()?
+    };
+    match parsed {
+        connstr::ImportUrlParse::Parsed(p) if p.spec.engine.is_some() && !p.spec.host.is_empty() => {
+            Some(connstr::ImportUrlParse::Parsed(p))
+        }
+        connstr::ImportUrlParse::ConflictingEngine { host, url_engine } if !host.is_empty() => {
+            Some(connstr::ImportUrlParse::ConflictingEngine { host, url_engine })
+        }
+        _ => None,
     }
-    connstr::parse_for_import_as(url, picked, roster).ok().filter(|p| p.spec.engine.is_some() && !p.spec.host.is_empty())
 }
 
 // ───────── shared ─────────
