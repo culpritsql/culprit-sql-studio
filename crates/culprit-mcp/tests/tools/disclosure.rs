@@ -346,9 +346,17 @@ async fn lint_withholds_both_fix_sql_fields_on_stats() {
     f.ws.set_agent_access(name, AgentAccess::Stats).unwrap();
     let stats = success(&s, "lint_sql", args).await;
     assert!(!stats["findings"].to_string().contains("public.orders"), "redacted lint_sql leaked object name: {stats}");
-    let tokenized_id = stats["findings"][0]["id"].as_str().unwrap();
-    assert!(tokenized_id.starts_with("sql-lint:redacted-"), "expected tokenized lint finding id, got {tokenized_id}");
-    full["findings"][0]["id"] = json!(tokenized_id);
+    let masker = f.ws.identity_masker();
+    let orders_token = masker.mask(culprit_model::SensitiveKind::NativeIdentity, "public.orders");
+    assert!(!stats.to_string().contains(&orders_token), "lint_sql must never sign caller SQL with workspace key: {stats}");
+    assert!(!stats["findings"].to_string().contains("redacted-"), "lint_sql findings must not carry keyed tokens: {stats}");
+    assert_eq!(stats["findings"][0]["id"], "lint:sql-lint:1");
+    let raw_db = full["database"].as_str().unwrap().to_owned();
+    let masked_db = masker.mask(culprit_model::SensitiveKind::DatabaseName, &raw_db);
+    assert_eq!(stats["database"], masked_db, "lint_sql must mask database on Stats: {stats}");
+    assert_ne!(stats["database"], raw_db);
+    full["database"] = json!(masked_db);
+    full["findings"][0]["id"] = json!("lint:sql-lint:1");
     assert_eq!(stats, full);
 }
 
@@ -862,26 +870,50 @@ fn audit_row_without_hypothetical_indexes_keeps_its_original_bytes() {
 #[tokio::test]
 async fn verify_never_signs_unknown_caller_ids_on_stats() {
     let f = fixture("verify-no-signing-oracle");
-    f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
     let s = server(&f, Options::default());
 
-    let list = success(&s, "findings", json!({ "connection": CONNECTION })).await;
+    // Capture a real raw identity-bearing finding ID under Query, then verify at Stats that probing it
+    // answers identically to an unknown ID and never discloses its workspace token.
+    f.ws.set_agent_access(CONNECTION, AgentAccess::Query).unwrap();
+    let granted_list = success(&s, "findings", json!({ "connection": CONNECTION, "limit": 100 })).await;
+    let raw_real_id = granted_list["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|entry| {
+            let id = entry["id"].as_str()?;
+            id.starts_with("missing-index:").then(|| id.to_owned())
+        })
+        .expect("mssql-demo fixture has a missing-index table finding");
+
+    f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
+    let list = success(&s, "findings", json!({ "connection": CONNECTION, "limit": 100 })).await;
     let real_id = list["findings"][0]["id"].as_str().unwrap().to_owned();
+    let raw_real_tokenized = list["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|entry| {
+            let id = entry["id"].as_str()?;
+            id.starts_with("missing-index:redacted-").then(|| id.to_owned())
+        })
+        .expect("missing-index finding must be tokenized on Stats");
+    assert_ne!(real_id, raw_real_tokenized, "real_id should be distinct from raw_real_id so token absence is asserted");
 
     let forged_token = format!("missing-index:redacted-{}", "0".repeat(64));
-    let probes = ["x:public.orders", "x:public.customers", forged_token.as_str()];
+    let probes = [raw_real_id.as_str(), "x:public.orders", "x:public.customers", forged_token.as_str()];
     let body = success(
         &s,
         "verify",
         json!({
             "connection": CONNECTION,
-            "finding_ids": [real_id, probes[0], probes[1], probes[2]],
+            "finding_ids": [real_id, probes[0], probes[1], probes[2], probes[3]],
         }),
     )
     .await;
 
     let findings = body["findings"].as_array().unwrap();
-    assert_eq!(findings.len(), 4, "{body}");
+    assert_eq!(findings.len(), 5, "{body}");
     assert_eq!(findings[0]["id"], real_id);
     assert_eq!(findings[0]["status"], "still-present");
 
@@ -889,6 +921,8 @@ async fn verify_never_signs_unknown_caller_ids_on_stats() {
     let orders_token = masker.mask(culprit_model::SensitiveKind::NativeIdentity, "public.orders");
     let customers_token = masker.mask(culprit_model::SensitiveKind::NativeIdentity, "public.customers");
     let raw_reply = body.to_string();
+    assert!(!raw_reply.contains(&raw_real_id), "verify echoed probed real raw id: {body}");
+    assert!(!raw_reply.contains(&raw_real_tokenized), "verify disclosed token for probed real raw id: {body}");
     assert!(!raw_reply.contains(&orders_token), "verify signed attacker string public.orders: {body}");
     assert!(!raw_reply.contains(&customers_token), "verify signed attacker string public.customers: {body}");
     assert!(!raw_reply.contains("public.orders"), "verify echoed attacker string public.orders: {body}");
@@ -899,6 +933,8 @@ async fn verify_never_signs_unknown_caller_ids_on_stats() {
         assert_eq!(entry["status"], "unknown", "{entry}");
         assert_eq!(entry["id"], "[unknown]", "{entry}");
         assert_eq!(entry["title"], "…", "{entry}");
+        assert!(entry["before"].is_null(), "{entry}");
+        assert!(entry["after"].is_null(), "{entry}");
     }
 
     // Granted callers keep their original unknown-ID echo semantics.
@@ -921,16 +957,16 @@ async fn stats_finding_lookup_refuses_raw_identity_bearing_ids_across_finding_ex
         .iter()
         .find_map(|entry| {
             let id = entry["id"].as_str()?;
-            id.starts_with("filtered-scan:").then(|| id.to_owned())
+            id.starts_with("missing-index:").then(|| id.to_owned())
         })
-        .expect("pg-demo fixture has a filtered-scan table finding");
+        .expect("mssql-demo fixture has a missing-index table finding");
     let query_id = granted_findings
         .iter()
         .find_map(|entry| {
             let id = entry["id"].as_str()?;
             id.starts_with("big-result:").then(|| id.to_owned())
         })
-        .expect("pg-demo fixture has a big-result query finding");
+        .expect("mssql-demo fixture has a big-result query finding");
 
     // Switch to Stats: obtain the tokenized ID from `findings`.
     f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
@@ -941,9 +977,9 @@ async fn stats_finding_lookup_refuses_raw_identity_bearing_ids_across_finding_ex
         .iter()
         .find_map(|entry| {
             let id = entry["id"].as_str()?;
-            id.starts_with("filtered-scan:redacted-").then(|| id.to_owned())
+            id.starts_with("missing-index:redacted-").then(|| id.to_owned())
         })
-        .expect("filtered-scan finding must be tokenized on Stats");
+        .expect("missing-index finding must be tokenized on Stats");
     assert_ne!(tokenized_table_id, raw_table_id);
 
     // Probing with the raw identity-bearing ID MUST NOT match on `finding`, `export_finding`, or `verify`.
@@ -977,4 +1013,187 @@ async fn stats_finding_lookup_refuses_raw_identity_bearing_ids_across_finding_ex
     f.ws.set_agent_access(CONNECTION, AgentAccess::Query).unwrap();
     let granted_detail = success(&s, "finding", json!({ "connection": CONNECTION, "id": &raw_table_id })).await;
     assert_eq!(granted_detail["id"], raw_table_id);
+}
+
+#[tokio::test]
+async fn every_mcp_tool_on_stats_never_computes_workspace_token_from_caller_input() {
+    const CANARY: &str = "canary_caller_secret_table_9182";
+    const PG_CONN: &str = "sweep-pg";
+
+    let f = fixture("mcp-tool-no-caller-token-sweep");
+    f.ws.add_connection(NewConnection {
+        name: PG_CONN.into(),
+        input: "postgresql://localhost/demo".into(),
+        engine: Some(culprit_core::engine_ids::POSTGRES),
+        auth: Some(AuthKind::NONE),
+        ..Default::default()
+    })
+    .unwrap();
+    let pg_fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/postgres-demo.json");
+    let pg_report = f.ws.analyze_file(&pg_fixture).unwrap();
+    reports::save_for_connection(&f.ws, PG_CONN, &pg_report).unwrap();
+    f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
+    f.ws.set_agent_access(PG_CONN, AgentAccess::Stats).unwrap();
+
+    let s = server(&f, Options::default());
+    let masker = f.ws.identity_masker();
+    let masker_ref = &masker;
+    let candidates = [
+        CANARY.to_owned(),
+        format!("public.{CANARY}"),
+        format!("dbo.{CANARY}"),
+        format!("idx_{CANARY}"),
+        format!("missing-index:{CANARY}"),
+        format!("missing-index:public.{CANARY}"),
+        format!("sql-lint:blocking-index:public.{CANARY}"),
+        format!("deploy {CANARY}"),
+        format!("/tmp/{CANARY}.xel"),
+    ];
+    let forbidden_tokens: Vec<String> = culprit_model::SensitiveKind::ALL
+        .iter()
+        .flat_map(|&kind| candidates.iter().map(move |value| masker_ref.mask(kind, value)))
+        .collect();
+
+    let probes: Vec<(&str, Value)> = vec![
+        ("list_connections", json!({})),
+        ("scan", json!({ "connection": CONNECTION, "window": CANARY })),
+        ("dashboard", json!({ "connection": CONNECTION, "window": CANARY, "live": false })),
+        ("findings", json!({ "connection": CONNECTION, "report_id": CANARY })),
+        ("finding", json!({ "connection": CONNECTION, "id": format!("missing-index:public.{CANARY}") })),
+        ("top_queries", json!({ "connection": CONNECTION, "report_id": CANARY })),
+        ("query", json!({ "connection": CONNECTION, "query_id": CANARY })),
+        ("query_plan", json!({ "connection": CONNECTION, "query_id": CANARY })),
+        ("plan_insights", json!({ "connection": CONNECTION, "query_id": CANARY })),
+        ("last_actual_plan", json!({ "connection": CONNECTION, "query_id": CANARY })),
+        ("what_changed", json!({ "connection": CONNECTION, "workload_population": CANARY })),
+        ("events", json!({ "connection": CONNECTION, "since": CANARY })),
+        ("cloud_metrics", json!({ "connection": CONNECTION, "since": CANARY })),
+        ("mark", json!({ "connection": CONNECTION, "text": format!("deploy {CANARY}") })),
+        ("explain", json!({ "connection": CONNECTION, "sql": format!("SELECT * FROM public.{CANARY} WHERE id = 1") })),
+        ("live", json!({ "connection": CANARY })),
+        ("blocking", json!({ "connection": CANARY })),
+        ("deadlocks", json!({ "connection": CANARY })),
+        ("waits", json!({ "connection": CONNECTION, "report_id": CANARY })),
+        ("query_progress", json!({ "connection": CONNECTION, "session": CANARY })),
+        ("schema", json!({ "connection": CONNECTION, "table": format!("public.{CANARY}") })),
+        ("index_advice", json!({ "connection": CANARY })),
+        ("verify", json!({ "connection": CONNECTION, "finding_ids": [format!("missing-index:public.{CANARY}"), format!("x:{CANARY}")] })),
+        ("export_finding", json!({ "connection": CONNECTION, "finding_id": format!("missing-index:public.{CANARY}") })),
+        ("lint_sql", json!({ "connection": PG_CONN, "sql": format!("CREATE INDEX idx_{CANARY} ON public.{CANARY} (id);") })),
+        ("drift", json!({ "a": CONNECTION, "b": CANARY })),
+        ("run_query", json!({ "connection": CONNECTION, "sql": format!("SELECT * FROM public.{CANARY}") })),
+        ("window", json!({ "resource": CANARY })),
+        ("artifacts", json!({ "resource": CANARY })),
+        ("incident", json!({ "resource": CANARY })),
+        ("resources", json!({ "as_of": CANARY })),
+        ("fleet_attention", json!({ "as_of": CANARY })),
+        ("warehouse_plan_insights", json!({ "resource": CANARY })),
+        ("warehouse_plan_compare", json!({ "resource": CANARY })),
+        ("analyze_capture", json!({ "connection": CONNECTION, "observation_id": CANARY, "analysis": "source_overhead" })),
+        ("analyze_event_xml", json!({ "xml": format!("<event name=\"xml_deadlock_report\"><data>{CANARY}</data></event>") })),
+        ("analyze_event_xel", json!({ "xel_base64": CANARY })),
+    ];
+
+    let mut seen = std::collections::BTreeSet::new();
+    for (tool, args) in &probes {
+        assert!(seen.insert(*tool), "duplicate tool in sweep: {tool}");
+        let (failed, body) = call(&s, tool, args.clone()).await;
+        if *tool == "lint_sql" {
+            assert!(!failed, "lint_sql probe must exercise real lint finding generation: {body}");
+            assert!(body["total"].as_u64().unwrap_or(0) >= 1, "expected lint finding for canary SQL: {body}");
+        }
+        let serialized = body.to_string();
+        for token in &forbidden_tokens {
+            assert!(
+                !serialized.contains(token),
+                "tool `{tool}` on Stats returned workspace-keyed token derived from caller input: {body}"
+            );
+        }
+    }
+    assert_eq!(seen.len(), 37, "sweep must cover every registered MCP tool");
+}
+
+struct TypedSubjectVerifyCheck;
+
+impl culprit_core::Check for TypedSubjectVerifyCheck {
+    fn info_in(&self, _: culprit_core::CheckEngines<'_>) -> culprit_core::CheckInfo {
+        culprit_core::CheckInfo {
+            id: culprit_core::CheckId::parse("test.typed-subject").unwrap(),
+            title: "Typed subject test".into(),
+            category: culprit_core::Category::Configuration,
+            engines: vec![culprit_core::engine_ids::MSSQL],
+            requires: vec![],
+            description: String::new(),
+        }
+    }
+
+    fn run_in(
+        &self,
+        _: &culprit_core::SnapshotDraft,
+        _: culprit_core::EngineAccess,
+        _: culprit_core::CheckPlans<'_>,
+    ) -> Vec<culprit_core::Finding> {
+        let check = culprit_core::CheckId::parse("test.typed-subject").unwrap();
+        let make = |id: &str, kind: culprit_core::SubjectKind, name: &str| {
+            culprit_core::Finding::from(culprit_model::finding::Finding {
+                id: culprit_core::FindingId::parse(id).unwrap(),
+                check: check.clone(),
+                category: culprit_core::Category::Configuration,
+                severity: culprit_core::Severity::Low,
+                actionability: Default::default(),
+                confidence: culprit_core::Confidence::Medium,
+                title: "Typed subject finding".into(),
+                summary: "Review subject masking".into(),
+                subject: culprit_core::Subject { kind, name: name.into() },
+                impact: Default::default(),
+                metrics: vec![],
+                queries: vec![],
+                fix: None,
+                verify: vec![],
+                verification_basis: Default::default(),
+                caveats: vec![],
+                last_seen: None,
+                inactive: false,
+                facts: Default::default(),
+            })
+        };
+        vec![
+            make("config:dbo.secret_table_heuristic_trap", culprit_core::SubjectKind::Table, "dbo.secret_table_heuristic_trap"),
+            make("test.typed-subject:bucket-alpha", culprit_core::SubjectKind::Query, "bucket-alpha"),
+        ]
+    }
+}
+
+#[tokio::test]
+async fn verify_masks_finding_ids_by_typed_subject_not_check_name_heuristic() {
+    let f = fixture_configured("verify-typed-subject", None, |ws| ws.with_check(Arc::new(TypedSubjectVerifyCheck)));
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/mssql-demo.report.json");
+    let analyzed = f.ws.analyze_file(&path).unwrap();
+    reports::save_for_connection(&f.ws, CONNECTION, &analyzed).unwrap();
+    f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
+
+    let s = server(&f, Options::default());
+    let body = success(&s, "verify", json!({ "connection": CONNECTION })).await;
+    let masker = f.ws.identity_masker();
+    let expected_table_id =
+        format!("config:{}", masker.mask(culprit_model::SensitiveKind::NativeIdentity, "dbo.secret_table_heuristic_trap"));
+    let verified_ids: Vec<&str> = body["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|entry| entry["id"].as_str())
+        .collect();
+
+    assert!(
+        verified_ids.contains(&expected_table_id.as_str()),
+        "table-subject finding with config: prefix must be tokenized by Subject, not check-name heuristic: {body}"
+    );
+    assert!(
+        !body.to_string().contains("secret_table_heuristic_trap"),
+        "verify leaked raw table identity via check-name heuristic skip list: {body}"
+    );
+    assert!(
+        verified_ids.contains(&"test.typed-subject:bucket-alpha"),
+        "query-subject finding with unlisted check name must stay unmasked by Subject: {body}"
+    );
 }
