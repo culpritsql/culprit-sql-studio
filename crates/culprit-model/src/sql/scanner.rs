@@ -19,6 +19,8 @@ pub struct ScanOptions<'grammar> {
     placeholders: bool,
     /// Archive text may have been recorded under a different quoting mode.
     archive_quotes: bool,
+    /// Stop scanning at a bare ASCII backtick (used for Markdown code spans in prose).
+    stop_at_backtick: bool,
 }
 
 impl<'grammar> ScanOptions<'grammar> {
@@ -30,6 +32,7 @@ impl<'grammar> ScanOptions<'grammar> {
             prefixed_strings: true,
             placeholders: true,
             archive_quotes: true,
+            stop_at_backtick: false,
         }
     }
 
@@ -45,6 +48,7 @@ impl<'grammar> ScanOptions<'grammar> {
             prefixed_strings: false,
             placeholders: false,
             archive_quotes: true,
+            stop_at_backtick: false,
         }
     }
 
@@ -56,7 +60,12 @@ impl<'grammar> ScanOptions<'grammar> {
             prefixed_strings: false,
             placeholders: false,
             archive_quotes: false,
+            stop_at_backtick: false,
         }
+    }
+
+    pub fn stop_at_backtick(self) -> Self {
+        Self { stop_at_backtick: true, ..self }
     }
 }
 
@@ -100,6 +109,8 @@ pub enum RawSpan<'a> {
     Placeholder(&'a str),
     /// Parameter or session variable marker preserved verbatim in redact mode (`$1`, `@P1`, `@@ROWCOUNT`, `:name`).
     Marker(&'a str),
+    /// Unquoted 8-4-4-4-12 UUID literal recognized in redact mode.
+    Guid(&'a str),
     Number(&'a str),
     Word(&'a str),
     Semicolon,
@@ -136,6 +147,11 @@ pub fn scan_spanned<'a>(
         let next = bytes.get(i + 1).copied();
         let ch = text[i..].chars().next().unwrap_or('\0');
 
+        if options.stop_at_backtick && b == b'`' {
+            let _ = visit(i, i + 1, RawSpan::Punct(&text[i..i + 1]));
+            return;
+        }
+
         // Whitespace (runs coalesced losslessly).
         if ch.is_whitespace() {
             let start = i;
@@ -169,9 +185,11 @@ pub fn scan_spanned<'a>(
         }
 
         if let Some((kind, len)) = grammar.line_comment(&text[i..], grammar.span_dash_comment) {
-            let end = i + len;
+            let raw = &text[i..i + len];
+            let clipped = if options.stop_at_backtick { raw.split('`').next().unwrap_or(raw) } else { raw };
+            let end = i + clipped.len();
             prev_word_is_e = false;
-            if !visit(i, end, RawSpan::LineComment { raw: &text[i..end], kind }) {
+            if !visit(i, end, RawSpan::LineComment { raw: clipped, kind }) {
                 return;
             }
             i = end;
@@ -180,9 +198,11 @@ pub fn scan_spanned<'a>(
 
         // Preserve masking when the server rejects an unrecognized hash at this position.
         if !options.placeholders && b == b'#' && grammar.hash_line_comment == HashLineComment::SpaceOrBang {
-            let end = i + grammar.line_comment_body_end(&text[i..]);
+            let raw = &text[i..i + grammar.line_comment_body_end(&text[i..])];
+            let clipped = if options.stop_at_backtick { raw.split('`').next().unwrap_or(raw) } else { raw };
+            let end = i + clipped.len();
             prev_word_is_e = false;
-            if !visit(i, end, RawSpan::OpaqueText(&text[i..end])) {
+            if !visit(i, end, RawSpan::OpaqueText(clipped)) {
                 return;
             }
             i = end;
@@ -255,7 +275,7 @@ pub fn scan_spanned<'a>(
 
         // Quoted identifiers (`"..."`, `` `...` ``, `[...]`).
         let ident_delim = match b {
-            b'`' if grammar.accept_backtick_identifiers => {
+            b'`' if !options.stop_at_backtick && grammar.accept_backtick_identifiers => {
                 Some(('`', b'`', grammar.backtick_identifier_backslash_escapes))
             }
             b'[' if grammar.accept_bracket_identifiers => Some(('[', b']', false)),
@@ -296,12 +316,17 @@ pub fn scan_spanned<'a>(
                 while end < bytes.len() && bytes[end].is_ascii_digit() {
                     end += 1;
                 }
-                prev_word_is_e = false;
-                if !visit(i, end, RawSpan::Marker(&text[i..end])) {
-                    return;
+                let is_money = end > i + 1
+                    && bytes.get(end) == Some(&b'.')
+                    && bytes.get(end + 1).is_some_and(|n| n.is_ascii_digit());
+                if !is_money {
+                    prev_word_is_e = false;
+                    if !visit(i, end, RawSpan::Marker(&text[i..end])) {
+                        return;
+                    }
+                    i = end;
+                    continue;
                 }
-                i = end;
-                continue;
             }
         }
 
@@ -384,7 +409,18 @@ pub fn scan_spanned<'a>(
             continue;
         }
 
-        // Numeric literals (`12`, `1.5`, `.5`, `1e-3`, `0x1F`).
+        // Unquoted UUID literals (`8-4-4-4-12` hex digits) in redact mode.
+        if !options.placeholders && !word_before(text, i) && is_guid(&text[i..]) {
+            let end = i + 36;
+            prev_word_is_e = false;
+            if !visit(i, end, RawSpan::Guid(&text[i..end])) {
+                return;
+            }
+            i = end;
+            continue;
+        }
+
+        // Numeric literals (`12`, `1.5`, `.5`, `1e-3`, `0x1F`, `0o755`, `1_234`).
         if b.is_ascii_digit() || (b == b'.' && next.is_some_and(|n| n.is_ascii_digit())) {
             let end = number_end_bytes(bytes, i);
             prev_word_is_e = false;
@@ -778,30 +814,72 @@ fn quotes_clean_from_bytes(
     QuoteSuffix::Clean(count)
 }
 
+/// `text` starts with an 8-4-4-4-12 hex UUID that isn't part of a longer word.
+pub(crate) fn is_guid(text: &str) -> bool {
+    text.len() >= 36
+        && text.as_bytes()[..36].iter().enumerate().all(|(n, b)| match n {
+            8 | 13 | 18 | 23 => *b == b'-',
+            _ => b.is_ascii_hexdigit(),
+        })
+        && !text.get(36..).and_then(|s| s.chars().next()).is_some_and(|c| c.is_alphanumeric() || c == '_')
+}
+
 pub fn number_end_bytes(bytes: &[u8], from: usize) -> usize {
     let mut i = from;
     if bytes.get(i) == Some(&b'0') && matches!(bytes.get(i + 1), Some(b'x' | b'X')) {
         i += 2;
-        while i < bytes.len() && bytes[i].is_ascii_hexdigit() {
+        while i < bytes.len() && (bytes[i].is_ascii_hexdigit() || bytes[i] == b'_') {
             i += 1;
         }
-        return i;
-    }
-    if bytes.get(i) == Some(&b'0') && matches!(bytes.get(i + 1), Some(b'b' | b'B')) {
+        if bytes.get(i) == Some(&b'.') && bytes.get(i + 1) != Some(&b'.') {
+            i += 1;
+            while i < bytes.len() && (bytes[i].is_ascii_hexdigit() || bytes[i] == b'_') {
+                i += 1;
+            }
+        }
+        if matches!(bytes.get(i), Some(b'p' | b'P')) {
+            i += 1;
+            if matches!(bytes.get(i), Some(b'+' | b'-')) {
+                i += 1;
+            }
+            while i < bytes.len() && (bytes[i].is_ascii_digit() || bytes[i] == b'_') {
+                i += 1;
+            }
+        }
+    } else if bytes.get(i) == Some(&b'0') && matches!(bytes.get(i + 1), Some(b'b' | b'B')) {
         i += 2;
-        while i < bytes.len() && matches!(bytes[i], b'0' | b'1') {
+        while i < bytes.len() && matches!(bytes[i], b'0' | b'1' | b'_') {
             i += 1;
         }
-        return i;
+    } else if bytes.get(i) == Some(&b'0') && matches!(bytes.get(i + 1), Some(b'o' | b'O')) {
+        i += 2;
+        while i < bytes.len() && (matches!(bytes[i], b'0'..=b'7') || bytes[i] == b'_') {
+            i += 1;
+        }
+    } else {
+        let mut saw_dot = false;
+        let mut saw_exp = false;
+        while i < bytes.len() {
+            let c = bytes[i];
+            if c.is_ascii_digit() || c == b'_' {
+                i += 1;
+            } else if c == b'.' && !saw_dot && !saw_exp && bytes.get(i + 1) != Some(&b'.') {
+                saw_dot = true;
+                i += 1;
+            } else if matches!(c, b'e' | b'E') && !saw_exp {
+                saw_exp = true;
+                i += 1;
+                if matches!(bytes.get(i), Some(b'+' | b'-')) {
+                    i += 1;
+                }
+            } else {
+                break;
+            }
+        }
     }
-    while i < bytes.len() {
-        let c = bytes[i];
-        let exponent_sign = matches!(c, b'+' | b'-') && matches!(bytes.get(i.wrapping_sub(1)), Some(b'e' | b'E'));
-        if c.is_ascii_digit() || c == b'.' || matches!(c, b'e' | b'E') || exponent_sign {
-            i += 1;
-        } else {
-            break;
-        }
+    // Fail closed on glued identifier/digit suffixes (`123abc`, `0o999`, `1_2foo`).
+    while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+        i += 1;
     }
     i
 }

@@ -103,6 +103,7 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
         ca_option: "trustServerCertificateCA",
         ca_aliases: &["trustServerCertificateCA"],
         ca_is_exclusive: false,
+        system_ca_selector: false,
         trust_certificate_option: Some("trustServerCertificate"),
         hostname_option: Some("hostNameInCertificate"),
     }),

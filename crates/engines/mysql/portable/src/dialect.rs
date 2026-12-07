@@ -37,12 +37,15 @@ impl Dialect for Mysql {
     }
 }
 
-/// Quote a MySQL/MariaDB single-quoted string literal, escaping both `\` (`\\`) and `'` (`''`).
+/// Quote a MySQL/MariaDB single-quoted string literal, escaping both `\` (`\\`) and `'` (`''`)
+/// and rejecting NUL (`\0`) and Ctrl-Z (`\x1a`) bytes with a typed invalid-input error.
 ///
-/// Escaping backslashes prevents trailing backslashes from escaping the closing quote under the default `sql_mode`
-/// (`NO_BACKSLASH_ESCAPES` off). When `NO_BACKSLASH_ESCAPES` is enabled on a server, a literal `\\` stays inside the
-/// string literal as two backslashes rather than breaking out of it.
-pub fn quote_string_literal(value: &str) -> String {
+/// Sessions clear `NO_BACKSLASH_ESCAPES` during setup so backslash escaping is always interpreted
+/// consistently on the server.
+pub fn quote_string_literal(value: &str) -> culprit_model::Result<String> {
+    if value.contains(['\0', '\x1a']) {
+        return Err(culprit_model::Error::invalid(culprit_model::t!("collection.invalid_source")));
+    }
     let mut quoted = String::with_capacity(value.len() + 2);
     quoted.push('\'');
     for ch in value.chars() {
@@ -53,7 +56,7 @@ pub fn quote_string_literal(value: &str) -> String {
         }
     }
     quoted.push('\'');
-    quoted
+    Ok(quoted)
 }
 
 fn online_drop_index(table: &str, index: &str) -> String {
@@ -67,8 +70,16 @@ mod tests {
 
     #[test]
     fn quote_string_literal_escapes_backslashes_and_single_quotes() {
-        assert_eq!(quote_string_literal("plain"), "'plain'");
-        assert_eq!(quote_string_literal(r"end\"), r"'end\\'");
-        assert_eq!(quote_string_literal(r"o'brien\"), r"'o''brien\\'");
+        assert_eq!(quote_string_literal("plain").unwrap(), "'plain'");
+        assert_eq!(quote_string_literal(r"end\").unwrap(), r"'end\\'");
+        assert_eq!(quote_string_literal(r"o'brien\").unwrap(), r"'o''brien\\'");
+    }
+
+    #[test]
+    fn quote_string_literal_rejects_nul_and_ctrl_z() {
+        for bad in ["a\0b", "a\x1ab", "\0", "\x1a"] {
+            let err = quote_string_literal(bad).expect_err(&format!("must reject {bad:?}"));
+            assert_eq!(err.code, culprit_model::ErrorCode::InvalidInput, "{bad:?}");
+        }
     }
 }

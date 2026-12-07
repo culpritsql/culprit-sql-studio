@@ -35,7 +35,8 @@ pub fn fingerprint_for_grammar(sql: &str, grammar: &crate::dialect::GrammarProfi
             | RawSpan::StringLiteral { .. }
             | RawSpan::DollarString { .. }
             | RawSpan::Placeholder(_)
-            | RawSpan::Marker(_) => {
+            | RawSpan::Marker(_)
+            | RawSpan::Guid(_) => {
                 value(&mut tokens, &mut display);
             }
             RawSpan::QuotedIdentifier { open, close, body, .. } => {

@@ -142,7 +142,7 @@ pub use operation::run_blocking;
 mod request_operation;
 #[cfg(feature = "collector")]
 pub use provider_registration::{ProfileSourceFactory, RecipeQualificationFactory, RecipeQualificationIssuer};
-pub use provider_registration::{ProviderConstructionPolicy, ProviderRegistration};
+pub use provider_registration::{ProviderConstructionPolicy, ProviderRegistration, RecipeCostVerifier};
 pub use request_operation::{EffectReceipt, RequestOperation, RequestSettlement};
 #[cfg(feature = "collector")]
 mod qualification_bindings;
@@ -277,6 +277,13 @@ impl Workspace {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn open_empty_in(dir: impl Into<std::path::PathBuf>, roster: Arc<culprit_core::Roster>) -> Workspace {
+        let mut workspace = Self::open_in(dir, roster);
+        workspace.authentication = credentials::AuthenticationRegistry::default();
+        workspace
+    }
+
     pub fn connection_service(&self) -> Connections<'_> {
         connection::Connections {
             paths: &self.paths,
@@ -338,13 +345,14 @@ impl Workspace {
         self.cloud = self.cloud.with_posture_provider(provider);
         self
     }
-    /// Register or replace an authentication mode, using the same lifecycle contract as built-in providers.
+    /// Register an authentication mode using the same lifecycle contract as built-in providers.
+    /// Refuses `PASSWORD`, `NONE`, and any kind already registered.
     pub fn with_authentication_provider(
         mut self,
         provider: Arc<dyn culprit_auth::DatabaseAuthentication>,
-    ) -> Workspace {
-        self.authentication.register(provider);
-        self
+    ) -> Result<Workspace> {
+        self.authentication.register(provider)?;
+        Ok(self)
     }
     /// Bind an unattended credential owner to one connection. Other connections retain their own identities.
     pub fn with_connection_tokens(
@@ -392,13 +400,16 @@ impl Workspace {
         Ok((engine, registration))
     }
 
-    /// Select a provider's native factory and static recipe catalog together. Overrides never inherit built-in declarations.
+    /// Select a provider's native factory and static recipe catalog together. Registration is add-only and never
+    /// inherits built-in declarations.
     pub fn with_provider(mut self, engine: EngineId, registration: ProviderRegistration) -> Result<Workspace> {
         let admitted = self.roster.require(&engine)?;
         if registration.engine() != &admitted.id() {
             return Err(culprit_core::EngineRefusal::InvalidSource.into());
         }
-        self.providers.retain(|(e, _)| *e != engine);
+        if self.providers.iter().any(|(selected, _)| *selected == engine) {
+            return Err(culprit_core::Error::invalid(culprit_core::t!("engine.registry.invalid_qualification")));
+        }
         self.providers.push((engine, registration));
         Ok(self)
     }

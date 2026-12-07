@@ -205,8 +205,9 @@ fn unused() -> Error {
 }
 fn configured(path: &Path, state: &Arc<Boundaries>) -> Workspace {
     let factories = state.clone();
-    let workspace = Workspace::open_in(path, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
+    let workspace = Workspace::open_empty_in(path, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
         .with_authentication_provider(Arc::new(Credentials(state.clone())))
+        .unwrap()
         .with_provider(
             engine_ids::POSTGRES,
             ProviderRegistration::new(

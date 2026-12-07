@@ -1099,7 +1099,11 @@ async fn excluded_engine_refuses_metadata_and_connection_paths_before_secrets_or
     )
     .with_secrets(Arc::new(CountingSecrets { inner: Memory::default(), reads: secret_reads.clone() }))
     .with_database_tokens(Arc::new(CountingTokens { kind: AuthKind::ENTRA, calls: token_calls.clone() }))
-    .with_authentication_provider(Arc::new(CountingAuth { kind: AuthKind::ENTRA, calls: auth_calls.clone() }));
+    .with_authentication_provider(Arc::new(CountingAuth {
+        kind: AuthKind::parse("test-token").unwrap(),
+        calls: auth_calls.clone(),
+    }))
+    .unwrap();
 
     for name in ["pg-password", "pg-entra"] {
         let recipes_err = restricted.telemetry_recipes(name).unwrap_err();
@@ -1212,5 +1216,38 @@ fn with_provider_rejects_engine_mismatch_and_excluded_roster_engines() {
             .expect("CollectorRuntime::with_provider must reject excluded roster engine");
         assert_eq!(rt_excluded.code, ErrorCode::InvalidInput);
         assert_eq!(rt_excluded.hint.as_deref(), Some("postgres"));
+    }
+}
+
+#[test]
+fn with_provider_rejects_duplicate_engine_registration() {
+    let dir = tempfile::tempdir().unwrap();
+    let roster = Arc::new(culprit_portable_roster::builtin_roster());
+    let make_reg = || {
+        culprit_workspace::ProviderRegistration::new(
+            engine_ids::POSTGRES,
+            Arc::new(|_, _| panic!("duplicate driver factory must never run")),
+            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+            vec![],
+        )
+        .unwrap()
+    };
+    let dup = Workspace::open_in(dir.path(), roster.clone())
+        .with_provider(engine_ids::POSTGRES, make_reg())
+        .unwrap()
+        .with_provider(engine_ids::POSTGRES, make_reg())
+        .err()
+        .expect("Workspace::with_provider must refuse duplicate registration for the same engine");
+    assert_eq!(dup.code, ErrorCode::InvalidInput);
+
+    #[cfg(feature = "collector")]
+    {
+        let rt_dup = culprit_workspace::collector_service::CollectorRuntime::empty(roster)
+            .with_provider(engine_ids::POSTGRES, make_reg())
+            .unwrap()
+            .with_provider(engine_ids::POSTGRES, make_reg())
+            .err()
+            .expect("CollectorRuntime::with_provider must refuse duplicate registration for the same engine");
+        assert_eq!(rt_dup.code, ErrorCode::InvalidInput);
     }
 }

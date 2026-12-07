@@ -86,6 +86,7 @@ impl Workspace {
         let deadline = Instant::now() + budget.timeout;
         let issued = delivery.issued_qualifications(budget, cancellation).await?;
         budget.max_bytes = budget.max_bytes.checked_sub(issued.bytes_read).ok_or_else(invalid)?;
+        let mut accepted = Vec::new();
         for binding in issued.bindings {
             if !binding.is_active() {
                 continue;
@@ -136,10 +137,14 @@ impl Workspace {
                 .iter()
                 .position(|ordinal| *ordinal == binding.receipt().evidence.row_ordinal)
                 .ok_or_else(invalid)?;
-            let _ = captured.reference(index)?;
-            return Err(invalid());
+            if captured.reference(index)? != binding.receipt().evidence
+                || !registration.verify_candidate(binding.receipt(), captured.source(), &captured.records()[index])?
+            {
+                return Err(invalid());
+            }
+            accepted.push(binding);
         }
-        Ok(Vec::new())
+        Ok(accepted)
     }
 
     pub async fn recipe_qualification_status(
@@ -210,8 +215,20 @@ impl NativeQualificationSource for LiveIssuer<'_> {
         self.workspace.connection_service().require_current_route(&self.route)?;
         let decision =
             (self.issuer)(NativeQualificationEvidence { manifest: evidence.manifest, captured: evidence.captured })?;
-        if matches!(decision, NativeQualificationDecision::Approve(_)) {
-            return Err(invalid());
+        if let NativeQualificationDecision::Approve(receipt) = &decision {
+            let index = evidence
+                .captured
+                .row_ordinals()
+                .iter()
+                .position(|ordinal| *ordinal == receipt.evidence.row_ordinal)
+                .ok_or_else(invalid)?;
+            if !self.registration.verify_candidate(
+                receipt,
+                evidence.captured.source(),
+                &evidence.captured.records()[index],
+            )? {
+                return Err(invalid());
+            }
         }
         Ok(decision)
     }
