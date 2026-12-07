@@ -78,7 +78,7 @@ impl ConnectionDraft {
         let mut honoured: std::collections::BTreeMap<&'static str, Option<String>> = std::collections::BTreeMap::new();
         enum AuthSelectorState {
             Unseen,
-            Single(AuthKind),
+            Single(&'static str, AuthKind),
             Invalid,
         }
         let mut auth_selector = AuthSelectorState::Unseen;
@@ -86,11 +86,11 @@ impl ConnectionDraft {
         for (key, value) in self.options {
             if let Some(slot) = security_slot(&key, profile, security.as_ref()) {
                 if slot == SecuritySlot::Authentication {
-                    match culprit_model::auth_kind::parse_connection_authentication(&value) {
-                        Some(kind) => match &auth_selector {
-                            AuthSelectorState::Unseen => auth_selector = AuthSelectorState::Single(kind),
-                            AuthSelectorState::Single(existing) if *existing == kind => {}
-                            AuthSelectorState::Single(_) | AuthSelectorState::Invalid => {
+                    match parse_auth_selector(profile, &value) {
+                        Some((canonical, kind)) => match &auth_selector {
+                            AuthSelectorState::Unseen => auth_selector = AuthSelectorState::Single(canonical, kind),
+                            AuthSelectorState::Single(existing, _) if *existing == canonical => {}
+                            AuthSelectorState::Single(_, _) | AuthSelectorState::Invalid => {
                                 auth_selector = AuthSelectorState::Invalid;
                                 record_not_imported_option(
                                     &key,
@@ -174,7 +174,7 @@ impl ConnectionDraft {
         }
         let (explicit_auth, auth_selector_invalid) = match auth_selector {
             AuthSelectorState::Unseen => (None, false),
-            AuthSelectorState::Single(kind) => {
+            AuthSelectorState::Single(_, kind) => {
                 self.spec.auth = kind.clone();
                 (Some(kind), false)
             }
@@ -727,11 +727,17 @@ fn matched_mode_option_name<'a>(key: &str, security: &'a culprit_core::Connectio
     }
 }
 
+fn parse_auth_selector(profile: Option<&culprit_core::Profile>, value: &str) -> Option<(&'static str, AuthKind)> {
+    let (canonical, kind) = profile?.parse_connection_auth_selector(value)?;
+    Some((canonical, AuthKind::parse(kind).ok()?))
+}
+
 fn validate_security_value(
     slot: SecuritySlot,
     key: &str,
     option: &str,
     value: &str,
+    profile: Option<&culprit_core::Profile>,
     security: Option<&culprit_core::ConnectionSecuritySpec>,
 ) -> Result<()> {
     match slot {
@@ -760,7 +766,7 @@ fn validate_security_value(
             }
         }
         SecuritySlot::Authentication => {
-            if culprit_model::auth_kind::parse_connection_authentication(value).is_none() {
+            if parse_auth_selector(profile, value).is_none() {
                 return Err(culprit_protocol::connection::invalid_option_value(option));
             }
         }
@@ -772,13 +778,13 @@ fn security_values_agree(
     slot: SecuritySlot,
     existing: &str,
     value: &str,
+    profile: Option<&culprit_core::Profile>,
     security: Option<&culprit_core::ConnectionSecuritySpec>,
 ) -> bool {
     match slot {
-        SecuritySlot::Authentication => {
-            culprit_model::auth_kind::parse_connection_authentication(existing)
-                .is_some_and(|left| culprit_model::auth_kind::parse_connection_authentication(value) == Some(left))
-        }
+        SecuritySlot::Authentication => parse_auth_selector(profile, existing)
+            .zip(parse_auth_selector(profile, value))
+            .is_some_and(|((left_mode, _), (right_mode, _))| left_mode == right_mode),
         SecuritySlot::Hostname => {
             !existing.trim().is_empty() && existing.trim().eq_ignore_ascii_case(value.trim())
         }
@@ -814,9 +820,9 @@ fn validate_and_classify_options(
     for (key, value) in options {
         if let Some(slot) = security_slot(key, profile, security) {
             let option = slot_option_name(slot, security);
-            validate_security_value(slot, key, option, value, security)?;
+            validate_security_value(slot, key, option, value, profile, security)?;
             if let Some(&existing) = seen.get(&slot) {
-                if !security_values_agree(slot, existing, value, security) {
+                if !security_values_agree(slot, existing, value, profile, security) {
                     return Err(Error::invalid(culprit_core::message!(
                         "core.connection_security.conflicting_option",
                         option = option
@@ -877,7 +883,7 @@ fn absorb_option(
     if let Some(slot) = security_slot(key, profile, security) {
         match slot {
             SecuritySlot::Authentication => {
-                if let Some(auth) = culprit_model::auth_kind::parse_connection_authentication(value) {
+                if let Some((_, auth)) = parse_auth_selector(profile, value) {
                     spec.auth = auth;
                 }
             }
@@ -1321,7 +1327,7 @@ mod tests {
         assert_eq!(s.port, Some(1433));
         assert_eq!(s.database.as_deref(), Some("shop"));
         assert_eq!(s.auth, AuthKind::ENTRA);
-        assert_eq!(s.flag("encrypt"), Some(true));
+        assert_eq!(culprit_protocol::connection::resolve_flag_option(&s, &["encrypt"]).unwrap(), Some(true));
     }
 
     #[test]
@@ -1329,8 +1335,11 @@ mod tests {
         let s =
             parse_fixture("mssql://sa:secret@127.0.0.1:14333/shop?encrypt=false&trustServerCertificate=true").unwrap();
         assert_eq!(s.engine, Some(engine_ids::MSSQL));
-        assert_eq!(s.flag("trustServerCertificate"), Some(true));
-        assert_eq!(s.flag("encrypt"), Some(false));
+        assert_eq!(
+            culprit_protocol::connection::resolve_flag_option(&s, &["trustServerCertificate"]).unwrap(),
+            Some(true)
+        );
+        assert_eq!(culprit_protocol::connection::resolve_flag_option(&s, &["encrypt"]).unwrap(), Some(false));
         let j = parse_fixture("jdbc:sqlserver://host:1433;databaseName=app;encrypt=true").unwrap();
         assert_eq!(j.database.as_deref(), Some("app"));
         assert_eq!(j.port, Some(1433));

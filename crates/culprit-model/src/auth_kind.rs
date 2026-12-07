@@ -18,38 +18,6 @@ pub const ENTRA_CLIENT_ID_OPTION: &str = "entra-client-id";
 pub const ENTRA_LOGIN_OPTION: &str = "entra-login";
 pub const ENTRA_CONNECTION_AUTH_OPTION: &str = "authentication";
 
-/// Parse a connection-string `Authentication=...` selector value strictly into its [`AuthKind`].
-/// Empty or unrecognized values return `None` and must be refused rather than defaulting to `PASSWORD`.
-pub fn parse_connection_authentication(value: &str) -> Option<AuthKind> {
-    match value.trim().to_ascii_lowercase().as_str() {
-        "activedirectorydefault"
-        | "active directory default"
-        | "activedirectoryinteractive"
-        | "active directory interactive"
-        | "activedirectorymanagedidentity"
-        | "active directory managed identity"
-        | "activedirectorymsi"
-        | "active directory msi"
-        | "activedirectoryserviceprincipal"
-        | "active directory service principal"
-        | "activedirectoryworkloadidentity"
-        | "active directory workload identity"
-        | "activedirectoryazcli"
-        | "active directory azcli"
-        | "activedirectorydevicecodeflow"
-        | "active directory device code flow"
-        | "activedirectoryintegrated"
-        | "active directory integrated"
-        | "activedirectorypassword"
-        | "active directory password"
-        | "entra"
-        | "entraid"
-        | "entra id" => Some(AuthKind::ENTRA),
-        "sqlpassword" | "sql password" | "password" => Some(AuthKind::PASSWORD),
-        _ => None,
-    }
-}
-
 /// Open, provider-declared database authentication kind (`[a-z0-9]`, single `-` separators, max 64 bytes).
 ///
 /// Built-in kinds are exposed as associated constants; external authentication providers declare
@@ -62,9 +30,11 @@ pub fn parse_connection_authentication(value: &str) -> Option<AuthKind> {
 pub struct AuthKind(Cow<'static, str>);
 
 impl AuthKind {
-    pub const PASSWORD: Self = Self::from_static("password");
+    pub const PASSWORD_ID: &'static str = "password";
+    pub const ENTRA_ID: &'static str = "entra";
+    pub const PASSWORD: Self = Self::from_static(Self::PASSWORD_ID);
     /// Microsoft Entra ID through the Azure CLI's signed-in account. No secret is stored.
-    pub const ENTRA: Self = Self::from_static("entra");
+    pub const ENTRA: Self = Self::from_static(Self::ENTRA_ID);
     /// Amazon RDS IAM database authentication: a short-lived token from the AWS CLI's signed-in account. No secret is stored.
     pub const AWS_IAM: Self = Self::from_static("aws-iam");
     pub const NONE: Self = Self::from_static("none");

@@ -137,6 +137,7 @@ pub(crate) static CONNECTION: ConnectionProfile = ConnectionProfile {
     #[cfg(not(feature = "native-profile"))]
     authentication: None,
     connection_auth_selector: None,
+    connection_auth_selector_values: &[],
     application_intent_option: None,
     entra_allowed_host_suffixes: &[
         ".postgres.database.azure.com",

@@ -1026,6 +1026,7 @@ fn option_map_refuses_undeclared_foreign_and_ignored_driver_keys_across_all_engi
 }
 
 #[test]
+#[cfg(not(target_family = "wasm"))]
 fn describe_and_review_enforce_strict_booleans_raw_modes_and_refuse_empty_options() {
     let roster = culprit_portable_roster::builtin_roster();
 

@@ -112,6 +112,7 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
         custom_auth_kinds: &[],
     }),
     connection_auth_selector: None,
+    connection_auth_selector_values: &[],
     application_intent_option: None,
     entra_allowed_host_suffixes: &[],
     allows_redirect_target: None,

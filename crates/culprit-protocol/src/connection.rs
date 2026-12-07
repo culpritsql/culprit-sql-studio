@@ -139,10 +139,6 @@ impl ConnectionSpec {
     pub fn option_entry(&self, key: &str) -> Option<(&str, &str)> {
         self.options.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)).map(|(k, v)| (k.as_str(), v.as_str()))
     }
-
-    pub fn flag(&self, key: &str) -> Option<bool> {
-        resolve_flag_option(self, &[key]).ok().flatten()
-    }
 }
 
 impl ConnectionSpec {

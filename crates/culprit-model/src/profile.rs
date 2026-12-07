@@ -82,6 +82,9 @@ pub struct ConnectionProfile {
     /// Connection-string authentication selector option declared by this engine (for example, ADO.NET `Authentication`),
     /// if this engine supports selecting authentication via a connection-string property.
     pub connection_auth_selector: Option<&'static str>,
+    /// Supported connection-string authentication selector values declared by this engine as
+    /// `(accepted_spelling, canonical_mechanism_id, auth_kind_slug)` tuples.
+    pub connection_auth_selector_values: &'static [(&'static str, &'static str, &'static str)],
     /// Canonical connection option key for application read-intent routing, if this engine declares one.
     pub application_intent_option: Option<&'static str>,
     pub entra_allowed_host_suffixes: &'static [&'static str],
@@ -774,6 +777,17 @@ impl Profile {
     /// Whether this engine declares the given connection-string authentication selector option.
     pub fn accepts_entra_selector(&self, key: &str) -> bool {
         self.connection.connection_auth_selector.is_some_and(|opt| key.eq_ignore_ascii_case(opt))
+    }
+
+    /// Parse a connection-string authentication selector value declared by this engine into
+    /// `(canonical_mechanism_id, auth_kind_slug)`. Empty or unsupported values return `None`.
+    pub fn parse_connection_auth_selector(&self, value: &str) -> Option<(&'static str, &'static str)> {
+        let trimmed = value.trim();
+        self.connection
+            .connection_auth_selector_values
+            .iter()
+            .find(|(spelling, _, _)| spelling.eq_ignore_ascii_case(trimmed))
+            .map(|(_, canonical, kind)| (*canonical, *kind))
     }
 
     /// Canonical application-intent connection option declared by this engine, if any.
