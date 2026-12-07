@@ -1013,26 +1013,24 @@ impl AdviceSqlBuilder {
         self
     }
 
-    /// Push a dot-qualified schema-object reference (e.g. `schema.table`), skipping empty leading parts.
+    /// Push a dot-qualified schema-object reference (e.g. `schema.table`), allowing only a single absent
+    /// leading optional qualifier (`&["", "table"]`) and preserving any other empty component for refusal.
     pub fn qualified_object(
         &mut self,
         components: &[&str],
         syntax: &AdviceSyntax,
         quote: AdviceIdentifierQuote,
     ) -> &mut Self {
-        let mut count = 0usize;
-        for &component in components {
-            if component.is_empty() {
-                continue;
-            }
-            if count > 0 {
+        let effective = if components.len() == 2 && components[0].is_empty() { &components[1..] } else { components };
+        if effective.is_empty() {
+            self.parts.push(AdvicePart::schema_object(String::new(), quote));
+            return self;
+        }
+        for (idx, &component) in effective.iter().enumerate() {
+            if idx > 0 {
                 self.fragment(syntax.dot);
             }
             self.parts.push(AdvicePart::schema_object(component, quote));
-            count += 1;
-        }
-        if count == 0 {
-            self.parts.push(AdvicePart::schema_object(String::new(), quote));
         }
         self
     }
@@ -1058,9 +1056,12 @@ impl AdviceSqlBuilder {
     }
 
     /// Push a dot-qualified relation reference obeying N1/N2/N3 grammar rules:
+    /// - Only a single absent optional qualifier (`&["", "table"]`) is treated as unqualified; every other
+    ///   component list is classified by original position so an empty interior/trailing component can never
+    ///   shift a database qualifier into a schema slot and fails closed on render/redact.
     /// - 3+ components: leading components before the last two are database/server qualifiers (`SensitiveKind::DatabaseName`).
     /// - 2 components on grammars with `two_part_relation_leads_with_database`: the leading component is
-    ///   `SensitiveKind::DatabaseName` unless it appears in `redact_two_part_builtin_qualifiers` (e.g. SQLite `main`/`temp`).
+    ///   `SensitiveKind::DatabaseName` unless it appears in `redact_two_part_builtin_qualifiers`.
     /// - All schema-object components (schema, table, index) use `SchemaObject`.
     pub fn qualified_relation(
         &mut self,
@@ -1069,13 +1070,13 @@ impl AdviceSqlBuilder {
         grammar: &GrammarProfile,
         quote: AdviceIdentifierQuote,
     ) -> &mut Self {
-        let non_empty: Vec<&str> = components.iter().copied().filter(|c| !c.is_empty()).collect();
-        if non_empty.is_empty() {
+        let effective = if components.len() == 2 && components[0].is_empty() { &components[1..] } else { components };
+        if effective.is_empty() {
             self.parts.push(AdvicePart::schema_object(String::new(), quote));
             return self;
         }
-        let len = non_empty.len();
-        for (idx, &component) in non_empty.iter().enumerate() {
+        let len = effective.len();
+        for (idx, &component) in effective.iter().enumerate() {
             if idx > 0 {
                 self.fragment(syntax.dot);
             }

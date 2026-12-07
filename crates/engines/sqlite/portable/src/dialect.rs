@@ -84,8 +84,8 @@ impl Dialect for Sqlite {
                 table
             }
             AdviceRelation::Parts(parts) => {
-                let non_empty: Vec<&str> = parts.iter().copied().filter(|p| !p.is_empty()).collect();
-                match non_empty.split_last() {
+                let effective = if parts.len() == 2 && parts[0].is_empty() { &parts[1..] } else { parts };
+                match effective.split_last() {
                     Some((&table, prefix)) if !prefix.is_empty() => {
                         let mut index_parts = prefix.to_vec();
                         index_parts.push(index.name);
