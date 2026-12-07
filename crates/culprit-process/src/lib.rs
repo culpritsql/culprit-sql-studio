@@ -449,11 +449,13 @@ impl CommandRunner for ProgramRunner {
 #[cfg(test)]
 mod tests {
     use super::{
-        BASE_ENV, Command, MAX_OUTPUT, MAX_STDERR, OwnedChild, ProgramRunner, command, command_with_env_sets,
-        forward_validated_proxy_env_from, read_bounded, run_output, run_output_within, validate_proxy_url,
+        BASE_ENV, Command, MAX_OUTPUT, MAX_STDERR, OwnedChild, ProgramRunner, absolute_search_paths, command,
+        command_with_env_sets, forward_validated_proxy_env_from, read_bounded, resolve_executable, run_output,
+        run_output_within, validate_proxy_url,
     };
     use culprit_auth::CommandRunner;
     use culprit_model::ErrorCode;
+    use std::path::PathBuf;
     use std::process::Stdio;
     use std::time::Duration;
 
@@ -676,6 +678,36 @@ mod tests {
                 .unwrap_err();
             assert_eq!(err.code, ErrorCode::InvalidInput);
             assert!(!serde_json::to_string(&err).unwrap().contains("canary"));
+        }
+    }
+
+    #[test]
+    fn base_env_excludes_no_proxy_and_proxy_validation_rejects_paths_queries_and_bad_hosts() {
+        for var in ["NO_PROXY", "no_proxy", "ALL_PROXY", "all_proxy"] {
+            assert!(!BASE_ENV.contains(&var), "BASE_ENV must not blindly forward {var}");
+        }
+        assert_eq!(validate_proxy_url("socks5h://proxy.internal:1080/").unwrap(), "socks5h://proxy.internal:1080/");
+        for bad in [
+            "socks5h://proxy.internal:1080/path",
+            "http://proxy.example.test:8080/secret?k=canary",
+            "http://proxy.example.test:8080?q=canary",
+            "http://proxy.example.test:8080#canary",
+            "http://.:8080",
+            "http://..:8080",
+            "http://-bad.example.test:8080",
+            "http://bad-.example.test:8080",
+            "http://a..b.example.test:8080",
+            "http://.proxy.example.test:8080",
+            "http://proxy.example.test.:8080",
+            "http://proxy.example.test:+8080",
+            "http://999.999.999.999:8080",
+            "http://proxy%2f.example.test:8080",
+        ] {
+            let err = validate_proxy_url(bad).unwrap_err();
+            assert_eq!(err.code, ErrorCode::InvalidInput, "expected rejection for {bad}");
+            let serialized = serde_json::to_string(&err).unwrap();
+            assert!(!serialized.contains("canary"), "error leaked canary for {bad}: {serialized}");
+            assert!(!serialized.contains(bad), "error echoed proxy URL for {bad}: {serialized}");
         }
     }
 

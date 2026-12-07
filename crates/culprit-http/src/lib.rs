@@ -114,6 +114,11 @@ impl HttpClientOptions {
 
     /// Build a `ureq::Agent` enforcing verified TLS and all configured limits.
     pub fn build(&self) -> ureq::Agent {
+        self.build_with_env(|name| std::env::var_os(name))
+    }
+
+    /// Build a `ureq::Agent` using an explicit environment reader for ambient proxy resolution.
+    pub fn build_with_env(&self, _env: impl Fn(&str) -> Option<std::ffi::OsString>) -> ureq::Agent {
         // Non-HTTPS-only agents never follow redirects, and HTTPS-only agents reject any non-HTTPS redirect hop.
         let effective_max_redirects = if self.https_only { self.max_redirects.min(MAX_REDIRECTS) } else { 0 };
         let mut builder = ureq::Agent::config_builder()
@@ -192,34 +197,35 @@ mod tests {
 
     const TEST_CA_PEM: &[u8] = b"\
 -----BEGIN CERTIFICATE-----\n\
-MIIBeTCCASCgAwIBAgIUK691SXhkQs4do4Vb7tMLpVAO+/UwCgYIKoZIzj0EAwIw\n\
-GjEYMBYGA1UEAwwPY3VscHJpdC10ZXN0LWNhMCAXDTIwMDEwMTAwMDAwMFoYDzIx\n\
-MjUwMTAxMDAwMDAwWjAaMRgwFgYDVQQDDA9jdWxwcml0LXRlc3QtY2EwWTATBgcq\n\
-hkjOPQIBBggqhkjOPQMBBwNCAAQkop94mh03+Hl0xZLiKOd2j7nTrUITi1vryirP\n\
-1TII5AkfTYIufPKP5n+QGZPieQ0OLMdizy+DSjtdUi/Nu33lo0IwQDAdBgNVHQ4E\n\
-FgQUENHzsPbx07b0j1EiNh1W5qobUpgwDwYDVR0TAQH/BAUwAwEB/zAOBgNVHQ8B\n\
-Af8EBAMCAgQwCgYIKoZIzj0EAwIDRwAwRAIgCHfw6pAB11393Ag6xqzIH//6yzYe\n\
-UpbnVDim/i0cUNQCIDskj61OF6lj9CnNwccKNgm5rRlCaecBUhJw6DvRcXjO\n\
+MIIBaDCCAQ6gAwIBAgICEAAwCgYIKoZIzj0EAwIwGjEYMBYGA1UEAwwPY3VscHJp\n\
+dC10ZXN0LWNhMCAXDTIwMDEwMTAwMDAwMFoYDzIxMjUwMTAxMDAwMDAwWjAaMRgw\n\
+FgYDVQQDDA9jdWxwcml0LXRlc3QtY2EwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNC\n\
+AAQmn8h8Jj8LWAv8SuBE735PiGR9HLVN83ylSNC4g4nlb4swNLukdmkPtWlQcg6w\n\
+j17pjY+hJTmsfEvqyOTx/n4Go0IwQDAdBgNVHQ4EFgQUtK8DtFu1CZhQzeWMrPjn\n\
+ofI4dAwwDwYDVR0TAQH/BAUwAwEB/zAOBgNVHQ8BAf8EBAMCAQYwCgYIKoZIzj0E\n\
+AwIDSAAwRQIgJ+6yRXX6i8lZMssdgvPNs6Pd5/Pn1FQqIcmOGC+RUbICIQDk1eF5\n\
++s8vornG/opsLe9xvemWAV1IBMt+ikAhcw/dgg==\n\
 -----END CERTIFICATE-----\n";
 
     const TEST_LEAF_PEM: &[u8] = b"\
 -----BEGIN CERTIFICATE-----\n\
-MIIBljCCATugAwIBAgIURA5Dj01jIrcljjfcp2DHxJ7GzcQwCgYIKoZIzj0EAwIw\n\
-GjEYMBYGA1UEAwwPY3VscHJpdC10ZXN0LWNhMCAXDTIwMDEwMTAwMDAwMFoYDzIx\n\
-MjUwMTAxMDAwMDAwWjAUMRIwEAYDVQQDDAlsb2NhbGhvc3QwWTATBgcqhkjOPQIB\n\
-BggqhkjOPQMBBwNCAATkTk6mlTV7LkRldJtko6mGnMQU8x4UDwPFwb6bqP+iEe48\n\
-2x/N44b0aC1+Fm6y5OuCmTJGleSL9pxh9QDCfYvho2MwYTAMBgNVHRMBAf8EAjAA\n\
-MA4GA1UdDwEB/wQEAwIHgDATBgNVHSUEDDAKBggrBgEFBQcDATAaBgNVHREEEzAR\n\
-gglsb2NhbGhvc3SHBH8AAAGHEAAAAAAAAAAAAAAAAAAAAAEwCgYIKoZIzj0EAwID\n\
-SQAwRgIhAMwDkjxt9gYqUelgWVD35ifucGKdUY3eblUWioGfWuTkAiEA+Ngr1DE8\n\
-ixAWVduLc5U4XNk5LoABzxwSgkE7vmvRGYk=\n\
+MIIBxTCCAWugAwIBAgICEAEwCgYIKoZIzj0EAwIwGjEYMBYGA1UEAwwPY3VscHJp\n\
+dC10ZXN0LWNhMCAXDTIwMDEwMTAwMDAwMFoYDzIxMjUwMTAxMDAwMDAwWjAUMRIw\n\
+EAYDVQQDDAlsb2NhbGhvc3QwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAASTZbbI\n\
+lBbwwtvL2WLV38Vz01awCMpm99E8LL7J0MCWUcszy2Or5E9pww6BwPYwDt24hxz1\n\
+7S/c6kcZ+vjpJ2jko4GkMIGhMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeA\n\
+MBMGA1UdJQQMMAoGCCsGAQUFBwMBMCwGA1UdEQQlMCOCCWxvY2FsaG9zdIcEfwAA\n\
+AYcQAAAAAAAAAAAAAAAAAAAAATAdBgNVHQ4EFgQUi1YNj1rjzpaz6AHVyIo4OQRU\n\
+82gwHwYDVR0jBBgwFoAUtK8DtFu1CZhQzeWMrPjnofI4dAwwCgYIKoZIzj0EAwID\n\
+SAAwRQIgSKx8d5DFcZj7BHXsNSsP1oK02F2VPRBwkd/s3VyP87YCIQDQ/E1+hR82\n\
+uB4X0/uJI3LSAiyVMhXA++OKUn6l9pCY4g==\n\
 -----END CERTIFICATE-----\n";
 
     const TEST_KEY_PEM: &[u8] = b"\
 -----BEGIN PRIVATE KEY-----\n\
-MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgqQsN1teu3lSej+Zh\n\
-iohcEP2UXmxRxw+oWr1HfUkAfo2hRANCAATkTk6mlTV7LkRldJtko6mGnMQU8x4U\n\
-DwPFwb6bqP+iEe482x/N44b0aC1+Fm6y5OuCmTJGleSL9pxh9QDCfYvh\n\
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgtbM+UC2rjjmIKEB+\n\
+0rTXbCIK+C7OmEeoh5OkKAp5HMWhRANCAASTZbbIlBbwwtvL2WLV38Vz01awCMpm\n\
+99E8LL7J0MCWUcszy2Or5E9pww6BwPYwDt24hxz17S/c6kcZ+vjpJ2jk\n\
 -----END PRIVATE KEY-----\n";
 
     fn test_root_certs() -> Arc<Vec<Certificate<'static>>> {
@@ -302,6 +308,134 @@ DwPFwb6bqP+iEe482x/N44b0aC1+Fm6y5OuCmTJGleSL9pxh9QDCfYvh\n\
         assert!(origin_request.to_ascii_lowercase().contains("authorization: bearer canary-redirect-token"));
         assert!(!target_request.to_ascii_lowercase().contains("authorization:"));
         assert!(!target_request.contains("canary-redirect-token"));
+    }
+
+    #[test]
+    fn cross_origin_redirect_strips_authorization_cookie_and_proxy_authorization() {
+        let target_listener = TcpListener::bind("localhost:0").unwrap();
+        let target_port = target_listener.local_addr().unwrap().port();
+        let target_handle = spawn_tls_once(
+            target_listener,
+            "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".into(),
+        );
+
+        let origin_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin_port = origin_listener.local_addr().unwrap().port();
+        let origin_handle = spawn_tls_once(
+            origin_listener,
+            format!(
+                "HTTP/1.1 302 Found\r\nLocation: https://localhost:{target_port}/target\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            ),
+        );
+
+        let agent =
+            HttpClientOptions::direct(Duration::from_secs(5)).root_certs(test_root_certs()).max_redirects(3).build();
+
+        let response = agent
+            .get(&format!("https://127.0.0.1:{origin_port}/start"))
+            .header("Authorization", "Bearer canary-auth-token")
+            .header("Cookie", "session=canary-session-cookie")
+            .header("Proxy-Authorization", "Basic canary-proxy-creds")
+            .call()
+            .unwrap();
+        assert_eq!(response.status().as_u16(), 200);
+
+        let origin_request = origin_handle.join().unwrap().unwrap();
+        let target_request = target_handle.join().unwrap().unwrap();
+        let origin_lower = origin_request.to_ascii_lowercase();
+        let target_lower = target_request.to_ascii_lowercase();
+        assert!(origin_lower.contains("authorization: bearer canary-auth-token"));
+        assert!(origin_lower.contains("cookie: session=canary-session-cookie"));
+        assert!(origin_lower.contains("proxy-authorization: basic canary-proxy-creds"));
+
+        assert!(!target_lower.contains("authorization:"), "target leaked Authorization: {target_request}");
+        assert!(!target_lower.contains("cookie:"), "target leaked Cookie: {target_request}");
+        assert!(!target_lower.contains("proxy-authorization:"), "target leaked Proxy-Authorization: {target_request}");
+        for canary in ["canary-auth-token", "canary-session-cookie", "canary-proxy-creds"] {
+            assert!(!target_request.contains(canary), "target leaked {canary}");
+        }
+    }
+
+    #[test]
+    fn ambient_proxy_rejects_credentialed_and_malformed_urls_without_connecting_direct() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        listener.set_nonblocking(true).unwrap();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_clone = hits.clone();
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop_clone = stop.clone();
+        let config = test_server_config();
+        let server = std::thread::spawn(move || {
+            while !stop_clone.load(Ordering::Relaxed) {
+                if let Ok((mut tcp, _)) = listener.accept() {
+                    hits_clone.fetch_add(1, Ordering::Relaxed);
+                    let _ = tcp.set_read_timeout(Some(Duration::from_secs(2)));
+                    let _ = tcp.set_write_timeout(Some(Duration::from_secs(2)));
+                    if let Ok(mut conn) = rustls::ServerConnection::new(config.clone()) {
+                        let mut tls = rustls::Stream::new(&mut conn, &mut tcp);
+                        let _ = read_http_head(&mut tls);
+                        let _ = tls.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nleak");
+                        let _ = tls.flush();
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+
+        for bad in [
+            "http://alice:canary-proxy-pass@proxy.invalid:8080",
+            "https://canary-token@proxy.invalid:8443",
+            "http://proxy.invalid:8080/path",
+            "http://proxy.invalid:8080?q=canary",
+            "http://proxy.invalid:8080#canary",
+            "http://-bad.invalid:8080",
+            "http://..:8080",
+            "http://proxy.invalid:0",
+            "ftp://proxy.invalid:21",
+        ] {
+            let agent = HttpClientOptions::direct(Duration::from_secs(5))
+                .root_certs(test_root_certs())
+                .proxy(ProxyPolicy::Ambient)
+                .build_with_env(|name| (name == "HTTPS_PROXY").then(|| bad.into()));
+            let err = agent.get(&format!("https://127.0.0.1:{port}/check")).call().unwrap_err();
+            assert!(matches!(err, ureq::Error::InvalidProxyUrl), "bad={bad} got {err:?}");
+            assert!(!err.to_string().contains("canary"), "error echoed secret for {bad}: {err}");
+        }
+
+        for bad_no_proxy in ["localhost\r\nX-Inject: canary", "http://user:canary@proxy.invalid:8080"] {
+            let agent = HttpClientOptions::direct(Duration::from_secs(5))
+                .root_certs(test_root_certs())
+                .proxy(ProxyPolicy::Ambient)
+                .build_with_env(|name| match name {
+                    "HTTPS_PROXY" => Some("https://proxy.example.test:8443".into()),
+                    "NO_PROXY" => Some(bad_no_proxy.into()),
+                    _ => None,
+                });
+            let err = agent.get(&format!("https://127.0.0.1:{port}/check")).call().unwrap_err();
+            assert!(matches!(err, ureq::Error::InvalidProxyUrl), "bad_no_proxy={bad_no_proxy} got {err:?}");
+            assert!(!err.to_string().contains("canary"));
+        }
+
+        assert_eq!(hits.load(Ordering::Relaxed), 0, "invalid ambient proxy must fail closed without connecting direct");
+
+        let valid_agent =
+            HttpClientOptions::direct(Duration::from_secs(5)).proxy(ProxyPolicy::Ambient).build_with_env(|name| {
+                match name {
+                    "HTTPS_PROXY" => Some("https://proxy.example.test:8443/".into()),
+                    "NO_PROXY" => Some("localhost,127.0.0.1".into()),
+                    _ => None,
+                }
+            });
+        let proxy = valid_agent.config().proxy().expect("valid credential-free ambient proxy should configure");
+        assert_eq!(proxy.host(), "proxy.example.test");
+        assert_eq!(proxy.port(), 8443);
+        assert!(proxy.username().is_none());
+        assert!(proxy.password().is_none());
+        assert!(proxy.is_no_proxy(&"https://127.0.0.1/check".parse().unwrap()));
+
+        stop.store(true, Ordering::Relaxed);
+        let _ = server.join();
     }
 
     #[test]

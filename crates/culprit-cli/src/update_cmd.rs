@@ -201,6 +201,19 @@ fn rate_limited(response: &ureq::http::Response<ureq::Body>) -> bool {
         || (status == 403 && response.headers().get("x-ratelimit-remaining").and_then(|v| v.to_str().ok()) == Some("0"))
 }
 
+fn map_check_error(error: &ureq::Error) -> Error {
+    offline(t!("cli.update.check_failed", why = error.to_string()))
+}
+
+fn map_read_error(error: &ureq::Error) -> Error {
+    Error::new(ErrorCode::ConnectionFailed, t!("cli.update.read_failed", why = error.to_string()))
+}
+
+fn map_download_error(name: &str, error: &ureq::Error, with_offline_hint: bool) -> Error {
+    let message = t!("cli.update.download_failed", name = name, why = error.to_string());
+    if with_offline_hint { offline(message) } else { Error::new(ErrorCode::ConnectionFailed, message) }
+}
+
 /// The latest published release's tag. Drafts and pre-releases are not "latest" on GitHub.
 fn latest_tag(agent: &ureq::Agent) -> Result<String> {
     let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
@@ -212,7 +225,7 @@ fn latest_tag(agent: &ureq::Agent) -> Result<String> {
     {
         request = request.header("Authorization", &format!("Bearer {}", token.trim()));
     }
-    let mut response = request.call().map_err(|e| offline(t!("cli.update.check_failed", why = e.to_string())))?;
+    let mut response = request.call().map_err(|e| map_check_error(&e))?;
     if rate_limited(&response) {
         return Err(Error::new(ErrorCode::ConnectionFailed, t!("cli.update.rate_limited"))
             .with_hint(t!("cli.update.rate_limited_hint")));
@@ -228,10 +241,7 @@ fn latest_tag(agent: &ureq::Agent) -> Result<String> {
             t!("cli.update.status_latest", status = status.to_string()),
         ));
     }
-    let text = response
-        .body_mut()
-        .read_to_string()
-        .map_err(|e| Error::new(ErrorCode::ConnectionFailed, t!("cli.update.read_failed", why = e.to_string())))?;
+    let text = response.body_mut().read_to_string().map_err(|e| map_read_error(&e))?;
     let body: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
     body.get("tag_name")
         .and_then(Value::as_str)
@@ -242,10 +252,7 @@ fn latest_tag(agent: &ureq::Agent) -> Result<String> {
 fn download(agent: &ureq::Agent, tag: &str, name: &str) -> Result<Vec<u8>> {
     // By tag, never /latest/download: a release published between two downloads can't mix versions.
     let url = format!("https://github.com/{REPO}/releases/download/{tag}/{name}");
-    let mut response = agent
-        .get(&url)
-        .call()
-        .map_err(|e| offline(t!("cli.update.download_failed", name = name, why = e.to_string())))?;
+    let mut response = agent.get(&url).call().map_err(|e| map_download_error(name, &e, true))?;
     match response.status().as_u16() {
         200 => {}
         404 => {
@@ -264,9 +271,7 @@ fn download(agent: &ureq::Agent, tag: &str, name: &str) -> Result<Vec<u8>> {
         CHECKSUMS => MAX_CHECKSUM_BYTES,
         _ => MAX_DOWNLOAD,
     };
-    response.body_mut().with_config().limit(limit).read_to_vec().map_err(|e| {
-        Error::new(ErrorCode::ConnectionFailed, t!("cli.update.download_failed", name = name, why = e.to_string()))
-    })
+    response.body_mut().with_config().limit(limit).read_to_vec().map_err(|e| map_download_error(name, &e, false))
 }
 
 /// Where this binary lives, and a refusal when a package manager owns it: replacing its file would leave the
@@ -614,5 +619,25 @@ mod tests {
         assert_eq!(downloads.config().max_redirects(), 5);
         assert!(downloads.config().https_only());
         assert_eq!(downloads.config().redirect_auth_headers(), ureq::config::RedirectAuthHeaders::Never);
+    }
+
+    #[test]
+    fn update_http_errors_never_leak_raw_transport_details_or_urls() {
+        let samples = [
+            ureq::Error::Io(io::Error::other("canary-raw-os-socket-detail")),
+            ureq::Error::BadUri("https://user:canary-uri-secret@evil.invalid/token".into()),
+            ureq::Error::RequireHttpsOnly("http://canary-downgrade.invalid/secret".into()),
+        ];
+        for sample in &samples {
+            for err in [
+                map_check_error(sample),
+                map_read_error(sample),
+                map_download_error(ASSET, sample, true),
+                map_download_error(ASSET, sample, false),
+            ] {
+                let serialized = serde_json::to_string(&err).unwrap();
+                assert!(!serialized.contains("canary"), "update error leaked raw transport detail: {serialized}");
+            }
+        }
     }
 }
