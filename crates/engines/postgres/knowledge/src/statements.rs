@@ -2,7 +2,7 @@
 pub mod recorded;
 pub mod workload;
 
-use crate::family::{CULPRIT_TAG, QuotedRelation, iso_micros, iso_seconds, quote_ident_for, statements as family};
+use crate::family::{CULPRIT_TAG, QuotedRelation, iso_micros, iso_seconds, statements as family};
 use crate::instance::{Metadata, StatementCatalog};
 use crate::row_helpers::{integer, invalid, number as opt_number, opt_text, text};
 use crate::scan::pressure::statements_io_column;
@@ -384,7 +384,7 @@ pub fn query(
         }
     }
     let database_oid = meta.database_oid;
-    let function = format!("{}.pg_stat_statements", quote_ident_for(profile, &catalog.schema));
+    let function = QuotedRelation::qualified(profile, &catalog.schema, "pg_stat_statements");
     Ok(family::point_sql(&function, database_oid, None, definitions, &columns, limit))
 }
 
@@ -495,9 +495,39 @@ pub fn definition(row: &impl NativeRow, meta: &Metadata) -> Result<(NativeQueryI
     Ok((identity, native))
 }
 
+/// A PostgreSQL `pg_stat_statements` aggregation subquery constructed solely from a [`QuotedRelation`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StatementsBase(String);
+
+impl StatementsBase {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for StatementsBase {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl AsRef<str> for StatementsBase {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::ops::Deref for StatementsBase {
+    type Target = str;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
 /// Every selected row remains one native userid/dbid/queryid/top-level entry and counter lifetime.
 /// Query text is still the native representative for that entry, never another role's preferred text.
-pub fn aggregated_base(relation: &str, c: &Layout) -> String {
+pub fn aggregated_base(relation: &QuotedRelation, c: &Layout) -> StatementsBase {
     let toplevel = if c.toplevel { " AND toplevel" } else { "" };
     let extrema = |aggregate: &str, column: &str| {
         let value = format!("{aggregate}({column})");
@@ -507,7 +537,7 @@ pub fn aggregated_base(relation: &str, c: &Layout) -> String {
             value
         }
     };
-    format!(
+    StatementsBase(format!(
         "SELECT {identity}, (array_agg(query ORDER BY {total} DESC))[1] AS query, sum(calls) AS calls,
                 sum({total}) AS total_ms, sum({total}) / nullif(sum(calls), 0)::float8 AS mean_ms,
                 {maximum} AS max_ms, {minimum} AS min_ms,
@@ -536,7 +566,7 @@ pub fn aggregated_base(relation: &str, c: &Layout) -> String {
         } else {
             ""
         },
-    )
+    ))
 }
 
 /// Shared by the workload and its later optional costs read, so neither can regroup another role/reset into it.
@@ -573,17 +603,17 @@ pub fn scan_identity_group(layout: &Layout) -> String {
     keys.join(", ")
 }
 
-pub fn statements_base(relation: &QuotedRelation, version_num: u32, parallel_workers: bool) -> String {
+pub fn statements_base(relation: &QuotedRelation, version_num: u32, parallel_workers: bool) -> StatementsBase {
     let mut layout = Layout::for_version(version_num);
     layout.parallel_workers = parallel_workers;
-    aggregated_base(relation.as_str(), &layout)
+    aggregated_base(relation, &layout)
 }
 
-pub fn statements_base_legacy(relation: &QuotedRelation) -> String {
-    aggregated_base(relation.as_str(), &Layout::legacy())
+pub fn statements_base_legacy(relation: &QuotedRelation) -> StatementsBase {
+    aggregated_base(relation, &Layout::legacy())
 }
 
-fn ranked_sql(base: &str, requested: u32) -> String {
+fn ranked_sql(base: &StatementsBase, requested: u32) -> String {
     let n = requested.max(1) as f64;
     let by_time = (n * 0.6).ceil() as u32;
     let by_other = (n * 0.2).ceil() as u32;
@@ -601,7 +631,11 @@ fn ranked_sql(base: &str, requested: u32) -> String {
 }
 
 /// The driver retains the existing hard wire cap while this read owns the ranked population.
-pub async fn acquire_ranked<R, F>(base: &str, requested: u32, query: impl FnOnce(String, usize) -> F) -> Result<Vec<R>>
+pub async fn acquire_ranked<R, F>(
+    base: &StatementsBase,
+    requested: u32,
+    query: impl FnOnce(String, usize) -> F,
+) -> Result<Vec<R>>
 where
     R: NativeRow,
     F: std::future::Future<Output = Result<Vec<R>>>,

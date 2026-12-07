@@ -261,10 +261,9 @@ pub fn statements_access_sql(relation: &QuotedRelation) -> String {
     format!("SELECT 1 FROM {relation} LIMIT 1")
 }
 
-pub fn statements_info_reset_sql(schema: &str, version_num: u32, profile: &Profile) -> Option<String> {
-    (version_num >= MIN_STATEMENTS_INFO_VERSION).then(|| {
-        format!("SELECT {} AS reset FROM {}", iso_seconds("stats_reset"), statements_info_relation(schema, profile))
-    })
+pub fn statements_info_reset_sql(info_relation: &QuotedRelation, version_num: u32) -> Option<String> {
+    (version_num >= MIN_STATEMENTS_INFO_VERSION)
+        .then(|| format!("SELECT {} AS reset FROM {info_relation}", iso_seconds("stats_reset")))
 }
 
 pub fn classify_statement_access_failure(sql_state: Option<&str>, message: String) -> StatementsAccess {

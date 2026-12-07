@@ -39,7 +39,7 @@ async fn statements_access(
         return statement_access_failure(e);
     }
     let mut info = None;
-    if let Some(sql) = culprit_postgres_knowledge::probe::statements_info_reset_sql(schema, version_num, profile)
+    if let Some(sql) = culprit_postgres_knowledge::probe::statements_info_reset_sql(&info_relation, version_num)
         && let Ok(Some(row)) = query_one(client, &sql).await
     {
         info = row
