@@ -280,11 +280,13 @@ fn build_routed_config(config: &Config, host: &str, port: u16, policy: RedirectP
         policy.read_only_intent,
     ) {
         culprit_mssql_portable::redirect::RedirectDecision::Allowed => {
+            let normalized = culprit_mssql_portable::redirect::normalize_redirect_target_host(host)
+                .ok_or_else(redirect_invalid_target)?;
             let mut routed = config.clone();
-            routed.host(host);
+            routed.host(normalized);
             routed.port(port);
             if policy.explicit_hostname_in_cert {
-                routed.hostname_in_certificate(host);
+                routed.hostname_in_certificate(normalized);
             }
             Ok(routed)
         }

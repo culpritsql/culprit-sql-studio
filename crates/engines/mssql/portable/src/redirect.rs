@@ -64,31 +64,84 @@ pub fn matched_cloud_suffix(host: &str) -> Option<&'static str> {
     })
 }
 
-fn valid_redirect_target_host(host: &str) -> bool {
-    if host.is_empty() || host.len() > 253 || host.chars().any(|c| c.is_control() || c.is_whitespace()) {
-        return false;
-    }
-    if let Some(bracketed) = host.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')) {
-        return bracketed.parse::<Ipv6Addr>().is_ok();
-    }
-    if host.parse::<IpAddr>().is_ok() {
-        return true;
-    }
+fn is_forbidden_v4(v4: std::net::Ipv4Addr) -> bool {
+    v4.is_loopback() || v4.is_link_local() || v4.is_unspecified()
+}
+
+fn is_non_canonical_numeric_ip(host: &str) -> bool {
     let bare = host.strip_suffix('.').unwrap_or(host);
     !bare.is_empty()
-        && !bare.ends_with('.')
-        && !bare.starts_with('.')
         && bare.split('.').all(|label| {
             !label.is_empty()
-                && !label.starts_with('-')
-                && label.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+                && (label.bytes().all(|b| b.is_ascii_digit())
+                    || label
+                        .strip_prefix("0x")
+                        .or_else(|| label.strip_prefix("0X"))
+                        .is_some_and(|hex| !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit())))
         })
+}
+
+fn is_forbidden_redirect_host(normalized: &str) -> bool {
+    if let Ok(ip) = normalized.parse::<IpAddr>() {
+        return match ip {
+            IpAddr::V4(v4) => is_forbidden_v4(v4),
+            IpAddr::V6(v6) => {
+                v6.is_loopback()
+                    || v6.is_unspecified()
+                    || (v6.segments()[0] & 0xffc0) == 0xfe80
+                    || v6.to_ipv4_mapped().is_some_and(is_forbidden_v4)
+                    || v6.to_ipv4().is_some_and(is_forbidden_v4)
+            }
+        };
+    }
+    if is_non_canonical_numeric_ip(normalized) {
+        return true;
+    }
+    let lower = normalized.to_ascii_lowercase();
+    lower == "localhost" || lower.ends_with(".localhost")
+}
+
+/// Normalize a SQL Server redirect target host once: reject empty/oversized/control/whitespace/trailing-dot
+/// spellings, strip a single balanced `[...]` around a valid IPv6 literal, and reject forbidden redirect
+/// addresses (loopback, link-local, unspecified, IPv4-mapped/compatible IPv6, non-canonical numeric IPv4,
+/// `localhost`, `*.localhost`).
+pub fn normalize_redirect_target_host(host: &str) -> Option<&str> {
+    if host.is_empty() || host.len() > 253 || host.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return None;
+    }
+    if host.ends_with('.') || host.starts_with('.') {
+        return None;
+    }
+    let normalized = if let Some(bracketed) = host.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')) {
+        if bracketed.parse::<Ipv6Addr>().is_err() {
+            return None;
+        }
+        bracketed
+    } else if host.contains(['[', ']']) {
+        return None;
+    } else if host.parse::<IpAddr>().is_ok() {
+        host
+    } else if host.split('.').all(|label| {
+        !label.is_empty()
+            && !label.starts_with('-')
+            && label.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+    }) {
+        host
+    } else {
+        return None;
+    };
+    if is_forbidden_redirect_host(normalized) {
+        return None;
+    }
+    Some(normalized)
 }
 
 /// Evaluate whether a SQL Server redirect from `origin_host` to `(target_host, target_port)` is admitted.
 ///
 /// Rule:
-/// - `target_port` must be non-zero and `target_host` syntactically valid.
+/// - `target_port` must be non-zero and `target_host` syntactically valid, non-trailing-dot, and not a forbidden
+///   redirect address (loopback, link-local, unspecified, IPv4-mapped/compatible IPv6, non-canonical numeric IPv4,
+///   `localhost`, `*.localhost`).
 /// - When `origin_host` matches a declared cloud suffix, `target_host` must match the exact same suffix
 ///   (even if read-only intent was requested).
 /// - Otherwise (non-cloud / on-premises origin), a redirect is admitted only when read-only intent was requested.
@@ -101,11 +154,11 @@ pub fn evaluate_redirect_with_intent(
     if target_port == 0 {
         return RedirectDecision::InvalidPort;
     }
-    if !valid_redirect_target_host(target_host) {
+    let Some(normalized) = normalize_redirect_target_host(target_host) else {
         return RedirectDecision::InvalidTarget;
-    }
+    };
     if let Some(origin_suffix) = matched_cloud_suffix(origin_host) {
-        if matched_cloud_suffix(target_host) == Some(origin_suffix) {
+        if matched_cloud_suffix(normalized) == Some(origin_suffix) {
             RedirectDecision::Allowed
         } else {
             RedirectDecision::CloudOutsideOrigin
