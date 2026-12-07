@@ -100,7 +100,7 @@ fn fixture(auth: AuthKind, certificate: Option<&str>) -> Fixture {
 }
 #[cfg(any(not(feature = "auth-azure"), not(feature = "auth-aws")))]
 async fn require_disabled(auth: AuthKind) {
-    let fixture = fixture(auth, None);
+    let fixture = fixture(auth.clone(), None);
     let workspace = &fixture.workspace;
     // A regression must fail here before a native adapter could acquire credentials.
     assert!(!workspace.authentication.0.iter().any(|provider| provider.adapter().auth_kind() == auth));

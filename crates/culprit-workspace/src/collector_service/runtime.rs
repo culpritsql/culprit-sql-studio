@@ -26,7 +26,8 @@ impl CollectorRuntime {
         }
     }
 
-    pub fn empty(roster: Arc<culprit_core::Roster>) -> Self {
+    #[cfg(test)]
+    pub(crate) fn empty(roster: Arc<culprit_core::Roster>) -> Self {
         Self {
             roster,
             recovery: recovery::RecoveryRegistry::default(),
@@ -63,6 +64,9 @@ impl CollectorRuntime {
     /// Embedders may supply their own profile registry. No role inherits a different profile implicitly.
     /// Set-once: a second call is refused.
     pub fn with_credentials(mut self, credentials: Arc<dyn culprit_auth::CredentialResolver>) -> Result<Self> {
+        if self.credentials.is_some() {
+            return Err(culprit_core::Error::invalid(culprit_core::t!("engine.credentials.invalid_profile")));
+        }
         self.credentials = Some(credentials);
         Ok(self)
     }
@@ -72,6 +76,9 @@ impl CollectorRuntime {
         mut self,
         synthesizer: Arc<dyn culprit_collector_host::synthesis::Synthesizer>,
     ) -> Result<Self> {
+        if self.synthesizer.is_some() {
+            return Err(culprit_core::Error::invalid(culprit_core::t!("engine.registry.invalid_qualification")));
+        }
         self.synthesizer = Some(synthesizer);
         Ok(self)
     }

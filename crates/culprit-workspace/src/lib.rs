@@ -187,6 +187,7 @@ pub struct Workspace {
     pending_imports: import::PendingImports,
     pending_discoveries: connection_preview::PendingPreview<store::StoredConnection>,
     secrets: Arc<dyn SecretStore>,
+    secrets_configured: bool,
     authentication: credentials::AuthenticationRegistry,
     cloud: culprit_cloud::CloudServices,
     connection_tokens: std::collections::BTreeMap<String, Arc<dyn culprit_auth::DatabaseTokenProvider>>,
@@ -242,7 +243,9 @@ impl Workspace {
         let config = dir.into();
         let paths = Paths { data: config.clone(), config };
         redaction_ingress::RedactionIngress::initialize_new(&paths, secrets.as_ref())?;
-        Ok(Workspace::with_paths(paths, secrets, roster))
+        let mut workspace = Workspace::with_paths(paths, secrets, roster);
+        workspace.secrets_configured = true;
+        Ok(workspace)
     }
 
     fn with_paths(paths: Paths, secrets: Arc<dyn SecretStore>, roster: Arc<culprit_core::Roster>) -> Workspace {
@@ -260,6 +263,7 @@ impl Workspace {
             pending_imports: Default::default(),
             pending_discoveries: Default::default(),
             secrets,
+            secrets_configured: false,
             authentication: credentials::authentication(),
             cloud: cloud::services(),
             connection_tokens: Default::default(),
@@ -367,6 +371,9 @@ impl Workspace {
         connection: &str,
         provider: Arc<dyn culprit_auth::DatabaseTokenProvider>,
     ) -> Result<Workspace> {
+        if self.connection_tokens.contains_key(connection) {
+            return Err(Error::invalid(culprit_core::t!("engine.credentials.invalid_profile")));
+        }
         self.connection_tokens.insert(connection.into(), provider);
         Ok(self)
     }
@@ -378,7 +385,11 @@ impl Workspace {
     /// Keep passwords and sign-in tokens somewhere else (a vault, a test double).
     /// Set-once: a second call (or calling after `create_in`) is refused.
     pub fn with_secrets(mut self, secrets: Arc<dyn SecretStore>) -> Result<Workspace> {
+        if self.secrets_configured {
+            return Err(Error::invalid(culprit_core::t!("engine.credentials.invalid_profile")));
+        }
         self.secrets = secrets;
+        self.secrets_configured = true;
         #[cfg(feature = "evidence")]
         self.warehouse.clear_handles();
         Ok(self)
@@ -389,6 +400,9 @@ impl Workspace {
         mut self,
         credential: Arc<dyn culprit_auth::DatabaseTokenProvider>,
     ) -> Result<Workspace> {
+        if self.database_tokens.is_some() {
+            return Err(Error::invalid(culprit_core::t!("engine.credentials.invalid_profile")));
+        }
         self.database_tokens = Some(credential);
         Ok(self)
     }

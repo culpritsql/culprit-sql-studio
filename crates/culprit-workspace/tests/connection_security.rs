@@ -1213,12 +1213,12 @@ fn with_provider_rejects_engine_mismatch_and_excluded_roster_engines() {
 
     #[cfg(feature = "collector")]
     {
-        let rt_mismatch = culprit_workspace::collector_service::CollectorRuntime::empty(full_roster)
+        let rt_mismatch = culprit_workspace::collector_service::CollectorRuntime::new(full_roster)
             .with_provider(engine_ids::POSTGRES, mssql_reg)
             .err()
             .expect("CollectorRuntime::with_provider must reject engine mismatch");
         assert_eq!(rt_mismatch.code, ErrorCode::InvalidInput);
-        let rt_excluded = culprit_workspace::collector_service::CollectorRuntime::empty(subset_roster)
+        let rt_excluded = culprit_workspace::collector_service::CollectorRuntime::new(subset_roster)
             .with_provider(engine_ids::POSTGRES, pg_reg)
             .err()
             .expect("CollectorRuntime::with_provider must reject excluded roster engine");
@@ -1250,7 +1250,7 @@ fn with_provider_rejects_duplicate_engine_registration() {
 
     #[cfg(feature = "collector")]
     {
-        let rt_dup = culprit_workspace::collector_service::CollectorRuntime::empty(roster)
+        let rt_dup = culprit_workspace::collector_service::CollectorRuntime::new(roster)
             .with_provider(engine_ids::POSTGRES, make_reg())
             .unwrap()
             .with_provider(engine_ids::POSTGRES, make_reg())
