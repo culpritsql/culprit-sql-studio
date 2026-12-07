@@ -51,7 +51,7 @@ pub struct TransactionMetadataOriginal {
 }
 fn actor(pid: &str, mechanism: Option<TransactionMetadataWait>) -> ActivityObservation {
     let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
-    let backend = format!("2020-01-01T11:00:{pid}Z");
+    let backend = format!("2020-01-01T11:00:{pid}.000000Z");
     let query = "2020-01-01T11:59:00Z";
     let mut actor = activity_observation(DefinitionPayload::sql_with_grammar(
         "SELECT payload FROM orders WHERE tenant=9541 AND token='transaction-private-canary'",

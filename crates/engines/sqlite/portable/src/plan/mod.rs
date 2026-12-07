@@ -4,6 +4,7 @@ use culprit_model::{EngineId, OwnerVisitor, OwnerWalkResult, catalog_key};
 
 #[cfg(feature = "plan-codecs")]
 mod hooks;
+pub(crate) mod redaction;
 mod shape;
 #[cfg(feature = "plan-codecs")]
 mod text;
@@ -79,7 +80,7 @@ impl culprit_model::plan::PlanCodec for SqliteText {
         raw: &str,
         policy: &'static culprit_model::PlanPolicy,
     ) -> culprit_model::Result<Option<String>> {
-        Ok(Some(culprit_model::plan::redact_text_plan(raw, policy.grammar())))
+        Ok(Some(culprit_model::plan::redact_text_plan_for_policy(raw, policy)))
     }
 }
 

@@ -143,6 +143,38 @@ fn a_scope_speaks_its_language_and_restores_the_one_before() {
     assert_eq!(t("no.such.key", &[]), "no.such.key");
 }
 
+#[cfg(not(culprit_browser_catalog))]
+fn strip_comment_lines(text: &str) -> String {
+    let mut out = Vec::new();
+    let mut block_depth = 0usize;
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        if block_depth == 0 {
+            if trimmed.starts_with("//") {
+                continue;
+            }
+            if !trimmed.starts_with("/*") {
+                out.push(line);
+                continue;
+            }
+        }
+        let bytes = trimmed.as_bytes();
+        let mut index = 0;
+        while index + 1 < bytes.len() {
+            if bytes[index] == b'/' && bytes[index + 1] == b'*' {
+                block_depth += 1;
+                index += 2;
+            } else if block_depth > 0 && bytes[index] == b'*' && bytes[index + 1] == b'/' {
+                block_depth -= 1;
+                index += 2;
+            } else {
+                index += 1;
+            }
+        }
+    }
+    out.join("\n")
+}
+
 /// Every message key the code uses: `t!("..")` and `key!("..")` in Rust, and `t("..")`, `tx("..")` and `key("..")` in
 /// the app's TypeScript.
 #[cfg(not(culprit_browser_catalog))]
@@ -163,14 +195,7 @@ fn keys_used() -> BTreeSet<String> {
             }
             let text = std::fs::read_to_string(&path).unwrap_or_default();
             // Examples in comments and docs aren't uses; a call may put its key on the next line.
-            let code: String = text
-                .lines()
-                .filter(|line| {
-                    let line = line.trim_start();
-                    !(line.starts_with("//") || line.starts_with('*') || line.starts_with("/*"))
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
+            let code = strip_comment_lines(&text);
             for marker in ["t!(", "message!(", "t(", "tx(", "key!(", "catalog_key!(", "key("] {
                 let mut from = 0;
                 while let Some(at) = code[from..].find(marker).map(|at| at + from) {
@@ -211,6 +236,28 @@ fn every_key_the_code_uses_is_in_english_and_every_english_message_is_used() {
     assert!(missing.is_empty(), "keys used but not in locales/en.json: {missing:?}");
     let unused: Vec<&str> = english.keys().filter(|k| !used.contains(*k)).collect();
     assert!(unused.is_empty(), "locales/en.json keys nothing uses: {unused:?}");
+}
+
+#[cfg(not(culprit_browser_catalog))]
+#[test]
+fn strip_comment_lines_preserves_deref_assignment_and_drops_comments() {
+    let sample = r#"
+        // t!("no.such.doc.line")
+        /* t!("no.such.doc.single_block") */
+        /*
+         * t!("no.such.doc.multiline_block")
+         * /* nested t!("no.such.doc.nested_block") */
+         */
+        let query = "/* culprit */ SELECT 1";
+        *summary = [summary.clone(), t!("core.events.around_then.summary", events = words)].join(" ");
+    "#;
+    let stripped = strip_comment_lines(sample);
+    assert!(stripped.contains("core.events.around_then.summary"), "must keep deref-assignment line");
+    assert!(stripped.contains("/* culprit */"), "must keep inline string literal containing /* */");
+    assert!(!stripped.contains("no.such.doc.line"), "must drop // comments");
+    assert!(!stripped.contains("no.such.doc.single_block"), "must drop single-line /* */ comments");
+    assert!(!stripped.contains("no.such.doc.multiline_block"), "must drop multi-line /* */ comment body");
+    assert!(!stripped.contains("no.such.doc.nested_block"), "must drop nested /* */ comment body");
 }
 
 #[cfg(not(culprit_browser_catalog))]

@@ -223,6 +223,16 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
     redact_function_to_two_parts: false,
     redact_parameter_type_schema: false,
     redact_xml_plan: false,
+    plan_operators: family::plan::redaction::OPERATORS,
+    plan_text_labels: family::plan::redaction::TEXT_LABELS,
+    plan_text_measures: family::plan::redaction::TEXT_MEASURES,
+    plan_trailing_metric_keys: family::plan::redaction::TRAILING_METRIC_KEYS,
+    plan_json_keys: family::plan::redaction::JSON_KEYS,
+    plan_json_enums: family::plan::redaction::JSON_ENUMS,
+    plan_prop_keys: family::plan::redaction::PROP_KEYS,
+    plan_prop_enums: family::plan::redaction::PROP_ENUMS,
+    plan_fact_enums: family::plan::redaction::FACT_ENUMS,
+    plan_fact_catalog_keys: family::plan::redaction::POSTGRES_FACT_CATALOG_KEYS,
 };
 
 pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {

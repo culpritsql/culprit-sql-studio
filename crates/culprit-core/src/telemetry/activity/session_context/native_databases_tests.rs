@@ -97,7 +97,7 @@ fn malformed_backend_oid_or_unzoned_generation_refuses_binding_without_overridin
     let (mut key, mut context) = fixture_context(SessionNativeContext::Postgres(postgres()), false);
     key.session.generation = "2020-01-01T11:50:00".into();
     assert!(!context.is_valid_for(&key, false));
-    key.session.generation = "2020-01-01T11:50:00Z".into();
+    key.session.generation = "2020-01-01T11:50:00.000000Z".into();
     context.login_age_ms = Some("1".into());
     assert!(
         context.is_valid_for(&key, false),

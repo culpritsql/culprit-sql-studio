@@ -167,13 +167,13 @@ async fn blocking_presentation_limits_graph_details_without_truncating_original_
     waiter.wait.as_mut().unwrap().owners = (50..57)
         .map(|id| ActivityWaitOwner::Session {
             id: id.to_string(),
-            generation: Some(format!("2020-01-01T10:00:{id}Z")),
+            generation: Some(format!("2020-01-01T10:00:{id}.000000Z")),
         })
         .collect();
     for id in 50..57 {
         let mut owner = template.as_ref().clone();
         owner.key.session =
-            NativeActivityIdentity { id: id.to_string(), generation: format!("2020-01-01T10:00:{id}Z") };
+            NativeActivityIdentity { id: id.to_string(), generation: format!("2020-01-01T10:00:{id}.000000Z") };
         owner.statement_identity = Some(NativeIdentity::new(format!("native-statement-{id}")));
         owner.statement = DefinitionPayload::sql_with_grammar(
             &format!(
@@ -213,7 +213,10 @@ async fn blocking_presentation_limits_graph_details_without_truncating_original_
         let node = &chain["nodes"][0];
         assert_eq!(node["sql_preview"].as_str().unwrap().chars().count(), 512);
         assert_eq!(node["sql_preview_truncated"], true);
-        assert_eq!(node["owner"]["generation"], format!("2020-01-01T10:00:{}Z", node["session"].as_str().unwrap()));
+        assert_eq!(
+            node["owner"]["generation"],
+            format!("2020-01-01T10:00:{}.000000Z", node["session"].as_str().unwrap())
+        );
         assert_eq!(chain["nodes_available"], 2);
         assert_eq!(chain["nodes_omitted"], 0);
     }
@@ -275,14 +278,14 @@ async fn a_long_chain_keeps_native_relationship_counts_and_reports_omitted_nodes
     for id in 43..=48 {
         let mut owner = template.as_ref().clone();
         owner.key.session =
-            NativeActivityIdentity { id: id.to_string(), generation: format!("2020-01-01T11:00:{id}Z") };
+            NativeActivityIdentity { id: id.to_string(), generation: format!("2020-01-01T11:00:{id}.000000Z") };
         owner.statement_identity = Some(NativeIdentity::new(format!("native-pg-statement-{id}")));
         owner.waiting_on_lock = Some(id < 48);
         owner.wait = if id < 48 {
             let mut next = wait.clone();
             next.owners = vec![ActivityWaitOwner::Session {
                 id: (id + 1).to_string(),
-                generation: Some(format!("2020-01-01T11:00:{}Z", id + 1)),
+                generation: Some(format!("2020-01-01T11:00:{}.000000Z", id + 1)),
             }];
             Some(next)
         } else {

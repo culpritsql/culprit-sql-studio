@@ -24,7 +24,7 @@ pub struct BackendSample {
 }
 
 pub fn key_has_established_generation(key: &ActivityKey) -> bool {
-    culprit_model::time::is_canonical_utc_instant(&key.session.generation)
+    key.is_valid() && culprit_model::time::is_canonical_utc_instant(&key.session.generation)
 }
 
 pub fn valid_backend(
@@ -152,10 +152,17 @@ mod tests {
             request: None,
             transaction: None,
         };
+        assert!(sample.has_session_generation_authority(&key("2020-01-01T11:50:00.000000Z")));
         assert!(sample.has_session_generation_authority(&key("2020-01-01T11:50:00.000001Z")));
-        assert!(sample.has_session_generation_authority(&key("2020-01-01T11:50:00Z")));
         for invalid in [
             "",
+            "2020-01-01T11:50:00Z",
+            "2020-01-01T11:50:00.0Z",
+            "2020-01-01T11:50:00.00000Z",
+            "2020-01-01T11:50:00.0000000Z",
+            "2020-01-01T11:50:00.000000000Z",
+            "2020-01-01T11:50:60.000000Z",
+            "2020-01-01T11:50:60Z",
             "2020-01-01T11:50:00",
             "2020-01-01T11:50:00+02:00",
             "2020-01-01T11:50:00-05:00",
@@ -166,6 +173,24 @@ mod tests {
             "not-a-generation",
         ] {
             assert!(!sample.has_session_generation_authority(&key(invalid)), "{invalid:?}");
+        }
+        let valid_session =
+            NativeActivityIdentity { id: "42".into(), generation: "2020-01-01T11:50:00.000001Z".into() };
+        for corrupt in [
+            ActivityKey {
+                session: valid_session.clone(),
+                request: Some(NativeActivityIdentity { id: String::new(), generation: "x".into() }),
+                transaction: None,
+            },
+            ActivityKey { session: valid_session.clone(), request: None, transaction: Some(String::new()) },
+            ActivityKey {
+                session: valid_session,
+                request: Some(NativeActivityIdentity { id: "statement".into(), generation: "g".into() }),
+                transaction: Some("tx".into()),
+            },
+        ] {
+            assert!(!corrupt.is_valid());
+            assert!(!sample.has_session_generation_authority(&corrupt), "{corrupt:?}");
         }
     }
 }

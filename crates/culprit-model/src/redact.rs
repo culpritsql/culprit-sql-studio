@@ -215,11 +215,48 @@ pub fn redact_scoped_message(message: &mut Message, lookup: &StampLookup<'_>) {
                     MessageValue::Text(text) if name == "role" && !text.is_empty() => {
                         *text = REDACTED_PLACEHOLDER.into();
                     }
+                    MessageValue::EngineError(text) => {
+                        *text = REDACTED_PLACEHOLDER.into();
+                    }
                     MessageValue::Message(message) => redact_scoped_message(message, lookup),
                     _ => {}
                 }
             }
         }
+    }
+}
+
+/// Redact a recorded catalog message by each argument's declared kind: engine error text is withheld,
+/// text arguments pass through `redact_text`, nested messages recurse, and measurements are kept.
+pub fn redact_recorded_message(message: &mut Message, redact_text: &impl Fn(&str) -> String) {
+    match message {
+        Message::Text { text } => *text = redact_text(text),
+        Message::Sequence { messages, .. } => {
+            for message in messages {
+                redact_recorded_message(message, redact_text);
+            }
+        }
+        Message::Catalog { arguments, .. } => {
+            for value in arguments.values_mut() {
+                redact_recorded_value(value, redact_text);
+            }
+        }
+    }
+}
+
+/// Redact one recorded message argument value by its declared kind.
+pub fn redact_recorded_value(value: &mut MessageValue, redact_text: &impl Fn(&str) -> String) {
+    match value {
+        MessageValue::EngineError(text) => *text = REDACTED_PLACEHOLDER.into(),
+        MessageValue::Text(text) => *text = redact_text(text),
+        MessageValue::Message(nested) => redact_recorded_message(nested, redact_text),
+        MessageValue::Number(_)
+        | MessageValue::Count(_)
+        | MessageValue::Duration(_)
+        | MessageValue::Bytes(_)
+        | MessageValue::Percent(_)
+        | MessageValue::Digits(_)
+        | MessageValue::DateSpan { .. } => {}
     }
 }
 

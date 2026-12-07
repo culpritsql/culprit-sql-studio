@@ -128,12 +128,33 @@ pub fn has_shared_admission_scope(context: &NativeReadContext) -> bool {
             if member.kind == SharedResourceKind::Instance)
 }
 
+fn has_mssql_session_generation_authority(request: &(impl RequestObservation + ?Sized)) -> bool {
+    use crate::request_work::participant::MssqlSessionContextRef;
+    use culprit_model::identity::SessionLifecycle;
+    use culprit_protocol::activity::NativeSessionDetails as _;
+
+    let key = request.key();
+    if !key.is_valid() {
+        return false;
+    }
+    match request.mssql_session_context() {
+        MssqlSessionContextRef::Absent { lifecycle } => {
+            !matches!(lifecycle, Some(SessionLifecycle::PoolResetPrelogin | SessionLifecycle::Connecting))
+                && culprit_mssql_portable::is_established_login_time(&key.session.generation)
+        }
+        MssqlSessionContextRef::Native { lifecycle, details } => {
+            !matches!(lifecycle, SessionLifecycle::PoolResetPrelogin | SessionLifecycle::Connecting)
+                && details.has_established_generation(key)
+        }
+        MssqlSessionContextRef::ForeignEngine => false,
+    }
+}
+
 pub fn qualified_participants<'a, Request: RequestObservation + ActivityFrameParticipant>(
     context: &NativeReadContext,
     observations: &[&'a ExecutionGrantObservation<Request>],
     source: Option<&SourceOutcome>,
     native_wait_type: impl Fn(&Request) -> Option<&str>,
-    has_session_generation_authority: impl Fn(&Request) -> bool,
 ) -> Result<Vec<Participant<'a, Request>>> {
     let Some(database) = context.target.database() else { return Err(invalid()) };
     if !context.is_valid()
@@ -144,11 +165,9 @@ pub fn qualified_participants<'a, Request: RequestObservation + ActivityFramePar
     {
         return Err(invalid());
     }
-    let disqualified = ActivityIndex::with_authority(
-        observations.iter().filter_map(|row| row.request.as_ref()),
-        has_session_generation_authority,
-    )?
-    .into_disqualified_sessions();
+    let index = ActivityIndex::with_authority(observations.iter().filter_map(|row| row.request.as_ref()), |row| {
+        has_mssql_session_generation_authority(row)
+    })?;
     let mut keys = BTreeSet::new();
     let bounds = ObservationBounds::new(&context.observed_from, &context.observed_until).ok_or_else(invalid)?;
     let mut point = None;
@@ -176,7 +195,7 @@ pub fn qualified_participants<'a, Request: RequestObservation + ActivityFramePar
                 .filter(|request| {
                     context.has_qualified_local_owner()
                         && observation.is_admission_participant(&database.database)
-                        && !disqualified.contains(&request.key().session)
+                        && index.has_session_generation_authority(&request.key().session)
                 })
                 .map(|request| request.key());
             let resource = qualified_request.and(observation.resource.as_ref());

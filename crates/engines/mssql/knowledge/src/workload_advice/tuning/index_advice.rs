@@ -622,17 +622,27 @@ pub(super) fn drop_index_words<'a>(d: &DropIndex<'a>, taken_at: &str, evidence: 
         ..Words::default()
     };
     let reason = r.reason.as_deref().filter(|s| !s.is_empty());
-    f.summary = t!(
+    let summary_message = culprit_model::message!(
         "check.tuning_advice.drop.summary",
         index = &existing.name,
         reasoned = if reason.is_some() { "yes" } else { "no" },
-        reason = reason.unwrap_or_default(),
+        reason = reason.map_or_else(
+            || culprit_model::i18n::MessageValue::Text(String::new()),
+            |s| culprit_model::i18n::MessageValue::EngineError(s.to_owned())
+        ),
         dated = if r.valid_since.is_some() { "yes" } else { "no" },
         since = r.valid_since.as_deref().map(|s| format::friendly_date(s, taken_at)).unwrap_or_default(),
         counted = if existing.reads.is_some() { "yes" } else { "no" },
-        reads = existing.reads.map(format::count).unwrap_or_default(),
+        reads = existing
+            .reads
+            .map(culprit_model::i18n::MessageValue::Count)
+            .unwrap_or_else(|| culprit_model::i18n::MessageValue::Text(String::new())),
         counted_since = existing.reads.map(|_| evidence.index_counter_period()).unwrap_or_default()
     );
+    f.summary = summary_message.render();
+    if reason.is_some() {
+        f.messages.summary = Some(summary_message);
+    }
     f.impact_label = t!("check.tuning_advice.azure_recommended");
     if let Some(sql) = disable_sql {
         f.fix = Some(Fix { summary: t!("check.tuning_advice.drop.fix"), sql: Some(sql.clone()), cost: None });

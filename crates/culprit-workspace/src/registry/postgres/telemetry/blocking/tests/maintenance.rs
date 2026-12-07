@@ -482,7 +482,9 @@ async fn changed_backend_or_query_generation_after_progress_never_dispatches_the
     let qualified = blocking(&mut outbox, participant(&original), "44", BACKEND).await;
     let focus = participant(&qualified);
     let progress = maintenance(&mut outbox, &focus).await;
-    for changed in [fixture::actor("2026-11-15T08:00:01Z", REQUEST), fixture::actor(BACKEND, "2026-11-15T09:00:01Z")] {
+    for changed in
+        [fixture::actor("2026-11-15T08:00:01.000000Z", REQUEST), fixture::actor(BACKEND, "2026-11-15T09:00:01Z")]
+    {
         let mut reader = NativeReader {
             replies: [
                 Ok(vec![fixture::metadata_with("f", PROCESS)]),

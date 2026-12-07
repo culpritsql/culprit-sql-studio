@@ -52,7 +52,7 @@ async fn changed_actor_member_role_and_process_or_terminal_stops_never_publish_p
         let mut reader = scripted_reader();
         match change {
             "request" => reader.replies[4] = Ok(vec![actor(BACKEND, "2026-11-15T09:00:01Z")]),
-            "backend" => reader.replies[4] = Ok(vec![actor("2026-11-15T08:00:01Z", REQUEST)]),
+            "backend" => reader.replies[4] = Ok(vec![actor("2026-11-15T08:00:01.000000Z", REQUEST)]),
             "member" => reader.replies[6] = Ok(vec![member("127.0.0.2")]),
             "process" | "role" => {
                 reader.replies[5] = Ok(vec![if change == "process" {
