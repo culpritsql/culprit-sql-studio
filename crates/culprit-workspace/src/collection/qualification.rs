@@ -107,7 +107,9 @@ impl Workspace {
             }
             let engine = self.roster().require(&stored.engine)?;
             let registration = connections.registration_in(engine)?;
-            if registration.qualification_component() != Some(&binding.receipt().component) {
+            if registration.qualification_component() != Some(&binding.receipt().component)
+                || registration.native_issuer().is_none()
+            {
                 continue;
             }
             budget.timeout = deadline.saturating_duration_since(Instant::now());

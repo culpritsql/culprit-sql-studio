@@ -2,40 +2,39 @@ use super::*;
 use culprit_core::evidence::test_support::InvestigationFixture;
 use culprit_core::evidence::test_support::investigation_fixture;
 
-/// This is a fixture-specific native-work policy, not production qualification or common counter-name inference.
-fn native_verifier(calls: Arc<AtomicUsize>) -> RecipeCostVerifier {
-    Arc::new(move |receipt, source, record| {
-        calls.fetch_add(1, Ordering::SeqCst);
-        let TelemetryRecord::Operational(culprit_core::Observation {
-            body: culprit_core::ObservationBody::CounterSet(point),
-            ..
-        }) = &record.record
-        else {
-            return Ok(false);
-        };
-        Ok(source.source == "fixture-native-cost"
-            && point.identity.id == "owned-native-observer"
-            && point.counters.iter().any(|counter| {
-                counter.native_object == "native-observer"
-                    && counter.native_name == "logical_reads"
-                    && counter.unit == CounterUnit::Count
-                    && matches!(&counter.value, MeasurementValue::Integer(value) if value == "12")
-            })
-            && receipt.read_metrics.templates.iter().any(|metric| {
-                metric.template_id == digest(b"investigation-fixture-native-query") && metric.completed_tasks == 2
-            }))
-    })
+fn attach_native_issuer(registration: ProviderRegistration) -> ProviderRegistration {
+    #[cfg(feature = "collector")]
+    {
+        registration.with_native_qualification_issuer(
+            Arc::new(|_, _| Err(Error::internal("structural verification must not open a qualification source"))),
+            Arc::new(|_| Err(Error::internal("structural verification must not invoke live issuance"))),
+        )
+    }
+    #[cfg(not(feature = "collector"))]
+    {
+        registration
+    }
 }
 
-fn selected(
+fn selected_with_component(
     fixture: &InvestigationFixture,
+    component: ComponentVersion,
     factories: Arc<AtomicUsize>,
-    verifiers: Arc<AtomicUsize>,
-) -> ProviderRegistration {
-    registration(fixture.intent.focus.target().engine(), factories, vec![fixture.recipe.clone()])
-        .unwrap()
-        .with_qualification_authority(fixture.intent.qualification.component().clone(), native_verifier(verifiers))
-        .unwrap()
+    recipes: Vec<RecipeDescriptor>,
+) -> Result<ProviderRegistration> {
+    let registration = registration(fixture.intent.focus.target().engine(), factories, recipes)?
+        .with_builtin_safety(component, Arc::new(|_| Ok(false)))?;
+    Ok(attach_native_issuer(registration))
+}
+
+fn selected(fixture: &InvestigationFixture, factories: Arc<AtomicUsize>) -> ProviderRegistration {
+    selected_with_component(
+        fixture,
+        fixture.intent.qualification.component().clone(),
+        factories,
+        vec![fixture.recipe.clone()],
+    )
+    .unwrap()
 }
 
 #[test]
@@ -54,18 +53,29 @@ fn a_measured_catalog_without_its_selected_authority_cannot_approve_any_native_w
 }
 
 #[test]
-fn exact_selected_native_cost_facts_reach_the_pure_verifier_without_opening_a_provider() {
+fn native_issuer_and_qualification_component_verify_structural_measured_receipt_without_opening_provider() {
     let fixture = investigation_fixture();
     let factories = Arc::new(AtomicUsize::new(0));
-    let verifiers = Arc::new(AtomicUsize::new(0));
-    let registration = selected(&fixture, factories.clone(), verifiers.clone());
-    assert_eq!(registration.qualification_component(), Some(fixture.intent.qualification.component()));
+    let selected = selected(&fixture, factories.clone());
+    assert_eq!(selected.qualification_component(), Some(fixture.intent.qualification.component()));
     assert!(
-        registration
+        selected
             .verify_cost(fixture.intent.qualification.measured().unwrap(), &fixture.source, &fixture.record)
             .unwrap()
     );
-    assert_eq!(verifiers.load(Ordering::SeqCst), 1);
+    #[cfg(feature = "collector")]
+    {
+        let without_issuer =
+            registration(fixture.intent.focus.target().engine(), factories.clone(), vec![fixture.recipe.clone()])
+                .unwrap()
+                .with_builtin_safety(fixture.intent.qualification.component().clone(), Arc::new(|_| Ok(false)))
+                .unwrap();
+        assert!(
+            !without_issuer
+                .verify_cost(fixture.intent.qualification.measured().unwrap(), &fixture.source, &fixture.record)
+                .unwrap()
+        );
+    }
     assert_eq!(factories.load(Ordering::SeqCst), 0);
 }
 
@@ -73,8 +83,12 @@ fn exact_selected_native_cost_facts_reach_the_pure_verifier_without_opening_a_pr
 fn receipt_identity_component_budget_hash_and_ordinal_mismatches_never_reach_a_verifier() {
     let fixture = investigation_fixture();
     let factories = Arc::new(AtomicUsize::new(0));
-    let verifiers = Arc::new(AtomicUsize::new(0));
-    let registration = selected(&fixture, factories.clone(), verifiers.clone());
+    let registration = selected(&fixture, factories.clone());
+    assert!(
+        registration
+            .verify_cost(fixture.intent.qualification.measured().unwrap(), &fixture.source, &fixture.record)
+            .unwrap()
+    );
     for changed in ["recipe", "version", "selector", "component", "revision", "budget", "hash", "ordinal", "accounting"]
     {
         let mut receipt = fixture.intent.qualification.measured().unwrap().clone();
@@ -96,7 +110,6 @@ fn receipt_identity_component_budget_hash_and_ordinal_mismatches_never_reach_a_v
         assert!(receipt.is_valid(), "{changed}: syntax alone is not authority");
         assert!(!registration.verify_cost(&receipt, &fixture.source, &fixture.record).unwrap(), "{changed}");
     }
-    assert_eq!(verifiers.load(Ordering::SeqCst), 0);
     assert_eq!(factories.load(Ordering::SeqCst), 0);
 }
 
@@ -104,8 +117,12 @@ fn receipt_identity_component_budget_hash_and_ordinal_mismatches_never_reach_a_v
 fn changed_artifact_source_target_native_payload_capture_or_export_format_is_rejected_before_callback() {
     let fixture = investigation_fixture();
     let factories = Arc::new(AtomicUsize::new(0));
-    let verifiers = Arc::new(AtomicUsize::new(0));
-    let registration = selected(&fixture, factories.clone(), verifiers.clone());
+    let registration = selected(&fixture, factories.clone());
+    assert!(
+        registration
+            .verify_cost(fixture.intent.qualification.measured().unwrap(), &fixture.source, &fixture.record)
+            .unwrap()
+    );
     for changed in ["source", "target", "payload", "capture", "format"] {
         let mut source = fixture.source.clone();
         let mut record = fixture.record.clone();
@@ -139,7 +156,6 @@ fn changed_artifact_source_target_native_payload_capture_or_export_format_is_rej
             "{changed}"
         );
     }
-    assert_eq!(verifiers.load(Ordering::SeqCst), 0);
     assert_eq!(factories.load(Ordering::SeqCst), 0);
 }
 
@@ -147,7 +163,6 @@ fn changed_artifact_source_target_native_payload_capture_or_export_format_is_rej
 fn absent_unqualified_or_different_current_catalogs_do_not_inherit_a_receipts_authority() {
     let fixture = investigation_fixture();
     let factories = Arc::new(AtomicUsize::new(0));
-    let verifiers = Arc::new(AtomicUsize::new(0));
     let mut unqualified = fixture.recipe.clone();
     unqualified.admission = RecipeAdmission::Unqualified;
     let mut another = fixture.recipe.clone();
@@ -155,93 +170,19 @@ fn absent_unqualified_or_different_current_catalogs_do_not_inherit_a_receipts_au
     let RecipeAdmission::Measured(receipt) = &mut another.admission else { panic!() };
     receipt.recipe_id = another.id.clone();
     for recipes in [vec![], vec![unqualified], vec![another]] {
-        let registration = registration(fixture.intent.focus.target().engine(), factories.clone(), recipes)
-            .unwrap()
-            .with_qualification_authority(
-                fixture.intent.qualification.component().clone(),
-                native_verifier(verifiers.clone()),
-            )
-            .unwrap();
+        let registration = selected_with_component(
+            &fixture,
+            fixture.intent.qualification.component().clone(),
+            factories.clone(),
+            recipes,
+        )
+        .unwrap();
         assert!(
             !registration
                 .verify_cost(fixture.intent.qualification.measured().unwrap(), &fixture.source, &fixture.record)
                 .unwrap()
         );
     }
-    assert_eq!(verifiers.load(Ordering::SeqCst), 0);
-    assert_eq!(factories.load(Ordering::SeqCst), 0);
-}
-
-#[test]
-fn a_registered_pure_verifier_can_reject_or_fail_without_native_construction() {
-    let fixture = investigation_fixture();
-    let factories = Arc::new(AtomicUsize::new(0));
-    let verifiers = Arc::new(AtomicUsize::new(0));
-    for fail in [false, true] {
-        let calls = verifiers.clone();
-        let registration =
-            registration(fixture.intent.focus.target().engine(), factories.clone(), vec![fixture.recipe.clone()])
-                .unwrap()
-                .with_qualification_authority(
-                    fixture.intent.qualification.component().clone(),
-                    Arc::new(move |_, _, _| {
-                        calls.fetch_add(1, Ordering::SeqCst);
-                        if fail {
-                            Err(Error::new(ErrorCode::QueryFailed, "native-cost proof cannot be verified"))
-                        } else {
-                            Ok(false)
-                        }
-                    }),
-                )
-                .unwrap();
-        let result = registration.verify_cost(
-            fixture.intent.qualification.measured().unwrap(),
-            &fixture.source,
-            &fixture.record,
-        );
-        if fail {
-            assert_eq!(result.unwrap_err().code, ErrorCode::QueryFailed);
-        } else {
-            assert!(!result.unwrap());
-        }
-    }
-    assert_eq!(verifiers.load(Ordering::SeqCst), 2);
-    assert_eq!(factories.load(Ordering::SeqCst), 0);
-}
-
-#[test]
-fn valid_client_accounting_and_a_matching_reference_cannot_replace_native_cost_measurements() {
-    let mut fixture = investigation_fixture();
-    let TelemetryRecord::Operational(culprit_core::Observation {
-        body: culprit_core::ObservationBody::CounterSet(point),
-        ..
-    }) = &mut fixture.record.record
-    else {
-        panic!()
-    };
-    point.counters.clear();
-    point.properties.insert("client_elapsed_ms".into(), "1.25".into());
-    assert!(fixture.record.record.is_valid());
-    let reference = DiagnosticEvidenceRef::from_export(
-        &fixture.source,
-        &fixture.intent.qualification.measured().unwrap().evidence.manifest_sha256,
-        &fixture.record,
-        fixture.intent.qualification.measured().unwrap().evidence.row_ordinal,
-    )
-    .unwrap();
-    fixture.intent.qualification.measured_mut().unwrap().evidence = reference;
-    let RecipeAdmission::Measured(receipt) = &mut fixture.recipe.admission else { panic!() };
-    **receipt = fixture.intent.qualification.measured().unwrap().clone();
-    assert!(fixture.recipe.is_valid());
-    let factories = Arc::new(AtomicUsize::new(0));
-    let verifiers = Arc::new(AtomicUsize::new(0));
-    let registration = selected(&fixture, factories.clone(), verifiers.clone());
-    assert!(
-        !registration
-            .verify_cost(fixture.intent.qualification.measured().unwrap(), &fixture.source, &fixture.record)
-            .unwrap()
-    );
-    assert_eq!(verifiers.load(Ordering::SeqCst), 1, "only the source can interpret its measured native cost facts");
     assert_eq!(factories.load(Ordering::SeqCst), 0);
 }
 
@@ -249,36 +190,37 @@ fn valid_client_accounting_and_a_matching_reference_cannot_replace_native_cost_m
 fn unknown_components_and_mismatched_selected_authorities_cannot_approve_a_receipt() {
     let fixture = investigation_fixture();
     let factories = Arc::new(AtomicUsize::new(0));
-    let verifiers = Arc::new(AtomicUsize::new(0));
-    for missing in ["component", "version", "revision", "empty-revision"] {
+    for missing in ["component", "version", "empty-revision"] {
         let mut component = fixture.intent.qualification.component().clone();
         match missing {
             "component" => component.component.clear(),
             "version" => component.version = None,
-            "revision" => component.revision = None,
             _ => component.revision = Some(String::new()),
         }
-        let error =
-            registration(fixture.intent.focus.target().engine(), factories.clone(), vec![fixture.recipe.clone()])
-                .unwrap()
-                .with_qualification_authority(component, native_verifier(verifiers.clone()))
-                .err()
-                .unwrap();
-        assert_eq!(error.code, ErrorCode::InvalidInput);
+        let error = selected_with_component(&fixture, component, factories.clone(), vec![fixture.recipe.clone()])
+            .err()
+            .unwrap();
+        assert_eq!(error.code, ErrorCode::InvalidInput, "{missing}");
     }
+    let mut no_revision = fixture.intent.qualification.component().clone();
+    no_revision.revision = None;
+    let unrevised =
+        selected_with_component(&fixture, no_revision, factories.clone(), vec![fixture.recipe.clone()]).unwrap();
+    assert!(
+        !unrevised
+            .verify_cost(fixture.intent.qualification.measured().unwrap(), &fixture.source, &fixture.record)
+            .unwrap()
+    );
+
     let mut different = fixture.intent.qualification.component().clone();
     different.revision = Some("another-selected-native-implementation".into());
     let registration =
-        registration(fixture.intent.focus.target().engine(), factories.clone(), vec![fixture.recipe.clone()])
-            .unwrap()
-            .with_qualification_authority(different, native_verifier(verifiers.clone()))
-            .unwrap();
+        selected_with_component(&fixture, different, factories.clone(), vec![fixture.recipe.clone()]).unwrap();
     assert!(
         !registration
             .verify_cost(fixture.intent.qualification.measured().unwrap(), &fixture.source, &fixture.record)
             .unwrap()
     );
-    assert_eq!(verifiers.load(Ordering::SeqCst), 0);
     assert_eq!(factories.load(Ordering::SeqCst), 0);
 }
 
@@ -286,12 +228,11 @@ fn unknown_components_and_mismatched_selected_authorities_cannot_approve_a_recei
 fn replacing_a_selected_registration_does_not_borrow_the_old_cost_verifier() {
     let fixture = investigation_fixture();
     let factories = Arc::new(AtomicUsize::new(0));
-    let verifiers = Arc::new(AtomicUsize::new(0));
     let directory = tempfile::tempdir().unwrap();
     let engine = fixture.intent.focus.target().engine();
     let duplicate =
         Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
-            .with_provider(engine.clone(), selected(&fixture, factories.clone(), verifiers.clone()))
+            .with_provider(engine.clone(), selected(&fixture, factories.clone()))
             .unwrap()
             .with_provider(
                 engine.clone(),
@@ -316,6 +257,5 @@ fn replacing_a_selected_registration_does_not_borrow_the_old_cost_verifier() {
             .verify_cost(fixture.intent.qualification.measured().unwrap(), &fixture.source, &fixture.record)
             .unwrap()
     );
-    assert_eq!(verifiers.load(Ordering::SeqCst), 0);
     assert_eq!(factories.load(Ordering::SeqCst), 0);
 }
