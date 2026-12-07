@@ -29,15 +29,17 @@ use culprit_model::finding::{
 use culprit_model::plan::{NativePlanFacts, NodeKind, PlanWire, PortablePlan};
 use culprit_model::refinement::RefinementDecision;
 use culprit_model::resources::{CleanupHorizon, SizeBaseline};
-use culprit_model::sql::main_statement;
+use culprit_model::sql::{
+    main_statement,
+    scanner::{RawSpan, ScanOptions, scan_spans},
+};
 use culprit_model::waits::WaitStat;
 use culprit_model::workload::{PlanVariant, QueryCosts, QueryStat, StatementTemporaryWork, Workload};
 use culprit_model::{CheckPlans, FindingId, Profile, ServerInfo, SnapshotBase};
 
 use crate::regression::PlanVariantTiming;
 use crate::sql_lint::{
-    MAX_LINT_SQL_BYTES, MAX_LINT_TOKENS_PER_STATEMENT, TokenizeError, clean_identifier_for_grammar,
-    identifier_parts_for_grammar, try_tokenize_bounded, unquote_ident_for_grammar,
+    MAX_LINT_SQL_BYTES, MAX_LINT_TOKENS_PER_STATEMENT, TokenizeError, try_tokenize_bounded, unquote_ident_for_grammar,
 };
 
 /// Maximum SQL statement or fix byte length lexed during refinement.
@@ -147,52 +149,84 @@ pub(crate) fn write_targets_portable<'g, P, C, V, W, T>(
     write_target_in(&q.text, grammar()).into_iter().collect()
 }
 
-fn refine_identifier_parts(value: &str, grammar: &GrammarProfile) -> Option<Vec<(String, bool)>> {
-    let mut raw_parts = Vec::new();
-    let mut part = String::new();
-    let mut quoted: Option<char> = None;
-    let mut chars = value.chars().peekable();
+fn unescape_quoted_identifier(body: &str, close: char, backslash_escapes: bool) -> Option<String> {
+    if !backslash_escapes {
+        let doubled = format!("{close}{close}");
+        return Some(body.replace(&doubled, &close.to_string()));
+    }
+    let mut out = String::with_capacity(body.len());
+    let mut chars = body.chars().peekable();
     while let Some(c) = chars.next() {
-        part.push(c);
-        match quoted {
-            Some(close) => {
-                if c == close {
-                    if chars.peek().copied() == Some(close) {
-                        part.push(chars.next().expect("peeked"));
-                    } else {
-                        quoted = None;
-                    }
-                }
+        if c == '\\' {
+            let escaped = chars.next()?;
+            if escaped == '\\' || escaped == close {
+                out.push(escaped);
+            } else if matches!(escaped, 'a' | 'b' | 'e' | 'f' | 'n' | 'r' | 't' | 'v' | '0' | 'x' | 'u' | 'U') {
+                // Fail closed on C/hex/Unicode escape sequences rather than misdecoding them.
+                return None;
+            } else {
+                out.push(escaped);
             }
-            None => match c {
-                '[' if grammar.accept_bracket_identifiers => quoted = Some(']'),
-                '`' if grammar.accept_backtick_identifiers => quoted = Some('`'),
-                '"' => quoted = Some('"'),
-                '.' => {
-                    part.pop();
-                    raw_parts.push(std::mem::take(&mut part));
-                }
-                _ => {}
-            },
+        } else if c == close && chars.peek() == Some(&close) {
+            chars.next();
+            out.push(close);
+        } else {
+            out.push(c);
         }
     }
-    if quoted.is_some() {
+    Some(out)
+}
+
+fn refine_identifier_parts(value: &str, grammar: &GrammarProfile) -> Option<Vec<(String, bool)>> {
+    let mut parts = Vec::new();
+    let mut expect_ident = true;
+    let mut failed = false;
+    scan_spans(value, ScanOptions::for_editor(grammar), |span| match span {
+        RawSpan::Whitespace(_) => true,
+        RawSpan::Word(word) if expect_ident => {
+            if word.is_empty() {
+                failed = true;
+                return false;
+            }
+            parts.push((word.to_owned(), false));
+            expect_ident = false;
+            true
+        }
+        RawSpan::QuotedIdentifier { open, close, body, closed, .. } if expect_ident => {
+            if !closed {
+                failed = true;
+                return false;
+            }
+            let backslash_escapes = match open {
+                '`' => grammar.backtick_identifier_backslash_escapes,
+                '"' => grammar.double_quoted_identifier_backslash_escapes,
+                _ => false,
+            };
+            let Some(unescaped) = unescape_quoted_identifier(body, close, backslash_escapes) else {
+                failed = true;
+                return false;
+            };
+            if unescaped.trim().is_empty() {
+                failed = true;
+                return false;
+            }
+            parts.push((unescaped, true));
+            expect_ident = false;
+            true
+        }
+        RawSpan::Punct(".") if !expect_ident => {
+            expect_ident = true;
+            true
+        }
+        _ => {
+            failed = true;
+            false
+        }
+    });
+    if failed || expect_ident || parts.is_empty() {
         return None;
     }
-    raw_parts.push(part);
-    let mut parts = Vec::with_capacity(raw_parts.len());
-    for raw in raw_parts {
-        let trimmed = raw.trim();
-        let is_quoted = (trimmed.starts_with('"') && trimmed.ends_with('"'))
-            || (grammar.accept_backtick_identifiers && trimmed.starts_with('`') && trimmed.ends_with('`'))
-            || (grammar.accept_bracket_identifiers && trimmed.starts_with('[') && trimmed.ends_with(']'));
-        let cleaned = clean_identifier_for_grammar(trimmed, grammar);
-        if cleaned.trim().is_empty() {
-            return None;
-        }
-        parts.push((cleaned, is_quoted));
-    }
-    (!parts.is_empty()).then_some(parts)
+    Some(parts)
 }
 
 fn normalized_refine_ident(spelling: &str, was_quoted: bool, grammar: &GrammarProfile) -> String {
@@ -612,8 +646,8 @@ pub(crate) fn same_table_ref(a: &str, b: &str, grammar: &GrammarProfile) -> bool
 }
 
 pub(crate) fn table_leaf_for_grammar(name: &str, grammar: &GrammarProfile) -> String {
-    if let Some(parts) = identifier_parts_for_grammar(name, grammar)
-        && let Some(leaf) = parts.last()
+    if let Some(parts) = refine_identifier_parts(name, grammar)
+        && let Some((leaf, _)) = parts.last()
     {
         return leaf.to_ascii_lowercase();
     }

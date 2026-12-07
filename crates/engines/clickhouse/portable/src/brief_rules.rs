@@ -1,0 +1,24 @@
+//! ClickHouse syntax classification rules contributed to portable agent briefs.
+
+use culprit_model::finding::{BriefRules, FixStatementClass};
+
+fn classify_fix_statement(words: &[String]) -> Option<FixStatementClass> {
+    let first = words.first().map(String::as_str)?;
+    if first == "ANALYZE" {
+        return Some(FixStatementClass { upkeep: true, ..Default::default() });
+    }
+    None
+}
+
+pub const BRIEF_RULES: BriefRules = BriefRules {
+    total_wait_metrics: &[],
+    classify_fix_statement,
+    diagnostic_session_notice: None,
+    database_setting_syntax: None,
+    local_setting_syntax: None,
+    role_setting_syntax: None,
+    unwrap_guarded_tokens: |tokens| tokens,
+    connection_close_upkeep_phrase: None,
+    plan_pin_sentence: None,
+    concurrent_ddl_note: None,
+};

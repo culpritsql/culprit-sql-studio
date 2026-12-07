@@ -46,7 +46,14 @@ static SQL_LINT_CONTRIBUTION: culprit_checks::sql_lint::SqlLintContribution =
     };
 
 pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnalysisPolicy =
-    culprit_check_kit::engine_policy::EngineAnalysisPolicy::default_for(culprit_clickhouse_portable::PROFILE.id);
+    culprit_check_kit::engine_policy::EngineAnalysisPolicy {
+        id: &culprit_clickhouse_portable::ID,
+        plan: &culprit_check_kit::engine_policy::PlanAnalysisPolicy::DEFAULT,
+        brief_rules: &culprit_clickhouse_portable::BRIEF_RULES,
+        non_config_settings: &[],
+        short_plan_rule_labels: &[],
+        connection_detail_signals: &[],
+    };
 
 impl NativeEngineSpec for ClickHouse {
     fn sql_lint_contribution(&self) -> &'static culprit_checks::sql_lint::SqlLintContribution {
