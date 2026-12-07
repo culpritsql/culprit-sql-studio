@@ -2070,7 +2070,7 @@ fn tampered_partition_expiry_facts_cannot_smuggle_literals_database_qualifiers_o
     }
     assert!(red2.tables[0].storage.as_ref().and_then(|s| s.partition_expiry.as_ref()).is_none());
 
-    // Case 3: valid calendar date with 3-part DB-qualified identifiers -> DB qualifier cut.
+    // Case 3: forged stored PartitionExpiryFacts with valid date and 3-part names on an unpartitioned table MUST be dropped (R45b-H1).
     let mut snap3 = base.clone();
     snap3.tables[0].storage = Some(crate::TableStorage {
         partition_expiry: Some(culprit_model::catalog::PartitionExpiryFacts {
@@ -2086,10 +2086,7 @@ fn tampered_partition_expiry_facts_cannot_smuggle_literals_database_qualifiers_o
     let wire3 = serde_json::to_string(&red3).unwrap();
     assert!(!wire3.contains("secret_db"), "Case 3 leaked DB qualifier in {wire3}");
     let sanitized = red3.tables[0].storage.as_ref().and_then(|s| s.partition_expiry.as_ref());
-    if let Some(facts) = sanitized {
-        assert_eq!(facts.parent, "….dbo.orders");
-        assert_eq!(facts.last_part, "….dbo.p1");
-    }
+    assert!(sanitized.is_none(), "Case 3 forged uncorroborated stored partition_expiry must be dropped: {sanitized:?}");
 
     // Case 4: out-of-bounds parts / invalid leap date 2025-02-29 dropped.
     for (parts, date) in [(0, "2026-02-28"), (100_001, "2026-02-28"), (2, "2025-02-29")] {
@@ -2109,5 +2106,152 @@ fn tampered_partition_expiry_facts_cannot_smuggle_literals_database_qualifiers_o
             red4.tables[0].storage.as_ref().and_then(|s| s.partition_expiry.as_ref()).is_none(),
             "parts={parts} date={date} must be rejected"
         );
+    }
+
+    // Case 5: forged stored PartitionExpiryFacts with valid 2-part names and bounded numbers on unpartitioned table is still dropped (R45b-H1).
+    let mut snap5 = base;
+    snap5.tables[0].storage = Some(crate::TableStorage {
+        partition_expiry: Some(culprit_model::catalog::PartitionExpiryFacts {
+            parent: "dbo.fake_parent".into(),
+            parts: 99_999,
+            last_part: "p1".into(),
+            ends_on: "2026-02-28".into(),
+            days_remaining: 1.0,
+        }),
+        ..Default::default()
+    });
+    let red5 = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snap5)).unwrap();
+    assert!(
+        red5.tables[0].storage.as_ref().and_then(|s| s.partition_expiry.as_ref()).is_none(),
+        "forged stored partition_expiry on unpartitioned table must be dropped"
+    );
+
+    // Case 6: real unredacted PostgreSQL partition tables recompute PartitionExpiryFacts at ingress and cut DB qualifiers.
+    let pg_roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+    let mut pg_snap: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
+    pg_snap.taken_at = "2026-02-25T00:00:00Z".into();
+    let mut part_table = pg_snap.tables[0].clone();
+    part_table.schema = "public".into();
+    part_table.name = "events_2026_02".into();
+    part_table.partition_of = Some("secret_db.public.events".into());
+    part_table.storage = Some(crate::TableStorage {
+        options: vec!["partition_bound=FOR VALUES FROM ('2026-02-01') TO ('2026-02-28')".into()],
+        partition_expiry: Some(culprit_model::catalog::PartitionExpiryFacts {
+            parent: "forged.wrong.parent".into(),
+            parts: 42,
+            last_part: "forged_part".into(),
+            ends_on: "2026-02-26".into(),
+            days_remaining: 1.0,
+        }),
+        ..Default::default()
+    });
+    pg_snap.tables.push(part_table);
+    let red_pg = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&pg_roster, &pg_snap)).unwrap();
+    let recomputed = red_pg
+        .tables
+        .last()
+        .and_then(|t| t.storage.as_ref())
+        .and_then(|s| s.partition_expiry.as_ref())
+        .expect("real expiring partition table must recompute PartitionExpiryFacts");
+    assert_eq!(recomputed.parent, "….public.events");
+    assert_eq!(recomputed.last_part, "events_2026_02");
+    assert_eq!(recomputed.ends_on, "2026-02-28");
+    assert_eq!(recomputed.parts, 1);
+}
+
+#[test]
+fn redact_identifier_chain_respects_grammar_ident_keep_parts_and_rejects_bidi_r45b_h2() {
+    let roster = culprit_portable_roster::builtin_roster();
+
+    // Two-part-database engines (MySQL, ClickHouse, SQLite): ident_keep_parts = 1.
+    for (id, builtin) in [
+        (crate::engine_ids::MYSQL, "information_schema.tables"),
+        (crate::engine_ids::CLICKHOUSE, "system.parts"),
+        (crate::engine_ids::SQLITE, "main.orders"),
+    ] {
+        let g = crate::test_support::engine(&roster, &id).grammar();
+        assert_eq!(culprit_model::sql::redact_identifier_chain_for_grammar("orders", g).as_deref(), Some("orders"));
+        assert_eq!(
+            culprit_model::sql::redact_identifier_chain_for_grammar("secret_db.orders", g).as_deref(),
+            Some("….orders"),
+            "{id:?} 2-part"
+        );
+        assert_eq!(
+            culprit_model::sql::redact_identifier_chain_for_grammar("cat.secret_db.orders", g).as_deref(),
+            Some("….orders"),
+            "{id:?} 3-part must not leak secret_db"
+        );
+        assert_eq!(
+            culprit_model::sql::redact_identifier_chain_for_grammar("srv.cat.secret_db.orders", g).as_deref(),
+            Some("….orders"),
+            "{id:?} 4-part must not leak secret_db"
+        );
+        assert_eq!(
+            culprit_model::sql::redact_identifier_chain_for_grammar("….secret_db.orders", g).as_deref(),
+            Some("….orders"),
+            "{id:?} pre-prefixed 3-part must not leak secret_db"
+        );
+        assert_eq!(
+            culprit_model::sql::redact_identifier_chain_for_grammar("….orders", g).as_deref(),
+            Some("….orders"),
+            "{id:?} idempotent"
+        );
+        assert_eq!(
+            culprit_model::sql::redact_identifier_chain_for_grammar(builtin, g).as_deref(),
+            Some(builtin),
+            "{id:?} declared builtin"
+        );
+    }
+
+    // Schema-leading engines (PostgreSQL, YugabyteDB, MSSQL): ident_keep_parts = 2.
+    for id in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE, crate::engine_ids::MSSQL] {
+        let g = crate::test_support::engine(&roster, &id).grammar();
+        assert_eq!(culprit_model::sql::redact_identifier_chain_for_grammar("orders", g).as_deref(), Some("orders"));
+        assert_eq!(
+            culprit_model::sql::redact_identifier_chain_for_grammar("dbo.orders", g).as_deref(),
+            Some("dbo.orders")
+        );
+        assert_eq!(
+            culprit_model::sql::redact_identifier_chain_for_grammar("secret_db.dbo.orders", g).as_deref(),
+            Some("….dbo.orders")
+        );
+        assert_eq!(
+            culprit_model::sql::redact_identifier_chain_for_grammar("srv.secret_db.dbo.orders", g).as_deref(),
+            Some("….dbo.orders")
+        );
+        assert_eq!(
+            culprit_model::sql::redact_identifier_chain_for_grammar("….dbo.orders", g).as_deref(),
+            Some("….dbo.orders")
+        );
+        assert_eq!(
+            culprit_model::sql::redact_identifier_chain_for_grammar("….srv.dbo.orders", g).as_deref(),
+            Some("….dbo.orders")
+        );
+    }
+
+    // All 6 engines reject Unicode Cf / BiDi / format characters in identifier chains.
+    for id in [
+        crate::engine_ids::POSTGRES,
+        crate::engine_ids::YUGABYTE,
+        crate::engine_ids::MYSQL,
+        crate::engine_ids::MSSQL,
+        crate::engine_ids::SQLITE,
+        crate::engine_ids::CLICKHOUSE,
+    ] {
+        let g = crate::test_support::engine(&roster, &id).grammar();
+        for bad in [
+            "dbo.\u{202E}orders",
+            "dbo.\u{200B}orders",
+            "dbo.\u{FEFF}orders",
+            "dbo.\u{2066}orders",
+            "dbo.\u{061C}orders",
+        ] {
+            assert_eq!(
+                culprit_model::sql::redact_identifier_chain_for_grammar(bad, g),
+                None,
+                "{id:?} must reject format/BiDi char in {bad:?}"
+            );
+        }
     }
 }

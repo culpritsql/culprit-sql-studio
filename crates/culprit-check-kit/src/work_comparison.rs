@@ -161,7 +161,7 @@ mod tests {
             plan_history: None,
         };
         let cmp = WorkComparison::written_blocks(&query).expect("comparison");
-        let mut msg = cmp.describe_message(culprit_model::message!("check.temp_spill.written_blocks_per_call"));
+        let mut msg = cmp.describe_message(culprit_model::message!("check.work_comparison.blocks"));
         culprit_model::redact::redact_recorded_message(&mut msg, &|_| "…".into());
         let rendered = msg.render();
         assert!(
@@ -171,6 +171,10 @@ mod tests {
         assert!(
             rendered.contains("30 calls averaged 10 ms") && rendered.contains("20 calls averaged 80 ms"),
             "measured counts and durations must survive redaction: {rendered}"
+        );
+        assert!(
+            rendered.contains("Temporary blocks written per call") && !rendered.contains("[redacted]"),
+            "registered work-comparison measure key must render cleanly: {rendered}"
         );
     }
 }
