@@ -1325,18 +1325,20 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
         name: "fk_canary_secret_ref".into(),
         indexed: Some(false),
     }];
-    r.summary.table_ddls = vec![TableDdl {
-        schema: "canary_ddl_schema".into(),
-        table: "canary_ddl_table".into(),
-        original: false,
-        text: "CREATE TABLE canary_ddl_schema.canary_ddl_table (code TEXT DEFAULT 'CANARY_DDL_TEXT_SECRET')".into(),
-        items: vec![
+    r.summary.table_ddls = vec![TableDdl::from_items(
+        "canary_ddl_schema",
+        "canary_ddl_table",
+        false,
+        vec![
+            TableDdlItem::sql(culprit_model::SuggestedSql::engine_statement(
+                "CREATE TABLE canary_ddl_schema.canary_ddl_table (code TEXT DEFAULT 'CANARY_DDL_TEXT_SECRET')",
+            )),
             TableDdlItem::sql(culprit_model::SuggestedSql::engine_statement(
                 "CREATE INDEX ix_secret ON t(c) WHERE c = 'CANARY_DDL_ITEM_SECRET'",
             )),
             TableDdlItem::note(Message::from("CANARY_DDL_ITEM_NOTE")),
         ],
-    }];
+    )];
     r.summary.index_usage = vec![PlanIndexUse {
         key: "canary_usage_schema.canary_usage_table.ix_canary_usage".into(),
         query_id: "100".into(),

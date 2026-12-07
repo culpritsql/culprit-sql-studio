@@ -446,9 +446,7 @@ fn fixtures_reports_are_typed_wire_and_demo_sidecars_match_presentation() {
             }
         }
         for ddl in wire_value.pointer("/summary/table_ddls").and_then(|v| v.as_array()).into_iter().flatten() {
-            if let Some(text) = ddl.get("text").and_then(|v| v.as_str()) {
-                assert!(text.is_empty(), "{}: saved wire TableDdl.text must be empty", rel.display());
-            }
+            assert!(ddl.get("text").is_none(), "{}: saved wire TableDdl must not carry a `text` field", rel.display());
             for item in ddl["items"].as_array().into_iter().flatten() {
                 if let Some(sql) = item.get("sql")
                     && !sql.is_null()
@@ -495,16 +493,15 @@ fn minimal_deadlock_with_fix(sql: culprit_model::AdviceSql) -> culprit_model::pl
 }
 
 fn table_ddl_with_items(items: Vec<culprit_model::SuggestedSql>) -> culprit_model::catalog::TableDdl {
-    culprit_model::catalog::TableDdl {
-        schema: "public".into(),
-        table: "orders".into(),
-        original: false,
-        text: String::new(),
-        items: items
+    culprit_model::catalog::TableDdl::from_items(
+        "public",
+        "orders",
+        false,
+        items
             .into_iter()
             .map(|sql| culprit_model::catalog::TableDdlItem { sql: Some(sql), note: None })
             .collect(),
-    }
+    )
 }
 
 #[test]
@@ -533,7 +530,6 @@ fn forged_product_fragment_is_refused_on_read() {
         "schema": "public",
         "table": "orders",
         "original": false,
-        "text": "",
         "items": [{"sql": {"kind": "advice", "parts": [{"kind": "product", "text": "SELECT 'x'"}]}}]
     }]);
     assert!(

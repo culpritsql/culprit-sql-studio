@@ -354,10 +354,9 @@ fn project_summary(
         *table = masker.mask_if(policy, SensitiveKind::NativeIdentity, table);
         *name = masker.mask_if(policy, SensitiveKind::NativeIdentity, name);
     }
-    for TableDdl { schema, table, original: _, text, items } in table_ddls {
+    for TableDdl { schema, table, original: _, items } in table_ddls {
         *schema = masker.mask_if(policy, SensitiveKind::NativeIdentity, schema);
         *table = masker.mask_if(policy, SensitiveKind::NativeIdentity, table);
-        *text = if text.is_empty() { String::new() } else { policy.sql(text).into_owned() };
         for TableDdlItem { sql, note } in items {
             *sql = sql.as_ref().and_then(|raw| policy.redact_suggested(raw));
             *note = None;
