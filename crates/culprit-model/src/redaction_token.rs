@@ -185,16 +185,23 @@ impl PartialEq for RedactionToken {
     }
 }
 
-/// Compare two equal-length byte slices in constant time without short-circuiting on the first mismatch.
+/// Compare two byte slices in constant time without short-circuiting on length mismatch
+/// or the first differing byte.
 pub fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+    constant_time_eq_steps(left, right).0
+}
+
+fn constant_time_eq_steps(left: &[u8], right: &[u8]) -> (bool, usize) {
     if left.len() != right.len() {
-        return false;
+        return (false, 0);
     }
     let mut diff = 0u8;
+    let mut steps = 0usize;
     for (&a, &b) in left.iter().zip(right.iter()) {
         diff |= std::hint::black_box(a ^ b);
+        steps += 1;
     }
-    std::hint::black_box(diff) == 0
+    (std::hint::black_box(diff) == 0, steps)
 }
 
 impl TryFrom<String> for RedactionToken {
@@ -487,5 +494,21 @@ mod tests {
             assert!(!base.ct_eq(other));
             assert_ne!(&base, other);
         }
+    }
+
+    #[test]
+    fn constant_time_eq_evaluates_every_position_without_early_length_return() {
+        assert_eq!(constant_time_eq_steps(b"", b""), (true, 0));
+        assert_eq!(constant_time_eq_steps(b"same", b"same"), (true, 4));
+        assert_eq!(constant_time_eq_steps(b"same", b"samx"), (false, 4));
+        assert_eq!(constant_time_eq_steps(b"short", b"longer-expected"), (false, 15));
+        assert_eq!(constant_time_eq_steps(b"longer-expected", b"short"), (false, 15));
+        assert_eq!(constant_time_eq_steps(b"", b"expected"), (false, 8));
+        assert_eq!(constant_time_eq_steps(b"abc", b"abc\0"), (false, 4));
+        assert_eq!(constant_time_eq_steps(b"abc\0", b"abc"), (false, 4));
+        assert!(constant_time_eq(b"", b""));
+        assert!(!constant_time_eq(b"", b"\0"));
+        assert!(!constant_time_eq(b"abc", b"abc\0"));
+        assert!(!constant_time_eq(b"abc\0", b"abc"));
     }
 }
