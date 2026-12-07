@@ -8,7 +8,7 @@ use culprit_model::plan::{
     plan_facts::{RelationalInput, RelationalInputKind as Kind, RelationalInputProvenance as Provenance},
 };
 use roxmltree::Node;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
     LocalName,
@@ -60,19 +60,37 @@ pub(super) fn classify(
         }
         _ => (bindings::Namespace::Unknown, None),
     };
+    let stored = matches!(context.map(|input| &input.origin), Some(StatementOrigin::StoredRedacted { .. }));
+    let proven_locals = match expected {
+        Some(ExpectedBindings::Checked(entries)) => Some(entries.as_slice()),
+        _ => None,
+    };
     let bound = direct_statement_scope(statement).then(|| bindings::parameters(statement, namespace)).flatten();
-    let inputs: BTreeMap<_, _> = bound
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|(id, name)| {
-            let local = local_declaration(statement, &name);
-            let parameter = context.and_then(|context| context.module_parameter(statement, &name));
-            match (local, parameter) {
-                (Some(input), None) | (None, Some(input)) => Some((id, input)),
-                _ => None,
+    let mut corroborated = BTreeSet::new();
+    let mut inputs = BTreeMap::new();
+    for (id, name) in bound.unwrap_or_default() {
+        // Stored text is redacted: a declaration is never read out of it. The local kind on that path comes only
+        // from the typed proof recorded at ingress, corroborated by the plan's structure below.
+        let local = if stored { None } else { local_declaration(statement, &name) };
+        let parameter = context.and_then(|context| context.module_parameter(statement, &name));
+        match (local, parameter) {
+            (Some(input), None) | (None, Some(input)) => {
+                inputs.insert(id, input);
             }
-        })
-        .collect();
+            (None, None)
+                if stored
+                    && proven_locals.is_some_and(|entries| entries.contains(&(id, LOCAL_DECLARATION)))
+                    && !context.is_some_and(|context| context.may_name_table_parameter(&name)) =>
+            {
+                corroborated.insert(name);
+                inputs.insert(id, LOCAL_DECLARATION);
+            }
+            _ => {}
+        }
+    }
+    if corroborated.len() > preceding_declarations(statement) {
+        return Err(culprit_model::error_detail::DeliveryProblem::Integrity.error());
+    }
     if let Some(expected) = expected {
         let matches = match expected {
             ExpectedBindings::Invalid => false,
@@ -87,6 +105,29 @@ pub(super) fn classify(
     Ok(inputs)
 }
 
+const LOCAL_DECLARATION: RelationalInput =
+    RelationalInput { kind: Kind::LocalTableVariable, provenance: Provenance::NativeDeclaration };
+
+/// The engine's own statement type for a variable declaration. Matched against this constant only; an absent
+/// StatementType, or one redacted to `…` because it is outside the closed engine list, corroborates nothing.
+const DECLARE_STATEMENT_TYPE: &str = "DECLARE";
+
+/// Count the preceding statements in the very same native statement list that the engine typed as declarations.
+/// Corroborates a typed stored proof only; it never names a variable and never reads statement text.
+fn preceding_declarations(statement: Node<'_, '_>) -> usize {
+    let Some(scope) = statement.parent().filter(|node| node.has_tag_name_local("Statements")) else {
+        return 0;
+    };
+    scope
+        .children()
+        .filter(Node::is_element)
+        .take_while(|node| *node != statement)
+        .filter(|node| {
+            node.has_tag_name_local("StmtSimple") && node.attribute("StatementType") == Some(DECLARE_STATEMENT_TYPE)
+        })
+        .count()
+}
+
 /// Only preceding declarations in the very same native statement list can qualify a local input. Declarations in
 /// another batch, procedure, conditional branch or dynamic SQL are not in this scope.
 fn local_declaration(statement: Node<'_, '_>, name: &str) -> Option<RelationalInput> {
@@ -99,8 +140,7 @@ fn local_declaration(statement: Node<'_, '_>, name: &str) -> Option<RelationalIn
         .filter_map(|node| node.attribute("StatementText").and_then(crate::plan::sql::mssql_declared_table_variable))
         .filter(|declared| declared.as_str() == name)
         .count();
-    (declarations == 1)
-        .then_some(RelationalInput { kind: Kind::LocalTableVariable, provenance: Provenance::NativeDeclaration })
+    (declarations == 1).then_some(LOCAL_DECLARATION)
 }
 
 fn apply_inputs(node: &mut PlanNode, inputs: &BTreeMap<u32, RelationalInput>) {
