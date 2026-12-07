@@ -2329,3 +2329,194 @@ fn deadlock_advice_engine_persists_on_wire_validates_on_read_and_survives_round_
         );
     }
 }
+
+#[test]
+fn deadlock_story_redacts_recorded_messages_across_every_locale_and_withholds_unrecorded_prose() {
+    use culprit_core::{
+        deadlock::{Deadlock, DeadlockProcess, DeadlockResource, LockHolder},
+        engine_ids::POSTGRES,
+    };
+    use culprit_model::AdviceDisclosure;
+    use culprit_model::i18n::{LanguageContext, languages};
+    use std::collections::BTreeSet;
+
+    let roster = culprit_portable_roster::builtin_roster();
+    let pg = roster.require(&POSTGRES).unwrap();
+
+    let all_locales = languages();
+    let codes: BTreeSet<&str> = all_locales.iter().map(|lang| lang.code.as_str()).collect();
+    for required in ["en", "de", "es", "fr", "ja", "ko", "pt-BR", "ru", "zh-Hans"] {
+        assert!(codes.contains(required), "expected shipped locale `{required}` in languages(): {codes:?}");
+    }
+
+    let make_opposite_order = |stmt_a: &str, stmt_b: &str| {
+        Deadlock::new(
+            "postgres log",
+            Some("2026-10-25T03:30:00Z".into()),
+            vec![
+                DeadlockProcess {
+                    id: "p1".into(),
+                    session: Some("539".into()),
+                    victim: true,
+                    statement: Some(stmt_a.into()),
+                    database: Some("canary_locale_db".into()),
+                    ..Default::default()
+                },
+                DeadlockProcess {
+                    id: "p2".into(),
+                    session: Some("545".into()),
+                    victim: false,
+                    statement: Some(stmt_b.into()),
+                    database: Some("canary_locale_db".into()),
+                    ..Default::default()
+                },
+            ],
+            vec![
+                DeadlockResource {
+                    id: "r1".into(),
+                    kind: "transaction".into(),
+                    object: None,
+                    index: None,
+                    holders: vec![LockHolder { process: "p1".into(), mode: Some("X".into()) }],
+                    waiters: vec![LockHolder { process: "p2".into(), mode: Some("X".into()) }],
+                },
+                DeadlockResource {
+                    id: "r2".into(),
+                    kind: "transaction".into(),
+                    object: None,
+                    index: None,
+                    holders: vec![LockHolder { process: "p2".into(), mode: Some("X".into()) }],
+                    waiters: vec![LockHolder { process: "p1".into(), mode: Some("X".into()) }],
+                },
+            ],
+        )
+    };
+
+    // 1. Every shipped locale: clipped AND unclipped embedded closing-quote statements, numbers,
+    // hex literals, block comments, and 3-part database qualifiers in BOTH clips, plus pass-2 exact byte idempotence.
+    let cases: &[(&str, &str, &str, &[&str])] = &[
+        (
+            "clipped-embedded-closing-quote",
+            "SELECT 'x\u{201D} CANARY_CLIP_A_999_SECRET_CUSTOMER_DATA_1234567890_PAD'",
+            "UPDATE canary_loc_db.public.orders SET v = 'y\u{201D}\u{00BB}\u{300D}\u{201C} CANARY_CLIP_B_888_PAD_9876543210'",
+            &["CANARY_CLIP_A", "1234567890", "CANARY_CLIP_B", "9876543210", "canary_loc_db", "canary_locale_db"],
+        ),
+        (
+            "unclipped-embedded-closing-quote-and-literals",
+            "SELECT 'x\u{201D}\u{00BB}\u{300D}\u{201C} CANARY_A' /* CANARY_CMT */ WHERE ssn = 987654321",
+            "UPDATE orders SET v = 'y\u{201D}' WHERE pin = 0xDEADBEEF",
+            &["CANARY_A", "CANARY_CMT", "987654321", "DEADBEEF", "canary_locale_db"],
+        ),
+    ];
+
+    for lang in &all_locales {
+        let ctx = LanguageContext::new(&lang.code);
+        ctx.run(|| {
+            for &(case_name, stmt_a, stmt_b, canaries) in cases {
+                let mut dl = make_opposite_order(stmt_a, stmt_b);
+                culprit_model::deadlock::classify_in(pg.spec(), &mut dl);
+                culprit_model::deadlock::redact_in(&mut dl, pg.spec());
+                let once_bytes = serde_json::to_vec(&dl).unwrap();
+                let once_json = String::from_utf8(once_bytes.clone()).unwrap();
+                for canary in canaries {
+                    assert!(
+                        !once_json.contains(canary),
+                        "locale `{}` case `{case_name}` leaked `{canary}`: {once_json}",
+                        lang.code
+                    );
+                }
+                assert!(
+                    dl.explanation != culprit_model::REDACTED_PLACEHOLDER && dl.explanation.contains("SELECT"),
+                    "locale `{}` case `{case_name}` must keep localized story with redacted SQL: {}",
+                    lang.code,
+                    dl.explanation
+                );
+
+                // Second redaction pass must yield the exact same bytes.
+                culprit_model::deadlock::redact_in(&mut dl, pg.spec());
+                let twice_bytes = serde_json::to_vec(&dl).unwrap();
+                assert_eq!(
+                    twice_bytes, once_bytes,
+                    "locale `{}` case `{case_name}` second redaction pass changed serialized bytes",
+                    lang.code
+                );
+            }
+        });
+    }
+
+    // 2. Recorded message persists on wire, round-trips cleanly, and tampered prose mismatching its
+    // recorded message is refused on read.
+    let mut classified = make_opposite_order(
+        "SELECT 'x\u{201D} CANARY_RT_A' FROM canary_rt_db.public.orders",
+        "UPDATE orders SET x = 42 WHERE y = 'CANARY_RT_B'",
+    );
+    culprit_model::deadlock::classify_in(pg.spec(), &mut classified);
+    let wire_val = serde_json::to_value(&classified).unwrap();
+    assert!(
+        wire_val.get("messages").is_some(),
+        "classified Deadlock must record structured messages on the wire: {wire_val}"
+    );
+    let round_tripped: Deadlock = culprit_model::with_roster_advice_fragments(&roster, None, || {
+        serde_json::from_value(wire_val.clone())
+    })
+    .expect("classified Deadlock with recorded messages must round-trip");
+    assert_eq!(round_tripped, classified);
+
+    for tampered_field in ["headline", "explanation"] {
+        let mut tampered = wire_val.clone();
+        tampered[tampered_field] = serde_json::Value::String("CANARY_FORGED_PROSE".into());
+        assert!(
+            culprit_model::with_roster_advice_fragments(&roster, None, || {
+                serde_json::from_value::<Deadlock>(tampered)
+            })
+            .is_err(),
+            "Deadlock with tampered `{tampered_field}` mismatching its recorded message must be refused on read"
+        );
+    }
+
+    // 3. A deadlock arriving with rendered prose and NO recorded message must be withheld whole
+    // (`"…"`) at redacted level (both `redact_in` and `present_json_for_engine(..., Redacted)`).
+    let unrecorded_wire = serde_json::json!({
+        "id": "unrecorded-1",
+        "at": "2026-10-25T03:30:00Z",
+        "source": "postgres log",
+        "processes": [],
+        "resources": [],
+        "pattern": "opposite-order",
+        "objects": [],
+        "headline": "CANARY_UNRECORDED_HEADLINE",
+        "explanation": "Session 1 was running \u{201C}SELECT 'x\u{201D} CANARY_UNRECORDED_EXFIL'\u{201D}",
+        "fixes": [{
+            "title": "CANARY_UNRECORDED_FIX_TITLE",
+            "detail": "CANARY_UNRECORDED_FIX_DETAIL",
+            "sql": null,
+            "finding": null,
+            "kind": null
+        }]
+    });
+    let mut unrecorded: Deadlock = serde_json::from_value(unrecorded_wire).unwrap();
+    let presented =
+        culprit_model::present_json_for_engine(&unrecorded, pg, &roster, AdviceDisclosure::Redacted).unwrap();
+    assert_eq!(presented["headline"], serde_json::json!(culprit_model::REDACTED_PLACEHOLDER));
+    assert_eq!(presented["explanation"], serde_json::json!(culprit_model::REDACTED_PLACEHOLDER));
+    assert_eq!(presented["fixes"][0]["title"], serde_json::json!(culprit_model::REDACTED_PLACEHOLDER));
+    assert_eq!(presented["fixes"][0]["detail"], serde_json::json!(culprit_model::REDACTED_PLACEHOLDER));
+    let presented_str = serde_json::to_string(&presented).unwrap();
+    for canary in [
+        "CANARY_UNRECORDED_HEADLINE",
+        "CANARY_UNRECORDED_EXFIL",
+        "CANARY_UNRECORDED_FIX_TITLE",
+        "CANARY_UNRECORDED_FIX_DETAIL",
+    ] {
+        assert!(!presented_str.contains(canary), "redacted presentation leaked unrecorded prose `{canary}`: {presented_str}");
+    }
+
+    culprit_model::deadlock::redact_in(&mut unrecorded, pg.spec());
+    assert_eq!(unrecorded.headline, culprit_model::REDACTED_PLACEHOLDER);
+    assert_eq!(unrecorded.explanation, culprit_model::REDACTED_PLACEHOLDER);
+    assert_eq!(unrecorded.fixes[0].title, culprit_model::REDACTED_PLACEHOLDER);
+    assert_eq!(unrecorded.fixes[0].detail, culprit_model::REDACTED_PLACEHOLDER);
+    let once_unrec = serde_json::to_vec(&unrecorded).unwrap();
+    culprit_model::deadlock::redact_in(&mut unrecorded, pg.spec());
+    assert_eq!(serde_json::to_vec(&unrecorded).unwrap(), once_unrec);
+}
