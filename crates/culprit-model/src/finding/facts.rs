@@ -113,8 +113,50 @@ pub struct FindingMessages {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub summary: Option<crate::i18n::Message>,
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "std::collections::BTreeMap::is_empty",
+        deserialize_with = "decode_metric_texts"
+    )]
+    #[ts(as = "Option<std::collections::BTreeMap<String, crate::i18n::MessageValue>>", optional)]
     pub metric_texts: std::collections::BTreeMap<u32, crate::i18n::MessageValue>,
+}
+
+fn decode_metric_texts<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<std::collections::BTreeMap<u32, crate::i18n::MessageValue>, D::Error> {
+    struct MetricTexts;
+    impl<'de> serde::de::Visitor<'de> for MetricTexts {
+        type Value = std::collections::BTreeMap<u32, crate::i18n::MessageValue>;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("a bounded map of unique decimal metric indices")
+        }
+
+        fn visit_map<A: serde::de::MapAccess<'de>>(self, mut source: A) -> Result<Self::Value, A::Error> {
+            let mut entries = std::collections::BTreeMap::new();
+            while let Some(key) = source.next_key::<String>()? {
+                if entries.len() >= crate::runtime_measurement::MAX_STATEMENT_METRICS {
+                    return Err(serde::de::Error::custom("too many finding metric texts"));
+                }
+                let idx = key
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|id| id.to_string() == key)
+                    .ok_or_else(|| serde::de::Error::custom("invalid finding metric index"))?;
+                match entries.entry(idx) {
+                    std::collections::btree_map::Entry::Vacant(slot) => {
+                        slot.insert(source.next_value()?);
+                    }
+                    std::collections::btree_map::Entry::Occupied(_) => {
+                        return Err(serde::de::Error::custom("duplicate finding metric index"));
+                    }
+                }
+            }
+            Ok(entries)
+        }
+    }
+    input.deserialize_map(MetricTexts)
 }
 
 impl FindingMessages {
