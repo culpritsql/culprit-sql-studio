@@ -79,7 +79,7 @@ impl MysqlSessionContext {
     }
 
     pub fn key_has_established_generation(key: &ActivityKey) -> bool {
-        positive(&key.session.generation)
+        key.is_valid() && positive(&key.session.generation)
     }
 }
 impl culprit_protocol::activity::ActivitySession for MysqlSessionContext {
@@ -122,6 +122,23 @@ mod tests {
         assert!(context.has_session_generation_authority(&key("1001")));
         for invalid in ["", "0", "not-a-generation"] {
             assert!(!context.has_session_generation_authority(&key(invalid)), "{invalid:?}");
+        }
+        let valid_session = NativeActivityIdentity { id: "42".into(), generation: "1001".into() };
+        for corrupt in [
+            ActivityKey {
+                session: valid_session.clone(),
+                request: Some(NativeActivityIdentity { id: String::new(), generation: "x".into() }),
+                transaction: None,
+            },
+            ActivityKey { session: valid_session.clone(), request: None, transaction: Some(String::new()) },
+            ActivityKey {
+                session: valid_session,
+                request: Some(NativeActivityIdentity { id: "1".into(), generation: "2".into() }),
+                transaction: Some("tx".into()),
+            },
+        ] {
+            assert!(!corrupt.is_valid());
+            assert!(!context.has_session_generation_authority(&corrupt), "{corrupt:?}");
         }
     }
 }

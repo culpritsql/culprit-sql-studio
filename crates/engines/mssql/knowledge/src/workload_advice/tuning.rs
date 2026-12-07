@@ -555,32 +555,42 @@ fn forcing_fails_decision(failing: &ForcingFails<'_>) -> Decision<()> {
 }
 
 fn forcing_fails_words(failing: &ForcingFails<'_>, evidence: &dyn Measurements<'_>, sql: Option<String>) -> Words {
+    use culprit_model::i18n::{Message, MessageValue};
+
     let p = failing.plan;
     let mut f = Words::default();
-    let reason = p.last_failure_reason.clone().unwrap_or_else(|| t!("check.tuning_advice.unknown_reason"));
+    let reason_value = match p.last_failure_reason.as_deref() {
+        Some(raw) => super::FailureReason::classify(raw).to_message_value(),
+        None => MessageValue::Message(Box::new(culprit_model::message!("check.tuning_advice.unknown_reason"))),
+    };
     let count = format::count(p.failures);
-    f.title = t!(
+    let title_message = culprit_model::message!(
         "check.tuning_advice.forcing_fails.title",
         statement = statement(evidence, failing.query, &p.query_id),
         n = p.failures,
-        count = &count,
-        reason = &reason
+        count = MessageValue::Count(p.failures),
+        reason = reason_value.clone()
     );
+    f.title = title_message.render();
     // The hint is its own sentence; without one, the summary ends where it did.
-    f.summary = [
-        t!(
-            "check.tuning_advice.forcing_fails.summary",
-            plan = &p.plan_id,
-            query = &p.query_id,
-            n = p.failures,
-            count = &count,
-            reason = &reason
-        ),
-        failing.hint.map(FailureHint::said).unwrap_or_default(),
-    ]
-    .join(" ");
+    let summary_main = culprit_model::message!(
+        "check.tuning_advice.forcing_fails.summary",
+        plan = MessageValue::Digits(p.plan_id.clone()),
+        query = MessageValue::Digits(p.query_id.clone()),
+        n = p.failures,
+        count = MessageValue::Count(p.failures),
+        reason = reason_value.clone()
+    );
+    let summary_hint = failing.hint.map(FailureHint::said_message).unwrap_or_else(|| Message::from(""));
+    let summary_message = Message::sequence(vec![summary_main, summary_hint], " ");
+    f.summary = summary_message.render();
     f.impact_label = t!("check.tuning_advice.forcing_fails.impact", n = p.failures, count = &count);
-    f.metric_texts = vec![None, Some(reason)];
+    f.metric_texts = vec![None, Some(reason_value.render_text())];
+    if matches!(reason_value, MessageValue::EngineError(_)) {
+        f.messages.title = Some(title_message);
+        f.messages.summary = Some(summary_message);
+        f.messages.metric_texts.insert(1, reason_value);
+    }
     if let Some(gone) = failing.gone.filter(|_| failing.query.is_none()) {
         f.caveats.push(gone_caveat(&p.query_id, gone));
     }
@@ -599,16 +609,25 @@ fn hint_fails_decision(h: &QueryHint) -> Decision<()> {
 }
 
 fn hint_fails_words(h: &QueryHint, read_write: bool) -> Words {
+    use culprit_model::i18n::MessageValue;
+
     let mut f = Words::default();
-    let reason = h.last_failure_reason.clone().unwrap_or_else(|| t!("check.tuning_advice.unknown_reason"));
+    let reason_value = match h.last_failure_reason.as_deref() {
+        Some(raw) => super::FailureReason::classify(raw).to_message_value(),
+        None => MessageValue::Message(Box::new(culprit_model::message!("check.tuning_advice.unknown_reason"))),
+    };
     let count = format::count(h.failures);
-    f.title = t!(
+    let title_message = culprit_model::message!(
         "check.tuning_advice.hint_fails.title",
-        query = &h.query_id,
+        query = MessageValue::Digits(h.query_id.clone()),
         n = h.failures,
-        count = &count,
-        reason = reason
+        count = MessageValue::Count(h.failures),
+        reason = reason_value.clone()
     );
+    f.title = title_message.render();
+    if matches!(reason_value, MessageValue::EngineError(_)) {
+        f.messages.title = Some(title_message);
+    }
     f.summary = t!(
         "check.tuning_advice.hint_fails.summary",
         hint = h.hint.trim(),
@@ -649,15 +668,25 @@ fn correction_decision(severity: Severity, extra_score: f64) -> Decision<()> {
 }
 
 fn correction_not_running_words(plan: &AutomaticTuningOption, database: &str, authorized: bool) -> Words {
+    use culprit_model::i18n::MessageValue;
+
     let db = PROFILE.dialect().quote(database);
     let mut f = Words { impact_label: t!("common.impact.setting"), ..Words::default() };
     f.title = t!("check.tuning_advice.correction_not_running.title");
-    f.summary = t!(
+    let reason_value = match plan.reason.as_deref() {
+        Some(raw) => super::AutomaticTuningReason::classify(raw).to_message_value(),
+        None => MessageValue::Text(String::new()),
+    };
+    let summary_message = culprit_model::message!(
         "check.tuning_advice.correction_not_running.summary",
         actual = &plan.actual,
         reasoned = if plan.reason.is_some() { "yes" } else { "no" },
-        reason = plan.reason.as_deref().unwrap_or_default()
+        reason = reason_value.clone()
     );
+    f.summary = summary_message.render();
+    if matches!(reason_value, MessageValue::EngineError(_)) {
+        f.messages.summary = Some(summary_message);
+    }
     f.fix = Some(Fix {
         summary: t!("check.tuning_advice.correction_not_running.fix"),
         sql: authorized.then(|| format!("ALTER DATABASE {db} SET QUERY_STORE (OPERATION_MODE = READ_WRITE);")),

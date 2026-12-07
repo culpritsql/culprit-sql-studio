@@ -148,7 +148,7 @@ async fn non_index_points_keep_original_request_member_process_and_role_guards()
             let mut io = progress_reader(180_000, empty, Some(point.clone()));
             match changed {
                 "request" => io.replies[4 + empty] = Ok(vec![actor(BACKEND, "2026-11-15T09:00:01Z")]),
-                "backend" => io.replies[4 + empty] = Ok(vec![actor("2026-11-15T08:00:01Z", REQUEST)]),
+                "backend" => io.replies[4 + empty] = Ok(vec![actor("2026-11-15T08:00:01.000000Z", REQUEST)]),
                 "member" => io.replies[6 + empty] = Ok(vec![member("127.0.0.2")]),
                 "process" => io.replies[5 + empty] = Ok(vec![metadata_with("f", "2026-11-14T00:00:01Z")]),
                 _ => io.replies[5 + empty] = Ok(vec![metadata_with("t", "2026-11-14T00:00:00Z")]),

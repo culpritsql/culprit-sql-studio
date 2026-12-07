@@ -264,7 +264,7 @@ fn participant(id: &str, sql: &str) -> ActivityObservation {
         roster.require(&crate::engine_ids::POSTGRES).unwrap().grammar(),
     ));
     row.key = ActivityKey {
-        session: NativeActivityIdentity { id: id.into(), generation: format!("2020-01-01T11:00:{id}Z") },
+        session: NativeActivityIdentity { id: id.into(), generation: format!("2020-01-01T11:00:{id}.000000Z") },
         request: Some(NativeActivityIdentity { id: "statement".into(), generation: "2020-01-01T11:59:00Z".into() }),
         transaction: None,
     };

@@ -46,14 +46,14 @@ fn finding_body(
                     out,
                     r#"<div class="fig metric-text"><div class="l">{}</div><div class="v">{}</div></div>"#,
                     escape(&m.label),
-                    escape(&metric_text(m))
+                    escape(&metric_text(m, export.snapshot.policies()))
                 );
                 continue;
             }
             let _ = write!(
                 out,
                 r#"<div class="fig"><div class="v">{}</div><div class="l">{}</div></div>"#,
-                escape(&metric_text(m)),
+                escape(&metric_text(m, export.snapshot.policies())),
                 escape(&m.label)
             );
         }

@@ -56,7 +56,7 @@ fn request() -> CollectionRequest {
     }
 }
 fn native(writable: bool) -> Read {
-    let mut read = reader(vec![actor("11", "active", Some("2020-01-01T05:30:00Z"))], true);
+    let mut read = reader(vec![actor("11", "active", Some("2020-01-01T05:30:00.000000Z"))], true);
     for (phase, at) in [(0, "2020-01-01T06:00:00Z"), (3, "2020-01-01T06:00:00.200000Z")] {
         read.replies[phase] = Ok(vec![metadata_with_role(
             at,

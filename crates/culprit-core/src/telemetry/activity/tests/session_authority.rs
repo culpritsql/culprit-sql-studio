@@ -377,12 +377,21 @@ fn postgres_and_yugabyte_session_generation_requires_canonical_utc_z() {
     let roster = culprit_portable_roster::builtin_roster();
     for id in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE] {
         let profile = roster.require(&id).unwrap().spec();
-        for valid in ["2020-01-01T11:50:00Z", "2020-01-01T11:50:00.000001Z"] {
+        for valid in ["2020-01-01T11:50:00.000000Z", "2020-01-01T11:50:00.000001Z"] {
             let mut row = request("42");
             row.key.session.generation = valid.into();
             assert!(row.has_session_generation_authority_for_profile(profile), "{id:?} should accept {valid:?}");
         }
         for invalid in [
+            "2020-01-01T11:50:00Z",
+            "2020-01-01T11:50:00.0Z",
+            "2020-01-01T11:50:00.00000Z",
+            "2020-01-01T11:50:00.0000000Z",
+            "2020-01-01T11:50:00.000000000Z",
+            "2020-01-01T11:50:00.1Z",
+            "2020-01-01T11:50:00.100000000Z",
+            "2020-01-01T11:50:60.000000Z",
+            "2020-01-01T11:50:60Z",
             "2020-01-01T11:50:00+02:00",
             "2020-01-01T11:50:00-05:00",
             "2020-01-01T11:50:00+00:00",

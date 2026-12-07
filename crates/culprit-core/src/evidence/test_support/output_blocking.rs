@@ -186,7 +186,8 @@ pub fn output_blocking_fixture(case: OutputBlockingCaseFixture) -> OutputBlockin
         context.statement = None;
     }
     if case == OutputBlockingCaseFixture::ChangedOwner {
-        owner.key.session.generation = if pg { "2020-01-01T11:05:00Z" } else { "2020-01-01T07:05:00.1533333" }.into();
+        owner.key.session.generation =
+            if pg { "2020-01-01T11:05:00.000000Z" } else { "2020-01-01T07:05:00.1533333" }.into();
     }
     let native = if pg {
         let single = case != OutputBlockingCaseFixture::Parallel;
@@ -253,7 +254,7 @@ pub fn output_blocking_fixture(case: OutputBlockingCaseFixture) -> OutputBlockin
         let mut unrelated = rows[1].clone();
         unrelated.key.session.id = "78".into();
         unrelated.key.session.generation =
-            if pg { "2020-01-01T11:06:00Z" } else { "2020-01-01T07:06:00.1533333" }.into();
+            if pg { "2020-01-01T11:06:00.000000Z" } else { "2020-01-01T07:06:00.1533333" }.into();
         unrelated.wait.as_mut().unwrap().native_type = Some("ASYNC_NETWORK_IO".into());
         rows.push(unrelated);
     }

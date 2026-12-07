@@ -1005,7 +1005,7 @@ async fn direct_task_holders_resolved_episodes_and_non_mssql_provider_waits_neve
             crate::fixture_admission::fixture_engine(engine.clone()).grammar(),
         ));
         obs.key.session.generation =
-            if engine == engine_ids::MYSQL { "42".into() } else { "2020-01-01T11:55:00Z".into() };
+            if engine == engine_ids::MYSQL { "42".into() } else { "2020-01-01T11:55:00.000000Z".into() };
         obs.statement_identity = None;
         obs.session_counters = ActivityCounters::default();
         obs.request_counters = Some(ActivityCounters::default());

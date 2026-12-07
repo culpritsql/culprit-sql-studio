@@ -23,6 +23,7 @@ pub fn text_in(report: &culprit_core::ResolvedReport<'_>) -> Result<String> {
     let snapshot = *report.snapshot();
     text_projecting(
         report.wire(),
+        snapshot.policies(),
         |finding| crate::agent_brief_in(report, finding),
         |out, plan, query| {
             let view = culprit_core::engines::PlanView::resolve(plan, snapshot.roster())?;
@@ -40,6 +41,7 @@ pub fn text_in(report: &culprit_core::ResolvedReport<'_>) -> Result<String> {
 
 fn text_projecting(
     report: &Report,
+    policies: &culprit_core::AnalysisPolicies,
     brief: impl Fn(&Finding) -> Result<String>,
     render_plan: impl Fn(&mut String, &Plan, &culprit_core::QueryStat) -> Result<()>,
 ) -> Result<String> {
@@ -55,7 +57,7 @@ fn text_projecting(
     }
     let _ = writeln!(out, "findings: {}", report.findings.len());
     for f in &report.findings {
-        finding(&mut out, report, f, &brief(f)?);
+        finding(&mut out, report, policies, f, &brief(f)?);
     }
     if let Some(w) = &s.workload {
         for q in &w.queries {
@@ -70,7 +72,7 @@ fn text_projecting(
     Ok(clean)
 }
 
-fn finding(out: &mut String, report: &Report, f: &Finding, brief: &str) {
+fn finding(out: &mut String, report: &Report, policies: &culprit_core::AnalysisPolicies, f: &Finding, brief: &str) {
     let _ = writeln!(out, "\n=== finding {}", f.id);
     let _ = writeln!(
         out,
@@ -92,7 +94,7 @@ fn finding(out: &mut String, report: &Report, f: &Finding, brief: &str) {
     if !f.metrics.is_empty() {
         let _ = writeln!(out, "metrics:");
         for m in &f.metrics {
-            line(out, "  ", &format!("- {}", m.label), &culprit_core::analysis::metric_text(m));
+            line(out, "  ", &format!("- {}", m.label), &culprit_core::analysis::metric_text_in(m, policies));
         }
     }
     if let Some(fix) = &f.fix {

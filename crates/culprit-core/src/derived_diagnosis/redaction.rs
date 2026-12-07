@@ -77,6 +77,7 @@ fn redact_event_message(message: &mut crate::i18n::Message, grammar: &GrammarPro
         Message::Catalog { arguments, .. } => {
             for value in arguments.values_mut() {
                 match value {
+                    MessageValue::EngineError(text) => *text = culprit_model::REDACTED_PLACEHOLDER.into(),
                     MessageValue::Text(text) => words(text, grammar),
                     MessageValue::Message(message) => redact_event_message(message, grammar),
                     _ => {}

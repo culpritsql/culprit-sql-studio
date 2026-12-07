@@ -243,4 +243,107 @@ mod tests {
             assert_eq!(*marker, marker.to_ascii_lowercase());
         }
     }
+
+    #[test]
+    fn supports_auth_kind_rejects_invalid_slugs_and_decides_builtin_kinds_before_custom() {
+        use culprit_model::profile::{ConnectValues, ConnectionAuthentication, ConnectionDisplay, ConnectionProfile};
+
+        static AUTH: ConnectionAuthentication = ConnectionAuthentication {
+            password_supported: false,
+            none_supported: false,
+            aws_iam_token_supported: false,
+            aws_iam_token_refusal: None,
+            aws_iam_connection_refusal: None,
+            entra_resource: None,
+            entra_username_from_token: false,
+            custom_auth_kinds: &[
+                "valid-idp",
+                "Password",
+                " password",
+                "password ",
+                "bad_slug",
+                "bad:slug",
+                "VALID-IDP",
+                "valid--idp",
+                "-leading",
+                "trailing-",
+                "",
+                "password",
+                "none",
+                "aws-iam",
+                "entra",
+            ],
+        };
+
+        let make_connection = |authentication: Option<&'static ConnectionAuthentication>,
+                               base: &'static ConnectionProfile|
+         -> &'static ConnectionProfile {
+            Box::leak(Box::new(ConnectionProfile {
+                display: ConnectionDisplay::STANDARD,
+                connection_security: None,
+                connect: ConnectValues { choice: "test", file: None, ssh: false, example: "", accepts: "" },
+                authentication,
+                ..*base
+            }))
+        };
+
+        let base = builtin_roster().engines().next().unwrap().spec();
+        let profile = culprit_model::Profile { connection: make_connection(Some(&AUTH), base.connection), ..*base };
+
+        assert!(profile.supports_auth_kind("valid-idp"));
+
+        for invalid in [
+            "Password",
+            " password",
+            "password ",
+            "bad_slug",
+            "bad:slug",
+            "VALID-IDP",
+            " valid-idp",
+            "valid-idp ",
+            "valid--idp",
+            "-leading",
+            "trailing-",
+            "",
+            "password\n",
+            "password\0",
+        ] {
+            assert!(!profile.supports_auth_kind(invalid), "must reject invalid auth slug {invalid:?}");
+        }
+
+        for builtin in ["password", "none", "aws-iam", "entra"] {
+            assert!(
+                !profile.supports_auth_kind(builtin),
+                "built-in auth kind {builtin:?} must be decided before custom_auth_kinds"
+            );
+        }
+
+        let no_auth_profile = culprit_model::Profile { connection: make_connection(None, base.connection), ..*base };
+        assert!(!no_auth_profile.supports_auth_kind("valid-idp"));
+        assert!(!no_auth_profile.supports_auth_kind("password"));
+    }
+
+    #[test]
+    fn builtin_profiles_custom_auth_kinds_are_valid_non_builtin_slugs() {
+        use culprit_model::AuthKind;
+
+        for engine in builtin_roster().engines() {
+            let Some(policy) = engine.spec().connection.authentication else {
+                continue;
+            };
+            for &kind in policy.custom_auth_kinds {
+                let parsed = AuthKind::parse(kind).unwrap_or_else(|error| {
+                    panic!("engine {} declares invalid custom auth kind {kind:?}: {error}", engine.id())
+                });
+                assert!(
+                    parsed != AuthKind::PASSWORD
+                        && parsed != AuthKind::NONE
+                        && parsed != AuthKind::AWS_IAM
+                        && parsed != AuthKind::ENTRA,
+                    "engine {} must not list built-in auth kind {kind:?} in custom_auth_kinds",
+                    engine.id()
+                );
+            }
+        }
+    }
 }

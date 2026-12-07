@@ -276,7 +276,6 @@ fn redact_snapshot_with<E>(
     let grammar = profile.grammar();
     // Never trust a snapshot's sql_mode to disable double-quote redaction: other sessions may run without ANSI_QUOTES.
     let redact_stmt = |text: &str| redact_sql_for_grammar(text, grammar);
-    let redact_words = |text: &str| redact_prose_for_grammar(text, grammar);
     for failure in s.log_failures_mut() {
         failure.statement = redact_stmt(&failure.statement);
     }
@@ -450,8 +449,14 @@ fn redact_snapshot_with<E>(
         }
         for q in &mut w.queries {
             // Shared query labels and metrics are not authority for a current native lookup.
-            if let Some(resources) = q.costs.as_mut().and_then(|c| c.clickhouse.as_mut()) {
-                resources.redact_examples(&lookup);
+            if let Some(costs) = q.costs.as_mut() {
+                if let Some(resources) = costs.clickhouse.as_mut() {
+                    resources.redact_examples(&lookup);
+                }
+                costs.top_error = costs
+                    .top_error
+                    .as_deref()
+                    .map(|e| if e.is_empty() { String::new() } else { culprit_model::REDACTED_PLACEHOLDER.into() });
             }
             q.native_identity = None;
             q.native_plan_identity = None;
@@ -469,18 +474,42 @@ fn redact_snapshot_with<E>(
         }
     }
     if let Some(tuning) = &mut s.tuning {
+        for option in &mut tuning.automatic_tuning {
+            option.reason = option.reason.as_deref().map(|reason| {
+                match culprit_mssql::workload_advice::AutomaticTuningReason::classify(reason) {
+                    culprit_mssql::workload_advice::AutomaticTuningReason::Code(code) => code.as_str().into(),
+                    culprit_mssql::workload_advice::AutomaticTuningReason::Other(_) => {
+                        "Failure details omitted from shared data.".into()
+                    }
+                }
+            });
+        }
         for recommendation in &mut tuning.recommendations {
             recommendation.script = recommendation.script.as_deref().map(redact_stmt);
-            recommendation.reason = recommendation.reason.as_deref().map(redact_words);
+            recommendation.reason = recommendation.reason.as_deref().map(|reason| {
+                if reason.is_empty() { String::new() } else { crate::t!("core.redact.recommendation_reason_omitted") }
+            });
         }
         for forced in &mut tuning.forced_plans {
-            forced.last_failure_reason =
-                forced.last_failure_reason.as_deref().map(|_| "Failure details omitted from shared data.".into());
+            forced.last_failure_reason = forced.last_failure_reason.as_deref().map(|reason| {
+                match culprit_mssql::workload_advice::FailureReason::classify(reason) {
+                    culprit_mssql::workload_advice::FailureReason::Code(code) => code.as_str().into(),
+                    culprit_mssql::workload_advice::FailureReason::Other(_) => {
+                        "Failure details omitted from shared data.".into()
+                    }
+                }
+            });
         }
         for hint in &mut tuning.hints {
             hint.hint = redact_stmt(&hint.hint);
-            hint.last_failure_reason =
-                hint.last_failure_reason.as_deref().map(|_| "Failure details omitted from shared data.".into());
+            hint.last_failure_reason = hint.last_failure_reason.as_deref().map(|reason| {
+                match culprit_mssql::workload_advice::FailureReason::classify(reason) {
+                    culprit_mssql::workload_advice::FailureReason::Code(code) => code.as_str().into(),
+                    culprit_mssql::workload_advice::FailureReason::Other(_) => {
+                        "Failure details omitted from shared data.".into()
+                    }
+                }
+            });
         }
     }
     if let Some(p) = &mut s.pressure {

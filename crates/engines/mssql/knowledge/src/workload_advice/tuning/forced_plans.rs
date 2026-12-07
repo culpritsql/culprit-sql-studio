@@ -388,11 +388,15 @@ impl FailureHint {
         }
     }
 
-    pub(super) fn said(self) -> String {
+    pub(super) fn said_message(self) -> culprit_model::i18n::Message {
         match self {
-            FailureHint::IndexGone => t!("check.tuning_advice.forcing_fails.hint.index_gone"),
-            FailureHint::PlanImpossible => t!("check.tuning_advice.forcing_fails.hint.plan_impossible"),
-            FailureHint::CompileTimeout => t!("check.tuning_advice.forcing_fails.hint.compile_timeout"),
+            FailureHint::IndexGone => culprit_model::message!("check.tuning_advice.forcing_fails.hint.index_gone"),
+            FailureHint::PlanImpossible => {
+                culprit_model::message!("check.tuning_advice.forcing_fails.hint.plan_impossible")
+            }
+            FailureHint::CompileTimeout => {
+                culprit_model::message!("check.tuning_advice.forcing_fails.hint.compile_timeout")
+            }
         }
     }
 }

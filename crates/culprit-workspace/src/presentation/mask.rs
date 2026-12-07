@@ -352,6 +352,9 @@ fn mask_message(message: &mut Message, policy: SqlDisclosure, masker: &IdentityM
                     | MessageValue::Digits(_)
                     | MessageValue::DateSpan { .. } => {}
                     MessageValue::Message(nested) => mask_message(nested, policy, masker),
+                    MessageValue::EngineError(raw) => {
+                        *raw = culprit_model::REDACTED_PLACEHOLDER.to_owned();
+                    }
                     MessageValue::Text(raw) => {
                         if let Some(kind) = identity_kind_for_key(arg_name) {
                             *raw = masker.mask(kind, raw);
