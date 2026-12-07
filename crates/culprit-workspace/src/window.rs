@@ -189,13 +189,35 @@ mod tests {
 
     #[test]
     fn since_parser_enforces_positive_finite_ninety_day_ceiling_table() {
+        assert_eq!(parse_since_hours("1m"), Ok(MIN_SINCE_HOURS));
         assert_eq!(parse_since_hours("90m"), Ok(1.5));
         assert_eq!(parse_since_hours("24h"), Ok(24.0));
         assert_eq!(parse_since_hours("7d"), Ok(168.0));
         assert_eq!(parse_since_hours("90d"), Ok(MAX_SINCE_HOURS));
         assert_eq!(parse_since_hours("6"), Ok(6.0));
         assert_eq!(parse_since_hours("12 hours"), Ok(12.0));
-        for rejected in ["", "0m", "0h", "-1h", "-5", "NaN", "inf", "91d", "999999d", "1e100d", "2161h", "soon"] {
+        let subnormal_hours = format!("0.{}1h", "0".repeat(315));
+        let subnormal_minutes = format!("0.{}1m", "0".repeat(308));
+        for rejected in [
+            "",
+            "0m",
+            "0h",
+            "0.5m",
+            "0.001h",
+            "1e-320h",
+            "1e-308m",
+            subnormal_hours.as_str(),
+            subnormal_minutes.as_str(),
+            "-1h",
+            "-5",
+            "NaN",
+            "inf",
+            "91d",
+            "999999d",
+            "1e100d",
+            "2161h",
+            "soon",
+        ] {
             assert!(parse_since_hours(rejected).is_err(), "since={rejected}");
         }
     }
@@ -222,10 +244,28 @@ mod tests {
                 Some(culprit_core::SnapshotOptions::default().with_window_minutes(minutes).unwrap());
             crate::reports::save_for_connection(&ws, "shop", &report).unwrap();
         }
-        assert_eq!(ws.latest_report("shop", Some(0)).unwrap().unwrap().snapshot.id, "20261001T010000");
+        assert_eq!(ws.latest_report("shop", Some(0)).unwrap_err().code, culprit_core::ErrorCode::InvalidInput);
         assert_eq!(ws.latest_report("shop", Some(1)).unwrap().unwrap().snapshot.id, "20261001T010000");
         assert_eq!(ws.latest_report("shop", Some(MAX_WINDOW_MINUTES)).unwrap().unwrap().snapshot.id, "20261001T020000");
-        assert_eq!(ws.latest_report("shop", Some(u32::MAX)).unwrap().unwrap().snapshot.id, "20261001T020000");
+        assert_eq!(ws.latest_report("shop", Some(u32::MAX)).unwrap_err().code, culprit_core::ErrorCode::InvalidInput);
+    }
+
+    #[tokio::test]
+    async fn wait_sample_rejects_out_of_range_seconds_without_clamping() {
+        let dir = tempfile::tempdir().unwrap();
+        let roster = std::sync::Arc::new(culprit_portable_roster::builtin_roster());
+        let ws = crate::Workspace::open_in(dir.path(), roster);
+        ws.add_connection(crate::NewConnection {
+            name: "shop".into(),
+            input: "postgres://reader@fixture.invalid/shop".into(),
+            auth: Some(culprit_core::AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
+        for bad in [0, 61, u32::MAX] {
+            let err = ws.wait_sample("shop", bad).await.unwrap_err();
+            assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput, "wait_sample seconds={bad}: {err:?}");
+        }
     }
 
     #[tokio::test]
