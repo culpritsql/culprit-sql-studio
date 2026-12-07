@@ -2165,3 +2165,249 @@ fn property_text_and_native_plan_redaction_is_idempotent_over_adversarial_corpus
         }
     }
 }
+
+#[test]
+fn round43b_h6_h7_position_decides_digit_leading_plan_names_and_masks_numbers_in_expressions() {
+    use culprit_model::plan::{NodeKind, PlanFacts, PlanKind, PlanNode, PlanNodeFacts, PlanNodeNames, PortablePlan, SqlIdent};
+
+    let roster = culprit_portable_roster::builtin_roster();
+
+    // 1. In expression text, EVERY unquoted digit-leading token is a number and is masked whole
+    //    together with all attached word characters on all 6 engines (all R43b-H6/H7 repros).
+    let expr_repros: &[&str] = &[
+        "1_000e5",
+        "4111_1111_1111_1111e0",
+        "0_xDEADBEEF",
+        "123_45_6789_x",
+        "12345_secret",
+        "1_000_000_ms",
+        "0x_DEADBEEF",
+        "0b_1010",
+        "0o_755",
+        "00xDEADBEEF",
+        "1e5f",
+        "1e5d",
+        "100ms",
+        "100MB",
+        "100px",
+        "41d4",
+        "550e840a",
+        "4111111111111111a",
+        "1e10",
+        "5E3",
+        "0xDEADBEEF",
+        "0xDEAD_BEEF",
+        "0x1Ap2",
+        "0b1010",
+        "0o755",
+        "0o999",
+        "14_sensor_readings_pkey",
+        "2026orders",
+    ];
+
+    let max_valid_digit_name = format!("14_{}", "a".repeat(125));
+    assert_eq!(max_valid_digit_name.len(), 128);
+    let overlong_digit_name = format!("14_{}", "a".repeat(126));
+    assert_eq!(overlong_digit_name.len(), 129);
+
+    for owner in roster.engines() {
+        let id = owner.id();
+        let grammar = owner.grammar();
+        let policy = owner.plan_policy();
+        let op = policy.plan_profile().plan_operators[0];
+
+        for &tok in expr_repros {
+            let expr = format!("(x = {tok})");
+            let redacted_expr = culprit_model::plan::redact_plan_expression_for_grammar(&expr, grammar);
+            assert_eq!(redacted_expr, "(x = ?)", "{id:?} expression leaked {tok:?}: {redacted_expr:?}");
+
+            let filter_line = format!("Filter: (x = {tok})");
+            let redacted_text = culprit_model::plan::redact_text_plan(&filter_line, grammar);
+            assert_eq!(redacted_text, "Filter: (x = ?)", "{id:?} text plan leaked {tok:?}: {redacted_text:?}");
+
+            let redacted_native = crate::redact::redact_native_in(&filter_line, policy);
+            assert!(
+                !redacted_native.contains(tok),
+                "{id:?} redact_native_in Filter leaked {tok:?}: {redacted_native:?}"
+            );
+
+            let json_plan = format!(r#"{{"Plan":{{"Node Type":"Seq Scan","Filter":"(x = {tok})"}}}}"#);
+            let redacted_json = crate::redact::redact_native_in(&json_plan, policy);
+            assert!(
+                !redacted_json.contains(tok),
+                "{id:?} redact_native_in JSON Filter leaked {tok:?}: {redacted_json:?}"
+            );
+        }
+
+        // 2. Non-slot positions must ALWAYS withhold/mask digit-leading tokens on every engine.
+        for non_slot in [
+            "Remote Server: 14_sensor_readings_pkey",
+            "Seq Scan on orders o 14_sensor_readings_pkey",
+            "-> Table scan on orders 14_sensor_readings_pkey  (cost=1.0 rows=1)",
+            "|--SEARCH orders 14_sensor_readings_pkey",
+            "Expression (14_sensor_readings_pkey)",
+            r#"{"Plan":{"Node Type":"Seq Scan","Secret":"14_sensor_readings_pkey"}}"#,
+        ] {
+            let out = crate::redact::redact_native_in(non_slot, policy);
+            assert!(
+                !out.contains("14_sensor_readings_pkey"),
+                "{id:?} non-slot position leaked digit-leading token in {out:?} (from {non_slot:?})"
+            );
+            assert_eq!(crate::redact::redact_native_in(&out, policy), out);
+        }
+
+        // 3. In a closed name slot, position decides: single bounded identifier tokens with at
+        //    least one letter survive on every engine, while tokens over 128 chars are withheld.
+        let make_slot_plan = |index: &str| PortablePlan {
+            engine: id.clone(),
+            kind: PlanKind::Estimated,
+            statement: None,
+            total_cost: 1.0,
+            root: PlanNode {
+                id: 1,
+                names: PlanNodeNames { index: SqlIdent::new(index).ok(), ..Default::default() },
+                op: op.into(),
+                kind: NodeKind::Seek,
+                detail: None,
+                object: None,
+                index: Some(index.into()),
+                seek_predicate: None,
+                predicate: None,
+                est_rows: 1.0,
+                est_executions: 1.0,
+                act_rows: None,
+                act_executions: None,
+                rows_read: None,
+                table_rows: None,
+                subtree_cost: 1.0,
+                self_cost: 1.0,
+                act_time_ms: None,
+                runtime: None,
+                warnings: vec![],
+                props: culprit_model::Properties::new(),
+                facts: PlanNodeFacts::default(),
+                children: vec![],
+            },
+            warnings: vec![],
+            index_hints: vec![],
+            props: culprit_model::Properties::new(),
+            facts: PlanFacts::default(),
+            raw: None,
+            insights: None,
+            view: None,
+        };
+
+        for kept in ["14_sensor_readings_pkey", "2026orders", "1a", "42idx", "1e10", "0xDEADBEEF", "0b1010", "0o755"] {
+            let redacted = culprit_plans::redact::redact_portable_plan(&make_slot_plan(kept), policy, None);
+            assert_eq!(redacted.root.index.as_deref(), Some(kept), "{id:?} name slot must keep {kept:?}");
+            assert_eq!(
+                redacted.root.names.index.as_ref().map(SqlIdent::as_str),
+                Some(kept),
+                "{id:?} names.index slot must keep {kept:?}"
+            );
+        }
+
+        let at_limit = culprit_plans::redact::redact_portable_plan(&make_slot_plan(&max_valid_digit_name), policy, None);
+        assert_eq!(
+            at_limit.root.index.as_deref(),
+            Some(max_valid_digit_name.as_str()),
+            "{id:?} 128-char digit-leading name slot token must be kept"
+        );
+        assert_eq!(
+            at_limit.root.names.index.as_ref().map(SqlIdent::as_str),
+            Some(max_valid_digit_name.as_str()),
+            "{id:?} 128-char digit-leading names.index token must be kept"
+        );
+
+        let over_limit =
+            culprit_plans::redact::redact_portable_plan(&make_slot_plan(&overlong_digit_name), policy, None);
+        assert_eq!(
+            over_limit.root.index, None,
+            "{id:?} 129-char digit-leading name slot token must be withheld"
+        );
+        assert_eq!(
+            over_limit.root.names.index, None,
+            "{id:?} 129-char digit-leading names.index token must be withheld"
+        );
+    }
+
+    // 4. Operator-line name slots keep digit-leading names while masking numbers in adjacent expressions.
+    let pg = roster.require(&crate::engine_ids::POSTGRES).unwrap().plan_policy();
+    assert_eq!(
+        crate::redact::redact_native_in(
+            "Index Scan using 14_sensor_readings_pkey on _hyper_1_14_chunk  (cost=0.28..329.24 rows=7681 width=20)",
+            pg,
+        ),
+        "Index Scan using 14_sensor_readings_pkey on _hyper_1_14_chunk  (cost=0.28..329.24 rows=7681 width=20)"
+    );
+    let mysql = roster.require(&crate::engine_ids::MYSQL).unwrap().plan_policy();
+    assert_eq!(
+        crate::redact::redact_native_in(
+            "-> Index lookup on prod_db.2026orders using 14_sensor_readings_pkey (k = 1_000e5)  (cost=1.0 rows=1)",
+            mysql,
+        ),
+        "-> Index lookup on 2026orders using 14_sensor_readings_pkey (k = ?)  (cost=1.0 rows=1)"
+    );
+    let sqlite = roster.require(&crate::engine_ids::SQLITE).unwrap().plan_policy();
+    assert_eq!(
+        crate::redact::redact_native_in(
+            "|--SEARCH attached_vault.2026orders USING INDEX 14_sensor_readings_pkey (k = 100ms)",
+            sqlite,
+        ),
+        "|--SEARCH 2026orders USING INDEX 14_sensor_readings_pkey (k = ?)"
+    );
+    let ch = roster.require(&crate::engine_ids::CLICKHOUSE).unwrap().plan_policy();
+    assert_eq!(
+        crate::redact::redact_native_in("ReadFromMergeTree (prod_db.14_sensor_readings_pkey)", ch),
+        "ReadFromMergeTree (14_sensor_readings_pkey)"
+    );
+
+    // 5. TimescaleDB compare scenario (`timescale-index.json` vs `timescale-scan.json`) stays restored.
+    let timescale_index_json = r#"[{"Plan":{"Node Type":"Limit","Parallel Aware":false,"Async Capable":false,"Startup Cost":0.28,"Total Cost":1.14,"Plan Rows":20,"Plan Width":20,"Actual Startup Time":0.026,"Actual Total Time":0.031,"Actual Rows":20,"Actual Loops":1,"Plans":[{"Node Type":"Index Scan","Parent Relationship":"Outer","Parallel Aware":false,"Async Capable":false,"Scan Direction":"Backward","Index Name":"14_sensor_readings_pkey","Relation Name":"_hyper_1_14_chunk","Alias":"_hyper_1_14_chunk","Startup Cost":0.28,"Total Cost":329.24,"Plan Rows":7681,"Plan Width":20,"Actual Startup Time":0.025,"Actual Total Time":0.029,"Actual Rows":20,"Actual Loops":1}]},"Planning Time":1.601,"Triggers":[],"Execution Time":0.077}]"#;
+    let timescale_scan_json = r#"[{"Plan":{"Node Type":"Limit","Parallel Aware":false,"Async Capable":false,"Startup Cost":452.20,"Total Cost":452.25,"Plan Rows":20,"Plan Width":20,"Actual Startup Time":2.089,"Actual Total Time":2.091,"Actual Rows":20,"Actual Loops":1,"Plans":[{"Node Type":"Sort","Parent Relationship":"Outer","Parallel Aware":false,"Async Capable":false,"Startup Cost":452.20,"Total Cost":471.40,"Plan Rows":7681,"Plan Width":20,"Actual Startup Time":2.088,"Actual Total Time":2.089,"Actual Rows":20,"Actual Loops":1,"Sort Key":["_hyper_1_14_chunk.observed_at DESC"],"Sort Method":"top-N heapsort","Sort Space Used":27,"Sort Space Type":"Memory","Plans":[{"Node Type":"Seq Scan","Parent Relationship":"Outer","Parallel Aware":false,"Async Capable":false,"Relation Name":"_hyper_1_14_chunk","Alias":"_hyper_1_14_chunk","Startup Cost":0.00,"Total Cost":247.81,"Plan Rows":7681,"Plan Width":20,"Actual Startup Time":0.004,"Actual Total Time":1.274,"Actual Rows":7681,"Actual Loops":1}]}]},"Planning Time":1.247,"Triggers":[],"Execution Time":2.118}]"#;
+
+    let redacted_native_index = crate::redact::redact_native_in(timescale_index_json, pg);
+    assert!(
+        redacted_native_index.contains("14_sensor_readings_pkey"),
+        "TimescaleDB native JSON redaction lost 14_sensor_readings_pkey: {redacted_native_index}"
+    );
+    let scope = crate::analysis::plan_presentation::scope(&roster);
+    let index_plan = culprit_plans::read_plan_in(
+        timescale_index_json,
+        culprit_plans::PlanSource::Hint(&crate::engine_ids::POSTGRES),
+        true,
+        scope,
+        |_, _| {},
+    )
+    .unwrap();
+    let scan_plan = culprit_plans::read_plan_in(
+        timescale_scan_json,
+        culprit_plans::PlanSource::Hint(&crate::engine_ids::POSTGRES),
+        true,
+        scope,
+        |_, _| {},
+    )
+    .unwrap();
+    let redacted_index_plan = culprit_plans::redact_plan_in(&index_plan, scope).unwrap();
+    assert_eq!(
+        redacted_index_plan.portable().root.children[0].index.as_deref(),
+        Some("14_sensor_readings_pkey")
+    );
+    assert_eq!(
+        redacted_index_plan.portable().root.children[0].names.index.as_ref().map(SqlIdent::as_str),
+        Some("14_sensor_readings_pkey")
+    );
+    let diff = culprit_plans::compare_in(
+        (&index_plan, "Chunk index scan"),
+        (&scan_plan, "Chunk scan and sort"),
+        culprit_plans::CompareCatalogs::default(),
+        scope,
+    )
+    .unwrap();
+    assert!(!diff.changes.is_empty(), "TimescaleDB compare scenario must report distinct plans");
+    let diff_json = serde_json::to_string(&diff).unwrap();
+    assert!(
+        diff_json.contains("14_sensor_readings_pkey"),
+        "TimescaleDB compare diff lost 14_sensor_readings_pkey: {diff_json}"
+    );
+}
