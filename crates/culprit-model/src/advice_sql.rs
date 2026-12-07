@@ -1080,10 +1080,12 @@ impl AdviceSqlBuilder {
     /// - Only a single absent optional qualifier (`&["", "table"]`) is treated as unqualified; every other
     ///   component list is classified by original position so an empty interior/trailing component can never
     ///   shift a database qualifier into a schema slot and fails closed on render/redact.
-    /// - 3+ components: leading components before the last two are database/server qualifiers (`SensitiveKind::DatabaseName`).
-    /// - 2 components on grammars with `two_part_relation_leads_with_database`: the leading component is
-    ///   `SensitiveKind::DatabaseName` unless it appears in `redact_two_part_builtin_qualifiers`.
-    /// - All schema-object components (schema, table, index) use `SchemaObject`.
+    /// - Grammars with `two_part_relation_leads_with_database`: for 3+ components every non-leaf part
+    ///   (`idx < len - 1`) is a `SensitiveKind::DatabaseName` qualifier; for 2 components the leading part
+    ///   is `SensitiveKind::DatabaseName` unless it appears in `redact_two_part_builtin_qualifiers`.
+    /// - Other grammars (schema.table): for 3+ components leading parts before the last two (`idx < len - 2`)
+    ///   are `SensitiveKind::DatabaseName` qualifiers.
+    /// - Remaining schema-object components (schema, table, index) use `SchemaObject`.
     pub fn qualified_relation(
         &mut self,
         components: &[&str],
@@ -1101,10 +1103,16 @@ impl AdviceSqlBuilder {
             if idx > 0 {
                 self.fragment(syntax.dot);
             }
-            let is_sensitive_qualifier = if len >= 3 {
+            let is_sensitive_qualifier = if grammar.two_part_relation_leads_with_database {
+                if len >= 3 {
+                    idx < len - 1
+                } else if len == 2 && idx == 0 {
+                    !grammar.redact_two_part_builtin_qualifiers.iter().any(|b| b.eq_ignore_ascii_case(component))
+                } else {
+                    false
+                }
+            } else if len >= 3 {
                 idx < len - 2
-            } else if len == 2 && idx == 0 && grammar.two_part_relation_leads_with_database {
-                !grammar.redact_two_part_builtin_qualifiers.iter().any(|b| b.eq_ignore_ascii_case(component))
             } else {
                 false
             };
