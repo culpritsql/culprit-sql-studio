@@ -17,9 +17,9 @@ ROSTER = frozenset({"Engine.ts", "SqlSyntax.ts", "DatabaseProduct.ts", "engines.
 PLAN_MODEL = frozenset(name + ".ts" for name in """
     Severity Unit Metric Period UtcInstant Sha256Digest SqlIdent PlanRelationKind PlanRelationName
     PlanNodeNames PlanTemporaryTableUse PlanJoinKind PlanBitmapOperation PortablePlan
-    ActualSummary ActivityClient Deadlock DeadlockFix DeadlockFixKind DeadlockPattern DeadlockProcess
+    ActualSummary ActivityClient Deadlock DeadlockFix DeadlockFixKind DeadlockFixMessages DeadlockMessages DeadlockPattern DeadlockProcess
     DeadlockReport DeadlockResource DefinitionPayload ExecutionProtection ExportFile ExportFormat ExportNote ExportOptions
-    Guess InsightArea LockHolder NativeLogIssue NativeLogLimits NativeLogProblem NodeKind NodeRuntime
+    Guess InsightArea LockHolder Message MessageValue NativeLogIssue NativeLogLimits NativeLogProblem NodeKind NodeRuntime
     PayloadUnavailable PlanAccessRows PlanAutomaticIndex PlanChangedColumn PlanConversion PlanConversionIssue
     PlanCurrentTypeSchemaView PlanExecutionMode PlanFacts PlanIndexColumns PlanIndexHint PlanIndexSpool
     PlanInsight PlanInsightShare PlanInsights PlanKind PlanMeasurementRef PlanMemoryGrantFeedback

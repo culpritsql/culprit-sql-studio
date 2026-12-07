@@ -20,6 +20,12 @@ impl TextSpec {
         let args: Vec<_> = self.args.iter().map(|&(name, value)| (name, Arg::from(value))).collect();
         i18n::t(self.key, &args)
     }
+
+    pub fn to_message(&self) -> i18n::Message {
+        let args: Vec<_> =
+            self.args.iter().map(|&(name, value)| (name, i18n::MessageValue::Text(value.to_owned()))).collect();
+        i18n::Message::catalog(self.key, &args)
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]

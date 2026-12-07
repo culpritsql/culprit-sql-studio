@@ -3,9 +3,9 @@
 //! `classify_in` names the pattern and writes the plain-language story.
 
 pub use crate::plan::deadlock::{
-    Deadlock, DeadlockFix, DeadlockFixKind, DeadlockPattern, DeadlockPolicy, DeadlockProcess, DeadlockReport,
-    DeadlockResource, LockHolder, classify_for, redact_for, redact_processes_and_resources_in,
-    redact_processes_for_grammar, redact_resources_for_grammar,
+    Deadlock, DeadlockFix, DeadlockFixKind, DeadlockFixMessages, DeadlockMessages, DeadlockPattern, DeadlockPolicy,
+    DeadlockProcess, DeadlockReport, DeadlockResource, LockHolder, classify_for, redact_for,
+    redact_processes_and_resources_in,
 };
 
 fn policy_for(profile: &crate::Profile) -> DeadlockPolicy {
@@ -15,7 +15,7 @@ fn policy_for(profile: &crate::Profile) -> DeadlockPolicy {
         key_lookup_uses_rcsi: profile.deadlock_key_lookup_uses_rcsi(),
         write_lock_hint_sql: syntax.and_then(|s| s.deadlock_write_lock_hint),
         rcsi_sql: syntax.and_then(|s| s.deadlock_rcsi),
-        retry_detail: profile.deadlock_retry_detail(),
+        retry_detail: profile.deadlock_retry_detail_message(),
     }
 }
 

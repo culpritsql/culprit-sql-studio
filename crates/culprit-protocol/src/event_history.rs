@@ -2,11 +2,8 @@
 
 use chrono::DateTime;
 use culprit_model::{
-    ErrorCode, GrammarProfile, Profile,
-    plan::deadlock::{
-        DeadlockPattern, DeadlockProcess, DeadlockResource, redact_processes_and_resources_in,
-        redact_processes_for_grammar, redact_resources_for_grammar,
-    },
+    ErrorCode, Profile,
+    plan::deadlock::{DeadlockPattern, DeadlockProcess, DeadlockResource, redact_processes_and_resources_in},
     valid_digest,
 };
 use serde::{Deserialize, Serialize};
@@ -61,10 +58,6 @@ pub struct DeadlockEvent {
     pub pattern: DeadlockPattern,
 }
 impl DeadlockEvent {
-    pub fn redact_for_grammar(&mut self, grammar: &GrammarProfile) {
-        redact_processes_for_grammar(&mut self.processes, grammar);
-        redact_resources_for_grammar(&mut self.resources, grammar);
-    }
     pub fn redact_in(&mut self, profile: &Profile) {
         redact_processes_and_resources_in(&mut self.processes, &mut self.resources, profile);
     }

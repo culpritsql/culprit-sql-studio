@@ -34,8 +34,8 @@ pub use assessment::*;
 pub use catalog::*;
 pub use codec::*;
 pub use deadlock::{
-    Deadlock, DeadlockFix, DeadlockFixKind, DeadlockPattern, DeadlockProcess, DeadlockReport, DeadlockResource,
-    LockHolder,
+    Deadlock, DeadlockFix, DeadlockFixKind, DeadlockFixMessages, DeadlockMessages, DeadlockPattern, DeadlockProcess,
+    DeadlockReport, DeadlockResource, LockHolder,
 };
 pub use definition::{DefinitionPayload, PayloadUnavailable, REDACTION_VERSION, digest};
 pub use export::*;

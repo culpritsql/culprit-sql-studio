@@ -825,6 +825,10 @@ impl Profile {
         self.plan.deadlock_retry_detail.as_ref().map(TextSpec::render)
     }
 
+    pub fn deadlock_retry_detail_message(&self) -> Option<crate::i18n::Message> {
+        self.plan.deadlock_retry_detail.as_ref().map(TextSpec::to_message)
+    }
+
     pub fn deadlock_limitation(&self) -> Option<String> {
         self.plan.deadlock_limitation.as_ref().map(TextSpec::render)
     }

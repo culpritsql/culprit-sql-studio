@@ -493,6 +493,7 @@ fn minimal_deadlock_with_fix(sql: culprit_model::AdviceSql) -> culprit_model::pl
         sql: Some(sql),
         finding: None,
         kind: None,
+        messages: Default::default(),
     });
     culprit_model::plan::DeadlockReport { deadlocks: vec![dl], ..Default::default() }
 }
@@ -1104,8 +1105,8 @@ fn deadlock_redaction_uses_one_path_scrubbing_fix_sql_and_process_database_acros
         resources: vec![],
         pattern: DeadlockPattern::Cycle,
     };
-    event.redact_for_grammar(mssql.grammar());
-    assert!(event.processes[0].database.is_none(), "DeadlockEvent::redact_for_grammar must clear process.database");
+    event.redact_in(mssql.spec());
+    assert!(event.processes[0].database.is_none(), "DeadlockEvent::redact_in must clear process.database");
     let event_json = serde_json::to_string(&event).unwrap();
     assert!(!event_json.contains(canary_event), "redacted DeadlockEvent leaked db canary: {event_json}");
 }
@@ -1596,14 +1597,14 @@ fn deadlock_redaction_strips_database_qualifiers_from_objects_procedures_and_pro
                 id: "p1".into(),
                 session: Some("539".into()),
                 victim: true,
-                statement: Some("UPDATE canary_story_db.public.customers SET name = 'CANARY_STORY_SECRET_A' WHERE id = 42".into()),
+                statement: Some("UPDATE canary_db_s.public.c SET n='CANARY_STORY_SECRET_A'".into()),
                 ..Default::default()
             },
             DeadlockProcess {
                 id: "p2".into(),
                 session: Some("545".into()),
                 victim: false,
-                statement: Some("UPDATE canary_story_db.public.orders SET note = 'CANARY_STORY_SECRET_B' WHERE id = 99".into()),
+                statement: Some("UPDATE canary_db_s.public.o SET n='CANARY_STORY_SECRET_B'".into()),
                 ..Default::default()
             },
         ],
@@ -1635,7 +1636,7 @@ fn deadlock_redaction_strips_database_qualifiers_from_objects_procedures_and_pro
     let story_wire = serde_json::to_string(&story_dl).unwrap();
     assert!(!story_wire.contains("CANARY_STORY_SECRET_A"), "story leaked A: {story_wire}");
     assert!(!story_wire.contains("CANARY_STORY_SECRET_B"), "story leaked B: {story_wire}");
-    assert!(!story_wire.contains("canary_story_db"), "story leaked db qualifier: {story_wire}");
+    assert!(!story_wire.contains("canary_db_s"), "story leaked db qualifier: {story_wire}");
 
     // 5. Retained DeadlockEvent redaction must collapse qualifiers to `….` across MSSQL and MySQL (R47a-M4).
     let mut event = culprit_protocol::DeadlockEvent {
@@ -1661,12 +1662,12 @@ fn deadlock_redaction_strips_database_qualifiers_from_objects_procedures_and_pro
         }],
         pattern: DeadlockPattern::Cycle,
     };
-    event.redact_for_grammar(mssql.grammar());
+    event.redact_in(mssql.spec());
     assert_eq!(event.resources[0].object.as_deref(), Some("….dbo.orders"));
     assert_eq!(event.processes[0].procedure.as_deref(), Some("….dbo.sp_ev"));
     assert!(event.processes[0].database.is_none());
     let event_once = event.clone();
-    event.redact_for_grammar(mssql.grammar());
+    event.redact_in(mssql.spec());
     assert_eq!(event, event_once, "MSSQL DeadlockEvent redaction must be idempotent on pass 2");
     let event_wire = serde_json::to_string(&event).unwrap();
     assert!(!event_wire.contains("canary_ev_db"), "DeadlockEvent leaked db canary: {event_wire}");
@@ -2273,6 +2274,7 @@ fn deadlock_advice_engine_persists_on_wire_validates_on_read_and_survives_round_
         "objects": wire_val["objects"],
         "headline": wire_val["headline"],
         "explanation": wire_val["explanation"],
+        "messages": wire_val["messages"],
         "advice_engine": "mssql",
     });
     let reversed_str = serde_json::to_string(&reversed).unwrap();
@@ -2403,9 +2405,9 @@ fn deadlock_story_redacts_recorded_messages_across_every_locale_and_withholds_un
         ),
         (
             "unclipped-embedded-closing-quote-and-literals",
-            "SELECT 'x\u{201D}\u{00BB}\u{300D}\u{201C} CANARY_A' /* CANARY_CMT */ WHERE ssn = 987654321",
+            "SELECT 'x\u{201D}\u{00BB}\u{300D}\u{201C} CANARY_A' /* CMT */ WHERE ssn = 987654321",
             "UPDATE orders SET v = 'y\u{201D}' WHERE pin = 0xDEADBEEF",
-            &["CANARY_A", "CANARY_CMT", "987654321", "DEADBEEF", "canary_locale_db"],
+            &["CANARY_A", "CMT", "987654321", "DEADBEEF", "canary_locale_db"],
         ),
     ];
 
@@ -2473,6 +2475,56 @@ fn deadlock_story_redacts_recorded_messages_across_every_locale_and_withholds_un
             "Deadlock with tampered `{tampered_field}` mismatching its recorded message must be refused on read"
         );
     }
+    for tampered_fix_field in ["title", "detail"] {
+        let mut tampered = wire_val.clone();
+        tampered["fixes"][0][tampered_fix_field] = serde_json::Value::String("CANARY_FORGED_FIX".into());
+        assert!(
+            culprit_model::with_roster_advice_fragments(&roster, None, || {
+                serde_json::from_value::<Deadlock>(tampered)
+            })
+            .is_err(),
+            "Deadlock with tampered `fixes[0].{tampered_fix_field}` mismatching its recorded message must be refused on read"
+        );
+    }
+
+    // 2b. Deadlock statements route through the one SQL entry only (R48b-H3): no blind dot-stripper
+    // may corrupt `alias.column` on 1-part-keep engines or `schema.table.column` on 2-part-keep engines.
+    let mysql = roster.require(&culprit_core::engine_ids::MYSQL).unwrap();
+    let mut mysql_alias_dl = make_opposite_order(
+        "SELECT o.id FROM orders o WHERE o.status = 'CANARY_ALIAS_A'",
+        "UPDATE orders o SET o.note = 'CANARY_ALIAS_B' WHERE o.id = 7",
+    );
+    culprit_model::deadlock::classify_in(mysql.spec(), &mut mysql_alias_dl);
+    culprit_model::deadlock::redact_in(&mut mysql_alias_dl, mysql.spec());
+    assert!(
+        mysql_alias_dl.processes[0].statement.as_deref().is_some_and(|s| s.contains("o.id") && s.contains("o.status")),
+        "MySQL deadlock statement must keep alias.column intact: {:?}",
+        mysql_alias_dl.processes[0].statement
+    );
+    assert!(
+        mysql_alias_dl.explanation.contains("o.id") && !mysql_alias_dl.explanation.contains("….id"),
+        "MySQL deadlock story must not corrupt alias.column into `….id`: {}",
+        mysql_alias_dl.explanation
+    );
+    assert!(!serde_json::to_string(&mysql_alias_dl).unwrap().contains("CANARY_ALIAS_"));
+
+    let mut pg_col_dl = make_opposite_order(
+        "SELECT public.orders.id FROM public.orders WHERE note = 'CANARY_COL_A'",
+        "UPDATE public.orders SET public.orders.note = 'CANARY_COL_B'",
+    );
+    culprit_model::deadlock::classify_in(pg.spec(), &mut pg_col_dl);
+    culprit_model::deadlock::redact_in(&mut pg_col_dl, pg.spec());
+    assert!(
+        pg_col_dl.processes[0].statement.as_deref().is_some_and(|s| s.contains("public.orders.id")),
+        "PostgreSQL deadlock statement must keep schema.table.column intact: {:?}",
+        pg_col_dl.processes[0].statement
+    );
+    assert!(
+        pg_col_dl.explanation.contains("public.orders.id") && !pg_col_dl.explanation.contains("….orders.id"),
+        "PostgreSQL deadlock story must not corrupt schema.table.column into `….orders.id`: {}",
+        pg_col_dl.explanation
+    );
+    assert!(!serde_json::to_string(&pg_col_dl).unwrap().contains("CANARY_COL_"));
 
     // 3. A deadlock arriving with rendered prose and NO recorded message must be withheld whole
     // (`"…"`) at redacted level (both `redact_in` and `present_json_for_engine(..., Redacted)`).

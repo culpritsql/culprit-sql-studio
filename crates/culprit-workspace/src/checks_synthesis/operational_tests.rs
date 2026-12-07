@@ -454,7 +454,7 @@ fn sample_deadlock_record() -> TelemetryRecord {
         ],
         pattern: culprit_core::DeadlockPattern::KeyLookup,
     };
-    event.redact_for_grammar(crate::fixture_admission::fixture_engine(engine_ids::MSSQL).grammar());
+    event.redact_in(crate::fixture_admission::fixture_engine(engine_ids::MSSQL).spec());
     TelemetryRecord::Deadlock(event)
 }
 

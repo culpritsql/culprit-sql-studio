@@ -112,7 +112,6 @@ MemoryClerkEntry.ts
 MemoryClerkField.ts MemoryClerkReport.ts
 MemoryGrantAdmission.ts MemoryParticipantExplanation.ts
 MemoryParticipantMechanism.ts MemoryParticipantReference.ts MemoryParticipantsReport.ts MergedRequest.ts
-Message.ts MessageValue.ts
 MetadataQueueCandidate.ts MetadataQueueCascade.ts
 MetadataQueueEvidence.ts
 MetadataQueueReport.ts MetadataQueueResource.ts

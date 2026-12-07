@@ -32,7 +32,7 @@ mod tests {
         };
         for owner in culprit_portable_roster::builtin_roster().engines() {
             let mut scoped = event.clone();
-            scoped.redact_for_grammar(owner.grammar());
+            scoped.redact_in(owner.spec());
             assert_eq!(format!("{:?}", scoped), expected.next().unwrap(), "{owner:?}");
             assert!(scoped.processes[0].login.is_none());
         }

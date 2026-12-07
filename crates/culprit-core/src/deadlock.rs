@@ -2,8 +2,8 @@
 
 // bridge(core-cut): removed by the Core re-export sweep
 pub use culprit_model::deadlock::{
-    Deadlock, DeadlockFix, DeadlockFixKind, DeadlockPattern, DeadlockPolicy, DeadlockProcess, DeadlockReport,
-    DeadlockResource, LockHolder, classify_for, classify_in, redact_in, redact_processes_for_grammar,
+    Deadlock, DeadlockFix, DeadlockFixKind, DeadlockFixMessages, DeadlockMessages, DeadlockPattern, DeadlockPolicy,
+    DeadlockProcess, DeadlockReport, DeadlockResource, LockHolder, classify_for, classify_in, redact_in,
 };
 
 /// Classify a deadlock decoded from the native Showplan format.

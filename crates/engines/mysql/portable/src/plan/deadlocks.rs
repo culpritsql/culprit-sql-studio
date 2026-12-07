@@ -13,7 +13,7 @@ fn deadlock_policy() -> DeadlockPolicy {
         key_lookup_uses_rcsi: values.deadlock_key_lookup_uses_rcsi,
         write_lock_hint_sql: syntax.deadlock_write_lock_hint,
         rcsi_sql: syntax.deadlock_rcsi,
-        retry_detail: values.deadlock_retry_detail.map(|detail| detail.render()),
+        retry_detail: values.deadlock_retry_detail.map(|detail| detail.to_message()),
     }
 }
 

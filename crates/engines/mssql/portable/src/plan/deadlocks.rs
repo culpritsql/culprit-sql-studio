@@ -214,7 +214,7 @@ fn deadlock_policy() -> DeadlockPolicy {
         key_lookup_uses_rcsi: policy.deadlock_key_lookup_uses_rcsi,
         write_lock_hint_sql: syntax.deadlock_write_lock_hint,
         rcsi_sql: syntax.deadlock_rcsi,
-        retry_detail: policy.deadlock_retry_detail.as_ref().map(culprit_model::TextSpec::render),
+        retry_detail: policy.deadlock_retry_detail.as_ref().map(culprit_model::TextSpec::to_message),
     }
 }
 
