@@ -14,6 +14,7 @@ use culprit_core::{
 use culprit_model::{LocalizedText, SqlIdent};
 use culprit_workspace::plan_io;
 
+mod advice_sql;
 mod analysis_evidence;
 mod check_analysis;
 mod observed;
