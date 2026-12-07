@@ -2191,4 +2191,41 @@ mod tests {
             assert!(sql.render(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &TEST_GRAMMAR).is_err());
         }
     }
+
+    #[test]
+    fn with_engine_presentation_fails_closed_for_foreign_engine_absent_from_map() {
+        struct ScopedAdvice {
+            engine: EngineId,
+            advice: AdviceSql,
+        }
+        impl Serialize for ScopedAdvice {
+            fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+                with_engine_presentation(&self.engine, || self.advice.serialize(serializer))
+            }
+        }
+
+        let advice = AdviceSql::from_fragment(VACUUM_ANALYZE);
+        let foreign = ScopedAdvice { engine: EngineId::from_static("foreign"), advice: advice.clone() };
+
+        // Active single-target presentation (`by_engine` empty): a nested foreign engine must fail
+        // closed instead of inheriting the enclosing dialect/grammar.
+        assert!(
+            present_json_value(&foreign, AdvicePresentation::granted(&QuoteDoubleDialect, &TEST_GRAMMAR)).is_err(),
+            "foreign engine must fail closed under present_json_value"
+        );
+
+        // Active presentation map containing only `alpha`: a nested `foreign` engine must fail closed.
+        let alpha_id = EngineId::from_static("alpha");
+        let alpha_target = AdvicePresentation::granted(&QuoteDoubleDialect, &TEST_GRAMMAR);
+        assert!(
+            present_json_value_with_map(&foreign, alpha_target, vec![(alpha_id.clone(), alpha_target)]).is_err(),
+            "foreign engine absent from by_engine must fail closed instead of inheriting enclosing target"
+        );
+
+        // An engine registered in `by_engine` still renders cleanly.
+        let registered = ScopedAdvice { engine: alpha_id, advice };
+        let rendered = present_json_value_with_map(&registered, alpha_target, vec![(registered.engine.clone(), alpha_target)])
+            .expect("registered engine renders");
+        assert_eq!(rendered, serde_json::Value::String("VACUUM ANALYZE;".into()));
+    }
 }

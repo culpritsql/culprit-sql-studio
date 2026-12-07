@@ -1235,3 +1235,103 @@ fn sql_disclosure_for_owner_and_redacted_always_pair_same_owner_dialect_and_gram
         "publish_plan must refuse a SqlDisclosure owned by a different engine"
     );
 }
+
+#[test]
+fn present_json_for_owners_presents_classified_deadlocks_with_zero_or_multiple_owners_and_refuses_unadmitted() {
+    use culprit_core::{
+        WindowTelemetry,
+        deadlock::{Deadlock, DeadlockProcess, DeadlockResource, LockHolder},
+        engine_ids::{MSSQL, POSTGRES},
+    };
+    use culprit_model::{AdviceDisclosure, EngineId, EngineOwners};
+
+    let roster = culprit_portable_roster::builtin_roster();
+    let mssql = roster.require(&MSSQL).unwrap();
+    let pg = roster.require(&POSTGRES).unwrap();
+
+    let mut dl = Deadlock::new(
+        "system_health",
+        Some("2026-10-25T03:30:00Z".into()),
+        vec![
+            DeadlockProcess {
+                id: "p1".into(),
+                session: Some("61".into()),
+                victim: true,
+                database: Some("canary_window_db".into()),
+                ..Default::default()
+            },
+            DeadlockProcess {
+                id: "p2".into(),
+                session: Some("64".into()),
+                victim: false,
+                database: Some("canary_window_db".into()),
+                ..Default::default()
+            },
+        ],
+        vec![
+            DeadlockResource {
+                id: "r1".into(),
+                kind: "keylock".into(),
+                object: Some("dbo.orders".into()),
+                index: Some("ix_orders_status".into()),
+                holders: vec![LockHolder { process: "p1".into(), mode: Some("S".into()) }],
+                waiters: vec![LockHolder { process: "p2".into(), mode: Some("X".into()) }],
+            },
+            DeadlockResource {
+                id: "r2".into(),
+                kind: "keylock".into(),
+                object: Some("dbo.orders".into()),
+                index: Some("PK_orders".into()),
+                holders: vec![LockHolder { process: "p2".into(), mode: Some("X".into()) }],
+                waiters: vec![LockHolder { process: "p1".into(), mode: Some("S".into()) }],
+            },
+        ],
+    );
+    culprit_core::deadlock::classify_in(mssql.spec(), &mut dl);
+    assert!(dl.fixes.iter().any(|f| f.sql.is_some()), "classified MSSQL key-lookup deadlock has RCSI fix SQL");
+
+    // 1. WindowTelemetry with zero other engine-tagged fields (only the classified deadlock).
+    let telemetry = WindowTelemetry { deadlocks: vec![dl.clone()], ..Default::default() };
+    let presented_single =
+        culprit_model::present_json_for_owners(&telemetry, &roster, AdviceDisclosure::Redacted).unwrap();
+    let single_json = serde_json::to_string(&presented_single).unwrap();
+    assert!(!single_json.contains("canary_window_db"), "redacted window telemetry leaked db canary: {single_json}");
+    assert!(
+        single_json.contains("ALTER DATABASE [database] SET READ_COMMITTED_SNAPSHOT ON;"),
+        "window telemetry with classified deadlock must render RCSI SQL as string: {single_json}"
+    );
+    for fix in presented_single["deadlocks"][0]["fixes"].as_array().unwrap() {
+        if let Some(sql) = fix.get("sql")
+            && !sql.is_null()
+        {
+            assert!(sql.is_string(), "presented deadlock fix.sql must be a string, got: {sql}");
+        }
+    }
+
+    // 2. Multi-owner container (Postgres + MSSQL): 2+ owners must still present the classified MSSQL deadlock.
+    #[derive(serde::Serialize, EngineOwners)]
+    #[engine_owners(api = culprit_model)]
+    struct MultiOwnerWindow {
+        other_engine: EngineId,
+        telemetry: WindowTelemetry,
+    }
+    let multi = MultiOwnerWindow { other_engine: POSTGRES, telemetry: telemetry.clone() };
+    let presented_multi = culprit_model::present_json_for_owners(&multi, &roster, AdviceDisclosure::Redacted).unwrap();
+    let multi_json = serde_json::to_string(&presented_multi).unwrap();
+    assert!(!multi_json.contains("canary_window_db"), "multi-owner window leaked db canary: {multi_json}");
+    assert!(
+        multi_json.contains("ALTER DATABASE [database] SET READ_COMMITTED_SNAPSHOT ON;"),
+        "multi-owner window must render MSSQL deadlock fix SQL as string: {multi_json}"
+    );
+
+    // 3. Roster omitting MSSQL must refuse both present_json_for_owners and present_json_for_engine (fail closed).
+    let pg_only = culprit_portable_roster::builtin_subset(&[POSTGRES]).unwrap();
+    assert!(
+        culprit_model::present_json_for_owners(&telemetry, &pg_only, AdviceDisclosure::Redacted).is_err(),
+        "present_json_for_owners must refuse unadmitted deadlock engine"
+    );
+    assert!(
+        culprit_model::present_json_for_engine(&telemetry, pg, &pg_only, AdviceDisclosure::Granted).is_err(),
+        "present_json_for_engine must refuse foreign classified deadlock instead of rendering under enclosing engine"
+    );
+}
