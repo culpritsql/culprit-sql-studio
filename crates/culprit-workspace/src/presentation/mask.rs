@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use culprit_core::{
     Finding, FindingId, GenericSection, JobEntryRow, JobsSection, LocalizedText, Metric, SectionCell, SnapshotDraft,
     SourceOutcome, SubjectKind,
-    i18n::{Message, MessageValue},
+    i18n::Message,
     telemetry::{ActivityKey, NativeActivityIdentity, NativeIdentity},
 };
 use culprit_model::{
@@ -85,6 +85,10 @@ impl crate::Workspace {
 }
 
 /// True when `value` is a bounded ASCII signed integer, decimal, or grouped integer (such as `format::digits`).
+///
+/// Enforces a strict grammar: optional leading `-`, digits only (1..=39 digits, `<= 64` bytes total),
+/// at most one `.` with digits on both sides, and grouping separators only between integer digits
+/// (never leading, trailing, consecutive, or after `.`).
 pub fn is_exact_measurement(value: &str) -> bool {
     let trimmed = value.trim();
     if trimmed.is_empty() || trimmed.len() > 64 {
@@ -93,21 +97,24 @@ pub fn is_exact_measurement(value: &str) -> bool {
     let body = trimmed.strip_prefix('-').unwrap_or(trimmed);
     let mut digits = 0usize;
     let mut saw_dot = false;
+    let mut prev_was_digit = false;
     for ch in body.chars() {
         if ch.is_ascii_digit() {
             digits += 1;
             if digits > culprit_model::redact::MAX_VALID_DIGITS {
                 return false;
             }
-        } else if ch == '.' && !saw_dot && digits > 0 {
+            prev_was_digit = true;
+        } else if ch == '.' && !saw_dot && prev_was_digit {
             saw_dot = true;
-        } else if matches!(ch, ',' | '_' | ' ' | '\u{a0}' | '\u{202f}') && digits > 0 {
-            continue;
+            prev_was_digit = false;
+        } else if matches!(ch, ',' | '_' | ' ' | '\u{a0}' | '\u{202f}') && !saw_dot && prev_was_digit {
+            prev_was_digit = false;
         } else {
             return false;
         }
     }
-    digits > 0
+    digits > 0 && prev_was_digit
 }
 
 /// True when `value` is a validated ISO-8601 / RFC-3339 or SQL offset-free timestamp (`YYYY-MM-DD[T ]HH:MM:SS...`).
@@ -303,65 +310,15 @@ fn identity_kind_for_key(key: &str) -> Option<SensitiveKind> {
 }
 
 fn mask_message(message: &mut Message, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
-    match message {
-        Message::Text { text } => {
-            *text = policy.opaque(text).to_owned();
+    culprit_model::redact::redact_message_with(message, &mut |arg_name, raw| {
+        if let Some(kind) = identity_kind_for_key(arg_name) {
+            masker.mask(kind, raw)
+        } else if is_exact_measurement(raw) || is_timestamp(raw) {
+            raw.to_owned()
+        } else {
+            policy.opaque(raw).to_owned()
         }
-        Message::Catalog { key, arguments } => {
-            let key_str = culprit_model::i18n::catalog_key_text(culprit_model::i18n::borrow_catalog_key(key));
-            let Some(branches) = culprit_model::i18n::catalog_select_branches(key_str) else {
-                *message = Message::Text { text: REDACTED_PLACEHOLDER.to_owned() };
-                return;
-            };
-            for (arg_name, value) in arguments.iter_mut() {
-                match value {
-                    MessageValue::Number(_)
-                    | MessageValue::Count(_)
-                    | MessageValue::Duration(_)
-                    | MessageValue::Bytes(_)
-                    | MessageValue::Percent(_) => {}
-                    MessageValue::Keyword(kw) => {
-                        if !branches.get(arg_name).is_some_and(|allowed| allowed.contains(kw.as_str())) {
-                            kw.clamp_to_other();
-                        }
-                    }
-                    MessageValue::Digits(raw) => {
-                        if !culprit_model::redact::is_valid_digits(raw) {
-                            *value = MessageValue::Text(REDACTED_PLACEHOLDER.to_owned());
-                        }
-                    }
-                    MessageValue::DateSpan { from, to } => {
-                        if !(culprit_model::redact::is_valid_timestamp(from)
-                            && culprit_model::redact::is_valid_timestamp(to))
-                        {
-                            *value = MessageValue::Text(REDACTED_PLACEHOLDER.to_owned());
-                        }
-                    }
-                    MessageValue::Message(nested) => mask_message(nested, policy, masker),
-                    MessageValue::EngineError(raw) => {
-                        *raw = culprit_model::REDACTED_PLACEHOLDER.to_owned();
-                    }
-                    MessageValue::Text(raw) => {
-                        if let Some(kind) = identity_kind_for_key(arg_name) {
-                            *raw = masker.mask(kind, raw);
-                        } else if is_exact_measurement(raw) || is_timestamp(raw) {
-                            // Keep exact big-integer measurements and timestamps.
-                        } else {
-                            *raw = policy.opaque(raw).to_owned();
-                        }
-                    }
-                }
-            }
-        }
-        Message::Sequence { messages, separator } => {
-            if !culprit_model::redact::is_allowed_sequence_separator(separator) {
-                *separator = " ".to_owned();
-            }
-            for part in messages {
-                mask_message(part, policy, masker);
-            }
-        }
-    }
+    });
 }
 
 /// Mask a [`LocalizedText`] per disclosure level: catalog-built text keeps its catalog key with arguments masked by kind;
@@ -370,12 +327,7 @@ pub fn mask_localized_text(text: &mut LocalizedText, policy: SqlDisclosure, mask
     if policy.allows_original() {
         return;
     }
-    if text.source().is_some() {
-        text.redact(|message| mask_message(message, policy, masker));
-    } else {
-        let masked = policy.opaque(text.text()).to_owned();
-        *text = LocalizedText::raw(masked);
-    }
+    text.redact(|message| mask_message(message, policy, masker));
 }
 
 pub fn mask_section_cell(key: &str, cell: &mut SectionCell, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {

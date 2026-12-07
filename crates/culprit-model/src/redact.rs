@@ -307,21 +307,28 @@ pub fn is_valid_timestamp(raw: &str) -> bool {
     false
 }
 
-/// Retained observation labels carry private scope identifiers separately from translated words.
-///
-/// Every non-empty `MessageValue::Text` argument is masked by default (`node` via `SensitiveKind::Node`,
-/// every other text argument with [`REDACTED_PLACEHOLDER`]); closed static strings must be carried as
-/// validated [`MessageValue::Keyword`] select branches.
-pub fn redact_scoped_message(message: &mut Message, lookup: &StampLookup<'_>) {
+/// Shared recursive message redaction walker used by snapshot redaction (`redact_scoped_message`)
+/// and presentation masking (`mask_message`), ensuring every entry enforces the same rules at every depth:
+/// - Unregistered catalog keys become `Message::Text { text: REDACTED_PLACEHOLDER }`.
+/// - Disallowed sequence separators become `" "`.
+/// - `MessageValue::Keyword` clamps to `"other"` unless listed in the catalog key's declared `select` branches.
+/// - Every non-empty uncataloged `Message::Text` leaf at any depth (direct, in `Sequence`, in `MessageValue::Message`,
+///   or via `LocalizedText::raw`) is withheld to [`REDACTED_PLACEHOLDER`].
+/// - `MessageValue::EngineError` is withheld to [`REDACTED_PLACEHOLDER`].
+/// - `MessageValue::Digits` and `MessageValue::DateSpan` are strictly validated and replaced with
+///   [`REDACTED_PLACEHOLDER`] when invalid.
+/// - Non-empty `MessageValue::Text` arguments are masked through `mask_arg(arg_name, text)`.
+pub fn redact_message_with(message: &mut Message, mask_arg: &mut dyn FnMut(&str, &str) -> String) {
     use crate::i18n::MessageLeafMut;
     message.redact_leaves_mut(REDACTED_PLACEHOLDER, &mut |leaf| match leaf {
-        MessageLeafMut::Text(text) => *text = redact_scope(text, lookup),
-        MessageLeafMut::Argument(name, MessageValue::Text(text)) if name == "node" && !text.is_empty() => {
-            *text = lookup.mask(SensitiveKind::Node, text);
-        }
-        MessageLeafMut::Argument(_, MessageValue::Text(text)) => {
+        MessageLeafMut::Text(text) => {
             if !text.is_empty() {
                 *text = REDACTED_PLACEHOLDER.into();
+            }
+        }
+        MessageLeafMut::Argument(name, MessageValue::Text(text)) => {
+            if !text.is_empty() {
+                *text = mask_arg(name, text);
             }
         }
         MessageLeafMut::Argument(_, MessageValue::EngineError(text)) => {
@@ -351,6 +358,18 @@ pub fn redact_scoped_message(message: &mut Message, lookup: &StampLookup<'_>) {
             | MessageValue::Keyword(_)
             | MessageValue::Message(_),
         ) => {}
+    });
+}
+
+/// Retained observation labels carry private scope identifiers separately from translated words.
+///
+/// Uses [`redact_message_with`] so uncataloged text leaves at any depth and non-empty `MessageValue::Text`
+/// arguments are withheld by default (`node` via `SensitiveKind::Node`, every other text argument with
+/// [`REDACTED_PLACEHOLDER`]); closed static strings must be carried as validated [`MessageValue::Keyword`]
+/// select branches.
+pub fn redact_scoped_message(message: &mut Message, lookup: &StampLookup<'_>) {
+    redact_message_with(message, &mut |name, text| {
+        if name == "node" { lookup.mask(SensitiveKind::Node, text) } else { REDACTED_PLACEHOLDER.into() }
     });
 }
 
