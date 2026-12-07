@@ -26,8 +26,20 @@ impl AuthenticationAdapter {
     }
 }
 
+struct RegisteredAuthentication {
+    kind: AuthKind,
+    namespace: CredentialProfileKind,
+    adapter: AuthenticationAdapter,
+}
+
+impl RegisteredAuthentication {
+    fn adapter(&self) -> &dyn DatabaseAuthentication {
+        self.adapter.adapter()
+    }
+}
+
 #[derive(Default)]
-pub(crate) struct AuthenticationRegistry(Vec<AuthenticationAdapter>);
+pub(crate) struct AuthenticationRegistry(Vec<RegisteredAuthentication>);
 
 impl AuthenticationRegistry {
     #[cfg(feature = "auth-azure")]
@@ -48,40 +60,47 @@ impl AuthenticationRegistry {
         self.insert(AuthenticationAdapter::Extension(provider))
     }
 
-    fn insert(&mut self, provider: AuthenticationAdapter) -> Result<()> {
-        let kind = provider.adapter().auth_kind();
+    fn insert(&mut self, adapter: AuthenticationAdapter) -> Result<()> {
+        let kind = adapter.adapter().auth_kind();
         if !kind.uses_token_provider() || self.has_provider(&kind) {
             return Err(Error::invalid(t!("engine.credentials.invalid_profile")));
         }
-        self.0.push(provider);
+        let namespace = auth_kind_namespace(&kind)?;
+        self.0.push(RegisteredAuthentication { kind, namespace, adapter });
         Ok(())
     }
 
     pub(crate) fn has_provider(&self, auth: &AuthKind) -> bool {
-        self.0.iter().any(|provider| provider.adapter().auth_kind() == *auth)
+        self.0.iter().any(|entry| entry.kind == *auth)
     }
 
-    fn select(&self, auth: &AuthKind) -> Result<&AuthenticationAdapter> {
+    fn select(&self, auth: &AuthKind) -> Result<&RegisteredAuthentication> {
         self.0
             .iter()
-            .find(|provider| provider.adapter().auth_kind() == *auth)
+            .find(|entry| entry.kind == *auth)
             .ok_or_else(|| Error::new(ErrorCode::Unsupported, t!("engine.credentials.auth_unavailable")))
     }
 
     /// Sign out every registered authentication provider, handing each provider only the options of
-    /// connections that use its own `AuthKind` and only its own scoped secret namespace.
+    /// connections that use its own frozen `AuthKind` and only its own frozen scoped secret namespace.
     pub(crate) fn sign_out_connections(
         &self,
         connections: &[ConnectionSpec],
         secrets: &dyn SecretStore,
     ) -> Result<usize> {
         let mut removed = 0;
-        for provider in &self.0 {
-            let adapter = provider.adapter();
-            let kind = adapter.auth_kind();
-            let options: Vec<_> = connections.iter().filter(|spec| spec.auth == kind).map(options_for).collect();
-            let scoped = ScopedSecretStore::new(auth_kind_namespace(&kind)?, secrets);
-            removed += adapter.sign_out(&options, &scoped)?;
+        let mut first_error = None;
+        for entry in &self.0 {
+            let options: Vec<_> = connections.iter().filter(|spec| spec.auth == entry.kind).map(options_for).collect();
+            let scoped = ScopedSecretStore::new(entry.namespace.clone(), secrets);
+            match entry.adapter().sign_out(&options, &scoped) {
+                Ok(count) => removed += count,
+                Err(err) if first_error.is_none() => first_error = Some(err),
+                Err(_) => {}
+            }
+        }
+        if let Some(err) = first_error {
+            return Err(err);
         }
         Ok(removed)
     }
@@ -114,18 +133,18 @@ impl AuthenticationService for AuthenticationRegistry {
         input: AuthenticationInput<'_>,
         secrets: &dyn SecretStore,
     ) -> Result<DatabaseCredential> {
-        let adapter = self.select(&input.kind)?.adapter();
-        let scoped = ScopedSecretStore::new(auth_kind_namespace(&adapter.auth_kind())?, secrets);
-        adapter.credential(input, &scoped).await
+        let entry = self.select(&input.kind)?;
+        let scoped = ScopedSecretStore::new(entry.namespace.clone(), secrets);
+        entry.adapter().credential(input, &scoped).await
     }
     fn set_sign_in_handler(&self, handler: Option<SignInHandler>) {
-        for provider in &self.0 {
-            provider.adapter().set_sign_in_handler(handler.clone());
+        for entry in &self.0 {
+            entry.adapter().set_sign_in_handler(handler.clone());
         }
     }
     fn cancel_sign_in(&self) {
-        for provider in &self.0 {
-            provider.adapter().cancel_sign_in();
+        for entry in &self.0 {
+            entry.adapter().cancel_sign_in();
         }
     }
     fn sign_out(&self, options: &[AuthenticationOptions<'_>], secrets: &dyn SecretStore) -> Result<usize> {
@@ -133,10 +152,17 @@ impl AuthenticationService for AuthenticationRegistry {
             return Err(Error::invalid(t!("engine.credentials.invalid_profile")));
         }
         let mut removed = 0;
-        for provider in &self.0 {
-            let adapter = provider.adapter();
-            let scoped = ScopedSecretStore::new(auth_kind_namespace(&adapter.auth_kind())?, secrets);
-            removed += adapter.sign_out(&[], &scoped)?;
+        let mut first_error = None;
+        for entry in &self.0 {
+            let scoped = ScopedSecretStore::new(entry.namespace.clone(), secrets);
+            match entry.adapter().sign_out(&[], &scoped) {
+                Ok(count) => removed += count,
+                Err(err) if first_error.is_none() => first_error = Some(err),
+                Err(_) => {}
+            }
+        }
+        if let Some(err) = first_error {
+            return Err(err);
         }
         Ok(removed)
     }
