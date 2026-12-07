@@ -16,9 +16,10 @@ pub(crate) async fn configured(
     base: &str,
     profile: &culprit_model::Profile,
 ) -> Result<Option<culprit_yugabyte_knowledge::family::QuotedRelation>> {
-    Ok(configured_name(client, base)
+    configured_name(client, base)
         .await?
-        .map(|(schema, name)| culprit_yugabyte_knowledge::family::QuotedRelation::qualified(profile, &schema, &name)))
+        .map(|(schema, name)| culprit_yugabyte_knowledge::family::QuotedRelation::qualified(profile, &schema, &name))
+        .transpose()
 }
 
 pub(crate) async fn configured_name(client: &mut impl QueryRead, base: &str) -> Result<Option<(String, String)>> {

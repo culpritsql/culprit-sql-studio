@@ -24,29 +24,38 @@ pub fn quote_ident_for(profile: &culprit_model::Profile, name: &str) -> String {
     if name.is_empty() { profile.grammar().quote_strict(name) } else { profile.dialect().quote(name) }
 }
 
-/// A schema-qualified SQL relation identifier constructed solely through an engine's identifier quoter.
+/// A schema-qualified SQL relation identifier constructed solely through an engine's strict identifier quoter.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct QuotedRelation(String);
 
 impl QuotedRelation {
-    /// Quote `schema` and `relation` with `profile`'s SQL identifier quoter (`schema.relation`).
-    pub fn qualified(profile: &culprit_model::Profile, schema: &str, relation: &str) -> Self {
-        Self(format!("{}.{}", quote_ident_for(profile, schema), quote_ident_for(profile, relation)))
+    fn strict_part(grammar: &culprit_model::GrammarProfile, part: &str) -> culprit_model::Result<String> {
+        if part.is_empty() || part.contains('\0') {
+            return Err(culprit_model::Error::invalid(culprit_model::t!("collection.invalid_source")));
+        }
+        Ok(grammar.quote_strict(part))
     }
 
-    /// Quote a relation identifier in `pg_catalog` (`pg_catalog.<quoted_relation>`).
-    pub fn pg_catalog(profile: &culprit_model::Profile, relation: &str) -> Self {
-        Self::qualified(profile, "pg_catalog", relation)
+    /// Quote `schema` and `relation` unconditionally via `profile`'s strict identifier quoter
+    /// (`"schema"."relation"`), refusing empty or NUL-containing parts with a typed error.
+    pub fn qualified(profile: &culprit_model::Profile, schema: &str, relation: &str) -> culprit_model::Result<Self> {
+        Self::strict_schema(profile.grammar(), schema, relation)
     }
 
-    /// Quote `schema` unconditionally via `grammar.quote_strict` and qualify `relation`
-    /// (quoting `relation` strictly unless it is a simple lowercase ASCII identifier).
-    pub fn strict_schema(grammar: &culprit_model::GrammarProfile, schema: &str, relation: &str) -> Self {
-        let simple = !relation.is_empty()
-            && relation.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
-            && !relation.starts_with(|c: char| c.is_ascii_digit());
-        let rel = if simple { relation.to_owned() } else { grammar.quote_strict(relation) };
-        Self(format!("{}.{rel}", grammar.quote_strict(schema)))
+    /// Quote a relation identifier in `pg_catalog` (`"pg_catalog"."<relation>"`),
+    /// refusing empty or NUL-containing relation names with a typed error.
+    pub fn pg_catalog(profile: &culprit_model::Profile, relation: &str) -> culprit_model::Result<Self> {
+        Self::strict_schema(profile.grammar(), "pg_catalog", relation)
+    }
+
+    /// Quote `schema` and `relation` unconditionally via `grammar.quote_strict`,
+    /// refusing empty or NUL-containing parts with a typed error.
+    pub fn strict_schema(
+        grammar: &culprit_model::GrammarProfile,
+        schema: &str,
+        relation: &str,
+    ) -> culprit_model::Result<Self> {
+        Ok(Self(format!("{}.{}", Self::strict_part(grammar, schema)?, Self::strict_part(grammar, relation)?)))
     }
 
     pub fn as_str(&self) -> &str {
@@ -150,16 +159,33 @@ mod tests {
         let profile = &culprit_yugabyte_portable::PROFILE;
         let grammar = profile.grammar();
 
-        assert_eq!(QuotedRelation::strict_schema(grammar, "public", "select").as_str(), "\"public\".\"select\"");
         assert_eq!(
-            QuotedRelation::qualified(profile, "public", "pg_stat_statements").as_str(),
+            QuotedRelation::strict_schema(grammar, "public", "select").unwrap().as_str(),
+            "\"public\".\"select\""
+        );
+        assert_eq!(
+            QuotedRelation::qualified(profile, "public", "pg_stat_statements").unwrap().as_str(),
             "\"public\".\"pg_stat_statements\""
         );
         assert_eq!(
-            QuotedRelation::pg_catalog(profile, "pg_stat_statements").as_str(),
+            QuotedRelation::pg_catalog(profile, "pg_stat_statements").unwrap().as_str(),
             "\"pg_catalog\".\"pg_stat_statements\""
         );
-        assert!(!QuotedRelation::strict_schema(grammar, "a\0b", "t").as_str().contains('\0'));
-        assert!(!QuotedRelation::qualified(profile, "", "t").as_str().starts_with("\"\""));
+        for (schema, relation) in [("", "t"), ("public", ""), ("a\0b", "t"), ("public", "a\0b")] {
+            assert_eq!(
+                QuotedRelation::strict_schema(grammar, schema, relation).unwrap_err().code,
+                culprit_model::ErrorCode::InvalidInput
+            );
+            assert_eq!(
+                QuotedRelation::qualified(profile, schema, relation).unwrap_err().code,
+                culprit_model::ErrorCode::InvalidInput
+            );
+        }
+        for bad_rel in ["", "a\0b"] {
+            assert_eq!(
+                QuotedRelation::pg_catalog(profile, bad_rel).unwrap_err().code,
+                culprit_model::ErrorCode::InvalidInput
+            );
+        }
     }
 }

@@ -53,12 +53,12 @@ pub fn guarded_plan_relation(native: &QuotedRelation) -> String {
     )
 }
 
-pub fn plan_relation(global: bool) -> String {
+pub fn plan_relation(global: bool) -> Result<String> {
     let relation = QuotedRelation::pg_catalog(
         &culprit_yugabyte_portable::PROFILE,
         if global { "gv$yb_pg_stat_plans" } else { "yb_pg_stat_plans" },
-    );
-    guarded_plan_relation(&relation)
+    )?;
+    Ok(guarded_plan_relation(&relation))
 }
 
 pub fn authorize_plan_history(restricted_role: bool) -> Result<()> {
@@ -76,8 +76,8 @@ pub fn authorize_plan_history(restricted_role: bool) -> Result<()> {
 }
 
 /// One scan of the native cache for `(queryid, planid)` pairs bound as interleaved `[q0, p0, q1, p1, ...]` in `$1::bigint[]`.
-pub fn plan_bodies_sql(global: bool, database_oid: u32) -> String {
-    format!(
+pub fn plan_bodies_sql(global: bool, database_oid: u32) -> Result<String> {
+    Ok(format!(
         "WITH wanted AS (SELECT ord,($1::bigint[])[ord*2-1] AS queryid,($1::bigint[])[ord*2] AS planid \
         FROM pg_catalog.generate_series(1,pg_catalog.array_length($1::bigint[],1)/2) AS ord), \
         entries AS (SELECT DISTINCT ON (p.queryid) p.queryid,p.planid,p.plan,w.ord \
@@ -85,18 +85,18 @@ pub fn plan_bodies_sql(global: bool, database_oid: u32) -> String {
         WHERE p.dbid={database_oid} AND {ALL_STATS} \
         ORDER BY p.queryid,p.last_used DESC) \
         SELECT queryid::text AS query,planid::text AS id,plan::text AS plan FROM entries ORDER BY ord",
-        plan_relation(global)
-    )
+        plan_relation(global)?
+    ))
 }
 
 /// Lookup one retained plan body with `[queryid, planid]` bound in `$1::bigint[]`.
-pub fn stored_plan_sql(global: bool, database_oid: u32) -> String {
-    format!(
+pub fn stored_plan_sql(global: bool, database_oid: u32) -> Result<String> {
+    Ok(format!(
         "SELECT plan::text AS plan FROM {} WHERE dbid={database_oid} \
         AND queryid=($1::bigint[])[1] AND planid=($1::bigint[])[2] AND {ALL_STATS} \
         ORDER BY last_used DESC LIMIT 1",
-        plan_relation(global)
-    )
+        plan_relation(global)?
+    ))
 }
 
 pub fn decode_stored(raw: &str) -> Result<YugabytePlan> {
@@ -126,7 +126,7 @@ pub fn retained_plans_sql(
         "SELECT userid::text AS userid,dbid::text AS dbid,queryid::text AS queryid,planid::text AS planid,calls::text AS calls,avg_exec_time::text AS mean_ms,max_exec_time::text AS max_ms,{} AS first_used,{} AS last_used,pg_catalog.octet_length(plan)::text AS plan_bytes,CASE WHEN pg_catalog.octet_length(plan)<={maximum_bytes} THEN plan ELSE NULL END AS plan FROM {} WHERE dbid={database_oid} AND {ALL_STATS} LIMIT {limit}",
         timestamp("first_used"),
         timestamp("last_used"),
-        guarded_plan_relation(&QuotedRelation::pg_catalog(&culprit_yugabyte_portable::PROFILE, "yb_pg_stat_plans")),
+        guarded_plan_relation(&QuotedRelation::pg_catalog(&culprit_yugabyte_portable::PROFILE, "yb_pg_stat_plans")?),
     ))
 }
 
@@ -237,12 +237,12 @@ mod tests {
 
     #[test]
     fn plan_body_and_stored_plan_queries_bind_ids_and_keep_permission_guard() {
-        let batch = plan_bodies_sql(false, 16384);
+        let batch = plan_bodies_sql(false, 16384).unwrap();
         assert!(batch.contains("($1::bigint[])[ord*2-1]"));
         assert!(batch.contains("($1::bigint[])[ord*2]"));
         assert!(batch.contains("OFFSET 0) permission CROSS JOIN LATERAL"));
-        let single = stored_plan_sql(true, 16384);
-        assert!(single.contains(r#"pg_catalog."gv$yb_pg_stat_plans""#));
+        let single = stored_plan_sql(true, 16384).unwrap();
+        assert!(single.contains(r#""pg_catalog"."gv$yb_pg_stat_plans""#));
         assert!(single.contains("queryid=($1::bigint[])[1] AND planid=($1::bigint[])[2]"));
         assert!(retained_plans_sql(16384, true, 10, 1024).is_err());
         let retained = retained_plans_sql(16384, false, 10, 1024).unwrap();

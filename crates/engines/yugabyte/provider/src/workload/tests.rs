@@ -204,7 +204,7 @@ async fn detected_projection_never_returns_a_multi_population_temp_sum_or_an_uns
     let mut global = probe();
     global.cluster = true;
     let global_relation =
-        culprit_yugabyte_knowledge::statements::statement_relation(true, None, crate::fixture_owner().spec());
+        culprit_yugabyte_knowledge::statements::statement_relation(true, None, crate::fixture_owner().spec()).unwrap();
     statement_rows(&mut reader, &global, &global_relation, 5).await.unwrap();
     let sql = &reader.calls[1];
     assert!(sql.contains("NULL::text AS temp_blks_read"));
@@ -224,7 +224,8 @@ async fn detected_projection_never_returns_a_multi_population_temp_sum_or_an_uns
         false,
         Some("public"),
         crate::fixture_owner().spec(),
-    );
+    )
+    .unwrap();
     statement_rows(&mut reader, &probe(), &local_relation, 5).await.unwrap();
     assert!(reader.calls[1].contains("CASE WHEN count(*)=1 THEN min(temp_blks_written)::text"));
     assert!(reader.calls[1].contains("CASE WHEN count(*)=1 THEN min(toplevel::text) END"));
@@ -373,7 +374,8 @@ async fn scan_and_native_points_follow_the_same_instruments_without_extra_reads(
                     crate::fixture_owner().spec(),
                     "public",
                     "pg_stat_statements",
-                ),
+                )
+                .unwrap(),
                 total: "total_exec_time",
             });
             let meta = crate::native::metadata::Metadata {
