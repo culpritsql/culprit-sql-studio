@@ -66,7 +66,7 @@ pub fn parse_deadlock(input: &str) -> std::result::Result<String, String> {
     let parsed = culprit_plans::deadlocks::parse_in_with_policy(input, None, plan_scope(PLAN_REGISTRATIONS));
     match parsed {
         Ok((deadlocks, policy)) => {
-            let presentation = culprit_model::AdvicePresentation::granted(policy.dialect(), policy.grammar());
+            let presentation = culprit_model::AdvicePresentation::granted_for(*policy);
             encode(culprit_model::present_json_value(&deadlocks, presentation))
         }
         Err(err) => encode::<serde_json::Value>(Err(err)),

@@ -9,6 +9,7 @@ fn deadlock_policy() -> DeadlockPolicy {
     let values = crate::PLAN_POLICY.plan;
     let syntax = &crate::advice_fragments::ADVICE_SYNTAX;
     DeadlockPolicy {
+        owner: Some(crate::ID),
         key_lookup_uses_rcsi: values.deadlock_key_lookup_uses_rcsi,
         write_lock_hint_sql: syntax.deadlock_write_lock_hint,
         rcsi_sql: syntax.deadlock_rcsi,

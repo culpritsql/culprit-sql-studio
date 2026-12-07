@@ -388,6 +388,7 @@ impl From<SqlDisclosure> for AdviceDisclosure {
 /// Engine target and disclosure level for the ONE front-door presentation function.
 #[derive(Clone, Copy)]
 pub struct AdvicePresentation {
+    pub engine: Option<&'static EngineId>,
     pub disclosure: AdviceDisclosure,
     pub dialect: &'static dyn Dialect,
     pub grammar: &'static GrammarProfile,
@@ -399,15 +400,32 @@ impl AdvicePresentation {
         dialect: &'static dyn Dialect,
         grammar: &'static GrammarProfile,
     ) -> Self {
-        Self { disclosure, dialect, grammar }
+        Self { engine: None, disclosure, dialect, grammar }
+    }
+
+    pub fn for_owner(disclosure: AdviceDisclosure, owner: impl crate::disclosure::SqlOwner) -> Self {
+        Self {
+            engine: Some(owner.owner_id()),
+            disclosure,
+            dialect: owner.sql_dialect(),
+            grammar: owner.sql_grammar(),
+        }
+    }
+
+    pub fn granted_for(owner: impl crate::disclosure::SqlOwner) -> Self {
+        Self::for_owner(AdviceDisclosure::Granted, owner)
+    }
+
+    pub fn redacted_for(owner: impl crate::disclosure::SqlOwner) -> Self {
+        Self::for_owner(AdviceDisclosure::Redacted, owner)
     }
 
     pub fn granted(dialect: &'static dyn Dialect, grammar: &'static GrammarProfile) -> Self {
-        Self { disclosure: AdviceDisclosure::Granted, dialect, grammar }
+        Self { engine: None, disclosure: AdviceDisclosure::Granted, dialect, grammar }
     }
 
     pub fn redacted(dialect: &'static dyn Dialect, grammar: &'static GrammarProfile) -> Self {
-        Self { disclosure: AdviceDisclosure::Redacted, dialect, grammar }
+        Self { engine: None, disclosure: AdviceDisclosure::Redacted, dialect, grammar }
     }
 }
 
@@ -639,16 +657,24 @@ fn with_optional_presentation_map<R>(
     f()
 }
 
-/// Temporarily switch the active presentation target to `engine` if the enclosing presentation map
-/// registered one, otherwise keep the current frame unchanged.
-pub(crate) fn with_engine_presentation<R>(engine: &EngineId, f: impl FnOnce() -> R) -> R {
-    let override_target = PRESENTATION_STACK.with(|stack| {
+/// Temporarily switch the active presentation target to `engine` when front-door presentation is
+/// active. If `engine` neither appears in the enclosing `by_engine` map nor matches the active
+/// frame's declared engine, pushes [`ActivePresentation::Unscoped`] so nested advice fails closed
+/// instead of inheriting the enclosing engine's dialect and grammar.
+pub fn with_engine_presentation<R>(engine: &EngineId, f: impl FnOnce() -> R) -> R {
+    let next_frame = PRESENTATION_STACK.with(|stack| {
         let borrow = stack.borrow();
         let top = borrow.last()?;
-        top.by_engine.iter().find(|(id, _)| id == engine).map(|(_, target)| (*target, top.by_engine.clone()))
+        if let Some((_, target)) = top.by_engine.iter().find(|(id, _)| id == engine) {
+            return Some((Some(*target), top.by_engine.clone()));
+        }
+        if top.current.and_then(|target| target.engine).is_some_and(|current| current == engine) {
+            return Some((top.current, top.by_engine.clone()));
+        }
+        Some((None, top.by_engine.clone()))
     });
-    match override_target {
-        Some((target, map)) => with_presentation_map(target, map, f),
+    match next_frame {
+        Some((target, map)) => with_optional_presentation_map(target, map, f),
         None => f(),
     }
 }
@@ -726,7 +752,7 @@ pub fn presentation_map_for_roster(
 ) -> Vec<(EngineId, AdvicePresentation)> {
     roster
         .engines()
-        .map(|engine| (engine.id(), AdvicePresentation::new(disclosure, engine.dialect(), engine.grammar())))
+        .map(|engine| (engine.id(), AdvicePresentation::for_owner(disclosure, engine)))
         .collect()
 }
 
@@ -738,7 +764,7 @@ pub fn present_json_for_engine<T: Serialize + ?Sized>(
     roster: &crate::Roster,
     disclosure: AdviceDisclosure,
 ) -> Result<serde_json::Value> {
-    let default = AdvicePresentation::new(disclosure, default_engine.dialect(), default_engine.grammar());
+    let default = AdvicePresentation::for_owner(disclosure, default_engine);
     present_json_value_with_map(value, default, presentation_map_for_roster(roster, disclosure))
 }
 
@@ -758,7 +784,7 @@ pub fn present_json_for_owners<T: Serialize + crate::EngineOwners<EngineId> + ?S
     let default = match claims.owners() {
         [only] => {
             let engine = roster.require(only)?;
-            Some(AdvicePresentation::new(disclosure, engine.dialect(), engine.grammar()))
+            Some(AdvicePresentation::for_owner(disclosure, engine))
         }
         _ => None,
     };

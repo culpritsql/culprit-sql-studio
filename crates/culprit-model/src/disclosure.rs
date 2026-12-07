@@ -110,7 +110,12 @@ impl SqlDisclosure {
     }
 
     pub fn advice_presentation(self) -> AdvicePresentation {
-        AdvicePresentation::new(self.disclosure_level(), self.dialect, self.grammar)
+        AdvicePresentation {
+            engine: Some(self.owner),
+            disclosure: self.disclosure_level(),
+            dialect: self.dialect,
+            grammar: self.grammar,
+        }
     }
 
     pub fn present_advice(self, sql: &AdviceSql) -> crate::Result<String> {

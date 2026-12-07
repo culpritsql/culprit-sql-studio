@@ -123,13 +123,13 @@ pub async fn deadlocks(ws: &Workspace, args: DeadlocksArgs, out: &Out) -> Result
             let (deadlocks, policy) = culprit_workspace::plan_io::deadlocks_with_policy(&text, ws.roster())?;
             (
                 DeadlockReport { deadlocks, source: t!("cli.deadlocks.from_file"), ..Default::default() },
-                culprit_model::AdvicePresentation::granted(policy.dialect(), policy.grammar()),
+                culprit_model::AdvicePresentation::granted_for(*policy),
             )
         }
         (None, Some(connection)) => {
             let report = ws.deadlocks(connection, parse_since(&args.since)?).await?;
             let engine = ws.roster().require(&ws.connection(connection)?.engine)?;
-            (report, culprit_model::AdvicePresentation::granted(engine.dialect(), engine.grammar()))
+            (report, culprit_model::AdvicePresentation::granted_for(engine))
         }
         (None, None) => return Err(Error::invalid(t!("cli.deadlocks.name_one"))),
     };

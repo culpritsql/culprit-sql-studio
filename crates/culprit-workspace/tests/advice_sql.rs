@@ -247,11 +247,10 @@ fn granted_dialect_and_deadlock_sql_pins_across_all_six_engines() {
     assert_eq!(ch_d.end_session("q-1").as_deref(), Some("KILL QUERY WHERE query_id = 'q-1' SYNC;"));
 
     // Deadlock RCSI & write-lock hint SQL pins
-    let mut dl = Deadlock {
-        id: "dl-1".into(),
-        at: None,
-        source: "system_health".into(),
-        processes: vec![
+    let mut dl = Deadlock::new(
+        "system_health",
+        None,
+        vec![
             DeadlockProcess {
                 id: "p1".into(),
                 session: Some("61".into()),
@@ -267,7 +266,7 @@ fn granted_dialect_and_deadlock_sql_pins_across_all_six_engines() {
                 ..Default::default()
             },
         ],
-        resources: vec![
+        vec![
             culprit_model::plan::DeadlockResource {
                 id: "r1".into(),
                 kind: "keylock".into(),
@@ -285,12 +284,7 @@ fn granted_dialect_and_deadlock_sql_pins_across_all_six_engines() {
                 waiters: vec![culprit_model::plan::LockHolder { process: "p2".into(), mode: Some("X".into()) }],
             },
         ],
-        pattern: DeadlockPattern::Cycle,
-        objects: Vec::new(),
-        headline: String::new(),
-        explanation: String::new(),
-        fixes: Vec::new(),
-    };
+    );
     culprit_model::deadlock::classify_in(ms.spec(), &mut dl);
     let rcsi_fix = dl
         .fixes
@@ -711,15 +705,14 @@ fn every_engine_advice_builder_fragment_round_trips_through_wire_json() {
 
         // Deadlock fixes (LockConversion + KeyLookup RCSI when applicable).
         for mut dl in [
-            Deadlock {
-                id: "dl-conv".into(),
-                at: None,
-                source: "fixture".into(),
-                processes: vec![
+            Deadlock::new(
+                "fixture",
+                None,
+                vec![
                     DeadlockProcess { id: "p1".into(), session: Some("1".into()), victim: true, database: Some("shop".into()), ..Default::default() },
                     DeadlockProcess { id: "p2".into(), session: Some("2".into()), victim: false, database: Some("shop".into()), ..Default::default() },
                 ],
-                resources: vec![culprit_model::plan::DeadlockResource {
+                vec![culprit_model::plan::DeadlockResource {
                     id: "r1".into(),
                     kind: "keylock".into(),
                     object: Some("app.orders".into()),
@@ -733,21 +726,15 @@ fn every_engine_advice_builder_fragment_round_trips_through_wire_json() {
                         culprit_model::plan::LockHolder { process: "p2".into(), mode: Some("X".into()) },
                     ],
                 }],
-                pattern: DeadlockPattern::Cycle,
-                objects: Vec::new(),
-                headline: String::new(),
-                explanation: String::new(),
-                fixes: Vec::new(),
-            },
-            Deadlock {
-                id: "dl-lookup".into(),
-                at: None,
-                source: "fixture".into(),
-                processes: vec![
+            ),
+            Deadlock::new(
+                "fixture",
+                None,
+                vec![
                     DeadlockProcess { id: "p1".into(), session: Some("1".into()), victim: true, database: Some("shop".into()), ..Default::default() },
                     DeadlockProcess { id: "p2".into(), session: Some("2".into()), victim: false, database: Some("shop".into()), ..Default::default() },
                 ],
-                resources: vec![
+                vec![
                     culprit_model::plan::DeadlockResource {
                         id: "r1".into(),
                         kind: "keylock".into(),
@@ -765,12 +752,7 @@ fn every_engine_advice_builder_fragment_round_trips_through_wire_json() {
                         waiters: vec![culprit_model::plan::LockHolder { process: "p2".into(), mode: Some("X".into()) }],
                     },
                 ],
-                pattern: DeadlockPattern::Cycle,
-                objects: Vec::new(),
-                headline: String::new(),
-                explanation: String::new(),
-                fixes: Vec::new(),
-            },
+            ),
         ] {
             culprit_model::deadlock::classify_in(engine.spec(), &mut dl);
             for fix in dl.fixes {

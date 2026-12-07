@@ -10,6 +10,7 @@ pub use crate::plan::deadlock::{
 fn policy_for(profile: &crate::Profile) -> DeadlockPolicy {
     let syntax = profile.dialect().advice_syntax();
     DeadlockPolicy {
+        owner: Some(profile.id.clone()),
         key_lookup_uses_rcsi: profile.deadlock_key_lookup_uses_rcsi(),
         write_lock_hint_sql: syntax.and_then(|s| s.deadlock_write_lock_hint),
         rcsi_sql: syntax.and_then(|s| s.deadlock_rcsi),

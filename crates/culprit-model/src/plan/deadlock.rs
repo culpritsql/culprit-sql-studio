@@ -139,7 +139,7 @@ impl DeadlockFixKind {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[derive(Deserialize, TS, Clone, Debug, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct Deadlock {
     /// Stable for the same event: time plus participants.
@@ -156,6 +156,61 @@ pub struct Deadlock {
     pub headline: String,
     pub explanation: String,
     pub fixes: Vec<DeadlockFix>,
+    /// Owner that classified this deadlock's advice SQL, used to scope front-door presentation
+    /// inside multi-owner containers (e.g. `WindowTelemetry`). Not serialized on the wire.
+    #[serde(skip)]
+    #[ts(skip)]
+    advice_engine: Option<crate::EngineId>,
+}
+
+impl PartialEq for Deadlock {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.at == other.at
+            && self.source == other.source
+            && self.processes == other.processes
+            && self.resources == other.resources
+            && self.pattern == other.pattern
+            && self.objects == other.objects
+            && self.headline == other.headline
+            && self.explanation == other.explanation
+            && self.fixes == other.fixes
+    }
+}
+
+impl Serialize for Deadlock {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct Wire<'a> {
+            id: &'a str,
+            at: &'a Option<String>,
+            source: &'a str,
+            processes: &'a [DeadlockProcess],
+            resources: &'a [DeadlockResource],
+            pattern: DeadlockPattern,
+            objects: &'a [String],
+            headline: &'a str,
+            explanation: &'a str,
+            fixes: &'a [DeadlockFix],
+        }
+        let wire = Wire {
+            id: &self.id,
+            at: &self.at,
+            source: &self.source,
+            processes: &self.processes,
+            resources: &self.resources,
+            pattern: self.pattern,
+            objects: &self.objects,
+            headline: &self.headline,
+            explanation: &self.explanation,
+            fixes: &self.fixes,
+        };
+        if let Some(engine) = &self.advice_engine {
+            crate::advice_sql::with_engine_presentation(engine, || wire.serialize(serializer))
+        } else {
+            wire.serialize(serializer)
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Default, crate::EngineOwners)]
@@ -216,7 +271,12 @@ impl Deadlock {
             headline: String::new(),
             explanation: String::new(),
             fixes: Vec::new(),
+            advice_engine: None,
         }
+    }
+
+    pub fn advice_engine(&self) -> Option<&crate::EngineId> {
+        self.advice_engine.as_ref()
     }
 
     pub fn victim(&self) -> Option<&DeadlockProcess> {
@@ -240,6 +300,7 @@ fn fnv(text: &str) -> u64 {
 
 /// Presentation facts selected by the owner at the deadlock boundary.
 pub struct DeadlockPolicy {
+    pub owner: Option<crate::EngineId>,
     pub key_lookup_uses_rcsi: bool,
     pub write_lock_hint_sql: Option<crate::AdviceFragment>,
     pub rcsi_sql: Option<(crate::AdviceFragment, crate::AdviceFragment)>,
@@ -441,6 +502,9 @@ pub fn classify_for(policy: DeadlockPolicy, deadlock: &mut Deadlock) {
     deadlock.headline = headline;
     deadlock.explanation = explanation;
     deadlock.fixes = fixes;
+    if let Some(owner) = policy.owner {
+        deadlock.advice_engine = Some(owner);
+    }
 }
 
 /// "Session 73 held shop.orders and wanted shop.customers; session 75 held shop.customers and wanted shop.orders".
