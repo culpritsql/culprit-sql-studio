@@ -79,8 +79,9 @@ pub struct Window {
 }
 impl Window {
     pub fn ending(end: DateTime<Utc>, minutes: u32) -> Result<Self> {
-        let start =
-            end.checked_sub_signed(TimeDelta::minutes(i64::from(minutes.max(1)))).ok_or_else(invalid_response)?;
+        let minutes =
+            culprit_model::snapshot_options::SnapshotOptions::default().with_window_minutes(minutes)?.window_minutes;
+        let start = end.checked_sub_signed(TimeDelta::minutes(i64::from(minutes))).ok_or_else(invalid_response)?;
         Ok(Self { start, end })
     }
 
@@ -161,4 +162,20 @@ pub fn worker_pool_admission<'a>(
             ("minutes", CLICKHOUSE_WORKER_POOL_MINUTES.to_string()),
         ],
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn window_ending_refuses_zero_and_above_ceiling_minutes_without_clamping() {
+        let now = parse_utc("2026-10-15 12:00:00.000000").unwrap();
+        for invalid_minutes in [0, culprit_model::window::MAX_WINDOW_MINUTES + 1] {
+            let err = Window::ending(now, invalid_minutes)
+                .err()
+                .expect("out-of-range window minutes must be refused without clamping");
+            assert_eq!(err.code, culprit_model::ErrorCode::InvalidInput, "minutes={invalid_minutes}");
+        }
+    }
 }

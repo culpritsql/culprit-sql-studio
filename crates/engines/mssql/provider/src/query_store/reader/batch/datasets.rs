@@ -131,18 +131,19 @@ impl<R: NativeRead> Reader<R> {
         query_ids: &[String],
     ) -> Result<(Vec<Rec>, Vec<Rec>)> {
         self.admit()?;
+        let bucket = std::num::NonZeroU32::new(bucket_minutes).ok_or_else(invalid_data)?;
         let parsed_ids = crate::workload::parse_query_ids(query_ids)?;
         if self.batch.is_none() {
             let population = self.population().await?;
             let totals = self
-                .window_rows(window_minutes, |window| series_sql::totals_sql(bucket_minutes, population, window))
+                .window_parameterized_rows(window_minutes, |window| series_sql::totals_sql(bucket, population, window))
                 .await?;
             self.validate_series_populations(&totals, population)?;
             let queries = if totals.is_empty() || parsed_ids.is_empty() {
                 Vec::new()
             } else {
-                self.window_rows(window_minutes, |window| {
-                    series_sql::per_query_sql(bucket_minutes, &parsed_ids, population, window)
+                self.window_parameterized_rows(window_minutes, |window| {
+                    series_sql::per_query_sql(bucket, &parsed_ids, population, window)
                 })
                 .await?
             };
@@ -171,6 +172,7 @@ impl<R: NativeRead> Reader<R> {
     }
 
     async fn load_batch_series(&mut self, window_minutes: u32, bucket_minutes: u32) -> Result<()> {
+        let bucket = std::num::NonZeroU32::new(bucket_minutes).ok_or_else(invalid_data)?;
         self.load_summaries(window_minutes).await?;
         let batch = self.batch.as_ref().ok_or_else(invalid_data)?;
         if batch.series_minutes.is_some_and(|minutes| minutes != bucket_minutes) {
@@ -187,7 +189,7 @@ impl<R: NativeRead> Reader<R> {
         let population = self.acquisition_population()?;
         if self.batch.as_ref().and_then(|batch| batch.totals.as_ref()).is_none() {
             let result = self
-                .window_rows(window_minutes, |window| series_sql::totals_sql(bucket_minutes, population, window))
+                .window_parameterized_rows(window_minutes, |window| series_sql::totals_sql(bucket, population, window))
                 .await
                 .and_then(|rows| {
                     self.validate_series_populations(&rows, population)?;
@@ -219,8 +221,8 @@ impl<R: NativeRead> Reader<R> {
             } else {
                 match crate::workload::parse_query_ids(&queries) {
                     Ok(parsed_ids) => self
-                        .window_rows(window_minutes, |window| {
-                            series_sql::per_query_sql(bucket_minutes, &parsed_ids, population, window)
+                        .window_parameterized_rows(window_minutes, |window| {
+                            series_sql::per_query_sql(bucket, &parsed_ids, population, window)
                         })
                         .await
                         .and_then(|rows| self.validate_batch_series_queries(rows, &queries)),

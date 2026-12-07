@@ -999,12 +999,14 @@ fn redact_text_plan_with(raw: &str, grammar: &GrammarProfile, vocab: &PlanVocab<
             let first_line = &raw[lines[i].0..lines[i].1];
             let first_body = first_line.trim_start();
             let indent = &first_line[..first_line.len() - first_body.len()];
-            let redacted = if let Some((key, _)) = first_body.split_once(": ")
-                && is_known_text_label(key.trim(), vocab.text_labels)
-            {
-                let prefix_len = indent.len() + key.len() + 2;
-                let value_block = &block[prefix_len..];
-                format!("{indent}{key}: {}", redact_sql_for_grammar(value_block, grammar))
+            let redacted = if let Some((key, _)) = first_body.split_once(": ") {
+                if is_known_text_label(key.trim(), vocab.text_labels) {
+                    let prefix_len = indent.len() + key.len() + 2;
+                    let value_block = &block[prefix_len..];
+                    format!("{indent}{key}: {}", redact_sql_for_grammar(value_block, grammar))
+                } else {
+                    format!("{indent}…")
+                }
             } else if starts_with_known_operator_prefix(first_body, vocab) {
                 redact_sql_for_grammar(block, grammar)
             } else {
@@ -1066,7 +1068,7 @@ fn starts_with_known_operator_prefix(body: &str, vocab: &PlanVocab<'_>) -> bool 
     let candidate = trimmed.strip_prefix("Parallel ").or_else(|| trimmed.strip_prefix("Async ")).unwrap_or(trimmed);
     for op in vocab.operators {
         if let Some(rest) = strip_ascii_prefix(candidate, op)
-            && (rest.is_empty() || rest.starts_with([' ', ':', '(']))
+            && (rest.is_empty() || rest.starts_with([' ', '(']))
         {
             return true;
         }

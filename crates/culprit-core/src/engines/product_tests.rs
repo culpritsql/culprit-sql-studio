@@ -337,3 +337,55 @@ fn exported_facts_retain_the_core_product_rules() {
         }
     }
 }
+
+#[test]
+fn postgres_decode_metadata_refuses_yugabyte_build_banner() {
+    use culprit_protocol::NativeRow;
+    use std::collections::BTreeMap;
+
+    struct Row(BTreeMap<&'static str, Option<&'static str>>);
+
+    impl NativeRow for Row {
+        fn value(&self, column: &str) -> Option<Option<&str>> {
+            self.0.get(column).copied()
+        }
+    }
+
+    let metadata_row = |build: &'static str| {
+        Row(BTreeMap::from([
+            ("build", Some(build)),
+            ("database_oid", Some("16384")),
+            ("database", Some("application")),
+            ("version", Some("180006")),
+            ("block_bytes", Some("8192")),
+            ("standby", Some("f")),
+            ("started_at", Some("2026-11-13T05:00:00Z")),
+            ("observed_at", Some("2026-11-13T06:00:00Z")),
+            ("full_visibility", Some("t")),
+            ("counter_member_access", Some("f")),
+            ("pgss_schema", None),
+            ("pgss_columns", None),
+            ("pgss_info", Some("f")),
+            ("replay_pause_requested_access", Some("f")),
+            ("replay_pause_state_access", Some("f")),
+        ]))
+    };
+
+    let error = culprit_postgres_knowledge::instance::decode_metadata(
+        &metadata_row("PostgreSQL 15.2-YB-2.20.1.0-b0 on x86_64-pc-linux-gnu"),
+        "fixture.invalid",
+        5432,
+    )
+    .unwrap_err();
+    assert_eq!(error.code, crate::ErrorCode::InvalidInput);
+    assert_eq!(error.message, culprit_model::t!("provider.postgres.error.yugabyte"));
+    assert_eq!(error.hint.as_deref(), Some(culprit_model::t!("provider.postgres.error.yugabyte_hint").as_str()));
+
+    let ok = culprit_postgres_knowledge::instance::decode_metadata(
+        &metadata_row("PostgreSQL 18.6 on aarch64-unknown-linux-gnu"),
+        "fixture.invalid",
+        5432,
+    )
+    .unwrap();
+    assert_eq!(ok.database_oid, 16384);
+}

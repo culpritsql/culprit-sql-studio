@@ -824,7 +824,7 @@ fn a_probe_restart_cannot_reinterpret_shrinking_native_escalation_totals_as_new(
 fn the_fix_starts_an_event_session_that_keeps_the_statement() {
     let s = escalations_on("orders", escalating(2.0, 0.0, 0.0), IndexContention::default());
     let sql = crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s)[0].fix.clone().unwrap().sql.unwrap();
-    assert!(sql.contains("CREATE EVENT SESSION culprit_lock_escalation ON SERVER"), "{sql}");
+    assert!(sql.contains("CREATE EVENT SESSION [culprit_lock_escalation] ON SERVER"), "{sql}");
     assert!(sql.contains("WHERE sqlserver.database_name = N'culprit_demo')"), "{sql}");
     assert!(sql.contains("FROM sys.dm_xe_session_targets t"), "{sql}");
     // CX-12: every table's finding starts this one session, so its SQL creates it only where it isn't defined, starts
@@ -832,20 +832,20 @@ fn the_fix_starts_an_event_session_that_keeps_the_statement() {
     assert!(
         sql.contains(
             "IF NOT EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name = N'culprit_lock_escalation')\n    \
-             CREATE EVENT SESSION culprit_lock_escalation ON SERVER\n"
+             CREATE EVENT SESSION [culprit_lock_escalation] ON SERVER\n"
         ),
         "{sql}"
     );
     assert!(
         sql.contains(
             "IF NOT EXISTS (SELECT 1 FROM sys.dm_xe_sessions WHERE name = N'culprit_lock_escalation')\n    \
-             ALTER EVENT SESSION culprit_lock_escalation ON SERVER STATE = START;"
+             ALTER EVENT SESSION [culprit_lock_escalation] ON SERVER STATE = START;"
         ),
         "{sql}"
     );
     assert!(
         sql.ends_with(
-            "-- Once it has caught what you need, stop and remove it: DROP EVENT SESSION culprit_lock_escalation ON \
+            "-- Once it has caught what you need, stop and remove it: DROP EVENT SESSION [culprit_lock_escalation] ON \
              SERVER;"
         ),
         "{sql}"
@@ -863,7 +863,7 @@ fn the_fix_starts_an_event_session_that_keeps_the_statement() {
         server.set_platform_in(Some(crate::Platform::AzureSqlDatabase), owner).unwrap()
     };
     let sql = crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &azure)[0].fix.clone().unwrap().sql.unwrap();
-    assert!(sql.contains("CREATE EVENT SESSION culprit_lock_escalation ON DATABASE"), "{sql}");
+    assert!(sql.contains("CREATE EVENT SESSION [culprit_lock_escalation] ON DATABASE"), "{sql}");
     assert!(sql.contains("FROM sys.dm_xe_database_session_targets t"), "{sql}");
     assert!(!sql.contains("STARTUP_STATE") && !sql.contains("database_name ="), "{sql}");
 }
@@ -872,6 +872,7 @@ fn the_fix_starts_an_event_session_that_keeps_the_statement() {
 fn lock_escalations_fix_omits_event_session_for_control_char_or_batch_splitting_database_name() {
     let mut quoted = escalations_on("orders", escalating(2.0, 0.0, 0.0), IndexContention::default());
     quoted.server.database = "o'brien".into();
+    quoted.identity.as_mut().unwrap().database = quoted.server.database.clone();
     let sql =
         crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &quoted)[0].fix.clone().unwrap().sql.unwrap();
     assert!(sql.contains("WHERE sqlserver.database_name = N'o''brien')"), "{sql}");
@@ -879,6 +880,7 @@ fn lock_escalations_fix_omits_event_session_for_control_char_or_batch_splitting_
     for bad in ["shop')\nGO\nDROP DATABASE master;--", "shop\r\nGO\r\nEXEC xp_cmdshell 'x'", "shop\0evil"] {
         let mut s = escalations_on("orders", escalating(2.0, 0.0, 0.0), IndexContention::default());
         s.server.database = bad.into();
+        s.identity.as_mut().unwrap().database = s.server.database.clone();
         let fix = crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s)[0].fix.clone().unwrap();
         assert!(fix.sql.is_none(), "unsafe database name {bad:?} must not emit event session DDL: {:?}", fix.sql);
     }
