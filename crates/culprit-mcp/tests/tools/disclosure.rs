@@ -907,3 +907,74 @@ async fn verify_never_signs_unknown_caller_ids_on_stats() {
     assert_eq!(granted["findings"][0]["status"], "unknown");
     assert_eq!(granted["findings"][0]["id"], "x:public.orders");
 }
+
+#[tokio::test]
+async fn stats_finding_lookup_refuses_raw_identity_bearing_ids_across_finding_export_and_verify() {
+    let f = fixture("raw-id-probe-oracle");
+    let s = server(&f, Options::default());
+
+    // Read the raw IDs under Query so we have a real identity-bearing finding and an identity-free query finding.
+    f.ws.set_agent_access(CONNECTION, AgentAccess::Query).unwrap();
+    let granted_list = success(&s, "findings", json!({ "connection": CONNECTION, "limit": 100 })).await;
+    let granted_findings = granted_list["findings"].as_array().unwrap();
+    let raw_table_id = granted_findings
+        .iter()
+        .find_map(|entry| {
+            let id = entry["id"].as_str()?;
+            id.starts_with("filtered-scan:").then(|| id.to_owned())
+        })
+        .expect("pg-demo fixture has a filtered-scan table finding");
+    let query_id = granted_findings
+        .iter()
+        .find_map(|entry| {
+            let id = entry["id"].as_str()?;
+            id.starts_with("big-result:").then(|| id.to_owned())
+        })
+        .expect("pg-demo fixture has a big-result query finding");
+
+    // Switch to Stats: obtain the tokenized ID from `findings`.
+    f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
+    let stats_list = success(&s, "findings", json!({ "connection": CONNECTION, "limit": 100 })).await;
+    let tokenized_table_id = stats_list["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|entry| {
+            let id = entry["id"].as_str()?;
+            id.starts_with("filtered-scan:redacted-").then(|| id.to_owned())
+        })
+        .expect("filtered-scan finding must be tokenized on Stats");
+    assert_ne!(tokenized_table_id, raw_table_id);
+
+    // Probing with the raw identity-bearing ID MUST NOT match on `finding`, `export_finding`, or `verify`.
+    let (failed, body) = call(&s, "finding", json!({ "connection": CONNECTION, "id": &raw_table_id })).await;
+    assert!(failed, "finding must refuse raw identity-bearing ID on Stats: {body}");
+    assert_eq!(body["error"]["code"], "not_found");
+    assert!(!body.to_string().contains(&tokenized_table_id));
+
+    let (failed, body) =
+        call(&s, "export_finding", json!({ "connection": CONNECTION, "finding_id": &raw_table_id })).await;
+    assert!(failed, "export_finding must refuse raw identity-bearing ID on Stats: {body}");
+    assert_eq!(body["error"]["code"], "not_found");
+    assert!(!body.to_string().contains(&tokenized_table_id));
+
+    let verified =
+        success(&s, "verify", json!({ "connection": CONNECTION, "finding_ids": [&raw_table_id, &tokenized_table_id] }))
+            .await;
+    let verified_findings = verified["findings"].as_array().unwrap();
+    assert_eq!(verified_findings.len(), 2, "{verified}");
+    assert_eq!(verified_findings[0]["status"], "unknown", "raw ID probe must not resolve on verify: {verified}");
+    assert_eq!(verified_findings[0]["id"], "[unknown]");
+    assert_eq!(verified_findings[1]["status"], "still-present", "tokenized ID must still verify: {verified}");
+    assert_eq!(verified_findings[1]["id"], tokenized_table_id);
+
+    // Positive controls: tokenized table ID and identity-free query ID still work on Stats; raw ID works on Query.
+    let detail = success(&s, "finding", json!({ "connection": CONNECTION, "id": &tokenized_table_id })).await;
+    assert_eq!(detail["id"], tokenized_table_id);
+    let query_detail = success(&s, "finding", json!({ "connection": CONNECTION, "id": &query_id })).await;
+    assert_eq!(query_detail["id"], query_id);
+
+    f.ws.set_agent_access(CONNECTION, AgentAccess::Query).unwrap();
+    let granted_detail = success(&s, "finding", json!({ "connection": CONNECTION, "id": &raw_table_id })).await;
+    assert_eq!(granted_detail["id"], raw_table_id);
+}

@@ -375,3 +375,107 @@ async fn denied_scoped_capture_does_not_acquire_an_owned_outbox() {
         assert_eq!(serde_json::to_value(refused).unwrap(), serde_json::to_value(hidden).unwrap());
     }
 }
+
+#[tokio::test]
+async fn analyze_capture_on_stats_redacts_blocking_sql_and_identities_and_refuses_unprojected_variants() {
+    use culprit_collector_host::{
+        analytical::test_support::LocalCaptureFixture,
+        outbox::{CaptureRoute, CompletedCaptureBudget},
+    };
+    use culprit_core::evidence::test_support::{
+        SessionCensusCase, blocking_evidence_with_backend_context, session_census_evidence,
+    };
+    use culprit_core::telemetry::{ActivityClient, DefinitionPayload, SourceShutdown, TelemetryRecord};
+    use culprit_workspace::OutboxCaptureReader;
+
+    // 1. Blocking capture carrying raw SQL, client PII, database, and actor keys MUST be masked on Stats.
+    let (source, mut rows) = blocking_evidence_with_backend_context();
+    for row in &mut rows {
+        let TelemetryRecord::Activity(obs) = row else { continue };
+        obs.client = Some(ActivityClient {
+            application: Some("canary-blocking-app".into()),
+            user: Some("canary-blocking-user".into()),
+            host: Some("canary-blocking-host.invalid".into()),
+        });
+        obs.database = Some("canary_blocking_db".into());
+        if let Some(ctx) = obs.session_context.as_deref_mut()
+            && let Some(culprit_core::telemetry::SessionNativeContext::Postgres(pg)) = ctx.native.as_deref_mut()
+        {
+            pg.database_name = obs.database.clone();
+        }
+        obs.statement = DefinitionPayload::from_redacted_text(
+            "SELECT id FROM orders WHERE email = 'canary-blocking-secret'".into(),
+        );
+    }
+
+    let mut host = Host::with_saved_connection(culprit_core::engine_ids::POSTGRES, "postgres://reader@localhost/shop");
+    host.server.ws.set_agent_access("local-evidence", AgentAccess::Stats).unwrap();
+    let admitted = host.server.ws.agent_read("local-evidence").unwrap();
+    let saved = admitted.local_capture_route();
+    let route = CaptureRoute { id: saved.id, generation: saved.generation };
+    let blocking_fixture =
+        LocalCaptureFixture::with_shutdown_on(source, rows, SourceShutdown::Quiescent, route).await;
+    drop(admitted);
+    host.server = host.server.clone().with_local_captures(Arc::new(
+        OutboxCaptureReader::delivery(
+            blocking_fixture.outbox.as_ref().unwrap().delivery(),
+            CompletedCaptureBudget::default(),
+            Arc::new(culprit_portable_roster::builtin_roster()),
+        )
+        .unwrap(),
+    ));
+    let args = json!({
+        "connection": "local-evidence",
+        "observation_id": blocking_fixture.manifest.capture.observation_id,
+        "analysis": "blocking",
+    });
+    let stats_reply = host.server.handle("fixture", LOCAL_CAPTURE_TOOL, args.as_object().unwrap().clone()).await;
+    assert_ne!(stats_reply.is_error, Some(true), "{}", body(&stats_reply));
+    let raw = body(&stats_reply).to_string();
+    for canary in [
+        "canary-blocking-secret",
+        "canary-blocking-app",
+        "canary-blocking-user",
+        "canary-blocking-host.invalid",
+        "canary_blocking_db",
+        "2020-01-01T11:00:42.000000Z",
+    ] {
+        assert!(!raw.contains(canary), "analyze_capture(blocking) on Stats leaked `{canary}`: {raw}");
+    }
+
+    // 2. Unprojected variant (`session_census`) MUST be refused on Stats and allowed on Query.
+    let (census_source, census_rows) = session_census_evidence(SessionCensusCase::PostgresSharedLabels);
+    let admitted = host.server.ws.agent_read("local-evidence").unwrap();
+    let saved = admitted.local_capture_route();
+    let route = CaptureRoute { id: saved.id, generation: saved.generation };
+    let census_fixture =
+        LocalCaptureFixture::with_shutdown_on(census_source, census_rows, SourceShutdown::Quiescent, route).await;
+    drop(admitted);
+    host.server = host.server.clone().with_local_captures(Arc::new(
+        OutboxCaptureReader::delivery(
+            census_fixture.outbox.as_ref().unwrap().delivery(),
+            CompletedCaptureBudget::default(),
+            Arc::new(culprit_portable_roster::builtin_roster()),
+        )
+        .unwrap(),
+    ));
+    let census_args = json!({
+        "connection": "local-evidence",
+        "observation_id": census_fixture.manifest.capture.observation_id,
+        "analysis": "session_census",
+    });
+    let stats_census =
+        host.server.handle("fixture", LOCAL_CAPTURE_TOOL, census_args.as_object().unwrap().clone()).await;
+    assert_eq!(
+        stats_census.is_error,
+        Some(true),
+        "unprojected analyze_capture variant must be refused on Stats: {}",
+        body(&stats_census)
+    );
+    assert_eq!(body(&stats_census)["error"]["code"], "permission_denied");
+
+    host.server.ws.set_agent_access("local-evidence", AgentAccess::Query).unwrap();
+    let query_census =
+        host.server.handle("fixture", LOCAL_CAPTURE_TOOL, census_args.as_object().unwrap().clone()).await;
+    assert_ne!(query_census.is_error, Some(true), "{}", body(&query_census));
+}

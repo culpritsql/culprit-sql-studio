@@ -201,4 +201,22 @@ mod tests {
         assert!(matches!(state.operation, Some(Ok(()))));
         assert!(state.delivered);
     }
+
+    #[test]
+    fn safe_audit_error_message_rejects_unregistered_catalog_keys() {
+        let forged = Error::new(
+            culprit_core::ErrorCode::InvalidInput,
+            culprit_model::i18n::Message::catalog("SELECT 'audit-secret-canary'", &[]),
+        );
+        let logged = safe_audit_error_message(&forged);
+        assert_eq!(logged, "invalid_input", "unregistered catalog key must not enter audit log: {logged}");
+        assert!(!logged.contains("audit-secret-canary"));
+
+        let registered = Error::not_found(culprit_model::message!(
+            "mcp.error.no_finding",
+            id = "missing-index:public.orders",
+            connection = "prod"
+        ));
+        assert_eq!(safe_audit_error_message(&registered), "not_found: mcp.error.no_finding");
+    }
 }

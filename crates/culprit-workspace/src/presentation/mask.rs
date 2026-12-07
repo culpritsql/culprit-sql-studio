@@ -588,3 +588,161 @@ pub fn mask_source_outcome(
     });
     masked
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_core::i18n::{Message, MessageValue};
+
+    fn redacted_pg() -> SqlDisclosure {
+        let roster = culprit_portable_roster::builtin_roster();
+        let engine = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
+        SqlDisclosure::redacted(engine.grammar())
+    }
+
+    #[test]
+    fn mask_message_rejects_unregistered_keys_arbitrary_separators_and_invalid_digits_or_dates() {
+        let policy = redacted_pg();
+        let masker = IdentityMasker::unstamped();
+
+        // 1. Unregistered catalog key must never render verbatim.
+        let mut unregistered = LocalizedText::new(Message::catalog("SELECT 'secret-catalog-key'", &[]));
+        mask_localized_text(&mut unregistered, policy, &masker);
+        assert!(
+            !unregistered.text().contains("secret-catalog-key"),
+            "unregistered catalog key leaked: {}",
+            unregistered.text()
+        );
+        assert_eq!(unregistered.text(), REDACTED_PLACEHOLDER);
+
+        // 2. Arbitrary Sequence separator must never survive redaction.
+        let mut bad_sep = LocalizedText::new(Message::sequence(
+            vec![
+                culprit_model::message!("view.tuning.forced.title"),
+                culprit_model::message!("view.tuning.hint.title"),
+            ],
+            " SECRET_SEPARATOR_CANARY ",
+        ));
+        mask_localized_text(&mut bad_sep, policy, &masker);
+        assert!(!bad_sep.text().contains("SECRET_SEPARATOR_CANARY"), "arbitrary separator leaked: {}", bad_sep.text());
+
+        // 3. Invalid Digits argument must never pass arbitrary text through.
+        let mut bad_digits = LocalizedText::new(culprit_model::message!(
+            "view.tuning.summary.rows",
+            count = MessageValue::Digits("SELECT 'secret-digits-canary'".into())
+        ));
+        mask_localized_text(&mut bad_digits, policy, &masker);
+        assert!(
+            !bad_digits.text().contains("secret-digits-canary"),
+            "invalid Digits argument leaked: {}",
+            bad_digits.text()
+        );
+
+        // 4. Invalid DateSpan bounds must never pass arbitrary text through.
+        let mut bad_dates = LocalizedText::new(culprit_model::message!(
+            "engine.workload.window",
+            when = MessageValue::DateSpan {
+                from: "secret-date-from-canary".into(),
+                to: "secret-date-to-canary".into(),
+            }
+        ));
+        mask_localized_text(&mut bad_dates, policy, &masker);
+        assert!(!bad_dates.text().contains("secret-date-from-canary"), "invalid DateSpan leaked: {}", bad_dates.text());
+        assert!(!bad_dates.text().contains("secret-date-to-canary"), "invalid DateSpan leaked: {}", bad_dates.text());
+
+        // Positive controls: registered key, allow-listed separator, valid digits, and valid RFC-3339 date span stay.
+        let mut good = LocalizedText::new(Message::sequence(
+            vec![
+                culprit_model::message!("view.tuning.summary.rows", count = MessageValue::Digits("42".into())),
+                culprit_model::message!(
+                    "engine.workload.window",
+                    when = MessageValue::DateSpan {
+                        from: "2026-10-01T00:00:00Z".into(),
+                        to: "2026-10-02T00:00:00Z".into(),
+                    }
+                ),
+            ],
+            " · ",
+        ));
+        let original = good.text().to_owned();
+        mask_localized_text(&mut good, policy, &masker);
+        assert_eq!(good.text(), original);
+    }
+
+    #[test]
+    fn finding_projection_and_message_masking_preserve_select_branches_and_closed_codes() {
+        let policy = redacted_pg();
+        let masker = IdentityMasker::unstamped();
+
+        // 1. Historical failing_query recorded message must keep past tense ("failed") and "every", while masking engine error.
+        let report_fixture: culprit_core::Report = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/pg-demo.report.json"
+        )))
+        .unwrap();
+        let mut snapshot = report_fixture.snapshot;
+        snapshot.taken_at = "2026-10-20T12:00:00Z".into();
+        let workload = snapshot.workload.as_mut().unwrap();
+        workload.queries.truncate(1);
+        let q = &mut workload.queries[0];
+        q.executions = 500.0;
+        q.last_seen = Some("2026-10-01T12:00:00Z".into());
+        let costs = q.costs.get_or_insert_default();
+        costs.failed = Some(500.0);
+        costs.aborted = None;
+        costs.top_error = Some("DETAIL: Key (email)=(alice@secret.invalid) already exists".into());
+        let roster = culprit_portable_roster::builtin_roster();
+        let owner = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
+        let report = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
+        let mut failing = report
+            .findings
+            .iter()
+            .find(|f| f.check == "failing-query")
+            .expect("historical failing-query finding")
+            .clone();
+        assert!(failing.title.contains("failed"), "fixture must produce past-tense title: {}", failing.title);
+        crate::presentation::findings::project_with(
+            &mut failing,
+            policy,
+            crate::presentation::findings::FixSql::ReportGrammar,
+            &masker,
+        );
+        assert!(!failing.title.contains("alice@secret.invalid"), "leaked error: {}", failing.title);
+        assert!(
+            failing.title.contains("failed"),
+            "redacted historical failing-query title lost past-tense select branch: {}",
+            failing.title
+        );
+
+        // 2. Documented MSSQL Query Store failure code NO_INDEX must survive redaction in tuning messages,
+        //    while arbitrary engine error text is withheld.
+        let known_val = culprit_mssql::workload_advice::FailureReason::classify("NO_INDEX").to_message_value();
+        let mut forced_known = LocalizedText::new(culprit_model::message!(
+            "check.tuning_advice.forcing_fails.title",
+            statement = "SELECT * FROM orders",
+            n = 5,
+            count = MessageValue::Count(5.0),
+            reason = known_val
+        ));
+        mask_localized_text(&mut forced_known, policy, &masker);
+        assert!(
+            forced_known.text().contains("NO_INDEX"),
+            "documented NO_INDEX code was erased on redaction: {}",
+            forced_known.text()
+        );
+        let unknown_val = culprit_mssql::workload_advice::FailureReason::classify(
+            "secret driver error for alice@corp.invalid",
+        )
+        .to_message_value();
+        let mut forced_unknown = LocalizedText::new(culprit_model::message!(
+            "check.tuning_advice.forcing_fails.title",
+            statement = "SELECT * FROM orders",
+            n = 5,
+            count = MessageValue::Count(5.0),
+            reason = unknown_val
+        ));
+        mask_localized_text(&mut forced_unknown, policy, &masker);
+        assert!(!forced_unknown.text().contains("alice@corp.invalid"));
+        assert!(forced_unknown.text().contains(REDACTED_PLACEHOLDER));
+    }
+}
