@@ -2,7 +2,10 @@
 
 use std::borrow::Cow;
 
-use crate::{Engine, EngineId, GrammarProfile, sql::redact_sql_for_grammar};
+use crate::{
+    AdviceDisclosure, AdvicePresentation, AdviceSql, Dialect, Engine, EngineId, GrammarProfile, SuggestedSql,
+    sql::redact_sql_for_grammar,
+};
 
 /// Implement this at a composition boundary with a current, verified query grant.
 /// A request's choice of output format or redaction option never supplies this witness.
@@ -14,6 +17,7 @@ pub trait QueryAccess {
 #[derive(Clone, Copy)]
 pub struct SqlDisclosure {
     grammar: &'static GrammarProfile,
+    dialect: Option<&'static dyn Dialect>,
     original_owner: Option<Engine>,
 }
 
@@ -25,16 +29,82 @@ pub enum SqlFragment<'a> {
 
 impl SqlDisclosure {
     pub fn redacted(grammar: &'static GrammarProfile) -> Self {
-        Self { grammar, original_owner: None }
+        Self { grammar, dialect: None, original_owner: None }
+    }
+
+    pub fn redacted_with(dialect: &'static dyn Dialect, grammar: &'static GrammarProfile) -> Self {
+        Self { grammar, dialect: Some(dialect), original_owner: None }
+    }
+
+    pub fn redacted_for_engine(engine: Engine) -> Self {
+        Self { grammar: engine.grammar(), dialect: Some(engine.dialect()), original_owner: None }
     }
 
     pub fn at_publication(engine: Engine, access: &impl QueryAccess) -> Self {
-        Self { grammar: engine.grammar(), original_owner: access.allows_original_sql(&engine.id()).then_some(engine) }
+        Self {
+            grammar: engine.grammar(),
+            dialect: Some(engine.dialect()),
+            original_owner: access.allows_original_sql(&engine.id()).then_some(engine),
+        }
     }
 
     /// A snapshot's grant does not authorize fragments from a different plan owner.
     pub fn for_owner(self, owner: &EngineId, grammar: &'static GrammarProfile) -> Self {
-        Self { grammar, original_owner: self.original_owner.filter(|engine| &engine.id() == owner) }
+        let same_owner = self.original_owner.filter(|engine| &engine.id() == owner);
+        Self {
+            grammar,
+            dialect: same_owner.map(|engine| engine.dialect()).or(self.dialect),
+            original_owner: same_owner,
+        }
+    }
+
+    pub fn for_owner_with(
+        self,
+        owner: &EngineId,
+        dialect: &'static dyn Dialect,
+        grammar: &'static GrammarProfile,
+    ) -> Self {
+        Self {
+            grammar,
+            dialect: Some(dialect),
+            original_owner: self.original_owner.filter(|engine| &engine.id() == owner),
+        }
+    }
+
+    pub fn grammar(self) -> &'static GrammarProfile {
+        self.grammar
+    }
+
+    pub fn dialect(self) -> Option<&'static dyn Dialect> {
+        self.dialect
+    }
+
+    pub fn advice_presentation(self) -> Option<AdvicePresentation> {
+        self.dialect.map(|dialect| AdvicePresentation::new(self, dialect, self.grammar))
+    }
+
+    pub fn present_advice(self, sql: &AdviceSql) -> Option<String> {
+        let dialect = self.dialect?;
+        crate::present_advice(sql, self, dialect, self.grammar).ok()
+    }
+
+    pub fn present_suggested(self, sql: &SuggestedSql) -> Option<String> {
+        let dialect = self.dialect?;
+        crate::present_suggested(sql, self, dialect, self.grammar).ok()
+    }
+
+    pub fn redact_advice(self, sql: &AdviceSql) -> Option<AdviceSql> {
+        let dialect = self.dialect?;
+        sql.redact(self, dialect, self.grammar).ok()
+    }
+
+    pub fn redact_suggested(self, sql: &SuggestedSql) -> Option<SuggestedSql> {
+        let dialect = self.dialect?;
+        sql.redact(self, dialect, self.grammar).ok()
+    }
+
+    pub fn disclosure_level(self) -> AdviceDisclosure {
+        AdviceDisclosure::from(self)
     }
 
     pub fn allows_original(self) -> bool {

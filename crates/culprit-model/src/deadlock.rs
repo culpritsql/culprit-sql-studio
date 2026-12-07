@@ -10,6 +10,12 @@ pub use crate::plan::deadlock::{
 pub fn redact_in(deadlock: &mut Deadlock, profile: &crate::Profile) {
     redact_processes_for_grammar(&mut deadlock.processes, profile.grammar());
     classify_in(profile, deadlock);
+    for fix in &mut deadlock.fixes {
+        fix.sql = fix
+            .sql
+            .as_ref()
+            .and_then(|sql| sql.redact(crate::AdviceDisclosure::Redacted, profile.dialect(), profile.grammar()).ok());
+    }
 }
 
 pub fn classify_in(profile: &crate::Profile, deadlock: &mut Deadlock) {

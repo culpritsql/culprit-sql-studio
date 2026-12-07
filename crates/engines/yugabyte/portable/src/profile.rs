@@ -553,7 +553,10 @@ fn wait_report_scope_and_source(_: WaitPolicyPeriod<'_>, _: bool) -> (culprit_mo
 }
 
 #[cfg(feature = "native-profile")]
-fn table_ddl_generated_column_clauses(_: &str, _: Option<&str>) -> Option<Vec<String>> {
+fn table_ddl_generated_column_clauses(
+    _: &'static str,
+    _: Option<&str>,
+) -> Option<culprit_model::AdviceSql> {
     None
 }
 

@@ -63,7 +63,14 @@ fn diff_with_registrations(
 
 #[wasm_bindgen(js_name = parseDeadlockJson)]
 pub fn parse_deadlock(input: &str) -> std::result::Result<String, String> {
-    encode(culprit_plans::deadlocks::parse_in(input, None, plan_scope(PLAN_REGISTRATIONS)))
+    let parsed = culprit_plans::deadlocks::parse_in_with_policy(input, None, plan_scope(PLAN_REGISTRATIONS));
+    match parsed {
+        Ok((deadlocks, policy)) => {
+            let presentation = culprit_model::AdvicePresentation::granted(policy.dialect(), policy.grammar());
+            encode(culprit_model::present_json_value(&deadlocks, presentation))
+        }
+        Err(err) => encode::<serde_json::Value>(Err(err)),
+    }
 }
 
 #[derive(serde::Deserialize)]

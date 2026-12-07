@@ -9,6 +9,14 @@ pub fn parse_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
     clock: Option<ClockWitness>,
     scope: PlanScope<'_, F, E>,
 ) -> Result<Vec<Deadlock>> {
+    parse_in_with_policy(text, clock, scope).map(|(batch, _)| batch)
+}
+
+pub fn parse_in_with_policy<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
+    text: &str,
+    clock: Option<ClockWitness>,
+    scope: PlanScope<'_, F, E>,
+) -> Result<(Vec<Deadlock>, &'static culprit_model::PlanPolicy)> {
     if text.len() > 8 * 1024 * 1024 {
         return Err(Error::invalid(t!("engine.deadlocks.too_large")));
     }
@@ -32,5 +40,5 @@ pub fn parse_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
     for item in &mut batch {
         item.source = "pasted".into();
     }
-    Ok(batch)
+    Ok((batch, owner.policy))
 }

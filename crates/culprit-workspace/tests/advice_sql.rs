@@ -298,8 +298,32 @@ fn granted_dialect_and_deadlock_sql_pins_across_all_six_engines() {
         .find(|f| f.kind == Some(culprit_model::plan::DeadlockFixKind::ReadCommittedSnapshot))
         .expect("mssql key-lookup deadlock offers RCSI fix");
     assert_eq!(
-        rcsi_fix.sql.as_deref(),
+        rcsi_fix
+            .sql
+            .as_ref()
+            .map(|sql| culprit_model::present_advice(
+                sql,
+                culprit_model::AdviceDisclosure::Granted,
+                ms.dialect(),
+                ms.grammar()
+            )
+            .unwrap())
+            .as_deref(),
         Some("ALTER DATABASE [shop] SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE;")
+    );
+    assert_eq!(
+        rcsi_fix
+            .sql
+            .as_ref()
+            .map(|sql| culprit_model::present_advice(
+                sql,
+                culprit_model::AdviceDisclosure::Redacted,
+                ms.dialect(),
+                ms.grammar()
+            )
+            .unwrap())
+            .as_deref(),
+        Some("ALTER DATABASE [database] SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE;")
     );
 }
 

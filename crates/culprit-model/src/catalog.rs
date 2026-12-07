@@ -364,15 +364,15 @@ pub const REPLICA_SETTING: &str = "replica";
 #[engine_owners(api = crate)]
 pub struct TableDdlItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub sql: Option<String>,
+    #[ts(as = "Option<String>", optional)]
+    pub sql: Option<crate::SuggestedSql>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub note: Option<Message>,
 }
 
 impl TableDdlItem {
-    pub fn sql(sql: String) -> Self {
+    pub fn sql(sql: crate::SuggestedSql) -> Self {
         Self { sql: Some(sql), note: None }
     }
 
@@ -380,39 +380,110 @@ impl TableDdlItem {
         Self { sql: None, note: Some(note) }
     }
 
-    fn render(&self) -> String {
+    pub fn render(
+        &self,
+        disclosure: impl Into<crate::AdviceDisclosure>,
+        dialect: &dyn crate::Dialect,
+        grammar: &crate::GrammarProfile,
+    ) -> crate::Result<String> {
         if let Some(sql) = &self.sql {
-            sql.clone()
+            crate::present_suggested(sql, disclosure, dialect, grammar)
         } else if let Some(note) = &self.note {
-            sql_note(&note.render())
+            Ok(sql_note(&note.render()))
         } else {
-            String::new()
+            Ok(String::new())
         }
     }
 }
 
 /// Rebuilt or captured DDL for one catalog table ([`crate::finding::Summary::table_ddls`]).
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[derive(Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct TableDdl {
     pub schema: String,
     pub table: String,
     pub original: bool,
+    #[serde(default)]
     pub text: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub items: Vec<TableDdlItem>,
 }
 
+impl Serialize for TableDdl {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct Wire<'a> {
+            schema: &'a str,
+            table: &'a str,
+            original: bool,
+            text: &'a str,
+            #[serde(skip_serializing_if = "slice_is_empty")]
+            items: &'a [TableDdlItem],
+        }
+        fn slice_is_empty(items: &&[TableDdlItem]) -> bool {
+            items.is_empty()
+        }
+        match crate::advice_sql::active_presentation_state() {
+            Some(crate::advice_sql::ActivePresentation::Target(target)) => {
+                let rendered = if self.items.is_empty() {
+                    self.text.clone()
+                } else {
+                    self.render_text(target.disclosure, target.dialect, target.grammar)
+                        .map_err(serde::ser::Error::custom)?
+                };
+                return Wire {
+                    schema: &self.schema,
+                    table: &self.table,
+                    original: self.original,
+                    text: &rendered,
+                    items: &self.items,
+                }
+                .serialize(serializer);
+            }
+            Some(crate::advice_sql::ActivePresentation::Unscoped) if !self.items.is_empty() => {
+                return Err(serde::ser::Error::custom("unscoped table ddl in front-door presentation"));
+            }
+            _ => {}
+        }
+        Wire {
+            schema: &self.schema,
+            table: &self.table,
+            original: self.original,
+            text: if self.items.is_empty() { &self.text } else { "" },
+            items: &self.items,
+        }
+        .serialize(serializer)
+    }
+}
+
 impl TableDdl {
     pub fn from_items(schema: &str, table: &str, original: bool, items: Vec<TableDdlItem>) -> Self {
-        let text = items.iter().map(TableDdlItem::render).collect::<Vec<_>>().join("\n\n");
-        Self { schema: schema.into(), table: table.into(), original, text, items }
+        Self { schema: schema.into(), table: table.into(), original, text: String::new(), items }
+    }
+
+    pub fn render_text(
+        &self,
+        disclosure: impl Into<crate::AdviceDisclosure>,
+        dialect: &dyn crate::Dialect,
+        grammar: &crate::GrammarProfile,
+    ) -> crate::Result<String> {
+        let disclosure = disclosure.into();
+        if self.items.is_empty() {
+            return Ok(if disclosure.allows_original() {
+                self.text.clone()
+            } else {
+                crate::sql::redact_sql_for_grammar(&self.text, grammar)
+            });
+        }
+        let mut rendered = Vec::with_capacity(self.items.len());
+        for item in &self.items {
+            rendered.push(item.render(disclosure, dialect, grammar)?);
+        }
+        Ok(rendered.join("\n\n"))
     }
 
     pub fn render_recorded_messages(&mut self) {
-        if !self.items.is_empty() {
-            self.text = self.items.iter().map(TableDdlItem::render).collect::<Vec<_>>().join("\n\n");
-        }
+        // Rendered DDL text is produced at presentation boundaries through `render_text` / `TableDdl::serialize`.
     }
 }
 

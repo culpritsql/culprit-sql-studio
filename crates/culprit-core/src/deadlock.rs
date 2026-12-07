@@ -58,12 +58,18 @@ mod tests {
                 resource("keylock", "shop.customers", "PK_customers", ("p2", "X"), ("p1", "S")),
             ],
         );
-        crate::deadlock::classify_in(crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).spec(), &mut d);
+        let spec = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).spec();
+        crate::deadlock::classify_in(spec, &mut d);
         assert_eq!(d.pattern, DeadlockPattern::KeyLookup);
         assert!(d.headline.starts_with("Key-lookup deadlock on shop.customers: a read through ix_customers_email"));
         assert!(d.headline.contains("session 61's transaction was rolled back"));
         assert!(d.fixes.iter().any(|f| f.finding.as_deref() == Some("config:read-committed-snapshot")));
-        assert!(d.fixes.iter().any(|f| f.sql.as_deref().is_some_and(|s| s.contains("[shop]"))));
+        assert!(d.fixes.iter().any(|f| {
+            f.sql
+                .as_ref()
+                .and_then(|s| culprit_model::present_advice(s, culprit_model::AdviceDisclosure::Granted, spec.dialect(), spec.grammar()).ok())
+                .is_some_and(|s| s.contains("[shop]"))
+        }));
     }
 
     #[test]
@@ -99,9 +105,19 @@ mod tests {
         };
         let mut c =
             Deadlock::new("pasted", None, vec![process("p1", "61", false), process("p2", "64", true)], vec![shared]);
-        crate::deadlock::classify_in(crate::test_support::engine(&roster, &crate::engine_ids::MYSQL).spec(), &mut c);
+        let mysql_profile = crate::test_support::engine(&roster, &crate::engine_ids::MYSQL).spec();
+        crate::deadlock::classify_in(mysql_profile, &mut c);
         assert_eq!(c.pattern, DeadlockPattern::LockConversion);
-        assert!(c.fixes[0].sql.as_deref().unwrap().contains("FOR UPDATE"));
+        assert!(
+            culprit_model::present_advice(
+                c.fixes[0].sql.as_ref().unwrap(),
+                culprit_model::AdviceDisclosure::Granted,
+                mysql_profile.dialect(),
+                mysql_profile.grammar(),
+            )
+            .unwrap()
+            .contains("FOR UPDATE")
+        );
 
         let mut p = Deadlock::new(
             "pasted",
@@ -305,14 +321,24 @@ mod tests {
                 .filter(|(name, _)| engine == crate::engine_ids::MSSQL || matches!(*name, "key lookup" | "conversion"))
             {
                 let mut d = case.clone();
-                crate::deadlock::classify_in(crate::test_support::engine(&roster, &engine).spec(), &mut d);
+                let spec = crate::test_support::engine(&roster, &engine).spec();
+                crate::deadlock::classify_in(spec, &mut d);
                 out.push(format!("\n## {engine:?} {name}: {:?}\n{}\n{}", d.pattern, d.headline, d.explanation));
                 for fix in &d.fixes {
+                    let rendered = fix.sql.as_ref().map(|sql| {
+                        culprit_model::present_advice(
+                            sql,
+                            culprit_model::AdviceDisclosure::Granted,
+                            spec.dialect(),
+                            spec.grammar(),
+                        )
+                        .unwrap()
+                    });
                     out.push(format!(
                         "- {} | {} | {} | {}",
                         fix.title,
                         fix.detail,
-                        fix.sql.as_deref().unwrap_or("-"),
+                        rendered.as_deref().unwrap_or("-"),
                         fix.finding.as_deref().unwrap_or("-")
                     ));
                 }

@@ -93,7 +93,8 @@ pub struct DeadlockFix {
     pub title: String,
     pub detail: String,
     /// Copy-only SQL; Culprit never runs it.
-    pub sql: Option<String>,
+    #[ts(as = "Option<String>")]
+    pub sql: Option<crate::AdviceSql>,
     /// A finding id that is the same fix, when the scan found it (e.g. `config:read-committed-snapshot`).
     pub finding: Option<String>,
     /// Which advice it is, so a sentence can name it in its own words.
@@ -258,7 +259,7 @@ fn row_level(kind: &str) -> bool {
     k == "keylock" || k == "ridlock" || k == "pagelock" || k == "record" || k == "transaction" || k == "tuple"
 }
 
-pub fn classify_for(policy: DeadlockPolicy<'_>, deadlock: &mut Deadlock) {
+pub fn classify_for(policy: DeadlockPolicy<'static>, deadlock: &mut Deadlock) {
     let d = &*deadlock;
     let objects: Vec<String> =
         d.resources.iter().filter_map(|r| r.object.clone()).collect::<BTreeSet<_>>().into_iter().collect();
@@ -387,7 +388,7 @@ pub fn classify_for(policy: DeadlockPolicy<'_>, deadlock: &mut Deadlock) {
         DeadlockPattern::LockConversion => vec![DeadlockFix {
             title: t!("core.deadlock.fix.write_lock.title"),
             detail: t!("core.deadlock.fix.write_lock.detail"),
-            sql: Some(policy.write_lock_hint_sql.into()),
+            sql: Some(crate::AdviceSql::static_sql(policy.write_lock_hint_sql)),
             finding: None,
             kind: Some(DeadlockFixKind::WriteLock),
         }],
@@ -504,10 +505,11 @@ fn rcsi(d: &Deadlock) -> DeadlockFix {
         title: t!("core.deadlock.fix.rcsi.title"),
         detail: t!("core.deadlock.fix.rcsi.detail"),
         sql: database.map(|db| {
-            format!(
-                "ALTER DATABASE [{}] SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE;",
-                db.replace(']', "]]")
-            )
+            let mut b = crate::AdviceSql::builder();
+            b.text("ALTER DATABASE ")
+                .sensitive(crate::SensitiveKind::DatabaseName, db, crate::AdviceIdentifierQuote::Strict)
+                .text(" SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE;");
+            b.build()
         }),
         finding: Some("config:read-committed-snapshot".into()),
         kind: Some(DeadlockFixKind::ReadCommittedSnapshot),

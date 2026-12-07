@@ -84,6 +84,10 @@ pub struct OwnerClaims<Id> {
 }
 
 impl<Id> OwnerClaims<Id> {
+    pub fn owners(&self) -> &[Id] {
+        &self.owners
+    }
+
     /// Give an established entry point's priority to owners already found by the structural walk.
     pub fn prioritize(&mut self, ids: impl IntoIterator<Item = Id>)
     where

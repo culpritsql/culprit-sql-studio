@@ -530,10 +530,14 @@ fn deadlock_observation(
         event.processes.clone(),
         event.resources.clone(),
     );
-    crate::deadlock::redact_in(&mut graph, engine.owner().spec());
+    let spec = engine.owner().spec();
+    crate::deadlock::redact_in(&mut graph, spec);
     let mut actions = Vec::new();
     for fix in &graph.fixes {
-        let entry = match &fix.sql {
+        let entry = match fix.sql.as_ref().and_then(|sql| {
+            culprit_model::present_advice(sql, culprit_model::AdviceDisclosure::Redacted, spec.dialect(), spec.grammar())
+                .ok()
+        }) {
             Some(sql) if !sql.trim().is_empty() => format!("{}: {}\n{}", fix.title, fix.detail, sql),
             _ => format!("{}: {}", fix.title, fix.detail),
         };

@@ -291,7 +291,11 @@ impl ArchiveWebApp {
                                     {
                                         disclosure::schema(schema);
                                     }
-                                    Ok(report)
+                                    culprit_model::present_json_for_owners(
+                                        &report,
+                                        &self.roster,
+                                        culprit_model::AdviceDisclosure::Redacted,
+                                    )
                                 }
                                 .await,
                             )

@@ -46,12 +46,12 @@ impl TableDdlHooks for NativeTableDdlHooks<'_> {
         self.native.table_ddl_captured_only()
     }
 
-    fn primary_key_columns(&self, pk_index_position: usize, quote: &dyn Fn(&str) -> String) -> String {
-        self.native.table_ddl_primary_key_columns(self.indexes[pk_index_position], quote)
+    fn primary_key_columns(&self, pk_index_position: usize, out: &mut culprit_model::AdviceSqlBuilder) {
+        self.native.table_ddl_primary_key_columns(self.indexes[pk_index_position], out)
     }
 
-    fn table_suffix(&self) -> String {
-        self.native.table_ddl_table_suffix(self.table)
+    fn table_suffix(&self, out: &mut culprit_model::AdviceSqlBuilder) {
+        self.native.table_ddl_table_suffix(self.table, out)
     }
 
     fn leading_note(&self) -> Option<crate::i18n::Message> {

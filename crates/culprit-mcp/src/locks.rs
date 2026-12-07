@@ -113,7 +113,7 @@ pub fn deadlocks(report: &DeadlockReport, policy: culprit_model::disclosure::Sql
             "fixes": d.fixes.iter().map(|fix| json!({
                 "title": policy.opaque(&fix.title),
                 "detail": policy.opaque(&fix.detail),
-                "sql": fix.sql.as_deref().map(|sql| policy.sql(sql)),
+                "sql": fix.sql.as_ref().and_then(|sql| policy.present_advice(sql)),
                 "finding": fix.finding,
                 "kind": fix.kind,
             })).collect::<Vec<_>>(),
@@ -128,7 +128,7 @@ mod tests {
     fn test_policy() -> culprit_model::disclosure::SqlDisclosure {
         let roster = culprit_portable_roster::builtin_roster();
         let engine = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
-        culprit_model::disclosure::SqlDisclosure::redacted(engine.grammar())
+        culprit_model::disclosure::SqlDisclosure::redacted_for_engine(engine)
     }
 
     #[test]

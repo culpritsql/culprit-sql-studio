@@ -312,7 +312,7 @@ impl<'a> SettingValue<'a> {
 pub struct PresentedJson(pub serde_json::Value);
 
 struct PresentationFrame {
-    current: AdvicePresentation,
+    current: Option<AdvicePresentation>,
     by_engine: Vec<(EngineId, AdvicePresentation)>,
 }
 
@@ -330,9 +330,26 @@ impl Drop for PresentationGuard {
     }
 }
 
+/// Active front-door presentation state for the current serialization scope.
+#[derive(Clone, Copy)]
+pub enum ActivePresentation {
+    Target(AdvicePresentation),
+    Unscoped,
+}
+
+/// Read the active front-door presentation state, if any.
+pub fn active_presentation_state() -> Option<ActivePresentation> {
+    PRESENTATION_STACK.with(|stack| {
+        stack.borrow().last().map(|frame| match frame.current {
+            Some(target) => ActivePresentation::Target(target),
+            None => ActivePresentation::Unscoped,
+        })
+    })
+}
+
 /// Read the active front-door presentation target, if any.
 pub fn active_presentation() -> Option<AdvicePresentation> {
-    PRESENTATION_STACK.with(|stack| stack.borrow().last().map(|frame| frame.current))
+    PRESENTATION_STACK.with(|stack| stack.borrow().last().and_then(|frame| frame.current))
 }
 
 /// Execute `f` with `target` installed as the active front-door presentation context.
@@ -344,6 +361,14 @@ pub fn with_presentation<R>(target: AdvicePresentation, f: impl FnOnce() -> R) -
 /// (such as reports containing plans or warehouse artifact batches).
 pub fn with_presentation_map<R>(
     default: AdvicePresentation,
+    by_engine: Vec<(EngineId, AdvicePresentation)>,
+    f: impl FnOnce() -> R,
+) -> R {
+    with_optional_presentation_map(Some(default), by_engine, f)
+}
+
+fn with_optional_presentation_map<R>(
+    default: Option<AdvicePresentation>,
     by_engine: Vec<(EngineId, AdvicePresentation)>,
     f: impl FnOnce() -> R,
 ) -> R {
@@ -434,6 +459,58 @@ pub fn present_json_pretty_with_map<T: Serialize + ?Sized>(
     })
 }
 
+/// Build per-engine presentation targets from an admitted [`crate::Roster`] at `disclosure`.
+pub fn presentation_map_for_roster(
+    roster: &crate::Roster,
+    disclosure: impl Into<AdviceDisclosure>,
+) -> Vec<(EngineId, AdvicePresentation)> {
+    let disclosure = disclosure.into();
+    roster
+        .engines()
+        .map(|engine| (engine.id(), AdvicePresentation::new(disclosure, engine.dialect(), engine.grammar())))
+        .collect()
+}
+
+/// Serialize a front-door JSON value using `default_engine` as the default dialect/grammar and
+/// `roster` to resolve any nested plans or records from other admitted engines.
+pub fn present_json_for_engine<T: Serialize + ?Sized>(
+    value: &T,
+    default_engine: crate::Engine,
+    roster: &crate::Roster,
+    disclosure: impl Into<AdviceDisclosure>,
+) -> Result<serde_json::Value> {
+    let disclosure = disclosure.into();
+    let default = AdvicePresentation::new(disclosure, default_engine.dialect(), default_engine.grammar());
+    present_json_value_with_map(value, default, presentation_map_for_roster(roster, disclosure))
+}
+
+/// Serialize a front-door JSON value whose engine owner(s) are declared via [`crate::EngineOwners`].
+///
+/// Admits every referenced engine against `roster`. When the value references a single unique
+/// engine, that engine becomes the default presentation target; when it references zero or multiple
+/// distinct engines, nested engine-tagged values use their own engine from `roster` and any
+/// unscoped advice fails closed.
+pub fn present_json_for_owners<T: Serialize + crate::EngineOwners<EngineId> + ?Sized>(
+    value: &T,
+    roster: &crate::Roster,
+    disclosure: impl Into<AdviceDisclosure>,
+) -> Result<serde_json::Value> {
+    roster.admit_value(value)?;
+    let claims = crate::OwnerVisitor::collect(value).map_err(|_| crate::invalid_source())?;
+    let disclosure = disclosure.into();
+    let default = match claims.owners() {
+        [only] => {
+            let engine = roster.require(only)?;
+            Some(AdvicePresentation::new(disclosure, engine.dialect(), engine.grammar()))
+        }
+        _ => None,
+    };
+    let by_engine = presentation_map_for_roster(roster, disclosure);
+    with_optional_presentation_map(default, by_engine, || {
+        serde_json::to_value(value).map_err(|_| crate::invalid_source())
+    })
+}
+
 /// Ordered typed parts forming product-authored advice SQL.
 ///
 /// Never constructible from a dynamic `String` or `&str`, never implements `Display` or `Deref`,
@@ -448,10 +525,16 @@ pub struct AdviceSql {
 
 impl Serialize for AdviceSql {
     fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
-        if let Some(target) = active_presentation() {
-            let rendered = present_advice(self, target.disclosure, target.dialect, target.grammar)
-                .map_err(serde::ser::Error::custom)?;
-            return serializer.serialize_str(&rendered);
+        match active_presentation_state() {
+            Some(ActivePresentation::Target(target)) => {
+                let rendered = present_advice(self, target.disclosure, target.dialect, target.grammar)
+                    .map_err(serde::ser::Error::custom)?;
+                return serializer.serialize_str(&rendered);
+            }
+            Some(ActivePresentation::Unscoped) => {
+                return Err(serde::ser::Error::custom("unscoped advice sql in front-door presentation"));
+            }
+            None => {}
         }
         #[derive(Serialize)]
         struct Wire<'a> {
@@ -873,10 +956,16 @@ pub enum SuggestedSql {
 
 impl Serialize for SuggestedSql {
     fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
-        if let Some(target) = active_presentation() {
-            let rendered = present_suggested(self, target.disclosure, target.dialect, target.grammar)
-                .map_err(serde::ser::Error::custom)?;
-            return serializer.serialize_str(&rendered);
+        match active_presentation_state() {
+            Some(ActivePresentation::Target(target)) => {
+                let rendered = present_suggested(self, target.disclosure, target.dialect, target.grammar)
+                    .map_err(serde::ser::Error::custom)?;
+                return serializer.serialize_str(&rendered);
+            }
+            Some(ActivePresentation::Unscoped) => {
+                return Err(serde::ser::Error::custom("unscoped suggested sql in front-door presentation"));
+            }
+            None => {}
         }
         #[derive(Serialize)]
         #[serde(tag = "kind", rename_all = "kebab-case")]

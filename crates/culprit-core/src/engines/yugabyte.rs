@@ -210,21 +210,21 @@ impl NativeEngineSpec for Yugabyte {
         vec![t!("view.waits.note.yugabyte")]
     }
 
-    fn table_ddl_primary_key_columns(&self, pk: &crate::IndexStat, quote: &dyn Fn(&str) -> String) -> String {
-        ysql_native_keys(pk, quote)
+    fn table_ddl_primary_key_columns(&self, pk: &crate::IndexStat, out: &mut culprit_model::AdviceSqlBuilder) {
+        ysql_native_keys(pk, out);
     }
 
-    fn table_ddl_table_suffix(&self, table: &crate::TableStat) -> String {
+    fn table_ddl_table_suffix(&self, table: &crate::TableStat, out: &mut culprit_model::AdviceSqlBuilder) {
         let Some(native) = table.storage.as_ref().and_then(|s| s.docdb.as_ref()) else {
-            return String::new();
+            return;
         };
-        let split = if !native.colocated && native.hash_key_columns.unwrap_or(0) > 0 && native.tablets.unwrap_or(0) > 1
+        out.text(" WITH (colocation = ").text(if native.colocated { "true" } else { "false" }).text(")");
+        if !native.colocated
+            && native.hash_key_columns.unwrap_or(0) > 0
+            && let Some(tablets) = native.tablets.filter(|t| *t > 1)
         {
-            format!(" SPLIT INTO {} TABLETS", native.tablets.unwrap_or(0))
-        } else {
-            String::new()
-        };
-        format!(" WITH (colocation = {}){split}", if native.colocated { "true" } else { "false" })
+            out.text(" SPLIT INTO ").number(i64::from(tablets)).text(" TABLETS");
+        }
     }
 
     fn table_ddl_leading_note(&self, table: &crate::TableStat) -> Option<crate::i18n::Message> {
@@ -232,7 +232,8 @@ impl NativeEngineSpec for Yugabyte {
     }
 }
 
-fn ysql_native_keys(index: &crate::IndexStat, quote: &dyn Fn(&str) -> String) -> String {
+fn ysql_native_keys(index: &crate::IndexStat, out: &mut culprit_model::AdviceSqlBuilder) {
+    use culprit_model::AdviceIdentifierQuote::Strict;
     let bare_column = |column: &str| {
         crate::model::strip_direction(column)
             .trim_end_matches(|c: char| c.is_ascii_whitespace())
@@ -243,22 +244,33 @@ fn ysql_native_keys(index: &crate::IndexStat, quote: &dyn Fn(&str) -> String) ->
             .to_ascii_lowercase()
     };
     let hashes = index.docdb.as_ref().map(|d| d.hash_columns.as_slice()).unwrap_or(&[]);
-    let mut parts = Vec::new();
+    let mut emitted = 0usize;
     if hashes.len() == 1 {
-        parts.push(format!("{} HASH", quote(&hashes[0])));
+        out.schema_object(&hashes[0], Strict).text(" HASH");
+        emitted += 1;
     } else if hashes.len() > 1 {
-        let group = hashes.iter().map(|h| quote(h)).collect::<Vec<_>>().join(", ");
-        parts.push(format!("({group}) HASH"));
+        out.text("(");
+        for (i, h) in hashes.iter().enumerate() {
+            if i > 0 {
+                out.text(", ");
+            }
+            out.schema_object(h, Strict);
+        }
+        out.text(") HASH");
+        emitted += 1;
     }
     for col in &index.columns {
         let col_bare = bare_column(col);
         if hashes.iter().any(|h| bare_column(h) == col_bare) {
             continue;
         }
+        if emitted > 0 {
+            out.text(", ");
+        }
         let (name, desc) = crate::dialect::strip_asc_desc(col);
-        parts.push(format!("{} {}", quote(name), if desc { "DESC" } else { "ASC" }));
+        out.schema_object(name, Strict).text(if desc { " DESC" } else { " ASC" });
+        emitted += 1;
     }
-    parts.join(", ")
 }
 
 fn qualified_query_retries(

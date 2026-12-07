@@ -579,8 +579,13 @@ fn is_large_value_column_type(data_type: &str) -> bool {
 }
 
 #[cfg(feature = "native-profile")]
-fn table_ddl_generated_column_clauses(nullability: &str, _: Option<&str>) -> Option<Vec<String>> {
-    Some(vec!["IDENTITY".into(), nullability.into()])
+fn table_ddl_generated_column_clauses(
+    nullability: &'static str,
+    _: Option<&str>,
+) -> Option<culprit_model::AdviceSql> {
+    let mut b = culprit_model::AdviceSql::builder();
+    b.text("IDENTITY ").text(nullability);
+    Some(b.build())
 }
 
 fn lock_history(server: ServerPolicyInput<'_>) -> LockHistory {

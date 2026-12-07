@@ -30,3 +30,10 @@ pub fn open_pair<'p>(a: &'p Plan, b: &'p Plan, roster: &Roster) -> Result<[PlanV
 pub fn deadlocks(text: &str, roster: &Roster) -> Result<Vec<culprit_core::Deadlock>> {
     culprit_plans::deadlocks::parse_in(text, None, scope(roster))
 }
+
+pub fn deadlocks_with_policy(
+    text: &str,
+    roster: &Roster,
+) -> Result<(Vec<culprit_core::Deadlock>, &'static culprit_core::PlanPolicy)> {
+    culprit_plans::deadlocks::parse_in_with_policy(text, None, scope(roster))
+}

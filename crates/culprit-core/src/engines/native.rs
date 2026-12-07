@@ -348,14 +348,17 @@ pub trait NativeEngineSpec: Send + Sync {
     }
 
     /// Primary-key column list rendered inside `CONSTRAINT ... PRIMARY KEY (...)` in synthesized `CREATE TABLE` DDL.
-    fn table_ddl_primary_key_columns(&self, pk: &crate::IndexStat, quote: &dyn Fn(&str) -> String) -> String {
-        pk.columns.iter().map(|c| quote(crate::dialect::strip_asc_desc(c).0)).collect::<Vec<_>>().join(", ")
+    fn table_ddl_primary_key_columns(&self, pk: &crate::IndexStat, out: &mut culprit_model::AdviceSqlBuilder) {
+        for (i, col) in pk.columns.iter().enumerate() {
+            if i > 0 {
+                out.text(", ");
+            }
+            out.schema_object(crate::dialect::strip_asc_desc(col).0, culprit_model::AdviceIdentifierQuote::Strict);
+        }
     }
 
     /// Trailing storage/distribution clause appended before `;` on synthesized `CREATE TABLE` DDL (`YugabyteDB`).
-    fn table_ddl_table_suffix(&self, _table: &crate::TableStat) -> String {
-        String::new()
-    }
+    fn table_ddl_table_suffix(&self, _table: &crate::TableStat, _out: &mut culprit_model::AdviceSqlBuilder) {}
 
     /// Optional explanatory comment emitted ahead of `CREATE TABLE` in `TableDdl` (`YugabyteDB`).
     fn table_ddl_leading_note(&self, _table: &crate::TableStat) -> Option<crate::i18n::Message> {

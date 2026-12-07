@@ -310,7 +310,7 @@ impl PlanCoverageWording {
 }
 
 pub struct TableDdlProfile {
-    pub table_ddl_generated_column_clauses: fn(&str, Option<&str>) -> Option<Vec<String>>,
+    pub table_ddl_generated_column_clauses: fn(&'static str, Option<&str>) -> Option<crate::AdviceSql>,
     pub index_clustering_keywords: [&'static str; 2],
 }
 
@@ -949,7 +949,11 @@ impl Profile {
     }
 
     #[cfg(feature = "native-profile")]
-    pub fn table_ddl_generated_column_clauses(&self, nullability: &str, default: Option<&str>) -> Option<Vec<String>> {
+    pub fn table_ddl_generated_column_clauses(
+        &self,
+        nullability: &'static str,
+        default: Option<&str>,
+    ) -> Option<crate::AdviceSql> {
         (self.catalog.table_ddl?.table_ddl_generated_column_clauses)(nullability, default)
     }
 

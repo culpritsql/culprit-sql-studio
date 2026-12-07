@@ -357,9 +357,9 @@ fn project_summary(
     for TableDdl { schema, table, original: _, text, items } in table_ddls {
         *schema = masker.mask_if(policy, SensitiveKind::NativeIdentity, schema);
         *table = masker.mask_if(policy, SensitiveKind::NativeIdentity, table);
-        *text = policy.sql(text).into_owned();
+        *text = if text.is_empty() { String::new() } else { policy.sql(text).into_owned() };
         for TableDdlItem { sql, note } in items {
-            *sql = sql.as_deref().map(|raw| policy.sql(raw).into_owned());
+            *sql = sql.as_ref().and_then(|raw| policy.redact_suggested(raw));
             *note = None;
         }
     }
@@ -547,7 +547,7 @@ fn project_refinement(
 
 /// Project an admitted report using the grammar-aware [`SqlDisclosure::redacted`] policy.
 pub fn report(source: &ResolvedReport<'_>) -> Result<Report> {
-    let policy = SqlDisclosure::redacted(source.snapshot().engine().grammar());
+    let policy = SqlDisclosure::redacted_for_engine(source.snapshot().engine());
     let masker = IdentityMasker::from_snapshot(source.snapshot().wire());
     let mut report = source.wire().clone();
     let Report { operational, snapshot, findings, locked, summary, assessments, refinement, provenance, evidence } =

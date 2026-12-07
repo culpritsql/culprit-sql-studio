@@ -1331,7 +1331,9 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
         original: false,
         text: "CREATE TABLE canary_ddl_schema.canary_ddl_table (code TEXT DEFAULT 'CANARY_DDL_TEXT_SECRET')".into(),
         items: vec![
-            TableDdlItem::sql("CREATE INDEX ix_secret ON t(c) WHERE c = 'CANARY_DDL_ITEM_SECRET'".into()),
+            TableDdlItem::sql(culprit_model::SuggestedSql::engine_statement(
+                "CREATE INDEX ix_secret ON t(c) WHERE c = 'CANARY_DDL_ITEM_SECRET'",
+            )),
             TableDdlItem::note(Message::from("CANARY_DDL_ITEM_NOTE")),
         ],
     }];
