@@ -141,3 +141,19 @@ fn typed_recompile_fact_survives_re_redaction_and_is_absent_on_other_engines() {
     assert_eq!(pg_payload.recompile_on_execution(), None);
     assert!(serde_json::to_value(&pg_payload).unwrap().get("recompile_on_execution").is_none());
 }
+
+/// R49b-M7: the recompile fact is derived only at raw ingress. Re-redacting a payload whose fact is unknown
+/// never reads (possibly already redacted) text to invent `Some(false)` or `Some(true)`.
+#[test]
+fn re_redaction_keeps_an_unknown_recompile_fact_unknown_r49b_m7() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let mssql = roster.require(&crate::engine_ids::MSSQL).unwrap();
+    for text in ["SELECT id FROM dbo.orders WHERE id = ?", "SELECT id FROM dbo.orders OPTION (RECOMPILE)"] {
+        let mut unknown = DefinitionPayload::from_redacted_text(text.into());
+        assert_eq!(unknown.recompile_on_execution(), None, "{text}");
+        unknown.redact_for_grammar(mssql.grammar());
+        assert_eq!(unknown.recompile_on_execution(), None, "{text}");
+        let again = unknown.clone_redacted_for_grammar(mssql.grammar());
+        assert_eq!(again.recompile_on_execution(), None, "{text}");
+    }
+}
