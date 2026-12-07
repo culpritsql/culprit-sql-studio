@@ -175,7 +175,16 @@ impl Message {
                 for (name, value) in arguments {
                     match value {
                         MessageValue::Message(nested) => nested.visit_leaves(visit),
-                        other => visit(MessageLeaf::Argument(name, other)),
+                        other @ (MessageValue::Text(_)
+                        | MessageValue::EngineError(_)
+                        | MessageValue::Timestamp(_)
+                        | MessageValue::Number(_)
+                        | MessageValue::Count(_)
+                        | MessageValue::Duration(_)
+                        | MessageValue::Bytes(_)
+                        | MessageValue::Percent(_)
+                        | MessageValue::Digits(_)
+                        | MessageValue::DateSpan { .. }) => visit(MessageLeaf::Argument(name, other)),
                     }
                 }
             }
@@ -195,7 +204,16 @@ impl Message {
                 for (name, value) in arguments {
                     match value {
                         MessageValue::Message(nested) => nested.visit_leaves_mut(visit),
-                        other => visit(MessageLeafMut::Argument(name, other)),
+                        other @ (MessageValue::Text(_)
+                        | MessageValue::EngineError(_)
+                        | MessageValue::Timestamp(_)
+                        | MessageValue::Number(_)
+                        | MessageValue::Count(_)
+                        | MessageValue::Duration(_)
+                        | MessageValue::Bytes(_)
+                        | MessageValue::Percent(_)
+                        | MessageValue::Digits(_)
+                        | MessageValue::DateSpan { .. }) => visit(MessageLeafMut::Argument(name, other)),
                     }
                 }
             }

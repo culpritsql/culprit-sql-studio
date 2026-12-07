@@ -285,12 +285,21 @@ pub fn redact_recorded_value(value: &mut MessageValue, redact_text: &impl Fn(&st
 
 /// Validate a timestamp carried in a typed [`MessageValue::Timestamp`] or [`MessageValue::DateSpan`].
 pub fn is_valid_message_timestamp(value: &str) -> bool {
+    if value.is_empty() || value.len() > 64 {
+        return false;
+    }
+    if value.split_once('.').is_some_and(|(_, frac)| frac.bytes().take_while(u8::is_ascii_digit).count() > 9) {
+        return false;
+    }
     crate::time::parse_utc_instant(value).is_ok() || crate::time::valid_local_time(value)
 }
 
 /// Validate a decimal wire value carried in [`MessageValue::Digits`] (at most 39 ASCII digits).
 pub fn is_valid_message_digits(value: &str) -> bool {
     const MAX_MESSAGE_DIGITS: usize = 39;
+    if value.is_empty() || value.len() > MAX_MESSAGE_DIGITS + 2 {
+        return false;
+    }
     let unsigned = value.strip_prefix('-').unwrap_or(value);
     if unsigned.is_empty() {
         return false;
