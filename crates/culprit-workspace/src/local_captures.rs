@@ -85,6 +85,22 @@ impl LocalCapturedAnalysis {
             Self::Replication(_) => LocalCaptureAnalysisKind::Replication,
         }
     }
+
+    #[cfg(feature = "collector")]
+    pub(crate) fn captured_engine(&self) -> Option<culprit_core::EngineId> {
+        match self {
+            Self::SourceOverhead(source) => source.original().and_then(|original| original.summary.engine.clone()),
+            Self::Snapshot(snapshot) => Some(snapshot.original().read().description.target.engine()),
+            Self::Mssql(analysis) => analysis.captured_engine(),
+            Self::IncidentHistory(_)
+            | Self::QueryWaitFragments(_)
+            | Self::RuntimeFragments(_)
+            | Self::Catalog(_)
+            | Self::Blocking(_)
+            | Self::SessionCensus(_)
+            | Self::Replication(_) => None,
+        }
+    }
 }
 
 /// Presentation of one verified catalog capture, retaining its independent client and native clocks.

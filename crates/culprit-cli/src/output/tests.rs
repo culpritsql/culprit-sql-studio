@@ -1227,3 +1227,518 @@ fn redacted_report_masks_generic_sections_finding_identities_facts_and_refinemen
         }
     }
 }
+
+#[test]
+fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapshot_canaries() {
+    use culprit_core::telemetry::{CaptureIdentity, DiagnosticEvidenceRef, NativeRecordIdentity, TelemetryStream};
+    use culprit_core::{
+        CheckAssessment, CheckStatus, FindingId, Metric, ObservedWaitResource, PageWaitActivityReference,
+        PageWaitBlockingContext, PageWaitBlockingParticipation, PageWaitExplanation, PageWaitReport,
+        PageWaitTaskReference, SourceState, TaskAllocationActivity, TaskSpaceCurrentRequest, TaskSpaceExplanation,
+        TaskSpaceReport, WaitResourceKind,
+    };
+    use culprit_model::catalog::{TableDdl, TableDdlItem};
+    use culprit_model::finding::{ForeignKeyIndex, IndexNote, PlanIndexUse, RunsSaid};
+    use culprit_model::i18n::Message;
+    use culprit_model::workload::{StatementActivity, StatementCost};
+    use culprit_model::{
+        ActivityKey, ActivityScopeBasis, NativeActivityIdentity, NativeIdentity, NativeQueryIdentity, RedactionStamps,
+        RedactionToken, SensitiveKind, Severity, plan::DefinitionPayload,
+    };
+    use culprit_workspace::export::{ExportOptions, report_html_in, report_markdown_in};
+    use std::collections::BTreeMap;
+
+    let evidence_ref = |scope: &str| DiagnosticEvidenceRef {
+        capture: CaptureIdentity { observation_id: format!("obs-{scope}"), revision: None },
+        manifest_sha256: "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd".into(),
+        source_scope_id: scope.into(),
+        stream: TelemetryStream::ActivityObservations,
+        native_key: NativeRecordIdentity::QueryDefinition(scope.into()),
+        batch_id: "batch-canary".into(),
+        record_id: "rec-canary".into(),
+        payload_sha256: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee".into(),
+        representation_version: 1,
+        row_ordinal: 0,
+    };
+
+    let mut r = report();
+
+    // Snapshot canaries: redaction_stamps, query parameters, plan compiled text, column default, index filter.
+    let token = RedactionToken::parse(&format!("redacted-{}", "f".repeat(64))).unwrap();
+    r.snapshot.redaction_stamps = Some(RedactionStamps::from_entries(BTreeMap::from([(
+        (SensitiveKind::HostEndpoint, "canary-snap-stamp.invalid".into()),
+        token,
+    )])));
+    if let Some(workload) = &mut r.snapshot.workload {
+        if let Some(first) = workload.queries.first_mut() {
+            first.parameters = Some("CANARY_QUERY_PARAM_SECRET".into());
+            if let Some(plan) = first.plans.first_mut() {
+                plan.compiled = Some("CANARY_COMPILED_PLAN_PARAM".into());
+            }
+        }
+    }
+    if let Some(column) = r.snapshot.columns.first_mut() {
+        column.default = Some("'CANARY_COL_DEFAULT_SECRET'".into());
+    }
+    if let Some(index) = r.snapshot.indexes.first_mut() {
+        index.filter = Some("status = 'CANARY_INDEX_FILTER_SECRET'".into());
+    }
+
+    // Summary canaries across every text & identity field.
+    r.summary.headline = "Headline for secret_customer_db".into();
+    r.summary.headline_message = Some(Message::from("CANARY_HEADLINE_MSG"));
+    r.summary.takeaway = Some("Takeaway on secret_customer_table".into());
+    r.summary.takeaway_message = Some(Message::from("CANARY_TAKEAWAY_MSG"));
+    r.summary.no_workload = Some("No workload for secret_customer_db".into());
+    r.summary.no_workload_message = Some(Message::from("CANARY_NO_WORKLOAD_MSG"));
+    r.summary.runs_said = vec![RunsSaid { query: "q-1".into(), runs: "CANARY_RUNS_SAID_TEXT".into() }];
+    r.summary.over_scans = vec![StatementCost {
+        query: "q-1".into(),
+        share: 0.4,
+        runs: "CANARY_OVERSCAN_RUNS".into(),
+        runs_per_day: Some(12.0),
+        counted: 12.0,
+        mean_ms: 5.0,
+        over: Some("CANARY_OVERSCAN_OVER".into()),
+        totals: Some("CANARY_OVERSCAN_TOTALS".into()),
+        activity: Some(StatementActivity {
+            runs: 3.0,
+            time_ms: 15.0,
+            incomplete: false,
+            over: "CANARY_OVERSCAN_ACTIVITY_OVER".into(),
+        }),
+    }];
+    r.summary.index_notes = vec![IndexNote {
+        schema: "canary_note_schema".into(),
+        table: "canary_note_table".into(),
+        index: "ix_canary_note_index".into(),
+        tone: Severity::Medium,
+        text: "CANARY_INDEX_NOTE_TEXT".into(),
+        finding: Some(
+            FindingId::parse("unused-index:canary_note_schema.canary_note_table.ix_canary_note_index").unwrap(),
+        ),
+    }];
+    r.summary.index_counting = "CANARY_INDEX_COUNTING_PERIOD".into();
+    r.summary.foreign_key_indexes = vec![ForeignKeyIndex {
+        schema: "canary_fk_schema".into(),
+        table: "canary_fk_table".into(),
+        name: "fk_canary_secret_ref".into(),
+        indexed: Some(false),
+    }];
+    r.summary.table_ddls = vec![TableDdl {
+        schema: "canary_ddl_schema".into(),
+        table: "canary_ddl_table".into(),
+        original: false,
+        text: "CREATE TABLE canary_ddl_schema.canary_ddl_table (code TEXT DEFAULT 'CANARY_DDL_TEXT_SECRET')".into(),
+        items: vec![
+            TableDdlItem::sql("CREATE INDEX ix_secret ON t(c) WHERE c = 'CANARY_DDL_ITEM_SECRET'".into()),
+            TableDdlItem::note(Message::from("CANARY_DDL_ITEM_NOTE")),
+        ],
+    }];
+    r.summary.index_usage = vec![PlanIndexUse {
+        key: "canary_usage_schema.canary_usage_table.ix_canary_usage".into(),
+        query_id: "100".into(),
+        ops: vec!["Index Seek".into()],
+    }];
+
+    // Assessment reason canary.
+    r.assessments = vec![CheckAssessment {
+        check: "unused-index".into(),
+        title: "Unused index".into(),
+        status: CheckStatus::InsufficientEvidence,
+        reason: Some("CANARY_ASSESSMENT_REASON".into()),
+        assessed_queries: vec![],
+    }];
+
+    // Nested task_space canaries.
+    r.task_space = Some(TaskSpaceReport {
+        source_state: Some(SourceState::Collected),
+        source_reason: Some("CANARY_TS_SOURCE_REASON".into()),
+        title: "CANARY_TS_TITLE".into(),
+        summary: "CANARY_TS_SUMMARY".into(),
+        limitations: vec!["CANARY_TS_LIMITATION".into()],
+        entries: vec![TaskSpaceExplanation {
+            observation_key: "canary-ts-obs-key".into(),
+            task: serde_json::from_value(json!({
+                "session_id": "canary_ts_session",
+                "request_id": "canary_ts_request",
+                "execution_context_id": "canary_ts_ecid"
+            }))
+            .unwrap(),
+            activity: TaskAllocationActivity::UserObjects,
+            current_request: Some(TaskSpaceCurrentRequest {
+                request: ActivityKey {
+                    session: NativeActivityIdentity {
+                        id: "canary-ts-act-sess".into(),
+                        generation: "canary-ts-act-gen".into(),
+                    },
+                    request: Some(NativeActivityIdentity {
+                        id: "canary-ts-act-req".into(),
+                        generation: "canary-ts-act-req-gen".into(),
+                    }),
+                    transaction: None,
+                },
+                observed_from: "2026-10-01T10:00:00Z".into(),
+                observed_until: "2026-10-01T10:01:00Z".into(),
+                statement: DefinitionPayload::from_redacted_text("SELECT 'CANARY_TS_STMT'".into()),
+                client: None,
+            }),
+            title: "CANARY_TS_ENTRY_TITLE".into(),
+            explanation: "CANARY_TS_ENTRY_EXPL".into(),
+            investigation: "CANARY_TS_ENTRY_INV".into(),
+            verify: "CANARY_TS_ENTRY_VERIFY".into(),
+        }],
+    });
+
+    // Nested page_waits canaries (task_address, resource.native, blocking contexts & owners).
+    r.page_waits = Some(PageWaitReport {
+        source_state: Some(SourceState::Collected),
+        source_reason: Some("CANARY_PW_SOURCE_REASON".into()),
+        title: "CANARY_PW_TITLE".into(),
+        summary: "CANARY_PW_SUMMARY".into(),
+        recorded_incident: None,
+        limitations: vec!["CANARY_PW_LIMITATION".into()],
+        entries: vec![PageWaitExplanation {
+            observation_key: "canary-pw-obs-key".into(),
+            request_key: ActivityKey {
+                session: NativeActivityIdentity {
+                    id: "canary-pw-sess".into(),
+                    generation: "canary-pw-sess-gen".into(),
+                },
+                request: None,
+                transaction: Some("canary-pw-tx".into()),
+            },
+            task: Some(PageWaitTaskReference { task_address: "0xCANARY_TASK_ADDR".into(), execution_context_id: 2 }),
+            resource: ObservedWaitResource {
+                kind: WaitResourceKind::MemoryPage,
+                native: NativeIdentity::new("canary-pw-resource-id").qualified("database", "canary-pw-resource-qual"),
+            },
+            recorded_request: None,
+            blocking: PageWaitBlockingParticipation {
+                basis: None,
+                reported_owners: vec![
+                    serde_json::from_value(json!({
+                        "session_id": "canary-pw-owner-sess",
+                        "generation": "canary-pw-owner-gen"
+                    }))
+                    .unwrap(),
+                ],
+                contexts: vec![PageWaitBlockingContext {
+                    reference: PageWaitActivityReference {
+                        activity: ActivityKey {
+                            session: NativeActivityIdentity {
+                                id: "canary-pw-ctx-sess".into(),
+                                generation: "canary-pw-ctx-gen".into(),
+                            },
+                            request: None,
+                            transaction: None,
+                        },
+                        statement: Some(
+                            NativeIdentity::new("canary-pw-ctx-stmt").qualified("handle", "canary-pw-ctx-handle"),
+                        ),
+                        evidence: Some(evidence_ref("canary-pw-ctx-scope")),
+                    },
+                    scope: ActivityScopeBasis::RequestDatabase,
+                    state: "CANARY_PW_CTX_STATE".into(),
+                    command: Some("CANARY_PW_CTX_COMMAND".into()),
+                }],
+                context_count: 1,
+                issues: vec![],
+            },
+            title: "CANARY_PW_ENTRY_TITLE".into(),
+            explanation: "CANARY_PW_ENTRY_EXPL".into(),
+            investigation: "CANARY_PW_ENTRY_INV".into(),
+            verify: "CANARY_PW_ENTRY_VERIFY".into(),
+        }],
+    });
+
+    // Nested query_compilation canaries (source_reason, limitations, metrics, qualifiers, monitoring_template_id, unavailable_explanation, comparison).
+    r.query_compilation = Some(
+        serde_json::from_value(json!({
+            "source_state": "collected",
+            "source_reason": "CANARY_QC_SOURCE_REASON",
+            "title": "CANARY_QC_TITLE",
+            "summary": "CANARY_QC_SUMMARY",
+            "limitations": ["CANARY_QC_LIMITATION"],
+            "entries": [{
+                "observation_key": "canary-qc-obs-key",
+                "identity": NativeQueryIdentity {
+                    query_id: "canary-qc-query-id".into(),
+                    qualifiers: BTreeMap::from([("db".into(), "canary-qc-qualifier".into())]),
+                },
+                "title": "CANARY_QC_ENTRY_TITLE",
+                "explanation": "CANARY_QC_ENTRY_EXPL",
+                "metrics": [Metric::text("CANARY_QC_METRIC_LABEL", "CANARY_QC_METRIC_TEXT")],
+                "investigation": "CANARY_QC_ENTRY_INV",
+                "verify": "CANARY_QC_ENTRY_VERIFY",
+                "statement": {
+                    "binding": "matched",
+                    "definition": evidence_ref("canary-qc-def-scope"),
+                    "origin": "application",
+                    "monitoring_template_id": "canary-qc-template-id",
+                    "preview": "SELECT * FROM secrets WHERE token = 'CANARY_QC_PREVIEW_SQL'",
+                    "preview_truncated": false,
+                    "unavailable": null,
+                    "unavailable_explanation": "CANARY_QC_UNAVAIL_EXPL",
+                    "explanation": "CANARY_QC_STMT_EXPL"
+                }
+            }],
+            "definition_read": null,
+            "comparison": {
+                "baseline": null,
+                "observed_from": null,
+                "observed_until": null,
+                "missing_before": 0,
+                "missing_after": 0,
+                "issues": [],
+                "title": "CANARY_QC_CMP_TITLE",
+                "summary": "CANARY_QC_CMP_SUMMARY",
+                "limitations": [],
+                "entries": []
+            }
+        }))
+        .unwrap(),
+    );
+
+    // Nested page_server_reads canaries (RuntimeFragment drop, native_plan, native_fragment, metrics, limitations, unavailable_explanation).
+    r.page_server_reads = Some(Box::new(
+        serde_json::from_value(json!({
+            "source": "canary-psr-source",
+            "availability": "supported",
+            "read_complete": true,
+            "selected_rows": 2,
+            "observed_rows": 2,
+            "presentation_limited": false,
+            "source_state": "collected",
+            "source_reason": "CANARY_PSR_SOURCE_REASON",
+            "title": "CANARY_PSR_TITLE",
+            "summary": "CANARY_PSR_SUMMARY",
+            "limitations": ["CANARY_PSR_LIMITATION"],
+            "entries": [
+                {
+                    "identity": {
+                        "kind": "runtime-fragment",
+                        "reference": {
+                            "capture": { "observation_id": "canary-psr-frag-obs", "revision": null },
+                            "manifest_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                            "source_scope_id": "canary-psr-frag-scope",
+                            "stream": "query-history",
+                            "native_key": { "query-runtime": "canary-psr-frag-key" },
+                            "batch_id": "batch-1",
+                            "record_id": "rec-1",
+                            "payload_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                            "representation_version": 1,
+                            "row_ordinal": 0
+                        },
+                        "native": {
+                            "dataset": "query_store_runtime",
+                            "identity": { "id": "canary-psr-frag-native", "qualifiers": {} }
+                        }
+                    },
+                    "executions": "5",
+                    "explanation": {
+                        "availability": "supported",
+                        "title": "CANARY_PSR_FRAG_TITLE",
+                        "summary": "CANARY_PSR_FRAG_SUMMARY",
+                        "metrics": [],
+                        "limitations": [],
+                        "investigate": "x",
+                        "verify": "y"
+                    },
+                    "statement": null
+                },
+                {
+                    "identity": {
+                        "kind": "recorded-plan",
+                        "query_label": "canary-psr-qlabel",
+                        "plan_label": "canary-psr-plabel",
+                        "native_plan": {
+                            "plan_id": "canary-psr-plan-id",
+                            "query": { "query_id": "canary-psr-qid", "qualifiers": { "db": "canary-psr-qqual" } },
+                            "qualifiers": { "env": "canary-psr-pqual" }
+                        },
+                        "native_fragment": { "id": "canary-psr-nfrag-id", "qualifiers": { "k": "canary-psr-nfrag-q" } },
+                        "native_fragments": "canary-psr-nfrags",
+                        "execution_type": "CANARY_PSR_EXEC_TYPE"
+                    },
+                    "executions": "CANARY_PSR_EXECUTIONS",
+                    "explanation": {
+                        "availability": "supported",
+                        "title": "CANARY_PSR_ENTRY_TITLE",
+                        "summary": "CANARY_PSR_ENTRY_SUMMARY",
+                        "metrics": [Metric::text("CANARY_PSR_METRIC_LABEL", "CANARY_PSR_METRIC_TEXT")],
+                        "limitations": ["CANARY_PSR_ENTRY_LIMIT"],
+                        "investigate": "CANARY_PSR_ENTRY_INV",
+                        "verify": "CANARY_PSR_ENTRY_VERIFY"
+                    },
+                    "statement": {
+                        "binding": "matched",
+                        "definition": evidence_ref("canary-psr-def-scope"),
+                        "origin": "application",
+                        "monitoring_template_id": "canary-psr-template-id",
+                        "preview": "SELECT 'CANARY_PSR_PREVIEW_SQL'",
+                        "preview_truncated": false,
+                        "unavailable": null,
+                        "unavailable_explanation": "CANARY_PSR_UNAVAIL_EXPL",
+                        "explanation": "CANARY_PSR_STMT_EXPL"
+                    }
+                }
+            ]
+        }))
+        .unwrap(),
+    ));
+
+    let roster = culprit_portable_roster::builtin_roster();
+    let admitted = culprit_workspace::resolve_report(&r, &roster).unwrap();
+    let published = disclosure::report(&admitted).unwrap();
+    assert_eq!(published.page_server_reads.as_ref().unwrap().entries.len(), 1);
+
+    let raw_json = serde_json::to_string(&published).unwrap();
+    let cli_json = serde_json::to_string(&report_json(&published, None)).unwrap();
+    let cli_md = markdown_report(&published);
+    let cli_text = culprit_workspace::presentation::native::scan_text(&published.operational, true).join("\n");
+    let export_opts = ExportOptions { redact: true, ..ExportOptions::default() };
+    let export_md = report_markdown_in(&admitted, &export_opts).unwrap();
+    let export_html = report_html_in(&admitted, &export_opts).unwrap();
+
+    let canaries = [
+        "canary-snap-stamp.invalid",
+        "CANARY_QUERY_PARAM_SECRET",
+        "CANARY_COMPILED_PLAN_PARAM",
+        "CANARY_COL_DEFAULT_SECRET",
+        "CANARY_INDEX_FILTER_SECRET",
+        "secret_customer_db",
+        "CANARY_HEADLINE_MSG",
+        "secret_customer_table",
+        "CANARY_TAKEAWAY_MSG",
+        "CANARY_NO_WORKLOAD_MSG",
+        "CANARY_RUNS_SAID_TEXT",
+        "CANARY_OVERSCAN_RUNS",
+        "CANARY_OVERSCAN_OVER",
+        "CANARY_OVERSCAN_TOTALS",
+        "CANARY_OVERSCAN_ACTIVITY_OVER",
+        "canary_note_schema",
+        "canary_note_table",
+        "ix_canary_note_index",
+        "CANARY_INDEX_NOTE_TEXT",
+        "CANARY_INDEX_COUNTING_PERIOD",
+        "canary_fk_schema",
+        "canary_fk_table",
+        "fk_canary_secret_ref",
+        "canary_ddl_schema",
+        "canary_ddl_table",
+        "CANARY_DDL_TEXT_SECRET",
+        "CANARY_DDL_ITEM_SECRET",
+        "CANARY_DDL_ITEM_NOTE",
+        "canary_usage_schema",
+        "canary_usage_table",
+        "ix_canary_usage",
+        "CANARY_ASSESSMENT_REASON",
+        "CANARY_TS_SOURCE_REASON",
+        "CANARY_TS_TITLE",
+        "CANARY_TS_SUMMARY",
+        "CANARY_TS_LIMITATION",
+        "canary-ts-obs-key",
+        "canary_ts_session",
+        "canary_ts_request",
+        "canary_ts_ecid",
+        "canary-ts-act-sess",
+        "canary-ts-act-gen",
+        "canary-ts-act-req",
+        "canary-ts-act-req-gen",
+        "CANARY_TS_STMT",
+        "CANARY_TS_ENTRY_TITLE",
+        "CANARY_TS_ENTRY_EXPL",
+        "CANARY_TS_ENTRY_INV",
+        "CANARY_TS_ENTRY_VERIFY",
+        "CANARY_PW_SOURCE_REASON",
+        "CANARY_PW_TITLE",
+        "CANARY_PW_SUMMARY",
+        "CANARY_PW_LIMITATION",
+        "canary-pw-obs-key",
+        "canary-pw-sess",
+        "canary-pw-sess-gen",
+        "canary-pw-tx",
+        "0xCANARY_TASK_ADDR",
+        "canary-pw-resource-id",
+        "canary-pw-resource-qual",
+        "canary-pw-owner-sess",
+        "canary-pw-owner-gen",
+        "canary-pw-ctx-sess",
+        "canary-pw-ctx-gen",
+        "canary-pw-ctx-stmt",
+        "canary-pw-ctx-handle",
+        "canary-pw-ctx-scope",
+        "CANARY_PW_CTX_STATE",
+        "CANARY_PW_CTX_COMMAND",
+        "CANARY_PW_ENTRY_TITLE",
+        "CANARY_PW_ENTRY_EXPL",
+        "CANARY_PW_ENTRY_INV",
+        "CANARY_PW_ENTRY_VERIFY",
+        "CANARY_QC_SOURCE_REASON",
+        "CANARY_QC_TITLE",
+        "CANARY_QC_SUMMARY",
+        "CANARY_QC_LIMITATION",
+        "canary-qc-obs-key",
+        "canary-qc-query-id",
+        "canary-qc-qualifier",
+        "CANARY_QC_ENTRY_TITLE",
+        "CANARY_QC_ENTRY_EXPL",
+        "CANARY_QC_METRIC_LABEL",
+        "CANARY_QC_METRIC_TEXT",
+        "CANARY_QC_ENTRY_INV",
+        "CANARY_QC_ENTRY_VERIFY",
+        "canary-qc-def-scope",
+        "canary-qc-template-id",
+        "CANARY_QC_PREVIEW_SQL",
+        "CANARY_QC_UNAVAIL_EXPL",
+        "CANARY_QC_STMT_EXPL",
+        "CANARY_QC_CMP_TITLE",
+        "CANARY_QC_CMP_SUMMARY",
+        "canary-psr-source",
+        "CANARY_PSR_SOURCE_REASON",
+        "CANARY_PSR_TITLE",
+        "CANARY_PSR_SUMMARY",
+        "CANARY_PSR_LIMITATION",
+        "canary-psr-frag-obs",
+        "canary-psr-frag-scope",
+        "canary-psr-frag-key",
+        "canary-psr-frag-native",
+        "CANARY_PSR_FRAG_TITLE",
+        "canary-psr-qlabel",
+        "canary-psr-plabel",
+        "canary-psr-plan-id",
+        "canary-psr-qid",
+        "canary-psr-qqual",
+        "canary-psr-pqual",
+        "canary-psr-nfrag-id",
+        "canary-psr-nfrag-q",
+        "canary-psr-nfrags",
+        "CANARY_PSR_EXEC_TYPE",
+        "CANARY_PSR_EXECUTIONS",
+        "CANARY_PSR_ENTRY_TITLE",
+        "CANARY_PSR_ENTRY_SUMMARY",
+        "CANARY_PSR_METRIC_LABEL",
+        "CANARY_PSR_METRIC_TEXT",
+        "CANARY_PSR_ENTRY_LIMIT",
+        "CANARY_PSR_ENTRY_INV",
+        "CANARY_PSR_ENTRY_VERIFY",
+        "canary-psr-def-scope",
+        "canary-psr-template-id",
+        "CANARY_PSR_PREVIEW_SQL",
+        "CANARY_PSR_UNAVAIL_EXPL",
+        "CANARY_PSR_STMT_EXPL",
+    ];
+    for (surface, body) in [
+        ("report_json", &raw_json),
+        ("cli_json", &cli_json),
+        ("cli_md", &cli_md),
+        ("cli_text", &cli_text),
+        ("export_md", &export_md),
+        ("export_html", &export_html),
+    ] {
+        for canary in canaries {
+            assert!(!body.contains(canary), "{surface} leaked `{canary}`");
+        }
+    }
+}

@@ -315,7 +315,7 @@ fn export_refusals_distinguish_payload_identity_and_normalized_row() {
     let postgres = crate::test_support::engine(&fixture_roster, &crate::engine_ids::POSTGRES);
     let mut expected = [
         "99b550d98e0af1c5dd44385c5d95023fb4b49c74aecd7107fc89f36b6607adf1",
-        "6cd94a69f0de66969554caee0d65d43b63e83cf8fd9f4a4eb42abbcfedb465bc",
+        "4f1c3049f6df85c2e5bbdb54bc973b4fb75e1059ca8ab04b1516353488b5672f",
     ]
     .into_iter();
     let identity = NativeQueryIdentity { query_id: "query".into(), qualifiers: Default::default() };

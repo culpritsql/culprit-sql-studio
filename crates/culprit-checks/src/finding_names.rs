@@ -5,7 +5,8 @@ use culprit_model::REDACTED_PLACEHOLDER;
 use culprit_model::dialect::GrammarProfile;
 use culprit_model::finding::{CatalogObjectRef, Finding, FindingFacts, Subject, SubjectKind};
 use culprit_model::sql::{
-    redact_finding_label_for_grammar, redact_prose_for_grammar, redact_sql_for_grammar, redact_strings_for_grammar,
+    ProseSource, redact_finding_label_for_grammar, redact_prose_for_grammar, redact_sql_for_grammar,
+    redact_strings_for_grammar,
 };
 
 /// Borrowed catalog names from an admitted scan used to corroborate display names on a shared finding.
@@ -27,7 +28,10 @@ pub fn redact_finding_fields<F>(
     display_grammars: &[&GrammarProfile],
     evidence: Option<&CatalogNameEvidence<'_>>,
 ) {
-    let prose = |text: &str| mask_finding_text(text, grammars, redact_prose_for_grammar).unwrap_or_else(|| "…".into());
+    let prose = |text: &str| {
+        mask_finding_text(text, grammars, |text, grammar| redact_prose_for_grammar(text, grammar, ProseSource::Product))
+            .unwrap_or_else(|| "…".into())
+    };
     let sql = |text: &str| mask_finding_text(text, grammars, redact_sql_for_grammar);
     let redact_label = |text: &mut String| {
         if display_grammars.iter().any(|grammar| redact_finding_label_for_grammar(text, grammar) != *text) {
@@ -79,7 +83,7 @@ pub fn redact_finding_fields<F>(
 pub fn mask_finding_text(
     text: &str,
     grammars: &[&GrammarProfile],
-    redact: fn(&str, &GrammarProfile) -> String,
+    redact: impl Fn(&str, &GrammarProfile) -> String,
 ) -> Option<String> {
     let mut masked = None;
     for grammar in grammars {
@@ -135,7 +139,8 @@ fn mask(name: &mut String, grammars: &[&GrammarProfile], corroborated: impl FnOn
 
 fn needs_mask(name: &str, grammars: &[&GrammarProfile]) -> bool {
     grammars.iter().any(|grammar| {
-        redact_strings_for_grammar(name, grammar) != name || redact_prose_for_grammar(name, grammar) != name
+        redact_strings_for_grammar(name, grammar) != name
+            || redact_prose_for_grammar(name, grammar, ProseSource::User) != name
     })
 }
 
@@ -308,6 +313,20 @@ mod tests {
         counter_update_last_insert_id: false,
         implicit_statement_boundary: None,
         maintenance: None,
+        redact_template_leads: &[],
+        redact_ddl_modifiers: &[],
+        redact_parameter_header: false,
+        redact_explain_forms: &[],
+        redact_explain_paren_options: &[],
+        redact_known_non_template_leads: &[],
+        redact_batch_terminator: None,
+        redact_implicit_boundary_words: &[],
+        redact_implicit_boundary_exceptions: &[],
+        redact_cut_clauses: &[],
+        redact_external_relation_functions: &[],
+        redact_parameter_markers: &[],
+        two_part_relation_leads_with_database: false,
+        redact_two_part_builtin_qualifiers: &[],
     };
 
     #[test]

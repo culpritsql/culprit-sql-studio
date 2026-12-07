@@ -102,7 +102,7 @@ fn fixture_snapshot_with_canaries(same_label: &str) -> Snapshot {
 fn provisioned_workspace(dir: &std::path::Path, store: Arc<Memory>, snapshot: Snapshot, reopen: bool) -> Workspace {
     let roster = Arc::new(culprit_portable_roster::builtin_roster());
     let ws = if reopen {
-        Workspace::open_in(dir, roster).with_secrets(store)
+        Workspace::open_in(dir, roster).with_secrets(store).unwrap()
     } else {
         Workspace::create_in(dir, roster, store).unwrap()
     };

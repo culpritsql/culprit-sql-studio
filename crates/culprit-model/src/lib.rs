@@ -180,7 +180,7 @@ pub use redaction_token::{
 #[cfg(not(culprit_browser_catalog))]
 pub use refinement::{FixWithholdingBasis, HistoryBasis, PresentationAspect, RefinementDecision, RefinementOutcome};
 pub use roster::{EngineRefusal, ResolveResult, Roster, RosterBuildError, ValueAdmissionError};
-pub use secret::Secret;
+pub use secret::{Secret, ZeroizeOnDrop, Zeroizing};
 pub use server::{ResolvedServer, ServerInfo, version_at_least};
 pub use session::{SessionAction, session_number};
 #[cfg(not(culprit_browser_catalog))]

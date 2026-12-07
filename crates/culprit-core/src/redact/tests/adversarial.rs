@@ -1,6 +1,6 @@
 //! Adversarial six-engine negative tests for SQL, prose, partition-bound, and plan-line redaction.
 
-use crate::redact::{redact_prose_for_grammar, redact_sql_for_grammar};
+use crate::redact::{ProseSource, redact_prose_for_grammar, redact_sql_for_grammar};
 
 fn assert_redacted_and_idempotent(
     engine: &crate::EngineId,
@@ -122,7 +122,11 @@ fn modeled_double_quote_strings_are_redacted_across_all_six_engines() {
             assert!(!out.contains("CANARY_DQ_SECRET"), "{id:?} leaked double-quoted literal: {out:?}");
             let attach = redact_sql_for_grammar(r#"ATTACH "CANARY_ATTACH_DB.sqlite" AS ext"#, grammar);
             assert!(!attach.contains("CANARY_ATTACH_DB"), "{id:?} leaked double-quoted ATTACH path: {attach:?}");
-            let prose = redact_prose_for_grammar(r#"Filter `WHERE password = "CANARY_PROSE_DQ"` failed."#, grammar);
+            let prose = redact_prose_for_grammar(
+                r#"Filter `WHERE password = "CANARY_PROSE_DQ"` failed."#,
+                grammar,
+                ProseSource::Product,
+            );
             assert!(!prose.contains("CANARY_PROSE_DQ"), "{id:?} leaked double-quoted literal in prose: {prose:?}");
         } else {
             assert!(out.contains(r#""CANARY_DQ_SECRET""#), "{id:?} should keep identifier-only double quotes: {out:?}");
@@ -195,18 +199,18 @@ fn prose_code_span_masking_closes_all_five_scanner_divergences_across_all_six_en
             ("`SELECT \"a`b\", 987654321`", "987654321"),
             (r"`col = E'C:\' AND tok = 'CANARY_PROSE_E_QUOTE'`", "CANARY_PROSE_E_QUOTE"),
         ] {
-            let once = crate::redact::redact_prose_for_grammar(prose, grammar);
+            let once = crate::redact::redact_prose_for_grammar(prose, grammar, ProseSource::Product);
             assert!(!once.contains(canary), "{id:?} prose redaction leaked {canary} in {once:?} (from {prose:?})");
-            let twice = crate::redact::redact_prose_for_grammar(&once, grammar);
+            let twice = crate::redact::redact_prose_for_grammar(&once, grammar, ProseSource::Product);
             assert_eq!(once, twice, "{id:?} prose redaction must be idempotent for {prose:?}");
         }
         // `[a`b]` is a bracket-quoted identifier only on dialects that support bracket identifiers; on other
         // dialects the second backtick closes the Markdown code span before `987654321`.
         if grammar.accept_bracket_identifiers {
             let prose = "`SELECT [a`b], 987654321`";
-            let once = crate::redact::redact_prose_for_grammar(prose, grammar);
+            let once = crate::redact::redact_prose_for_grammar(prose, grammar, ProseSource::Product);
             assert!(!once.contains("987654321"), "{id:?} prose redaction leaked 987654321 in {once:?}");
-            let twice = crate::redact::redact_prose_for_grammar(&once, grammar);
+            let twice = crate::redact::redact_prose_for_grammar(&once, grammar, ProseSource::Product);
             assert_eq!(once, twice, "{id:?} prose redaction must be idempotent for {prose:?}");
         }
     }
@@ -441,7 +445,11 @@ fn untrusted_sql_utf8_nul_deep_nesting_size_cap_and_missing_literal_families_fai
             assert_redacted_and_idempotent(&id, grammar, r#"ATTACH "CANARY_ATTACH.db" AS s"#, "CANARY_ATTACH");
         }
         assert_eq!(crate::redact::redact_sql_for_grammar(&oversize, grammar), "…", "{id:?} oversize SQL cap");
-        assert_eq!(crate::redact::redact_prose_for_grammar(&oversize, grammar), "…", "{id:?} oversize prose cap");
+        assert_eq!(
+            crate::redact::redact_prose_for_grammar(&oversize, grammar, ProseSource::Product),
+            "…",
+            "{id:?} oversize prose cap"
+        );
         assert_eq!(
             culprit_model::sql::redact_partition_bound_for_grammar(&oversize, grammar),
             "…",
@@ -466,8 +474,8 @@ fn prose_fences_outer_double_quotes_charset_prefixes_and_ansi_mode_never_leak() 
             "Check ``SELECT `id` FROM `orders` WHERE pin = 987654321`` done",
             "Check ``SELECT * FROM t WHERE pin = 987654321 AND hex = 0xDEADBEEF",
         ] {
-            let out = crate::redact::redact_prose_for_grammar(fenced, grammar);
-            let twice = crate::redact::redact_prose_for_grammar(&out, grammar);
+            let out = crate::redact::redact_prose_for_grammar(fenced, grammar, ProseSource::Product);
+            let twice = crate::redact::redact_prose_for_grammar(&out, grammar, ProseSource::Product);
             assert_eq!(out, twice, "{id:?} prose fence must be idempotent: {fenced:?}");
             assert!(!out.contains("987654321"), "{id:?} prose fence leaked pin: {out:?}");
             assert!(!out.contains("DEADBEEF"), "{id:?} prose fence leaked hex: {out:?}");
@@ -481,18 +489,18 @@ fn prose_fences_outer_double_quotes_charset_prefixes_and_ansi_mode_never_leak() 
 
         // Backtick inside block comment inside single-backtick code span.
         let comment_bt = "Failed on `SELECT /* ` */ x FROM t WHERE ssn = 987654321` done";
-        let comment_bt_out = crate::redact::redact_prose_for_grammar(comment_bt, grammar);
+        let comment_bt_out = crate::redact::redact_prose_for_grammar(comment_bt, grammar, ProseSource::Product);
         assert!(!comment_bt_out.contains("987654321"), "{id:?} comment backtick leaked: {comment_bt_out:?}");
 
         // 2. Outer prose double-quoted strings on engines modeling DoubleQuote::String.
         if models_dq_string {
             for input in [r#"Deadlock on "SECRET_CANARY""#, r#"Deadlock on "SECRET_UNCLOSED"#] {
-                let prose = crate::redact::redact_prose_for_grammar(input, grammar);
+                let prose = crate::redact::redact_prose_for_grammar(input, grammar, ProseSource::Product);
                 let label = culprit_model::sql::redact_finding_label_for_grammar(input, grammar);
                 assert!(!prose.contains("SECRET_"), "{id:?} outer prose leaked double-quoted literal: {prose:?}");
                 assert!(!label.contains("SECRET_"), "{id:?} finding label leaked double-quoted literal: {label:?}");
                 assert_eq!(
-                    crate::redact::redact_prose_for_grammar(&prose, grammar),
+                    crate::redact::redact_prose_for_grammar(&prose, grammar, ProseSource::Product),
                     prose,
                     "{id:?} outer prose double-quote must be idempotent"
                 );
@@ -508,19 +516,19 @@ fn prose_fences_outer_double_quotes_charset_prefixes_and_ansi_mode_never_leak() 
             ("Error near E'SECRET_E'", "SECRET_E"),
             ("Error near X'DEADBEEF'", "DEADBEEF"),
         ] {
-            let prose = crate::redact::redact_prose_for_grammar(input, grammar);
+            let prose = crate::redact::redact_prose_for_grammar(input, grammar, ProseSource::Product);
             let label = culprit_model::sql::redact_finding_label_for_grammar(input, grammar);
             assert!(!prose.contains(canary), "{id:?} outer prose leaked {canary}: {prose:?}");
             assert!(!label.contains(canary), "{id:?} finding label leaked {canary}: {label:?}");
             assert_eq!(
-                crate::redact::redact_prose_for_grammar(&prose, grammar),
+                crate::redact::redact_prose_for_grammar(&prose, grammar, ProseSource::Product),
                 prose,
                 "{id:?} outer prose prefix must be idempotent"
             );
         }
         // Ordinary English apostrophes in outer prose stay untouched.
         let english = "Plan 7 isn't the table's fault; don't rebuild yet";
-        assert_eq!(crate::redact::redact_prose_for_grammar(english, grammar), english, "{id:?}");
+        assert_eq!(crate::redact::redact_prose_for_grammar(english, grammar, ProseSource::Product), english, "{id:?}");
 
         // 4. Public ansi_quotes = true override must never weaken DoubleQuote::String masking.
         if models_dq_string {
@@ -530,8 +538,12 @@ fn prose_fences_outer_double_quotes_charset_prefixes_and_ansi_mode_never_leak() 
                 !sql_override.contains("SECRET_CANARY"),
                 "{id:?} ansi_quotes=true override leaked double-quoted string: {sql_override:?}"
             );
-            let prose_override =
-                crate::redact::redact_prose_in_mode_for_grammar(r#"Deadlock on "SECRET_CANARY""#, grammar, true);
+            let prose_override = crate::redact::redact_prose_in_mode_for_grammar(
+                r#"Deadlock on "SECRET_CANARY""#,
+                grammar,
+                true,
+                ProseSource::Product,
+            );
             assert!(
                 !prose_override.contains("SECRET_CANARY"),
                 "{id:?} prose ansi_quotes=true override leaked double-quoted string: {prose_override:?}"
@@ -650,7 +662,7 @@ fn resource_bounds_depth_cap_strip_cap_and_unambiguous_escape_prefix_hold() {
             "…",
             "{id:?} must fail closed when parenthesis nesting exceeds the cap"
         );
-        let prose_out = crate::redact::redact_prose_for_grammar(&deep_prose, grammar);
+        let prose_out = crate::redact::redact_prose_for_grammar(&deep_prose, grammar, ProseSource::Product);
         assert!(
             prose_out.contains('…') && !prose_out.contains("done"),
             "{id:?} prose code span must fail closed past depth cap: {prose_out:?}"
@@ -943,5 +955,31 @@ fn plan_tree_props_and_facts_redact_by_owner_vocabulary_across_all_six_engines()
         assert_eq!(redacted.portable().props.get("UnlistedProp").map(String::as_str), Some("…"), "{id:?}");
         let again = crate::redact::redact_plan_in(crate::test_support::plan(&roster, &redacted));
         assert_eq!(serde_json::to_string(&again).unwrap(), wire, "{id:?} not idempotent");
+    }
+}
+
+#[test]
+fn multiline_unlisted_label_fails_closed_without_operator_fallthrough_across_all_six_engines() {
+    let roster = culprit_portable_roster::builtin_roster();
+    for owner in roster.engines() {
+        let id = owner.id();
+        let policy = owner.plan_policy();
+        let profile = policy.plan_profile();
+        for (label, input, canary) in [
+            ("Filter", "Filter: (col = 'line1\nCANARY_ML_SINGLE')", "CANARY_ML_SINGLE"),
+            ("Sort", "Sort: (col = 'line1\nCANARY_ML_SORT')", "CANARY_ML_SORT"),
+        ] {
+            let once = crate::redact::redact_native_in(input, policy);
+            let twice = crate::redact::redact_native_in(&once, policy);
+            assert!(!once.contains(canary), "{id:?} leaked {canary} in {once:?}");
+            assert_eq!(once, twice, "{id:?} multiline label redaction must be idempotent for {input:?}");
+            let label_declared = profile.plan_text_labels.iter().any(|known| known.eq_ignore_ascii_case(label));
+            if !label_declared {
+                assert_eq!(
+                    once, "…",
+                    "{id:?} does not declare {label:?} as a text label and must fail closed instead of falling through"
+                );
+            }
+        }
     }
 }

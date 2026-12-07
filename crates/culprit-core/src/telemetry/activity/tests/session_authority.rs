@@ -487,3 +487,38 @@ fn invalid_activity_key_refuses_session_generation_authority_even_with_native_co
         }
     }
 }
+
+#[test]
+fn activity_observation_is_not_an_unscoped_activity_frame_participant() {
+    struct Probe<T>(std::marker::PhantomData<T>);
+    trait NotParticipant {
+        fn is_unscoped_participant(&self) -> bool {
+            false
+        }
+    }
+    impl<T> NotParticipant for &Probe<T> {}
+    trait IsParticipant {
+        fn is_unscoped_participant(&self) -> bool {
+            true
+        }
+    }
+    impl<T: culprit_protocol::activity::ActivityFrameParticipant> IsParticipant for Probe<T> {}
+
+    // Non-participant baseline proves the autoref probe returns false when the trait is absent.
+    assert!(!(&Probe::<()>(std::marker::PhantomData)).is_unscoped_participant());
+    // Single-engine native points carry their own engine's generation authority contract.
+    assert!(
+        (&Probe::<culprit_mssql::activity::MssqlActivityPoint>(std::marker::PhantomData)).is_unscoped_participant()
+    );
+    assert!(
+        (&Probe::<culprit_postgres_knowledge::backend_activity::BackendPoint>(std::marker::PhantomData))
+            .is_unscoped_participant()
+    );
+    assert!(
+        (&Probe::<culprit_mysql_knowledge::activity::MysqlActivityPoint>(std::marker::PhantomData))
+            .is_unscoped_participant()
+    );
+    // Core's cross-engine ActivityObservation must not implement ActivityFrameParticipant, so
+    // unscoped ActivityIndex::new and bounded_context_for cannot compile for ActivityObservation.
+    assert!(!(&Probe::<ActivityObservation>(std::marker::PhantomData)).is_unscoped_participant());
+}

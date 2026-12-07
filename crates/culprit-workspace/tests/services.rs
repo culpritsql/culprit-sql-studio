@@ -331,7 +331,7 @@ impl SecretStore for ObservedSecrets {
 async fn an_execution_authentication_failure_forgets_only_that_connections_cached_secret() {
     let (ws, _, dir) = workspace("rejected-secret", &["SELECT"], true);
     let secrets = Arc::new(ObservedSecrets::default());
-    let ws = ws.with_secrets(secrets.clone());
+    let ws = ws.with_secrets(secrets.clone()).unwrap();
     add(&ws, "first", Some("first-test-secret"));
     add(&ws, "second", Some("second-test-secret"));
     let store = Store::new(ws.paths());
@@ -350,7 +350,7 @@ async fn session_and_optional_event_authentication_failures_invalidate_only_the_
     for events in [false, true] {
         let (ws, _, dir) = workspace(if events { "event-secret" } else { "session-secret" }, &["SELECT"], false);
         let secrets = Arc::new(ObservedSecrets::default());
-        let ws = ws.with_secrets(secrets.clone());
+        let ws = ws.with_secrets(secrets.clone()).unwrap();
         ws.add_connection(NewConnection {
             name: "first".into(),
             input: "mssql://reader@service.invalid:1433/shop".into(),
