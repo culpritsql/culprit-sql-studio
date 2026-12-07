@@ -1822,7 +1822,7 @@ fn drift_disclosure_sanitizes_identifiers_renders_catalog_messages_and_withholds
     assert!(projected.items[0].title.contains("shop.orders.ix_orders_cust"), "{}", projected.items[0].title);
     assert_eq!(projected.items[1].subject, "shop.orders");
     assert_ne!(projected.items[1].title, projected.items[1].subject);
-    assert_eq!(projected.items[2].subject, "…");
+    assert_eq!(projected.items[2].subject, culprit_model::REDACTED_PLACEHOLDER);
     // Version item renders typed numeric versions only, withholding raw server banner.
     assert_eq!(projected.items[3].a.as_deref(), Some("16.0.4295.3"));
     assert_eq!(projected.items[3].b.as_deref(), Some("16.0.4175.1"));
@@ -2187,7 +2187,7 @@ fn cli_index_advice_json_redacts_sql_identifiers_prose_and_finding_ids() {
         assert!(!serialized.contains(canary), "cli index_advice JSON leaked `{canary}`: {serialized}");
     }
     assert_eq!(projected["candidates"][0]["db_time_share"], 0.25);
-    assert_eq!(projected["candidates"][0]["schema"], "…");
+    assert_eq!(projected["candidates"][0]["schema"], culprit_model::REDACTED_PLACEHOLDER);
     assert_eq!(projected["candidates"][0]["table"], "orders");
     assert_eq!(projected["cleanups"][0]["size_bytes"], 4096.0);
 

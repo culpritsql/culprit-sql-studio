@@ -1990,8 +1990,10 @@ async fn lint_sql_recomputes_on_redacted_snapshot_when_grant_downgrades_from_que
     assert_ne!(on_query.is_error, Some(true), "{}", body(&on_query));
     let query_findings = body(&on_query)["findings"].as_array().expect("query findings").clone();
     assert!(
-        query_findings.iter().any(|f| f["id"].as_str().is_some_and(|id| id.contains("workload-break"))),
-        "Query lint_sql must report workload-break for unredacted workload query: {}",
+        query_findings.iter().any(|f| {
+            f["id"].as_str().is_some_and(|id| id.contains("workload-break")) && f["category"] == "queries"
+        }),
+        "Query lint_sql must report workload-break (category queries) for unredacted workload query: {}",
         body(&on_query)
     );
 
@@ -2000,13 +2002,14 @@ async fn lint_sql_recomputes_on_redacted_snapshot_when_grant_downgrades_from_que
     let clean_stats = server.handle("contract", "lint_sql", args.as_object().unwrap().clone()).await;
     assert_ne!(clean_stats.is_error, Some(true), "{}", body(&clean_stats));
     let clean_stats_body = body(&clean_stats);
+    let clean_stats_findings = clean_stats_body["findings"].as_array().expect("stats findings");
     assert!(
-        !clean_stats_body["findings"]
-            .as_array()
-            .expect("stats findings")
-            .iter()
-            .any(|f| f["id"].as_str().is_some_and(|id| id.contains("workload-break"))),
-        "Clean Stats lint_sql must not report workload-break for redacted token: {clean_stats_body}"
+        clean_stats_findings.len() < query_findings.len(),
+        "Clean Stats lint_sql must drop the workload-break finding compared to Query: {clean_stats_body}"
+    );
+    assert!(
+        !clean_stats_findings.iter().any(|f| f["category"] == "queries"),
+        "Clean Stats lint_sql must not report any category=queries (workload-break) finding for redacted token: {clean_stats_body}"
     );
 
     // 3. TOCTOU downgrade: start at Query, downgrade to Stats via saved_report_probe before publication.

@@ -1009,7 +1009,7 @@ async fn list_scoped_observation_ids_returns_empty_on_uninitialized_outbox_and_f
         "culprit-outbox-uninit-ids-{}",
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
     ));
-    let route = CaptureRoute { id: "saved-conn", generation: "gen-1" };
+    let route = crate::analytical::test_support::fixture_capture_route("saved-conn");
     let authority: CaptureReadAuthority = Arc::new(|| Ok(()));
 
     // 1. Nonexistent outbox directory -> empty list, not Storage error.

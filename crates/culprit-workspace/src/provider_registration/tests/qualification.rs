@@ -439,7 +439,8 @@ fn stale_window_or_unsettled_qualification_phases_cannot_satisfy_verify_cost() {
         "qualification_work with observer SessionChanged issue must not satisfy verify_cost"
     );
 
-    // 3. Attached qualification_work whose preparation phase carries a SessionChanged issue must NOT satisfy verify_cost (R46b-L1).
+    // 3. Regression guard: attached qualification_work whose preparation phase carries a SessionChanged issue must NOT
+    // satisfy verify_cost (`settled(&self.preparation.metrics)` already enforces `work.issue.is_none()`; R46b-L1/R48b-M3).
     let mut bad_prep_native = base_work.clone();
     {
         let prep_mssql = bad_prep_native.as_mssql_mut().unwrap();

@@ -988,14 +988,14 @@ pub fn redact_verification(
 
     let opaque = |value: &mut String| {
         if !value.is_empty() {
-            *value = REDACTED_PLACEHOLDER.to_owned();
+            *value = "…".to_owned();
         }
     };
     let opaque_opt = |value: &mut Option<String>| {
         if let Some(text) = value
             && !text.is_empty()
         {
-            *text = REDACTED_PLACEHOLDER.to_owned();
+            *text = "…".to_owned();
         }
     };
     let culprit_core::Verification {
@@ -1339,7 +1339,7 @@ mod tests {
         for rejected in ["12345", "1234567890123456", "1.2.3.4.5", "16.1234567", "16.", ".4", "16..4"] {
             assert_eq!(
                 sanitized_server_header("PostgreSQL", rejected, pg, pg_policy),
-                "PostgreSQL …",
+                format!("PostgreSQL {}", culprit_model::REDACTED_PLACEHOLDER),
                 "version `{rejected}` must be withheld"
             );
             assert_eq!(

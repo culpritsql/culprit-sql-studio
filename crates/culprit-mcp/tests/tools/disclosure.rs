@@ -2287,6 +2287,23 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
         f.ws.roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
     )
     .unwrap();
+    let mut complete_catalog_snap = base.snapshot.clone();
+    complete_catalog_snap.id = "custom_scan_canary_complete_catalog_8472".into();
+    if let Some(source) = complete_catalog_snap
+        .sources
+        .iter_mut()
+        .find(|source| source.source == culprit_core::source_id::TABLES)
+    {
+        source.state = culprit_core::SourceState::Collected;
+        source.reason = None;
+    }
+    let mut analyzed_complete_catalog = culprit_core::analysis::analyze_admitted(
+        complete_catalog_snap,
+        &[Arc::new(CanaryFindingCheck) as Arc<dyn culprit_core::Check>],
+        f.ws.roster(),
+        f.ws.roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+    )
+    .unwrap();
     let mut staging_snap = base.snapshot.clone();
     staging_snap.server.version = "16.0.4175.1".into();
     let staging_report = culprit_core::analysis::analyze_admitted(
@@ -2412,11 +2429,15 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
         if *tool == "dashboard" {
             // Re-save `analyzed` so `dashboard` sees the custom non-timestamp report_id & coverage canary.
             save_analyzed(&mut analyzed);
+        } else if *tool == "index_advice" {
+            // Save the collected-catalog variant so `index_advice` emits candidates (R49a-H3),
+            // while keeping `analyzed` (`TABLES = Partial`) for `schema`'s `full_text.source_reason` check.
+            save_analyzed(&mut analyzed_complete_catalog);
         }
         granted_seen.insert((*tool).to_owned());
         let body = success(&s, tool, args.clone()).await;
-        if *tool == "scan" {
-            // Restore custom non-timestamp `analyzed` after `scan` stamps a fresh timestamp report.
+        if *tool == "scan" || *tool == "index_advice" {
+            // Restore custom non-timestamp `analyzed` after `scan` or `index_advice`.
             save_analyzed(&mut analyzed);
         }
         if let Some(canary) = expected_canary {
@@ -2583,10 +2604,12 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
         if *tool == "dashboard" {
             // Re-save `analyzed` right before `dashboard` so `report_id` is the non-timestamp custom ID (R44a-H8, R47b-H5).
             save_analyzed(&mut analyzed);
+        } else if *tool == "index_advice" {
+            save_analyzed(&mut analyzed_complete_catalog);
         }
         seen.insert((*tool).to_owned());
         let (failed, body) = call(&s_stats, tool, args.clone()).await;
-        if *tool == "scan" {
+        if *tool == "scan" || *tool == "index_advice" {
             save_analyzed(&mut analyzed);
         }
         if *must_succeed {
