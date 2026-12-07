@@ -208,14 +208,20 @@ pub fn resolve_raw_mode<'a>(
     descriptor: &'a ConnectionSecuritySpec,
     spec: &ConnectionSpec,
 ) -> Result<&'a ConnectionSecurityMode> {
-    let mut selected = None;
+    let mut selected: Option<&ConnectionSecurityMode> = None;
     let requires_verified = requires_verified_tls(spec);
     for (option, value) in descriptor.raw_mode_options(&spec.options) {
         let mode = descriptor.raw_mode(value).ok_or_else(|| unknown_raw_mode(descriptor, option))?;
         if requires_verified && !mode.verifies_identity {
             return Err(Error::invalid(culprit_model::t!("core.connection_security.verified_required")));
         }
-        selected.get_or_insert(mode);
+        if let Some(existing) = selected {
+            if existing.value != mode.value {
+                return Err(unknown_raw_mode(descriptor, option));
+            }
+        } else {
+            selected = Some(mode);
+        }
     }
     let resolved = effective_raw_mode(descriptor, spec, selected)
         .ok_or_else(|| unknown_raw_mode(descriptor, &descriptor.mode_option))?;
