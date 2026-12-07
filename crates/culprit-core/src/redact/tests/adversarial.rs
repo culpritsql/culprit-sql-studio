@@ -1922,3 +1922,246 @@ fn round42b_t1_h1_worker_synthetic_clickhouse_qualifiers_and_continuations() {
         assert_eq!(crate::redact::redact_native_in(&out, ch), out);
     }
 }
+
+#[test]
+fn round43b_c3_adjacent_multiline_spans_stay_disjoint_and_idempotent() {
+    let roster = culprit_portable_roster::builtin_roster();
+
+    // 1. All 3 exact R43b-C3 repros must keep adjacent multiline spans disjoint across all 6 engines.
+    let repros: &[(&str, &[&str])] = &[
+        (
+            "Filter: (x = 'a\nb')\nForeign Scan on prod_db.public.orders /*\n*/",
+            &["prod_db", "Foreign Scan", "orders"],
+        ),
+        (
+            "Filter: (x = 'a\nb')\nSecretEndpoint prod_billing_srv /*",
+            &["SecretEndpoint", "prod_billing_srv"],
+        ),
+        (
+            "-> Filter: (k = 'a\nb')\n-> Table scan on prod_db.orders /*\n*/",
+            &["prod_db", "Table scan", "orders"],
+        ),
+        (
+            "-> Filter: (k = 'a\\'\n)\n-> Table scan on prod_db.orders /*\n*/",
+            &["prod_db", "Table scan"],
+        ),
+        (
+            "Filter: (x = 'a\nb') /*\nSecretEndpoint prod_billing_srv",
+            &["SecretEndpoint", "prod_billing_srv"],
+        ),
+    ];
+
+    for owner in roster.engines() {
+        let id = owner.id();
+        let grammar = owner.grammar();
+        let policy = owner.plan_policy();
+        for &(input, canaries) in repros {
+            let native_once = crate::redact::redact_native_in(input, policy);
+            let native_twice = crate::redact::redact_native_in(&native_once, policy);
+            assert_eq!(native_once, native_twice, "{id:?} redact_native_in not idempotent for {input:?}");
+            for &canary in canaries {
+                assert!(
+                    !native_once.contains(canary),
+                    "{id:?} redact_native_in leaked {canary} in {native_once:?} (from {input:?})"
+                );
+            }
+
+            let text_once = culprit_model::plan::redact_text_plan(input, grammar);
+            let text_twice = culprit_model::plan::redact_text_plan(&text_once, grammar);
+            assert_eq!(text_once, text_twice, "{id:?} redact_text_plan not idempotent for {input:?}");
+            for &canary in canaries {
+                assert!(
+                    !text_once.contains(canary),
+                    "{id:?} redact_text_plan leaked {canary} in {text_once:?} (from {input:?})"
+                );
+            }
+        }
+    }
+
+    // 2. Exact line-level outcomes on PostgreSQL, YugabyteDB, and MySQL, plus positive controls:
+    //    adjacent valid multiline blocks stay separate, while genuinely overlapping spans still merge.
+    for id in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE] {
+        let policy = roster.require(&id).unwrap().plan_policy();
+        assert_eq!(
+            crate::redact::redact_native_in(
+                "Filter: (x = 'a\nb')\nForeign Scan on prod_db.public.orders /*\n*/",
+                policy,
+            ),
+            "Filter: (x = '?')\n…",
+            "{id:?} Repro 1 must keep line 0 Filter and withhold line 2..3 block"
+        );
+        assert_eq!(
+            crate::redact::redact_native_in("Filter: (x = 'a\nb')\nSecretEndpoint prod_billing_srv /*", policy),
+            "Filter: (x = '?')\n…",
+            "{id:?} Repro 2 must keep line 0 Filter and withhold line 2 unclosed comment"
+        );
+        assert_eq!(
+            crate::redact::redact_native_in("Filter: (x = 'a\nb')\nIndex Cond: (y = 'c\nd')", policy),
+            "Filter: (x = '?')\nIndex Cond: (y = '?')",
+            "{id:?} adjacent valid multiline labels must both survive independently"
+        );
+        assert_eq!(
+            crate::redact::redact_native_in("Filter: (x = 'a\nb')\nSeq Scan on prod_db.public.orders", policy),
+            "Filter: (x = '?')\nSeq Scan on public.orders",
+            "{id:?} valid operator line after multiline Filter must strip DB qualifier"
+        );
+        assert_eq!(
+            crate::redact::redact_native_in("Filter: (x = 'a\nb') AND (y = 'c\nd')", policy),
+            "Filter: (x = '?') AND (y = '?')",
+            "{id:?} overlapping multiline spans on a shared line must merge"
+        );
+    }
+
+    let mysql = roster.require(&crate::engine_ids::MYSQL).unwrap().plan_policy();
+    assert_eq!(
+        crate::redact::redact_native_in(
+            "-> Filter: (k = 'a\nb')\n-> Table scan on prod_db.orders /*\n*/",
+            mysql,
+        ),
+        "-> Filter: (k = '?')\n…",
+        "MySQL Repro 3 must keep line 0 Filter and withhold line 2..3 block"
+    );
+    assert_eq!(
+        crate::redact::redact_native_in(
+            "-> Filter: (k = 'a\nb')\n-> Table scan on prod_db.orders  (cost=1.0 rows=1)",
+            mysql,
+        ),
+        "-> Filter: (k = '?')\n-> Table scan on orders  (cost=1.0 rows=1)",
+        "MySQL operator line after multiline Filter must strip DB qualifier"
+    );
+}
+
+#[test]
+fn property_text_and_native_plan_redaction_is_idempotent_over_adversarial_corpus() {
+    let roster = culprit_portable_roster::builtin_roster();
+
+    // Whole adversarial corpus covering single-line, multi-line, adjacent/overlapping spans,
+    // unclosed quotes/comments/dollar quotes, lone CR/CRLF, Worker N, synthetic targets,
+    // ClickHouse operators, SQLite params/OpaqueText, measures, trailing figures, continuations,
+    // JSON plans, and Showplan XML / refusal markers.
+    let corpus: &[&str] = &[
+        "",
+        "…",
+        "Seq Scan on prod_db.public.orders o  (cost=0.00..1.00 rows=10 width=4)",
+        "Foreign Scan on prod_db.public.orders /*\n*/",
+        "Filter: (x = 'a\nb')",
+        "Filter: (x = 'a\nb')\nForeign Scan on prod_db.public.orders /*\n*/",
+        "Filter: (x = 'a\nb')\nSecretEndpoint prod_billing_srv /*",
+        "Filter: (x = 'a\nb')\nIndex Cond: (y = 'c\nd')",
+        "Filter: (x = 'a\nb') AND (y = 'c\nd')",
+        "Filter: (x = 'line1\nCANARY_ML_UNCLOSED",
+        "Filter: (x = /* line1\nCANARY_ML_COMMENT */ 1)",
+        "Filter: (x = /* line1\nCANARY_ML_COMMENT_UNCLOSED",
+        "Filter: (x = $$line1\nCANARY_ML_DOLLAR$$)",
+        "Filter: (x = $$line1\nCANARY_ML_DOLLAR_OPEN",
+        "Filter: (x = 1)\rRemote Server: prod_billing_srv",
+        "Filter: (x = 1)\r\nRemote Server: prod_billing_srv",
+        "Filter: (x = 'a')  Remote Server: prod_billing_srv",
+        "Filter: (x = 'a')  Remote Server: prod_billing_srv /*\nend */",
+        "Filter: (x = /* outer /* inner\n */ outer */ 1)  Remote:prod_billing_srv",
+        "Seq Scan on orders /* a\nb */  Remote Server: prod_billing_srv",
+        "Seq Scan on orders /* a\nb */  Remote:prod_billing_srv",
+        "Filter: (x = 1)  Remote:=prod_billing_srv",
+        "Filter: (x::text = 'secret:val')",
+        "Filter: (prod_db.public.orders.k = 1)\n  AND (prod_db.public.orders.y = 2)",
+        "Filter: (x = 1)\n  AND Remote Server: prod_billing_srv",
+        "Worker 0:",
+        "Worker 0:  Sort Method: quicksort  Memory: 25kB",
+        "Worker 0:  actual time=0.123..1.456 rows=42 loops=1",
+        "Worker 0:  Remote Server: prod_billing_srv",
+        "Worker 0:  Worker 1:  Remote Server: prod_billing_srv",
+        "Worker 0:  /* a\nb */  Remote Server: prod_billing_srv",
+        "-> Filter: (k = 'a\nb')\n-> Table scan on prod_db.orders /*\n*/",
+        "-> Table scan on <temporary>  (cost=1.0 rows=1)",
+        "-> Table scan on <derived1>  (cost=1.0 rows=1)",
+        "-> Table scan on <prod_billing_srv>  (cost=1.0 rows=1)",
+        "-> Index lookup on prod_db.orders using ix (prod_db.orders.k = 'a\nb')  (cost=1.0 rows=1)",
+        "-> Index lookup on orders using ix (k = 'a\nb'  Remote:prod_billing_srv)  (cost=1 rows=1)",
+        "-> Filter: (k = 'a')  Remote Server: prod_billing_srv  (cost=1 rows=1)",
+        "|--SEARCH orders USING INDEX ix (k = :id)",
+        "|--SEARCH orders USING INDEX ix (attached_vault.orders.k = 'a\nb')",
+        "|--SEARCH orders USING INDEX ix (k = 'a\nb'  Remote:prod_secret)",
+        "|--BLOOM FILTER ON orders (k = 'a'  Remote:prod_secret)",
+        "ReadFromMergeTree (prod_db.events)",
+        "Expression (Before ORDER BY)",
+        "Expression (prod_billing_srv)",
+        "ReadFromS3 (https://s3.internal/prod_billing_srv/file.parquet)",
+        "ReadFromFile (/var/lib/clickhouse/prod_billing_srv.csv)",
+        "Planning Time: 0.2 ms\nBuffers: shared hit=10 read=2\nSort Method: quicksort  Memory: 25kB",
+        "Options: user_token=CANARY_OPT",
+        "Seq Scan on orders (cost=0.00..1.00\tsecret=CANARY_FIG)",
+        r#"{"Plan":{"Node Type":"Index Scan","Index Name":"14_sensor_readings_pkey","Relation Name":"prod_db.public.orders","Filter":"(x = 'CANARY_JSON')"}}"#,
+        "<!-- Culprit could not safely redact this XML plan. -->",
+        "<!-- CANARY_COMMENT -->",
+        r#"<ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan"><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT * FROM orders WHERE ssn = 'CANARY_XML'"/></Statements></Batch></BatchSequence></ShowPlanXML>"#,
+    ];
+
+    // Building blocks combined pairwise with `\n`, `\r\n`, and `\r` to systematically exercise
+    // line boundaries, adjacent multiline spans, continuations, and unclosed delimiters.
+    let blocks: &[&str] = &[
+        "Seq Scan on prod_db.public.orders  (cost=0.00..1.00 rows=1 width=4)",
+        "Filter: (x = 'a\nb')",
+        "Index Cond: (y = 'c\nd')",
+        "Foreign Scan on prod_db.public.orders /*\n*/",
+        "SecretEndpoint prod_billing_srv /*",
+        "-> Filter: (k = 'a\nb')",
+        "-> Table scan on prod_db.orders /*\n*/",
+        "Remote Server: prod_billing_srv",
+        "  AND (prod_db.public.orders.z = 1)",
+        "  AND Remote Server: prod_billing_srv",
+        "Worker 0:  Remote Server: prod_billing_srv",
+        "Filter: (x = 'unclosed",
+    ];
+    let seps = ["\n", "\r\n", "\r"];
+
+    for owner in roster.engines() {
+        let id = owner.id();
+        let grammar = owner.grammar();
+        let policy = owner.plan_policy();
+
+        for &sample in corpus {
+            let native_once = crate::redact::redact_native_in(sample, policy);
+            let native_twice = crate::redact::redact_native_in(&native_once, policy);
+            assert_eq!(native_once, native_twice, "{id:?} redact_native_in not idempotent for corpus sample {sample:?}");
+
+            if !sample.trim_start().starts_with(['{', '[', '<']) {
+                let text_once = culprit_model::plan::redact_text_plan(sample, grammar);
+                let text_twice = culprit_model::plan::redact_text_plan(&text_once, grammar);
+                assert_eq!(text_once, text_twice, "{id:?} redact_text_plan not idempotent for corpus sample {sample:?}");
+            }
+        }
+
+        for &a in blocks {
+            for &b in blocks {
+                for &sep in &seps {
+                    let combined = format!("{a}{sep}{b}");
+                    let native_once = crate::redact::redact_native_in(&combined, policy);
+                    let native_twice = crate::redact::redact_native_in(&native_once, policy);
+                    assert_eq!(
+                        native_once, native_twice,
+                        "{id:?} redact_native_in not idempotent for combined {combined:?}"
+                    );
+                    assert!(
+                        !native_once.contains("prod_billing_srv") && !native_once.contains("SecretEndpoint"),
+                        "{id:?} redact_native_in leaked canary in {native_once:?} (from {combined:?})"
+                    );
+                    assert!(
+                        !native_once.contains("prod_db"),
+                        "{id:?} redact_native_in leaked prod_db in {native_once:?} (from {combined:?})"
+                    );
+
+                    let text_once = culprit_model::plan::redact_text_plan(&combined, grammar);
+                    let text_twice = culprit_model::plan::redact_text_plan(&text_once, grammar);
+                    assert_eq!(
+                        text_once, text_twice,
+                        "{id:?} redact_text_plan not idempotent for combined {combined:?}"
+                    );
+                    assert!(
+                        !text_once.contains("prod_billing_srv") && !text_once.contains("SecretEndpoint"),
+                        "{id:?} redact_text_plan leaked canary in {text_once:?} (from {combined:?})"
+                    );
+                }
+            }
+        }
+    }
+}
