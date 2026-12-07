@@ -95,11 +95,13 @@ fn public_section_headers_withhold_the_original_database_address_and_preserve_th
     assert_eq!(json!({ "sections": output["sections"], "job_section": output["job_section"] }), golden);
     let original = serde_json::to_value(&scan).unwrap();
     for path in ["/sections/0", "/job_section"] {
-        let mut expected = original.pointer(path).unwrap().clone();
-        let database = &mut expected["header"]["provenance"]["database"];
-        assert_eq!(database["location"]["host"], "agent.example");
-        *database = serde_json::Value::Null;
-        assert_eq!(output.pointer(path), Some(&expected));
+        let orig_database = original.pointer(&format!("{path}/header/provenance/database")).unwrap();
+        assert_eq!(orig_database["location"]["host"], "agent.example");
+        assert!(output.pointer(&format!("{path}/header/provenance/database")).unwrap().is_null());
+    }
+    let serialized = serde_json::to_string(&golden).unwrap();
+    for leaked in ["culprit_demo", "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb", "original-agent-history", "agent.example"] {
+        assert!(!serialized.contains(leaked), "redacted section leaked `{leaked}`");
     }
 }
 
@@ -1042,6 +1044,183 @@ fn redacted_report_strips_provenance_baseline_stamps_identities_measurement_and_
     ] {
         for canary in canaries {
             assert!(!body.contains(canary), "{surface} output leaked baseline canary `{canary}`");
+        }
+    }
+}
+
+#[test]
+fn redacted_report_masks_generic_sections_finding_identities_facts_and_refinement_ids() {
+    use culprit_core::{
+        CatalogObjectRef, FileKind, FindingId, GenericSection, LocalizedText, RefinementDecision, RefinementOutcome,
+        SectionCell, SectionStatus, SourceState, Subject, SubjectKind, UtcInstant,
+    };
+    use culprit_model::{
+        SectionBody, SectionColumn, SectionEntry, SectionHeader, SectionProvenance, SectionReason, SectionSource,
+        SectionTable, SectionValue, SourceId, resources::FileReference,
+    };
+    use std::collections::BTreeMap;
+
+    let mut r = report();
+    let file_context = r.snapshot.pressure.as_ref().unwrap().files[0].context.clone();
+    // Plant identity canaries on a table finding and a database finding with storage + cleanup facts.
+    let table_finding = r
+        .findings
+        .iter_mut()
+        .find(|f| f.subject.kind == SubjectKind::Table)
+        .expect("mssql fixture has a table finding");
+    table_finding.id = FindingId::parse("missing-index:canary_schema.canary_orders(canary_col)").unwrap();
+    table_finding.subject = Subject { kind: SubjectKind::Table, name: "canary_schema.canary_orders".into() };
+    table_finding.facts.table = Some("canary_schema.canary_orders".into());
+    table_finding.facts.catalog_refs = vec![
+        CatalogObjectRef::Table { schema: "canary_schema".into(), table: "canary_orders".into() },
+        CatalogObjectRef::Index {
+            schema: "canary_schema".into(),
+            table: "canary_orders".into(),
+            index: "ix_canary_secret".into(),
+        },
+    ];
+    table_finding.facts.histogram_columns = vec!["canary_hist_col".into()];
+    table_finding.facts.index_keys = vec!["canary_idx_key".into()];
+    table_finding.facts.storage_files = vec![FileReference {
+        name: "/canary/private/storage/orders.mdf".into(),
+        name_token: None,
+        kind: FileKind::Data,
+        context: file_context,
+        database: Some("canary_storage_db".into()),
+        scope: None,
+        stats_reset: None,
+        write_operation: None,
+    }];
+    table_finding.facts.cleanup_holder = Some("canary_cleanup_slot".into());
+    table_finding.facts.cleanup_retention_key = Some("canary_retention_key".into());
+
+    let query_finding_id =
+        r.findings.iter().find(|f| f.subject.kind == SubjectKind::Query).expect("query finding").id.to_string();
+
+    r.refinement = vec![
+        RefinementDecision {
+            rule: "cover-missing-index".into(),
+            finding: Some("missing-index:canary_schema.canary_orders(canary_col)".into()),
+            outcome: RefinementOutcome::Absorbed { into: "duplicate-index:canary_schema.canary_orders.ix_old".into() },
+            queries: vec!["138".into()],
+            tables: vec!["canary_schema.canary_orders".into()],
+        },
+        RefinementDecision {
+            rule: "columns-covered".into(),
+            finding: Some(query_finding_id.clone()),
+            outcome: RefinementOutcome::ColumnsCovered {
+                by: vec!["missing-index:canary_schema.canary_orders(canary_col)".into()],
+                columns: vec!["canary_covered_col".into()],
+            },
+            queries: vec![],
+            tables: vec![],
+        },
+    ];
+
+    r.sections = Some(vec![GenericSection {
+        header: SectionHeader {
+            id: "custom_section".into(),
+            title: LocalizedText::raw("CANARY_UNCATALOGED_SECTION_TITLE"),
+            provenance: SectionProvenance {
+                engine: r.snapshot.server.engine.clone(),
+                scan_id: Some("canary-non-timestamp-scan-id".into()),
+                database: r.snapshot.identity.clone(),
+                taken_at: UtcInstant::parse("2026-10-11T12:00:01Z").unwrap(),
+            },
+            status: SectionStatus::Partial,
+            sources: vec![SectionSource {
+                source: SourceId::parse("suspect_pages").unwrap(),
+                state: Some(SourceState::Partial),
+            }],
+            observed_rows: Some(2),
+            unavailable_reasons: vec![SectionReason {
+                source: SourceId::parse("suspect_pages").unwrap(),
+                message: LocalizedText::raw("CANARY_SECTION_REASON_TEXT"),
+            }],
+            limitations: vec![LocalizedText::raw("CANARY_SECTION_LIMITATION")],
+        },
+        body: SectionBody {
+            summary: Some(LocalizedText::raw("CANARY_SECTION_SUMMARY")),
+            values: vec![
+                SectionValue {
+                    key: "database".into(),
+                    label: LocalizedText::raw("CANARY_DB_LABEL"),
+                    cell: SectionCell::Text { text: LocalizedText::raw("canary_section_db") },
+                },
+                SectionValue {
+                    key: "retained_rows".into(),
+                    label: LocalizedText::new(culprit_core::message!("view.suspect_pages.retained")),
+                    cell: SectionCell::Text { text: LocalizedText::raw("42") },
+                },
+            ],
+            entries: vec![SectionEntry {
+                title: LocalizedText::raw("CANARY_ENTRY_TITLE"),
+                explanation: LocalizedText::raw("CANARY_ENTRY_EXPLANATION"),
+                values: vec![SectionValue {
+                    key: "table".into(),
+                    label: LocalizedText::raw("CANARY_ENTRY_VAL_LABEL"),
+                    cell: SectionCell::Text { text: LocalizedText::raw("canary_entry_table") },
+                }],
+                investigation: vec![LocalizedText::raw("CANARY_ENTRY_INVESTIGATION")],
+                verification: vec![LocalizedText::raw("CANARY_ENTRY_VERIFICATION")],
+            }],
+            tables: vec![SectionTable {
+                columns: vec![SectionColumn { key: "database".into(), label: LocalizedText::raw("CANARY_COL_LABEL") }],
+                rows: vec![BTreeMap::from([(
+                    "database".into(),
+                    SectionCell::Text { text: LocalizedText::raw("canary_table_cell_db") },
+                )])],
+            }],
+            prose: vec![LocalizedText::raw("CANARY_SECTION_PROSE")],
+        },
+    }]);
+
+    let roster = culprit_portable_roster::builtin_roster();
+    let admitted = culprit_workspace::resolve_report(&r, &roster).unwrap();
+    let published = disclosure::report(&admitted).unwrap();
+
+    // Identity-free query finding ID stays unchanged.
+    assert!(published.findings.iter().any(|f| f.id == query_finding_id.as_str()));
+    // Exact count survives in section body.
+    let sec = &published.sections.as_ref().unwrap()[0];
+    assert_eq!(sec.body.values[1].cell, SectionCell::Text { text: LocalizedText::raw("42") });
+    assert_eq!(sec.body.values[1].label.text(), culprit_core::t!("view.suspect_pages.retained"));
+
+    let raw_json = serde_json::to_string(&published).unwrap();
+    let cli_json = serde_json::to_string(&report_json(&published, None)).unwrap();
+    let cli_md = markdown_report(&published);
+    for (surface, body) in [("report_json", &raw_json), ("cli_json", &cli_json), ("cli_md", &cli_md)] {
+        for canary in [
+            "canary_schema",
+            "canary_orders",
+            "canary_col",
+            "ix_canary_secret",
+            "canary_hist_col",
+            "canary_idx_key",
+            "/canary/private/storage/orders.mdf",
+            "canary_storage_db",
+            "canary_cleanup_slot",
+            "canary_retention_key",
+            "ix_old",
+            "canary_covered_col",
+            "canary-non-timestamp-scan-id",
+            "CANARY_UNCATALOGED_SECTION_TITLE",
+            "CANARY_SECTION_REASON_TEXT",
+            "CANARY_SECTION_LIMITATION",
+            "CANARY_SECTION_SUMMARY",
+            "CANARY_DB_LABEL",
+            "canary_section_db",
+            "CANARY_ENTRY_TITLE",
+            "CANARY_ENTRY_EXPLANATION",
+            "CANARY_ENTRY_VAL_LABEL",
+            "canary_entry_table",
+            "CANARY_ENTRY_INVESTIGATION",
+            "CANARY_ENTRY_VERIFICATION",
+            "CANARY_COL_LABEL",
+            "canary_table_cell_db",
+            "CANARY_SECTION_PROSE",
+        ] {
+            assert!(!body.contains(canary), "{surface} leaked `{canary}`");
         }
     }
 }

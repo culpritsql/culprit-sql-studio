@@ -158,4 +158,24 @@ mod tests {
         assert_eq!(mismatched.message, culprit_core::t!("collection.invalid_source"));
         assert!(mismatched.hint.is_none());
     }
+
+    #[tokio::test]
+    async fn desktop_deadlocks_rejects_out_of_range_and_non_finite_since_hours() {
+        let dir = std::env::temp_dir().join(format!("culprit-tauri-deadlocks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ws =
+            culprit_workspace::Workspace::open_in(&dir, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
+        ws.add_connection(culprit_workspace::NewConnection {
+            name: "shop".into(),
+            input: "postgres://reader@fixture.invalid/shop".into(),
+            auth: Some(culprit_core::AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
+        for bad in [0.0, 0.001, -1.0, f64::NAN, f64::INFINITY, 2161.0] {
+            let err = ws.deadlocks("shop", bad).await.unwrap_err();
+            assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput, "desktop deadlocks since_hours={bad}: {err:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

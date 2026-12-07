@@ -1355,6 +1355,121 @@ mod tests {
         let _ = fs::remove_dir_all(root_b);
     }
 
+    #[test]
+    fn audit_refuses_symlinks_tightens_mode_bounds_fields_and_fails_closed_without_connection_grammar() {
+        let dir = tempfile::tempdir().unwrap();
+        let roster = std::sync::Arc::new(culprit_portable_roster::builtin_roster());
+        let ws =
+            Workspace::create_in(dir.path().join("ws"), roster, std::sync::Arc::new(crate::secrets::Memory::default()))
+                .unwrap();
+        ws.add_connection(NewConnection {
+            name: "pg-demo".into(),
+            input: "postgres://app@localhost:55432/shop".into(),
+            ..Default::default()
+        })
+        .unwrap();
+
+        // 1. Unknown connection must fail closed ("…"), NEVER fall back to Postgres grammar (which preserves "...").
+        let unknown_sql = r#"SELECT * FROM orders WHERE token = "SECRET_DOUBLE_QUOTED_CANARY""#;
+        let unknown_index = r#"CREATE INDEX ix ON orders (c) WHERE note = "SECRET_IDX_CANARY""#;
+        ws.audit(&AuditEntry {
+            ts: rfc3339(now()),
+            client: format!("evil\nclient\u{1b}[31m{}", "C".repeat(500)),
+            tool: format!("evil\ttool\r{}", "T".repeat(500)),
+            connection: Some("nonexistent-connection".into()),
+            outcome: AuditOutcome::Error,
+            duration_ms: 1.0,
+            sql: Some(unknown_sql.into()),
+            sql_len: None,
+            sql_fingerprint: None,
+            with_indexes: Some(vec![unknown_index.into()]),
+            message: Some(format!("err\nmsg{}", "M".repeat(2000))),
+        })
+        .unwrap();
+        let raw = fs::read_to_string(ws.audit_file()).unwrap();
+        assert!(!raw.contains("SECRET_DOUBLE_QUOTED_CANARY"), "unknown connection leaked double-quoted literal: {raw}");
+        assert!(!raw.contains("SECRET_IDX_CANARY"), "unknown connection leaked index literal: {raw}");
+        let row = ws.audit_log(1).unwrap().pop().unwrap();
+        assert_eq!(row.sql.as_deref(), Some("…"));
+        assert_eq!(row.with_indexes.as_deref(), Some(&["…".to_string()][..]));
+        assert_eq!(row.sql_len, Some(unknown_sql.len()));
+        assert!(row.sql_fingerprint.as_deref().is_some_and(|fp| fp.starts_with("redacted-")));
+        assert!(!row.client.chars().any(char::is_control) && row.client.chars().count() <= 128);
+        assert!(!row.tool.chars().any(char::is_control) && row.tool.chars().count() <= 128);
+        assert!(!row.message.as_deref().unwrap_or("").chars().any(char::is_control));
+        assert!(row.message.as_deref().unwrap_or("").chars().count() <= 513);
+
+        // 2. Oversized SQL is capped in the serialized entry while keeping exact sql_len and fingerprint.
+        let huge_sql = format!("SELECT '{}' AS {}", "secret-val", "a".repeat(20_000));
+        ws.audit(&AuditEntry {
+            ts: rfc3339(now()),
+            client: "ok-client".into(),
+            tool: "explain".into(),
+            connection: Some("pg-demo".into()),
+            outcome: AuditOutcome::Ok,
+            duration_ms: 2.0,
+            sql: Some(huge_sql.clone()),
+            sql_len: None,
+            sql_fingerprint: None,
+            with_indexes: None,
+            message: None,
+        })
+        .unwrap();
+        let last_line = fs::read_to_string(ws.audit_file()).unwrap().lines().last().unwrap().to_owned();
+        assert!(last_line.len() <= 8 * 1024, "serialized audit line exceeded 8 KiB cap: {}", last_line.len());
+        let latest = ws.audit_log(1).unwrap().pop().unwrap();
+        assert_eq!(latest.sql_len, Some(huge_sql.len()));
+        assert!(latest.sql_fingerprint.as_deref().is_some_and(|fp| fp.starts_with("redacted-")));
+
+        // 3. Pre-existing loose permissions are tightened back to 0o600, and symlinks are refused on write & read.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{PermissionsExt, symlink};
+            fs::set_permissions(ws.audit_file(), fs::Permissions::from_mode(0o644)).unwrap();
+            ws.audit(&AuditEntry {
+                ts: rfc3339(now()),
+                client: "tighten".into(),
+                tool: "findings".into(),
+                connection: None,
+                outcome: AuditOutcome::Ok,
+                duration_ms: 0.5,
+                sql: None,
+                sql_len: None,
+                sql_fingerprint: None,
+                with_indexes: None,
+                message: None,
+            })
+            .unwrap();
+            let mode = fs::symlink_metadata(ws.audit_file()).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "pre-existing loose audit file permissions must be tightened to 0600");
+
+            // Symlink at audit.jsonl must be refused by both audit() and audit_log().
+            let victim = dir.path().join("victim.txt");
+            fs::write(&victim, b"untouched").unwrap();
+            fs::remove_file(ws.audit_file()).unwrap();
+            symlink(&victim, ws.audit_file()).unwrap();
+            assert!(
+                ws.audit(&AuditEntry {
+                    ts: rfc3339(now()),
+                    client: "symlink-test".into(),
+                    tool: "findings".into(),
+                    connection: None,
+                    outcome: AuditOutcome::Ok,
+                    duration_ms: 0.1,
+                    sql: None,
+                    sql_len: None,
+                    sql_fingerprint: None,
+                    with_indexes: None,
+                    message: None,
+                })
+                .is_err(),
+                "audit() must refuse a symlink at audit.jsonl"
+            );
+            assert_eq!(fs::read_to_string(&victim).unwrap(), "untouched");
+            assert!(ws.audit_log(10).is_err(), "audit_log() must refuse a symlink at audit.jsonl");
+        }
+    }
+
     // What the person answering in the app reads, word for word: its messages come from locales/en.json.
     #[test]
     fn answers_that_cannot_be_kept_say_why_in_english() {

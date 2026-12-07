@@ -91,8 +91,9 @@ fn compiler_admission_summary_bounds_both_lanes_and_never_serializes_raw_sql_or_
     assert_eq!(admission["waiters"].as_array().unwrap().len(), COMPILER_ADMISSION_ENTRIES);
     assert_eq!(admission["gateways"].as_array().unwrap().len(), COMPILER_ADMISSION_ENTRIES);
     assert_eq!(admission["source_state"], "partial");
-    assert_eq!(admission["source_reason"], "Synthetic partial native gateway read.");
+    assert!(admission["source_reason"].is_null(), "free-text source_reason must be withheld under redacted disclosure");
     let body = serde_json::to_string(admission).unwrap();
+    assert!(!body.contains("Synthetic partial native gateway read."));
     assert!(body.contains("9007199254740993"));
     for private in [
         "compiler_raw_sql_body_canary",

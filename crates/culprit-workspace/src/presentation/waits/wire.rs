@@ -1384,6 +1384,192 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn redacted_waits_wire_masks_identities_and_withholds_free_text_while_keeping_measurements() {
+        use culprit_core::{
+            CleanupBoundary, CleanupExplanation, CleanupMechanism, CleanupReference, CleanupReport, Metric,
+            ObservedWaitResource, PageWaitExplanation, PageWaitReport, PageWaitTaskReference, SourceOutcome,
+            SourceState, TaskAllocationActivity, TaskSpaceExplanation, TaskSpaceReport, WaitResourceKind, t,
+            telemetry::*,
+        };
+        let mut data = compilation_report_data(2);
+        let pool_ev = culprit_core::evidence::test_support::pool_settings_evidence(
+            culprit_core::evidence::test_support::PoolSettingsCase::Exact,
+        );
+        let pool_rows = pool_ev
+            .1
+            .iter()
+            .map(|r| {
+                let TelemetryRecord::Setting(row) = r else { panic!() };
+                row
+            })
+            .collect::<Vec<_>>();
+        data.pool_settings = Some(Box::new(
+            culprit_core::analysis::pool_settings::explain(
+                culprit_core::analysis::pool_settings::PoolSettingsEvidence {
+                    source: &pool_ev.0,
+                    observations: &pool_rows,
+                    read_complete: true,
+                },
+            )
+            .unwrap(),
+        ));
+        let idx_ev = culprit_core::evidence::test_support::index_configuration_evidence(
+            culprit_core::evidence::test_support::IndexConfigurationCase::Partial,
+        );
+        let idx_cov = &idx_ev.0.observation.snapshot().unwrap().sources[0];
+        let idx_src = culprit_core::SourceOutcome {
+            source: culprit_core::coverage::SourceId::parse(&idx_cov.source).unwrap(),
+            state: idx_cov.state,
+            reason: None,
+        };
+        let idx_obs = idx_ev
+            .1
+            .iter()
+            .map(|r| {
+                let TelemetryRecord::Operational(row) = r else { panic!() };
+                row
+            })
+            .collect::<Vec<_>>();
+        let mut idx_report = culprit_core::analysis::index_configuration::explain(
+            culprit_core::analysis::table_catalog::MssqlCatalogEvidence {
+                description: &idx_ev.0,
+                observations: &idx_obs,
+                source: &idx_src,
+                read_complete: true,
+            },
+        )
+        .unwrap();
+        idx_report.source_reason = Some("CANARY_IDX_SOURCE_REASON".into());
+        idx_report.entries[0].parent_schema = "canary_idx_schema".into();
+        idx_report.entries[0].parent_name = "canary_idx_table".into();
+        idx_report.entries[0].index_name = Some("canary_idx_name".into());
+        data.index_configuration = vec![idx_report];
+
+        let key = ActivityKey {
+            session: NativeActivityIdentity { id: "42".into(), generation: "canary-login-gen".into() },
+            request: Some(NativeActivityIdentity { id: "0".into(), generation: "canary-req-gen".into() }),
+            transaction: None,
+        };
+        data.page_waits = Some(PageWaitReport {
+            source_state: Some(SourceState::Partial),
+            source_reason: Some("CANARY_PAGE_SOURCE_REASON".into()),
+            title: "Page waits".into(),
+            summary: "Distinct task waits.".into(),
+            recorded_incident: None,
+            limitations: vec![],
+            entries: vec![PageWaitExplanation {
+                recorded_request: None,
+                observation_key: "canary-page-obs-key".into(),
+                request_key: key.clone(),
+                task: Some(PageWaitTaskReference { task_address: "deadbeefcafebabe".into(), execution_context_id: 7 }),
+                resource: ObservedWaitResource {
+                    kind: WaitResourceKind::MemoryPage,
+                    native: NativeIdentity::new("5:1:4242"),
+                },
+                title: "Observed task wait".into(),
+                blocking: culprit_core::PageWaitBlockingParticipation::unavailable(),
+                explanation: "Coordinator context.".into(),
+                investigation: "Inspect.".into(),
+                verify: "Compare.".into(),
+            }],
+        });
+        data.task_space = Some(TaskSpaceReport {
+            source_state: Some(SourceState::Partial),
+            source_reason: Some("CANARY_TASK_SOURCE_REASON".into()),
+            title: "Temporary activity".into(),
+            summary: "Native allocation.".into(),
+            limitations: vec![],
+            entries: vec![TaskSpaceExplanation {
+                observation_key: "canary-task-obs-key".into(),
+                task: TaskSpaceIdentity {
+                    session_id: "42".into(),
+                    request_id: "0".into(),
+                    execution_context_id: "3".into(),
+                },
+                activity: TaskAllocationActivity::InternalObjects,
+                current_request: None,
+                title: "Internal-object activity".into(),
+                explanation: "No spill.".into(),
+                investigation: "Inspect.".into(),
+                verify: "Verify.".into(),
+            }],
+        });
+        let cleanup_ref = CleanupReference {
+            source: "native-retainer-source".into(),
+            observation_key: "canary-cleanup-obs-key".into(),
+            identity: Some(NativeIdentity::new("canary-cleanup-holder").qualified("gen", "canary-cleanup-gen")),
+        };
+        data.cleanup = Some(CleanupReport {
+            sources: vec![SourceOutcome {
+                source: culprit_core::coverage::SourceId::parse("native-retainer-source").unwrap(),
+                state: SourceState::Partial,
+                reason: Some(culprit_core::LocalizedText::raw("CANARY_CLEANUP_RAW_REASON")),
+            }],
+            title: t!("view.cleanup.title"),
+            summary: t!("view.cleanup.summary.entries", n = 1, count = "1"),
+            limitations: vec![t!("view.cleanup.limit.ownership")],
+            boundaries: vec![CleanupBoundary {
+                horizon: CleanupHorizon::Data,
+                complete: false,
+                oldest_observed: vec![cleanup_ref.clone()],
+            }],
+            entries: vec![CleanupExplanation {
+                reference: cleanup_ref,
+                mechanisms: vec![CleanupMechanism::ReplicationSlotHorizon],
+                title: t!("view.cleanup.retainer.title", name = "canary-cleanup-holder"),
+                explanation: t!("view.cleanup.retainer.slot"),
+                metrics: vec![
+                    Metric::text("Native transaction distance", "9007199254740993").keyed("native-distance:xmin"),
+                ],
+                investigation: t!("view.cleanup.retainer.investigate"),
+                verify: t!("view.cleanup.retainer.verify"),
+            }],
+        });
+
+        let roster = culprit_portable_roster::builtin_roster();
+        let admitted = crate::resolve_report(&data, &roster).unwrap();
+        let policy = SqlDisclosure::redacted(admitted.snapshot().engine().grammar());
+        let response = report_in(&admitted, None, policy).unwrap();
+
+        // Exact measurements survive redaction.
+        assert_eq!(response["pool_settings"]["fields"][0]["native_value"], "0");
+        assert_eq!(response["cleanup"]["entries"][0]["metrics"][0]["text"], "9007199254740993");
+        assert_eq!(response["page_waits"]["entries"][0]["task"]["execution_context_id"], 7);
+        assert_eq!(response["query_compilation"]["entries"][0]["metrics"][0]["text"], "9007199254740993");
+
+        // Free-text source reasons are withheld.
+        assert!(response["query_compilation"]["source_reason"].is_null());
+        assert!(response["page_waits"]["source_reason"].is_null());
+        assert!(response["task_space"]["source_reason"].is_null());
+        assert!(response["index_configuration"][0]["source_reason"].is_null());
+
+        let encoded = serde_json::to_string(&response).unwrap();
+        for canary in [
+            "recorded-member",
+            "pool-logical-server",
+            "canary_idx_schema",
+            "canary_idx_table",
+            "canary_idx_name",
+            "CANARY_IDX_SOURCE_REASON",
+            "CANARY_PAGE_SOURCE_REASON",
+            "CANARY_TASK_SOURCE_REASON",
+            "canary-login-gen",
+            "canary-req-gen",
+            "canary-page-obs-key",
+            "deadbeefcafebabe",
+            "5:1:4242",
+            "canary-task-obs-key",
+            "canary-cleanup-obs-key",
+            "canary-cleanup-holder",
+            "canary-cleanup-gen",
+            "CANARY_CLEANUP_RAW_REASON",
+            "native visibility was not qualified",
+        ] {
+            assert!(!encoded.contains(canary), "redacted waits wire output leaked `{canary}`");
+        }
+    }
 }
 
 pub mod member_replication;

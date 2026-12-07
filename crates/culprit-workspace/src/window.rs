@@ -219,4 +219,22 @@ mod tests {
         assert_eq!(ws.latest_report("shop", Some(MAX_WINDOW_MINUTES)).unwrap().unwrap().snapshot.id, "20261001T020000");
         assert_eq!(ws.latest_report("shop", Some(u32::MAX)).unwrap().unwrap().snapshot.id, "20261001T020000");
     }
+
+    #[tokio::test]
+    async fn deadlocks_rejects_out_of_range_and_non_finite_since_hours() {
+        let dir = tempfile::tempdir().unwrap();
+        let roster = std::sync::Arc::new(culprit_portable_roster::builtin_roster());
+        let ws = crate::Workspace::open_in(dir.path(), roster);
+        ws.add_connection(crate::NewConnection {
+            name: "shop".into(),
+            input: "postgres://reader@fixture.invalid/shop".into(),
+            auth: Some(culprit_core::AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
+        for bad in [0.0, 0.001, -1.0, f64::MIN_POSITIVE, 1e-320, f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 2160.1] {
+            let err = ws.deadlocks("shop", bad).await.unwrap_err();
+            assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput, "deadlocks since_hours={bad}: {err:?}");
+        }
+    }
 }
