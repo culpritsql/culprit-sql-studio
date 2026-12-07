@@ -18,11 +18,64 @@ pub fn confirmed_statement_spans(sql: &str, grammar: &GrammarProfile) -> Vec<Ran
     try_confirmed_statement_spans(sql, grammar).unwrap_or_default()
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SpanKind {
+    Whitespace,
+    LineComment,
+    OpaqueText,
+    BlockComment,
+    StringLiteral { double_quoted: bool },
+    QuotedIdentifier { double_quoted: bool },
+    DollarString,
+    Placeholder,
+    Marker,
+    Guid,
+    Number,
+    Word,
+    Semicolon,
+    Punct,
+}
+
+impl SpanKind {
+    fn of(span: RawSpan<'_>) -> Self {
+        match span {
+            RawSpan::Whitespace(_) => Self::Whitespace,
+            RawSpan::LineComment { .. } => Self::LineComment,
+            RawSpan::OpaqueText(_) => Self::OpaqueText,
+            RawSpan::BlockComment { .. } => Self::BlockComment,
+            RawSpan::StringLiteral { quote, .. } => Self::StringLiteral { double_quoted: quote == '"' },
+            RawSpan::QuotedIdentifier { open, .. } => Self::QuotedIdentifier { double_quoted: open == '"' },
+            RawSpan::DollarString { .. } => Self::DollarString,
+            RawSpan::Placeholder(_) => Self::Placeholder,
+            RawSpan::Marker(_) => Self::Marker,
+            RawSpan::Guid(_) => Self::Guid,
+            RawSpan::Number(_) => Self::Number,
+            RawSpan::Word(_) => Self::Word,
+            RawSpan::Semicolon => Self::Semicolon,
+            RawSpan::Punct(_) => Self::Punct,
+        }
+    }
+}
+
+fn spans_agree(a: (usize, usize, SpanKind), b: (usize, usize, SpanKind), grammar: &GrammarProfile) -> bool {
+    if a == b {
+        return true;
+    }
+    grammar.unambiguous_double_quoted_identifiers
+        && a.0 == b.0
+        && a.1 == b.1
+        && matches!(
+            (a.2, b.2),
+            (SpanKind::QuotedIdentifier { double_quoted: true }, SpanKind::StringLiteral { double_quoted: true })
+                | (SpanKind::StringLiteral { double_quoted: true }, SpanKind::QuotedIdentifier { double_quoted: true })
+        )
+}
+
 /// Fail closed when the canonical scanner in `culprit-model` sees an unclosed delimiter or
-/// diverging token spans across the engine's modeled quoting and backslash modes.
+/// diverging token spans (position or kind) across the engine's modeled quoting and backslash modes.
 fn canonical_scanner_is_unambiguous(sql: &str, grammar: &GrammarProfile) -> bool {
     let compare_modes = grammar.modes.len() > 1;
-    let mut baseline: Option<Vec<(usize, usize)>> = None;
+    let mut baseline: Option<Vec<(usize, usize, SpanKind)>> = None;
     for &mode in grammar.modes {
         let mut bounds = Vec::new();
         let mut unclosed = false;
@@ -39,7 +92,7 @@ fn canonical_scanner_is_unambiguous(sql: &str, grammar: &GrammarProfile) -> bool
                 return false;
             }
             if compare_modes {
-                bounds.push((start, end));
+                bounds.push((start, end, SpanKind::of(span)));
             }
             true
         });
@@ -49,7 +102,12 @@ fn canonical_scanner_is_unambiguous(sql: &str, grammar: &GrammarProfile) -> bool
         if compare_modes {
             match &baseline {
                 None => baseline = Some(bounds),
-                Some(expected) if *expected != bounds => return false,
+                Some(expected)
+                    if expected.len() != bounds.len()
+                        || !expected.iter().zip(&bounds).all(|(&a, &b)| spans_agree(a, b, grammar)) =>
+                {
+                    return false;
+                }
                 Some(_) => {}
             }
         }

@@ -651,3 +651,56 @@ fn script_over_statement_cap_and_statement_over_token_cap_are_bounded() {
         "statements over the token cap must record a typed limitation instead of allocating unbounded tokens"
     );
 }
+
+#[test]
+fn confirmed_spans_compare_span_kind_with_double_quote_tolerance_only_when_declared() {
+    static AMBIGUOUS_DOUBLE_QUOTE_GRAMMAR: GrammarProfile = GrammarProfile {
+        unambiguous_double_quoted_identifiers: false,
+        ..make_grammar(
+            &[
+                SqlMode { backslash: Backslash::Literal, double_quote: DoubleQuote::Identifier },
+                SqlMode { backslash: Backslash::Literal, double_quote: DoubleQuote::String },
+            ],
+            false,
+            false,
+            DollarQuote::Disabled,
+            HashLineComment::Disabled,
+        )
+    };
+    static UNAMBIGUOUS_DQ_DUAL_BACKSLASH_GRAMMAR: GrammarProfile = GrammarProfile {
+        unambiguous_double_quoted_identifiers: true,
+        ..make_grammar(
+            &[
+                SqlMode { backslash: Backslash::Literal, double_quote: DoubleQuote::Identifier },
+                SqlMode { backslash: Backslash::Literal, double_quote: DoubleQuote::String },
+                SqlMode { backslash: Backslash::Escapes, double_quote: DoubleQuote::Identifier },
+                SqlMode { backslash: Backslash::Escapes, double_quote: DoubleQuote::String },
+            ],
+            false,
+            false,
+            DollarQuote::Disabled,
+            HashLineComment::Disabled,
+        )
+    };
+
+    // Without unambiguous_double_quoted_identifiers, a double-quoted token disagrees in span kind
+    // across DoubleQuote::{Identifier, String} even when byte ranges match.
+    assert!(
+        confirmed_statement_spans(r#"SELECT "orders" FROM t; SELECT 2;"#, &AMBIGUOUS_DOUBLE_QUOTE_GRAMMAR).is_empty()
+    );
+    assert_eq!(confirmed_statement_spans("SELECT orders FROM t; SELECT 2;", &AMBIGUOUS_DOUBLE_QUOTE_GRAMMAR).len(), 2);
+
+    // With unambiguous_double_quoted_identifiers, identical-range QuotedIdentifier/StringLiteral
+    // disagreement on double-quoted tokens is tolerated, while any byte-range disagreement still refuses.
+    assert_eq!(
+        confirmed_statement_spans(r#"SELECT "orders" FROM t; SELECT 2;"#, &UNAMBIGUOUS_DQ_DUAL_BACKSLASH_GRAMMAR).len(),
+        2
+    );
+    assert!(
+        confirmed_statement_spans(r"SELECT 'a\'', 'b\''; SELECT 2;", &UNAMBIGUOUS_DQ_DUAL_BACKSLASH_GRAMMAR).is_empty()
+    );
+    assert!(
+        confirmed_statement_spans(r#"SELECT "a\"b", "c\"d"; SELECT 2;"#, &UNAMBIGUOUS_DQ_DUAL_BACKSLASH_GRAMMAR)
+            .is_empty()
+    );
+}
