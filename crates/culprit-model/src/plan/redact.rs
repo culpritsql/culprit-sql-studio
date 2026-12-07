@@ -379,21 +379,27 @@ fn intersect_sorted_spans(a: &[(usize, usize)], b: &[(usize, usize)]) -> Vec<(us
     out
 }
 
-fn fixed_subplan_sentinel(text: &str) -> String {
-    // Fixed 22-byte identifier-shaped sentinel (`__culprit_sp_XXXXXXXX_`) chosen absent from `text`
-    // so mapped buffer growth stays strictly O(N) even on adversarial sentinel prefixes.
+/// Choose a fixed 22-byte identifier-shaped sentinel (`__culprit_sp_XXXXXXXX_`) guaranteed absent
+/// from `text`, returning `(sentinel, scan_count)`.
+pub fn find_subplan_sentinel_with_stats(text: &str) -> (String, usize) {
     let mut nonce: u32 = 0x811c_9dc5;
     for &b in text.as_bytes() {
         nonce ^= u32::from(b);
         nonce = nonce.wrapping_mul(0x0100_0193);
     }
+    let mut scans = 0usize;
     loop {
+        scans += 1;
         let candidate = format!("__culprit_sp_{nonce:08x}_");
         if !text.contains(&candidate) {
-            return candidate;
+            return (candidate, scans);
         }
         nonce = nonce.wrapping_add(1);
     }
+}
+
+fn fixed_subplan_sentinel(text: &str) -> String {
+    find_subplan_sentinel_with_stats(text).0
 }
 
 /// Validate a SQL column/parameter type name (e.g. `nvarchar(200)`, `numeric(10, 2)`,

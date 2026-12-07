@@ -2853,3 +2853,517 @@ fn round44a_h3_h4_report_repros_object_labels_and_backstop() {
         "…"
     );
 }
+
+#[test]
+fn round44b_h1_class1_and_class2_reject_cc_and_cf_format_chars() {
+    use culprit_model::plan::{
+        NodeKind, PlanChangedColumn, PlanFacts, PlanIndexHint, PlanKind, PlanNode, PlanNodeFacts, PlanNodeNames,
+        PlanRelationName, PortablePlan, SqlIdent,
+    };
+
+    let roster = culprit_portable_roster::builtin_roster();
+
+    // Control (`Cc`) and Unicode format/BiDi/zero-width (`Cf`) characters must be refused in
+    // BOTH Class-1 delimited names (`SqlIdent`, `JSON_IDENT`, Showplan bracketed attributes)
+    // and Class-2 text-plan name slots, alongside over-bound (>128 byte) names.
+    let forbidden_chars: &[char] = &[
+        '\x00', '\x07', '\n', '\r', '\t', '\x1f', '\x7f', '\u{00AD}', '\u{061C}', '\u{200B}', '\u{200C}', '\u{200D}',
+        '\u{200E}', '\u{200F}', '\u{202A}', '\u{202D}', '\u{202E}', '\u{2060}', '\u{2066}', '\u{FEFF}',
+    ];
+    let overbound = "a".repeat(129);
+
+    for owner in roster.engines() {
+        let id = owner.id();
+        let policy = owner.plan_policy();
+        let op = policy.plan.plan_operators[0];
+
+        let mut bad_names: Vec<String> = forbidden_chars.iter().map(|c| format!("orders{c}CANARY")).collect();
+        bad_names.push(overbound.clone());
+
+        for bad in &bad_names {
+            let Ok(ident) = SqlIdent::new(bad.clone()) else { continue };
+            let plan = PortablePlan {
+                engine: id.clone(),
+                kind: PlanKind::Estimated,
+                statement: None,
+                total_cost: 1.0,
+                root: PlanNode {
+                    id: 1,
+                    names: PlanNodeNames {
+                        relation: Some(PlanRelationName {
+                            catalog: Some(SqlIdent::new("CANARY_CATALOG").unwrap()),
+                            schema: Some(ident.clone()),
+                            relation: ident.clone(),
+                        }),
+                        index: Some(ident.clone()),
+                        alias: Some(ident.clone()),
+                        partition_parent: Some(PlanRelationName {
+                            catalog: Some(SqlIdent::new("CANARY_PARENT_CAT").unwrap()),
+                            schema: None,
+                            relation: ident.clone(),
+                        }),
+                    },
+                    op: op.into(),
+                    kind: NodeKind::Scan,
+                    detail: None,
+                    object: Some(bad.clone()),
+                    index: Some(bad.clone()),
+                    seek_predicate: None,
+                    predicate: None,
+                    est_rows: 1.0,
+                    est_executions: 1.0,
+                    act_rows: None,
+                    act_executions: None,
+                    rows_read: None,
+                    table_rows: None,
+                    subtree_cost: 1.0,
+                    self_cost: 1.0,
+                    act_time_ms: None,
+                    runtime: None,
+                    warnings: vec![],
+                    props: Default::default(),
+                    facts: PlanNodeFacts::default(),
+                    children: vec![],
+                },
+                warnings: vec![],
+                index_hints: vec![PlanIndexHint {
+                    target: Some(PlanRelationName { catalog: None, schema: None, relation: ident.clone() }),
+                    equality: vec![SqlIdent::new("good_eq").unwrap(), ident.clone()],
+                    inequality: vec![ident.clone()],
+                    include: vec![ident.clone()],
+                    impact_pct: 10.0,
+                }],
+                props: Default::default(),
+                facts: PlanFacts {
+                    changed_columns: vec![PlanChangedColumn {
+                        schema: Some(ident.clone()),
+                        table: ident.clone(),
+                        column: ident.clone(),
+                        data_type: "int".into(),
+                    }],
+                    ..Default::default()
+                },
+                raw: None,
+                insights: None,
+                view: None,
+            };
+
+            let redacted = culprit_plans::redact::redact_portable_plan(&plan, policy, None);
+            assert!(redacted.root.names.relation.is_none(), "{id:?} must withhold bad relation {bad:?}");
+            assert!(redacted.root.names.index.is_none(), "{id:?} must withhold bad index {bad:?}");
+            assert!(redacted.root.names.alias.is_none(), "{id:?} must withhold bad alias {bad:?}");
+            assert!(redacted.root.names.partition_parent.is_none(), "{id:?} must withhold bad parent {bad:?}");
+            assert!(redacted.root.object.is_none(), "{id:?} must withhold bad Class-2 object {bad:?}");
+            assert!(redacted.root.index.is_none(), "{id:?} must withhold bad Class-2 index {bad:?}");
+            assert!(redacted.index_hints[0].target.is_none(), "{id:?} must withhold bad hint target {bad:?}");
+            assert_eq!(redacted.index_hints[0].equality, vec![SqlIdent::new("good_eq").unwrap()]);
+            assert!(redacted.index_hints[0].inequality.is_empty());
+            assert!(redacted.index_hints[0].include.is_empty());
+            assert!(redacted.facts.changed_columns.is_empty());
+            let wire = serde_json::to_string(&redacted).unwrap();
+            assert!(!wire.contains("CANARY"), "{id:?} leaked canary for {bad:?}: {wire}");
+        }
+    }
+
+    // Class-1 JSON_IDENT rejects Cc/Cf format characters and over-bound names.
+    let pg = roster.require(&crate::engine_ids::POSTGRES).unwrap().plan_policy();
+    let pg_bidi_json = crate::redact::redact_native_in(
+        r#"{"Plan":{"Node Type":"Index Scan","Index Name":"ix\u202ECANARY","Relation Name":"tbl\u200BCANARY"}}"#,
+        pg,
+    );
+    assert!(!pg_bidi_json.contains("CANARY"), "PG JSON_IDENT leaked Cf char: {pg_bidi_json}");
+
+    // MySQL `schema_name` is a database qualifier (ident_keep_parts == 1) and must be masked in JSON too.
+    let mysql = roster.require(&crate::engine_ids::MYSQL).unwrap().plan_policy();
+    let mysql_v2 = crate::redact::redact_native_in(
+        r#"{"operation":"Table scan on orders","table_name":"orders","schema_name":"CANARY_MYSQL_DB","index_name":"ix\u202ECANARY"}"#,
+        mysql,
+    );
+    assert!(!mysql_v2.contains("CANARY_MYSQL_DB"), "MySQL JSON schema_name leaked DB: {mysql_v2}");
+    assert!(!mysql_v2.contains("CANARY"), "MySQL JSON_IDENT leaked Cf char: {mysql_v2}");
+    assert!(mysql_v2.contains(r#""table_name": "orders""#), "MySQL valid table_name lost: {mysql_v2}");
+
+    // Showplan XML Class-1 bracketed attributes reject Cf/BiDi chars while keeping valid bracketed names.
+    let mssql = roster.require(&crate::engine_ids::MSSQL).unwrap().plan_policy();
+    let xml = r#"<ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan"><BatchSequence><Batch><Statements><StmtSimple><QueryPlan><RelOp NodeId="0" PhysicalOp="Index Scan" LogicalOp="Index Scan"><IndexScan><Object Database="[CANARY_DB]" Schema="[s.on]" Table="[bad&#x202E;CANARY]" Index="[PK]]_Orders]" Alias="[a&#x200B;CANARY]" /></IndexScan></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#;
+    let redacted_xml = crate::redact::redact_native_in(xml, mssql);
+    assert!(!redacted_xml.contains("CANARY"), "Showplan XML leaked DB or Cf attr: {redacted_xml}");
+    assert!(redacted_xml.contains("[s.on]"), "Showplan XML lost valid bracketed schema: {redacted_xml}");
+    assert!(redacted_xml.contains("[PK]]_Orders]"), "Showplan XML lost valid bracketed index: {redacted_xml}");
+
+    // Class-2 text-plan name slots reject Cf/BiDi and pure-digit tokens across text-plan engines.
+    for text_bad in [
+        "Index Scan using ix\u{202E}CANARY on orders  (cost=0.00..1.00 rows=1 width=4)",
+        "Index Scan using \"ix\u{202E}CANARY\" on orders  (cost=0.00..1.00 rows=1 width=4)",
+        "Index Scan using 12345 on orders  (cost=0.00..1.00 rows=1 width=4)",
+    ] {
+        let out = crate::redact::redact_native_in(text_bad, pg);
+        assert!(!out.contains("CANARY") && !out.contains("12345"), "PG text leaked {text_bad:?} -> {out:?}");
+    }
+}
+
+#[test]
+fn round44b_h1_class1_hostile_names_survive_single_component_and_render_strictly_quoted() {
+    use culprit_model::plan::{
+        ExportFormat, ExportOptions, NodeKind, PlanChangedColumn, PlanFacts, PlanIndexHint, PlanKind, PlanNode,
+        PlanNodeFacts, PlanNodeNames, PlanRelationName, PortablePlan, SqlIdent,
+    };
+
+    let roster = culprit_portable_roster::builtin_roster();
+    let scope = crate::analysis::plan_presentation::scope(&roster);
+
+    // Exact hostile Class-1 strings from `culprit-plans/src/redact.rs:845-984` and `review-round44b.md`:
+    // kept as 1 component, catalog dropped, schema dropped when `ident_keep_parts == 1`, and rendered
+    // ONLY inside `grammar.quote_strict` (with quote doubled) in every text rendering.
+    let hostile_cases: &[(&str, &str, &str)] = &[
+        ("CANARY_SCHEMA'", "orders WHERE x = 'CANARY_REL'", "ix; CANARY_NAMES_IDX"),
+        ("s.on", "a.b", "x\"y"),
+        ("bad; CANARY_CHG_SCH", "parent WHERE s = 'CANARY_PARENT'", "PK]_Orders"),
+        ("-987654321", "alice@prod.internal", "my`idx"),
+        ("123", "123 orders", "public.123"),
+    ];
+
+    for owner in roster.engines() {
+        let id = owner.id();
+        let policy = owner.plan_policy();
+        let grammar = policy.grammar();
+        let keep_schema = policy.plan.plan_ident_keep_parts >= 2;
+        let op = policy.plan.plan_operators[0];
+
+        for &(schema_raw, rel_raw, idx_raw) in hostile_cases {
+            let alias_raw = "a; CANARY_NAMES_ALIAS";
+            let hint_eq_raw = "bad; CANARY_HINT_EQ";
+            let hint_ineq_raw = "bad; CANARY_HINT_INEQ";
+            let hint_inc_raw = "bad; CANARY_HINT_INC";
+
+            let plan = PortablePlan {
+                engine: id.clone(),
+                kind: PlanKind::Estimated,
+                statement: None,
+                total_cost: 10.0,
+                root: PlanNode {
+                    id: 1,
+                    names: PlanNodeNames {
+                        relation: Some(PlanRelationName {
+                            catalog: Some(SqlIdent::new("CANARY_CATALOG").unwrap()),
+                            schema: Some(SqlIdent::new(schema_raw).unwrap()),
+                            relation: SqlIdent::new(rel_raw).unwrap(),
+                        }),
+                        index: Some(SqlIdent::new(idx_raw).unwrap()),
+                        alias: Some(SqlIdent::new(alias_raw).unwrap()),
+                        partition_parent: Some(PlanRelationName {
+                            catalog: Some(SqlIdent::new("CANARY_PARENT_CAT").unwrap()),
+                            schema: Some(SqlIdent::new(schema_raw).unwrap()),
+                            relation: SqlIdent::new("parent WHERE s = 'CANARY_PARENT'").unwrap(),
+                        }),
+                    },
+                    op: op.into(),
+                    kind: NodeKind::Seek,
+                    detail: None,
+                    object: Some(rel_raw.into()),
+                    index: Some(idx_raw.into()),
+                    seek_predicate: None,
+                    predicate: None,
+                    est_rows: 10.0,
+                    est_executions: 1.0,
+                    act_rows: None,
+                    act_executions: None,
+                    rows_read: None,
+                    table_rows: None,
+                    subtree_cost: 10.0,
+                    self_cost: 10.0,
+                    act_time_ms: None,
+                    runtime: None,
+                    warnings: vec![],
+                    props: Default::default(),
+                    facts: PlanNodeFacts::default(),
+                    children: vec![],
+                },
+                warnings: vec![],
+                index_hints: vec![PlanIndexHint {
+                    target: Some(PlanRelationName {
+                        catalog: Some(SqlIdent::new("CANARY_HINT_CAT").unwrap()),
+                        schema: Some(SqlIdent::new(schema_raw).unwrap()),
+                        relation: SqlIdent::new(rel_raw).unwrap(),
+                    }),
+                    equality: vec![SqlIdent::new("good_eq").unwrap(), SqlIdent::new(hint_eq_raw).unwrap()],
+                    inequality: vec![SqlIdent::new(hint_ineq_raw).unwrap()],
+                    include: vec![SqlIdent::new(hint_inc_raw).unwrap()],
+                    impact_pct: 50.0,
+                }],
+                props: Default::default(),
+                facts: PlanFacts {
+                    changed_columns: vec![PlanChangedColumn {
+                        schema: Some(SqlIdent::new(schema_raw).unwrap()),
+                        table: SqlIdent::new(rel_raw).unwrap(),
+                        column: SqlIdent::new(idx_raw).unwrap(),
+                        data_type: "varchar(200)".into(),
+                    }],
+                    ..Default::default()
+                },
+                raw: None,
+                insights: None,
+                view: None,
+            };
+
+            let redacted = culprit_plans::redact::redact_portable_plan(&plan, policy, None);
+            let again = culprit_plans::redact::redact_portable_plan(&redacted, policy, None);
+            assert_eq!(
+                serde_json::to_string(&again).unwrap(),
+                serde_json::to_string(&redacted).unwrap(),
+                "{id:?} Class-1 redaction not idempotent"
+            );
+
+            // Structural DB cutting & single-component survival.
+            let rel = redacted.root.names.relation.as_ref().expect("Class-1 relation must survive");
+            assert!(rel.catalog.is_none(), "{id:?} must drop catalog");
+            if keep_schema {
+                assert_eq!(rel.schema.as_ref().map(SqlIdent::as_str), Some(schema_raw));
+            } else {
+                assert!(rel.schema.is_none(), "{id:?} must drop schema when ident_keep_parts == 1");
+            }
+            assert_eq!(rel.relation.as_str(), rel_raw);
+            assert_eq!(redacted.root.names.index.as_ref().map(SqlIdent::as_str), Some(idx_raw));
+            assert_eq!(redacted.root.names.alias.as_ref().map(SqlIdent::as_str), Some(alias_raw));
+            let wire = serde_json::to_string(&redacted).unwrap();
+            assert!(!wire.contains("CANARY_CATALOG") && !wire.contains("CANARY_PARENT_CAT") && !wire.contains("CANARY_HINT_CAT"));
+
+            let q_rel = grammar.quote_strict(rel_raw);
+            let q_idx = grammar.quote_strict(idx_raw);
+            let q_eq = grammar.quote_strict(hint_eq_raw);
+            let q_ineq = grammar.quote_strict(hint_ineq_raw);
+            let q_inc = grammar.quote_strict(hint_inc_raw);
+            let q_rel_full = if keep_schema {
+                format!("{}.{q_rel}", grammar.quote_strict(schema_raw))
+            } else {
+                q_rel.clone()
+            };
+
+            // 1. Plan tree text rendering (`format_plan_tree_in`).
+            let input = culprit_plans::insights::PlanInput::for_policy(&redacted, policy);
+            let tree = culprit_plans::export::format_plan_tree_in(input);
+            assert!(tree.contains(&q_rel_full), "{id:?} tree must quote relation {q_rel_full:?}: {tree}");
+            assert!(tree.contains(&q_idx), "{id:?} tree must quote index {q_idx:?}: {tree}");
+            let tree_stripped = tree.replace(&q_rel_full, "").replace(&q_idx, "");
+            assert!(!tree_stripped.contains(rel_raw), "{id:?} tree rendered bare relation {rel_raw:?}: {tree}");
+            assert!(!tree_stripped.contains(idx_raw), "{id:?} tree rendered bare index {idx_raw:?}: {tree}");
+
+            // 2. Markdown rendering (`plan_markdown_in` with redact: true).
+            let md = culprit_plans::export::plan_markdown_in(
+                culprit_plans::insights::PlanInput::for_policy(&plan, policy),
+                "Plan",
+                &ExportOptions { redact: true, notes: vec![] },
+                "2026-12-07T00:00:00Z",
+            );
+            let md_cell_rel = culprit_plans::export::markdown::cell(&q_rel);
+            let md_cell_idx = culprit_plans::export::markdown::cell(&q_idx);
+            assert!(md.contains(&md_cell_rel), "{id:?} markdown must quote table {md_cell_rel:?}: {md}");
+            assert!(md.contains(&md_cell_idx), "{id:?} markdown must quote index {md_cell_idx:?}: {md}");
+            assert!(md.contains(&q_rel_full), "{id:?} markdown hint must quote target {q_rel_full:?}: {md}");
+            assert!(md.contains(&q_eq), "{id:?} markdown hint must quote eq {q_eq:?}: {md}");
+            assert!(md.contains(&q_ineq), "{id:?} markdown hint must quote ineq {q_ineq:?}: {md}");
+            assert!(md.contains(&q_inc), "{id:?} markdown hint must quote inc {q_inc:?}: {md}");
+            let md_stripped = md
+                .replace(&md_cell_rel, "")
+                .replace(&md_cell_idx, "")
+                .replace(&q_rel_full, "")
+                .replace(&q_rel, "")
+                .replace(&q_idx, "")
+                .replace(&q_eq, "")
+                .replace(&q_ineq, "")
+                .replace(&q_inc, "");
+            assert!(!md_stripped.contains(rel_raw), "{id:?} markdown leaked bare relation {rel_raw:?}: {md}");
+            assert!(!md_stripped.contains(idx_raw), "{id:?} markdown leaked bare index {idx_raw:?}: {md}");
+            assert!(!md_stripped.contains(hint_eq_raw), "{id:?} markdown leaked bare hint eq: {md}");
+
+            // 3. HTML + embedded SVG rendering (`plan_html_in` with redact: true).
+            let html = culprit_plans::export::plan_html_in(
+                culprit_plans::insights::PlanInput::for_policy(&plan, policy),
+                "Plan",
+                &ExportOptions { redact: true, notes: vec![] },
+                "2026-12-07T00:00:00Z",
+            );
+            let html_rel = culprit_plans::export::svg::escape(&q_rel);
+            let html_idx = culprit_plans::export::svg::escape(&q_idx);
+            assert!(html.contains(&html_rel), "{id:?} html must quote relation {html_rel:?}");
+            assert!(html.contains(&html_idx), "{id:?} html must quote index {html_idx:?}");
+            let html_stripped = html.replace(&html_rel, "").replace(&html_idx, "");
+            let raw_html_rel = culprit_plans::export::svg::escape(rel_raw);
+            let raw_html_idx = culprit_plans::export::svg::escape(idx_raw);
+            assert!(!html_stripped.contains(&raw_html_rel), "{id:?} html rendered bare relation {rel_raw:?}");
+            assert!(!html_stripped.contains(&raw_html_idx), "{id:?} html rendered bare index {idx_raw:?}");
+
+            // 4. Plan diff / comparison rendering (`export_diff_in` with redact: true).
+            let mut plan_b = plan.clone();
+            plan_b.root.kind = NodeKind::Scan;
+            plan_b.root.names.index = None;
+            plan_b.root.index = None;
+            plan_b.total_cost = 100.0;
+            plan_b.root.subtree_cost = 100.0;
+            plan_b.root.self_cost = 100.0;
+            let wire_a = crate::Plan::from_parts(plan, None).unwrap();
+            let wire_b = crate::Plan::from_parts(plan_b, None).unwrap();
+            let diff_md = culprit_plans::export_diff_in(
+                (&wire_a, "Before"),
+                (&wire_b, "After"),
+                culprit_plans::CompareCatalogs::default(),
+                ExportFormat::Markdown,
+                &ExportOptions { redact: true, notes: vec![] },
+                "2026-12-07T00:00:00Z",
+                scope,
+            )
+            .unwrap()
+            .contents;
+            assert!(
+                diff_md.contains(&q_rel) || diff_md.contains(&md_cell_rel),
+                "{id:?} diff markdown must quote relation {q_rel:?}: {diff_md}"
+            );
+            assert!(
+                diff_md.contains(&q_idx) || diff_md.contains(&md_cell_idx),
+                "{id:?} diff markdown must quote index {q_idx:?}: {diff_md}"
+            );
+            let diff_stripped =
+                diff_md.replace(&md_cell_rel, "").replace(&md_cell_idx, "").replace(&q_rel, "").replace(&q_idx, "");
+            assert!(!diff_stripped.contains(rel_raw), "{id:?} diff markdown rendered bare relation: {diff_md}");
+            assert!(!diff_stripped.contains(idx_raw), "{id:?} diff markdown rendered bare index: {diff_md}");
+        }
+    }
+}
+
+#[test]
+fn round44b_h1_text_plan_decoders_apply_class2_before_building_sql_ident() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let scope = crate::analysis::plan_presentation::scope(&roster);
+
+    let bad_index_tokens: &[&str] = &[
+        "123",
+        "987654321",
+        "1_234",
+        "14_000",
+        "14_",
+        "1.5",
+        "1.5foo",
+        "1e-3",
+        "1e+3foo",
+        "123 orders",
+        "14 sensor_readings_pkey",
+        "14_sensor orders",
+        "public.123",
+        "public.1_234",
+        "ix; CANARY",
+    ];
+
+    let parse_with = |raw: &str, id: &crate::EngineId| {
+        culprit_plans::read_plan_in(raw, culprit_plans::PlanSource::Hint(id), true, scope, |_, _| {}).unwrap()
+    };
+
+    // 1. PostgreSQL text decoder.
+    for bad in bad_index_tokens {
+        let raw = format!("Index Scan using {bad} on orders  (cost=0.00..1.00 rows=1 width=4)");
+        let parsed = parse_with(&raw, &crate::engine_ids::POSTGRES);
+        let root = &parsed.portable().root;
+        assert!(root.index.is_none(), "PG text decoder must reject index {bad:?}, got {:?}", root.index);
+        assert!(root.names.index.is_none(), "PG text decoder must reject names.index {bad:?}, got {:?}", root.names.index);
+
+        let bmp = format!("Bitmap Index Scan on {bad}  (cost=0.00..1.00 rows=1 width=4)");
+        let parsed_bmp = parse_with(&bmp, &crate::engine_ids::POSTGRES);
+        let root_bmp = &parsed_bmp.portable().root;
+        assert!(root_bmp.index.is_none(), "PG Bitmap Index Scan must reject {bad:?}");
+        assert!(root_bmp.names.index.is_none(), "PG Bitmap Index Scan names.index must reject {bad:?}");
+    }
+    for pg_bad_rel in [
+        "Seq Scan on orders WHERE x = 'CANARY'  (cost=0.00..1.00 rows=1 width=4)",
+        "Seq Scan on orders;CANARY  (cost=0.00..1.00 rows=1 width=4)",
+        "Seq Scan on \"orders\u{202E}CANARY\"  (cost=0.00..1.00 rows=1 width=4)",
+    ] {
+        let parsed = parse_with(pg_bad_rel, &crate::engine_ids::POSTGRES);
+        let root = &parsed.portable().root;
+        assert!(root.object.is_none(), "PG text decoder leaked object on {pg_bad_rel:?}: {:?}", root.object);
+        assert!(root.names.relation.is_none(), "PG text decoder leaked relation on {pg_bad_rel:?}: {:?}", root.names.relation);
+        assert!(root.names.alias.is_none(), "PG text decoder leaked alias on {pg_bad_rel:?}: {:?}", root.names.alias);
+    }
+    // Detail lines cannot smuggle header-only name keys (`Index Name`, `Relation Name`).
+    let pg_detail_smuggle = "Seq Scan on orders  (cost=0.00..1.00 rows=1 width=4)\n  Index Name: 123 orders";
+    let parsed_smuggle = parse_with(pg_detail_smuggle, &crate::engine_ids::POSTGRES);
+    assert!(parsed_smuggle.portable().root.index.is_none());
+    assert!(parsed_smuggle.portable().root.names.index.is_none());
+
+    // Positive control: PG quoted Class-1 identifiers in text plans still decode intact.
+    let pg_quoted = r#"Index Scan using "ix on ""ship""" on "sales.on hold"."orders.using part" "o on hold"  (cost=0.1..1 rows=1 width=4)"#;
+    let parsed_pg_q = parse_with(pg_quoted, &crate::engine_ids::POSTGRES);
+    assert_eq!(
+        parsed_pg_q.portable().root.names.index.as_ref().map(culprit_model::plan::SqlIdent::as_str),
+        Some(r#"ix on "ship""#)
+    );
+
+    // 2. MySQL TREE text decoder.
+    for bad in bad_index_tokens {
+        let raw = format!("-> Index lookup on orders using {bad} (k=1)  (cost=1.0 rows=1)");
+        let parsed = parse_with(&raw, &crate::engine_ids::MYSQL);
+        let root = &parsed.portable().root;
+        assert!(root.index.is_none(), "MySQL TREE decoder must reject index {bad:?}, got {:?}", root.index);
+        assert!(root.names.index.is_none(), "MySQL TREE decoder must reject names.index {bad:?}, got {:?}", root.names.index);
+    }
+    for mysql_bad_rel in [
+        "-> Table scan on orders WHERE x = 'CANARY'  (cost=1.0 rows=1)",
+        "-> Table scan on `orders\u{202E}CANARY`  (cost=1.0 rows=1)",
+    ] {
+        let parsed = parse_with(mysql_bad_rel, &crate::engine_ids::MYSQL);
+        let root = &parsed.portable().root;
+        assert!(root.object.is_none(), "MySQL TREE leaked object on {mysql_bad_rel:?}: {:?}", root.object);
+        assert!(root.names.relation.is_none(), "MySQL TREE leaked relation on {mysql_bad_rel:?}: {:?}", root.names.relation);
+    }
+
+    // 3. SQLite text plan decoder.
+    for bad in bad_index_tokens {
+        let raw = format!("QUERY PLAN\n|--SEARCH orders USING INDEX {bad} (k=?)");
+        let parsed = parse_with(&raw, &crate::engine_ids::SQLITE);
+        let step = &parsed.portable().root.children[0];
+        assert!(step.index.is_none(), "SQLite text decoder must reject index {bad:?}, got {:?}", step.index);
+        assert!(step.names.index.is_none(), "SQLite text decoder must reject names.index {bad:?}, got {:?}", step.names.index);
+    }
+    for sqlite_bad_rel in [
+        "QUERY PLAN\n|--SCAN orders WHERE x = 'CANARY'",
+        "QUERY PLAN\n|--SCAN attached_vault.orders",
+        "QUERY PLAN\n|--SCAN \"orders\u{202E}CANARY\"",
+    ] {
+        let parsed = parse_with(sqlite_bad_rel, &crate::engine_ids::SQLITE);
+        let step = &parsed.portable().root.children[0];
+        assert!(step.object.is_none(), "SQLite text decoder leaked object on {sqlite_bad_rel:?}: {:?}", step.object);
+        assert!(step.names.relation.is_none(), "SQLite text decoder leaked relation on {sqlite_bad_rel:?}: {:?}", step.names.relation);
+    }
+}
+
+#[test]
+fn round44b_h2_subplan_sentinel_is_linear_on_adversarial_collision_chain() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let pg = roster.require(&crate::engine_ids::POSTGRES).unwrap().plan_policy().grammar();
+
+    // 1. Exact FNV-1a-32 preimage hashing to 0x0000_0000 with 4096 sequential sentinel collisions.
+    //    The old retry loop performs 4097 full-text scans; a linear one-pass algorithm does 1.
+    let mut crafted: String = (0..4096u32).map(|n| format!("__culprit_sp_{n:08x}_")).collect();
+    crafted.push_str(" (SubPlan 1) AND x = 42 /*ax1qbd1*/");
+    let (sentinel, scans) = culprit_model::plan::find_subplan_sentinel_with_stats(&crafted);
+    assert_eq!(scans, 1, "sentinel selection must complete in 1 linear scan, got {scans}");
+    assert!(!crafted.contains(&sentinel), "chosen sentinel {sentinel:?} appears in input");
+
+    let redacted = culprit_model::plan::redact_plan_expression_for_grammar(&crafted, pg);
+    assert!(redacted.contains("(SubPlan 1)"), "SubPlan 1 must survive: tail={:?}", &redacted[redacted.len().saturating_sub(80)..]);
+    assert!(!redacted.contains("42") && !redacted.contains("ax1qbd1"), "expression values must mask");
+    assert_eq!(culprit_model::plan::redact_plan_expression_for_grammar(&redacted, pg), redacted);
+
+    // 2. 21-byte overlapped chain where trailing `_` of slot N is leading `_` of slot N+1.
+    let mut overlapped = String::from("_");
+    for n in 0..256u32 {
+        overlapped.push_str(&format!("_culprit_sp_{n:08x}_"));
+    }
+    let (sentinel_ov, scans_ov) = culprit_model::plan::find_subplan_sentinel_with_stats(&overlapped);
+    assert_eq!(scans_ov, 1, "overlapped chain must complete in 1 scan, got {scans_ov}");
+    assert!(!overlapped.contains(&sentinel_ov), "chosen sentinel {sentinel_ov:?} appears in overlapped chain");
+
+    // 3. Prefix self-overlap (`__culprit_sp___culprit_sp_00000000_`) must not skip slot 0.
+    let prefix_overlap = "__culprit_sp___culprit_sp_00000000_ (SubPlan 1)";
+    let (sentinel_po, scans_po) = culprit_model::plan::find_subplan_sentinel_with_stats(prefix_overlap);
+    assert_eq!(scans_po, 1, "prefix-overlap input must complete in 1 scan, got {scans_po}");
+    assert!(!prefix_overlap.contains(&sentinel_po), "chosen sentinel {sentinel_po:?} appears in prefix-overlap input");
+}
