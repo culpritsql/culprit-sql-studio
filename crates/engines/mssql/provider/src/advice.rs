@@ -99,6 +99,8 @@ pub(crate) async fn query_families<R: NativeRead>(
     window_minutes: u32,
     query_store: Option<&mut crate::query_store::Reader<R>>,
 ) -> culprit_model::Result<QueryFamilies> {
+    let window_minutes =
+        culprit_model::snapshot_options::SnapshotOptions::default().with_window_minutes(window_minutes)?.window_minutes;
     let mut families: Vec<QueryFamily> = Vec::new();
     // Families whose heaviest member reads the catalog (a monitoring tool's): no application literals to fix.
     let mut monitoring: HashSet<String> = HashSet::new();
@@ -107,7 +109,7 @@ pub(crate) async fn query_families<R: NativeRead>(
         let rows = reader
             .read(
                 &crate::query_store::families::sql(),
-                vec![crate::read::Parameter::Integer(i64::from(window_minutes.max(1)))],
+                vec![crate::read::Parameter::Integer(i64::from(window_minutes))],
                 75,
             )
             .await?;

@@ -79,8 +79,9 @@ pub struct Window {
 }
 impl Window {
     pub fn ending(end: DateTime<Utc>, minutes: u32) -> Result<Self> {
-        let start =
-            end.checked_sub_signed(TimeDelta::minutes(i64::from(minutes.max(1)))).ok_or_else(invalid_response)?;
+        let minutes =
+            culprit_model::snapshot_options::SnapshotOptions::default().with_window_minutes(minutes)?.window_minutes;
+        let start = end.checked_sub_signed(TimeDelta::minutes(i64::from(minutes))).ok_or_else(invalid_response)?;
         Ok(Self { start, end })
     }
 

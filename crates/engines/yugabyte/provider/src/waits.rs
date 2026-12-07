@@ -10,16 +10,31 @@ use tokio::time::{Instant, sleep_until};
 
 pub(crate) use culprit_yugabyte_knowledge::activity::wait_category as category;
 
+const MIN_SAMPLE_SECONDS: u32 = 1;
+const MAX_SAMPLE_SECONDS: u32 = 60;
+
+fn validated_sample_seconds(requested: u32) -> Result<u32> {
+    let label = format!("{requested}s");
+    if requested < MIN_SAMPLE_SECONDS {
+        return Err(culprit_model::Error::invalid(t!("model.window_input.empty", text = &label)));
+    }
+    if requested > MAX_SAMPLE_SECONDS {
+        return Err(culprit_model::Error::invalid(t!("model.window_input.too_long", text = &label)));
+    }
+    Ok(requested)
+}
+
 pub(crate) async fn sample(connector: &Connector, requested: u32) -> Result<WaitSample> {
-    let mut session = crate::read::application(connector.clone(), Duration::from_secs(requested.clamp(1, 60).into()));
-    let result = observe(&mut session, requested).await;
+    let seconds = validated_sample_seconds(requested)?;
+    let mut session = crate::read::application(connector.clone(), Duration::from_secs(seconds.into()));
+    let result = observe(&mut session, seconds).await;
     session.finish(result).await
 }
 async fn observe(session: &mut ReadSession, requested: u32) -> Result<WaitSample> {
+    let seconds = validated_sample_seconds(requested)?;
     let p = probe::read_from(session).await?;
     let inventory =
         if p.global { Some(Ok::<_, culprit_model::Error>(global::nodes_from(session).await?)) } else { None };
-    let seconds = requested.clamp(1, 60);
     let started = Instant::now();
     let notices = session.notices();
     let mut counts = BTreeMap::<(String, String), f64>::new();

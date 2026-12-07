@@ -83,7 +83,7 @@ async fn read_history(
 ) -> Result<AshReading> {
     let end = culprit_model::format::epoch_seconds(&probe.now)
         .ok_or_else(|| Error::invalid(culprit_model::message!("provider.yugabyte.error.invalid_ash_time")))?;
-    let minutes = options.window_in_minutes().min(culprit_model::window::MAX_WINDOW_MINUTES);
+    let minutes = options.clone().with_window_minutes(options.window_minutes)?.window_minutes;
     let start = end - f64::from(minutes) * 60.0;
     let before = session.notices();
     let inventory =
