@@ -87,11 +87,16 @@ impl NativeBlockingOwnerContext {
             })
     }
     pub fn matches_row<Row: ActivityFrameEntry>(&self, row: &Row, index: &super::ActivityIndex<'_, Row>) -> bool {
-        self.is_valid()
-            && self.actor.as_ref() == Some(row.activity_key())
-            && self.statement.is_some()
-            && self.statement.as_ref() == row.current_statement_identity()
-            && index.has_session_generation_authority(&row.activity_key().session)
+        if !self.is_valid() || self.statement.is_none() {
+            return false;
+        }
+        let Some(indexed) = index.by_key().get(row.activity_key()).copied() else {
+            return false;
+        };
+        std::ptr::eq(indexed, row)
+            && self.actor.as_ref() == Some(indexed.activity_key())
+            && self.statement.as_ref() == indexed.current_statement_identity()
+            && index.has_session_generation_authority(&indexed.activity_key().session)
     }
     pub fn has_single_current_request(&self) -> bool {
         self.complete_request_population
