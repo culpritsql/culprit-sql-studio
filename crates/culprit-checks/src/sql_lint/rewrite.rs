@@ -9,12 +9,52 @@ use culprit_model::Profile;
 use culprit_model::dialect::{GrammarProfile, HashLineComment};
 use culprit_model::sql::block_comment_end;
 use culprit_model::sql::lexer::{LexError, is_word_start, lex_with_spans};
+use culprit_model::sql::scanner::{RawSpan, ScanOptions, scan_spanned};
 
 use super::lex::StatementSpan;
-use super::{MAX_LINT_SQL_BYTES, SqlLintContribution, SqlLintRefusal};
+use super::{MAX_LINT_SQL_BYTES, MAX_LINT_STATEMENTS, SqlLintContribution, SqlLintRefusal};
 
 pub fn confirmed_statement_spans(sql: &str, grammar: &GrammarProfile) -> Vec<Range<usize>> {
     try_confirmed_statement_spans(sql, grammar).unwrap_or_default()
+}
+
+/// Fail closed when the canonical scanner in `culprit-model` sees an unclosed delimiter or
+/// diverging token spans across the engine's modeled quoting and backslash modes.
+fn canonical_scanner_is_unambiguous(sql: &str, grammar: &GrammarProfile) -> bool {
+    let compare_modes = grammar.modes.len() > 1;
+    let mut baseline: Option<Vec<(usize, usize)>> = None;
+    for &mode in grammar.modes {
+        let mut bounds = Vec::new();
+        let mut unclosed = false;
+        scan_spanned(sql, ScanOptions::for_redact_mode(grammar, mode), |start, end, span| {
+            let is_unclosed = matches!(
+                span,
+                RawSpan::BlockComment { closed: false, .. }
+                    | RawSpan::StringLiteral { closed: false, .. }
+                    | RawSpan::QuotedIdentifier { closed: false, .. }
+                    | RawSpan::DollarString { closed: false, .. }
+            );
+            if is_unclosed {
+                unclosed = true;
+                return false;
+            }
+            if compare_modes {
+                bounds.push((start, end));
+            }
+            true
+        });
+        if unclosed {
+            return false;
+        }
+        if compare_modes {
+            match &baseline {
+                None => baseline = Some(bounds),
+                Some(expected) if *expected != bounds => return false,
+                Some(_) => {}
+            }
+        }
+    }
+    true
 }
 
 pub fn try_confirmed_statement_spans(
@@ -28,6 +68,9 @@ pub fn try_confirmed_statement_spans(
     if sql.match_indices('\r').any(|(offset, _)| sql.as_bytes().get(offset + 1) != Some(&b'\n')) {
         return Ok(Vec::new());
     }
+    if !canonical_scanner_is_unambiguous(sql, grammar) {
+        return Ok(Vec::new());
+    }
     let check_unrecognized_hash = grammar.hash_line_comment == HashLineComment::SpaceOrBang;
     let bytes = sql.as_bytes();
     let mut readings = Vec::with_capacity(grammar.modes.len());
@@ -35,14 +78,22 @@ pub fn try_confirmed_statement_spans(
 
     for &mode in grammar.modes {
         let mut spans = Vec::new();
+        let mut too_many = false;
         let mut start = None;
         let mut end = 0;
         let mut mode_hash: Option<usize> = None;
         let mut stmt_hash: Option<usize> = None;
         let result = lex_with_spans(sql, grammar, mode, &mut Vec::new(), &mut |_| {}, &mut |_| {}, &mut |token| {
+            if too_many {
+                return;
+            }
             let first = bytes[token.start];
             if first == b';' {
                 if let Some(s) = start.take() {
+                    if spans.len() >= MAX_LINT_STATEMENTS {
+                        too_many = true;
+                        return;
+                    }
                     spans.push(s..token.end);
                     if let Some(h) = stmt_hash.take() {
                         mode_hash = Some(mode_hash.map_or(h, |prev| prev.min(h)));
@@ -62,9 +113,16 @@ pub fn try_confirmed_statement_spans(
                 }
             }
         });
-        if result.is_ok()
-            && let Some(s) = start
-        {
+        if too_many {
+            return Err(SqlLintRefusal::TooManyStatements { max_statements: MAX_LINT_STATEMENTS });
+        }
+        if result.is_err() {
+            return Ok(Vec::new());
+        }
+        if let Some(s) = start {
+            if spans.len() >= MAX_LINT_STATEMENTS {
+                return Err(SqlLintRefusal::TooManyStatements { max_statements: MAX_LINT_STATEMENTS });
+            }
             spans.push(s..end);
             if let Some(h) = stmt_hash.take() {
                 mode_hash = Some(mode_hash.map_or(h, |prev| prev.min(h)));

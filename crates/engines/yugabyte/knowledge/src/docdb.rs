@@ -184,18 +184,24 @@ pub enum StatementEpochSource<'a> {
 }
 
 pub fn statement_epochs_sql(source: StatementEpochSource<'_>) -> String {
-    let dialect = culprit_yugabyte_portable::PROFILE.dialect();
+    let profile = &culprit_yugabyte_portable::PROFILE;
     match source {
         StatementEpochSource::Global { schema, relation } => format!(
             "SELECT {} AS reset,server_uuid::text AS node FROM {}",
             iso("stats_reset"),
-            dialect.qualified(&[schema, relation])
+            crate::family::QuotedRelation::qualified(profile, schema, relation)
         ),
         StatementEpochSource::Local { info_schema } => {
             let (reset, relation) = info_schema.map_or_else(
                 || ("NULL::text".into(), String::new()),
                 |schema| {
-                    (iso("stats_reset"), format!(" FROM {}", dialect.qualified(&[schema, "pg_stat_statements_info"])))
+                    (
+                        iso("stats_reset"),
+                        format!(
+                            " FROM {}",
+                            crate::family::QuotedRelation::qualified(profile, schema, "pg_stat_statements_info")
+                        ),
+                    )
                 },
             );
             format!(

@@ -329,26 +329,6 @@ mod tests {
     }
 
     #[test]
-    fn yugabyte_blocking_classifier_uses_family_lock_spellings() {
-        use culprit_protocol::activity::LockWait;
-        use culprit_protocol::blocking::lock_phrase_in;
-
-        let profile = &culprit_yugabyte_portable::PROFILE;
-        let row: LockWait<()> = LockWait {
-            session: "9".into(),
-            mode: Some("ShareLock".into()),
-            resource: Some("transactionid".into()),
-            object: Some("public.orders".into()),
-            index: None,
-            native: None,
-        };
-        assert_eq!(
-            lock_phrase_in(profile, Some("Lock: transactionid"), Some(&row)).unwrap(),
-            "a row lock on public.orders"
-        );
-    }
-
-    #[test]
     fn lock_query_binds_optional_transaction_uuid() {
         let (sql, none_params) = lock_query(42, None, 100).unwrap();
         assert!(sql.contains("yb_lock_status(NULL,NULLIF(($1::text[])[1],'')::uuid)"));

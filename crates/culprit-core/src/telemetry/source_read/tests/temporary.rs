@@ -367,7 +367,7 @@ fn recorded_session_refusals_withdraw_only_their_exact_generation_and_keep_alloc
         let mut second = task(1);
         let request = second.request.as_mut().unwrap();
         if different_generation {
-            request.key.session.generation = "different-native-login".into();
+            request.key.session.generation = "2020-01-01T07:05:00.1533333".into();
         }
         if recorded_refusal {
             request.session_context = Some(Box::new(ActivitySessionContext {

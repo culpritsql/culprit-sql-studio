@@ -4,7 +4,7 @@
 //! MySQL `ANSI_QUOTES` mode agree with statement safety and fingerprinting.
 
 use super::scanner::{
-    RawSpan, ScanOptions, archive_dollar_quote_end, has_apparent_inner_block_opener, is_guid, scan_spanned,
+    ProseSpan, RawSpan, ScanOptions, has_apparent_inner_block_opener, scan_prose, scan_spanned,
     skip_quoted_closed_bytes,
 };
 use crate::dialect::{Backslash, DoubleQuote, GrammarProfile, LineCommentKind, SqlMode};
@@ -15,8 +15,70 @@ pub const MAX_REDACT_INPUT_BYTES: usize = crate::plan::MAX_PLAN_BYTES;
 /// Maximum integer size/precision kept inside a typed `SIZED_TYPES` specification (`nvarchar(4000)`, `decimal(12,2)`).
 const MAX_SIZED_TYPE_ARG: u32 = 65_535;
 
+/// Maximum integer argument kept for numeric hints inside an `OPTION (...)` clause (`MAXDOP 1`, `FAST 10`).
+const MAX_HINT_NUMBER: u32 = 65_535;
+
 /// Query hints whose number tunes the plan inside `OPTION (...)`, not data.
 const HINTS_WITH_A_NUMBER: &[&str] = &["MAXDOP", "FAST", "MAXRECURSION", "QUERYTRACEON"];
+
+/// Structural optimizer hints allowed inside `/*+ ... */` comments; all value-bearing or unknown hints fail closed.
+const SAFE_OPTIMIZER_HINTS: &[&str] = &[
+    "BKA",
+    "NO_BKA",
+    "BNL",
+    "NO_BNL",
+    "DERIVED_CONDITION_PUSHDOWN",
+    "NO_DERIVED_CONDITION_PUSHDOWN",
+    "GROUP_INDEX",
+    "NO_GROUP_INDEX",
+    "HASH_JOIN",
+    "NO_HASH_JOIN",
+    "ICP",
+    "NO_ICP",
+    "INDEX",
+    "NO_INDEX",
+    "INDEX_MERGE",
+    "NO_INDEX_MERGE",
+    "JOIN_FIXED_ORDER",
+    "JOIN_ORDER",
+    "JOIN_PREFIX",
+    "JOIN_SUFFIX",
+    "MAX_EXECUTION_TIME",
+    "MERGE",
+    "NO_MERGE",
+    "MRR",
+    "NO_MRR",
+    "NO_RANGE_OPTIMIZATION",
+    "ORDER_INDEX",
+    "NO_ORDER_INDEX",
+    "QB_NAME",
+    "SEMIJOIN",
+    "NO_SEMIJOIN",
+    "SKIP_SCAN",
+    "NO_SKIP_SCAN",
+    "SUBQUERY",
+    "SeqScan",
+    "TidScan",
+    "IndexScan",
+    "IndexOnlyScan",
+    "BitmapScan",
+    "NoSeqScan",
+    "NoTidScan",
+    "NoIndexScan",
+    "NoIndexOnlyScan",
+    "NoBitmapScan",
+    "NestLoop",
+    "HashJoin",
+    "MergeJoin",
+    "NoNestLoop",
+    "NoHashJoin",
+    "NoMergeJoin",
+    "Leading",
+    "Memoize",
+    "NoMemoize",
+    "Rows",
+    "Parallel",
+];
 
 /// Sized type names that also exist as scalar SQL functions and therefore only keep sizes in explicit type positions.
 const FUNCTION_COLLIDING_SIZED_TYPES: &[&str] = &["char", "time", "timestamp", "interval", "float", "binary", "bit"];
@@ -42,10 +104,8 @@ pub const SIZED_TYPES: &[&str] = &[
     "interval",
 ];
 
-pub(crate) fn double_quote_for(grammar: &GrammarProfile, ansi_quotes: bool) -> DoubleQuote {
-    if grammar.ansi_quotes_sql_mode && ansi_quotes {
-        DoubleQuote::Identifier
-    } else if grammar.modes.iter().any(|mode| mode.double_quote == DoubleQuote::String) {
+pub(crate) fn double_quote_for(grammar: &GrammarProfile, _ansi_quotes: bool) -> DoubleQuote {
+    if grammar.modes.iter().any(|mode| mode.double_quote == DoubleQuote::String) {
         DoubleQuote::String
     } else {
         grammar.default_double_quote
@@ -86,85 +146,66 @@ fn redact_prose_spans(text: &str, grammar: &GrammarProfile, ansi_quotes: bool, w
         return "…".into();
     }
     let dq = double_quote_for(grammar, ansi_quotes);
-    let bytes = text.as_bytes();
-    let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
     let mut out = String::with_capacity(text.len());
-    let mut i = 0usize;
-    while i < bytes.len() {
-        let ch = text[i..].chars().next().unwrap_or('\0');
-        let prev = text[..i].chars().next_back();
-        if ch == '`' {
-            out.push('`');
-            match redact_code_span(&text[i + 1..], grammar, dq) {
+    let mut withheld = false;
+    scan_prose(text, grammar, dq, |_start, end, span| match span {
+        ProseSpan::Plain(chunk) => {
+            out.push_str(chunk);
+            Some(end)
+        }
+        ProseSpan::CodeFence { fence, content_start } => {
+            out.push_str(fence);
+            match redact_code_span(&text[content_start..], fence.len(), grammar, dq) {
                 CodeSpanResult::Closed { text: span_text, consumed_until_backtick } => {
                     out.push_str(&collapse_parameters(span_text));
-                    out.push('`');
-                    i += 1 + consumed_until_backtick + 1;
-                    continue;
+                    out.push_str(fence);
+                    Some(content_start + consumed_until_backtick + fence.len())
                 }
                 CodeSpanResult::FailClosedToEof(span_text) => {
                     out.push_str(&span_text);
-                    return out;
+                    None
                 }
             }
         }
-        if !ch.is_ascii()
-            && let Some((_, len, _)) = grammar.unicode_quote(&text[i..])
-        {
+        ProseSpan::UnicodeQuote => {
             if withhold_outer_literal {
-                return "…".into();
+                withheld = true;
+                return None;
             }
             out.push('…');
-            i += len;
-            continue;
+            Some(end)
         }
-        if withhold_outer_literal && dq == DoubleQuote::String && ch == '"' {
-            return "…".into();
-        }
-        if ch == '\'' {
-            let prev2 = prev.and_then(|p| text[..i - p.len_utf8()].chars().next_back());
-            let prefix = prev.is_some_and(|p| matches!(p.to_ascii_uppercase(), 'N' | 'E' | 'X' | 'B')) && !word(prev2);
-            if !word(prev) || prefix {
-                if withhold_outer_literal {
-                    return "…".into();
+        ProseSpan::OuterString { quote, is_e_quote, quote_start } => {
+            if withhold_outer_literal {
+                withheld = true;
+                return None;
+            }
+            let placeholder = if quote == '"' { "\"?\"" } else { "'?'" };
+            match scan_outer_quote(text, quote, quote_start, is_e_quote, grammar, dq) {
+                Some(literal_end) => {
+                    out.push_str(placeholder);
+                    Some(literal_end)
                 }
-                let is_e_quote =
-                    grammar.e_prefixed_string_escapes && prefix && prev.is_some_and(|p| p.eq_ignore_ascii_case(&'E'));
-                match scan_outer_single_quote(text, i, is_e_quote, grammar, dq) {
-                    Some(end) => {
-                        out.push_str("'?'");
-                        i = end;
-                        continue;
-                    }
-                    None => {
-                        out.push_str("'?'");
-                        return out;
-                    }
+                None => {
+                    out.push_str(placeholder);
+                    None
                 }
             }
         }
-        if ch == '$'
-            && let Some((len, closed)) = archive_dollar_quote_end(grammar, &text[i..])
-        {
+        ProseSpan::DollarString { closed } => {
             if withhold_outer_literal {
-                return "…".into();
+                withheld = true;
+                return None;
             }
             out.push_str("'?'");
-            if !closed {
-                return out;
-            }
-            i += len;
-            continue;
+            closed.then_some(end)
         }
-        if !word(prev) && is_guid(&text[i..]) {
+        ProseSpan::Guid => {
             out.push('?');
-            i += 36;
-            continue;
+            Some(end)
         }
-        out.push(ch);
-        i += ch.len_utf8();
-    }
-    out
+    });
+    if withheld { "…".into() } else { out }
 }
 
 enum CodeSpanResult {
@@ -172,9 +213,15 @@ enum CodeSpanResult {
     FailClosedToEof(String),
 }
 
-fn redact_code_span(tail: &str, grammar: &GrammarProfile, double_quote: DoubleQuote) -> CodeSpanResult {
+fn redact_code_span(
+    tail: &str,
+    fence_len: usize,
+    grammar: &GrammarProfile,
+    double_quote: DoubleQuote,
+) -> CodeSpanResult {
     let modes = redact_backslash_modes(grammar);
-    let primary = redact_mode(tail, grammar, true, SqlMode { backslash: modes[0].unwrap(), double_quote }, true, false);
+    let primary =
+        redact_mode(tail, grammar, true, SqlMode { backslash: modes[0].unwrap(), double_quote }, fence_len, false);
     let Some(alt_backslash) = modes[1] else {
         return match primary.closed_backtick {
             Some(at) if !primary.unclosed_or_cutoff => {
@@ -183,7 +230,8 @@ fn redact_code_span(tail: &str, grammar: &GrammarProfile, double_quote: DoubleQu
             _ => CodeSpanResult::FailClosedToEof(primary.out),
         };
     };
-    let alternative = redact_mode(tail, grammar, true, SqlMode { backslash: alt_backslash, double_quote }, true, false);
+    let alternative =
+        redact_mode(tail, grammar, true, SqlMode { backslash: alt_backslash, double_quote }, fence_len, false);
     let common = common_piece_prefix(&primary, &alternative);
     let all_pieces_match = common == primary.pieces.len() && common == alternative.pieces.len();
     if all_pieces_match
@@ -205,8 +253,9 @@ fn redact_code_span(tail: &str, grammar: &GrammarProfile, double_quote: DoubleQu
     CodeSpanResult::FailClosedToEof(out)
 }
 
-fn scan_outer_single_quote(
+fn scan_outer_quote(
     text: &str,
+    quote: char,
     quote_pos: usize,
     is_e_quote: bool,
     grammar: &GrammarProfile,
@@ -221,7 +270,7 @@ fn scan_outer_single_quote(
             slice,
             ScanOptions::for_redact_mode(grammar, SqlMode { backslash, double_quote }),
             |_, end, span| match span {
-                RawSpan::StringLiteral { closed: true, .. } => {
+                RawSpan::StringLiteral { quote: q, closed: true, .. } if q == quote => {
                     found = Some(scan_from + end);
                     false
                 }
@@ -287,7 +336,8 @@ fn mask_block_comment(out: &mut String, raw: &str, body: &str, closed: bool, gra
 
 fn redact_hint_body(hint: &str, grammar: &GrammarProfile, mode: SqlMode) -> Option<String> {
     let mut out = String::with_capacity(hint.len());
-    let mut expect_eq_value = false;
+    let mut paren_depth = 0usize;
+    let mut saw_hint_name = false;
     let mut safe = true;
     scan_spanned(
         hint,
@@ -295,27 +345,39 @@ fn redact_hint_body(hint: &str, grammar: &GrammarProfile, mode: SqlMode) -> Opti
         |_, _, span| {
             match span {
                 RawSpan::Whitespace(ws) => out.push_str(ws),
-                RawSpan::Word(word) => {
-                    if expect_eq_value || is_boolean_or_null_word(word) || is_unquoted_hex_hash(word) {
+                RawSpan::Word(word) if paren_depth == 0 => {
+                    if SAFE_OPTIMIZER_HINTS.iter().any(|allowed| allowed.eq_ignore_ascii_case(word)) {
+                        out.push_str(word);
+                        saw_hint_name = true;
+                    } else {
+                        safe = false;
+                        return false;
+                    }
+                }
+                RawSpan::Punct("(") if paren_depth == 0 && saw_hint_name => {
+                    paren_depth = 1;
+                    out.push('(');
+                }
+                RawSpan::Punct(")") if paren_depth == 1 => {
+                    paren_depth = 0;
+                    saw_hint_name = false;
+                    out.push(')');
+                }
+                RawSpan::Word(word) if paren_depth == 1 => {
+                    if is_boolean_or_null_word(word) || is_unquoted_hex_hash(word) {
                         out.push('?');
                     } else {
                         out.push_str(word);
                     }
-                    expect_eq_value = false;
                 }
-                RawSpan::Number(_) | RawSpan::Guid(_) => {
+                RawSpan::Number(_) | RawSpan::Guid(_) if paren_depth == 1 => {
                     out.push('?');
-                    expect_eq_value = false;
                 }
-                RawSpan::Punct("=") => {
-                    out.push('=');
-                    expect_eq_value = true;
+                RawSpan::Marker(marker) if paren_depth == 1 && marker.starts_with('@') => {
+                    out.push_str(marker);
                 }
-                RawSpan::Punct(p) if matches!(p, "(" | ")" | "," | "." | "?" | "@" | ":" | "+" | "-") => {
+                RawSpan::Punct(p) if paren_depth == 1 && matches!(p, "," | ".") => {
                     out.push_str(p);
-                    if p != "." {
-                        expect_eq_value = false;
-                    }
                 }
                 _ => {
                     safe = false;
@@ -325,7 +387,7 @@ fn redact_hint_body(hint: &str, grammar: &GrammarProfile, mode: SqlMode) -> Opti
             true
         },
     );
-    safe.then_some(out)
+    (safe && paren_depth == 0).then_some(out)
 }
 
 fn is_boolean_or_null_word(word: &str) -> bool {
@@ -367,6 +429,7 @@ impl SizedTypeBuffer {
 
 enum ParenKind {
     Normal,
+    Cast,
     OptionClause,
     ConvertFirstArg,
     PragmaArgs,
@@ -457,20 +520,14 @@ fn redact_inner(
         grammar,
         numbers,
         SqlMode { backslash: modes[0].unwrap(), double_quote },
-        false,
+        0,
         preserve_iso_dates,
     );
     let Some(alt_backslash) = modes[1] else {
         return primary.out;
     };
-    let alternative = redact_mode(
-        text,
-        grammar,
-        numbers,
-        SqlMode { backslash: alt_backslash, double_quote },
-        false,
-        preserve_iso_dates,
-    );
+    let alternative =
+        redact_mode(text, grammar, numbers, SqlMode { backslash: alt_backslash, double_quote }, 0, preserve_iso_dates);
     let common = common_piece_prefix(&primary, &alternative);
     if common == primary.pieces.len() && common == alternative.pieces.len() {
         return primary.out;
@@ -488,7 +545,7 @@ fn redact_mode(
     grammar: &GrammarProfile,
     numbers: bool,
     mode: SqlMode,
-    stop_at_backtick: bool,
+    stop_at_backtick_run: usize,
     preserve_iso_dates: bool,
 ) -> RedactedRun {
     let mut out = String::with_capacity(text.len());
@@ -496,6 +553,8 @@ fn redact_mode(
     let mut parens: Vec<ParenKind> = Vec::new();
     let mut last_word = String::new();
     let mut last_word_is_sized_type = false;
+    let mut last_word_can_open_option_clause = false;
+    let mut prev_allows_option_clause = false;
     let mut after_explicit_type_intro = false;
     let mut prev_token_allows_ddl_type = false;
     let mut prev_was_dot = false;
@@ -509,13 +568,15 @@ fn redact_mode(
     let mut unclosed_or_cutoff = false;
     let mut closed_backtick = None;
 
-    let options = if stop_at_backtick {
-        ScanOptions::for_redact_mode(grammar, mode).stop_at_backtick()
+    let options = if stop_at_backtick_run > 0 {
+        ScanOptions::for_redact_mode(grammar, mode).stop_at_backtick_run(stop_at_backtick_run)
     } else {
         ScanOptions::for_redact_mode(grammar, mode)
     };
     scan_spanned(text, options, |start, end, span| {
-        if stop_at_backtick && span == RawSpan::Punct("`") {
+        if stop_at_backtick_run > 0
+            && matches!(span, RawSpan::Punct(p) if p.len() == stop_at_backtick_run && p.bytes().all(|b| b == b'`'))
+        {
             closed_backtick = Some(start);
             return false;
         }
@@ -583,6 +644,8 @@ fn redact_mode(
                     pieces.push((start, end, out_start, out.len()));
                     last_word.clear();
                     last_word_is_sized_type = false;
+                    last_word_can_open_option_clause = false;
+                    prev_allows_option_clause = true;
                     after_explicit_type_intro = false;
                     prev_token_allows_ddl_type = false;
                     prev_was_dot = false;
@@ -600,13 +663,34 @@ fn redact_mode(
         let out_start = out.len();
         let mut keep_going = true;
         match span {
-            RawSpan::Whitespace(ws) => out.push_str(ws),
+            RawSpan::Whitespace(ws) => {
+                if matches!(stmt_lead, StatementLead::Copy { saw_stdin: true, .. })
+                    && parens.is_empty()
+                    && let Some(nl) = ws.find(['\n', '\r'])
+                {
+                    let nl_end = if ws.as_bytes().get(nl) == Some(&b'\r') && ws.as_bytes().get(nl + 1) == Some(&b'\n') {
+                        nl + 2
+                    } else {
+                        nl + 1
+                    };
+                    out.push_str(&ws[..nl_end]);
+                    if !text[start + nl_end..].trim().is_empty() {
+                        out.push('…');
+                    }
+                    unclosed_or_cutoff = true;
+                    keep_going = false;
+                } else {
+                    out.push_str(ws);
+                }
+            }
             RawSpan::LineComment { raw, kind } => mask_line_comment(&mut out, kind, raw),
             RawSpan::OpaqueText(raw) => {
                 debug_assert!(!raw.is_empty());
                 out.push('…');
                 last_word.clear();
                 last_word_is_sized_type = false;
+                last_word_can_open_option_clause = false;
+                prev_allows_option_clause = true;
                 after_explicit_type_intro = false;
                 prev_token_allows_ddl_type = false;
                 prev_was_dot = false;
@@ -629,6 +713,8 @@ fn redact_mode(
                 out.push_str("\"?\"");
                 last_word.clear();
                 last_word_is_sized_type = false;
+                last_word_can_open_option_clause = false;
+                prev_allows_option_clause = true;
                 after_explicit_type_intro = false;
                 prev_token_allows_ddl_type = false;
                 prev_was_dot = false;
@@ -659,6 +745,8 @@ fn redact_mode(
                 }
                 last_word.clear();
                 last_word_is_sized_type = false;
+                last_word_can_open_option_clause = false;
+                prev_allows_option_clause = true;
                 after_explicit_type_intro = false;
                 prev_token_allows_ddl_type = false;
                 prev_was_dot = false;
@@ -675,6 +763,8 @@ fn redact_mode(
                 }
                 last_word.clear();
                 last_word_is_sized_type = false;
+                last_word_can_open_option_clause = false;
+                prev_allows_option_clause = true;
                 after_explicit_type_intro = false;
                 prev_token_allows_ddl_type = stmt_lead == StatementLead::Ddl;
                 prev_was_dot = false;
@@ -688,6 +778,8 @@ fn redact_mode(
                 out.push_str("'?'");
                 last_word.clear();
                 last_word_is_sized_type = false;
+                last_word_can_open_option_clause = false;
+                prev_allows_option_clause = true;
                 after_explicit_type_intro = false;
                 prev_token_allows_ddl_type = false;
                 prev_was_dot = false;
@@ -697,6 +789,8 @@ fn redact_mode(
                 out.push_str(raw);
                 last_word.clear();
                 last_word_is_sized_type = false;
+                last_word_can_open_option_clause = false;
+                prev_allows_option_clause = true;
                 after_explicit_type_intro = raw.starts_with('@');
                 prev_token_allows_ddl_type = false;
                 prev_was_dot = false;
@@ -706,6 +800,8 @@ fn redact_mode(
                 out.push('?');
                 last_word.clear();
                 last_word_is_sized_type = false;
+                last_word_can_open_option_clause = false;
+                prev_allows_option_clause = true;
                 after_explicit_type_intro = false;
                 prev_token_allows_ddl_type = false;
                 prev_was_dot = false;
@@ -715,7 +811,8 @@ fn redact_mode(
                 let in_option = matches!(parens.last(), Some(ParenKind::OptionClause));
                 let hint = in_option
                     && HINTS_WITH_A_NUMBER.iter().any(|h| h.eq_ignore_ascii_case(&last_word))
-                    && raw.bytes().all(|b| b.is_ascii_digit());
+                    && raw.bytes().all(|b| b.is_ascii_digit())
+                    && raw.parse::<u32>().is_ok_and(|n| n <= MAX_HINT_NUMBER);
                 if numbers && !hint {
                     out.push('?');
                 } else {
@@ -723,6 +820,8 @@ fn redact_mode(
                 }
                 last_word.clear();
                 last_word_is_sized_type = false;
+                last_word_can_open_option_clause = false;
+                prev_allows_option_clause = true;
                 after_explicit_type_intro = false;
                 prev_token_allows_ddl_type = false;
                 prev_was_dot = false;
@@ -741,6 +840,14 @@ fn redact_mode(
                     } else {
                         StatementLead::Other
                     };
+                } else if stmt_lead == StatementLead::Ddl
+                    && !matches!(parens.last(), Some(ParenKind::Cast))
+                    && ["view", "as", "select", "with", "values", "from", "where", "begin", "return"]
+                        .iter()
+                        .any(|kw| word.eq_ignore_ascii_case(kw))
+                {
+                    stmt_lead = StatementLead::Other;
+                    prev_token_allows_ddl_type = false;
                 } else if let StatementLead::Copy { saw_from, saw_stdin } = &mut stmt_lead
                     && parens.is_empty()
                 {
@@ -770,8 +877,8 @@ fn redact_mode(
                     in_settings_clause = false;
                 }
 
-                let is_setting_rhs = (expect_setting_value || matches!(parens.last(), Some(ParenKind::PragmaArgs)))
-                    && !is_safe_setting_keyword(word);
+                let in_pragma_args = parens.iter().any(|p| matches!(p, ParenKind::PragmaArgs));
+                let is_setting_rhs = (expect_setting_value || in_pragma_args) && !is_safe_setting_keyword(word);
                 let mask_word =
                     numbers && (is_boolean_or_null_word(word) || is_unquoted_hex_hash(word) || is_setting_rhs);
                 if mask_word {
@@ -792,12 +899,23 @@ fn redact_mode(
                     expect_setting_value = true;
                 }
 
-                after_explicit_type_intro = ["as", "type", "returns"].iter().any(|kw| word.eq_ignore_ascii_case(kw))
+                let in_cast = matches!(parens.last(), Some(ParenKind::Cast));
+                after_explicit_type_intro = ["type", "returns"].iter().any(|kw| word.eq_ignore_ascii_case(kw))
+                    || (in_cast && word.eq_ignore_ascii_case("as"))
                     || (after_explicit_type_intro && word.eq_ignore_ascii_case("character"));
                 prev_token_allows_ddl_type = stmt_lead == StatementLead::Ddl
                     && !["create", "alter", "table", "column", "add", "as", "default", "constraint", "primary", "key"]
                         .iter()
                         .any(|kw| word.eq_ignore_ascii_case(kw));
+                last_word_can_open_option_clause =
+                    parens.is_empty() && prev_allows_option_clause && word.eq_ignore_ascii_case("option");
+                prev_allows_option_clause = ![
+                    "select", "distinct", "all", "where", "and", "or", "not", "case", "when", "then", "else", "on",
+                    "set", "values", "from", "join", "into", "update", "delete", "return", "as", "by", "having", "in",
+                    "like", "is", "between", "option",
+                ]
+                .iter()
+                .any(|kw| word.eq_ignore_ascii_case(kw));
                 prev_was_dot = false;
                 saw_any_token = true;
 
@@ -822,6 +940,8 @@ fn redact_mode(
                 }
                 last_word.clear();
                 last_word_is_sized_type = false;
+                last_word_can_open_option_clause = false;
+                prev_allows_option_clause = false;
                 after_explicit_type_intro = false;
                 prev_token_allows_ddl_type = false;
                 prev_was_dot = false;
@@ -834,8 +954,10 @@ fn redact_mode(
             RawSpan::Punct("(") => {
                 let kind = if numbers && last_word_is_sized_type {
                     ParenKind::SizedType(SizedTypeBuffer::new())
-                } else if last_word.eq_ignore_ascii_case("option") {
+                } else if last_word_can_open_option_clause {
                     ParenKind::OptionClause
+                } else if ["cast", "try_cast"].iter().any(|f| last_word.eq_ignore_ascii_case(f)) {
+                    ParenKind::Cast
                 } else if ["convert", "convert_implicit", "try_convert"]
                     .iter()
                     .any(|f| last_word.eq_ignore_ascii_case(f))
@@ -850,6 +972,8 @@ fn redact_mode(
                 out.push('(');
                 last_word.clear();
                 last_word_is_sized_type = false;
+                last_word_can_open_option_clause = false;
+                prev_allows_option_clause = false;
                 after_explicit_type_intro = false;
                 prev_token_allows_ddl_type = false;
                 prev_was_dot = false;
@@ -860,6 +984,8 @@ fn redact_mode(
                 out.push(')');
                 last_word.clear();
                 last_word_is_sized_type = false;
+                last_word_can_open_option_clause = false;
+                prev_allows_option_clause = true;
                 after_explicit_type_intro = false;
                 prev_token_allows_ddl_type = false;
                 prev_was_dot = false;
@@ -870,9 +996,13 @@ fn redact_mode(
                 if matches!(parens.last(), Some(ParenKind::ConvertFirstArg)) {
                     *parens.last_mut().unwrap() = ParenKind::Normal;
                 }
-                expect_setting_value = false;
+                if parens.is_empty() {
+                    expect_setting_value = false;
+                }
                 last_word.clear();
                 last_word_is_sized_type = false;
+                last_word_can_open_option_clause = false;
+                prev_allows_option_clause = false;
                 after_explicit_type_intro = false;
                 prev_token_allows_ddl_type = false;
                 prev_was_dot = false;
@@ -882,6 +1012,8 @@ fn redact_mode(
                 out.push_str("::");
                 last_word.clear();
                 last_word_is_sized_type = false;
+                last_word_can_open_option_clause = false;
+                prev_allows_option_clause = false;
                 after_explicit_type_intro = true;
                 prev_token_allows_ddl_type = false;
                 prev_was_dot = false;
@@ -896,6 +1028,8 @@ fn redact_mode(
                 }
                 last_word.clear();
                 last_word_is_sized_type = false;
+                last_word_can_open_option_clause = false;
+                prev_allows_option_clause = false;
                 after_explicit_type_intro = false;
                 prev_token_allows_ddl_type = false;
                 prev_was_dot = false;
@@ -903,12 +1037,11 @@ fn redact_mode(
             }
             RawSpan::Punct(other) => {
                 out.push_str(other);
-                if other != "." {
-                    expect_setting_value = false;
-                }
                 prev_was_dot = other == ".";
                 last_word.clear();
                 last_word_is_sized_type = false;
+                last_word_can_open_option_clause = false;
+                prev_allows_option_clause = other == "*";
                 after_explicit_type_intro = false;
                 prev_token_allows_ddl_type = false;
                 saw_any_token = true;

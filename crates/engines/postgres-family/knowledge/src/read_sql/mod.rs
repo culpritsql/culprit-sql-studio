@@ -39,6 +39,16 @@ impl QuotedRelation {
         Self::qualified(profile, "pg_catalog", relation)
     }
 
+    /// Quote `schema` unconditionally via `grammar.quote_strict` and qualify `relation`
+    /// (quoting `relation` strictly unless it is a simple lowercase ASCII identifier).
+    pub fn strict_schema(grammar: &culprit_model::GrammarProfile, schema: &str, relation: &str) -> Self {
+        let simple = !relation.is_empty()
+            && relation.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
+            && !relation.starts_with(|c: char| c.is_ascii_digit());
+        let rel = if simple { relation.to_owned() } else { grammar.quote_strict(relation) };
+        Self(format!("{}.{rel}", grammar.quote_strict(schema)))
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }

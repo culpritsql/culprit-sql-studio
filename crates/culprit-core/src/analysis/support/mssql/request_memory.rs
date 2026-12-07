@@ -46,11 +46,13 @@ pub(crate) fn qualified_participants_in<'a>(
     engine: crate::EngineAccess,
 ) -> Result<Vec<Participant<'a>>> {
     engine.require_owner(context.target.engine())?;
+    let profile = engine.profile();
     culprit_mssql::request_work::memory::participants::qualified_participants(
         context,
         observations,
         source,
         |request| request.wait.as_ref()?.native_type.as_deref(),
+        |request| request.has_session_generation_authority_for_profile(profile),
     )
     .map(|rows| rows.into_iter().map(Participant).collect())
 }

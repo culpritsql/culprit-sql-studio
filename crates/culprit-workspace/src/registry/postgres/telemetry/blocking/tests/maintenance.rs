@@ -350,7 +350,8 @@ async fn a_fresh_native_blocker_different_from_the_historical_locker_does_not_re
     assert_eq!(report.native_rows, current.rows.len() as u32);
     assert!(report.blocking.as_ref().is_some_and(|graph| graph.chains.iter().any(|chain| chain.head == "44")));
     let current_rows = rows.iter().map(|row| row.observation.clone()).collect::<Vec<_>>();
-    let edges = ActivityEvidence::blocking_observations(&current_rows).unwrap();
+    let edges =
+        ActivityEvidence::blocking_observations_for_engine(&current_rows, &culprit_core::engine_ids::POSTGRES).unwrap();
     assert_eq!(edges.len(), 1);
     assert!(
         matches!(&edges[0].owner, ActivityWaitOwner::Session { id, generation: Some(generation) } if id == "44" && generation == NEW_OWNER_BACKEND)

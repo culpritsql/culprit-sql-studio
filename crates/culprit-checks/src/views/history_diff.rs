@@ -798,16 +798,19 @@ fn constraints(
 }
 
 fn describe_trigger_events(events: &str) -> String {
-    let mut parts = Vec::new();
-    for ch in events.chars() {
-        match ch.to_ascii_uppercase() {
-            'I' => parts.push("INSERT"),
-            'U' => parts.push("UPDATE"),
-            'D' => parts.push("DELETE"),
-            _ => {}
-        }
+    if events.is_empty() || !events.bytes().all(|b| matches!(b.to_ascii_uppercase(), b'I' | b'U' | b'D')) {
+        return events.to_string();
     }
-    if parts.is_empty() { events.to_string() } else { parts.join(" OR ") }
+    let parts: Vec<&'static str> = events
+        .bytes()
+        .map(|b| match b.to_ascii_uppercase() {
+            b'I' => "INSERT",
+            b'U' => "UPDATE",
+            b'D' => "DELETE",
+            _ => unreachable!("guarded to ASCII I, U, D"),
+        })
+        .collect();
+    parts.join(" OR ")
 }
 
 fn triggers(
@@ -1209,6 +1212,8 @@ mod tests {
     fn describe_trigger_events_expands_dml_codes() {
         assert_eq!(describe_trigger_events("IUD"), "INSERT OR UPDATE OR DELETE");
         assert_eq!(describe_trigger_events("iu"), "INSERT OR UPDATE");
+        assert_eq!(describe_trigger_events("custom"), "custom");
+        assert_eq!(describe_trigger_events("TRUNCATE"), "TRUNCATE");
         assert_eq!(describe_trigger_events("ALTER"), "ALTER");
     }
 }

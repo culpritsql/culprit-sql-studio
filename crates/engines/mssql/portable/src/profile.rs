@@ -124,6 +124,8 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     server_read_statements: &["SELECT", "SELECT WITHOUT QUERY", "XML SELECT", "JSON SELECT"],
     #[cfg(feature = "native-profile")]
     authentication: Some(&culprit_model::profile::ConnectionAuthentication {
+        password_supported: true,
+        none_supported: false,
         aws_iam_token_supported: false,
         aws_iam_token_refusal: Some(culprit_model::RefusalKeys {
             message: culprit_model::catalog_key!("engine.aws.iam_sql_server"),
@@ -132,6 +134,7 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
         aws_iam_connection_refusal: None,
         entra_resource: Some("https://database.windows.net/"),
         entra_username_from_token: false,
+        custom_auth_kinds: &[],
     }),
     #[cfg(not(feature = "native-profile"))]
     authentication: None,

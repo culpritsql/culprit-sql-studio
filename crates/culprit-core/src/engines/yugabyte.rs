@@ -44,6 +44,9 @@ static SQL_LINT_CONTRIBUTION: culprit_checks::sql_lint::SqlLintContribution =
         auto_generated_column_keywords: super::postgres::sql_lint::AUTO_GENERATED_COLUMN_KEYWORDS,
         volatile_default_functions: super::postgres::sql_lint::VOLATILE_DEFAULT_FUNCTIONS,
         type_aliases: super::postgres::sql_lint::TYPE_ALIASES,
+        type_spec_aliases: super::postgres::sql_lint::TYPE_SPEC_ALIASES,
+        non_column_add_keywords: super::postgres::sql_lint::NON_COLUMN_ADD_KEYWORDS,
+        transaction_begin_keywords: super::postgres::sql_lint::TRANSACTION_BEGIN_KEYWORDS,
         ..culprit_checks::sql_lint::SqlLintContribution::EMPTY
     };
 

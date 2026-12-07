@@ -257,7 +257,7 @@ def binding_owners():
             RetainedPlanProvenance MssqlCachedDefinition MssqlCachedPayload MssqlModuleParameters MssqlParameterContextProof MssqlRelationalInputBinding MssqlRelationalInputProof MssqlRetainedPlanDefinition
             ExecutionGrantObservation ExecutionGrantQueue ExecutionGrantResourceObservation ExecutionGrantState GrantStatementRelationship MssqlStoredTempdbDataLimits MssqlWorkloadGroupTempdbObservation RequestGrantAssociation RequestMemorySnapshot
             TaskRequestCheck TaskRequestContext TaskRequestState TaskSpaceIdentity TaskSpaceObservation TaskSpaceSnapshot
-            MssqlWorkerRequest MssqlWorkerStarvationPoint MssqlWorkerBinding MssqlWorkerTask MssqlWorkerWait WorkerContribution WorkerContributionKind WorkerBlockingContribution WorkerStarvationEvidence
+            MssqlWorkerRequest MssqlWorkerStarvationPoint MssqlWorkerBinding MssqlWorkerTask MssqlWorkerWait WorkerContribution WorkerContributionKind WorkerBlockingContribution WorkerStarvationEvidence WorkerStarvationReport
             CompilerWaiterObservation
             ActivityRequestSelector MappedPageTarget MssqlPageTaskWait PageHeaderFacts PageIndexOperationRelation PageIndexOperations PageTargetIdentityBasis PageTargetScope PageWaitAddress PageWaitObject PageWaitRecheck PageWaitRelation PageWaitRequestState PageWaitResolution PageWaitTargetKind PageWaitObservation PageWaitSnapshot
             MssqlPageTaskHolder MssqlPageTaskHolderPoint MssqlPageTaskIdentity PageTaskHolderObservation PageTaskHolderRelation PageTaskHolderTargetCheck

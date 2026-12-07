@@ -7,6 +7,9 @@ use crate::dialect::{
 };
 use crate::dialect::{DashCommentRule, DollarQuote, GrammarProfile, HashLineComment, LineCommentKind};
 
+/// Maximum 1-based `$N` positional parameter index preserved verbatim in redact mode; larger values are treated as numbers.
+const MAX_DOLLAR_PARAM_INDEX: u32 = 65_535;
+
 #[derive(Clone, Copy)]
 pub struct ScanOptions<'grammar> {
     grammar: &'grammar GrammarProfile,
@@ -19,8 +22,8 @@ pub struct ScanOptions<'grammar> {
     placeholders: bool,
     /// Archive text may have been recorded under a different quoting mode.
     archive_quotes: bool,
-    /// Stop scanning at a bare ASCII backtick (used for Markdown code spans in prose).
-    stop_at_backtick: bool,
+    /// Stop scanning at an exact contiguous run of N ASCII backticks (0 = disabled, used for Markdown code spans in prose).
+    stop_at_backtick_run: usize,
 }
 
 impl<'grammar> ScanOptions<'grammar> {
@@ -32,7 +35,7 @@ impl<'grammar> ScanOptions<'grammar> {
             prefixed_strings: true,
             placeholders: true,
             archive_quotes: true,
-            stop_at_backtick: false,
+            stop_at_backtick_run: 0,
         }
     }
 
@@ -48,7 +51,7 @@ impl<'grammar> ScanOptions<'grammar> {
             prefixed_strings: false,
             placeholders: false,
             archive_quotes: true,
-            stop_at_backtick: false,
+            stop_at_backtick_run: 0,
         }
     }
 
@@ -60,12 +63,16 @@ impl<'grammar> ScanOptions<'grammar> {
             prefixed_strings: false,
             placeholders: false,
             archive_quotes: false,
-            stop_at_backtick: false,
+            stop_at_backtick_run: 0,
         }
     }
 
     pub fn stop_at_backtick(self) -> Self {
-        Self { stop_at_backtick: true, ..self }
+        self.stop_at_backtick_run(1)
+    }
+
+    pub fn stop_at_backtick_run(self, count: usize) -> Self {
+        Self { stop_at_backtick_run: count, ..self }
     }
 }
 
@@ -147,9 +154,21 @@ pub fn scan_spanned<'a>(
         let next = bytes.get(i + 1).copied();
         let ch = text[i..].chars().next().unwrap_or('\0');
 
-        if options.stop_at_backtick && b == b'`' {
-            let _ = visit(i, i + 1, RawSpan::Punct(&text[i..i + 1]));
-            return;
+        if options.stop_at_backtick_run > 0 && b == b'`' {
+            let run_end = backtick_run_end(bytes, i);
+            let run_len = run_end - i;
+            if run_len == options.stop_at_backtick_run {
+                let _ = visit(i, run_end, RawSpan::Punct(&text[i..run_end]));
+                return;
+            }
+            if run_len > 1 || !grammar.accept_backtick_identifiers {
+                prev_word_is_e = false;
+                if !visit(i, run_end, RawSpan::Punct(&text[i..run_end])) {
+                    return;
+                }
+                i = run_end;
+                continue;
+            }
         }
 
         // Whitespace (runs coalesced losslessly).
@@ -186,7 +205,7 @@ pub fn scan_spanned<'a>(
 
         if let Some((kind, len)) = grammar.line_comment(&text[i..], grammar.span_dash_comment) {
             let raw = &text[i..i + len];
-            let clipped = if options.stop_at_backtick { raw.split('`').next().unwrap_or(raw) } else { raw };
+            let clipped = clip_at_backtick_run(raw, options.stop_at_backtick_run);
             let end = i + clipped.len();
             prev_word_is_e = false;
             if !visit(i, end, RawSpan::LineComment { raw: clipped, kind }) {
@@ -199,7 +218,7 @@ pub fn scan_spanned<'a>(
         // Preserve masking when the server rejects an unrecognized hash at this position.
         if !options.placeholders && b == b'#' && grammar.hash_line_comment == HashLineComment::SpaceOrBang {
             let raw = &text[i..i + grammar.line_comment_body_end(&text[i..])];
-            let clipped = if options.stop_at_backtick { raw.split('`').next().unwrap_or(raw) } else { raw };
+            let clipped = clip_at_backtick_run(raw, options.stop_at_backtick_run);
             let end = i + clipped.len();
             prev_word_is_e = false;
             if !visit(i, end, RawSpan::OpaqueText(clipped)) {
@@ -275,7 +294,7 @@ pub fn scan_spanned<'a>(
 
         // Quoted identifiers (`"..."`, `` `...` ``, `[...]`).
         let ident_delim = match b {
-            b'`' if !options.stop_at_backtick && grammar.accept_backtick_identifiers => {
+            b'`' if options.stop_at_backtick_run != 1 && grammar.accept_backtick_identifiers => {
                 Some(('`', b'`', grammar.backtick_identifier_backslash_escapes))
             }
             b'[' if grammar.accept_bracket_identifiers => Some(('[', b']', false)),
@@ -312,16 +331,44 @@ pub fn scan_spanned<'a>(
                 continue;
             }
             if !options.placeholders {
-                let mut end = i + 1;
-                while end < bytes.len() && bytes[end].is_ascii_digit() {
-                    end += 1;
+                let mut digit_end = i + 1;
+                while digit_end < bytes.len() && bytes[digit_end].is_ascii_digit() {
+                    digit_end += 1;
                 }
-                let is_money = end > i + 1
-                    && bytes.get(end) == Some(&b'.')
-                    && bytes.get(end + 1).is_some_and(|n| n.is_ascii_digit());
-                if !is_money {
+                if digit_end > i + 1 {
+                    let digits = &text[i + 1..digit_end];
+                    let is_decimal_money =
+                        bytes.get(digit_end) == Some(&b'.') && bytes.get(digit_end + 1).is_some_and(u8::is_ascii_digit);
+                    let is_comma_grouped_money = bytes.get(digit_end) == Some(&b',')
+                        && bytes
+                            .get(digit_end + 1..digit_end + 4)
+                            .is_some_and(|tri| tri.iter().all(u8::is_ascii_digit))
+                        && !bytes.get(digit_end + 4).is_some_and(u8::is_ascii_digit);
+                    let is_valid_param = !digits.starts_with('0')
+                        && digits.parse::<u32>().is_ok_and(|n| (1..=MAX_DOLLAR_PARAM_INDEX).contains(&n));
                     prev_word_is_e = false;
-                    if !visit(i, end, RawSpan::Marker(&text[i..end])) {
+                    if is_valid_param && !is_decimal_money && !is_comma_grouped_money {
+                        if !visit(i, digit_end, RawSpan::Marker(&text[i..digit_end])) {
+                            return;
+                        }
+                        i = digit_end;
+                        continue;
+                    }
+                    let mut end = digit_end;
+                    if is_comma_grouped_money {
+                        while bytes.get(end) == Some(&b',')
+                            && bytes.get(end + 1..end + 4).is_some_and(|tri| tri.iter().all(u8::is_ascii_digit))
+                            && !bytes.get(end + 4).is_some_and(u8::is_ascii_digit)
+                        {
+                            end += 4;
+                        }
+                        if bytes.get(end) == Some(&b'.') && bytes.get(end + 1).is_some_and(u8::is_ascii_digit) {
+                            end = number_end_bytes(bytes, end);
+                        }
+                    } else {
+                        end = number_end_bytes(bytes, i + 1);
+                    }
+                    if !visit(i, end, RawSpan::Number(&text[i..end])) {
                         return;
                     }
                     i = end;
@@ -812,6 +859,124 @@ fn quotes_clean_from_bytes(
         }
     }
     QuoteSuffix::Clean(count)
+}
+
+fn backtick_run_end(bytes: &[u8], start: usize) -> usize {
+    let mut end = start;
+    while end < bytes.len() && bytes[end] == b'`' {
+        end += 1;
+    }
+    end
+}
+
+fn clip_at_backtick_run(raw: &str, count: usize) -> &str {
+    if count == 0 {
+        return raw;
+    }
+    let bytes = raw.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'`' {
+            let end = backtick_run_end(bytes, i);
+            if end - i == count {
+                return &raw[..i];
+            }
+            i = end;
+        } else {
+            i += 1;
+        }
+    }
+    raw
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ProseSpan<'a> {
+    Plain(&'a str),
+    CodeFence { fence: &'a str, content_start: usize },
+    OuterString { quote: char, is_e_quote: bool, quote_start: usize },
+    DollarString { closed: bool },
+    UnicodeQuote,
+    Guid,
+}
+
+fn is_prose_string_prefix(word: &str) -> bool {
+    (word.len() == 1 && matches!(word.as_bytes()[0].to_ascii_uppercase(), b'N' | b'E' | b'X' | b'B' | b'Q'))
+        || (word.starts_with('_')
+            && word.len() > 1
+            && word[1..].bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+}
+
+/// Tokenize prose text through the canonical scanner so Markdown code fences (of any backtick length),
+/// outer SQL literals (single quotes, prefixed/charset quotes, string-mode double quotes, dollar quotes,
+/// Unicode quotes), and unquoted GUIDs are never parsed by ad-hoc loops outside `scanner.rs`.
+///
+/// The visitor returns `Some(next_byte_offset)` to continue scanning from that offset, or `None` to stop.
+pub(crate) fn scan_prose<'a>(
+    text: &'a str,
+    grammar: &GrammarProfile,
+    double_quote: DoubleQuote,
+    mut visit: impl FnMut(usize, usize, ProseSpan<'a>) -> Option<usize>,
+) {
+    let bytes = text.as_bytes();
+    let mut i = 0usize;
+    let mut plain_start = 0usize;
+    let mut prev_word_start: Option<usize> = None;
+
+    while i < bytes.len() {
+        let ch = text[i..].chars().next().unwrap_or('\0');
+        let special = if ch == '`' {
+            let run_end = backtick_run_end(bytes, i);
+            Some((i, run_end, ProseSpan::CodeFence { fence: &text[i..run_end], content_start: run_end }))
+        } else if !ch.is_ascii()
+            && let Some((_, len, _)) = grammar.unicode_quote(&text[i..])
+        {
+            Some((i, i + len, ProseSpan::UnicodeQuote))
+        } else if ch == '"' && double_quote == DoubleQuote::String {
+            Some((i, i + 1, ProseSpan::OuterString { quote: '"', is_e_quote: false, quote_start: i }))
+        } else if ch == '\'' {
+            let prev_word = prev_word_start.map(|start| &text[start..i]);
+            let is_sql_string = prev_word.is_none_or(is_prose_string_prefix);
+            if is_sql_string {
+                let is_e_quote =
+                    grammar.e_prefixed_string_escapes && prev_word.is_some_and(|w| w.eq_ignore_ascii_case("e"));
+                Some((i, i + 1, ProseSpan::OuterString { quote: '\'', is_e_quote, quote_start: i }))
+            } else {
+                None
+            }
+        } else if ch == '$'
+            && let Some((len, closed)) = archive_dollar_quote_end(grammar, &text[i..])
+        {
+            Some((i, i + len, ProseSpan::DollarString { closed }))
+        } else if prev_word_start.is_none() && is_guid(&text[i..]) {
+            Some((i, i + 36, ProseSpan::Guid))
+        } else {
+            None
+        };
+
+        if let Some((start, end, span)) = special {
+            if plain_start < start && visit(plain_start, start, ProseSpan::Plain(&text[plain_start..start])).is_none() {
+                return;
+            }
+            let Some(next_i) = visit(start, end, span) else {
+                return;
+            };
+            i = next_i;
+            plain_start = next_i;
+            prev_word_start = None;
+            continue;
+        }
+
+        if ch.is_alphanumeric() || ch == '_' {
+            prev_word_start.get_or_insert(i);
+        } else {
+            prev_word_start = None;
+        }
+        i += ch.len_utf8();
+    }
+
+    if plain_start < bytes.len() {
+        let _ = visit(plain_start, bytes.len(), ProseSpan::Plain(&text[plain_start..]));
+    }
 }
 
 /// `text` starts with an 8-4-4-4-12 hex UUID that isn't part of a longer word.

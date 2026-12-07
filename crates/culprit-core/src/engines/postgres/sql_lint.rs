@@ -1,11 +1,13 @@
 //! PostgreSQL-family DDL lint rules, syntax facts, and wording (shared by PostgreSQL and YugabyteDB).
 
+use std::collections::HashSet;
+
 use culprit_check_kit::index_findings::subject;
 use culprit_check_kit::severity_score as base_score;
 use culprit_checks::sql_lint::{
-    AlterTableRuleContext, GB, HIGH_TABLE_ROWS, LintStatementContext, LintSubject, LintTable, SqlLintContribution,
-    SqlLintOutcome, compact_sql, established_index, established_table, find_table, is_large_table, lint_finding,
-    push_table_metrics, split_statements, split_top_level_commas, table_bytes, table_matches, table_rows,
+    AlterTableRuleContext, GB, HIGH_TABLE_ROWS, LintStatementContext, LintSubject, LintTable, ScriptTokens,
+    SqlLintContribution, SqlLintOutcome, compact_sql, established_index, established_table, find_table, is_large_table,
+    lint_finding, push_table_metrics, split_statements, split_top_level_commas, table_bytes, table_matches, table_rows,
     table_size_label, tokenize, unquote_ident_for_grammar,
 };
 use culprit_model::dialect::GrammarProfile;
@@ -35,10 +37,22 @@ pub(crate) const TYPE_ALIASES: &[(&str, &str)] = &[
     ("smallserial", "smallint"),
 ];
 
+pub(crate) const TYPE_SPEC_ALIASES: &[(&str, &str)] = &[("bit varying", "varbit")];
+
+pub(crate) const NON_COLUMN_ADD_KEYWORDS: &[&str] = &["EXCLUDE"];
+
+pub(crate) const TRANSACTION_BEGIN_KEYWORDS: &[&str] = &["DEFERRABLE"];
+
 pub(crate) static CONTRIBUTION: SqlLintContribution = SqlLintContribution {
     auto_generated_column_keywords: AUTO_GENERATED_COLUMN_KEYWORDS,
     volatile_default_functions: VOLATILE_DEFAULT_FUNCTIONS,
     type_aliases: TYPE_ALIASES,
+    type_spec_aliases: TYPE_SPEC_ALIASES,
+    non_column_add_keywords: NON_COLUMN_ADD_KEYWORDS,
+    alter_add_index_modifiers: &[],
+    alter_add_index_keywords: &[],
+    column_type_terminators: &[],
+    transaction_begin_keywords: TRANSACTION_BEGIN_KEYWORDS,
     supports_bare_column_type_alter: false,
     supports_modify_change_column: false,
     fk_trailing_keywords: &["NOT", "VALID"],
@@ -705,7 +719,13 @@ fn check_set_not_null(
         return;
     }
     let grammar = scope.statement.profile.grammar();
-    let validated = collect_validated_constraint_tables(scope.statement.statements, grammar);
+    let validated = scope
+        .statement
+        .script_state
+        .get_or_init(|| Box::new(collect_validated_constraint_tables(scope.statement.script_tokens, grammar)))
+        .downcast_ref::<Vec<String>>()
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
     if validated.iter().any(|raw| table_matches(table, raw, grammar)) {
         return;
     }
@@ -738,28 +758,26 @@ fn check_set_not_null(
 }
 
 fn collect_validated_constraint_tables(
-    statements: &[String],
+    script_tokens: &[Option<ScriptTokens>],
     grammar: &culprit_model::dialect::GrammarProfile,
 ) -> Vec<String> {
-    let mut fk_constraints = Vec::new();
-    for stmt in statements {
-        let Some(tokens) = tokenize(stmt, grammar) else { continue };
-        let upper: Vec<String> = tokens.iter().map(|t| t.to_ascii_uppercase()).collect();
-        for (clause_tokens, clause_upper) in split_top_level_commas(&tokens, &upper) {
+    let mut fk_constraints = HashSet::new();
+    for entry in script_tokens.iter().flatten() {
+        for (clause_tokens, clause_upper) in split_top_level_commas(&entry.tokens, &entry.upper) {
             if clause_upper.windows(2).any(|w| w == ["FOREIGN", "KEY"]) {
                 for (i, w) in clause_upper.windows(2).enumerate() {
                     if w[0] == "CONSTRAINT" {
                         fk_constraints
-                            .push(unquote_ident_for_grammar(&clause_tokens[i + 1], grammar).to_ascii_lowercase());
+                            .insert(unquote_ident_for_grammar(&clause_tokens[i + 1], grammar).to_ascii_lowercase());
                     }
                 }
             }
         }
     }
     let mut tables = Vec::new();
-    for stmt in statements {
-        let Some(tokens) = tokenize(stmt, grammar) else { continue };
-        let upper: Vec<String> = tokens.iter().map(|t| t.to_ascii_uppercase()).collect();
+    for entry in script_tokens.iter().flatten() {
+        let tokens = &entry.tokens;
+        let upper = &entry.upper;
         if upper.first().map(String::as_str) == Some("ALTER")
             && upper.get(1).map(String::as_str) == Some("TABLE")
             && let Some(val_pos) = upper.windows(2).position(|w| w == ["VALIDATE", "CONSTRAINT"])

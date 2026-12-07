@@ -841,7 +841,7 @@ async fn live_census_uses_the_native_database_identity_for_sql_server() {
             name: "pilot".into(),
             input: "Server=fixture.invalid,1433;Database=orders".into(),
             engine: Some(engine_ids::MSSQL),
-            auth: Some(AuthKind::NONE),
+            auth: Some(AuthKind::PASSWORD),
             ..Default::default()
         })
         .unwrap();

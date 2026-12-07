@@ -64,4 +64,24 @@ mod tests {
     fn formats_yugabyte_compatibility_label_byte_identically() {
         assert_eq!(yugabyte_product_label("2025.2.0.0-b0", 150002), "YugabyteDB 2025.2.0.0-b0 (YSQL PostgreSQL 15.2)");
     }
+
+    #[test]
+    fn yugabyte_blocking_classifier_uses_postgres_family_lock_spellings() {
+        use culprit_protocol::activity::LockWait;
+        use culprit_protocol::blocking::lock_phrase_in;
+
+        let profile = &culprit_yugabyte_portable::PROFILE;
+        let row: LockWait<()> = LockWait {
+            session: "9".into(),
+            mode: Some("ShareLock".into()),
+            resource: Some("transactionid".into()),
+            object: Some("public.orders".into()),
+            index: None,
+            native: None,
+        };
+        assert_eq!(
+            lock_phrase_in(profile, Some("Lock: transactionid"), Some(&row)).unwrap(),
+            "a row lock on public.orders"
+        );
+    }
 }

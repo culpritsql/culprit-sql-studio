@@ -122,7 +122,7 @@ fn provisioned_workspace(dir: &std::path::Path, store: Arc<Memory>, snapshot: Sn
         ws.add_connection(NewConnection {
             name: "shop".into(),
             input: "mssql://reader@private-db-host.canary.invalid:14333/culprit_demo".into(),
-            auth: Some(AuthKind::NONE),
+            auth: Some(AuthKind::PASSWORD),
             ..Default::default()
         })
         .unwrap();
@@ -259,7 +259,7 @@ async fn missing_or_deleted_workspace_key_refuses_scan_and_digest_without_fallba
         .add_connection(NewConnection {
             name: "shop".into(),
             input: "mssql://reader@private-db-host.canary.invalid:14333/culprit_demo".into(),
-            auth: Some(AuthKind::NONE),
+            auth: Some(AuthKind::PASSWORD),
             ..Default::default()
         })
         .unwrap();
@@ -381,4 +381,105 @@ fn sharing_an_admitted_label_preserves_original_capture_ids_keys_and_digest() {
     let after = serde_json::to_vec(&original).unwrap();
     assert_eq!(digest(&before), digest(&after));
     assert_eq!(before, after);
+}
+
+#[tokio::test]
+async fn owned_selection_and_route_replay_preserve_stamps_only_with_provenance_and_workspace_key() {
+    use culprit_core::export::{ExportFormat, ExportOptions};
+
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join("workspace");
+    let store = Arc::new(Memory::default());
+    let base = fixture_snapshot_with_canaries("export-canary-7");
+    let ws = provisioned_workspace(&dir, store.clone(), base, false);
+
+    let scan = crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
+        ws.scan("shop", &SnapshotOptions::default(), operation).await
+    })
+    .await
+    .unwrap();
+    let report_id = scan.snapshot.id.clone();
+    let storage_finding =
+        scan.findings.iter().find(|finding| finding.check == "storage-capacity").expect("storage-capacity finding");
+    let storage_id = storage_finding.id.as_str().to_owned();
+    let file_token = scan.snapshot.pressure.as_ref().unwrap().files[0]
+        .name_token
+        .as_ref()
+        .expect("workspace-stamped file token")
+        .as_str()
+        .to_owned();
+    assert!(file_token.starts_with("redacted-"));
+    assert_eq!(file_token.len(), "redacted-".len() + 64);
+
+    // 1. Workspace-owned selection, finding export, and route replay keep keyed stamps when
+    //    both `_culprit_owner` and the workspace redaction key are valid.
+    let (latest_selected, latest_index) =
+        ws.select_from_latest("shop", None, |view| Ok(view.finding_index(&storage_id))).unwrap().unwrap();
+    assert!(latest_index.is_some());
+    assert!(latest_selected.snapshot.redaction_stamps.is_some());
+    assert!(latest_selected.snapshot.pressure.as_ref().unwrap().files[0].name_token.is_some());
+
+    let (at_selected, at_index) =
+        ws.select_from_report_at("shop", &report_id, |view| Ok(view.finding_index(&storage_id))).unwrap();
+    assert!(at_index.is_some());
+    assert!(at_selected.snapshot.redaction_stamps.is_some());
+    assert!(at_selected.snapshot.pressure.as_ref().unwrap().files[0].name_token.is_some());
+
+    let redacted_opts = ExportOptions { redact: true, ..ExportOptions::default() };
+    for exported in [
+        ws.export_finding("shop", &storage_id, ExportFormat::Markdown, &redacted_opts).unwrap(),
+        ws.export_finding_at("shop", &report_id, &storage_id, ExportFormat::Markdown, &redacted_opts).unwrap(),
+    ] {
+        assert_eq!(exported.name, "storage-capacity.md");
+        assert!(exported.contents.contains(&file_token), "expected keyed token in export:\n{}", exported.contents);
+        assert!(!exported.contents.contains("[redacted]"), "must not collapse keyed token:\n{}", exported.contents);
+        assert!(!exported.contents.contains("/private/vol/"), "cleartext leaked:\n{}", exported.contents);
+    }
+
+    let local = ws.require_local_saved_report("shop").unwrap();
+    let routed_report = local.report().unwrap().unwrap();
+    assert!(routed_report.snapshot.redaction_stamps.is_some());
+    let (routed_selected, routed_index) = local.select(|view| Ok(view.finding_index(&storage_id))).unwrap().unwrap();
+    assert!(routed_index.is_some());
+    assert!(routed_selected.snapshot.redaction_stamps.is_some());
+
+    // 2. External file selection always detaches stamps even if the file lives on disk with stamps.
+    let report_path = ws.connection_reports_dir("shop").join(format!("{report_id}.json"));
+    let (external_report, ()) = ws.select_from_file(&report_path, |_| Ok(())).unwrap();
+    assert!(external_report.snapshot.redaction_stamps.is_none());
+    assert!(external_report.snapshot.pressure.as_ref().unwrap().files[0].name_token.is_none());
+
+    // 3. Removing `_culprit_owner` provenance forces every route and saved selection path to detach stamps.
+    let original_bytes = std::fs::read(&report_path).unwrap();
+    let mut unowned: serde_json::Value = serde_json::from_slice(&original_bytes).unwrap();
+    assert!(unowned.as_object_mut().unwrap().remove("_culprit_owner").is_some());
+    std::fs::write(&report_path, serde_json::to_vec(&unowned).unwrap()).unwrap();
+
+    for report in [
+        local.report().unwrap().unwrap(),
+        local.select(|_| Ok(())).unwrap().unwrap().0,
+        ws.select_from_latest("shop", None, |_| Ok(())).unwrap().unwrap().0,
+        ws.select_from_report_at("shop", &report_id, |_| Ok(())).unwrap().0,
+    ] {
+        assert!(report.snapshot.redaction_stamps.is_none(), "unowned file must detach stamps");
+        assert!(report.snapshot.pressure.as_ref().unwrap().files[0].name_token.is_none());
+    }
+
+    // 4. Restoring `_culprit_owner` but deleting the workspace redaction key also detaches stamps
+    //    across route replay and saved selection.
+    std::fs::write(&report_path, &original_bytes).unwrap();
+    let canonical = dir.canonicalize().unwrap();
+    let account =
+        format!("workspace-redaction:{}", culprit_core::telemetry::digest(canonical.as_os_str().as_encoded_bytes()));
+    store.delete(&account).unwrap();
+
+    for report in [
+        local.report().unwrap().unwrap(),
+        local.select(|_| Ok(())).unwrap().unwrap().0,
+        ws.select_from_latest("shop", None, |_| Ok(())).unwrap().unwrap().0,
+        ws.select_from_report_at("shop", &report_id, |_| Ok(())).unwrap().0,
+    ] {
+        assert!(report.snapshot.redaction_stamps.is_none(), "missing workspace key must detach stamps");
+        assert!(report.snapshot.pressure.as_ref().unwrap().files[0].name_token.is_none());
+    }
 }

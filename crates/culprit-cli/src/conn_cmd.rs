@@ -246,14 +246,7 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
             Ok(0)
         }
         ConnCommand::SetPassword { name } => {
-            let prompt = culprit_core::t!("cli.password_prompt", name = &name);
-            let password = match password::read(&prompt).await? {
-                password::PasswordInput::Line(password) => password,
-                password::PasswordInput::Interrupted(status) => return Ok(status),
-            };
-            let info = ws.set_password_in(&name, &password)?;
-            out.done(&culprit_core::t!("cli.password_stored", name = &info.name));
-            Ok(0)
+            run_set_password(ws, &name, out, |prompt| async move { password::read(&prompt).await }).await
         }
         ConnCommand::Set(args) => agents::set(ws, args, out),
         ConnCommand::Rm { name } => {
@@ -299,12 +292,7 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
                 password_env: args.password_env,
                 auth,
             };
-            if args.password_stdin {
-                ws.validate_connection_draft_in(&new)?;
-                let mut buf = String::new();
-                std::io::stdin().read_to_string(&mut buf).map_err(|e| Error::invalid(e.to_string()))?;
-                new.password = Some(buf.trim_end_matches(['\r', '\n']).into());
-            }
+            read_password_stdin_if_requested(ws, &mut new, args.password_stdin, std::io::stdin())?;
             let attempt = if args.no_test {
                 None
             } else {
@@ -341,6 +329,38 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
             Ok(0)
         }
     }
+}
+
+async fn run_set_password<F, Fut>(ws: &Workspace, name: &str, out: &Out, read_password: F) -> culprit_core::Result<u8>
+where
+    F: FnOnce(String) -> Fut,
+    Fut: std::future::Future<Output = culprit_core::Result<password::PasswordInput>>,
+{
+    ws.validate_password_target_in(name)?;
+    let prompt = culprit_core::t!("cli.password_prompt", name = name);
+    let password = match read_password(prompt).await? {
+        password::PasswordInput::Line(password) => password,
+        password::PasswordInput::Interrupted(status) => return Ok(status),
+    };
+    let info = ws.set_password_in(name, &password)?;
+    out.done(&culprit_core::t!("cli.password_stored", name = &info.name));
+    Ok(0)
+}
+
+fn read_password_stdin_if_requested<R: Read>(
+    ws: &Workspace,
+    new: &mut NewConnection,
+    password_stdin: bool,
+    mut stdin: R,
+) -> culprit_core::Result<()> {
+    if !password_stdin {
+        return Ok(());
+    }
+    ws.validate_connection_password_draft_in(new)?;
+    let mut buf = String::new();
+    stdin.read_to_string(&mut buf).map_err(|e| Error::invalid(e.to_string()))?;
+    new.password = Some(buf.trim_end_matches(['\r', '\n']).into());
+    Ok(())
 }
 
 fn admitted_rows<'a, T>(
@@ -517,5 +537,233 @@ mod tests {
             );
             assert!(has_password(input, None), "{form}");
         }
+    }
+
+    #[test]
+    fn set_password_and_draft_validation_check_existence_roster_driver_and_auth() {
+        use super::{AuthKind, NewConnection, Workspace};
+        use culprit_core::{EngineId, ErrorCode, Roster, engine_ids};
+        use std::sync::Arc;
+
+        static NO_DRIVER_ID: EngineId = EngineId::from_static("fixture-cli-nodriver");
+        static NO_DRIVER_PROFILE: std::sync::OnceLock<&'static culprit_core::Profile> = std::sync::OnceLock::new();
+        let nodriver_profile = *NO_DRIVER_PROFILE.get_or_init(|| {
+            let base = culprit_portable_roster::builtin_roster().require(&engine_ids::POSTGRES).unwrap().spec();
+            Box::leak(Box::new(culprit_core::Profile {
+                id: &NO_DRIVER_ID,
+                debug_name: "FixtureCliNoDriver",
+                products: base.products,
+                connection: base.connection,
+                plan: base.plan,
+                grammar: base.grammar,
+                wire_sql_syntax: base.wire_sql_syntax,
+                catalog: base.catalog,
+                capabilities: base.capabilities,
+                reporting: base.reporting,
+            }))
+        });
+
+        let home = crate::test_home::home("conn-cmd-validation");
+        let full = Workspace::open_in(&home.0, Arc::new(culprit_portable_roster::builtin_roster()));
+        full.add_connection_in(NewConnection {
+            name: "pg-pw".into(),
+            input: "postgres://reader@db.invalid:5432/shop".into(),
+            auth: Some(AuthKind::PASSWORD),
+            ..Default::default()
+        })
+        .unwrap();
+
+        let excluded = Workspace::open_in(
+            &home.0,
+            Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap()),
+        );
+        // Empty password must NOT mask the excluded-engine refusal in set_password_in.
+        let excluded_err = excluded.set_password_in("pg-pw", &"".into()).unwrap_err();
+        assert_eq!(excluded_err.code, ErrorCode::InvalidInput);
+        assert_eq!(excluded_err.hint.as_deref(), Some("postgres"));
+
+        let nodriver_roster = Arc::new(Roster::new([nodriver_profile], &[&NO_DRIVER_ID]).unwrap());
+        let nodriver_ws = Workspace::open_in(&home.0, nodriver_roster);
+        let nodriver_draft = NewConnection {
+            name: "cli-nodriver".into(),
+            input: "db.invalid:5432".into(),
+            engine: Some(NO_DRIVER_ID.clone()),
+            database: Some("shop".into()),
+            auth: Some(AuthKind::PASSWORD),
+            ..Default::default()
+        };
+        assert_eq!(nodriver_ws.validate_connection_draft_in(&nodriver_draft).unwrap_err().code, ErrorCode::Unsupported);
+
+        let unsupported_draft = NewConnection {
+            name: "mssql-none".into(),
+            input: "mssql://reader@db.invalid/shop".into(),
+            auth: Some(AuthKind::NONE),
+            ..Default::default()
+        };
+        assert_eq!(full.validate_connection_draft_in(&unsupported_draft).unwrap_err().code, ErrorCode::Unsupported);
+
+        // Verify --password-stdin refuses before touching stdin for missing driver, unsupported auth, and non-password auth.
+        struct CountingReader(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+        impl std::io::Read for CountingReader {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(0)
+            }
+        }
+        let stdin_reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut entra_draft = NewConnection {
+            name: "pg-entra".into(),
+            input: "postgres://reader@db.invalid:5432/shop".into(),
+            auth: Some(AuthKind::ENTRA),
+            ..Default::default()
+        };
+        assert_eq!(
+            super::read_password_stdin_if_requested(&full, &mut entra_draft, true, CountingReader(stdin_reads.clone()))
+                .unwrap_err()
+                .code,
+            ErrorCode::InvalidInput
+        );
+        let mut excluded_draft = NewConnection {
+            name: "pg-excl".into(),
+            input: "postgres://reader@db.invalid:5432/shop".into(),
+            auth: Some(AuthKind::PASSWORD),
+            ..Default::default()
+        };
+        assert_eq!(
+            super::read_password_stdin_if_requested(
+                &excluded,
+                &mut excluded_draft,
+                true,
+                CountingReader(stdin_reads.clone())
+            )
+            .unwrap_err()
+            .code,
+            ErrorCode::InvalidInput
+        );
+        let mut nodriver_pw_draft = nodriver_draft;
+        assert_eq!(
+            super::read_password_stdin_if_requested(
+                &nodriver_ws,
+                &mut nodriver_pw_draft,
+                true,
+                CountingReader(stdin_reads.clone())
+            )
+            .unwrap_err()
+            .code,
+            ErrorCode::Unsupported
+        );
+        assert_eq!(
+            stdin_reads.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "refused --password-stdin draft must never read stdin"
+        );
+    }
+
+    #[tokio::test]
+    async fn set_password_command_refuses_before_prompting_on_missing_excluded_missing_driver_or_non_password() {
+        use super::{AuthKind, NewConnection, Workspace, password};
+        use crate::output::Out;
+        use culprit_core::{EngineId, ErrorCode, Roster, engine_ids};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        static NO_DRIVER_ID: EngineId = EngineId::from_static("fixture-cli-prompt-nodriver");
+        static NO_DRIVER_PROFILE: std::sync::OnceLock<&'static culprit_core::Profile> = std::sync::OnceLock::new();
+        let nodriver_profile = *NO_DRIVER_PROFILE.get_or_init(|| {
+            let base = culprit_portable_roster::builtin_roster().require(&engine_ids::POSTGRES).unwrap().spec();
+            Box::leak(Box::new(culprit_core::Profile {
+                id: &NO_DRIVER_ID,
+                debug_name: "FixtureCliPromptNoDriver",
+                products: base.products,
+                connection: base.connection,
+                plan: base.plan,
+                grammar: base.grammar,
+                wire_sql_syntax: base.wire_sql_syntax,
+                catalog: base.catalog,
+                capabilities: base.capabilities,
+                reporting: base.reporting,
+            }))
+        });
+
+        let home = crate::test_home::home("conn-cmd-prompt-order");
+        let full = Workspace::open_in(&home.0, Arc::new(culprit_portable_roster::builtin_roster()));
+        full.add_connection_in(NewConnection {
+            name: "pg-pw".into(),
+            input: "postgres://reader@db.invalid:5432/shop".into(),
+            auth: Some(AuthKind::PASSWORD),
+            ..Default::default()
+        })
+        .unwrap();
+        full.add_connection_in(NewConnection {
+            name: "pg-entra".into(),
+            input: "postgres://reader@db.invalid:5432/shop".into(),
+            auth: Some(AuthKind::ENTRA),
+            ..Default::default()
+        })
+        .unwrap();
+
+        let nodriver_roster = Arc::new(Roster::new([nodriver_profile], &[&NO_DRIVER_ID]).unwrap());
+        let seeder = Workspace::open_in(&home.0, nodriver_roster.clone())
+            .with_provider(
+                NO_DRIVER_ID.clone(),
+                culprit_workspace::ProviderRegistration::new(
+                    NO_DRIVER_ID.clone(),
+                    Arc::new(|_, _| Err(culprit_core::Error::internal("seeder factory"))),
+                    culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+                    vec![],
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        seeder
+            .add_connection_in(NewConnection {
+                name: "nodriver-pw".into(),
+                input: "db.invalid:5432".into(),
+                engine: Some(NO_DRIVER_ID.clone()),
+                database: Some("shop".into()),
+                auth: Some(AuthKind::PASSWORD),
+                ..Default::default()
+            })
+            .unwrap();
+        let nodriver_ws = Workspace::open_in(&home.0, nodriver_roster);
+        let excluded_ws = Workspace::open_in(
+            &home.0,
+            Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap()),
+        );
+
+        let prompts = Arc::new(AtomicUsize::new(0));
+        let out = Out::new(crate::output::Format::Json);
+        let make_reader = |counter: Arc<AtomicUsize>| {
+            move |_: String| async move {
+                counter.fetch_add(1, Ordering::SeqCst);
+                Ok(password::PasswordInput::Line("should-not-prompt".into()))
+            }
+        };
+
+        assert_eq!(
+            super::run_set_password(&full, "does-not-exist", &out, make_reader(prompts.clone()))
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::NotFound
+        );
+        assert_eq!(
+            super::run_set_password(&full, "pg-entra", &out, make_reader(prompts.clone())).await.unwrap_err().code,
+            ErrorCode::InvalidInput
+        );
+        assert_eq!(
+            super::run_set_password(&excluded_ws, "pg-pw", &out, make_reader(prompts.clone())).await.unwrap_err().code,
+            ErrorCode::InvalidInput
+        );
+        assert_eq!(
+            super::run_set_password(&nodriver_ws, "nodriver-pw", &out, make_reader(prompts.clone()))
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::Unsupported
+        );
+        assert_eq!(prompts.load(Ordering::SeqCst), 0, "refused set-password must never prompt");
     }
 }

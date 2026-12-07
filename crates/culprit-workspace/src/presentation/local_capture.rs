@@ -108,14 +108,6 @@ fn member_snapshot(
 
 /// This is one observed request's context, never an allocator, business service or source-code ownership claim.
 /// A withheld statement stays absent even if the surrounding observation retains a native SQL payload.
-pub fn participant(
-    row: &ActivityObservation,
-    observed_at: &str,
-    qualified_statement: Option<&DefinitionPayload>,
-) -> Value {
-    participant_with_authority(row, observed_at, qualified_statement, row.has_session_generation_authority())
-}
-
 pub fn participant_for(
     row: &ActivityObservation,
     observed_at: &str,

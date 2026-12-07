@@ -579,7 +579,7 @@ async fn sequential_leaf_inserts_multiple_writers_and_non_rightmost_or_non_leaf_
         let TelemetryRecord::Activity(base_writer) = &fixture.activity_rows[1] else { panic!() };
         let mut second_writer = base_writer.as_ref().clone();
         second_writer.key.session =
-            NativeActivityIdentity { id: "74".into(), generation: "original-writer-login-2".into() };
+            NativeActivityIdentity { id: "74".into(), generation: "2020-01-01T07:00:14.1533333".into() };
         second_writer.key.request =
             Some(NativeActivityIdentity { id: "0".into(), generation: "original-writer-request-second".into() });
         second_writer.statement = DefinitionPayload::sql_with_grammar(

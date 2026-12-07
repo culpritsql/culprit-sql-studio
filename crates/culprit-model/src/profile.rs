@@ -32,11 +32,14 @@ pub struct Profile {
 }
 
 pub struct ConnectionAuthentication {
+    pub password_supported: bool,
+    pub none_supported: bool,
     pub aws_iam_token_supported: bool,
     pub aws_iam_token_refusal: Option<RefusalKeys>,
     pub aws_iam_connection_refusal: Option<CatalogKey<'static>>,
     pub entra_resource: Option<&'static str>,
     pub entra_username_from_token: bool,
+    pub custom_auth_kinds: &'static [&'static str],
 }
 
 pub struct ConnectionDisplay {
@@ -1304,6 +1307,51 @@ impl Profile {
 
     pub fn unqualified_monitoring_relations(&self) -> &'static [&'static str] {
         self.reporting.unqualified_monitoring_relations
+    }
+
+    /// Whether this engine's connection policy accepts authentication kind `auth`. Deny by default.
+    pub fn supports_auth_kind(&self, auth: &str) -> bool {
+        let Some(policy) = self.connection.authentication else {
+            return false;
+        };
+        if auth == crate::AuthKind::PASSWORD.as_str() {
+            policy.password_supported
+        } else if auth == crate::AuthKind::NONE.as_str() {
+            policy.none_supported
+        } else if auth == crate::AuthKind::AWS_IAM.as_str() {
+            policy.aws_iam_token_supported
+        } else if auth == crate::AuthKind::ENTRA.as_str() {
+            policy.entra_resource.is_some()
+        } else {
+            policy.custom_auth_kinds.contains(&auth)
+        }
+    }
+
+    /// Require that this engine's connection policy accepts authentication kind `auth`.
+    /// Returns the engine's declared refusal when configured, or `Unsupported(unavailable_message)`.
+    #[cfg(feature = "native-profile")]
+    pub fn require_auth_kind(&self, auth: &str, unavailable_message: &str) -> crate::Result<()> {
+        if self.supports_auth_kind(auth) {
+            return Ok(());
+        }
+        if let Some(policy) = self.connection.authentication
+            && auth == crate::AuthKind::AWS_IAM.as_str()
+        {
+            if let Some(key) = policy.aws_iam_connection_refusal {
+                return Err(crate::Error::invalid(TextSpec { key, args: &[] }.render()));
+            }
+            if let Some(refusal) = &policy.aws_iam_token_refusal {
+                let mut error = crate::Error::new(
+                    crate::ErrorCode::Unsupported,
+                    TextSpec { key: refusal.message, args: &[] }.render(),
+                );
+                if let Some(hint) = refusal.hint {
+                    error = error.with_hint(TextSpec { key: hint, args: &[] }.render());
+                }
+                return Err(error);
+            }
+        }
+        Err(crate::Error::new(crate::ErrorCode::Unsupported, unavailable_message))
     }
 }
 

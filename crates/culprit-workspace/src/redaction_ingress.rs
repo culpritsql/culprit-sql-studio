@@ -2,7 +2,7 @@
 
 use std::{
     collections::BTreeMap,
-    fmt::{self, Write},
+    fmt::Write,
     fs,
     io::Read,
     path::{Path, PathBuf},
@@ -12,11 +12,13 @@ use culprit_core::{BaselineReference, Error, ErrorCode, Secret, SnapshotDraft};
 #[cfg(test)]
 use culprit_model::SensitiveValue;
 use culprit_model::{RedactionStamps, RedactionToken, SensitiveKind, redaction_token::constant_time_eq};
-use ring::{digest, hmac, rand::SystemRandom};
+use ring::rand::{SecureRandom, SystemRandom};
+use sha2::{Digest, Sha256};
 
 use crate::{private_fs, secrets::SecretStore, store::Paths};
 
 const KEY_BYTES: usize = 32;
+const HMAC_BLOCK_BYTES: usize = 64;
 const KEY_ID_BYTES: usize = 12;
 const KEY_ID_DOMAIN: &[u8] = b"culprit:redaction:key-id\0";
 const TOKEN_DOMAIN: &[u8] = b"culprit:redaction:token\0";
@@ -136,13 +138,8 @@ pub(crate) fn detach_baseline(reference: &mut BaselineReference) {
 }
 
 pub(crate) struct RedactionIngress {
-    key: hmac::Key,
-}
-
-impl fmt::Debug for RedactionIngress {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("RedactionIngress { .. }")
-    }
+    ipad: Secret<[u8; HMAC_BLOCK_BYTES]>,
+    opad: Secret<[u8; HMAC_BLOCK_BYTES]>,
 }
 
 impl RedactionIngress {
@@ -174,12 +171,10 @@ impl RedactionIngress {
         if store.get(&account).map_err(|_| RedactionKeyUnavailable)?.is_some() {
             return Err(RedactionKeyUnavailable);
         }
-        let raw = Secret::new(
-            ring::rand::generate::<[u8; KEY_BYTES]>(&SystemRandom::new())
-                .map_err(|_| RedactionKeyUnavailable)?
-                .expose(),
-        );
-        let material = Secret::from(hex(raw.expose_value()));
+        let mut raw = Secret::new([0u8; KEY_BYTES]);
+        SystemRandom::new().fill(raw.expose_value_mut()).map_err(|_| RedactionKeyUnavailable)?;
+        let mut material = Secret::new(String::with_capacity(KEY_BYTES * 2));
+        write_hex(raw.expose_value(), material.expose_value_mut());
         let ingress = Self::from_secret(&material)?;
         store.set(&account, &material).map_err(|_| RedactionKeyUnavailable)?;
         // The marker is the last publication. If it fails, loading refuses the incomplete workspace.
@@ -205,12 +200,8 @@ impl RedactionIngress {
     /// Compute the domain-separated HMAC-SHA-256 redaction token for a raw label of `kind`.
     /// A token-shaped raw label is still treated as raw input and hashed under its domain.
     pub(crate) fn stamp_kind(&self, kind: SensitiveKind, raw: &str) -> RedactionToken {
-        let mut mac = hmac::Context::with_key(&self.key);
-        mac.update(TOKEN_DOMAIN);
-        mac.update(kind.domain_tag().as_bytes());
-        mac.update(b"\0");
-        mac.update(raw.as_bytes());
-        RedactionToken::try_from(format!("redacted-{}", hex(mac.sign().as_ref())))
+        let mac = self.hmac_sha256(&[TOKEN_DOMAIN, kind.domain_tag().as_bytes(), b"\0", raw.as_bytes()]);
+        RedactionToken::try_from(format!("redacted-{}", hex(&mac)))
             .expect("HMAC-SHA256 produces a canonical redaction token")
     }
 
@@ -233,26 +224,54 @@ impl RedactionIngress {
         {
             return Err(RedactionKeyUnavailable);
         }
-        Ok(Self { key: hmac::Key::new(hmac::HMAC_SHA256, bytes) })
+        // RFC 2104 HMAC-SHA-256 pads over the 64-byte hex key (exact SHA-256 block size).
+        let mut ipad = Secret::new([0x36u8; HMAC_BLOCK_BYTES]);
+        let mut opad = Secret::new([0x5cu8; HMAC_BLOCK_BYTES]);
+        for (i, &byte) in bytes.iter().enumerate() {
+            ipad.expose_value_mut()[i] ^= byte;
+            opad.expose_value_mut()[i] ^= byte;
+        }
+        Ok(Self { ipad, opad })
     }
 
     fn key_id(&self) -> String {
-        hex(&hmac::sign(&self.key, KEY_ID_DOMAIN).as_ref()[..KEY_ID_BYTES])
+        let mac = self.hmac_sha256(&[KEY_ID_DOMAIN]);
+        hex(&mac[..KEY_ID_BYTES])
+    }
+
+    fn hmac_sha256(&self, parts: &[&[u8]]) -> [u8; 32] {
+        let mut inner = Sha256::new();
+        inner.update(self.ipad.expose_value());
+        for part in parts {
+            inner.update(part);
+        }
+        let mut inner_digest = Secret::new([0u8; 32]);
+        inner_digest.expose_value_mut().copy_from_slice(&inner.finalize());
+        let mut outer = Sha256::new();
+        outer.update(self.opad.expose_value());
+        outer.update(inner_digest.expose_value());
+        let mut mac = [0u8; 32];
+        mac.copy_from_slice(&outer.finalize());
+        mac
     }
 }
 
 fn location(config: &Path) -> KeyResult<(PathBuf, String)> {
     let canonical = config.canonicalize().map_err(|_| RedactionKeyUnavailable)?;
-    let directory = digest::digest(&digest::SHA256, canonical.as_os_str().as_encoded_bytes());
-    let account = format!("workspace-redaction:{}", hex(directory.as_ref()));
+    let directory = Sha256::digest(canonical.as_os_str().as_encoded_bytes());
+    let account = format!("workspace-redaction:{}", hex(directory.as_slice()));
     Ok((canonical.join(".redaction/key-id"), account))
+}
+
+fn write_hex(bytes: &[u8], out: &mut String) {
+    for byte in bytes {
+        write!(out, "{byte:02x}").expect("writing to a String cannot fail");
+    }
 }
 
 fn hex(bytes: &[u8]) -> String {
     let mut result = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        write!(result, "{byte:02x}").expect("writing to a String cannot fail");
-    }
+    write_hex(bytes, &mut result);
     result
 }
 
@@ -395,10 +414,8 @@ mod tests {
     #[test]
     fn stamp_is_domain_separated_by_kind_and_authenticates_token_shaped_input() {
         let key_hex = "1".repeat(64);
-        let ingress = RedactionIngress::from_secret(&Secret::new(key_hex.clone())).unwrap();
+        let ingress = RedactionIngress::from_secret(&Secret::new(key_hex)).unwrap();
         let other_key = RedactionIngress::from_secret(&Secret::new("2".repeat(64))).unwrap();
-        assert_eq!(format!("{ingress:?}"), "RedactionIngress { .. }");
-        assert!(!format!("{ingress:?}").contains(&key_hex));
 
         let file = ingress.stamp(SensitiveKind::FilePath, "/volume/data.db".into());
         let file_token = file.token.as_ref().unwrap();
@@ -529,7 +546,7 @@ mod tests {
             assert!(!serialized_snapshot.contains(needle), "leaked {needle} into shared snapshot");
         }
         assert!(shared_a.snapshot.redaction_stamps.as_ref().is_some_and(RedactionStamps::is_already_shared));
-        assert!(shared_a.snapshot.redaction_stamps.as_ref().is_some_and(RedactionStamps::is_empty));
+        assert_eq!(shared_a.snapshot.redaction_stamps.as_ref().map(RedactionStamps::len), Some(0));
 
         // Repeat redaction of an already-shared snapshot is idempotent.
         let again = culprit_core::redact::redact_snapshot_in(
@@ -570,5 +587,34 @@ mod tests {
         let shared = crate::analysis::shared_in(snapshot.into(), &[], &both, owner).unwrap();
         let wire = serde_json::to_string(&shared).unwrap();
         assert!(!wire.contains("secret-val"));
+    }
+
+    #[test]
+    fn redaction_ingress_zeroizes_on_drop_and_matches_rfc2104_hmac_sha256() {
+        assert!(
+            std::mem::needs_drop::<RedactionIngress>(),
+            "RedactionIngress must own zeroizing key material instead of non-Drop ring::hmac::Key"
+        );
+        let key_hex = "a9b8c7d6e5f40312a9b8c7d6e5f40312a9b8c7d6e5f40312a9b8c7d6e5f40312";
+        let ingress = RedactionIngress::from_secret(&Secret::new(key_hex.to_owned())).unwrap();
+        let reference_key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, key_hex.as_bytes());
+        let expected_key_id = hex(&ring::hmac::sign(&reference_key, KEY_ID_DOMAIN).as_ref()[..KEY_ID_BYTES]);
+        assert_eq!(ingress.key_id(), expected_key_id);
+
+        for (kind, raw) in [
+            (SensitiveKind::FilePath, "/volume/data.db"),
+            (SensitiveKind::HostEndpoint, "db.internal.invalid:5432"),
+            (SensitiveKind::Incarnation, "incarnation-991"),
+            (SensitiveKind::Node, ""),
+            (SensitiveKind::Replica, "replica-east-01"),
+        ] {
+            let mut ctx = ring::hmac::Context::with_key(&reference_key);
+            ctx.update(TOKEN_DOMAIN);
+            ctx.update(kind.domain_tag().as_bytes());
+            ctx.update(b"\0");
+            ctx.update(raw.as_bytes());
+            let expected = format!("redacted-{}", hex(ctx.sign().as_ref()));
+            assert_eq!(ingress.stamp_kind(kind, raw).as_str(), expected);
+        }
     }
 }

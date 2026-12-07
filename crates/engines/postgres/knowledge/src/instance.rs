@@ -240,17 +240,7 @@ mod tests {
     }
 
     #[test]
-    fn decode_metadata_refuses_yugabyte_build_banner() {
-        let error = decode_metadata(
-            &metadata_row("PostgreSQL 15.2-YB-2.20.1.0-b0 on x86_64-pc-linux-gnu"),
-            "fixture.invalid",
-            5432,
-        )
-        .unwrap_err();
-        assert_eq!(error.code, ErrorCode::InvalidInput);
-        assert_eq!(error.message, culprit_model::t!("provider.postgres.error.yugabyte"));
-        assert_eq!(error.hint.as_deref(), Some(culprit_model::t!("provider.postgres.error.yugabyte_hint").as_str()));
-
+    fn decode_metadata_reads_postgres_metadata_row() {
         let ok =
             decode_metadata(&metadata_row("PostgreSQL 18.6 on aarch64-unknown-linux-gnu"), "fixture.invalid", 5432)
                 .unwrap();

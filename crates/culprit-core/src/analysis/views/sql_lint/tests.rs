@@ -922,6 +922,44 @@ fn lint_and_apply_refuse_scripts_over_the_input_byte_bound() {
     assert!(super::apply_sql_fixes_in(&snapshot, &oversized, access, plans).is_err());
 }
 
+#[test]
+fn lint_sql_in_surfaces_subject_statement_and_workload_bound_limitations() {
+    let mut snapshot = lint_target_snapshot("public", "orders");
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+    let owner = roster.require(&snapshot.server.engine).unwrap();
+    let access = crate::EngineAccess::admitted(owner);
+    let plans = crate::CheckEngines::Admitted(&roster).plans();
+
+    let huge_col = "a".repeat(600);
+    let oversized_subject = format!("ALTER TABLE public.orders ADD COLUMN \"{huge_col}\" INT NOT NULL;");
+    assert!(
+        super::lint_sql_in(&snapshot, &oversized_subject, access, plans).is_err(),
+        "lint_sql_in must not silently drop subject validation limitations"
+    );
+
+    let many_statements = "SELECT 1;".repeat(2_049);
+    assert!(
+        super::lint_sql_in(&snapshot, &many_statements, access, plans).is_err(),
+        "lint_sql_in must refuse scripts over the statement cap"
+    );
+
+    if let Some(workload) = snapshot.workload.as_mut()
+        && let Some(query) = workload.queries.first_mut()
+    {
+        query.text = format!(
+            "SELECT {} FROM public.orders WHERE id = 1",
+            "a, ".repeat((culprit_checks::sql_lint::MAX_LINT_SQL_BYTES / 3) + 16)
+        );
+        query.plan = None;
+        query.last_seen = None;
+        query.executions = query.executions.max(5.0);
+    }
+    assert!(
+        super::lint_sql_in(&snapshot, "ALTER TABLE public.orders DROP COLUMN id;", access, plans).is_err(),
+        "oversized workload SQL must report a limitation instead of silently passing as clean"
+    );
+}
+
 fn lint_target_snapshot(schema: &str, name: &str) -> Snapshot {
     let mut snapshot = postgres_snapshot();
     let mut table = snapshot.tables[0].clone();
@@ -2294,61 +2332,137 @@ fn mysql_hash_comments_cannot_supply_lint_statements() {
 
 #[test]
 fn postgres_array_boundaries_cannot_supply_editable_statements() {
+    let lint_in = |snapshot: &Snapshot, sql: &str| {
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        crate::analysis::lint_sql_in(
+            snapshot,
+            sql,
+            crate::EngineAccess::admitted(owner),
+            crate::CheckEngines::Admitted(&roster).plans(),
+        )
+        .unwrap()
+    };
+    let apply_in = |snapshot: &Snapshot, sql: &str| {
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        crate::analysis::apply_sql_fixes_in(
+            snapshot,
+            sql,
+            crate::EngineAccess::admitted(owner),
+            crate::CheckEngines::Admitted(&roster).plans(),
+        )
+        .unwrap()
+    };
+    let assert_no_edit = |snapshot: &Snapshot, sql: &str| {
+        let findings = lint_in(snapshot, sql);
+        assert!(
+            findings.iter().all(|finding| finding.fix.as_ref().is_none_or(|fix| fix.sql.is_none())),
+            "{:?}: expected no fix SQL for {sql}, got {findings:?}",
+            snapshot.server.engine
+        );
+        assert_eq!(apply_in(snapshot, sql), (sql.into(), 0), "{:?}: {sql}", snapshot.server.engine);
+    };
+
+    // 1. Grammar-true PostgreSQL array + E'...' escape-string boundaries:
+    //    PostgreSQL has no bracket-quoted identifiers, so input 1 is two valid statements
+    //    (and VACUUM FULL orders; is confirmed and rewritten) while input 2 is one SELECT
+    //    containing VACUUM FULL orders; inside a single E'...' string literal (zero findings).
     let snapshot = lint_target_snapshot("public", "orders");
     let sql = r"SELECT ARRAY[E'C:\'];still inside']; VACUUM FULL orders;";
-    assert!(
-        {
-            let snapshot: &crate::SnapshotDraft = &snapshot;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::analysis::lint_sql_in(
-                snapshot,
-                sql,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-            .unwrap()
-        }
-        .iter()
-        .all(|finding| finding.fix.as_ref().unwrap().sql.is_none())
-    );
-    assert_eq!(
-        {
-            let snapshot: &crate::SnapshotDraft = &snapshot;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::analysis::apply_sql_fixes_in(
-                snapshot,
-                sql,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-            .unwrap()
-        },
-        (sql.into(), 0)
-    );
+    let findings = lint_in(&snapshot, sql);
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].id, "sql-lint:vacuum-full:public.orders");
+    assert_eq!(findings[0].fix.as_ref().unwrap().sql.as_deref(), Some("VACUUM (ANALYZE) orders;"));
+    assert_eq!(apply_in(&snapshot, sql), (r"SELECT ARRAY[E'C:\'];still inside']; VACUUM (ANALYZE) orders;".into(), 1));
 
     let sql = r"SELECT ARRAY[E'C:\']; VACUUM FULL orders; still inside'];";
-    assert_lint_rewrite(&snapshot, sql, None);
-    assert_eq!(
-        {
-            let snapshot: &crate::SnapshotDraft = &snapshot;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::analysis::lint_sql_in(
-                snapshot,
-                sql,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-            .unwrap()
-        }[0]
-        .id,
-        "sql-lint:vacuum-full:public.orders"
-    );
+    assert!(lint_in(&snapshot, sql).is_empty());
+    assert_eq!(apply_in(&snapshot, sql), (sql.into(), 0));
+
+    // 2a. Plain (not E-prefixed) strings with backslash-quote where modeled backslash modes diverge
+    //     never supply an automatic edit (even when semicolons happen to align across modes).
+    let main_orders = lint_target_snapshot("main", "orders");
+    let mut mysql = main_orders.clone();
+    mysql.server.engine = crate::engine_ids::MYSQL;
+    for sql in [r"SELECT 'C:\'; VACUUM FULL orders; SELECT '';", r"SELECT 'a\'', 'b\''; VACUUM FULL orders;"] {
+        let findings = lint_in(&snapshot, sql);
+        assert_eq!(findings.len(), 1, "{sql}");
+        assert_eq!(findings[0].id, "sql-lint:vacuum-full:public.orders");
+        assert_no_edit(&snapshot, sql);
+    }
+    for sql in [
+        r"SELECT 'C:\'; CREATE INDEX idx ON orders (id); SELECT '';",
+        r"SELECT 'a\'', 'b\''; CREATE INDEX idx ON orders (id);",
+    ] {
+        assert_no_edit(&mysql, sql);
+    }
+
+    // 2b. Unterminated strings, dollar-quotes, block comments, and quoted identifiers fail closed.
+    for sql in [
+        "SELECT 'unterminated; VACUUM FULL orders;",
+        "SELECT $tag$unterminated; VACUUM FULL orders;",
+        "/* unterminated; VACUUM FULL orders;",
+        "/* outer /* inner */ VACUUM FULL orders;",
+        "SELECT \"unterminated; VACUUM FULL orders;",
+        "VACUUM FULL orders; SELECT 'unterminated",
+        "VACUUM FULL orders; SELECT $tag$unterminated",
+        "VACUUM FULL orders; /* unterminated",
+    ] {
+        assert_no_edit(&snapshot, sql);
+    }
+
+    // 2c. On engines where `[...]` is a quoted identifier, text inside brackets never becomes a
+    //     statement and trailing unclosed strings still suppress edits across the script.
+    let mut sqlite = main_orders.clone();
+    sqlite.server.engine = crate::engine_ids::SQLITE;
+    let mut mssql: Snapshot = serde_json::from_str(include_str!("../../../../../../fixtures/mssql-demo.json")).unwrap();
+    mssql.tables = main_orders.tables.clone();
+    let foreign_key = "ALTER TABLE orders ADD FOREIGN KEY (ParentId) REFERENCES parent (id);";
+    for (bracket_snap, fixable) in [(&mssql, "CREATE INDEX idx ON orders (id);"), (&sqlite, foreign_key)] {
+        let input_1 = format!(r"SELECT ARRAY[E'C:\'];still inside']; {fixable}");
+        assert!(lint_in(bracket_snap, &input_1).is_empty(), "{:?}: {input_1}", bracket_snap.server.engine);
+        assert_no_edit(bracket_snap, &input_1);
+
+        let input_2 = format!(r"SELECT ARRAY[E'C:\']; {fixable} still inside'];");
+        assert_no_edit(bracket_snap, &input_2);
+
+        let inside_bracket = format!(r"SELECT ARRAY[E'C:\'; {fixable} still inside'];");
+        assert!(
+            lint_in(bracket_snap, &inside_bracket).is_empty(),
+            "{:?}: {inside_bracket}",
+            bracket_snap.server.engine
+        );
+        assert_no_edit(bracket_snap, &inside_bracket);
+
+        let plain_bracket = format!("SELECT [{fixable}];");
+        assert!(lint_in(bracket_snap, &plain_bracket).is_empty(), "{:?}: {plain_bracket}", bracket_snap.server.engine);
+        assert_no_edit(bracket_snap, &plain_bracket);
+    }
+
+    // 2d. A fixable statement appearing only inside a string, comment, or quoted identifier
+    //     never produces findings or edits on any engine that has a rewrite rule.
+    let mut yugabyte = main_orders.clone();
+    yugabyte.server.engine = crate::engine_ids::YUGABYTE;
+    for (eng_snap, fixable, open_q, close_q) in [
+        (&main_orders, "VACUUM FULL orders;", "\"", "\""),
+        (&yugabyte, foreign_key, "\"", "\""),
+        (&mysql, "CREATE INDEX idx ON orders (id);", "`", "`"),
+        (&sqlite, foreign_key, "\"", "\""),
+        (&sqlite, foreign_key, "[", "]"),
+        (&mssql, "CREATE INDEX idx ON orders (id);", "[", "]"),
+        (&mssql, "CREATE INDEX idx ON orders (id);", "\"", "\""),
+    ] {
+        for wrapped in [
+            format!("SELECT '{fixable}';"),
+            format!("SELECT /* {fixable} */ 1;"),
+            format!("-- {fixable}"),
+            format!("SELECT {open_q}{fixable}{close_q};"),
+        ] {
+            assert!(lint_in(eng_snap, &wrapped).is_empty(), "{:?}: {wrapped}", eng_snap.server.engine);
+            assert_no_edit(eng_snap, &wrapped);
+        }
+    }
 }
 
 #[test]

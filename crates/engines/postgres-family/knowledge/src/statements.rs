@@ -62,7 +62,7 @@ impl DefinitionColumn {
 /// The owner has already admitted the native function, database and reader generation.
 /// Counter projections never ask the extension to return statement text.
 pub fn point_sql(
-    qualified_function: &str,
+    qualified_function: &crate::QuotedRelation,
     database_oid: u32,
     user_oid: Option<u32>,
     definitions: bool,
@@ -82,9 +82,11 @@ mod tests {
 
     #[test]
     fn selected_statement_queries_separate_text_from_native_counter_points() {
+        let function =
+            crate::QuotedRelation::qualified(&culprit_yugabyte_portable::PROFILE, "catalog", "pg_stat_statements");
         let mut counters = entry_columns(true, true);
         counters.push("s.calls::text AS calls".into());
-        let counters = point_sql("catalog.pg_stat_statements", 23, None, false, &counters, 21);
+        let counters = point_sql(&function, 23, None, false, &counters, 21);
         assert!(counters.contains("AS observed_at"));
         assert!(counters.contains("s.toplevel::text AS toplevel"));
         assert!(!counters.contains("s.query ") && !counters.contains("octet_length"));
@@ -92,8 +94,25 @@ mod tests {
 
         let mut definitions = entry_columns(false, false);
         definitions.extend(DefinitionColumn::Sql.columns(40));
-        let definitions = point_sql("catalog.pg_stat_statements", 23, Some(7), true, &definitions, 21);
+        let definitions = point_sql(&function, 23, Some(7), true, &definitions, 21);
         assert!(definitions.contains("octet_length(s.query)<=40 THEN s.query ELSE NULL END AS sql"));
         assert!(definitions.ends_with("pg_stat_statements(true) s WHERE s.dbid=23 AND s.userid=7 LIMIT 21"));
+    }
+
+    #[test]
+    fn point_sql_takes_quoted_relation() {
+        let prod = include_str!("statements.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .replace("( ", "(");
+        assert!(
+            prod.contains("pub fn point_sql(qualified_function: &QuotedRelation,")
+                || prod.contains("pub fn point_sql(qualified_function: &crate::QuotedRelation,"),
+            "point_sql must take &QuotedRelation rather than a raw pre-quoted &str"
+        );
     }
 }

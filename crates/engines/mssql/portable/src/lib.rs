@@ -16,7 +16,10 @@ pub use statement_markers::mark_mssql_statements;
 
 #[cfg(feature = "native-profile")]
 pub use brief_rules::{BRIEF_RULES, TOTAL_WAIT_METRICS};
-pub use dialect::{GRAMMAR, filter_grammar, mssql_statement_keywords, mssql_statistics_target_for_readings};
+pub use dialect::{
+    GRAMMAR, filter_grammar, mssql_statement_keywords, mssql_statistics_target_for_readings,
+    quote_event_session_identifier, quote_unicode_string,
+};
 pub use profile::{PLAN_POLICY, PRIMARY_PRODUCT, PROFILE};
 #[cfg(feature = "native-profile")]
 pub use signal_rules::SIGNAL_RULES;

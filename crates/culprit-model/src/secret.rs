@@ -15,6 +15,16 @@ impl<T: Zeroize> Secret<T> {
     pub fn expose_value(&self) -> &T {
         &self.0
     }
+
+    pub fn expose_value_mut(&mut self) -> &mut T {
+        &mut self.0
+    }
+}
+
+impl Secret<String> {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
 }
 
 impl<T: Zeroize + Deref> Secret<T> {

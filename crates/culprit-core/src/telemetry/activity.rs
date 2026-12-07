@@ -128,12 +128,18 @@ impl ActivityObservation {
     /// Unscoped session-generation authority is deny-by-default: an absent session context or absent native
     /// details never grants authority. Consumers that know the owning engine use the engine-scoped checks below.
     pub fn has_session_generation_authority(&self) -> bool {
+        if !self.key.is_valid() {
+            return false;
+        }
         culprit_protocol::activity::ActivitySession::has_session_generation_authority(&self.session_context, &self.key)
     }
 
     /// Engine-scoped session-generation authority: present native details enforce their stricter owner contract;
     /// when native details are absent, the owning profile's declared generation rule decides (refusing if none).
     pub fn has_session_generation_authority_for_profile(&self, profile: &crate::Profile) -> bool {
+        if !self.key.is_valid() {
+            return false;
+        }
         match self.session_context.as_deref() {
             Some(context) => {
                 if matches!(context.lifecycle, SessionLifecycle::PoolResetPrelogin | SessionLifecycle::Connecting) {
@@ -292,10 +298,6 @@ pub struct ActivityEvidence {
 }
 impl ActivityEvidence {
     /// All native owner relationships in one validated frame, without applying incident-age selection policy.
-    pub fn blocking_observations(rows: &[ActivityObservation]) -> Result<Vec<BlockingObservation>> {
-        let index = ActivityIndex::new(rows)?;
-        Ok(blocking_observations(&index, rows))
-    }
     pub fn blocking_observations_for_profile(
         rows: &[ActivityObservation],
         profile: &crate::Profile,
@@ -323,11 +325,6 @@ impl ActivityEvidence {
     }
     /// Validate one supplied population and return only its recorded native-generation refusals. Absence from
     /// this set supplies no source, scope, complete-population or positive generation authority.
-    pub fn disqualified_session_generations<'a>(
-        rows: impl IntoIterator<Item = &'a ActivityObservation>,
-    ) -> Result<BTreeSet<NativeActivityIdentity>> {
-        Ok(ActivityIndex::new(rows)?.into_disqualified_sessions())
-    }
     pub fn disqualified_session_generations_for_profile<'a>(
         rows: impl IntoIterator<Item = &'a ActivityObservation>,
         profile: &crate::Profile,
@@ -344,11 +341,6 @@ impl ActivityEvidence {
     }
     /// Recorded refusals from borrowed points only. Repeated workers and different observed generations do not
     /// form a complete Activity frame; absence here supplies no positive generation or population authority.
-    pub fn observed_session_generation_refusals<'a>(
-        rows: impl IntoIterator<Item = &'a ActivityObservation>,
-    ) -> Result<BTreeSet<NativeActivityIdentity>> {
-        Self::observed_session_generation_refusals_with(rows, ActivityObservation::has_session_generation_authority)
-    }
     pub fn observed_session_generation_refusals_for_profile<'a>(
         rows: impl IntoIterator<Item = &'a ActivityObservation>,
         profile: &crate::Profile,
@@ -381,10 +373,6 @@ impl ActivityEvidence {
         Ok(refused)
     }
     /// Follow previously observed blockers when current native lock details cannot establish their status.
-    pub fn context_for(rows: &[ActivityObservation], roots: &BTreeSet<ActivityKey>) -> Result<BTreeSet<ActivityKey>> {
-        let index = ActivityIndex::new(rows)?;
-        Ok(culprit_protocol::activity::all_observed(&roots.iter().cloned().collect::<Vec<_>>(), &index))
-    }
     pub fn context_for_profile(
         rows: &[ActivityObservation],
         roots: &BTreeSet<ActivityKey>,
@@ -404,13 +392,6 @@ impl ActivityEvidence {
     }
     /// Select the same generation-qualified owner context under the shared focused-reader bounds.
     /// This bounds a retained frame traversal, not native server work or a complete lock population.
-    pub fn bounded_context_for(
-        rows: &[ActivityObservation],
-        roots: &BTreeSet<ActivityKey>,
-        max_participants: u32,
-    ) -> Result<BlockingContextSelection> {
-        culprit_protocol::activity::bounded_context_for(rows, roots, max_participants)
-    }
     pub fn bounded_context_for_engine(
         rows: &[ActivityObservation],
         roots: &BTreeSet<ActivityKey>,

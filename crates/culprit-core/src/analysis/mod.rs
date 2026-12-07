@@ -76,7 +76,7 @@ pub(crate) use refine::{all_stopped, query_is_history, query_stopped};
 pub use registry::RegisteredCheck;
 pub use summary::summarize_in;
 use views::digest;
-pub use views::sql_lint::{apply_sql_fixes_in, lint_sql_in};
+pub use views::sql_lint::{CoreSqlLintOutcome, apply_sql_fixes_in, lint_sql_in, lint_sql_outcome_in};
 pub use views::{dashboard, drift};
 
 /// Every built-in check, in pipeline order.

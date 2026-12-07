@@ -217,13 +217,15 @@ impl QueryAgg {
     }
 }
 
-pub(crate) fn id_list(ids: &[String]) -> String {
-    let numeric: Vec<&str> =
-        ids.iter().map(String::as_str).filter(|id| id.chars().all(|c| c.is_ascii_digit())).collect();
-    if numeric.is_empty() {
-        return "NULL".into();
-    }
-    numeric.join(",")
+pub(crate) fn parse_query_ids(ids: &[String]) -> culprit_model::Result<Vec<i64>> {
+    ids.iter()
+        .map(|id| {
+            id.parse::<i64>()
+                .ok()
+                .filter(|value| *value >= 0 && value.to_string() == *id)
+                .ok_or_else(crate::read::invalid_data)
+        })
+        .collect()
 }
 
 pub(crate) struct WorkloadResult {

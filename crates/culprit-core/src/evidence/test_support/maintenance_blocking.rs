@@ -160,7 +160,8 @@ pub fn maintenance_activity_evidence(direction: MaintenanceDirection) -> (Collec
             roster.require(&crate::engine_ids::MSSQL).unwrap().grammar(),
         ));
         row.key.session.id = session.into();
-        row.key.session.generation = format!("native-login-{session}");
+        row.key.session.generation =
+            format!("2020-01-01T07:00:{:02}.1533333", session.parse::<u32>().unwrap_or(0) % 60);
         row.key.request.as_mut().unwrap().generation = format!("native-request-{session}");
         row.statement_identity = Some(NativeIdentity::new(format!("native-statement-{session}")));
         row.waiting_on_lock = Some(false);

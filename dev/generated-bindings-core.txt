@@ -250,6 +250,6 @@ WindowPublishedAnalysis.ts WindowPublishedChange.ts WindowPublishedFinding.ts Wi
 WindowReplicationPoint.ts WindowResourceCapture.ts WindowRowPlacement.ts WindowRowTime.ts WindowSchemaCatalog.ts
 WindowSpillPoint.ts WindowStoragePoint.ts WindowTelemetry.ts WindowWaitDelta.ts WindowWaitInterval.ts
 WorkerStarvationAnswer.ts
-WorkerStarvationReport.ts Workload.ts WorkloadDependency.ts
+Workload.ts WorkloadDependency.ts
 clickhouse-observation-sources.json
 source-ids.json

@@ -516,6 +516,7 @@ impl Connections<'_> {
         let engine = roster.unwrap_or(self.roster).require(&route.stored.engine)?;
         self.registration_in(engine)?;
         let mut spec = route.stored.spec();
+        self.validate_auth_for_target(Some(&route.name), engine, &spec.auth)?;
         let security = security_for_route(Some(engine));
         prepare_security_in(&mut spec, settings.security.as_ref(), Some(engine))?;
         spec.environment = settings.environment;
@@ -544,12 +545,21 @@ impl Connections<'_> {
             return Err(Error::invalid(t!("engine.connection.name_taken", name = &new.name))
                 .with_hint(t!("engine.connection.replace_hint")));
         }
-        let (spec, _) = merge_with_roster(&new, roster.unwrap_or(self.roster))?;
+        let active_roster = roster.unwrap_or(self.roster);
+        let (spec, owner) = merge_with_roster(&new, active_roster)?;
         let engine = spec.engine.clone().ok_or_else(|| {
             Error::invalid(t!("engine.connection.unknown_engine")).with_hint(t!("engine.connection.choose_engine_hint"))
         })?;
+        let owner = match owner {
+            Some(owner) => owner,
+            None => active_roster.require(&engine)?,
+        };
+        self.validate_supported_auth(owner, &spec.auth)?;
         let password_env = new.password_env.clone().filter(|v| !v.is_empty());
-        let password = spec.password.as_ref().filter(|p| !p.expose_secret().is_empty() && password_env.is_none());
+        let password = spec.password.as_ref().filter(|p| !p.is_empty() && password_env.is_none());
+        if password.is_some() {
+            self.registration_in(owner)?;
+        }
         let id = store::new_connection_id()?;
         #[cfg(test)]
         let id = generated_id_test::take().unwrap_or(id);
@@ -619,21 +629,47 @@ impl Connections<'_> {
         self.set_password_with_roster(name, password, None)
     }
 
+    pub(crate) fn validate_supported_auth(&self, engine: ResolvedEngine, auth: &AuthKind) -> Result<()> {
+        engine.spec().require_auth_kind(auth.as_str(), &t!("engine.credentials.auth_unavailable"))
+    }
+
+    fn validate_auth_for_target(&self, name: Option<&str>, engine: ResolvedEngine, auth: &AuthKind) -> Result<()> {
+        self.validate_supported_auth(engine, auth)?;
+        if auth.uses_token_provider() {
+            if let Some(provider) = name
+                .and_then(|name| self.connection_tokens.get(name).map(std::sync::Arc::as_ref))
+                .or(self.database_tokens)
+            {
+                if provider.auth_kind() != *auth {
+                    return Err(Error::invalid(t!("engine.credentials.invalid_profile")));
+                }
+            } else if !self.authentication.has_provider(auth) {
+                return Err(Error::new(ErrorCode::Unsupported, t!("engine.credentials.auth_unavailable")));
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_password_target_with_roster(&self, name: &str, roster: Option<&Roster>) -> Result<StoredConnection> {
+        let stored = self.store.get(name)?;
+        let engine = roster.unwrap_or(self.roster).require(&stored.engine)?;
+        self.registration_in(engine)?;
+        self.validate_supported_auth(engine, &stored.auth)?;
+        if !stored.auth.is_password() {
+            return Err(Error::invalid(t!("engine.connection.not_password_auth", name = name)));
+        }
+        Ok(stored)
+    }
+
     fn set_password_with_roster(
         &self,
         name: &str,
         password: &Secret,
         roster: Option<&Roster>,
     ) -> Result<ConnectionInfo> {
-        let stored = self.store.get(name)?;
-        if stored.auth != AuthKind::PASSWORD {
-            return Err(Error::invalid(t!("engine.connection.not_password_auth", name = name)));
-        }
-        if password.expose_secret().is_empty() {
+        let stored = self.validate_password_target_with_roster(name, roster)?;
+        if password.is_empty() {
             return Err(Error::invalid(t!("engine.connection.empty_password")));
-        }
-        if let Some(roster) = roster {
-            roster.require(&stored.engine)?;
         }
         let revision = self.revision_for(name, &stored)?;
         let _password_edit = self.store.lock_password_edits()?;
@@ -1232,6 +1268,7 @@ impl Connections<'_> {
         };
         self.registration_in(engine)?;
         let mut spec = stored.spec();
+        self.validate_auth_for_target(Some(name), engine, &spec.auth)?;
         spec.ssh = ssh;
         let security = security_for_route(Some(engine));
         if let Some(security) = &security {
@@ -1264,6 +1301,13 @@ impl Connections<'_> {
             None => roster.require(registry::engine(&spec)?)?,
         };
         self.registration_in(engine)?;
+        self.validate_auth_for_target(None, engine, &spec.auth)?;
+        if spec.auth.is_password()
+            && new.password.as_ref().is_none_or(Secret::is_empty)
+            && let Some(var) = new.password_env.as_deref().filter(|v| !v.is_empty())
+        {
+            spec.password = std::env::var(var).ok().map(Into::into).or(spec.password);
+        }
         let security = security_for_route(Some(engine));
         self.materialize_certificates_with_security(&mut spec, security.as_ref())?;
         self.ssh.attach_in(&mut spec, Some(engine))?;
@@ -1437,6 +1481,7 @@ impl Connections<'_> {
             Some(_) => return Err(culprit_core::EngineRefusal::InvalidSource.into()),
             None => self.roster.require(engine)?,
         };
+        self.validate_auth_for_target(name, owner, &spec.auth)?;
         let request = DatabaseTokenRequest {
             engine: owner,
             host: &spec.host,
@@ -1468,6 +1513,12 @@ impl Connections<'_> {
         spec: &mut ConnectionSpec,
         engine: Option<ResolvedEngine>,
     ) -> Result<()> {
+        let owner = match engine {
+            Some(owner) => owner,
+            None => self.roster.require(&stored.engine)?,
+        };
+        self.registration_in(owner)?;
+        self.validate_auth_for_target(Some(name), owner, &spec.auth)?;
         if spec.auth.is_password()
             && stored.password_env.is_none()
             && let Some(account) = stored.password_account.as_deref()
@@ -1489,7 +1540,7 @@ impl Connections<'_> {
                 }
             }
             ("none", _) => {}
-            _ => self.resolve_token_in(Some(name), spec, engine).await?,
+            _ => self.resolve_token_in(Some(name), spec, Some(owner)).await?,
         }
         Ok(())
     }
@@ -1512,6 +1563,12 @@ impl crate::Workspace {
 
     pub fn set_password_in(&self, name: &str, password: &Secret) -> Result<ConnectionInfo> {
         self.connection_service().set_password_with_roster(name, password, Some(self.roster()))
+    }
+
+    /// Validate that `name` exists, is admitted on the roster, has an installed driver, and uses password auth
+    /// before prompting for or reading a secret.
+    pub fn validate_password_target_in(&self, name: &str) -> Result<()> {
+        self.connection_service().validate_password_target_with_roster(name, Some(self.roster())).map(|_| ())
     }
 
     pub fn set_ssh_in(&self, name: &str, ssh: Option<culprit_core::SshConfig>) -> Result<ConnectionInfo> {
@@ -1589,7 +1646,31 @@ impl crate::Workspace {
     }
 
     pub fn validate_connection_draft_in(&self, draft: &NewConnection) -> Result<()> {
-        merge_with_roster(draft, self.roster()).map(|_| ())
+        let connections = self.connection_service();
+        let (spec, engine) = merge_with_roster(draft, self.roster())?;
+        let engine = match engine {
+            Some(owner) => owner,
+            None => self.roster().require(registry::engine(&spec)?)?,
+        };
+        connections.registration_in(engine)?;
+        connections.validate_supported_auth(engine, &spec.auth)?;
+        Ok(())
+    }
+
+    /// Validate a draft connection that will read a password (e.g. `--password-stdin`) before reading stdin.
+    pub fn validate_connection_password_draft_in(&self, draft: &NewConnection) -> Result<()> {
+        let connections = self.connection_service();
+        let (spec, engine) = merge_with_roster(draft, self.roster())?;
+        let engine = match engine {
+            Some(owner) => owner,
+            None => self.roster().require(registry::engine(&spec)?)?,
+        };
+        connections.registration_in(engine)?;
+        connections.validate_supported_auth(engine, &spec.auth)?;
+        if !spec.auth.is_password() {
+            return Err(Error::invalid(t!("engine.connection.not_password_auth", name = &draft.name)));
+        }
+        Ok(())
     }
 
     pub fn add_connection_in(&self, draft: NewConnection) -> Result<ConnectionInfo> {
@@ -1699,20 +1780,22 @@ fn prepare_security_in(
 
 fn merge_with_roster(new: &NewConnection, roster: &Roster) -> Result<(ConnectionSpec, Option<ResolvedEngine>)> {
     let (mut spec, engine) = connstr::parse_secret_in(&new.input, new.engine.clone(), roster)?;
-    if let Some(var) = new.password_env.as_deref().filter(|v| !v.is_empty()) {
-        spec.password = std::env::var(var).ok().map(Into::into).or(spec.password);
-    }
     if let Some(db) = new.database.clone().filter(|d| !d.is_empty()) {
         spec.database = Some(db);
     }
     if let Some(user) = new.user.clone().filter(|u| !u.is_empty()) {
         spec.user = Some(user);
     }
-    if let Some(password) = new.password.as_ref().filter(|p| !p.expose_secret().is_empty()) {
+    if let Some(password) = new.password.as_ref().filter(|p| !p.is_empty()) {
         spec.password = Some(password.copy_secret());
     }
     if let Some(auth) = &new.auth {
         spec.auth = auth.clone();
+    }
+    let has_password_input = spec.password.as_ref().is_some_and(|p| !p.is_empty())
+        || new.password_env.as_deref().is_some_and(|v| !v.is_empty());
+    if has_password_input && !spec.auth.is_password() {
+        return Err(Error::invalid(t!("engine.connection.not_password_auth", name = &new.name)));
     }
     // A file path is kept absolute, so the app and `culprit mcp`, which run from elsewhere, open the same file.
     if is_file_route(&spec, engine)

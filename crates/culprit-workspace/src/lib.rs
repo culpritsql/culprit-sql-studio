@@ -304,7 +304,13 @@ impl Workspace {
     }
 
     pub fn report_service(&self) -> Reports<'_> {
-        reporting::Reports { paths: &self.paths, store: &self.store, roster: &self.roster, checks: &self.extra_checks }
+        reporting::Reports {
+            paths: &self.paths,
+            store: &self.store,
+            roster: &self.roster,
+            checks: &self.extra_checks,
+            secrets: Some(&self.secrets),
+        }
     }
 
     pub fn execution_service(&self) -> Execution<'_> {
@@ -902,8 +908,7 @@ impl Workspace {
         window_minutes: Option<u32>,
         select: impl FnOnce(crate::ReportSelection<'_>) -> Result<T>,
     ) -> Result<Option<(Report, T)>> {
-        let reports = self.report_service();
-        reports.select_from_latest(&reports.try_reports_dir(name)?, window_minutes, select)
+        self.report_service().select_from_latest(name, window_minutes, select)
     }
 
     /// Recheck the exact saved report and select an item.
@@ -913,8 +918,7 @@ impl Workspace {
         report_id: &str,
         select: impl FnOnce(crate::ReportSelection<'_>) -> Result<T>,
     ) -> Result<(Report, T)> {
-        let reports = self.report_service();
-        reports.select_from_report_at(&reports.try_reports_dir(name)?, name, report_id, select)
+        self.report_service().select_from_report_at(name, report_id, select)
     }
 
     /// The newest saved snapshot for `name`, without re-parsing execution plans or re-running the check pipeline.

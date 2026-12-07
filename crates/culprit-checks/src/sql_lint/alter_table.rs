@@ -176,19 +176,9 @@ fn check_add_not_null_without_default(
         return;
     }
     let second = upper.get(1).map(String::as_str).unwrap_or("");
-    if matches!(
-        second,
-        "CONSTRAINT"
-            | "FOREIGN"
-            | "CHECK"
-            | "PRIMARY"
-            | "UNIQUE"
-            | "EXCLUDE"
-            | "INDEX"
-            | "KEY"
-            | "FULLTEXT"
-            | "SPATIAL"
-    ) {
+    if matches!(second, "CONSTRAINT" | "FOREIGN" | "CHECK" | "PRIMARY" | "UNIQUE" | "INDEX")
+        || scope.ctx.contribution.non_column_add_keywords.iter().any(|kw| kw.eq_ignore_ascii_case(second))
+    {
         return;
     }
     let mut col_idx = if second == "COLUMN" { 2 } else { 1 };
@@ -384,7 +374,12 @@ fn check_column_type_rewrite(
                 && c.name.eq_ignore_ascii_case(&col_name)
         });
         match existing {
-            Some(col) => !is_metadata_only_type_change(scope.ctx.profile, &col.data_type, &new_type),
+            Some(col) => !is_metadata_only_type_change(
+                scope.ctx.profile,
+                &col.data_type,
+                &new_type,
+                scope.ctx.contribution.type_spec_aliases,
+            ),
             None => true,
         }
     });
@@ -675,19 +670,8 @@ fn parse_column_type_change(
     let type_end = upper[type_start..]
         .iter()
         .position(|t| {
-            matches!(
-                t.as_str(),
-                "USING"
-                    | "COLLATE"
-                    | "NULL"
-                    | "NOT"
-                    | "DEFAULT"
-                    | "COMMENT"
-                    | "FIRST"
-                    | "AFTER"
-                    | "GENERATED"
-                    | "IDENTITY"
-            )
+            matches!(t.as_str(), "USING" | "COLLATE" | "NULL" | "NOT" | "DEFAULT" | "GENERATED" | "IDENTITY")
+                || contribution.column_type_terminators.iter().any(|kw| kw.eq_ignore_ascii_case(t))
         })
         .map_or(tokens.len(), |off| type_start + off);
     if type_start >= type_end {
@@ -707,20 +691,22 @@ fn parse_column_type_change(
     Some((col_name, new_type, has_using_or_collate))
 }
 
-fn parse_type_spec(raw: &str) -> (String, Option<(u32, Option<u32>)>) {
+fn parse_type_spec(raw: &str, type_spec_aliases: &[(&str, &str)]) -> (String, Option<(u32, Option<u32>)>) {
     let lower = raw.trim().to_ascii_lowercase();
     let (base_part, params_part) = match lower.split_once('(') {
         Some((b, p)) => (b, p.split(')').next()),
         None => (lower.as_str(), None),
     };
     let base_collapsed = base_part.split_whitespace().collect::<Vec<_>>().join(" ");
-    let base = match base_collapsed.as_str() {
-        "character varying" | "varchar" => "varchar".to_string(),
-        "national character varying" | "nvarchar" => "nvarchar".to_string(),
-        "decimal" | "numeric" => "numeric".to_string(),
-        "bit varying" | "varbit" => "varbit".to_string(),
-        other => other.to_string(),
-    };
+    let base = type_spec_aliases
+        .iter()
+        .find_map(|(alias, target)| alias.eq_ignore_ascii_case(&base_collapsed).then_some(*target))
+        .unwrap_or(match base_collapsed.as_str() {
+            "character varying" | "varchar" => "varchar",
+            "decimal" | "numeric" => "numeric",
+            other => other,
+        })
+        .to_string();
     let params = params_part.and_then(|p| {
         let mut parts = p.split(',');
         let p1 = parts.next()?.trim().parse::<u32>().ok()?;
@@ -730,8 +716,13 @@ fn parse_type_spec(raw: &str) -> (String, Option<(u32, Option<u32>)>) {
     (base, params)
 }
 
-fn is_metadata_only_type_change(profile: &Profile, old_type: &str, new_type: &str) -> bool {
-    let (old_base, old_params) = parse_type_spec(old_type);
-    let (new_base, new_params) = parse_type_spec(new_type);
+fn is_metadata_only_type_change(
+    profile: &Profile,
+    old_type: &str,
+    new_type: &str,
+    type_spec_aliases: &[(&str, &str)],
+) -> bool {
+    let (old_base, old_params) = parse_type_spec(old_type, type_spec_aliases);
+    let (new_base, new_params) = parse_type_spec(new_type, type_spec_aliases);
     profile.metadata_only_type_widening(&old_base, old_params, &new_base, new_params)
 }

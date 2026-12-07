@@ -177,11 +177,14 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     server_read_statements: &["SELECT"],
     #[cfg(feature = "native-profile")]
     authentication: Some(&culprit_model::profile::ConnectionAuthentication {
+        password_supported: true,
+        none_supported: true,
         aws_iam_token_supported: true,
         aws_iam_token_refusal: None,
         aws_iam_connection_refusal: None,
         entra_resource: Some("https://ossrdbms-aad.database.windows.net"),
         entra_username_from_token: true,
+        custom_auth_kinds: &[],
     }),
     #[cfg(not(feature = "native-profile"))]
     authentication: None,
@@ -784,6 +787,7 @@ static GRAMMAR: GrammarProfile = GrammarProfile {
     bare_predicate_keywords: &[],
     reserved_identifiers: &[],
     dollar_quote: culprit_model::dialect::DollarQuote::Disabled,
+    as_dollar_routine_bodies: true,
     unicode_quotes: None,
     parenthesized_parameter_prefixes: b"",
     e_prefixed_string_escapes: false,

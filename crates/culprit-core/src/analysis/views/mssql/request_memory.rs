@@ -24,9 +24,14 @@ pub fn explain_in(
     engine: crate::EngineAccess,
 ) -> Result<MemoryParticipantsReport> {
     engine.require_owner(evidence.context.target.engine())?;
-    let cases = qualified_participants(evidence.context, evidence.observations, source, |request| {
-        request.wait.as_ref()?.native_type.as_deref()
-    })?;
+    let profile = engine.profile();
+    let cases = qualified_participants(
+        evidence.context,
+        evidence.observations,
+        source,
+        |request| request.wait.as_ref()?.native_type.as_deref(),
+        |request| request.has_session_generation_authority_for_profile(profile),
+    )?;
     let grammar = engine.grammar();
     let presentation = render_participants(evidence.context, evidence.observations, cases, source, |request| {
         classify_maintenance_for_grammar(grammar, request)
