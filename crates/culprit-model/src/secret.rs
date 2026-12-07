@@ -1,7 +1,7 @@
 use std::ops::Deref;
 
 use serde::{Deserialize, Deserializer};
-use zeroize::{Zeroize, Zeroizing};
+pub use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 /// Owned credential material. Its allocation is wiped when the owner drops it.
 #[derive(Default)]

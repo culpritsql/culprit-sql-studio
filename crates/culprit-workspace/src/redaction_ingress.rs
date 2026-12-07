@@ -617,4 +617,99 @@ mod tests {
             assert_eq!(ingress.stamp_kind(kind, raw).as_str(), expected);
         }
     }
+
+    #[test]
+    fn redaction_ingress_and_sha2_state_zeroize_on_drop_without_stack_pad_copies_or_leaking_traits() {
+        use std::marker::PhantomData;
+
+        trait FallbackTraits {
+            fn is_debug(&self) -> bool {
+                false
+            }
+            fn is_clone(&self) -> bool {
+                false
+            }
+            fn is_serialize(&self) -> bool {
+                false
+            }
+            fn is_deserialize(&self) -> bool {
+                false
+            }
+            fn is_zeroize_on_drop(&self) -> bool {
+                false
+            }
+        }
+        impl<T: ?Sized> FallbackTraits for T {}
+
+        struct TraitProbe<T: ?Sized>(PhantomData<T>);
+        impl<T: ?Sized> TraitProbe<T> {
+            fn new() -> Self {
+                Self(PhantomData)
+            }
+        }
+        impl<T: std::fmt::Debug + ?Sized> TraitProbe<T> {
+            fn is_debug(&self) -> bool {
+                true
+            }
+        }
+        impl<T: Clone> TraitProbe<T> {
+            fn is_clone(&self) -> bool {
+                true
+            }
+        }
+        impl<T: serde::Serialize + ?Sized> TraitProbe<T> {
+            fn is_serialize(&self) -> bool {
+                true
+            }
+        }
+        impl<'de, T: serde::Deserialize<'de>> TraitProbe<T> {
+            fn is_deserialize(&self) -> bool {
+                true
+            }
+        }
+        impl<T: culprit_model::ZeroizeOnDrop + ?Sized> TraitProbe<T> {
+            fn is_zeroize_on_drop(&self) -> bool {
+                true
+            }
+        }
+
+        // Positive controls proving TraitProbe detects implemented traits.
+        assert!(TraitProbe::<String>::new().is_debug());
+        assert!(TraitProbe::<String>::new().is_clone());
+        assert!(TraitProbe::<String>::new().is_serialize());
+        assert!(TraitProbe::<String>::new().is_deserialize());
+        assert!(TraitProbe::<culprit_model::Zeroizing<Box<[u8]>>>::new().is_zeroize_on_drop());
+
+        // Sha256 must zeroize its internal state and block buffer on drop via sha2's zeroize feature.
+        assert!(
+            TraitProbe::<Sha256>::new().is_zeroize_on_drop(),
+            "sha2 must enable its zeroize feature so Sha256 implements ZeroizeOnDrop"
+        );
+        assert!(std::mem::needs_drop::<Sha256>(), "Sha256 must run Drop to wipe its internal state and block buffer");
+
+        // RedactionIngress and its boxed pad holder must wipe on drop and stay heap-boxed (never inline 64-byte arrays).
+        assert!(
+            TraitProbe::<RedactionIngress>::new().is_zeroize_on_drop(),
+            "RedactionIngress must implement ZeroizeOnDrop"
+        );
+        assert!(
+            TraitProbe::<Secret<Box<[u8]>>>::new().is_zeroize_on_drop(),
+            "boxed pad holder must implement ZeroizeOnDrop"
+        );
+        assert_eq!(
+            std::mem::size_of::<RedactionIngress>(),
+            2 * std::mem::size_of::<Secret<Box<[u8]>>>(),
+            "RedactionIngress pads must be heap-boxed slices rather than inline stack arrays"
+        );
+
+        // Neither RedactionIngress nor its boxed pad holder may implement Debug, Clone, Serialize, or Deserialize.
+        assert!(!TraitProbe::<RedactionIngress>::new().is_debug());
+        assert!(!TraitProbe::<RedactionIngress>::new().is_clone());
+        assert!(!TraitProbe::<RedactionIngress>::new().is_serialize());
+        assert!(!TraitProbe::<RedactionIngress>::new().is_deserialize());
+        assert!(!TraitProbe::<Secret<Box<[u8]>>>::new().is_debug());
+        assert!(!TraitProbe::<Secret<Box<[u8]>>>::new().is_clone());
+        assert!(!TraitProbe::<Secret<Box<[u8]>>>::new().is_serialize());
+        assert!(!TraitProbe::<Secret<Box<[u8]>>>::new().is_deserialize());
+    }
 }
