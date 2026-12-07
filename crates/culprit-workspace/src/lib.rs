@@ -187,6 +187,7 @@ pub struct Workspace {
     pending_imports: import::PendingImports,
     pending_discoveries: connection_preview::PendingPreview<store::StoredConnection>,
     secrets: Arc<dyn SecretStore>,
+    secrets_configured: bool,
     authentication: credentials::AuthenticationRegistry,
     cloud: culprit_cloud::CloudServices,
     connection_tokens: std::collections::BTreeMap<String, Arc<dyn culprit_auth::DatabaseTokenProvider>>,
@@ -242,7 +243,9 @@ impl Workspace {
         let config = dir.into();
         let paths = Paths { data: config.clone(), config };
         redaction_ingress::RedactionIngress::initialize_new(&paths, secrets.as_ref())?;
-        Ok(Workspace::with_paths(paths, secrets, roster))
+        let mut workspace = Workspace::with_paths(paths, secrets, roster);
+        workspace.secrets_configured = true;
+        Ok(workspace)
     }
 
     fn with_paths(paths: Paths, secrets: Arc<dyn SecretStore>, roster: Arc<culprit_core::Roster>) -> Workspace {
@@ -260,6 +263,7 @@ impl Workspace {
             pending_imports: Default::default(),
             pending_discoveries: Default::default(),
             secrets,
+            secrets_configured: false,
             authentication: credentials::authentication(),
             cloud: cloud::services(),
             connection_tokens: Default::default(),
@@ -361,13 +365,17 @@ impl Workspace {
         Ok(self)
     }
     /// Bind an unattended credential owner to one connection. Other connections retain their own identities.
+    /// Set-once per connection: a second call for the same connection is refused.
     pub fn with_connection_tokens(
         mut self,
         connection: &str,
         provider: Arc<dyn culprit_auth::DatabaseTokenProvider>,
-    ) -> Workspace {
+    ) -> Result<Workspace> {
+        if self.connection_tokens.contains_key(connection) {
+            return Err(Error::invalid(culprit_core::t!("engine.credentials.invalid_profile")));
+        }
         self.connection_tokens.insert(connection.into(), provider);
-        self
+        Ok(self)
     }
     #[cfg(feature = "collector")]
     fn tokens_for(&self, connection: &str) -> Option<&Arc<dyn culprit_auth::DatabaseTokenProvider>> {
@@ -375,16 +383,28 @@ impl Workspace {
     }
 
     /// Keep passwords and sign-in tokens somewhere else (a vault, a test double).
-    pub fn with_secrets(mut self, secrets: Arc<dyn SecretStore>) -> Workspace {
+    /// Set-once: a second call (or calling after `create_in`) is refused.
+    pub fn with_secrets(mut self, secrets: Arc<dyn SecretStore>) -> Result<Workspace> {
+        if self.secrets_configured {
+            return Err(Error::invalid(culprit_core::t!("engine.credentials.invalid_profile")));
+        }
         self.secrets = secrets;
+        self.secrets_configured = true;
         #[cfg(feature = "evidence")]
         self.warehouse.clear_handles();
-        self
+        Ok(self)
     }
     /// Unattended database token authentication uses this explicit provider without interactive fallback.
-    pub fn with_database_tokens(mut self, credential: Arc<dyn culprit_auth::DatabaseTokenProvider>) -> Workspace {
+    /// Set-once: a second call is refused.
+    pub fn with_database_tokens(
+        mut self,
+        credential: Arc<dyn culprit_auth::DatabaseTokenProvider>,
+    ) -> Result<Workspace> {
+        if self.database_tokens.is_some() {
+            return Err(Error::invalid(culprit_core::t!("engine.credentials.invalid_profile")));
+        }
         self.database_tokens = Some(credential);
-        self
+        Ok(self)
     }
 
     pub fn roster(&self) -> &culprit_core::Roster {
@@ -1234,7 +1254,7 @@ pub fn drift_reports_in(a: &Report, b: &Report, roster: &culprit_core::Roster) -
 /// The dashboard of an admitted report, without a live read.
 pub fn dashboard_report_in(report: &culprit_core::ResolvedReport<'_>) -> Result<culprit_core::Dashboard> {
     let (engine, plans) = reporting::scope(report.snapshot().engine(), report.snapshot().roster());
-    culprit_core::analysis::dashboard_in(report.wire(), engine, plans)
+    culprit_core::analysis::dashboard_with_policies(report.wire(), engine, plans, report.policies())
 }
 
 /// Explain waits with the snapshot's admitted policy.

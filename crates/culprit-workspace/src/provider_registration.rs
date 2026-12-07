@@ -113,8 +113,11 @@ impl ProviderRegistration {
     }
 
     /// Trusted source code supplies this verifier. Structural/deserialized policy data cannot install it.
+    /// Set-once: a second call is refused.
     pub fn with_builtin_safety(mut self, component: ComponentVersion, verifier: BuiltinSafetyVerifier) -> Result<Self> {
-        if !culprit_core::telemetry::BuiltinRecipeSafety::component_is_valid(&component) {
+        if self.builtin_safety.is_some()
+            || !culprit_core::telemetry::BuiltinRecipeSafety::component_is_valid(&component)
+        {
             return Err(Error::invalid(culprit_core::t!("engine.registry.invalid_qualification")));
         }
         self.builtin_safety = Some((component, verifier));
@@ -135,9 +138,11 @@ impl ProviderRegistration {
 
     /// Declare only the existing native routes that can enforce a source/profile expectation before reading.
     /// This grants no cost approval, performs no native work and changes no ordinary explicit source route.
+    /// Set-once: a second call is refused.
     #[cfg(feature = "collector")]
     pub fn with_profile_source(mut self, selectors: Vec<RecipeSelector>, open: ProfileSourceFactory) -> Result<Self> {
-        if self.construction != ProviderConstructionPolicy::DeferredNativeWork
+        if self.profile_source.is_some()
+            || self.construction != ProviderConstructionPolicy::DeferredNativeWork
             || selectors.is_empty()
             || selectors.len() > self.recipes.len()
             || selectors.iter().enumerate().any(|(index, selector)| {
@@ -282,14 +287,18 @@ impl ProviderRegistration {
     #[cfg(feature = "collector")]
     /// Attach the native qualification source factory and issuer for this registration. Approvals are
     /// gated by the registration's declared qualification component and structural admission checks.
+    /// Set-once: a second call is refused.
     pub fn with_native_qualification_issuer(
         mut self,
         factory: RecipeQualificationFactory,
         issuer: RecipeQualificationIssuer,
-    ) -> Self {
+    ) -> Result<Self> {
+        if self.issuer.is_some() || self.qualification_factory.is_some() {
+            return Err(Error::invalid(culprit_core::t!("engine.registry.invalid_qualification")));
+        }
         self.issuer = Some(issuer);
         self.qualification_factory = Some(factory);
-        self
+        Ok(self)
     }
 
     #[cfg(feature = "collector")]

@@ -1204,6 +1204,7 @@ async fn missing_driver_refuses_before_reading_secrets_minting_tokens_or_opening
             reads: Arc::new(AtomicUsize::new(0)),
             writes: seed_writes.clone(),
         }))
+        .unwrap()
         .with_provider(
             NO_DRIVER_ID.clone(),
             culprit_workspace::ProviderRegistration::new(
@@ -1249,7 +1250,9 @@ async fn missing_driver_refuses_before_reading_secrets_minting_tokens_or_opening
             reads: secret_reads.clone(),
             writes: secret_writes.clone(),
         }))
-        .with_database_tokens(Arc::new(CountingTokens(token_calls.clone())));
+        .unwrap()
+        .with_database_tokens(Arc::new(CountingTokens(token_calls.clone())))
+        .unwrap();
 
     let assert_clean = |error: &Error| {
         assert_eq!(error.code, ErrorCode::Unsupported);

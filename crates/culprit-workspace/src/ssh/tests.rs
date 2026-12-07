@@ -145,9 +145,11 @@ fn static_recipe_listing_never_touches_saved_secrets_tokens_ssh_or_the_provider_
     let credentials = Arc::new(ListingCredentials::default());
     let mut workspace = workspace
         .with_secrets(credentials.clone())
+        .unwrap()
         .with_authentication_provider(credentials.clone())
         .unwrap()
-        .with_database_tokens(credentials.clone());
+        .with_database_tokens(credentials.clone())
+        .unwrap();
     let ssh_calls = Arc::new(AtomicUsize::new(0));
     let ssh_observed = ssh_calls.clone();
     workspace.ssh = Manager {
@@ -913,7 +915,8 @@ async fn refusal_paths_never_materialize_certs_invoke_ssh_factory_or_clean_passw
         let dir = tempfile::tempdir().unwrap();
         let secrets = Arc::new(CountingSecrets::default());
         let seed_ws = crate::Workspace::open_in(dir.path(), Arc::new(culprit_portable_roster::builtin_roster()))
-            .with_secrets(secrets.clone());
+            .with_secrets(secrets.clone())
+            .unwrap();
         seed_ws
             .add_connection(crate::NewConnection {
                 name: "target".into(),
@@ -941,7 +944,9 @@ async fn refusal_paths_never_materialize_certs_invoke_ssh_factory_or_clean_passw
         let token_calls = Arc::new(AtomicUsize::new(0));
         let mut ws = crate::Workspace::open_in(dir.path(), Arc::new(roster))
             .with_secrets(secrets.clone())
-            .with_database_tokens(Arc::new(CountingTokens { kind: auth.clone(), calls: token_calls.clone() }));
+            .unwrap()
+            .with_database_tokens(Arc::new(CountingTokens { kind: auth.clone(), calls: token_calls.clone() }))
+            .unwrap();
         ws.ssh = Manager {
             factory: Arc::new(move |_, _| {
                 ssh_counter.fetch_add(1, Ordering::SeqCst);

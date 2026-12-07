@@ -401,7 +401,8 @@ fn real_saved_check_shapes_share_state_and_bound_large_multi_population_details_
             state.reason,
             original.reason.as_ref().map(|reason| culprit_core::redact::redact_prose_for_grammar(
                 reason,
-                crate::fixture_admission::fixture_engine(engine_ids::MSSQL).grammar()
+                crate::fixture_admission::fixture_engine(engine_ids::MSSQL).grammar(),
+                culprit_core::redact::ProseSource::Product,
             ))
         );
     }

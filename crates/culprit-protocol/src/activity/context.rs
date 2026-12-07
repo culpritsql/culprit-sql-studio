@@ -1,6 +1,6 @@
 //! Follow generation-qualified native owners without assigning a source or a complete population.
 
-use super::{ActivityFrameParticipant, ActivityIndex, ActivityWaitOwner};
+use super::{ActivityFrameEntry, ActivityFrameParticipant, ActivityIndex, ActivityWaitOwner};
 use crate::{CollectionStop, MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS};
 use culprit_model::{ActivityKey, Result};
 use serde::{Deserialize, Serialize};
@@ -72,7 +72,7 @@ pub fn bounded_context_for<'a, Row: ActivityFrameParticipant + 'a>(
     Ok(bounded(&roots.iter().cloned().collect::<Vec<_>>(), &index, max_participants))
 }
 
-pub fn bounded_context_for_index<Row: ActivityFrameParticipant>(
+pub fn bounded_context_for_index<Row: ActivityFrameEntry>(
     index: &ActivityIndex<'_, Row>,
     roots: &BTreeSet<ActivityKey>,
     max_participants: u32,
@@ -105,13 +105,13 @@ impl ContextPolicy {
     }
 }
 
-pub fn all_observed<Row: ActivityFrameParticipant>(
+pub fn all_observed<Row: ActivityFrameEntry>(
     roots: &[ActivityKey],
     index: &ActivityIndex<'_, Row>,
 ) -> BTreeSet<ActivityKey> {
     select(roots, index, ContextPolicy::AllObserved).0
 }
-fn bounded<Row: ActivityFrameParticipant>(
+fn bounded<Row: ActivityFrameEntry>(
     roots: &[ActivityKey],
     index: &ActivityIndex<'_, Row>,
     max_participants: u32,
@@ -127,7 +127,7 @@ fn bounded<Row: ActivityFrameParticipant>(
         },
     }
 }
-fn select<Row: ActivityFrameParticipant>(
+fn select<Row: ActivityFrameEntry>(
     roots: &[ActivityKey],
     index: &ActivityIndex<'_, Row>,
     policy: ContextPolicy,

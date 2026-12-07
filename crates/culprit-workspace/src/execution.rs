@@ -593,7 +593,7 @@ impl Execution<'_> {
             let view = PlanView::open(&plan, policy)?;
             if view.id() == engine.id() {
                 plan = culprit_core::analysis::plan_catalog::mark_report_plan_in(view, admitted, q)?;
-                culprit_core::analysis::plan_catalog::mark_query_in(&mut plan, &q.text, policy)?;
+                culprit_core::analysis::plan_catalog::mark_query_with(&mut plan, &q.text, policy, admitted.policies())?;
                 if plan_id.is_none_or(|id| {
                     q.plan_history_matches_workload()
                         && (q.plan_id.as_deref() == Some(id) || q.plans.iter().any(|p| p.id == id))
@@ -602,11 +602,12 @@ impl Execution<'_> {
                     if let Some(id) = plan_id {
                         measured.plan_id = Some(id.into());
                     }
-                    let insights = culprit_core::analysis::query_plan_insights_in(
+                    let insights = culprit_core::analysis::query_plan_insights_with_policies(
                         snapshot,
                         &measured,
                         plan_input(&plan, policy)?,
                         Some(EngineAccess::admitted(engine)),
+                        admitted.policies(),
                     );
                     plan.edit_portable(|plan| {
                         plan.insights = Some(insights);

@@ -66,6 +66,7 @@ async fn real_mcp_warehouse_startup_needs_no_native_connection_and_refuses_forge
     let workspace =
         Workspace::open_in(directory.join("workspace"), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
             .with_secrets(secrets.clone())
+            .unwrap()
             .with_provider(
                 culprit_core::engine_ids::MSSQL,
                 ProviderRegistration::new(

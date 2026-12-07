@@ -19,14 +19,16 @@ fn registration(fixture: &QualificationFixture, verifier: bool) -> ProviderRegis
     }
     let source = fixture.clone();
     let issuer = fixture.clone();
-    registration.with_native_qualification_issuer(
-        Arc::new(move |spec, request| {
-            assert_eq!(spec.engine, Some(engine_ids::MSSQL));
-            assert!(source.source.matches_request(request).is_ok());
-            Ok(source.telemetry_source())
-        }),
-        Arc::new(move |evidence| issuer.assess(evidence)),
-    )
+    registration
+        .with_native_qualification_issuer(
+            Arc::new(move |spec, request| {
+                assert_eq!(spec.engine, Some(engine_ids::MSSQL));
+                assert!(source.source.matches_request(request).is_ok());
+                Ok(source.telemetry_source())
+            }),
+            Arc::new(move |evidence| issuer.assess(evidence)),
+        )
+        .unwrap()
 }
 fn workspace(root: &Path, fixture: &QualificationFixture, verifier: bool) -> Workspace {
     Workspace::open_in(root, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))

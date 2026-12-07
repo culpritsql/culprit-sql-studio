@@ -1,9 +1,19 @@
 //! Native source operations for database-side Query Store bucket aggregation.
-use super::window_sql::IntervalFilter;
+use std::num::NonZeroU32;
 
-pub(super) fn totals_sql(minutes: u32, population: super::replicas::Population, window: &IntervalFilter) -> String {
+use culprit_model::Result;
+
+use super::window_sql::IntervalFilter;
+use crate::read::Parameter;
+
+pub(super) fn totals_sql(
+    minutes: NonZeroU32,
+    population: super::replicas::Population,
+    window: &IntervalFilter,
+) -> Result<(String, Vec<Parameter>)> {
     culprit_mssql_knowledge::query_store::timeline::totals_sql(
         minutes,
+        window.parameters.len() + 1,
         &super::replicas::population_sql(population),
         window.declaration,
         &window.membership,
@@ -12,14 +22,15 @@ pub(super) fn totals_sql(minutes: u32, population: super::replicas::Population, 
 }
 
 pub(super) fn per_query_sql(
-    minutes: u32,
+    minutes: NonZeroU32,
     ids: &[i64],
     population: super::replicas::Population,
     window: &IntervalFilter,
-) -> String {
+) -> Result<(String, Vec<Parameter>)> {
     culprit_mssql_knowledge::query_store::timeline::per_query_sql(
         minutes,
         ids,
+        window.parameters.len() + 1,
         &super::replicas::population_sql(population),
         window.declaration,
         &window.membership,

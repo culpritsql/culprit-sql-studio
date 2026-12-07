@@ -300,7 +300,7 @@ fn provisioned_workspace(home: &std::path::Path, roster: culprit_core::Roster) -
     let store = stores.entry(dir.clone()).or_insert_with(|| Arc::new(crate::secrets::Memory::default())).clone();
     drop(stores);
     if dir.exists() {
-        Workspace::open_in(&dir, Arc::new(roster)).with_secrets(store)
+        Workspace::open_in(&dir, Arc::new(roster)).with_secrets(store).unwrap()
     } else {
         Workspace::create_in(&dir, Arc::new(roster), store).unwrap()
     }

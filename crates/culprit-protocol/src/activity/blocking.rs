@@ -1,5 +1,5 @@
 //! A native blocking owner at one observation, including its qualified current request population.
-use super::{ActivityFrameParticipant, ActivityWaitOwner};
+use super::{ActivityFrameEntry, ActivityWaitOwner};
 use culprit_model::{ActivityKey, NativeIdentity};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -86,7 +86,7 @@ impl NativeBlockingOwnerContext {
                 }
             })
     }
-    pub fn matches_row<Row: ActivityFrameParticipant>(&self, row: &Row, index: &super::ActivityIndex<'_, Row>) -> bool {
+    pub fn matches_row<Row: ActivityFrameEntry>(&self, row: &Row, index: &super::ActivityIndex<'_, Row>) -> bool {
         self.is_valid()
             && self.actor.as_ref() == Some(row.activity_key())
             && self.statement.is_some()
@@ -174,7 +174,7 @@ mod tests {
         unscoped_authority: bool,
     }
 
-    impl ActivityFrameParticipant for StubRow {
+    impl ActivityFrameEntry for StubRow {
         fn blocking_owners(&self) -> &[ActivityWaitOwner] {
             &[]
         }
@@ -184,9 +184,12 @@ mod tests {
         fn current_statement_identity(&self) -> Option<&NativeIdentity> {
             self.statement.as_ref()
         }
-        fn is_valid(&self) -> bool {
+        fn entry_is_valid(&self) -> bool {
             true
         }
+    }
+
+    impl super::super::ActivityFrameParticipant for StubRow {
         fn has_session_generation_authority(&self) -> bool {
             self.unscoped_authority
         }

@@ -824,7 +824,7 @@ async fn fleet_refuses_implicit_cli_sign_in_before_resolving_a_provider() {
             panic!("target validation must not acquire the explicitly supplied credential")
         }
     }
-    let ws = ws.with_database_tokens(Arc::new(ExplicitIdentity));
+    let ws = ws.with_database_tokens(Arc::new(ExplicitIdentity)).unwrap();
     FleetBackend::validate_target(&ws, "azure").unwrap();
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
 }

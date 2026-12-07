@@ -58,6 +58,7 @@ impl Host {
         let secrets = Arc::new(Secrets(AtomicUsize::new(0)));
         let mut ws = Workspace::open_in(&directory, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
             .with_secrets(secrets.clone())
+            .unwrap()
             .with_provider(
                 culprit_core::engine_ids::MSSQL,
                 ProviderRegistration::new(

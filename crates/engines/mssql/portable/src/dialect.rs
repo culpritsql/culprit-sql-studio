@@ -64,11 +64,28 @@ impl Dialect for Mssql {
     }
 }
 
+/// SQL Server's `sysname` identifier length limit (128 UTF-16/Unicode characters).
+pub const MAX_SYSNAME_CHARS: usize = 128;
+
+fn is_forbidden_tsql_ddl_char(ch: char) -> bool {
+    ch.is_control()
+        || matches!(
+            ch,
+            '\u{200E}'
+                | '\u{200F}'
+                | '\u{2028}'
+                | '\u{2029}'
+                | '\u{202A}'..='\u{202E}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{FEFF}'
+        )
+}
+
 /// Quote a T-SQL Unicode string literal (`N'...'`), doubling single quotes and rejecting
-/// NUL, line breaks, and control characters that could split a script batch (`GO`) or break
-/// out of DDL comments.
+/// names over 128 characters (`sysname`), NUL, line breaks, BiDi/format overrides, and
+/// control characters that could split a script batch (`GO`) or spoof DDL.
 pub fn quote_unicode_string(value: &str) -> culprit_model::Result<String> {
-    if value.chars().any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}')) {
+    if value.chars().count() > MAX_SYSNAME_CHARS || value.chars().any(is_forbidden_tsql_ddl_char) {
         return Err(culprit_model::Error::invalid(culprit_model::t!("collection.invalid_source")));
     }
     let mut quoted = String::with_capacity(value.len() + 3);
@@ -84,17 +101,14 @@ pub fn quote_unicode_string(value: &str) -> culprit_model::Result<String> {
     Ok(quoted)
 }
 
-/// Quote a T-SQL Extended Events session identifier, rejecting empty names, NUL, line breaks,
-/// and control characters. Simple non-keyword ASCII identifiers stay unquoted; all other valid
-/// names are bracket-quoted with `]` doubled.
+/// Quote a T-SQL Extended Events session identifier unconditionally as `[...]` with `]` doubled,
+/// rejecting empty names, names over 128 characters (`sysname`), NUL, line breaks, BiDi/format
+/// overrides, and control characters.
 pub fn quote_event_session_identifier(name: &str) -> culprit_model::Result<String> {
-    if name.is_empty() || name.chars().any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}')) {
+    if name.is_empty() || name.chars().count() > MAX_SYSNAME_CHARS || name.chars().any(is_forbidden_tsql_ddl_char) {
         return Err(culprit_model::Error::invalid(culprit_model::t!("collection.invalid_source")));
     }
-    let simple = name.starts_with(|ch: char| ch.is_ascii_alphabetic() || ch == '_')
-        && name.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
-        && !MSSQL_STATEMENTS.iter().any(|kw| kw.eq_ignore_ascii_case(name));
-    Ok(if simple { name.to_owned() } else { Mssql.quote(name) })
+    Ok(Mssql.quote(name))
 }
 
 fn mutating_function(_: &str) -> bool {
@@ -169,6 +183,20 @@ pub static GRAMMAR: GrammarProfile = GrammarProfile {
     }),
     #[cfg(not(feature = "native-profile"))]
     maintenance: None,
+    redact_template_leads: &[],
+    redact_ddl_modifiers: &[],
+    redact_parameter_header: false,
+    redact_explain_forms: &[],
+    redact_explain_paren_options: &[],
+    redact_known_non_template_leads: &[],
+    redact_batch_terminator: None,
+    redact_implicit_boundary_words: &[],
+    redact_implicit_boundary_exceptions: &[],
+    redact_cut_clauses: &[],
+    redact_external_relation_functions: &[],
+    redact_parameter_markers: &[],
+    two_part_relation_leads_with_database: false,
+    redact_two_part_builtin_qualifiers: &[],
 };
 
 pub(super) static READ_SAFETY: ReadSafetyProfile = ReadSafetyProfile {
@@ -570,13 +598,61 @@ mod tests {
 
     #[test]
     fn quote_event_session_identifier_quotes_special_names_and_rejects_control_chars() {
-        assert_eq!(quote_event_session_identifier("culprit_errors").unwrap(), "culprit_errors");
+        assert_eq!(quote_event_session_identifier("culprit_errors").unwrap(), "[culprit_errors]");
         assert_eq!(quote_event_session_identifier("my]session").unwrap(), "[my]]session]");
         assert_eq!(quote_event_session_identifier("select").unwrap(), "[select]");
         assert_eq!(quote_event_session_identifier("a'b").unwrap(), "[a'b]");
         for bad in ["", "a\0b", "a\nDROP DATABASE master", "a\r\nGO"] {
             let err = quote_event_session_identifier(bad).expect_err(&format!("must reject {bad:?}"));
             assert_eq!(err.code, culprit_model::ErrorCode::InvalidInput, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn quote_event_session_and_unicode_string_always_bracket_enforce_sysname_and_refuse_bidi_format_chars() {
+        for word in [
+            "culprit_errors",
+            "culprit_lock_escalation",
+            "on",
+            "table",
+            "from",
+            "where",
+            "order",
+            "group",
+            "database",
+            "user",
+            "index",
+            "default",
+        ] {
+            assert_eq!(quote_event_session_identifier(word).unwrap(), format!("[{word}]"));
+        }
+
+        let max_len = "a".repeat(128);
+        assert_eq!(quote_event_session_identifier(&max_len).unwrap(), format!("[{max_len}]"));
+        assert_eq!(quote_unicode_string(&max_len).unwrap(), format!("N'{max_len}'"));
+
+        let too_long = "a".repeat(129);
+        assert_eq!(quote_event_session_identifier(&too_long).unwrap_err().code, culprit_model::ErrorCode::InvalidInput);
+        assert_eq!(quote_unicode_string(&too_long).unwrap_err().code, culprit_model::ErrorCode::InvalidInput);
+
+        let bidi_and_format = [
+            '\u{200E}', '\u{200F}', '\u{202A}', '\u{202B}', '\u{202C}', '\u{202D}', '\u{202E}', '\u{2066}', '\u{2067}',
+            '\u{2068}', '\u{2069}', '\u{FEFF}',
+        ];
+        for ch in bidi_and_format {
+            let value = format!("db{ch}name");
+            assert_eq!(
+                quote_event_session_identifier(&value).unwrap_err().code,
+                culprit_model::ErrorCode::InvalidInput,
+                "identifier must reject U+{:04X}",
+                ch as u32
+            );
+            assert_eq!(
+                quote_unicode_string(&value).unwrap_err().code,
+                culprit_model::ErrorCode::InvalidInput,
+                "unicode string must reject U+{:04X}",
+                ch as u32
+            );
         }
     }
 }

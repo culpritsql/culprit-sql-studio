@@ -13,7 +13,16 @@ pub fn annotate_admitted_plans(
     engine: EngineAccess,
     plans: CheckPlans<'_>,
 ) -> crate::Result<()> {
-    annotate(snapshot, Some((engine, plans)))
+    annotate_admitted_plans_with_policies(snapshot, engine, plans, crate::engines::builtin_analysis_policies())
+}
+
+pub fn annotate_admitted_plans_with_policies(
+    snapshot: &mut Snapshot,
+    engine: EngineAccess,
+    plans: CheckPlans<'_>,
+    policies: &culprit_check_kit::engine_policy::AnalysisPolicies,
+) -> crate::Result<()> {
+    annotate(snapshot, Some((engine, plans)), policies)
 }
 
 pub(crate) fn plan_input<'a>(plan: &'a Plan, plans: Option<CheckPlans<'_>>) -> crate::Result<PlanInput<'a>> {
@@ -23,7 +32,11 @@ pub(crate) fn plan_input<'a>(plan: &'a Plan, plans: Option<CheckPlans<'_>>) -> c
     Err(crate::EngineRefusal::InvalidSource.into())
 }
 
-fn annotate(snapshot: &mut Snapshot, admitted: Option<(EngineAccess, CheckPlans<'_>)>) -> crate::Result<()> {
+fn annotate(
+    snapshot: &mut Snapshot,
+    admitted: Option<(EngineAccess, CheckPlans<'_>)>,
+    policies: &culprit_check_kit::engine_policy::AnalysisPolicies,
+) -> crate::Result<()> {
     let plans = admitted.map(|(_, plans)| plans);
     let engine = admitted.map(|(engine, _)| engine);
     let readings: Vec<_> = snapshot
@@ -32,7 +45,7 @@ fn annotate(snapshot: &mut Snapshot, admitted: Option<(EngineAccess, CheckPlans<
         .map(|q| {
             check_query_plan(q, plans)
                 .map(|plan| {
-                    let insights = query_plan_insights_in(snapshot, q, plan, engine);
+                    let insights = query_plan_insights_with_policies(snapshot, q, plan, engine, policies);
                     let reads = engine.map(|engine| engine.profile().statement_metrics().reads);
                     let view = crate::analysis::plan_presentation::project_in(
                         plan,
@@ -78,8 +91,7 @@ fn native_statistics_note(
     statement: &str,
     policies: &culprit_check_kit::engine_policy::AnalysisPolicies,
 ) -> Option<String> {
-    let owner = input.admitted_view().id();
-    crate::analysis::plan_catalog::statistics_maintenance_note_with(owner, statement, policies)
+    crate::analysis::plan_catalog::statistics_maintenance_note_for_policy(input.policy(), statement, policies)
 }
 
 fn retained_insights(plan: PlanInput<'_>, note: &str) -> PlanInsights {
@@ -135,7 +147,7 @@ pub(crate) fn catalog_insights_in(
     catalog_insights_with_policies(snapshot, query, input, engine, crate::engines::builtin_analysis_policies())
 }
 
-fn catalog_insights_with_policies(
+pub(crate) fn catalog_insights_with_policies(
     snapshot: &Snapshot,
     query: &QueryStat,
     input: PlanInput<'_>,
@@ -153,13 +165,13 @@ fn catalog_insights_with_policies(
     found
 }
 
-pub(crate) fn catalog_insights_with_shares(
+pub(crate) fn catalog_insights_with_shares_in(
     snapshot: &Snapshot,
     query: &QueryStat,
     view: crate::engines::PlanView<'_>,
     engine: Option<EngineAccess>,
+    policies: &culprit_check_kit::engine_policy::AnalysisPolicies,
 ) -> Vec<(PlanInsight, Option<f64>)> {
-    let policies = crate::engines::builtin_analysis_policies();
     if native_statistics_note(PlanInput::from_view(view), &query.text, policies).is_some() {
         return Vec::new();
     }

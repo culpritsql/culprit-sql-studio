@@ -5,10 +5,12 @@ use culprit_core::evidence::test_support::investigation_fixture;
 fn attach_native_issuer(registration: ProviderRegistration) -> ProviderRegistration {
     #[cfg(feature = "collector")]
     {
-        registration.with_native_qualification_issuer(
-            Arc::new(|_, _| Err(Error::internal("structural verification must not open a qualification source"))),
-            Arc::new(|_| Err(Error::internal("structural verification must not invoke live issuance"))),
-        )
+        registration
+            .with_native_qualification_issuer(
+                Arc::new(|_, _| Err(Error::internal("structural verification must not open a qualification source"))),
+                Arc::new(|_| Err(Error::internal("structural verification must not invoke live issuance"))),
+            )
+            .unwrap()
     }
     #[cfg(not(feature = "collector"))]
     {
@@ -225,37 +227,101 @@ fn unknown_components_and_mismatched_selected_authorities_cannot_approve_a_recei
 }
 
 #[test]
-fn replacing_a_selected_registration_does_not_borrow_the_old_cost_verifier() {
+fn unqualified_sibling_engine_does_not_borrow_another_engines_cost_verifier() {
     let fixture = investigation_fixture();
     let factories = Arc::new(AtomicUsize::new(0));
     let directory = tempfile::tempdir().unwrap();
-    let engine = fixture.intent.focus.target().engine();
-    let duplicate =
-        Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
-            .with_provider(engine.clone(), selected(&fixture, factories.clone()))
-            .unwrap()
-            .with_provider(
-                engine.clone(),
-                registration(engine.clone(), factories.clone(), vec![fixture.recipe.clone()]).unwrap(),
-            )
-            .err()
-            .expect("second provider registration for the same engine must be refused");
+    let roster = std::sync::Arc::new(culprit_portable_roster::builtin_roster());
+    let engine_a = fixture.intent.focus.target().engine();
+    let engine_b = roster
+        .engines()
+        .map(|engine| engine.id())
+        .find(|id| *id != engine_a)
+        .expect("built-in roster must contain a sibling engine");
+
+    let duplicate = Workspace::open_in(directory.path(), roster.clone())
+        .with_provider(engine_a.clone(), selected(&fixture, factories.clone()))
+        .unwrap()
+        .with_provider(
+            engine_a.clone(),
+            registration(engine_a.clone(), factories.clone(), vec![fixture.recipe.clone()]).unwrap(),
+        )
+        .err()
+        .expect("second provider registration for the same engine must be refused");
     assert_eq!(duplicate.code, ErrorCode::InvalidInput);
 
-    let fresh_dir = tempfile::tempdir().unwrap();
-    let workspace =
-        Workspace::open_in(fresh_dir.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
-            .with_provider(
-                engine.clone(),
-                registration(engine.clone(), factories.clone(), vec![fixture.recipe.clone()]).unwrap(),
-            )
-            .unwrap();
-    let selected = &workspace.providers.iter().find(|(selected, _)| *selected == engine).unwrap().1;
-    assert!(selected.qualification_component().is_none());
+    // Register engine A with a qualification authority and engine B without one on the same workspace;
+    // engine B must never borrow engine A's qualification authority.
+    let workspace = Workspace::open_in(directory.path(), roster)
+        .with_provider(engine_a.clone(), selected(&fixture, factories.clone()))
+        .unwrap()
+        .with_provider(
+            engine_b.clone(),
+            registration(engine_b.clone(), factories.clone(), vec![fixture.recipe.clone()]).unwrap(),
+        )
+        .unwrap();
+    let sibling = &workspace.providers.iter().find(|(selected, _)| *selected == engine_b).unwrap().1;
+    assert!(sibling.qualification_component().is_none());
     assert!(
-        !selected
+        !sibling
             .verify_cost(fixture.intent.qualification.measured().unwrap(), &fixture.source, &fixture.record)
             .unwrap()
     );
     assert_eq!(factories.load(Ordering::SeqCst), 0);
+
+    let qualified = &workspace.providers.iter().find(|(selected, _)| *selected == engine_a).unwrap().1;
+    assert_eq!(qualified.qualification_component(), Some(fixture.intent.qualification.component()));
+    assert!(
+        qualified
+            .verify_cost(fixture.intent.qualification.measured().unwrap(), &fixture.source, &fixture.record)
+            .unwrap()
+    );
+    assert_eq!(factories.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn provider_registration_authority_and_intake_builders_are_set_once() {
+    let fixture = investigation_fixture();
+    let factories = Arc::new(AtomicUsize::new(0));
+    let engine = fixture.intent.focus.target().engine();
+    let component = fixture.intent.qualification.component().clone();
+
+    let second_safety = registration(engine.clone(), factories.clone(), vec![fixture.recipe.clone()])
+        .unwrap()
+        .with_builtin_safety(component.clone(), Arc::new(|_| Ok(true)))
+        .unwrap()
+        .with_builtin_safety(component, Arc::new(|_| Ok(true)))
+        .err()
+        .expect("second with_builtin_safety call must be refused");
+    assert_eq!(second_safety.code, ErrorCode::InvalidInput);
+
+    #[cfg(feature = "collector")]
+    {
+        let mut baseline_recipe = fixture.recipe.clone();
+        baseline_recipe.purpose = culprit_core::telemetry::RecipePurpose::Baseline;
+        let selector = baseline_recipe.selector.clone();
+        let second_profile_source = registration(engine.clone(), factories.clone(), vec![baseline_recipe])
+            .unwrap()
+            .with_profile_source(vec![selector.clone()], Arc::new(|_, _, _| panic!("not invoked")))
+            .unwrap()
+            .with_profile_source(vec![selector], Arc::new(|_, _, _| panic!("not invoked")))
+            .err()
+            .expect("second with_profile_source call must be refused");
+        assert_eq!(second_profile_source.code, ErrorCode::InvalidInput);
+
+        let second_issuer = registration(engine, factories, vec![fixture.recipe.clone()])
+            .unwrap()
+            .with_native_qualification_issuer(
+                Arc::new(|_, _| panic!("not invoked")),
+                Arc::new(|_| panic!("not invoked")),
+            )
+            .unwrap()
+            .with_native_qualification_issuer(
+                Arc::new(|_, _| panic!("not invoked")),
+                Arc::new(|_| panic!("not invoked")),
+            )
+            .err()
+            .expect("second with_native_qualification_issuer call must be refused");
+        assert_eq!(second_issuer.code, ErrorCode::InvalidInput);
+    }
 }

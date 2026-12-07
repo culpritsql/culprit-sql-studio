@@ -204,13 +204,16 @@ impl<R: NativeRead> Reader<R> {
     pub(crate) async fn read_rows(&mut self, sql: &str) -> Result<Vec<Rec>> {
         self.read(sql, vec![], MAX_RESULT_ROWS).await
     }
-    async fn window_rows(
+    async fn window_parameterized_rows(
         &mut self,
         minutes: u32,
-        sql: impl FnOnce(&super::window_sql::IntervalFilter) -> String,
+        build: impl FnOnce(&super::window_sql::IntervalFilter) -> Result<(String, Vec<Parameter>)>,
     ) -> Result<Vec<Rec>> {
         let window = self.window(minutes).await?.interval_filter();
-        self.read(&sql(&window), window.parameters, MAX_RESULT_ROWS).await
+        let (sql, extra) = build(&window)?;
+        let mut parameters = window.parameters;
+        parameters.extend(extra);
+        self.read(&sql, parameters, MAX_RESULT_ROWS).await
     }
     pub(crate) async fn read(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> Result<Vec<Rec>> {
         let rows = self.query_native(sql, parameters, limit + 1).await.map_err(ReadError::into_error)?;

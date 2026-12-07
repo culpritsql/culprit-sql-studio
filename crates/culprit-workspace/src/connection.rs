@@ -2398,6 +2398,7 @@ mod tests {
         let secrets = Arc::new(RecordingSecrets::default());
         let ws = Workspace::open_in(dir.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
             .with_secrets(secrets.clone())
+            .unwrap()
             .with_provider(engine_ids::MSSQL, registration)
             .unwrap();
         ws.add_connection(NewConnection {

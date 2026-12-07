@@ -239,7 +239,8 @@ fn every_provider_can_edit_security_without_replacing_saved_credentials_or_repor
             &home,
             Arc::new(culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap()),
         )
-        .with_secrets(secrets.clone());
+        .with_secrets(secrets.clone())
+        .unwrap();
         let original = ws
             .add_connection_in(NewConnection {
                 name: "saved".into(),
@@ -293,6 +294,7 @@ async fn draft_tests_use_saved_secrets_and_never_persist_even_when_the_provider_
     let home = home();
     let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
         .with_secrets(Arc::new(Memory::default()))
+        .unwrap()
         .with_provider(
             engine_ids::MYSQL,
             culprit_workspace::ProviderRegistration::new(
@@ -339,6 +341,7 @@ async fn new_connections_test_and_save_the_same_explicit_override() {
     let observed = released.clone();
     let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
         .with_secrets(Arc::new(Memory::default()))
+        .unwrap()
         .with_provider(
             engine_ids::POSTGRES,
             culprit_workspace::ProviderRegistration::new(
@@ -389,6 +392,7 @@ async fn cancellation_releases_the_draft_provider_without_saving() {
     let ws = Arc::new(
         Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
             .with_secrets(Arc::new(Memory::default()))
+            .unwrap()
             .with_provider(
                 engine_ids::POSTGRES,
                 culprit_workspace::ProviderRegistration::new(
@@ -563,6 +567,7 @@ async fn assert_raw_tls_refusal(engine: EngineId, input: &str) {
     let probe_engine = engine.clone();
     let ws = Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()))
         .with_secrets(Arc::new(Memory::default()))
+        .unwrap()
         .with_provider(
             engine.clone(),
             culprit_workspace::ProviderRegistration::new(
@@ -1074,7 +1079,8 @@ fn assert_refusal_redacts_connection(error: &Error) {
 async fn excluded_engine_refuses_metadata_and_connection_paths_before_secrets_or_tokens() {
     let dir = tempfile::tempdir().unwrap();
     let full = Workspace::open_in(dir.path(), Arc::new(culprit_portable_roster::builtin_roster()))
-        .with_secrets(Arc::new(Memory::default()));
+        .with_secrets(Arc::new(Memory::default()))
+        .unwrap();
     full.add_connection_in(NewConnection {
         name: "pg-password".into(),
         input: "postgres://canary_secret_user:canary-pw-secret@canary-db-host.invalid:5432/orders".into(),
@@ -1098,7 +1104,9 @@ async fn excluded_engine_refuses_metadata_and_connection_paths_before_secrets_or
         Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap()),
     )
     .with_secrets(Arc::new(CountingSecrets { inner: Memory::default(), reads: secret_reads.clone() }))
+    .unwrap()
     .with_database_tokens(Arc::new(CountingTokens { kind: AuthKind::ENTRA, calls: token_calls.clone() }))
+    .unwrap()
     .with_authentication_provider(Arc::new(CountingAuth {
         kind: AuthKind::parse("test-token").unwrap(),
         calls: auth_calls.clone(),
@@ -1205,12 +1213,12 @@ fn with_provider_rejects_engine_mismatch_and_excluded_roster_engines() {
 
     #[cfg(feature = "collector")]
     {
-        let rt_mismatch = culprit_workspace::collector_service::CollectorRuntime::empty(full_roster)
+        let rt_mismatch = culprit_workspace::collector_service::CollectorRuntime::new(full_roster)
             .with_provider(engine_ids::POSTGRES, mssql_reg)
             .err()
             .expect("CollectorRuntime::with_provider must reject engine mismatch");
         assert_eq!(rt_mismatch.code, ErrorCode::InvalidInput);
-        let rt_excluded = culprit_workspace::collector_service::CollectorRuntime::empty(subset_roster)
+        let rt_excluded = culprit_workspace::collector_service::CollectorRuntime::new(subset_roster)
             .with_provider(engine_ids::POSTGRES, pg_reg)
             .err()
             .expect("CollectorRuntime::with_provider must reject excluded roster engine");
@@ -1242,7 +1250,7 @@ fn with_provider_rejects_duplicate_engine_registration() {
 
     #[cfg(feature = "collector")]
     {
-        let rt_dup = culprit_workspace::collector_service::CollectorRuntime::empty(roster)
+        let rt_dup = culprit_workspace::collector_service::CollectorRuntime::new(roster)
             .with_provider(engine_ids::POSTGRES, make_reg())
             .unwrap()
             .with_provider(engine_ids::POSTGRES, make_reg())
@@ -1250,4 +1258,45 @@ fn with_provider_rejects_duplicate_engine_registration() {
             .expect("CollectorRuntime::with_provider must refuse duplicate registration for the same engine");
         assert_eq!(rt_dup.code, ErrorCode::InvalidInput);
     }
+}
+
+#[test]
+fn set_once_workspace_builders_refuse_second_call() {
+    let roster = Arc::new(culprit_portable_roster::builtin_roster());
+    let dir = tempfile::tempdir().unwrap();
+
+    let second_secrets = Workspace::open_in(dir.path(), roster.clone())
+        .with_secrets(Arc::new(Memory::default()))
+        .unwrap()
+        .with_secrets(Arc::new(Memory::default()))
+        .err()
+        .expect("second with_secrets call must be refused");
+    assert_eq!(second_secrets.code, ErrorCode::InvalidInput);
+
+    let created_dir = dir.path().join("created-workspace");
+    let created_second_secrets = Workspace::create_in(&created_dir, roster.clone(), Arc::new(Memory::default()))
+        .unwrap()
+        .with_secrets(Arc::new(Memory::default()))
+        .err()
+        .expect("with_secrets after create_in must be refused");
+    assert_eq!(created_second_secrets.code, ErrorCode::InvalidInput);
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let second_db_tokens = Workspace::open_in(dir.path(), roster.clone())
+        .with_database_tokens(Arc::new(CountingTokens { kind: AuthKind::ENTRA, calls: calls.clone() }))
+        .unwrap()
+        .with_database_tokens(Arc::new(CountingTokens { kind: AuthKind::ENTRA, calls: calls.clone() }))
+        .err()
+        .expect("second with_database_tokens call must be refused");
+    assert_eq!(second_db_tokens.code, ErrorCode::InvalidInput);
+
+    let duplicate_conn_tokens = Workspace::open_in(dir.path(), roster)
+        .with_connection_tokens("primary", Arc::new(CountingTokens { kind: AuthKind::ENTRA, calls: calls.clone() }))
+        .unwrap()
+        .with_connection_tokens("replica", Arc::new(CountingTokens { kind: AuthKind::ENTRA, calls: calls.clone() }))
+        .unwrap()
+        .with_connection_tokens("primary", Arc::new(CountingTokens { kind: AuthKind::ENTRA, calls }))
+        .err()
+        .expect("second with_connection_tokens for the same connection must be refused");
+    assert_eq!(duplicate_conn_tokens.code, ErrorCode::InvalidInput);
 }

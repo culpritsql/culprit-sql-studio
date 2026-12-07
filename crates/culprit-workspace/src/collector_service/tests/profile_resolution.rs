@@ -51,6 +51,7 @@ fn generic_resolver_receives_each_roles_own_profile_without_acquiring_credential
     let profiles = Arc::new(Profiles::default());
     CollectorRuntime::new(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
         .with_credentials(profiles.clone())
+        .unwrap()
         .validate(&config)
         .unwrap();
     assert_eq!(
@@ -62,7 +63,8 @@ fn generic_resolver_receives_each_roles_own_profile_without_acquiring_credential
         &config,
         SourceMode::DeliveryOnly,
         &CollectorRuntime::new(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
-            .with_credentials(profiles.clone()),
+            .with_credentials(profiles.clone())
+            .unwrap(),
     )
     .unwrap();
     assert_eq!(*profiles.0.lock().unwrap(), ["bearer:recovery", "bearer:analytics", "bearer:staging"]);
@@ -82,6 +84,7 @@ fn queued_ingestion_resolves_its_own_identity_without_resolving_a_staging_identi
     let profiles = Arc::new(Profiles::default());
     CollectorRuntime::new(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
         .with_credentials(profiles.clone())
+        .unwrap()
         .validate(&config)
         .unwrap();
     assert_eq!(
@@ -123,6 +126,7 @@ fn bind_sources_validates_existence_roster_driver_and_auth_before_resolving_cred
         let profiles = Arc::new(Profiles::default());
         let err = CollectorRuntime::new(Arc::new(culprit_portable_roster::builtin_roster()))
             .with_credentials(profiles.clone())
+            .unwrap()
             .validate(&config)
             .unwrap_err();
         assert_eq!(err.code, culprit_core::ErrorCode::NotFound);
@@ -139,14 +143,21 @@ fn bind_sources_validates_existence_roster_driver_and_auth_before_resolving_cred
         let config = config(root.path());
         let profiles = Arc::new(Profiles::default());
         let subset = Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap());
-        assert!(CollectorRuntime::new(subset.clone()).with_credentials(profiles.clone()).validate(&config).is_err());
+        assert!(
+            CollectorRuntime::new(subset.clone())
+                .with_credentials(profiles.clone())
+                .unwrap()
+                .validate(&config)
+                .is_err()
+        );
         assert!(
             !profiles.0.lock().unwrap().iter().any(|call| call.starts_with("database:")),
             "excluded engine must fail before credentials.database(): {:?}",
             *profiles.0.lock().unwrap()
         );
-        let ws =
-            Workspace::open_in(&config.workspace, subset).with_connection_tokens("fixture", Arc::new(NoAcquisition));
+        let ws = Workspace::open_in(&config.workspace, subset)
+            .with_connection_tokens("fixture", Arc::new(NoAcquisition))
+            .unwrap();
         assert!(FleetBackend::validate_target(&ws, "fixture").is_err());
     }
 
@@ -158,14 +169,21 @@ fn bind_sources_validates_existence_roster_driver_and_auth_before_resolving_cred
         seed_ws.store.update("fixture", |stored| stored.engine = NO_DRIVER_ID.clone()).unwrap();
         let roster = Arc::new(culprit_core::Roster::new([nodriver_profile], &[&NO_DRIVER_ID]).unwrap());
         let profiles = Arc::new(Profiles::default());
-        assert!(CollectorRuntime::new(roster.clone()).with_credentials(profiles.clone()).validate(&config).is_err());
+        assert!(
+            CollectorRuntime::new(roster.clone())
+                .with_credentials(profiles.clone())
+                .unwrap()
+                .validate(&config)
+                .is_err()
+        );
         assert!(
             !profiles.0.lock().unwrap().iter().any(|call| call.starts_with("database:")),
             "missing driver must fail before credentials.database(): {:?}",
             *profiles.0.lock().unwrap()
         );
-        let ws =
-            Workspace::open_in(&config.workspace, roster).with_connection_tokens("fixture", Arc::new(NoAcquisition));
+        let ws = Workspace::open_in(&config.workspace, roster)
+            .with_connection_tokens("fixture", Arc::new(NoAcquisition))
+            .unwrap();
         assert!(FleetBackend::validate_target(&ws, "fixture").is_err());
     }
 
@@ -189,6 +207,7 @@ fn bind_sources_validates_existence_roster_driver_and_auth_before_resolving_cred
         assert!(
             CollectorRuntime::new(Arc::new(culprit_portable_roster::builtin_roster()))
                 .with_credentials(profiles.clone())
+                .unwrap()
                 .validate(&config)
                 .is_err(),
             "unsupported ({engine:?}, {auth:?}) must be refused by bind_sources"

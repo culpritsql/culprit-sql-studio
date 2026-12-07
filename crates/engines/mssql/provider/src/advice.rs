@@ -99,6 +99,8 @@ pub(crate) async fn query_families<R: NativeRead>(
     window_minutes: u32,
     query_store: Option<&mut crate::query_store::Reader<R>>,
 ) -> culprit_model::Result<QueryFamilies> {
+    let window_minutes =
+        culprit_model::snapshot_options::SnapshotOptions::default().with_window_minutes(window_minutes)?.window_minutes;
     let mut families: Vec<QueryFamily> = Vec::new();
     // Families whose heaviest member reads the catalog (a monitoring tool's): no application literals to fix.
     let mut monitoring: HashSet<String> = HashSet::new();
@@ -107,7 +109,7 @@ pub(crate) async fn query_families<R: NativeRead>(
         let rows = reader
             .read(
                 &crate::query_store::families::sql(),
-                vec![crate::read::Parameter::Integer(i64::from(window_minutes.max(1)))],
+                vec![crate::read::Parameter::Integer(i64::from(window_minutes))],
                 75,
             )
             .await?;
@@ -342,6 +344,20 @@ mod tests {
             ("query_id", Val::Text("bad".into())),
         ] {
             assert!(decode_family(&replace(&row, &[(column, value)]), FamilySource::QueryStore).is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn query_families_refuses_zero_and_above_ceiling_windows_without_clamping() {
+        use crate::resources::test_support::FakeRead;
+        for invalid_minutes in [0, culprit_model::window::MAX_WINDOW_MINUTES + 1] {
+            let mut cache = FakeRead::new(vec![]);
+            let err = query_families(&mut cache, invalid_minutes, None::<&mut crate::query_store::Reader<FakeRead>>)
+                .await
+                .err()
+                .expect("out-of-range advice window must be refused without clamping");
+            assert_eq!(err.code, culprit_model::ErrorCode::InvalidInput, "minutes={invalid_minutes}");
+            assert!(cache.calls.is_empty(), "invalid window must fail before querying");
         }
     }
 }

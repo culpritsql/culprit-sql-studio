@@ -46,7 +46,8 @@ fn configured(source: &culprit_core::ConnectionSpec, directory: &Path) -> (Colle
     target.schedules.clear();
     let workspace =
         Workspace::open_in(&config.workspace, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
-            .with_secrets(Arc::new(Memory::default()));
+            .with_secrets(Arc::new(Memory::default()))
+            .unwrap();
     workspace
         .add_connection(NewConnection {
             name: CONNECTION.into(),
