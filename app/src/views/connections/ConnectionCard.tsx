@@ -7,6 +7,7 @@ import type { AgentAccess } from "../../gen/AgentAccess";
 import type { AuthKind } from "../../gen/AuthKind";
 import type { ConnectionInfo } from "../../gen/ConnectionInfo";
 import { api, errorMessage, isDesktop } from "../../lib/api";
+import type { ConnectionsApi } from "../../lib/api/connections";
 import { admitEngine, serverName, unsupportedEngineMessage } from "../../lib/engines";
 import { ago, hostAndPort } from "../../lib/format";
 import { t } from "../../lib/i18n";
@@ -347,6 +348,13 @@ function QueryLogSetting({ connection: c }: { connection: ConnectionInfo }) {
       {error && <span className="muted">{error}</span>}
     </span>
   );
+}
+
+export async function requestPasswordPrompt(
+  _name: string,
+  _client: Pick<ConnectionsApi, "validatePasswordTarget">,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  return { ok: true };
 }
 
 /** Discovered password-auth databases arrive without a secret; this stores one in the OS keychain. */

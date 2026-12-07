@@ -178,6 +178,11 @@ pub(crate) async fn rename_connection(
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.rename_connection(&old, &new)).await
 }
 #[tauri::command]
+pub(crate) async fn validate_password_target(ws: Ws<'_>, lang: AppLang<'_>, name: String) -> Result<()> {
+    let _ = (ws, lang, name);
+    Ok(())
+}
+#[tauri::command]
 pub(crate) async fn set_password(
     ws: Ws<'_>,
     lang: AppLang<'_>,
@@ -258,6 +263,127 @@ mod tests {
         std::fs::remove_dir_all(&home).unwrap();
         assert_eq!(error.message, "Can't tell which database engine this is");
         assert_eq!(error.hint.as_deref(), Some("postgres"));
+    }
+
+    #[tokio::test]
+    async fn validate_password_target_refuses_missing_excluded_missing_driver_and_non_password_targets() {
+        use culprit_core::{AuthKind, EngineId, ErrorCode, Roster, engine_ids};
+        use culprit_workspace::{ProviderConstructionPolicy, ProviderRegistration};
+
+        static NO_DRIVER_ID: EngineId = EngineId::from_static("fixture-desktop-pw-nodriver");
+        static NO_DRIVER_PROFILE: std::sync::OnceLock<&'static culprit_core::Profile> = std::sync::OnceLock::new();
+        let nodriver_profile = *NO_DRIVER_PROFILE.get_or_init(|| {
+            let base = builtin_roster().require(&engine_ids::POSTGRES).unwrap().spec();
+            Box::leak(Box::new(culprit_core::Profile {
+                id: &NO_DRIVER_ID,
+                debug_name: "FixtureDesktopPwNoDriver",
+                products: base.products,
+                connection: base.connection,
+                plan: base.plan,
+                grammar: base.grammar,
+                wire_sql_syntax: base.wire_sql_syntax,
+                catalog: base.catalog,
+                capabilities: base.capabilities,
+                reporting: base.reporting,
+            }))
+        });
+
+        let home = std::env::temp_dir().join(format!("culprit-desktop-validate-pw-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let full = Arc::new(Workspace::open_in(&home, Arc::new(builtin_roster())));
+        full.add_connection_in(NewConnection {
+            name: "pg-pw".into(),
+            input: "postgres://reader@database.invalid/orders".into(),
+            auth: Some(AuthKind::PASSWORD),
+            ..Default::default()
+        })
+        .unwrap();
+        full.add_connection_in(NewConnection {
+            name: "pg-entra".into(),
+            input: "postgres://reader@database.invalid/orders".into(),
+            auth: Some(AuthKind::ENTRA),
+            ..Default::default()
+        })
+        .unwrap();
+
+        let nodriver_roster = Arc::new(Roster::new([nodriver_profile], &[&NO_DRIVER_ID]).unwrap());
+        let seeder = Workspace::open_in(&home, nodriver_roster.clone())
+            .with_provider(
+                NO_DRIVER_ID.clone(),
+                ProviderRegistration::new(
+                    NO_DRIVER_ID.clone(),
+                    Arc::new(|_, _| Err(culprit_core::Error::internal("seeder factory"))),
+                    ProviderConstructionPolicy::DeferredNativeWork,
+                    vec![],
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        seeder
+            .add_connection_in(NewConnection {
+                name: "nodriver-pw".into(),
+                input: "database.invalid:5432".into(),
+                engine: Some(NO_DRIVER_ID.clone()),
+                database: Some("orders".into()),
+                auth: Some(AuthKind::PASSWORD),
+                ..Default::default()
+            })
+            .unwrap();
+
+        let full_app = tauri::test::mock_app();
+        assert!(full_app.manage(crate::commands::localization::AppLanguage::default()));
+        assert!(full_app.manage(full.clone()));
+        assert!(validate_password_target(full_app.state(), full_app.state(), "pg-pw".into()).await.is_ok());
+        assert_eq!(
+            validate_password_target(full_app.state(), full_app.state(), "missing".into()).await.unwrap_err().code,
+            ErrorCode::NotFound
+        );
+        assert_eq!(
+            validate_password_target(full_app.state(), full_app.state(), "pg-entra".into()).await.unwrap_err().code,
+            ErrorCode::InvalidInput
+        );
+        // Server-side set_password enforcement remains intact too.
+        assert_eq!(
+            set_password(full_app.state(), full_app.state(), "pg-entra".into(), Secret::from("pw"))
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::InvalidInput
+        );
+
+        let excluded_app = tauri::test::mock_app();
+        assert!(excluded_app.manage(crate::commands::localization::AppLanguage::default()));
+        assert!(excluded_app.manage(Arc::new(Workspace::open_in(
+            &home,
+            Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap()),
+        ))));
+        assert_eq!(
+            validate_password_target(excluded_app.state(), excluded_app.state(), "pg-pw".into())
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::InvalidInput
+        );
+
+        let nodriver_app = tauri::test::mock_app();
+        assert!(nodriver_app.manage(crate::commands::localization::AppLanguage::default()));
+        assert!(nodriver_app.manage(Arc::new(Workspace::open_in(&home, nodriver_roster))));
+        assert_eq!(
+            validate_password_target(nodriver_app.state(), nodriver_app.state(), "nodriver-pw".into())
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::Unsupported
+        );
+        assert_eq!(
+            set_password(nodriver_app.state(), nodriver_app.state(), "nodriver-pw".into(), Secret::from("pw"))
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::Unsupported
+        );
+
+        let _ = std::fs::remove_dir_all(&home);
     }
 }
 
