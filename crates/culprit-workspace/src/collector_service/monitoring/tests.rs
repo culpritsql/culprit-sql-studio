@@ -148,13 +148,15 @@ fn registration(
         .unwrap();
     let source = fixture.clone();
     let issuer = fixture.clone();
-    registration = registration.with_native_qualification_issuer(
-        Arc::new(move |_, request| {
-            assert!(source.source.matches_request(request).is_ok());
-            Ok(source.telemetry_source())
-        }),
-        Arc::new(move |evidence| issuer.assess(evidence)),
-    );
+    registration = registration
+        .with_native_qualification_issuer(
+            Arc::new(move |_, request| {
+                assert!(source.source.matches_request(request).is_ok());
+                Ok(source.telemetry_source())
+            }),
+            Arc::new(move |evidence| issuer.assess(evidence)),
+        )
+        .unwrap();
     if profile_intake {
         registration = registration
             .with_profile_source(

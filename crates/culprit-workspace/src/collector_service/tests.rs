@@ -526,4 +526,60 @@ fn clickhouse_configuration_uses_its_password_profile_without_acquiring_it_offli
     );
 }
 
+#[test]
+fn collector_runtime_credentials_and_synthesizer_are_set_once() {
+    use culprit_auth::{BearerTokenProvider, CredentialResolver, DatabaseTokenProvider, PasswordCredential};
+    use culprit_collector_host::synthesis::{SynthesisInput, Synthesizer};
+
+    struct UnusedResolver;
+    impl CredentialResolver for UnusedResolver {
+        fn bearer(&self, _: &str) -> Result<Arc<dyn BearerTokenProvider>> {
+            panic!("not invoked")
+        }
+        fn database(&self, _: &str) -> Result<Arc<dyn DatabaseTokenProvider>> {
+            panic!("not invoked")
+        }
+        fn validate_password(&self, _: &str) -> Result<()> {
+            panic!("not invoked")
+        }
+        fn password(&self, _: &str) -> Result<PasswordCredential> {
+            panic!("not invoked")
+        }
+    }
+
+    struct UnusedSynthesizer;
+    impl Synthesizer for UnusedSynthesizer {
+        fn analyzer(&self) -> culprit_core::ComponentVersion {
+            culprit_core::ComponentVersion {
+                component: "test-analyzer".into(),
+                version: Some("1.0.0".into()),
+                revision: None,
+            }
+        }
+        fn rules_version(&self) -> &str {
+            "test-rules-1"
+        }
+        fn synthesize(&self, _: &SynthesisInput) -> Result<culprit_core::telemetry::DerivedDiagnosis> {
+            panic!("not invoked")
+        }
+    }
+
+    let roster = std::sync::Arc::new(culprit_portable_roster::builtin_roster());
+    let second_creds = CollectorRuntime::new(roster.clone())
+        .with_credentials(Arc::new(UnusedResolver))
+        .unwrap()
+        .with_credentials(Arc::new(UnusedResolver))
+        .err()
+        .expect("second with_credentials call must be refused");
+    assert_eq!(second_creds.code, culprit_core::ErrorCode::InvalidInput);
+
+    let second_synth = CollectorRuntime::new(roster)
+        .with_synthesizer(Arc::new(UnusedSynthesizer))
+        .unwrap()
+        .with_synthesizer(Arc::new(UnusedSynthesizer))
+        .err()
+        .expect("second with_synthesizer call must be refused");
+    assert_eq!(second_synth.code, culprit_core::ErrorCode::InvalidInput);
+}
+
 mod profile_resolution;
