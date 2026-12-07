@@ -585,3 +585,116 @@ fn mysql_system_ca_and_conflicting_aliases_match_connector_in_validate_route() {
     agreed.options.insert("ssl-ca".into(), "SYSTEM".into());
     assert!(crate::test_support::connection(&roster, &agreed).validate_security().is_ok());
 }
+
+#[test]
+#[cfg(not(target_family = "wasm"))]
+fn option_map_conflicts_invalid_booleans_and_declared_aliases_are_refused_across_engines() {
+    let roster = culprit_portable_roster::builtin_roster();
+
+    // 1. Conflicting case-variant trustServerCertificate, invalid booleans, conflicting CA/hostname on MSSQL.
+    for (label, entries) in [
+        ("trust-case-conflict", vec![("TrustServerCertificate", "false"), ("trustServerCertificate", "true")]),
+        ("trust-invalid", vec![("trustServerCertificate", "invalid")]),
+        ("trust-unsupported", vec![("trustServerCertificate", "unsupported")]),
+        ("trust-empty", vec![("trustServerCertificate", "")]),
+        ("ca-case-conflict", vec![("TrustServerCertificateCA", "/a.pem"), ("trustServerCertificateCA", "/b.pem")]),
+        (
+            "hostname-case-conflict",
+            vec![("HostNameInCertificate", "good.example"), ("hostNameInCertificate", "evil.example")],
+        ),
+    ] {
+        let mut s = spec(crate::engine_ids::MSSQL);
+        s.options.insert("encrypt".into(), "true".into());
+        for (k, v) in entries {
+            s.options.insert(k.into(), v.into());
+        }
+        let err = crate::test_support::connection(&roster, &s)
+            .validate_security()
+            .expect_err(&format!("MSSQL validate_security must refuse {label}"));
+        assert_eq!(err.code, crate::ErrorCode::InvalidInput, "{label}");
+    }
+
+    // Agreeing case-variant trust/hostname/CA options on MSSQL succeed.
+    let mut mssql_ok = spec(crate::engine_ids::MSSQL);
+    mssql_ok.options.insert("encrypt".into(), "true".into());
+    mssql_ok.options.insert("TrustServerCertificate".into(), "false".into());
+    mssql_ok.options.insert("trustServerCertificate".into(), "FALSE".into());
+    mssql_ok.options.insert("HostNameInCertificate".into(), "db.example".into());
+    mssql_ok.options.insert("hostNameInCertificate".into(), "DB.EXAMPLE".into());
+    assert!(crate::test_support::connection(&roster, &mssql_ok).validate_security().is_ok());
+
+    // 2. Declared mode and CA aliases on PostgreSQL, YugabyteDB, and ClickHouse: conflict refused, agreement accepted.
+    for engine in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE, crate::engine_ids::CLICKHOUSE] {
+        for (k1, k2) in [("sslmode", "ssl-mode"), ("sslmode", "ssl_mode"), ("ssl-mode", "ssl_mode")] {
+            let mut conflict = spec(engine.clone());
+            conflict.options.insert(k1.into(), "verify-full".into());
+            conflict.options.insert(k2.into(), "disable".into());
+            let err = crate::test_support::connection(&roster, &conflict)
+                .validate_security()
+                .expect_err(&format!("{engine} must refuse conflicting {k1}/{k2}"));
+            assert_eq!(err.code, crate::ErrorCode::InvalidInput, "{engine} {k1}/{k2}");
+
+            let mut agreed = spec(engine.clone());
+            agreed.options.insert(k1.into(), "verify-full".into());
+            agreed.options.insert(k2.into(), "VERIFY-FULL".into());
+            assert!(
+                crate::test_support::connection(&roster, &agreed).validate_security().is_ok(),
+                "{engine} agreeing {k1}/{k2}"
+            );
+        }
+
+        for (k1, k2) in [("sslrootcert", "sslca"), ("sslrootcert", "ssl-ca"), ("ssl-ca", "ssl_ca")] {
+            let mut conflict = spec(engine.clone());
+            conflict.options.insert("sslmode".into(), "verify-full".into());
+            conflict.options.insert(k1.into(), "/test/a.pem".into());
+            conflict.options.insert(k2.into(), "/test/b.pem".into());
+            let err = crate::test_support::connection(&roster, &conflict)
+                .validate_security()
+                .expect_err(&format!("{engine} must refuse conflicting CA aliases {k1}/{k2}"));
+            assert_eq!(err.code, crate::ErrorCode::InvalidInput, "{engine} CA {k1}/{k2}");
+
+            let mut agreed = spec(engine.clone());
+            agreed.options.insert("sslmode".into(), "verify-full".into());
+            agreed.options.insert(k1.into(), "/test/a.pem".into());
+            agreed.options.insert(k2.into(), "/test/a.pem".into());
+            assert!(
+                crate::test_support::connection(&roster, &agreed).validate_security().is_ok(),
+                "{engine} agreeing CA {k1}/{k2}"
+            );
+        }
+    }
+
+    // 3. MySQL also covers sslca alongside sslrootcert/ssl-ca/ssl_ca.
+    let mut mysql_conflict = spec(crate::engine_ids::MYSQL);
+    mysql_conflict.options.insert("ssl-mode".into(), "VERIFY_IDENTITY".into());
+    mysql_conflict.options.insert("sslrootcert".into(), "/test/a.pem".into());
+    mysql_conflict.options.insert("sslca".into(), "/test/b.pem".into());
+    assert_eq!(
+        crate::test_support::connection(&roster, &mysql_conflict).validate_security().unwrap_err().code,
+        crate::ErrorCode::InvalidInput
+    );
+
+    // 4. describe_connection_security and ConnectionReview::from_preview_in must not silently pick the first conflicting alias.
+    let mut conflicting_pg = spec(crate::engine_ids::POSTGRES);
+    conflicting_pg.options.insert("sslmode".into(), "verify-full".into());
+    conflicting_pg.options.insert("ssl-mode".into(), "disable".into());
+    conflicting_pg.options.insert("sslrootcert".into(), "/test/a.pem".into());
+    conflicting_pg.options.insert("sslca".into(), "/test/b.pem".into());
+    let described = crate::test_support::connection(&roster, &conflicting_pg).connection_security().unwrap();
+    assert_eq!(described.settings.mode, None, "conflicting mode aliases must not report the first alias as active");
+    assert_eq!(
+        described.settings.ca_certificate, None,
+        "conflicting CA aliases must not report the first alias as active"
+    );
+
+    let review = super::ConnectionReview::from_preview_in(
+        crate::test_support::connection(&roster, &conflicting_pg),
+        true,
+        false,
+    );
+    assert!(
+        !matches!(review.tls_mode, super::ReviewedTlsMode::Explicit { .. }),
+        "conflicting mode aliases must not produce ReviewedTlsMode::Explicit"
+    );
+    assert_eq!(review.ca_certificate, None);
+}

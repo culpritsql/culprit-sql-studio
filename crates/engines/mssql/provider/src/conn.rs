@@ -905,4 +905,43 @@ mod tests {
         assert!(!serde_json::to_string(&error).unwrap().contains(MARKER));
         assert!(culprit_model::error::local_operation_error_detail(&error).unwrap().contains(MARKER));
     }
+
+    #[test]
+    fn duplicate_or_invalid_security_options_in_map_are_refused() {
+        let base = || ConnectionSpec {
+            engine: Some(culprit_mssql_portable::ID),
+            host: "db.example.test".into(),
+            user: Some("reader".into()),
+            password: Some("pw".into()),
+            auth: AuthKind::PASSWORD,
+            ..Default::default()
+        };
+
+        for (label, entries) in [
+            ("trust-conflict", vec![("TrustServerCertificate", "false"), ("trustServerCertificate", "true")]),
+            ("trust-invalid", vec![("trustServerCertificate", "invalid")]),
+            ("trust-empty", vec![("trustServerCertificate", "")]),
+            ("ca-conflict", vec![("TrustServerCertificateCA", "/a.pem"), ("trustServerCertificateCA", "/b.pem")]),
+            (
+                "hostname-conflict",
+                vec![("HostNameInCertificate", "good.example"), ("hostNameInCertificate", "evil.example")],
+            ),
+        ] {
+            let mut s = base();
+            s.options.insert("encrypt".into(), "true".into());
+            for (k, v) in entries {
+                s.options.insert(k.into(), v.into());
+            }
+            let err = build_config(&s).err().expect(&format!("MSSQL connector must refuse {label}"));
+            assert_eq!(err.code, ErrorCode::InvalidInput, "{label}");
+        }
+
+        let mut agreeing = base();
+        agreeing.options.insert("encrypt".into(), "true".into());
+        agreeing.options.insert("TrustServerCertificate".into(), "false".into());
+        agreeing.options.insert("trustServerCertificate".into(), "FALSE".into());
+        agreeing.options.insert("HostNameInCertificate".into(), "db.example".into());
+        agreeing.options.insert("hostNameInCertificate".into(), "DB.EXAMPLE".into());
+        assert!(build_config(&agreeing).is_ok());
+    }
 }

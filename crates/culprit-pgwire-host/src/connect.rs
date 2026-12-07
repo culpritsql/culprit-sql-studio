@@ -1016,4 +1016,34 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn tls_policy_rejects_conflicting_ca_and_mode_aliases_and_accepts_agreeing_aliases() {
+        for (k1, k2) in [("sslrootcert", "sslca"), ("sslrootcert", "ssl-ca"), ("ssl-ca", "ssl_ca")] {
+            let mut conflict = spec(Some("verify-full"));
+            conflict.options.insert(k1.into(), "/test/a.pem".into());
+            conflict.options.insert(k2.into(), "/test/b.pem".into());
+            let err = tls_policy(&conflict).expect_err(&format!("conflicting CA aliases {k1}/{k2} must be refused"));
+            assert_eq!(err.code, ErrorCode::InvalidInput);
+            assert_eq!(err.message, t!("core.connection_security.unsupported_certificate_options"));
+        }
+
+        let mut agreed_ca = spec(Some("verify-full"));
+        agreed_ca.options.insert("sslrootcert".into(), "system".into());
+        agreed_ca.options.insert("sslca".into(), "SYSTEM".into());
+        assert_eq!(tls_policy(&agreed_ca).unwrap(), (SslMode::Require, Verification::Full, None));
+
+        for (k1, k2) in [("sslmode", "ssl-mode"), ("sslmode", "ssl_mode")] {
+            let mut conflict = spec(None);
+            conflict.options.insert(k1.into(), "verify-full".into());
+            conflict.options.insert(k2.into(), "disable".into());
+            let err = tls_policy(&conflict).expect_err(&format!("conflicting mode aliases {k1}/{k2} must be refused"));
+            assert_eq!(err.code, ErrorCode::InvalidInput);
+
+            let mut agreed = spec(None);
+            agreed.options.insert(k1.into(), "verify-full".into());
+            agreed.options.insert(k2.into(), "VERIFY-FULL".into());
+            assert_eq!(tls_policy(&agreed).unwrap(), (SslMode::Require, Verification::Full, None));
+        }
+    }
 }

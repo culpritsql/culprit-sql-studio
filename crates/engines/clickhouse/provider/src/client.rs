@@ -542,4 +542,46 @@ mod failure_tests {
         );
         assert!(culprit_model::error::local_operation_error_detail(&error).is_none());
     }
+
+    #[test]
+    fn client_validates_ca_conflicts_disable_with_ca_and_mode_aliases() {
+        let base = || ConnectionSpec {
+            host: "db.example.test".into(),
+            engine: Some(culprit_clickhouse_portable::ID),
+            ..Default::default()
+        };
+
+        // Conflicting CA aliases must be refused.
+        let mut ca_conflict = base();
+        ca_conflict.options.insert("sslmode".into(), "verify-full".into());
+        ca_conflict.options.insert("sslrootcert".into(), "/test/a.pem".into());
+        ca_conflict.options.insert("sslca".into(), "/test/b.pem".into());
+        let err = Client::new(&ca_conflict, crate::test_owner(), None).err().expect("conflicting CAs must be refused");
+        assert_eq!(err.code, ErrorCode::InvalidInput);
+        assert_eq!(err.message, culprit_model::t!("core.connection_security.unsupported_certificate_options"));
+
+        // Plaintext mode with a CA file must be refused.
+        let mut disable_with_ca = base();
+        disable_with_ca.options.insert("sslmode".into(), "disable".into());
+        disable_with_ca.options.insert("sslrootcert".into(), "/test/a.pem".into());
+        let err = Client::new(&disable_with_ca, crate::test_owner(), None)
+            .err()
+            .expect("sslmode=disable with sslrootcert must be refused");
+        assert_eq!(err.code, ErrorCode::InvalidInput);
+        assert_eq!(err.message, culprit_model::t!("core.connection_security.unsupported_certificate_options"));
+
+        // Conflicting mode aliases (sslmode vs ssl-mode) must be refused.
+        let mut mode_conflict = base();
+        mode_conflict.options.insert("sslmode".into(), "verify-full".into());
+        mode_conflict.options.insert("ssl-mode".into(), "disable".into());
+        let err =
+            Client::new(&mode_conflict, crate::test_owner(), None).err().expect("conflicting modes must be refused");
+        assert_eq!(err.code, ErrorCode::InvalidInput);
+
+        // Agreeing mode aliases succeed.
+        let mut mode_agree = base();
+        mode_agree.options.insert("sslmode".into(), "verify-full".into());
+        mode_agree.options.insert("ssl-mode".into(), "VERIFY-FULL".into());
+        assert!(Client::new(&mode_agree, crate::test_owner(), None).is_ok());
+    }
 }
