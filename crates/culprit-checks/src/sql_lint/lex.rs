@@ -99,7 +99,7 @@ fn extended_token_end(text: &str, start: usize, grammar: &GrammarProfile) -> Opt
         }
         return dollar_quote_end(grammar, sql)
             .unwrap_or(Some(sql.len()))
-            .or_else(|| opaque_routine_body_end(text, start));
+            .or_else(|| grammar.as_dollar_routine_bodies.then(|| opaque_routine_body_end(text, start)).flatten());
     }
     if first >= 0x80 {
         return grammar.unicode_quote(sql).map(|(_, len, _)| len);

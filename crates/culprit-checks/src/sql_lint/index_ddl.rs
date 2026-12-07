@@ -8,8 +8,8 @@ use culprit_model::{Fix, Severity, t};
 
 use super::lex::{compact_sql, parse_paren_list, split_top_level_commas};
 use super::{
-    LintStatementContext, LintSubject, LintTable, ScriptTokens, SqlLintOutcome, find_table, is_large_table,
-    lint_finding, push_table_metrics, table_bytes, table_rows, table_size_label,
+    LintStatementContext, LintSubject, LintTable, ScriptTokens, SqlLintContribution, SqlLintOutcome, find_table,
+    is_large_table, lint_finding, push_table_metrics, table_bytes, table_rows, table_size_label,
 };
 
 pub(super) fn check_drop_or_truncate(ctx: &LintStatementContext<'_>, outcome: &mut SqlLintOutcome) {
@@ -133,10 +133,11 @@ pub(super) fn check_workload_references(
 pub(super) fn collect_script_indexes(
     script_tokens: &[Option<ScriptTokens>],
     grammar: &GrammarProfile,
+    contribution: &SqlLintContribution,
 ) -> Vec<(String, Vec<String>)> {
     let mut out = Vec::new();
     for entry in script_tokens.iter().flatten() {
-        collect_statement_indexes(&entry.tokens, &entry.upper, grammar, &mut out);
+        collect_statement_indexes(&entry.tokens, &entry.upper, grammar, contribution, &mut out);
     }
     out
 }
@@ -145,6 +146,7 @@ pub(super) fn collect_statement_indexes(
     tokens: &[String],
     upper: &[String],
     grammar: &GrammarProfile,
+    contribution: &SqlLintContribution,
     out: &mut Vec<(String, Vec<String>)>,
 ) {
     match upper.first().map(String::as_str) {
@@ -186,10 +188,16 @@ pub(super) fn collect_statement_indexes(
                     continue;
                 }
                 let mut idx = 1;
-                if matches!(clause_upper.get(idx).map(String::as_str), Some("UNIQUE" | "FULLTEXT" | "SPATIAL")) {
+                if let Some(modifier) = clause_upper.get(idx).map(String::as_str)
+                    && (modifier == "UNIQUE"
+                        || contribution.alter_add_index_modifiers.iter().any(|kw| kw.eq_ignore_ascii_case(modifier)))
+                {
                     idx += 1;
                 }
-                if !matches!(clause_upper.get(idx).map(String::as_str), Some("INDEX" | "KEY")) {
+                let is_index_kw = clause_upper.get(idx).map(String::as_str).is_some_and(|kw| {
+                    kw == "INDEX" || contribution.alter_add_index_keywords.iter().any(|k| k.eq_ignore_ascii_case(kw))
+                });
+                if !is_index_kw {
                     continue;
                 }
                 idx += 1;

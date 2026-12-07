@@ -402,15 +402,18 @@ impl Scope {
                  where this project manages the server's configuration (infrastructure as code, the platform's \
                  parameter group, the server's configuration file). {by_hand}"
             ),
-            Scope::Database => format!(
-                "{} once against the database as its owner, by hand or shipped as a migration. It isn't a change to \
-                 the application's code, nor to {server}.",
-                if whole {
-                    "The fix is a setting kept in this database alone: run its SQL"
-                } else {
-                    "The database setting in the fix's SQL (`ALTER DATABASE`) is kept in this database alone: run it"
-                }
-            ),
+            Scope::Database => {
+                let syntax = owner_rules.database_setting_syntax.map(|s| format!(" (`{s}`)")).unwrap_or_default();
+                format!(
+                    "{} once against the database as its owner, by hand or shipped as a migration. It isn't a change \
+                     to the application's code, nor to {server}.",
+                    if whole {
+                        "The fix is a setting kept in this database alone: run its SQL".to_string()
+                    } else {
+                        format!("The database setting in the fix's SQL{syntax} is kept in this database alone: run it")
+                    }
+                )
+            }
             Scope::Role => {
                 let syntax = owner_rules.role_setting_syntax.map(|s| format!(" (`{s}`)")).unwrap_or_default();
                 format!(
@@ -651,8 +654,7 @@ impl FixSql {
             ..FixSql::default()
         };
         for statement in code.join("\n").split(';') {
-            // A statement run only if a condition holds (`IF NOT EXISTS (…) <stmt>`) does what its inner statement does.
-            let statement = guarded(statement);
+            let statement = rules.iter().fold(statement, |s, rule| (rule.unwrap_guarded_statement)(s));
             let words: Vec<String> = statement
                 .split(|c: char| c.is_whitespace() || c == '(' || c == ',')
                 .filter(|w| !w.is_empty())
@@ -666,12 +668,6 @@ impl FixSql {
                 out.apply_class(class);
             } else if first == "SET" {
                 out.other = true;
-            } else if first == "ALTER" && word(1) == "DATABASE" && has("SET") {
-                out.database_setting = true;
-            } else if first == "ALTER" && matches!(word(1), "ROLE" | "USER") && has("SET") {
-                out.role_setting = true;
-            } else if first == "ANALYZE" {
-                out.upkeep = true;
             } else if matches!(first, "CREATE" | "DROP" | "ALTER") && (has("INDEX") || word(1) == "TABLE") {
                 out.schema = true;
                 out.index |= has("INDEX");
@@ -742,27 +738,6 @@ impl FixSql {
         (self.settings() || self.upkeep || self.plan_pin || self.diagnostic())
             && !(self.local || self.schema || self.other || self.in_the_application)
     }
-}
-
-/// The statement an `IF [NOT] EXISTS (…)` runs, without its condition; any other statement as it is.
-fn guarded(statement: &str) -> &str {
-    let trimmed = statement.trim_start();
-    let is_if = trimmed.get(..3).is_some_and(|w| w.eq_ignore_ascii_case("if ") || w.eq_ignore_ascii_case("if\n"));
-    let Some(open) = trimmed.find('(').filter(|_| is_if) else { return statement };
-    let mut depth = 0;
-    for (at, c) in trimmed[open..].char_indices() {
-        match c {
-            '(' => depth += 1,
-            ')' => {
-                depth -= 1;
-                if depth == 0 {
-                    return &trimmed[open + at + 1..];
-                }
-            }
-            _ => {}
-        }
-    }
-    statement
 }
 
 /// A fix that says the change isn't worth making as things stand ("usually not worth having"), or that there is nothing

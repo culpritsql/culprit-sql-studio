@@ -37,10 +37,22 @@ pub(crate) const TYPE_ALIASES: &[(&str, &str)] = &[
     ("smallserial", "smallint"),
 ];
 
+pub(crate) const TYPE_SPEC_ALIASES: &[(&str, &str)] = &[("bit varying", "varbit")];
+
+pub(crate) const NON_COLUMN_ADD_KEYWORDS: &[&str] = &["EXCLUDE"];
+
+pub(crate) const TRANSACTION_BEGIN_KEYWORDS: &[&str] = &["DEFERRABLE"];
+
 pub(crate) static CONTRIBUTION: SqlLintContribution = SqlLintContribution {
     auto_generated_column_keywords: AUTO_GENERATED_COLUMN_KEYWORDS,
     volatile_default_functions: VOLATILE_DEFAULT_FUNCTIONS,
     type_aliases: TYPE_ALIASES,
+    type_spec_aliases: TYPE_SPEC_ALIASES,
+    non_column_add_keywords: NON_COLUMN_ADD_KEYWORDS,
+    alter_add_index_modifiers: &[],
+    alter_add_index_keywords: &[],
+    column_type_terminators: &[],
+    transaction_begin_keywords: TRANSACTION_BEGIN_KEYWORDS,
     supports_bare_column_type_alter: false,
     supports_modify_change_column: false,
     fk_trailing_keywords: &["NOT", "VALID"],

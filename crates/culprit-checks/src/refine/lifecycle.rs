@@ -119,8 +119,8 @@ pub fn decide_with_limitations<F: RefinableFinding, P: RefinePlan, C, V, W, T, T
 ) -> (Vec<Decision>, Vec<(usize, RefineLimitation)>) {
     let s = &cx.snapshot;
     let grammar = cx.profile.grammar();
-    let table_index =
-        matches!(policy, Policy::Gone | Policy::Stopped | Policy::Creation).then(|| TableCatalogIndex::build(s.tables));
+    let table_index = matches!(policy, Policy::Gone | Policy::Stopped | Policy::Creation)
+        .then(|| TableCatalogIndex::build(s.tables, grammar));
     let successor_index = matches!(policy, Policy::Stopped | Policy::Creation)
         .then(|| WriteSuccessorIndex::build(s, cx.profile, cx.plans, cx.host.is_monitoring_text));
     let mut decisions = Vec::new();

@@ -46,6 +46,8 @@ pub struct GrammarProfile {
     pub bare_predicate_keywords: &'static [&'static str],
     pub reserved_identifiers: &'static [&'static str],
     pub dollar_quote: DollarQuote,
+    /// Whether `AS $$...$$` starts an opaque routine body even when ordinary dollar quoting is disabled.
+    pub as_dollar_routine_bodies: bool,
     /// Asymmetric quotes in ClickHouse 25.8.12.129's `src/Parsers/Lexer.cpp:55–76,437–453`.
     pub unicode_quotes: Option<UnicodeQuotes>,
     /// Prefixes that permit a parenthesized bind name suffix. See SQLite's `src/tokenize.c`, `CC_VARALPHA`.

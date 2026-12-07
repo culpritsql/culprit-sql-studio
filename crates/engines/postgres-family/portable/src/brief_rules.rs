@@ -15,7 +15,13 @@ fn classify_fix_statement(words: &[String]) -> Option<FixStatementClass> {
     if first == "ALTER" && word(1) == "SYSTEM" {
         return Some(FixStatementClass { setting: true, ..Default::default() });
     }
-    if matches!(first, "VACUUM" | "REINDEX" | "CLUSTER") {
+    if first == "ALTER" && word(1) == "DATABASE" && has("SET") {
+        return Some(FixStatementClass { database_setting: true, ..Default::default() });
+    }
+    if first == "ALTER" && matches!(word(1), "ROLE" | "USER") && has("SET") {
+        return Some(FixStatementClass { role_setting: true, ..Default::default() });
+    }
+    if matches!(first, "VACUUM" | "REINDEX" | "CLUSTER" | "ANALYZE") {
         return Some(FixStatementClass { upkeep: true, ..Default::default() });
     }
     if matches!(first, "CREATE" | "DROP" | "ALTER") && has("INDEX") && has("CONCURRENTLY") {
@@ -34,8 +40,10 @@ pub const BRIEF_RULES: BriefRules = BriefRules {
     total_wait_metrics: &[],
     classify_fix_statement,
     diagnostic_session_notice: |_| None,
+    database_setting_syntax: Some("ALTER DATABASE"),
     local_setting_syntax: Some("SET LOCAL"),
     role_setting_syntax: Some("ALTER ROLE … SET"),
+    unwrap_guarded_statement: |statement| statement,
     connection_close_upkeep_phrase: None,
     plan_pin_sentence: None,
     concurrent_ddl_note: Some(

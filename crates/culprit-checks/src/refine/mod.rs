@@ -36,8 +36,8 @@ use culprit_model::{CheckPlans, FindingId, Profile, ServerInfo, SnapshotBase};
 
 use crate::regression::PlanVariantTiming;
 use crate::sql_lint::{
-    MAX_LINT_SQL_BYTES, MAX_LINT_TOKENS_PER_STATEMENT, TokenizeError, identifier_parts_for_grammar,
-    try_tokenize_bounded, unquote_ident_for_grammar,
+    MAX_LINT_SQL_BYTES, MAX_LINT_TOKENS_PER_STATEMENT, TokenizeError, clean_identifier_for_grammar,
+    identifier_parts_for_grammar, try_tokenize_bounded, unquote_ident_for_grammar,
 };
 
 /// Maximum SQL statement or fix byte length lexed during refinement.
@@ -147,13 +147,85 @@ pub(crate) fn write_targets_portable<'g, P, C, V, W, T>(
     write_target_in(&q.text, grammar()).into_iter().collect()
 }
 
+fn refine_identifier_parts(value: &str, grammar: &GrammarProfile) -> Option<Vec<(String, bool)>> {
+    let mut raw_parts = Vec::new();
+    let mut part = String::new();
+    let mut quoted: Option<char> = None;
+    let mut chars = value.chars().peekable();
+    while let Some(c) = chars.next() {
+        part.push(c);
+        match quoted {
+            Some(close) => {
+                if c == close {
+                    if chars.peek().copied() == Some(close) {
+                        part.push(chars.next().expect("peeked"));
+                    } else {
+                        quoted = None;
+                    }
+                }
+            }
+            None => match c {
+                '[' if grammar.accept_bracket_identifiers => quoted = Some(']'),
+                '`' if grammar.accept_backtick_identifiers => quoted = Some('`'),
+                '"' => quoted = Some('"'),
+                '.' => {
+                    part.pop();
+                    raw_parts.push(std::mem::take(&mut part));
+                }
+                _ => {}
+            },
+        }
+    }
+    if quoted.is_some() {
+        return None;
+    }
+    raw_parts.push(part);
+    let mut parts = Vec::with_capacity(raw_parts.len());
+    for raw in raw_parts {
+        let trimmed = raw.trim();
+        let is_quoted = (trimmed.starts_with('"') && trimmed.ends_with('"'))
+            || (grammar.accept_backtick_identifiers && trimmed.starts_with('`') && trimmed.ends_with('`'))
+            || (grammar.accept_bracket_identifiers && trimmed.starts_with('[') && trimmed.ends_with(']'));
+        let cleaned = clean_identifier_for_grammar(trimmed, grammar);
+        if cleaned.trim().is_empty() {
+            return None;
+        }
+        parts.push((cleaned, is_quoted));
+    }
+    (!parts.is_empty()).then_some(parts)
+}
+
+fn normalized_refine_ident(spelling: &str, was_quoted: bool, grammar: &GrammarProfile) -> String {
+    if grammar.catalog_identifier_case_may_be_ambiguous || (!was_quoted && grammar.lowercase_bare_catalog_identifiers) {
+        spelling.to_ascii_lowercase()
+    } else {
+        spelling.to_owned()
+    }
+}
+
+fn normalized_catalog_ident(catalog: &str, grammar: &GrammarProfile) -> String {
+    if grammar.catalog_identifier_case_may_be_ambiguous { catalog.to_ascii_lowercase() } else { catalog.to_owned() }
+}
+
+fn ident_matches_catalog(spelling: &str, was_quoted: bool, catalog: &str, grammar: &GrammarProfile) -> bool {
+    if grammar.catalog_identifier_case_may_be_ambiguous {
+        spelling.eq_ignore_ascii_case(catalog)
+    } else if !was_quoted && grammar.lowercase_bare_catalog_identifiers {
+        spelling.to_ascii_lowercase() == catalog
+    } else {
+        spelling == catalog
+    }
+}
+
 pub(crate) fn names_table_for_grammar(object: &str, schema: &str, table: &str, grammar: &GrammarProfile) -> bool {
-    let Some(parts) = identifier_parts_for_grammar(object, grammar) else {
+    let Some(parts) = refine_identifier_parts(object, grammar) else {
         return false;
     };
     match parts.as_slice() {
-        [.., s, t] => s.eq_ignore_ascii_case(schema) && t.eq_ignore_ascii_case(table),
-        [t] => t.eq_ignore_ascii_case(table),
+        [.., (s, sq), (t, tq)] => {
+            ident_matches_catalog(s, *sq, schema, grammar) && ident_matches_catalog(t, *tq, table, grammar)
+        }
+        [(t, tq)] => ident_matches_catalog(t, *tq, table, grammar),
         [] => false,
     }
 }
@@ -524,10 +596,15 @@ pub fn without_database(text: &str, database: &str, grammar: &GrammarProfile) ->
 /// Whether two table references refer to the same table under `grammar`.
 /// When both include a schema qualifier, both schema and table must match; otherwise the table leaf must match.
 pub(crate) fn same_table_ref(a: &str, b: &str, grammar: &GrammarProfile) -> bool {
-    match (identifier_parts_for_grammar(a, grammar), identifier_parts_for_grammar(b, grammar)) {
+    match (refine_identifier_parts(a, grammar), refine_identifier_parts(b, grammar)) {
         (Some(pa), Some(pb)) => match (pa.as_slice(), pb.as_slice()) {
-            ([.., sa, ta], [.., sb, tb]) => sa.eq_ignore_ascii_case(sb) && ta.eq_ignore_ascii_case(tb),
-            ([.., ta], [.., tb]) => ta.eq_ignore_ascii_case(tb),
+            ([.., (sa, saq), (ta, taq)], [.., (sb, sbq), (tb, tbq)]) => {
+                normalized_refine_ident(sa, *saq, grammar) == normalized_refine_ident(sb, *sbq, grammar)
+                    && normalized_refine_ident(ta, *taq, grammar) == normalized_refine_ident(tb, *tbq, grammar)
+            }
+            ([.., (ta, taq)], [.., (tb, tbq)]) => {
+                normalized_refine_ident(ta, *taq, grammar) == normalized_refine_ident(tb, *tbq, grammar)
+            }
             _ => false,
         },
         _ => table_leaf_for_grammar(a, grammar) == table_leaf_for_grammar(b, grammar),
@@ -614,24 +691,25 @@ pub(crate) struct TableCatalogIndex {
 }
 
 impl TableCatalogIndex {
-    pub(crate) fn build<Tb: RefineTable>(tables: &[Tb]) -> Self {
+    pub(crate) fn build<Tb: RefineTable>(tables: &[Tb], grammar: &GrammarProfile) -> Self {
         let mut qualified = HashMap::with_capacity(tables.len());
         let mut leaf = HashMap::with_capacity(tables.len());
         for (idx, t) in tables.iter().enumerate() {
-            let schema = t.schema().to_ascii_lowercase();
-            let name = t.name().to_ascii_lowercase();
+            let schema = normalized_catalog_ident(t.schema(), grammar);
+            let name = normalized_catalog_ident(t.name(), grammar);
             qualified.entry((schema, name.clone())).or_insert(idx);
             leaf.entry(name).or_insert(idx);
         }
         Self { qualified, leaf, empty: tables.is_empty() }
     }
 
-    pub(crate) fn find_parts(&self, parts: &[String]) -> Option<usize> {
+    pub(crate) fn find_parts(&self, parts: &[(String, bool)], grammar: &GrammarProfile) -> Option<usize> {
         match parts {
-            [.., schema, name] => {
-                self.qualified.get(&(schema.to_ascii_lowercase(), name.to_ascii_lowercase())).copied()
-            }
-            [name] => self.leaf.get(&name.to_ascii_lowercase()).copied(),
+            [.., (schema, sq), (name, nq)] => self
+                .qualified
+                .get(&(normalized_refine_ident(schema, *sq, grammar), normalized_refine_ident(name, *nq, grammar)))
+                .copied(),
+            [(name, nq)] => self.leaf.get(&normalized_refine_ident(name, *nq, grammar)).copied(),
             [] => None,
         }
     }
@@ -640,8 +718,8 @@ impl TableCatalogIndex {
         if raw.len() > MAX_REFINE_TABLE_NAME_BYTES {
             return None;
         }
-        let parts = identifier_parts_for_grammar(raw, grammar)?;
-        self.find_parts(&parts)
+        let parts = refine_identifier_parts(raw, grammar)?;
+        self.find_parts(&parts, grammar)
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -690,18 +768,21 @@ impl<'a, P: RefinePlan, C, V, W, T> WriteSuccessorIndex<'a, P, C, V, W, T> {
                 if target.len() > MAX_REFINE_TABLE_NAME_BYTES {
                     continue;
                 }
-                let Some(parts) = identifier_parts_for_grammar(&target, grammar) else {
+                let Some(parts) = refine_identifier_parts(&target, grammar) else {
                     continue;
                 };
                 match parts.as_slice() {
-                    [.., schema, name] => {
-                        let key = (schema.to_ascii_lowercase(), name.to_ascii_lowercase());
+                    [.., (schema, sq), (name, nq)] => {
+                        let key = (
+                            normalized_refine_ident(schema, *sq, grammar),
+                            normalized_refine_ident(name, *nq, grammar),
+                        );
                         if seen_qual.insert(key.clone()) {
                             by_qualified.entry((verb, key.0, key.1)).or_default().push((idx, o));
                         }
                     }
-                    [name] => {
-                        let key = name.to_ascii_lowercase();
+                    [(name, nq)] => {
+                        let key = normalized_refine_ident(name, *nq, grammar);
                         if seen_leaf.insert(key.clone()) {
                             by_leaf.entry((verb, key)).or_default().push((idx, o));
                         }
@@ -734,11 +815,11 @@ impl<'a, P: RefinePlan, C, V, W, T> WriteSuccessorIndex<'a, P, C, V, W, T> {
         let Some((_, verb)) = first_verb(main_statement(&q.text)) else {
             return Ok(None);
         };
-        let schema_lower = table.schema().to_ascii_lowercase();
-        let name_lower = table.name().to_ascii_lowercase();
+        let schema_key = normalized_catalog_ident(table.schema(), grammar);
+        let name_key = normalized_catalog_ident(table.name(), grammar);
         let qual_candidates =
-            self.by_qualified.get(&(verb, schema_lower, name_lower.clone())).map(Vec::as_slice).unwrap_or(&[]);
-        let leaf_candidates = self.by_leaf.get(&(verb, name_lower)).map(Vec::as_slice).unwrap_or(&[]);
+            self.by_qualified.get(&(verb, schema_key, name_key.clone())).map(Vec::as_slice).unwrap_or(&[]);
+        let leaf_candidates = self.by_leaf.get(&(verb, name_key)).map(Vec::as_slice).unwrap_or(&[]);
         let best = qual_candidates
             .iter()
             .chain(leaf_candidates.iter())
@@ -968,7 +1049,7 @@ pub(crate) fn table_gone<P: RefinePlan, C, V, W, T, Tb: RefineTable>(
     grammar: &GrammarProfile,
     statements: &[&QueryStat<P, C, V, W, T>],
 ) -> bool {
-    let index = TableCatalogIndex::build(snapshot.tables);
+    let index = TableCatalogIndex::build(snapshot.tables, grammar);
     try_table_gone_indexed(snapshot, &index, table, grammar, statements).unwrap_or(false)
 }
 
@@ -982,13 +1063,10 @@ pub(crate) fn try_table_gone_indexed<P: RefinePlan, C, V, W, T, Tb: RefineTable>
     if table.len() > MAX_REFINE_TABLE_NAME_BYTES {
         return Err(RefineLimitation::TableNameTooLarge { bytes: table.len(), max_bytes: MAX_REFINE_TABLE_NAME_BYTES });
     }
-    let Some(parts) = identifier_parts_for_grammar(table, grammar) else {
+    let Some(parts) = refine_identifier_parts(table, grammar) else {
         return Ok(false);
     };
-    if parts.is_empty() || parts.iter().any(|part| part.trim().is_empty()) {
-        return Ok(false);
-    }
-    let exists = table_index.find_parts(&parts).is_some();
+    let exists = table_index.find_parts(&parts, grammar).is_some();
     Ok(!table_index.is_empty()
         && !exists
         && !statements.is_empty()
@@ -1039,6 +1117,7 @@ mod tests {
             bare_predicate_keywords: &[],
             reserved_identifiers: &[],
             dollar_quote: DollarQuote::Disabled,
+            as_dollar_routine_bodies: false,
             unicode_quotes: None,
             parenthesized_parameter_prefixes: b"",
             e_prefixed_string_escapes: false,
@@ -1303,7 +1382,7 @@ mod tests {
             workload: None,
             workload_absence_problem: false,
         };
-        let index = super::TableCatalogIndex::build(empty.tables);
+        let index = super::TableCatalogIndex::build(empty.tables, &DOUBLE_GRAMMAR);
         assert_eq!(
             super::try_table_gone_indexed(&empty, &index, &huge_table, &DOUBLE_GRAMMAR, &[]),
             Err(super::RefineLimitation::TableNameTooLarge {
@@ -1311,5 +1390,23 @@ mod tests {
                 max_bytes: super::MAX_REFINE_TABLE_NAME_BYTES,
             }),
         );
+    }
+
+    #[test]
+    fn identifier_matching_respects_grammar_case_folding_and_sensitivity() {
+        let mut pg_like = test_grammar(IdentifierQuote::DoubleQuoteDoubling, false, false, HashLineComment::Disabled);
+        pg_like.lowercase_bare_catalog_identifiers = true;
+        pg_like.catalog_identifier_case_may_be_ambiguous = false;
+
+        assert!(names_table_for_grammar("public.Orders", "public", "orders", &pg_like));
+        assert!(!names_table_for_grammar(r#""public"."Orders""#, "public", "orders", &pg_like));
+        assert!(names_table_for_grammar(r#""public"."Orders""#, "public", "Orders", &pg_like));
+        assert!(super::same_table_ref("public.Orders", "public.orders", &pg_like));
+        assert!(!super::same_table_ref(r#""public"."Orders""#, r#""public"."orders""#, &pg_like));
+
+        let mut ci_like = test_grammar(IdentifierQuote::BracketDoubling, true, false, HashLineComment::Disabled);
+        ci_like.catalog_identifier_case_may_be_ambiguous = true;
+        assert!(names_table_for_grammar("[Shop].[Orders]", "shop", "orders", &ci_like));
+        assert!(super::same_table_ref("[Shop].[Orders]", "shop.orders", &ci_like));
     }
 }

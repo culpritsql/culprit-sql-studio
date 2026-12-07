@@ -28,9 +28,10 @@ use alter_table::check_alter_table;
 pub use alter_table::{normalized_base_type, normalized_base_type_with};
 use index_ddl::{check_drop_or_truncate, collect_script_indexes, collect_statement_indexes};
 pub use lex::{
-    StatementSpan, TokenizeError, compact_sql, contains_identifier, identifier_parts_for_grammar, parse_paren_list,
-    split_statement_spans, split_statements, split_top_level_commas, tokenize, try_contains_identifier,
-    try_split_statement_spans, try_tokenize, try_tokenize_bounded, unquote_ident_for_grammar,
+    StatementSpan, TokenizeError, clean_identifier_for_grammar, compact_sql, contains_identifier,
+    identifier_parts_for_grammar, parse_paren_list, split_statement_spans, split_statements, split_top_level_commas,
+    tokenize, try_contains_identifier, try_split_statement_spans, try_tokenize, try_tokenize_bounded,
+    unquote_ident_for_grammar,
 };
 pub use rewrite::{
     AcceptedSpan, ConfirmedStatement, CursorToken, RewriteCursor, SourceName, confirmed_statement_spans,
@@ -159,6 +160,18 @@ pub struct SqlLintContribution {
     pub volatile_default_functions: &'static [&'static str],
     /// Engine-specific column type aliases normalized before comparing FK parent/child types.
     pub type_aliases: &'static [(&'static str, &'static str)],
+    /// Engine-specific type-spec aliases normalized before checking metadata-only type widening.
+    pub type_spec_aliases: &'static [(&'static str, &'static str)],
+    /// Engine-specific keywords after `ALTER TABLE ... ADD` that start non-column clauses.
+    pub non_column_add_keywords: &'static [&'static str],
+    /// Engine-specific index modifier keywords accepted after `ALTER TABLE ... ADD` (besides `UNIQUE`).
+    pub alter_add_index_modifiers: &'static [&'static str],
+    /// Engine-specific index keywords accepted after `ALTER TABLE ... ADD [modifier]` (besides `INDEX`).
+    pub alter_add_index_keywords: &'static [&'static str],
+    /// Engine-specific trailing clause keywords that terminate a column type specification in `ALTER TABLE`.
+    pub column_type_terminators: &'static [&'static str],
+    /// Engine-specific keywords accepted immediately after `BEGIN` to start a transaction block.
+    pub transaction_begin_keywords: &'static [&'static str],
     /// Whether `ALTER TABLE ... ALTER COLUMN <col> <type>` omits the `TYPE` keyword.
     pub supports_bare_column_type_alter: bool,
     /// Whether `ALTER TABLE` accepts `MODIFY [COLUMN]` and `CHANGE [COLUMN]` clauses.
@@ -180,6 +193,12 @@ impl SqlLintContribution {
         auto_generated_column_keywords: &[],
         volatile_default_functions: &[],
         type_aliases: &[],
+        type_spec_aliases: &[],
+        non_column_add_keywords: &[],
+        alter_add_index_modifiers: &[],
+        alter_add_index_keywords: &[],
+        column_type_terminators: &[],
+        transaction_begin_keywords: &[],
         supports_bare_column_type_alter: false,
         supports_modify_change_column: false,
         fk_trailing_keywords: &[],
@@ -437,7 +456,7 @@ pub fn try_lint_sql_with(
     let mut outcome = SqlLintOutcome::default();
     let script_tokens = tokenize_script(&statements, grammar, &mut outcome.limitations);
     let script_state = OnceCell::new();
-    let created_indexes = collect_script_indexes(&script_tokens, grammar);
+    let created_indexes = collect_script_indexes(&script_tokens, grammar, contribution);
     let mut in_transaction = false;
     let (mut previous, mut utf16, mut line) = (0, 0, 1);
     for (idx, span) in spans.iter().enumerate() {
@@ -507,7 +526,7 @@ pub fn try_apply_sql_fixes_with(
     let mut ignored_limitations = Vec::new();
     let script_tokens = tokenize_script(&statements, grammar, &mut ignored_limitations);
     let script_state = OnceCell::new();
-    let mut created_indexes = collect_script_indexes(&script_tokens, grammar);
+    let mut created_indexes = collect_script_indexes(&script_tokens, grammar, contribution);
     let confirmed_spans = try_confirmed_statement_spans(sql, grammar)?;
     let mut out = String::with_capacity(sql.len() + 128);
     let mut last_pos = 0usize;
@@ -553,7 +572,7 @@ pub fn try_apply_sql_fixes_with(
                         for fix_span in fix_spans {
                             if let Ok(tokens) = try_tokenize(&fix_span.statement, grammar) {
                                 let upper: Vec<String> = tokens.iter().map(|t| t.to_ascii_uppercase()).collect();
-                                collect_statement_indexes(&tokens, &upper, grammar, &mut created_indexes);
+                                collect_statement_indexes(&tokens, &upper, grammar, contribution, &mut created_indexes);
                             }
                         }
                     }
@@ -603,7 +622,7 @@ fn lint_single_statement(
     if tokens.is_empty() {
         return;
     }
-    if is_transaction_begin(upper) {
+    if is_transaction_begin(upper, contribution) {
         *in_transaction = true;
         return;
     }
@@ -634,24 +653,12 @@ fn lint_single_statement(
     check_alter_table(&ctx, created_indexes, outcome);
 }
 
-fn is_transaction_begin(upper: &[String]) -> bool {
+fn is_transaction_begin(upper: &[String], contribution: &SqlLintContribution) -> bool {
     (upper.first().map(String::as_str) == Some("BEGIN")
-        && matches!(
-            upper.get(1).map(String::as_str),
-            None | Some(
-                "WORK"
-                    | "TRANSACTION"
-                    | "TRAN"
-                    | "ISOLATION"
-                    | "READ"
-                    | "DEFERRABLE"
-                    | "NOT"
-                    | "DEFERRED"
-                    | "IMMEDIATE"
-                    | "EXCLUSIVE"
-                    | "DISTRIBUTED"
-            )
-        ))
+        && match upper.get(1).map(String::as_str) {
+            None | Some("WORK" | "TRANSACTION" | "ISOLATION" | "READ" | "NOT") => true,
+            Some(word) => contribution.transaction_begin_keywords.iter().any(|kw| kw.eq_ignore_ascii_case(word)),
+        })
         || (upper.first().map(String::as_str) == Some("START")
             && upper.get(1).map(String::as_str) == Some("TRANSACTION"))
 }
