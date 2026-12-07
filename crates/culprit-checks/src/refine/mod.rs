@@ -1037,4 +1037,14 @@ mod tests {
         };
         assert!(!super::creates_something_for(&finding, &DOUBLE_GRAMMAR));
     }
+
+    #[test]
+    fn creates_something_enforces_token_cap_before_unbounded_allocation() {
+        let wide_alter = format!("ALTER TABLE t {};", "ADD COLUMN c int, ".repeat(4_200));
+        assert!(wide_alter.len() <= MAX_REFINE_SQL_BYTES);
+        assert!(
+            !creates_something(&wide_alter, &DOUBLE_GRAMMAR),
+            "statements exceeding the refine token cap must fail closed rather than allocating unbounded tokens"
+        );
+    }
 }

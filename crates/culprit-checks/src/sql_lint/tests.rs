@@ -627,3 +627,20 @@ fn confirmed_spans_fail_closed_on_mode_ambiguity_and_unclosed_delimiters() {
         assert!(confirmed_statement_spans(sql, &DUAL_BACKSLASH_GRAMMAR).is_empty(), "{sql}");
     }
 }
+
+#[test]
+fn script_over_statement_cap_and_statement_over_token_cap_are_bounded() {
+    let many_statements = "SELECT 1;".repeat(2_049);
+    assert!(
+        try_split_statement_spans(&many_statements, &GRAMMAR).is_err(),
+        "scripts over the statement cap must be refused before unbounded allocation"
+    );
+
+    let wide_statement = format!("SELECT {};", "1, ".repeat(9_000));
+    assert!(wide_statement.len() <= MAX_LINT_SQL_BYTES);
+    let outcome = lint(&wide_statement);
+    assert!(
+        !outcome.limitations.is_empty(),
+        "statements over the token cap must record a typed limitation instead of allocating unbounded tokens"
+    );
+}
