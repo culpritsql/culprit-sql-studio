@@ -56,6 +56,7 @@ pub struct LocalCaptureByIdRequest<'a> {
 }
 
 pub type LocalCaptureTask<'a> = Pin<Box<dyn Future<Output = Result<LocalCapturedAnalysis>> + Send + 'a>>;
+pub type LocalCaptureIdsTask<'a> = Pin<Box<dyn Future<Output = Result<Vec<String>>> + Send + 'a>>;
 
 #[derive(Debug)]
 pub enum LocalCapturedAnalysis {
@@ -172,6 +173,26 @@ pub trait LocalCaptureReader: Send + Sync {
             self.analyze(request.lookup()).await
         })
     }
+
+    /// List observation IDs owned by one saved route (IDs only; no load, verify, or analysis).
+    fn list_scoped_observation_ids<'a>(&'a self, scope: AuthorizedLocalCaptureScope) -> LocalCaptureIdsTask<'a> {
+        Box::pin(async move {
+            (scope.authority.check)()?;
+            if scope.operation.is_cancelled() {
+                return Err(culprit_core::telemetry::CollectionStop::Cancelled.error());
+            }
+            if scope.operation.remaining().is_zero() {
+                return Err(culprit_core::telemetry::CollectionStop::TimedOut.error());
+            }
+            Ok(Vec::new())
+        })
+    }
+}
+
+/// Authorized route scope for listing capture IDs owned by one saved connection.
+pub struct AuthorizedLocalCaptureScope {
+    pub(crate) authority: CaptureReadAuthority,
+    pub(crate) operation: OperationHandle,
 }
 
 /// A selection made with one captured grant, including the saved owner of the lookup.

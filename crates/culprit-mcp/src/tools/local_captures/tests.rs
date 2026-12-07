@@ -52,6 +52,10 @@ impl Drop for Host {
 fn arguments() -> Value {
     json!({"connection":"local-evidence", "observation_id":"a".repeat(32), "analysis":"page_server_reads"})
 }
+fn tokenized_arguments(ws: &Workspace) -> Value {
+    let token = ws.identity_masker().mask(culprit_model::SensitiveKind::ObservationId, &"a".repeat(32));
+    json!({"connection":"local-evidence", "observation_id":token, "analysis":"page_server_reads"})
+}
 fn body(result: &rmcp::model::CallToolResult) -> Value {
     serde_json::from_str(&result.content[0].as_text().unwrap().text).unwrap()
 }
@@ -68,6 +72,12 @@ impl LocalCaptureReader for RefusedReader {
     fn analyze<'a>(&'a self, _: LocalCaptureRequest<'a>) -> LocalCaptureTask<'a> {
         self.0.fetch_add(1, Ordering::SeqCst);
         Box::pin(async { Err(DeliveryProblem::Integrity.error()) })
+    }
+    fn list_scoped_observation_ids<'a>(
+        &'a self,
+        _: culprit_workspace::AuthorizedLocalCaptureScope,
+    ) -> culprit_workspace::LocalCaptureIdsTask<'a> {
+        Box::pin(async { Ok(vec!["a".repeat(32)]) })
     }
 }
 
@@ -127,9 +137,23 @@ async fn delegation_and_closed_arguments_are_checked_before_the_local_reader_is_
         assert_eq!(result.is_error, Some(true));
         assert_eq!(reader.0.load(Ordering::SeqCst), 0);
     }
-    let result = culprit_core::i18n::scope_async(
+    // On Stats, a raw observation_id is refused with NotFound without invoking LocalCaptureReader::analyze.
+    let raw_denied = culprit_core::i18n::scope_async(
         "fr",
         host.server.handle("fixture", "analyze_capture", arguments().as_object().unwrap().clone()),
+    )
+    .await;
+    assert_eq!(raw_denied.is_error, Some(true));
+    assert_eq!(body(&raw_denied)["error"]["code"], "not_found");
+    assert_eq!(reader.0.load(Ordering::SeqCst), 0);
+
+    let result = culprit_core::i18n::scope_async(
+        "fr",
+        host.server.handle(
+            "fixture",
+            "analyze_capture",
+            tokenized_arguments(&host.server.ws).as_object().unwrap().clone(),
+        ),
     )
     .await;
     assert_eq!(result.is_error, Some(true));
@@ -161,6 +185,12 @@ impl LocalCaptureReader for AwaitedReader {
             Err(CollectionStop::Cancelled.error())
         })
     }
+    fn list_scoped_observation_ids<'a>(
+        &'a self,
+        _: culprit_workspace::AuthorizedLocalCaptureScope,
+    ) -> culprit_workspace::LocalCaptureIdsTask<'a> {
+        Box::pin(async { Ok(vec!["a".repeat(32)]) })
+    }
 }
 
 #[tokio::test]
@@ -169,10 +199,11 @@ async fn rpc_cancellation_waits_for_the_started_owner_and_preserves_typed_cancel
     let reader =
         Arc::new(AwaitedReader { started: Notify::new(), release: Notify::new(), settled: AtomicUsize::new(0) });
     let server = host.server.clone().with_local_captures(reader.clone());
+    let args = tokenized_arguments(&host.server.ws).as_object().unwrap().clone();
     let (cancel, cancelled) = oneshot::channel();
     let running = tokio::spawn(async move {
         server
-            .handle_cancellable("fixture", "analyze_capture", arguments().as_object().unwrap().clone(), async {
+            .handle_cancellable("fixture", "analyze_capture", args, async {
                 let _ = cancelled.await;
             })
             .await
@@ -197,7 +228,8 @@ async fn dropping_a_started_capture_records_its_admitted_connection_once() {
     let reader =
         Arc::new(AwaitedReader { started: Notify::new(), release: Notify::new(), settled: AtomicUsize::new(0) });
     let server = host.server.clone().with_local_captures(reader.clone());
-    let mut work = Box::pin(server.handle("fixture", LOCAL_CAPTURE_TOOL, arguments().as_object().unwrap().clone()));
+    let args = tokenized_arguments(&host.server.ws).as_object().unwrap().clone();
+    let mut work = Box::pin(server.handle("fixture", LOCAL_CAPTURE_TOOL, args));
     tokio::select! { biased; _=&mut work=>panic!("reader finished before release"), _=reader.started.notified()=>{} }
     drop(work);
     let rows = server.ws.audit_log(10).unwrap();
@@ -279,17 +311,23 @@ async fn excluded_local_capture_routes_have_the_same_complete_reply_as_a_hidden_
             .unwrap(),
         ));
         let id = &fixture.manifest.capture.observation_id;
+        let masker = host.server.ws.identity_masker();
+        let token = masker.mask(culprit_model::SensitiveKind::ObservationId, id);
+        let missing_token = masker.mask(culprit_model::SensitiveKind::ObservationId, &"f".repeat(32));
         let arguments = |id: &str| {
             json!({"connection":ALIAS, "observation_id":id,"analysis":"source_overhead"}).as_object().unwrap().clone()
         };
         if condition != "unbound" {
-            let positive = host.server.handle("fixture", LOCAL_CAPTURE_TOOL, arguments(id)).await;
+            let raw_refused = host.server.handle("fixture", LOCAL_CAPTURE_TOOL, arguments(id)).await;
+            assert_eq!(raw_refused.is_error, Some(true));
+            assert_eq!(body(&raw_refused)["error"]["code"], "not_found");
+            let positive = host.server.handle("fixture", LOCAL_CAPTURE_TOOL, arguments(&token)).await;
             assert_ne!(positive.is_error, Some(true), "{}", body(&positive));
         }
         let answer = match condition {
             "deleted" => {
                 host.server.ws.remove_connection(ALIAS).unwrap().report_retirement.unwrap();
-                id.clone()
+                token.clone()
             }
             "replaced" => {
                 host.server
@@ -302,14 +340,14 @@ async fn excluded_local_capture_routes_have_the_same_complete_reply_as_a_hidden_
                         ..Default::default()
                     })
                     .unwrap();
-                id.clone()
+                token.clone()
             }
             "edited" => {
                 host.server.ws.set_environment(ALIAS, culprit_core::Environment::Production).unwrap();
-                id.clone()
+                token.clone()
             }
-            "missing" => "f".repeat(32),
-            _ => id.clone(),
+            "missing" => missing_token,
+            _ => token.clone(),
         };
         let refused = host.server.handle("fixture", LOCAL_CAPTURE_TOOL, arguments(&answer)).await;
         // Request the same observation through an explicit Off grant under the same alias.
@@ -424,9 +462,22 @@ async fn analyze_capture_on_stats_redacts_blocking_sql_and_identities_and_refuse
         )
         .unwrap(),
     ));
-    let args = json!({
+    let blocking_token = host
+        .server
+        .ws
+        .identity_masker()
+        .mask(culprit_model::SensitiveKind::ObservationId, &blocking_fixture.manifest.capture.observation_id);
+    let raw_args = json!({
         "connection": "local-evidence",
         "observation_id": blocking_fixture.manifest.capture.observation_id,
+        "analysis": "blocking",
+    });
+    let raw_reply = host.server.handle("fixture", LOCAL_CAPTURE_TOOL, raw_args.as_object().unwrap().clone()).await;
+    assert_eq!(raw_reply.is_error, Some(true), "{}", body(&raw_reply));
+    assert_eq!(body(&raw_reply)["error"]["code"], "not_found");
+    let args = json!({
+        "connection": "local-evidence",
+        "observation_id": blocking_token,
         "analysis": "blocking",
     });
     let stats_reply = host.server.handle("fixture", LOCAL_CAPTURE_TOOL, args.as_object().unwrap().clone()).await;

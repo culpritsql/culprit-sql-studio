@@ -348,6 +348,35 @@ impl LocalCaptureReader for OutboxCaptureReader {
     fn analyze_authorized<'a>(&'a self, request: AuthorizedLocalCaptureRequest<'a>) -> LocalCaptureTask<'a> {
         Box::pin(async move { self.analyze_scoped(request.lookup(), Some(&request.authority)).await })
     }
+
+    fn list_scoped_observation_ids<'a>(&'a self, scope: AuthorizedLocalCaptureScope) -> LocalCaptureIdsTask<'a> {
+        Box::pin(async move {
+            let route = CaptureRoute { id: &scope.authority.id, generation: &scope.authority.generation };
+            let result = match &self.source {
+                LocalOutbox::Directory(directory) => {
+                    Outbox::list_scoped_observation_ids(
+                        directory,
+                        route,
+                        scope.authority.check.clone(),
+                        scope.operation,
+                    )
+                    .await
+                }
+                LocalOutbox::Delivery(delivery) => {
+                    delivery
+                        .list_scoped_observation_ids(route, scope.authority.check.clone(), scope.operation)
+                        .await
+                }
+            };
+            result.map_err(|error| {
+                if capture_scope_denied(&error) || culprit_collector_host::outbox::is_capture_binding_mismatch(&error) {
+                    denied_capture_scope(&scope.authority.alias)
+                } else {
+                    error
+                }
+            })
+        })
+    }
 }
 
 impl OutboxCaptureReader {

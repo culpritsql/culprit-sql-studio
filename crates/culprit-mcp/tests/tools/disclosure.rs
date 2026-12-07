@@ -1619,7 +1619,7 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
         ("blocking", json!({ "connection": CANARY_CONN }), true),
         ("deadlocks", json!({ "connection": CANARY_CONN }), true),
         ("waits", json!({ "connection": CANARY_CONN }), true),
-        ("query_progress", json!({ "connection": CANARY_CONN, "session": SESSION_CANARY }), true),
+        ("query_progress", json!({ "connection": CANARY_CONN, "session": expected_session_token }), true),
         ("schema", json!({ "connection": CANARY_CONN, "table": &table_name }), true),
         ("index_advice", json!({ "connection": CANARY_CONN }), true),
         ("verify", json!({ "connection": CANARY_CONN }), true),

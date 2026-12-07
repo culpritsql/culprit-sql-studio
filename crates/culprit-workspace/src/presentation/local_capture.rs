@@ -41,8 +41,39 @@ pub(super) fn requires_query_grant(policy: Option<SqlDisclosure>) -> Result<()> 
     if policy.is_some_and(|policy| !policy.allows_original()) {
         return Err(culprit_core::Error::new(
             culprit_core::ErrorCode::PermissionDenied,
-            "This capture analysis requires query-level access.",
+            culprit_core::message!("engine.agent.capture_requires_query"),
         ));
+    }
+    Ok(())
+}
+
+/// True when `analysis` has a redacted projection safe for non-original disclosure levels (e.g. `Stats`).
+pub fn allows_analysis(analysis: crate::LocalCaptureAnalysisKind, policy: SqlDisclosure) -> bool {
+    use culprit_core::local_capture_analysis::LocalCaptureAnalysisKind as Kind;
+    if policy.allows_original() {
+        return true;
+    }
+    match analysis {
+        Kind::SourceOverhead | Kind::Jobs | Kind::CatalogObjects | Kind::CatalogMeasurements | Kind::Blocking => true,
+        Kind::IncidentHistory
+        | Kind::QueryWaitFragments
+        | Kind::RuntimeFragments
+        | Kind::ConnectionOutcomes
+        | Kind::Replication
+        | Kind::CurrentRequestWork
+        | Kind::StatementWork
+        | Kind::MaintenanceProgress
+        | Kind::Storage
+        | Kind::SessionCensus => false,
+        Kind::Mssql(kind) => mssql::allows_analysis(kind),
+        Kind::Mysql(kind) => mysql::allows_analysis(kind),
+    }
+}
+
+/// Check whether `analysis` is permitted under `policy` before performing any outbox lookup.
+pub fn check_analysis_grant(analysis: crate::LocalCaptureAnalysisKind, policy: SqlDisclosure) -> Result<()> {
+    if !allows_analysis(analysis, policy) {
+        return requires_query_grant(Some(policy));
     }
     Ok(())
 }
@@ -137,7 +168,8 @@ fn member_snapshot_with(
     };
     if let Some(entries) = value["entries"].as_array_mut() {
         for (entry, original) in entries.iter_mut().zip(original_entries) {
-            entry["reference"] = json!(entry_reference(analysis, &original.reference.observation_key));
+            entry["reference"] =
+                json!(entry_reference_with(analysis, &original.reference.observation_key, policy, masker));
         }
     }
     value
@@ -260,12 +292,23 @@ pub fn summary(
         "entries_available":available,"entries_presented":entries.len(),"entries_omitted":available.saturating_sub(entries.len()),"entries_limited":available>ENTRY_LIMIT,"entries":entries})
 }
 pub fn entry_reference(analysis: &LocalSnapshotAnalysis, key: &str) -> String {
+    entry_reference_with(analysis, key, None, &IdentityMasker::unstamped())
+}
+
+pub(crate) fn entry_reference_with(
+    analysis: &LocalSnapshotAnalysis,
+    key: &str,
+    policy: Option<SqlDisclosure>,
+    masker: &IdentityMasker<'_>,
+) -> String {
     let capture = &analysis.original().read().origin.capture;
-    digest(
-        format!(
-            "local-snapshot-entry:{}:{}:{}:{key}",
-            capture.manifest_sha256, capture.source_scope_id, capture.capture.observation_id
-        )
-        .as_bytes(),
-    )
+    let raw = format!(
+        "local-snapshot-entry:{}:{}:{}:{key}",
+        capture.manifest_sha256, capture.source_scope_id, capture.capture.observation_id
+    );
+    if policy.is_some_and(|policy| !policy.allows_original()) {
+        masker.mask(SensitiveKind::NativeIdentity, &raw)
+    } else {
+        digest(raw.as_bytes())
+    }
 }

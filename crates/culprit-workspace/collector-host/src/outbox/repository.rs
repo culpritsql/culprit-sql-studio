@@ -396,6 +396,29 @@ impl Journal {
         Ok(())
     }
 
+    pub(super) fn scoped_observation_ids(&self, id: &str, revision: &str) -> Result<Vec<String>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT observation_id FROM captures WHERE saved_id=?1 AND saved_generation=?2 ORDER BY epoch, sequence",
+            )
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        let mut rows = stmt
+            .query(params![id, revision])
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        let mut ids = Vec::new();
+        while let Some(row) = rows
+            .next()
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
+        {
+            ids.push(
+                row.get::<_, String>(0)
+                    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?,
+            );
+        }
+        Ok(ids)
+    }
+
     pub(crate) fn capture(&self, id: &str) -> Result<Capture> {
         if !valid_id(id) {
             return Err(locate_error!(problem(OutboxProblem::MissingCapture)));

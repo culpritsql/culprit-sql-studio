@@ -923,7 +923,7 @@ async fn session_and_connection_replies_admit_owners_after_grants() {
         ..Default::default()
     })
     .unwrap();
-    full.set_agent_access("shop", AgentAccess::Stats).unwrap();
+    full.set_agent_access("shop", AgentAccess::Query).unwrap();
 
     let args = json!({"connection":"shop","session":"invalid session"}).as_object().unwrap().clone();
     let legacy = validate_argument(
@@ -937,6 +937,11 @@ async fn session_and_connection_replies_admit_owners_after_grants() {
     .into_error();
     let reply = full_server.handle("contract", "query_progress", args.clone()).await;
     assert_eq!(body(&reply)["error"], json!(legacy));
+
+    // At Stats, a non-token session gets the fixed NotFound refusal with zero provider calls.
+    full.set_agent_access("shop", AgentAccess::Stats).unwrap();
+    let stats_reply = full_server.handle("contract", "query_progress", args.clone()).await;
+    assert_eq!(body(&stats_reply)["error"], json!(session_not_found("shop")));
 
     let excluded = Arc::new(Workspace::open_in(
         full.paths().config.clone(),
@@ -1521,6 +1526,7 @@ async fn scan_and_progress_publish_the_same_plain_refusal_for_late_store_damage(
                 .unwrap();
         let mut server = CulpritMcp::new(Arc::new(ws), Default::default());
         add_shop(&server);
+        server.ws.set_agent_access("shop", AgentAccess::Query).unwrap();
         let healthy = std::fs::read(&path).unwrap();
         let arguments =
             if tool == "scan" { json!({"connection":"shop"}) } else { json!({"connection":"shop","session":"41"}) };

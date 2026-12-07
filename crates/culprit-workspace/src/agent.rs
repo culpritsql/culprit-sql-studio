@@ -453,6 +453,22 @@ impl AgentRead<'_> {
         analysis: crate::LocalCaptureAnalysisKind,
         operation: culprit_core::limits::OperationHandle,
     ) -> crate::AuthorizedLocalCaptureRequest<'a> {
+        crate::AuthorizedLocalCaptureRequest {
+            authority: self.capture_read_authority(),
+            observation_id,
+            analysis,
+            operation,
+        }
+    }
+
+    pub fn local_capture_scope_request(
+        &self,
+        operation: culprit_core::limits::OperationHandle,
+    ) -> crate::AuthorizedLocalCaptureScope {
+        crate::AuthorizedLocalCaptureScope { authority: self.capture_read_authority(), operation }
+    }
+
+    fn capture_read_authority(&self) -> crate::local_captures::CaptureReadAuthority {
         let route = self.admission.route();
         let captured = route.clone();
         let store = crate::store::Store::new(&self.workspace.paths);
@@ -464,20 +480,15 @@ impl AgentRead<'_> {
                 Err(crate::local_captures::denied_capture_scope(&captured.name))
             }
         });
-        crate::AuthorizedLocalCaptureRequest {
-            authority: crate::local_captures::CaptureReadAuthority {
-                alias: route.name.clone(),
-                id: route.stored.id.clone(),
-                generation: route.stored.generation.clone(),
-                check,
-                #[cfg(feature = "collector")]
-                roster: self.workspace.roster.clone(),
-                #[cfg(feature = "collector")]
-                engine: route.stored.engine.clone(),
-            },
-            observation_id,
-            analysis,
-            operation,
+        crate::local_captures::CaptureReadAuthority {
+            alias: route.name.clone(),
+            id: route.stored.id.clone(),
+            generation: route.stored.generation.clone(),
+            check,
+            #[cfg(feature = "collector")]
+            roster: self.workspace.roster.clone(),
+            #[cfg(feature = "collector")]
+            engine: route.stored.engine.clone(),
         }
     }
 

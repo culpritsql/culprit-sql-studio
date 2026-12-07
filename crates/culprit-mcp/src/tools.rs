@@ -894,13 +894,38 @@ impl CulpritMcp {
                 let (a, receipt) = input.prepare::<ProgressArgs, _>(Ok)?;
                 let admitted = receipt.admit()?;
                 let source = self.start_agent_read(&connections, &a.connection)?;
-                let session_policy = (|| {
+                let policy = self.publication_sql(&source, &a.connection)?;
+                let resolved_session = if policy.allows_original() {
                     let engine = self.roster().require(&source.engine())?;
-                    admitted.session_in(engine.spec(), &a.session)
-                })();
-                self.publication_connection(&source, &a.connection)?;
-                session_policy?;
-                Ok(self.probe_progress(&source, &a.connection, &a.session).await?)
+                    admitted.session_in(engine.spec(), &a.session)?;
+                    a.session.clone()
+                } else {
+                    let Ok(requested) = culprit_model::RedactionToken::parse(&a.session) else {
+                        return Err(session_not_found(&a.connection).into());
+                    };
+                    let live = source.live().await;
+                    if let Err(error) = &live
+                        && culprit_workspace::store::is_connection_store_failure(error)
+                    {
+                        return Err(error.clone().into());
+                    }
+                    let live = self.authorized_result(&source, &a.connection, live)?;
+                    let masker = source.identity_masker();
+                    let mut matched: Option<String> = None;
+                    for session in &live.sessions {
+                        let candidate = masker.mask(culprit_model::SensitiveKind::SessionId, &session.id);
+                        if culprit_model::RedactionToken::parse(&candidate).is_ok_and(|token| token.ct_eq(&requested)) {
+                            matched = Some(session.id.clone());
+                        }
+                    }
+                    let Some(resolved) = matched else {
+                        return Err(session_not_found(&a.connection).into());
+                    };
+                    let engine = self.roster().require(&source.engine())?;
+                    admitted.session_in(engine.spec(), &resolved)?;
+                    resolved
+                };
+                Ok(self.probe_progress(&source, &a.connection, &resolved_session).await?)
             }),
             Some(ToolId::WhatChanged) => tool_task(move || async move {
                 let (connection, request) = input.checked(|a: WhatChangedArgs| {
@@ -916,9 +941,24 @@ impl CulpritMcp {
                     Ok((a.connection, request))
                 })?;
                 let source = self.start_agent_read(&connections, &connection)?;
+                let policy = self.publication_sql(&source, &connection)?;
+                if !policy.allows_original() && request.workload_population.is_some() {
+                    return Err(culprit_core::Error::new(
+                        culprit_core::ErrorCode::PermissionDenied,
+                        culprit_core::message!("mcp.error.population_requires_query"),
+                    )
+                    .into());
+                }
                 let result = source.changes(&request).await;
                 let result = self.authorized_result(&source, &connection, result)?;
                 let policy = self.publication_sql(&source, &connection)?;
+                if !policy.allows_original() && request.workload_population.is_some() {
+                    return Err(culprit_core::Error::new(
+                        culprit_core::ErrorCode::PermissionDenied,
+                        culprit_core::message!("mcp.error.population_requires_query"),
+                    )
+                    .into());
+                }
                 let masker = source.identity_masker();
                 Ok(view::changes(&result, policy, &masker))
             }),
@@ -1277,7 +1317,14 @@ impl CulpritMcp {
                 let source = self.start_agent_read(&connections, &a.connection)?;
                 let report = self.report_for(&source, &a.connection, None, None)?;
                 let snapshot = culprit_workspace::resolve_snapshot(&report.snapshot, self.roster())?;
-                let findings = culprit_workspace::lint_sql_in(&snapshot, &a.sql);
+                let policy = self.publication_sql(&source, &a.connection)?;
+                let findings = if policy.allows_original() {
+                    culprit_workspace::lint_sql_in(&snapshot, &a.sql)
+                } else {
+                    let redacted = culprit_core::redact::redact_snapshot_in(&snapshot)?;
+                    let redacted = culprit_workspace::resolve_snapshot(&redacted, self.roster())?;
+                    culprit_workspace::lint_sql_in(&redacted, &a.sql)
+                };
                 let findings = self.authorized_result(&source, &a.connection, findings)?;
                 let masker = source.identity_masker();
                 Ok(view::lint_sql(&report, &findings, self.publication_sql(&source, &a.connection)?, &masker))
@@ -1537,6 +1584,10 @@ fn require_query_grant(name: &str, access: AgentAccess) -> Result<()> {
 
 fn saved_report_error(name: &str, error: Error) -> Error {
     if AgentRead::report_scope_denied(&error) { hidden_connection(name) } else { error }
+}
+
+fn session_not_found(connection: &str) -> Error {
+    Error::not_found(culprit_core::message!("mcp.error.no_session", connection = connection))
 }
 
 fn hidden_connection(name: &str) -> Error {

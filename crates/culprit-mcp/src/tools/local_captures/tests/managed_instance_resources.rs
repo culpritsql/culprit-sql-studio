@@ -26,7 +26,16 @@ async fn selected_local_history_uses_canonical_values_and_preserves_all_three_cl
         )
         .unwrap();
         host.server = host.server.clone().with_local_captures(Arc::new(reader));
-        let args = json!({"connection":"local-evidence","observation_id":fixture.manifest.capture.observation_id,"analysis":"managed_instance_resources"});
+        let raw_args = json!({"connection":"local-evidence","observation_id":fixture.manifest.capture.observation_id,"analysis":"managed_instance_resources"});
+        let raw_result = host.server.handle("fixture", "analyze_capture", raw_args.as_object().unwrap().clone()).await;
+        assert_eq!(raw_result.is_error, Some(true), "{case:?}");
+        assert_eq!(body(&raw_result)["error"]["code"], "not_found", "{case:?}");
+        let token = host
+            .server
+            .ws
+            .identity_masker()
+            .mask(culprit_model::SensitiveKind::ObservationId, &fixture.manifest.capture.observation_id);
+        let args = json!({"connection":"local-evidence","observation_id":token,"analysis":"managed_instance_resources"});
         let result = host.server.handle("fixture", "analyze_capture", args.as_object().unwrap().clone()).await;
         assert_ne!(result.is_error, Some(true), "{case:?}");
         let value = body(&result);

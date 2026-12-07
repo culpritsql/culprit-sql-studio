@@ -4,7 +4,8 @@ use super::{
     artifacts::VerificationObserver,
     attempts,
     completed_capture::{
-        CaptureLookup, CompletedCaptureBudget, CompletedCaptureRead, ReadRequest, authenticate_completed_capture,
+        CaptureLookup, CaptureReadAuthority, CaptureRoute, CompletedCaptureBudget, CompletedCaptureRead, ReadRequest,
+        authenticate_completed_capture,
     },
     problem, read_identity, repository,
 };
@@ -82,6 +83,46 @@ impl Outbox {
         .map_err(|_| locate_error!(problem(OutboxProblem::Storage)))?
     }
 
+    /// Owner-free scoped capture-ID list for token matching on redacted grants (IDs only; no load, verify, or analysis).
+    pub async fn list_scoped_observation_ids(
+        directory: &Path,
+        route: CaptureRoute<'_>,
+        authority: CaptureReadAuthority,
+        operation: OperationHandle,
+    ) -> Result<Vec<String>> {
+        if operation.is_cancelled() {
+            return Err(CollectionStop::Cancelled.error());
+        }
+        if operation.remaining().is_zero() {
+            return Err(CollectionStop::TimedOut.error());
+        }
+        let directory = directory.to_owned();
+        let saved_id = route.id.to_owned();
+        let saved_generation = route.generation.to_owned();
+        let language = culprit_model::i18n::current();
+        tokio::task::spawn_blocking(move || {
+            culprit_model::i18n::scope(&language.code, || {
+                authority()?;
+                if operation.is_cancelled() {
+                    return Err(CollectionStop::Cancelled.error());
+                }
+                if operation.remaining().is_zero() {
+                    return Err(CollectionStop::TimedOut.error());
+                }
+                let identity = read_identity(&directory)?;
+                let journal = repository::Journal::open_scoped(
+                    &directory.join(crate::journal_open::CAPTURE_JOURNAL_FILENAME),
+                    &identity.id,
+                )?;
+                let ids = journal.scoped_observation_ids(&saved_id, &saved_generation)?;
+                authority()?;
+                Ok(ids)
+            })
+        })
+        .await
+        .map_err(|_| locate_error!(problem(OutboxProblem::Storage)))?
+    }
+
     /// No exclusive capture lock, native payload or credentials. Started work retains the host's gate.
     pub async fn with_inspected_manifest<'a, T: Send + 'static>(
         directory: &Path,
@@ -125,6 +166,16 @@ impl OutboxDelivery {
         focused: bool,
     ) -> Result<()> {
         Outbox::preflight_scoped_capture(&self.root, lookup, budget, operation, focused).await
+    }
+
+    /// Owner-free scoped capture-ID list for token matching on redacted grants (IDs only).
+    pub async fn list_scoped_observation_ids(
+        &self,
+        route: CaptureRoute<'_>,
+        authority: CaptureReadAuthority,
+        operation: OperationHandle,
+    ) -> Result<Vec<String>> {
+        Outbox::list_scoped_observation_ids(&self.root, route, authority, operation).await
     }
 
     /// The same serialized Files worker performs original lookup, bounded read and postcheck through projection.

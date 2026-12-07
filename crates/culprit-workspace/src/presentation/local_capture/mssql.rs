@@ -21,7 +21,39 @@ mod table_memory;
 mod table_temporal;
 mod tempdb_metadata_memory;
 
-use culprit_core::local_capture_analysis::MssqlSnapshotReport;
+use culprit_core::local_capture_analysis::{MssqlCaptureAnalysis, MssqlSnapshotReport};
+
+pub(super) fn allows_analysis(kind: MssqlCaptureAnalysis) -> bool {
+    match kind {
+        MssqlCaptureAnalysis::PageServerReads
+        | MssqlCaptureAnalysis::ManagedInstanceResources
+        | MssqlCaptureAnalysis::PoolSettings
+        | MssqlCaptureAnalysis::SuspectPages
+        | MssqlCaptureAnalysis::IndexConfiguration
+        | MssqlCaptureAnalysis::IndexedViews
+        | MssqlCaptureAnalysis::InstanceResources
+        | MssqlCaptureAnalysis::TableMemory => true,
+        MssqlCaptureAnalysis::MemoryClerks
+        | MssqlCaptureAnalysis::HyperscaleLogComponents
+        | MssqlCaptureAnalysis::WaitCounters
+        | MssqlCaptureAnalysis::TempdbMetadataMemory
+        | MssqlCaptureAnalysis::PerformanceCounters
+        | MssqlCaptureAnalysis::DatabaseProperties
+        | MssqlCaptureAnalysis::TableFullText
+        | MssqlCaptureAnalysis::TableTemporal
+        | MssqlCaptureAnalysis::Compilation
+        | MssqlCaptureAnalysis::ConfiguredLogRates
+        | MssqlCaptureAnalysis::Cdc
+        | MssqlCaptureAnalysis::ChangeFeed
+        | MssqlCaptureAnalysis::ColumnstoreRowgroups
+        | MssqlCaptureAnalysis::FullTextPopulations
+        | MssqlCaptureAnalysis::BackupHistory
+        | MssqlCaptureAnalysis::RequestMemory
+        | MssqlCaptureAnalysis::TaskSpace
+        | MssqlCaptureAnalysis::CompletedSpills => false,
+    }
+}
+
 pub(super) fn snapshot_with(
     analysis: &LocalSnapshotAnalysis,
     report: &MssqlSnapshotReport,

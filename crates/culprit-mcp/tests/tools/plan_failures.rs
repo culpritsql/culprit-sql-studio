@@ -46,6 +46,7 @@ async fn postgres_plan_read(listener: &TcpListener, expect_plan: bool) {
     let mut socket = postgres_login(listener).await;
     let mut sent = false;
     let mut elevated = false;
+    let mut text_array_param = false;
     let observed_at = "2026-11-15T10:00:00.000003Z";
     while let Ok(tag) = socket.read_u8().await {
         let size = socket.read_u32().await.unwrap() as usize;
@@ -103,28 +104,54 @@ async fn postgres_plan_read(listener: &TcpListener, expect_plan: bool) {
                         ],
                     )
                     .await;
+                } else if sql.contains("FROM stamp LEFT JOIN LATERAL") {
+                    postgres_row(
+                        &mut socket,
+                        &[
+                            ("observed_at", observed_at),
+                            ("pid", "42"),
+                            ("backend_start", "2026-11-15T08:00:00.000001Z"),
+                            ("query_start", "2026-11-15T09:00:00.000002Z"),
+                            ("database_oid", "16384"),
+                            ("database", "db"),
+                            ("backend_type", "client backend"),
+                            ("state", "active"),
+                            ("elapsed_ms", "2000"),
+                        ],
+                    )
+                    .await;
                 }
                 postgres_reply(&mut socket, b'C', b"SELECT 0\0").await;
                 postgres_reply(&mut socket, b'Z', b"I").await;
             }
             b'P' => {
                 elevated = payload.windows(b"AS elevated".len()).any(|window| window == b"AS elevated");
+                text_array_param = payload.windows(2).any(|window| window == b"$1");
                 postgres_reply(&mut socket, b'1', &[]).await;
             }
             b'D' => {
-                postgres_reply(&mut socket, b't', &[0, 0]).await;
-                if elevated {
-                    postgres_reply(&mut socket, b'T', &postgres_fields([("elevated", 16, 1)])).await;
+                if text_array_param {
+                    let mut params = 1u16.to_be_bytes().to_vec();
+                    params.extend(1009u32.to_be_bytes()); // TEXT[]
+                    postgres_reply(&mut socket, b't', &params).await;
+                    postgres_reply(&mut socket, b'T', &postgres_fields([("pid", 25, -1)])).await;
                 } else {
-                    postgres_reply(&mut socket, b'n', &[]).await;
+                    postgres_reply(&mut socket, b't', &[0, 0]).await;
+                    if elevated {
+                        postgres_reply(&mut socket, b'T', &postgres_fields([("elevated", 16, 1)])).await;
+                    } else {
+                        postgres_reply(&mut socket, b'n', &[]).await;
+                    }
                 }
             }
             b'B' => postgres_reply(&mut socket, b'2', &[]).await,
             b'E' => {
                 if elevated {
                     postgres_reply(&mut socket, b'D', &[0, 1, 0, 0, 0, 1, 0]).await;
+                    postgres_reply(&mut socket, b'C', b"SELECT 1\0").await;
+                } else {
+                    postgres_reply(&mut socket, b'C', b"SELECT 0\0").await;
                 }
-                postgres_reply(&mut socket, b'C', b"SELECT 1\0").await;
             }
             b'C' => postgres_reply(&mut socket, b'3', &[]).await,
             b'S' => postgres_reply(&mut socket, b'Z', b"I").await,
@@ -189,15 +216,18 @@ async fn postgres_query_progress_withholds_the_unstructured_parser_note_from_sta
         format!("postgres://fixture@127.0.0.1:{port}/db?sslmode=disable")
     });
     let peer = tokio::spawn(async move {
-        // The native observation, the login privilege check, then its read-only plan.
-        for expect_plan in [false, false, true] {
+        // Live session resolution on Stats, then native observation, login privilege check, and read-only plan.
+        for expect_plan in [false, false, false, true] {
             postgres_plan_read(&listener, expect_plan).await;
         }
     });
     f.ws.set_agent_access("native-demo", AgentAccess::Stats).unwrap();
-    let (failed, body) =
-        call(&server(&f, Options::default()), "query_progress", json!({"connection":"native-demo","session":"42"}))
-            .await;
+    let s = server(&f, Options::default());
+    let (raw_failed, raw_body) = call(&s, "query_progress", json!({"connection":"native-demo","session":"42"})).await;
+    assert!(raw_failed, "{raw_body}");
+    assert_eq!(raw_body["error"]["code"], "not_found", "{raw_body}");
+    let token = f.ws.identity_masker().mask(culprit_model::SensitiveKind::SessionId, "42");
+    let (failed, body) = call(&s, "query_progress", json!({"connection":"native-demo","session":token})).await;
     assert!(!failed, "{body}");
     assert!(!body.to_string().contains("marker-plan"), "{body}");
     assert_eq!(body["note"], "…", "{body}");
@@ -513,9 +543,12 @@ async fn mysql_query_progress_withholds_the_unstructured_parser_note_from_stats(
     });
     let peer = tokio::spawn(mysql_progress_peer::serve(listener));
     f.ws.set_agent_access("native-demo", AgentAccess::Stats).unwrap();
-    let (failed, body) =
-        call(&server(&f, Options::default()), "query_progress", json!({"connection":"native-demo","session":"7"}))
-            .await;
+    let s = server(&f, Options::default());
+    let (raw_failed, raw_body) = call(&s, "query_progress", json!({"connection":"native-demo","session":"7"})).await;
+    assert!(raw_failed, "{raw_body}");
+    assert_eq!(raw_body["error"]["code"], "not_found", "{raw_body}");
+    let token = f.ws.identity_masker().mask(culprit_model::SensitiveKind::SessionId, "7");
+    let (failed, body) = call(&s, "query_progress", json!({"connection":"native-demo","session":token})).await;
     assert!(!failed, "{body}");
     assert!(!body.to_string().contains("marker-plan"), "{body}");
     assert_eq!(body["note"], "…", "{body}");
@@ -528,10 +561,18 @@ mod mysql_progress_peer {
     use mysql_wire::{EOF, OK, column_definition, login, packet, reply, result};
 
     pub(super) async fn serve(listener: TcpListener) {
+        // First connection serves `live()` session-token resolution on Stats; second serves `query_progress()`.
+        let listener = std::sync::Arc::new(listener);
+        serve_one(listener.clone(), false).await;
+        serve_one(listener, true).await;
+    }
+
+    async fn serve_one(listener: std::sync::Arc<TcpListener>, expect_plan: bool) {
         let (mut socket, _) = listener.accept().await.unwrap();
         login(&mut socket).await;
+        let control_listener = listener.clone();
         let control = tokio::spawn(async move {
-            let (mut control, _) = listener.accept().await.unwrap();
+            let (mut control, _) = control_listener.accept().await.unwrap();
             login(&mut control).await;
             while let Ok((sequence, payload)) = packet(&mut control).await {
                 assert_eq!(sequence, 0);
@@ -567,7 +608,7 @@ mod mysql_progress_peer {
                 _ => panic!("unexpected MySQL command {command:#x}"),
             }
         }
-        assert!(sent, "the real observation must request the native plan");
+        assert_eq!(sent, expect_plan, "the real observation must request the native plan");
         control.await.unwrap();
     }
 
@@ -618,6 +659,45 @@ mod mysql_progress_peer {
                 binary,
             )
             .await;
+            return;
+        } else if sql.contains("AS now") {
+            &[("now", Some("2020-01-01T06:00:00Z"))]
+        } else if sql.contains("information_schema.PROCESSLIST") {
+            &[
+                ("id", Some("7")),
+                ("user_name", Some("fixture")),
+                ("host", Some("client")),
+                ("db", Some("db")),
+                ("command", Some("Query")),
+                ("seconds", Some("0")),
+                ("state", Some("executing")),
+                ("info", Some("SELECT 1")),
+                ("ms", None),
+                ("progress", None),
+                ("stage", None),
+                ("max_stage", None),
+                ("trx_ms", None),
+                ("thread_id", Some("107")),
+                ("thread_type", Some("FOREGROUND")),
+                ("thread_name", Some("thread/sql/one_connection")),
+                ("instrumented", Some("YES")),
+                ("event_id", Some("3")),
+                ("timer_start", Some("4")),
+                ("elapsed_ps", Some("10000000000")),
+                ("end_event_id", None),
+                ("request_db", Some("db")),
+                ("query_hash", Some("native-digest")),
+                ("observed_at", Some("2020-01-01T06:00:00.000000Z")),
+            ]
+        } else if sql.contains("data_lock_waits")
+            || sql.contains("schema_table_lock_waits")
+            || sql.contains("metadata_locks")
+            || sql.contains("setup_instruments")
+            || sql.contains("events_statements_history")
+            || sql.contains("INNODB_LOCK_WAITS")
+            || sql.contains("PROCESSLIST_COMMAND = 'Sleep'")
+        {
+            result(socket, &["id"], &[], binary).await;
             return;
         } else if sql.contains("events_statements_current") {
             &[
