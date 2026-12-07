@@ -286,14 +286,21 @@ fn replica_words(r: &Replica, status: ReplicaStatus, lag_kind: ReplicaLagKind, a
             };
             let mut summary = Vec::new();
             if let Some(e) = &r.error {
-                summary.push(t!("check.replica_lag.summary.last_error", error = e));
+                summary.push(culprit_model::message!(
+                    "check.replica_lag.summary.last_error",
+                    error = culprit_model::i18n::MessageValue::EngineError(e.clone())
+                ));
             }
             summary.push(if r.condition == ReplicaCondition::NotReceiving && r.role == ReplicaRole::ThisServer {
-                t!("check.replica_lag.summary.no_receiver")
+                culprit_model::message!("check.replica_lag.summary.no_receiver")
             } else {
-                t!("check.replica_lag.summary.stopped")
+                culprit_model::message!("check.replica_lag.summary.stopped")
             });
-            words.summary = summary.join(" ");
+            let summary_message = culprit_model::i18n::Message::paragraph(summary);
+            words.summary = summary_message.render();
+            if r.error.is_some() {
+                words.messages.summary = Some(summary_message);
+            }
 
             words.fix = Some(Fix {
                 summary: advice.stopped.map_or_else(|| t!("check.replica_lag.fix.stopped"), |word| word()),

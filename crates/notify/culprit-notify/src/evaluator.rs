@@ -435,6 +435,7 @@ impl AlertEvaluator {
                 consecutive_windows: 0,
                 last_window_until: String::new(),
                 alerted: false,
+                engine: finding.engine.clone(),
                 resource_alias: finding.connection_alias.clone(),
                 database_name: finding.database_name.clone(),
                 environment: finding.environment.clone(),
@@ -444,6 +445,7 @@ impl AlertEvaluator {
                 entry.consecutive_windows = entry.consecutive_windows.saturating_add(1);
                 entry.last_window_until = finding.observed_until.clone();
             }
+            entry.engine = finding.engine.clone();
             entry.headline = finding.title.clone();
             if !entry.alerted && entry.consecutive_windows >= self.policy.min_consecutive_windows {
                 entry.alerted = true;
@@ -608,7 +610,7 @@ fn finding_resolution(
         category: AlertCategory::HighFinding,
         transition: AlertTransition::Resolved,
         severity: AlertSeverity::Info,
-        engine: None,
+        engine: tracked.engine.clone(),
         resource_alias: tracked.resource_alias.clone(),
         database_name: tracked.database_name.clone(),
         environment: tracked.environment.clone(),

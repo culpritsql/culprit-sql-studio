@@ -1,5 +1,8 @@
 use crate::{AlertCategory, AlertSeverity, AlertTransition, sanitize_text, validate_deep_link};
-use culprit_model::{Roster, sql::redact_sql_for_grammar};
+use culprit_model::{
+    Roster,
+    sql::{redact_prose_for_grammar, redact_sql_for_grammar},
+};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -45,13 +48,30 @@ impl RedactedAlertEvent {
         )
     }
 
-    /// Enforce redaction and text bounds. Withhold SQL when its owner cannot be admitted.
+    /// Enforce redaction and text bounds. Withhold SQL and prose when the owner cannot be admitted.
     pub fn sanitized_in(mut self, roster: &Roster) -> SanitizedAlertEvent {
         self.dedup_key = sanitize_correlation_key(self.dedup_key);
-        self.culprit_query = self.culprit_query.zip(self.engine.as_ref()).and_then(|(sql, owner)| {
-            roster.resolve(owner).ok().map(|engine| redact_sql_for_grammar(&sql, engine.grammar()))
-        });
         self.proximity_marks.truncate(MAX_MARKS);
+        if let Some(engine) = self.engine.as_ref().and_then(|owner| roster.resolve(owner).ok()) {
+            let grammar = engine.grammar();
+            self.culprit_query = self.culprit_query.map(|sql| redact_sql_for_grammar(&sql, grammar));
+            self.headline = redact_prose_for_grammar(&self.headline, grammar);
+            self.summary = redact_prose_for_grammar(&self.summary, grammar);
+            self.victim_summary = self.victim_summary.map(|text| redact_prose_for_grammar(&text, grammar));
+            self.developer_action = self.developer_action.map(|text| redact_prose_for_grammar(&text, grammar));
+            self.verification = self.verification.map(|text| redact_prose_for_grammar(&text, grammar));
+            for mark in &mut self.proximity_marks {
+                *mark = redact_prose_for_grammar(mark, grammar);
+            }
+        } else {
+            self.culprit_query = None;
+            self.headline.clear();
+            self.summary.clear();
+            self.victim_summary = None;
+            self.developer_action = None;
+            self.verification = None;
+            self.proximity_marks.clear();
+        }
         self.deep_link = self.deep_link.as_deref().and_then(validate_deep_link);
         for (text, limit) in self.bounded_fields() {
             *text = sanitize_text(text, limit);
@@ -63,8 +83,15 @@ impl RedactedAlertEvent {
         mut self,
         _decoder: &crate::store::JournalDecoder,
     ) -> Option<SanitizedAlertEvent> {
+        let prose_withheld = self.culprit_query.is_none()
+            && self.headline.is_empty()
+            && self.summary.is_empty()
+            && self.victim_summary.is_none()
+            && self.developer_action.is_none()
+            && self.verification.is_none()
+            && self.proximity_marks.is_empty();
         let valid = !self.dedup_key.contains(char::is_control)
-            && (self.culprit_query.is_none() || self.engine.is_some())
+            && (prose_withheld || self.engine.is_some())
             && self.proximity_marks.len() <= MAX_MARKS
             && self.deep_link.as_deref().is_none_or(|link| validate_deep_link(link).as_deref() == Some(link))
             && self.bounded_fields().all(|(text, limit)| is_bounded_text(text, limit));

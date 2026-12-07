@@ -19,6 +19,7 @@ fn tracking(alerted: bool, stamp: &str) -> TrackedFinding {
         consecutive_windows: 1,
         last_window_until: stamp.into(),
         alerted,
+        engine: None,
         resource_alias: "shop".into(),
         database_name: None,
         environment: None,

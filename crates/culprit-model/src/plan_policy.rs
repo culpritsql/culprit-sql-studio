@@ -86,6 +86,10 @@ impl PlanPolicy {
         self.plan.redact_xml_plan
     }
 
+    pub fn plan_profile(self) -> &'static PlanProfile {
+        self.plan
+    }
+
     pub fn catalog_numbers(self) -> PlanCatalogNumbers {
         self.plan.catalog_numbers
     }

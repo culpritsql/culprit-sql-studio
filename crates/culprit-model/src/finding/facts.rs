@@ -98,6 +98,29 @@ pub struct FindingFacts {
     /// plan's working step when no explicit `plan_node` is pinned).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub focuses_plan_view: bool,
+    /// Recorded catalog messages for finding fields whose arguments carry classified values (such as engine error text).
+    #[serde(default, skip_serializing_if = "FindingMessages::is_empty")]
+    pub messages: FindingMessages,
+}
+
+/// Recorded catalog messages for finding prose and metric texts so redaction masks arguments by their declared kind.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct FindingMessages {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub title: Option<crate::i18n::Message>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub summary: Option<crate::i18n::Message>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub metric_texts: std::collections::BTreeMap<u32, crate::i18n::MessageValue>,
+}
+
+impl FindingMessages {
+    pub fn is_empty(&self) -> bool {
+        self.title.is_none() && self.summary.is_none() && self.metric_texts.is_empty()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, crate::EngineOwners)]

@@ -849,11 +849,13 @@ fn redact_plan_in_redacts_display_property_literals_for_all_six_engines() {
             portable
                 .props
                 .insert("PlanCanary".into(), "WHERE token = 'plan-prop-secret-canary' AND id = 987654321".into());
+            portable.props.insert("ElapsedMs".into(), "8kB".into());
             portable.props.insert("PlanMeasure".into(), "8kB".into());
             portable
                 .root
                 .props
                 .insert("NodeCanary".into(), "status = 'node-prop-secret-canary' AND amount = 123456789".into());
+            portable.root.props.insert("Rows".into(), "4MB".into());
             portable.root.props.insert("NodeMeasure".into(), "4MB".into());
             portable.root.detail = Some("FILTER token = 'node-detail-secret-canary' AND seq = 555666777".into());
             Ok(())
@@ -872,8 +874,10 @@ fn redact_plan_in_redacts_display_property_literals_for_all_six_engines() {
         }
         let redacted = culprit_plans::redact_plan_in(&plan, scope).unwrap();
         let wire = serde_json::to_string(&redacted).unwrap();
-        assert_eq!(redacted.portable().props.get("PlanMeasure").map(String::as_str), Some("8kB"), "{engine}");
-        assert_eq!(redacted.portable().root.props.get("NodeMeasure").map(String::as_str), Some("4MB"), "{engine}");
+        assert_eq!(redacted.portable().props.get("ElapsedMs").map(String::as_str), Some("8kB"), "{engine}");
+        assert_eq!(redacted.portable().root.props.get("Rows").map(String::as_str), Some("4MB"), "{engine}");
+        assert_eq!(redacted.portable().props.get("PlanMeasure").map(String::as_str), Some("…"), "{engine}");
+        assert_eq!(redacted.portable().root.props.get("NodeMeasure").map(String::as_str), Some("…"), "{engine}");
         assert!(redacted.portable().props.contains_key("PlanCanary"), "{engine}");
         assert!(redacted.portable().root.props.contains_key("NodeCanary"), "{engine}");
         for canary in [
