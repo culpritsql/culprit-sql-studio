@@ -117,7 +117,7 @@ pub fn apply_catalog_for<F: NativePlanFacts>(plan: &mut PlanWire<F>, context: Ca
         apply_changed_columns(plan, context.columns);
     }
     plan.edit_portable(|plan| {
-        mark_partitions(&mut plan.root, context.partition_parents, context.database);
+        mark_partitions(&mut plan.root, context.partition_parents, context.database, policy.grammar());
         mark_table_kinds(&mut plan.root, context.table_kinds, context.preserved_table_kinds);
         if let Some(rows) = context.logical_rows {
             mark_logical_rows(&mut plan.root, rows);
@@ -199,6 +199,7 @@ pub fn mark_partitions(
     node: &mut PlanNode,
     parents: &HashMap<(String, String), Option<PlanRelationName>>,
     database: &str,
+    grammar: &culprit_model::GrammarProfile,
 ) {
     node.names.partition_parent = node.names.relation.as_ref().and_then(|name| {
         let schema = name.schema.as_ref()?.as_str();
@@ -209,10 +210,10 @@ pub fn mark_partitions(
     });
     node.props.remove("Partition Of");
     if let Some(parent) = &node.names.partition_parent {
-        node.props.insert("Partition Of".into(), culprit_plans::insights::relation_label(parent));
+        node.props.insert("Partition Of".into(), culprit_plans::insights::relation_label_for_grammar(parent, grammar));
     }
     for child in &mut node.children {
-        mark_partitions(child, parents, database);
+        mark_partitions(child, parents, database, grammar);
     }
 }
 
@@ -237,7 +238,7 @@ pub fn mark_table_indexes_for(
             && relational_input_kind(n).is_none()
             && !tables.is_empty()
     }) {
-        let object = culprit_plans::insights::relation_label(name);
+        let object = culprit_plans::insights::relation_label_for_grammar(name, policy.grammar());
         let mut candidates = tables.iter().filter(|table| typed_catalog_match(name, &table.schema, &table.name));
         let first = candidates.next();
         if let (Some(table), None) = (first, candidates.next()) {

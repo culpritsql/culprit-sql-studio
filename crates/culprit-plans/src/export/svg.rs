@@ -58,6 +58,40 @@ fn fit(text: &str, width: f64, glyph: f64) -> String {
     }
 }
 
+fn fit_where_for_grammar(
+    node: &PlanNode,
+    grammar: &culprit_model::GrammarProfile,
+    width: f64,
+    glyph: f64,
+) -> String {
+    let max = (width / glyph).floor() as usize;
+    let full = where_for_grammar(node, grammar);
+    if full.chars().count() <= max {
+        return full;
+    }
+    let has_quoted_name = node
+        .names
+        .relation
+        .as_ref()
+        .is_some_and(|rel| !culprit_model::plan::is_plain_unquoted_plan_ident(rel.relation.as_str()))
+        || node
+            .names
+            .index
+            .as_ref()
+            .is_some_and(|idx| !culprit_model::plan::is_plain_unquoted_plan_ident(idx.as_str()));
+    if !has_quoted_name {
+        return fit(&full, width, glyph);
+    }
+    // Never cut a quoted Class-1 label inside its dialect quotes: keep the quoted table alone if it fits,
+    // otherwise drop the overflowing label rather than emitting an unclosed quote.
+    if let Some(table) = super::table_for_grammar(node, grammar)
+        && table.chars().count() <= max
+    {
+        return table;
+    }
+    String::new()
+}
+
 /// "1 row", "1.2K rows".
 fn rows_word(n: f64) -> String {
     t!("engine.export.diagram.rows", n = n.round(), count = format::count(n))
@@ -296,13 +330,13 @@ pub(super) fn diagram_with_shares(
             y + 37.0,
             escape(&fit(&n.op, W - 24.0, SANS * 1.05))
         );
-        let object = where_for_grammar(n, grammar);
+        let object = fit_where_for_grammar(n, grammar, W - 24.0, MONO);
         let _ = write!(
             svg,
             r#"<text class="obj" x="{:.1}" y="{:.1}">{}</text>"#,
             x + 12.0,
             y + 53.0,
-            escape(&fit(&object, W - 24.0, MONO))
+            escape(&object)
         );
         let est = n.est_rows_total();
         let rows = if n.facts().estimated_rows_unavailable {

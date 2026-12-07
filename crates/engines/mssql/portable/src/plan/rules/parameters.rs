@@ -305,10 +305,10 @@ pub(super) struct GrantInput<'a> {
 }
 
 impl GrantInput<'_> {
-    pub(super) fn detail(&self) -> String {
+    pub(super) fn detail(&self, grammar: &culprit_model::GrammarProfile) -> String {
         t!(
             "insight.memory_grant.tvp.input",
-            input = what(self.node),
+            input = what_for(self.node, grammar),
             estimated = rows_text(self.comparison.estimated),
             actual = rows_text(self.comparison.actual)
         )

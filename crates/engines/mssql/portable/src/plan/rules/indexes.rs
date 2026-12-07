@@ -67,12 +67,22 @@ fn many_lookups(n: &PlanNode) -> bool {
 
 pub(super) fn key_lookups(cx: &Cx) -> Vec<Draft> {
     let mut out = Vec::new();
+    let grammar = cx.policy.grammar();
     for n in cx.nodes.iter().filter(|n| many_lookups(n)) {
         let runs = lookups(n);
-        let table = what(n);
+        let table = what_for(n, grammar);
         let cols = output_columns(n);
-        let seek = cx.parent(n).and_then(|p| p.children.first()).filter(|s| s.id != n.id && s.index.is_some());
-        let index = seek.and_then(|s| s.index.clone());
+        let seek = cx
+            .parent(n)
+            .and_then(|p| p.children.first())
+            .filter(|s| s.id != n.id && (s.names.index.is_some() || s.index.is_some()));
+        let index = seek.and_then(|s| {
+            s.names
+                .index
+                .as_ref()
+                .map(|idx| culprit_model::plan::format_plan_ident_for_grammar(idx.as_str(), grammar))
+                .or_else(|| s.index.clone())
+        });
         let impact = cx.share(n) + cx.parent(n).filter(|p| p.kind == NodeKind::Join).map_or(0.0, |p| cx.share(p));
         let mut nodes = vec![n.id];
         nodes.extend(seek.map(|s| s.id));
@@ -161,13 +171,10 @@ pub(super) fn missing_index_hint(cx: &Cx) -> Vec<Draft> {
         .into_iter()
         .take(3)
         .map(|h| {
+            let grammar = policy.grammar();
             let target = h.target.as_ref();
-            let table = target.map_or_else(String::new, |target| {
-                target.schema.as_ref().map_or_else(
-                    || target.relation.as_str().to_owned(),
-                    |schema| format!("{}.{}", schema.as_str(), target.relation.as_str()),
-                )
-            });
+            let table = target
+                .map_or_else(String::new, |target| culprit_model::plan::format_plan_relation_for_grammar(target, grammar));
             let node = cx
                 .nodes
                 .iter()
@@ -180,8 +187,17 @@ pub(super) fn missing_index_hint(cx: &Cx) -> Vec<Draft> {
                 })
                 .max_by(|a, b| a.self_cost.total_cmp(&b.self_cost))
                 .copied();
-            let keys: Vec<String> = h.equality.iter().chain(&h.inequality).map(|c| c.as_str().to_owned()).collect();
-            let include: Vec<String> = h.include.iter().map(|c| c.as_str().to_owned()).collect();
+            let keys: Vec<String> = h
+                .equality
+                .iter()
+                .chain(&h.inequality)
+                .map(|c| culprit_model::plan::format_plan_ident_for_grammar(c.as_str(), grammar))
+                .collect();
+            let include: Vec<String> = h
+                .include
+                .iter()
+                .map(|c| culprit_model::plan::format_plan_ident_for_grammar(c.as_str(), grammar))
+                .collect();
             let impact = node.map_or(0.0, |n| cx.share(n)).max(h.impact_pct / 100.0 * 0.5);
             let mut d = Draft::new(
                 MssqlPlanRule::MissingIndexHint.id(),
@@ -196,7 +212,9 @@ pub(super) fn missing_index_hint(cx: &Cx) -> Vec<Draft> {
                 keys = format::list(&keys),
                 share = format::percent(h.impact_pct / 100.0)
             );
-            let leaf = target.map(|name| name.relation.as_str()).unwrap_or_default();
+            let leaf = target.map_or_else(String::new, |name| {
+                culprit_model::plan::format_plan_ident_for_grammar(name.relation.as_str(), grammar)
+            });
             d.detail = match node {
                 Some(n) => t!(
                     "insight.missing_index_hint.detail_read",
@@ -204,9 +222,9 @@ pub(super) fn missing_index_hint(cx: &Cx) -> Vec<Draft> {
                     n = rows_read(n),
                     rows = format::count(rows_read(n)),
                     op = &n.op,
-                    leaf = leaf
+                    leaf = &leaf
                 ),
-                None => t!("insight.missing_index_hint.detail", table = &table, leaf = leaf),
+                None => t!("insight.missing_index_hint.detail", table = &table, leaf = &leaf),
             };
             d.fix = if include.is_empty() {
                 t!("insight.missing_index_hint.fix", keys = format::list(&keys))
@@ -219,7 +237,7 @@ pub(super) fn missing_index_hint(cx: &Cx) -> Vec<Draft> {
             };
             let keys = h.equality.iter().chain(&h.inequality).cloned().collect::<Vec<_>>();
             d.fix_sql = target.and_then(|table| index_sql_for_policy(policy, table, &keys, &h.include, None));
-            d.verify = t!("insight.missing_index_hint.verify", table = leaf);
+            d.verify = t!("insight.missing_index_hint.verify", table = &leaf);
             d
         })
         .collect()
@@ -262,7 +280,8 @@ pub(super) fn eager_spool(cx: &Cx) -> Vec<Draft> {
         let mut d = Draft::new(MssqlPlanRule::EagerSpool.id(), InsightArea::Index, impact, vec![n.id]);
         d.index_subject_node = first_object_node(n).map(|subject| subject.id);
         d.floor = Severity::Medium;
-        let (named, leaf) = (known(table.is_some()), table.as_deref().map(table_leaf).unwrap_or_default());
+        let (named, leaf) =
+            (known(table.is_some()), first_object_leaf_label(n, cx.policy.grammar()).unwrap_or_default());
         d.title = t!("insight.eager_spool.title", named = named, table = &leaf);
         d.detail = if keys.is_empty() {
             t!("insight.eager_spool.detail", n = rows, rows = format::count(rows), named = named, table = &leaf)

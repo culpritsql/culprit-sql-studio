@@ -979,18 +979,17 @@ fn not_in_subquery(node: &culprit_model::plan::PlanNode) -> Option<Vec<&culprit_
 }
 
 fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (String, Option<String>) {
-    let table = input.table_leaf;
+    let table = input.table_label();
     let mariadb = is_mariadb_plan(&MARIADB_PRODUCT, input.flavor, input.server_version);
     let histograms = input.server_version.is_none_or(|version| culprit_model::version_at_least(version, [8, 0, 0]));
     if input.columns.is_empty() || (!mariadb && !histograms) {
-        return (culprit_model::t!("insight.misestimate.fix.refresh", table = table), input.refresh());
+        return (culprit_model::t!("insight.misestimate.fix.refresh", table = &table), input.refresh());
     }
-    let columns =
-        culprit_model::format::list(&input.columns.iter().map(|column| column.as_str().to_owned()).collect::<Vec<_>>());
+    let columns = culprit_model::format::list(&input.column_labels());
     let fix = if mariadb {
-        culprit_model::t!("insight.misestimate.fix.mariadb_columns", table = table, columns = columns)
+        culprit_model::t!("insight.misestimate.fix.mariadb_columns", table = &table, columns = columns)
     } else {
-        culprit_model::t!("insight.misestimate.fix.mysql_columns", table = table, columns = columns)
+        culprit_model::t!("insight.misestimate.fix.mysql_columns", table = &table, columns = columns)
     };
     let sql = input.qualified_table.map(|target| {
         let columns = input.quoted_columns();

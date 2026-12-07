@@ -627,5 +627,5 @@ fn non_sargable_advice(input: culprit_model::NonSargableAdviceInput<'_>) -> Stri
 }
 
 fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (String, Option<String>) {
-    (culprit_model::t!("insight.misestimate.fix.yugabyte", table = input.table_leaf), input.refresh())
+    (culprit_model::t!("insight.misestimate.fix.yugabyte", table = input.table_label()), input.refresh())
 }

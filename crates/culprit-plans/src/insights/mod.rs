@@ -308,8 +308,8 @@ pub fn insights_in(input: PlanInput<'_>) -> Vec<PlanInsight> {
             }
             let mut insight = d.finish(&cx);
             // An index for a table that is gone: nothing to create, whatever the plan read.
-            if let Some(table) = table_gone(cx.plan, &insight) {
-                insight.fix = t!("insight.table_gone.fix", table = table_leaf(&table));
+            if let Some(table) = table_gone_label(cx.plan, &insight, cx.input.policy()) {
+                insight.fix = t!("insight.table_gone.fix", table = table);
                 insight.fix_sql = None;
                 insight.verify = t!("insight.table_gone.verify");
             }
@@ -327,11 +327,11 @@ fn on_system_objects(cx: &Cx, d: &Draft) -> bool {
     if !matches!(d.area, InsightArea::Index | InsightArea::Query | InsightArea::Statistics) {
         return false;
     }
-    let policy = cx.input.policy().plan;
+    let policy = cx.input.policy();
     let mut objects: Vec<(String, bool)> = Vec::new();
     let push_node = |list: &mut Vec<(String, bool)>, node: &PlanNode| {
-        if let Some(object) = actionable_object(policy, node) {
-            list.push((object, is_qualified_node(policy, node)));
+        if let Some(object) = actionable_object_for_grammar(policy, node) {
+            list.push((object, is_qualified_node(policy.plan, node)));
         }
     };
     // A warning on the plan itself may highlight no operator (for example a compilation-time conversion warning).
@@ -756,8 +756,8 @@ fn rows_read(n: &PlanNode) -> f64 {
 }
 
 /// `shop.orders` → "shop.orders"; falls back to the operator name.
-fn what(policy: &culprit_model::PlanProfile, n: &PlanNode) -> String {
-    actionable_object(policy, n).unwrap_or_else(|| n.op.clone())
+fn what_for_grammar(policy: PlanPolicy, n: &PlanNode) -> String {
+    actionable_object_for_grammar(policy, n).unwrap_or_else(|| n.op.clone())
 }
 
 fn actionable_relation<'a>(
@@ -781,29 +781,67 @@ fn is_qualified_node(policy: &culprit_model::PlanProfile, n: &PlanNode) -> bool 
         .is_some_and(|object| culprit_model::sql::identifier_parts(object).is_some_and(|parts| parts.len() >= 2))
 }
 
-fn node_table_leaf(policy: &culprit_model::PlanProfile, n: &PlanNode) -> Option<String> {
+/// Raw unqualified relation leaf strictly for internal equality/lookups and generated SQL names, never for prose.
+fn node_table_leaf_raw(policy: &culprit_model::PlanProfile, n: &PlanNode) -> Option<String> {
     actionable_relation(policy, n)
         .map(|relation| relation.relation.as_str().to_owned())
-        .or_else(|| actionable_object(policy, n).map(|object| table_leaf(&object)))
+        .or_else(|| n.object.as_deref().map(table_leaf))
 }
 
-fn actionable_object(policy: &culprit_model::PlanProfile, n: &PlanNode) -> Option<String> {
-    if policy.advises_parent_for(n.facts().table_kind.as_deref())
+/// Display relation leaf for prose, strictly quoted under the plan's grammar when non-plain.
+fn node_table_label(policy: PlanPolicy, n: &PlanNode) -> Option<String> {
+    let grammar = policy.grammar();
+    actionable_relation(policy.plan, n)
+        .map(|relation| culprit_model::plan::format_plan_ident_for_grammar(relation.relation.as_str(), grammar))
+        .or_else(|| actionable_object_for_grammar(policy, n).map(|object| table_leaf(&object)))
+}
+
+fn has_non_plain_part(relation: &culprit_model::plan::PlanRelationName) -> bool {
+    relation
+        .catalog
+        .iter()
+        .chain(&relation.schema)
+        .chain(std::iter::once(&relation.relation))
+        .any(|part| !culprit_model::plan::is_plain_unquoted_plan_ident(part.as_str()))
+}
+
+fn actionable_object_for_grammar(policy: PlanPolicy, n: &PlanNode) -> Option<String> {
+    let grammar = policy.grammar();
+    if policy.plan.advises_parent_for(n.facts().table_kind.as_deref())
         && let Some(parent) = &n.names.partition_parent
     {
-        return Some(relation_label(parent));
+        return Some(relation_label_for_grammar(parent, grammar));
+    }
+    if let Some(relation) = &n.names.relation
+        && (n.object.is_none() || has_non_plain_part(relation))
+    {
+        return Some(relation_label_for_grammar(relation, grammar));
     }
     n.object.clone()
 }
 
-/// The unqualified relation leaf a subtree reads first, preferring structured `PlanNodeNames`.
-fn first_object_leaf(n: &PlanNode) -> Option<String> {
+/// The unqualified relation leaf a subtree reads first for display, strictly quoted under `grammar` when non-plain.
+fn first_object_label(grammar: &culprit_model::GrammarProfile, n: &PlanNode) -> Option<String> {
     let node = first_object_node(n)?;
     node.names
         .relation
         .as_ref()
-        .map(|relation| relation.relation.as_str().to_owned())
+        .map(|relation| culprit_model::plan::format_plan_ident_for_grammar(relation.relation.as_str(), grammar))
         .or_else(|| node.object.as_deref().map(table_leaf))
+}
+
+fn table_gone_label(plan: &Plan, insight: &PlanInsight, policy: PlanPolicy) -> Option<String> {
+    let table = table_gone(plan, insight)?;
+    let grammar = policy.grammar();
+    let nodes = plan.nodes();
+    if let Some(relation) = insight.nodes.iter().find_map(|id| {
+        let node = nodes.iter().find(|n| n.id == *id)?;
+        node.facts().table_missing.as_ref()?;
+        node.advice_relation(policy.plan)
+    }) {
+        return Some(culprit_model::plan::format_plan_ident_for_grammar(relation.relation.as_str(), grammar));
+    }
+    Some(culprit_model::plan::format_plan_ident_for_grammar(&table_leaf(&table), grammar))
 }
 fn first_object_node(n: &PlanNode) -> Option<&PlanNode> {
     if n.names.relation.is_some() || n.object.is_some() {
@@ -831,23 +869,6 @@ fn rows_text(n: f64) -> String {
 /// Everything an operator compares: seek/index condition and filter.
 pub fn conditions(n: &PlanNode) -> String {
     [n.seek_predicate.as_deref(), n.predicate.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(" AND ")
-}
-
-pub fn relation_label(name: &culprit_model::plan::PlanRelationName) -> String {
-    name.catalog
-        .iter()
-        .chain(&name.schema)
-        .chain(std::iter::once(&name.relation))
-        .map(|part| {
-            let raw = part.as_str();
-            if culprit_model::plan::is_plain_unquoted_plan_ident(raw) {
-                raw.to_owned()
-            } else {
-                format!("\"{}\"", raw.replace('"', "\"\""))
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(".")
 }
 
 pub fn relation_label_for_grammar(
@@ -964,8 +985,8 @@ pub(crate) fn with_owner<
         (hooks.insights)(contribution, wire.native(), &mut insights.items)?;
     }
     for insight in &mut insights.items {
-        if let Some(table) = table_gone(wire, insight) {
-            insight.fix = t!("insight.table_gone.fix", table = table_leaf(&table));
+        if let Some(table) = table_gone_label(wire, insight, *owner.policy) {
+            insight.fix = t!("insight.table_gone.fix", table = table);
             insight.fix_sql = None;
             insight.verify = t!("insight.table_gone.verify");
         }

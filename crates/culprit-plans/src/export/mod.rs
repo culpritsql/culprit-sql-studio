@@ -103,14 +103,6 @@ fn clip_inline(text: &str, max: usize) -> String {
     }
 }
 
-fn format_ident_fallback(name: &str) -> String {
-    if culprit_model::plan::is_plain_unquoted_plan_ident(name) {
-        name.to_owned()
-    } else {
-        format!("\"{}\"", name.replace('"', "\"\""))
-    }
-}
-
 fn tree_node_label_for_grammar(node: &PlanNode, grammar: &culprit_model::GrammarProfile) -> String {
     let mut label = node.op.clone();
     if let Some(relation) = &node.names.relation {
@@ -215,18 +207,6 @@ pub fn estimated_cost(plan: &Plan) -> String {
     }
 }
 
-pub fn table(node: &PlanNode) -> Option<String> {
-    if let Some(relation) = &node.names.relation {
-        return Some(format_ident_fallback(relation.relation.as_str()));
-    }
-    let object = node.object.as_deref()?;
-    Some(
-        culprit_model::sql::identifier_parts(object)
-            .and_then(|mut parts| parts.pop())
-            .unwrap_or_else(|| culprit_model::sql::clean_identifier(object)),
-    )
-}
-
 pub fn table_for_grammar(node: &PlanNode, grammar: &culprit_model::GrammarProfile) -> Option<String> {
     if let Some(relation) = &node.names.relation {
         return Some(culprit_model::plan::format_plan_ident_for_grammar(relation.relation.as_str(), grammar));
@@ -237,20 +217,6 @@ pub fn table_for_grammar(node: &PlanNode, grammar: &culprit_model::GrammarProfil
             .and_then(|mut parts| parts.pop())
             .unwrap_or_else(|| culprit_model::sql::clean_identifier(object)),
     )
-}
-
-pub fn where_(node: &PlanNode) -> String {
-    let index = node
-        .names
-        .index
-        .as_ref()
-        .map(|i| format_ident_fallback(i.as_str()))
-        .or_else(|| node.index.clone());
-    match (table(node), index) {
-        (Some(t), Some(i)) => format!("{t} · {i}"),
-        (Some(t), None) => t,
-        (None, _) => node.detail.clone().unwrap_or_default(),
-    }
 }
 
 pub fn where_for_grammar(node: &PlanNode, grammar: &culprit_model::GrammarProfile) -> String {
@@ -288,13 +254,6 @@ pub fn rows_phrase(node: &PlanNode) -> String {
 
 pub fn top_costs_in(view: PlanInput<'_>, limit: usize) -> Vec<(&PlanNode, f64)> {
     shares::PlanShares::new(view).top_costs(limit)
-}
-
-pub fn node_label(node: &PlanNode) -> String {
-    match table(node) {
-        Some(table) => t!("engine.export.step_on", op = &node.op, table = table),
-        None => node.op.clone(),
-    }
 }
 
 pub fn node_label_for_grammar(node: &PlanNode, grammar: &culprit_model::GrammarProfile) -> String {
@@ -364,7 +323,7 @@ fn share_title(title: &str, policy: PlanPolicy, redact: bool) -> Cow<'_, str> {
 }
 
 /// Borrowed identity of one comparison. This is neither serialized state nor native execution authority.
-struct DiffExport<'a> {
+pub(crate) struct DiffExport<'a> {
     pub before: &'a Plan,
     pub after: &'a Plan,
     pub difference: &'a PlanDiff,

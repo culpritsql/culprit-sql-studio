@@ -703,12 +703,12 @@ fn non_sargable_advice(input: culprit_model::NonSargableAdviceInput<'_>) -> Stri
 }
 
 fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (String, Option<String>) {
-    let table = input.table_leaf;
+    let table = input.table_label();
     if input.on_expression {
-        return (culprit_model::t!("insight.misestimate.fix.postgres_expression", table = table), input.refresh());
+        return (culprit_model::t!("insight.misestimate.fix.postgres_expression", table = &table), input.refresh());
     }
     if input.columns.len() < 2 {
-        return (culprit_model::t!("insight.misestimate.fix.postgres", table = table), input.refresh());
+        return (culprit_model::t!("insight.misestimate.fix.postgres", table = &table), input.refresh());
     }
     let sql = input.qualified_table.map(|target| {
         let statistic = input.statistic_name("", "_stats");
@@ -719,5 +719,5 @@ CREATE STATISTICS {statistic} (dependencies, mcv) ON {columns} FROM {target};
 ANALYZE {target};"
         )
     });
-    (culprit_model::t!("insight.misestimate.fix.postgres_columns", table = table), sql)
+    (culprit_model::t!("insight.misestimate.fix.postgres_columns", table = &table), sql)
 }

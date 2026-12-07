@@ -779,21 +779,21 @@ fn headlines(
     match (magnitude_of(diff), lead) {
         (Some(m), Some((change, x, y))) => {
             let because = if change.kind == ChangeKind::Access {
-                explained.push(normalize(&table(x)));
+                explained.push(normalize(&table_key(x)));
                 if m.b_worse {
                     t!(
                         "core.plan_diff.because.access_worse",
-                        verb = verb_for(y, &fb.nodes, Some(gb)),
+                        verb = verb_for(y, &fb.nodes, gb),
                         share = format::percent(fb.share(y)),
                         other = name_a,
-                        other_verb = verb_for(x, &fa.nodes, Some(ga))
+                        other_verb = verb_for(x, &fa.nodes, ga)
                     )
                 } else {
                     t!(
                         "core.plan_diff.because.access_better",
-                        verb = verb_for(y, &fb.nodes, Some(gb)),
+                        verb = verb_for(y, &fb.nodes, gb),
                         other = name_a,
-                        other_verb = verb_for(x, &fa.nodes, Some(ga)),
+                        other_verb = verb_for(x, &fa.nodes, ga),
                         share = format::percent(fa.share(x))
                     )
                 }
@@ -842,13 +842,13 @@ fn headlines(
         }
         let sentence = match (change.kind, node_a(change.a), node_b(change.b)) {
             (ChangeKind::Access, Some(x), Some(y)) => {
-                explained.push(normalize(&table(x)));
+                explained.push(normalize(&table_key(x)));
                 t!(
                     "core.plan_diff.headline.access",
                     plan = plan,
-                    verb = verb_for(y, &fb.nodes, Some(gb)),
+                    verb = verb_for(y, &fb.nodes, gb),
                     other = name_a,
-                    other_verb = verb_for(x, &fa.nodes, Some(ga))
+                    other_verb = verb_for(x, &fa.nodes, ga)
                 )
             }
             (ChangeKind::Added | ChangeKind::Removed, x, y)
@@ -953,21 +953,13 @@ fn magnitude_of(diff: &PlanDiff) -> Option<Magnitude> {
 
 /// How an operator reads its table, as a verb phrase: "seeks ix_orders_customer", "scans orders". A lookup names the
 /// seek on the same table that feeds it.
-#[cfg_attr(not(test), allow(dead_code))]
-fn verb(node: &PlanNode, plan: &[&PlanNode]) -> String {
-    verb_for(node, plan, None)
-}
-
-fn verb_for(node: &PlanNode, plan: &[&PlanNode], grammar: Option<&culprit_model::GrammarProfile>) -> String {
-    let table = grammar.map_or_else(|| table(node), |g| table_for(node, g));
+fn verb_for(node: &PlanNode, plan: &[&PlanNode], grammar: &culprit_model::GrammarProfile) -> String {
+    let table = table_for(node, grammar);
     let fmt_index = |n: &PlanNode| {
         n.names
             .index
             .as_ref()
-            .map(|idx| match grammar {
-                Some(g) => culprit_model::plan::format_plan_ident_for_grammar(idx.as_str(), g),
-                None => format_ident_fallback(idx.as_str()),
-            })
+            .map(|idx| culprit_model::plan::format_plan_ident_for_grammar(idx.as_str(), grammar))
             .or_else(|| n.index.clone())
     };
     match node.kind {
@@ -1001,16 +993,8 @@ fn branch_tables(flat: &Flat, id: u32, only: &[u32]) -> Vec<String> {
     (start..start + flat.size[start])
         .map(|d| flat.nodes[d])
         .filter(|n| only.contains(&n.id) && has_relation(n))
-        .map(|n| normalize(&table(n)))
+        .map(|n| normalize(&table_key(n)))
         .collect()
-}
-
-fn format_ident_fallback(name: &str) -> String {
-    if culprit_model::plan::is_plain_unquoted_plan_ident(name) {
-        name.to_owned()
-    } else {
-        format!("\"{}\"", name.replace('"', "\"\""))
-    }
 }
 
 /// "Index Seek (ix_customers_email)" for the change list, where the table is already named.
@@ -1036,11 +1020,12 @@ fn label_for(node: &PlanNode, grammar: &culprit_model::GrammarProfile) -> String
     }
 }
 
-pub(crate) fn table(node: &PlanNode) -> String {
-    node.names.relation.as_ref().map_or_else(
-        || node.object.as_deref().unwrap_or("?").to_owned(),
-        |target| format_ident_fallback(target.relation.as_str()),
-    )
+/// Raw relation key strictly for internal equality/grouping, never for display.
+fn table_key(node: &PlanNode) -> String {
+    node.names
+        .relation
+        .as_ref()
+        .map_or_else(|| node.object.as_deref().unwrap_or("?").to_owned(), |target| target.relation.as_str().to_owned())
 }
 
 pub(crate) fn table_for(node: &PlanNode, grammar: &culprit_model::GrammarProfile) -> String {
@@ -1126,9 +1111,10 @@ fn access_verbs_without_an_index_name_are_literal() {
         }))
         .unwrap()
     };
+    let grammar = crate::redact::test_double_quote_grammar();
     culprit_model::i18n::scope("en", || {
-        assert_eq!(verb(&fixture(NodeKind::Seek, "Index Seek"), &[]), "seeks into orders");
-        assert_eq!(verb(&fixture(NodeKind::Lookup, "Key Lookup"), &[]), "looks up rows in orders");
-        assert_eq!(verb(&fixture(NodeKind::Other, "Bitmap Heap Scan"), &[]), "uses Bitmap Heap Scan on orders");
+        assert_eq!(verb_for(&fixture(NodeKind::Seek, "Index Seek"), &[], grammar), "seeks into orders");
+        assert_eq!(verb_for(&fixture(NodeKind::Lookup, "Key Lookup"), &[], grammar), "looks up rows in orders");
+        assert_eq!(verb_for(&fixture(NodeKind::Other, "Bitmap Heap Scan"), &[], grammar), "uses Bitmap Heap Scan on orders");
     });
 }

@@ -186,6 +186,7 @@ pub type StatisticsAdviceFn = fn(StatisticsAdviceInput<'_>) -> (String, Option<S
 /// An actionable relation and plain predicate columns, already resolved by the plan rule.
 pub struct StatisticsAdviceInput<'a> {
     pub dialect: &'a dyn Dialect,
+    pub grammar: &'a GrammarProfile,
     pub table_leaf: &'a str,
     pub qualified_table: Option<&'a str>,
     pub columns: &'a [crate::SqlIdent],
@@ -195,6 +196,17 @@ pub struct StatisticsAdviceInput<'a> {
 }
 
 impl StatisticsAdviceInput<'_> {
+    pub fn table_label(&self) -> String {
+        crate::plan::format_plan_ident_for_grammar(self.table_leaf, self.grammar)
+    }
+
+    pub fn column_labels(&self) -> Vec<String> {
+        self.columns
+            .iter()
+            .map(|column| crate::plan::format_plan_ident_for_grammar(column.as_str(), self.grammar))
+            .collect()
+    }
+
     pub fn refresh(&self) -> Option<String> {
         self.dialect.refresh_statistics(self.qualified_table?)
     }

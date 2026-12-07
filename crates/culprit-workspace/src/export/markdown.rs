@@ -4,7 +4,7 @@ use super::{
     stats_line,
 };
 use culprit_core::{Finding, Metric, Report, Verification, VerifyStatus, format, t};
-use culprit_plans::export::markdown::{cell, code, fence, footer, notes_section, redaction_note, text};
+use culprit_plans::export::markdown::{cell, code, fence, footer, notes_section_for, redaction_note, text};
 use std::fmt::Write;
 
 /// A finding's metric as the brief says it (`culprit_core::analysis::metric_text_in`): a total wait to the second, as its title.
@@ -157,7 +157,7 @@ fn finding_section(
             let view = export.plan_view(&plan)?;
             // The step the finding names, else its plan's working step where the finding is about one.
             if let Some(node) = culprit_core::analysis::finding_step_in(finding, r, view) {
-                let step = format!("**{}**", node_label_for_grammar(node, view.policy().grammar()));
+                let step = format!("**{}**", text(&node_label_for_grammar(node, view.policy().grammar())));
                 let predicate =
                     node.predicate.as_deref().or(node.seek_predicate.as_deref()).map(|p| code(&format::predicate(p)));
                 let share = plan.weighed().then(|| culprit_core::analysis::finding_step_share_in(view, node));
@@ -227,7 +227,9 @@ fn finding_section(
         let _ = writeln!(out);
     }
     if let Some(plan) = queries.first().and_then(|(_, q)| q.plan.as_ref()) {
-        notes_section(out, &options.notes, plan);
+        let plan = export.prepare_plan(plan)?;
+        let view = export.plan_view(&plan)?;
+        notes_section_for(out, &options.notes, &plan, view.policy().grammar());
     }
     Ok(())
 }

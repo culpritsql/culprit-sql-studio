@@ -765,12 +765,12 @@ fn non_sargable_advice(input: culprit_model::NonSargableAdviceInput<'_>) -> Stri
 }
 
 fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (String, Option<String>) {
-    let table = input.table_leaf;
+    let table = input.table_label();
     let combined = input.columns.len() >= 2;
     let fix = if combined {
-        culprit_model::t!("insight.misestimate.fix.mssql_columns", table = table)
+        culprit_model::t!("insight.misestimate.fix.mssql_columns", table = &table)
     } else {
-        culprit_model::t!("insight.misestimate.fix.mssql", table = table)
+        culprit_model::t!("insight.misestimate.fix.mssql", table = &table)
     };
     let sql = input.qualified_table.map(|target| {
         let mut sql = format!("UPDATE STATISTICS {target} WITH FULLSCAN;");
