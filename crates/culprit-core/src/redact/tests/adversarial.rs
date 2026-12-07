@@ -1170,3 +1170,145 @@ fn round40_criticals_explain_operators_multiline_comments_and_user_functions_nev
         }
     }
 }
+
+#[test]
+fn digit_prefixed_plan_identifiers_preserve_valid_names_and_mask_numbers() {
+    use culprit_model::plan::{NodeKind, PlanFacts, PlanKind, PlanNode, PlanNodeFacts, PlanNodeNames, PortablePlan, SqlIdent};
+
+    let roster = culprit_portable_roster::builtin_roster();
+    let make_plan = |engine: culprit_model::EngineId, index: &str, op: &str| PortablePlan {
+        engine,
+        kind: PlanKind::Estimated,
+        statement: None,
+        total_cost: 1.0,
+        root: PlanNode {
+            id: 0,
+            names: PlanNodeNames { index: Some(SqlIdent::new(index).unwrap()), ..Default::default() },
+            op: op.into(),
+            kind: NodeKind::Seek,
+            detail: None,
+            object: Some("orders".into()),
+            index: Some(index.into()),
+            seek_predicate: None,
+            predicate: None,
+            est_rows: 10.0,
+            est_executions: 1.0,
+            act_rows: None,
+            act_executions: None,
+            rows_read: None,
+            table_rows: None,
+            subtree_cost: 1.0,
+            self_cost: 1.0,
+            act_time_ms: None,
+            runtime: None,
+            warnings: vec![],
+            props: culprit_model::Properties::new(),
+            facts: PlanNodeFacts::default(),
+            children: vec![],
+        },
+        warnings: vec![],
+        index_hints: vec![],
+        props: culprit_model::Properties::new(),
+        facts: PlanFacts::default(),
+        raw: None,
+        insights: None,
+        view: None,
+    };
+
+    for owner in roster.engines() {
+        let id = owner.id();
+        let policy = owner.plan_policy();
+        let allows_bare_digit_word = id == crate::engine_ids::MYSQL;
+        let op = policy.plan_profile().plan_operators[0];
+
+        // 1. Digit-prefixed identifiers with `_` (e.g. TimescaleDB chunk indexes) survive on every engine.
+        for valid in ["14_sensor_readings_pkey", "2026_01_events", "1_2_orders_idx", "0_orders"] {
+            let redacted = culprit_plans::redact::redact_portable_plan(&make_plan(id.clone(), valid, op), policy, None);
+            assert_eq!(redacted.root.index.as_deref(), Some(valid), "{id:?} must keep {valid:?}");
+            assert_eq!(
+                redacted.root.names.index.as_ref().map(SqlIdent::as_str),
+                Some(valid),
+                "{id:?} names.index must keep {valid:?}"
+            );
+        }
+
+        // Qualified digit-prefixed identifiers (`public.14_sensor_readings_pkey`) survive in `PlanNode.index`.
+        let qualified = culprit_plans::redact::redact_portable_plan(
+            &make_plan(id.clone(), "public.14_sensor_readings_pkey", op),
+            policy,
+            None,
+        );
+        assert_eq!(
+            qualified.root.index.as_deref(),
+            Some("public.14_sensor_readings_pkey"),
+            "{id:?} must keep schema-qualified digit-prefixed index"
+        );
+
+        // 2. Bare digits followed directly by letters without `_` survive only where the engine allows them (MySQL).
+        for bare in ["2026orders", "1a", "42idx"] {
+            let redacted = culprit_plans::redact::redact_portable_plan(&make_plan(id.clone(), bare, op), policy, None);
+            let expected = allows_bare_digit_word.then_some(bare);
+            assert_eq!(redacted.root.index.as_deref(), expected, "{id:?} bare digit-prefixed ident {bare:?}");
+            assert_eq!(
+                redacted.root.names.index.as_ref().map(SqlIdent::as_str),
+                expected,
+                "{id:?} names.index bare digit-prefixed ident {bare:?}"
+            );
+        }
+
+        // 3. Non-identifier numbers, radix/scientific literals, and number-followed-by-word must always be dropped.
+        for bad in [
+            "123",
+            "987654321",
+            "1_234",
+            "14_000",
+            "14_",
+            "1.5",
+            "1.5foo",
+            "1e10",
+            "5E3",
+            "1e-3",
+            "1e+3foo",
+            "0xDEADBEEF",
+            "0xDEAD_BEEF",
+            "0x1Ap2",
+            "0b1010",
+            "0o755",
+            "0o999",
+            "123 orders",
+            "14 sensor_readings_pkey",
+            "14_sensor orders",
+            "public.123",
+            "public.1_234",
+        ] {
+            let redacted = culprit_plans::redact::redact_portable_plan(&make_plan(id.clone(), bad, op), policy, None);
+            assert_eq!(redacted.root.index, None, "{id:?} must drop non-identifier {bad:?}");
+            assert_eq!(redacted.root.names.index, None, "{id:?} names.index must drop non-identifier {bad:?}");
+        }
+    }
+
+    // EXPLAIN JSON and text plans on PostgreSQL and MySQL also preserve valid digit-prefixed identifiers
+    // while stripping DB qualifiers and rejecting numeric/word sequences.
+    let pg = roster.require(&crate::engine_ids::POSTGRES).unwrap().plan_policy();
+    let pg_json = crate::redact::redact_native_in(
+        r#"{"Plan":{"Node Type":"Index Scan","Index Name":"14_sensor_readings_pkey","Relation Name":"_hyper_1_14_chunk"}}"#,
+        pg,
+    );
+    assert!(pg_json.contains("14_sensor_readings_pkey"), "PG JSON lost 14_sensor_readings_pkey: {pg_json}");
+    let pg_bad_json = crate::redact::redact_native_in(
+        r#"{"Plan":{"Node Type":"Index Scan","Index Name":"123 orders","Relation Name":"2026orders"}}"#,
+        pg,
+    );
+    assert!(!pg_bad_json.contains("123") && !pg_bad_json.contains("2026orders"), "PG JSON leaked: {pg_bad_json}");
+
+    let mysql = roster.require(&crate::engine_ids::MYSQL).unwrap().plan_policy();
+    let mysql_text = crate::redact::redact_native_in(
+        "-> Index lookup on prod_db.2026orders using 14_sensor_readings_pkey (id=42)  (cost=1.0 rows=1)",
+        mysql,
+    );
+    assert!(
+        mysql_text.contains("2026orders") && mysql_text.contains("14_sensor_readings_pkey"),
+        "MySQL EXPLAIN text lost digit-prefixed ident: {mysql_text}"
+    );
+    assert!(!mysql_text.contains("prod_db") && !mysql_text.contains("42"), "MySQL EXPLAIN text leaked: {mysql_text}");
+}
