@@ -68,6 +68,11 @@ fn independent_denied_partial_native_null_and_zero_remain_distinct_in_canonical_
         GroupReplicationCase::Disabled,
     ] {
         let report = report(case);
+        for outcome in &report.sources {
+            if let Some(reason) = &outcome.reason {
+                assert!(reason.source().is_some(), "Group Replication source reason must be catalog-backed ({case:?})");
+            }
+        }
         let value = public_json(report.public_view(), redacted_policy());
         assert_eq!(value["sources"], serde_json::to_value(&report.sources).unwrap());
         assert_eq!(value["read_complete"], true);
