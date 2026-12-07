@@ -4,6 +4,15 @@ use culprit_model::{i18n::CatalogKey, plan::plan_redaction_codes as c};
 
 pub const TRAILING_METRIC_KEYS: &[&str] = &[];
 
+pub const SENSITIVE_OPERATORS: &[&str] = &[
+    "ReadFromFile",
+    "ReadFromRemote",
+    "ReadFromRemoteParallelReplicas",
+    "ReadFromS3",
+    "ReadFromStorage",
+    "ReadFromURL",
+];
+
 pub const OPERATORS: &[&str] = &[
     "Aggregating",
     "ArrayJoin",

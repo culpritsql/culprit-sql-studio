@@ -121,25 +121,25 @@ pub fn selected_query(
     selection: Selection,
     memory_access: MemoryAccess,
     profile: &Profile,
-) -> String {
+) -> Result<String> {
     let branches = selected_sources(meta, selection)
         .into_iter()
         .filter(|name| *name != memory::SOURCE_NAME || memory_access == MemoryAccess::Available)
         .map(|name| branch(name, meta, profile))
-        .collect::<Vec<_>>();
+        .collect::<Result<Vec<_>>>()?;
     let query = format!("SELECT * FROM ({}) native_health LIMIT {limit}", branches.join(" UNION ALL "));
     if matches!(selection, Selection::Database) {
         let member =
             if meta.counter_member_access { endpoint_json_sql() } else { "SELECT NULL::jsonb AS member".into() };
-        format!("WITH counter_owner AS ({member}) {query}")
+        Ok(format!("WITH counter_owner AS ({member}) {query}"))
     } else {
-        query
+        Ok(query)
     }
 }
 
-fn branch(name: &str, meta: &Metadata, profile: &Profile) -> String {
+fn branch(name: &str, meta: &Metadata, profile: &Profile) -> Result<String> {
     if name == memory::SOURCE_NAME {
-        return memory::branch_sql();
+        return Ok(memory::branch_sql());
     }
     let values = match name {
         "pg_database" => "pg_catalog.jsonb_build_object('datname',s.datname,'xid_age',pg_catalog.age(s.datfrozenxid),'mxid_age',pg_catalog.mxid_age(s.datminmxid))".into(),
@@ -158,11 +158,12 @@ fn branch(name: &str, meta: &Metadata, profile: &Profile) -> String {
         _ => String::new(),
     };
     let relation = if name == "pg_stat_statements_info" {
-        QuotedRelation::qualified(profile, &meta.statements.as_ref().expect("declared statistics source").schema, name)
+        let schema = &meta.statements.as_ref().ok_or_else(invalid)?.schema;
+        QuotedRelation::qualified(profile, schema, name)?
     } else {
-        QuotedRelation::pg_catalog(profile, name)
+        QuotedRelation::pg_catalog(profile, name)?
     };
-    format!("SELECT '{name}'::text AS native_source, ({values})::text AS native_values FROM {relation} s{filter}")
+    Ok(format!("SELECT '{name}'::text AS native_source, ({values})::text AS native_values FROM {relation} s{filter}"))
 }
 
 fn subscription_values() -> String {

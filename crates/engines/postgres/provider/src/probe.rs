@@ -31,8 +31,14 @@ async fn statements_access(
     parallel_workers: bool,
     profile: &culprit_model::Profile,
 ) -> StatementsAccess {
-    let relation = culprit_postgres_knowledge::probe::statements_relation(schema, profile);
-    let info_relation = culprit_postgres_knowledge::probe::statements_info_relation(schema, profile);
+    let relation = match culprit_postgres_knowledge::probe::statements_relation(schema, profile) {
+        Ok(relation) => relation,
+        Err(error) => return StatementsAccess::Failed(error.message),
+    };
+    let info_relation = match culprit_postgres_knowledge::probe::statements_info_relation(schema, profile) {
+        Ok(relation) => relation,
+        Err(error) => return StatementsAccess::Failed(error.message),
+    };
     if let Err(e) =
         client.query_with_state(&culprit_postgres_knowledge::probe::statements_access_sql(&relation), 1).await
     {

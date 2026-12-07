@@ -685,7 +685,8 @@ impl AgentRead<'_> {
     /// carries the exact grant that owned it after any query-log update.
     pub async fn verify(&self, ids: &[String]) -> Result<(Result<culprit_core::Verification>, AgentRead<'_>)> {
         self.require_visible_grant()?;
-        let (verification, route) = self.workspace.verify_on(self.admission.route(), ids).await?;
+        let allows_original = self.access() == AgentAccess::Query;
+        let (verification, route) = self.workspace.verify_on(self.admission.route(), ids, allows_original).await?;
         let successor = self.workspace.bind_agent_route(route);
         successor.require_visible_grant()?;
         Ok((verification, successor))

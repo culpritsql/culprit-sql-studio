@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { Signal } from "../gen/Signal";
+import type { WaitClass } from "../gen/WaitClass";
 import type { WaitSample } from "../gen/WaitSample";
 import type { WaitStat } from "../gen/WaitStat";
 import { api, operationError, type ApiError } from "./api";
@@ -64,7 +65,7 @@ export function foldActivity(history: import("../gen/ActivityHistory").ActivityH
 }
 
 /** Fold an engine's category name into a shared key (mirrors `category_key` in Rust). */
-export function waitKey(category: string): string {
+export function waitKey(category: string): WaitClass {
   switch (category.toLowerCase()) {
     case "rpc": return "rpc";
     case "storage": return "storage";
@@ -112,11 +113,11 @@ export function waitColor(key: string): string {
   return `var(--wait-${key in WAIT_LABEL ? key : "other"})`;
 }
 
-export type FoldedWait = { key: string; label: string; ms: number; share: number; top: string | null };
+export type FoldedWait = { key: WaitClass; label: string; ms: number; share: number; top: string | null };
 
 /** Raw waits folded into the shared categories, biggest first, with shares of the total. */
 export function foldWaits(waits: WaitStat[]): FoldedWait[] {
-  const by = new Map<string, { ms: number; top: string | null; topMs: number }>();
+  const by = new Map<WaitClass, { ms: number; top: string | null; topMs: number }>();
   for (const w of waits) {
     if (w.wait_ms == null) continue;
     const key = waitKey(w.category);

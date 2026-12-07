@@ -384,7 +384,7 @@ pub fn query(
         }
     }
     let database_oid = meta.database_oid;
-    let function = QuotedRelation::qualified(profile, &catalog.schema, "pg_stat_statements");
+    let function = QuotedRelation::qualified(profile, &catalog.schema, "pg_stat_statements")?;
     Ok(family::point_sql(&function, database_oid, None, definitions, &columns, limit))
 }
 

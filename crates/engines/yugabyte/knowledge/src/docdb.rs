@@ -183,31 +183,29 @@ pub enum StatementEpochSource<'a> {
     Local { info_schema: Option<&'a str> },
 }
 
-pub fn statement_epochs_sql(source: StatementEpochSource<'_>) -> String {
+pub fn statement_epochs_sql(source: StatementEpochSource<'_>) -> Result<String> {
     let profile = &culprit_yugabyte_portable::PROFILE;
     match source {
-        StatementEpochSource::Global { schema, relation } => format!(
+        StatementEpochSource::Global { schema, relation } => Ok(format!(
             "SELECT {} AS reset,server_uuid::text AS node FROM {}",
             iso("stats_reset"),
-            crate::family::QuotedRelation::qualified(profile, schema, relation)
-        ),
+            crate::family::QuotedRelation::qualified(profile, schema, relation)?
+        )),
         StatementEpochSource::Local { info_schema } => {
-            let (reset, relation) = info_schema.map_or_else(
-                || ("NULL::text".into(), String::new()),
-                |schema| {
-                    (
-                        iso("stats_reset"),
-                        format!(
-                            " FROM {}",
-                            crate::family::QuotedRelation::qualified(profile, schema, "pg_stat_statements_info")
-                        ),
-                    )
-                },
-            );
-            format!(
+            let (reset, relation) = match info_schema {
+                None => ("NULL::text".into(), String::new()),
+                Some(schema) => (
+                    iso("stats_reset"),
+                    format!(
+                        " FROM {}",
+                        crate::family::QuotedRelation::qualified(profile, schema, "pg_stat_statements_info")?
+                    ),
+                ),
+            };
+            Ok(format!(
                 "SELECT {reset} AS reset,pg_catalog.replace(yb_get_local_tserver_uuid()::text,'-','') AS node,{} AS started{relation}",
                 iso("pg_catalog.pg_postmaster_start_time()")
-            )
+            ))
         }
     }
 }
@@ -490,11 +488,12 @@ mod tests {
         let global = statement_epochs_sql(StatementEpochSource::Global {
             schema: "stats views",
             relation: "gv$pg_stat_statements_info",
-        });
+        })
+        .unwrap();
         assert!(global.contains(r#"FROM "stats views"."#));
         assert!(global.contains("gv$pg_stat_statements_info") && global.contains("server_uuid::text"));
         assert!(!global.contains("pg_postmaster_start_time"));
-        let local = statement_epochs_sql(StatementEpochSource::Local { info_schema: None });
+        let local = statement_epochs_sql(StatementEpochSource::Local { info_schema: None }).unwrap();
         assert!(local.contains("NULL::text AS reset"));
         assert!(local.contains("pg_catalog.pg_postmaster_start_time()") && local.contains(" AS started"));
         assert!(!local.contains("pg_stat_statements_info"));

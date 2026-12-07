@@ -57,9 +57,18 @@ pub async fn collect(
     let mut coverage = Coverage::default();
     let Some(schema) = probe.timescale_schema.as_deref() else { return coverage };
     let limit = (ROW_LIMIT + 1) as u32;
+    let hypertables_query = match hypertables_sql(schema, limit) {
+        Ok(sql) => sql,
+        Err(error) => {
+            coverage.source_failed(&culprit_postgres_knowledge::PostgresRead::Hypertables.source(), &error);
+            unresolved_catalog(catalog);
+            retain_application_catalog(catalog, operations, &probe.database);
+            return coverage;
+        }
+    };
     let hypertables = read_extension(
         client,
-        &hypertables_sql(schema, limit),
+        &hypertables_query,
         decode_hypertable,
         &mut coverage,
         &culprit_postgres_knowledge::PostgresRead::Hypertables.source(),
@@ -91,28 +100,40 @@ pub async fn collect(
         return coverage;
     };
     apply_hypertables(catalog, &sizes);
-    let chunks = read_extension(
-        client,
-        &chunks_sql(schema, limit),
-        decode_chunk,
-        &mut coverage,
-        &culprit_postgres_knowledge::PostgresRead::Chunks.source(),
-    )
-    .await;
-    if let Some(chunks) = chunks.complete() {
-        assign_chunk_storage(catalog, chunks);
+    match chunks_sql(schema, limit) {
+        Ok(sql) => {
+            let chunks = read_extension(
+                client,
+                &sql,
+                decode_chunk,
+                &mut coverage,
+                &culprit_postgres_knowledge::PostgresRead::Chunks.source(),
+            )
+            .await;
+            if let Some(chunks) = chunks.complete() {
+                assign_chunk_storage(catalog, chunks);
+            }
+        }
+        Err(error) => coverage.source_failed(&culprit_postgres_knowledge::PostgresRead::Chunks.source(), &error),
     }
     qualify_index_usage(catalog, &sizes);
-    let indexes = read_extension(
-        client,
-        &indexes_sql(schema, limit),
-        decode_index_size,
-        &mut coverage,
-        &culprit_postgres_knowledge::PostgresRead::HypertableIndexes.source(),
-    )
-    .await;
-    if let Some(indexes) = indexes.complete() {
-        apply_index_sizes(catalog, indexes);
+    match indexes_sql(schema, limit) {
+        Ok(sql) => {
+            let indexes = read_extension(
+                client,
+                &sql,
+                decode_index_size,
+                &mut coverage,
+                &culprit_postgres_knowledge::PostgresRead::HypertableIndexes.source(),
+            )
+            .await;
+            if let Some(indexes) = indexes.complete() {
+                apply_index_sizes(catalog, indexes);
+            }
+        }
+        Err(error) => {
+            coverage.source_failed(&culprit_postgres_knowledge::PostgresRead::HypertableIndexes.source(), &error)
+        }
     }
     retain_application_catalog(catalog, operations, &probe.database);
     culprit_postgres_knowledge::timescale::update_catalog_statistics(catalog);

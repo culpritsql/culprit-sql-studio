@@ -1342,9 +1342,9 @@ fn duplicate_provider_registration_uses_dedicated_message_distinct_from_invalid_
     }
 
     let invalid_qual = make_reg()
-        .with_qualification_authority(
+        .with_builtin_safety(
             culprit_core::ComponentVersion { component: String::new(), version: None, revision: None },
-            Arc::new(|_, _, _| Ok(false)),
+            Arc::new(|_| Ok(false)),
         )
         .err()
         .expect("empty qualification component must be refused");

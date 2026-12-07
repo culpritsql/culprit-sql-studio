@@ -158,7 +158,13 @@ pub(crate) async fn capture(
         pairs.push(*q);
         pairs.push(*p);
     }
-    let sql = plan_bodies_sql(probe.global, probe.oid);
+    let Ok(sql) = plan_bodies_sql(probe.global, probe.oid) else {
+        coverage.partial(
+            &DocdbRead::PlanHistory.source(),
+            culprit_model::message!("provider.yugabyte.coverage.plan_bodies_unfetched"),
+        );
+        return;
+    };
     let result: Result<_> = async {
         let mut rows =
             session.query_array_rows(&sql, ArrayParameter::Signed(pairs), requested.saturating_add(1)).await?;
@@ -235,7 +241,7 @@ pub async fn stored(
         .map_err(|_| Error::invalid(culprit_model::message!("provider.yugabyte.error.query_id")))?;
     let id =
         id.parse::<i64>().map_err(|_| Error::invalid(culprit_model::message!("provider.yugabyte.error.plan_id")))?;
-    let sql = stored_plan_sql(probe.global, probe.oid);
+    let sql = stored_plan_sql(probe.global, probe.oid)?;
     let rows = match session.query_array_rows(&sql, ArrayParameter::Signed(vec![query, id]), 2).await {
         Ok(rows) => rows,
         Err(error) if CollectionStop::from_error(&error) == CollectionStop::ByteLimit => {
