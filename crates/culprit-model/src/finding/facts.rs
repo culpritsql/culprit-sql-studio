@@ -413,3 +413,83 @@ impl FindingFacts {
         self == &Self::default()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::i18n::{Message, MessageValue};
+    use std::collections::BTreeMap;
+
+    #[derive(Serialize, Deserialize, Debug, PartialEq)]
+    struct FlattenedFindingFacts {
+        #[serde(flatten)]
+        base: FindingFacts,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        extra: Option<String>,
+    }
+
+    #[test]
+    fn finding_messages_metric_texts_round_trip_inside_flattened_parent() {
+        let mut metric_texts = BTreeMap::new();
+        metric_texts.insert(0, MessageValue::Text("orders".into()));
+        metric_texts.insert(3, MessageValue::EngineError("1205 lock wait timeout".into()));
+        let mut base = FindingFacts::default();
+        base.messages = FindingMessages {
+            title: Some(Message::Text { text: "An update of orders fails".into() }),
+            summary: Some(Message::Text { text: "summary".into() }),
+            metric_texts,
+        };
+        let wrapped = FlattenedFindingFacts { base, extra: Some("tag".into()) };
+
+        let json = serde_json::to_string(&wrapped).expect("serialize flattened FindingFacts");
+        let decoded: FlattenedFindingFacts =
+            serde_json::from_str(&json).expect("deserialize flattened FindingFacts with metric_texts");
+        assert_eq!(decoded, wrapped);
+
+        let direct_json = serde_json::to_string(&wrapped.base.messages).expect("serialize FindingMessages");
+        let direct_decoded: FindingMessages =
+            serde_json::from_str(&direct_json).expect("deserialize FindingMessages directly");
+        assert_eq!(direct_decoded, wrapped.base.messages);
+    }
+
+    #[test]
+    fn finding_messages_metric_texts_refuses_invalid_out_of_range_duplicate_and_oversized_keys() {
+        assert!(
+            serde_json::from_str::<FlattenedFindingFacts>(r#"{"histogram_columns":[],"index_keys":[],"messages":{}}"#)
+                .is_ok(),
+            "baseline flattened FindingFacts with empty messages must deserialize"
+        );
+        for bad_json in [
+            r#"{"metric_texts":{"abc":{"kind":"text","value":"x"}}}"#,
+            r#"{"metric_texts":{"01":{"kind":"text","value":"x"}}}"#,
+            r#"{"metric_texts":{"-1":{"kind":"text","value":"x"}}}"#,
+            r#"{"metric_texts":{"4294967296":{"kind":"text","value":"x"}}}"#,
+            r#"{"metric_texts":{"1":{"kind":"text","value":"a"},"1":{"kind":"text","value":"b"}}}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<FindingMessages>(bad_json).is_err(),
+                "direct FindingMessages must refuse {bad_json}"
+            );
+            let flattened_json = format!(r#"{{"histogram_columns":[],"index_keys":[],"messages":{bad_json}}}"#);
+            assert!(
+                serde_json::from_str::<FlattenedFindingFacts>(&flattened_json).is_err(),
+                "flattened FindingFacts must refuse {bad_json}"
+            );
+        }
+
+        let limit = crate::runtime_measurement::MAX_STATEMENT_METRICS;
+        let entries: Vec<String> =
+            (0..=limit).map(|i| format!(r#""{i}":{{"kind":"text","value":"v{i}"}}"#)).collect();
+        let oversized = format!(r#"{{"metric_texts":{{{}}}}}"#, entries.join(","));
+        assert!(
+            serde_json::from_str::<FindingMessages>(&oversized).is_err(),
+            "direct FindingMessages must refuse more than {limit} metric_texts entries"
+        );
+        let oversized_flattened =
+            format!(r#"{{"histogram_columns":[],"index_keys":[],"messages":{oversized}}}"#);
+        assert!(
+            serde_json::from_str::<FlattenedFindingFacts>(&oversized_flattened).is_err(),
+            "flattened FindingFacts must refuse more than {limit} metric_texts entries"
+        );
+    }
+}
