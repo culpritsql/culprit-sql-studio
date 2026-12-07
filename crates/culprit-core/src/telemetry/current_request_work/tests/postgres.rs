@@ -117,7 +117,7 @@ fn copy_identity_never_borrows_mysql_or_a_replaced_backend_request_or_database()
             }
             "session" => edit_pg_row(&mut input, |point| point.actor.session.id = "43".into()),
             "backend" => edit_pg_row(&mut input, |point| {
-                point.actor.session.generation = "2020-01-01T10:00:01Z".into();
+                point.actor.session.generation = "2020-01-01T10:00:01.000000Z".into();
             }),
             "query" => edit_pg_row(&mut input, |point| {
                 point.actor.request.as_mut().unwrap().generation = "2020-01-01T11:00:01Z".into();

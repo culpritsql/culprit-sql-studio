@@ -93,6 +93,20 @@ impl culprit_mssql::request_work::participant::RequestObservation for ActivityOb
     fn redact_for_grammar(&mut self, grammar: &crate::dialect::GrammarProfile) {
         self.redact_for_grammar(grammar);
     }
+
+    fn mssql_session_context(&self) -> culprit_mssql::request_work::participant::MssqlSessionContextRef<'_> {
+        use culprit_mssql::request_work::participant::MssqlSessionContextRef;
+        match self.session_context.as_deref() {
+            None => MssqlSessionContextRef::Absent { lifecycle: None },
+            Some(context) => match context.native.as_deref() {
+                None => MssqlSessionContextRef::Absent { lifecycle: Some(context.lifecycle) },
+                Some(SessionNativeContext::Mssql(details)) => {
+                    MssqlSessionContextRef::Native { lifecycle: context.lifecycle, details }
+                }
+                Some(_) => MssqlSessionContextRef::ForeignEngine,
+            },
+        }
+    }
 }
 
 impl ActivityObservation {

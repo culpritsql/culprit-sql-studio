@@ -5,7 +5,7 @@ use super::{
 use culprit_model::NativeActivityIdentity;
 fn key(pid: &str) -> ActivityKey {
     ActivityKey {
-        session: NativeActivityIdentity { id: pid.into(), generation: "2020-01-01T11:00:00Z".into() },
+        session: NativeActivityIdentity { id: pid.into(), generation: "2020-01-01T11:00:00.000000Z".into() },
         request: Some(NativeActivityIdentity { id: "statement".into(), generation: "2020-01-01T11:59:00Z".into() }),
         transaction: None,
     }

@@ -57,11 +57,18 @@ const IDLE_WITNESS_SQL: &str = r#"SELECT TOP(5) /* culprit idle MARS fixture wit
  OPTION(MAXDOP 1)"#;
 
 #[async_trait::async_trait(?Send)]
+pub trait MarsActorChild {
+    fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>>;
+    async fn wait(&mut self) -> std::io::Result<std::process::ExitStatus>;
+}
+
+#[async_trait::async_trait(?Send)]
 pub trait CensusArchive {
     type Original;
     fn measurement_receipt(work: SourceReadMetrics) -> crate::read::measurement::MeasurementReceipt;
     fn validate_measurement(work: &SourceReadMetrics) -> bool;
     fn validate_frame(frame: &ActivityFrame<MssqlActivityPoint>) -> Result<()>;
+    fn spawn_actor(&self, dll: &Path, envs: &[(&str, std::ffi::OsString)]) -> std::io::Result<Box<dyn MarsActorChild>>;
 
     async fn capture(
         &mut self,
@@ -103,7 +110,7 @@ async fn run<A: CensusArchive>(directory: &Path, cancellation: &CollectionCancel
     let fixture =
         Box::pin(owned_case::admitted(cancellation, OwnedSourceFixture::open("culprit-idle-connection-cost"))).await?;
     owned_case::require_active(cancellation)?;
-    let mut actor = actor::Actor::start(&fixture)?;
+    let mut actor = actor::Actor::start(&fixture, archive)?;
     let mut clients = IdleClients::default();
     let mut original = None;
     let outcome = AssertUnwindSafe(async {

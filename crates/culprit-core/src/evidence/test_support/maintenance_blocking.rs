@@ -119,7 +119,7 @@ pub fn maintenance_blocking_evidence(case: MaintenanceBlockingCase) -> Maintenan
         if case == MaintenanceBlockingCase::LaterDifferentOwner {
             owner.key.session.id = "44".into();
         }
-        owner.key.session.generation = "2020-01-01T11:00:44Z".into();
+        owner.key.session.generation = "2020-01-01T11:00:44.000000Z".into();
         waiter.wait.as_mut().unwrap().owners = vec![ActivityWaitOwner::Session {
             id: owner.key.session.id.clone(),
             generation: Some(owner.key.session.generation.clone()),

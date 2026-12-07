@@ -14,9 +14,9 @@ use culprit_model::MeasurementScope;
 
 pub(crate) fn evidence(qualified_original: bool) -> (CollectionDescription, Vec<ActivityObservation>) {
     let mut owner = native::current("43", "VACUUM orders");
-    owner.key.session.generation = "2020-01-01T11:00:43Z".into();
+    owner.key.session.generation = "2020-01-01T11:00:43.000000Z".into();
     let mut waiter = native::current("42", "SELECT id FROM orders");
-    waiter.key.session.generation = "2020-01-01T11:00:42Z".into();
+    waiter.key.session.generation = "2020-01-01T11:00:42.000000Z".into();
     let mut waiter = native::waiting(waiter, &owner);
     for row in [&mut waiter, &mut owner] {
         row.scope = ActivityScopeBasis::SessionDatabase;

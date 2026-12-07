@@ -114,7 +114,7 @@ impl PartialEq<str> for AuthKind {
     }
 }
 
-const fn valid_auth_kind(value: &str) -> bool {
+pub(crate) const fn valid_auth_kind(value: &str) -> bool {
     let bytes = value.as_bytes();
     if bytes.is_empty() || bytes.len() > MAX_AUTH_KIND_BYTES {
         return false;

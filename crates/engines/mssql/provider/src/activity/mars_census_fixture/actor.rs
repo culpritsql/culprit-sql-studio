@@ -1,14 +1,12 @@
 //! One fixture-only SqlClient process; the provider keeps its existing Tiberius reader.
 use super::*;
 use std::{
+    ffi::OsString,
     io::Read,
     path::PathBuf,
-    process::Stdio,
     sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
-#[allow(clippy::disallowed_types, reason = "test fixture spawns a child process")]
-use tokio::process::{Child, Command};
 
 const READY_BOUND: Duration = Duration::from_secs(10);
 const ACTOR_BOUND: Duration = Duration::from_secs(50);
@@ -49,7 +47,7 @@ impl Drop for ActorTempDir {
 }
 
 pub(super) struct Actor {
-    child: Child,
+    child: Box<dyn MarsActorChild>,
     directory: ActorTempDir,
     deadline: Instant,
     ready_metadata: Option<serde_json::Value>,
@@ -60,28 +58,22 @@ pub(super) struct Identity {
     pub foreign: NativeActivityIdentity,
 }
 impl Actor {
-    #[allow(clippy::disallowed_types, reason = "test fixture spawns a child process")]
-    pub fn start(fixture: &OwnedSourceFixture) -> Result<Self> {
+    pub fn start<A: CensusArchive>(fixture: &OwnedSourceFixture, archive: &A) -> Result<Self> {
         let dll = PathBuf::from(std::env::var_os("CULPRIT_CENSUS_MARS_ACTOR_DLL").ok_or_else(invalid_data)?);
         if !dll.is_absolute() || !dll.is_file() {
             return Err(invalid_data());
         }
         let directory = ActorTempDir::create().map_err(|_| invalid_data())?;
-        let child = Command::new("dotnet")
-            .arg(dll)
-            .env("CULPRIT_CENSUS_MARS_READY", directory.path().join("ready.json"))
-            .env("CULPRIT_CENSUS_MARS_COMPLETED", directory.path().join("completed.json"))
-            .env("CULPRIT_CENSUS_MARS_IDLE", directory.path().join("idle.json"))
-            .env("CULPRIT_CENSUS_MARS_RELEASE", directory.path().join("release"))
-            .env("CULPRIT_MSSQL_SOURCE_TEST_PORT", fixture.port.to_string())
-            .env("CULPRIT_SMOKE_DATABASE", &fixture.database)
-            .env("CULPRIT_MSSQL_SOURCE_TEST_PASSWORD", fixture.password().expose_secret())
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(|_| invalid_data())?;
+        let envs: [(&str, OsString); 7] = [
+            ("CULPRIT_CENSUS_MARS_READY", directory.path().join("ready.json").into_os_string()),
+            ("CULPRIT_CENSUS_MARS_COMPLETED", directory.path().join("completed.json").into_os_string()),
+            ("CULPRIT_CENSUS_MARS_IDLE", directory.path().join("idle.json").into_os_string()),
+            ("CULPRIT_CENSUS_MARS_RELEASE", directory.path().join("release").into_os_string()),
+            ("CULPRIT_MSSQL_SOURCE_TEST_PORT", OsString::from(fixture.port.to_string())),
+            ("CULPRIT_SMOKE_DATABASE", OsString::from(&fixture.database)),
+            ("CULPRIT_MSSQL_SOURCE_TEST_PASSWORD", OsString::from(fixture.password().expose_secret())),
+        ];
+        let child = archive.spawn_actor(&dll, &envs).map_err(|_| invalid_data())?;
         Ok(Self {
             child,
             directory,

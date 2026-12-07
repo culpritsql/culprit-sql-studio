@@ -534,6 +534,16 @@ fn fixture_policy(
         redact_function_to_two_parts: base.plan.redact_function_to_two_parts,
         redact_parameter_type_schema: base.plan.redact_parameter_type_schema,
         redact_xml_plan: base.plan.redact_xml_plan,
+        plan_operators: base.plan.plan_operators,
+        plan_text_labels: base.plan.plan_text_labels,
+        plan_text_measures: base.plan.plan_text_measures,
+        plan_trailing_metric_keys: base.plan.plan_trailing_metric_keys,
+        plan_json_keys: base.plan.plan_json_keys,
+        plan_json_enums: base.plan.plan_json_enums,
+        plan_prop_keys: base.plan.plan_prop_keys,
+        plan_prop_enums: base.plan.plan_prop_enums,
+        plan_fact_enums: base.plan.plan_fact_enums,
+        plan_fact_catalog_keys: base.plan.plan_fact_catalog_keys,
     }));
     culprit_core::PlanPolicy { plan, ..base }
 }

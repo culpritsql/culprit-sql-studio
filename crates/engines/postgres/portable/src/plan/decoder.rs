@@ -1,6 +1,8 @@
 use culprit_model::{
     Error, PlanPolicy, Result,
-    plan::{ParsedPlan, PlanCodec, PlanKind, PortablePlan, Probe, redact_json_plan, redact_text_plan},
+    plan::{
+        ParsedPlan, PlanCodec, PlanKind, PortablePlan, Probe, redact_json_plan_for_policy, redact_text_plan_for_policy,
+    },
     t,
 };
 use serde_json::Value;
@@ -21,7 +23,7 @@ impl PlanCodec for JsonCodec {
 
     fn redact_raw(&self, text: &str, policy: &'static PlanPolicy) -> Result<Option<String>> {
         require_owner(policy)?;
-        Ok(redact_json_plan(text, policy.grammar()))
+        Ok(redact_json_plan_for_policy(text, policy))
     }
 }
 
@@ -36,7 +38,7 @@ impl PlanCodec for TextCodec {
 
     fn redact_raw(&self, text: &str, policy: &'static PlanPolicy) -> Result<Option<String>> {
         require_owner(policy)?;
-        Ok(Some(redact_text_plan(text, policy.grammar())))
+        Ok(Some(redact_text_plan_for_policy(text, policy)))
     }
 }
 

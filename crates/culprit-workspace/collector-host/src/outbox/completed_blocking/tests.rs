@@ -154,7 +154,7 @@ async fn exact_capture_binding_refuses_other_authenticated_generations_and_conne
     else {
         panic!()
     };
-    result.focus.original.key.session.generation = "2020-01-01T10:59:42Z".into();
+    result.focus.original.key.session.generation = "2020-01-01T10:59:42.000000Z".into();
     // This is a separately captured original with a valid new generation, not a rewritten sealed body.
     result.focus.parent.native_key = NativeRecordIdentity::Activity(result.focus.original.key.clone());
     // The follow-up must also carry that same original key to remain an internally coherent closure.

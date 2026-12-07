@@ -45,6 +45,8 @@ pub struct TrackedFinding {
     pub consecutive_windows: u32,
     pub last_window_until: String,
     pub alerted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<culprit_model::EngineId>,
     pub resource_alias: String,
     pub database_name: Option<String>,
     pub environment: Option<String>,

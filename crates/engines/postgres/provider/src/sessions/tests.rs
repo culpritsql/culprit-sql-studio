@@ -148,7 +148,7 @@ async fn original_native_generations_are_rechecked_and_success_only_acknowledges
 async fn backend_request_member_and_role_changes_never_signal_the_new_target() {
     let target = original().await;
     for (backend, request, address) in [
-        ("2026-11-15T08:00:01Z", REQUEST, "127.0.0.1"),
+        ("2026-11-15T08:00:01.000000Z", REQUEST, "127.0.0.1"),
         (BACKEND, "2026-11-15T09:00:01Z", "127.0.0.1"),
         (BACKEND, REQUEST, "127.0.0.2"),
     ] {

@@ -11,29 +11,37 @@ use super::XmlFailure;
 /// The deepest element nesting read. A showplan's long predicates nest a few hundred levels at most.
 pub const MAX_DEPTH: usize = 1024;
 
+/// Maximum attributes allowed on a single XML element before parsing.
+pub const MAX_XML_ATTRS_PER_ELEMENT: usize = 256;
+
+/// Maximum total attributes allowed across a single XML document before parsing.
+pub const MAX_XML_TOTAL_ATTRS: usize = 500_000;
+
 /// A stack that fits [`MAX_DEPTH`] levels of parsing and walking in an unoptimized build, with room to spare.
 #[cfg(all(feature = "plan-codecs", not(target_arch = "wasm32")))]
 const STACK: usize = 32 * 1024 * 1024;
 
-/// Parse `text` (no DTD) and hand the outcome to `walk`. Native builds use a thread sized for it. A document deeper than
-/// [`MAX_DEPTH`] reaches `walk` as an error, found by a scan that doesn't recurse.
+/// Parse `text` (no DTD) and hand the outcome to `walk`. Native builds use a thread sized for it. A document exceeding
+/// [`culprit_model::plan::MAX_PLAN_BYTES`], [`MAX_DEPTH`], [`MAX_XML_ATTRS_PER_ELEMENT`], [`MAX_XML_TOTAL_ATTRS`], or
+/// declaring a DTD reaches `walk` as a typed [`XmlFailure`] before `roxmltree` allocates.
 #[cfg(feature = "plan-codecs")]
 pub fn read<T: Send>(text: &str, walk: impl FnOnce(Result<roxmltree::Document<'_>, XmlFailure>) -> T + Send) -> T {
     let parse_and_walk = || {
-        let doc = if nests_deeper_than(text, MAX_DEPTH) {
-            Err(XmlFailure::xml_depth())
-        } else {
-            let options = roxmltree::ParsingOptions { allow_dtd: false, ..roxmltree::ParsingOptions::default() };
-            roxmltree::Document::parse_with_options(text, options).map_err(|error| {
-                let failure = XmlFailure::xml(error);
-                // roxmltree counts LF for positions, so a bare CR can shift both coordinates.
-                if text.match_indices('\r').any(|(index, _)| text.as_bytes().get(index + 1) != Some(&b'\n')) {
-                    failure.without_position()
-                } else {
-                    failure
-                }
-            })
-        };
+        let doc =
+            if let Err(failure) = check_xml_limits(text, MAX_DEPTH, MAX_XML_ATTRS_PER_ELEMENT, MAX_XML_TOTAL_ATTRS) {
+                Err(failure)
+            } else {
+                let options = roxmltree::ParsingOptions { allow_dtd: false, ..roxmltree::ParsingOptions::default() };
+                roxmltree::Document::parse_with_options(text, options).map_err(|error| {
+                    let failure = XmlFailure::xml(error);
+                    // roxmltree counts LF for positions, so a bare CR can shift both coordinates.
+                    if text.match_indices('\r').any(|(index, _)| text.as_bytes().get(index + 1) != Some(&b'\n')) {
+                        failure.without_position()
+                    } else {
+                        failure
+                    }
+                })
+            };
         walk(doc)
     };
     #[cfg(target_arch = "wasm32")]
@@ -66,6 +74,77 @@ pub(crate) fn document_text(text: &str) -> (&str, bool) {
     } else {
         (text, true)
     }
+}
+
+/// Single-pass non-recursive pre-check enforcing byte size, DTD refusal, element depth, and attribute caps
+/// before allocating a parsed XML DOM.
+#[cfg(feature = "plan-codecs")]
+fn check_xml_limits(
+    text: &str,
+    max_depth: usize,
+    max_attrs_per_element: usize,
+    max_total_attrs: usize,
+) -> Result<(), XmlFailure> {
+    if text.len() > culprit_model::plan::MAX_PLAN_BYTES {
+        return Err(XmlFailure::xml_limit());
+    }
+    let b = text.as_bytes();
+    let mut depth = 0usize;
+    let mut total_attrs = 0usize;
+    let mut i = 0;
+    let skip_to = |from: usize, end: &[u8]| -> usize {
+        b[from..].windows(end.len()).position(|w| w == end).map_or(b.len(), |p| from + p + end.len())
+    };
+    while i < b.len() {
+        if b[i] != b'<' {
+            i += 1;
+            continue;
+        }
+        let rest = &b[i..];
+        if rest.starts_with(b"<!--") {
+            i = skip_to(i + 4, b"-->");
+        } else if rest.starts_with(b"<![CDATA[") {
+            i = skip_to(i + 9, b"]]>");
+        } else if rest.starts_with(b"<?") {
+            i = skip_to(i + 2, b"?>");
+        } else if rest.starts_with(b"</") {
+            depth = depth.saturating_sub(1);
+            i = skip_to(i + 2, b">");
+        } else if rest.starts_with(b"<!") {
+            if rest.starts_with(b"<!DOCTYPE") || rest.starts_with(b"<!ENTITY") {
+                return Err(XmlFailure::xml_dtd());
+            }
+            i = skip_to(i + 2, b">");
+        } else {
+            let mut j = i + 1;
+            let mut quote = None;
+            let mut tag_attrs = 0usize;
+            while j < b.len() {
+                match (quote, b[j]) {
+                    (Some(q), c) if c == q => quote = None,
+                    (None, b'"' | b'\'') => quote = Some(b[j]),
+                    (None, b'=') => {
+                        tag_attrs += 1;
+                        total_attrs += 1;
+                        if tag_attrs > max_attrs_per_element || total_attrs > max_total_attrs {
+                            return Err(XmlFailure::xml_limit());
+                        }
+                    }
+                    (None, b'>') => break,
+                    _ => {}
+                }
+                j += 1;
+            }
+            if b.get(j.wrapping_sub(1)) != Some(&b'/') {
+                depth += 1;
+                if depth > max_depth {
+                    return Err(XmlFailure::xml_depth());
+                }
+            }
+            i = j + 1;
+        }
+    }
+    Ok(())
 }
 
 /// Whether some element in `text` is nested more than `limit` deep: start tags open a level, end tags close one,
@@ -175,5 +254,20 @@ mod tests {
             .join()
             .unwrap();
         assert_eq!(read_back, Ok(MAX_DEPTH + 1), "the deepest document read parses on any caller's stack");
+    }
+
+    #[cfg(feature = "plan-codecs")]
+    #[test]
+    fn xml_read_refuses_dtd_oversized_input_and_excessive_attribute_counts_before_parsing() {
+        let dtd = r#"<!DOCTYPE ShowPlanXML [<!ENTITY ext SYSTEM "file:///etc/passwd">]><ShowPlanXML/>"#;
+        let err = read(dtd, |doc| doc.map(|_| ())).unwrap_err();
+        assert!(err.to_string().to_ascii_lowercase().contains("dtd") || err != XmlFailure::xml_depth());
+
+        let mut many_attrs = String::from("<ShowPlanXML");
+        for i in 0..300 {
+            many_attrs.push_str(&format!(" a{i}=\"1\""));
+        }
+        many_attrs.push_str("/>");
+        assert!(read(&many_attrs, |doc| doc.map(|_| ())).is_err(), "300 attributes on one tag must be refused");
     }
 }

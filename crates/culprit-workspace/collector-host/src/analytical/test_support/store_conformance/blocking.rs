@@ -51,10 +51,10 @@ pub async fn changed_request_owner_generation_statement_or_exact_counter_fails_t
     let schema = fixture.catalog.get(TelemetryStream::ActivityObservations).unwrap();
     let facts_column = schema.columns().iter().position(|column| column.name == "ActivityFacts").unwrap();
     for (pointer, value) in [
-        ("/key/session/generation", json!("2020-01-01T11:01:42Z")),
+        ("/key/session/generation", json!("2020-01-01T11:01:42.000000Z")),
         ("/key/request/generation", json!("2020-01-01T11:59:01Z")),
         ("/statement_identity/id", json!("another-native-statement")),
-        ("/wait/owners/0/generation", json!("2020-01-01T11:01:43Z")),
+        ("/wait/owners/0/generation", json!("2020-01-01T11:01:43.000000Z")),
         ("/elapsed_ms", json!("9007199254740992")),
         ("/database", json!("another_database")),
     ] {

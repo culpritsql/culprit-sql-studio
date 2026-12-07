@@ -899,7 +899,7 @@ async fn live_native_catalog_workload_sessions_and_stale_identity_guards() {
     assert_eq!(observed.id.split('/').count(), 3);
     let original = observed.action_target.as_ref().expect("qualified original native session");
     let mut stale = original.clone();
-    stale.activity.session.generation = "2000-01-01T00:00:00Z".into();
+    stale.activity.session.generation = "2000-01-01T00:00:00.000000Z".into();
     assert!(provider.interrupt_session(&stale, culprit_core::SessionAction::Terminate).await.is_err());
     stale.activity.session.id = format!("00000000000000000000000000000000/{own}");
     assert!(provider.interrupt_session(&stale, culprit_core::SessionAction::Terminate).await.is_err());
