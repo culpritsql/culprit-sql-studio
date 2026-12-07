@@ -150,7 +150,7 @@ mod tests {
     use crate::plan::parser::{ExpectedBindings, StatementInput, StatementOrigin, read_selected_statement};
     use crate::plan::showplan::redact_showplan;
 
-    const LOCAL_SINGLE: &str = r#"<ShowPlanXML Version="1.539" Build="16.0.1000.6" xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan"><BatchSequence><Batch><Statements><StmtSimple StatementId="1" StatementText="DECLARE @Rows TABLE (value int NOT NULL)" StatementType="DECLARE TABLE"/><StmtSimple StatementId="2" StatementText="SELECT value FROM @Rows WHERE value = 9264" QueryHash="0x0123456789ABCDEF" StatementType="SELECT" StatementSubTreeCost="15"><QueryPlan>
+    const LOCAL_SINGLE: &str = r#"<ShowPlanXML Version="1.539" Build="16.0.1000.6" xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan"><BatchSequence><Batch><Statements><StmtSimple StatementId="1" StatementText="DECLARE @Rows TABLE (value int NOT NULL)" StatementType="DECLARE"/><StmtSimple StatementId="2" StatementText="SELECT value FROM @Rows WHERE value = 9264" QueryHash="0x0123456789ABCDEF" StatementType="SELECT" StatementSubTreeCost="15"><QueryPlan>
 <RelOp NodeId="0" PhysicalOp="Sort" LogicalOp="Sort" Parallel="false" EstimateRows="1" EstimatedTotalSubtreeCost="15">
   <OutputList><ColumnReference Table="[@Rows]" Column="value"/></OutputList>
   <Sort Distinct="false"><OrderBy><OrderByColumn Ascending="true"><ColumnReference Table="[@Rows]" Column="value"/></OrderByColumn></OrderBy>
@@ -187,6 +187,19 @@ mod tests {
             table_parameters,
             origin: StatementOrigin::StoredRedacted { bindings },
         }
+    }
+
+    /// Build a test variant and prove the pattern matched, so a stale pattern fails instead of testing nothing.
+    fn variant(source: &str, from: &str, to: &str) -> String {
+        let changed = source.replace(from, to);
+        assert_ne!(changed, source, "variant pattern did not match: {from}");
+        changed
+    }
+
+    fn variant_once(source: &str, from: &str, to: &str) -> String {
+        let changed = source.replacen(from, to, 1);
+        assert_ne!(changed, source, "variant pattern did not match: {from}");
+        changed
     }
 
     fn expect_integrity_error(result: culprit_model::Result<ParsedPlan<crate::plan::MssqlPlanFacts>>, label: &str) {
@@ -264,8 +277,9 @@ mod tests {
 
         // 7. Missing preceding DECLARE statement fails closed.
         let no_declare = redact_showplan(
-            &LOCAL_SINGLE.replace(
-                r#"<StmtSimple StatementId="1" StatementText="DECLARE @Rows TABLE (value int NOT NULL)" StatementType="DECLARE TABLE"/>"#,
+            &variant(
+                LOCAL_SINGLE,
+                r#"<StmtSimple StatementId="1" StatementText="DECLARE @Rows TABLE (value int NOT NULL)" StatementType="DECLARE"/>"#,
                 "",
             ),
             grammar,
@@ -280,8 +294,9 @@ mod tests {
 
         // 8. Preceding non-DECLARE redacted statement (e.g. EXEC … or SET …) cannot corroborate DECLARE.
         let exec_preceding = redact_showplan(
-            &LOCAL_SINGLE.replace(
-                r#"StatementText="DECLARE @Rows TABLE (value int NOT NULL)" StatementType="DECLARE TABLE""#,
+            &variant(
+                LOCAL_SINGLE,
+                r#"StatementText="DECLARE @Rows TABLE (value int NOT NULL)" StatementType="DECLARE""#,
                 r#"StatementText="EXEC dbo.setup" StatementType="EXEC""#,
             ),
             grammar,
@@ -296,16 +311,17 @@ mod tests {
 
         // 9. Preceding DECLARE in a different <Batch> is outside direct statement scope and fails closed.
         let other_batch = redact_showplan(
-            &LOCAL_SINGLE.replace(
-                r#"<StmtSimple StatementId="1" StatementText="DECLARE @Rows TABLE (value int NOT NULL)" StatementType="DECLARE TABLE"/>"#,
+            &variant(
+                LOCAL_SINGLE,
+                r#"<StmtSimple StatementId="1" StatementText="DECLARE @Rows TABLE (value int NOT NULL)" StatementType="DECLARE"/>"#,
                 r#"</Statements></Batch><Batch><Statements>"#,
             ),
             grammar,
         );
-        let other_batch = other_batch.replacen(
+        let other_batch = variant_once(
+            &other_batch,
             "<Batch><Statements>",
             r#"<Batch><Statements><StmtSimple StatementId="1" StatementText="DECLARE …" StatementType="DECLARE"/>"#,
-            1,
         );
         expect_integrity_error(
             read_selected_statement(
@@ -317,7 +333,8 @@ mod tests {
 
         // 10. One preceding DECLARE cannot corroborate two distinct claimed local table variables.
         let only_one_declare = redact_showplan(
-            &LOCAL_TWO.replace(
+            &variant(
+                LOCAL_TWO,
                 r#"<StmtSimple StatementId="2" StatementText="/* comment */ DECLARE @ProbeRows TABLE (id int)" StatementType="DECLARE"/>"#,
                 "",
             ),
@@ -344,6 +361,70 @@ mod tests {
                 ),
             ),
             "tvp_conflict",
+        );
+
+        // 12. The same conflict with the exact spelling of the bound name also refuses.
+        let mut exact_tvp_params = BTreeMap::new();
+        exact_tvp_params.insert("@Rows".to_string(), vec!["value".to_string()]);
+        expect_integrity_error(
+            read_selected_statement(
+                &redacted_single,
+                stored_input(
+                    Some(ExpectedBindings::Checked(vec![(1, local)])),
+                    Some("SELECT value FROM @Rows WHERE value = ?"),
+                    Some(&exact_tvp_params),
+                ),
+            ),
+            "tvp_conflict_exact_case",
+        );
+
+        // 13. A table-valued parameter that differs only by case refuses corroboration even when its statement
+        // text is not supplied, so no statement identity check can hide the collision.
+        expect_integrity_error(
+            read_selected_statement(
+                &redacted_single,
+                stored_input(Some(ExpectedBindings::Checked(vec![(1, local)])), None, Some(&tvp_params)),
+            ),
+            "tvp_conflict_any_case_without_text",
+        );
+
+        // 14. A preceding statement without a StatementType gives no corroboration, whatever its text says.
+        let absent_type = redact_showplan(
+            &variant(
+                LOCAL_SINGLE,
+                r#"StatementText="DECLARE @Rows TABLE (value int NOT NULL)" StatementType="DECLARE"/>"#,
+                r#"StatementText="DECLARE @Rows TABLE (value int NOT NULL)"/>"#,
+            ),
+            grammar,
+        );
+        assert!(absent_type.contains(r#"StatementText="DECLARE …""#), "{absent_type}");
+        assert!(!absent_type.contains(r#"StatementType="DECLARE""#), "{absent_type}");
+        expect_integrity_error(
+            read_selected_statement(
+                &absent_type,
+                stored_input(Some(ExpectedBindings::Checked(vec![(1, local)])), None, None),
+            ),
+            "absent_statement_type",
+        );
+
+        // 15. A StatementType outside the closed engine list is redacted to "…" and gives no corroboration,
+        // whatever the redacted statement text says.
+        let unrecognised_type = redact_showplan(
+            &variant(
+                LOCAL_SINGLE,
+                r#"StatementText="DECLARE @Rows TABLE (value int NOT NULL)" StatementType="DECLARE""#,
+                r#"StatementText="DECLARE @Rows TABLE (value int NOT NULL)" StatementType="DECLARE TABLE""#,
+            ),
+            grammar,
+        );
+        assert!(unrecognised_type.contains(r#"StatementType="…""#), "{unrecognised_type}");
+        assert!(!unrecognised_type.contains("DECLARE TABLE"), "{unrecognised_type}");
+        expect_integrity_error(
+            read_selected_statement(
+                &unrecognised_type,
+                stored_input(Some(ExpectedBindings::Checked(vec![(1, local)])), None, None),
+            ),
+            "unrecognised_statement_type",
         );
     }
 }
