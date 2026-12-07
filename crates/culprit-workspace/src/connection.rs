@@ -145,6 +145,9 @@ impl Connections<'_> {
 
     /// Forget device-code sign-ins: in-memory tokens and stored refresh tokens for every tenant the saved connections use.
     /// The Azure CLI's own login is untouched (`az logout`). Returns how many stored sign-ins were removed.
+    ///
+    /// Intentionally includes saved connections whose engine is no longer admitted so the user can always sign out of
+    /// everything; `sign_out_connections` scopes each authentication provider to its own `AuthKind` and secret namespace.
     pub(crate) fn sign_out(&self) -> Result<usize> {
         self.clear_cached_providers();
         let connections = self.store.list()?.into_iter().map(|(_, stored)| stored.spec()).collect::<Vec<_>>();
