@@ -2,7 +2,10 @@ use std::collections::BTreeMap;
 
 use culprit_model::{
     Error, PlanPolicy, Result,
-    plan::{GUESSED_SELECTIVITY, ParsedPlan, PlanCodec, PlanKind, PlanNode, PortablePlan, Probe, redact_json_plan},
+    plan::{
+        GUESSED_SELECTIVITY, ParsedPlan, PlanCodec, PlanKind, PlanNode, PortablePlan, Probe,
+        redact_json_plan_for_policy,
+    },
     t,
 };
 use serde_json::Value;
@@ -22,7 +25,7 @@ impl PlanCodec for JsonCodec {
 
     fn redact_raw(&self, text: &str, policy: &'static PlanPolicy) -> Result<Option<String>> {
         require_owner(policy)?;
-        Ok(redact_json_plan(text, policy.grammar()))
+        Ok(redact_json_plan_for_policy(text, policy))
     }
 }
 

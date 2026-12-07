@@ -239,6 +239,22 @@ fn redact_parameter_context_for(context: &mut culprit_model::plan_facts::PlanPar
     );
 }
 
+/// Redact a raw native plan document using the engine's declared plan vocabulary: XML plans delegate to the owner's
+/// XML handler, JSON and text plans use Model's portable redactors under the owner's declared vocabulary and grammar.
+pub fn redact_native_for_profile(
+    raw: &str,
+    plan: &culprit_model::PlanProfile,
+    grammar: &GrammarProfile,
+    redact_xml: impl FnOnce(&str, &GrammarProfile) -> String,
+) -> String {
+    let trimmed = raw.trim_start_matches('\u{feff}').trim_start();
+    if trimmed.starts_with('<') {
+        return redact_xml(raw, grammar);
+    }
+    culprit_model::plan::redact_json_plan_for_profile(raw, plan, grammar)
+        .unwrap_or_else(|| culprit_model::plan::redact_text_plan_for_profile(raw, plan, grammar))
+}
+
 /// Redact a raw native plan document: XML plans delegate to the owner's XML handler, JSON and text plans use Model's
 /// portable redactors under the owner's grammar.
 pub fn redact_native(
@@ -377,6 +393,19 @@ mod tests {
         redact_function_to_two_parts: true,
         redact_parameter_type_schema: true,
         redact_xml_plan: false,
+        plan_operators: &["Index Scan", "Seq Scan", "Filter", "Nested Loop", "Sort"],
+        plan_text_labels: &["Filter", "Index Cond"],
+        plan_text_measures: &[],
+        plan_trailing_metric_keys: &["cost", "rows", "width", "time", "loops"],
+        plan_json_keys: &[],
+        plan_json_enums: &[],
+        plan_prop_keys: &[
+            ("Rows", culprit_model::plan::plan_redaction_codes::PROP_METRIC),
+            ("Filter", culprit_model::plan::plan_redaction_codes::PROP_EXPR),
+        ],
+        plan_prop_enums: &[],
+        plan_fact_enums: &[],
+        plan_fact_catalog_keys: &[],
     };
 
     fn test_policy() -> PlanPolicy {

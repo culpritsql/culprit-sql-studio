@@ -263,6 +263,12 @@ pub fn t(key: CatalogKey<'_>, args: &[(&str, Arg)]) -> String {
     LanguageContext::current().t(key, args)
 }
 
+/// True iff `value` equals the exact catalog text of `key` in any bundled language.
+pub fn matches_catalog_phrase(key: CatalogKey<'_>, value: &str) -> bool {
+    let key_str = catalog_key_text(key);
+    all().values().any(|lang| lang.message_by_text(key_str) == Some(value))
+}
+
 /// `key!("common.noun.time")`: a message key handed on rather than said here (to [`t`] later, by the code it is given
 /// to). It is the key itself; the macro marks it as one, so the catalogs' tests know it is used.
 #[cfg(not(culprit_browser_catalog))]

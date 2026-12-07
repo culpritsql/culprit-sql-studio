@@ -44,7 +44,11 @@ pub use native_log::*;
 pub use node_map::decode_node_map;
 pub use parse_failure::json_parse_message;
 pub use portable::*;
-pub use redact::{is_measurement, redact_json_plan, redact_text_plan};
+pub use redact::{
+    is_hex_hash, is_iso_timestamp, is_measurement, is_scanner_identifier, is_server_version, plan_redaction_codes,
+    redact_json_plan, redact_json_plan_for_policy, redact_json_plan_for_profile, redact_text_plan,
+    redact_text_plan_for_policy, redact_text_plan_for_profile, sanitize_scanner_identifier,
+};
 pub use serialization::{JsonSizeError, json_size};
 pub use view::*;
 pub use wire::{

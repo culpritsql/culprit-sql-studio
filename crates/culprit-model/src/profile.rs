@@ -123,6 +123,16 @@ pub struct PlanProfile {
     pub redact_function_to_two_parts: bool,
     pub redact_parameter_type_schema: bool,
     pub redact_xml_plan: bool,
+    pub plan_operators: &'static [&'static str],
+    pub plan_text_labels: &'static [&'static str],
+    pub plan_text_measures: &'static [(&'static str, u8)],
+    pub plan_trailing_metric_keys: &'static [&'static str],
+    pub plan_json_keys: &'static [(&'static str, u8)],
+    pub plan_json_enums: &'static [(&'static str, &'static [&'static str])],
+    pub plan_prop_keys: &'static [(&'static str, u8)],
+    pub plan_prop_enums: &'static [(&'static str, &'static [&'static str])],
+    pub plan_fact_enums: &'static [(&'static str, &'static [&'static str])],
+    pub plan_fact_catalog_keys: &'static [(&'static str, &'static [CatalogKey<'static>])],
 }
 
 /// Advice an owner can give for a leading wildcard on a filtered column.
