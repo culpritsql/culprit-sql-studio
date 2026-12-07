@@ -2547,7 +2547,7 @@ mod tests {
         static TWO_PART_DB: GrammarProfile = test_grammar(true, &["main", "temp"]);
         static TWO_PART_SCHEMA: GrammarProfile = test_grammar(false, &[]);
 
-        // Builtin two-part qualifiers survive on 1-part-keep grammars; non-builtins strip to leaf.
+        // Builtin two-part qualifiers survive unprefixed on 1-part-keep grammars; non-builtins collapse to `….leaf`.
         assert_eq!(
             crate::plan::sanitize_deadlock_identifier("main.orders", &TWO_PART_DB, 1).as_deref(),
             Some("main.orders")
@@ -2562,36 +2562,54 @@ mod tests {
         );
         assert_eq!(
             crate::plan::sanitize_deadlock_identifier("canary_db.orders", &TWO_PART_DB, 1).as_deref(),
-            Some("orders")
+            Some("….orders")
         );
-        // 3+ parts strip every non-leaf part even when the middle part matches a builtin name.
+        assert_eq!(
+            crate::plan::sanitize_deadlock_identifier("….orders", &TWO_PART_DB, 1).as_deref(),
+            Some("….orders")
+        );
+        // 3+ parts and pre-prefixed chains collapse every non-leaf part behind one `….`, even for builtin names.
         assert_eq!(
             crate::plan::sanitize_deadlock_identifier("def.main.orders", &TWO_PART_DB, 1).as_deref(),
-            Some("orders")
+            Some("….orders")
+        );
+        assert_eq!(
+            crate::plan::sanitize_deadlock_identifier("….main.orders", &TWO_PART_DB, 1).as_deref(),
+            Some("….orders")
         );
         assert_eq!(
             crate::plan::sanitize_deadlock_identifier("srv.def.canary_db.orders", &TWO_PART_DB, 1).as_deref(),
-            Some("orders")
+            Some("….orders")
         );
 
-        // 2-part-schema grammars keep up to 2 parts and strip server/database prefixes.
+        // 2-part-schema grammars keep up to 2 parts unprefixed and collapse leading server/database parts to one `….`.
         assert_eq!(
             crate::plan::sanitize_deadlock_identifier("dbo.orders", &TWO_PART_SCHEMA, 2).as_deref(),
             Some("dbo.orders")
         );
         assert_eq!(
             crate::plan::sanitize_deadlock_identifier("canary_db.dbo.orders", &TWO_PART_SCHEMA, 2).as_deref(),
-            Some("dbo.orders")
+            Some("….dbo.orders")
+        );
+        assert_eq!(
+            crate::plan::sanitize_deadlock_identifier("….dbo.orders", &TWO_PART_SCHEMA, 2).as_deref(),
+            Some("….dbo.orders")
         );
         assert_eq!(
             crate::plan::sanitize_deadlock_identifier("srv.canary_db.dbo.orders", &TWO_PART_SCHEMA, 2)
                 .as_deref(),
-            Some("dbo.orders")
+            Some("….dbo.orders")
+        );
+        assert_eq!(
+            crate::plan::sanitize_deadlock_identifier("….canary_db.dbo.orders", &TWO_PART_SCHEMA, 2).as_deref(),
+            Some("….dbo.orders")
         );
 
-        // Malformed, empty-component, path-like, BiDi/control, and multi-token names are withheld.
+        // Malformed, empty-component, double-prefixed, path-like, BiDi/control/line-sep, and multi-token names are withheld.
         for bad in [
             "",
+            "….",
+            "….….orders",
             "canary_db..orders",
             "canary_db.",
             ".orders",
@@ -2600,6 +2618,8 @@ mod tests {
             "canary_db\\orders",
             "canary_db\0.orders",
             "canary_db\u{202E}.orders",
+            "canary_db\u{2028}.orders",
+            "canary_db\u{2029}.orders",
             "a.b.c.d.e",
             "orders; DROP TABLE x",
         ] {

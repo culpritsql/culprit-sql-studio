@@ -19,6 +19,23 @@ const MAX_WAIT_DELTAS_PER_INTERVAL: usize = 32;
 
 pub(in crate::warehouse_projection::replay) type OperationalWindows = BTreeMap<String, QualifiedWindowProjection>;
 
+pub(in crate::warehouse_projection::replay) fn project_deadlock_event(
+    source_name: &str,
+    event: &crate::telemetry::DeadlockEvent,
+    owner: culprit_model::Engine,
+) -> Deadlock {
+    let mut deadlock = Deadlock::new(
+        source_name,
+        Some(event.at.clone()),
+        event.processes.clone(),
+        event.resources.clone(),
+    );
+    deadlock.pattern = event.pattern;
+    crate::deadlock::classify_in(owner.spec(), &mut deadlock);
+    crate::deadlock::redact_in(&mut deadlock, owner.spec());
+    deadlock
+}
+
 pub(in crate::warehouse_projection::replay) fn qualify_operational_windows(
     captures: &[&EvidenceCapture],
     check_cancelled: &dyn Fn() -> Result<()>,
@@ -180,15 +197,7 @@ pub(in crate::warehouse_projection::replay) fn project(
         if source.observation.collection() == TelemetryCollection::DeadlockHistory {
             for record in capture.records() {
                 if let TelemetryRecord::Deadlock(event) = &record.row().record {
-                    let mut deadlock = Deadlock::new(
-                        &source.source,
-                        Some(event.at.clone()),
-                        event.processes.clone(),
-                        event.resources.clone(),
-                    );
-                    deadlock.pattern = event.pattern;
-                    crate::deadlock::classify_in(owner.spec(), &mut deadlock);
-                    crate::deadlock::redact_in(&mut deadlock, owner.spec());
+                    let deadlock = project_deadlock_event(&source.source, event, owner);
                     if seen_deadlocks.insert(deadlock.id.clone()) {
                         telemetry.deadlocks.push(deadlock);
                     }

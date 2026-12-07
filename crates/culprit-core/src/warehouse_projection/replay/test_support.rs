@@ -38,6 +38,14 @@ impl EvidenceService {
         telemetry::project(captures, qualified, roster, &BuiltinWarehouseProjection, &|| Ok(()))
     }
 
+    pub fn project_deadlock_for_test(
+        source_name: &str,
+        event: &crate::telemetry::DeadlockEvent,
+        owner: culprit_model::Engine,
+    ) -> crate::Deadlock {
+        incidents::window::telemetry::project_deadlock_event(source_name, event, owner)
+    }
+
     pub async fn first_preflight_clock_for_test(
         &self,
         request: &WarehouseWindowQuery,

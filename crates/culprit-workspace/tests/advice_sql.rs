@@ -291,6 +291,17 @@ fn granted_dialect_and_deadlock_sql_pins_across_all_six_engines() {
         .iter()
         .find(|f| f.kind == Some(culprit_model::plan::DeadlockFixKind::ReadCommittedSnapshot))
         .expect("mssql key-lookup deadlock offers RCSI fix");
+    let expected_rcsi_granted = format!(
+        "{}[shop]{}",
+        culprit_mssql_portable::advice_fragments::ALTER_DATABASE.as_str(),
+        culprit_mssql_portable::advice_fragments::SET_RCSI_WITH_ROLLBACK.as_str(),
+    );
+    let expected_rcsi_redacted = format!(
+        "{}{}{}",
+        culprit_mssql_portable::advice_fragments::ALTER_DATABASE.as_str(),
+        culprit_model::SensitiveKind::DatabaseName.sql_placeholder(),
+        culprit_mssql_portable::advice_fragments::SET_RCSI_WITH_ROLLBACK.as_str(),
+    );
     assert_eq!(
         rcsi_fix
             .sql
@@ -303,7 +314,7 @@ fn granted_dialect_and_deadlock_sql_pins_across_all_six_engines() {
             )
             .unwrap())
             .as_deref(),
-        Some("ALTER DATABASE [shop] SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE;")
+        Some(expected_rcsi_granted.as_str())
     );
     assert_eq!(
         rcsi_fix
@@ -317,7 +328,7 @@ fn granted_dialect_and_deadlock_sql_pins_across_all_six_engines() {
             )
             .unwrap())
             .as_deref(),
-        Some("ALTER DATABASE [database] SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE;")
+        Some(expected_rcsi_redacted.as_str())
     );
 }
 
@@ -1395,17 +1406,20 @@ fn deadlock_redaction_strips_database_qualifiers_from_objects_procedures_and_pro
     );
     culprit_model::deadlock::classify_in(mysql.spec(), &mut mysql_dl);
     culprit_model::deadlock::redact_in(&mut mysql_dl, mysql.spec());
-    assert_eq!(mysql_dl.resources[0].object.as_deref(), Some("orders"));
-    assert_eq!(mysql_dl.resources[1].object.as_deref(), Some("customers"));
-    assert_eq!(mysql_dl.processes[0].procedure.as_deref(), Some("sp_checkout"));
-    assert_eq!(mysql_dl.processes[1].procedure.as_deref(), Some("`sp_billing`"));
-    assert_eq!(mysql_dl.objects, vec!["customers", "orders"]);
+    assert_eq!(mysql_dl.resources[0].object.as_deref(), Some("….orders"));
+    assert_eq!(mysql_dl.resources[1].object.as_deref(), Some("….customers"));
+    assert_eq!(mysql_dl.processes[0].procedure.as_deref(), Some("….sp_checkout"));
+    assert_eq!(mysql_dl.processes[1].procedure.as_deref(), Some("….`sp_billing`"));
+    assert_eq!(mysql_dl.objects, vec!["….customers", "….orders"]);
+    let mysql_once = mysql_dl.clone();
+    culprit_model::deadlock::redact_in(&mut mysql_dl, mysql.spec());
+    assert_eq!(mysql_dl, mysql_once, "MySQL redacted deadlock must be idempotent on pass 2");
     let mysql_wire = serde_json::to_string(&mysql_dl).unwrap();
     assert!(!mysql_wire.contains("canary_mysql_db"), "MySQL redacted deadlock leaked db canary: {mysql_wire}");
     assert!(!mysql_wire.contains("CANARY_MYSQL_VAL"), "MySQL redacted deadlock leaked value canary: {mysql_wire}");
-    assert!(mysql_dl.headline.contains("orders") && mysql_dl.headline.contains("customers"));
-    assert!(mysql_dl.explanation.contains("orders") && mysql_dl.explanation.contains("customers"));
-    assert!(mysql_dl.fixes.iter().any(|f| f.detail.contains("orders") && f.detail.contains("customers")));
+    assert!(mysql_dl.headline.contains("….orders") && mysql_dl.headline.contains("….customers"));
+    assert!(mysql_dl.explanation.contains("….orders") && mysql_dl.explanation.contains("….customers"));
+    assert!(mysql_dl.fixes.iter().any(|f| f.detail.contains("….orders") && f.detail.contains("….customers")));
 
     // 2. MSSQL 3-part and 4-part names must strip database/server qualifiers down to schema.table / schema.proc.
     let mut mssql_dl = Deadlock::new(
@@ -1452,15 +1466,77 @@ fn deadlock_redaction_strips_database_qualifiers_from_objects_procedures_and_pro
     );
     culprit_model::deadlock::classify_in(mssql.spec(), &mut mssql_dl);
     culprit_model::deadlock::redact_in(&mut mssql_dl, mssql.spec());
-    assert_eq!(mssql_dl.resources[0].object.as_deref(), Some("dbo.orders"));
-    assert_eq!(mssql_dl.resources[1].object.as_deref(), Some("dbo.customers"));
-    assert_eq!(mssql_dl.processes[0].procedure.as_deref(), Some("dbo.sp_secret"));
-    assert_eq!(mssql_dl.processes[1].procedure.as_deref(), Some("[dbo].[sp_other]"));
-    assert_eq!(mssql_dl.objects, vec!["dbo.customers", "dbo.orders"]);
+    assert_eq!(mssql_dl.resources[0].object.as_deref(), Some("….dbo.orders"));
+    assert_eq!(mssql_dl.resources[1].object.as_deref(), Some("….dbo.customers"));
+    assert_eq!(mssql_dl.processes[0].procedure.as_deref(), Some("….dbo.sp_secret"));
+    assert_eq!(mssql_dl.processes[1].procedure.as_deref(), Some("….[dbo].[sp_other]"));
+    assert_eq!(mssql_dl.objects, vec!["….dbo.customers", "….dbo.orders"]);
+    let mssql_once = mssql_dl.clone();
+    culprit_model::deadlock::redact_in(&mut mssql_dl, mssql.spec());
+    assert_eq!(mssql_dl, mssql_once, "MSSQL redacted deadlock must be idempotent on pass 2");
     let mssql_wire = serde_json::to_string(&mssql_dl).unwrap();
     assert!(!mssql_wire.contains("canary_mssql_db"), "MSSQL redacted deadlock leaked db canary: {mssql_wire}");
     assert!(!mssql_wire.contains("srv_canary"), "MSSQL redacted deadlock leaked server canary: {mssql_wire}");
     assert!(!mssql_wire.contains("CANARY_MS_VAL"), "MSSQL redacted deadlock leaked value canary: {mssql_wire}");
+
+    // 2b. PostgreSQL 3-part object/procedure/database stripping and pass-2 idempotence (R47a-M4).
+    let mut pg_dl = Deadlock::new(
+        "postgres log",
+        Some("2026-10-25T03:30:00Z".into()),
+        vec![
+            DeadlockProcess {
+                id: "p1".into(),
+                session: Some("539".into()),
+                victim: true,
+                statement: Some("UPDATE canary_pg_db.public.orders SET status = 'CANARY_PG_VAL' WHERE id = 1".into()),
+                procedure: Some("canary_pg_db.public.fn_checkout".into()),
+                database: Some("canary_pg_db".into()),
+                ..Default::default()
+            },
+            DeadlockProcess {
+                id: "p2".into(),
+                session: Some("545".into()),
+                victim: false,
+                statement: Some("UPDATE canary_pg_db.public.customers SET note = 'CANARY_PG_VAL2' WHERE id = 2".into()),
+                procedure: Some("\"canary_pg_db\".\"public\".\"fn_billing\"".into()),
+                database: Some("canary_pg_db".into()),
+                ..Default::default()
+            },
+        ],
+        vec![
+            DeadlockResource {
+                id: "r1".into(),
+                kind: "tuple".into(),
+                object: Some("canary_pg_db.public.orders".into()),
+                index: Some("canary_pg_db.public.ix_orders_status".into()),
+                holders: vec![LockHolder { process: "p1".into(), mode: Some("X".into()) }],
+                waiters: vec![LockHolder { process: "p2".into(), mode: Some("X".into()) }],
+            },
+            DeadlockResource {
+                id: "r2".into(),
+                kind: "tuple".into(),
+                object: Some("canary_pg_db.public.customers".into()),
+                index: None,
+                holders: vec![LockHolder { process: "p2".into(), mode: Some("X".into()) }],
+                waiters: vec![LockHolder { process: "p1".into(), mode: Some("X".into()) }],
+            },
+        ],
+    );
+    culprit_model::deadlock::classify_in(pg.spec(), &mut pg_dl);
+    culprit_model::deadlock::redact_in(&mut pg_dl, pg.spec());
+    assert_eq!(pg_dl.resources[0].object.as_deref(), Some("….public.orders"));
+    assert_eq!(pg_dl.resources[0].index.as_deref(), Some("….ix_orders_status"));
+    assert_eq!(pg_dl.resources[1].object.as_deref(), Some("….public.customers"));
+    assert_eq!(pg_dl.processes[0].procedure.as_deref(), Some("….public.fn_checkout"));
+    assert_eq!(pg_dl.processes[1].procedure.as_deref(), Some("….\"public\".\"fn_billing\""));
+    assert!(pg_dl.processes.iter().all(|p| p.database.is_none()));
+    assert_eq!(pg_dl.objects, vec!["….public.customers", "….public.orders"]);
+    let pg_once = pg_dl.clone();
+    culprit_model::deadlock::redact_in(&mut pg_dl, pg.spec());
+    assert_eq!(pg_dl, pg_once, "Postgres redacted deadlock must be idempotent on pass 2");
+    let pg_wire = serde_json::to_string(&pg_dl).unwrap();
+    assert!(!pg_wire.contains("canary_pg_db"), "Postgres redacted deadlock leaked db canary: {pg_wire}");
+    assert!(!pg_wire.contains("CANARY_PG_VAL"), "Postgres redacted deadlock leaked value canary: {pg_wire}");
 
     // 3. Malformed / empty-component / multi-token identifiers must be withheld completely.
     let mut bad_dl = Deadlock::new(
@@ -1520,14 +1596,14 @@ fn deadlock_redaction_strips_database_qualifiers_from_objects_procedures_and_pro
                 id: "p1".into(),
                 session: Some("539".into()),
                 victim: true,
-                statement: Some("UPDATE customers SET name = 'CANARY_STORY_SECRET_A' WHERE id = 42".into()),
+                statement: Some("UPDATE canary_story_db.public.customers SET name = 'CANARY_STORY_SECRET_A' WHERE id = 42".into()),
                 ..Default::default()
             },
             DeadlockProcess {
                 id: "p2".into(),
                 session: Some("545".into()),
                 victim: false,
-                statement: Some("UPDATE orders SET note = 'CANARY_STORY_SECRET_B' WHERE id = 99".into()),
+                statement: Some("UPDATE canary_story_db.public.orders SET note = 'CANARY_STORY_SECRET_B' WHERE id = 99".into()),
                 ..Default::default()
             },
         ],
@@ -1553,11 +1629,15 @@ fn deadlock_redaction_strips_database_qualifiers_from_objects_procedures_and_pro
     culprit_model::deadlock::classify_in(pg.spec(), &mut story_dl);
     assert!(story_dl.explanation.contains("CANARY_STORY_SECRET_A"));
     culprit_model::deadlock::redact_in(&mut story_dl, pg.spec());
+    let story_once = story_dl.clone();
+    culprit_model::deadlock::redact_in(&mut story_dl, pg.spec());
+    assert_eq!(story_dl, story_once, "who_ran_what story redaction must be idempotent on pass 2");
     let story_wire = serde_json::to_string(&story_dl).unwrap();
     assert!(!story_wire.contains("CANARY_STORY_SECRET_A"), "story leaked A: {story_wire}");
     assert!(!story_wire.contains("CANARY_STORY_SECRET_B"), "story leaked B: {story_wire}");
+    assert!(!story_wire.contains("canary_story_db"), "story leaked db qualifier: {story_wire}");
 
-    // 5. Retained DeadlockEvent::redact_for_grammar must strip qualifiers from resources[].object and processes[].procedure.
+    // 5. Retained DeadlockEvent redaction must collapse qualifiers to `….` across MSSQL and MySQL (R47a-M4).
     let mut event = culprit_protocol::DeadlockEvent {
         position: culprit_model::plan::digest(b"pos-h2"),
         file_id: culprit_model::plan::digest(b"file-h2"),
@@ -1582,11 +1662,48 @@ fn deadlock_redaction_strips_database_qualifiers_from_objects_procedures_and_pro
         pattern: DeadlockPattern::Cycle,
     };
     event.redact_for_grammar(mssql.grammar());
-    assert_eq!(event.resources[0].object.as_deref(), Some("dbo.orders"));
-    assert_eq!(event.processes[0].procedure.as_deref(), Some("dbo.sp_ev"));
+    assert_eq!(event.resources[0].object.as_deref(), Some("….dbo.orders"));
+    assert_eq!(event.processes[0].procedure.as_deref(), Some("….dbo.sp_ev"));
     assert!(event.processes[0].database.is_none());
+    let event_once = event.clone();
+    event.redact_for_grammar(mssql.grammar());
+    assert_eq!(event, event_once, "MSSQL DeadlockEvent redaction must be idempotent on pass 2");
     let event_wire = serde_json::to_string(&event).unwrap();
     assert!(!event_wire.contains("canary_ev_db"), "DeadlockEvent leaked db canary: {event_wire}");
+
+    let mut mysql_event = culprit_protocol::DeadlockEvent {
+        position: culprit_model::plan::digest(b"pos-mysql-h2"),
+        file_id: culprit_model::plan::digest(b"file-mysql-h2"),
+        file_offset: "1".into(),
+        graph_ordinal: 0,
+        at: "2026-10-25T03:30:00Z".into(),
+        processes: vec![DeadlockProcess {
+            id: "1".into(),
+            statement: Some("UPDATE orders SET note = 'CANARY_MYSQL_EV_VAL'".into()),
+            procedure: Some("canary_mysql_ev_db.sp_ev".into()),
+            database: Some("canary_mysql_ev_db".into()),
+            ..Default::default()
+        }],
+        resources: vec![DeadlockResource {
+            id: "r1".into(),
+            kind: "RECORD".into(),
+            object: Some("canary_mysql_ev_db.orders".into()),
+            index: Some("PRIMARY".into()),
+            holders: vec![],
+            waiters: vec![],
+        }],
+        pattern: DeadlockPattern::Cycle,
+    };
+    mysql_event.redact_in(mysql.spec());
+    assert_eq!(mysql_event.resources[0].object.as_deref(), Some("….orders"));
+    assert_eq!(mysql_event.processes[0].procedure.as_deref(), Some("….sp_ev"));
+    assert!(mysql_event.processes[0].database.is_none());
+    let mysql_event_once = mysql_event.clone();
+    mysql_event.redact_in(mysql.spec());
+    assert_eq!(mysql_event, mysql_event_once, "MySQL DeadlockEvent redaction must be idempotent on pass 2");
+    let mysql_event_wire = serde_json::to_string(&mysql_event).unwrap();
+    assert!(!mysql_event_wire.contains("canary_mysql_ev_db"), "MySQL DeadlockEvent leaked db canary: {mysql_event_wire}");
+    assert!(!mysql_event_wire.contains("CANARY_MYSQL_EV_VAL"), "MySQL DeadlockEvent leaked val canary: {mysql_event_wire}");
 }
 
 #[test]
@@ -1901,25 +2018,148 @@ fn deadlock_redaction_does_not_classify_and_is_idempotent_across_every_fix_kind(
     assert!(unclassified.explanation.is_empty(), "redact_in must not classify an unclassified deadlock");
     assert!(unclassified.fixes.is_empty(), "redact_in must not synthesize fixes on redaction");
     assert!(unclassified.processes[0].database.is_none());
-    assert_eq!(unclassified.processes[0].procedure.as_deref(), Some("dbo.sp_raw"));
-    assert_eq!(unclassified.resources[0].object.as_deref(), Some("dbo.orders"));
+    assert_eq!(unclassified.processes[0].procedure.as_deref(), Some("….dbo.sp_raw"));
+    assert_eq!(unclassified.resources[0].object.as_deref(), Some("….dbo.orders"));
 }
 
 #[test]
 fn warehouse_deadlock_replay_routes_projected_deadlocks_through_redaction() {
-    let source = std::fs::read_to_string(format!(
-        "{}/../culprit-core/src/warehouse_projection/replay/incidents/window/telemetry.rs",
-        env!("CARGO_MANIFEST_DIR")
-    ))
-    .expect("read warehouse window telemetry replay");
-    let block_start = source
-        .find("TelemetryCollection::DeadlockHistory")
-        .expect("DeadlockHistory projection block in telemetry.rs");
-    let block = &source[block_start..source.len().min(block_start + 900)];
-    assert!(
-        block.contains("deadlock::classify_in") && block.contains("deadlock::redact_in"),
-        "warehouse deadlock replay must classify once at ingress and redact before storing: {block}"
+    use culprit_core::{
+        WindowTelemetry,
+        deadlock::{DeadlockFixKind, DeadlockPattern, DeadlockProcess, DeadlockResource, LockHolder},
+        engine_ids::{MSSQL, MYSQL},
+    };
+    use culprit_model::AdviceDisclosure;
+    use culprit_workspace::evidence::EvidenceService;
+
+    let roster = culprit_portable_roster::builtin_roster();
+    let mssql = roster.require(&MSSQL).unwrap();
+    let mysql = roster.require(&MYSQL).unwrap();
+    let expected_rcsi = format!(
+        "{}{}{}",
+        culprit_mssql_portable::advice_fragments::ALTER_DATABASE.as_str(),
+        culprit_model::SensitiveKind::DatabaseName.sql_placeholder(),
+        culprit_mssql_portable::advice_fragments::SET_RCSI_WITH_ROLLBACK.as_str(),
     );
+
+    // 1. MSSQL key-lookup canary DeadlockEvent projected through warehouse window telemetry replay.
+    let mssql_event = culprit_protocol::DeadlockEvent {
+        position: culprit_model::plan::digest(b"replay-mssql-pos"),
+        file_id: culprit_model::plan::digest(b"replay-mssql-file"),
+        file_offset: "42".into(),
+        graph_ordinal: 0,
+        at: "2026-10-25T03:30:00Z".into(),
+        processes: vec![
+            DeadlockProcess {
+                id: "p1".into(),
+                session: Some("61".into()),
+                victim: true,
+                statement: Some("SELECT id FROM dbo.orders WHERE note = N'CANARY_REPLAY_VAL'".into()),
+                procedure: Some("canary_replay_db.dbo.sp_replay".into()),
+                login: Some("canary_replay_login".into()),
+                database: Some("canary_replay_db".into()),
+                ..Default::default()
+            },
+            DeadlockProcess {
+                id: "p2".into(),
+                session: Some("64".into()),
+                victim: false,
+                database: Some("canary_replay_db".into()),
+                ..Default::default()
+            },
+        ],
+        resources: vec![
+            DeadlockResource {
+                id: "r1".into(),
+                kind: "keylock".into(),
+                object: Some("canary_replay_db.dbo.orders".into()),
+                index: Some("ix_orders_status".into()),
+                holders: vec![LockHolder { process: "p1".into(), mode: Some("S".into()) }],
+                waiters: vec![LockHolder { process: "p2".into(), mode: Some("X".into()) }],
+            },
+            DeadlockResource {
+                id: "r2".into(),
+                kind: "keylock".into(),
+                object: Some("canary_replay_db.dbo.orders".into()),
+                index: Some("PK_orders".into()),
+                holders: vec![LockHolder { process: "p2".into(), mode: Some("X".into()) }],
+                waiters: vec![LockHolder { process: "p1".into(), mode: Some("S".into()) }],
+            },
+        ],
+        pattern: DeadlockPattern::KeyLookup,
+    };
+    let projected = EvidenceService::project_deadlock_for_test("system_health", &mssql_event, mssql);
+    assert_eq!(projected.advice_engine(), Some(&MSSQL));
+    assert!(projected.processes.iter().all(|p| p.database.is_none() && p.login.is_none()));
+    assert_eq!(projected.resources[0].object.as_deref(), Some("….dbo.orders"));
+    assert_eq!(projected.processes[0].procedure.as_deref(), Some("….dbo.sp_replay"));
+    assert_eq!(projected.objects, vec!["….dbo.orders"]);
+    let rcsi = projected
+        .fixes
+        .iter()
+        .find(|f| f.kind == Some(DeadlockFixKind::ReadCommittedSnapshot))
+        .expect("replayed MSSQL deadlock retains RCSI fix");
+    assert_eq!(
+        rcsi.sql
+            .as_ref()
+            .unwrap()
+            .render(AdviceDisclosure::Granted, mssql.dialect(), mssql.grammar())
+            .unwrap(),
+        expected_rcsi
+    );
+    let telemetry = WindowTelemetry { deadlocks: vec![projected.clone()], ..Default::default() };
+    let presented = culprit_model::present_json_for_owners(&telemetry, &roster, AdviceDisclosure::Redacted).unwrap();
+    let presented_json = serde_json::to_string(&presented).unwrap();
+    for canary in ["canary_replay_db", "CANARY_REPLAY_VAL", "canary_replay_login"] {
+        assert!(!presented_json.contains(canary), "warehouse replay leaked `{canary}`: {presented_json}");
+    }
+    assert!(presented_json.contains(&expected_rcsi), "warehouse replay lost RCSI SQL: {presented_json}");
+    assert!(presented_json.contains("….dbo.orders"), "warehouse replay lost placeholder table: {presented_json}");
+
+    // 2. MySQL 2-part canary DeadlockEvent projected through warehouse window telemetry replay.
+    let mysql_event = culprit_protocol::DeadlockEvent {
+        position: culprit_model::plan::digest(b"replay-mysql-pos"),
+        file_id: culprit_model::plan::digest(b"replay-mysql-file"),
+        file_offset: "10".into(),
+        graph_ordinal: 0,
+        at: "2026-10-25T03:30:00Z".into(),
+        processes: vec![
+            DeadlockProcess {
+                id: "1".into(),
+                session: Some("101".into()),
+                victim: true,
+                statement: Some("UPDATE orders SET note = 'CANARY_MYSQL_REPLAY_VAL'".into()),
+                procedure: Some("canary_mysql_replay_db.sp_replay".into()),
+                database: Some("canary_mysql_replay_db".into()),
+                ..Default::default()
+            },
+            DeadlockProcess {
+                id: "2".into(),
+                session: Some("102".into()),
+                victim: false,
+                database: Some("canary_mysql_replay_db".into()),
+                ..Default::default()
+            },
+        ],
+        resources: vec![DeadlockResource {
+            id: "r1".into(),
+            kind: "RECORD".into(),
+            object: Some("canary_mysql_replay_db.orders".into()),
+            index: Some("PRIMARY".into()),
+            holders: vec![LockHolder { process: "1".into(), mode: Some("X".into()) }],
+            waiters: vec![LockHolder { process: "2".into(), mode: Some("X".into()) }],
+        }],
+        pattern: DeadlockPattern::Cycle,
+    };
+    let mysql_projected = EvidenceService::project_deadlock_for_test("InnoDB status", &mysql_event, mysql);
+    assert_eq!(mysql_projected.advice_engine(), Some(&MYSQL));
+    assert_eq!(mysql_projected.resources[0].object.as_deref(), Some("….orders"));
+    assert_eq!(mysql_projected.processes[0].procedure.as_deref(), Some("….sp_replay"));
+    assert_eq!(mysql_projected.objects, vec!["….orders"]);
+    assert!(mysql_projected.processes.iter().all(|p| p.database.is_none()));
+    let mysql_wire = serde_json::to_string(&mysql_projected).unwrap();
+    assert!(!mysql_wire.contains("canary_mysql_replay_db"), "MySQL replay leaked db: {mysql_wire}");
+    assert!(!mysql_wire.contains("CANARY_MYSQL_REPLAY_VAL"), "MySQL replay leaked val: {mysql_wire}");
 }
 
 #[test]

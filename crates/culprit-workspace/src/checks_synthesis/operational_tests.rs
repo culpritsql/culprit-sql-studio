@@ -938,5 +938,39 @@ fn retained_deadlock_synthesis_classifies_once_and_strips_database_qualifiers() 
         finding_gold.findings.iter().find(|row| row.finding.check == "deadlocks").expect("deadlocks finding");
     let json = serde_json::to_string(&deadlock_finding).unwrap();
     assert!(!json.contains(canary_db), "retained deadlock finding leaked db canary: {json}");
-    assert!(json.contains("dbo.Orders"), "retained deadlock finding must retain schema.table: {json}");
+    assert!(json.contains("….dbo.Orders"), "retained deadlock finding must retain placeholder schema.table: {json}");
+
+    // Exercise the incident explanation path (`explanations.rs:527`) on the same canary deadlock capture (R47a-M3).
+    let expected_rcsi = format!(
+        "{}{}{}",
+        culprit_mssql_portable::advice_fragments::ALTER_DATABASE.as_str(),
+        culprit_model::SensitiveKind::DatabaseName.sql_placeholder(),
+        culprit_mssql_portable::advice_fragments::SET_RCSI_WITH_ROLLBACK.as_str(),
+    );
+    let incident_explanation = culprit_core::retained_synthesis::checks_synthesis::explanations::original_observation_in(
+        &db_basis,
+        0,
+        &culprit_portable_roster::builtin_roster(),
+    )
+    .unwrap();
+    let victim_summary = incident_explanation.victim_summary.as_deref().unwrap_or("");
+    assert!(victim_summary.contains("….dbo.Orders"), "incident explanation lost placeholder table: {victim_summary}");
+    assert!(!victim_summary.contains(canary_db), "incident explanation victim_summary leaked db: {victim_summary}");
+    let action = incident_explanation.action.as_deref().unwrap_or("");
+    assert!(action.contains(&expected_rcsi), "incident explanation lost RCSI SQL ({expected_rcsi}): {action}");
+    assert!(!action.contains(canary_db), "incident explanation action leaked db: {action}");
+    let mechanism = incident_explanation.mechanism.as_deref().unwrap_or("");
+    assert!(!mechanism.contains(canary_db), "incident explanation mechanism leaked db: {mechanism}");
+    let verify = incident_explanation.verify.as_deref().unwrap_or("");
+    assert!(!verify.contains(canary_db), "incident explanation verify leaked db: {verify}");
+    for limitation in &incident_explanation.limitations {
+        assert!(!limitation.contains(canary_db), "incident explanation limitation leaked db: {limitation}");
+    }
+    let queries_json = serde_json::to_string(&(
+        &incident_explanation.affected,
+        &incident_explanation.candidates,
+        &incident_explanation.culprits,
+    ))
+    .unwrap();
+    assert!(!queries_json.contains(canary_db), "incident explanation queries leaked db: {queries_json}");
 }
