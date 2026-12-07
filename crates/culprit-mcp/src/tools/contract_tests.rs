@@ -232,7 +232,7 @@ fn add_shop(server: &CulpritMcp) {
             name: "shop".into(),
             input: "Server=localhost;Database=shop".into(),
             engine: Some(culprit_core::engine_ids::MSSQL),
-            auth: Some(culprit_core::AuthKind::NONE),
+            auth: Some(culprit_core::AuthKind::PASSWORD),
             ..Default::default()
         })
         .unwrap();
@@ -998,7 +998,7 @@ async fn progress_never_reopens_a_replacement_after_grant_selection() {
     replacement.id = "replacement".into();
     replacement.engine = culprit_core::engine_ids::MSSQL;
     replacement.host = "replacement.invalid".into();
-    replacement.auth = AuthKind::NONE;
+    replacement.auth = AuthKind::PASSWORD;
     replacement.agent = Some(AgentAccess::Off);
 
     let mut outcomes = Vec::new();
@@ -1096,7 +1096,7 @@ async fn oversized_list_connections_is_refused_at_the_call_entry_point() {
             name: "shop".into(),
             input: format!("Server=localhost;Database={}", "x".repeat(response::MAX_OUTPUT_BYTES)).into(),
             engine: Some(culprit_core::engine_ids::MSSQL),
-            auth: Some(culprit_core::AuthKind::NONE),
+            auth: Some(culprit_core::AuthKind::PASSWORD),
             ..Default::default()
         })
         .unwrap();
@@ -1896,7 +1896,7 @@ async fn list_connections_publishes_all_rows_from_one_final_grant_snapshot() {
                         name: "shop".into(),
                         input: "Server=replacement.invalid;Database=shop".into(),
                         engine: Some(culprit_core::engine_ids::MSSQL),
-                        auth: Some(AuthKind::NONE),
+                        auth: Some(AuthKind::PASSWORD),
                         ..Default::default()
                     })
                     .unwrap();

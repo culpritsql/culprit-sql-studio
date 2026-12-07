@@ -122,7 +122,7 @@ fn provisioned_workspace(dir: &std::path::Path, store: Arc<Memory>, snapshot: Sn
         ws.add_connection(NewConnection {
             name: "shop".into(),
             input: "mssql://reader@private-db-host.canary.invalid:14333/culprit_demo".into(),
-            auth: Some(AuthKind::NONE),
+            auth: Some(AuthKind::PASSWORD),
             ..Default::default()
         })
         .unwrap();
@@ -259,7 +259,7 @@ async fn missing_or_deleted_workspace_key_refuses_scan_and_digest_without_fallba
         .add_connection(NewConnection {
             name: "shop".into(),
             input: "mssql://reader@private-db-host.canary.invalid:14333/culprit_demo".into(),
-            auth: Some(AuthKind::NONE),
+            auth: Some(AuthKind::PASSWORD),
             ..Default::default()
         })
         .unwrap();

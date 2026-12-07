@@ -121,11 +121,14 @@ pub(crate) static CONNECTION: ConnectionProfile = ConnectionProfile {
     server_read_statements: &["SELECT"],
     #[cfg(feature = "native-profile")]
     authentication: Some(&culprit_model::profile::ConnectionAuthentication {
+        password_supported: true,
+        none_supported: true,
         aws_iam_token_supported: true,
         aws_iam_token_refusal: None,
         aws_iam_connection_refusal: None,
         entra_resource: Some("https://ossrdbms-aad.database.windows.net"),
         entra_username_from_token: true,
+        custom_auth_kinds: &[],
     }),
     #[cfg(not(feature = "native-profile"))]
     authentication: None,

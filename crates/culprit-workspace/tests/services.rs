@@ -265,7 +265,7 @@ fn add(ws: &Workspace, name: &str, password: Option<&str>) {
         name: name.into(),
         input: "mssql://reader@service.invalid:1433/shop".into(),
         environment: Environment::Production,
-        auth: Some(if password.is_some() { AuthKind::PASSWORD } else { AuthKind::NONE }),
+        auth: Some(AuthKind::PASSWORD),
         password: password.map(Into::into),
         ..Default::default()
     })

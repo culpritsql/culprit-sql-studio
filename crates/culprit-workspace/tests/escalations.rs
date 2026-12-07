@@ -122,7 +122,7 @@ async fn each_scan_compares_escalations_with_the_scan_before() {
     ws.add_connection(NewConnection {
         name: "shop".into(),
         input: "mssql://reader@replay.invalid:1433/culprit_demo".into(),
-        auth: Some(AuthKind::NONE),
+        auth: Some(AuthKind::PASSWORD),
         ..Default::default()
     })
     .expect("save connection");

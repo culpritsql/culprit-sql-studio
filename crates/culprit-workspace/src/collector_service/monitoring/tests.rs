@@ -186,7 +186,8 @@ fn setup(
         .unwrap();
     let workspace = runtime.workspace(&config.workspace);
     let mut stored = workspace.store.get("fixture").unwrap();
-    stored.auth = AuthKind::NONE;
+    stored.auth = AuthKind::PASSWORD;
+    stored.password_env = Some("PATH".into());
     workspace.store.put("fixture", stored).unwrap();
     config.validate().unwrap();
     (config, runtime, workspace, native)
@@ -300,7 +301,7 @@ async fn unqualified_and_missing_native_profile_intake_are_explicit_gaps_without
 async fn a_measured_catalog_copy_without_the_original_issued_binding_cannot_enroll_another_connection() {
     let root = tempfile::tempdir().unwrap();
     let fixture = QualificationFixture::baseline(QualificationFixtureCase::Approve);
-    let (mut config, runtime, workspace, native) = setup(root.path(), &fixture, true);
+    let (mut config, _runtime, workspace, native) = setup(root.path(), &fixture, true);
     let mut outbox =
         Outbox::create(crate::capture_fixture_roster(), &root.path().join("outbox"), Default::default()).unwrap();
     qualify(&workspace, &mut outbox, &fixture, "fixture").await;
@@ -308,15 +309,15 @@ async fn a_measured_catalog_copy_without_the_original_issued_binding_cannot_enro
     copied.recipe = workspace.telemetry_recipes("fixture").unwrap().remove(0);
     let other_root = tempfile::tempdir().unwrap();
     config.workspace = other_root.path().join("workspace");
-    let other = runtime
-        .workspace(&config.workspace)
+    let other = Workspace::open_in(&config.workspace, Arc::new(culprit_portable_roster::builtin_roster()))
         .with_provider(engine_ids::MSSQL, registration(&copied, native.clone(), true))
         .unwrap();
     other
         .add_connection(NewConnection {
             name: "fixture".into(),
             input: "mssql://reader@fixture.invalid/sample".into(),
-            auth: Some(AuthKind::NONE),
+            auth: Some(AuthKind::PASSWORD),
+            password_env: Some("PATH".into()),
             ..Default::default()
         })
         .unwrap();
@@ -364,7 +365,8 @@ async fn the_same_proved_native_member_cannot_spend_independent_configured_admis
         .add_connection(NewConnection {
             name: "peer".into(),
             input: "mssql://reader@fixture.invalid/sample".into(),
-            auth: Some(AuthKind::NONE),
+            auth: Some(AuthKind::PASSWORD),
+            password_env: Some("PATH".into()),
             ..Default::default()
         })
         .unwrap();
@@ -812,7 +814,8 @@ fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constru
     let workspace = runtime.workspace(&config.workspace);
     let mut stored = workspace.store.get("fixture").unwrap();
     stored.engine = engine_ids::MSSQL;
-    stored.auth = AuthKind::NONE;
+    stored.auth = AuthKind::PASSWORD;
+    stored.password_env = Some("PATH".into());
     workspace.store.put("fixture", stored).unwrap();
 
     let plan = Enrollment::resolve(&workspace, &config).unwrap();

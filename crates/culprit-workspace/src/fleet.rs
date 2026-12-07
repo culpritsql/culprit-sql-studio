@@ -8,6 +8,19 @@ use culprit_core::telemetry::BuiltinCaptureFiles;
 use culprit_core::{Error, Result, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
 
+impl Workspace {
+    /// Validate connection existence, roster admission, installed driver, and `(engine, auth)` compatibility
+    /// before resolving any background source credential profile.
+    pub(crate) fn validate_target_route(&self, connection: &str) -> Result<crate::store::StoredConnection> {
+        let stored = self.store.get(connection)?;
+        let engine = self.roster.require(&stored.engine)?;
+        let connections = self.connection_service();
+        connections.registration_in(engine)?;
+        connections.validate_supported_auth(engine, &stored.auth)?;
+        Ok(stored)
+    }
+}
+
 #[async_trait::async_trait]
 impl FleetBackend<BuiltinCaptureFiles> for Workspace {
     fn route_revision(&self, connection: &str) -> Result<Option<String>> {
@@ -36,7 +49,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Workspace {
         self.verify_telemetry_cost(connection, receipt, source, record)
     }
     fn validate_target(&self, connection: &str) -> Result<()> {
-        let stored = self.store.get(connection)?;
+        let stored = self.validate_target_route(connection)?;
         let unattended = match stored.auth.as_str() {
             "password" => stored.password_env.is_some(),
             "none" => true,
