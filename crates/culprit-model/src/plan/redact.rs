@@ -1244,7 +1244,8 @@ fn redact_json_value_by_role(
     }
 }
 
-/// Collect line byte spans `(start, end_without_eol)` linearly across `raw`.
+/// Collect line byte spans `(start, end_without_eol)` linearly across `raw`, splitting on `\r\n`,
+/// `\n`, and lone `\r`.
 fn line_spans(raw: &str) -> Vec<(usize, usize)> {
     let mut lines = Vec::new();
     let bytes = raw.as_bytes();
@@ -1252,15 +1253,23 @@ fn line_spans(raw: &str) -> Vec<(usize, usize)> {
     let mut i = 0usize;
     while i < bytes.len() {
         if bytes[i] == b'\n' {
-            let end = if i > start && bytes[i - 1] == b'\r' { i - 1 } else { i };
-            lines.push((start, end));
+            lines.push((start, i));
             start = i + 1;
+            i += 1;
+        } else if bytes[i] == b'\r' {
+            lines.push((start, i));
+            if bytes.get(i + 1) == Some(&b'\n') {
+                i += 2;
+            } else {
+                i += 1;
+            }
+            start = i;
+        } else {
+            i += 1;
         }
-        i += 1;
     }
     if start < bytes.len() {
-        let end = if bytes[bytes.len() - 1] == b'\r' { bytes.len() - 1 } else { bytes.len() };
-        lines.push((start, end));
+        lines.push((start, bytes.len()));
     }
     lines
 }
@@ -1344,15 +1353,12 @@ fn redact_text_plan_with(raw: &str, grammar: &GrammarProfile, vocab: &PlanVocab<
                 if is_known_text_label(key.trim(), vocab) {
                     let prefix_len = indent.len() + key.len() + 2;
                     let value_block = &block[prefix_len..];
-                    if has_unlisted_label_after_multiline_span(value_block, grammar) {
-                        format!("{indent}…")
-                    } else {
-                        format!("{indent}{key}: {}", redact_sql_for_grammar(value_block, grammar))
-                    }
+                    redact_text_plan_expression(value_block, grammar)
+                        .map_or_else(|| format!("{indent}…"), |val| format!("{indent}{key}: {val}"))
                 } else {
                     format!("{indent}…")
                 }
-            } else if has_unlisted_label_after_multiline_span(block, grammar) {
+            } else if expression_contains_disallowed_colon(block, grammar) {
                 format!("{indent}…")
             } else if let Some(rendered) = redact_operator_line_with_figures(block, grammar, vocab) {
                 rendered
@@ -1375,39 +1381,68 @@ fn redact_text_plan_with(raw: &str, grammar: &GrammarProfile, vocab: &PlanVocab<
     out.join("\n")
 }
 
-fn has_unlisted_label_after_multiline_span(block: &str, grammar: &GrammarProfile) -> bool {
+/// Redact a text-plan SQL expression value, withholding (`None`) whenever the expression contains
+/// any colon outside string literals, comments, and quoted identifiers that is neither `::` nor a
+/// declared `:name` parameter form of `grammar`.
+fn redact_text_plan_expression(expr: &str, grammar: &GrammarProfile) -> Option<String> {
+    if expression_contains_disallowed_colon(expr, grammar) {
+        return None;
+    }
+    Some(redact_sql_for_grammar(expr, grammar))
+}
+
+fn expression_contains_disallowed_colon(expr: &str, grammar: &GrammarProfile) -> bool {
+    const PARAM_PRECEDING_KEYWORDS: &[&str] = &[
+        "AND", "OR", "NOT", "IN", "IS", "LIKE", "ILIKE", "GLOB", "MATCH", "REGEXP", "BETWEEN", "CASE", "WHEN", "THEN",
+        "ELSE", "LIMIT", "OFFSET", "BY", "ON", "WHERE", "HAVING", "SET",
+    ];
+    let allows_colon_param = grammar.fingerprint_named_parameters.contains(&b':')
+        || grammar.redact_parameter_markers.contains(&":name");
     let double_quote = crate::sql::redact::double_quote_for(grammar, false);
     let modes = crate::sql::redact::redact_backslash_modes(grammar);
     for backslash in modes.into_iter().flatten() {
         let mode = SqlMode { backslash, double_quote };
-        let mut closed_multiline = false;
-        let mut smuggled = false;
-        scan_spanned(block, ScanOptions::for_redact_mode(grammar, mode), |start, end, span| {
+        let mut disallowed = false;
+        let mut last_non_ws_allows_param = true;
+        scan_spanned(expr, ScanOptions::for_redact_mode(grammar, mode), |start, _end, span| {
             match span {
-                RawSpan::BlockComment { closed: true, .. }
-                | RawSpan::StringLiteral { closed: true, .. }
-                | RawSpan::DollarString { closed: true, .. }
-                | RawSpan::QuotedIdentifier { closed: true, .. }
-                    if block[start..end].contains(['\n', '\r']) =>
-                {
-                    closed_multiline = true;
+                RawSpan::Whitespace(_) | RawSpan::BlockComment { .. } | RawSpan::LineComment { .. } => {}
+                RawSpan::Punct("::") => {
+                    last_non_ws_allows_param = false;
                 }
-                RawSpan::Punct(":") if closed_multiline => {
-                    let prev_colon = start > 0 && block.as_bytes()[start - 1] == b':';
-                    let next_colon = block.as_bytes().get(end) == Some(&b':');
-                    if !prev_colon
-                        && !next_colon
-                        && (end == block.len() || block[end..].starts_with([' ', '\t', '\r', '\n']))
-                    {
-                        smuggled = true;
+                RawSpan::Punct(p) if p.contains(':') => {
+                    disallowed = true;
+                    return false;
+                }
+                RawSpan::Marker(m) if m.starts_with(':') => {
+                    let valid_param_body = m[1..].chars().next().is_some_and(|c| c.is_alphabetic() || c == '_');
+                    let glued_to_value = expr[..start]
+                        .chars()
+                        .next_back()
+                        .is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '\'' | '"' | '`' | ']' | ')'));
+                    if !allows_colon_param || !valid_param_body || glued_to_value || !last_non_ws_allows_param {
+                        disallowed = true;
                         return false;
                     }
+                    last_non_ws_allows_param = false;
                 }
-                _ => {}
+                RawSpan::Punct(")" | "]") => {
+                    last_non_ws_allows_param = false;
+                }
+                RawSpan::Punct(_) | RawSpan::Semicolon => {
+                    last_non_ws_allows_param = true;
+                }
+                RawSpan::Word(w) => {
+                    last_non_ws_allows_param =
+                        PARAM_PRECEDING_KEYWORDS.iter().any(|kw| w.eq_ignore_ascii_case(kw));
+                }
+                _ => {
+                    last_non_ws_allows_param = false;
+                }
             }
             true
         });
-        if smuggled {
+        if disallowed {
             return true;
         }
     }
@@ -1515,10 +1550,8 @@ fn redact_costed_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab:
         && let Some((key, value)) = body.split_once(": ")
         && vocab.text_labels.iter().any(|known| known.eq_ignore_ascii_case(key.trim()))
     {
-        if has_unlisted_label_after_multiline_span(value, grammar) {
-            return None;
-        }
-        return Some(format!("{prefix}{key}: {}", redact_sql_for_grammar(value, grammar)));
+        let redacted = redact_text_plan_expression(value, grammar)?;
+        return Some(format!("{prefix}{key}: {redacted}"));
     }
     // Canonical SubPlan / InitPlan / CTE headers only.
     if body.starts_with("SubPlan ") || body.starts_with("InitPlan ") || body.starts_with("CTE ") {
@@ -1669,10 +1702,8 @@ fn redact_arrow_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab: 
     // Labelled EXPLAIN TREE lines: `-> Filter: (o.customer_id = 7)`, `-> Sort: o.total DESC`, `-> Limit: 10 row(s)`.
     if let Some((key, value)) = body.split_once(": ") {
         if vocab.text_labels.iter().any(|known| known.eq_ignore_ascii_case(key.trim())) {
-            if has_unlisted_label_after_multiline_span(value, grammar) {
-                return None;
-            }
-            return Some(format!("{prefix}{key}: {}", redact_sql_for_grammar(value, grammar)));
+            let redacted = redact_text_plan_expression(value, grammar)?;
+            return Some(format!("{prefix}{key}: {redacted}"));
         }
         return None;
     }
@@ -1725,8 +1756,9 @@ fn redact_arrow_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab: 
         if !tail.trim().is_empty() {
             return None;
         }
+        let redacted = redact_text_plan_expression(expr, grammar)?;
         out.push_str(" over ");
-        out.push_str(&redact_sql_for_grammar(expr, grammar));
+        out.push_str(&redacted);
         return Some(out);
     }
 
@@ -1735,8 +1767,9 @@ fn redact_arrow_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab: 
         if !tail.trim().is_empty() {
             return None;
         }
+        let redacted = redact_text_plan_expression(expr, grammar)?;
         out.push(' ');
-        out.push_str(&redact_sql_for_grammar(expr, grammar));
+        out.push_str(&redacted);
         return Some(out);
     }
 
@@ -1765,10 +1798,11 @@ fn redact_bar_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab: &P
             vocab.allow_bare_digit_identifiers,
         )?;
         let (expr, rem) = take_balanced_parens(tail.trim_start(), grammar)?;
-        return rem
-            .trim()
-            .is_empty()
-            .then(|| format!("{prefix}BLOOM FILTER ON {rel} {}", redact_sql_for_grammar(expr, grammar)));
+        if !rem.trim().is_empty() {
+            return None;
+        }
+        let redacted = redact_text_plan_expression(expr, grammar)?;
+        return Some(format!("{prefix}BLOOM FILTER ON {rel} {redacted}"));
     }
     for auto_prefix in ["AUTOMATIC COVERING INDEX ON ", "AUTOMATIC INDEX ON "] {
         if let Some(after) = strip_ascii_prefix(body, auto_prefix) {
@@ -1780,10 +1814,11 @@ fn redact_bar_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab: &P
                 vocab.allow_bare_digit_identifiers,
             )?;
             let (expr, rem) = take_balanced_parens(tail.trim_start(), grammar)?;
-            return rem
-                .trim()
-                .is_empty()
-                .then(|| format!("{prefix}{auto_prefix}{rel}{}", redact_sql_for_grammar(expr, grammar)));
+            if !rem.trim().is_empty() {
+                return None;
+            }
+            let redacted = redact_text_plan_expression(expr, grammar)?;
+            return Some(format!("{prefix}{auto_prefix}{rel}{redacted}"));
         }
     }
     for named_op in ["CO-ROUTINE ", "MATERIALIZE "] {
@@ -1909,8 +1944,9 @@ fn redact_bar_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab: &P
         }
         if rest.starts_with('(') {
             let (expr, expr_tail) = take_balanced_parens(rest, grammar)?;
+            let redacted = redact_text_plan_expression(expr, grammar)?;
             out.push(' ');
-            out.push_str(&redact_sql_for_grammar(expr, grammar));
+            out.push_str(&redacted);
             rest = expr_tail.trim_start();
         }
     }
@@ -2008,7 +2044,10 @@ fn redact_single_text_line(
             return (format!("{indent}{key}: …"), false);
         }
         if is_known_text_label(trimmed_key, vocab) {
-            return (format!("{indent}{key}: {}", redact_sql_for_grammar(value, grammar)), true);
+            return match redact_text_plan_expression(value, grammar) {
+                Some(redacted) => (format!("{indent}{key}: {redacted}"), true),
+                None => (format!("{indent}…"), false),
+            };
         }
         // Fail closed on any unrecognized `Key: value` line (never keep arbitrary keys verbatim).
         return (format!("{indent}…"), false);
@@ -2031,7 +2070,10 @@ fn redact_single_text_line(
     // Wrapped SQL predicate continuation immediately below a validated expression label
     // (for example `  AND (col = 1)` below `  Filter: ...`).
     if in_known_label && is_sql_continuation_start(body) {
-        return (redact_sql_for_grammar(line, grammar), true);
+        return match redact_text_plan_expression(body, grammar) {
+            Some(redacted) => (format!("{indent}{redacted}"), true),
+            None => (format!("{indent}…"), false),
+        };
     }
 
     (format!("{indent}…"), false)
