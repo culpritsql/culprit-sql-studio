@@ -1300,3 +1300,54 @@ fn set_once_workspace_builders_refuse_second_call() {
         .expect("second with_connection_tokens for the same connection must be refused");
     assert_eq!(duplicate_conn_tokens.code, ErrorCode::InvalidInput);
 }
+
+#[test]
+fn duplicate_provider_registration_uses_dedicated_message_distinct_from_invalid_qualification() {
+    let dir = tempfile::tempdir().unwrap();
+    let roster = Arc::new(culprit_portable_roster::builtin_roster());
+    let make_reg = || {
+        culprit_workspace::ProviderRegistration::new(
+            engine_ids::POSTGRES,
+            Arc::new(|_, _| panic!("duplicate driver factory must never run")),
+            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+            vec![],
+        )
+        .unwrap()
+    };
+
+    let duplicate_msg = culprit_core::t!("engine.registry.duplicate_provider");
+    let invalid_qual_msg = culprit_core::t!("engine.registry.invalid_qualification");
+    assert_ne!(duplicate_msg, "engine.registry.duplicate_provider", "duplicate_provider catalog key must exist");
+    assert_ne!(duplicate_msg, invalid_qual_msg);
+
+    let dup = Workspace::open_in(dir.path(), roster.clone())
+        .with_provider(engine_ids::POSTGRES, make_reg())
+        .unwrap()
+        .with_provider(engine_ids::POSTGRES, make_reg())
+        .err()
+        .expect("Workspace::with_provider must refuse duplicate registration");
+    assert_eq!(dup.code, ErrorCode::InvalidInput);
+    assert_eq!(dup.message, duplicate_msg);
+
+    #[cfg(feature = "analytical-delivery")]
+    {
+        let rt_dup = culprit_workspace::collector_service::CollectorRuntime::new(roster)
+            .with_provider(engine_ids::POSTGRES, make_reg())
+            .unwrap()
+            .with_provider(engine_ids::POSTGRES, make_reg())
+            .err()
+            .expect("CollectorRuntime::with_provider must refuse duplicate registration");
+        assert_eq!(rt_dup.code, ErrorCode::InvalidInput);
+        assert_eq!(rt_dup.message, duplicate_msg);
+    }
+
+    let invalid_qual = make_reg()
+        .with_builtin_safety(
+            culprit_core::ComponentVersion { component: String::new(), version: None, revision: None },
+            Arc::new(|_| Ok(false)),
+        )
+        .err()
+        .expect("empty qualification component must be refused");
+    assert_eq!(invalid_qual.code, ErrorCode::InvalidInput);
+    assert_eq!(invalid_qual.message, invalid_qual_msg);
+}

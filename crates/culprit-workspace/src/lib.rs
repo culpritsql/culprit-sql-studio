@@ -142,7 +142,7 @@ pub use operation::run_blocking;
 mod request_operation;
 #[cfg(feature = "collector")]
 pub use provider_registration::{ProfileSourceFactory, RecipeQualificationFactory, RecipeQualificationIssuer};
-pub use provider_registration::{ProviderConstructionPolicy, ProviderRegistration, RecipeCostVerifier};
+pub use provider_registration::{ProviderConstructionPolicy, ProviderRegistration};
 pub use request_operation::{EffectReceipt, RequestOperation, RequestSettlement};
 #[cfg(feature = "collector")]
 mod qualification_bindings;
@@ -434,7 +434,7 @@ impl Workspace {
             return Err(culprit_core::EngineRefusal::InvalidSource.into());
         }
         if self.providers.iter().any(|(selected, _)| *selected == engine) {
-            return Err(culprit_core::Error::invalid(culprit_core::t!("engine.registry.invalid_qualification")));
+            return Err(culprit_core::Error::invalid(culprit_core::t!("engine.registry.duplicate_provider")));
         }
         self.providers.push((engine, registration));
         Ok(self)

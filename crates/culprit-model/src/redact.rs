@@ -199,49 +199,30 @@ pub fn visit_scope(text: &str, visit: &mut dyn FnMut(SensitiveKind, &str)) {
 
 /// Retained observation labels carry private scope identifiers separately from translated words.
 pub fn redact_scoped_message(message: &mut Message, lookup: &StampLookup<'_>) {
-    match message {
-        Message::Text { text } => *text = redact_scope(text, lookup),
-        Message::Sequence { messages, .. } => {
-            for message in messages {
-                redact_scoped_message(message, lookup);
-            }
+    use crate::i18n::MessageLeafMut;
+    message.visit_leaves_mut(&mut |leaf| match leaf {
+        MessageLeafMut::Text(text) => *text = redact_scope(text, lookup),
+        MessageLeafMut::Argument(name, MessageValue::Text(text)) if name == "node" && !text.is_empty() => {
+            *text = lookup.mask(SensitiveKind::Node, text);
         }
-        Message::Catalog { arguments, .. } => {
-            for (name, value) in arguments {
-                match value {
-                    MessageValue::Text(text) if name == "node" && !text.is_empty() => {
-                        *text = lookup.mask(SensitiveKind::Node, text);
-                    }
-                    MessageValue::Text(text) if name == "role" && !text.is_empty() => {
-                        *text = REDACTED_PLACEHOLDER.into();
-                    }
-                    MessageValue::EngineError(text) => {
-                        *text = REDACTED_PLACEHOLDER.into();
-                    }
-                    MessageValue::Message(message) => redact_scoped_message(message, lookup),
-                    _ => {}
-                }
-            }
+        MessageLeafMut::Argument(name, MessageValue::Text(text)) if name == "role" && !text.is_empty() => {
+            *text = REDACTED_PLACEHOLDER.into();
         }
-    }
+        MessageLeafMut::Argument(_, MessageValue::EngineError(text)) => {
+            *text = REDACTED_PLACEHOLDER.into();
+        }
+        MessageLeafMut::Argument(_, _) => {}
+    });
 }
 
 /// Redact a recorded catalog message by each argument's declared kind: engine error text is withheld,
 /// text arguments pass through `redact_text`, nested messages recurse, and measurements are kept.
 pub fn redact_recorded_message(message: &mut Message, redact_text: &impl Fn(&str) -> String) {
-    match message {
-        Message::Text { text } => *text = redact_text(text),
-        Message::Sequence { messages, .. } => {
-            for message in messages {
-                redact_recorded_message(message, redact_text);
-            }
-        }
-        Message::Catalog { arguments, .. } => {
-            for value in arguments.values_mut() {
-                redact_recorded_value(value, redact_text);
-            }
-        }
-    }
+    use crate::i18n::MessageLeafMut;
+    message.visit_leaves_mut(&mut |leaf| match leaf {
+        MessageLeafMut::Text(text) => *text = redact_text(text),
+        MessageLeafMut::Argument(_, value) => redact_recorded_value(value, redact_text),
+    });
 }
 
 /// Redact one recorded message argument value by its declared kind.
@@ -261,25 +242,14 @@ pub fn redact_recorded_value(value: &mut MessageValue, redact_text: &impl Fn(&st
 }
 
 pub fn visit_scoped_message(message: &Message, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    match message {
-        Message::Text { text } => visit_scope(text, visit),
-        Message::Sequence { messages, .. } => {
-            for message in messages {
-                visit_scoped_message(message, visit);
-            }
+    use crate::i18n::MessageLeaf;
+    message.visit_leaves(&mut |leaf| match leaf {
+        MessageLeaf::Text(text) => visit_scope(text, visit),
+        MessageLeaf::Argument(name, MessageValue::Text(text)) if name == "node" && !text.is_empty() => {
+            visit(SensitiveKind::Node, text);
         }
-        Message::Catalog { arguments, .. } => {
-            for (name, value) in arguments {
-                match value {
-                    MessageValue::Text(text) if name == "node" && !text.is_empty() => {
-                        visit(SensitiveKind::Node, text);
-                    }
-                    MessageValue::Message(message) => visit_scoped_message(message, visit),
-                    _ => {}
-                }
-            }
-        }
-    }
+        MessageLeaf::Argument(_, _) => {}
+    });
 }
 
 pub fn visit_localized_text(text: &LocalizedText, visit: &mut dyn FnMut(SensitiveKind, &str)) {

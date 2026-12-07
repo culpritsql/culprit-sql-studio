@@ -302,7 +302,7 @@ fn ads_profile(
     };
     let origin = first_str(o, &["connectionName", "profileName", "databaseDisplayName"]);
     let mut spec = match str_at(o, "connectionString") {
-        Some(cs) => connstr::parse_with_roster(cs, roster).ok()?,
+        Some(cs) => connstr::parse_for_import(cs, roster).ok()?,
         None => {
             let server = first_str(o, &["server", "host"])?;
             let mut spec = match engine.as_str() {
@@ -450,7 +450,7 @@ fn parse_dbeaver(text: &str, file: &str, roster: &Roster) -> Result<Vec<SourceCa
                 Some(spec) => spec,
                 None => continue,
             },
-            Some(url) => match connstr::parse_with_roster(url, roster) {
+            Some(url) => match connstr::parse_for_import(url, roster) {
                 Ok(spec) => spec,
                 Err(_) => continue,
             },
@@ -634,7 +634,7 @@ fn datagrip_url(url: &str, roster: &Roster) -> Option<ConnectionSpec> {
             ..Default::default()
         });
     }
-    connstr::parse_with_roster(url, roster).ok().filter(|s| s.engine.is_some() && !s.host.is_empty())
+    connstr::parse_for_import(url, roster).ok().filter(|s| s.engine.is_some() && !s.host.is_empty())
 }
 
 // ───────── shared ─────────

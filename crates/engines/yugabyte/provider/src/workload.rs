@@ -51,7 +51,7 @@ async fn epochs(session: &mut impl NoticeRead, probe: &Probe, coverage: &mut Cov
             info_schema: probe.statement_info.then(|| probe.statement_schema.as_deref().unwrap_or("pg_catalog")),
         }
     };
-    let sql = statement_epochs_sql(source);
+    let sql = statement_epochs_sql(source)?;
     let mut local_owner = false;
     let response = match query(session, &sql).await {
         Err(error) if terminal(&error) => return Err(error),
@@ -167,11 +167,14 @@ pub async fn read(
         coverage.read(&sources::WORKLOAD, crate::global::nodes_from(session).await)?;
     }
     let (mut counter_set, before_owner) = observed_epochs(session, probe, coverage).await?;
-    let relation = culprit_yugabyte_knowledge::statements::statement_relation(
-        probe.cluster,
-        probe.statement_schema.as_deref(),
-        profile,
-    );
+    let relation = coverage.read(
+        &sources::WORKLOAD,
+        culprit_yugabyte_knowledge::statements::statement_relation(
+            probe.cluster,
+            probe.statement_schema.as_deref(),
+            profile,
+        ),
+    )?;
     let before = session.notices();
     let result = statement_rows(session, probe, &relation, top).await;
     let truncated = result.as_ref().is_ok_and(|(_, truncated)| *truncated);

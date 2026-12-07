@@ -86,6 +86,10 @@ impl PlanPolicy {
         self.plan.redact_xml_plan
     }
 
+    pub fn plan_ident_keep_parts(self) -> usize {
+        usize::from(self.plan.plan_ident_keep_parts.max(1))
+    }
+
     pub fn plan_profile(self) -> &'static PlanProfile {
         self.plan
     }

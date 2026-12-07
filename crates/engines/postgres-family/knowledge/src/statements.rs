@@ -83,7 +83,8 @@ mod tests {
     #[test]
     fn selected_statement_queries_separate_text_from_native_counter_points() {
         let function =
-            crate::QuotedRelation::qualified(&culprit_yugabyte_portable::PROFILE, "catalog", "pg_stat_statements");
+            crate::QuotedRelation::qualified(&culprit_yugabyte_portable::PROFILE, "catalog", "pg_stat_statements")
+                .unwrap();
         let mut counters = entry_columns(true, true);
         counters.push("s.calls::text AS calls".into());
         let counters = point_sql(&function, 23, None, false, &counters, 21);

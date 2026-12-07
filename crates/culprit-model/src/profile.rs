@@ -133,6 +133,9 @@ pub struct PlanProfile {
     pub plan_prop_enums: &'static [(&'static str, &'static [&'static str])],
     pub plan_fact_enums: &'static [(&'static str, &'static [&'static str])],
     pub plan_fact_catalog_keys: &'static [(&'static str, &'static [CatalogKey<'static>])],
+    pub plan_ident_keep_parts: u8,
+    pub plan_text_syntax: u8,
+    pub plan_sensitive_operators: &'static [&'static str],
 }
 
 /// Advice an owner can give for a leading wildcard on a filtered column.
