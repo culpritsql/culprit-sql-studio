@@ -5,11 +5,18 @@
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use culprit_model::{Error, ErrorCode, Result, Secret, error::HttpFailure, t};
+use culprit_model::{
+    Error, ErrorCode, Result, Secret,
+    error::{FailureClass, HttpFailure},
+    t,
+};
 use serde_json::Value;
 
 /// One HTTPS request to a cloud's API.
 const TIMEOUT: Duration = Duration::from_secs(20);
+/// OAuth token replies carry access, refresh, and device tokens in one JSON body; 256 KiB leaves
+/// headroom for Entra tokens while strictly bounding memory before decoding.
+const MAX_REPLY_BYTES: u64 = 256 * 1024;
 
 fn agent() -> &'static ureq::Agent {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
@@ -124,17 +131,38 @@ impl Reply {
     }
 }
 
+/// Read an HTTP response body into a zeroized buffer while enforcing `limit` on the stream itself
+/// (never allocating from `Content-Length` and never buffering more than `limit + 1` bytes).
+pub(crate) fn read_bounded_body(
+    body: &mut ureq::Body,
+    limit: u64,
+) -> std::result::Result<zeroize::Zeroizing<Vec<u8>>, ()> {
+    use std::io::Read;
+    let mut bytes = zeroize::Zeroizing::new(Vec::new());
+    body.as_reader().take(limit.saturating_add(1)).read_to_end(&mut bytes).map_err(|_| ())?;
+    if bytes.len() as u64 > limit {
+        return Err(());
+    }
+    Ok(bytes)
+}
+
+fn sign_in_failed() -> Error {
+    Error::new(ErrorCode::ConnectionFailed, t!("engine.http.sign_in_failed")).with_hint(t!("engine.http.failed_hint"))
+}
+
 /// A sign-in reply, or why the request failed.
 fn finish(result: std::result::Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Result<Reply> {
-    let mut response = result.map_err(|_| {
-        Error::new(ErrorCode::ConnectionFailed, t!("engine.http.sign_in_failed"))
-            .with_hint(t!("engine.http.failed_hint"))
-    })?;
+    let mut response = result.map_err(|_| sign_in_failed())?;
     let status = response.status().as_u16();
     let retry_after = response.headers().get("Retry-After").and_then(|value| value.to_str().ok());
     let failure = HttpFailure::from_headers(status, retry_after);
-    let text = zeroize::Zeroizing::new(response.body_mut().read_to_string().unwrap_or_default());
-    let mut reply = Reply::from_json(status, serde_json::from_str(&text).unwrap_or(Value::Null));
+    let classify = |error: Error| {
+        if status == 200 { error } else { error.with_class(FailureClass::Http(failure)) }
+    };
+    let bytes = read_bounded_body(response.body_mut(), MAX_REPLY_BYTES).map_err(|()| classify(sign_in_failed()))?;
+    let text = std::str::from_utf8(&bytes).map_err(|_| classify(sign_in_failed()))?;
+    let json: Value = serde_json::from_str(text).map_err(|_| classify(sign_in_failed()))?;
+    let mut reply = Reply::from_json(status, json);
     reply.failure = failure;
     Ok(reply)
 }
@@ -151,7 +179,7 @@ pub async fn post_form(url: String, fields: Vec<(&'static str, culprit_model::Se
 
 #[cfg(test)]
 mod tests {
-    use super::finish;
+    use super::{MAX_REPLY_BYTES, finish};
     use culprit_model::{
         ErrorCode,
         error::{FailureClass, HttpFailure},
@@ -162,7 +190,7 @@ mod tests {
         atomic::{AtomicUsize, Ordering},
     };
 
-    const EXPECTED_MAX_REPLY_BYTES: usize = 256 * 1024;
+    const EXPECTED_MAX_REPLY_BYTES: usize = MAX_REPLY_BYTES as usize;
 
     struct CountingReader {
         prefix: Vec<u8>,

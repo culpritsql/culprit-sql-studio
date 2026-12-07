@@ -33,14 +33,10 @@ impl IdentityReply {
         let classify = |error: Error| {
             if status == 200 { error } else { error.with_class(FailureClass::Http(failure)) }
         };
-        let bytes = response
-            .body_mut()
-            .with_config()
-            .limit(MAX_REPLY_BYTES)
-            .read_to_vec()
-            .map_err(|_| classify(transport_error()))?;
-        let bytes = Zeroizing::new(bytes);
-        let json = serde_json::from_slice(&bytes).map_err(|_| classify(authentication_error()))?;
+        let bytes = crate::interactive_http::read_bounded_body(response.body_mut(), MAX_REPLY_BYTES)
+            .map_err(|()| classify(transport_error()))?;
+        let text = std::str::from_utf8(&bytes).map_err(|_| classify(authentication_error()))?;
+        let json = serde_json::from_str(text).map_err(|_| classify(authentication_error()))?;
         let mut reply = IdentityReply::from_json(status, json);
         reply.failure = failure;
         Ok(reply)

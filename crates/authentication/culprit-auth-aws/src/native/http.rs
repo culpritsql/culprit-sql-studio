@@ -197,7 +197,7 @@ fn reply(
 }
 
 fn read_bounded(reader: impl Read, limit: usize) -> Option<Zeroizing<Vec<u8>>> {
-    let mut bytes = Zeroizing::new(Vec::with_capacity(limit + 1));
+    let mut bytes = Zeroizing::new(Vec::new());
     reader.take((limit + 1) as u64).read_to_end(&mut bytes).ok()?;
     (bytes.len() <= limit).then_some(bytes)
 }
