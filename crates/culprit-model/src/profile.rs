@@ -1309,44 +1309,49 @@ impl Profile {
         self.reporting.unqualified_monitoring_relations
     }
 
-    /// Whether this engine's connection policy accepts `auth`. Deny by default.
-    pub fn supports_auth_kind(&self, auth: &crate::AuthKind) -> bool {
+    /// Whether this engine's connection policy accepts authentication kind `auth`. Deny by default.
+    pub fn supports_auth_kind(&self, auth: &str) -> bool {
         let Some(policy) = self.connection.authentication else {
             return false;
         };
-        if auth == &crate::AuthKind::PASSWORD {
+        if auth == crate::AuthKind::PASSWORD.as_str() {
             policy.password_supported
-        } else if auth == &crate::AuthKind::NONE {
+        } else if auth == crate::AuthKind::NONE.as_str() {
             policy.none_supported
-        } else if auth == &crate::AuthKind::AWS_IAM {
+        } else if auth == crate::AuthKind::AWS_IAM.as_str() {
             policy.aws_iam_token_supported
-        } else if auth == &crate::AuthKind::ENTRA {
+        } else if auth == crate::AuthKind::ENTRA.as_str() {
             policy.entra_resource.is_some()
         } else {
-            policy.custom_auth_kinds.contains(&auth.as_str())
+            policy.custom_auth_kinds.contains(&auth)
         }
     }
 
-    /// Engine-declared refusal for an unsupported authentication kind, when one is configured.
+    /// Require that this engine's connection policy accepts authentication kind `auth`.
+    /// Returns the engine's declared refusal when configured, or `Unsupported(unavailable_message)`.
     #[cfg(feature = "native-profile")]
-    pub fn auth_kind_refusal(&self, auth: &crate::AuthKind) -> Option<crate::Error> {
+    pub fn require_auth_kind(&self, auth: &str, unavailable_message: &str) -> crate::Result<()> {
         if self.supports_auth_kind(auth) {
-            return None;
+            return Ok(());
         }
-        let policy = self.connection.authentication?;
-        if auth == &crate::AuthKind::AWS_IAM {
+        if let Some(policy) = self.connection.authentication
+            && auth == crate::AuthKind::AWS_IAM.as_str()
+        {
             if let Some(key) = policy.aws_iam_connection_refusal {
-                return Some(crate::Error::invalid(i18n::t(key, &[])));
+                return Err(crate::Error::invalid(TextSpec { key, args: &[] }.render()));
             }
             if let Some(refusal) = &policy.aws_iam_token_refusal {
-                let mut error = crate::Error::new(crate::ErrorCode::Unsupported, i18n::t(refusal.message, &[]));
+                let mut error = crate::Error::new(
+                    crate::ErrorCode::Unsupported,
+                    TextSpec { key: refusal.message, args: &[] }.render(),
+                );
                 if let Some(hint) = refusal.hint {
-                    error = error.with_hint(i18n::t(hint, &[]));
+                    error = error.with_hint(TextSpec { key: hint, args: &[] }.render());
                 }
-                return Some(error);
+                return Err(error);
             }
         }
-        None
+        Err(crate::Error::new(crate::ErrorCode::Unsupported, unavailable_message))
     }
 }
 
