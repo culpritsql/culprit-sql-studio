@@ -121,7 +121,8 @@ pub fn native_wait(row: &impl NativeRow) -> Option<String> {
 pub fn generation_timestamp(value: &str) -> Result<String> {
     let canonical = canonical_time(value)?;
     let microseconds = canonical.strip_suffix("000Z").ok_or_else(invalid)?;
-    Ok(format!("{microseconds}Z"))
+    let formatted = format!("{microseconds}Z");
+    culprit_model::time::is_canonical_utc_instant(&formatted).then_some(formatted).ok_or_else(invalid)
 }
 
 pub struct ActivityBatch<R> {

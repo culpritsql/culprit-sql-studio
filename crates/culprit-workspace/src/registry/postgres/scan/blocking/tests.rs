@@ -188,7 +188,7 @@ async fn missing_recycled_or_replaced_owner_context_never_inherits_the_original_
     let roster = inspection::roster();
     for observed in [
         absent(),
-        context(changed(metadata(20, "42", false), "backend_start", "2020-01-01T05:30:00Z"), &[10]),
+        context(changed(metadata(20, "42", false), "backend_start", "2020-01-01T05:30:00.000000Z"), &[10]),
         context(changed(metadata(20, "42", false), "query_start", "2020-01-01T05:59:59Z"), &[10]),
     ] {
         let mut frame = activity_frame(vec![metadata(10, "42", true), metadata(20, "42", false)]);
