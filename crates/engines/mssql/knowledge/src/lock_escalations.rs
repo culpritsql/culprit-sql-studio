@@ -143,17 +143,19 @@ const ESCALATION_SESSION: &str = "culprit_lock_escalation";
 
 /// The SQL that starts [`ESCALATION_SESSION`] and reads what it caught: per database on Azure SQL Database, where a
 /// session can't see other databases, per server (filtered to `database`) elsewhere.
-fn escalation_session_sql(database: &str, azure_sql_database: bool) -> String {
+fn escalation_session_sql(database: &str, azure_sql_database: bool) -> Option<String> {
     let (sessions, targets, filter, startup) = if azure_sql_database {
         ("sys.dm_xe_database_sessions", "sys.dm_xe_database_session_targets", String::new(), "")
     } else {
+        let database = culprit_mssql_portable::quote_unicode_string(database).ok()?;
         (
             "sys.dm_xe_sessions",
             "sys.dm_xe_session_targets",
-            format!("\n    WHERE sqlserver.database_name = N'{}'", database.replace('\'', "''")),
+            format!("\n    WHERE sqlserver.database_name = {database}"),
             "\nWITH (STARTUP_STATE = ON)",
         )
     };
+    let session_literal = culprit_mssql_portable::quote_unicode_string(ESCALATION_SESSION).ok()?;
     // One session catches the escalations on every table: each table's finding starts the same one, once.
     let start = crate::error_capture::event_session_sql(
         ESCALATION_SESSION,
@@ -164,9 +166,10 @@ fn escalation_session_sql(database: &str, azure_sql_database: bool) -> String {
                  ACTION (sqlserver.sql_text, sqlserver.client_app_name){filter})\n\
              ADD TARGET package0.ring_buffer{startup}"
         ),
-    );
-    let stop = crate::error_capture::event_session_drop(ESCALATION_SESSION, azure_sql_database);
-    format!(
+    )
+    .ok()?;
+    let stop = crate::error_capture::event_session_drop(ESCALATION_SESSION, azure_sql_database).ok()?;
+    Some(format!(
         "-- SQL Server doesn't record which statement escalated: this session keeps the next ones with their statement.\n\
          -- It catches them on every table, so another table's finding starts this same session: once is enough.\n\
          {start}\n\
@@ -180,11 +183,11 @@ fn escalation_session_sql(database: &str, azure_sql_database: bool) -> String {
            FROM (SELECT CAST(t.target_data AS xml) AS d\n          \
                    FROM {targets} t\n          \
                    JOIN {sessions} s ON s.address = t.event_session_address\n         \
-                  WHERE s.name = N'{ESCALATION_SESSION}' AND t.target_name = N'ring_buffer') r\n \
+                  WHERE s.name = {session_literal} AND t.target_name = N'ring_buffer') r\n \
           CROSS APPLY r.d.nodes('RingBufferTarget/event') e(x);\n\
          \n\
          {stop}"
-    )
+    ))
 }
 
 /// Why a read keeps its row locks until it ends, which is how a read escalates.
@@ -688,8 +691,8 @@ fn words(wording: &Wording<'_>, e: &EscalatedTable<'_>, handle: fn(&QueryStat) -
             }
             None => t!("check.lock_escalations.fix.loop_unknown", table = table.as_str(), session = ESCALATION_SESSION),
         },
-        sql: Some(match lp {
-            Some(statement) => format!(
+        sql: match (lp, session) {
+            (Some(statement), Some(session)) => Some(format!(
                 "-- Example only: check lock footprint and required atomicity before batching\n\
                  -- WHILE 1 = 1\n\
                  -- BEGIN\n\
@@ -698,9 +701,17 @@ fn words(wording: &Wording<'_>, e: &EscalatedTable<'_>, handle: fn(&QueryStat) -
                  -- END;\n\
                  \n\
                  {session}"
-            ),
-            None => session,
-        }),
+            )),
+            (Some(statement), None) => Some(format!(
+                "-- Example only: check lock footprint and required atomicity before batching\n\
+                 -- WHILE 1 = 1\n\
+                 -- BEGIN\n\
+                 --     {statement}\n\
+                 --     IF @@ROWCOUNT = 0 BREAK;\n\
+                 -- END;"
+            )),
+            (None, session) => session,
+        },
         cost: None,
     });
     f.verify = vec![t!("check.lock_escalations.verify", table = table.as_str())];

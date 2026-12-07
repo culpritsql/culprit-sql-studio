@@ -1,5 +1,7 @@
 //! Workload statement queries, families, windowing, and SQL plannability owned by PostgreSQL Knowledge.
-use super::{PG_WORKERS_LAUNCHED, PG_WORKERS_REQUESTED, parallel_workers, scan_identity, temporary_work};
+use super::{
+    PG_WORKERS_LAUNCHED, PG_WORKERS_REQUESTED, StatementsBase, parallel_workers, scan_identity, temporary_work,
+};
 use crate::family::iso_seconds;
 use crate::row_helpers::{number, opt_text, string};
 use crate::scan::PostgresStatement;
@@ -17,7 +19,7 @@ use culprit_protocol::{CollectionStop, NativeRow, StatementCounter, StatementQue
 
 pub const TRACK_SETTING_SQL: &str = "SELECT pg_catalog.current_setting('pg_stat_statements.track', true) AS track";
 
-pub fn totals_sql(base: &str) -> String {
+pub fn totals_sql(base: &StatementsBase) -> String {
     format!(
         "SELECT coalesce(sum(total_ms), 0) AS total_ms, coalesce(sum(calls), 0) AS calls, count(*) AS n, coalesce(sum(io_ms), 0) AS io_ms FROM ({base}) s"
     )
@@ -84,7 +86,7 @@ pub fn decode_window(row: Option<&impl NativeRow>) -> (Option<String>, Option<St
     .unwrap_or((None, None, None))
 }
 
-pub fn families_sql(base: &str) -> String {
+pub fn families_sql(base: &StatementsBase) -> String {
     format!(
         r#"WITH s AS ({base}),
          t AS (
@@ -334,7 +336,8 @@ mod tests {
 
     #[test]
     fn a_family_counts_texts_not_statement_ids() {
-        let sql = families_sql("SELECT 1");
+        let relation = crate::probe::statements_relation("public", &culprit_postgres_portable::PROFILE);
+        let sql = families_sql(&statements_base(&relation, 160_000, false));
         assert!(sql.contains("count(DISTINCT shape) AS variants"), "{sql}");
         assert!(sql.contains("HAVING count(DISTINCT shape) >= 5"));
     }

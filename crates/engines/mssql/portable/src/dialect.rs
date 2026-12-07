@@ -64,6 +64,39 @@ impl Dialect for Mssql {
     }
 }
 
+/// Quote a T-SQL Unicode string literal (`N'...'`), doubling single quotes and rejecting
+/// NUL, line breaks, and control characters that could split a script batch (`GO`) or break
+/// out of DDL comments.
+pub fn quote_unicode_string(value: &str) -> culprit_model::Result<String> {
+    if value.chars().any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}')) {
+        return Err(culprit_model::Error::invalid(culprit_model::t!("collection.invalid_source")));
+    }
+    let mut quoted = String::with_capacity(value.len() + 3);
+    quoted.push_str("N'");
+    for ch in value.chars() {
+        if ch == '\'' {
+            quoted.push_str("''");
+        } else {
+            quoted.push(ch);
+        }
+    }
+    quoted.push('\'');
+    Ok(quoted)
+}
+
+/// Quote a T-SQL Extended Events session identifier, rejecting empty names, NUL, line breaks,
+/// and control characters. Simple non-keyword ASCII identifiers stay unquoted; all other valid
+/// names are bracket-quoted with `]` doubled.
+pub fn quote_event_session_identifier(name: &str) -> culprit_model::Result<String> {
+    if name.is_empty() || name.chars().any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}')) {
+        return Err(culprit_model::Error::invalid(culprit_model::t!("collection.invalid_source")));
+    }
+    let simple = name.starts_with(|ch: char| ch.is_ascii_alphabetic() || ch == '_')
+        && name.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+        && !MSSQL_STATEMENTS.iter().any(|kw| kw.eq_ignore_ascii_case(name));
+    Ok(if simple { name.to_owned() } else { Mssql.quote(name) })
+}
+
 fn mutating_function(_: &str) -> bool {
     false
 }
@@ -521,5 +554,28 @@ mod tests {
             None,
         );
         assert_eq!(mssql_statistics_target_for_readings(&[]), None);
+    }
+
+    #[test]
+    fn quote_unicode_string_doubles_quotes_and_rejects_control_and_line_breaks() {
+        assert_eq!(quote_unicode_string("shop").unwrap(), "N'shop'");
+        assert_eq!(quote_unicode_string("o'brien").unwrap(), "N'o''brien'");
+        assert_eq!(quote_unicode_string("café").unwrap(), "N'café'");
+        for bad in ["a\0b", "a\nb", "a\r\nb", "a\u{2028}b", "a\u{2029}b", "a\x1ab"] {
+            let err = quote_unicode_string(bad).expect_err(&format!("must reject {bad:?}"));
+            assert_eq!(err.code, culprit_model::ErrorCode::InvalidInput, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn quote_event_session_identifier_quotes_special_names_and_rejects_control_chars() {
+        assert_eq!(quote_event_session_identifier("culprit_errors").unwrap(), "culprit_errors");
+        assert_eq!(quote_event_session_identifier("my]session").unwrap(), "[my]]session]");
+        assert_eq!(quote_event_session_identifier("select").unwrap(), "[select]");
+        assert_eq!(quote_event_session_identifier("a'b").unwrap(), "[a'b]");
+        for bad in ["", "a\0b", "a\nDROP DATABASE master", "a\r\nGO"] {
+            let err = quote_event_session_identifier(bad).expect_err(&format!("must reject {bad:?}"));
+            assert_eq!(err.code, culprit_model::ErrorCode::InvalidInput, "{bad:?}");
+        }
     }
 }
