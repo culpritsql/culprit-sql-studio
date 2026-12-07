@@ -644,4 +644,64 @@ mod tests {
         assert_eq!(known_stats["deadlocks"][0]["locks"][1]["kind"], "RECORD");
         assert_eq!(known_stats["deadlocks"][0]["locks"][1]["held_by"][0]["mode"], "X (row)");
     }
+
+    #[test]
+    fn deadlocks_sanitizers_return_canonical_static_tokens_without_raw_whitespace_or_separators() {
+        use culprit_core::{Deadlock, DeadlockProcess, DeadlockResource, LockHolder, MeasurementScope};
+
+        let roster = culprit_portable_roster::builtin_roster();
+        let engine = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
+        let redacted = SqlDisclosure::redacted(engine.grammar());
+        let masker = IdentityMasker::unstamped();
+
+        let padded = DeadlockReport {
+            scope: Some(MeasurementScope::Database),
+            source: "system_health".into(),
+            since_hours: 24.0,
+            deadlocks: vec![Deadlock::new(
+                "system_health",
+                Some("2026-10-11T12:00:00Z".into()),
+                vec![DeadlockProcess {
+                    id: "p1".into(),
+                    session: Some("55".into()),
+                    isolation: Some("  READ COMMITTED\r\n".into()),
+                    ..Default::default()
+                }],
+                vec![
+                    DeadlockResource {
+                        id: "r1".into(),
+                        kind: "\u{2028}KEYLOCK\n".into(),
+                        object: Some("dbo.orders".into()),
+                        index: Some("ix_orders".into()),
+                        holders: vec![LockHolder { process: "p1".into(), mode: Some("  x (row)\r\n".into()) }],
+                        waiters: vec![LockHolder {
+                            process: "p2".into(),
+                            mode: Some("\u{2029}accessexclusivelock\t".into()),
+                        }],
+                    },
+                    DeadlockResource {
+                        id: "r2".into(),
+                        kind: "\trecord\r\n".into(),
+                        object: Some("orders".into()),
+                        index: Some("PRIMARY".into()),
+                        holders: vec![LockHolder { process: "p1".into(), mode: Some(" s ".into()) }],
+                        waiters: vec![],
+                    },
+                ],
+            )],
+            ..Default::default()
+        };
+
+        let out = deadlocks(&padded, engine, redacted, &masker, None);
+        assert_eq!(out["deadlocks"][0]["processes"][0]["isolation"], "read committed");
+        assert_eq!(out["deadlocks"][0]["locks"][0]["kind"], "keylock");
+        assert_eq!(out["deadlocks"][0]["locks"][0]["held_by"][0]["mode"], "X (row)");
+        assert_eq!(out["deadlocks"][0]["locks"][0]["wanted_by"][0]["mode"], "AccessExclusiveLock");
+        assert_eq!(out["deadlocks"][0]["locks"][1]["kind"], "RECORD");
+        assert_eq!(out["deadlocks"][0]["locks"][1]["held_by"][0]["mode"], "S");
+        let serialized = out.to_string();
+        for forbidden in ["\\r", "\\n", "\\t", "\u{2028}", "\u{2029}"] {
+            assert!(!serialized.contains(forbidden), "sanitized deadlock retained `{forbidden}`: {serialized}");
+        }
+    }
 }

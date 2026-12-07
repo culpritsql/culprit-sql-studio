@@ -1951,3 +1951,79 @@ async fn live_waits_rejects_out_of_range_seconds_without_clamping_or_opening_pro
         }
     }
 }
+
+#[tokio::test]
+async fn lint_sql_recomputes_on_redacted_snapshot_when_grant_downgrades_from_query_to_stats() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let host = Host::new();
+    let mut server = host.standard_server_with_warehouse();
+    let roster = culprit_portable_roster::builtin_roster();
+    let pg = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
+
+    let mut snap: culprit_core::SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
+    let hex_canary = "deadbeef01234567";
+    let query = snap.workload.as_mut().and_then(|w| w.queries.first_mut()).expect("demo workload query");
+    query.text = format!("SELECT {hex_canary}, note FROM orders WHERE id = 1");
+    query.plan = None;
+    let analyzed = culprit_core::analysis::analyze_admitted(snap, &[], &roster, pg).unwrap();
+
+    server
+        .ws
+        .add_connection(NewConnection {
+            name: "pg-toctou".into(),
+            input: "postgres://reader@localhost/demo".into(),
+            engine: Some(culprit_core::engine_ids::POSTGRES),
+            ..Default::default()
+        })
+        .unwrap();
+    culprit_workspace::reports::save_for_connection(&server.ws, "pg-toctou", &analyzed).unwrap();
+
+    let probe_sql = format!("ALTER TABLE public.orders DROP COLUMN {hex_canary};");
+    let args = json!({ "connection": "pg-toctou", "sql": probe_sql });
+
+    // 1. Positive control on Query: unredacted workload query triggers a workload-break finding.
+    server.ws.set_agent_access("pg-toctou", AgentAccess::Query).unwrap();
+    let on_query = server.handle("contract", "lint_sql", args.as_object().unwrap().clone()).await;
+    assert_ne!(on_query.is_error, Some(true), "{}", body(&on_query));
+    let query_findings = body(&on_query)["findings"].as_array().expect("query findings").clone();
+    assert!(
+        query_findings.iter().any(|f| f["id"].as_str().is_some_and(|id| id.contains("workload-break"))),
+        "Query lint_sql must report workload-break for unredacted workload query: {}",
+        body(&on_query)
+    );
+
+    // 2. Clean Stats baseline: redacted snapshot masks the hex token, so no workload-break finding is emitted.
+    server.ws.set_agent_access("pg-toctou", AgentAccess::Stats).unwrap();
+    let clean_stats = server.handle("contract", "lint_sql", args.as_object().unwrap().clone()).await;
+    assert_ne!(clean_stats.is_error, Some(true), "{}", body(&clean_stats));
+    let clean_stats_body = body(&clean_stats);
+    assert!(
+        !clean_stats_body["findings"]
+            .as_array()
+            .expect("stats findings")
+            .iter()
+            .any(|f| f["id"].as_str().is_some_and(|id| id.contains("workload-break"))),
+        "Clean Stats lint_sql must not report workload-break for redacted token: {clean_stats_body}"
+    );
+
+    // 3. TOCTOU downgrade: start at Query, downgrade to Stats via saved_report_probe before publication.
+    server.ws.set_agent_access("pg-toctou", AgentAccess::Query).unwrap();
+    let downgraded = Arc::new(AtomicBool::new(false));
+    let downgraded_flag = downgraded.clone();
+    let ws = server.ws.clone();
+    server.saved_report_probe = Some(Arc::new(move || {
+        downgraded_flag.store(true, Ordering::SeqCst);
+        ws.set_agent_access("pg-toctou", AgentAccess::Stats).unwrap();
+    }));
+    let after_downgrade = server.handle("contract", "lint_sql", args.as_object().unwrap().clone()).await;
+    assert!(downgraded.load(Ordering::SeqCst), "lint_sql must execute saved_report_probe before publication");
+    assert_ne!(after_downgrade.is_error, Some(true), "{}", body(&after_downgrade));
+    assert_eq!(
+        body(&after_downgrade)["findings"],
+        clean_stats_body["findings"],
+        "lint_sql downgraded Query -> Stats must recompute on redacted snapshot and match clean Stats"
+    );
+}

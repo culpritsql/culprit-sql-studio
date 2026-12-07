@@ -1040,4 +1040,36 @@ mod tests {
         assert_eq!(mysql_drift.b.product, "MySQL");
         assert!(!mysql_drift.b.product.contains("prod-mysql-01"));
     }
+
+    #[test]
+    fn sanitized_server_header_and_product_label_enforce_narrow_numeric_version_grammar() {
+        let roster = culprit_portable_roster::builtin_roster();
+        let pg = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
+        let mssql = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
+        let pg_policy = SqlDisclosure::redacted(pg.grammar());
+        let mssql_policy = SqlDisclosure::redacted(mssql.grammar());
+
+        // Accepted: 1..=4 digit dotless major/year, and 2..=4 dotted parts of 1..=6 digits each.
+        assert_eq!(sanitized_server_header("PostgreSQL", "16", pg, pg_policy), "PostgreSQL 16");
+        assert_eq!(sanitized_server_header("PostgreSQL", "16.4 (Ubuntu secret)", pg, pg_policy), "PostgreSQL 16.4");
+        assert_eq!(
+            sanitized_server_header("SQL Server 2022", "16.0.4295.3", mssql, mssql_policy),
+            "SQL Server 2022 16.0.4295.3"
+        );
+        assert_eq!(sanitize_product_label("SQL Server 2022", mssql), "SQL Server 2022");
+
+        // Rejected: dotless >= 5 digits, >= 5 dotted parts, any dotted part >= 7 digits, malformed dots.
+        for rejected in ["12345", "1234567890123456", "1.2.3.4.5", "16.1234567", "16.", ".4", "16..4"] {
+            assert_eq!(
+                sanitized_server_header("PostgreSQL", rejected, pg, pg_policy),
+                "PostgreSQL …",
+                "version `{rejected}` must be withheld"
+            );
+            assert_eq!(
+                sanitize_product_label(&format!("PostgreSQL {rejected}"), pg),
+                "PostgreSQL",
+                "product suffix `{rejected}` must not survive as numeric version"
+            );
+        }
+    }
 }

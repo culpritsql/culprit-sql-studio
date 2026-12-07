@@ -769,3 +769,43 @@ async fn analyze_capture_checks_grant_before_lookup_requires_token_on_stats_and_
     assert!(!query_ref.starts_with("redacted-"), "Query entry_reference should remain unmasked digest: {query_ref}");
     assert_ne!(query_ref, stats_entries[0]["reference"].as_str().unwrap_or_default());
 }
+
+#[tokio::test]
+async fn analyze_capture_on_stats_with_uninitialized_outbox_returns_same_not_found_for_raw_and_absent_token() {
+    use culprit_collector_host::outbox::CompletedCaptureBudget;
+    use culprit_workspace::OutboxCaptureReader;
+
+    let mut host = Host::new();
+    let uninitialized_dir = host.directory.join("never-initialized-outbox");
+    host.server = host.server.clone().with_local_captures(Arc::new(
+        OutboxCaptureReader::directory(
+            uninitialized_dir,
+            CompletedCaptureBudget::default(),
+            Arc::new(culprit_portable_roster::builtin_roster()),
+        )
+        .unwrap(),
+    ));
+    host.server.ws.set_agent_access("local-evidence", AgentAccess::Stats).unwrap();
+
+    let raw_args = json!({
+        "connection": "local-evidence",
+        "observation_id": "missing",
+        "analysis": "jobs",
+    });
+    let absent_token_args = json!({
+        "connection": "local-evidence",
+        "observation_id": format!("redacted-{}", "0".repeat(64)),
+        "analysis": "jobs",
+    });
+    let raw_reply = host.server.handle("fixture", LOCAL_CAPTURE_TOOL, raw_args.as_object().unwrap().clone()).await;
+    let token_reply =
+        host.server.handle("fixture", LOCAL_CAPTURE_TOOL, absent_token_args.as_object().unwrap().clone()).await;
+    assert_eq!(raw_reply.is_error, Some(true), "{}", body(&raw_reply));
+    assert_eq!(token_reply.is_error, Some(true), "{}", body(&token_reply));
+    assert_eq!(body(&raw_reply)["error"]["code"], "not_found");
+    assert_eq!(
+        body(&token_reply),
+        body(&raw_reply),
+        "absent valid-shaped token on uninitialized outbox must match raw-id NotFound reply"
+    );
+}

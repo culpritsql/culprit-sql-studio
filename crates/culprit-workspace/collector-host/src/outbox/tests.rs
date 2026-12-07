@@ -1002,3 +1002,41 @@ fn store_lifecycle_enforces_epoch_and_recovery_transitions() {
     assert_eq!(state.epoch(), Some(7));
     assert!(state.native_reservation_started());
 }
+
+#[tokio::test]
+async fn list_scoped_observation_ids_returns_empty_on_uninitialized_outbox_and_fails_on_partial_damage() {
+    let base = std::env::temp_dir().join(format!(
+        "culprit-outbox-uninit-ids-{}",
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+    ));
+    let route = CaptureRoute { id: "saved-conn", generation: "gen-1" };
+    let authority: CaptureReadAuthority = Arc::new(|| Ok(()));
+
+    // 1. Nonexistent outbox directory -> empty list, not Storage error.
+    let missing = base.join("never-created");
+    let guard = culprit_core::limits::OperationGuard::new(std::time::Duration::from_secs(5)).unwrap();
+    let ids = Outbox::list_scoped_observation_ids(&missing, route, authority.clone(), guard.handle())
+        .await
+        .expect("nonexistent outbox directory should yield empty id list");
+    assert!(ids.is_empty());
+
+    // 2. Empty existing outbox directory (no captures/, identity.json, or journal) -> empty list.
+    let empty = base.join("empty-dir");
+    std::fs::create_dir_all(&empty).unwrap();
+    let guard = culprit_core::limits::OperationGuard::new(std::time::Duration::from_secs(5)).unwrap();
+    let ids = Outbox::list_scoped_observation_ids(&empty, route, authority.clone(), guard.handle())
+        .await
+        .expect("empty uninitialized outbox directory should yield empty id list");
+    assert!(ids.is_empty());
+
+    // 3. Partially damaged outbox (captures/ exists without identity.json) -> fails closed.
+    let damaged = base.join("damaged");
+    std::fs::create_dir_all(damaged.join("captures")).unwrap();
+    let guard = culprit_core::limits::OperationGuard::new(std::time::Duration::from_secs(5)).unwrap();
+    assert!(
+        Outbox::list_scoped_observation_ids(&damaged, route, authority, guard.handle()).await.is_err(),
+        "partially damaged outbox must fail closed"
+    );
+
+    let _ = std::fs::remove_dir_all(&base);
+}

@@ -412,7 +412,7 @@ fn stale_window_or_unsettled_qualification_phases_cannot_satisfy_verify_cost() {
         obs_mssql.issue = Some(NativeReadWorkIssue::SessionChanged);
         obs_mssql.interval.as_mut().unwrap().session.id = "72".into();
     }
-    let mut bad_qual_work = base_work;
+    let mut bad_qual_work = base_work.clone();
     bad_qual_work.as_mssql_mut().unwrap().qualification_work = Some(Box::new(MssqlQualificationReadWork {
         aggregate_budget: culprit_core::telemetry::CollectionBudget::default(),
         preparation: ReadPhaseAccounting {
@@ -437,6 +437,42 @@ fn stale_window_or_unsettled_qualification_phases_cannot_satisfy_verify_cost() {
             )
             .unwrap(),
         "qualification_work with observer SessionChanged issue must not satisfy verify_cost"
+    );
+
+    // 3. Attached qualification_work whose preparation phase carries a SessionChanged issue must NOT satisfy verify_cost (R46b-L1).
+    let mut bad_prep_native = base_work.clone();
+    {
+        let prep_mssql = bad_prep_native.as_mssql_mut().unwrap();
+        prep_mssql.issue = Some(NativeReadWorkIssue::SessionChanged);
+        prep_mssql.interval.as_mut().unwrap().session.id = "73".into();
+    }
+    let mut good_obs_native = base_work.clone();
+    good_obs_native.as_mssql_mut().unwrap().interval.as_mut().unwrap().session.id = "74".into();
+    let mut bad_prep_qual_work = base_work;
+    bad_prep_qual_work.as_mssql_mut().unwrap().qualification_work = Some(Box::new(MssqlQualificationReadWork {
+        aggregate_budget: culprit_core::telemetry::CollectionBudget::default(),
+        preparation: ReadPhaseAccounting {
+            queries: 1,
+            metrics: Box::new(phase_metrics(1, Some(bad_prep_native))),
+            session_setup: Box::new(phase_metrics(1, None)),
+        },
+        observer: ReadPhaseAccounting {
+            queries: 1,
+            metrics: Box::new(phase_metrics(1, Some(good_obs_native))),
+            session_setup: Box::new(phase_metrics(1, None)),
+        },
+    }));
+    let bad_prep_fixture = build_empty_counter_fixture(bad_prep_qual_work);
+    let bad_prep_reg = selected(&bad_prep_fixture, factories.clone());
+    assert!(
+        !bad_prep_reg
+            .verify_cost(
+                bad_prep_fixture.intent.qualification.measured().unwrap(),
+                &bad_prep_fixture.source,
+                &bad_prep_fixture.record
+            )
+            .unwrap(),
+        "qualification_work with preparation SessionChanged issue must not satisfy verify_cost"
     );
     assert_eq!(factories.load(Ordering::SeqCst), 0);
 }
