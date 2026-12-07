@@ -48,6 +48,11 @@ impl DefinitionPayload {
         Self::from_redacted_text(crate::sql::redact_sql_with_grammar(raw, grammar))
     }
 
+    /// Redact a standalone SQL expression (predicate, check constraint, default, filter) using the admitted grammar.
+    pub fn expression_with_grammar(raw: &str, grammar: &crate::GrammarProfile) -> Self {
+        Self::from_redacted_text(crate::sql::redact_expression_for_grammar(raw, grammar))
+    }
+
     pub fn from_redacted_text(text: String) -> Self {
         Self::Available { sha256: Digest::sha256(text.as_bytes()), text, redaction_version: REDACTION_VERSION }
     }

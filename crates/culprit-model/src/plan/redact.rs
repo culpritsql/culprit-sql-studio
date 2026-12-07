@@ -4,9 +4,8 @@ use crate::{
     GrammarProfile, PlanPolicy, PlanProfile,
     dialect::{HashLineComment, SqlMode},
     sql::{
-        redact_sql_for_grammar,
+        redact_expression_for_grammar,
         scanner::{RawSpan, ScanOptions, scan_spanned},
-        strip_database,
     },
 };
 
@@ -271,7 +270,7 @@ pub fn redact_plan_expression_for_grammar(text: &str, grammar: &GrammarProfile) 
     let double_quote = crate::sql::redact::double_quote_for(grammar, false);
     let modes = crate::sql::redact::redact_backslash_modes(grammar);
     let Some(first_bs) = modes[0] else {
-        return redact_sql_for_grammar(text, grammar);
+        return redact_expression_for_grammar(text, grammar);
     };
     let mut spans = scan_subplan_refs(text, grammar, SqlMode { backslash: first_bs, double_quote });
     if let Some(alt_bs) = modes[1]
@@ -281,7 +280,7 @@ pub fn redact_plan_expression_for_grammar(text: &str, grammar: &GrammarProfile) 
         spans.retain(|span| second.contains(span));
     }
     if spans.is_empty() {
-        return redact_sql_for_grammar(text, grammar);
+        return redact_expression_for_grammar(text, grammar);
     }
     let prefix = unique_subplan_sentinel(text);
     let mut mapped = String::with_capacity(text.len() + spans.len() * (prefix.len() + 8));
@@ -296,7 +295,7 @@ pub fn redact_plan_expression_for_grammar(text: &str, grammar: &GrammarProfile) 
         cursor = end;
     }
     mapped.push_str(&text[cursor..]);
-    let masked = redact_sql_for_grammar(&mapped, grammar);
+    let masked = redact_expression_for_grammar(&mapped, grammar);
     let mut out = String::with_capacity(masked.len());
     let mut pos = 0usize;
     let mut expected_idx = 0usize;
@@ -305,21 +304,21 @@ pub fn redact_plan_expression_for_grammar(text: &str, grammar: &GrammarProfile) 
         out.push_str(&masked[pos..hit]);
         let after_prefix = hit + prefix.len();
         let Some(end_rel) = masked[after_prefix..].find("END") else {
-            return redact_sql_for_grammar(text, grammar);
+            return redact_expression_for_grammar(text, grammar);
         };
         let digits = &masked[after_prefix..after_prefix + end_rel];
         let Ok(idx) = digits.parse::<usize>() else {
-            return redact_sql_for_grammar(text, grammar);
+            return redact_expression_for_grammar(text, grammar);
         };
         if idx != expected_idx || idx >= originals.len() {
-            return redact_sql_for_grammar(text, grammar);
+            return redact_expression_for_grammar(text, grammar);
         }
         out.push_str(originals[idx]);
         expected_idx += 1;
         pos = after_prefix + end_rel + 3;
     }
     if expected_idx != originals.len() {
-        return redact_sql_for_grammar(text, grammar);
+        return redact_expression_for_grammar(text, grammar);
     }
     out.push_str(&masked[pos..]);
     out
@@ -1129,15 +1128,13 @@ fn redact_json_value_by_role(
         },
         codes::JSON_EXPR => match val {
             serde_json::Value::String(s) => {
-                let redacted = redact_sql_for_grammar(s, grammar);
-                *s = if vocab.redact_database_qualifiers { strip_database(&redacted) } else { redacted };
+                *s = redact_expression_for_grammar(s, grammar);
             }
             serde_json::Value::Array(items) => {
                 for item in items.iter_mut() {
                     match item {
                         serde_json::Value::String(s) => {
-                            let redacted = redact_sql_for_grammar(s, grammar);
-                            *s = if vocab.redact_database_qualifiers { strip_database(&redacted) } else { redacted };
+                            *s = redact_expression_for_grammar(s, grammar);
                         }
                         serde_json::Value::Null => {}
                         _ => *item = serde_json::Value::String("…".into()),
@@ -1259,7 +1256,7 @@ fn redact_text_plan_with(raw: &str, grammar: &GrammarProfile, vocab: &PlanVocab<
                     if has_unlisted_label_after_multiline_span(value_block, grammar) {
                         format!("{indent}…")
                     } else {
-                        format!("{indent}{key}: {}", redact_sql_for_grammar(value_block, grammar))
+                        format!("{indent}{key}: {}", redact_expression_for_grammar(value_block, grammar))
                     }
                 } else {
                     format!("{indent}…")
@@ -1430,7 +1427,7 @@ fn redact_costed_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab:
         if has_unlisted_label_after_multiline_span(value, grammar) {
             return None;
         }
-        return Some(format!("{prefix}{key}: {}", redact_sql_for_grammar(value, grammar)));
+        return Some(format!("{prefix}{key}: {}", redact_expression_for_grammar(value, grammar)));
     }
     // Canonical SubPlan / InitPlan / CTE headers only.
     if body.starts_with("SubPlan ") || body.starts_with("InitPlan ") || body.starts_with("CTE ") {
@@ -1571,7 +1568,7 @@ fn redact_arrow_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab: 
             if has_unlisted_label_after_multiline_span(value, grammar) {
                 return None;
             }
-            return Some(format!("{prefix}{key}: {}", redact_sql_for_grammar(value, grammar)));
+            return Some(format!("{prefix}{key}: {}", redact_expression_for_grammar(value, grammar)));
         }
         return None;
     }
@@ -1613,7 +1610,7 @@ fn redact_arrow_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab: 
             return None;
         }
         out.push_str(" over ");
-        out.push_str(&redact_sql_for_grammar(expr, grammar));
+        out.push_str(&redact_expression_for_grammar(expr, grammar));
         return Some(out);
     }
 
@@ -1623,7 +1620,7 @@ fn redact_arrow_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab: 
             return None;
         }
         out.push(' ');
-        out.push_str(&redact_sql_for_grammar(expr, grammar));
+        out.push_str(&redact_expression_for_grammar(expr, grammar));
         return Some(out);
     }
 
@@ -1649,7 +1646,7 @@ fn redact_bar_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab: &P
         return rem
             .trim()
             .is_empty()
-            .then(|| format!("{prefix}BLOOM FILTER ON {rel} {}", redact_sql_for_grammar(expr, grammar)));
+            .then(|| format!("{prefix}BLOOM FILTER ON {rel} {}", redact_expression_for_grammar(expr, grammar)));
     }
     for auto_prefix in ["AUTOMATIC COVERING INDEX ON ", "AUTOMATIC INDEX ON "] {
         if let Some(after) = strip_ascii_prefix(body, auto_prefix) {
@@ -1658,7 +1655,7 @@ fn redact_bar_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab: &P
             return rem
                 .trim()
                 .is_empty()
-                .then(|| format!("{prefix}{auto_prefix}{rel}{}", redact_sql_for_grammar(expr, grammar)));
+                .then(|| format!("{prefix}{auto_prefix}{rel}{}", redact_expression_for_grammar(expr, grammar)));
         }
     }
     for named_op in ["CO-ROUTINE ", "MATERIALIZE "] {
@@ -1760,7 +1757,7 @@ fn redact_bar_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab: &P
         if rest.starts_with('(') {
             let (expr, expr_tail) = take_balanced_parens(rest, grammar)?;
             out.push(' ');
-            out.push_str(&redact_sql_for_grammar(expr, grammar));
+            out.push_str(&redact_expression_for_grammar(expr, grammar));
             rest = expr_tail.trim_start();
         }
     }
@@ -1851,7 +1848,7 @@ fn redact_single_text_line(
             return (format!("{indent}{key}: …"), false);
         }
         if is_known_text_label(trimmed_key, vocab) {
-            return (format!("{indent}{key}: {}", redact_sql_for_grammar(value, grammar)), true);
+            return (format!("{indent}{key}: {}", redact_expression_for_grammar(value, grammar)), true);
         }
         // Fail closed on any unrecognized `Key: value` line (never keep arbitrary keys verbatim).
         return (format!("{indent}…"), false);
@@ -1874,7 +1871,7 @@ fn redact_single_text_line(
     // Wrapped SQL predicate continuation immediately below a validated expression label
     // (for example `  AND (col = 1)` below `  Filter: ...`).
     if in_known_label && is_sql_continuation_start(body) {
-        return (redact_sql_for_grammar(line, grammar), true);
+        return (redact_expression_for_grammar(line, grammar), true);
     }
 
     (format!("{indent}…"), false)

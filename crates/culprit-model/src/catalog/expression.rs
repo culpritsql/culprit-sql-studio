@@ -16,7 +16,7 @@ pub struct CatalogExpression {
 }
 impl CatalogExpression {
     pub fn sql_for_grammar(raw: &str, grammar: &crate::dialect::GrammarProfile, maximum_bytes: usize) -> Self {
-        Self::new(raw, maximum_bytes, |text| DefinitionPayload::sql_with_grammar(text, grammar))
+        Self::new(raw, maximum_bytes, |text| DefinitionPayload::expression_with_grammar(text, grammar))
     }
     pub fn partition_bound_for_grammar(
         raw: &str,
@@ -62,7 +62,7 @@ impl CatalogExpression {
     pub fn redact(&mut self, grammar: &crate::dialect::GrammarProfile) {
         if let DefinitionPayload::Available { text, .. } = &self.payload {
             self.payload = Self::bounded_payload(text, MAX_CATALOG_EXPRESSION_BYTES, |raw| {
-                DefinitionPayload::sql_with_grammar(raw, grammar)
+                DefinitionPayload::expression_with_grammar(raw, grammar)
             });
         }
     }

@@ -11,7 +11,7 @@ use culprit_model::plan::{
 use culprit_model::{PlanPolicy, PlanProfile, PlanRelationName, Properties, catalog_key, dialect::GrammarProfile};
 
 pub use culprit_model::plan::is_measurement;
-use culprit_model::sql::{redact_sql_for_grammar, strip_database, strip_parts};
+use culprit_model::sql::{redact_expression_for_grammar, redact_sql_for_grammar};
 
 #[derive(Clone, Copy)]
 struct PlanRedaction {
@@ -194,12 +194,11 @@ fn redact_plan_text(text: &str, policy: PlanRedaction) -> String {
     if text.len() > MAX_PLAN_BYTES {
         return "…".into();
     }
-    let redacted = if policy.preserve_subplan_references {
+    if policy.preserve_subplan_references {
         redact_plan_expression(text, policy)
     } else {
-        redact_sql_for_grammar(text, policy.grammar)
-    };
-    if policy.redact_database_qualifiers { strip_database(&redacted) } else { redacted }
+        redact_expression_for_grammar(text, policy.grammar)
+    }
 }
 
 fn sanitize_relation_name(relation: &PlanRelationName, grammar: &GrammarProfile) -> Option<PlanRelationName> {
@@ -451,7 +450,7 @@ fn redact_parameter_context_for(context: &mut culprit_model::plan_facts::PlanPar
                 if let Some(redact_type) = policy.redact_parameter_type {
                     redact_type(data_type)
                 } else {
-                    Some(strip_parts(&redact_plan_text(data_type, policy), 1))
+                    Some(sanitize_sql_type_name(data_type, policy.grammar, true).unwrap_or_else(|| "…".into()))
                 }
             } else {
                 Some(redact_plan_text(data_type, policy))

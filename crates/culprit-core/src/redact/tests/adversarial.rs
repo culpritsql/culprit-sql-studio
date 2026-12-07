@@ -671,8 +671,8 @@ fn resource_bounds_depth_cap_strip_cap_and_unambiguous_escape_prefix_hold() {
 
     let oversize_parts = "[db].[dbo].[orders].[col] ".repeat((culprit_model::sql::MAX_REDACT_INPUT_BYTES / 26) + 2);
     assert!(oversize_parts.len() > culprit_model::sql::MAX_REDACT_INPUT_BYTES);
-    assert_eq!(culprit_model::sql::strip_database(&oversize_parts), "…");
-    assert_eq!(culprit_model::sql::strip_parts(&oversize_parts, 2), "…");
+    let mssql_grammar = roster.require(&crate::engine_ids::MSSQL).unwrap().grammar();
+    assert_eq!(culprit_model::sql::redact_expression_for_grammar(&oversize_parts, mssql_grammar), "…");
 
     // Unambiguous E'...' must not roll back fail-closed truncation across earlier unambiguous identifiers.
     for id in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE] {

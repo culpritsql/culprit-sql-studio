@@ -7,7 +7,7 @@ use culprit_model::GrammarProfile;
 use culprit_model::plan::{
     MAX_PLAN_BYTES, is_iso_timestamp, is_scanner_identifier, sanitize_scanner_identifier, sanitize_sql_type_name,
 };
-use culprit_model::sql::{redact_sql_for_grammar, strip_database};
+use culprit_model::sql::{redact_expression_for_grammar, redact_sql_for_grammar};
 
 use super::parameter_types;
 use super::redaction;
@@ -40,6 +40,7 @@ pub enum ShowplanRedactionError {
 #[derive(Clone, Copy)]
 enum AttrClass {
     TextSql,
+    TextExpr,
     Database,
     Server,
     Boundary,
@@ -345,8 +346,8 @@ fn classify_showplan_attr(element: &str, attr: &str) -> AttrClass {
         ("Aggregate", "AggType") => AttrClass::Enum(AGG_TYPES),
         ("Aggregate", "Distinct") => AttrClass::Bool,
 
-        ("ScalarOperator", "ScalarString" | "ConstValue") => AttrClass::TextSql,
-        ("Const", "ConstValue") => AttrClass::TextSql,
+        ("ScalarOperator", "ScalarString" | "ConstValue") => AttrClass::TextExpr,
+        ("Const", "ConstValue") => AttrClass::TextExpr,
         ("Compare", "CompareOp") => AttrClass::Enum(COMPARE_OPS),
         ("Logical", "Operation") => AttrClass::Enum(LOGICAL_OPERATIONS),
         ("Convert", "DataType") => AttrClass::SqlType,
@@ -363,8 +364,13 @@ fn classify_showplan_attr(element: &str, attr: &str) -> AttrClass {
         (
             "RemoteQuery" | "RemoteScan" | "RemoteRange" | "RemoteModify" | "RemoteInsert" | "RemoteUpdate"
             | "RemoteDelete",
-            "RemoteQuery" | "RemoteObject",
+            "RemoteQuery",
         ) => AttrClass::TextSql,
+        (
+            "RemoteQuery" | "RemoteScan" | "RemoteRange" | "RemoteModify" | "RemoteInsert" | "RemoteUpdate"
+            | "RemoteDelete",
+            "RemoteObject",
+        ) => AttrClass::TextExpr,
 
         ("Object", "Database") => AttrClass::Database,
         ("Object", "Server") => AttrClass::Server,
@@ -380,13 +386,13 @@ fn classify_showplan_attr(element: &str, attr: &str) -> AttrClass {
         ("ColumnReference", "Schema" | "Table" | "Alias" | "Column") => AttrClass::SqlIdent,
         ("ColumnReference", "TableReferenceId") => AttrClass::SignedInt,
         ("ColumnReference", "ParameterDataType") => AttrClass::ParameterType,
-        ("ColumnReference", "ParameterCompiledValue" | "ParameterRuntimeValue") => AttrClass::TextSql,
+        ("ColumnReference", "ParameterCompiledValue" | "ParameterRuntimeValue") => AttrClass::TextExpr,
 
         ("ParameterSensitivePredicate", "LowBoundary" | "HighBoundary") => AttrClass::Boundary,
 
         ("Warnings", "NoJoinPredicate") => AttrClass::Bool,
         ("PlanAffectingConvert", "ConvertIssue") => AttrClass::Enum(&["Cardinality Estimate", "Seek Plan"]),
-        ("PlanAffectingConvert", "Expression") => AttrClass::TextSql,
+        ("PlanAffectingConvert", "Expression") => AttrClass::TextExpr,
         ("SpillToTempDb", "SpillLevel" | "SpilledThreadCount") => AttrClass::Number,
         (
             "SortSpillDetails" | "HashSpillDetails" | "ExchangeSpillDetails",
@@ -656,7 +662,7 @@ impl<'a> XmlScanner<'a> {
                 }
             }
             let replacement = if non_ws {
-                xml_escape(&strip_database(&redact_sql_for_grammar(&run.decoded, grammar)))
+                xml_escape(&redact_sql_for_grammar(&run.decoded, grammar))
             } else {
                 xml_escape(&run.decoded)
             };
@@ -936,7 +942,8 @@ fn redact_attr_value(element: &str, attr: &str, decoded: &str, grammar: &Grammar
         AttrClass::Server => Some("[server]".to_string()),
         AttrClass::Boundary => Some("?".to_string()),
         AttrClass::ParameterType => Some(xml_escape(&parameter_types::redact(decoded).unwrap_or_default())),
-        AttrClass::TextSql => Some(xml_escape(&strip_database(&redact_sql_for_grammar(decoded, grammar)))),
+        AttrClass::TextSql => Some(xml_escape(&redact_sql_for_grammar(decoded, grammar))),
+        AttrClass::TextExpr => Some(xml_escape(&redact_expression_for_grammar(decoded, grammar))),
         AttrClass::SqlIdent => {
             if is_scanner_identifier(decoded, grammar, 2, true) {
                 None

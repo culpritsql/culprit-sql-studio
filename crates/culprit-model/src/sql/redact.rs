@@ -2127,43 +2127,6 @@ fn is_expr_continuation_token(kind: TokenKind<'_>) -> bool {
     }
 }
 
-pub fn strip_database(text: &str) -> String {
-    strip_parts(text, 3)
-}
-
-pub fn strip_parts(text: &str, keep: usize) -> String {
-    if text.len() > MAX_REDACT_INPUT_BYTES {
-        return "…".to_owned();
-    }
-    let bytes = text.as_bytes();
-    let mut out = String::with_capacity(text.len());
-    let mut i = 0usize;
-    while i < bytes.len() {
-        if bytes[i] != b'[' || (i > 0 && (bytes[i - 1] == b'.' || bytes[i - 1] == b']')) {
-            let ch = text[i..].chars().next().unwrap_or('\0');
-            out.push(ch);
-            i += ch.len_utf8();
-            continue;
-        }
-        let mut parts = Vec::new();
-        let mut j = i;
-        while j < bytes.len() && bytes[j] == b'[' && parts.len() < 4 {
-            let end = crate::dialect::lexical::skip_quoted_bytes(bytes, j, b']', false);
-            parts.push((j, end));
-            if bytes.get(end) == Some(&b'.') && bytes.get(end + 1) == Some(&b'[') {
-                j = end + 1;
-            } else {
-                break;
-            }
-        }
-        let from = if parts.len() > keep { parts[parts.len() - keep].0 } else { i };
-        let to = parts.last().map_or(i + 1, |p| p.1);
-        out.push_str(&text[from..to]);
-        i = to;
-    }
-    out
-}
-
 /// Redact literal values in a partition bound expression through the S9 expression entry point (keeps no dates).
 pub fn redact_partition_bound_for_grammar(bound: &str, grammar: &GrammarProfile) -> String {
     if bound.len() > MAX_REDACT_INPUT_BYTES {

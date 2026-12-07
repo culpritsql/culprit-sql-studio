@@ -2,7 +2,7 @@ use super::plan::is_measurement;
 use super::{
     Finding, add_finding_evidence_grammars, redact_finding_for_grammar, redact_finding_in, redact_identity,
     redact_identity_with, redact_measurement_with, redact_plan_in_roster, redact_snapshot_in, redact_snapshot_with,
-    redact_sql_for_grammar, stamp_snapshot_for_test, strip_database, visit,
+    redact_expression_for_grammar, redact_sql_for_grammar, stamp_snapshot_for_test, visit,
 };
 use crate::SnapshotDraft;
 
@@ -608,13 +608,18 @@ fn mysql_literals_go_names_and_markers_stay() {
 
 #[test]
 fn database_names_drop_from_four_part_names() {
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    let mssql = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar();
     assert_eq!(
-        strip_database("[shop_prod].[dbo].[orders].[id]=[@P1] AND [dbo].[orders].[x]=1 AND [a]"),
-        "[dbo].[orders].[id]=[@P1] AND [dbo].[orders].[x]=1 AND [a]"
+        redact_expression_for_grammar(
+            "[shop_prod].[dbo].[orders].[id]=[@P1] AND [dbo].[orders].[x]=1 AND [a]",
+            mssql,
+        ),
+        "….[orders].[id]=[@P1] AND ….[orders].[x]=? AND [a]"
     );
     assert_eq!(
-        strip_database("CONVERT_IMPLICIT(nvarchar(200),[db].[s].[t].[c],0)"),
-        "CONVERT_IMPLICIT(nvarchar(200),[s].[t].[c],0)"
+        redact_expression_for_grammar("CONVERT_IMPLICIT(nvarchar(200),[db].[s].[t].[c],0)", mssql),
+        "CONVERT_IMPLICIT(nvarchar(?),….[t].[c],?)"
     );
 }
 
@@ -1183,9 +1188,9 @@ fn fuzz_redact_sql_and_prose_are_idempotent_and_never_leak_planted_literals() {
             sql.push_str(PIECES[idx]);
             sql.push(' ');
         }
-        let _ = strip_database(&sql);
         for fixture_owner in roster.engines() {
             let engine = fixture_owner.id();
+            let _ = redact_expression_for_grammar(&sql, fixture_owner.grammar());
             let once = crate::redact::redact_sql_for_grammar(&sql, fixture_owner.grammar());
             let twice = crate::redact::redact_sql_for_grammar(&once, fixture_owner.grammar());
             assert_eq!(once, twice, "redact_sql must be idempotent on {engine:?}: {sql:?}");
