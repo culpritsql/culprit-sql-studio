@@ -955,13 +955,8 @@ async fn import_reviewed_save_normal_provider_and_draft_validators_enforce_targe
     let route_home = tempfile::tempdir().unwrap();
     let pg_owner = culprit_portable_roster::builtin_roster().require(&engine_ids::POSTGRES).unwrap();
     let opened = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let opened_flag = opened.clone();
-    let sqlite_with_pg_driver = Workspace::open_in(
-        route_home.path(),
-        Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap()),
-    )
-    .with_provider(
-        engine_ids::POSTGRES,
+    let make_pg_driver = || {
+        let opened_flag = opened.clone();
         crate::ProviderRegistration::new(
             engine_ids::POSTGRES,
             Arc::new(move |_, _| {
@@ -971,9 +966,22 @@ async fn import_reviewed_save_normal_provider_and_draft_validators_enforce_targe
             crate::ProviderConstructionPolicy::DeferredNativeWork,
             vec![],
         )
-        .unwrap(),
+        .unwrap()
+    };
+    let registration_err = Workspace::open_in(
+        route_home.path(),
+        Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap()),
     )
-    .unwrap();
+    .with_provider(engine_ids::POSTGRES, make_pg_driver())
+    .err()
+    .expect("with_provider must refuse registering an engine outside the workspace roster");
+    assert_eq!(registration_err.code, ErrorCode::InvalidInput);
+    let mut sqlite_with_pg_driver = Workspace::open_in(
+        route_home.path(),
+        Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap()),
+    );
+    // Direct push exists only to exercise normal_provider_on's second check after with_provider's front-door refusal.
+    sqlite_with_pg_driver.providers.push((engine_ids::POSTGRES, make_pg_driver()));
     let seeded_pg = crate::store::StoredConnection {
         id: "id-pg-route".into(),
         generation: String::new(),
