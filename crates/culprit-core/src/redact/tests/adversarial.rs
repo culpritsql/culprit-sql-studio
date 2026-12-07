@@ -548,3 +548,90 @@ fn prose_fences_outer_double_quotes_charset_prefixes_and_ansi_mode_never_leak() 
         assert!(!part_utf8.contains('é'), "{id:?} partition bound utf8 escape leaked: {part_utf8:?}");
     }
 }
+
+#[test]
+fn statement_state_machine_hints_ddl_option_dollars_settings_and_copy_never_leak() {
+    let roster = culprit_portable_roster::builtin_roster();
+    for owner in roster.engines() {
+        let id = owner.id();
+        let grammar = owner.grammar();
+
+        // 1. Optimizer hints: fail closed on SET_VAR expressions and unknown hint names.
+        for sql in [
+            "SELECT /*+ SET_VAR(x = -SECRET_CANARY) */ 1",
+            "SELECT /*+ SET_VAR(x = (SECRET_CANARY)) */ 1",
+            "SELECT /*+ SET_VAR(x = a.SECRET_CANARY) */ 1",
+            "SELECT /*+ HINT(SECRET_CANARY) */ 1",
+        ] {
+            assert_redacted_and_idempotent(&id, grammar, sql, "SECRET_CANARY");
+        }
+        assert_eq!(
+            crate::redact::redact_sql_for_grammar("SELECT /*+ NO_INDEX(o) */ 1", grammar),
+            "SELECT /*+ NO_INDEX(o) */ ?",
+            "{id:?} must keep allowlisted structural hint"
+        );
+
+        // 2. Sized types must leave DDL state at AS / SELECT.
+        for sql in [
+            "CREATE VIEW v AS SELECT char(83), interval(42, 10), varchar(54321)",
+            "CREATE TABLE t AS SELECT char(83), interval(42, 10), varchar(54321)",
+        ] {
+            for canary in ["83", "42", "10", "54321"] {
+                assert_redacted_and_idempotent(&id, grammar, sql, canary);
+            }
+        }
+        assert_eq!(
+            crate::redact::redact_sql_for_grammar("CREATE TABLE t (a varchar(50), b decimal(12,2))", grammar),
+            "CREATE TABLE t (a varchar(50), b decimal(12,2))",
+            "{id:?} must keep real DDL column sizes"
+        );
+
+        // 3. OPTION(...) requires clause context and bounded hint values.
+        assert_redacted_and_idempotent(&id, grammar, "SELECT option(fast 9876543210123456)", "9876543210123456");
+        assert_redacted_and_idempotent(&id, grammar, "SELECT option(fast 10)", "10");
+        assert_redacted_and_idempotent(
+            &id,
+            grammar,
+            "SELECT * FROM t OPTION (FAST 9876543210123456)",
+            "9876543210123456",
+        );
+        assert_eq!(
+            crate::redact::redact_sql_for_grammar("SELECT * FROM t WHERE id = 5 OPTION (MAXDOP 1, FAST 10)", grammar),
+            "SELECT * FROM t WHERE id = ? OPTION (MAXDOP 1, FAST 10)",
+            "{id:?} must keep bounded OPTION hint clause"
+        );
+
+        // 4. Dollar amounts vs bounded $N parameter markers.
+        for (sql, canary) in [
+            ("SELECT $987654321, $1,234.56, $0", "987654321"),
+            ("SELECT $987654321, $1,234.56, $0", "234"),
+            ("SELECT $987654321, $1,234.56, $0", "56"),
+            ("SELECT $987654321, $1,234.56, $0", "$1"),
+            ("SELECT $987654321, $1,234.56, $0", "$0"),
+        ] {
+            assert_redacted_and_idempotent(&id, grammar, sql, canary);
+        }
+        if grammar.dollar_quote != culprit_model::dialect::DollarQuote::Disabled {
+            assert_eq!(
+                crate::redact::redact_sql_for_grammar("SELECT $1, $2 FROM t WHERE a = $12", grammar),
+                "SELECT $1, $2 FROM t WHERE a = $12",
+                "{id:?} must keep bounded positional dollar markers"
+            );
+        }
+
+        // 5. SET / PRAGMA / SETTINGS preserve value masking across unary signs and nested parens.
+        for sql in [
+            "SET app.token = -SECRET_CANARY",
+            "SET app.token = (SECRET_CANARY)",
+            "PRAGMA key((SECRET_CANARY))",
+            "SELECT 1 SETTINGS log_comment = -SECRET_CANARY",
+        ] {
+            assert_redacted_and_idempotent(&id, grammar, sql, "SECRET_CANARY");
+        }
+
+        // 6. COPY ... FROM STDIN without semicolon cuts off at newline.
+        let copy_no_semi = "COPY t FROM STDIN\nSECRET_ROW\t987654321\n\\.";
+        assert_redacted_and_idempotent(&id, grammar, copy_no_semi, "SECRET_ROW");
+        assert_redacted_and_idempotent(&id, grammar, copy_no_semi, "987654321");
+    }
+}
