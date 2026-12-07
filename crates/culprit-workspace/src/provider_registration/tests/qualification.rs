@@ -321,6 +321,126 @@ fn unobserved_or_foreign_native_session_work_cannot_replace_native_cost_measurem
     }
 }
 
+#[test]
+fn stale_window_or_unsettled_qualification_phases_cannot_satisfy_verify_cost() {
+    use culprit_core::telemetry::{
+        MssqlQualificationReadWork, NativeReadSettlement, NativeReadWorkIssue, NativeSessionReadWork,
+        ReadPhaseAccounting, ReadProgress, ReadTaskOutcome, ReadWorkMetrics,
+    };
+    use std::time::Duration;
+
+    let build_empty_counter_fixture = |work: NativeSessionReadWork| {
+        let mut fixture = investigation_fixture();
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body: culprit_core::ObservationBody::CounterSet(point),
+            ..
+        }) = &mut fixture.record.record
+        else {
+            panic!()
+        };
+        point.counters.clear();
+        point.properties.insert("client_elapsed_ms".into(), "1.25".into());
+        assert!(fixture.record.record.is_valid());
+        let reference = DiagnosticEvidenceRef::from_export(
+            &fixture.source,
+            &fixture.intent.qualification.measured().unwrap().evidence.manifest_sha256,
+            &fixture.record,
+            fixture.intent.qualification.measured().unwrap().evidence.row_ordinal,
+        )
+        .unwrap();
+        let measured = fixture.intent.qualification.measured_mut().unwrap();
+        measured.evidence = reference;
+        measured.read_metrics.native_session_work = Some(Box::new(work));
+        assert!(measured.is_valid(), "receipt must pass structural validity to test cost qualification gate");
+        let RecipeAdmission::Measured(receipt) = &mut fixture.recipe.admission else { panic!() };
+        **receipt = measured.clone();
+        assert!(fixture.recipe.is_valid());
+        fixture
+    };
+
+    let base_fixture = investigation_fixture();
+    let mut base_work = *culprit_core::evidence::test_support::native_source_overhead_read_metrics()
+        .native_session_work
+        .expect("fixture has settled native_session_work");
+    base_work.as_mssql_mut().unwrap().interval.as_mut().unwrap().context.target = base_fixture.source.target.clone();
+
+    // 1. Disjoint observation window (2019 vs source's 2020 window) must NOT satisfy verify_cost.
+    let mut stale_work = base_work.clone();
+    let stale_ctx = &mut stale_work.as_mssql_mut().unwrap().interval.as_mut().unwrap().context;
+    stale_ctx.observed_from = "2019-01-01T12:00:00.000000001Z".into();
+    stale_ctx.observed_until = "2019-01-01T12:00:01.000000009Z".into();
+    let stale_fixture = build_empty_counter_fixture(stale_work);
+    let factories = Arc::new(AtomicUsize::new(0));
+    let stale_reg = selected(&stale_fixture, factories.clone());
+    assert!(
+        !stale_reg
+            .verify_cost(
+                stale_fixture.intent.qualification.measured().unwrap(),
+                &stale_fixture.source,
+                &stale_fixture.record
+            )
+            .unwrap(),
+        "native_session_work outside source observation window must not satisfy verify_cost"
+    );
+
+    // 2. Attached qualification_work whose observer phase carries a SessionChanged issue must NOT satisfy verify_cost.
+    let phase_metrics = |queries: u32, native: Option<NativeSessionReadWork>| -> ReadWorkMetrics {
+        let recorder = culprit_core::telemetry::ReadMetricsRecorder::with_grammar(
+            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+        );
+        for _ in 0..queries {
+            let id = recorder.begin("SELECT /* culprit */ 1");
+            recorder.finish(id.as_deref(), Duration::ZERO, &ReadProgress::default(), &ReadTaskOutcome::default());
+        }
+        let mut metrics: ReadWorkMetrics = recorder.snapshot().unwrap().into();
+        metrics.native_session_work = native.map(Box::new);
+        metrics
+    };
+    let mut prep_native = base_work.clone();
+    {
+        let prep_mssql = prep_native.as_mssql_mut().unwrap();
+        prep_mssql.settlement = NativeReadSettlement::Pending;
+        let prep_interval = prep_mssql.interval.as_mut().unwrap();
+        prep_interval.initial.query_ordinal = 1;
+        prep_interval.latest = None;
+        prep_interval.context.observed_from = "2020-01-01T11:59:59Z".into();
+        prep_interval.context.observed_until = "2020-01-01T11:59:59Z".into();
+    }
+    let mut bad_obs_native = base_work.clone();
+    {
+        let obs_mssql = bad_obs_native.as_mssql_mut().unwrap();
+        obs_mssql.issue = Some(NativeReadWorkIssue::SessionChanged);
+        obs_mssql.interval.as_mut().unwrap().session.id = "72".into();
+    }
+    let mut bad_qual_work = base_work;
+    bad_qual_work.as_mssql_mut().unwrap().qualification_work = Some(Box::new(MssqlQualificationReadWork {
+        aggregate_budget: culprit_core::telemetry::CollectionBudget::default(),
+        preparation: ReadPhaseAccounting {
+            queries: 1,
+            metrics: Box::new(phase_metrics(1, Some(prep_native))),
+            session_setup: Box::new(phase_metrics(1, None)),
+        },
+        observer: ReadPhaseAccounting {
+            queries: 1,
+            metrics: Box::new(phase_metrics(1, Some(bad_obs_native))),
+            session_setup: Box::new(phase_metrics(1, None)),
+        },
+    }));
+    let bad_qual_fixture = build_empty_counter_fixture(bad_qual_work);
+    let bad_qual_reg = selected(&bad_qual_fixture, factories.clone());
+    assert!(
+        !bad_qual_reg
+            .verify_cost(
+                bad_qual_fixture.intent.qualification.measured().unwrap(),
+                &bad_qual_fixture.source,
+                &bad_qual_fixture.record
+            )
+            .unwrap(),
+        "qualification_work with observer SessionChanged issue must not satisfy verify_cost"
+    );
+    assert_eq!(factories.load(Ordering::SeqCst), 0);
+}
+
 #[cfg(not(feature = "collector"))]
 #[test]
 fn verify_cost_and_verify_candidate_fail_closed_without_collector_native_issuer() {

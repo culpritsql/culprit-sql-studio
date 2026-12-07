@@ -1122,6 +1122,84 @@ mod tests {
         assert!(!serde_json::to_string(&tampered_kw).unwrap().contains(CANARY));
     }
 
+    #[cfg(not(culprit_browser_catalog))]
+    #[test]
+    fn redact_scoped_message_withholds_nested_and_raw_text_leaves_at_every_depth() {
+        const CANARY: &str = "CANARY_NESTED_TEXT_LEAF_9876543";
+        let english = crate::i18n::english();
+        let stamps = stamps_for(|visit| {
+            visit(SensitiveKind::Node, CANARY);
+        });
+        let lookup = stamps.lookup();
+        let sample_key = english.keys().next().expect("catalog has keys").to_owned();
+
+        // Depth 1, 2, and 3 nested uncataloged Message::Text leaves in every argument of every registered key.
+        let depth_values = [
+            (1, MessageValue::Message(Box::new(Message::Text { text: CANARY.to_owned() }))),
+            (
+                2,
+                MessageValue::Message(Box::new(Message::Sequence {
+                    messages: vec![Message::Text { text: CANARY.to_owned() }],
+                    separator: " ".to_owned(),
+                })),
+            ),
+            (
+                3,
+                MessageValue::Message(Box::new(Message::Catalog {
+                    key: sample_key.clone(),
+                    arguments: BTreeMap::from([(
+                        "nested".to_owned(),
+                        MessageValue::Message(Box::new(Message::Sequence {
+                            messages: vec![Message::Text { text: CANARY.to_owned() }],
+                            separator: ", ".to_owned(),
+                        })),
+                    )]),
+                })),
+            ),
+        ];
+
+        for key in english.keys() {
+            let template = english.message(key).expect("english key has template");
+            let arg_kinds = crate::i18n::argument_kinds(template).expect("english template parses");
+            for (depth, val) in &depth_values {
+                let mut arguments: BTreeMap<String, MessageValue> =
+                    arg_kinds.keys().map(|name| (name.clone(), val.clone())).collect();
+                arguments.insert("extra_undeclared".to_owned(), val.clone());
+                let mut msg = Message::Catalog { key: key.to_owned(), arguments };
+                redact_scoped_message(&mut msg, &lookup);
+                let wire = serde_json::to_string(&msg).unwrap();
+                let rendered = msg.render();
+                assert!(
+                    !wire.contains(CANARY),
+                    "redact_scoped_message leaked depth-{depth} nested Text leaf in wire JSON for {key}: {wire}"
+                );
+                assert!(
+                    !rendered.contains(CANARY),
+                    "redact_scoped_message leaked depth-{depth} nested Text leaf in rendered text for {key}: {rendered}"
+                );
+            }
+        }
+
+        // Three raw uncataloged forms: Message::Text, Message::Sequence([Message::Text]), LocalizedText::raw.
+        let mut raw_text = Message::Text { text: CANARY.to_owned() };
+        redact_scoped_message(&mut raw_text, &lookup);
+        assert!(!raw_text.render().contains(CANARY));
+        assert!(!serde_json::to_string(&raw_text).unwrap().contains(CANARY));
+
+        let mut raw_seq = Message::Sequence {
+            messages: vec![Message::Text { text: CANARY.to_owned() }],
+            separator: " ".to_owned(),
+        };
+        redact_scoped_message(&mut raw_seq, &lookup);
+        assert!(!raw_seq.render().contains(CANARY));
+        assert!(!serde_json::to_string(&raw_seq).unwrap().contains(CANARY));
+
+        let mut raw_localized = crate::i18n::LocalizedText::raw(CANARY);
+        raw_localized.redact(|msg| redact_scoped_message(msg, &lookup));
+        assert!(!raw_localized.text().contains(CANARY));
+        assert!(!serde_json::to_string(&raw_localized).unwrap().contains(CANARY));
+    }
+
     #[test]
     fn is_valid_digits_and_is_valid_timestamp_enforce_tight_bounds_and_calendar_ranges() {
         assert!(is_valid_digits("0"));

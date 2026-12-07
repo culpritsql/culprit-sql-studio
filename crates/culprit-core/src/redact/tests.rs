@@ -2060,3 +2060,64 @@ fn tampered_snapshot_with_canary_in_every_registered_message_key_text_arg_redact
         "tampered snapshot leaked catalog message text-arg canary after redact_snapshot_in"
     );
 }
+
+#[test]
+fn tampered_snapshot_with_nested_and_raw_message_text_leaves_redacts_cleanly() {
+    use std::collections::BTreeMap;
+    use culprit_model::i18n::{LocalizedText, Message, MessageValue};
+
+    const CANARY: &str = "CANARY_SNAPSHOT_NESTED_TEXT_9876543";
+    let roster = culprit_portable_roster::builtin_roster();
+    let mut snapshot: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../fixtures/yugabyte-demo.json")).unwrap();
+    let english = culprit_model::i18n::english();
+    let sample_key = english.keys().next().expect("catalog has keys").to_owned();
+
+    let depth_values = [
+        MessageValue::Message(Box::new(Message::Text { text: CANARY.to_owned() })),
+        MessageValue::Message(Box::new(Message::Sequence {
+            messages: vec![Message::Text { text: CANARY.to_owned() }],
+            separator: " ".to_owned(),
+        })),
+        MessageValue::Message(Box::new(Message::Catalog {
+            key: sample_key.clone(),
+            arguments: BTreeMap::from([(
+                "nested".to_owned(),
+                MessageValue::Message(Box::new(Message::Sequence {
+                    messages: vec![Message::Text { text: CANARY.to_owned() }],
+                    separator: ", ".to_owned(),
+                })),
+            )]),
+        })),
+    ];
+
+    let mut tampered_notes = Vec::new();
+    for key in english.keys() {
+        let template = english.message(key).expect("english key has template");
+        let arg_kinds = culprit_model::i18n::argument_kinds(template).expect("english template parses");
+        for val in &depth_values {
+            let mut arguments: BTreeMap<String, MessageValue> =
+                arg_kinds.keys().map(|name| (name.clone(), val.clone())).collect();
+            arguments.insert("extra_undeclared".to_owned(), val.clone());
+            tampered_notes.push(LocalizedText::new(Message::Catalog { key: key.to_owned(), arguments }));
+        }
+    }
+    tampered_notes.push(LocalizedText::new(Message::Text { text: CANARY.to_owned() }));
+    tampered_notes.push(LocalizedText::new(Message::Sequence {
+        messages: vec![Message::Text { text: CANARY.to_owned() }],
+        separator: " ".to_owned(),
+    }));
+    tampered_notes.push(LocalizedText::raw(CANARY));
+
+    let activity = crate::facts::yugabyte::activity_history_mut(&mut snapshot).unwrap();
+    activity.period.notes = tampered_notes;
+
+    stamp_snapshot_for_test(&mut snapshot);
+    let mut shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
+    shared.render_observation_messages();
+    let wire = serde_json::to_string(&shared).unwrap();
+    assert!(
+        !wire.contains(CANARY),
+        "tampered snapshot leaked nested/raw message text canary after redact_snapshot_in"
+    );
+}

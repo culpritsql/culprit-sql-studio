@@ -822,10 +822,27 @@ mod tests {
             assert!(!text.text().contains(CANARY), "mask_localized_text leaked canary in text for {key}: {}", text.text());
         }
 
-        // Exact measurements and timestamps enforce tight digit bounds and calendar/clock validation.
-        assert!(is_exact_measurement("1,234,567"));
+        // Exact measurements and timestamps enforce tight digit bounds, strict separator grammar, and calendar/clock validation.
+        for valid in ["0", "-42", "1,234,567", "1,234.56", "1_000_000", "1\u{a0}000\u{202f}000.25"] {
+            assert!(is_exact_measurement(valid), "valid measurement `{valid}` rejected");
+        }
         assert!(is_exact_measurement(&"9".repeat(39)));
         assert!(!is_exact_measurement(&"9".repeat(40)));
+        for invalid in [
+            "1.",
+            "-1.",
+            ".5",
+            "-.5",
+            "1,,2",
+            "1,",
+            ",1",
+            "1.2,3",
+            "1._2",
+            "1.2_",
+            "1,_ \u{a0}\u{202f},_",
+        ] {
+            assert!(!is_exact_measurement(invalid), "malformed measurement `{invalid}` was accepted");
+        }
         assert!(!is_exact_measurement(&format!("1{}", ",".repeat(50))));
         assert!(is_timestamp("2026-02-28T23:59:59.123456789Z"));
         assert!(!is_timestamp("9999-99-99T99:99:99Z"));
@@ -834,5 +851,61 @@ mod tests {
         assert!(!is_timestamp_scan_id("99999999T999999Z"));
         assert!(!is_timestamp_scan_id("20260229T120001Z"));
         assert!(!is_timestamp_scan_id("20261011T120001.1234567890Z"));
+
+        // Depth 1, 2, 3 nested Text leaves and raw forms are withheld through mask_localized_text.
+        let sample_key = english.keys().next().expect("catalog has keys").to_owned();
+        let depth_values = [
+            (1, MessageValue::Message(Box::new(Message::Text { text: CANARY.to_owned() }))),
+            (
+                2,
+                MessageValue::Message(Box::new(Message::Sequence {
+                    messages: vec![Message::Text { text: CANARY.to_owned() }],
+                    separator: " ".to_owned(),
+                })),
+            ),
+            (
+                3,
+                MessageValue::Message(Box::new(Message::Catalog {
+                    key: sample_key.clone(),
+                    arguments: BTreeMap::from([(
+                        "nested".to_owned(),
+                        MessageValue::Message(Box::new(Message::Sequence {
+                            messages: vec![Message::Text { text: CANARY.to_owned() }],
+                            separator: ", ".to_owned(),
+                        })),
+                    )]),
+                })),
+            ),
+        ];
+        for key in english.keys() {
+            let template = english.message(key).expect("english key has template");
+            let arg_kinds = culprit_model::i18n::argument_kinds(template).expect("english template parses");
+            for (depth, val) in &depth_values {
+                let mut arguments: BTreeMap<String, MessageValue> =
+                    arg_kinds.keys().map(|name| (name.clone(), val.clone())).collect();
+                arguments.insert("extra_undeclared".to_owned(), val.clone());
+                let mut text = LocalizedText::new(Message::Catalog { key: key.to_owned(), arguments });
+                mask_localized_text(&mut text, policy, &masker);
+                let wire = serde_json::to_string(&text).unwrap();
+                assert!(!wire.contains(CANARY), "mask_localized_text leaked depth-{depth} in wire for {key}: {wire}");
+                assert!(
+                    !text.text().contains(CANARY),
+                    "mask_localized_text leaked depth-{depth} in text for {key}: {}",
+                    text.text()
+                );
+            }
+        }
+        for mut raw in [
+            LocalizedText::new(Message::Text { text: CANARY.to_owned() }),
+            LocalizedText::new(Message::Sequence {
+                messages: vec![Message::Text { text: CANARY.to_owned() }],
+                separator: " ".to_owned(),
+            }),
+            LocalizedText::raw(CANARY),
+        ] {
+            mask_localized_text(&mut raw, policy, &masker);
+            assert!(!raw.text().contains(CANARY));
+            assert!(!serde_json::to_string(&raw).unwrap().contains(CANARY));
+        }
     }
 }
