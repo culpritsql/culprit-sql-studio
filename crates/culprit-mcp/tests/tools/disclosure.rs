@@ -1079,12 +1079,446 @@ async fn stats_finding_lookup_refuses_raw_identity_bearing_ids_across_finding_ex
     assert_eq!(granted_detail["id"], raw_table_id);
 }
 
+const SWEEP_SAMPLE_XEL: &[u8] =
+    include_bytes!("../../../engines/mssql/portable/src/plan/test_support/mssql-events.sample.xel");
+
+fn sweep_base64_encode(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut encoded = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0];
+        let b1 = *chunk.get(1).unwrap_or(&0);
+        let b2 = *chunk.get(2).unwrap_or(&0);
+        encoded.push(ALPHABET[(b0 >> 2) as usize] as char);
+        encoded.push(ALPHABET[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize] as char);
+        encoded.push(if chunk.len() > 1 { ALPHABET[(((b1 & 0x0F) << 2) | (b2 >> 6)) as usize] as char } else { '=' });
+        encoded.push(if chunk.len() > 2 { ALPHABET[(b2 & 0x3F) as usize] as char } else { '=' });
+    }
+    encoded
+}
+
+struct SweepCloudMetrics {
+    resource: String,
+    tier: Option<String>,
+    summary: String,
+    notes: Vec<String>,
+}
+
+#[async_trait]
+impl culprit_cloud::MetricsProvider for SweepCloudMetrics {
+    fn name(&self) -> &str {
+        "sweep-cloud-metrics"
+    }
+    fn recognizes(&self, _: &culprit_cloud::CloudConnection) -> bool {
+        true
+    }
+    async fn resolve(&self, _: &culprit_cloud::CloudConnection) -> Result<Value> {
+        Ok(Value::Null)
+    }
+    async fn read(&self, _: &Value, start: f64, end: f64) -> Result<culprit_core::CloudSignals> {
+        let iso = |t: f64| chrono::DateTime::from_timestamp(t as i64, 0).unwrap().to_rfc3339();
+        Ok(culprit_core::CloudSignals {
+            provider: culprit_core::cloud::CloudProvider::Azure,
+            service: "azure-sql".into(),
+            resource: self.resource.clone(),
+            tier: self.tier.clone(),
+            start: iso(start),
+            end: iso(end),
+            period_seconds: 60,
+            summary: self.summary.clone(),
+            series: vec![],
+            episodes: vec![],
+            notes: self.notes.clone(),
+            fetched_at: iso(end),
+        })
+    }
+}
+
+struct SweepWarehouse {
+    selector: culprit_core::PublishedResourceSelector,
+    resources: culprit_core::PublishedResources,
+    incident: culprit_core::IncidentReadReport,
+    fleet: culprit_core::WarehouseFleetReport,
+    ref_a: culprit_core::telemetry::DiagnosticEvidenceRef,
+    ref_b: culprit_core::telemetry::DiagnosticEvidenceRef,
+    plan_a: Plan,
+    plan_b: Plan,
+}
+
+impl SweepWarehouse {
+    fn new(plan_canary: &str) -> Self {
+        use culprit_core::collected_analysis::CollectedEvidenceMetrics;
+        use culprit_core::telemetry::{
+            DefinitionPayload, SnapshotDataset, SourceContinuity, StateSourceCoverage, TelemetryCollection, digest,
+        };
+        use culprit_core::{
+            DerivedAttributionStatus, DerivedDisplayContext, DerivedIncident, DerivedIncidentQuery,
+            IncidentDatabaseSelector, IncidentHistoryReport, IncidentReadGap, IncidentReadReport, NodeKind,
+            PublishedDatabaseResource, PublishedResourceCoverage, PublishedResourceGap, PublishedResourcePosition,
+            PublishedResourceTime, PublishedResources, WarehouseFleetFreshness, WarehouseFleetReport,
+            WarehouseFleetRequest, WarehouseFleetRow, WarehouseFleetSummary,
+        };
+        let zero_work = || CollectedEvidenceMetrics {
+            selected_rows: 0,
+            queries: 0,
+            pages: 0,
+            returned_rows: 0,
+            response_bytes: 0,
+            proof_bytes: 0,
+            recovery_objects: 0,
+            recovery_bytes: 0,
+        };
+        let db = culprit_core::DatabaseIdentity::server(
+            culprit_core::engine_ids::MSSQL,
+            "ExactDB",
+            "fixture.invalid",
+            14333,
+            None,
+        );
+        let selector = culprit_core::PublishedResourceSelector {
+            namespace_id: digest(b"sweep controlled archive namespace"),
+            database: IncidentDatabaseSelector::from_route(&db).unwrap(),
+        };
+        let resources = PublishedResources {
+            as_of: "2020-01-01T13:00:00Z".into(),
+            window: None,
+            resources: vec![PublishedDatabaseResource {
+                position: PublishedResourcePosition {
+                    resource_id: digest(b"sweep-resource"),
+                    source_id: digest(b"sweep-source"),
+                    range_id: digest(b"sweep-range"),
+                },
+                logical_source_id: digest(b"sweep-logical-source"),
+                selector: selector.clone(),
+                engine: culprit_core::engine_ids::MSSQL,
+                database_name: "ExactDB".into(),
+                connection_alias: None,
+                source_name: "Original counters".into(),
+                collection: TelemetryCollection::Snapshot(SnapshotDataset::Operational),
+                continuity: SourceContinuity::Unverified,
+                collected_from: "2020-01-01T12:00:00Z".into(),
+                collected_until: "2020-01-01T12:00:01Z".into(),
+                native_time: PublishedResourceTime::Unknown,
+                coverage: PublishedResourceCoverage::Snapshot {
+                    sources: vec![StateSourceCoverage::observed("original-counter".into(), 1, false)],
+                },
+            }],
+            next: None,
+            discovery_complete: false,
+            gaps: vec![PublishedResourceGap::MoreCandidates],
+            candidate_rows: 1,
+            archive_work: zero_work(),
+            recovery_metadata_reads: 1,
+        };
+        let sample: Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/incident-history.sample.json"
+        )))
+        .unwrap();
+        let mut history: IncidentHistoryReport = serde_json::from_value(sample["ongoing"].clone()).unwrap();
+        let resolved: IncidentHistoryReport = serde_json::from_value(sample["resolved"].clone()).unwrap();
+        history.entries.extend(resolved.entries);
+        let mut entry = history.entries[0].clone();
+        let ref_a =
+            entry.original.clone().or_else(|| entry.evidence.iter().find_map(|row| row.reference.clone())).unwrap();
+        entry.original = Some(ref_a.clone());
+        let mut ref_b = ref_a.clone();
+        ref_b.manifest_sha256 = "b".repeat(64);
+        let mssql_grammar =
+            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar();
+        let query = DerivedIncidentQuery {
+            causal_role: None,
+            identity: None,
+            sql: DefinitionPayload::sql_with_grammar("SELECT name FROM dbo.orders", mssql_grammar),
+            caller: None,
+            evidence: vec![ref_a.clone()],
+        };
+        let incident = IncidentReadReport {
+            database: selector.database.clone(),
+            from: "2020-01-01T11:55:00Z".into(),
+            until: "2020-01-01T12:05:00Z".into(),
+            recorded_before: "2020-01-01T13:00:00Z".into(),
+            discovery_complete: false,
+            incidents: vec![DerivedIncident {
+                analysis_id: digest(b"sweep formatter analysis"),
+                database: Some(selector.database.clone()),
+                display: DerivedDisplayContext {
+                    connection_alias: "saved-route".into(),
+                    environment: None,
+                    database_name: None,
+                },
+                entry,
+                original_interval: None,
+                revision_reference: ref_a.clone(),
+                victim_summary: "bounded incident victim".into(),
+                affected_queries: vec![query.clone()],
+                culprit_queries: vec![],
+                candidate_queries: vec![query],
+                attribution_status: DerivedAttributionStatus::CandidatesOnly,
+                mechanism: None,
+                developer_action: "bounded original action".into(),
+                verification: "verify original scope".into(),
+                caller: None,
+            }],
+            analyses: vec![],
+            history,
+            relationships: vec![],
+            gaps: vec![IncidentReadGap::CandidateLimit],
+            archive_work: zero_work(),
+            candidate_rows: 1,
+        };
+        let fleet = WarehouseFleetReport {
+            request: WarehouseFleetRequest { as_of: "2026-11-25T12:05:00Z".into(), ..Default::default() },
+            summary: WarehouseFleetSummary {
+                evaluated_resources: 1,
+                attention_resources: 1,
+                active_incidents: 1,
+                high_finding_resources: 1,
+                regression_resources: 1,
+                stale_or_partial_resources: 0,
+            },
+            rows: vec![WarehouseFleetRow {
+                resource_id: digest(b"sweep-fleet-r1"),
+                selector: selector.clone(),
+                engine: culprit_core::engine_ids::MSSQL,
+                database_name: "ExactDB".into(),
+                connection_alias: Some("orders-prod".into()),
+                environment: Some("production".into()),
+                shared_group: None,
+                freshness: WarehouseFleetFreshness::Observed,
+                latest_collected_from: "2026-11-25T12:00:00Z".into(),
+                latest_collected_until: "2026-11-25T12:01:00Z".into(),
+                latest_observed_from: Some("2026-11-25T11:55:00Z".into()),
+                latest_observed_until: Some("2026-11-25T12:00:00Z".into()),
+                active_incidents: 1,
+                uncertain_incidents: 0,
+                high_findings: 2,
+                actionable_findings: 3,
+                recent_regressions: 1,
+                recent_changes: 1,
+                input_read_complete: true,
+                limitations: vec![],
+                telemetry: None,
+            }],
+            next: None,
+            discovery_complete: true,
+            gaps: vec![],
+            candidate_rows: 1,
+            archive_work: zero_work(),
+            qualifications: vec![],
+            collector_targets: None,
+        };
+        let demo = report();
+        let mut plan_a = demo.snapshot.workload.unwrap().queries.into_iter().find_map(|q| q.plan).unwrap();
+        plan_a
+            .edit_portable(|plan_fields| {
+                plan_fields.root.kind = NodeKind::Seek;
+                plan_fields.root.op = "Index Seek".into();
+                plan_fields.root.object = Some("dbo.Orders".into());
+                plan_fields.root.predicate = Some(format!("[dbo].[Orders].[Email] = '{plan_canary}'"));
+                plan_fields.root.subtree_cost = 0.5;
+                plan_fields.root.self_cost = 0.5;
+                plan_fields.root.est_rows = 10.0;
+                plan_fields.total_cost = 0.5;
+                Ok(())
+            })
+            .unwrap();
+        let mut plan_b = plan_a.clone();
+        plan_b
+            .edit_portable(|plan_fields| {
+                plan_fields.root.kind = NodeKind::Scan;
+                plan_fields.root.op = "Clustered Index Scan".into();
+                plan_fields.root.predicate =
+                    Some(format!("CONVERT_IMPLICIT(nvarchar(50), [CustomerCode], 0) = '{plan_canary}'"));
+                plan_fields.root.subtree_cost = 48.0;
+                plan_fields.root.self_cost = 48.0;
+                plan_fields.root.est_rows = 250_000.0;
+                plan_fields.total_cost = 48.0;
+                Ok(())
+            })
+            .unwrap();
+        Self { selector, resources, incident, fleet, ref_a, ref_b, plan_a, plan_b }
+    }
+}
+
+impl culprit_workspace::WarehouseFleetReader for SweepWarehouse {
+    fn fleet<'a>(
+        &'a self,
+        request: &'a culprit_core::WarehouseFleetRequest,
+        _: &'a culprit_read::cancellation::CollectionCancellation,
+    ) -> culprit_workspace::WarehouseFleetTask<'a> {
+        let mut out = self.fleet.clone();
+        out.request = request.clone();
+        Box::pin(async move { Ok(out) })
+    }
+}
+
+impl culprit_workspace::WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies> for SweepWarehouse {
+    fn resources<'a>(
+        &'a self,
+        _: &'a culprit_core::PublishedResourceRequest,
+        _: &'a culprit_read::cancellation::CollectionCancellation,
+    ) -> culprit_workspace::WarehouseResourcesTask<'a> {
+        let out = self.resources.clone();
+        Box::pin(async move { Ok(out) })
+    }
+    fn window<'a>(
+        &'a self,
+        query: &'a culprit_core::WarehouseWindowQuery,
+        _: &'a culprit_read::cancellation::CollectionCancellation,
+    ) -> culprit_workspace::WarehouseWindowTask<'a> {
+        let out = culprit_core::WarehouseWindowReport {
+            request: query.clone(),
+            discovery_complete: false,
+            originals: vec![],
+            workload: culprit_core::WindowWorkload::NotRequested,
+            next: None,
+            incidents: self.incident.clone(),
+            incident_limitations: vec![],
+            published: vec![],
+            gaps: vec![culprit_core::WarehouseWindowGap::MorePublishedAnalyses],
+            archive_work: self.incident.archive_work.clone(),
+            qualifications: vec![culprit_core::t!("window.reader.more")],
+            telemetry: None,
+        };
+        Box::pin(async move { Ok(out) })
+    }
+    fn incident<'a>(
+        &'a self,
+        _: &'a culprit_core::PublishedResourceSelector,
+        _: &'a str,
+        _: &'a culprit_read::cancellation::CollectionCancellation,
+    ) -> culprit_workspace::WarehouseIncidentTask<'a> {
+        let out = self.incident.clone();
+        Box::pin(async move { Ok(out) })
+    }
+    fn artifacts<'a>(
+        &'a self,
+        query: &'a culprit_core::WarehouseArtifactQuery,
+        _: &'a culprit_read::cancellation::CollectionCancellation,
+    ) -> culprit_workspace::WarehouseArtifactsTask<'a> {
+        use culprit_core::telemetry::{DefinitionContentKind, DefinitionPayload};
+        use culprit_core::{
+            WarehouseArtifactGap, WarehouseArtifactRecord, WarehouseArtifactReport, WarehouseArtifactScope,
+            WarehouseArtifactText, WarehouseArtifactTextRead, WarehouseDefinitionArtifact, WindowNativeClock,
+        };
+        let out = match query.text {
+            WarehouseArtifactTextRead::Complete => {
+                let requested = query.references.first().cloned().unwrap_or_else(|| self.ref_a.clone());
+                let plan = if requested == self.ref_a { self.plan_a.clone() } else { self.plan_b.clone() };
+                let payload = DefinitionPayload::Available {
+                    text: "<ShowPlanXML/>".into(),
+                    sha256: culprit_model::Digest::parse(&"a".repeat(64)).unwrap(),
+                    redaction_version: 1,
+                };
+                WarehouseArtifactReport {
+                    query: query.clone(),
+                    records: vec![WarehouseArtifactRecord {
+                        reference: requested,
+                        engine: culprit_core::engine_ids::MSSQL,
+                        scope: WarehouseArtifactScope::Database {
+                            database: self.selector.database.clone(),
+                            label: "ExactDB".into(),
+                        },
+                        source: "mssql.query-store".into(),
+                        native_clock: WindowNativeClock::Unknown,
+                        collected_from: "2026-11-25T11:00:00Z".into(),
+                        collected_until: "2026-11-25T12:00:00Z".into(),
+                        artifacts: vec![WarehouseDefinitionArtifact {
+                            location: "/plan".into(),
+                            kind: DefinitionContentKind::Plan,
+                            label: "Execution plan".into(),
+                            payload: WarehouseArtifactText::Complete { payload },
+                            matches_requested_sql: false,
+                            plan: Some(Box::new(plan)),
+                            limitations: vec![],
+                        }],
+                        linked_from: vec![],
+                    }],
+                    gaps: vec![],
+                    qualifications: vec!["original scope".into()],
+                    archive_work: self.incident.archive_work.clone(),
+                }
+            }
+            _ => WarehouseArtifactReport {
+                query: query.clone(),
+                records: vec![],
+                gaps: vec![WarehouseArtifactGap::NoDefinitionPayload {
+                    reference: Box::new(query.references[0].clone()),
+                }],
+                qualifications: vec![culprit_core::t!("artifact.reader.partial")],
+                archive_work: self.incident.archive_work.clone(),
+            },
+        };
+        Box::pin(async move { Ok(out) })
+    }
+}
+
+async fn sweep_mssql_local_capture(
+    ws: &Workspace,
+    connection: &str,
+    database_canary: &str,
+    login_canary: &str,
+    host_canary: &str,
+    app_canary: &str,
+) -> (culprit_collector_host::analytical::test_support::LocalCaptureFixture, Arc<dyn culprit_workspace::LocalCaptureReader>) {
+    use culprit_collector_host::{
+        analytical::test_support::LocalCaptureFixture,
+        outbox::{CaptureRoute, CompletedCaptureBudget},
+    };
+    use culprit_core::evidence::test_support::{MssqlMetadataQueueCase, mssql_metadata_queue_evidence};
+    use culprit_core::telemetry::{ActivityClient, DefinitionPayload, SourceShutdown, TelemetryRecord};
+    use culprit_workspace::OutboxCaptureReader;
+
+    let (source, mut rows) = mssql_metadata_queue_evidence(MssqlMetadataQueueCase::RunningHolder);
+    // Keep row 0 (`victim`) untouched so `focus.matches_parent` stays valid; plant canaries on `gate` & `holder`.
+    for row in rows.iter_mut().skip(1) {
+        let TelemetryRecord::Activity(obs) = row else { continue };
+        obs.client = Some(ActivityClient {
+            application: Some(app_canary.into()),
+            user: Some(login_canary.into()),
+            host: Some(host_canary.into()),
+        });
+        obs.database = Some(database_canary.into());
+        obs.statement = DefinitionPayload::from_redacted_text(format!(
+            "SELECT id FROM shop.orders WHERE login = '{login_canary}'"
+        ));
+    }
+    let admitted = ws.agent_read(connection).unwrap();
+    let saved = admitted.local_capture_route();
+    let route = CaptureRoute { id: saved.id, generation: saved.generation };
+    let capture_fixture =
+        LocalCaptureFixture::with_shutdown_on(source, rows, SourceShutdown::Quiescent, route).await;
+    drop(admitted);
+    let reader: Arc<dyn culprit_workspace::LocalCaptureReader> = Arc::new(
+        OutboxCaptureReader::delivery(
+            capture_fixture.outbox.as_ref().unwrap().delivery(),
+            CompletedCaptureBudget::default(),
+            Arc::new(culprit_portable_roster::builtin_roster()),
+        )
+        .unwrap(),
+    );
+    (capture_fixture, reader)
+}
+
 #[tokio::test]
 async fn every_mcp_tool_on_stats_never_computes_workspace_token_from_caller_input() {
     const CANARY: &str = "canary_caller_secret_table_9182";
     const PG_CONN: &str = "sweep-pg";
 
-    let f = fixture("mcp-tool-no-caller-token-sweep");
+    let base = Arc::new(report());
+    let factory: culprit_workspace::ProviderFactory = Arc::new(move |_, _| {
+        Ok(Box::new(CanarySweepProvider { inner: Replay { report: base.clone() } }))
+    });
+    let cloud = Arc::new(SweepCloudMetrics {
+        resource: "fixture-resource".into(),
+        tier: None,
+        summary: "fixture cloud summary".into(),
+        notes: vec![],
+    });
+    let f = fixture_configured("mcp-tool-no-caller-token-sweep", Some(factory), |ws| {
+        ws.with_cloud_metrics_provider(cloud.clone())
+    });
     f.ws.add_connection(NewConnection {
         name: PG_CONN.into(),
         input: "postgresql://localhost/demo".into(),
@@ -1099,7 +1533,19 @@ async fn every_mcp_tool_on_stats_never_computes_workspace_token_from_caller_inpu
     f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
     f.ws.set_agent_access(PG_CONN, AgentAccess::Stats).unwrap();
 
-    let s = server(&f, Options::default());
+    let (_capture_fixture, capture_reader) = sweep_mssql_local_capture(
+        &f.ws,
+        CONNECTION,
+        "fixture_db",
+        "fixture_login",
+        "fixture.invalid",
+        "fixture_app",
+    )
+    .await;
+    let warehouse = Arc::new(SweepWarehouse::new("fixture-plan-literal"));
+    let delegation = Arc::new(culprit_mcp::WarehouseDelegation::read_only(warehouse.clone()).with_fleet(warehouse.clone()));
+    let s = server(&f, Options::default()).with_local_captures(capture_reader).with_warehouse(delegation);
+
     let masker = f.ws.identity_masker();
     let masker_ref = &masker;
     let candidates = [
@@ -1118,52 +1564,108 @@ async fn every_mcp_tool_on_stats_never_computes_workspace_token_from_caller_inpu
         .flat_map(|&kind| candidates.iter().map(move |value| masker_ref.mask(kind, value)))
         .collect();
 
-    let probes: Vec<(&str, Value)> = vec![
-        ("list_connections", json!({})),
-        ("scan", json!({ "connection": CONNECTION, "window": CANARY })),
-        ("dashboard", json!({ "connection": CONNECTION, "window": CANARY, "live": false })),
-        ("findings", json!({ "connection": CONNECTION, "report_id": CANARY })),
-        ("finding", json!({ "connection": CONNECTION, "id": format!("missing-index:public.{CANARY}") })),
-        ("top_queries", json!({ "connection": CONNECTION, "report_id": CANARY })),
-        ("query", json!({ "connection": CONNECTION, "query_id": CANARY })),
-        ("query_plan", json!({ "connection": CONNECTION, "query_id": CANARY })),
-        ("plan_insights", json!({ "connection": CONNECTION, "query_id": CANARY })),
-        ("last_actual_plan", json!({ "connection": CONNECTION, "query_id": CANARY })),
-        ("what_changed", json!({ "connection": CONNECTION, "workload_population": CANARY })),
-        ("events", json!({ "connection": CONNECTION, "since": CANARY })),
-        ("cloud_metrics", json!({ "connection": CONNECTION, "since": CANARY })),
-        ("mark", json!({ "connection": CONNECTION, "text": format!("deploy {CANARY}") })),
-        ("explain", json!({ "connection": CONNECTION, "sql": format!("SELECT * FROM public.{CANARY} WHERE id = 1") })),
-        ("live", json!({ "connection": CANARY })),
-        ("blocking", json!({ "connection": CANARY })),
-        ("deadlocks", json!({ "connection": CANARY })),
-        ("waits", json!({ "connection": CONNECTION, "report_id": CANARY })),
-        ("query_progress", json!({ "connection": CONNECTION, "session": CANARY })),
-        ("schema", json!({ "connection": CONNECTION, "table": format!("public.{CANARY}") })),
-        ("index_advice", json!({ "connection": CANARY })),
-        ("verify", json!({ "connection": CONNECTION, "finding_ids": [format!("missing-index:public.{CANARY}"), format!("x:{CANARY}")] })),
-        ("export_finding", json!({ "connection": CONNECTION, "finding_id": format!("missing-index:public.{CANARY}") })),
-        ("lint_sql", json!({ "connection": PG_CONN, "sql": format!("CREATE INDEX idx_{CANARY} ON public.{CANARY} (id);") })),
-        ("drift", json!({ "a": CONNECTION, "b": CANARY })),
-        ("run_query", json!({ "connection": CONNECTION, "sql": format!("SELECT * FROM public.{CANARY}") })),
-        ("window", json!({ "resource": CANARY })),
-        ("artifacts", json!({ "resource": CANARY })),
-        ("incident", json!({ "resource": CANARY })),
-        ("resources", json!({ "as_of": CANARY })),
-        ("fleet_attention", json!({ "as_of": CANARY })),
-        ("warehouse_plan_insights", json!({ "resource": CANARY })),
-        ("warehouse_plan_compare", json!({ "resource": CANARY })),
-        ("analyze_capture", json!({ "connection": CONNECTION, "observation_id": CANARY, "analysis": "source_overhead" })),
-        ("analyze_event_xml", json!({ "xml": format!("<event name=\"xml_deadlock_report\"><data>{CANARY}</data></event>") })),
-        ("analyze_event_xel", json!({ "xel_base64": CANARY })),
+    let xel_b64 = sweep_base64_encode(SWEEP_SAMPLE_XEL);
+    let probes: Vec<(&str, Value, bool)> = vec![
+        ("list_connections", json!({}), true),
+        ("scan", json!({ "connection": CONNECTION, "window": CANARY }), false),
+        ("dashboard", json!({ "connection": CONNECTION, "window": CANARY, "live": false }), false),
+        ("findings", json!({ "connection": CONNECTION, "report_id": CANARY }), false),
+        ("finding", json!({ "connection": CONNECTION, "id": format!("missing-index:public.{CANARY}") }), false),
+        ("top_queries", json!({ "connection": CONNECTION, "report_id": CANARY }), false),
+        ("query", json!({ "connection": CONNECTION, "query_id": CANARY }), false),
+        ("query_plan", json!({ "connection": CONNECTION, "query_id": CANARY }), false),
+        ("plan_insights", json!({ "connection": CONNECTION, "query_id": CANARY }), false),
+        (
+            "plan_insights",
+            json!({ "connection": CONNECTION, "sql": format!("SELECT * FROM public.{CANARY} WHERE id = 1") }),
+            true,
+        ),
+        ("last_actual_plan", json!({ "connection": CONNECTION, "query_id": CANARY }), false),
+        ("what_changed", json!({ "connection": CONNECTION, "workload_population": CANARY }), false),
+        ("events", json!({ "connection": CONNECTION, "since": CANARY }), false),
+        ("cloud_metrics", json!({ "connection": CONNECTION, "since": CANARY }), false),
+        ("mark", json!({ "connection": CONNECTION, "text": format!("deploy {CANARY}") }), true),
+        ("explain", json!({ "connection": CONNECTION, "sql": format!("SELECT * FROM public.{CANARY} WHERE id = 1") }), true),
+        ("live", json!({ "connection": CANARY }), false),
+        ("blocking", json!({ "connection": CANARY }), false),
+        ("deadlocks", json!({ "connection": CANARY }), false),
+        ("waits", json!({ "connection": CONNECTION, "report_id": CANARY }), false),
+        ("waits", json!({ "connection": CONNECTION, "now": true, "seconds": 1 }), true),
+        ("query_progress", json!({ "connection": CONNECTION, "session": CANARY }), false),
+        ("schema", json!({ "connection": CONNECTION, "table": format!("public.{CANARY}") }), false),
+        ("index_advice", json!({ "connection": CANARY }), false),
+        (
+            "verify",
+            json!({ "connection": CONNECTION, "finding_ids": [format!("missing-index:public.{CANARY}"), format!("x:{CANARY}")] }),
+            true,
+        ),
+        ("export_finding", json!({ "connection": CONNECTION, "finding_id": format!("missing-index:public.{CANARY}") }), false),
+        ("lint_sql", json!({ "connection": PG_CONN, "sql": format!("CREATE INDEX idx_{CANARY} ON public.{CANARY} (id);") }), true),
+        ("drift", json!({ "a": CONNECTION, "b": CANARY }), false),
+        ("run_query", json!({ "connection": CONNECTION, "sql": format!("SELECT * FROM public.{CANARY}") }), false),
+        (
+            "window",
+            json!({
+                "resource": warehouse.selector,
+                "from": "2020-01-01T11:00:00Z",
+                "until": "2020-01-01T13:00:00Z",
+                "as_of": "2020-01-01T14:00:00Z",
+            }),
+            true,
+        ),
+        (
+            "artifacts",
+            json!({
+                "resource": warehouse.selector,
+                "references": [&warehouse.ref_a],
+                "full_payloads": true,
+            }),
+            true,
+        ),
+        (
+            "incident",
+            json!({ "resource": warehouse.selector, "around": "2020-01-01T12:00:00Z" }),
+            true,
+        ),
+        ("resources", json!({ "as_of": "2020-01-01T13:00:00Z" }), true),
+        ("fleet_attention", json!({ "as_of": "2026-11-25T12:05:00Z" }), true),
+        (
+            "warehouse_plan_insights",
+            json!({ "resource": warehouse.selector, "reference": &warehouse.ref_b }),
+            true,
+        ),
+        (
+            "warehouse_plan_compare",
+            json!({
+                "resource": warehouse.selector,
+                "plan_a": &warehouse.ref_a,
+                "plan_b": &warehouse.ref_b,
+                "label_a": CANARY,
+                "label_b": format!("public.{CANARY}"),
+            }),
+            true,
+        ),
+        ("analyze_capture", json!({ "connection": CONNECTION, "observation_id": CANARY, "analysis": "blocking" }), false),
+        (
+            "analyze_event_xml",
+            json!({
+                "xml": format!(
+                    "<events><event name=\"attention\" package=\"sqlserver\" timestamp=\"2020-01-01T12:00:00Z\"><action name=\"sql_text\" package=\"sqlserver\"><value>SELECT '{CANARY}'</value></action></event></events>"
+                )
+            }),
+            true,
+        ),
+        ("analyze_event_xel", json!({ "xel_base64": xel_b64 }), true),
     ];
 
     let mut seen = std::collections::BTreeSet::new();
-    for (tool, args) in &probes {
-        assert!(seen.insert(*tool), "duplicate tool in sweep: {tool}");
+    for (tool, args, must_succeed) in &probes {
+        seen.insert((*tool).to_owned());
         let (failed, body) = call(&s, tool, args.clone()).await;
+        if *must_succeed {
+            assert!(!failed, "tool `{tool}` probe must reach handler and succeed: {body}");
+        }
         if *tool == "lint_sql" {
-            assert!(!failed, "lint_sql probe must exercise real lint finding generation: {body}");
             assert!(body["total"].as_u64().unwrap_or(0) >= 1, "expected lint finding for canary SQL: {body}");
         }
         let serialized = body.to_string();
@@ -1174,7 +1676,11 @@ async fn every_mcp_tool_on_stats_never_computes_workspace_token_from_caller_inpu
             );
         }
     }
-    assert_eq!(seen.len(), 37, "sweep must cover every registered MCP tool");
+    let registered: std::collections::BTreeSet<String> =
+        CulpritMcp::registered_tool_names().into_iter().map(str::to_owned).collect();
+    let advertised: std::collections::BTreeSet<String> = s.advertised_tool_names().into_iter().collect();
+    assert_eq!(seen, registered, "caller-token sweep must cover the exact set of registered MCP tools");
+    assert_eq!(seen, advertised, "caller-token sweep server must advertise every registered MCP tool");
 }
 
 struct TypedSubjectVerifyCheck;
@@ -1281,10 +1787,128 @@ impl Provider for CanarySweepProvider {
         self.inner.run(sql, limit).await
     }
     async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
-        self.inner.explain(sql, mode).await
+        let mut plan = self.inner.explain(sql, mode).await?;
+        plan.edit_portable(|plan_fields| {
+            plan_fields.root.predicate = Some("[shop].[orders].[login] = 'canary_secret_login_9214'".into());
+            Ok(())
+        })?;
+        Ok(plan)
     }
     async fn stored_plan(&self, query_id: &str, plan_id: &str) -> Result<Option<Plan>> {
         self.inner.stored_plan(query_id, plan_id).await
+    }
+    async fn last_actual_plan(
+        &self,
+        request: &culprit_core::telemetry::RetainedActualPlanRequest,
+    ) -> Result<culprit_core::telemetry::RetainedActualPlan> {
+        use culprit_core::telemetry::{
+            CachedStatementContext, CachedStatementIdentity, CollectionTarget, NativeIdentity, NativeQueryIdentity,
+            NativeReadContext, RetainedActualPlan, RetainedPlanProvenance, SharedResourceIdentity, SharedResourceKind,
+            SourcePartition, StatementOrigin,
+        };
+        request.validate()?;
+        let mut plan = self
+            .inner
+            .report
+            .snapshot
+            .workload
+            .as_ref()
+            .unwrap()
+            .queries
+            .iter()
+            .find_map(|q| q.plan.clone())
+            .unwrap();
+        plan.edit_portable(|plan_fields| {
+            plan_fields.kind = culprit_core::PlanKind::Actual;
+            plan_fields.root.predicate = Some("[shop].[orders].[login] = 'canary_secret_login_9214'".into());
+            Ok(())
+        })?;
+        let target = request.expected_target.clone().unwrap_or_else(|| {
+            let mut db = culprit_core::DatabaseIdentity::server(
+                culprit_core::engine_ids::MSSQL,
+                "canary_secret_database_8471",
+                "canary_secret_host_6352.internal",
+                1433,
+                None,
+            );
+            db.incarnation = Some("owned-sweep-incarnation".into());
+            CollectionTarget::Database(db)
+        });
+        let query = request.expected_query.clone().unwrap_or_else(|| NativeQueryIdentity {
+            query_id: request.query_id.clone(),
+            qualifiers: [
+                ("context_settings_id".into(), "5".into()),
+                ("object_id".into(), "0".into()),
+                ("query_hash".into(), "0123456789ABCDEF".into()),
+                ("initial_compile_at".into(), "2026-10-09T06:00:00.000000000Z".into()),
+            ]
+            .into(),
+        });
+        let provenance = RetainedPlanProvenance {
+            read: NativeReadContext {
+                target,
+                partition: SourcePartition::InstanceLocal {
+                    member: Some(SharedResourceIdentity {
+                        engine: culprit_core::engine_ids::MSSQL,
+                        kind: SharedResourceKind::Instance,
+                        namespace: NativeIdentity::new("owned-sweep-machine"),
+                        native: NativeIdentity::new("owned-sweep-instance"),
+                    }),
+                    epoch: Some("owned-sweep-process-epoch".into()),
+                },
+                observed_from: "2026-10-10T00:00:00Z".into(),
+                observed_until: "2026-10-10T00:00:01Z".into(),
+                database_writable: Some(true),
+            },
+            statement: CachedStatementContext {
+                identity: CachedStatementIdentity {
+                    plan_handle: "0x0102".into(),
+                    sql_handle: "0x0304".into(),
+                    statement_start_bytes: 0,
+                    statement_end_bytes: -1,
+                    created_without_offset: "2026-10-09T06:00:00.003".into(),
+                    plan_generation: "1".into(),
+                },
+                database_id: 7,
+                query_hash: None,
+                origin: StatementOrigin::Application,
+                monitoring_template_id: None,
+                source_text_bytes: None,
+                source_text_complete: false,
+            },
+            query: Some(query),
+            native_plan: request.expected_plan.clone(),
+        };
+        Ok(RetainedActualPlan { plan, provenance })
+    }
+    async fn wait_sample(&self, seconds: u32) -> Result<culprit_core::WaitSample> {
+        Ok(culprit_core::WaitSample {
+            engine: culprit_core::engine_ids::MSSQL,
+            taken_at: "2026-10-11T12:00:00Z".into(),
+            seconds: f64::from(seconds),
+            method: "CANARY_ENGINE_ERR_WAIT_METHOD_canary_secret_host_6352.internal".into(),
+            total_ms: 20.0,
+            categories: vec![culprit_core::WaitStat {
+                mechanism: None,
+                category: "IO".into(),
+                wait_type: Some("PAGEIOLATCH_SH".into()),
+                wait_ms: Some(20.0),
+                tasks: Some(1.0),
+            }],
+            signals: vec![culprit_core::Signal {
+                key: "cpu".into(),
+                label: "CANARY_ENGINE_ERR_SIGNAL_canary_secret_app_5109".into(),
+                value: 42.0,
+                unit: culprit_core::SignalUnit::Percent,
+                scope: culprit_core::SignalScope::Sampled,
+                healthy: Some("CANARY_ENGINE_ERR_HEALTHY_canary_secret_database_8471".into()),
+                status: culprit_core::SignalStatus::Good,
+                measurement_scope: None,
+                label_message: culprit_model::i18n::Message::from("CANARY_ENGINE_ERR_SIGNAL_canary_secret_app_5109"),
+            }],
+            active_sessions: Some(1.0),
+            notes: vec!["CANARY_ENGINE_ERR_WAIT_NOTE_canary_secret_login_9214".into()],
+        })
     }
     async fn live(&self) -> Result<LiveState> {
         let mut live = self.inner.live().await?;
@@ -1436,11 +2060,13 @@ impl Provider for CanarySweepProvider {
         _since: &str,
         _engine: culprit_core::EngineAccess,
     ) -> Result<Vec<culprit_core::events::ChangeEvent>> {
+        let recent_at =
+            (chrono::Utc::now() - chrono::Duration::minutes(30)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         let mut ev = culprit_core::events::ChangeEvent::new(
             culprit_core::EventKind::Mark,
             culprit_core::EventSource::Mark,
             "canary_secret_app_5109",
-            "2026-10-11T11:30:00Z",
+            &recent_at,
             "Deploy by canary_secret_login_9214",
         )
         .table("canary_secret_database_8471.shop.orders")
@@ -1509,6 +2135,8 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
     const REQUEST_KEY_CANARY: &str = "canary_req_key_4027";
     const FINDING_ID_CANARY: &str = "canary_secret_table_7731";
     const ENGINE_ERR_CANARY: &str = "CANARY_ENGINE_ERR_";
+    const SQL_LITERAL_CANARY: &str = "private-order";
+    const XEL_CANARY: &str = "private-xel-error-canary";
     const CANARY_CONN: &str = "canary-primary";
     const CANARY_STAGING: &str = "canary-staging";
 
@@ -1516,8 +2144,44 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
     base.snapshot.id = "custom_scan_canary_secret_database_8471".into();
     base.snapshot.server.database = DATABASE_CANARY.into();
     base.snapshot.server.version = format!("16.0.4295.3 ({HOST_CANARY})");
-    if let Some(identity) = base.snapshot.identity.as_mut() {
-        identity.database = DATABASE_CANARY.into();
+    let mut identity = base.snapshot.identity.clone().unwrap_or_else(|| {
+        culprit_core::DatabaseIdentity::server(culprit_core::engine_ids::MSSQL, DATABASE_CANARY, HOST_CANARY, 1433, None)
+    });
+    identity.database = DATABASE_CANARY.into();
+    identity.incarnation = Some("owned-sweep-incarnation".into());
+    base.snapshot.identity = Some(identity);
+    base.snapshot.options = None;
+    base.snapshot.runtime_populations = None;
+    if let Some(workload) = base.snapshot.workload.as_mut() {
+        workload.population = None;
+        workload.population_catalog = None;
+        workload.set_source_label(format!("CANARY_ENGINE_ERR_COVERAGE_{DATABASE_CANARY}"));
+        let q0 = workload.queries.iter_mut().find(|q| q.id == QUERY_ID).expect("fixture has QUERY_ID");
+        q0.text = SQL.into();
+        q0.native_identity = Some(culprit_core::telemetry::NativeQueryIdentity {
+            query_id: "7001".into(),
+            qualifiers: [
+                ("context_settings_id".into(), "5".into()),
+                ("object_id".into(), "0".into()),
+                ("query_hash".into(), "0123456789ABCDEF".into()),
+                ("initial_compile_at".into(), "2026-10-09T06:00:00.000000000Z".into()),
+            ]
+            .into(),
+        });
+        q0.plan
+            .as_mut()
+            .expect("fixture query has plan")
+            .edit_portable(|plan_fields| {
+                plan_fields.root.predicate = Some(format!("[shop].[orders].[login] = '{LOGIN_CANARY}'"));
+                Ok(())
+            })
+            .unwrap();
+    }
+    if let Some(pressure) = base.snapshot.pressure.as_mut()
+        && let Some(file) = pressure.files.first_mut()
+    {
+        file.name = format!("/var/mssql/{DATABASE_CANARY}.ldf");
+        file.database = Some(DATABASE_CANARY.into());
     }
     if let Some(source) = base
         .snapshot
@@ -1543,8 +2207,14 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
     let factory: culprit_workspace::ProviderFactory = Arc::new(move |_, _| {
         Ok(Box::new(CanarySweepProvider { inner: Replay { report: replay_report.clone() } }))
     });
+    let cloud = Arc::new(SweepCloudMetrics {
+        resource: HOST_CANARY.into(),
+        tier: Some(format!("CANARY_ENGINE_ERR_TIER_{APPLICATION_CANARY}")),
+        summary: format!("CANARY_ENGINE_ERR_CLOUD_SUMMARY {LOGIN_CANARY}"),
+        notes: vec![format!("CANARY_ENGINE_ERR_CLOUD_NOTE {DATABASE_CANARY}")],
+    });
     let f = fixture_configured("stats-all-tools-canary-sweep", Some(factory), |ws| {
-        ws.with_check(Arc::new(CanaryFindingCheck))
+        ws.with_check(Arc::new(CanaryFindingCheck)).with_cloud_metrics_provider(cloud.clone())
     });
     for (alias, db) in [(CANARY_CONN, DATABASE_CANARY), (CANARY_STAGING, DATABASE_CANARY)] {
         f.ws.add_connection(NewConnection {
@@ -1555,7 +2225,7 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
             ..Default::default()
         })
         .unwrap();
-        f.ws.set_agent_access(alias, AgentAccess::Stats).unwrap();
+        f.ws.set_agent_access(alias, AgentAccess::Query).unwrap();
     }
     let analyzed = culprit_core::analysis::analyze_admitted(
         base.snapshot.clone(),
@@ -1577,15 +2247,185 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
     reports::save_for_connection(&f.ws, CANARY_STAGING, &staging_report).unwrap();
     f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
 
-    let s = server(&f, Options::default());
+    // Seed a recent canary mark before calling `events` / `what_changed` (R44a-H7).
+    let recent_mark_at =
+        (chrono::Utc::now() - chrono::Duration::minutes(20)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    f.ws.mark(
+        CANARY_CONN,
+        &format!("Deploy {LOGIN_CANARY} on {DATABASE_CANARY}"),
+        Some(&recent_mark_at),
+        LOGIN_CANARY,
+    )
+    .unwrap();
+
+    let (capture_fixture, capture_reader) = sweep_mssql_local_capture(
+        &f.ws,
+        CANARY_CONN,
+        DATABASE_CANARY,
+        LOGIN_CANARY,
+        HOST_CANARY,
+        APPLICATION_CANARY,
+    )
+    .await;
+    let raw_capture_id = capture_fixture.manifest.capture.observation_id.clone();
+
+    let warehouse = Arc::new(SweepWarehouse::new(LOGIN_CANARY));
+    let delegation =
+        Arc::new(culprit_mcp::WarehouseDelegation::read_only(warehouse.clone()).with_fleet(warehouse.clone()));
+    let s = server(&f, Options::default()).with_local_captures(capture_reader).with_warehouse(delegation);
+
     let masker = f.ws.identity_masker();
     let expected_db_token = masker.mask(culprit_model::SensitiveKind::DatabaseName, DATABASE_CANARY);
     let expected_session_token = masker.mask(culprit_model::SensitiveKind::SessionId, SESSION_CANARY);
     let expected_blocker_token = masker.mask(culprit_model::SensitiveKind::SessionId, BLOCKER_SESSION);
+    let expected_capture_token = masker.mask(culprit_model::SensitiveKind::ObservationId, &raw_capture_id);
+    let expected_report_id_token = masker.mask(culprit_model::SensitiveKind::ScanId, &base.snapshot.id);
+    let raw_finding_id = format!("test.canary-table:shop.{FINDING_ID_CANARY}");
     let expected_finding_token = format!(
         "test.canary-table:{}",
-        masker.mask(culprit_model::SensitiveKind::NativeIdentity, "shop.canary_secret_table_7731")
+        masker.mask(culprit_model::SensitiveKind::NativeIdentity, &format!("shop.{FINDING_ID_CANARY}"))
     );
+
+    let xml_payload = format!(
+        "<events><event name=\"attention\" package=\"sqlserver\" timestamp=\"2020-01-01T12:00:00Z\"><action name=\"sql_text\" package=\"sqlserver\"><value>SELECT '{DATABASE_CANARY}' WHERE login = '{LOGIN_CANARY}'</value></action></event></events>"
+    );
+    let xel_b64 = sweep_base64_encode(SWEEP_SAMPLE_XEL);
+
+    // -------------------------------------------------------------------------
+    // Phase 1 (R43b-H13 / R44a-H6): Granted pre-check at `AgentAccess::Query`.
+    // Every registered tool must reach its handler, succeed, and expose its
+    // planted canary (or strip its document/warehouse plan canary) before we
+    // switch to `AgentAccess::Stats`.
+    // -------------------------------------------------------------------------
+    let granted_invocations: Vec<(&str, Value, Option<&str>)> = vec![
+        ("list_connections", json!({}), Some(DATABASE_CANARY)),
+        ("dashboard", json!({ "connection": CANARY_CONN, "live": true }), Some(DATABASE_CANARY)),
+        ("scan", json!({ "connection": CANARY_CONN }), Some(DATABASE_CANARY)),
+        ("findings", json!({ "connection": CANARY_CONN, "limit": 100 }), Some(FINDING_ID_CANARY)),
+        ("finding", json!({ "connection": CANARY_CONN, "id": &raw_finding_id }), Some(FINDING_ID_CANARY)),
+        ("top_queries", json!({ "connection": CANARY_CONN }), Some(SQL_LITERAL_CANARY)),
+        ("query", json!({ "connection": CANARY_CONN, "query_id": QUERY_ID }), Some(SQL_LITERAL_CANARY)),
+        ("query_plan", json!({ "connection": CANARY_CONN, "query_id": QUERY_ID }), Some(LOGIN_CANARY)),
+        ("plan_insights", json!({ "connection": CANARY_CONN, "query_id": QUERY_ID }), Some(LOGIN_CANARY)),
+        (
+            "plan_insights",
+            json!({ "connection": CANARY_CONN, "sql": "SELECT id FROM shop.orders WHERE id = 1" }),
+            Some(LOGIN_CANARY),
+        ),
+        ("last_actual_plan", json!({ "connection": CANARY_CONN, "query_id": QUERY_ID }), Some(LOGIN_CANARY)),
+        ("what_changed", json!({ "connection": CANARY_CONN }), Some(LOGIN_CANARY)),
+        ("events", json!({ "connection": CANARY_CONN }), Some(LOGIN_CANARY)),
+        ("cloud_metrics", json!({ "connection": CANARY_CONN }), Some(HOST_CANARY)),
+        ("mark", json!({ "connection": CANARY_CONN, "text": "deploy v2" }), None),
+        ("explain", json!({ "connection": CANARY_CONN, "sql": "SELECT id FROM shop.orders WHERE id = 1" }), Some(LOGIN_CANARY)),
+        ("live", json!({ "connection": CANARY_CONN }), Some(LOGIN_CANARY)),
+        ("blocking", json!({ "connection": CANARY_CONN }), Some(LOGIN_CANARY)),
+        ("deadlocks", json!({ "connection": CANARY_CONN }), Some(DATABASE_CANARY)),
+        ("waits", json!({ "connection": CANARY_CONN }), Some(DATABASE_CANARY)),
+        ("waits", json!({ "connection": CANARY_CONN, "now": true, "seconds": 1 }), Some(LOGIN_CANARY)),
+        ("query_progress", json!({ "connection": CANARY_CONN, "session": SESSION_CANARY }), Some(REQUEST_KEY_CANARY)),
+        ("schema", json!({ "connection": CANARY_CONN, "table": &table_name }), Some(DATABASE_CANARY)),
+        ("schema", json!({ "connection": CANARY_CONN }), Some(DATABASE_CANARY)),
+        ("index_advice", json!({ "connection": CANARY_CONN }), None),
+        ("verify", json!({ "connection": CANARY_CONN }), Some(FINDING_ID_CANARY)),
+        ("export_finding", json!({ "connection": CANARY_CONN, "finding_id": &raw_finding_id, "redact": false }), Some(FINDING_ID_CANARY)),
+        ("lint_sql", json!({ "connection": CANARY_CONN, "sql": "CREATE INDEX ix_test ON shop.orders (id);" }), Some(DATABASE_CANARY)),
+        ("drift", json!({ "a": CANARY_CONN, "b": CANARY_STAGING }), Some(DATABASE_CANARY)),
+        ("window", json!({ "resource": warehouse.selector, "from": "2020-01-01T11:00:00Z", "until": "2020-01-01T13:00:00Z", "as_of": "2020-01-01T14:00:00Z" }), None),
+        ("artifacts", json!({ "resource": warehouse.selector, "references": [&warehouse.ref_a], "full_payloads": true }), None),
+        ("incident", json!({ "resource": warehouse.selector, "around": "2020-01-01T12:00:00Z" }), None),
+        ("resources", json!({ "as_of": "2020-01-01T13:00:00Z" }), None),
+        ("fleet_attention", json!({ "as_of": "2026-11-25T12:05:00Z" }), None),
+        ("warehouse_plan_insights", json!({ "resource": warehouse.selector, "reference": &warehouse.ref_b }), None),
+        ("warehouse_plan_compare", json!({ "resource": warehouse.selector, "plan_a": &warehouse.ref_a, "plan_b": &warehouse.ref_b, "label_a": "Plan A", "label_b": "Plan B" }), None),
+        ("analyze_capture", json!({ "connection": CANARY_CONN, "observation_id": &raw_capture_id, "analysis": "blocking" }), Some(LOGIN_CANARY)),
+        ("analyze_event_xml", json!({ "xml": &xml_payload }), None),
+        ("analyze_event_xel", json!({ "xel_base64": &xel_b64 }), None),
+    ];
+
+    let mut granted_seen = std::collections::BTreeSet::new();
+    for (tool, args, expected_canary) in &granted_invocations {
+        if *tool == "dashboard" {
+            // Re-save `analyzed` so `dashboard` sees the custom non-timestamp report_id & coverage canary.
+            reports::save_for_connection(&f.ws, CANARY_CONN, &analyzed).unwrap();
+        }
+        granted_seen.insert((*tool).to_owned());
+        let body = success(&s, tool, args.clone()).await;
+        if *tool == "scan" {
+            // Restore custom non-timestamp `analyzed` after `scan` stamps a fresh timestamp report.
+            reports::save_for_connection(&f.ws, CANARY_CONN, &analyzed).unwrap();
+        }
+        if let Some(canary) = expected_canary {
+            assert!(
+                body.to_string().contains(canary),
+                "granted pre-check for `{tool}` on Query must expose planted canary `{canary}`: {body}"
+            );
+        }
+        match *tool {
+            "dashboard" => {
+                assert_eq!(body["report_id"], base.snapshot.id);
+                assert!(
+                    body["coverage"].as_str().unwrap_or_default().contains(ENGINE_ERR_CANARY),
+                    "dashboard on Query must expose coverage canary: {body}"
+                );
+            }
+            "what_changed" | "events" => {
+                assert!(
+                    !body["events"].as_array().unwrap().is_empty(),
+                    "{tool} on Query must return at least one planted recent event: {body}"
+                );
+            }
+            "resources" => assert_eq!(body["resources"].as_array().unwrap().len(), 1),
+            "fleet_attention" => assert_eq!(body["rows"].as_array().unwrap().len(), 1),
+            "incident" => assert!(!body["incidents"].as_array().unwrap().is_empty()),
+            "warehouse_plan_insights" => {
+                assert_eq!(body["engine"], "mssql");
+                assert!(!body.to_string().contains(LOGIN_CANARY));
+            }
+            "warehouse_plan_compare" => {
+                assert!(!body["changes"].as_array().unwrap().is_empty());
+                assert!(!body.to_string().contains(LOGIN_CANARY));
+            }
+            "analyze_event_xml" => {
+                assert!(!body["evidence"]["fact"]["data"]["observations"].as_array().unwrap().is_empty());
+                assert!(!body.to_string().contains(DATABASE_CANARY));
+                assert!(!body.to_string().contains(LOGIN_CANARY));
+            }
+            "analyze_event_xel" => {
+                assert!(!body.to_string().contains(XEL_CANARY));
+            }
+            _ => {}
+        }
+    }
+    // Approve and run `run_query` on Query so all 37 tools succeed in the granted pre-check.
+    {
+        granted_seen.insert("run_query".to_owned());
+        let ws_approve = f.ws.clone();
+        let approver = tokio::spawn(async move {
+            for _ in 0..400 {
+                if let Some(request) = ws_approve.pending_approvals().unwrap().pop() {
+                    ws_approve.decide_approval(&request.id, &request.hash, true).unwrap();
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        });
+        let run_body = success(
+            &s,
+            "run_query",
+            json!({ "connection": CANARY_CONN, "sql": format!("SELECT '{LOGIN_CANARY}' AS v") }),
+        )
+        .await;
+        approver.await.unwrap();
+        assert!(run_body.to_string().contains(LOGIN_CANARY), "run_query on Query must return canary: {run_body}");
+    }
+
+    // -------------------------------------------------------------------------
+    // Phase 2: Switch to `AgentAccess::Stats` and sweep every registered tool.
+    // -------------------------------------------------------------------------
+    f.ws.set_agent_access(CANARY_CONN, AgentAccess::Stats).unwrap();
+    f.ws.set_agent_access(CANARY_STAGING, AgentAccess::Stats).unwrap();
+    reports::save_for_connection(&f.ws, CANARY_CONN, &analyzed).unwrap();
 
     let all_canaries = [
         DATABASE_CANARY,
@@ -1597,46 +2437,51 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
         REQUEST_KEY_CANARY,
         FINDING_ID_CANARY,
         ENGINE_ERR_CANARY,
+        SQL_LITERAL_CANARY,
+        XEL_CANARY,
     ];
 
     let invocations: Vec<(&str, Value, bool)> = vec![
         ("list_connections", json!({}), true),
-        ("scan", json!({ "connection": CANARY_CONN }), true),
         ("dashboard", json!({ "connection": CANARY_CONN, "live": true }), true),
+        ("scan", json!({ "connection": CANARY_CONN }), true),
         ("findings", json!({ "connection": CANARY_CONN, "limit": 100 }), true),
         ("finding", json!({ "connection": CANARY_CONN, "id": &expected_finding_token }), true),
         ("top_queries", json!({ "connection": CANARY_CONN }), true),
         ("query", json!({ "connection": CANARY_CONN, "query_id": QUERY_ID }), true),
         ("query_plan", json!({ "connection": CANARY_CONN, "query_id": QUERY_ID }), true),
         ("plan_insights", json!({ "connection": CANARY_CONN, "query_id": QUERY_ID }), true),
-        ("last_actual_plan", json!({ "connection": CANARY_CONN, "query_id": QUERY_ID }), false),
+        ("plan_insights", json!({ "connection": CANARY_CONN, "sql": "SELECT id FROM shop.orders WHERE id = 1" }), true),
+        ("last_actual_plan", json!({ "connection": CANARY_CONN, "query_id": QUERY_ID }), true),
         ("what_changed", json!({ "connection": CANARY_CONN }), true),
         ("events", json!({ "connection": CANARY_CONN }), true),
-        ("cloud_metrics", json!({ "connection": CANARY_CONN }), false),
+        ("cloud_metrics", json!({ "connection": CANARY_CONN }), true),
         ("mark", json!({ "connection": CANARY_CONN, "text": "deploy v2" }), true),
         ("explain", json!({ "connection": CANARY_CONN, "sql": "SELECT id FROM shop.orders WHERE id = 1" }), true),
         ("live", json!({ "connection": CANARY_CONN }), true),
         ("blocking", json!({ "connection": CANARY_CONN }), true),
         ("deadlocks", json!({ "connection": CANARY_CONN }), true),
         ("waits", json!({ "connection": CANARY_CONN }), true),
-        ("query_progress", json!({ "connection": CANARY_CONN, "session": expected_session_token }), true),
+        ("waits", json!({ "connection": CANARY_CONN, "now": true, "seconds": 1 }), true),
+        ("query_progress", json!({ "connection": CANARY_CONN, "session": &expected_session_token }), true),
         ("schema", json!({ "connection": CANARY_CONN, "table": &table_name }), true),
+        ("schema", json!({ "connection": CANARY_CONN }), true),
         ("index_advice", json!({ "connection": CANARY_CONN }), true),
         ("verify", json!({ "connection": CANARY_CONN }), true),
         ("export_finding", json!({ "connection": CANARY_CONN, "finding_id": &expected_finding_token }), true),
         ("lint_sql", json!({ "connection": CANARY_CONN, "sql": "CREATE INDEX ix_test ON shop.orders (id);" }), true),
         ("drift", json!({ "a": CANARY_CONN, "b": CANARY_STAGING }), true),
         ("run_query", json!({ "connection": CANARY_CONN, "sql": "SELECT 1" }), false),
-        ("window", json!({ "resource": "missing" }), false),
-        ("artifacts", json!({ "resource": "missing" }), false),
-        ("incident", json!({ "resource": "missing" }), false),
-        ("resources", json!({}), false),
-        ("fleet_attention", json!({}), false),
-        ("warehouse_plan_insights", json!({ "resource": "missing" }), false),
-        ("warehouse_plan_compare", json!({ "resource": "missing" }), false),
-        ("analyze_capture", json!({ "connection": CANARY_CONN, "observation_id": "missing", "analysis": "source_overhead" }), false),
-        ("analyze_event_xml", json!({ "xml": "<event/>" }), false),
-        ("analyze_event_xel", json!({ "xel_base64": "AAAA" }), false),
+        ("window", json!({ "resource": warehouse.selector, "from": "2020-01-01T11:00:00Z", "until": "2020-01-01T13:00:00Z", "as_of": "2020-01-01T14:00:00Z" }), true),
+        ("artifacts", json!({ "resource": warehouse.selector, "references": [&warehouse.ref_a], "full_payloads": true }), true),
+        ("incident", json!({ "resource": warehouse.selector, "around": "2020-01-01T12:00:00Z" }), true),
+        ("resources", json!({ "as_of": "2020-01-01T13:00:00Z" }), true),
+        ("fleet_attention", json!({ "as_of": "2026-11-25T12:05:00Z" }), true),
+        ("warehouse_plan_insights", json!({ "resource": warehouse.selector, "reference": &warehouse.ref_b }), true),
+        ("warehouse_plan_compare", json!({ "resource": warehouse.selector, "plan_a": &warehouse.ref_a, "plan_b": &warehouse.ref_b, "label_a": "Plan A", "label_b": "Plan B" }), true),
+        ("analyze_capture", json!({ "connection": CANARY_CONN, "observation_id": &expected_capture_token, "analysis": "blocking" }), true),
+        ("analyze_event_xml", json!({ "xml": &xml_payload }), true),
+        ("analyze_event_xel", json!({ "xel_base64": &xel_b64 }), true),
     ];
 
     let mut seen = std::collections::BTreeSet::new();
@@ -1644,10 +2489,20 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
     let mut blocking_reply = Value::Null;
     let mut progress_reply = Value::Null;
     for (tool, args, must_succeed) in &invocations {
-        assert!(seen.insert(*tool), "duplicate tool in canary sweep: {tool}");
+        if *tool == "dashboard" {
+            // Re-save `analyzed` right before `dashboard` so `report_id` is the non-timestamp custom ID (R44a-H8).
+            reports::save_for_connection(&f.ws, CANARY_CONN, &analyzed).unwrap();
+        }
+        seen.insert((*tool).to_owned());
         let (failed, body) = call(&s, tool, args.clone()).await;
+        if *tool == "scan" {
+            reports::save_for_connection(&f.ws, CANARY_CONN, &analyzed).unwrap();
+        }
         if *must_succeed {
-            assert!(!failed, "expected `{tool}` to succeed in canary sweep: {body}");
+            assert!(!failed, "expected `{tool}` to succeed in canary sweep on Stats: {body}");
+        } else if *tool == "run_query" {
+            assert!(failed, "run_query must fail on Stats: {body}");
+            assert_eq!(body["error"]["code"], "permission_denied", "run_query on Stats must return permission_denied: {body}");
         }
         let serialized = body.to_string();
         for canary in all_canaries {
@@ -1668,13 +2523,23 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
             }
             "dashboard" => {
                 assert_eq!(body["database"], expected_db_token, "dashboard must mask database on Stats: {body}");
-                assert_ne!(body["report_id"], base.snapshot.id, "dashboard must mask non-timestamp report_id");
+                assert_eq!(
+                    body["report_id"], expected_report_id_token,
+                    "dashboard must mask non-timestamp report_id to its ScanId token: {body}"
+                );
+                assert_eq!(body["coverage"], "…", "dashboard must withhold coverage canary on Stats: {body}");
             }
             "findings" | "top_queries" | "query" | "schema" => {
                 assert_eq!(body["scan"]["database"], expected_db_token, "{tool} scan_header must mask database");
-                if *tool == "schema" {
+                if *tool == "schema" && args.get("table").is_some() {
                     assert!(body["full_text"]["source_reason"].is_null(), "schema leaked full_text.source_reason");
                 }
+            }
+            "what_changed" | "events" => {
+                assert!(
+                    !body["events"].as_array().unwrap().is_empty(),
+                    "{tool} on Stats must still return planted recent event(s) (masked): {body}"
+                );
             }
             "live" => live_reply = body,
             "blocking" => blocking_reply = body,
@@ -1682,6 +2547,17 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
             "deadlocks" => {
                 assert!(body["deadlocks"][0]["objects"].as_array().unwrap().contains(&json!("shop.orders")));
                 assert_eq!(body["deadlocks"][0]["processes"][0]["session"], expected_session_token);
+                let lock = &body["deadlocks"][0]["locks"][0];
+                assert_eq!(lock["object"], "shop.orders", "deadlocks lock object must strip DB qualifier: {lock}");
+                assert_eq!(lock["index"], "ix_orders_cust", "deadlocks lock index must keep leaf index name: {lock}");
+                assert_eq!(
+                    lock["held_by"][0]["process"], expected_blocker_token,
+                    "deadlocks held_by must link to blocker session token: {lock}"
+                );
+                assert_eq!(
+                    lock["wanted_by"][0]["process"], expected_session_token,
+                    "deadlocks wanted_by must link to waiter session token: {lock}"
+                );
             }
             "drift" => {
                 assert_eq!(body["a"]["database"], expected_db_token);
@@ -1690,10 +2566,21 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
             _ => {}
         }
     }
-    // Also exercise schema list mode (no `table` argument).
-    let schema_list = success(&s, "schema", json!({ "connection": CANARY_CONN })).await;
-    assert_eq!(schema_list["scan"]["database"], expected_db_token);
-    assert!(!schema_list.to_string().contains(DATABASE_CANARY));
+
+    // Round 43a token round-trip refusal controls on Stats: raw observation_id and raw session are refused.
+    let (raw_cap_failed, raw_cap_body) = call(
+        &s,
+        "analyze_capture",
+        json!({ "connection": CANARY_CONN, "observation_id": &raw_capture_id, "analysis": "blocking" }),
+    )
+    .await;
+    assert!(raw_cap_failed, "analyze_capture must refuse raw observation_id on Stats: {raw_cap_body}");
+    assert_eq!(raw_cap_body["error"]["code"], "not_found", "{raw_cap_body}");
+
+    let (raw_prog_failed, raw_prog_body) =
+        call(&s, "query_progress", json!({ "connection": CANARY_CONN, "session": SESSION_CANARY })).await;
+    assert!(raw_prog_failed, "query_progress must refuse raw session on Stats: {raw_prog_body}");
+    assert_eq!(raw_prog_body["error"]["code"], "not_found", "{raw_prog_body}");
 
     // Verify stable session-token linkage across `live`, `blocking`, and `query_progress`.
     assert_eq!(progress_reply["session"], expected_session_token);
@@ -1712,7 +2599,12 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
     assert_eq!(chain["tree"]["blocks"][0]["session"], expected_session_token);
     assert_eq!(chain["tree"]["blocks"][0]["waits_for"], expected_blocker_token);
 
-    assert_eq!(seen.len(), 37, "canary sweep must cover every registered MCP tool");
+    let registered: std::collections::BTreeSet<String> =
+        CulpritMcp::registered_tool_names().into_iter().map(str::to_owned).collect();
+    let advertised: std::collections::BTreeSet<String> = s.advertised_tool_names().into_iter().collect();
+    assert_eq!(granted_seen, registered, "granted pre-check must cover every registered MCP tool");
+    assert_eq!(seen, registered, "Stats canary sweep must cover the exact set of registered MCP tools");
+    assert_eq!(seen, advertised, "Stats canary sweep server must advertise every registered MCP tool");
 }
 
 #[tokio::test]
