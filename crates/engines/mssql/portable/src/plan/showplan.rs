@@ -1219,6 +1219,14 @@ mod tests {
             try_redact_showplan("<StmtSimple>SELECT 'a <!-- c -->SECRET'</StmtSimple>", grammar),
             Err(ShowplanRedactionError::SplitTextElement)
         );
+        assert_eq!(
+            try_redact_showplan("<ShowPlanXML/>SELECT 'a <!-- c -->SECRET_CANARY'", grammar),
+            Err(ShowplanRedactionError::MalformedXml)
+        );
+        assert_eq!(
+            try_redact_showplan("<ShowPlanXML/><![CDATA[SECRET_TOP_CDATA]]>", grammar),
+            Err(ShowplanRedactionError::MalformedXml)
+        );
         let mut many_attrs = String::from("<ShowPlanXML");
         for i in 0..=MAX_XML_ATTRS_PER_ELEMENT {
             many_attrs.push_str(&format!(" a{i}=\"1\""));
