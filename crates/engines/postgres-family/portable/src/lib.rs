@@ -154,6 +154,27 @@ pub const TLS: TlsValues = TlsValues {
     hostname_option: None,
 };
 
+/// Well-known libpq / JDBC PostgreSQL non-security driver keys accepted in pasted strings without effect.
+pub const IGNORED_CONNECTION_OPTIONS: &[&str] = &[
+    "connect_timeout",
+    "connecttimeout",
+    "socketTimeout",
+    "loginTimeout",
+    "application_name",
+    "applicationName",
+    "fallback_application_name",
+    "keepalives",
+    "keepalives_idle",
+    "keepalives_interval",
+    "keepalives_count",
+    "tcp_user_timeout",
+    "tcpKeepAlive",
+    "client_encoding",
+    "binaryTransfer",
+    "prepareThreshold",
+    "defaultRowFetchSize",
+];
+
 pub const CAPABILITY_LABELS: &[(Capability, CatalogKey<'static>)] =
     &[(Capability::StatementStats, catalog_key!("core.model.capability.pg_stat_statements"))];
 

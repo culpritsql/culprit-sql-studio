@@ -193,6 +193,7 @@ impl Connector {
             Error::invalid(t!("provider.mysql.connect.user_required"))
                 .with_hint(t!("provider.mysql.connect.user_required_hint"))
         })?;
+        culprit_protocol::connection::validate_declared_options(profile, spec)?;
         let security = profile.connection_security().expect("MySQL has network security settings");
         let (tls, mode) = configured_tls_mode(spec, &security)?;
         let root_cert = resolve_ca_option(&security, spec)?;

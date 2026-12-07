@@ -99,7 +99,11 @@ const REQUIRES_SHARDING_FOR_INDEX_CATALOG: bool = false;
 pub(crate) static CONNECTION: ConnectionProfile = ConnectionProfile {
     display: culprit_model::profile::ConnectionDisplay::STANDARD,
     selection_aliases: &[],
-    connection_options: &[("culpritaggregatefreshness", TIMESCALE_FRESHNESS_OPTION)],
+    connection_options: &[
+        (TIMESCALE_FRESHNESS_OPTION, TIMESCALE_FRESHNESS_OPTION),
+        ("culpritaggregatefreshness", TIMESCALE_FRESHNESS_OPTION),
+    ],
+    ignored_connection_options: family::IGNORED_CONNECTION_OPTIONS,
     default_database: "postgres",
     system_databases: SYSTEM_DATABASES,
     default_port: Some(5432),

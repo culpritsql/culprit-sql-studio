@@ -120,7 +120,20 @@ static READ_SAFETY: ReadSafetyProfile = ReadSafetyProfile {
 static CONNECTION: ConnectionProfile = ConnectionProfile {
     display: culprit_model::profile::ConnectionDisplay::STANDARD,
     selection_aliases: &[],
-    connection_options: &[("culpritendpoints", "culprit_endpoints")],
+    connection_options: &[
+        ("culprit_endpoints", "culprit_endpoints"),
+        ("culpritendpoints", "culprit_endpoints"),
+    ],
+    ignored_connection_options: &[
+        "connect_timeout",
+        "connectTimeout",
+        "socket_timeout",
+        "socketTimeout",
+        "max_execution_time",
+        "client_name",
+        "http_connection_provider",
+        "keep_alive_timeout",
+    ],
     default_database: "default",
     system_databases: &["system", "information_schema"],
     default_port: Some(8443),

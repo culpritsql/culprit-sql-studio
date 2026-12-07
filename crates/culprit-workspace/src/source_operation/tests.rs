@@ -2035,7 +2035,7 @@ async fn retargeted_scan_keeps_the_original_start_and_requires_a_fresh_action() 
             row.port = Some(5432);
             row.user = Some("fixture-private-login".into());
             row.password_env = Some("FIXTURE_PRIVATE_PASSWORD".into());
-            row.options.insert("application_name".into(), "fixture-private-option".into());
+            row.options.insert("region".into(), "fixture-private-option".into());
         })
         .unwrap();
     let first = ws.connection_service().saved_route("pilot").unwrap();

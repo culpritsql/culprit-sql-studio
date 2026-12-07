@@ -117,7 +117,7 @@ impl AuthenticationRegistry {
                 host: &wire.host,
                 port: wire.port,
                 username: wire.user.as_deref(),
-                region: wire.option("region"),
+                region: wire.option(culprit_model::auth_kind::AWS_REGION_OPTION),
             },
             kind: wire.auth.clone(),
             options: options_for(wire),
@@ -181,8 +181,8 @@ mod tests;
 
 fn options_for(spec: &ConnectionSpec) -> AuthenticationOptions<'_> {
     AuthenticationOptions {
-        tenant: spec.option("entra-tenant"),
-        client_id: spec.option("entra-client-id"),
-        login: spec.option("entra-login"),
+        tenant: spec.option(culprit_model::auth_kind::ENTRA_TENANT_OPTION),
+        client_id: spec.option(culprit_model::auth_kind::ENTRA_CLIENT_ID_OPTION),
+        login: spec.option(culprit_model::auth_kind::ENTRA_LOGIN_OPTION),
     }
 }

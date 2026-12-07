@@ -60,6 +60,9 @@ pub struct ConnectionProfile {
     /// Additional names accepted when a person explicitly selects this engine.
     pub selection_aliases: &'static [&'static str],
     pub connection_options: &'static [(&'static str, &'static str)],
+    /// Well-known driver options accepted in pasted connection strings without effect and never stored.
+    /// Must never include transport security, certificate, host verification, channel binding, encryption, or auth keys.
+    pub ignored_connection_options: &'static [&'static str],
     pub default_database: &'static str,
     pub system_databases: &'static [&'static str],
     pub default_port: Option<u16>,
@@ -721,8 +724,49 @@ impl Profile {
         self.products.first().map_or("Database", |product| product.label)
     }
 
-    pub fn connection_option(&self, normalized: &str) -> Option<&'static str> {
-        lookup(self.connection.connection_options, normalized)
+    pub fn connection_option(&self, key: &str) -> Option<&'static str> {
+        self.connection
+            .connection_options
+            .iter()
+            .find(|(candidate, _)| candidate.eq_ignore_ascii_case(key))
+            .map(|(_, canonical)| *canonical)
+    }
+
+    pub fn connection_options(&self) -> &'static [(&'static str, &'static str)] {
+        self.connection.connection_options
+    }
+
+    pub fn ignored_connection_options(&self) -> &'static [&'static str] {
+        self.connection.ignored_connection_options
+    }
+
+    pub fn is_ignored_connection_option(&self, key: &str) -> bool {
+        self.connection.ignored_connection_options.iter().any(|candidate| candidate.eq_ignore_ascii_case(key))
+    }
+
+    /// Resolve an authentication option key declared by an authentication kind supported by this engine.
+    pub fn auth_option(&self, key: &str) -> Option<&'static str> {
+        let policy = self.connection.authentication?;
+        let check = |kind: crate::AuthKind| {
+            kind.declared_options().iter().copied().find(|opt| key.eq_ignore_ascii_case(opt))
+        };
+        if (policy.aws_iam_token_supported || policy.aws_iam_token_refusal.is_some())
+            && let Some(canonical) = check(crate::AuthKind::AWS_IAM)
+        {
+            return Some(canonical);
+        }
+        if policy.entra_resource.is_some()
+            && let Some(canonical) = check(crate::AuthKind::ENTRA)
+        {
+            return Some(canonical);
+        }
+        None
+    }
+
+    /// Whether this engine accepts the Entra connection-string authentication selector option.
+    pub fn accepts_entra_selector(&self, key: &str) -> bool {
+        self.connection.authentication.is_some_and(|policy| policy.entra_resource.is_some())
+            && key.eq_ignore_ascii_case(crate::auth_kind::ENTRA_CONNECTION_AUTH_OPTION)
     }
 
     pub fn default_database(&self) -> &'static str {

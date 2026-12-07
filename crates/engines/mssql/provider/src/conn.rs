@@ -142,6 +142,7 @@ fn auth_method(spec: &ConnectionSpec, engine: ResolvedEngine) -> Result<AuthMeth
 }
 
 fn configure_tls(config: &mut Config, spec: &ConnectionSpec, engine: ResolvedEngine) -> Result<EncryptionLevel> {
+    culprit_protocol::connection::validate_declared_options(engine.spec(), spec)?;
     let security = engine.spec().connection_security().expect("SQL Server has network security settings");
     let (level, mode, trust_any_certificate) = encryption_policy(spec, &security)?;
     let ca = resolve_ca_option(&security, spec)?.map(|(_, path)| path);

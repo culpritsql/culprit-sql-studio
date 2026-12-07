@@ -99,6 +99,7 @@ impl Client {
             return Err(invalid());
         }
         let host = authority(&spec.host).ok_or_else(invalid)?;
+        culprit_protocol::connection::validate_declared_options(engine.spec(), spec)?;
         let security = engine.spec().connection_security().ok_or_else(invalid)?;
         let mode = resolve_raw_mode(&security, spec)?;
         let scheme = match mode.value.as_str() {

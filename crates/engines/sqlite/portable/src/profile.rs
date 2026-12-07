@@ -63,6 +63,7 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     },
     selection_aliases: &[],
     connection_options: &[],
+    ignored_connection_options: &[],
     default_database: "main",
     system_databases: &[],
     default_port: None,

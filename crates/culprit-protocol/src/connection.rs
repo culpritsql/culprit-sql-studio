@@ -351,6 +351,32 @@ fn invalid_flag_option(option: &str) -> Error {
         .with_hint(message!("core.connection_security.invalid_flag_option_hint", option = option))
 }
 
+/// Typed refusal naming an undeclared connection option key without ever echoing its value.
+pub fn unknown_option_error(option: &str) -> Error {
+    Error::invalid(message!("core.connection_security.unknown_option", option = option))
+}
+
+/// Refuse any option in `spec.options` not declared by `profile`'s security spec, `connection_options`,
+/// or a supported authentication kind. Structured option maps have no ignored class.
+pub fn validate_declared_options(profile: &culprit_model::Profile, spec: &ConnectionSpec) -> Result<()> {
+    let security = profile.connection_security();
+    for key in spec.options.keys() {
+        let is_security = security.as_ref().is_some_and(|sec| {
+            key.eq_ignore_ascii_case(&sec.mode_option)
+                || sec.mode_aliases.iter().any(|name| key.eq_ignore_ascii_case(name))
+                || key.eq_ignore_ascii_case(&sec.ca_option)
+                || sec.ca_aliases.iter().any(|name| key.eq_ignore_ascii_case(name))
+                || sec.trust_certificate_option.as_deref().is_some_and(|name| key.eq_ignore_ascii_case(name))
+                || sec.hostname_option.as_deref().is_some_and(|name| key.eq_ignore_ascii_case(name))
+        });
+        if is_security || profile.connection_option(key).is_some() || profile.auth_option(key).is_some() {
+            continue;
+        }
+        return Err(unknown_option_error(key));
+    }
+    Ok(())
+}
+
 fn unknown_raw_mode(descriptor: &ConnectionSecuritySpec, option: &str) -> Error {
     let modes = descriptor.modes.iter().map(|mode| mode.value.as_str()).collect::<Vec<_>>().join(", ");
     Error::invalid(message!("core.connection_security.unknown_raw_mode", option = option))

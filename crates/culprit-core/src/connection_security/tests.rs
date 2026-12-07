@@ -86,6 +86,16 @@ fn import_weaker_policy_compares_every_descriptor_mode_pair() {
     }
 }
 
+fn sample_declared_non_security_option(profile: &crate::Profile) -> (&'static str, &'static str) {
+    if let Some(&(_, canonical)) = profile.connection_options().first() {
+        (canonical, "fixture-value")
+    } else if let Some(region) = profile.auth_option(culprit_model::auth_kind::AWS_REGION_OPTION) {
+        (region, "eu-west-1")
+    } else {
+        panic!("every network engine declares at least one non-security option or auth option")
+    }
+}
+
 #[test]
 fn compatible_structured_security_keeps_each_descriptor_option_spelling() {
     let roster = culprit_portable_roster::builtin_roster();
@@ -105,11 +115,13 @@ fn compatible_structured_security_keeps_each_descriptor_option_spelling() {
         cases.clone().map(|(engine, _, _, _)| engine),
     );
     for (engine, mode_key, mode, ca_key) in cases {
+        let owner = crate::test_support::engine(&roster, &engine);
+        let (extra_key, extra_val) = sample_declared_non_security_option(owner.spec());
         let mut connection = spec(engine.clone());
         connection.options = BTreeMap::from([
             (mode_key.to_ascii_uppercase(), "previous".into()),
             (ca_key.to_ascii_uppercase(), "old.pem".into()),
-            ("region".into(), "eu-west-1".into()),
+            (extra_key.into(), extra_val.into()),
         ]);
         let supports_hostname = engine == crate::engine_ids::MSSQL;
         {
@@ -126,7 +138,7 @@ fn compatible_structured_security_keeps_each_descriptor_option_spelling() {
         let mut expected = BTreeMap::from([
             (mode_key.into(), mode.into()),
             (ca_key.into(), "reviewed-ca.pem".into()),
-            ("region".into(), "eu-west-1".into()),
+            (extra_key.into(), extra_val.into()),
         ]);
         if supports_hostname {
             expected.insert("hostNameInCertificate".into(), "db.example.com".into());
@@ -157,6 +169,7 @@ fn present_empty_security_clears_explicit_options_for_each_descriptor() {
     for fixture_owner in roster.engines() {
         let engine = fixture_owner.id();
         let Some(facts) = fixture_owner.spec().connection_security() else { continue };
+        let (extra_key, extra_val) = sample_declared_non_security_option(fixture_owner.spec());
         let mut connection = spec(engine.clone());
         for alias in facts
             .mode_aliases
@@ -167,14 +180,14 @@ fn present_empty_security_clears_explicit_options_for_each_descriptor() {
         {
             connection.options.insert(alias.to_ascii_uppercase(), "previous".into());
         }
-        connection.options.insert("region".into(), "eu-west-1".into());
+        connection.options.insert(extra_key.into(), extra_val.into());
         {
             let owner = crate::test_support::engine(&roster, &connection.engine.clone().unwrap());
             ConnectionSecurity::default().apply_in(&mut connection, owner)
         }
         .unwrap();
 
-        assert_eq!(connection.options, BTreeMap::from([("region".into(), "eu-west-1".into())]), "{engine:?}");
+        assert_eq!(connection.options, BTreeMap::from([(extra_key.into(), extra_val.into())]), "{engine:?}");
         let security = crate::test_support::connection(&roster, &connection).connection_security().unwrap().unwrap();
         assert_eq!(security.settings, ConnectionSecurity::default(), "{engine:?}");
         assert_eq!(security.effective_mode, facts.default_mode, "{engine:?}");
@@ -188,13 +201,14 @@ fn certificate_options_are_refused_in_every_mode_without_them() {
     for fixture_owner in roster.engines() {
         let engine = fixture_owner.id();
         let Some(facts) = fixture_owner.spec().connection_security() else { continue };
+        let (extra_key, extra_val) = sample_declared_non_security_option(fixture_owner.spec());
         for mode in facts.modes.iter().filter(|mode| !mode.certificate_options) {
             checked_modes += 1;
             let mut connection = spec(engine.clone());
             connection.options = BTreeMap::from([
                 (facts.mode_option.clone(), facts.default_mode.clone()),
                 (facts.ca_option.clone(), "old-ca.pem".into()),
-                ("region".into(), "eu-west-1".into()),
+                (extra_key.into(), extra_val.into()),
             ]);
             let before = connection.options.clone();
             for (field, mut settings) in [
@@ -771,13 +785,13 @@ fn option_map_conflicts_invalid_booleans_and_declared_aliases_are_refused_across
 fn route_apply_uses_exact_declared_aliases_and_errors_name_option_without_leaking_values() {
     let roster = culprit_portable_roster::builtin_roster();
 
-    // 1. apply_in clears exact ASCII case-insensitive declared spellings only, never foreign-engine or separator-mangled keys.
+    // 1. apply_in clears exact ASCII case-insensitive declared spellings and preserves declared non-security options,
+    // while refusing foreign-engine or separator-mangled undeclared keys without mutating options.
     let mut mssql = spec(crate::engine_ids::MSSQL);
     mssql.options = BTreeMap::from([
         ("ENCRYPT".into(), "false".into()),
         ("TRUSTSERVERCERTIFICATECA".into(), "/old.pem".into()),
-        ("sslrootcert".into(), "/foreign-pg.pem".into()),
-        ("region".into(), "eu-west-1".into()),
+        ("applicationIntent".into(), "ReadOnly".into()),
     ]);
     let mssql_owner = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL);
     ConnectionSecurity { mode: Some("true".into()), ..Default::default() }
@@ -785,20 +799,22 @@ fn route_apply_uses_exact_declared_aliases_and_errors_name_option_without_leakin
         .unwrap();
     assert_eq!(
         mssql.options,
-        BTreeMap::from([
-            ("encrypt".into(), "true".into()),
-            ("sslrootcert".into(), "/foreign-pg.pem".into()),
-            ("region".into(), "eu-west-1".into()),
-        ]),
-        "MSSQL apply_in must not hardcode clearing PostgreSQL's sslrootcert"
+        BTreeMap::from([("encrypt".into(), "true".into()), ("applicationIntent".into(), "ReadOnly".into())]),
     );
+
+    let mut mssql_foreign = spec(crate::engine_ids::MSSQL);
+    mssql_foreign.options = BTreeMap::from([("sslrootcert".into(), "/CANARY_FOREIGN_PG.pem".into())]);
+    let err = ConnectionSecurity { mode: Some("true".into()), ..Default::default() }
+        .apply_in(&mut mssql_foreign, mssql_owner)
+        .expect_err("MSSQL apply_in must refuse foreign PostgreSQL key sslrootcert");
+    assert_eq!(err.code, crate::ErrorCode::InvalidInput);
+    let err_json = serde_json::to_string(&err).unwrap();
+    assert!(err_json.contains("sslrootcert") && !err_json.contains("CANARY_FOREIGN_PG"), "{err_json}");
 
     let mut pg = spec(crate::engine_ids::POSTGRES);
     pg.options = BTreeMap::from([
         ("SSL-MODE".into(), "disable".into()),
         ("SSL_CA".into(), "/old.pem".into()),
-        ("ssl--mode".into(), "mangled".into()),
-        ("trustServerCertificateCA".into(), "/foreign-mssql.pem".into()),
         ("region".into(), "eu-west-1".into()),
     ]);
     let pg_owner = crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES);
@@ -807,14 +823,19 @@ fn route_apply_uses_exact_declared_aliases_and_errors_name_option_without_leakin
         .unwrap();
     assert_eq!(
         pg.options,
-        BTreeMap::from([
-            ("sslmode".into(), "verify-full".into()),
-            ("ssl--mode".into(), "mangled".into()),
-            ("trustServerCertificateCA".into(), "/foreign-mssql.pem".into()),
-            ("region".into(), "eu-west-1".into()),
-        ]),
-        "PostgreSQL apply_in must clear declared spellings only (exact ASCII case-insensitive)"
+        BTreeMap::from([("sslmode".into(), "verify-full".into()), ("region".into(), "eu-west-1".into())]),
     );
+
+    for (bad_key, canary) in [("ssl--mode", "CANARY_MANGLED"), ("trustServerCertificateCA", "CANARY_FOREIGN_MS")] {
+        let mut pg_bad = spec(crate::engine_ids::POSTGRES);
+        pg_bad.options = BTreeMap::from([(bad_key.into(), canary.into())]);
+        let err = ConnectionSecurity { mode: Some("verify-full".into()), ..Default::default() }
+            .apply_in(&mut pg_bad, pg_owner)
+            .expect_err(&format!("PostgreSQL apply_in must refuse undeclared `{bad_key}`"));
+        assert_eq!(err.code, crate::ErrorCode::InvalidInput);
+        let err_json = serde_json::to_string(&err).unwrap();
+        assert!(err_json.contains(bad_key) && !err_json.contains(canary), "{err_json}");
+    }
 
     // 2. validate_security errors across all five network engines name the option and never echo option values.
     for (engine, options, expected_option, canaries) in [

@@ -23,14 +23,15 @@ struct ParsedInput {
 struct ConnectionDraft {
     spec: ConnectionSpec,
     options: Vec<(String, String)>,
+    ignored_options: Vec<String>,
 }
 
 impl ConnectionDraft {
-    fn complete(mut self, profile: Option<&culprit_core::Profile>) -> Result<ConnectionSpec> {
+    fn complete(mut self, profile: Option<&culprit_core::Profile>) -> Result<(ConnectionSpec, Vec<String>)> {
         let security = profile.and_then(culprit_core::Profile::connection_security);
-        validate_security_options(&self.options, security.as_ref())?;
+        validate_and_classify_options(&self.options, profile, security.as_ref())?;
         for (key, value) in self.options {
-            absorb_option(&mut self.spec, &key, &value, profile, security.as_ref());
+            absorb_option(&mut self.spec, &mut self.ignored_options, &key, &value, profile, security.as_ref());
         }
         if is_azure_sql(&self.spec.host) {
             if let Some(security) = security.as_ref() {
@@ -40,13 +41,13 @@ impl ConnectionDraft {
                 self.spec.auth = AuthKind::ENTRA;
             }
         }
-        Ok(self.spec)
+        Ok((self.spec, self.ignored_options))
     }
 
-    fn complete_for_import(mut self) -> ConnectionSpec {
+    fn complete_for_import(mut self, profile: Option<&culprit_core::Profile>) -> ConnectionSpec {
         for (key, value) in self.options {
-            if normalize_option_key(&key) == "applicationintent" {
-                self.spec.options.insert("applicationIntent".into(), value);
+            if let Some(canonical) = profile.and_then(|profile| profile.connection_option(&key)) {
+                self.spec.options.insert(canonical.into(), value);
             }
         }
         self.spec
@@ -61,8 +62,8 @@ pub fn parse_with_roster(input: &str, roster: &Roster) -> Result<ConnectionSpec>
 /// inspects the raw source properties independently and omits conflicting or unrecognized TLS settings.
 pub(crate) fn parse_for_import(input: &str, roster: &Roster) -> Result<ConnectionSpec> {
     let draft = select_engine(input, None)?;
-    let _engine = draft.spec.engine.as_ref().map(|id| roster.require(id)).transpose()?;
-    Ok(draft.complete_for_import())
+    let engine = draft.spec.engine.as_ref().map(|id| roster.require(id)).transpose()?;
+    Ok(draft.complete_for_import(engine.map(|owner| owner.spec())))
 }
 
 /// Parse credential-bearing input at the point where its connection and owner are resolved.
@@ -120,9 +121,18 @@ pub(crate) fn parse_as_in(
     picked: Option<EngineId>,
     roster: &Roster,
 ) -> Result<(ConnectionSpec, Option<ResolvedEngine>)> {
+    parse_as_with_ignored_in(input, picked, roster).map(|(spec, engine, _)| (spec, engine))
+}
+
+pub(crate) fn parse_as_with_ignored_in(
+    input: &str,
+    picked: Option<EngineId>,
+    roster: &Roster,
+) -> Result<(ConnectionSpec, Option<ResolvedEngine>, Vec<String>)> {
     let draft = select_engine(input, picked)?;
     let engine = draft.spec.engine.as_ref().map(|id| roster.require(id)).transpose()?;
-    Ok((draft.complete(engine.map(|owner| owner.spec()))?, engine))
+    let (spec, ignored) = draft.complete(engine.map(|owner| owner.spec()))?;
+    Ok((spec, engine, ignored))
 }
 
 fn select_engine(input: &str, picked: Option<EngineId>) -> Result<ConnectionDraft> {
@@ -202,6 +212,7 @@ fn parse_sqlite(input: &str) -> Result<ConnectionSpec> {
     let owner = crate::fixture_admission::fixture_roster().require(&engine_ids::SQLITE)?;
     parse_file_draft(input, &owner.id(), owner.spec().connection.connect.file.unwrap())?
         .complete(Some(owner.spec()))
+        .map(|(spec, _)| spec)
 }
 
 fn parse_file_draft(input: &str, id: &EngineId, file: &FileConnection) -> Result<ConnectionDraft> {
@@ -235,6 +246,7 @@ fn file_draft(id: &EngineId, file: &FileConnection, raw_input: &str, path: &str)
             ..Default::default()
         },
         options: Vec::new(),
+        ignored_options: Vec::new(),
     })
 }
 
@@ -516,16 +528,16 @@ enum SecuritySlot {
     Hostname,
 }
 
-fn normalize_option_key(key: &str) -> String {
-    key.to_ascii_lowercase().replace([' ', '_', '-'], "")
-}
-
 fn matches_declared_option(key: &str, primary: &str, aliases: &[String]) -> bool {
     key.eq_ignore_ascii_case(primary) || aliases.iter().any(|alias| key.eq_ignore_ascii_case(alias))
 }
 
-fn security_slot(key: &str, security: Option<&culprit_core::ConnectionSecuritySpec>) -> Option<SecuritySlot> {
-    if key.eq_ignore_ascii_case("authentication") {
+fn security_slot(
+    key: &str,
+    profile: Option<&culprit_core::Profile>,
+    security: Option<&culprit_core::ConnectionSecuritySpec>,
+) -> Option<SecuritySlot> {
+    if profile.is_some_and(|profile| profile.accepts_entra_selector(key)) {
         return Some(SecuritySlot::Authentication);
     }
     let security = security?;
@@ -544,7 +556,7 @@ fn security_slot(key: &str, security: Option<&culprit_core::ConnectionSecuritySp
 
 fn slot_option_name(slot: SecuritySlot, security: Option<&culprit_core::ConnectionSecuritySpec>) -> &str {
     match slot {
-        SecuritySlot::Authentication => "authentication",
+        SecuritySlot::Authentication => culprit_model::auth_kind::ENTRA_CONNECTION_AUTH_OPTION,
         SecuritySlot::Mode => security.map_or("", |s| s.mode_option.as_str()),
         SecuritySlot::Ca => security.map_or("", |s| s.ca_option.as_str()),
         SecuritySlot::TrustCertificate => security.and_then(|s| s.trust_certificate_option.as_deref()).unwrap_or(""),
@@ -591,42 +603,53 @@ fn security_values_agree(
     }
 }
 
-fn validate_security_options(
+fn validate_and_classify_options(
     options: &[(String, String)],
+    profile: Option<&culprit_core::Profile>,
     security: Option<&culprit_core::ConnectionSecuritySpec>,
 ) -> Result<()> {
     let mut seen: std::collections::BTreeMap<SecuritySlot, &str> = std::collections::BTreeMap::new();
     for (key, value) in options {
-        let Some(slot) = security_slot(key, security) else {
-            continue;
-        };
-        let option = slot_option_name(slot, security);
-        if slot == SecuritySlot::TrustCertificate && parse_strict_bool(value).is_none() {
-            return Err(Error::invalid(t!("core.connection_security.unsupported_certificate_options"))
-                .with_hint(culprit_core::message!("core.connection_security.invalid_flag_option_hint", option = option)));
-        }
-        if let Some(&existing) = seen.get(&slot) {
-            if !security_values_agree(slot, existing, value, security) {
-                return Err(Error::invalid(culprit_core::message!(
-                    "core.connection_security.conflicting_option",
-                    option = option
-                )));
+        if let Some(slot) = security_slot(key, profile, security) {
+            let option = slot_option_name(slot, security);
+            if slot == SecuritySlot::TrustCertificate && parse_strict_bool(value).is_none() {
+                return Err(Error::invalid(t!("core.connection_security.unsupported_certificate_options")).with_hint(
+                    culprit_core::message!("core.connection_security.invalid_flag_option_hint", option = option),
+                ));
             }
-        } else {
-            seen.insert(slot, value.as_str());
+            if let Some(&existing) = seen.get(&slot) {
+                if !security_values_agree(slot, existing, value, security) {
+                    return Err(Error::invalid(culprit_core::message!(
+                        "core.connection_security.conflicting_option",
+                        option = option
+                    )));
+                }
+            } else {
+                seen.insert(slot, value.as_str());
+            }
+            continue;
         }
+        if let Some(profile) = profile
+            && (profile.connection_option(key).is_some()
+                || profile.auth_option(key).is_some()
+                || profile.is_ignored_connection_option(key))
+        {
+            continue;
+        }
+        return Err(culprit_protocol::connection::unknown_option_error(key));
     }
     Ok(())
 }
 
 fn absorb_option(
     spec: &mut ConnectionSpec,
+    ignored_options: &mut Vec<String>,
     key: &str,
     value: &str,
     profile: Option<&culprit_core::Profile>,
     security: Option<&culprit_core::ConnectionSecuritySpec>,
 ) {
-    if let Some(slot) = security_slot(key, security) {
+    if let Some(slot) = security_slot(key, profile, security) {
         match slot {
             SecuritySlot::Authentication => {
                 let v = value.to_ascii_lowercase();
@@ -657,18 +680,13 @@ fn absorb_option(
         }
         return;
     }
-    let normalized = normalize_option_key(key);
-    match normalized.as_str() {
-        "applicationintent" => {
-            spec.options.insert("applicationIntent".into(), value.to_string());
-        }
-        "connecttimeout" | "connectiontimeout" | "logintimeout" => {
-            spec.options.insert("connectTimeout".into(), value.to_string());
-        }
-        _ => {
-            if let Some(key) = profile.and_then(|profile| profile.connection_option(&normalized)) {
-                spec.options.insert(key.into(), value.to_owned());
-            }
+    if let Some(profile) = profile {
+        if let Some(canonical) = profile.connection_option(key).or_else(|| profile.auth_option(key)) {
+            spec.options.insert(canonical.into(), value.to_owned());
+        } else if profile.is_ignored_connection_option(key)
+            && !ignored_options.iter().any(|existing| existing.eq_ignore_ascii_case(key))
+        {
+            ignored_options.push(key.to_owned());
         }
     }
 }
@@ -680,7 +698,7 @@ fn finish(mut spec: ConnectionSpec, options: Vec<(String, String)>) -> Result<Co
     if spec.engine.is_none() {
         spec.engine = guess_engine(&spec.host, spec.port);
     }
-    Ok(ConnectionDraft { spec, options })
+    Ok(ConnectionDraft { spec, options, ignored_options: Vec::new() })
 }
 
 fn is_azure_sql(host: &str) -> bool {
@@ -765,12 +783,20 @@ mod tests {
         assert_eq!(owner.unwrap().id(), engine_ids::POSTGRES);
         assert_eq!(ado.option(option), Some("1"));
 
-        let (ysql, owner) = parse_as_in(
-            "postgres://db.example.test/orders?culprit_aggregate_freshness=1",
+        let ysql_err = parse_as_in(
+            "postgres://db.example.test/orders?culprit_aggregate_freshness=CANARY_FRESHNESS_VAL",
             Some(engine_ids::YUGABYTE),
             &roster,
         )
-        .unwrap();
+        .err()
+        .expect("YugabyteDB must refuse undeclared PostgreSQL-only option");
+        assert_eq!(ysql_err.code, culprit_core::ErrorCode::InvalidInput);
+        let ysql_err_json = serde_json::to_string(&ysql_err).unwrap();
+        assert!(ysql_err_json.contains(option), "{ysql_err_json}");
+        assert!(!ysql_err_json.contains("CANARY_FRESHNESS_VAL"), "{ysql_err_json}");
+
+        let (ysql, owner) =
+            parse_as_in("postgres://db.example.test/orders", Some(engine_ids::YUGABYTE), &roster).unwrap();
         assert_eq!(owner.unwrap().id(), engine_ids::YUGABYTE);
         assert_eq!(ysql.option(option), None);
 
@@ -1323,45 +1349,56 @@ mod tests {
             }
         }
 
-        // (b) Cross-engine spellings and separator-mangled undeclared spellings are not treated as security options.
-        let mssql_foreign = parse_as_in(
-            "mssql://u@db.example:1433/shop?sslmode=disable&sslrootcert=/canary.pem&ssl-ca=/canary2.pem",
-            None,
-            &roster,
-        )
-        .unwrap()
-        .0;
-        assert!(
-            mssql_foreign.options.is_empty(),
-            "foreign TLS spellings must not populate MSSQL options: {:?}",
-            mssql_foreign.options
-        );
-
-        for url in [
-            "postgres://u@db.example:5432/shop?encrypt=false&trustServerCertificate=true&trustServerCertificateCA=/canary.pem&hostNameInCertificate=canary.internal",
-            "yugabyte://u@db.example:5433/shop?encrypt=false&trustServerCertificate=true&trustServerCertificateCA=/canary.pem&hostNameInCertificate=canary.internal",
-            "mysql://u@db.example:3306/shop?encrypt=false&trustServerCertificate=true&trustServerCertificateCA=/canary.pem&hostNameInCertificate=canary.internal",
-            "clickhouse://u@db.example:8443/analytics?encrypt=false&trustServerCertificate=true&trustServerCertificateCA=/canary.pem&hostNameInCertificate=canary.internal",
+        // (b) Cross-engine spellings and separator-mangled undeclared spellings are refused naming the key and never values.
+        for (url, expected_key, canary) in [
+            (
+                "mssql://u@db.example:1433/shop?sslmode=CANARY_MS_SSLMODE&sslrootcert=/canary.pem&ssl-ca=/canary2.pem",
+                "sslmode",
+                "CANARY_MS_SSLMODE",
+            ),
+            (
+                "postgres://u@db.example:5432/shop?encrypt=CANARY_PG_ENC&trustServerCertificate=true&trustServerCertificateCA=/canary.pem&hostNameInCertificate=canary.internal",
+                "encrypt",
+                "CANARY_PG_ENC",
+            ),
+            (
+                "yugabyte://u@db.example:5433/shop?encrypt=CANARY_YB_ENC&trustServerCertificate=true&trustServerCertificateCA=/canary.pem&hostNameInCertificate=canary.internal",
+                "encrypt",
+                "CANARY_YB_ENC",
+            ),
+            (
+                "mysql://u@db.example:3306/shop?encrypt=CANARY_MY_ENC&trustServerCertificate=true&trustServerCertificateCA=/canary.pem&hostNameInCertificate=canary.internal",
+                "encrypt",
+                "CANARY_MY_ENC",
+            ),
+            (
+                "clickhouse://u@db.example:8443/analytics?encrypt=CANARY_CH_ENC&trustServerCertificate=true&trustServerCertificateCA=/canary.pem&hostNameInCertificate=canary.internal",
+                "encrypt",
+                "CANARY_CH_ENC",
+            ),
+            (
+                "clickhouse://u@db.example:8443/analytics?ssl--mode=CANARY_CH_MANGLED&ssl---ca=/canary.pem",
+                "ssl--mode",
+                "CANARY_CH_MANGLED",
+            ),
+            (
+                "postgres://u@db.example:5432/shop?ssl--mode=CANARY_PG_MANGLED&ssl---ca=/canary.pem",
+                "ssl--mode",
+                "CANARY_PG_MANGLED",
+            ),
+            (
+                "Server=db.example;trust_server_certificate=CANARY_MS_MANGLED;trust_server_certificate_ca=/canary.pem;host_name_in_certificate=canary.internal",
+                "trust_server_certificate",
+                "CANARY_MS_MANGLED",
+            ),
         ] {
-            let foreign = parse_as_in(url, None, &roster).unwrap().0;
-            assert!(
-                foreign.options.is_empty(),
-                "MSSQL TLS spellings must not populate non-MSSQL options for {url}: {:?}",
-                foreign.options
-            );
-        }
-
-        for mangled in [
-            "clickhouse://u@db.example:8443/analytics?ssl--mode=disable&ssl---ca=/canary.pem",
-            "postgres://u@db.example:5432/shop?ssl--mode=disable&ssl---ca=/canary.pem",
-            "Server=db.example;trust_server_certificate=true;trust_server_certificate_ca=/canary.pem;host_name_in_certificate=canary.internal",
-        ] {
-            let parsed = parse_as_in(mangled, None, &roster).unwrap().0;
-            assert!(
-                parsed.options.is_empty(),
-                "separator-mangled undeclared spellings must not be absorbed as security options for {mangled}: {:?}",
-                parsed.options
-            );
+            let err = parse_as_in(url, None, &roster)
+                .err()
+                .unwrap_or_else(|| panic!("undeclared spelling `{expected_key}` must be refused for {url}"));
+            assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput, "{url}");
+            let serialized = serde_json::to_string(&err).unwrap();
+            assert!(serialized.contains(expected_key), "{url}: error must name `{expected_key}`: {serialized}");
+            assert!(!serialized.contains(canary), "{url}: error must not leak `{canary}`: {serialized}");
         }
 
         // (c) Boundary: generic connstr.rs and route.rs must contain none of the hardcoded TLS option literals.
@@ -1393,22 +1430,36 @@ mod tests {
             }
         }
 
-        // (d) Boundary: no engine may duplicate a declared security option inside connection_options.
+        // (d) Boundary: no engine may duplicate a declared security option inside connection_options or ignored_connection_options,
+        // and no engine may duplicate a connection_options key inside ignored_connection_options.
         for owner in roster.engines() {
             let profile = owner.spec();
-            let Some(security) = profile.connection_security() else { continue };
-            let spellings = std::iter::once(security.mode_option.as_str())
-                .chain(security.mode_aliases.iter().map(String::as_str))
-                .chain(std::iter::once(security.ca_option.as_str()))
-                .chain(security.ca_aliases.iter().map(String::as_str))
-                .chain(security.trust_certificate_option.as_deref())
-                .chain(security.hostname_option.as_deref());
-            for spelling in spellings {
-                let norm = normalize_option_key(spelling);
+            if let Some(security) = profile.connection_security() {
+                let spellings = std::iter::once(security.mode_option.as_str())
+                    .chain(security.mode_aliases.iter().map(String::as_str))
+                    .chain(std::iter::once(security.ca_option.as_str()))
+                    .chain(security.ca_aliases.iter().map(String::as_str))
+                    .chain(security.trust_certificate_option.as_deref())
+                    .chain(security.hostname_option.as_deref());
+                for spelling in spellings {
+                    let compact = spelling.to_ascii_lowercase().replace([' ', '_', '-'], "");
+                    assert!(
+                        profile.connection_option(&compact).is_none()
+                            && profile.connection_option(&spelling.to_ascii_lowercase()).is_none(),
+                        "{:?} must not duplicate declared security option `{spelling}` in connection_options",
+                        owner.id()
+                    );
+                    assert!(
+                        !profile.is_ignored_connection_option(spelling) && !profile.is_ignored_connection_option(&compact),
+                        "{:?} must not list security option `{spelling}` in ignored_connection_options",
+                        owner.id()
+                    );
+                }
+            }
+            for &(alias, canonical) in profile.connection_options() {
                 assert!(
-                    profile.connection_option(&norm).is_none()
-                        && profile.connection_option(&spelling.to_ascii_lowercase()).is_none(),
-                    "{:?} must not duplicate declared security option `{spelling}` in connection_options",
+                    !profile.is_ignored_connection_option(alias) && !profile.is_ignored_connection_option(canonical),
+                    "{:?} must not list honoured option `{alias}`/`{canonical}` in ignored_connection_options",
                     owner.id()
                 );
             }
@@ -1419,59 +1470,61 @@ mod tests {
     fn unknown_and_unhonoured_options_are_refused_while_real_world_ignored_keys_stay_unstored() {
         let roster = culprit_portable_roster::builtin_roster();
 
-        // 1. Real-world strings mixing honoured options + recognised-without-effect driver keys succeed without storing ignored keys.
-        let mssql = parse_as_in(
+        // 1. Real-world strings mixing honoured options + recognised-without-effect driver keys succeed without storing ignored keys,
+        // and record ignored key names only (never values) on the draft.
+        let (mssql, _, mssql_ignored) = parse_as_with_ignored_in(
             "Server=tcp:shop.database.windows.net,1433;Database=shop;User ID=reader;Encrypt=True;ApplicationIntent=ReadOnly;Connection Timeout=30;MultipleActiveResultSets=False;Persist Security Info=False",
             None,
             &roster,
         )
-        .unwrap()
-        .0;
+        .unwrap();
         assert_eq!(mssql.option("encrypt"), Some("True"));
         assert_eq!(mssql.option("applicationIntent"), Some("ReadOnly"));
         assert_eq!(mssql.options.len(), 2, "ignored ADO keys must not be stored: {:?}", mssql.options);
+        assert_eq!(mssql_ignored, ["Connection Timeout", "MultipleActiveResultSets", "Persist Security Info"]);
 
-        let pg = parse_as_in(
+        let (pg, _, pg_ignored) = parse_as_with_ignored_in(
             "postgres://reader@db.example:5432/shop?sslmode=verify-full&culprit_aggregate_freshness=1&connect_timeout=10&application_name=myapp&keepalives=1",
             None,
             &roster,
         )
-        .unwrap()
-        .0;
+        .unwrap();
         assert_eq!(pg.option("sslmode"), Some("verify-full"));
         assert_eq!(pg.option("culprit_aggregate_freshness"), Some("1"));
         assert_eq!(pg.options.len(), 2, "ignored libpq keys must not be stored: {:?}", pg.options);
+        assert_eq!(pg_ignored, ["connect_timeout", "application_name", "keepalives"]);
+        assert!(pg_ignored.iter().all(|k| !k.contains("myapp") && !k.contains("10")));
 
-        let yb = parse_as_in(
+        let (yb, _, yb_ignored) = parse_as_with_ignored_in(
             "yugabyte://reader@db.example:5433/shop?sslmode=verify-full&connect_timeout=10&application_name=myapp",
             None,
             &roster,
         )
-        .unwrap()
-        .0;
+        .unwrap();
         assert_eq!(yb.option("sslmode"), Some("verify-full"));
         assert_eq!(yb.options.len(), 1, "ignored YSQL keys must not be stored: {:?}", yb.options);
+        assert_eq!(yb_ignored, ["connect_timeout", "application_name"]);
 
-        let mysql = parse_as_in(
+        let (mysql, _, mysql_ignored) = parse_as_with_ignored_in(
             "mysql://reader@db.example:3306/shop?ssl-mode=VERIFY_IDENTITY&connectTimeout=5000&characterEncoding=utf8mb4&serverTimezone=UTC",
             None,
             &roster,
         )
-        .unwrap()
-        .0;
+        .unwrap();
         assert_eq!(mysql.option("ssl-mode"), Some("VERIFY_IDENTITY"));
         assert_eq!(mysql.options.len(), 1, "ignored MySQL keys must not be stored: {:?}", mysql.options);
+        assert_eq!(mysql_ignored, ["connectTimeout", "characterEncoding", "serverTimezone"]);
 
-        let ch = parse_as_in(
+        let (ch, _, ch_ignored) = parse_as_with_ignored_in(
             "clickhouse://reader@db.example:8443/analytics?sslmode=verify-full&culprit_endpoints=site-a&connect_timeout=10&socket_timeout=30",
             None,
             &roster,
         )
-        .unwrap()
-        .0;
+        .unwrap();
         assert_eq!(ch.option("sslmode"), Some("verify-full"));
         assert_eq!(ch.option("culprit_endpoints"), Some("site-a"));
         assert_eq!(ch.options.len(), 2, "ignored ClickHouse keys must not be stored: {:?}", ch.options);
+        assert_eq!(ch_ignored, ["connect_timeout", "socket_timeout"]);
 
         // 2. Unhonoured security keys, foreign-engine keys, and separator-mangled keys are typed refusals naming the key and never the value.
         for (label, input, expected_key, canary_value) in [

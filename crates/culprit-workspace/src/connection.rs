@@ -992,8 +992,8 @@ impl Connections<'_> {
                 let spec = row.spec();
                 let engine = roster.map(|roster| roster.require(&row.engine)).transpose()?;
                 let security = security_for_route(engine);
-                if let Some(security) = &security {
-                    security.validate_route(&spec)?;
+                if let Some(engine) = engine {
+                    ResolvedConnection::open(&spec, engine)?.validate_security()?;
                 }
                 Ok((security, engine))
             })
@@ -1339,9 +1339,7 @@ impl Connections<'_> {
         let mut spec = stored.spec();
         self.validate_token_provider(Some(name), &target, &spec.auth)?;
         spec.ssh = ssh;
-        if let Some(security) = security_for_route(Some(target.engine())) {
-            security.validate_route(&spec)?;
-        }
+        ResolvedConnection::open(&spec, target.engine())?.validate_security()?;
         self.materialize_certificates_for_target(&mut spec, &target)?;
         self.attach_ssh_for_target(&mut spec, &target)?;
         self.resolve_secrets_for_target(name, stored, &mut spec, &target).await?;
@@ -1823,7 +1821,8 @@ fn prepare_security_in(
         (Some(settings), None) if settings != &ConnectionSecurity::default() => {
             Err(Error::invalid(t!("core.connection_security.not_applicable")))
         }
-        (_, engine) => security_for_route(engine).map_or(Ok(()), |security| security.validate_route(spec)),
+        (_, Some(engine)) => ResolvedConnection::open(spec, engine)?.validate_security(),
+        (_, None) => Ok(()),
     }
 }
 
@@ -1897,8 +1896,8 @@ pub(crate) fn parse_connection_for_roster(
 
 fn parsed_connection(spec: ConnectionSpec, engine: Option<ResolvedEngine>, via_ssh: bool) -> Result<ParsedConnection> {
     let security = security_for_route(engine);
-    if let Some(security) = &security {
-        security.validate_route(&spec)?;
+    if let Some(engine) = engine {
+        ResolvedConnection::open(&spec, engine)?.validate_security()?;
     }
     let has_server = engine.map(|owner| owner.spec().abilities().sessions);
     let hint = discover::infer_environment(&format!("{} {}", spec.host, spec.database.as_deref().unwrap_or_default()));

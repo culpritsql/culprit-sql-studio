@@ -162,6 +162,7 @@ impl Connector {
         }
         let security =
             wire.connection_security().ok_or_else(|| Error::invalid(t!("core.connection_security.not_applicable")))?;
+        culprit_protocol::connection::validate_declared_options(wire, spec)?;
         let (ssl_mode, tls, verifier_ca) = tls_for_in(spec, &security)?;
         let verifier_ca_key = verifier_ca.and_then(|_| resolve_ca_option(&security, spec).ok().flatten().map(|(key, _)| key));
         let certificate_hint = exclusive_ca_hint(&security, spec, verifier_ca_key);

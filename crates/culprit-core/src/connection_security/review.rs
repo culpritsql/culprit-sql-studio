@@ -6,7 +6,9 @@ use crate::{
     AuthKind, ConnectionSecurityMode, ConnectionSpec, EngineId, Error, ResolvedConnection, Result,
     cloud::aws::RDS_CA, engines::Profile, message,
 };
-use culprit_protocol::connection::{resolve_ca_option, resolve_flag_option, resolve_single_option};
+use culprit_protocol::connection::{
+    resolve_ca_option, resolve_flag_option, resolve_single_option, validate_declared_options,
+};
 
 /// The TLS policy expressed by the stored connection options.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -68,6 +70,7 @@ impl ConnectionReview {
         imported_mode: bool,
         source_tls_not_imported: bool,
     ) -> Result<Self> {
+        validate_declared_options(profile, spec)?;
         let mut trust_server_certificate = None;
         let mut certificate_hostname = None;
         let mut ca_certificate = None;

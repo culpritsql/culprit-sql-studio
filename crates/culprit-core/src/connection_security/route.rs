@@ -7,6 +7,7 @@ use crate::{
 
 use culprit_protocol::connection::{
     effective_raw_mode, requires_verified_tls, resolve_ca_option, resolve_flag_option, resolve_single_option,
+    validate_declared_options,
 };
 #[cfg(not(target_family = "wasm"))]
 use culprit_protocol::connection::{exclusive_ca_hint, resolve_raw_mode};
@@ -209,13 +210,15 @@ fn apply(security: &ConnectionSecuritySpec, spec: &mut ConnectionSpec, settings:
     Ok(())
 }
 fn connection_security_for(spec: &ConnectionSpec, profile: &crate::Profile) -> Result<Option<ConnectionSecurityInfo>> {
+    validate_declared_options(profile, spec)?;
     profile.connection_security().map(|security| describe_connection_security(&security, spec)).transpose()
 }
 
 impl ResolvedConnection<'_> {
-    /// Check the admitted route's TLS policy without changing its raw options.
+    /// Check the admitted route's TLS policy and declared options without changing its raw options.
     #[cfg(not(target_family = "wasm"))]
     pub fn validate_security(&self) -> Result<()> {
+        validate_declared_options(self.engine().spec(), self.wire())?;
         validate_route(self.wire(), self.engine().spec().connection_security().as_ref())
     }
 
@@ -227,7 +230,9 @@ impl ResolvedConnection<'_> {
 impl ConnectionSecurity {
     pub fn apply_in(&self, spec: &mut ConnectionSpec, engine: crate::ResolvedEngine) -> Result<()> {
         let connection = ResolvedConnection::open(spec, engine)?;
-        let security = connection.engine().spec().connection_security();
+        let profile = connection.engine().spec();
+        validate_declared_options(profile, spec)?;
+        let security = profile.connection_security();
         self.apply_with_descriptor(spec, security.as_ref())
     }
 

@@ -11,6 +11,13 @@ use crate::{Error, ErrorCode, Result};
 /// Maximum UTF-8 byte length of an [`AuthKind`] identifier.
 pub const MAX_AUTH_KIND_BYTES: usize = 64;
 
+/// Connection option keys owned by built-in authentication kinds.
+pub const AWS_REGION_OPTION: &str = "region";
+pub const ENTRA_TENANT_OPTION: &str = "entra-tenant";
+pub const ENTRA_CLIENT_ID_OPTION: &str = "entra-client-id";
+pub const ENTRA_LOGIN_OPTION: &str = "entra-login";
+pub const ENTRA_CONNECTION_AUTH_OPTION: &str = "authentication";
+
 /// Open, provider-declared database authentication kind (`[a-z0-9]`, single `-` separators, max 64 bytes).
 ///
 /// Built-in kinds are exposed as associated constants; external authentication providers declare
@@ -56,6 +63,17 @@ impl AuthKind {
     /// (every kind other than `password` and `none`). Unregistered kinds fail closed.
     pub fn uses_token_provider(&self) -> bool {
         !self.is_password() && !self.is_none()
+    }
+
+    /// Connection option keys read by this authentication kind.
+    pub fn declared_options(&self) -> &'static [&'static str] {
+        if self.as_str() == Self::AWS_IAM.as_str() {
+            &[AWS_REGION_OPTION]
+        } else if self.as_str() == Self::ENTRA.as_str() {
+            &[ENTRA_TENANT_OPTION, ENTRA_CLIENT_ID_OPTION, ENTRA_LOGIN_OPTION]
+        } else {
+            &[]
+        }
     }
 
     /// Typed fail-closed refusal when a connector or credential path does not support this kind.

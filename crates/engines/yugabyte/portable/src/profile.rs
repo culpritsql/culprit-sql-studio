@@ -47,6 +47,7 @@ pub(crate) static CONNECTION: ConnectionProfile = ConnectionProfile {
     display: culprit_model::profile::ConnectionDisplay::STANDARD,
     selection_aliases: crate::ALIASES,
     connection_options: &[],
+    ignored_connection_options: family::IGNORED_CONNECTION_OPTIONS,
     default_database: "yugabyte",
     system_databases: SYSTEM_DATABASES,
     default_port: Some(5433),
