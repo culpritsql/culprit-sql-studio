@@ -80,6 +80,9 @@ pub struct ConnectionProfile {
     pub server_read_statements: &'static [&'static str],
     pub authentication: Option<&'static ConnectionAuthentication>,
     pub entra_allowed_host_suffixes: &'static [&'static str],
+    /// Whether this engine admits a server-directed redirect `(origin_host, target_host, target_port, options)`.
+    /// `None` refuses every redirect away from the configured destination.
+    pub allows_redirect_target: Option<fn(&str, &str, u16, &[(&str, &str)]) -> bool>,
     pub azure_database_label: &'static str,
     pub azure_resource_type: Option<&'static str>,
     pub read_safety: &'static ReadSafetyProfile,
@@ -847,6 +850,19 @@ impl Profile {
 
     pub fn entra_allowed_host_suffixes(&self) -> &'static [&'static str] {
         self.connection.entra_allowed_host_suffixes
+    }
+
+    /// Whether this engine admits a server-directed redirect from `origin_host` to `(target_host, target_port)`.
+    pub fn allows_redirect_target(
+        &self,
+        origin_host: &str,
+        target_host: &str,
+        target_port: u16,
+        options: &[(&str, &str)],
+    ) -> bool {
+        self.connection
+            .allows_redirect_target
+            .is_some_and(|validate| validate(origin_host, target_host, target_port, options))
     }
 
     pub fn azure_database_label(&self) -> &'static str {

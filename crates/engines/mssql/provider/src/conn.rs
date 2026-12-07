@@ -81,19 +81,28 @@ pub(crate) fn invalid_port() -> Error {
     Error::new(ErrorCode::Unsupported, t!("core.connection.network_port_unavailable"))
 }
 
-#[cfg(test)]
-pub(crate) fn build_config(spec: &ConnectionSpec) -> Result<Config> {
-    build_config_in(spec, standalone_owner()).map(|(config, _)| config)
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct RedirectPolicy {
+    pub(crate) read_only_intent: bool,
+    pub(crate) explicit_hostname_in_cert: bool,
 }
 
-pub(crate) fn build_config_in(spec: &ConnectionSpec, engine: ResolvedEngine) -> Result<(Config, u16)> {
+#[cfg(test)]
+pub(crate) fn build_config(spec: &ConnectionSpec) -> Result<Config> {
+    build_config_in(spec, standalone_owner()).map(|(config, _, _)| config)
+}
+
+pub(crate) fn build_config_in(
+    spec: &ConnectionSpec,
+    engine: ResolvedEngine,
+) -> Result<(Config, u16, RedirectPolicy)> {
     spec.check_transport()?;
     if spec.host.trim().is_empty() {
         return Err(Error::invalid(t!("provider.mssql.connect.host_required")));
     }
     let port = spec.port.or_else(|| engine.spec().default_port()).ok_or_else(invalid_port)?;
     let mut config = Config::new();
-    configure_tls(&mut config, spec, engine)?;
+    let (_, explicit_hostname_in_cert) = configure_tls_with_hostname(&mut config, spec, engine)?;
     let auth = auth_method(spec, engine)?;
     config.host(spec.host.trim());
     config.port(port);
@@ -104,10 +113,12 @@ pub(crate) fn build_config_in(spec: &ConnectionSpec, engine: ResolvedEngine) -> 
     config.handshake_timeout(Some(HANDSHAKE_TIMEOUT));
     config.command_timeout(Some(COMMAND_TIMEOUT));
     config.authentication(auth);
-    if spec.option("applicationIntent").is_some_and(|v| v.eq_ignore_ascii_case("readonly")) {
+    let option_pairs: Vec<(&str, &str)> = spec.options.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let read_only_intent = culprit_mssql_portable::redirect::has_readonly_intent(&option_pairs);
+    if read_only_intent {
         config.readonly(true);
     }
-    Ok((config, port))
+    Ok((config, port, RedirectPolicy { read_only_intent, explicit_hostname_in_cert }))
 }
 
 fn auth_method(spec: &ConnectionSpec, engine: ResolvedEngine) -> Result<AuthMethod> {
@@ -141,7 +152,16 @@ fn auth_method(spec: &ConnectionSpec, engine: ResolvedEngine) -> Result<AuthMeth
     }
 }
 
+#[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
 fn configure_tls(config: &mut Config, spec: &ConnectionSpec, engine: ResolvedEngine) -> Result<EncryptionLevel> {
+    configure_tls_with_hostname(config, spec, engine).map(|(level, _)| level)
+}
+
+fn configure_tls_with_hostname(
+    config: &mut Config,
+    spec: &ConnectionSpec,
+    engine: ResolvedEngine,
+) -> Result<(EncryptionLevel, bool)> {
     culprit_protocol::connection::validate_declared_options(engine.spec(), spec)?;
     let security = engine.spec().connection_security().expect("SQL Server has network security settings");
     let (level, mode, trust_any_certificate) = encryption_policy(spec, &security)?;
@@ -163,7 +183,7 @@ fn configure_tls(config: &mut Config, spec: &ConnectionSpec, engine: ResolvedEng
     if let Some(name) = hostname {
         config.hostname_in_certificate(name);
     }
-    Ok(level)
+    Ok((level, hostname.is_some()))
 }
 
 fn encryption_policy<'a>(
@@ -226,13 +246,55 @@ pub fn configured_ca_extends_system_roots(spec: &ConnectionSpec) -> Result<bool>
     Ok(format!("{config:?}").contains("trust: TrustConfig { source: Native, extra_cas: [File("))
 }
 
-/// Azure SQL gateways redirect to worker hosts in the same domain; a redirect that leaves it would carry the login (password or
-/// Entra token) to someone else.
-fn redirect_allowed(original_addr: &str, target_host: &str, owner: ResolvedEngine) -> bool {
-    let original_host = original_addr.rsplit_once(':').map(|(h, _)| h).unwrap_or(original_addr);
-    let suffixes = owner.spec().entra_allowed_host_suffixes();
-    let allowed = |host| entra_host_allowed_for_suffixes(host, suffixes);
-    !allowed(original_host) || allowed(target_host)
+fn host_from_addr(addr: &str) -> &str {
+    if let Some(rest) = addr.strip_prefix('[')
+        && let Some((ipv6, _)) = rest.split_once("]:")
+    {
+        return ipv6;
+    }
+    addr.rsplit_once(':').map(|(h, _)| h).unwrap_or(addr)
+}
+
+/// Azure SQL gateways redirect to worker hosts inside the same declared cloud suffix; on-premises SQL Server
+/// routes only when read-only intent was requested. Anything else is refused without leaking server-supplied host text.
+#[cfg(test)]
+fn redirect_allowed(original_addr: &str, target_host: &str, read_only_intent: bool) -> bool {
+    matches!(
+        culprit_mssql_portable::redirect::evaluate_redirect_with_intent(
+            host_from_addr(original_addr),
+            target_host,
+            1433,
+            read_only_intent,
+        ),
+        culprit_mssql_portable::redirect::RedirectDecision::Allowed
+    )
+}
+
+fn build_routed_config(config: &Config, host: &str, port: u16, policy: RedirectPolicy) -> Result<Config> {
+    let original_addr = config.get_addr();
+    let origin_host = host_from_addr(&original_addr);
+    match culprit_mssql_portable::redirect::evaluate_redirect_with_intent(
+        origin_host,
+        host,
+        port,
+        policy.read_only_intent,
+    ) {
+        culprit_mssql_portable::redirect::RedirectDecision::Allowed => {
+            let mut routed = config.clone();
+            routed.host(host);
+            routed.port(port);
+            if policy.explicit_hostname_in_cert {
+                routed.hostname_in_certificate(host);
+            }
+            Ok(routed)
+        }
+        culprit_mssql_portable::redirect::RedirectDecision::InvalidPort => Err(redirect_invalid_port()),
+        culprit_mssql_portable::redirect::RedirectDecision::InvalidTarget => Err(redirect_invalid_target()),
+        culprit_mssql_portable::redirect::RedirectDecision::CloudOutsideOrigin => Err(redirect_refused()),
+        culprit_mssql_portable::redirect::RedirectDecision::RequiresReadOnlyIntent => {
+            Err(redirect_requires_readonly())
+        }
+    }
 }
 
 async fn endpoint_for(
@@ -338,45 +400,93 @@ pub(crate) fn connect_timed_out(addr: &str) -> String {
 }
 
 /// A gateway redirected the login outside Azure SQL, where it would carry the password or token to someone else.
-pub(crate) fn redirect_refused(host: &str) -> Error {
+pub(crate) fn redirect_refused() -> Error {
     Error::database(ErrorCode::ConnectionFailed, culprit_model::error::DatabaseFailure::Other, None)
         .with_message(culprit_model::message!("provider.mssql.connect.redirect_refused"))
-        .attach_native_detail(host.to_owned())
 }
 
-/// Connect, following one Azure SQL gateway redirect, and prepare the session.
-async fn connect(
+/// A non-cloud SQL Server redirected a connection that did not request read-only intent.
+pub(crate) fn redirect_requires_readonly() -> Error {
+    Error::database(ErrorCode::ConnectionFailed, culprit_model::error::DatabaseFailure::Other, None)
+        .with_message(culprit_model::message!("provider.mssql.connect.redirect_requires_readonly"))
+}
+
+/// SQL Server returned a redirect with port 0.
+pub(crate) fn redirect_invalid_port() -> Error {
+    Error::database(ErrorCode::ConnectionFailed, culprit_model::error::DatabaseFailure::Other, None)
+        .with_message(culprit_model::message!("provider.mssql.connect.redirect_invalid_port"))
+}
+
+/// SQL Server returned a redirect to an invalid target host.
+pub(crate) fn redirect_invalid_target() -> Error {
+    Error::database(ErrorCode::ConnectionFailed, culprit_model::error::DatabaseFailure::Other, None)
+        .with_message(culprit_model::message!("provider.mssql.connect.redirect_invalid_target"))
+}
+
+/// SQL Server attempted a second redirect hop.
+pub(crate) fn redirected_twice() -> Error {
+    Error::database(ErrorCode::ConnectionFailed, culprit_model::error::DatabaseFailure::Unavailable, None)
+        .with_message(culprit_model::message!("provider.mssql.error.redirected_twice"))
+}
+
+async fn connect_with_one_redirect<T, S, F>(
     config: &Config,
     transport: Option<&dyn ConnectionTransport>,
-    kind: SessionKind,
-    owner: ResolvedEngine,
-    work: &mut ConnectionWork<'_>,
+    policy: RedirectPolicy,
     accounting: Option<&crate::read::qualification::SetupWork>,
     observed: Option<&ReadConnectionAttemptRecorder>,
-) -> Result<MsClient> {
+    state: &mut S,
+    mut open: F,
+) -> Result<(T, Option<ConnectionEndpoint>)>
+where
+    F: for<'a> FnMut(Config, Option<&'a ConnectionEndpoint>, &'a mut S) -> BoxFuture<'a, Result<tiberius::Result<T>>>,
+{
     if let Some(accounting) = accounting {
         accounting.check_profile()?;
     }
     let mut endpoint =
         route_phase(observed, ReadConnectionStage::RouteSelection, endpoint_for(config, transport)).await?;
-    let attempt = match open_tcp(config.clone(), endpoint.as_ref(), work, observed, accounting).await? {
+    let attempt = match open(config.clone(), endpoint.as_ref(), state).await? {
         Err(tiberius::error::Error::Routing { host, port }) => {
-            if !redirect_allowed(&config.get_addr(), &host, owner) {
-                return Err(redirect_refused(&host));
-            }
-            let mut routed = config.clone();
-            routed.host(&host);
-            routed.port(port);
+            let routed = build_routed_config(config, &host, port, policy)?;
             if let Some(accounting) = accounting {
                 accounting.check_profile()?;
             }
             endpoint =
                 route_phase(observed, ReadConnectionStage::RouteSelection, endpoint_for(&routed, transport)).await?;
-            open_tcp(routed, endpoint.as_ref(), work, observed, accounting).await?
+            match open(routed, endpoint.as_ref(), state).await? {
+                Err(tiberius::error::Error::Routing { .. }) => return Err(redirected_twice()),
+                other => other,
+            }
         }
         other => other,
     };
-    let mut client = attempt.map_err(|error| transport_error(endpoint.as_ref(), map_error(error)))?;
+    let client = attempt.map_err(|error| transport_error(endpoint.as_ref(), map_error(error)))?;
+    Ok((client, endpoint))
+}
+
+/// Connect, following at most one validated redirect, and prepare the session.
+async fn connect(
+    config: &Config,
+    transport: Option<&dyn ConnectionTransport>,
+    policy: RedirectPolicy,
+    kind: SessionKind,
+    work: &mut ConnectionWork<'_>,
+    accounting: Option<&crate::read::qualification::SetupWork>,
+    observed: Option<&ReadConnectionAttemptRecorder>,
+) -> Result<MsClient> {
+    let mut state = (work, observed, accounting);
+    let (mut client, _endpoint) = connect_with_one_redirect(
+        config,
+        transport,
+        policy,
+        accounting,
+        observed,
+        &mut state,
+        |cfg, ep, (work, observed, accounting)| Box::pin(open_tcp(cfg, ep, work, *observed, *accounting)),
+    )
+    .await?;
+    let (work, observed, accounting) = state;
     let setup = match kind {
         SessionKind::Stats => STATS_SESSION_SETUP,
         SessionKind::User => USER_SESSION_SETUP,
@@ -419,6 +529,7 @@ pub(crate) struct Pool {
     #[cfg(all(feature = "native-test-support", debug_assertions))]
     pub(crate) script: Option<crate::read::scripted::Slot>,
     config: Config,
+    redirect: RedirectPolicy,
     transport: Option<Arc<dyn ConnectionTransport>>,
     idle: Mutex<Vec<IdleClient>>,
     uncertain: culprit_read::ReadFence,
@@ -429,7 +540,7 @@ pub(crate) struct Pool {
 impl Pool {
     #[cfg(any(test, feature = "native-test-support"))]
     pub(crate) fn new(config: Config, transport: Option<Arc<dyn ConnectionTransport>>) -> Self {
-        Self::with_owner(config, transport, standalone_owner(), None)
+        Self::with_owner(config, RedirectPolicy::default(), transport, standalone_owner(), None)
     }
 
     #[cfg(any(test, feature = "native-test-support"))]
@@ -442,6 +553,7 @@ impl Pool {
 
     pub(crate) fn with_owner(
         config: Config,
+        redirect: RedirectPolicy,
         transport: Option<Arc<dyn ConnectionTransport>>,
         engine: ResolvedEngine,
         observation: Option<Arc<dyn culprit_read::ReaderObserver<crate::ReaderWork>>>,
@@ -450,6 +562,7 @@ impl Pool {
             #[cfg(all(feature = "native-test-support", debug_assertions))]
             script: None,
             config,
+            redirect,
             transport,
             idle: Mutex::new(Vec::new()),
             uncertain: culprit_read::ReadFence::default(),
@@ -477,7 +590,7 @@ impl Pool {
         }
         self.ensure_available()?;
         let mut work = ConnectionWork { pool: self, started: false };
-        connect(&self.config, self.transport.as_deref(), kind, self.engine, &mut work, accounting, observed).await
+        connect(&self.config, self.transport.as_deref(), self.redirect, kind, &mut work, accounting, observed).await
     }
 
     pub(crate) fn mark_uncertain(&self) {
@@ -627,9 +740,7 @@ pub(crate) fn map_error(err: tiberius::error::Error) -> Error {
             .with_hint(t!("provider.mssql.error.tls.hint"))
             .with_detail(culprit_model::ErrorDetail::ConnectionSecurity)
             .attach_native_detail(message),
-        error @ T::Routing { .. } => Error::database(ErrorCode::ConnectionFailed, Class::Unavailable, None)
-            .with_message(culprit_model::message!("provider.mssql.error.redirected_twice"))
-            .attach_native_detail(error.to_string()),
+        T::Routing { .. } => redirected_twice(),
         error => Error::database(ErrorCode::Internal, Class::Other, None).attach_native_detail(error.to_string()),
     }
 }
@@ -669,8 +780,8 @@ mod tests {
         let mut routed = config.clone();
         routed.host("worker.database.windows.net");
         routed.port(11001);
-        assert!(redirect_allowed(&config.get_addr(), "worker.database.windows.net", standalone_owner()));
-        assert!(!redirect_allowed(&config.get_addr(), "attacker.example", standalone_owner()));
+        assert!(redirect_allowed(&config.get_addr(), "worker.database.windows.net", false));
+        assert!(!redirect_allowed(&config.get_addr(), "attacker.example", false));
         assert_eq!(endpoint_for(&routed, Some(&route)).await.unwrap().unwrap().address.port(), 11433);
         assert_eq!(routed.get_addr(), "worker.database.windows.net:11001");
         assert_eq!(
@@ -781,10 +892,11 @@ mod tests {
         assert!(redirect_allowed(
             "shop.database.windows.net:1433",
             "tr5.westeurope1-a.worker.database.windows.net",
-            standalone_owner()
+            false
         ));
-        assert!(!redirect_allowed("shop.database.windows.net:1433", "collector.attacker.example", standalone_owner()));
-        assert!(redirect_allowed("sql01.corp.local:1433", "sql02.corp.local", standalone_owner()));
+        assert!(!redirect_allowed("shop.database.windows.net:1433", "collector.attacker.example", false));
+        assert!(!redirect_allowed("sql01.corp.local:1433", "sql02.corp.local", false));
+        assert!(redirect_allowed("sql01.corp.local:1433", "sql02.corp.local", true));
     }
 
     #[test]
@@ -968,7 +1080,7 @@ mod tests {
 
     #[test]
     fn redirect_refusals_and_cross_cloud_suffix_checks_fail_closed_without_leaking_host() {
-        // Cross-sovereign-cloud and lookalike Azure suffixes must be refused.
+        // Cross-sovereign-cloud and lookalike Azure suffixes must be refused (even with read-only intent).
         for (origin, target) in [
             ("shop.database.windows.net:1433", "worker.database.usgovcloudapi.net"),
             ("shop.database.windows.net:1433", "worker.database.chinacloudapi.cn"),
@@ -982,33 +1094,233 @@ mod tests {
             ("shop.database.windows.net:1433", "shop..database.windows.net"),
             ("shop.database.windows.net:1433", "shop.database.windows.net.."),
         ] {
-            assert!(
-                !redirect_allowed(origin, target, standalone_owner()),
-                "must refuse redirect {origin} -> {target}"
-            );
+            for read_only in [false, true] {
+                assert!(
+                    !redirect_allowed(origin, target, read_only),
+                    "must refuse redirect {origin} -> {target} (read_only={read_only})"
+                );
+            }
         }
 
         // Server-supplied host text must not appear anywhere on redirect refusal or second-hop errors.
         const CANARY_HOST: &str = "canary-redirect-host.evil.example";
-        let refused = redirect_refused(CANARY_HOST);
-        assert!(!refused.message.contains(CANARY_HOST), "{refused:?}");
-        assert!(!format!("{refused:?}").contains(CANARY_HOST), "{refused:?}");
-        assert!(!serde_json::to_string(&refused).unwrap().contains(CANARY_HOST));
+        for error in [
+            redirect_refused(),
+            redirect_requires_readonly(),
+            redirect_invalid_port(),
+            redirect_invalid_target(),
+            redirected_twice(),
+            map_error(tiberius::error::Error::Routing { host: CANARY_HOST.into(), port: 11001 }),
+        ] {
+            assert_eq!(error.code, ErrorCode::ConnectionFailed);
+            assert!(!error.message.contains(CANARY_HOST), "{error:?}");
+            assert!(!format!("{error:?}").contains(CANARY_HOST), "{error:?}");
+            assert!(!serde_json::to_string(&error).unwrap().contains(CANARY_HOST));
+            assert!(
+                culprit_model::error::local_operation_error_detail(&error)
+                    .is_none_or(|detail| !detail.contains(CANARY_HOST)),
+                "redirect error leaked server host into native detail"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn connect_redirect_enforces_one_hop_security_preservation_target_cert_and_refusal_rules() {
+        use std::collections::VecDeque;
+
+        fn assert_no_host_leak(error: &Error, host: &str) {
+            assert!(!error.message.contains(host), "message leaked {host}: {error:?}");
+            assert!(!format!("{error:?}").contains(host), "debug leaked {host}: {error:?}");
+            assert!(!serde_json::to_string(error).unwrap().contains(host), "json leaked {host}: {error:?}");
+            assert!(
+                culprit_model::error::local_operation_error_detail(error).is_none_or(|d| !d.contains(host)),
+                "native detail leaked {host}: {error:?}"
+            );
+        }
+
+        // 1. Valid Azure SQL same-suffix redirect keeps strict TLS & extra CA and verifies cert against target host.
+        let mut azure_spec = spec();
+        azure_spec.host = "shop.database.windows.net".into();
+        azure_spec.options.insert("encrypt".into(), "strict".into());
+        azure_spec.options.insert("trustServerCertificateCA".into(), "/etc/custom-ca.pem".into());
+        azure_spec.options.insert("hostNameInCertificate".into(), "shop.database.windows.net".into());
+        let (azure_cfg, _, azure_policy) = build_config_in(&azure_spec, standalone_owner()).unwrap();
+        let mut expected_routed_spec = azure_spec.copy_with_credentials();
+        expected_routed_spec.host = "tr5.westeurope1-a.worker.database.windows.net".into();
+        expected_routed_spec.port = Some(11001);
+        expected_routed_spec
+            .options
+            .insert("hostNameInCertificate".into(), "tr5.westeurope1-a.worker.database.windows.net".into());
+        let (expected_routed_cfg, _, _) = build_config_in(&expected_routed_spec, standalone_owner()).unwrap();
+        let mut seen = Vec::new();
+        let mut replies = VecDeque::from([
+            Err(tiberius::error::Error::Routing {
+                host: "tr5.westeurope1-a.worker.database.windows.net".into(),
+                port: 11001,
+            }),
+            Ok("connected"),
+        ]);
+        let mut state = (&mut seen, &mut replies);
+        let (connected, _) = connect_with_one_redirect(
+            &azure_cfg,
+            None,
+            azure_policy,
+            None,
+            None,
+            &mut state,
+            |cfg, _, (seen, replies)| {
+                seen.push((cfg.get_addr(), format!("{cfg:?}")));
+                let reply = replies.pop_front().expect("unexpected extra dial");
+                Box::pin(async move { Ok(reply) })
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(connected, "connected");
+        assert_eq!(seen.len(), 2);
+        assert_eq!(seen[1].0, "tr5.westeurope1-a.worker.database.windows.net:11001");
+        assert_eq!(seen[1].1, format!("{expected_routed_cfg:?}"));
+        assert!(seen[1].1.contains("bypass: false"), "routed config must not bypass cert verification: {}", seen[1].1);
         assert!(
-            culprit_model::error::local_operation_error_detail(&refused)
-                .is_none_or(|detail| !detail.contains(CANARY_HOST)),
-            "redirect_refused leaked server host into native detail"
+            seen[1].1.contains("trust: TrustConfig { source: Native, extra_cas: [File("),
+            "routed config must keep original CA: {}",
+            seen[1].1
         );
 
-        let second_hop = map_error(tiberius::error::Error::Routing { host: CANARY_HOST.into(), port: 11001 });
-        assert_eq!(second_hop.code, ErrorCode::ConnectionFailed);
-        assert!(!second_hop.message.contains(CANARY_HOST), "{second_hop:?}");
-        assert!(!format!("{second_hop:?}").contains(CANARY_HOST), "{second_hop:?}");
-        assert!(!serde_json::to_string(&second_hop).unwrap().contains(CANARY_HOST));
-        assert!(
-            culprit_model::error::local_operation_error_detail(&second_hop)
-                .is_none_or(|detail| !detail.contains(CANARY_HOST)),
-            "second-hop error leaked server host into native detail"
-        );
+        // 2. Second hop is refused without dialing a third endpoint and without leaking host text.
+        let mut seen = Vec::new();
+        let mut replies: VecDeque<tiberius::Result<&str>> = VecDeque::from([
+            Err(tiberius::error::Error::Routing {
+                host: "hop1.worker.database.windows.net".into(),
+                port: 11001,
+            }),
+            Err(tiberius::error::Error::Routing {
+                host: "hop2.worker.database.windows.net".into(),
+                port: 11002,
+            }),
+        ]);
+        let mut state = (&mut seen, &mut replies);
+        let err = connect_with_one_redirect(
+            &azure_cfg,
+            None,
+            azure_policy,
+            None,
+            None,
+            &mut state,
+            |cfg, _, (seen, replies)| {
+                seen.push(cfg.get_addr());
+                let reply = replies.pop_front().expect("second hop must not dial a third time");
+                Box::pin(async move { Ok(reply) })
+            },
+        )
+        .await
+        .err()
+        .expect("second hop must be refused");
+        assert_eq!(seen.len(), 2);
+        assert_eq!(err.message, t!("provider.mssql.error.redirected_twice"));
+        assert_no_host_leak(&err, "hop1.worker.database.windows.net");
+        assert_no_host_leak(&err, "hop2.worker.database.windows.net");
+
+        // 3. Port 0 redirect is refused before dialing a second time.
+        let mut seen = Vec::new();
+        let mut replies: VecDeque<tiberius::Result<&str>> = VecDeque::from([
+            Err(tiberius::error::Error::Routing {
+                host: "hop0.worker.database.windows.net".into(),
+                port: 0,
+            }),
+        ]);
+        let mut state = (&mut seen, &mut replies);
+        let err = connect_with_one_redirect(
+            &azure_cfg,
+            None,
+            azure_policy,
+            None,
+            None,
+            &mut state,
+            |cfg, _, (seen, replies)| {
+                seen.push(cfg.get_addr());
+                let reply = replies.pop_front().expect("port 0 redirect must not dial");
+                Box::pin(async move { Ok(reply) })
+            },
+        )
+        .await
+        .err()
+        .expect("port 0 redirect must be refused");
+        assert_eq!(seen.len(), 1);
+        assert_eq!(err.message, t!("provider.mssql.connect.redirect_invalid_port"));
+        assert_no_host_leak(&err, "hop0.worker.database.windows.net");
+
+        // 4. Non-cloud origin without ReadOnly intent (and with ReadWrite) refuses redirect before dialing.
+        for intent in [None, Some("ReadWrite"), Some("other")] {
+            let mut onprem = spec();
+            onprem.host = "sql01.corp.local".into();
+            if let Some(value) = intent {
+                onprem.options.insert("applicationIntent".into(), value.into());
+            }
+            let (cfg, _, policy) = build_config_in(&onprem, standalone_owner()).unwrap();
+            assert!(!policy.read_only_intent, "{intent:?}");
+            let mut seen = Vec::new();
+            let mut replies: VecDeque<tiberius::Result<&str>> = VecDeque::from([
+                Err(tiberius::error::Error::Routing { host: "sql02.corp.local".into(), port: 1433 }),
+            ]);
+            let mut state = (&mut seen, &mut replies);
+            let err = connect_with_one_redirect(
+                &cfg,
+                None,
+                policy,
+                None,
+                None,
+                &mut state,
+                |cfg, _, (seen, replies)| {
+                    seen.push(cfg.get_addr());
+                    let reply = replies.pop_front().expect("refused redirect must not dial");
+                    Box::pin(async move { Ok(reply) })
+                },
+            )
+            .await
+            .err()
+            .expect("non-ReadOnly redirect must be refused");
+            assert_eq!(seen.len(), 1, "{intent:?}");
+            assert_eq!(err.message, t!("provider.mssql.connect.redirect_requires_readonly"), "{intent:?}");
+            assert_no_host_leak(&err, "sql02.corp.local");
+        }
+
+        // 5. Non-cloud origin WITH ReadOnly intent admits one redirect hop and preserves TLS policy.
+        let mut onprem_ro = spec();
+        onprem_ro.host = "sql01.corp.local".into();
+        onprem_ro.options.insert("applicationIntent".into(), "ReadOnly".into());
+        onprem_ro.options.insert("encrypt".into(), "strict".into());
+        let (cfg, _, policy) = build_config_in(&onprem_ro, standalone_owner()).unwrap();
+        assert!(policy.read_only_intent);
+        let mut expected_onprem_routed = onprem_ro.copy_with_credentials();
+        expected_onprem_routed.host = "sql02.corp.local".into();
+        expected_onprem_routed.port = Some(1434);
+        let (expected_onprem_cfg, _, _) = build_config_in(&expected_onprem_routed, standalone_owner()).unwrap();
+        let mut seen = Vec::new();
+        let mut replies: VecDeque<tiberius::Result<&str>> = VecDeque::from([
+            Err(tiberius::error::Error::Routing { host: "sql02.corp.local".into(), port: 1434 }),
+            Ok("ro-connected"),
+        ]);
+        let mut state = (&mut seen, &mut replies);
+        let (connected, _) = connect_with_one_redirect(
+            &cfg,
+            None,
+            policy,
+            None,
+            None,
+            &mut state,
+            |cfg, _, (seen, replies)| {
+                seen.push((cfg.get_addr(), format!("{cfg:?}")));
+                let reply = replies.pop_front().expect("unexpected extra dial");
+                Box::pin(async move { Ok(reply) })
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(connected, "ro-connected");
+        assert_eq!(seen.len(), 2);
+        assert_eq!(seen[1].0, "sql02.corp.local:1434");
+        assert_eq!(seen[1].1, format!("{expected_onprem_cfg:?}"));
+        assert!(seen[1].1.contains("bypass: false"), "{}", seen[1].1);
     }
 }

@@ -6,7 +6,8 @@
       "engine.import.entra_elsewhere": "d627e6943b2620c78a3ebbac2f5cccdc9f2f1f8dd57b89dd62edcdde1a66b822",
       "engine.import.windows_auth": "cd1b11d6cc4a5104d0f7ca005cec73651f774fcd099fc909436e2cb14b7fae5d",
       "engine.registry.duplicate_provider": "5ff92422527cc3478acf528c160f453f6d41773a058b88e3d4e19b2e7cf1b259",
-      "engine.reports.snapshot_format": "57189a696d3a50ba34cd282f3eea93c919cb01148e7a18d3553a3a6b2124edb8"
+      "engine.reports.snapshot_format": "57189a696d3a50ba34cd282f3eea93c919cb01148e7a18d3553a3a6b2124edb8",
+      "engine.ssh.target_refused": "d8632867be928447a8f3c0a9cf2d29379d684fe81f74b21cf45079944c277ece"
     }
   },
   "engine.connection.password_cleanup_warning": "В хранилище паролей ОС может остаться пароль для службы {service} и учётной записи {account}.",
@@ -14,5 +15,6 @@
   "engine.import.entra_elsewhere": "В исходном профиле используется вход через Microsoft Entra ID, но этот узел не является базой данных Azure; Culprit использует пароль.",
   "engine.import.windows_auth": "В исходном профиле используется проверка подлинности Windows; Culprit требует SQL-логин и запросит его пароль.",
   "engine.registry.duplicate_provider": "Для этого движка уже зарегистрирован провайдер.",
-  "engine.reports.snapshot_format": "Этот снимок использует формат {found}, а эта версия Culprit читает формат {expected}"
+  "engine.reports.snapshot_format": "Этот снимок использует формат {found}, а эта версия Culprit читает формат {expected}",
+  "engine.ssh.target_refused": "Пересылка этого SSH-туннеля на неразрешённую цель отклонена"
 }

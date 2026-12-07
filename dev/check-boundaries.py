@@ -4903,7 +4903,7 @@ NATIVE_DETAIL_SITES = {
     "attach_native_detail": {
         NATIVE_ERROR_MODULE: 1,
         "crates/culprit-pgwire-host/src/connect.rs": 4,
-        "crates/engines/mssql/provider/src/conn.rs": 7,
+        "crates/engines/mssql/provider/src/conn.rs": 5,
         "crates/engines/mysql/provider/src/connect.rs": 4,
         "crates/engines/sqlite/provider/src/lib.rs": 1,
         "crates/engines/sqlite/provider/src/read.rs": 1,

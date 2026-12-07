@@ -6,7 +6,8 @@
       "engine.import.entra_elsewhere": "d627e6943b2620c78a3ebbac2f5cccdc9f2f1f8dd57b89dd62edcdde1a66b822",
       "engine.import.windows_auth": "cd1b11d6cc4a5104d0f7ca005cec73651f774fcd099fc909436e2cb14b7fae5d",
       "engine.registry.duplicate_provider": "5ff92422527cc3478acf528c160f453f6d41773a058b88e3d4e19b2e7cf1b259",
-      "engine.reports.snapshot_format": "57189a696d3a50ba34cd282f3eea93c919cb01148e7a18d3553a3a6b2124edb8"
+      "engine.reports.snapshot_format": "57189a696d3a50ba34cd282f3eea93c919cb01148e7a18d3553a3a6b2124edb8",
+      "engine.ssh.target_refused": "d8632867be928447a8f3c0a9cf2d29379d684fe81f74b21cf45079944c277ece"
     }
   },
   "engine.connection.password_cleanup_warning": "OS のキーチェーンに、サービス {service}、アカウント {account} のパスワードが残っている可能性があります。",
@@ -14,5 +15,6 @@
   "engine.import.entra_elsewhere": "インポート元では Microsoft Entra ID でサインインしていますが、このホストは Azure データベースではないため、Culprit ではパスワードを使用します。",
   "engine.import.windows_auth": "インポート元では Windows 認証を使用していますが、Culprit では SQL ログインが必要になるため、そのパスワードの入力を求めます。",
   "engine.registry.duplicate_provider": "このエンジンにはすでにプロバイダーが登録されています。",
-  "engine.reports.snapshot_format": "このスナップショットは形式 {found} ですが、このバージョンの Culprit は形式 {expected} を読み込みます"
+  "engine.reports.snapshot_format": "このスナップショットは形式 {found} ですが、このバージョンの Culprit は形式 {expected} を読み込みます",
+  "engine.ssh.target_refused": "未承認のターゲットへの SSH トンネル転送を拒否しました"
 }

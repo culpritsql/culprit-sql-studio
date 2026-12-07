@@ -432,7 +432,12 @@ async fn canceling_a_driver_session_kills_ssh_while_the_provider_is_retained() {
 #[tokio::test]
 async fn redirect_targets_are_capped_and_the_database_identity_remains_unchanged() {
     let manager = manager("echo", None);
-    let mut spec = spec();
+    let mut spec = ConnectionSpec {
+        engine: Some(engine_ids::MSSQL),
+        host: "shop.database.windows.net".into(),
+        ssh: Some(ssh("prod-bastion")),
+        ..Default::default()
+    };
     attach_fixture(&manager, &mut spec).unwrap();
     let route = spec.transport.as_ref().unwrap();
     let mut endpoints = Vec::new();
@@ -440,7 +445,7 @@ async fn redirect_targets_are_capped_and_the_database_identity_remains_unchanged
         endpoints.push(route.endpoint(&format!("worker-{n}.database.windows.net"), 11001).await.unwrap());
     }
     assert!(route.endpoint("another.database.windows.net", 11001).await.is_err());
-    assert_eq!(spec.host, "shop.internal.example");
+    assert_eq!(spec.host, "shop.database.windows.net");
 }
 
 #[test]
@@ -760,6 +765,10 @@ fn ssh_settings_that_cannot_be_used_say_why_in_english() {
     assert_eq!(
         config::Target::new("", 5432).unwrap_err().message,
         "SSH forwarding needs a database hostname or IP address and a nonzero TCP port"
+    );
+    assert_eq!(
+        t!("engine.ssh.target_refused"),
+        "Refusing to forward this SSH tunnel to an unapproved target"
     );
     let mut unknown = ConnectionSpec { engine: None, ..spec() };
     assert_eq!(

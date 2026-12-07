@@ -216,6 +216,7 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
         ".mysql.database.usgovcloudapi.net",
         ".mysql.database.chinacloudapi.cn",
     ],
+    allows_redirect_target: None,
     azure_database_label: "Azure Database for MySQL",
     azure_resource_type: Some("Microsoft.DBforMySQL/flexibleServers"),
     read_safety: &READ_SAFETY,

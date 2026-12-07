@@ -210,6 +210,7 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     #[cfg(not(feature = "native-profile"))]
     authentication: None,
     entra_allowed_host_suffixes: &[],
+    allows_redirect_target: None,
     azure_database_label: "ClickHouse on Azure",
     azure_resource_type: None,
     read_safety: &READ_SAFETY,

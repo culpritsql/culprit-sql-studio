@@ -238,6 +238,7 @@
   "engine.ssh.stderr_unavailable": "SSH stderr is unavailable",
   "engine.ssh.stdin_unavailable": "SSH stdin is unavailable",
   "engine.ssh.stdout_unavailable": "SSH stdout is unavailable",
+  "engine.ssh.target_refused": "Refusing to forward this SSH tunnel to an unapproved target",
   "engine.ssh.too_many_routes": "Too many SSH database routes are active",
   "engine.ssh.too_many_sessions": "Too many SSH database sessions are active",
   "engine.ssh.unclosed_ipv6": "The SSH IPv6 address needs a closing bracket",

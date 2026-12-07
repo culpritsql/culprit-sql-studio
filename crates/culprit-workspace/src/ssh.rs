@@ -87,7 +87,8 @@ pub(crate) fn validate_spec_in(
 struct Key {
     engine: Option<EngineId>,
     host: String,
-    port: Option<u16>,
+    port: u16,
+    options: Vec<(String, String)>,
     ssh: SshConfig,
 }
 
@@ -111,10 +112,25 @@ impl Manager {
     pub fn attach_in(&self, spec: &mut ConnectionSpec, engine: Option<culprit_core::ResolvedEngine>) -> Result<()> {
         validate_spec_in(spec, engine)?;
         let Some(ssh) = spec.ssh.clone() else { return Ok(()) };
-        let target = Target::new(spec.host.trim(), spec.port.unwrap_or(1))?;
+        let admitted = engine
+            .filter(|owner| spec.engine.as_ref().is_some_and(|id| id == &owner.id()))
+            .ok_or(culprit_core::EngineRefusal::InvalidSource)?;
+        let configured_port = spec
+            .port
+            .or_else(|| admitted.spec().default_port())
+            .ok_or_else(|| Error::invalid(t!("engine.ssh.bad_target")))?;
+        let configured = Target::new(spec.host.trim(), configured_port)?;
         // Fail before database credentials are requested when OpenSSH is missing. This constructs a command only.
-        (self.factory)(&ssh, &target)?;
-        let key = Key { engine: spec.engine.clone(), host: spec.host.clone(), port: spec.port, ssh: ssh.clone() };
+        (self.factory)(&ssh, &configured)?;
+        let options: Vec<(String, String)> =
+            spec.options.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        let key = Key {
+            engine: spec.engine.clone(),
+            host: configured.host.clone(),
+            port: configured.port,
+            options: options.clone(),
+            ssh: ssh.clone(),
+        };
         let mut routes = self.routes.lock().map_err(|_| Error::internal(t!("engine.ssh.registry_unavailable")))?;
         routes.retain(|_, route| route.strong_count() > 0);
         let route = if let Some(route) = routes.get(&key).and_then(Weak::upgrade) {
@@ -125,6 +141,9 @@ impl Manager {
             }
             let route = Arc::new(Route {
                 ssh: ssh.clone(),
+                configured,
+                engine_profile: admitted.spec(),
+                options,
                 state: tokio::sync::Mutex::new(Vec::new()),
                 sessions: self.sessions.clone(),
                 local_sessions: Arc::new(Semaphore::new(MAX_ROUTE_SESSIONS)),
@@ -141,10 +160,73 @@ impl Manager {
 
 struct Route {
     ssh: SshConfig,
+    configured: Target,
+    engine_profile: &'static culprit_core::Profile,
+    options: Vec<(String, String)>,
     state: tokio::sync::Mutex<Vec<Forwarder>>,
     sessions: Arc<Semaphore>,
     local_sessions: Arc<Semaphore>,
     factory: Factory,
+}
+
+fn is_forbidden_v4(v4: std::net::Ipv4Addr) -> bool {
+    v4.is_loopback() || v4.is_link_local() || v4.is_unspecified()
+}
+
+fn is_non_canonical_numeric_ip(host: &str) -> bool {
+    let bare = host.strip_suffix('.').unwrap_or(host);
+    !bare.is_empty()
+        && bare.split('.').all(|label| {
+            !label.is_empty()
+                && (label.bytes().all(|b| b.is_ascii_digit())
+                    || label
+                        .strip_prefix("0x")
+                        .or_else(|| label.strip_prefix("0X"))
+                        .is_some_and(|hex| !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit())))
+        })
+}
+
+fn is_forbidden_redirect_host(host: &str) -> bool {
+    let trimmed = host.trim();
+    let unbracketed = trimmed.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')).unwrap_or(trimmed);
+    if let Ok(ip) = unbracketed.parse::<std::net::IpAddr>() {
+        return match ip {
+            std::net::IpAddr::V4(v4) => is_forbidden_v4(v4),
+            std::net::IpAddr::V6(v6) => {
+                v6.is_loopback()
+                    || v6.is_unspecified()
+                    || (v6.segments()[0] & 0xffc0) == 0xfe80
+                    || v6.to_ipv4_mapped().is_some_and(is_forbidden_v4)
+                    || v6.to_ipv4().is_some_and(is_forbidden_v4)
+            }
+        };
+    }
+    if unbracketed.ends_with("..") || is_non_canonical_numeric_ip(unbracketed) {
+        return true;
+    }
+    let bare = unbracketed.strip_suffix('.').unwrap_or(unbracketed).to_ascii_lowercase();
+    bare == "localhost" || bare.ends_with(".localhost")
+}
+
+impl Route {
+    fn validate_endpoint(&self, target: &Target) -> Result<()> {
+        if target.port == self.configured.port && target.host.eq_ignore_ascii_case(&self.configured.host) {
+            return Ok(());
+        }
+        if is_forbidden_redirect_host(&target.host) {
+            return Err(Error::new(ErrorCode::ConnectionFailed, t!("engine.ssh.target_refused")));
+        }
+        let option_refs: Vec<(&str, &str)> = self.options.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        if !self.engine_profile.allows_redirect_target(
+            &self.configured.host,
+            &target.host,
+            target.port,
+            &option_refs,
+        ) {
+            return Err(Error::new(ErrorCode::ConnectionFailed, t!("engine.ssh.target_refused")));
+        }
+        Ok(())
+    }
 }
 
 struct Forwarder {
@@ -161,6 +243,7 @@ impl Drop for Forwarder {
 impl ConnectionTransport for Route {
     async fn endpoint(&self, host: &str, port: u16) -> Result<ConnectionEndpoint> {
         let target = Target::new(host, port)?;
+        self.validate_endpoint(&target)?;
         let mut state = self.state.lock().await;
         state.retain(|forwarder| !forwarder.task.is_finished());
         // Reserve capacity before binding or creating a waiting task. Every endpoint accepts exactly one socket.

@@ -112,6 +112,7 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
         custom_auth_kinds: &[],
     }),
     entra_allowed_host_suffixes: &[],
+    allows_redirect_target: None,
     azure_database_label: "",
     azure_resource_type: None,
     read_safety: &READ_SAFETY,

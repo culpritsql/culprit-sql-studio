@@ -46,8 +46,8 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     display: culprit_model::profile::ConnectionDisplay::STANDARD,
     selection_aliases: &[],
     connection_options: &[
-        ("applicationIntent", "applicationIntent"),
-        ("application intent", "applicationIntent"),
+        (crate::redirect::APPLICATION_INTENT_OPTION, crate::redirect::APPLICATION_INTENT_OPTION),
+        ("application intent", crate::redirect::APPLICATION_INTENT_OPTION),
     ],
     ignored_connection_options: &[
         "connect timeout",
@@ -174,13 +174,8 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     }),
     #[cfg(not(feature = "native-profile"))]
     authentication: None,
-    entra_allowed_host_suffixes: &[
-        ".database.windows.net",
-        ".database.usgovcloudapi.net",
-        ".database.chinacloudapi.cn",
-        ".sql.azuresynapse.net",
-        ".datawarehouse.fabric.microsoft.com",
-    ],
+    entra_allowed_host_suffixes: crate::redirect::CLOUD_HOST_SUFFIXES,
+    allows_redirect_target: Some(crate::redirect::allows_redirect_target),
     azure_database_label: "Azure SQL",
     azure_resource_type: Some("Microsoft.Sql/servers"),
     read_safety: &READ_SAFETY,

@@ -141,6 +141,7 @@ pub(crate) static CONNECTION: ConnectionProfile = ConnectionProfile {
         ".postgres.database.usgovcloudapi.net",
         ".postgres.database.chinacloudapi.cn",
     ],
+    allows_redirect_target: None,
     azure_database_label: "Azure Database for PostgreSQL",
     azure_resource_type: Some("Microsoft.DBforPostgreSQL/flexibleServers"),
     read_safety: &READ_SAFETY,
