@@ -7,7 +7,10 @@ use crate::CollectionStop;
 
 use super::ActivityWaitOwner;
 
-pub trait ActivityFrameParticipant {
+/// Structural view of one activity row in a frame, carrying no engine-scoped authority.
+/// Cross-engine observation unions implement only this trait and must supply explicit
+/// engine-scoped authority via `ActivityIndex::with_authority`.
+pub trait ActivityFrameEntry {
     fn activity_key(&self) -> &ActivityKey;
     fn current_statement_identity(&self) -> Option<&culprit_model::NativeIdentity> {
         None
@@ -15,7 +18,15 @@ pub trait ActivityFrameParticipant {
     fn blocking_owners(&self) -> &[ActivityWaitOwner] {
         &[]
     }
-    fn is_valid(&self) -> bool;
+    fn entry_is_valid(&self) -> bool;
+}
+
+/// Single-engine native activity participant whose own type enforces its engine's
+/// session-generation authority contract. Cross-engine unions must not implement this trait.
+pub trait ActivityFrameParticipant: ActivityFrameEntry {
+    fn is_valid(&self) -> bool {
+        self.entry_is_valid()
+    }
     fn has_session_generation_authority(&self) -> bool;
 }
 
@@ -29,6 +40,28 @@ impl<'a, Row: ActivityFrameParticipant> ActivityIndex<'a, Row> {
     pub fn new(rows: impl IntoIterator<Item = &'a Row>) -> Result<Self> {
         Self::with_authority(rows, |row| row.has_session_generation_authority())
     }
+}
+
+impl<'a, Row: ActivityFrameEntry> ActivityIndex<'a, Row> {
+    /// Validate structural row validity, key uniqueness, and a single generation per session ID
+    /// without computing or granting session-generation authority.
+    pub fn validate(rows: impl IntoIterator<Item = &'a Row>) -> Result<()> {
+        let mut by_key = BTreeSet::new();
+        let mut generations = BTreeMap::new();
+        for row in rows {
+            let key = row.activity_key();
+            if !row.entry_is_valid() || !by_key.insert(key.clone()) {
+                return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+            }
+            if generations
+                .insert(key.session.id.clone(), key.session.generation.clone())
+                .is_some_and(|before| before != key.session.generation)
+            {
+                return Err(CollectionStop::SourceChanged.error());
+            }
+        }
+        Ok(())
+    }
 
     pub fn with_authority(
         rows: impl IntoIterator<Item = &'a Row>,
@@ -40,7 +73,7 @@ impl<'a, Row: ActivityFrameParticipant> ActivityIndex<'a, Row> {
         let mut disqualified_sessions = BTreeSet::new();
         for row in rows {
             let key = row.activity_key();
-            if !row.is_valid() || by_key.insert(key.clone(), row).is_some() {
+            if !row.entry_is_valid() || by_key.insert(key.clone(), row).is_some() {
                 return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
             }
             if generations
@@ -87,15 +120,17 @@ mod tests {
         established: bool,
     }
 
-    impl ActivityFrameParticipant for Row {
+    impl ActivityFrameEntry for Row {
         fn activity_key(&self) -> &ActivityKey {
             &self.key
         }
 
-        fn is_valid(&self) -> bool {
+        fn entry_is_valid(&self) -> bool {
             self.key.is_valid()
         }
+    }
 
+    impl ActivityFrameParticipant for Row {
         fn has_session_generation_authority(&self) -> bool {
             self.established
         }
@@ -121,5 +156,30 @@ mod tests {
         assert_eq!(CollectionStop::from_error(&changed), CollectionStop::SourceChanged);
         original.established = true;
         assert!(ActivityIndex::new([&original]).unwrap().has_session_generation_authority(&original.key.session));
+    }
+
+    #[test]
+    fn validate_checks_structure_without_requiring_unscoped_authority() {
+        struct EntryOnly(ActivityKey);
+        impl ActivityFrameEntry for EntryOnly {
+            fn activity_key(&self) -> &ActivityKey {
+                &self.0
+            }
+            fn entry_is_valid(&self) -> bool {
+                self.0.is_valid()
+            }
+        }
+        let first = EntryOnly(ActivityKey {
+            session: NativeActivityIdentity { id: "17".into(), generation: "first".into() },
+            request: None,
+            transaction: None,
+        });
+        assert!(ActivityIndex::validate([&first]).is_ok());
+        let duplicate = ActivityIndex::validate([&first, &first]).err().unwrap();
+        assert_eq!(CollectionStop::from_error(&duplicate), CollectionStop::InvalidPage);
+        let mut changed_row = EntryOnly(first.0.clone());
+        changed_row.0.session.generation = "second".into();
+        let changed = ActivityIndex::validate([&first, &changed_row]).err().unwrap();
+        assert_eq!(CollectionStop::from_error(&changed), CollectionStop::SourceChanged);
     }
 }

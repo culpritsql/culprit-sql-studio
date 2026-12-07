@@ -62,12 +62,15 @@ pub use advisor::index_advice_in;
 pub use brief::{
     agent_brief_in, finding_step_in, finding_step_share_in, gone_after_rescan, metric_text, metric_text_in, query_share,
 };
-pub use dashboard::dashboard_in;
+pub use dashboard::{dashboard_in, dashboard_with_policies};
 pub use digest::{digest_in, digest_since_in};
-pub use drift::drift_in;
+pub use drift::{drift_in, drift_with_policies};
 pub use pipeline::{Pipeline, Prepare, Refine};
 pub use plan_advice::annotate_admitted_plans as annotate_plans_in;
-pub use plan_advice::{present_retained_plan_in, query_plan_insights_in};
+pub use plan_advice::{
+    annotate_admitted_plans_with_policies, present_retained_plan_in, query_plan_insights_in,
+    query_plan_insights_with_policies,
+};
 pub use portable::{analyze_portable_snapshot, grade_portable_dashboard};
 pub(crate) use portable::{application_query_positions, scan_origin};
 pub use query_ranking::QueryOrder;

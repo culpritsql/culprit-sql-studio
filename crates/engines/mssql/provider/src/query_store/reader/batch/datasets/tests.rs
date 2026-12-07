@@ -93,7 +93,23 @@ async fn each_native_dataset_is_read_once_and_partitioned_without_borrowing_othe
     assert_eq!(reader.io.calls[4].parameters.len(), 1);
     assert!(!reader.io.calls[4].sql.contains("@P2"));
     assert!(reader.io.calls[4].sql.contains("definition_plan_id"));
-    assert!(reader.io.calls[7].sql.contains("IN (3,8)"), "one bounded union covers both groups' selected trends");
+    assert!(
+        reader.io.calls[7].sql.contains("AND p.query_id IN (@P3,@P4)")
+            && !reader.io.calls[7].sql.contains("IN (3,8)")
+            && !reader.io.calls[7].sql.contains("/ 15"),
+        "one bounded parameterized union covers both groups' selected trends: {}",
+        reader.io.calls[7].sql
+    );
+    assert_eq!(
+        reader.io.calls[7].parameters,
+        vec![
+            crate::read::Parameter::Integer(1),
+            crate::read::Parameter::Integer(15),
+            crate::read::Parameter::Integer(3),
+            crate::read::Parameter::Integer(8),
+        ],
+        "bucket minutes and query ids must be bound as TDS parameters"
+    );
     assert!(reader.series_rows(60, 30, &["8".into()]).await.is_err(), "cached buckets cannot be rebound");
     assert_eq!(reader.queries(), 8);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
@@ -291,4 +307,72 @@ async fn series_rows_refuses_non_integer_empty_or_overflowing_query_ids_before_q
             "per-query timeline SQL must not run for invalid query_ids {bad:?}"
         );
     }
+}
+
+#[tokio::test]
+async fn series_rows_binds_bucket_minutes_and_query_ids_and_refuses_non_positive_or_excess_ids() {
+    let original = runtime(None, 300_001, 4);
+    let excess_ids: Vec<String> = (1..=513).map(|id| id.to_string()).collect();
+
+    // Zero bucket minutes must be refused before issuing timeline queries.
+    let mut reader = Reader::new(FakeRead::new(vec![
+        Ok(vec![layout_row()]),
+        Ok(vec![window_row()]),
+        Ok(vec![bucket(&original, 4.0)]),
+        Ok(vec![bucket(&original, 4.0)]),
+    ]));
+    assert!(reader.series_rows(60, 0, &["300001".into()]).await.is_err());
+    assert!(reader.io.calls.iter().all(|call| !call.sql.contains("DATEDIFF(minute")), "zero minutes must not query");
+
+    // Non-positive query IDs and counts above the parameter bound must be refused before querying.
+    for bad in [vec!["0".into()], vec!["-1".into()], vec![i64::MIN.to_string()], excess_ids] {
+        let mut reader = Reader::new(FakeRead::new(vec![
+            Ok(vec![layout_row()]),
+            Ok(vec![window_row()]),
+            Ok(vec![bucket(&original, 4.0)]),
+            Ok(vec![bucket(&original, 4.0)]),
+        ]));
+        assert!(reader.series_rows(60, 47, &bad).await.is_err(), "invalid ids of len {} must be refused", bad.len());
+        assert!(
+            reader.io.calls.iter().all(|call| !call.sql.contains("p.query_id IN (")),
+            "per-query timeline SQL must not run for invalid ids"
+        );
+    }
+
+    // Valid bucket minutes and positive query IDs are bound as TDS parameters and never appear in SQL text.
+    let mut reader = Reader::new(FakeRead::new(vec![
+        Ok(vec![layout_row()]),
+        Ok(vec![window_row()]),
+        Ok(vec![bucket(&original, 4.0)]),
+        Ok(vec![bucket(&original, 4.0)]),
+    ]));
+    let (totals, queries) = reader.series_rows(60, 47, &["300001".into(), "800002".into()]).await.unwrap();
+    assert_eq!(totals.len(), 1);
+    assert_eq!(queries.len(), 1);
+    let totals_call = &reader.io.calls[2];
+    assert_eq!(totals_call.parameters, vec![crate::read::Parameter::Integer(1), crate::read::Parameter::Integer(47)]);
+    assert!(totals_call.sql.contains("/ @P2"), "totals SQL must bind bucket minutes: {}", totals_call.sql);
+    assert!(!totals_call.sql.contains("47"), "totals SQL must not splice bucket minutes: {}", totals_call.sql);
+    let per_query_call = &reader.io.calls[3];
+    assert_eq!(
+        per_query_call.parameters,
+        vec![
+            crate::read::Parameter::Integer(1),
+            crate::read::Parameter::Integer(47),
+            crate::read::Parameter::Integer(300_001),
+            crate::read::Parameter::Integer(800_002),
+        ]
+    );
+    assert!(
+        per_query_call.sql.contains("AND p.query_id IN (@P3,@P4)") && per_query_call.sql.contains("/ @P2"),
+        "per-query SQL must bind bucket minutes and query IDs: {}",
+        per_query_call.sql
+    );
+    assert!(
+        !per_query_call.sql.contains("300001")
+            && !per_query_call.sql.contains("800002")
+            && !per_query_call.sql.contains("47"),
+        "per-query SQL must hold no query ID or bucket literal: {}",
+        per_query_call.sql
+    );
 }

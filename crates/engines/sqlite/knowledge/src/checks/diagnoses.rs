@@ -124,8 +124,14 @@ impl<'a> Diagnosis for LogDiagnosis<'a> {
         let rows = scan.contribution(&self.0)?;
         let fields = scan.base().fields();
         let now = format::epoch_seconds(scan.taken_at().as_str());
-        let minutes =
-            fields.scan_request.as_ref().map_or(DEFAULT_LOG_WINDOW_MINUTES, |request| request.window_minutes.max(1));
+        let minutes = match fields.scan_request.as_ref() {
+            Some(request) => {
+                culprit_model::snapshot_options::SnapshotOptions::default()
+                    .with_window_minutes(request.window_minutes)?
+                    .window_minutes
+            }
+            None => DEFAULT_LOG_WINDOW_MINUTES,
+        };
         let window_seconds = f64::from(minutes) * 60.0;
         Ok(rows
             .iter()
@@ -183,4 +189,98 @@ fn decision<T>(case: T, subject_key: String, subject: Subject, metrics: Vec<Metr
 
 fn metric(key: &str, value: MetricValue) -> MetricEvidence {
     MetricEvidence { key: Some(culprit_model::MetricKey::parse(key).expect("registered metric key")), value }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_check_kit::Contributions;
+    use culprit_model::{
+        Coverage, Environment, Roster, ServerInfo, SnapshotBase, SnapshotBaseFields, UtcInstant,
+        resources::{PopulationIntent, ScanRequestSummary},
+    };
+
+    #[test]
+    fn logged_errors_refuses_zero_and_above_ceiling_request_windows_without_clamping() {
+        let roster = Roster::new([&culprit_sqlite_portable::PROFILE], &[&crate::ID]).unwrap();
+        let owner = roster.require(&crate::ID).unwrap();
+        let taken_at = UtcInstant::parse("2026-10-15T12:00:00Z").unwrap();
+        let origin = SectionProvenance {
+            engine: crate::ID,
+            scan_id: Some("00000000-0000-0000-0000-000000000001".into()),
+            database: None,
+            taken_at: taken_at.clone(),
+        };
+        let mut coverage = Coverage::default();
+        let _ = coverage.read(&culprit_model::Source::QUERY_LOG, Ok::<_, culprit_model::Error>(()));
+        for invalid_minutes in [0, culprit_model::window::MAX_WINDOW_MINUTES + 1] {
+            let base = SnapshotBase::assemble(
+                SnapshotBaseFields {
+                    id: "00000000-0000-0000-0000-000000000001".into(),
+                    connection: "fixture".into(),
+                    environment: Environment::Development,
+                    taken_at: taken_at.clone(),
+                    duration_ms: 1.0,
+                    server: ServerInfo {
+                        engine: crate::ID,
+                        product: "SQLite".into(),
+                        version: "3.46.0".into(),
+                        edition: None,
+                        cloud: None,
+                        platform: None,
+                        database: "app.db".into(),
+                        database_size_bytes: None,
+                        started_at: None,
+                        read_only_session: true,
+                        capabilities: vec![Capability::QueryLog],
+                        missing: vec![],
+                    },
+                    identity: None,
+                    runtime_populations: None,
+                    workload: None,
+                    query_families: Vec::new(),
+                    tables: Vec::new(),
+                    indexes: Vec::new(),
+                    columns: Vec::new(),
+                    foreign_keys: Vec::new(),
+                    missing_indexes: Vec::new(),
+                    statistics: Vec::new(),
+                    constraints: Vec::new(),
+                    histograms: None,
+                    settings: Vec::new(),
+                    waits: Vec::new(),
+                    resources: Vec::new(),
+                    pressure: None,
+                    deadlocks: None,
+                    evictions_before: None,
+                    sizes_before: None,
+                    scan_request: Some(ScanRequestSummary {
+                        window_minutes: invalid_minutes,
+                        top_queries: 60,
+                        plans: 25,
+                        population: PopulationIntent::Default,
+                        collect_shared_resources: false,
+                        collect_request_memory: false,
+                        collect_memory_failures: false,
+                        collect_native_failures: false,
+                        collect_session_memory: false,
+                        collect_page_wait_targets: false,
+                        collect_task_space: false,
+                    }),
+                    notes: Vec::new(),
+                    sources: Vec::new(),
+                },
+                coverage.clone(),
+            )
+            .unwrap();
+            let contributions = Contributions::default();
+            let scan = Scan::open(&base, owner, &contributions).unwrap();
+            let diagnosis = LogDiagnosis(Contributed::new(origin.clone(), Vec::new()));
+            let err = diagnosis
+                .decide(&scan)
+                .err()
+                .expect("out-of-range scan_request window_minutes must be refused without clamping");
+            assert_eq!(err.code, culprit_model::ErrorCode::InvalidInput, "minutes={invalid_minutes}");
+        }
+    }
 }

@@ -366,6 +366,20 @@ const fn make_grammar(
         counter_update_last_insert_id: false,
         implicit_statement_boundary: None,
         maintenance: Some(&MaintenanceGrammar { classify_non_create: |_| Ok(None), create_index: None }),
+        redact_template_leads: &[],
+        redact_ddl_modifiers: &[],
+        redact_parameter_header: false,
+        redact_explain_forms: &[],
+        redact_explain_paren_options: &[],
+        redact_known_non_template_leads: &[],
+        redact_batch_terminator: None,
+        redact_implicit_boundary_words: &[],
+        redact_implicit_boundary_exceptions: &[],
+        redact_cut_clauses: &[],
+        redact_external_relation_functions: &[],
+        redact_parameter_markers: &[],
+        two_part_relation_leads_with_database: false,
+        redact_two_part_builtin_qualifiers: &[],
     }
 }
 
@@ -712,5 +726,112 @@ fn confirmed_spans_compare_span_kind_with_double_quote_tolerance_only_when_decla
     assert!(
         confirmed_statement_spans(r#"SELECT "a\"b", "c\"d"; SELECT 2;"#, &UNAMBIGUOUS_DQ_DUAL_BACKSLASH_GRAMMAR)
             .is_empty()
+    );
+}
+
+#[test]
+fn script_limitation_keeps_findings_but_withholds_all_edits() {
+    let check_id = CheckId::parse("sql-lint").unwrap();
+    let server = sample_server();
+    let tables = [large_orders_table()];
+    let catalog = SqlLintCatalog { server: &server, tables: &tables, indexes: &[], columns: &[] };
+    let editable =
+        "ALTER TABLE public.orders ADD CONSTRAINT fk_cust FOREIGN KEY (customer_id) REFERENCES public.customers(id);";
+
+    // Baseline: without any script limitation, the unindexed-fk finding offers an editable fix.
+    let baseline = try_lint_sql_with(&check_id, &catalog, editable, &PROFILE, &FIXTURE_CONTRIBUTION, &NoWorkload)
+        .expect("editable baseline script");
+    assert!(baseline.limitations.is_empty(), "{baseline:?}");
+    let baseline_finding = baseline
+        .findings
+        .iter()
+        .find(|f| f.id.as_str() == "sql-lint:unindexed-fk:public.orders.customer_id")
+        .expect("baseline unindexed-fk finding");
+    assert!(
+        baseline_finding.fix.as_ref().and_then(|fix| fix.sql.as_deref()).is_some(),
+        "baseline finding must offer an edit"
+    );
+    let (edited, applied) =
+        try_apply_sql_fixes_with(&check_id, &catalog, editable, &PROFILE, &FIXTURE_CONTRIBUTION, &NoWorkload)
+            .expect("baseline fix application");
+    assert_eq!(applied, 1);
+    assert_ne!(edited, editable);
+
+    // Statement 1 declares an index but exceeds the token cap, recording a tokenize_script limitation;
+    // statement 2 still emits its finding, but no edit is offered or applied for the script.
+    let script_with_token_cap = format!(
+        "CREATE INDEX ix_orders_cust ON public.orders (customer_id) WHERE id IN ({}1);\n{editable}",
+        "1, ".repeat(9_000)
+    );
+    assert!(script_with_token_cap.len() <= MAX_LINT_SQL_BYTES);
+    let limited =
+        try_lint_sql_with(&check_id, &catalog, &script_with_token_cap, &PROFILE, &FIXTURE_CONTRIBUTION, &NoWorkload)
+            .expect("limited script returns findings with limitations");
+    assert_eq!(
+        limited.limitations,
+        vec![SqlLintLimitation::TooManyTokens { max_tokens: super::MAX_LINT_TOKENS_PER_STATEMENT }]
+    );
+    assert!(
+        limited.findings.iter().any(|f| f.id.as_str() == "sql-lint:unindexed-fk:public.orders.customer_id"),
+        "findings must remain when a script records a limitation: {limited:?}"
+    );
+    assert!(
+        limited.findings.iter().all(|f| f.fix.as_ref().and_then(|fix| fix.sql.as_deref()).is_none()),
+        "no edit may be offered when a script records a limitation: {:?}",
+        limited.findings
+    );
+    assert_eq!(
+        try_apply_sql_fixes_with(
+            &check_id,
+            &catalog,
+            &script_with_token_cap,
+            &PROFILE,
+            &FIXTURE_CONTRIBUTION,
+            &NoWorkload
+        ),
+        Ok((script_with_token_cap.clone(), 0)),
+        "try_apply_sql_fixes_with must not apply edits when tokenize_script records a limitation"
+    );
+
+    // Any limitation recorded during statement linting (such as an oversized subject key) also
+    // withholds all edits across the script while keeping valid findings.
+    let long_index = "x".repeat(200);
+    let script_with_subject_limitation =
+        format!("BEGIN; CREATE INDEX {long_index} ON public.orders (id); COMMIT;\n{editable}");
+    let subject_limited = try_lint_sql_with(
+        &check_id,
+        &catalog,
+        &script_with_subject_limitation,
+        &PROFILE,
+        &FIXTURE_CONTRIBUTION,
+        &NoWorkload,
+    )
+    .expect("subject-limited script returns findings with limitations");
+    assert!(
+        subject_limited
+            .limitations
+            .iter()
+            .any(|lim| matches!(lim, SqlLintLimitation::OversizedSubject { rule: "custom-index-in-tx", .. })),
+        "{subject_limited:?}"
+    );
+    assert!(
+        subject_limited.findings.iter().any(|f| f.id.as_str() == "sql-lint:unindexed-fk:public.orders.customer_id"),
+        "{subject_limited:?}"
+    );
+    assert!(
+        subject_limited.findings.iter().all(|f| f.fix.as_ref().and_then(|fix| fix.sql.as_deref()).is_none()),
+        "{:?}",
+        subject_limited.findings
+    );
+    assert_eq!(
+        try_apply_sql_fixes_with(
+            &check_id,
+            &catalog,
+            &script_with_subject_limitation,
+            &PROFILE,
+            &FIXTURE_CONTRIBUTION,
+            &NoWorkload
+        ),
+        Ok((script_with_subject_limitation, 0))
     );
 }

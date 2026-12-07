@@ -1500,14 +1500,14 @@ metric: Errors
 fix: Query Store counts the errors but doesn't keep them. Capture them for a while with an Extended Events session on error_reported for this database, read the ring buffer, then drop the session.
 sql: -- Capture errors raised in this database (one session for every failing statement: once is enough)
 IF NOT EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name = N'culprit_errors')
-    CREATE EVENT SESSION culprit_errors ON SERVER
+    CREATE EVENT SESSION [culprit_errors] ON SERVER
     ADD EVENT sqlserver.error_reported (
       ACTION (sqlserver.client_app_name, sqlserver.sql_text)
       WHERE severity >= 11 AND sqlserver.database_name = N'culprit_demo')
     ADD TARGET package0.ring_buffer;
 IF NOT EXISTS (SELECT 1 FROM sys.dm_xe_sessions WHERE name = N'culprit_errors')
-    ALTER EVENT SESSION culprit_errors ON SERVER STATE = START;
--- Once it has caught what you need, stop and remove it: DROP EVENT SESSION culprit_errors ON SERVER;
+    ALTER EVENT SESSION [culprit_errors] ON SERVER STATE = START;
+-- Once it has caught what you need, stop and remove it: DROP EVENT SESSION [culprit_errors] ON SERVER;
 verify: Re-scan after the change: runs that fail or are cancelled should drop to near zero.
 
 id: failing-query:7
@@ -1530,14 +1530,14 @@ metric: Errors
 fix: Query Store counts the errors but doesn't keep them. Capture them for a while with an Extended Events session on error_reported for this database, read the ring buffer, then drop the session.
 sql: -- Capture errors raised in this database (one session for every failing statement: once is enough)
 IF NOT EXISTS (SELECT 1 FROM sys.database_event_sessions WHERE name = N'culprit_errors')
-    CREATE EVENT SESSION culprit_errors ON DATABASE
+    CREATE EVENT SESSION [culprit_errors] ON DATABASE
     ADD EVENT sqlserver.error_reported (
       ACTION (sqlserver.client_app_name, sqlserver.sql_text)
       WHERE severity >= 11 AND sqlserver.database_name = N'culprit_demo')
     ADD TARGET package0.ring_buffer;
 IF NOT EXISTS (SELECT 1 FROM sys.dm_xe_database_sessions WHERE name = N'culprit_errors')
-    ALTER EVENT SESSION culprit_errors ON DATABASE STATE = START;
--- Once it has caught what you need, stop and remove it: DROP EVENT SESSION culprit_errors ON DATABASE;
+    ALTER EVENT SESSION [culprit_errors] ON DATABASE STATE = START;
+-- Once it has caught what you need, stop and remove it: DROP EVENT SESSION [culprit_errors] ON DATABASE;
 verify: Re-scan after the change: runs that fail or are cancelled should drop to near zero."#,
     );
 }
@@ -1700,14 +1700,14 @@ metric: Errors
 fix: Query Store counts the errors but doesn't keep them. Capture them for a while with an Extended Events session on error_reported for this database, read the ring buffer, then drop the session.
 sql: -- Capture errors raised in this database (one session for every failing statement: once is enough)
 IF NOT EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name = N'culprit_errors')
-    CREATE EVENT SESSION culprit_errors ON SERVER
+    CREATE EVENT SESSION [culprit_errors] ON SERVER
     ADD EVENT sqlserver.error_reported (
       ACTION (sqlserver.client_app_name, sqlserver.sql_text)
       WHERE severity >= 11 AND sqlserver.database_name = N'culprit_demo')
     ADD TARGET package0.ring_buffer;
 IF NOT EXISTS (SELECT 1 FROM sys.dm_xe_sessions WHERE name = N'culprit_errors')
-    ALTER EVENT SESSION culprit_errors ON SERVER STATE = START;
--- Once it has caught what you need, stop and remove it: DROP EVENT SESSION culprit_errors ON SERVER;
+    ALTER EVENT SESSION [culprit_errors] ON SERVER STATE = START;
+-- Once it has caught what you need, stop and remove it: DROP EVENT SESSION [culprit_errors] ON SERVER;
 verify: Re-scan after the change: runs that fail or are cancelled should drop to near zero.
 
 id: failing-query:04cd7be9c366fadc
@@ -3449,7 +3449,7 @@ sql: -- Example only: check lock footprint and required atomicity before batchin
 -- SQL Server doesn't record which statement escalated: this session keeps the next ones with their statement.
 -- It catches them on every table, so another table's finding starts this same session: once is enough.
 IF NOT EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name = N'culprit_lock_escalation')
-    CREATE EVENT SESSION culprit_lock_escalation ON SERVER
+    CREATE EVENT SESSION [culprit_lock_escalation] ON SERVER
     ADD EVENT sqlserver.lock_escalation (
         SET collect_statement = 1
         ACTION (sqlserver.sql_text, sqlserver.client_app_name)
@@ -3457,7 +3457,7 @@ IF NOT EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name = N'culprit_lo
     ADD TARGET package0.ring_buffer
     WITH (STARTUP_STATE = ON);
 IF NOT EXISTS (SELECT 1 FROM sys.dm_xe_sessions WHERE name = N'culprit_lock_escalation')
-    ALTER EVENT SESSION culprit_lock_escalation ON SERVER STATE = START;
+    ALTER EVENT SESSION [culprit_lock_escalation] ON SERVER STATE = START;
 
 -- Then read what it caught
 SELECT e.x.value('@timestamp', 'datetime2') AS at_utc,
@@ -3471,7 +3471,7 @@ SELECT e.x.value('@timestamp', 'datetime2') AS at_utc,
          WHERE s.name = N'culprit_lock_escalation' AND t.target_name = N'ring_buffer') r
  CROSS APPLY r.d.nodes('RingBufferTarget/event') e(x);
 
--- Once it has caught what you need, stop and remove it: DROP EVENT SESSION culprit_lock_escalation ON SERVER;
+-- Once it has caught what you need, stop and remove it: DROP EVENT SESSION [culprit_lock_escalation] ON SERVER;
 verify: Compare new escalations on support_tickets and observed blocking under comparable workload before and after a justified change. No new events means none were recorded in that interval; an idle interval alone does not verify a fix.
 caveat: SQL Server counts escalations over each index metadata entry’s lifetime, which can end without a server restart. Individual escalations are not dated.
 
@@ -3486,7 +3486,7 @@ fix: None of the statements in the query history changes thousands of rows of or
 sql: -- SQL Server doesn't record which statement escalated: this session keeps the next ones with their statement.
 -- It catches them on every table, so another table's finding starts this same session: once is enough.
 IF NOT EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name = N'culprit_lock_escalation')
-    CREATE EVENT SESSION culprit_lock_escalation ON SERVER
+    CREATE EVENT SESSION [culprit_lock_escalation] ON SERVER
     ADD EVENT sqlserver.lock_escalation (
         SET collect_statement = 1
         ACTION (sqlserver.sql_text, sqlserver.client_app_name)
@@ -3494,7 +3494,7 @@ IF NOT EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name = N'culprit_lo
     ADD TARGET package0.ring_buffer
     WITH (STARTUP_STATE = ON);
 IF NOT EXISTS (SELECT 1 FROM sys.dm_xe_sessions WHERE name = N'culprit_lock_escalation')
-    ALTER EVENT SESSION culprit_lock_escalation ON SERVER STATE = START;
+    ALTER EVENT SESSION [culprit_lock_escalation] ON SERVER STATE = START;
 
 -- Then read what it caught
 SELECT e.x.value('@timestamp', 'datetime2') AS at_utc,
@@ -3508,7 +3508,7 @@ SELECT e.x.value('@timestamp', 'datetime2') AS at_utc,
          WHERE s.name = N'culprit_lock_escalation' AND t.target_name = N'ring_buffer') r
  CROSS APPLY r.d.nodes('RingBufferTarget/event') e(x);
 
--- Once it has caught what you need, stop and remove it: DROP EVENT SESSION culprit_lock_escalation ON SERVER;
+-- Once it has caught what you need, stop and remove it: DROP EVENT SESSION [culprit_lock_escalation] ON SERVER;
 verify: Compare new escalations on orders and observed blocking under comparable workload before and after a justified change. No new events means none were recorded in that interval; an idle interval alone does not verify a fix.
 caveat: SQL Server counts escalations over each index metadata entry’s lifetime, which can end without a server restart. Individual escalations are not dated.
 
@@ -3524,7 +3524,7 @@ fix: Start the event session below (culprit_lock_escalation) to learn which stat
 sql: -- SQL Server doesn't record which statement escalated: this session keeps the next ones with their statement.
 -- It catches them on every table, so another table's finding starts this same session: once is enough.
 IF NOT EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name = N'culprit_lock_escalation')
-    CREATE EVENT SESSION culprit_lock_escalation ON SERVER
+    CREATE EVENT SESSION [culprit_lock_escalation] ON SERVER
     ADD EVENT sqlserver.lock_escalation (
         SET collect_statement = 1
         ACTION (sqlserver.sql_text, sqlserver.client_app_name)
@@ -3532,7 +3532,7 @@ IF NOT EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name = N'culprit_lo
     ADD TARGET package0.ring_buffer
     WITH (STARTUP_STATE = ON);
 IF NOT EXISTS (SELECT 1 FROM sys.dm_xe_sessions WHERE name = N'culprit_lock_escalation')
-    ALTER EVENT SESSION culprit_lock_escalation ON SERVER STATE = START;
+    ALTER EVENT SESSION [culprit_lock_escalation] ON SERVER STATE = START;
 
 -- Then read what it caught
 SELECT e.x.value('@timestamp', 'datetime2') AS at_utc,
@@ -3546,7 +3546,7 @@ SELECT e.x.value('@timestamp', 'datetime2') AS at_utc,
          WHERE s.name = N'culprit_lock_escalation' AND t.target_name = N'ring_buffer') r
  CROSS APPLY r.d.nodes('RingBufferTarget/event') e(x);
 
--- Once it has caught what you need, stop and remove it: DROP EVENT SESSION culprit_lock_escalation ON SERVER;
+-- Once it has caught what you need, stop and remove it: DROP EVENT SESSION [culprit_lock_escalation] ON SERVER;
 verify: Compare new escalations on customers and observed blocking under comparable workload before and after a justified change. No new events means none were recorded in that interval; an idle interval alone does not verify a fix.
 caveat: These totals do not establish a new increase or continuing blocking in the selected window. Capture dated events or compare counters wholly within that period before treating this as current pressure.
 caveat: SQL Server counts escalations over each index metadata entry’s lifetime, which can end without a server restart. Individual escalations are not dated.
@@ -3560,7 +3560,7 @@ fix: None of the statements in the query history changes thousands of rows of pr
 sql: -- SQL Server doesn't record which statement escalated: this session keeps the next ones with their statement.
 -- It catches them on every table, so another table's finding starts this same session: once is enough.
 IF NOT EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name = N'culprit_lock_escalation')
-    CREATE EVENT SESSION culprit_lock_escalation ON SERVER
+    CREATE EVENT SESSION [culprit_lock_escalation] ON SERVER
     ADD EVENT sqlserver.lock_escalation (
         SET collect_statement = 1
         ACTION (sqlserver.sql_text, sqlserver.client_app_name)
@@ -3568,7 +3568,7 @@ IF NOT EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name = N'culprit_lo
     ADD TARGET package0.ring_buffer
     WITH (STARTUP_STATE = ON);
 IF NOT EXISTS (SELECT 1 FROM sys.dm_xe_sessions WHERE name = N'culprit_lock_escalation')
-    ALTER EVENT SESSION culprit_lock_escalation ON SERVER STATE = START;
+    ALTER EVENT SESSION [culprit_lock_escalation] ON SERVER STATE = START;
 
 -- Then read what it caught
 SELECT e.x.value('@timestamp', 'datetime2') AS at_utc,
@@ -3582,7 +3582,7 @@ SELECT e.x.value('@timestamp', 'datetime2') AS at_utc,
          WHERE s.name = N'culprit_lock_escalation' AND t.target_name = N'ring_buffer') r
  CROSS APPLY r.d.nodes('RingBufferTarget/event') e(x);
 
--- Once it has caught what you need, stop and remove it: DROP EVENT SESSION culprit_lock_escalation ON SERVER;
+-- Once it has caught what you need, stop and remove it: DROP EVENT SESSION [culprit_lock_escalation] ON SERVER;
 verify: Compare new escalations on products and observed blocking under comparable workload before and after a justified change. No new events means none were recorded in that interval; an idle interval alone does not verify a fix.
 caveat: SQL Server counts escalations over each index metadata entry’s lifetime, which can end without a server restart. Individual escalations are not dated.
 
@@ -3595,7 +3595,7 @@ fix: None of the statements in the query history changes thousands of rows of pr
 sql: -- SQL Server doesn't record which statement escalated: this session keeps the next ones with their statement.
 -- It catches them on every table, so another table's finding starts this same session: once is enough.
 IF NOT EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name = N'culprit_lock_escalation')
-    CREATE EVENT SESSION culprit_lock_escalation ON SERVER
+    CREATE EVENT SESSION [culprit_lock_escalation] ON SERVER
     ADD EVENT sqlserver.lock_escalation (
         SET collect_statement = 1
         ACTION (sqlserver.sql_text, sqlserver.client_app_name)
@@ -3603,7 +3603,7 @@ IF NOT EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name = N'culprit_lo
     ADD TARGET package0.ring_buffer
     WITH (STARTUP_STATE = ON);
 IF NOT EXISTS (SELECT 1 FROM sys.dm_xe_sessions WHERE name = N'culprit_lock_escalation')
-    ALTER EVENT SESSION culprit_lock_escalation ON SERVER STATE = START;
+    ALTER EVENT SESSION [culprit_lock_escalation] ON SERVER STATE = START;
 
 -- Then read what it caught
 SELECT e.x.value('@timestamp', 'datetime2') AS at_utc,
@@ -3617,7 +3617,7 @@ SELECT e.x.value('@timestamp', 'datetime2') AS at_utc,
          WHERE s.name = N'culprit_lock_escalation' AND t.target_name = N'ring_buffer') r
  CROSS APPLY r.d.nodes('RingBufferTarget/event') e(x);
 
--- Once it has caught what you need, stop and remove it: DROP EVENT SESSION culprit_lock_escalation ON SERVER;
+-- Once it has caught what you need, stop and remove it: DROP EVENT SESSION [culprit_lock_escalation] ON SERVER;
 verify: Compare new escalations on products and observed blocking under comparable workload before and after a justified change. No new events means none were recorded in that interval; an idle interval alone does not verify a fix.
 caveat: These totals do not establish a new increase or continuing blocking in the selected window. Capture dated events or compare counters wholly within that period before treating this as current pressure.
 caveat: SQL Server counts escalations over each index metadata entry’s lifetime, which can end without a server restart. Individual escalations are not dated.
@@ -3631,7 +3631,7 @@ fix: None of the statements in the query history changes thousands of rows of pr
 sql: -- SQL Server doesn't record which statement escalated: this session keeps the next ones with their statement.
 -- It catches them on every table, so another table's finding starts this same session: once is enough.
 IF NOT EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name = N'culprit_lock_escalation')
-    CREATE EVENT SESSION culprit_lock_escalation ON SERVER
+    CREATE EVENT SESSION [culprit_lock_escalation] ON SERVER
     ADD EVENT sqlserver.lock_escalation (
         SET collect_statement = 1
         ACTION (sqlserver.sql_text, sqlserver.client_app_name)
@@ -3639,7 +3639,7 @@ IF NOT EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name = N'culprit_lo
     ADD TARGET package0.ring_buffer
     WITH (STARTUP_STATE = ON);
 IF NOT EXISTS (SELECT 1 FROM sys.dm_xe_sessions WHERE name = N'culprit_lock_escalation')
-    ALTER EVENT SESSION culprit_lock_escalation ON SERVER STATE = START;
+    ALTER EVENT SESSION [culprit_lock_escalation] ON SERVER STATE = START;
 
 -- Then read what it caught
 SELECT e.x.value('@timestamp', 'datetime2') AS at_utc,
@@ -3653,7 +3653,7 @@ SELECT e.x.value('@timestamp', 'datetime2') AS at_utc,
          WHERE s.name = N'culprit_lock_escalation' AND t.target_name = N'ring_buffer') r
  CROSS APPLY r.d.nodes('RingBufferTarget/event') e(x);
 
--- Once it has caught what you need, stop and remove it: DROP EVENT SESSION culprit_lock_escalation ON SERVER;
+-- Once it has caught what you need, stop and remove it: DROP EVENT SESSION [culprit_lock_escalation] ON SERVER;
 verify: Compare new escalations on products and observed blocking under comparable workload before and after a justified change. No new events means none were recorded in that interval; an idle interval alone does not verify a fix.
 caveat: These totals do not establish a new increase or continuing blocking in the selected window. Capture dated events or compare counters wholly within that period before treating this as current pressure.
 caveat: SQL Server counts escalations over each index metadata entry’s lifetime, which can end without a server restart. Individual escalations are not dated.
@@ -3667,7 +3667,7 @@ fix: None of the statements in the query history changes thousands of rows of or
 sql: -- SQL Server doesn't record which statement escalated: this session keeps the next ones with their statement.
 -- It catches them on every table, so another table's finding starts this same session: once is enough.
 IF NOT EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name = N'culprit_lock_escalation')
-    CREATE EVENT SESSION culprit_lock_escalation ON SERVER
+    CREATE EVENT SESSION [culprit_lock_escalation] ON SERVER
     ADD EVENT sqlserver.lock_escalation (
         SET collect_statement = 1
         ACTION (sqlserver.sql_text, sqlserver.client_app_name)
@@ -3675,7 +3675,7 @@ IF NOT EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name = N'culprit_lo
     ADD TARGET package0.ring_buffer
     WITH (STARTUP_STATE = ON);
 IF NOT EXISTS (SELECT 1 FROM sys.dm_xe_sessions WHERE name = N'culprit_lock_escalation')
-    ALTER EVENT SESSION culprit_lock_escalation ON SERVER STATE = START;
+    ALTER EVENT SESSION [culprit_lock_escalation] ON SERVER STATE = START;
 
 -- Then read what it caught
 SELECT e.x.value('@timestamp', 'datetime2') AS at_utc,
@@ -3689,7 +3689,7 @@ SELECT e.x.value('@timestamp', 'datetime2') AS at_utc,
          WHERE s.name = N'culprit_lock_escalation' AND t.target_name = N'ring_buffer') r
  CROSS APPLY r.d.nodes('RingBufferTarget/event') e(x);
 
--- Once it has caught what you need, stop and remove it: DROP EVENT SESSION culprit_lock_escalation ON SERVER;
+-- Once it has caught what you need, stop and remove it: DROP EVENT SESSION [culprit_lock_escalation] ON SERVER;
 verify: Compare new escalations on order_items and observed blocking under comparable workload before and after a justified change. No new events means none were recorded in that interval; an idle interval alone does not verify a fix.
 caveat: These totals do not establish a new increase or continuing blocking in the selected window. Capture dated events or compare counters wholly within that period before treating this as current pressure.
 caveat: SQL Server counts escalations over each index metadata entry’s lifetime, which can end without a server restart. Individual escalations are not dated."#,
@@ -3746,7 +3746,7 @@ sql: -- Example only: check lock footprint and required atomicity before batchin
 -- SQL Server doesn't record which statement escalated: this session keeps the next ones with their statement.
 -- It catches them on every table, so another table's finding starts this same session: once is enough.
 IF NOT EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name = N'culprit_lock_escalation')
-    CREATE EVENT SESSION culprit_lock_escalation ON SERVER
+    CREATE EVENT SESSION [culprit_lock_escalation] ON SERVER
     ADD EVENT sqlserver.lock_escalation (
         SET collect_statement = 1
         ACTION (sqlserver.sql_text, sqlserver.client_app_name)
@@ -3754,7 +3754,7 @@ IF NOT EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name = N'culprit_lo
     ADD TARGET package0.ring_buffer
     WITH (STARTUP_STATE = ON);
 IF NOT EXISTS (SELECT 1 FROM sys.dm_xe_sessions WHERE name = N'culprit_lock_escalation')
-    ALTER EVENT SESSION culprit_lock_escalation ON SERVER STATE = START;
+    ALTER EVENT SESSION [culprit_lock_escalation] ON SERVER STATE = START;
 
 -- Then read what it caught
 SELECT e.x.value('@timestamp', 'datetime2') AS at_utc,
@@ -3768,7 +3768,7 @@ SELECT e.x.value('@timestamp', 'datetime2') AS at_utc,
          WHERE s.name = N'culprit_lock_escalation' AND t.target_name = N'ring_buffer') r
  CROSS APPLY r.d.nodes('RingBufferTarget/event') e(x);
 
--- Once it has caught what you need, stop and remove it: DROP EVENT SESSION culprit_lock_escalation ON SERVER;
+-- Once it has caught what you need, stop and remove it: DROP EVENT SESSION [culprit_lock_escalation] ON SERVER;
 verify: Compare new escalations on support_tickets and observed blocking under comparable workload before and after a justified change. No new events means none were recorded in that interval; an idle interval alone does not verify a fix.
 caveat: SQL Server counts escalations over each index metadata entry’s lifetime, which can end without a server restart. Individual escalations are not dated.
 
@@ -3782,7 +3782,7 @@ fix: None of the statements in the query history changes thousands of rows of or
 sql: -- SQL Server doesn't record which statement escalated: this session keeps the next ones with their statement.
 -- It catches them on every table, so another table's finding starts this same session: once is enough.
 IF NOT EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name = N'culprit_lock_escalation')
-    CREATE EVENT SESSION culprit_lock_escalation ON SERVER
+    CREATE EVENT SESSION [culprit_lock_escalation] ON SERVER
     ADD EVENT sqlserver.lock_escalation (
         SET collect_statement = 1
         ACTION (sqlserver.sql_text, sqlserver.client_app_name)
@@ -3790,7 +3790,7 @@ IF NOT EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name = N'culprit_lo
     ADD TARGET package0.ring_buffer
     WITH (STARTUP_STATE = ON);
 IF NOT EXISTS (SELECT 1 FROM sys.dm_xe_sessions WHERE name = N'culprit_lock_escalation')
-    ALTER EVENT SESSION culprit_lock_escalation ON SERVER STATE = START;
+    ALTER EVENT SESSION [culprit_lock_escalation] ON SERVER STATE = START;
 
 -- Then read what it caught
 SELECT e.x.value('@timestamp', 'datetime2') AS at_utc,
@@ -3804,7 +3804,7 @@ SELECT e.x.value('@timestamp', 'datetime2') AS at_utc,
          WHERE s.name = N'culprit_lock_escalation' AND t.target_name = N'ring_buffer') r
  CROSS APPLY r.d.nodes('RingBufferTarget/event') e(x);
 
--- Once it has caught what you need, stop and remove it: DROP EVENT SESSION culprit_lock_escalation ON SERVER;
+-- Once it has caught what you need, stop and remove it: DROP EVENT SESSION [culprit_lock_escalation] ON SERVER;
 verify: Compare new escalations on orders and observed blocking under comparable workload before and after a justified change. No new events means none were recorded in that interval; an idle interval alone does not verify a fix.
 caveat: SQL Server counts escalations over each index metadata entry’s lifetime, which can end without a server restart. Individual escalations are not dated.
 
@@ -3817,7 +3817,7 @@ fix: None of the statements in the query history changes thousands of rows of or
 sql: -- SQL Server doesn't record which statement escalated: this session keeps the next ones with their statement.
 -- It catches them on every table, so another table's finding starts this same session: once is enough.
 IF NOT EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name = N'culprit_lock_escalation')
-    CREATE EVENT SESSION culprit_lock_escalation ON SERVER
+    CREATE EVENT SESSION [culprit_lock_escalation] ON SERVER
     ADD EVENT sqlserver.lock_escalation (
         SET collect_statement = 1
         ACTION (sqlserver.sql_text, sqlserver.client_app_name)
@@ -3825,7 +3825,7 @@ IF NOT EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name = N'culprit_lo
     ADD TARGET package0.ring_buffer
     WITH (STARTUP_STATE = ON);
 IF NOT EXISTS (SELECT 1 FROM sys.dm_xe_sessions WHERE name = N'culprit_lock_escalation')
-    ALTER EVENT SESSION culprit_lock_escalation ON SERVER STATE = START;
+    ALTER EVENT SESSION [culprit_lock_escalation] ON SERVER STATE = START;
 
 -- Then read what it caught
 SELECT e.x.value('@timestamp', 'datetime2') AS at_utc,
@@ -3839,7 +3839,7 @@ SELECT e.x.value('@timestamp', 'datetime2') AS at_utc,
          WHERE s.name = N'culprit_lock_escalation' AND t.target_name = N'ring_buffer') r
  CROSS APPLY r.d.nodes('RingBufferTarget/event') e(x);
 
--- Once it has caught what you need, stop and remove it: DROP EVENT SESSION culprit_lock_escalation ON SERVER;
+-- Once it has caught what you need, stop and remove it: DROP EVENT SESSION [culprit_lock_escalation] ON SERVER;
 verify: Compare new escalations on orders and observed blocking under comparable workload before and after a justified change. No new events means none were recorded in that interval; an idle interval alone does not verify a fix.
 caveat: SQL Server counts escalations over each index metadata entry’s lifetime, which can end without a server restart. Individual escalations are not dated.
 
@@ -3854,7 +3854,7 @@ fix: If a statement still changes thousands of rows of customers at once, change
 sql: -- SQL Server doesn't record which statement escalated: this session keeps the next ones with their statement.
 -- It catches them on every table, so another table's finding starts this same session: once is enough.
 IF NOT EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name = N'culprit_lock_escalation')
-    CREATE EVENT SESSION culprit_lock_escalation ON SERVER
+    CREATE EVENT SESSION [culprit_lock_escalation] ON SERVER
     ADD EVENT sqlserver.lock_escalation (
         SET collect_statement = 1
         ACTION (sqlserver.sql_text, sqlserver.client_app_name)
@@ -3862,7 +3862,7 @@ IF NOT EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name = N'culprit_lo
     ADD TARGET package0.ring_buffer
     WITH (STARTUP_STATE = ON);
 IF NOT EXISTS (SELECT 1 FROM sys.dm_xe_sessions WHERE name = N'culprit_lock_escalation')
-    ALTER EVENT SESSION culprit_lock_escalation ON SERVER STATE = START;
+    ALTER EVENT SESSION [culprit_lock_escalation] ON SERVER STATE = START;
 
 -- Then read what it caught
 SELECT e.x.value('@timestamp', 'datetime2') AS at_utc,
@@ -3876,7 +3876,7 @@ SELECT e.x.value('@timestamp', 'datetime2') AS at_utc,
          WHERE s.name = N'culprit_lock_escalation' AND t.target_name = N'ring_buffer') r
  CROSS APPLY r.d.nodes('RingBufferTarget/event') e(x);
 
--- Once it has caught what you need, stop and remove it: DROP EVENT SESSION culprit_lock_escalation ON SERVER;
+-- Once it has caught what you need, stop and remove it: DROP EVENT SESSION [culprit_lock_escalation] ON SERVER;
 verify: Compare new escalations on customers and observed blocking under comparable workload before and after a justified change. No new events means none were recorded in that interval; an idle interval alone does not verify a fix.
 caveat: SQL Server counts escalations over each index metadata entry’s lifetime, which can end without a server restart. Individual escalations are not dated.
 
@@ -3890,7 +3890,7 @@ fix: If a statement still changes thousands of rows of customers at once, change
 sql: -- SQL Server doesn't record which statement escalated: this session keeps the next ones with their statement.
 -- It catches them on every table, so another table's finding starts this same session: once is enough.
 IF NOT EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name = N'culprit_lock_escalation')
-    CREATE EVENT SESSION culprit_lock_escalation ON SERVER
+    CREATE EVENT SESSION [culprit_lock_escalation] ON SERVER
     ADD EVENT sqlserver.lock_escalation (
         SET collect_statement = 1
         ACTION (sqlserver.sql_text, sqlserver.client_app_name)
@@ -3898,7 +3898,7 @@ IF NOT EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name = N'culprit_lo
     ADD TARGET package0.ring_buffer
     WITH (STARTUP_STATE = ON);
 IF NOT EXISTS (SELECT 1 FROM sys.dm_xe_sessions WHERE name = N'culprit_lock_escalation')
-    ALTER EVENT SESSION culprit_lock_escalation ON SERVER STATE = START;
+    ALTER EVENT SESSION [culprit_lock_escalation] ON SERVER STATE = START;
 
 -- Then read what it caught
 SELECT e.x.value('@timestamp', 'datetime2') AS at_utc,
@@ -3912,7 +3912,7 @@ SELECT e.x.value('@timestamp', 'datetime2') AS at_utc,
          WHERE s.name = N'culprit_lock_escalation' AND t.target_name = N'ring_buffer') r
  CROSS APPLY r.d.nodes('RingBufferTarget/event') e(x);
 
--- Once it has caught what you need, stop and remove it: DROP EVENT SESSION culprit_lock_escalation ON SERVER;
+-- Once it has caught what you need, stop and remove it: DROP EVENT SESSION [culprit_lock_escalation] ON SERVER;
 verify: Compare new escalations on customers and observed blocking under comparable workload before and after a justified change. No new events means none were recorded in that interval; an idle interval alone does not verify a fix.
 caveat: SQL Server counts escalations over each index metadata entry’s lifetime, which can end without a server restart. Individual escalations are not dated.
 
@@ -3926,7 +3926,7 @@ fix: None of the statements in the query history changes thousands of rows of pr
 sql: -- SQL Server doesn't record which statement escalated: this session keeps the next ones with their statement.
 -- It catches them on every table, so another table's finding starts this same session: once is enough.
 IF NOT EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name = N'culprit_lock_escalation')
-    CREATE EVENT SESSION culprit_lock_escalation ON SERVER
+    CREATE EVENT SESSION [culprit_lock_escalation] ON SERVER
     ADD EVENT sqlserver.lock_escalation (
         SET collect_statement = 1
         ACTION (sqlserver.sql_text, sqlserver.client_app_name)
@@ -3934,7 +3934,7 @@ IF NOT EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name = N'culprit_lo
     ADD TARGET package0.ring_buffer
     WITH (STARTUP_STATE = ON);
 IF NOT EXISTS (SELECT 1 FROM sys.dm_xe_sessions WHERE name = N'culprit_lock_escalation')
-    ALTER EVENT SESSION culprit_lock_escalation ON SERVER STATE = START;
+    ALTER EVENT SESSION [culprit_lock_escalation] ON SERVER STATE = START;
 
 -- Then read what it caught
 SELECT e.x.value('@timestamp', 'datetime2') AS at_utc,
@@ -3948,7 +3948,7 @@ SELECT e.x.value('@timestamp', 'datetime2') AS at_utc,
          WHERE s.name = N'culprit_lock_escalation' AND t.target_name = N'ring_buffer') r
  CROSS APPLY r.d.nodes('RingBufferTarget/event') e(x);
 
--- Once it has caught what you need, stop and remove it: DROP EVENT SESSION culprit_lock_escalation ON SERVER;
+-- Once it has caught what you need, stop and remove it: DROP EVENT SESSION [culprit_lock_escalation] ON SERVER;
 verify: Compare new escalations on products and observed blocking under comparable workload before and after a justified change. No new events means none were recorded in that interval; an idle interval alone does not verify a fix.
 caveat: These totals do not establish a new increase or continuing blocking in the selected window. Capture dated events or compare counters wholly within that period before treating this as current pressure.
 caveat: SQL Server counts escalations over each index metadata entry’s lifetime, which can end without a server restart. Individual escalations are not dated."#,
@@ -3973,7 +3973,7 @@ fix: Start the event session below (culprit_lock_escalation) to learn which stat
 sql: -- SQL Server doesn't record which statement escalated: this session keeps the next ones with their statement.
 -- It catches them on every table, so another table's finding starts this same session: once is enough.
 IF NOT EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name = N'culprit_lock_escalation')
-    CREATE EVENT SESSION culprit_lock_escalation ON SERVER
+    CREATE EVENT SESSION [culprit_lock_escalation] ON SERVER
     ADD EVENT sqlserver.lock_escalation (
         SET collect_statement = 1
         ACTION (sqlserver.sql_text, sqlserver.client_app_name)
@@ -3981,7 +3981,7 @@ IF NOT EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name = N'culprit_lo
     ADD TARGET package0.ring_buffer
     WITH (STARTUP_STATE = ON);
 IF NOT EXISTS (SELECT 1 FROM sys.dm_xe_sessions WHERE name = N'culprit_lock_escalation')
-    ALTER EVENT SESSION culprit_lock_escalation ON SERVER STATE = START;
+    ALTER EVENT SESSION [culprit_lock_escalation] ON SERVER STATE = START;
 
 -- Then read what it caught
 SELECT e.x.value('@timestamp', 'datetime2') AS at_utc,
@@ -3995,7 +3995,7 @@ SELECT e.x.value('@timestamp', 'datetime2') AS at_utc,
          WHERE s.name = N'culprit_lock_escalation' AND t.target_name = N'ring_buffer') r
  CROSS APPLY r.d.nodes('RingBufferTarget/event') e(x);
 
--- Once it has caught what you need, stop and remove it: DROP EVENT SESSION culprit_lock_escalation ON SERVER;
+-- Once it has caught what you need, stop and remove it: DROP EVENT SESSION [culprit_lock_escalation] ON SERVER;
 verify: Compare new escalations on customers and observed blocking under comparable workload before and after a justified change. No new events means none were recorded in that interval; an idle interval alone does not verify a fix.
 caveat: These totals do not establish a new increase or continuing blocking in the selected window. Capture dated events or compare counters wholly within that period before treating this as current pressure.
 caveat: SQL Server counts escalations over each index metadata entry’s lifetime, which can end without a server restart. Individual escalations are not dated."#,

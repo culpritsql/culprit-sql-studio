@@ -1728,6 +1728,10 @@ class ArchitectureCeilingTests(unittest.TestCase):
             "use ureq::Agent as CustomAgent;\npub fn d() {}\n",
             "use ureq::config::Config;\npub fn e() {}\n",
             "use ureq::tls::TlsConfig;\npub fn f() {}\n",
+            "pub fn g() { let _ = ureq::agent(); }\n",
+            "pub fn h() { let _ = ureq::run(req); }\n",
+            "pub fn i() { let _ = ureq::Agent::new(cfg); }\n",
+            "use ureq::*;\npub fn j() {}\n",
         ):
             with self.subTest(caller_bad=bad):
                 caller.write_text(bad)
@@ -1735,10 +1739,20 @@ class ArchitectureCeilingTests(unittest.TestCase):
                     BOUNDARIES.verify_http_agent_boundary(self.root, BOUNDARIES.RustSources(self.root))
 
         caller.write_text("pub fn client() -> ureq::Agent { culprit_http::direct_agent(true, std::time::Duration::from_secs(5)) }\n")
+        renamed_manifest = self.write(
+            "crates/culprit-workspace/Cargo.toml",
+            '[package]\nname = "culprit-workspace"\n[dependencies]\nalt_http = { package = "ureq", version = "3" }\n',
+        )
+        with self.assertRaisesRegex(RuntimeError, r"renamed ureq dependency"):
+            BOUNDARIES.verify_http_agent_boundary(self.root, BOUNDARIES.RustSources(self.root))
+        renamed_manifest.unlink()
+
         for bad in (
             "pub fn a() { let _ = ureq::tls::TlsConfig::builder().disable_verification(true); }\n",
             "pub fn b() { let _ = builder.danger_accept_invalid_certs(true); }\n",
             "pub struct Custom(ServerCertVerifier);\n",
+            "pub fn c() { let _ = cfg.dangerous().with_custom_certificate_verifier(v); }\n",
+            "pub struct Bypass(DangerousClientConfigBuilder);\n",
         ):
             with self.subTest(http_bad=bad):
                 http_lib.write_text(bad)
@@ -1842,6 +1856,25 @@ class ArchitectureCeilingTests(unittest.TestCase):
                 """,
                 r"connection-bound MCP tool ToolId::Bypass must admit its route through start_agent_read",
             ),
+            (
+                "cloned ws outside RequestAudit::start",
+                "impl CulpritMcp { fn f(&self) { let ws = self.ws.clone(); let _ = ws; } }\n",
+                r"direct Workspace call \.ws\.clone\(\) bypasses MCP start_agent_read",
+            ),
+            (
+                "destructured connection without admission",
+                """
+                impl CulpritMcp {
+                    fn dispatch(&self) {
+                        match tool {
+                            Some(ToolId::Destructured) => { let Args { connection } = a; let _ = connection; }
+                            _ => {}
+                        }
+                    }
+                }
+                """,
+                r"connection-bound MCP tool ToolId::Destructured must admit its route through start_agent_read",
+            ),
         ):
             with self.subTest(case=label):
                 tools.write_text(bad)
@@ -1868,6 +1901,8 @@ class ArchitectureCeilingTests(unittest.TestCase):
             'import "../../views/styles";\n',
             'const view = import("../../views/Lazy");\n',
             'import { Overview } from "@/views/Overview";\n',
+            'import { Overview } from "../../views/Overview?raw";\n',
+            'import { Overview } from "@/views/Overview#section";\n',
         ):
             with self.subTest(snippet=snippet):
                 bad_component.write_text(snippet)
@@ -1899,7 +1934,9 @@ class ArchitectureCeilingTests(unittest.TestCase):
             "crates/culprit-workspace/src/window.rs",
             "pub struct WindowMinutes(u32);\n"
             "pub fn resolve_window() {}\n"
-            "pub fn parse_since_hours() {}\n",
+            "pub fn parse_since_hours() {}\n"
+            "pub fn validate_since_hours() {}\n"
+            "pub fn validate_wait_sample_seconds() {}\n",
         )
         self.write("crates/culprit-cli/Cargo.toml", '[package]\nname = "culprit-cli"\n')
         cli = self.write(
@@ -1925,6 +1962,16 @@ class ArchitectureCeilingTests(unittest.TestCase):
             (
                 "raw window arithmetic",
                 "pub fn f(window_days: u32) -> u32 { let _ = culprit_workspace::window::WindowMinutes::clamped_days(window_days.max(1)); 1 }\n",
+                r"front door performs raw window arithmetic",
+            ),
+            (
+                "raw seconds clamp",
+                "pub fn f(seconds: u32) -> u32 { let _ = culprit_workspace::window::validate_wait_sample_seconds; seconds.clamp(1, 60) }\n",
+                r"front door performs raw window arithmetic",
+            ),
+            (
+                "raw since_hours clamp",
+                "pub fn f(since_hours: f64) -> f64 { let _ = culprit_workspace::window::validate_since_hours; since_hours.clamp(1.0, 24.0) }\n",
                 r"front door performs raw window arithmetic",
             ),
             (
@@ -1990,6 +2037,17 @@ class ArchitectureCeilingTests(unittest.TestCase):
             "pub fn report(r: &mut Report) {\n"
             "    let Report { operational, snapshot } = r;\n"
             "    let OperationalReports { sections } = operational;\n"
+            "    let Summary { headline, .. } = snapshot;\n"
+            "    let _ = (headline, sections);\n"
+            "}\n"
+        )
+        with self.assertRaisesRegex(RuntimeError, r"disclosure destructuring cannot use '\.\.'"):
+            BOUNDARIES.verify_report_disclosure_exit(self.root, BOUNDARIES.RustSources(self.root))
+
+        projector.write_text(
+            "pub fn report(r: &mut Report) {\n"
+            "    let Report { operational, snapshot } = r;\n"
+            "    let OperationalReports { sections } = operational;\n"
             "    let _ = (snapshot, sections);\n"
             "}\n"
         )
@@ -2024,6 +2082,10 @@ class ArchitectureCeilingTests(unittest.TestCase):
             BOUNDARIES.verify_report_disclosure_exit(self.root, BOUNDARIES.RustSources(self.root))
 
         mcp.write_text("pub fn leak(r: &ResolvedReport) { let _ = serde_json::to_value(r.wire()); }\n")
+        with self.assertRaisesRegex(RuntimeError, r"serializing ResolvedReport::wire\(\) directly bypasses report disclosure"):
+            BOUNDARIES.verify_report_disclosure_exit(self.root, BOUNDARIES.RustSources(self.root))
+
+        mcp.write_text("pub fn leak(r: &ResolvedReport) { let _ = serde_json::json!({ \"report\": r.wire() }); }\n")
         with self.assertRaisesRegex(RuntimeError, r"serializing ResolvedReport::wire\(\) directly bypasses report disclosure"):
             BOUNDARIES.verify_report_disclosure_exit(self.root, BOUNDARIES.RustSources(self.root))
 
@@ -2088,6 +2150,8 @@ class ArchitectureCeilingTests(unittest.TestCase):
             "static SELECTED_LOCALE: RwLock<String> = RwLock::new(String::new());\n",
             "static mut CURRENT_LANGUAGE: &str = \"en\";\n",
             "static CURRENT_CATALOG: OnceLock<String> = OnceLock::new();\n",
+            "static ACTIVE_LOCALE: Lazy<String> = Lazy::new(String::new);\n",
+            "lazy_static! { static ref SELECTED_LANGUAGE: String = String::new(); }\n",
         ):
             with self.subTest(bad=bad):
                 other.write_text(bad)

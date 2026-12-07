@@ -48,10 +48,25 @@ pub fn dashboard_in(
     engine: crate::EngineAccess,
     plans: crate::CheckPlans<'_>,
 ) -> crate::Result<Dashboard> {
+    dashboard_with_policies(report, engine, plans, crate::engines::builtin_analysis_policies())
+}
+
+pub fn dashboard_with_policies(
+    report: &Report,
+    engine: crate::EngineAccess,
+    plans: crate::CheckPlans<'_>,
+    policies: &crate::AnalysisPolicies,
+) -> crate::Result<Dashboard> {
     let advice = crate::analysis::advisor::index_advice_in(report, engine, plans)?;
-    Ok(dashboard_with(report, engine.resolved(), engine.profile(), &advice, Some((engine, plans)), |ability| {
-        engine.refused(ability)
-    }))
+    Ok(dashboard_with(
+        report,
+        engine.resolved(),
+        engine.profile(),
+        &advice,
+        Some((engine, plans)),
+        policies,
+        |ability| engine.refused(ability),
+    ))
 }
 
 fn dashboard_with(
@@ -60,6 +75,7 @@ fn dashboard_with(
     profile: &Profile,
     advice: &crate::IndexAdvice,
     admitted: Option<(crate::EngineAccess, crate::CheckPlans<'_>)>,
+    policies: &crate::AnalysisPolicies,
     refusal: impl Fn(crate::Ability) -> crate::Error,
 ) -> Dashboard {
     let s = &report.snapshot;
@@ -73,9 +89,9 @@ fn dashboard_with(
         health_tile,
         deadlocks::deadlocks(report, profile, &refusal),
         indexes_tile(report, advice),
-        plans_tile(s, owner, profile, admitted),
+        plans_tile(s, owner, profile, admitted, policies),
         signal_tiles::storage(report, profile),
-        signal_tiles::connections(report, owner, profile),
+        signal_tiles::connections(report, owner, profile, policies),
         replication_tile,
         signal_tiles::failures(report, profile),
         signal_tiles::statistics(report, profile, admitted.map(|(_, plans)| plans)),
@@ -260,6 +276,7 @@ fn plans_tile(
     owner: crate::ResolvedEngine,
     profile: &Profile,
     admitted: Option<(crate::EngineAccess, crate::CheckPlans<'_>)>,
+    policies: &crate::AnalysisPolicies,
 ) -> Tile {
     let Some(w) = &s.workload else {
         return map_tile(portable::no_workload(TileKeyOutput::Plans, t!("view.dashboard.no_workload.plans")));
@@ -272,7 +289,8 @@ fn plans_tile(
         .into_iter()
         .filter(|(q, _)| !crate::analysis::query_is_history(s, q))
         .map(|(q, input)| {
-            let reading = crate::analysis::query_plan_insights_in(s, q, input, access);
+            let reading =
+                crate::analysis::plan_advice::query_plan_insights_with_policies(s, q, input, access, policies);
             portable_plans::QueryPlanInsightsInput {
                 query_id: &q.id,
                 total_time_ms: q.total_time_ms,
@@ -289,7 +307,7 @@ fn plans_tile(
         .into_iter()
         .find_map(|c| missing_reason(s, c))
         .map(|m| m.reason.to_string());
-    let owner_short_rule_labels = crate::engines::builtin_analysis_policies().short_plan_rule_labels_for(owner);
+    let owner_short_rule_labels = policies.short_plan_rule_labels_for(owner);
     map_tile(portable_plans::plans(portable_plans::PlansTileInput {
         has_workload: true,
         total_captured,

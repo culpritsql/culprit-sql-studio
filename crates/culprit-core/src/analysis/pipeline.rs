@@ -222,6 +222,7 @@ pub struct Pipeline {
     checks: Vec<RegisteredCheck>,
     refine: Vec<Arc<dyn Refine>>,
     extensions: Vec<crate::AnalysisExtension>,
+    policies: Option<Arc<crate::AnalysisPolicies>>,
 }
 
 impl Pipeline {
@@ -232,6 +233,20 @@ impl Pipeline {
             checks: crate::analysis::all(),
             refine: crate::analysis::refine::rules(),
             extensions: Vec::new(),
+            policies: None,
+        }
+    }
+
+    /// Supply a custom open policy registry for this pipeline run without mutating global built-in policies.
+    pub fn with_policies(mut self, policies: Arc<crate::AnalysisPolicies>) -> Self {
+        self.policies = Some(policies);
+        self
+    }
+
+    fn policies(&self) -> &crate::AnalysisPolicies {
+        match self.policies.as_deref() {
+            Some(policies) => policies,
+            None => crate::engines::builtin_analysis_policies(),
         }
     }
 
@@ -357,7 +372,8 @@ impl Pipeline {
         let provenance = Some(provenance);
         let mut operational = operational_reports::explain(&mut snapshot, engine);
         let jobs_report = jobs::explain(&mut snapshot, engine, roster)?;
-        let source = crate::ResolvedSnapshot::open(&snapshot, roster, engine.resolved())?;
+        let source =
+            crate::ResolvedSnapshot::open(&snapshot, roster, engine.resolved())?.with_policies(self.policies());
         // A prepare step may correct evidence, but it cannot transfer supplied evidence to a different acquisition.
         if supplied != &Contributions::default()
             && (snapshot.id != evidence.input.id
@@ -424,7 +440,12 @@ impl Pipeline {
         finalize_and_rank_findings(&mut findings, |f| &mut f.base, |f| &f.base);
         crate::analysis::pressure::grade_findings(&mut snapshot, &findings);
         let summary = crate::analysis::summary::summarize_in(&snapshot, &findings, engine);
-        crate::analysis::plan_advice::annotate_admitted_plans(&mut snapshot, engine, engines.plans())?;
+        crate::analysis::plan_advice::annotate_admitted_plans_with_policies(
+            &mut snapshot,
+            engine,
+            engines.plans(),
+            self.policies(),
+        )?;
         finalize_check_assessments(&mut assessments, &findings, |f| &f.base);
         // Callback output has already been checked. Validate the derived operational projection independently.
         roster.admit_value(&operational)?;

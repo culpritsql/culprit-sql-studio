@@ -289,7 +289,11 @@ pub fn export_plan_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
 
 fn share_title(title: &str, policy: PlanPolicy, redact: bool) -> Cow<'_, str> {
     if redact {
-        Cow::Owned(culprit_model::sql::redact_prose_for_grammar(title, policy.grammar()))
+        Cow::Owned(culprit_model::sql::redact_prose_for_grammar(
+            title,
+            policy.grammar(),
+            culprit_model::sql::ProseSource::User,
+        ))
     } else {
         Cow::Borrowed(title)
     }

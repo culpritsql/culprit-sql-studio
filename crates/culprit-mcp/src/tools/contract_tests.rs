@@ -1925,3 +1925,23 @@ async fn list_connections_stops_publishing_a_row_revoked_after_summary_lookup() 
     let after = server.handle("contract", "list_connections", Default::default()).await;
     assert_eq!(body(&after), json!({"connections": []}));
 }
+
+#[tokio::test]
+async fn live_waits_rejects_out_of_range_seconds_without_clamping_or_opening_provider() {
+    let host = Host::new();
+    let server = host.standard_server_with_warehouse();
+    add_shop(&server);
+    for access in [AgentAccess::Stats, AgentAccess::Off] {
+        server.ws.set_agent_access("shop", access).unwrap();
+        for connection in ["shop", "absent"] {
+            for seconds in [0u32, 31, 60, u32::MAX] {
+                assert_private_refusal(
+                    &server,
+                    "waits",
+                    json!({"connection": connection, "now": true, "seconds": seconds}),
+                )
+                .await;
+            }
+        }
+    }
+}
