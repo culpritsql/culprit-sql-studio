@@ -7,6 +7,9 @@ use crate::dialect::{
 };
 use crate::dialect::{DashCommentRule, DollarQuote, GrammarProfile, HashLineComment, LineCommentKind};
 
+/// Maximum 1-based `$N` positional parameter index preserved verbatim in redact mode; larger values are treated as numbers.
+const MAX_DOLLAR_PARAM_INDEX: u32 = 65_535;
+
 #[derive(Clone, Copy)]
 pub struct ScanOptions<'grammar> {
     grammar: &'grammar GrammarProfile,
@@ -328,16 +331,44 @@ pub fn scan_spanned<'a>(
                 continue;
             }
             if !options.placeholders {
-                let mut end = i + 1;
-                while end < bytes.len() && bytes[end].is_ascii_digit() {
-                    end += 1;
+                let mut digit_end = i + 1;
+                while digit_end < bytes.len() && bytes[digit_end].is_ascii_digit() {
+                    digit_end += 1;
                 }
-                let is_money = end > i + 1
-                    && bytes.get(end) == Some(&b'.')
-                    && bytes.get(end + 1).is_some_and(|n| n.is_ascii_digit());
-                if !is_money {
+                if digit_end > i + 1 {
+                    let digits = &text[i + 1..digit_end];
+                    let is_decimal_money =
+                        bytes.get(digit_end) == Some(&b'.') && bytes.get(digit_end + 1).is_some_and(u8::is_ascii_digit);
+                    let is_comma_grouped_money = bytes.get(digit_end) == Some(&b',')
+                        && bytes
+                            .get(digit_end + 1..digit_end + 4)
+                            .is_some_and(|tri| tri.iter().all(u8::is_ascii_digit))
+                        && !bytes.get(digit_end + 4).is_some_and(u8::is_ascii_digit);
+                    let is_valid_param = !digits.starts_with('0')
+                        && digits.parse::<u32>().is_ok_and(|n| (1..=MAX_DOLLAR_PARAM_INDEX).contains(&n));
                     prev_word_is_e = false;
-                    if !visit(i, end, RawSpan::Marker(&text[i..end])) {
+                    if is_valid_param && !is_decimal_money && !is_comma_grouped_money {
+                        if !visit(i, digit_end, RawSpan::Marker(&text[i..digit_end])) {
+                            return;
+                        }
+                        i = digit_end;
+                        continue;
+                    }
+                    let mut end = digit_end;
+                    if is_comma_grouped_money {
+                        while bytes.get(end) == Some(&b',')
+                            && bytes.get(end + 1..end + 4).is_some_and(|tri| tri.iter().all(u8::is_ascii_digit))
+                            && !bytes.get(end + 4).is_some_and(u8::is_ascii_digit)
+                        {
+                            end += 4;
+                        }
+                        if bytes.get(end) == Some(&b'.') && bytes.get(end + 1).is_some_and(u8::is_ascii_digit) {
+                            end = number_end_bytes(bytes, end);
+                        }
+                    } else {
+                        end = number_end_bytes(bytes, i + 1);
+                    }
+                    if !visit(i, end, RawSpan::Number(&text[i..end])) {
                         return;
                     }
                     i = end;
