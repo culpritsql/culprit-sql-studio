@@ -171,4 +171,82 @@ mod tests {
         drop(replacement);
         assert!(own_file(&path).is_ok());
     }
+
+    #[cfg(unix)]
+    fn make_fifo(path: &Path) {
+        use std::os::unix::ffi::OsStrExt;
+        let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0, "mkfifo: {}", io::Error::last_os_error());
+    }
+
+    #[cfg(unix)]
+    fn call_nonblocking<T: Send + 'static>(fifo: &Path, f: impl FnOnce() -> T + Send + 'static) -> T {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            let _ = tx.send(f());
+        });
+        match rx.recv_timeout(std::time::Duration::from_secs(2)) {
+            Ok(val) => {
+                let _ = handle.join();
+                val
+            }
+            Err(_) => {
+                let _ = OpenOptions::new().read(true).write(true).open(fifo);
+                let _ = handle.join();
+                panic!("operation blocked on FIFO {}", fifo.display());
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn durable_fs_refuses_symlinks_fifos_and_permissive_locks_and_uses_unique_temp_on_replace() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("state.json");
+        fs::write(&target, b"old").unwrap();
+
+        // Pre-planted symlink at predictable `.state.json.new` must not break replace_file or be followed.
+        let victim = dir.path().join("victim.txt");
+        fs::write(&victim, b"CANARY_VICTIM").unwrap();
+        let predictable = dir.path().join(".state.json.new");
+        symlink(&victim, &predictable).unwrap();
+        replace_file(&target, b"new-content").unwrap().sync_parent().unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"new-content");
+        assert_eq!(fs::read(&victim).unwrap(), b"CANARY_VICTIM", "replace_file must never touch symlink target");
+        assert!(fs::symlink_metadata(&predictable).unwrap().file_type().is_symlink());
+        assert_eq!(fs::metadata(&target).unwrap().permissions().mode() & 0o777, 0o600);
+
+        // regular_file refuses symlinks and FIFOs without blocking.
+        let link = dir.path().join("state.link");
+        symlink(&target, &link).unwrap();
+        assert!(regular_file(&link).is_err(), "regular_file must refuse symlink");
+
+        let fifo = dir.path().join("state.fifo");
+        make_fifo(&fifo);
+        let fifo_clone = fifo.clone();
+        assert!(
+            call_nonblocking(&fifo, move || regular_file(&fifo_clone)).is_err(),
+            "regular_file must refuse FIFO without blocking"
+        );
+
+        // own_file refuses symlinks, FIFOs, and group/world-readable lock files.
+        let lock_link = dir.path().join("lock.link");
+        let lock_real = dir.path().join("lock.real");
+        create_file(&lock_real).unwrap();
+        symlink(&lock_real, &lock_link).unwrap();
+        assert!(own_file(&lock_link).is_err(), "own_file must refuse symlink");
+
+        let fifo_lock = fifo.clone();
+        assert!(
+            call_nonblocking(&fifo, move || own_file(&fifo_lock)).is_err(),
+            "own_file must refuse FIFO without blocking"
+        );
+
+        let permissive_lock = dir.path().join("permissive.lock");
+        fs::write(&permissive_lock, b"").unwrap();
+        fs::set_permissions(&permissive_lock, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(own_file(&permissive_lock).is_err(), "own_file must refuse 0o644 lock file");
+    }
 }

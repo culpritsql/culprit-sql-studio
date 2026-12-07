@@ -210,3 +210,99 @@ fn azure_profile_provider_declares_capabilities_and_validates_schema() {
     let with_extra = BTreeMap::from([("bad".into(), unknown_field)]);
     assert!(ConfiguredCredentials::with_providers(&with_extra, &registry).is_err());
 }
+
+#[cfg(unix)]
+#[test]
+fn azure_credential_from_file_and_read_assertion_harden_symlinks_fifos_and_permissions_without_leaking_canaries() {
+    use std::os::unix::{
+        ffi::OsStrExt,
+        fs::{PermissionsExt, symlink},
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let assert_no_canary = |err: &culprit_model::Error, canaries: &[&str], label: &str| {
+        assert_eq!(err.code, ErrorCode::InvalidInput, "{label}");
+        let display = format!("{err}");
+        let debug = format!("{err:?}");
+        let json = serde_json::to_string(err).unwrap();
+        for canary in canaries {
+            assert!(!display.contains(canary), "{label}: Display leaked {canary}: {display}");
+            assert!(!debug.contains(canary), "{label}: Debug leaked {canary}: {debug}");
+            assert!(!json.contains(canary), "{label}: JSON leaked {canary}: {json}");
+        }
+    };
+
+    // Valid non-secret ManagedIdentity at 0o600 and 0o644 stays accepted.
+    let valid_path = dir.path().join("CANARY_AZURE_VALID.json");
+    let valid_json = r#"{"kind":"managed-identity","client_id":null}"#;
+    std::fs::write(&valid_path, valid_json).unwrap();
+    std::fs::set_permissions(&valid_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(AzureCredential::from_file(&valid_path).is_ok(), "0o600 must succeed");
+    std::fs::set_permissions(&valid_path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(AzureCredential::from_file(&valid_path).is_ok(), "non-secret 0o644 must stay accepted");
+
+    // Group-writable (0o664) and world-writable (0o666) must be refused with zero path/content leak.
+    for (mode, label) in [(0o664, "group-writable-0o664"), (0o666, "world-writable-0o666")] {
+        let writable = dir.path().join(format!("CANARY_WRITABLE_{mode:o}.json"));
+        std::fs::write(&writable, valid_json).unwrap();
+        std::fs::set_permissions(&writable, std::fs::Permissions::from_mode(mode)).unwrap();
+        let err = AzureCredential::from_file(&writable).err().unwrap_or_else(|| panic!("{label} must be refused"));
+        assert_no_canary(&err, &["CANARY_WRITABLE", "managed-identity"], label);
+    }
+
+    // Symlink to valid config file must be refused with zero path/content leak.
+    let link = dir.path().join("CANARY_AZURE_LINK.json");
+    symlink(&valid_path, &link).unwrap();
+    let link_err = AzureCredential::from_file(&link).err().expect("symlink must be refused");
+    assert_no_canary(&link_err, &["CANARY_AZURE_LINK", "CANARY_AZURE_VALID", "managed-identity"], "symlink");
+
+    // FIFO must be refused without blocking and with zero path leak.
+    let fifo = dir.path().join("CANARY_AZURE_FIFO.json");
+    let c_path = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+    let fifo_clone = fifo.clone();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let handle = std::thread::spawn(move || {
+        let _ = tx.send(AzureCredential::from_file(&fifo_clone));
+    });
+    let fifo_err = match rx.recv_timeout(Duration::from_secs(2)) {
+        Ok(res) => {
+            let _ = handle.join();
+            res.err().expect("FIFO must be refused")
+        }
+        Err(_) => {
+            let _ = std::fs::OpenOptions::new().read(true).write(true).open(&fifo);
+            let _ = handle.join();
+            panic!("AzureCredential::from_file blocked on FIFO");
+        }
+    };
+    assert_no_canary(&fifo_err, &["CANARY_AZURE_FIFO"], "fifo");
+
+    // read_assertion: allows symlink rotation (Kubernetes projected tokens) and refuses FIFO without blocking.
+    let token_real = dir.path().join("token-real");
+    std::fs::write(&token_real, "projected-k8s-assertion").unwrap();
+    let token_link = dir.path().join("token-link");
+    symlink(&token_real, &token_link).unwrap();
+    assert_eq!(endpoint::read_assertion(&token_link).unwrap().expose_secret(), "projected-k8s-assertion");
+
+    let token_fifo = dir.path().join("token.fifo");
+    let c_fifo = std::ffi::CString::new(token_fifo.as_os_str().as_bytes()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) }, 0);
+    let token_fifo_clone = token_fifo.clone();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let handle = std::thread::spawn(move || {
+        let _ = tx.send(endpoint::read_assertion(&token_fifo_clone));
+    });
+    let assert_fifo = match rx.recv_timeout(Duration::from_secs(2)) {
+        Ok(res) => {
+            let _ = handle.join();
+            res
+        }
+        Err(_) => {
+            let _ = std::fs::OpenOptions::new().read(true).write(true).open(&token_fifo);
+            let _ = handle.join();
+            panic!("read_assertion blocked on FIFO");
+        }
+    };
+    assert_eq!(assert_fifo.err().expect("FIFO assertion must fail").code, ErrorCode::AuthFailed);
+}

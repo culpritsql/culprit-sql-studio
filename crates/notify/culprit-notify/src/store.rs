@@ -364,3 +364,24 @@ impl DeduplicationState {
         Ok(buffer.bytes)
     }
 }
+
+#[cfg(all(test, unix))]
+mod hardening_tests {
+    use super::DurableFileDeduplicationStore;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    #[test]
+    fn durable_dedup_store_open_refuses_symlinked_or_permissive_lock_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("lock-victim");
+        std::fs::write(&target, b"victim").unwrap();
+        let lock = dir.path().join("notify-dedup.lock");
+        symlink(&target, &lock).unwrap();
+        assert!(DurableFileDeduplicationStore::open(dir.path()).is_err(), "symlinked lock must be refused");
+        std::fs::remove_file(&lock).unwrap();
+
+        std::fs::write(&lock, b"").unwrap();
+        std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(DurableFileDeduplicationStore::open(dir.path()).is_err(), "0o644 lock must be refused");
+    }
+}

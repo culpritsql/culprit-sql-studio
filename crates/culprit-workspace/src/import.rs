@@ -2083,6 +2083,43 @@ mod tests {
         assert_eq!(dg_parsed.skipped[0].reason, ImportSkipReason::EntraHostNotAllowed);
         assert!(!serde_json::to_string(&dg_parsed.skipped).unwrap().contains("CANARY_DG_ONPREM"));
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn import_read_limited_refuses_symlinks_and_fifos_without_blocking() {
+        use std::os::unix::{ffi::OsStrExt, fs::symlink};
+
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("settings.json");
+        std::fs::write(&real, ADS).unwrap();
+        let link = dir.path().join("settings-link.json");
+        symlink(&real, &link).unwrap();
+        assert!(
+            read_file(ImportSource::Ads, &link, crate::fixture_admission::fixture_roster()).is_err(),
+            "import read_limited must refuse symlinked settings file"
+        );
+
+        let fifo = dir.path().join("settings.fifo");
+        let c_path = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+        let fifo_clone = fifo.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            let _ = tx.send(read_file(ImportSource::Ads, &fifo_clone, crate::fixture_admission::fixture_roster()));
+        });
+        let outcome = match rx.recv_timeout(std::time::Duration::from_secs(2)) {
+            Ok(res) => {
+                let _ = handle.join();
+                res
+            }
+            Err(_) => {
+                let _ = std::fs::OpenOptions::new().read(true).write(true).open(&fifo);
+                let _ = handle.join();
+                panic!("import::read_file blocked on FIFO");
+            }
+        };
+        assert!(outcome.is_err(), "import read_limited must refuse FIFO");
+    }
 }
 
 #[cfg(test)]

@@ -25,3 +25,6 @@ zeroize.workspace = true
 culprit-portable-roster = { path = "../../culprit-portable-roster", default-features = false }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

@@ -53,6 +53,50 @@ mod tests {
         assert_eq!(std::fs::metadata(root.join("reports")).unwrap().permissions().mode() & 0o777, 0o700);
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    #[test]
+    fn tighten_never_follows_symlinks_and_lock_and_open_private_refuse_symlinks_and_permissive_files() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().unwrap();
+        let victim_dir = dir.path().join("victim-dir");
+        std::fs::create_dir(&victim_dir).unwrap();
+        std::fs::set_permissions(&victim_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let dir_link = dir.path().join("reports-link");
+        symlink(&victim_dir, &dir_link).unwrap();
+
+        super::tighten(&dir_link);
+        assert_eq!(
+            std::fs::metadata(&victim_dir).unwrap().permissions().mode() & 0o777,
+            0o755,
+            "tighten must NEVER chmod through a symlinked directory"
+        );
+
+        // open_private_regular must refuse a symlinked parent directory even if target is 0o700.
+        let real_parent = dir.path().join("real-parent");
+        super::create_dir(&real_parent).unwrap();
+        let secret = real_parent.join("secret.key");
+        super::write_atomic(&secret, b"01234567890123456789012345678901").unwrap();
+        let parent_link = dir.path().join("parent-link");
+        symlink(&real_parent, &parent_link).unwrap();
+        assert!(
+            super::open_private_regular(&parent_link.join("secret.key")).is_err(),
+            "open_private_regular must refuse symlinked parent directory"
+        );
+
+        // lock must refuse a symlinked .lock file and a 0o644 .lock file.
+        let base = real_parent.join("store");
+        let lock_file = real_parent.join("store.lock");
+        let lock_victim = dir.path().join("lock-victim");
+        std::fs::write(&lock_victim, b"CANARY_LOCK_VICTIM").unwrap();
+        symlink(&lock_victim, &lock_file).unwrap();
+        assert!(super::lock(&base).is_err(), "lock must refuse symlinked .lock file");
+        std::fs::remove_file(&lock_file).unwrap();
+
+        std::fs::write(&lock_file, b"").unwrap();
+        std::fs::set_permissions(&lock_file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(super::lock(&base).is_err(), "lock must refuse group/world-readable 0o644 .lock file");
+    }
 }
 
 /// Write through a unique, exclusively created sibling. Concurrent writers cannot truncate a published inode.

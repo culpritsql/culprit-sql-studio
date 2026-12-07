@@ -1535,6 +1535,70 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(&dist);
     }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn serve_static_refuses_symlinks_escaping_root_and_fifos_and_oversized_assets() {
+        use std::os::unix::{ffi::OsStrExt, fs::symlink};
+
+        let base = std::env::temp_dir().join(format!("culprit-archive-web-hardening-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let dist = base.join("dist");
+        std::fs::create_dir_all(&dist).unwrap();
+        let outside = base.join("outside-secret.txt");
+        std::fs::write(&outside, "CANARY_ARCHIVE_WEB_OUTSIDE_SECRET").unwrap();
+        std::fs::write(dist.join("index.html"), "<!doctype html><html><body>ok</body></html>").unwrap();
+
+        // Symlink inside ui_dist pointing outside root.
+        let escape_link = dist.join("escape.js");
+        symlink(&outside, &escape_link).unwrap();
+
+        // FIFO inside ui_dist.
+        let fifo = dist.join("hang.js");
+        let c_fifo = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) }, 0);
+
+        // Oversized asset (> 16 MiB).
+        let huge = dist.join("huge.js");
+        std::fs::write(&huge, vec![b'a'; 16 * 1024 * 1024 + 64]).unwrap();
+
+        let ui_app = test_app(ArchiveWebOptions { ui_dist: Some(dist.clone()), ..test_options() });
+
+        let escape_resp = get(&ui_app, LOOPBACK, "/escape.js", Some("localhost:8080"), None).await;
+        assert_ne!(escape_resp.status, 200, "symlink escaping ui_dist must not return 200");
+        assert!(
+            !String::from_utf8_lossy(&escape_resp.body).contains("CANARY_ARCHIVE_WEB_OUTSIDE_SECRET"),
+            "symlink escape leaked outside file"
+        );
+
+        let huge_resp = get(&ui_app, LOOPBACK, "/huge.js", Some("localhost:8080"), None).await;
+        assert_ne!(huge_resp.status, 200, "oversized static asset must be refused");
+
+        // FIFO must not block serve_static.
+        let dist_for_thread = dist.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            let app = test_app(ArchiveWebOptions { ui_dist: Some(dist_for_thread), ..test_options() });
+            let resp = rt.block_on(get(&app, LOOPBACK, "/hang.js", Some("localhost:8080"), None));
+            let _ = tx.send(resp.status);
+        });
+        let fifo_status = match rx.recv_timeout(std::time::Duration::from_secs(2)) {
+            Ok(status) => {
+                let _ = handle.join();
+                status
+            }
+            Err(_) => {
+                let _ = std::fs::OpenOptions::new().read(true).write(true).open(&fifo);
+                let _ = handle.join();
+                let _ = std::fs::remove_dir_all(&base);
+                panic!("serve_static blocked on FIFO");
+            }
+        };
+        assert_ne!(fifo_status, 200, "FIFO asset must not return 200");
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
 
 #[cfg(test)]

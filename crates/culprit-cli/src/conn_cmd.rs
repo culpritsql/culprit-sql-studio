@@ -825,4 +825,24 @@ mod tests {
             "argv-password warning must not print before draft validation succeeds"
         );
     }
+
+    #[test]
+    fn password_stdin_enforces_byte_cap_without_echoing_input() {
+        let home = crate::test_home::home("conn-cmd-stdin-cap");
+        let ws = super::Workspace::open_in(&home.0, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
+        let mut new = super::NewConnection {
+            name: "pg-cap".into(),
+            input: "postgres://reader@db.invalid:5432/shop".into(),
+            ..Default::default()
+        };
+        let mut oversized = "CANARY_OVERLONG_PW_".to_string();
+        oversized.push_str(&"x".repeat(65 * 1024));
+        let err = super::read_password_stdin_if_requested(&ws, &mut new, true, oversized.as_bytes())
+            .err()
+            .expect("overlong stdin password must be refused");
+        assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput);
+        let json = serde_json::to_string(&err).unwrap();
+        assert!(!json.contains("CANARY_OVERLONG_PW_"), "error leaked stdin password: {json}");
+        assert!(new.password.is_none());
+    }
 }

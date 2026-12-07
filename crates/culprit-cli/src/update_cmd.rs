@@ -640,4 +640,34 @@ mod tests {
             }
         }
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn replace_file_ignores_preplanted_new_symlink_and_sets_mode_via_descriptor() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("culprit");
+        std::fs::write(&target, b"old binary").unwrap();
+        let victim = dir.path().join("victim");
+        std::fs::write(&victim, b"CANARY_UPDATE_VICTIM").unwrap();
+        std::fs::set_permissions(&victim, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+        let preplanted = dir.path().join("culprit.new");
+        symlink(&victim, &preplanted).unwrap();
+
+        replace_file(&target, b"new binary").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"new binary");
+        assert_eq!(std::fs::metadata(&target).unwrap().permissions().mode() & 0o777, 0o755);
+        assert_eq!(
+            std::fs::read(&victim).unwrap(),
+            b"CANARY_UPDATE_VICTIM",
+            "update_cmd::replace_file must never overwrite a pre-planted .new symlink target"
+        );
+        assert_eq!(
+            std::fs::metadata(&victim).unwrap().permissions().mode() & 0o777,
+            0o600,
+            "update_cmd::replace_file must never chmod a pre-planted .new symlink target"
+        );
+    }
 }

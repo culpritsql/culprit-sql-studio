@@ -598,4 +598,41 @@ mod failure_tests {
         assert!(serialized.contains("sslcert"), "{serialized}");
         assert!(!serialized.contains("CANARY_CH_CERT"), "{serialized}");
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn load_ca_certificates_refuses_fifo_without_blocking_and_caps_size() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let dir = std::env::temp_dir().join(format!("culprit-ch-ca-hardening-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let fifo = dir.join("ca.fifo");
+        let c_path = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+        let fifo_clone = fifo.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            let _ = tx.send(load_ca_certificates(&fifo_clone));
+        });
+        let outcome = match rx.recv_timeout(std::time::Duration::from_secs(2)) {
+            Ok(res) => {
+                let _ = handle.join();
+                res
+            }
+            Err(_) => {
+                let _ = std::fs::OpenOptions::new().read(true).write(true).open(&fifo);
+                let _ = handle.join();
+                let _ = std::fs::remove_dir_all(&dir);
+                panic!("load_ca_certificates blocked on FIFO");
+            }
+        };
+        assert!(outcome.is_err(), "load_ca_certificates must refuse FIFO");
+
+        let huge = dir.join("huge-ca.pem");
+        std::fs::write(&huge, vec![b'A'; 4 * 1024 * 1024 + 64]).unwrap();
+        assert!(load_ca_certificates(&huge).is_err(), "load_ca_certificates must refuse oversized PEM");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

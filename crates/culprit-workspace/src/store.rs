@@ -1252,4 +1252,102 @@ mod generation_tests {
         assert_eq!(generations::RECONCILE_ENTRIES.get(), before);
         assert!(!state.exists());
     }
+
+    #[cfg(unix)]
+    fn make_fifo(path: &Path) {
+        use std::os::unix::ffi::OsStrExt;
+        let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0, "mkfifo: {}", std::io::Error::last_os_error());
+    }
+
+    #[cfg(unix)]
+    fn call_nonblocking<T>(fifo: &Path, f: impl FnOnce() -> T) -> T {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        let done = Arc::new(AtomicBool::new(false));
+        let timed_out = Arc::new(AtomicBool::new(false));
+        let (done_bg, timed_out_bg, fifo_bg) = (done.clone(), timed_out.clone(), fifo.to_path_buf());
+        let watchdog = std::thread::spawn(move || {
+            for _ in 0..40 {
+                if done_bg.load(Ordering::Acquire) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            if !done_bg.load(Ordering::Acquire) {
+                timed_out_bg.store(true, Ordering::Release);
+                let _ = fs::OpenOptions::new().read(true).write(true).open(&fifo_bg);
+            }
+        });
+        let val = f();
+        done.store(true, Ordering::Release);
+        let _ = watchdog.join();
+        assert!(!timed_out.load(Ordering::Acquire), "store read blocked on FIFO {}", fifo.display());
+        val
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn generations_and_connections_refuse_symlinks_fifos_and_oversized_files_without_touching_them() {
+        use std::os::unix::fs::symlink;
+
+        // 1. generations.json replaced with a symlink -> typed Err, no grant honoured, symlink and target untouched.
+        let (_home, ws) = workspace();
+        let orders = ws.agent_read("orders").unwrap();
+        let state = state_file(&ws);
+        let victim = ws.paths.config.join("victim-gen.txt");
+        fs::write(&victim, b"CANARY_GEN_VICTIM").unwrap();
+        fs::remove_file(&state).unwrap();
+        symlink(&victim, &state).unwrap();
+        assert!(ws.store.list().is_err(), "symlinked generations.json must return Err");
+        assert!(orders.current_grant().is_err(), "symlinked generations.json must not honour any grant");
+        assert!(fs::symlink_metadata(&state).unwrap().file_type().is_symlink(), "symlink must stay untouched");
+        assert_eq!(fs::read(&victim).unwrap(), b"CANARY_GEN_VICTIM", "symlink target must stay untouched");
+
+        // 2. generations.json replaced with a FIFO -> typed Err without blocking, FIFO untouched.
+        let (_home2, ws2) = workspace();
+        let orders2 = ws2.agent_read("orders").unwrap();
+        let state2 = state_file(&ws2);
+        fs::remove_file(&state2).unwrap();
+        make_fifo(&state2);
+        let store2 = Store::new(ws2.paths());
+        assert!(
+            call_nonblocking(&state2, move || store2.list()).is_err(),
+            "FIFO generations.json must return Err without blocking"
+        );
+        assert!(
+            call_nonblocking(&state2, move || orders2.current_grant()).is_err(),
+            "FIFO generations.json must not honour any grant"
+        );
+        assert!(!fs::symlink_metadata(&state2).unwrap().file_type().is_file(), "FIFO must remain untouched");
+
+        // 3. Oversized generations.json (> 4 MiB) -> typed Err, no grant honoured, file untouched.
+        let (_home3, ws3) = workspace();
+        let orders3 = ws3.agent_read("orders").unwrap();
+        let state3 = state_file(&ws3);
+        let big = vec![b' '; 4 * 1024 * 1024 + 16];
+        fs::write(&state3, &big).unwrap();
+        assert!(ws3.store.list().is_err(), "oversized generations.json must return Err");
+        assert!(orders3.current_grant().is_err(), "oversized generations.json must not honour any grant");
+        assert_eq!(fs::metadata(&state3).unwrap().len(), big.len() as u64, "oversized file must remain untouched");
+
+        // 4. Live symlink and FIFO at connections.toml -> refused without following or blocking.
+        let dir = tempfile::tempdir().unwrap();
+        let real_conn = dir.path().join("real.toml");
+        fs::write(&real_conn, "").unwrap();
+        let conn_link = dir.path().join("connections.toml");
+        symlink(&real_conn, &conn_link).unwrap();
+        let store_link = Store { file: conn_link };
+        assert!(store_link.list().is_err(), "live symlink at connections.toml must be refused");
+
+        let fifo_conn = dir.path().join("connections-fifo.toml");
+        make_fifo(&fifo_conn);
+        let store_fifo = Store { file: fifo_conn.clone() };
+        assert!(
+            call_nonblocking(&fifo_conn, move || store_fifo.list()).is_err(),
+            "FIFO at connections.toml must be refused without blocking"
+        );
+    }
 }
