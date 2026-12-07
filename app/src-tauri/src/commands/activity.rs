@@ -105,6 +105,8 @@ pub(crate) async fn deadlocks(
     since_hours: f64,
     asked_for: Option<bool>,
 ) -> DesktopResult<culprit_core::DeadlockReport> {
+    let since_hours =
+        culprit_workspace::window::validate_since_hours(since_hours).map_err(DesktopError::for_call(asked_for))?;
     lang.current().run_async(ws.deadlocks(&name, since_hours)).await.map_err(DesktopError::for_call(asked_for))
 }
 /// Deadlocks in pasted or dropped text: SQL Server .xdl XML, InnoDB status, Postgres log lines. No connection needed.

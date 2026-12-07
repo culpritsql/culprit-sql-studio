@@ -104,9 +104,14 @@ fn data(count: usize) -> Box<Report> {
     data
 }
 
+fn redacted_policy() -> SqlDisclosure {
+    let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+    SqlDisclosure::redacted(engine.grammar())
+}
+
 fn compact(data: &Report) -> Value {
     let mut response = json!({});
-    attach(&mut response, data);
+    attach(&mut response, data, redacted_policy(), &IdentityMasker::unstamped());
     response
 }
 
@@ -123,7 +128,7 @@ fn header(data: &mut Report) -> &mut StateSnapshotDescription {
 fn compact_native_read_keeps_exact_counts_clocks_and_opaque_positions_with_five_entries() {
     let data = data(ENTRY_LIMIT + 3);
     let original = serde_json::to_vec(&culprit_core::facts::mssql::cached_runtime(&data.snapshot)).unwrap();
-    let response = super::super::render_fixture_report(&data).unwrap();
+    let response = super::super::render_redacted_fixture_report(&data).unwrap();
     let view = &response["completed_spills"];
     assert_eq!(view["entries_retained"], ENTRY_LIMIT + 3);
     assert_eq!(view["entries_presented"], ENTRY_LIMIT);
@@ -289,10 +294,12 @@ fn captured_and_native_positions_stay_distinct_and_neither_exposes_sql_or_native
     let receipt = DiagnosticEvidenceRef::from_export(source, &digest(b"original-manifest"), &record, 0).unwrap();
     receipt.validate_canonical_record(source, &record.record).unwrap();
     let mut entry = crate::explain_completed_spills(&data.snapshot).unwrap().unwrap().entries.remove(0);
-    let native = point(&entry).unwrap();
+    let policy = redacted_policy();
+    let masker = IdentityMasker::unstamped();
+    let native = point(&entry, policy, &masker).unwrap();
     entry.observation = CompletedSpillReference::Captured { reference: Box::new(receipt.clone()) };
     entry.statement_preview = Some("SELECT private_spill_sql_canary".into());
-    let captured = point(&entry).unwrap();
+    let captured = point(&entry, policy, &masker).unwrap();
     assert_eq!(captured["reference"], json!({ "kind": "captured", "reference": receipt.key().unwrap() }));
     assert_ne!(captured["reference"], native["reference"]);
     let body = serde_json::to_string(&captured).unwrap();
@@ -302,7 +309,7 @@ fn captured_and_native_positions_stay_distinct_and_neither_exposes_sql_or_native
     let mut changed = receipt;
     changed.manifest_sha256 = digest(b"another-original-manifest");
     assert_ne!(
-        reference(&CompletedSpillReference::Captured { reference: Box::new(changed) }).unwrap(),
+        reference(&CompletedSpillReference::Captured { reference: Box::new(changed) }, policy, &masker).unwrap(),
         captured["reference"]
     );
 }

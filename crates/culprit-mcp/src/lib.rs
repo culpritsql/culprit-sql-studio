@@ -512,7 +512,17 @@ impl ServerHandler for CulpritMcp {
         let client = context
             .peer
             .peer_info()
-            .map(|info| info.client_info.name.clone())
+            .map(|info| {
+                info.client_info
+                    .name
+                    .chars()
+                    .filter(|ch| !ch.is_control())
+                    .collect::<String>()
+                    .trim()
+                    .chars()
+                    .take(128)
+                    .collect::<String>()
+            })
             .filter(|n| !n.is_empty())
             .unwrap_or_else(|| "unknown client".to_string());
         let result = self

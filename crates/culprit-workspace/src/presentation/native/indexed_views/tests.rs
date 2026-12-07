@@ -3,6 +3,12 @@ use crate::presentation::waits::wire::indexed_views::value as public_json;
 use culprit_core::evidence::test_support::IndexedViewsCase;
 use culprit_core::evidence::test_support::indexed_views_evidence;
 use culprit_core::telemetry::*;
+use culprit_model::disclosure::SqlDisclosure;
+
+fn granted_policy() -> SqlDisclosure {
+    let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+    crate::presentation::waits::wire::granted_policy_for(engine)
+}
 fn report(case: IndexedViewsCase) -> IndexedViewsReport {
     let (description, records) = indexed_views_evidence(case);
     let coverage = &description.observation.snapshot().unwrap().sources[0];
@@ -61,7 +67,7 @@ fn native_labels_are_escaped_and_compact_limits_do_not_change_original_evidence(
     assert!(!text.contains('\u{1b}'));
     assert!(text.contains("<native>\\n\\u{1b}[31m"));
     assert!(!text.contains(&report.entries[0].parent_name));
-    let compact = public_json(&report);
+    let compact = public_json(&report, granted_policy());
     assert_eq!(compact["returned_entries"], ENTRY_LIMIT);
     assert_eq!(compact["entries_limited"], true);
     for private in ["observation_key", "manifest_sha256", "source_sha256", "namespace", "epoch"] {

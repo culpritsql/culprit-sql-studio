@@ -27,6 +27,16 @@ fn explanation(current_request: Option<TaskSpaceCurrentRequest>) -> TaskSpaceExp
     }
 }
 
+fn granted_policy() -> SqlDisclosure {
+    let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+    super::super::granted_policy_for(engine)
+}
+
+fn redacted_policy() -> SqlDisclosure {
+    let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+    SqlDisclosure::redacted(engine.grammar())
+}
+
 #[test]
 fn compact_current_request_keeps_its_interval_and_bounded_redacted_sql_without_private_payload_metadata() {
     let raw = format!("SELECT {} FROM dbo.orders WHERE note=N'current-mcp-secret-canary'", "列".repeat(700));
@@ -34,12 +44,11 @@ fn compact_current_request_keeps_its_interval_and_bounded_redacted_sql_without_p
         &raw,
         culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
     ));
-    let value = entry(&explanation(Some(context.clone())));
+    let value = entry(&explanation(Some(context.clone())), granted_policy());
     let current = &value["current_request"];
     assert_eq!(current["request"], json!(context.request));
     assert_eq!(current["request_check_bounds"], json!({"from":context.observed_from,"until":context.observed_until}));
-    assert!(current["client"].is_null());
-    assert!(!value.to_string().contains("reported-client"));
+    assert_eq!(current["client"], json!(context.client));
     assert_eq!(current["statement"]["preview"].as_str().unwrap().chars().count(), 512);
     assert_eq!(current["statement"]["preview_truncated"], true);
     assert_eq!(current["qualification"], culprit_core::t!("view.task_space.current_request.qualification"));
@@ -59,7 +68,32 @@ fn compact_current_request_keeps_its_interval_and_bounded_redacted_sql_without_p
         assert!(current.get(field).is_none(), "{field}");
     }
     assert!(!value.to_string().contains("current-mcp-secret-canary"));
-    assert!(entry(&explanation(None))["current_request"].is_null());
+    assert!(entry(&explanation(None), granted_policy())["current_request"].is_null());
+}
+
+#[test]
+fn redacted_task_space_withholds_client_and_masks_identities_while_keeping_bounds_and_statement_shape() {
+    let raw = format!("SELECT {} FROM dbo.orders WHERE note=N'current-mcp-secret-canary'", "列".repeat(700));
+    let context = current(DefinitionPayload::sql_with_grammar(
+        &raw,
+        culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+    ));
+    let value = entry(&explanation(Some(context.clone())), redacted_policy());
+    let current = &value["current_request"];
+    assert!(current["client"].is_null());
+    assert_eq!(current["request_check_bounds"], json!({"from":context.observed_from,"until":context.observed_until}));
+    assert_eq!(current["statement"]["preview"].as_str().unwrap().chars().count(), 512);
+    assert_eq!(current["statement"]["preview_truncated"], true);
+    let encoded = value.to_string();
+    for secret in [
+        "reported-client",
+        "original-login",
+        "original-request",
+        "original-task-reference",
+        "current-mcp-secret-canary",
+    ] {
+        assert!(!encoded.contains(secret), "redacted task_space leaked `{secret}`");
+    }
 }
 
 #[test]
@@ -73,7 +107,7 @@ fn compact_unavailable_current_sql_preserves_every_reason_without_an_alternate_b
         PayloadUnavailable::NotCollected,
         PayloadUnavailable::SourceUnavailable,
     ] {
-        let value = entry(&explanation(Some(current(DefinitionPayload::Unavailable { reason }))));
+        let value = entry(&explanation(Some(current(DefinitionPayload::Unavailable { reason }))), granted_policy());
         assert_eq!(value["current_request"]["statement"], json!({"availability":"unavailable","reason":reason}));
     }
 }
@@ -103,9 +137,13 @@ fn regular_waits_uses_the_same_projection_and_its_existing_entry_limit() {
             })
             .collect(),
     });
-    let value = crate::presentation::waits::wire::render_fixture_report(&report).unwrap()["task_space"].clone();
+    let value = crate::presentation::waits::wire::render_granted_fixture_report(&report).unwrap()["task_space"].clone();
     assert_eq!(value["entries_retained"], super::super::PARTICIPANT_ENTRIES + 1);
     assert_eq!(value["entries"].as_array().unwrap().len(), super::super::PARTICIPANT_ENTRIES);
-    assert_eq!(value["entries"][0], entry(&report.task_space.as_ref().unwrap().entries[0]));
+    assert_eq!(value["entries"][0], entry(&report.task_space.as_ref().unwrap().entries[0], granted_policy()));
     assert!(!value.to_string().contains("9264"));
+    let redacted =
+        crate::presentation::waits::wire::render_redacted_fixture_report(&report).unwrap()["task_space"].clone();
+    assert_eq!(redacted["entries"][0], entry(&report.task_space.as_ref().unwrap().entries[0], redacted_policy()));
+    assert!(!redacted.to_string().contains("reported-client"));
 }

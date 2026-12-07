@@ -10,14 +10,17 @@ fn report() -> Report {
 #[test]
 fn shared_prepared_json_distinguishes_an_empty_native_population_from_no_section() {
     let mut report = report();
+    let roster = culprit_portable_roster::builtin_roster();
+    let engine = roster.require(&report.snapshot.server.engine).unwrap();
+    let policy = culprit_model::disclosure::SqlDisclosure::redacted(engine.grammar());
     report.operational = Default::default();
     let mut missing = json!({});
-    culprit_workspace::presentation::waits::wire::write_prepared(&mut missing, &report.operational);
+    culprit_workspace::presentation::waits::wire::write_prepared(&mut missing, &report.operational, policy);
     assert!(missing.get("galera").is_none());
 
     report.galera = Some(Vec::new());
     let mut measured = json!({});
-    culprit_workspace::presentation::waits::wire::write_prepared(&mut measured, &report.operational);
+    culprit_workspace::presentation::waits::wire::write_prepared(&mut measured, &report.operational, policy);
     assert_eq!(measured["galera"], json!([]));
 }
 

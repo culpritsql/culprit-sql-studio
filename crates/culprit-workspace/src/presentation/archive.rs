@@ -109,9 +109,11 @@ pub fn present_captures(
         }
         Some(Analysis::PageWaits) => {
             let analysis = resources::page_waits_in(&capture, activity.as_ref(), service.roster())?;
+            let owner = service.roster().require(&analysis.context.source.target.engine())?;
+            let policy = SqlDisclosure::redacted(owner.grammar());
             output.emit_section(
                 &analysis.context,
-                || wire::page_waits_value(&analysis.report),
+                || wire::page_waits_value(&analysis.report, policy),
                 || native::page_waits(&analysis.report),
             )?;
         }
@@ -125,9 +127,11 @@ pub fn present_captures(
         }
         Some(Analysis::TaskSpace) => {
             let analysis = resources::task_space_in(&capture, service.roster())?;
+            let owner = service.roster().require(&analysis.context.source.target.engine())?;
+            let policy = SqlDisclosure::redacted(owner.grammar());
             output.emit_section(
                 &analysis.context,
-                || wire::task_space_value(&analysis.report),
+                || wire::task_space_value(&analysis.report, policy),
                 || native::task_space(&analysis.report),
             )?;
         }
@@ -140,9 +144,11 @@ pub fn present_captures(
         }
         Some(Analysis::CompletedSpills) => {
             let analysis = resources::completed_spills(&capture, definitions.as_ref())?;
+            let owner = service.roster().require(&analysis.context.source.target.engine())?;
+            let policy = SqlDisclosure::redacted(owner.grammar());
             output.emit_projected(
                 || {
-                    let report = wire::completed_spills::value(&analysis.report)?;
+                    let report = wire::completed_spills::value(&analysis.report, policy)?;
                     let mut reply = wire::collected_section(&analysis.context, report);
                     if let Some(context) = &analysis.definition_context {
                         reply["definition_context"] = wire::collected_context(context);
@@ -164,8 +170,10 @@ pub fn present_captures(
         }
         Some(Analysis::PageServerReads) => {
             let analysis = resources::page_server_reads(&capture, definitions.as_ref())?;
+            let owner = service.roster().require(&analysis.context.source.target.engine())?;
+            let policy = SqlDisclosure::redacted(owner.grammar());
             output.emit_projected(
-                || wire::page_server_reads::collected(&analysis),
+                || wire::page_server_reads::collected(&analysis, policy),
                 || native::collected_page_server_reads(&analysis),
             )?;
         }
@@ -206,9 +214,11 @@ pub fn present_captures(
         }
         Some(Analysis::CompilerAdmission) => {
             let analysis = resources::compiler_admission(&capture)?;
+            let owner = service.roster().require(&analysis.context.source.target.engine())?;
+            let policy = SqlDisclosure::redacted(owner.grammar());
             output.emit_section(
                 &analysis.context,
-                || wire::compiler_admission_value(&analysis.report),
+                || wire::compiler_admission_value(&analysis.report, policy),
                 || native::compiler_admission(&analysis.report),
             )?;
         }
@@ -248,9 +258,11 @@ pub fn present_captures(
         }
         Some(Analysis::Replication) => {
             let analysis = resources::replication_in(&capture, service.roster())?;
+            let owner = service.roster().require(&analysis.context.source.target.engine())?;
+            let policy = SqlDisclosure::redacted(owner.grammar());
             output.emit_section(
                 &analysis.context,
-                || wire::replication_value(&analysis.report),
+                || wire::replication_value(&analysis.report, policy),
                 || native::replication(&analysis.report),
             )?;
         }
@@ -272,33 +284,41 @@ pub fn present_captures(
         }
         Some(Analysis::ManagedInstanceResources) => {
             let analysis = resources::managed_instance_resources(&capture)?;
+            let owner = service.roster().require(&analysis.context.source.target.engine())?;
+            let policy = SqlDisclosure::redacted(owner.grammar());
             output.emit_section(
                 &analysis.context,
-                || wire::managed_instance_resources::value(&analysis.report),
+                || wire::managed_instance_resources::value(&analysis.report, policy),
                 || native::managed_instance_resources(&analysis.report),
             )?;
         }
         Some(Analysis::InstanceResources) => {
             let analysis = resources::instance_resources(&capture)?;
+            let owner = service.roster().require(&analysis.context.source.target.engine())?;
+            let policy = SqlDisclosure::redacted(owner.grammar());
             output.emit_section(
                 &analysis.context,
-                || wire::instance_resources::value(&analysis.report),
+                || wire::instance_resources::value(&analysis.report, policy),
                 || native::instance_resources(&analysis.report),
             )?;
         }
         Some(Analysis::IndexedViews) => {
             let analysis = resources::indexed_views(&capture)?;
+            let owner = service.roster().require(&analysis.context.source.target.engine())?;
+            let policy = SqlDisclosure::redacted(owner.grammar());
             output.emit_section(
                 &analysis.context,
-                || wire::indexed_views::value(&analysis.report),
+                || wire::indexed_views::value(&analysis.report, policy),
                 || native::indexed_views(&analysis.report),
             )?;
         }
         Some(Analysis::IndexConfiguration) => {
             let analysis = resources::index_configuration(&capture)?;
+            let owner = service.roster().require(&analysis.context.source.target.engine())?;
+            let policy = SqlDisclosure::redacted(owner.grammar());
             output.emit_section(
                 &analysis.context,
-                || wire::index_configuration::value(&analysis.report),
+                || wire::index_configuration::value(&analysis.report, policy),
                 || native::index_configuration(&analysis.report),
             )?;
         }
@@ -320,33 +340,41 @@ pub fn present_captures(
         }
         Some(Analysis::GroupReplication) => {
             let analysis = resources::group_replication(&capture)?;
+            let owner = service.roster().require(&analysis.context.source.target.engine())?;
+            let policy = SqlDisclosure::redacted(owner.grammar());
             output.emit_section(
                 &analysis.context,
-                || wire::member_replication::value(analysis.report.public_view()),
+                || wire::member_replication::value(analysis.report.public_view(), policy),
                 || native::member_replication(analysis.report.public_view()),
             )?;
         }
         Some(Analysis::PoolSettings) => {
             let analysis = resources::pool_settings(&capture)?;
+            let owner = service.roster().require(&analysis.context.source.target.engine())?;
+            let policy = SqlDisclosure::redacted(owner.grammar());
             output.emit_section(
                 &analysis.context,
-                || wire::pool_settings::value(&analysis.report),
+                || wire::pool_settings::value(&analysis.report, policy),
                 || native::pool_settings(&analysis.report),
             )?;
         }
         Some(Analysis::Galera) => {
             let analysis = resources::galera(&capture)?;
+            let owner = service.roster().require(&analysis.context.source.target.engine())?;
+            let policy = SqlDisclosure::redacted(owner.grammar());
             output.emit_section(
                 &analysis.context,
-                || wire::member_replication::value(analysis.report.public_view()),
+                || wire::member_replication::value(analysis.report.public_view(), policy),
                 || native::member_replication(analysis.report.public_view()),
             )?;
         }
         Some(Analysis::TableMemory) => {
             let analysis = resources::table_memory(&capture)?;
+            let owner = service.roster().require(&analysis.context.source.target.engine())?;
+            let policy = SqlDisclosure::redacted(owner.grammar());
             output.emit_section(
                 &analysis.context,
-                || wire::table_memory::value(&analysis.report),
+                || wire::table_memory::value(&analysis.report, policy),
                 || native::table_memory(&analysis.report),
             )?;
         }
@@ -364,17 +392,21 @@ pub fn present_captures(
         }
         Some(Analysis::ChangeFeed) => {
             let analysis = resources::change_feed(&capture)?;
+            let owner = service.roster().require(&analysis.context.source.target.engine())?;
+            let policy = SqlDisclosure::redacted(owner.grammar());
             output.emit_section(
                 &analysis.context,
-                || wire::change_capture::value(analysis.report.as_ref().into()),
+                || wire::change_capture::value(analysis.report.as_ref().into(), policy),
                 || native::change_feed(&analysis.report),
             )?;
         }
         Some(Analysis::Cdc) => {
             let analysis = resources::cdc(&capture)?;
+            let owner = service.roster().require(&analysis.context.source.target.engine())?;
+            let policy = SqlDisclosure::redacted(owner.grammar());
             output.emit_section(
                 &analysis.context,
-                || wire::change_capture::value(analysis.report.as_ref().into()),
+                || wire::change_capture::value(analysis.report.as_ref().into(), policy),
                 || native::cdc(&analysis.report),
             )?;
         }
@@ -426,9 +458,11 @@ pub fn present_captures(
         }
         Some(Analysis::Cleanup) => {
             let analysis = resources::cleanup(&capture)?;
+            let owner = service.roster().require(&analysis.context.source.target.engine())?;
+            let policy = SqlDisclosure::redacted(owner.grammar());
             output.emit_section(
                 &analysis.context,
-                || wire::cleanup_value(&analysis.report),
+                || wire::cleanup_value(&analysis.report, policy),
                 || native::cleanup(&analysis.report),
             )?;
         }

@@ -61,6 +61,16 @@ fn report() -> InstanceResourceReport {
     }
 }
 
+fn granted_policy() -> SqlDisclosure {
+    let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+    super::super::granted_policy_for(engine)
+}
+
+fn redacted_policy() -> SqlDisclosure {
+    let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+    SqlDisclosure::redacted(engine.grammar())
+}
+
 #[test]
 fn compact_scheduler_values_preserve_exact_inputs_typed_unknowns_and_original_counts_without_raw_context() {
     let mut report = report();
@@ -87,7 +97,7 @@ fn compact_scheduler_values_preserve_exact_inputs_typed_unknowns_and_original_co
         nature: Some(CounterNature::Gauge),
         reset: Some(culprit_core::ResetMarker::Unknown),
     });
-    let value = value(&report);
+    let value = value(&report, granted_policy());
     let schedulers = &value["schedulers"];
     assert_eq!(schedulers["scope"], "server");
     assert_eq!(schedulers["source_state"], "partial");
@@ -115,7 +125,7 @@ fn compact_scheduler_formatter_bounds_extra_fields_and_native_strings_independen
     field.value = Some("x".repeat(4096));
     field.label = "y".repeat(4096);
     entry.fields = vec![field; 100];
-    let value = value(&report);
+    let value = value(&report, granted_policy());
     let schedulers = &value["schedulers"];
     assert_eq!(schedulers["title"].as_str().unwrap().chars().count(), 512);
     let entry = &schedulers["entries"][0];
@@ -135,7 +145,7 @@ fn compact_spinlock_diagnostics_keep_the_raw_value_but_withhold_the_measurement_
     field.unqualified =
         Some(culprit_core::SchedulerUnqualifiedValue { native_value: "0".into(), required_global_trace_flag: 8134 });
     report.schedulers.as_mut().unwrap().entries[0].fields.push(field);
-    let value = value(&report);
+    let value = value(&report, granted_policy());
     let field = &value["schedulers"]["entries"][0]["fields"][1];
     assert!(field["value"].is_null());
     assert_eq!(field["availability"], "instrumentation-unqualified");
@@ -157,7 +167,7 @@ fn original_numa_child_preserves_independent_coverage_bounds_nulls_and_bounded_n
             })
             .collect::<Vec<_>>();
         let report = culprit_core::analysis::instance_resources::explain_source(&source, &rows, true).unwrap();
-        let value = super::value(&report);
+        let value = super::value(&report, granted_policy());
         let nodes = &value["numa_nodes"];
         assert_eq!(nodes["scope"], "server");
         assert_eq!(nodes["populations"].as_array().unwrap().len(), 2);
@@ -218,7 +228,7 @@ fn compact_cpu_populations_bound_fields_and_hide_manifest_and_native_owner_from_
         fields,
     };
     report.process_cpu_originals = Some(vec![cpu; 7]);
-    let value = value(&report);
+    let value = value(&report, granted_policy());
     let originals = value["process_cpu_originals"].as_array().unwrap();
     assert_eq!(originals.len(), 5);
     assert_eq!(value["process_cpu_originals_available"], 7);
@@ -227,4 +237,22 @@ fn compact_cpu_populations_bound_fields_and_hide_manifest_and_native_owner_from_
     assert_eq!(originals[0]["fields"][0]["value"], "9007199254740993");
     let text = value.to_string();
     assert!(!text.contains("private-manifest") && !text.contains("private-scope"));
+}
+
+#[test]
+fn redacted_instance_resources_withholds_free_text_and_masks_observation_ids_while_keeping_counts() {
+    let mut report = report();
+    let schedulers = report.schedulers.as_mut().unwrap();
+    schedulers.source_reason = Some("CANARY_SCHED_REASON".into());
+    schedulers.entries[0].observation_key = "canary-sched-obs-key".into();
+    schedulers.entries[0].fields[0].explanation = Some("CANARY_FIELD_EXPLANATION".into());
+    let value = value(&report, redacted_policy());
+    let schedulers = &value["schedulers"];
+    assert!(schedulers["source_reason"].is_null());
+    assert_eq!(schedulers["entries"][0]["fields"][0]["value"], "9007199254740993");
+    assert!(schedulers["entries"][0]["fields"][0]["explanation"].is_null());
+    let encoded = value.to_string();
+    for secret in ["CANARY_SCHED_REASON", "canary-sched-obs-key", "CANARY_FIELD_EXPLANATION"] {
+        assert!(!encoded.contains(secret), "redacted instance_resources leaked `{secret}`");
+    }
 }
