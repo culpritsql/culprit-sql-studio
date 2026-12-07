@@ -40,7 +40,7 @@ NATIVE_PLAN = {
         MssqlExtendedEventKind MssqlExtendedEventObservation MssqlObjectIdentity MssqlPlanFacts
         PlanPageServerIo PlanPageServerIoIssue PlanPageServerMetric
     """.split()),
-    "yugabyte": frozenset({"DocdbMetrics.ts", "YugabytePlanFacts.ts"}),
+    "yugabyte": frozenset({"DocdbMetrics.ts", "StatementRetryCounts.ts", "YugabytePlanFacts.ts"}),
     "clickhouse": frozenset({"ClickHouseOperatorShape.ts", "ClickHousePlanFacts.ts"}),
     "postgres": frozenset({"PostgresFailureKind.ts"}),
 }
@@ -89,6 +89,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     MetadataQueueExplanation OutputBlockingExplanation SourceNativeIntervalExplanation SourceConnectionExplanation
     ReadWorkExplanation ProviderReaderExplanation OriginalProbeResult ProbeOutcome
     JobAcquisitionReference JobExecutionKind JobExecutionPlacement JobExecutionSourceCoverage JobExecutionAssessment
+    StatementOutcomeCounts
     DerivedDiagnosisCounts DerivedOutputGap DerivedOutputCoverage DerivedOutputCoverageSet
     DerivedContextIssue DerivedCheckEvaluation DerivedInputRole DerivedCatalogTime DerivedCatalogProvenance
     DerivedDisplayContext DerivedGuidance DerivedAttributionStatus DerivedCausalRoleKind DerivedCausalRole
@@ -235,7 +236,7 @@ def binding_owners():
         """.split()),
         "yugabyte-knowledge": frozenset(name + ".ts" for name in """
             DocdbIndex DocdbTable DocdbStatementMetrics MemoryLimit NodeResource NodeResources ProcessMemory QueryTermination
-            StatementRetryCounts TerminationHistory TerminationReason YsqlIndexBuildProgress YsqlMaintenanceProgressObservation
+            TerminationHistory TerminationReason YsqlIndexBuildProgress YsqlMaintenanceProgressObservation
             YsqlStorageOperation YsqlStorageRequest YsqlTerminationObservation YugabyteFact
         """.split()),
         "clickhouse-knowledge": frozenset(name + ".ts" for name in """
