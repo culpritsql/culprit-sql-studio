@@ -230,14 +230,53 @@ pub fn redact_recorded_value(value: &mut MessageValue, redact_text: &impl Fn(&st
     match value {
         MessageValue::EngineError(text) => *text = REDACTED_PLACEHOLDER.into(),
         MessageValue::Text(text) => *text = redact_text(text),
+        MessageValue::Timestamp(text) => {
+            if !is_valid_message_timestamp(text) {
+                *text = REDACTED_PLACEHOLDER.into();
+            }
+        }
+        MessageValue::DateSpan { from, to } => {
+            if !is_valid_message_timestamp(from) {
+                *from = REDACTED_PLACEHOLDER.into();
+            }
+            if !is_valid_message_timestamp(to) {
+                *to = REDACTED_PLACEHOLDER.into();
+            }
+        }
+        MessageValue::Digits(text) => {
+            if !is_valid_message_digits(text) {
+                *text = REDACTED_PLACEHOLDER.into();
+            }
+        }
         MessageValue::Message(nested) => redact_recorded_message(nested, redact_text),
         MessageValue::Number(_)
         | MessageValue::Count(_)
         | MessageValue::Duration(_)
         | MessageValue::Bytes(_)
-        | MessageValue::Percent(_)
-        | MessageValue::Digits(_)
-        | MessageValue::DateSpan { .. } => {}
+        | MessageValue::Percent(_) => {}
+    }
+}
+
+fn is_valid_message_timestamp(value: &str) -> bool {
+    crate::time::parse_utc_instant(value).is_ok() || crate::time::valid_local_time(value)
+}
+
+fn is_valid_message_digits(value: &str) -> bool {
+    if value.is_empty() || value.len() > 64 {
+        return false;
+    }
+    let unsigned = value.strip_prefix('-').unwrap_or(value);
+    if unsigned.is_empty() {
+        return false;
+    }
+    match unsigned.split_once('.') {
+        Some((int, frac)) => {
+            !int.is_empty()
+                && !frac.is_empty()
+                && int.bytes().all(|b| b.is_ascii_digit())
+                && frac.bytes().all(|b| b.is_ascii_digit())
+        }
+        None => unsigned.bytes().all(|b| b.is_ascii_digit()),
     }
 }
 
@@ -895,5 +934,36 @@ mod tests {
         // Property slot_name and sample.slot_name share SensitiveKind::ReplicationSlot token.
         assert_eq!(repl.measurements.properties.get("slot_name"), repl.slot_name.as_ref());
         assert!(repl.is_valid());
+    }
+
+    #[test]
+    fn redact_recorded_value_validates_timestamps_date_spans_and_digits() {
+        let mask_all = |_: &str| "…".to_owned();
+
+        let mut valid_ts = MessageValue::Timestamp("2020-01-01T10:00:00Z".into());
+        redact_recorded_value(&mut valid_ts, &mask_all);
+        assert_eq!(valid_ts, MessageValue::Timestamp("2020-01-01T10:00:00Z".into()));
+
+        let mut tampered_ts = MessageValue::Timestamp("CANARY_TS_999".into());
+        redact_recorded_value(&mut tampered_ts, &mask_all);
+        assert_eq!(tampered_ts, MessageValue::Timestamp(REDACTED_PLACEHOLDER.into()));
+
+        let mut tampered_span = MessageValue::DateSpan {
+            from: "2020-01-01T10:00:00Z".into(),
+            to: "CANARY_SPAN_999".into(),
+        };
+        redact_recorded_value(&mut tampered_span, &mask_all);
+        assert_eq!(
+            tampered_span,
+            MessageValue::DateSpan { from: "2020-01-01T10:00:00Z".into(), to: REDACTED_PLACEHOLDER.into() }
+        );
+
+        let mut valid_digits = MessageValue::Digits("12.345".into());
+        redact_recorded_value(&mut valid_digits, &mask_all);
+        assert_eq!(valid_digits, MessageValue::Digits("12.345".into()));
+
+        let mut tampered_digits = MessageValue::Digits("CANARY_DIGITS_999".into());
+        redact_recorded_value(&mut tampered_digits, &mask_all);
+        assert_eq!(tampered_digits, MessageValue::Digits(REDACTED_PLACEHOLDER.into()));
     }
 }

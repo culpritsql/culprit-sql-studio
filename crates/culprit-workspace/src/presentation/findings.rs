@@ -91,9 +91,15 @@ pub fn project_with(finding: &mut Finding, policy: SqlDisclosure, fix_sql: FixSq
     let Impact { score: _, db_time_share: _, time_ms_per_day: _, label, label_key: _ } = impact;
     *label = policy.opaque(label).into();
 
+    if !policy.allows_original() {
+        facts.base.messages.metric_texts.retain(|&idx, _| {
+            usize::try_from(idx).ok().and_then(|i| metrics.get(i)).is_some_and(|m| m.text.is_some())
+        });
+    }
     for (idx, Metric { label, value: _, unit: _, text, key: _ }) in metrics.iter_mut().enumerate() {
         *label = policy.opaque(label).into();
         if !policy.allows_original()
+            && text.is_some()
             && let Some(recorded) = u32::try_from(idx).ok().and_then(|i| facts.base.messages.metric_texts.get_mut(&i))
         {
             culprit_model::redact::redact_recorded_value(recorded, &redact_text);
@@ -119,6 +125,11 @@ pub fn project_with(finding: &mut Finding, policy: SqlDisclosure, fix_sql: FixSq
             FixSql::Unproven => sql.take().filter(|_| policy.allows_original()),
         };
         *cost = cost.as_deref().map(|text| policy.opaque(text).into());
+    } else if !policy.allows_original() {
+        facts.base.messages.fix_summary = None;
+    }
+    if !policy.allows_original() {
+        facts.base.messages.verify.truncate(verify.len());
     }
     for (idx, text) in verify.iter_mut().enumerate() {
         if !policy.allows_original()

@@ -40,6 +40,8 @@ pub enum MessageValue {
     Percent(f64),
     /// A decimal wire representation whose precision is retained, without grouping (format::digits).
     Digits(String),
+    /// A validated timestamp rendered verbatim when valid and withheld if tampered.
+    Timestamp(String),
     DateSpan {
         from: String,
         to: String,
@@ -211,6 +213,7 @@ impl MessageValue {
             Self::Bytes(value) => crate::format::bytes(*value).into(),
             Self::Percent(value) => crate::format::percent(*value).into(),
             Self::Digits(value) => crate::format::digits(value.clone()).into(),
+            Self::Timestamp(value) => value.into(),
             Self::DateSpan { from, to } => crate::span_when(from, to).into(),
             Self::Message(message) => message.render().into(),
         }
@@ -225,6 +228,7 @@ impl MessageValue {
             Self::Bytes(value) => crate::format::bytes(*value),
             Self::Percent(value) => crate::format::percent(*value),
             Self::Digits(value) => crate::format::digits(value.clone()),
+            Self::Timestamp(value) => value.clone(),
             Self::DateSpan { from, to } => crate::span_when(from, to),
             Self::Message(message) => message.render(),
         }

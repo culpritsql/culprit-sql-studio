@@ -148,11 +148,8 @@ fn empty_facts<Facts: Default + PartialEq>(facts: &Facts) -> bool {
     facts == &Facts::default()
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
-#[serde(bound(
-    serialize = "Facts: Serialize + Default + PartialEq",
-    deserialize = "Facts: Deserialize<'de> + Default"
-))]
+#[derive(Serialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[serde(bound(serialize = "Facts: Serialize + Default + PartialEq"))]
 #[ts(rename = "PortableFinding")]
 #[engine_owners(api = crate)]
 pub struct Finding<Facts = FindingFacts> {
@@ -180,7 +177,77 @@ pub struct Finding<Facts = FindingFacts> {
     pub facts: Facts,
 }
 
+#[derive(Deserialize)]
+#[serde(bound(deserialize = "Facts: Deserialize<'de> + Default"))]
+struct FindingWire<Facts> {
+    id: FindingId,
+    check: CheckId,
+    category: Category,
+    severity: Severity,
+    actionability: Actionability,
+    confidence: Confidence,
+    title: String,
+    summary: String,
+    subject: Subject,
+    impact: Impact,
+    metrics: Vec<Metric>,
+    queries: Vec<QueryRef>,
+    fix: Option<Fix>,
+    verify: Vec<String>,
+    verification_basis: VerificationBasis,
+    caveats: Vec<String>,
+    last_seen: Option<String>,
+    inactive: bool,
+    #[serde(default)]
+    facts: Facts,
+}
+
+impl<'de, Facts> Deserialize<'de> for Finding<Facts>
+where
+    Facts: Deserialize<'de> + Default + RecordedFindingMessages,
+{
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let wire = FindingWire::<Facts>::deserialize(deserializer)?;
+        let finding = Self {
+            id: wire.id,
+            check: wire.check,
+            category: wire.category,
+            severity: wire.severity,
+            actionability: wire.actionability,
+            confidence: wire.confidence,
+            title: wire.title,
+            summary: wire.summary,
+            subject: wire.subject,
+            impact: wire.impact,
+            metrics: wire.metrics,
+            queries: wire.queries,
+            fix: wire.fix,
+            verify: wire.verify,
+            verification_basis: wire.verification_basis,
+            caveats: wire.caveats,
+            last_seen: wire.last_seen,
+            inactive: wire.inactive,
+            facts: wire.facts,
+        };
+        finding.validate_messages().map_err(serde::de::Error::custom)?;
+        Ok(finding)
+    }
+}
+
 impl<Facts> Finding<Facts> {
+    /// Verify that every recorded message in `facts.messages` has a counterpart field on this finding.
+    pub fn validate_messages(&self) -> std::result::Result<(), FindingMessageError>
+    where
+        Facts: RecordedFindingMessages,
+    {
+        if let Some(messages) = self.facts.finding_messages() {
+            messages.validate_counterparts(self.fix.is_some(), self.verify.len(), &self.metrics)?;
+        }
+        Ok(())
+    }
     /// Keep a worded finding intact when the host attaches its own facts.
     pub fn map_facts<Output>(self, map: impl FnOnce(Facts) -> Output) -> Finding<Output> {
         Finding {

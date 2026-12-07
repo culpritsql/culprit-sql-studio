@@ -222,13 +222,11 @@ pub fn apply<F: RefinableFinding, P: RefinePlan, C, V: RefinePlanVariant, W, T, 
                     append_summary_message(&mut findings[d.into], sentence);
                 }
                 add_metrics(&mut findings[d.into], &source);
+                super::extend_verify_from(&mut findings[d.into], &source, |line, existing| {
+                    !existing.iter().any(|item| item == line)
+                });
                 let src = source.finding();
                 let target = findings[d.into].finding_mut();
-                for line in &src.verify {
-                    if !target.verify.contains(line) {
-                        target.verify.push(line.clone());
-                    }
-                }
                 for line in &src.caveats {
                     if !target.caveats.contains(line) {
                         target.caveats.push(line.clone());

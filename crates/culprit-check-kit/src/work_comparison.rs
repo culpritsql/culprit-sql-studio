@@ -83,8 +83,8 @@ impl<'a> WorkComparison<'a> {
         use culprit_model::i18n::MessageValue;
         culprit_model::message!(
             "check.work_comparison.measured",
-            from = self.before.from.as_str(),
-            until = self.before.until.as_str(),
+            from = MessageValue::Timestamp(self.before.from.clone()),
+            until = MessageValue::Timestamp(self.before.until.clone()),
             old_ms = MessageValue::Duration(self.before.mean_time_ms),
             new_ms = MessageValue::Duration(self.after.mean_time_ms),
             old_calls = MessageValue::Count(self.before.executions),

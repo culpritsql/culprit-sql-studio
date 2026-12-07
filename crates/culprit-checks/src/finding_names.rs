@@ -315,6 +315,7 @@ pub fn redact_finding_fields<F>(
         finding.summary = user_prose(&finding.summary);
     }
     finding.caveats = finding.caveats.iter().map(|c| user_prose(c)).collect();
+    facts.messages.verify.truncate(finding.verify.len());
     for (idx, v) in finding.verify.iter_mut().enumerate() {
         if let Some(recorded) = facts.messages.verify.get_mut(idx) {
             culprit_model::redact::redact_recorded_message(recorded, &user_prose);
@@ -325,10 +326,15 @@ pub fn redact_finding_fields<F>(
     }
     let impact_source = impact_label_source(check_id);
     redact_label(&mut finding.impact.label, impact_source);
+    facts.messages.metric_texts.retain(|&idx, _| {
+        usize::try_from(idx).ok().and_then(|i| finding.metrics.get(i)).is_some_and(|m| m.text.is_some())
+    });
     for (idx, m) in finding.metrics.iter_mut().enumerate() {
         let metric_source = metric_label_source(check_id, &m.key);
         redact_label(&mut m.label, metric_source);
-        if let Some(recorded) = u32::try_from(idx).ok().and_then(|i| facts.messages.metric_texts.get_mut(&i)) {
+        if m.text.is_some()
+            && let Some(recorded) = u32::try_from(idx).ok().and_then(|i| facts.messages.metric_texts.get_mut(&i))
+        {
             culprit_model::redact::redact_recorded_value(recorded, &user_prose);
             m.text = Some(recorded.render_text());
         } else {
@@ -347,6 +353,8 @@ pub fn redact_finding_fields<F>(
         }
         fix.cost = fix.cost.as_deref().map(user_prose);
         fix.sql = fix.sql.as_deref().and_then(sql);
+    } else {
+        facts.messages.fix_summary = None;
     }
     redact_display_names(&mut finding.subject, facts, evidence, display_grammars);
 }

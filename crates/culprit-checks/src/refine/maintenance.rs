@@ -247,12 +247,12 @@ pub fn apply<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
             }
         }
     }
-    for (d, source) in decisions.iter().zip(&sources) {
-        let source = source.finding();
+    for (d, source_entry) in decisions.iter().zip(&sources) {
+        let source = source_entry.finding();
         let sentence = match d.evidence {
             Evidence::Compiles => {
+                super::extend_verify_from(&mut findings[d.into], source_entry, |_, _| true);
                 let f = findings[d.into].finding_mut();
-                f.verify.extend(source.verify.iter().cloned());
                 f.facts.portable_mut().advice.running_totals_explained |=
                     source.facts.portable().advice.running_totals_explained;
                 culprit_model::message!("refine.maintenance.compiles", title = source.title.trim_end_matches('.'))

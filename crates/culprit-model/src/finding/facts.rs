@@ -130,6 +130,74 @@ impl FindingMessages {
             && self.verify.is_empty()
             && self.metric_texts.is_empty()
     }
+
+    /// Every recorded message must correspond to a real finding field so an orphaned payload cannot survive redaction.
+    pub fn validate_counterparts(
+        &self,
+        has_fix: bool,
+        verify_len: usize,
+        metrics: &[crate::Metric],
+    ) -> std::result::Result<(), FindingMessageError> {
+        if !has_fix && self.fix_summary.is_some() {
+            return Err(FindingMessageError::OrphanedFixSummary);
+        }
+        if self.verify.len() > verify_len {
+            return Err(FindingMessageError::VerifyOutOfBounds { recorded: self.verify.len(), actual: verify_len });
+        }
+        for &index in self.metric_texts.keys() {
+            let Some(metric) = usize::try_from(index).ok().and_then(|i| metrics.get(i)) else {
+                return Err(FindingMessageError::OrphanedMetricText { index, metrics: metrics.len() });
+            };
+            if metric.text.is_none() {
+                return Err(FindingMessageError::OrphanedMetricText { index, metrics: metrics.len() });
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Typed wire invariant failure when a finding carries a recorded message without a matching finding field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FindingMessageError {
+    /// `facts.messages.fix_summary` is present when `finding.fix` is `None`.
+    OrphanedFixSummary,
+    /// `facts.messages.verify` has more entries than `finding.verify`.
+    VerifyOutOfBounds { recorded: usize, actual: usize },
+    /// `facts.messages.metric_texts` references an index without a corresponding text metric.
+    OrphanedMetricText { index: u32, metrics: usize },
+}
+
+impl std::fmt::Display for FindingMessageError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::OrphanedFixSummary => f.write_str("recorded fix_summary has no matching fix"),
+            Self::VerifyOutOfBounds { recorded, actual } => {
+                write!(f, "recorded verify message count ({recorded}) exceeds verify list length ({actual})")
+            }
+            Self::OrphanedMetricText { index, metrics } => {
+                write!(f, "recorded metric_texts entry at index {index} has no matching text metric (len {metrics})")
+            }
+        }
+    }
+}
+
+impl std::error::Error for FindingMessageError {}
+
+impl From<FindingMessageError> for crate::Error {
+    fn from(_: FindingMessageError) -> Self {
+        crate::invalid_source()
+    }
+}
+
+/// Expose portable recorded finding messages from a finding's `Facts` payload for wire-read validation.
+pub trait RecordedFindingMessages {
+    fn finding_messages(&self) -> Option<&FindingMessages>;
+}
+
+impl RecordedFindingMessages for FindingFacts {
+    fn finding_messages(&self) -> Option<&FindingMessages> {
+        Some(&self.messages)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, crate::EngineOwners)]

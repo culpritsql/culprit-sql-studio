@@ -352,6 +352,11 @@ fn mask_message(message: &mut Message, policy: SqlDisclosure, masker: &IdentityM
                     | MessageValue::Digits(_)
                     | MessageValue::DateSpan { .. } => {}
                     MessageValue::Message(nested) => mask_message(nested, policy, masker),
+                    MessageValue::Timestamp(raw) => {
+                        if !is_timestamp(raw) {
+                            *raw = culprit_model::REDACTED_PLACEHOLDER.to_owned();
+                        }
+                    }
                     MessageValue::EngineError(raw) => {
                         *raw = culprit_model::REDACTED_PLACEHOLDER.to_owned();
                     }

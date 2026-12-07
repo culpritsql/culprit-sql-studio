@@ -162,7 +162,7 @@ pub(crate) fn replace_summary_text<F: RefinableFinding>(f: &mut F, replacement: 
     finding.facts.portable_mut().messages.summary = None;
 }
 
-/// Strip a quoted database qualifier prefix across display prose and recorded title/summary messages together.
+/// Strip a quoted database qualifier prefix across display prose and recorded messages together.
 pub(crate) fn replace_prefix_parts(
     title: &mut String,
     summary: &mut String,
@@ -186,6 +186,83 @@ pub(crate) fn replace_prefix_parts(
     }
     if let Some(recorded) = &mut messages.summary {
         recorded.replace_text(prefix, replacement);
+    }
+    if let Some(recorded) = &mut messages.fix_summary {
+        recorded.replace_text(prefix, replacement);
+    }
+    for recorded in &mut messages.verify {
+        recorded.replace_text(prefix, replacement);
+    }
+}
+
+/// Replace a finding's fix summary with plain text, clearing any stale recorded `fix_summary`.
+pub(crate) fn replace_fix_summary_text<F: RefinableFinding>(f: &mut F, replacement: String) {
+    let finding = f.finding_mut();
+    if let Some(fix) = finding.fix.as_mut() {
+        fix.summary = replacement;
+    }
+    finding.facts.portable_mut().messages.fix_summary = None;
+}
+
+/// Wrap a finding's fix summary and recorded `fix_summary` together with a catalog envelope.
+pub(crate) fn wrap_fix_summary_parts<F: RefinableFinding>(
+    f: &mut F,
+    wrap_text: impl FnOnce(String) -> String,
+    wrap_recorded: impl FnOnce(culprit_model::i18n::Message) -> culprit_model::i18n::Message,
+) {
+    let finding = f.finding_mut();
+    if let Some(fix) = finding.fix.as_mut() {
+        let previous = std::mem::take(&mut fix.summary);
+        fix.summary = wrap_text(previous);
+        let messages = &mut finding.facts.portable_mut().messages;
+        if let Some(recorded) = messages.fix_summary.take() {
+            messages.fix_summary = Some(wrap_recorded(recorded));
+        }
+    } else {
+        finding.facts.portable_mut().messages.fix_summary = None;
+    }
+}
+
+/// Prepend a verify step ahead of `verify` and shift recorded `messages.verify` in sync when present.
+pub(crate) fn prepend_verify_message<F: RefinableFinding>(f: &mut F, lead: culprit_model::i18n::Message) {
+    let finding = f.finding_mut();
+    finding.verify.insert(0, lead.render());
+    let recorded = &mut finding.facts.portable_mut().messages.verify;
+    if !recorded.is_empty() {
+        recorded.insert(0, lead);
+    }
+}
+
+/// Replace a finding's verify steps with plain text, clearing any stale recorded `messages.verify`.
+pub(crate) fn replace_verify_text<F: RefinableFinding>(f: &mut F, lines: Vec<String>) {
+    let finding = f.finding_mut();
+    finding.verify = lines;
+    finding.facts.portable_mut().messages.verify.clear();
+}
+
+/// Copy matching verify steps from `source` onto `target`, keeping recorded `messages.verify` aligned by index.
+pub(crate) fn extend_verify_from<F: RefinableFinding>(
+    target: &mut F,
+    source: &F,
+    mut keep: impl FnMut(&str, &[String]) -> bool,
+) {
+    let src_finding = source.finding();
+    let src_messages = &source.facts().messages.verify;
+    let dst_finding = target.finding_mut();
+    for (src_idx, line) in src_finding.verify.iter().enumerate() {
+        if !keep(line, &dst_finding.verify) {
+            continue;
+        }
+        let dst_idx = dst_finding.verify.len();
+        dst_finding.verify.push(line.clone());
+        if let Some(recorded) = src_messages.get(src_idx) {
+            let dst_messages = &mut dst_finding.facts.portable_mut().messages.verify;
+            while dst_messages.len() < dst_idx {
+                let existing = dst_finding.verify[dst_messages.len()].as_str();
+                dst_messages.push(culprit_model::i18n::Message::from(existing));
+            }
+            dst_messages.push(recorded.clone());
+        }
     }
 }
 

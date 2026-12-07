@@ -131,6 +131,9 @@ impl<'a> ResolvedReport<'a> {
         let claims = collect_claims(wire)?;
         let engine = roster.resolve(&wire.snapshot.server.engine)?;
         admit_children(claims, engine.id(), roster)?;
+        if wire.findings.iter().any(|finding| finding.validate_messages().is_err()) {
+            return Err(crate::EngineRefusal::InvalidSource);
+        }
         Ok(Self {
             wire,
             snapshot: ResolvedSnapshot {
