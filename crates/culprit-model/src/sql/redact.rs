@@ -787,7 +787,7 @@ fn run_statements_checked(text: &str, grammar: &GrammarProfile) -> Result<Statem
             LeadingOutcome::Ready => {}
         }
 
-        // Check for standalone batch terminator line (`GO` on MSSQL) between statements.
+        // Check for standalone batch terminator line (for grammars with a batch terminator) between statements.
         if is_peek_standalone_batch_terminator(&mut scanner, grammar, prev_was_line_start)? {
             let RawStep::Token(tok) = scanner.pop()? else { unreachable!() };
             if let TokenKind::Word(w) = tok.kind {
@@ -802,8 +802,10 @@ fn run_statements_checked(text: &str, grammar: &GrammarProfile) -> Result<Statem
         let class = classify_statement(&mut scanner, grammar, &mut items, &mut prev_was_line_start)?;
         match class {
             StmtClass::Withhold => {
+                if !matches!(items.last(), Some(StmtItem::Ellipsis)) {
+                    items.push(StmtItem::Ellipsis);
+                }
                 flush_statement(&items, grammar, &mut out);
-                push_withhold_ellipsis(&mut out);
                 break;
             }
             StmtClass::Cut { prefix, mode } => {
@@ -842,26 +844,37 @@ fn run_statements_checked(text: &str, grammar: &GrammarProfile) -> Result<Statem
                 {
                     max_paren_depth = max_paren_depth.max(state.max_paren_depth);
                 }
-                flush_statement(&items, grammar, &mut out);
                 match outcome {
-                    TemplateOutcome::Eof => break,
+                    TemplateOutcome::Eof => {
+                        flush_statement(&items, grammar, &mut out);
+                        break;
+                    }
                     TemplateOutcome::Withhold => {
-                        push_withhold_ellipsis(&mut out);
+                        if !matches!(items.last(), Some(StmtItem::Ellipsis)) {
+                            items.push(StmtItem::Ellipsis);
+                        }
+                        flush_statement(&items, grammar, &mut out);
                         break;
                     }
                     TemplateOutcome::Semicolon => {
+                        flush_statement(&items, grammar, &mut out);
                         out.push(';');
                         prev_was_line_start = false;
                     }
                     TemplateOutcome::BatchTerminator(word) => {
+                        flush_statement(&items, grammar, &mut out);
                         out.push_str(word);
                         prev_was_line_start = false;
                     }
                     TemplateOutcome::ImplicitBoundary => {
+                        flush_statement(&items, grammar, &mut out);
                         // Next loop iteration classifies the new statement starting at the peeked boundary word.
                     }
                     TemplateOutcome::CutClause(mode) => {
-                        push_withhold_ellipsis(&mut out);
+                        if !matches!(items.last(), Some(StmtItem::Ellipsis)) {
+                            items.push(StmtItem::Ellipsis);
+                        }
+                        flush_statement(&items, grammar, &mut out);
                         match mode {
                             CutMode::ToEof => break,
                             CutMode::ToTerminator => {
@@ -993,7 +1006,7 @@ fn classify_statement<'a>(
         return Ok(StmtClass::Withhold);
     };
 
-    // Optional MSSQL parameter declaration header: `(@P1 int, @P2 nvarchar(4000))SELECT ...`.
+    // Optional parameter declaration header (`(@P1 int, @P2 nvarchar(4000))SELECT ...`) for grammars that declare it.
     if grammar.redact_parameter_header
         && matches!(first_tok.kind, TokenKind::Punct("("))
         && matches!(
@@ -1497,13 +1510,13 @@ fn run_template_statement<'a>(
             return Ok(TemplateOutcome::CutClause(cut_mode));
         }
 
-        // S6: Implicit statement boundaries at paren depth 0, never after `.` (MSSQL).
+        // S6: Implicit statement boundaries at paren depth 0, never after `.` (grammars with implicit boundaries).
         if state.paren_depth == 0
             && !state.prev_was_dot
             && !grammar.redact_implicit_boundary_words.is_empty()
             && let TokenKind::Word(w) = tok.kind
         {
-            // T-SQL GOTO label (`my_secret_label:` or `my_secret_label :`): bare word followed by single `:` at depth 0.
+            // GOTO-style statement label (`my_secret_label:` or `my_secret_label :`): bare word followed by single `:` at depth 0.
             if matches!(
                 scanner.peek_non_trivia_from(1, 0)?,
                 PeekNonTrivia::Token { tok: Token { kind: TokenKind::Punct(":") }, .. }
@@ -1908,8 +1921,9 @@ fn redact_expression_checked_inner(text: &str, grammar: &GrammarProfile) -> Resu
     let mut scanner = MultiModeScanner::new(text, grammar);
     let mut items: Vec<StmtItem<'_>> = Vec::new();
     let mut paren_depth = 0usize;
-    let mut case_depth_0 = 0usize;
+    let mut case_depth = 0usize;
     let mut prev_was_dot = false;
+    let mut prev_was_open_paren = false;
     let mut prev_allows_null = false;
     let mut prev_was_pattern_op = false;
     let mut prev_was_line_start = true;
@@ -1954,10 +1968,11 @@ fn redact_expression_checked_inner(text: &str, grammar: &GrammarProfile) -> Resu
             break;
         }
 
-        // S9: S7 cut clauses (depth 0 by default, or any depth when declared) and depth-0 non-template leads withhold.
+        // S9 (10:37 Amendment): cut clauses, cut-class leads at every paren depth, and non-subquery statement leads immediately after `(`.
         if !prev_was_dot && matches!(tok.kind, TokenKind::Word(_)) {
             if match_cut_clause_expr(&mut scanner, grammar, paren_depth)?
-                || (paren_depth == 0 && match_expr_non_template_lead(&mut scanner, grammar, case_depth_0)?)
+                || match_expr_non_template_lead(&mut scanner, grammar, case_depth)?
+                || (prev_was_open_paren && match_parenthesized_non_subquery_lead(&mut scanner, grammar)?)
             {
                 withheld = true;
                 break;
@@ -1975,6 +1990,7 @@ fn redact_expression_checked_inner(text: &str, grammar: &GrammarProfile) -> Resu
                 }
                 items.push(StmtItem::Raw("("));
                 prev_was_dot = false;
+                prev_was_open_paren = true;
                 prev_allows_null = false;
                 prev_was_pattern_op = false;
             }
@@ -1982,33 +1998,37 @@ fn redact_expression_checked_inner(text: &str, grammar: &GrammarProfile) -> Resu
                 paren_depth = paren_depth.saturating_sub(1);
                 items.push(StmtItem::Raw(")"));
                 prev_was_dot = false;
+                prev_was_open_paren = false;
                 prev_allows_null = false;
                 prev_was_pattern_op = false;
             }
             TokenKind::Punct(p) if p == "." || p == "..." => {
                 items.push(StmtItem::Dot(p));
                 prev_was_dot = true;
+                prev_was_open_paren = false;
                 prev_allows_null = false;
                 prev_was_pattern_op = false;
             }
             TokenKind::Punct("…") => {
                 items.push(StmtItem::Ellipsis);
                 prev_was_dot = false;
+                prev_was_open_paren = false;
                 prev_allows_null = false;
                 prev_was_pattern_op = false;
             }
             TokenKind::Word(w) => {
-                if paren_depth == 0 && !prev_was_dot {
+                if !prev_was_dot {
                     if w.eq_ignore_ascii_case("CASE") {
-                        case_depth_0 += 1;
-                    } else if w.eq_ignore_ascii_case("END") && case_depth_0 > 0 {
-                        case_depth_0 -= 1;
+                        case_depth += 1;
+                    } else if w.eq_ignore_ascii_case("END") && case_depth > 0 {
+                        case_depth -= 1;
                     }
                 }
                 let allow_null = prev_allows_null;
                 let was_dot = prev_was_dot;
                 push_value_token(tok.kind, allow_null, false, &mut items);
                 prev_was_dot = false;
+                prev_was_open_paren = false;
                 prev_allows_null = !was_dot && (w.eq_ignore_ascii_case("IS") || w.eq_ignore_ascii_case("NOT"));
                 prev_was_pattern_op = !was_dot && is_pattern_operator(grammar, w);
             }
@@ -2017,6 +2037,7 @@ fn redact_expression_checked_inner(text: &str, grammar: &GrammarProfile) -> Resu
                 let allow_wildcard = prev_was_pattern_op;
                 push_value_token(other, false, allow_wildcard, &mut items);
                 prev_was_dot = false;
+                prev_was_open_paren = false;
                 prev_allows_null = false;
                 prev_was_pattern_op =
                     !was_dot && matches!(other, TokenKind::Punct(p) if is_pattern_operator(grammar, p));
@@ -2024,11 +2045,11 @@ fn redact_expression_checked_inner(text: &str, grammar: &GrammarProfile) -> Resu
         }
     }
 
+    if withheld && !matches!(items.last(), Some(StmtItem::Ellipsis)) {
+        items.push(StmtItem::Ellipsis);
+    }
     let mut out = String::with_capacity(text.len().min(64 * 1024));
     flush_statement(&items, grammar, &mut out);
-    if withheld {
-        push_withhold_ellipsis(&mut out);
-    }
     Ok(out)
 }
 
@@ -2058,12 +2079,12 @@ fn match_cut_clause_expr(
 fn match_expr_non_template_lead(
     scanner: &mut MultiModeScanner<'_, '_>,
     grammar: &GrammarProfile,
-    case_depth_0: usize,
+    case_depth: usize,
 ) -> Result<bool, RedactLimit> {
     let RawStep::Token(Token { kind: TokenKind::Word(first_word) }) = scanner.peek(0)? else {
         return Ok(false);
     };
-    if case_depth_0 > 0 && (first_word.eq_ignore_ascii_case("ELSE") || first_word.eq_ignore_ascii_case("END")) {
+    if case_depth > 0 && (first_word.eq_ignore_ascii_case("ELSE") || first_word.eq_ignore_ascii_case("END")) {
         return Ok(false);
     }
     let mut best: Option<(usize, usize)> = None;
@@ -2079,13 +2100,36 @@ fn match_expr_non_template_lead(
         return Ok(false);
     };
     match scanner.peek_non_trivia_from(after_idx, 0)? {
+        PeekNonTrivia::Eof => Ok(lead_len > 1),
+        PeekNonTrivia::Withhold => Ok(true),
+        PeekNonTrivia::Token { tok, .. } => Ok(!(lead_len == 1 && is_expr_ordinary_name_follower(tok.kind))),
+    }
+}
+
+/// Immediately after `(`, only `SELECT`, `WITH`, and `VALUES` may open a statement.
+fn match_parenthesized_non_subquery_lead(
+    scanner: &mut MultiModeScanner<'_, '_>,
+    grammar: &GrammarProfile,
+) -> Result<bool, RedactLimit> {
+    let RawStep::Token(Token { kind: TokenKind::Word(w) }) = scanner.peek(0)? else {
+        return Ok(false);
+    };
+    if w.eq_ignore_ascii_case("SELECT") || w.eq_ignore_ascii_case("WITH") || w.eq_ignore_ascii_case("VALUES") {
+        return Ok(false);
+    }
+    let is_disallowed_lead = grammar.redact_template_leads.iter().any(|lead| lead.eq_ignore_ascii_case(w))
+        || ["CREATE", "ALTER", "DROP", "EXPLAIN"].iter().any(|lead| lead.eq_ignore_ascii_case(w));
+    if !is_disallowed_lead {
+        return Ok(false);
+    }
+    match scanner.peek_non_trivia_from(1, 0)? {
         PeekNonTrivia::Eof => Ok(false),
         PeekNonTrivia::Withhold => Ok(true),
         PeekNonTrivia::Token { tok, .. } => {
-            if matches!(tok.kind, TokenKind::Punct("(")) {
+            if is_expr_ordinary_name_follower(tok.kind) {
                 return Ok(false);
             }
-            if lead_len == 1 && is_expr_continuation_token(tok.kind) {
+            if matches!(tok.kind, TokenKind::Punct("(")) && w.eq_ignore_ascii_case("REPLACE") {
                 return Ok(false);
             }
             Ok(true)
@@ -2093,16 +2137,19 @@ fn match_expr_non_template_lead(
     }
 }
 
-fn is_expr_continuation_token(kind: TokenKind<'_>) -> bool {
-    match kind {
-        TokenKind::Punct(p) => matches!(
-            p,
+/// A word from a statement-lead table counts as an ordinary column/identifier name in an expression ONLY when the
+/// immediately following token is an operator, `.`, `,`, `)`, `]` or end of input (no word, `(`, or literal exemptions).
+fn is_expr_ordinary_name_follower(kind: TokenKind<'_>) -> bool {
+    matches!(
+        kind,
+        TokenKind::Punct(
             "=" | "<"
                 | ">"
                 | "<="
                 | ">="
                 | "<>"
                 | "!="
+                | "<=>"
                 | "+"
                 | "-"
                 | "*"
@@ -2116,15 +2163,23 @@ fn is_expr_continuation_token(kind: TokenKind<'_>) -> bool {
                 | "::"
                 | "||"
                 | "&&"
-        ),
-        TokenKind::Word(w) => [
-            "IS", "IN", "NOT", "AND", "OR", "LIKE", "ILIKE", "BETWEEN", "THEN", "ELSE", "END", "ASC", "DESC", "AS",
-            "WHEN", "FROM",
-        ]
-        .iter()
-        .any(|kw| kw.eq_ignore_ascii_case(w)),
-        _ => false,
-    }
+                | "&"
+                | "|"
+                | "^"
+                | "~"
+                | "<<"
+                | ">>"
+                | "->"
+                | "->>"
+                | "#>"
+                | "#>>"
+                | "@>"
+                | "<@"
+                | "?&"
+                | "?|"
+                | "?"
+        )
+    )
 }
 
 /// Redact literal values in a partition bound expression through the S9 expression entry point (keeps no dates).
@@ -2218,18 +2273,8 @@ pub(crate) fn redact_backslash_modes(grammar: &GrammarProfile) -> [Option<Backsl
 }
 
 // ---------------------------------------------------------------------------
-// Prose Redactor v2 (P1–P5 + ProseSource)
+// Prose Redactor v2 (P1–P5 + ProseSource; 10:37 Amendment)
 // ---------------------------------------------------------------------------
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ProseOuterKind {
-    SingleQuote,
-    DoubleQuote,
-    Backtick(usize),
-    Bracket,
-    Unicode,
-    Dollar,
-}
 
 fn redact_prose_checked_inner(
     text: &str,
@@ -2265,17 +2310,14 @@ fn redact_prose_checked_inner(
     while i < bytes.len() {
         let ch = text[i..].chars().next().unwrap_or('\0');
 
-        // Backtick code fences (P2/P4): run of N backticks closes only at exact next run of N backticks.
+        // Backtick code fences (P2/P4): any inner delimiter of any kind, different-length backtick run, backslash, or
+        // unclosed block comment withholds from the opening fence to EOF.
         if ch == '`' {
             let run_end = prose_backtick_run_end(bytes, i);
             let run_len = run_end - i;
-            let Some(close_start) = find_exact_backtick_run(bytes, run_end, run_len) else {
+            let Some(end) = scan_prose_backtick(text, i, run_len) else {
                 return withhold_from(plain_start, i, &mut out, &mut tokens_seen);
             };
-            let body = &text[run_end..close_start];
-            if !check_inner_balance(body, ProseOuterKind::Backtick(run_len))? {
-                return withhold_from(plain_start, i, &mut out, &mut tokens_seen);
-            }
             if withhold_on_span {
                 return Ok("…".to_owned());
             }
@@ -2285,7 +2327,7 @@ fn redact_prose_checked_inner(
             out.push_str(fence);
             out.push('…');
             out.push_str(fence);
-            i = close_start + run_len;
+            i = end;
             plain_start = i;
             continue;
         }
@@ -2317,12 +2359,9 @@ fn redact_prose_checked_inner(
             }
 
             // Opening ASCII single-quoted span (P2/P4).
-            let Some((body, end)) = scan_prose_ascii_quote(text, i, b'\'') else {
+            let Some(end) = scan_prose_ascii_quote(text, i, b'\'') else {
                 return withhold_from(plain_start, prefix_start, &mut out, &mut tokens_seen);
             };
-            if !check_inner_balance(body, ProseOuterKind::SingleQuote)? {
-                return withhold_from(plain_start, prefix_start, &mut out, &mut tokens_seen);
-            }
             if withhold_on_span {
                 return Ok("…".to_owned());
             }
@@ -2337,12 +2376,9 @@ fn redact_prose_checked_inner(
         // Double-quoted span (P2/P4).
         if ch == '"' {
             let prefix_start = prose_quote_prefix_start(text, plain_start, i);
-            let Some((body, end)) = scan_prose_ascii_quote(text, i, b'"') else {
+            let Some(end) = scan_prose_ascii_quote(text, i, b'"') else {
                 return withhold_from(plain_start, prefix_start, &mut out, &mut tokens_seen);
             };
-            if !check_inner_balance(body, ProseOuterKind::DoubleQuote)? {
-                return withhold_from(plain_start, prefix_start, &mut out, &mut tokens_seen);
-            }
             if withhold_on_span {
                 return Ok("…".to_owned());
             }
@@ -2356,12 +2392,9 @@ fn redact_prose_checked_inner(
 
         // Bracket span `[...]` on EVERY grammar (P2/P4).
         if ch == '[' {
-            let Some((body, end)) = scan_prose_bracket(text, i) else {
+            let Some(end) = scan_prose_bracket(text, i) else {
                 return withhold_from(plain_start, i, &mut out, &mut tokens_seen);
             };
-            if !check_inner_balance(body, ProseOuterKind::Bracket)? {
-                return withhold_from(plain_start, i, &mut out, &mut tokens_seen);
-            }
             if withhold_on_span {
                 return Ok("…".to_owned());
             }
@@ -2379,12 +2412,9 @@ fn redact_prose_checked_inner(
         // Unicode quote pairs and fullwidth forms (P2/P4).
         if let Some(closers) = unicode_quote_closers(ch) {
             let prefix_start = prose_quote_prefix_start(text, plain_start, i);
-            let Some((body, end)) = scan_prose_unicode_quote(text, i, ch, closers) else {
+            let Some(end) = scan_prose_unicode_quote(text, i, ch, closers) else {
                 return withhold_from(plain_start, prefix_start, &mut out, &mut tokens_seen);
             };
-            if !check_inner_balance(body, ProseOuterKind::Unicode)? {
-                return withhold_from(plain_start, prefix_start, &mut out, &mut tokens_seen);
-            }
             if withhold_on_span {
                 return Ok("…".to_owned());
             }
@@ -2404,12 +2434,9 @@ fn redact_prose_checked_inner(
             && let Some(tag_len) = prose_dollar_tag_len(bytes, i)
         {
             let tag = &text[i..i + tag_len];
-            let Some((body, end)) = scan_prose_dollar_quote(text, i, tag) else {
+            let Some(end) = scan_prose_dollar_quote(text, i, tag) else {
                 return withhold_from(plain_start, i, &mut out, &mut tokens_seen);
             };
-            if !check_inner_balance(body, ProseOuterKind::Dollar)? {
-                return withhold_from(plain_start, i, &mut out, &mut tokens_seen);
-            }
             if withhold_on_span {
                 return Ok("…".to_owned());
             }
@@ -2441,18 +2468,41 @@ fn prose_backtick_run_end(bytes: &[u8], start: usize) -> usize {
     end
 }
 
-fn find_exact_backtick_run(bytes: &[u8], from: usize, target_len: usize) -> Option<usize> {
-    let mut i = from;
-    while i < bytes.len() {
-        if bytes[i] == b'`' {
-            let end = prose_backtick_run_end(bytes, i);
-            if end - i == target_len {
-                return Some(i);
-            }
-            i = end;
-        } else {
-            i += 1;
+/// Scan a backtick-fenced prose span (10:37 Amendment): rejects any backslash, any inner delimiter of any kind,
+/// any backtick run whose length differs from `run_len`, or any unclosed `/*` block comment.
+fn scan_prose_backtick(text: &str, open_pos: usize, run_len: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut j = open_pos + run_len;
+    let mut in_block_comment = false;
+    while j < bytes.len() {
+        let ch = text[j..].chars().next()?;
+        if ch == '\\' {
+            return None;
         }
+        if ch == '`' {
+            let end = prose_backtick_run_end(bytes, j);
+            if end - j == run_len {
+                return (!in_block_comment).then_some(end);
+            }
+            return None;
+        }
+        if is_prose_quote_char(ch) {
+            return None;
+        }
+        if ch == '$' && prose_dollar_tag_len(bytes, j).is_some() {
+            return None;
+        }
+        if !in_block_comment && bytes[j] == b'/' && bytes.get(j + 1) == Some(&b'*') {
+            in_block_comment = true;
+            j += 2;
+            continue;
+        }
+        if in_block_comment && bytes[j] == b'*' && bytes.get(j + 1) == Some(&b'/') {
+            in_block_comment = false;
+            j += 2;
+            continue;
+        }
+        j += ch.len_utf8();
     }
     None
 }
@@ -2540,30 +2590,18 @@ fn is_contraction_tail(tail: &str) -> bool {
     false
 }
 
-fn has_odd_preceding_backslashes(bytes: &[u8], pos: usize, min_pos: usize) -> bool {
-    let mut count = 0usize;
-    let mut k = pos;
-    while k > min_pos && bytes[k - 1] == b'\\' {
-        count += 1;
-        k -= 1;
-    }
-    count % 2 == 1
-}
-
-/// Scan an ASCII single- or double-quoted span in prose (P2/P4). Returns `None` on any ambiguity (newline, unclosed,
-/// odd backslash run before quote, contraction-shaped quote inside open span, or closing quote followed by word char).
-fn scan_prose_ascii_quote(text: &str, open_pos: usize, quote: u8) -> Option<(&str, usize)> {
+/// Scan an ASCII single- or double-quoted span in prose (P2/P4, 10:37 Amendment). Returns `None` on any newline,
+/// unclosed span, backslash, inner delimiter of any kind (other than doubled own closer), contraction-shaped quote,
+/// or closing quote followed directly by a word character.
+fn scan_prose_ascii_quote(text: &str, open_pos: usize, quote: u8) -> Option<usize> {
     let bytes = text.as_bytes();
     let mut j = open_pos + 1;
     while j < bytes.len() {
-        let b = bytes[j];
-        if b == b'\n' || b == b'\r' {
+        let ch = text[j..].chars().next()?;
+        if ch == '\n' || ch == '\r' || ch == '\\' {
             return None;
         }
-        if b == quote {
-            if has_odd_preceding_backslashes(bytes, j, open_pos + 1) {
-                return None;
-            }
+        if bytes[j] == quote {
             if bytes.get(j + 1) == Some(&quote) {
                 j += 2;
                 continue;
@@ -2574,29 +2612,43 @@ fn scan_prose_ascii_quote(text: &str, open_pos: usize, quote: u8) -> Option<(&st
             if text[j + 1..].chars().next().is_some_and(|c| c.is_alphanumeric() || c == '_') {
                 return None;
             }
-            return Some((&text[open_pos + 1..j], j + 1));
+            return Some(j + 1);
         }
-        j += text[j..].chars().next().map_or(1, char::len_utf8);
+        if is_prose_quote_char(ch) {
+            return None;
+        }
+        if ch == '$' && prose_dollar_tag_len(bytes, j).is_some() {
+            return None;
+        }
+        j += ch.len_utf8();
     }
     None
 }
 
-fn scan_prose_bracket(text: &str, open_pos: usize) -> Option<(&str, usize)> {
+/// Scan a bracketed prose span `[...]` (P2/P4, 10:37 Amendment): rejects newlines, backslashes, and any inner
+/// delimiter of any kind (including nested `[`), allowing only doubled `]]`.
+fn scan_prose_bracket(text: &str, open_pos: usize) -> Option<usize> {
     let bytes = text.as_bytes();
     let mut j = open_pos + 1;
     while j < bytes.len() {
-        let b = bytes[j];
-        if b == b'\n' || b == b'\r' {
+        let ch = text[j..].chars().next()?;
+        if ch == '\n' || ch == '\r' || ch == '\\' {
             return None;
         }
-        if b == b']' {
+        if ch == ']' {
             if bytes.get(j + 1) == Some(&b']') {
                 j += 2;
                 continue;
             }
-            return Some((&text[open_pos + 1..j], j + 1));
+            return Some(j + 1);
         }
-        j += text[j..].chars().next().map_or(1, char::len_utf8);
+        if is_prose_quote_char(ch) {
+            return None;
+        }
+        if ch == '$' && prose_dollar_tag_len(bytes, j).is_some() {
+            return None;
+        }
+        j += ch.len_utf8();
     }
     None
 }
@@ -2620,24 +2672,18 @@ fn is_unmatched_unicode_closer(c: char) -> bool {
     matches!(c, '\u{201d}' | '\u{00bb}' | '\u{203a}' | '\u{ff3d}')
 }
 
-fn scan_prose_unicode_quote<'a>(
-    text: &'a str,
-    open_pos: usize,
-    open: char,
-    closers: &[char],
-) -> Option<(&'a str, usize)> {
+/// Scan a Unicode-quoted prose span (P2/P4, 10:37 Amendment): rejects newlines, backslashes, and any inner delimiter
+/// other than its own closer (and doubled symmetric closer).
+fn scan_prose_unicode_quote(text: &str, open_pos: usize, open: char, closers: &[char]) -> Option<usize> {
     let bytes = text.as_bytes();
     let body_start = open_pos + open.len_utf8();
     let mut j = body_start;
     while j < bytes.len() {
         let ch = text[j..].chars().next()?;
-        if ch == '\n' || ch == '\r' {
+        if ch == '\n' || ch == '\r' || ch == '\\' {
             return None;
         }
         if closers.contains(&ch) {
-            if has_odd_preceding_backslashes(bytes, j, body_start) {
-                return None;
-            }
             let after = j + ch.len_utf8();
             if ch == open && text[after..].starts_with(ch) {
                 j = after + ch.len_utf8();
@@ -2646,7 +2692,13 @@ fn scan_prose_unicode_quote<'a>(
             if ch == '\u{2019}' && is_contraction_tail(&text[after..]) {
                 return None;
             }
-            return Some((&text[body_start..j], after));
+            return Some(after);
+        }
+        if is_prose_quote_char(ch) {
+            return None;
+        }
+        if ch == '$' && prose_dollar_tag_len(bytes, j).is_some() {
+            return None;
         }
         j += ch.len_utf8();
     }
@@ -2664,168 +2716,26 @@ fn prose_dollar_tag_len(bytes: &[u8], start: usize) -> Option<usize> {
     if bytes.get(j) == Some(&b'$') { Some(j + 1 - start) } else { None }
 }
 
-fn scan_prose_dollar_quote<'a>(text: &'a str, open_pos: usize, tag: &str) -> Option<(&'a str, usize)> {
-    let body_start = open_pos + tag.len();
-    let rest = &text[body_start..];
-    let close_rel = rest.find(tag)?;
-    let body = &rest[..close_rel];
-    if body.contains(['\n', '\r']) {
-        return None;
-    }
-    Some((body, body_start + close_rel + tag.len()))
-}
-
-/// Verify that a closed prose span contains no unbalanced inner delimiter of another kind (P4) and stays within
-/// the parenthesis nesting limit.
-fn check_inner_balance(body: &str, outer: ProseOuterKind) -> Result<bool, RedactLimit> {
-    let bytes = body.as_bytes();
-    let mut i = 0usize;
-    let mut paren_depth = 0usize;
-    while i < bytes.len() {
-        let ch = body[i..].chars().next().unwrap_or('\0');
-
-        if ch == '(' {
-            paren_depth += 1;
-            if paren_depth > MAX_REDACT_PAREN_DEPTH {
-                return Err(RedactLimit::NestingTooDeep);
-            }
-            i += 1;
-            continue;
-        }
-        if ch == ')' {
-            paren_depth = paren_depth.saturating_sub(1);
-            i += 1;
-            continue;
-        }
-
-        // Unclosed block comment inside a backtick fence (e.g. `` `SELECT /* ` */ ...` ``).
-        if matches!(outer, ProseOuterKind::Backtick(_)) && bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'*') {
-            let Some(close_rel) = body[i + 2..].find("*/") else {
-                return Ok(false);
-            };
-            i = i + 2 + close_rel + 2;
-            continue;
-        }
-
-        // Inner backtick run of a length different from the outer fence must pair up inside the span.
-        if ch == '`' {
-            let run_end = prose_backtick_run_end(bytes, i);
-            let run_len = run_end - i;
-            if outer != ProseOuterKind::Backtick(run_len) {
-                let Some(close_start) = find_exact_backtick_run(bytes, run_end, run_len) else {
-                    return Ok(false);
-                };
-                i = close_start + run_len;
-                continue;
-            }
-            i = run_end;
-            continue;
-        }
-
-        if ch == '\'' && outer != ProseOuterKind::SingleQuote {
-            let Some((_, end)) = scan_inner_ascii_quote(body, i, b'\'') else {
-                return Ok(false);
-            };
-            i = end;
-            continue;
-        }
-
-        if ch == '"' && outer != ProseOuterKind::DoubleQuote {
-            let Some((_, end)) = scan_inner_ascii_quote(body, i, b'"') else {
-                return Ok(false);
-            };
-            i = end;
-            continue;
-        }
-
-        if ch == '[' && outer != ProseOuterKind::Bracket {
-            let Some((_, end)) = scan_inner_bracket(body, i) else {
-                return Ok(false);
-            };
-            i = end;
-            continue;
-        }
-        if ch == ']' && outer != ProseOuterKind::Bracket {
-            return Ok(false);
-        }
-
-        if outer != ProseOuterKind::Unicode {
-            if let Some(closers) = unicode_quote_closers(ch) {
-                let Some((_, end)) = scan_inner_unicode_quote(body, i, ch, closers) else {
-                    return Ok(false);
-                };
-                i = end;
-                continue;
-            }
-            if ch == '\u{2019}' || is_unmatched_unicode_closer(ch) {
-                return Ok(false);
-            }
-        }
-
-        if ch == '$'
-            && outer != ProseOuterKind::Dollar
-            && let Some(tag_len) = prose_dollar_tag_len(bytes, i)
-        {
-            let tag = &body[i..i + tag_len];
-            let Some(close_rel) = body[i + tag_len..].find(tag) else {
-                return Ok(false);
-            };
-            i = i + tag_len + close_rel + tag_len;
-            continue;
-        }
-
-        i += ch.len_utf8();
-    }
-    Ok(true)
-}
-
-fn scan_inner_ascii_quote(body: &str, open_pos: usize, quote: u8) -> Option<(&str, usize)> {
-    let bytes = body.as_bytes();
-    let mut j = open_pos + 1;
+/// Scan a dollar-quoted prose span (`$$...$$` or `$tag$...$tag$`, 10:37 Amendment): rejects newlines, backslashes,
+/// any inner quote/bracket/backtick delimiter, or any different inner `$tag$` opener.
+fn scan_prose_dollar_quote(text: &str, open_pos: usize, tag: &str) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut j = open_pos + tag.len();
     while j < bytes.len() {
-        if bytes[j] == quote {
-            if has_odd_preceding_backslashes(bytes, j, open_pos + 1) {
+        let ch = text[j..].chars().next()?;
+        if ch == '\n' || ch == '\r' || ch == '\\' {
+            return None;
+        }
+        if ch == '$' {
+            if text[j..].starts_with(tag) {
+                return Some(j + tag.len());
+            }
+            if prose_dollar_tag_len(bytes, j).is_some() {
                 return None;
             }
-            if bytes.get(j + 1) == Some(&quote) {
-                j += 2;
-                continue;
-            }
-            return Some((&body[open_pos + 1..j], j + 1));
         }
-        j += body[j..].chars().next().map_or(1, char::len_utf8);
-    }
-    None
-}
-
-fn scan_inner_bracket(body: &str, open_pos: usize) -> Option<(&str, usize)> {
-    let bytes = body.as_bytes();
-    let mut j = open_pos + 1;
-    while j < bytes.len() {
-        if bytes[j] == b']' {
-            if bytes.get(j + 1) == Some(&b']') {
-                j += 2;
-                continue;
-            }
-            return Some((&body[open_pos + 1..j], j + 1));
-        }
-        j += body[j..].chars().next().map_or(1, char::len_utf8);
-    }
-    None
-}
-
-fn scan_inner_unicode_quote<'a>(body: &'a str, open_pos: usize, open: char, closers: &[char]) -> Option<(&'a str, usize)> {
-    let body_start = open_pos + open.len_utf8();
-    let mut j = body_start;
-    while j < body.len() {
-        let ch = body[j..].chars().next()?;
-        if closers.contains(&ch) {
-            let after = j + ch.len_utf8();
-            if ch == open && body[after..].starts_with(ch) {
-                j = after + ch.len_utf8();
-                continue;
-            }
-            return Some((&body[body_start..j], after));
+        if is_prose_quote_char(ch) {
+            return None;
         }
         j += ch.len_utf8();
     }
@@ -2903,6 +2813,23 @@ fn emit_plain_prose(
                 } else {
                     out.push_str(&tail[..num_len]);
                 }
+                i += num_len;
+                prev_is_word = false;
+                continue;
+            }
+        } else if matches!(source, ProseSource::User | ProseSource::Engine) {
+            // R43b-M1: on User prose, mask embedded/word-attached hex literals and digits (`ticket123456`, `order_987654`, `v1.4.2`).
+            if let Some(len) = match_hex_literal(tail) {
+                bump_prose_token(tokens_seen)?;
+                out.push('?');
+                i += len;
+                prev_is_word = false;
+                continue;
+            }
+            if bytes[i].is_ascii_digit() {
+                let (num_len, _) = scan_prose_number(&bytes[i..]);
+                bump_prose_token(tokens_seen)?;
+                out.push('?');
                 i += num_len;
                 prev_is_word = false;
                 continue;
@@ -3005,6 +2932,22 @@ fn match_ipv6(tail: &str) -> Option<usize> {
     while i < bytes.len() && (bytes[i].is_ascii_hexdigit() || bytes[i] == b':') {
         i += 1;
     }
+    // R43b-M1: IPv4-mapped / IPv4-compatible IPv6 (`::ffff:192.0.2.128`, `::192.0.2.128`, `0:0:0:0:0:ffff:192.0.2.128`).
+    if bytes.get(i) == Some(&b'.')
+        && let Some(colon_pos) = tail[..i].rfind(':')
+        && let Some(ipv4_len) = match_ipv4_opt_port(&tail[colon_pos + 1..])
+    {
+        let prefix = &tail[..=colon_pos];
+        let colons = prefix.bytes().filter(|&b| b == b':').count();
+        let has_double = prefix.contains("::");
+        let valid_prefix = !prefix.contains(":::")
+            && prefix.matches("::").count() <= 1
+            && ((has_double && (2..=6).contains(&colons)) || (!has_double && colons == 6))
+            && prefix.split(':').all(|group| group.len() <= 4);
+        if valid_prefix {
+            return Some(colon_pos + 1 + ipv4_len);
+        }
+    }
     let cand = &tail[..i];
     if cand.len() < 3 || !cand.contains(':') {
         return None;
@@ -3094,8 +3037,11 @@ fn followed_by_p5_unit(tail: &str) -> bool {
     for &unit in P5_UNITS {
         if let Some(after) = rest.strip_prefix(unit) {
             let ends_alpha = unit.chars().next_back().is_some_and(char::is_alphabetic);
-            let boundary_ok =
-                if ends_alpha { !after.chars().next().is_some_and(|c| c.is_alphabetic() || c == '_') } else { true };
+            let boundary_ok = if ends_alpha {
+                !after.chars().next().is_some_and(|c| c.is_alphanumeric() || c == '_')
+            } else {
+                true
+            };
             if boundary_ok {
                 return true;
             }

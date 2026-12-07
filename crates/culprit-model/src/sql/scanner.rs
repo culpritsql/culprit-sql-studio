@@ -422,7 +422,14 @@ impl<'a, 'grammar> Scanner<'a, 'grammar> {
 
         // Dollar-quoted string literals (`$$...$$` or `$tag$...$tag$`) on dialects that support them.
         if b == b'$' && grammar.dollar_quote != DollarQuote::Disabled {
-            if let Some((len, closed)) = archive_dollar_quote_end(grammar, &text[i..]) {
+            let dollar_span = if options.strict_redaction {
+                grammar.dollar_quote_tag(&bytes[i..]).map(|tag| {
+                    dollar_quoted_end(bytes, i, tag).map_or((text.len() - i, false), |end| (end - i, true))
+                })
+            } else {
+                archive_dollar_quote_end(grammar, &text[i..])
+            };
+            if let Some((len, closed)) = dollar_span {
                 let end = i + len;
                 self.prev_word_is_e = false;
                 self.i = end;
