@@ -592,3 +592,72 @@ fn scoped_report_summaries_use_the_masked_impact_beyond_the_detail_limits() {
         assert!(finding_markdown_in(&admitted, &finding, &raw).unwrap().contains("metric-sample"));
     });
 }
+
+#[test]
+fn verification_markdown_withholds_unredacted_fields_by_default_and_rebuilds_summary() {
+    use culprit_core::{Verification, VerifiedFinding, VerifyStatus};
+
+    culprit_core::i18n::scope("en", || {
+        let v = Verification {
+            connection: "prod".into(),
+            before_report_id: Some("canary-before-report-id".into()),
+            after_report_id: Some("canary-after-report-id".into()),
+            before_taken_at: "CANARY_BAD_BEFORE_TIME".into(),
+            after_taken_at: "2026-10-11T14:00:00Z".into(),
+            summary: "POISONED_VERIFY_SUMMARY_CANARY".into(),
+            findings: vec![
+                VerifiedFinding {
+                    id: "missing-index:canary_db.shop.orders(secret_col)".into(),
+                    title: "CANARY_FIXED_TITLE secret_customer_table".into(),
+                    status: VerifyStatus::Fixed,
+                    before: Some("CANARY_BEFORE_IMPACT".into()),
+                    after: None,
+                    note: Some("CANARY_FIXED_NOTE".into()),
+                },
+                VerifiedFinding {
+                    id: "slow-query:query-7".into(),
+                    title: "CANARY_STILL_TITLE".into(),
+                    status: VerifyStatus::StillPresent,
+                    before: Some("CANARY_STILL_BEFORE".into()),
+                    after: Some("CANARY_STILL_AFTER".into()),
+                    note: Some("CANARY_STILL_NOTE".into()),
+                },
+            ],
+            new_findings: vec![VerifiedFinding {
+                id: "unused-index:canary_db.shop.ix_new".into(),
+                title: "CANARY_NEW_TITLE".into(),
+                status: VerifyStatus::New,
+                before: None,
+                after: Some("CANARY_NEW_AFTER".into()),
+                note: Some("CANARY_NEW_NOTE".into()),
+            }],
+        };
+
+        let redacted_md = verification_markdown(&v);
+        for canary in [
+            "canary-before-report-id",
+            "canary-after-report-id",
+            "CANARY_BAD_BEFORE_TIME",
+            "POISONED_VERIFY_SUMMARY_CANARY",
+            "canary_db",
+            "secret_col",
+            "CANARY_FIXED_TITLE",
+            "secret_customer_table",
+            "CANARY_BEFORE_IMPACT",
+            "CANARY_FIXED_NOTE",
+            "CANARY_STILL_TITLE",
+            "CANARY_STILL_BEFORE",
+            "CANARY_STILL_AFTER",
+            "CANARY_STILL_NOTE",
+            "CANARY_NEW_TITLE",
+            "CANARY_NEW_AFTER",
+            "CANARY_NEW_NOTE",
+        ] {
+            assert!(!redacted_md.contains(canary), "redacted verification_markdown leaked `{canary}`:\n{redacted_md}");
+        }
+        assert!(redacted_md.contains("1 of 2 fixed; 1 still present. 1 new finding."), "{redacted_md}");
+        assert!(redacted_md.contains("✅ Fixed: …"), "{redacted_md}");
+        assert!(redacted_md.contains("⏳ Still present: …"), "{redacted_md}");
+        assert!(redacted_md.contains("🆕 New: …"), "{redacted_md}");
+    });
+}

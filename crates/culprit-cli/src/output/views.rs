@@ -21,6 +21,18 @@ fn plan_json(
     value
 }
 
+pub(super) fn query_progress_json(progress: &culprit_core::QueryProgress, again: bool) -> culprit_core::Result<Value> {
+    let mut value = json!(progress);
+    if again {
+        value["plan"] = Value::Null;
+    }
+    Ok(value)
+}
+
+pub(super) fn index_advice_json(a: &culprit_core::IndexAdvice) -> culprit_core::Result<Value> {
+    Ok(json!(a))
+}
+
 impl Out {
     pub fn plan_in(&self, view: culprit_core::engines::PlanView<'_>) -> culprit_core::Result<()> {
         let found = culprit_core::analysis::plan_presentation::insight_set_in(view)?;
@@ -265,10 +277,10 @@ impl Out {
     /// A running statement. With `again`, a refresh under `--watch` (text mode reprints compactly).
     pub fn query_progress(&self, progress: &culprit_core::QueryProgress, again: bool) {
         if self.format == Format::Json {
-            let mut value = json!(progress);
-            if again {
-                value["plan"] = Value::Null;
-            }
+            let value = match query_progress_json(progress, again) {
+                Ok(value) => value,
+                Err(error) => return self.error(&error),
+            };
             return self.json(&value);
         }
         if progress.running != Some(true) {
@@ -512,7 +524,11 @@ impl Out {
 
     pub fn index_advice(&self, a: &culprit_core::IndexAdvice) {
         if self.format == Format::Json {
-            return self.json(&json!(a));
+            let value = match index_advice_json(a) {
+                Ok(value) => value,
+                Err(error) => return self.error(&error),
+            };
+            return self.json(&value);
         }
         let indent =
             |text: &str, prefix: &str| text.lines().map(|l| format!("{prefix}{l}")).collect::<Vec<_>>().join("\n");

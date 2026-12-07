@@ -5,6 +5,10 @@ use serde_json::json;
 
 use super::{BLUE, BOLD, DIM, Format, GREEN, Out, RED, YELLOW, environment_word};
 
+pub(super) fn changes_json(c: &Changes) -> culprit_core::Result<serde_json::Value> {
+    Ok(json!(c))
+}
+
 impl Out {
     pub fn plan_diff(&self, diff: &PlanDiff, name_a: &str, name_b: &str) {
         if self.format == Format::Json {
@@ -104,7 +108,11 @@ impl Out {
 
     pub fn changes(&self, c: &Changes) {
         if self.format == Format::Json {
-            return self.json(&json!(c));
+            let value = match changes_json(c) {
+                Ok(value) => value,
+                Err(error) => return self.error(&error),
+            };
+            return self.json(&value);
         }
         let span = |p: &Period| format!("{} → {}", short_time(&p.start), short_time(&p.end));
         println!("{}", self.paint(BOLD, &t!("cli.changes.title", connection = &c.connection)));
