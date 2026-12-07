@@ -104,10 +104,17 @@ pub fn findings(
 pub fn lint_sql(report: &Report, findings: &[Finding], policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> Value {
     let shown: Vec<Value> = findings
         .iter()
-        .map(|f| {
+        .enumerate()
+        .map(|(index, f)| {
+            // Never sign caller-supplied SQL identifiers with the workspace masking key.
+            let id = if policy.allows_original() {
+                f.id.to_string()
+            } else {
+                format!("lint:{}:{}", f.check, index + 1)
+            };
             let fix_sql = unproven_fix_sql(f.fix.as_ref().and_then(|fix| fix.sql.as_deref()), policy);
             json!({
-                "id": mask_finding_id(f, policy, masker),
+                "id": id,
                 "severity": f.severity,
                 "confidence": f.confidence,
                 "category": f.category,
@@ -127,7 +134,7 @@ pub fn lint_sql(report: &Report, findings: &[Finding], policy: SqlDisclosure, ma
     json!({
         "connection": report.snapshot.connection,
         "engine": report.snapshot.server.engine,
-        "database": report.snapshot.server.database,
+        "database": masker.mask_if(policy, culprit_model::SensitiveKind::DatabaseName, &report.snapshot.server.database),
         "total": findings.len(),
         "findings": shown,
     })

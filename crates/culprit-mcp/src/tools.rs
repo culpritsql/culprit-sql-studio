@@ -1036,11 +1036,16 @@ impl CulpritMcp {
                         return Err(error.into());
                     }
                 };
-                let mut verification = self.authorized_result(&successor, &a.connection, result)?;
+                let mut verified = self.authorized_result(&successor, &a.connection, result)?;
                 let policy = self.publication_sql(&successor, &a.connection)?;
                 let masker = successor.identity_masker();
-                crate::disclosure::verification(&mut verification, policy, &masker);
-                Ok(response::value(&verification)?)
+                crate::disclosure::verification(
+                    &mut verified.verification,
+                    &verified.masked_finding_ids,
+                    policy,
+                    &masker,
+                );
+                Ok(response::value(&verified.verification)?)
             }),
             Some(ToolId::RunQuery) => tool_task(move || async move {
                 let (a, receipt) = input.prepare::<SqlArgs, _>(Ok)?;

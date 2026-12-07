@@ -96,7 +96,12 @@ pub(super) fn dashboard(
     }
 }
 
-pub(super) fn verification(verification: &mut Verification, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
+pub(super) fn verification(
+    verification: &mut Verification,
+    masked_finding_ids: &BTreeMap<String, String>,
+    policy: SqlDisclosure,
+    masker: &IdentityMasker<'_>,
+) {
     if policy.allows_original() {
         return;
     }
@@ -114,12 +119,12 @@ pub(super) fn verification(verification: &mut Verification, policy: SqlDisclosur
             mask_optional_text(&mut finding.note, policy);
             continue;
         }
-        finding.id = mask_finding_id_str(&finding.id, policy, masker, None);
+        finding.id = masked_finding_ids.get(&finding.id).cloned().unwrap_or_else(|| "[unknown]".into());
         finding.title = policy.opaque(&finding.title).to_owned();
         mask_optional_text(&mut finding.note, policy);
     }
     for finding in &mut verification.new_findings {
-        finding.id = mask_finding_id_str(&finding.id, policy, masker, None);
+        finding.id = masked_finding_ids.get(&finding.id).cloned().unwrap_or_else(|| "[unknown]".into());
         finding.title = policy.opaque(&finding.title).to_owned();
         mask_optional_text(&mut finding.note, policy);
     }

@@ -395,13 +395,16 @@ impl Workspace {
     /// finding the earlier scan had.
     pub async fn verify(&self, name: &str, ids: &[String]) -> Result<Verification> {
         let route = self.verification_route(name, None)?;
-        Box::pin(self.verify_on(&route, ids, true)).await?.0
+        Box::pin(self.verify_on(&route, ids, true)).await?.0.map(|verified| verified.verification)
     }
 
     /// Re-scan and compare the exact saved report's native population and window, without a default-report fallback.
     pub async fn verify_at(&self, name: &str, report_id: &str, ids: &[String]) -> Result<Verification> {
         let route = self.verification_route(name, Some(report_id))?;
-        Box::pin(self.verify_observation_on(&route, Some(report_id), ids, true)).await?.0
+        Box::pin(self.verify_observation_on(&route, Some(report_id), ids, true))
+            .await?
+            .0
+            .map(|verified| verified.verification)
     }
 
     fn verification_route(&self, name: &str, report_id: Option<&str>) -> Result<crate::connection::SavedRoute> {
@@ -419,7 +422,7 @@ impl Workspace {
         route: &crate::connection::SavedRoute,
         ids: &[String],
         allows_original: bool,
-    ) -> Result<(Result<Verification>, crate::connection::SavedRoute)> {
+    ) -> Result<(Result<crate::agent::AgentVerification>, crate::connection::SavedRoute)> {
         Box::pin(self.verify_observation_on(route, None, ids, allows_original)).await
     }
 
@@ -429,7 +432,7 @@ impl Workspace {
         report_id: Option<&str>,
         ids: &[String],
         allows_original: bool,
-    ) -> Result<(Result<Verification>, crate::connection::SavedRoute)> {
+    ) -> Result<(Result<crate::agent::AgentVerification>, crate::connection::SavedRoute)> {
         let connections = self.connection_service();
         connections.require_current_route(route)?;
         let name = route.name.as_str();
@@ -462,6 +465,17 @@ impl Workspace {
         let verification = match observation.finish_call(result).into_result() {
             Ok(after) => {
                 let masker = self.identity_masker();
+                let masked_finding_ids: std::collections::BTreeMap<String, String> = before
+                    .findings
+                    .iter()
+                    .chain(&after.requested.findings)
+                    .map(|finding| {
+                        (
+                            finding.id.to_string(),
+                            crate::presentation::mask::mask_finding_id_for_redaction(finding, &masker),
+                        )
+                    })
+                    .collect();
                 let resolved_ids: Vec<String> = ids
                     .iter()
                     .map(|requested| {
@@ -484,7 +498,10 @@ impl Workspace {
                     })
                     .collect();
                 crate::run_blocking(move || {
-                    Ok(compare_reports(before.as_ref(), after.requested.as_ref(), &resolved_ids))
+                    Ok(crate::agent::AgentVerification {
+                        verification: compare_reports(before.as_ref(), after.requested.as_ref(), &resolved_ids),
+                        masked_finding_ids,
+                    })
                 })
                 .await
             }

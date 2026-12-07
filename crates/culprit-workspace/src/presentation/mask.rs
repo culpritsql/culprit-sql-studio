@@ -250,6 +250,18 @@ pub fn mask_finding_id(finding: &Finding, policy: SqlDisclosure, masker: &Identi
     FindingId::parse(&format!("{check}:{token}")).unwrap_or_else(|_| finding.id.clone())
 }
 
+/// Mask an identity-bearing finding's ID using its typed [`Finding::subject`] and facts (never a check-name heuristic).
+pub fn mask_finding_id_for_redaction(finding: &Finding, masker: &IdentityMasker<'_>) -> String {
+    if !finding_id_embeds_identity(finding) {
+        return finding.id.as_str().to_owned();
+    }
+    let Some((check, suffix)) = finding.id.as_str().split_once(':') else {
+        return "[unknown]".to_owned();
+    };
+    let token = masker.mask(SensitiveKind::NativeIdentity, suffix);
+    format!("{check}:{token}")
+}
+
 /// Mask a finding ID string using an optional precomputed map from original finding IDs to projected IDs.
 pub fn mask_finding_id_str(
     raw: &str,

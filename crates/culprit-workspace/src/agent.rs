@@ -29,6 +29,13 @@ use ts_rs::TS;
 use crate::Workspace;
 use crate::private_fs;
 
+/// Settled verification output plus typed masked finding IDs computed from each matched
+/// finding's `Subject` and facts (never a check-name heuristic).
+pub struct AgentVerification {
+    pub verification: culprit_core::Verification,
+    pub masked_finding_ids: BTreeMap<String, String>,
+}
+
 /// How long a person has to answer an approval request.
 pub const APPROVAL_TIMEOUT: Duration = Duration::from_secs(60);
 /// The desktop app counts as running when it looked at the approval queue this recently.
@@ -684,8 +691,9 @@ impl AgentRead<'_> {
     }
 
     /// Re-scan and compare the latest report. The settled outcome, including a failed rescan,
-    /// carries the exact grant that owned it after any query-log update.
-    pub async fn verify(&self, ids: &[String]) -> Result<(Result<culprit_core::Verification>, AgentRead<'_>)> {
+    /// carries the exact grant that owned it after any query-log update, plus typed masked finding
+    /// IDs computed from each matched finding's `Subject` for redacted publication.
+    pub async fn verify(&self, ids: &[String]) -> Result<(Result<AgentVerification>, AgentRead<'_>)> {
         self.require_visible_grant()?;
         let allows_original = self.access() == AgentAccess::Query;
         let (verification, route) = self.workspace.verify_on(self.admission.route(), ids, allows_original).await?;
