@@ -1435,6 +1435,26 @@ mod tests {
     #[test]
     fn conflicting_or_invalid_security_options_are_refused_across_all_aliases_and_syntaxes() {
         let roster = culprit_portable_roster::builtin_roster();
+        fn collect_message_arg_values(msg: &culprit_model::i18n::Message, out: &mut Vec<String>) {
+            match msg {
+                culprit_model::i18n::Message::Text { text } => out.push(text.clone()),
+                culprit_model::i18n::Message::Catalog { arguments, .. } => {
+                    for value in arguments.values() {
+                        match value {
+                            culprit_model::i18n::MessageValue::Message(nested) => {
+                                collect_message_arg_values(nested, out)
+                            }
+                            other => out.push(other.render_text()),
+                        }
+                    }
+                }
+                culprit_model::i18n::Message::Sequence { messages, .. } => {
+                    for nested in messages {
+                        collect_message_arg_values(nested, out);
+                    }
+                }
+            }
+        }
         for input in [
             "mysql://u@db.example:3306/shop?sslmode=verify-identity&ssl-mode=disabled",
             "mysql://u@db.example:3306/shop?ssl-mode=VERIFY_IDENTITY&ssl_mode=DISABLED",
@@ -1469,11 +1489,33 @@ mod tests {
                 .err()
                 .unwrap_or_else(|| panic!("must refuse conflicting or invalid security options: {input}"));
             assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput, "{input}");
-            let serialized = serde_json::to_string(&err).unwrap();
+            let mut fields = vec![err.message.clone()];
+            if let Some(hint) = &err.hint {
+                fields.push(hint.clone());
+            }
+            if let Some(detail) = &err.detail {
+                fields.push(serde_json::to_string(detail).unwrap());
+            }
+            if let Some(diagnostic) = err.diagnostic() {
+                fields.push(format!("{diagnostic:?}"));
+            }
+            collect_message_arg_values(&err.message_source(), &mut fields);
+            if let Some(hint_source) = err.hint_source() {
+                collect_message_arg_values(&hint_source, &mut fields);
+            }
             for forbidden in ["/good.pem", "/evil.pem", "/Good.pem", "good.example", "evil.example", "invalid", "maybe", "bogus"] {
-                assert!(!serialized.contains(forbidden), "{input}: error leaked `{forbidden}`: {serialized}");
+                assert!(
+                    !fields.iter().any(|field| field.contains(forbidden)),
+                    "{input}: error leaked `{forbidden}` in {fields:?}"
+                );
             }
         }
+        let canary_err = parse_as_in("Server=db.example;TrustServerCertificate=CANARY_BOOL_BAD", None, &roster)
+            .err()
+            .expect("must refuse invalid boolean canary");
+        assert_eq!(canary_err.code, culprit_core::ErrorCode::InvalidInput);
+        let serialized_canary = serde_json::to_string(&canary_err).unwrap();
+        assert!(!serialized_canary.contains("CANARY_BOOL_BAD"), "serialized error leaked canary: {serialized_canary}");
 
         // Agreeing duplicate security options remain accepted.
         let pg = parse_as_in(
