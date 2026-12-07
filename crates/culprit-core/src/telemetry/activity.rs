@@ -325,11 +325,6 @@ impl ActivityEvidence {
     }
     /// Validate one supplied population and return only its recorded native-generation refusals. Absence from
     /// this set supplies no source, scope, complete-population or positive generation authority.
-    pub fn disqualified_session_generations<'a>(
-        rows: impl IntoIterator<Item = &'a ActivityObservation>,
-    ) -> Result<BTreeSet<NativeActivityIdentity>> {
-        Ok(ActivityIndex::new(rows)?.into_disqualified_sessions())
-    }
     pub fn disqualified_session_generations_for_profile<'a>(
         rows: impl IntoIterator<Item = &'a ActivityObservation>,
         profile: &crate::Profile,
@@ -346,11 +341,6 @@ impl ActivityEvidence {
     }
     /// Recorded refusals from borrowed points only. Repeated workers and different observed generations do not
     /// form a complete Activity frame; absence here supplies no positive generation or population authority.
-    pub fn observed_session_generation_refusals<'a>(
-        rows: impl IntoIterator<Item = &'a ActivityObservation>,
-    ) -> Result<BTreeSet<NativeActivityIdentity>> {
-        Self::observed_session_generation_refusals_with(rows, ActivityObservation::has_session_generation_authority)
-    }
     pub fn observed_session_generation_refusals_for_profile<'a>(
         rows: impl IntoIterator<Item = &'a ActivityObservation>,
         profile: &crate::Profile,
@@ -383,10 +373,6 @@ impl ActivityEvidence {
         Ok(refused)
     }
     /// Follow previously observed blockers when current native lock details cannot establish their status.
-    pub fn context_for(rows: &[ActivityObservation], roots: &BTreeSet<ActivityKey>) -> Result<BTreeSet<ActivityKey>> {
-        let index = ActivityIndex::new(rows)?;
-        Ok(culprit_protocol::activity::all_observed(&roots.iter().cloned().collect::<Vec<_>>(), &index))
-    }
     pub fn context_for_profile(
         rows: &[ActivityObservation],
         roots: &BTreeSet<ActivityKey>,
@@ -406,13 +392,6 @@ impl ActivityEvidence {
     }
     /// Select the same generation-qualified owner context under the shared focused-reader bounds.
     /// This bounds a retained frame traversal, not native server work or a complete lock population.
-    pub fn bounded_context_for(
-        rows: &[ActivityObservation],
-        roots: &BTreeSet<ActivityKey>,
-        max_participants: u32,
-    ) -> Result<BlockingContextSelection> {
-        culprit_protocol::activity::bounded_context_for(rows, roots, max_participants)
-    }
     pub fn bounded_context_for_engine(
         rows: &[ActivityObservation],
         roots: &BTreeSet<ActivityKey>,
