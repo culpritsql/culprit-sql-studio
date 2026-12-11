@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use culprit_model::GrammarProfile;
 use culprit_model::plan::{
-    MAX_PLAN_BYTES, is_iso_timestamp, is_scanner_identifier, is_valid_decoded_plan_ident, sanitize_scanner_identifier,
+    MAX_PLAN_BYTES, is_iso_timestamp, is_scanner_identifier, sanitize_scanner_identifier,
     sanitize_sql_type_name,
 };
 use culprit_model::sql::{redact_sql_for_grammar, strip_database};
@@ -969,31 +969,9 @@ fn redact_attr_value(element: &str, attr: &str, decoded: &str, grammar: &Grammar
 }
 
 fn is_valid_showplan_ident(decoded: &str, grammar: &GrammarProfile) -> bool {
-    // A single bracket- or double-quoted Showplan attribute (`[s.on]`, `[PK]]_Orders]`, `[x"y]`) is
-    // a Class-1 delimited component decided by the shared `is_valid_decoded_plan_ident` rule.
-    // Check the component upper bound before allocating the unescaped buffer (R47a-L1).
-    if let Some((open, close)) = match decoded.as_bytes().first() {
-        Some(b'[') => Some(('[', ']')),
-        Some(b'"') => Some(('"', '"')),
-        _ => None,
-    } && let Some(body) = decoded.strip_prefix(open).and_then(|s| s.strip_suffix(close))
-        && body.len() <= culprit_model::dialect::MAX_IDENTIFIER_COMPONENT_BYTES * 2
-    {
-        let mut chars = body.chars();
-        let mut unescaped = String::with_capacity(body.len());
-        let mut single_component = true;
-        while let Some(c) = chars.next() {
-            if c == close {
-                if chars.next() != Some(close) {
-                    single_component = false;
-                    break;
-                }
-            }
-            unescaped.push(c);
-        }
-        if single_component {
-            return is_valid_decoded_plan_ident(&unescaped);
-        }
+    // One quoted-identifier rule. A token this grammar accepts as a closed quote is already decided.
+    if grammar.is_valid_quoted_identifier_token(decoded) {
+        return true;
     }
     is_scanner_identifier(decoded, grammar, 2, true)
 }
