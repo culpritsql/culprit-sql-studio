@@ -1096,11 +1096,11 @@ mod tests {
         let mut query = progress_at_publication(&progress, None, test_policy(engine, AgentAccess::Query), &masker);
         let stats = progress_at_publication(&progress, None, test_policy(engine, AgentAccess::Stats), &masker);
         assert_eq!(query["session"], "42");
-        assert_eq!(stats["session"], "…");
+        assert_eq!(stats["session"], culprit_model::REDACTED_PLACEHOLDER);
         assert_eq!(query["statement"], "SELECT 'fixture-value'");
         assert_eq!(stats["statement"], "SELECT '?'");
         assert_eq!(stats["elapsed_ms"], 42.0);
-        query["session"] = json!("…");
+        query["session"] = json!(culprit_model::REDACTED_PLACEHOLDER);
         query["statement"] = json!("SELECT '?'");
         assert_eq!(stats, query);
     }
