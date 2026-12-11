@@ -28,6 +28,8 @@ fn measured(engine: crate::EngineId, events: Option<f64>, text: &str) -> Snapsho
         .unwrap()
         .clone();
     query.text = text.into();
+    let grammar = culprit_portable_roster::builtin_roster().require(&engine).expect("built-in engine").grammar();
+    query.recompile_on_execution = culprit_model::plan::DefinitionPayload::detect_recompile_on_execution(text, grammar);
     query.executions = 100.0;
     query.total_time_ms = 2_000.0;
     query.mean_time_ms = 20.0;
@@ -168,4 +170,25 @@ fn a_redacted_statement_keeps_the_recompile_investigation() {
     assert!(!text.contains("RECOMPILE"), "{text}");
     let advice = diagnose(&redacted).fix.as_ref().unwrap().summary.clone();
     assert!(advice.contains("keep the hint if"), "{advice}");
+}
+
+#[test]
+fn an_unrecorded_or_absent_directive_does_not_read_the_statement_text() {
+    let commented = measured(
+        crate::engine_ids::MSSQL,
+        Some(10.0),
+        "SELECT id FROM dbo.orders WHERE status = @status /* OPTION (RECOMPILE) */",
+    );
+    assert_eq!(commented.workload.as_ref().unwrap().queries[0].recompile_on_execution, Some(false));
+    assert!(!diagnose(&commented).fix.as_ref().unwrap().summary.contains("keep the hint if"));
+
+    let mut unnamed = measured(
+        crate::engine_ids::MSSQL,
+        Some(10.0),
+        "SELECT id FROM dbo.orders WHERE status = @status OPTION (RECOMPILE)",
+    );
+    unnamed.workload.as_mut().unwrap().queries[0].recompile_on_execution = None;
+    let advice = diagnose(&unnamed).fix.as_ref().unwrap().summary.clone();
+    assert!(!advice.contains("keep the hint if"), "{advice}");
+    assert!(advice.contains("schema or statistics changes"), "{advice}");
 }

@@ -101,6 +101,7 @@ impl StatementQueryMetrics {
     /// and SQL definition. Counter reset times are deliberately not first_seen execution timestamps.
     pub fn into_query<P, C, V, W, T>(self, id: String, text: String, costs: Option<C>) -> QueryStat<P, C, V, W, T> {
         QueryStat {
+            recompile_on_execution: None,
             native_identity: None,
             native_plan_identity: None,
             plan_history: None,

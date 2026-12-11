@@ -320,6 +320,7 @@ impl Aggregator {
             .map(|(key, s)| {
                 let mean = s.total_ms / s.runs.max(1.0);
                 QueryStat {
+                    recompile_on_execution: None,
                     native_identity: None,
                     native_plan_identity: None,
                     requests: (!s.requests.is_empty()).then(|| culprit_core::operations::RequestEvidence {

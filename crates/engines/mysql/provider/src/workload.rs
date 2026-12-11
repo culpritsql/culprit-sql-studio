@@ -236,6 +236,7 @@ fn digest(r: &Rec, has_cpu: bool, columns: &BTreeSet<String>) -> Result<Digest> 
     let lock_ms = crate::native::statements::lock_time_ms(r)?;
     Ok(Digest {
         stat: QueryStat {
+            recompile_on_execution: None,
             native_identity: None,
             native_plan_identity: None,
             plan_history: None,
@@ -840,6 +841,7 @@ mod tests {
     fn digest(id: &str, time: f64, calls: f64, examined: f64) -> Digest {
         Digest {
             stat: QueryStat {
+                recompile_on_execution: None,
                 native_identity: None,
                 native_plan_identity: None,
                 plan_history: None,

@@ -120,6 +120,7 @@ mod tests {
             parallel_workers: None,
         };
         let query = QueryStat {
+            recompile_on_execution: None,
             native_identity: None,
             native_plan_identity: None,
             requests: None,

@@ -340,6 +340,7 @@ fn decode_statement(row: &Row, instruments: Instruments) -> Result<Option<QueryS
     measurements.conflict_retries = counts.conflicts;
     measurements.read_restarts = counts.read_restarts;
     Ok(Some(QueryStat {
+        recompile_on_execution: None,
         id: columns.text("id")?.to_owned(),
         text: columns.value("text")?.unwrap_or_default().to_owned(),
         executions: calls,

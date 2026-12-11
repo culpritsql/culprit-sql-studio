@@ -45,7 +45,7 @@ pub enum DefinitionPayload {
 }
 
 impl DefinitionPayload {
-    fn detect_recompile_on_execution(raw: &str, grammar: &crate::GrammarProfile) -> Option<bool> {
+    pub fn detect_recompile_on_execution(raw: &str, grammar: &crate::GrammarProfile) -> Option<bool> {
         let directive = grammar.compilation_recheck_directive.as_ref()?;
         Some(
             crate::sql::single_statement_for_grammar(crate::sql::without_parameter_list(raw), grammar).is_ok()

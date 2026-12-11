@@ -75,6 +75,7 @@ impl ClickHousePopulation {
 impl ClickHouseQueryFamily {
     pub fn statement(&self, text: String) -> QueryStat {
         QueryStat {
+            recompile_on_execution: None,
             id: self.family.clone(),
             query_hash: Some(self.family.clone()),
             text,
