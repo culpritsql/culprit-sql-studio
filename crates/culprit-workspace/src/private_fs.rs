@@ -83,6 +83,60 @@ mod tests {
         std::fs::set_permissions(&lock_file, std::fs::Permissions::from_mode(0o644)).unwrap();
         assert!(super::lock(&base).is_err(), "lock must refuse group/world-readable 0o644 .lock file");
     }
+
+    /// A fresh process whose `filename.{pid}.{0..127}.tmp` names are already taken must still publish.
+    /// The old writer walks that exact sequence and then gives up, without syncing the parent.
+    #[test]
+    fn atomic_write_ignores_pid_temp_names() {
+        const TEST: &str = "private_fs::tests::atomic_write_ignores_pid_temp_names";
+        if std::env::var_os("CULPRIT_M4_WRITER").is_some() {
+            let dir = std::path::PathBuf::from(std::env::var_os("CULPRIT_M4_DIR").expect("dir"));
+            let atomic = dir.join("state.json");
+            let created = dir.join("fresh.json");
+            let checked = dir.join("checked.json");
+            block_pid_temps(&atomic);
+            block_pid_temps(&created);
+            block_pid_temps(&checked);
+            super::write_atomic(&atomic, b"atomic")
+                .unwrap_or_else(|error| panic!("write_atomic used a predictable temp name: {error}"));
+            super::write_new(&created, b"created")
+                .unwrap_or_else(|error| panic!("write_new used a predictable temp name: {error}"));
+            super::write_checked(&checked, b"checked", || Ok(()))
+                .unwrap_or_else(|error| panic!("write_checked used a predictable temp name: {error}"));
+            assert_eq!(std::fs::read(&atomic).unwrap(), b"atomic");
+            assert_eq!(std::fs::read(&created).unwrap(), b"created");
+            assert_eq!(std::fs::read(&checked).unwrap(), b"checked");
+            let pid = std::process::id();
+            assert!(dir.join(format!("state.json.{pid}.0.tmp")).is_file());
+            assert!(dir.join(format!("fresh.json.{pid}.0.tmp")).is_file());
+            assert!(dir.join(format!("checked.json.{pid}.0.tmp")).is_file());
+            println!("CULPRIT_M4_OK");
+            return;
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut command = std::process::Command::new(std::env::current_exe().expect("test binary"));
+        command
+            .arg("--exact")
+            .arg(TEST)
+            .arg("--nocapture")
+            .env("CULPRIT_M4_WRITER", "1")
+            .env("CULPRIT_M4_DIR", dir.path());
+        let output = command.output().expect("rerun writer");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success() && stdout.contains("CULPRIT_M4_OK"), "stdout:\n{stdout}\nstderr:\n{stderr}");
+    }
+
+    fn block_pid_temps(path: &std::path::Path) {
+        let pid = std::process::id();
+        let stem = path.file_name().expect("file name").to_os_string();
+        for n in 0..128 {
+            let mut name = stem.clone();
+            name.push(format!(".{pid}.{n}.tmp"));
+            std::fs::write(path.with_file_name(name), b"blocked").unwrap();
+        }
+    }
 }
 
 /// Write through a unique, exclusively created sibling. Concurrent writers cannot truncate a published inode.
