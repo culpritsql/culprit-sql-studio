@@ -461,9 +461,9 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
             "limitations": [],
             "entries": [{
                 "observation": {
-                    "key": "spill-1",
-                    "observed_at": "2026-10-01T10:00:00Z",
-                    "evidence": null
+                    "kind": "native-read",
+                    "read_key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "observation_key": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
                 },
                 "identity": {
                     "plan_handle": "0x06000500",
@@ -527,7 +527,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
     r.page_server_reads = Some(Box::new(
         serde_json::from_value(json!({
             "source": "query_store",
-            "availability": "supported",
+            "availability": "available",
             "read_complete": true,
             "selected_rows": 1,
             "observed_rows": 1,
@@ -549,7 +549,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
                 },
                 "executions": "10",
                 "explanation": {
-                    "availability": "supported",
+                    "availability": "available",
                     "title": "Reads",
                     "summary": "Summary",
                     "metrics": [],
@@ -820,16 +820,11 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
         }],
     });
     let mut evidence_snapshot = r.snapshot.clone();
-    evidence_snapshot.identity = Some(DatabaseIdentity::server(
-        engine_ids::MSSQL,
-        "canary-evidence-db",
-        "canary-evidence-host.invalid",
-        1433,
-        None,
-    ));
     if let Some(workload) = &mut evidence_snapshot.workload {
         if let Some(first) = workload.queries.first_mut() {
-            first.text = "SELECT * FROM secrets WHERE code = 'CANARY_EVIDENCE_SQL'".into();
+            first.text =
+                "SELECT * FROM secrets WHERE host = 'canary-evidence-host.invalid' AND code = 'CANARY_EVIDENCE_SQL'"
+                    .into();
         }
     }
     r.evidence = Some(ReportEvidence { input: Box::new(evidence_snapshot), collected: None, recorded_changes: vec![] });
@@ -1418,7 +1413,8 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
                 basis: None,
                 reported_owners: vec![
                     serde_json::from_value(json!({
-                        "session_id": "canary-pw-owner-sess",
+                        "kind": "session",
+                        "id": "canary-pw-owner-sess",
                         "generation": "canary-pw-owner-gen"
                     }))
                     .unwrap(),
@@ -1504,7 +1500,7 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
     r.page_server_reads = Some(Box::new(
         serde_json::from_value(json!({
             "source": "canary-psr-source",
-            "availability": "supported",
+            "availability": "available",
             "read_complete": true,
             "selected_rows": 2,
             "observed_rows": 2,
@@ -1519,25 +1515,32 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
                     "identity": {
                         "kind": "runtime-fragment",
                         "reference": {
-                            "capture": { "observation_id": "canary-psr-frag-obs", "revision": null },
-                            "manifest_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-                            "source_scope_id": "canary-psr-frag-scope",
-                            "stream": "query-history",
-                            "native_key": { "query-runtime": "canary-psr-frag-key" },
-                            "batch_id": "batch-1",
-                            "record_id": "rec-1",
-                            "payload_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-                            "representation_version": 1,
-                            "row_ordinal": 0
+                            "kind": "diagnostic",
+                            "reference": {
+                                "capture": { "observation_id": "canary-psr-frag-obs", "revision": null },
+                                "manifest_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                                "source_scope_id": "canary-psr-frag-scope",
+                                "stream": "query-runtime",
+                                "native_key": {
+                                    "kind": "runtime",
+                                    "data": { "id": "canary-psr-frag-key", "qualifiers": {} }
+                                },
+                                "batch_id": "batch-1",
+                                "record_id": "rec-1",
+                                "payload_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                                "representation_version": 1,
+                                "row_ordinal": 0
+                            }
                         },
                         "native": {
-                            "dataset": "query_store_runtime",
-                            "identity": { "id": "canary-psr-frag-native", "qualifiers": {} }
+                            "native": { "id": "canary-psr-frag-native", "qualifiers": {} },
+                            "references": { "query": null, "plan": null },
+                            "cohort": null
                         }
                     },
                     "executions": "5",
                     "explanation": {
-                        "availability": "supported",
+                        "availability": "available",
                         "title": "CANARY_PSR_FRAG_TITLE",
                         "summary": "CANARY_PSR_FRAG_SUMMARY",
                         "metrics": [],
@@ -1563,7 +1566,7 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
                     },
                     "executions": "CANARY_PSR_EXECUTIONS",
                     "explanation": {
-                        "availability": "supported",
+                        "availability": "available",
                         "title": "CANARY_PSR_ENTRY_TITLE",
                         "summary": "CANARY_PSR_ENTRY_SUMMARY",
                         "metrics": [Metric::text("CANARY_PSR_METRIC_LABEL", "CANARY_PSR_METRIC_TEXT")],
@@ -2007,7 +2010,7 @@ fn cli_query_progress_json_redacts_statement_plan_session_and_withholds_context(
     progress.page_server_reads = Some("9007199254740993".into());
     progress.page_server_reads_report = Some(Box::new(
         serde_json::from_value(json!({
-            "availability": "supported",
+            "availability": "available",
             "title": "CANARY_PSR_PROGRESS_TITLE",
             "summary": "CANARY_PSR_PROGRESS_SUMMARY",
             "metrics": [culprit_core::Metric::new("CANARY_PSR_METRIC_LABEL", 5.0, culprit_core::Unit::Count)],
@@ -2020,10 +2023,19 @@ fn cli_query_progress_json_redacts_statement_plan_session_and_withholds_context(
     progress.session_context = Some(Box::new(serde_json::from_value(json!({
         "source": "canary-ctx-source",
         "context": {
-            "target": { "kind": "database", "engine": "mssql", "database": "canary_ctx_db" },
+            "target": {
+                "scope": "database",
+                "identity": {
+                    "engine": "mssql",
+                    "database": "canary_ctx_db",
+                    "location": { "kind": "unknown" },
+                    "incarnation": null
+                }
+            },
+            "partition": { "kind": "target" },
             "observed_from": "2026-10-11T11:59:00Z",
             "observed_until": "2026-10-11T12:00:00Z",
-            "read_complete": true
+            "database_writable": null
         },
         "observed_at": "2026-10-11T12:00:00Z",
         "session": "canary-sess-99",
