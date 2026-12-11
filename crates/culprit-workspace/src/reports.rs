@@ -1491,6 +1491,18 @@ mod tests {
     }
 
     #[test]
+    fn a_non_timestamp_report_id_is_listed_and_pointers_are_not() {
+        let dir = std::env::temp_dir().join(format!("culprit-custom-report-id-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let report = fixture_report("custom_scan_canary_secret_database_8471", 60);
+        save(&dir, &report).unwrap();
+        fs::write(dir.join("marks.json"), b"{}").unwrap();
+        fs::write(dir.join("cloud.json"), b"{}").unwrap();
+        assert_eq!(report_ids(&dir), vec![report.snapshot.id.clone()]);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn client_reports_keep_unavailable_replication_evidence_without_retained_replay_copies() {
         let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
         let engine = roster.require(&engine_ids::MSSQL).unwrap();
