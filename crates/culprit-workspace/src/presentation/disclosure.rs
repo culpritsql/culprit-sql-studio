@@ -1507,6 +1507,159 @@ mod tests {
         );
     }
 
+    fn mssql_original_grant(roster: &culprit_core::Roster) -> SqlDisclosure {
+        struct Grant;
+        impl culprit_model::disclosure::QueryAccess for Grant {
+            fn allows_original_sql(&self, owner: &culprit_core::EngineId) -> bool {
+                owner == &culprit_core::engine_ids::MSSQL
+            }
+        }
+        let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
+        SqlDisclosure::at_publication(owner, &Grant)
+    }
+
+    #[test]
+    fn granted_disclosure_keeps_original_sql_progress_and_verification() {
+        let roster = culprit_portable_roster::builtin_roster();
+        let policy = mssql_original_grant(&roster);
+        assert!(policy.allows_original());
+        let masker = IdentityMasker::unstamped();
+        let sql = "SELECT 'CANARY_GRANTED_SQL'";
+
+        let mut changes = culprit_core::Changes {
+            connection: "shop".into(),
+            engine: culprit_core::engine_ids::MSSQL,
+            source: culprit_core::TimelineSource::IntervalHistory,
+            population: None,
+            baseline: culprit_core::Period { start: "not-a-time".into(), end: "2026-10-11T12:00:00Z".into() },
+            recent: culprit_core::Period {
+                start: "2026-10-11T12:00:00Z".into(),
+                end: "2026-10-11T14:00:00Z".into(),
+            },
+            baseline_total: culprit_core::PeriodStats::measured(1.0, 1.0),
+            recent_total: culprit_core::PeriodStats::measured(1.0, 1.0),
+            baseline_coverage: 1.0,
+            min_executions: 1.0,
+            threshold: 1.5,
+            summary: "CANARY_CHANGES_SUMMARY".into(),
+            queries: vec![culprit_core::QueryChange {
+                query_id: "q".into(),
+                text: sql.into(),
+                object_name: None,
+                status: culprit_core::ChangeStatus::Unchanged,
+                baseline: None,
+                recent: None,
+                ratio: None,
+                impact_ms: 0.0,
+                recent_share: 0.0,
+                plan_switch: None,
+                same_plan: false,
+                headline: String::new(),
+                reason: None,
+                context: Vec::new(),
+            }],
+            unchanged: 0,
+            notes: Vec::new(),
+            periods_from_scans: None,
+            events: Vec::new(),
+        };
+        super::changes(&mut changes, policy, &masker, &roster).unwrap();
+        assert_eq!(changes.queries[0].text, sql, "a grant for this engine keeps the change SQL");
+        assert_eq!(changes.baseline.start, "not-a-time");
+        assert_eq!(changes.summary, "CANARY_CHANGES_SUMMARY");
+
+        let mut progress =
+            culprit_core::QueryProgress::unobserved("42", culprit_core::engine_ids::MSSQL, "not-a-time".into());
+        progress.statement = Some(sql.into());
+        progress.state = Some("CANARY_STATE".into());
+        query_progress(&mut progress, policy, &masker, &roster).unwrap();
+        assert_eq!(progress.statement.as_deref(), Some(sql), "a grant for this engine keeps the progress statement");
+        assert_eq!(progress.taken_at, "not-a-time");
+        assert_eq!(progress.state.as_deref(), Some("CANARY_STATE"));
+
+        let mut verification = culprit_core::Verification {
+            connection: "shop".into(),
+            before_report_id: Some("canary-before-report-id".into()),
+            after_report_id: Some("canary-after-report-id".into()),
+            before_taken_at: "CANARY_BAD_BEFORE_TIME".into(),
+            after_taken_at: "2026-10-11T14:00:00Z".into(),
+            summary: "POISONED_VERIFY_SUMMARY_CANARY".into(),
+            findings: vec![culprit_core::VerifiedFinding {
+                id: "missing-index:canary_db.shop.orders(secret_col)".into(),
+                title: "CANARY_FIXED_TITLE".into(),
+                status: culprit_core::VerifyStatus::Fixed,
+                before: Some("CANARY_BEFORE_IMPACT".into()),
+                after: None,
+                note: None,
+            }],
+            new_findings: Vec::new(),
+        };
+        super::verification(&mut verification, None, policy, &masker);
+        assert_eq!(verification.findings[0].title, "CANARY_FIXED_TITLE");
+        assert_eq!(verification.findings[0].id, "missing-index:canary_db.shop.orders(secret_col)");
+        assert_eq!(verification.before_report_id.as_deref(), Some("canary-before-report-id"));
+        assert_eq!(verification.after_report_id.as_deref(), Some("canary-after-report-id"));
+        assert_eq!(verification.before_taken_at, "CANARY_BAD_BEFORE_TIME");
+        assert_eq!(verification.summary, "POISONED_VERIFY_SUMMARY_CANARY");
+    }
+
+    #[test]
+    fn redact_verification_publishes_report_ids_and_finding_ids() {
+        let masker = IdentityMasker::unstamped();
+        let kept_scan = "20261011T120001.123456789Z";
+        let mapped = "slow-query:query-7";
+        let mut known = BTreeMap::new();
+        known.insert(mapped.to_owned(), "published-slow-query".to_owned());
+        let mut verification = culprit_core::Verification {
+            connection: "shop".into(),
+            before_report_id: Some(kept_scan.into()),
+            after_report_id: Some("canary-after-report-id".into()),
+            before_taken_at: "CANARY_BAD_BEFORE_TIME".into(),
+            after_taken_at: "2026-10-11T14:00:00Z".into(),
+            summary: "POISONED_VERIFY_SUMMARY_CANARY".into(),
+            findings: vec![
+                culprit_core::VerifiedFinding {
+                    id: mapped.into(),
+                    title: "CANARY_STILL_TITLE".into(),
+                    status: culprit_core::VerifyStatus::StillPresent,
+                    before: Some("CANARY_STILL_BEFORE".into()),
+                    after: Some("CANARY_STILL_AFTER".into()),
+                    note: None,
+                },
+                culprit_core::VerifiedFinding {
+                    id: "missing-index:canary_db.shop.orders(secret_col)".into(),
+                    title: "CANARY_FIXED_TITLE".into(),
+                    status: culprit_core::VerifyStatus::Fixed,
+                    before: Some("CANARY_BEFORE_IMPACT".into()),
+                    after: None,
+                    note: None,
+                },
+            ],
+            new_findings: vec![culprit_core::VerifiedFinding {
+                id: "unused-index:canary_db.shop.ix_new".into(),
+                title: "CANARY_NEW_TITLE".into(),
+                status: culprit_core::VerifyStatus::New,
+                before: None,
+                after: Some("CANARY_NEW_AFTER".into()),
+                note: None,
+            }],
+        };
+        redact_verification(&mut verification, Some(&known), &masker);
+        assert_eq!(verification.before_report_id.as_deref(), Some(kept_scan));
+        assert_eq!(verification.after_report_id.as_deref(), Some(culprit_model::REDACTED_PLACEHOLDER));
+        assert_eq!(verification.before_taken_at, "…");
+        assert_eq!(verification.after_taken_at, "2026-10-11T14:00:00Z");
+        assert_eq!(verification.findings[0].id, "published-slow-query");
+        assert_eq!(verification.findings[1].id, "[unknown]");
+        assert_eq!(verification.findings[1].title, "…");
+        assert_eq!(verification.new_findings[0].id, "[unknown]");
+        assert_eq!(
+            verification.summary,
+            culprit_core::verification::summary(&verification.findings, verification.new_findings.len())
+        );
+        assert!(!verification.summary.contains("POISONED_VERIFY_SUMMARY_CANARY"));
+    }
+
     #[test]
     fn index_note_with_unparseable_masked_finding_id_becomes_none() {
         let mut report: Report = serde_json::from_str(include_str!(concat!(
