@@ -82,11 +82,23 @@ impl Workspace {
         let route = self.connection_service().saved_route(name)?;
         self.roster().require(&route.stored.engine)?;
         if let CapturedEvidenceInput::SourceOverhead(source) = &captured {
-            source.admit(
-                self.roster(),
-                Some(&route.stored.engine),
-                crate::local_captures::AdmitMode::Attach(crate::local_captures::RouteProof::JournalLabel(name)),
-            )?;
+            #[cfg(feature = "collector")]
+            {
+                let binding = route.capture_binding();
+                source.admit(
+                    self.roster(),
+                    Some(&route.stored.engine),
+                    crate::local_captures::AdmitMode::Attach(&binding),
+                )?;
+            }
+            #[cfg(not(feature = "collector"))]
+            {
+                source.admit(
+                    self.roster(),
+                    Some(&route.stored.engine),
+                    crate::local_captures::AdmitMode::Attach(std::marker::PhantomData),
+                )?;
+            }
         }
         let captured_engine = captured.captured_engine();
         let evidence = captured.into_evidence(name, self.roster())?;

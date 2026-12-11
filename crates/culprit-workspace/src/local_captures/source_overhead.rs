@@ -9,14 +9,12 @@ use culprit_core::{
 #[derive(Debug)]
 pub(crate) enum AdmitMode<'a> {
     Read,
-    Attach(RouteProof<'a>),
-}
-
-/// Proof that an engine-less sealed capture still belongs to the route that took it.
-#[derive(Debug)]
-pub(crate) enum RouteProof<'a> {
-    SavedRoute { id: &'a str, generation: &'a str },
-    JournalLabel(&'a str),
+    /// The journal binding of the saved route being scanned.
+    #[cfg(feature = "collector")]
+    Attach(&'a culprit_collector_host::outbox::CaptureBinding),
+    /// No journal is compiled in, so an engine-less attach has nothing to match.
+    #[cfg(not(feature = "collector"))]
+    Attach(std::marker::PhantomData<&'a ()>),
 }
 
 #[derive(Debug)]
@@ -70,18 +68,18 @@ impl LocalSourceOverhead {
     }
 
     #[cfg(feature = "collector")]
-    pub(super) fn admit_for_scan<'a>(
+    pub(super) fn admit_for_scan(
         &self,
         roster: &Roster,
-        route_engine: &'a EngineId,
-        proof: RouteProof<'a>,
+        route_engine: &EngineId,
+        binding: &culprit_collector_host::outbox::CaptureBinding,
     ) -> Result<()> {
-        self.admit(roster, Some(route_engine), AdmitMode::Attach(proof))
+        self.admit(roster, Some(route_engine), AdmitMode::Attach(binding))
     }
 
     /// One engine rule for a view and for attaching it. Read keeps an engine-less incomplete or unavailable
     /// capture as a typed view. Attach also requires a sealed capture, and an engine-less one must be incomplete
-    /// and still bound to the route that took it.
+    /// and still carry the journal binding of the route that took it.
     pub(crate) fn admit(&self, roster: &Roster, route_engine: Option<&EngineId>, mode: AdmitMode<'_>) -> Result<()> {
         let invalid = || DeliveryProblem::InvalidContract.error();
         let RecordedSourceAcquisition::Captured { original } = &self.original else {
@@ -94,36 +92,29 @@ impl LocalSourceOverhead {
                 return Err(invalid());
             }
         }
-        if let AdmitMode::Attach(proof) = mode {
+        if !matches!(&mode, AdmitMode::Read) {
             if !original.is_saveable() {
                 return Err(invalid());
             }
-            if original.summary.engine.is_none() {
-                if !matches!(&original.summary.status, CollectionStatus::Incomplete(_)) {
-                    return Err(invalid());
-                }
-                let proven = match proof {
-                    RouteProof::SavedRoute { id, generation } => self.saved_route_matches(id, generation),
-                    RouteProof::JournalLabel(name) => self.connection == name,
-                };
-                if !proven {
-                    return Err(invalid());
-                }
+            if original.summary.engine.is_none()
+                && (!matches!(&original.summary.status, CollectionStatus::Incomplete(_))
+                    || !self.journal_binding_matches(&mode))
+            {
+                return Err(invalid());
             }
         }
         Ok(())
     }
 
-    fn saved_route_matches(&self, id: &str, generation: &str) -> bool {
+    fn journal_binding_matches(&self, mode: &AdmitMode<'_>) -> bool {
         #[cfg(feature = "collector")]
         {
-            self.route.as_ref().is_some_and(|binding| {
-                binding.id == id && binding.generation.as_deref() == Some(generation)
-            })
+            let AdmitMode::Attach(current) = mode else { return false };
+            self.route.as_ref() == Some(*current)
         }
         #[cfg(not(feature = "collector"))]
         {
-            let _ = (self, id, generation);
+            let _ = (self, mode);
             false
         }
     }
@@ -180,12 +171,16 @@ mod tests {
 
     #[test]
     fn a_reused_connection_name_does_not_attach_an_engine_less_capture() {
-        let view = sealed_incomplete(
-            "shop",
-            CaptureBinding { id: "saved-row".into(), generation: Some("gen-1".into()) },
-        );
+        let taken = CaptureBinding { id: "saved-row".into(), generation: Some("gen-1".into()) };
+        let view = sealed_incomplete("shop", taken.clone());
         let roster = culprit_portable_roster::builtin_roster();
-        // The label still matches. Attachment has to follow the journal binding that took the capture.
-        view.admit(&roster, None, AdmitMode::Attach(RouteProof::JournalLabel("shop"))).unwrap_err();
+        // Same label, later generation of that saved row.
+        let reused = CaptureBinding { id: taken.id.clone(), generation: Some("gen-2".into()) };
+        assert!(view.admit(&roster, None, AdmitMode::Attach(&reused)).is_err());
+        // Same generation, a different saved row that reused the label.
+        let other = CaptureBinding { id: "other-row".into(), generation: taken.generation.clone() };
+        assert!(view.admit(&roster, None, AdmitMode::Attach(&other)).is_err());
+        assert!(view.admit(&roster, None, AdmitMode::Attach(&taken)).is_ok());
+        assert!(view.admit(&roster, None, AdmitMode::Read).is_ok());
     }
 }

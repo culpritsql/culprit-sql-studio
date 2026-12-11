@@ -26,7 +26,7 @@ mod incident_history;
 pub use incident_history::LocalIncidentHistory;
 mod source_overhead;
 pub use source_overhead::LocalSourceOverhead;
-pub(crate) use source_overhead::{AdmitMode, RouteProof};
+pub(crate) use source_overhead::AdmitMode;
 mod session_census;
 pub use session_census::LocalSessionCensus;
 
@@ -133,11 +133,10 @@ impl LocalCapturedAnalysis {
         route: &crate::connection::SavedRoute,
     ) -> Result<()> {
         match self {
-            Self::SourceOverhead(source) => source.admit_for_scan(
-                roster,
-                &route.stored.engine,
-                source_overhead::RouteProof::SavedRoute { id: &route.stored.id, generation: &route.stored.generation },
-            ),
+            Self::SourceOverhead(source) => {
+                let binding = route.capture_binding();
+                source.admit_for_scan(roster, &route.stored.engine, &binding)
+            }
             other => other.admit_in(roster, Some(&route.stored.engine)),
         }
     }
