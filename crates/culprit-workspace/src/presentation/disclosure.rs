@@ -40,6 +40,54 @@ fn mask_opt_string(value: &mut Option<String>, policy: SqlDisclosure) {
     }
 }
 
+fn withhold_invalid_instant(value: &mut String) {
+    if !value.is_empty() && culprit_model::parse_utc_instant(value).is_err() {
+        *value = "…".to_owned();
+    }
+}
+
+fn withhold_invalid_instant_opt(value: &mut Option<String>) {
+    if let Some(text) = value {
+        withhold_invalid_instant(text);
+    }
+}
+
+fn bound_page_server_reads(reads: &mut String) {
+    if culprit_model::Counter::from_native_decimal(reads).is_none() {
+        *reads = culprit_model::REDACTED_PLACEHOLDER.to_owned();
+    }
+}
+
+fn closed_progress_text(text: &str) -> bool {
+    const SESSION: &[&str] = &[
+        "active",
+        "idle",
+        "idle in transaction",
+        "idle in transaction (aborted)",
+        "fastpath function call",
+        "disabled",
+        "running",
+        "suspended",
+        "runnable",
+        "sleeping",
+        "background",
+        "dormant",
+        "pending",
+        "rollback",
+    ];
+    const ROWS_BASIS: &str = "Rows each operator has produced against the optimizer's estimate, weighted by cost";
+    text == ROWS_BASIS || SESSION.iter().any(|known| text.eq_ignore_ascii_case(known))
+}
+
+fn admit_closed_progress_text(value: &mut Option<String>) {
+    if let Some(text) = value
+        && !text.is_empty()
+        && !closed_progress_text(text)
+    {
+        *text = culprit_model::REDACTED_PLACEHOLDER.to_owned();
+    }
+}
+
 fn mask_strings(values: &mut [String], policy: SqlDisclosure) {
     for text in values {
         mask_string(text, policy);
@@ -885,6 +933,7 @@ pub fn index_advice(
     if policy.allows_original() {
         return Ok(());
     }
+    withhold_invalid_instant(&mut advice.taken_at);
     let grammar = advice.engine.as_ref().map(|engine| roster.require(engine).map(|e| e.grammar())).transpose()?;
     let sanitize_ident = |raw: &mut String| {
         if let Some(grammar) = grammar {
@@ -1058,9 +1107,9 @@ pub fn change_event(event: &mut culprit_core::ChangeEvent, policy: SqlDisclosure
         kind: _,
         source: _,
         action: _,
-        at: _,
-        after: _,
-        until: _,
+        at,
+        after,
+        until,
         title,
         detail,
         table,
@@ -1069,6 +1118,11 @@ pub fn change_event(event: &mut culprit_core::ChangeEvent, policy: SqlDisclosure
         by,
         job_execution,
     } = event;
+    if !policy.allows_original() {
+        withhold_invalid_instant(at);
+        withhold_invalid_instant_opt(after);
+        withhold_invalid_instant_opt(until);
+    }
     *id = masker.mask_if(policy, SensitiveKind::NativeIdentity, id);
     mask_localized_text(title, policy, masker);
     if let Some(detail) = detail {
@@ -1099,8 +1153,8 @@ pub fn changes(
         engine: _,
         source: _,
         population,
-        baseline: _,
-        recent: _,
+        baseline,
+        recent,
         baseline_total: _,
         recent_total: _,
         baseline_coverage: _,
@@ -1114,6 +1168,10 @@ pub fn changes(
         events,
     } = changes;
 
+    withhold_invalid_instant(&mut baseline.start);
+    withhold_invalid_instant(&mut baseline.end);
+    withhold_invalid_instant(&mut recent.start);
+    withhold_invalid_instant(&mut recent.end);
     if let Some(id) = population {
         *id = mask_native_identity(id, SensitiveKind::NativeIdentity, policy, masker);
     }
@@ -1142,11 +1200,11 @@ pub fn changes(
         if let Some(object) = object_name {
             *object = sanitize_relation_identifier(object, grammar, 4, keep_parts);
         }
-        if let Some(culprit_core::changes::PlanSwitch { from: _, to: _, from_label, to_label, at: _, what }) =
-            plan_switch
+        if let Some(culprit_core::changes::PlanSwitch { from: _, to: _, from_label, to_label, at, what }) = plan_switch
         {
             mask_opt_string(from_label, policy);
             mask_opt_string(to_label, policy);
+            withhold_invalid_instant_opt(at);
             mask_opt_string(what, policy);
         }
         mask_string(headline, policy);
@@ -1179,10 +1237,10 @@ pub fn query_progress(
     let culprit_core::QueryProgress {
         session,
         engine: _,
-        taken_at: _,
+        taken_at,
         running: _,
-        state: _,
-        wait: _,
+        state,
+        wait,
         wait_ms: _,
         elapsed_ms: _,
         cpu_ms: _,
@@ -1194,11 +1252,11 @@ pub fn query_progress(
         plan,
         nodes: _,
         percent: _,
-        percent_basis: _,
+        percent_basis,
         hot_node: _,
-        phase: _,
+        phase,
         phase_percent: _,
-        phase_percent_basis: _,
+        phase_percent_basis,
         note,
         current_work,
         current_work_report,
@@ -1207,10 +1265,14 @@ pub fn query_progress(
     } = progress;
 
     *session = masker.mask_if(policy, SensitiveKind::SessionId, session);
-    if let Some(reads) = page_server_reads
-        && (reads.is_empty() || !reads.bytes().all(|b| b.is_ascii_digit()))
-    {
-        *reads = culprit_model::REDACTED_PLACEHOLDER.to_owned();
+    withhold_invalid_instant(taken_at);
+    admit_closed_progress_text(state);
+    admit_closed_progress_text(wait);
+    admit_closed_progress_text(phase);
+    admit_closed_progress_text(percent_basis);
+    admit_closed_progress_text(phase_percent_basis);
+    if let Some(reads) = page_server_reads {
+        bound_page_server_reads(reads);
     }
     if let Some(report) = page_server_reads_report {
         project_page_server_read_explanation(report, policy);
