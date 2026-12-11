@@ -54,7 +54,7 @@ pub(crate) fn run(ws: &Workspace, args: LintSqlArgs, out: &Out) -> culprit_core:
             let sql_text = if write {
                 let (rewritten, applied) = culprit_workspace::apply_sql_fixes_in(&snapshot, &raw)?;
                 if applied > 0 && rewritten != raw {
-                    culprit_admission::durable_fs::replace_file_with_mode(&path, rewritten.as_bytes(), 0o644)
+                    culprit_admission::durable_fs::replace_user_file(&path, rewritten.as_bytes(), false)
                         .and_then(|replaced| replaced.sync_parent())
                         .map_err(|e| Error::invalid(format!("{}: {e}", path.display())))?;
                 }

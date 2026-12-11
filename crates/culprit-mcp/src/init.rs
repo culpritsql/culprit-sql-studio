@@ -151,7 +151,7 @@ fn write_file(path: &Path, content: &str) -> Result<InitFile> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(|e| Error::internal(format!("{}: {e}", dir.display())))?;
     }
-    culprit_admission::durable_fs::replace_file_with_mode(path, content.as_bytes(), 0o644)
+    culprit_admission::durable_fs::replace_user_file(path, content.as_bytes(), false)
         .and_then(|replaced| replaced.sync_parent())
         .map_err(|e| Error::internal(format!("{}: {e}", path.display())))?;
     Ok(InitFile { path: display(path), action: if existing.is_some() { "updated" } else { "created" } })

@@ -234,13 +234,47 @@ pub fn replace_file<'a>(path: &'a Path, bytes: &[u8]) -> io::Result<ReplacedFile
 /// mode override, so the process umask applies. An existing regular file keeps its mode and is never
 /// widened; `private` also caps that mode at `0o600`.
 pub fn replace_user_file<'a>(path: &'a Path, bytes: &[u8], private: bool) -> io::Result<ReplacedFile<'a>> {
-    replace_file_with_mode(path, bytes, if private { 0o600 } else { 0o644 })
+    write_replaced(path, bytes, user_replacement_mode(path, private)?)
+}
+
+struct ReplacementMode {
+    open_mode: u32,
+    /// `Some` forces the descriptor to this mode. `None` leaves the mode `open` applied, so umask stands.
+    chmod: Option<u32>,
+}
+
+fn user_replacement_mode(path: &Path, private: bool) -> io::Result<ReplacementMode> {
+    match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            Ok(ReplacementMode { open_mode: if private { 0o600 } else { 0o666 }, chmod: None })
+        }
+        Err(error) => Err(error),
+        Ok(meta) if meta.file_type().is_symlink() || !meta.is_file() => Err(io::ErrorKind::InvalidInput.into()),
+        Ok(meta) => {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let kept = meta.permissions().mode() & 0o777;
+                let mode = if private { kept & 0o600 } else { kept };
+                Ok(ReplacementMode { open_mode: mode, chmod: Some(mode) })
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = (meta, private);
+                Ok(ReplacementMode { open_mode: 0o600, chmod: None })
+            }
+        }
+    }
 }
 
 /// Atomically write `bytes` through a randomized, exclusively created sibling temp file (`O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC`),
 /// applying `unix_mode` on the file descriptor (never by path) and syncing before rename. Any failure cleans up the temp file.
 pub fn replace_file_with_mode<'a>(path: &'a Path, bytes: &[u8], unix_mode: u32) -> io::Result<ReplacedFile<'a>> {
-    let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    write_replaced(path, bytes, ReplacementMode { open_mode: unix_mode, chmod: Some(unix_mode) })
+}
+
+fn write_replaced<'a>(path: &'a Path, bytes: &[u8], mode: ReplacementMode) -> io::Result<ReplacedFile<'a>> {
+    let parent: &'a Path = path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?.to_string_lossy();
     let mut last_error = None;
     for _ in 0..16 {
@@ -251,7 +285,7 @@ pub fn replace_file_with_mode<'a>(path: &'a Path, bytes: &[u8], unix_mode: u32) 
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
-            options.mode(unix_mode);
+            options.mode(mode.open_mode);
         }
         apply_no_follow(&mut options);
         let mut file = match options.open(&temporary) {
@@ -264,12 +298,12 @@ pub fn replace_file_with_mode<'a>(path: &'a Path, bytes: &[u8], unix_mode: u32) 
         };
         let written = (|| -> io::Result<()> {
             #[cfg(unix)]
-            {
+            if let Some(exact) = mode.chmod {
                 use std::os::unix::fs::PermissionsExt;
-                file.set_permissions(fs::Permissions::from_mode(unix_mode))?;
+                file.set_permissions(fs::Permissions::from_mode(exact))?;
             }
             #[cfg(not(unix))]
-            let _ = unix_mode;
+            let _ = mode.chmod;
             file.write_all(bytes)?;
             file.sync_all()?;
             Ok(())
