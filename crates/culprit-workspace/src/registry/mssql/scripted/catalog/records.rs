@@ -29,7 +29,7 @@ async fn index_observation_rejects_alternate_row_key_in_one_capture() {
 }
 
 #[tokio::test]
-async fn partition_definition_version_tracks_value_fingerprint_and_preserves_date_payload() {
+async fn partition_definition_version_tracks_value_fingerprint_and_masks_the_date_payload() {
     let TelemetryRecord::ObjectDefinition(record) =
         stream_one(CatalogRead::Partitions, native::row(CatalogRead::Partitions)).await
     else {
@@ -52,10 +52,13 @@ async fn partition_definition_version_tracks_value_fingerprint_and_preserves_dat
     .unwrap();
     assert_eq!(record.key, revised.key);
     assert_ne!(record.version, revised.version);
+    assert!(boundary.boundary_on_right);
+    assert!(boundary.native_value_sha256.as_ref().is_some_and(|value| value.len() == 64));
     let DefinitionPayload::Available { text, .. } = record.fact.definition_payloads().next().unwrap().payload else {
         panic!("date bound")
     };
-    assert!(text.contains("2026-11-10T00:00:00.1234567"));
+    assert!(!text.contains("2026-11-10T00:00:00.1234567"));
+    assert_eq!(text, "'?'");
 }
 
 #[tokio::test]

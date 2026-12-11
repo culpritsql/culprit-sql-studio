@@ -892,7 +892,7 @@ fn shared_snapshots_scrub_catalog_literals_and_all_retained_endpoint_references(
     assert!(!output.contains("private-endpoint-canary"));
     assert!(!output.contains("literal-value-canary"));
     assert!(!output.contains("'2026-10-01'") && !output.contains("'2026-11-01'"), "{output}");
-    assert!(output.contains("partition_bound=FOR VALUES FROM ('?') TO ('?')"), "{output}");
+    assert!(output.contains("partition_bound=FOR VALUES FROM ('?', '?') TO ('?', '?')"), "{output}");
     assert_eq!(shared.server.database, snapshot.server.database, "database labels are intentional digest metadata");
     assert_eq!(shared.evictions_before.as_ref().unwrap().count, snapshot.evictions_before.as_ref().unwrap().count);
     assert_eq!(

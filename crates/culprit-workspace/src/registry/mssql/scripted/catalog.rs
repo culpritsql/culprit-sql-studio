@@ -484,7 +484,7 @@ async fn object_metadata_uses_versioned_definitions_and_losing_visibility_keeps_
 }
 
 #[tokio::test]
-async fn partition_exports_keep_native_dates_after_redaction_and_qualify_missing_value_fingerprints() {
+async fn partition_exports_mask_native_dates_after_redaction_and_qualify_missing_value_fingerprints() {
     let roster = culprit_portable_roster::builtin_roster();
     for fingerprint in [true, false] {
         let row = if fingerprint {
@@ -508,7 +508,20 @@ async fn partition_exports_keep_native_dates_after_redaction_and_qualify_missing
         )
         .unwrap();
         let encoded = serde_json::to_string(&exported).unwrap();
-        assert!(encoded.contains("2026-11-10T00:00:00.1234567"));
+        assert!(!encoded.contains("2026-11-10T00:00:00.1234567"));
+        let TelemetryRecord::ObjectDefinition(definition) = &exported.record else { panic!("partition definition") };
+        let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlPartitionBoundary(boundary),
+        )) = &definition.fact
+        else {
+            panic!("partition boundary")
+        };
+        assert!(boundary.boundary_on_right);
+        assert_eq!(boundary.native_value_sha256.is_some(), fingerprint);
+        let DefinitionPayload::Available { text, .. } = &boundary.display_value.as_ref().unwrap().payload else {
+            panic!("date bound")
+        };
+        assert_eq!(text, "'?'");
         let completed = initial.completed(source.finish().await.unwrap()).unwrap().unwrap();
         assert_eq!(completed.observation.snapshot().unwrap().sources[0].complete_scope, fingerprint);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
