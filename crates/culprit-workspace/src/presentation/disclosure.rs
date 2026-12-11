@@ -1403,6 +1403,52 @@ mod tests {
     }
 
     #[test]
+    fn index_advice_binds_the_advice_owner_before_keeping_original_sql() {
+        let roster = culprit_portable_roster::builtin_roster();
+        let postgres = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
+        struct Grant;
+        impl culprit_model::disclosure::QueryAccess for Grant {
+            fn allows_original_sql(&self, owner: &culprit_core::EngineId) -> bool {
+                owner == &culprit_core::engine_ids::POSTGRES
+            }
+        }
+        let policy = SqlDisclosure::at_publication(postgres, &Grant);
+        assert!(policy.allows_original());
+        let mut advice = culprit_core::IndexAdvice {
+            engine: Some(culprit_core::engine_ids::MSSQL),
+            candidates: vec![culprit_core::IndexCandidate {
+                schema: "shop".into(),
+                table: "orders".into(),
+                keys: vec!["id".into()],
+                include: Vec::new(),
+                source: culprit_core::CandidateSource::Optimizer,
+                reason: String::new(),
+                sql: Some("SELECT 'CANARY_SQL'".into()),
+                filter: None,
+                widens: None,
+                queries: Vec::new(),
+                requests: Vec::new(),
+                db_time_share: None,
+                lookups: None,
+                estimated_improvement: None,
+                table_rows: None,
+                writes_per_day: None,
+                write_cost: None,
+                verify: Vec::new(),
+                finding_id: None,
+            }],
+            ..Default::default()
+        };
+        let masker = IdentityMasker::unstamped();
+        index_advice(&mut advice, policy, &masker, None, &roster).unwrap();
+        assert_ne!(
+            advice.candidates[0].sql.as_deref(),
+            Some("SELECT 'CANARY_SQL'"),
+            "a grant for another engine must not keep the advice owner's SQL"
+        );
+    }
+
+    #[test]
     fn index_note_with_unparseable_masked_finding_id_becomes_none() {
         let mut report: Report = serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
