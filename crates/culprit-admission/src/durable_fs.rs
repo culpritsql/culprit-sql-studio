@@ -632,4 +632,74 @@ mod tests {
         publish(Path::new("state.json"), b"{}").unwrap();
         assert_eq!(fs::read(directory.path().join("state.json")).unwrap(), b"{}");
     }
+
+    /// A pre-existing directory whose owner is not the effective user must stay untouched.
+    /// `geteuid` is interposed to 0 so the check is visible without being root: the kernel owner is still this user.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn create_private_dir_refuses_a_foreign_owner() {
+        use std::os::unix::fs::PermissionsExt;
+        const TEST: &str = "durable_fs::tests::create_private_dir_refuses_a_foreign_owner";
+        if std::env::var_os("CULPRIT_M5_FOREIGN").is_some() {
+            let dir = std::path::PathBuf::from(std::env::var_os("CULPRIT_M5_DIR").expect("dir"));
+            // SAFETY: geteuid takes no arguments and performs no caller-controlled memory access.
+            let uid = unsafe { libc::geteuid() };
+            assert_eq!(uid, 0, "geteuid interpose did not apply");
+            let before = fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
+            let result = create_private_dir(&dir);
+            let after = fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
+            assert_eq!(after, before, "changed mode {before:o} -> {after:o}");
+            let error = result.expect_err("a directory owned by another uid must be refused");
+            assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+            println!("CULPRIT_M5_OK");
+            return;
+        }
+
+        let root = tempfile::tempdir().unwrap();
+        let owned = root.path().join("owned");
+        fs::create_dir(&owned).unwrap();
+        fs::set_permissions(&owned, fs::Permissions::from_mode(0o755)).unwrap();
+        create_private_dir(&owned).unwrap();
+        assert_eq!(fs::metadata(&owned).unwrap().permissions().mode() & 0o777, 0o700);
+
+        let foreign = root.path().join("foreign");
+        fs::create_dir(&foreign).unwrap();
+        fs::set_permissions(&foreign, fs::Permissions::from_mode(0o755)).unwrap();
+        let source = root.path().join("interpose.c");
+        let library = root.path().join("libgeteuid.dylib");
+        fs::write(
+            &source,
+            r#"
+#include <unistd.h>
+#define DYLD_INTERPOSE(_replacement, _replacee) \
+    __attribute__((used)) static struct { const void *replacement; const void *replacee; } \
+    _interpose_##_replacee __attribute__((section("__DATA,__interpose"))) = { \
+        (const void *)(unsigned long)&_replacement, (const void *)(unsigned long)&_replacee };
+static uid_t interposed_geteuid(void) { return 0; }
+DYLD_INTERPOSE(interposed_geteuid, geteuid)
+"#,
+        )
+        .unwrap();
+        let compiled = std::process::Command::new("cc")
+            .arg("-dynamiclib")
+            .arg("-o")
+            .arg(&library)
+            .arg(&source)
+            .output()
+            .expect("cc");
+        assert!(compiled.status.success(), "cc: {}", String::from_utf8_lossy(&compiled.stderr));
+
+        let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .arg("--exact")
+            .arg(TEST)
+            .arg("--nocapture")
+            .env("CULPRIT_M5_FOREIGN", "1")
+            .env("CULPRIT_M5_DIR", &foreign)
+            .env("DYLD_INSERT_LIBRARIES", &library)
+            .output()
+            .expect("rerun");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success() && stdout.contains("CULPRIT_M5_OK"), "stdout:\n{stdout}\nstderr:\n{stderr}");
+    }
 }
