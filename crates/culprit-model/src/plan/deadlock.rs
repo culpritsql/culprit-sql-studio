@@ -91,6 +91,7 @@ impl DeadlockPattern {
 /// Recorded catalog messages for a [`DeadlockFix`] so redaction transforms typed arguments
 /// before re-rendering in any locale without scanning rendered prose delimiters.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
 #[engine_owners(api = crate)]
 pub struct DeadlockFixMessages {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -110,6 +111,7 @@ impl DeadlockFixMessages {
 /// Recorded catalog messages for a [`Deadlock`] headline and explanation so redaction transforms
 /// typed arguments before re-rendering in any locale without scanning rendered prose delimiters.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
 #[engine_owners(api = crate)]
 pub struct DeadlockMessages {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -127,6 +129,7 @@ impl DeadlockMessages {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Default, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
 #[engine_owners(api = crate)]
 pub struct DeadlockFix {
     pub title: String,
@@ -212,6 +215,7 @@ impl<'de> Deserialize<'de> for Deadlock {
         use serde::de;
 
         #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
         struct DeadlockFixWire {
             title: String,
             detail: String,
@@ -224,6 +228,7 @@ impl<'de> Deserialize<'de> for Deadlock {
         }
 
         #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
         struct DeadlockWire {
             id: String,
             at: Option<String>,
