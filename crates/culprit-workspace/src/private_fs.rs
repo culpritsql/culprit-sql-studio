@@ -139,47 +139,37 @@ mod tests {
     }
 }
 
-/// Write through a unique, exclusively created sibling. Concurrent writers cannot truncate a published inode.
+/// Write through the shared durable temp file and sync the parent. Concurrent writers cannot truncate a published inode.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    write_with(path, bytes, |source, target| fs::rename(source, target))
+    match culprit_admission::durable_fs::replace_file(path, bytes) {
+        Ok(replaced) => replaced.sync_parent(),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            Err(io::Error::new(io::ErrorKind::AlreadyExists, culprit_core::t!("engine.private_fs.no_unique_temp")))
+        }
+        Err(error) => Err(error),
+    }
 }
 
 pub(crate) fn write_checked(path: &Path, bytes: &[u8], validate: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
-    write_with(path, bytes, |source, target| {
-        validate()?;
-        fs::rename(source, target)
-    })
+    validate()?;
+    write_atomic(path, bytes)
 }
 
 pub(crate) fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    write_with(path, bytes, |source, target| match link_new(source, target) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Err(error),
-        // Some writable volumes return a permissions error for hard links. An exclusive open
-        // still checks the actual create permission and never replaces an existing entry.
-        Err(_) => write_exclusive(target, bytes),
-    })
+    // A permissions error from hard links falls back inside `create_new_file` to an exclusive create, which still
+    // refuses to replace an existing entry.
+    culprit_admission::durable_fs::create_new_file(path, bytes, hard_links_allowed())?.sync_parent()
 }
 
-fn link_new(source: &Path, target: &Path) -> io::Result<()> {
+fn hard_links_allowed() -> bool {
     #[cfg(test)]
-    if WITHOUT_HARD_LINKS.get() {
-        return Err(io::ErrorKind::Unsupported.into());
+    {
+        !WITHOUT_HARD_LINKS.get()
     }
-    fs::hard_link(source, target)
-}
-
-fn write_exclusive(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut file = private_options().write(true).create_new(true).open(path)?;
-    let result = (|| {
-        io::Write::write_all(&mut file, bytes)?;
-        file.sync_all()
-    })();
-    drop(file);
-    if result.is_err() {
-        let _ = fs::remove_file(path);
+    #[cfg(not(test))]
+    {
+        true
     }
-    result
 }
 
 #[cfg(test)]
@@ -187,36 +177,8 @@ thread_local! {
     pub(crate) static WITHOUT_HARD_LINKS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-fn write_with(path: &Path, bytes: &[u8], publish: impl FnOnce(&Path, &Path) -> io::Result<()>) -> io::Result<()> {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    for _ in 0..128 {
-        let mut name = path
-            .file_name()
-            .ok_or_else(|| io::Error::other(culprit_core::t!("engine.private_fs.no_file_name")))?
-            .to_os_string();
-        name.push(format!(".{}.{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-        let tmp = path.with_file_name(name);
-        let mut options = private_options();
-        let mut file = match options.write(true).create_new(true).open(&tmp) {
-            Ok(file) => file,
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e),
-        };
-        let result = (|| {
-            io::Write::write_all(&mut file, bytes)?;
-            file.sync_all()?;
-            drop(file);
-            publish(&tmp, path)
-        })();
-        let _ = fs::remove_file(&tmp);
-        return result;
-    }
-    Err(io::Error::new(io::ErrorKind::AlreadyExists, culprit_core::t!("engine.private_fs.no_unique_temp")))
-}
-
 pub(crate) fn create_empty_file(path: &Path) -> io::Result<()> {
-    private_options().write(true).create_new(true).open(path).map(drop)
+    culprit_admission::durable_fs::create_file(path).map(drop)
 }
 
 /// Refuse links, reparse points, pipes and other non-regular objects before reading them.
@@ -234,22 +196,6 @@ pub(crate) fn read_regular_bounded(path: &Path, max_bytes: u64) -> io::Result<Ve
 
 pub(crate) fn read_regular_string_bounded(path: &Path, max_bytes: u64) -> io::Result<String> {
     culprit_admission::durable_fs::read_regular_string_bounded(path, max_bytes)
-}
-
-fn private_options() -> fs::OpenOptions {
-    let mut options = fs::OpenOptions::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
-    }
-    options
 }
 
 #[cfg(test)]

@@ -273,8 +273,11 @@ pub fn replace_file_with_mode<'a>(path: &'a Path, bytes: &[u8], unix_mode: u32) 
     write_replaced(path, bytes, ReplacementMode { open_mode: unix_mode, chmod: Some(unix_mode) })
 }
 
-fn write_replaced<'a>(path: &'a Path, bytes: &[u8], mode: ReplacementMode) -> io::Result<ReplacedFile<'a>> {
-    let parent: &'a Path = path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or(Path::new("."));
+fn parent_of(path: &Path) -> &Path {
+    path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or(Path::new("."))
+}
+
+fn open_temp(path: &Path, mode: &ReplacementMode) -> io::Result<(std::path::PathBuf, File)> {
     let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?.to_string_lossy();
     let mut last_error = None;
     for _ in 0..16 {
@@ -288,38 +291,88 @@ fn write_replaced<'a>(path: &'a Path, bytes: &[u8], mode: ReplacementMode) -> io
             options.mode(mode.open_mode);
         }
         apply_no_follow(&mut options);
-        let mut file = match options.open(&temporary) {
-            Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                last_error = Some(error);
-                continue;
-            }
+        match options.open(&temporary) {
+            Ok(file) => return Ok((temporary, file)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => last_error = Some(error),
             Err(error) => return Err(error),
-        };
-        let written = (|| -> io::Result<()> {
-            #[cfg(unix)]
-            if let Some(exact) = mode.chmod {
-                use std::os::unix::fs::PermissionsExt;
-                file.set_permissions(fs::Permissions::from_mode(exact))?;
-            }
-            #[cfg(not(unix))]
-            let _ = mode.chmod;
-            file.write_all(bytes)?;
-            file.sync_all()?;
-            Ok(())
-        })();
-        drop(file);
-        if let Err(error) = written {
-            let _ = fs::remove_file(&temporary);
-            return Err(error);
         }
-        if let Err(error) = fs::rename(&temporary, path) {
-            let _ = fs::remove_file(&temporary);
-            return Err(error);
-        }
-        return Ok(ReplacedFile { parent });
     }
     Err(last_error.unwrap_or_else(|| io::Error::from(io::ErrorKind::AlreadyExists)))
+}
+
+fn fill_temp(file: &mut File, bytes: &[u8], mode: &ReplacementMode) -> io::Result<()> {
+    #[cfg(unix)]
+    if let Some(exact) = mode.chmod {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(fs::Permissions::from_mode(exact))?;
+    }
+    #[cfg(not(unix))]
+    let _ = mode.chmod;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    Ok(())
+}
+
+fn write_replaced<'a>(path: &'a Path, bytes: &[u8], mode: ReplacementMode) -> io::Result<ReplacedFile<'a>> {
+    let parent: &'a Path = parent_of(path);
+    let (temporary, mut file) = open_temp(path, &mode)?;
+    let written = fill_temp(&mut file, bytes, &mode);
+    drop(file);
+    if let Err(error) = written {
+        let _ = fs::remove_file(&temporary);
+        return Err(error);
+    }
+    if let Err(error) = fs::rename(&temporary, path) {
+        let _ = fs::remove_file(&temporary);
+        return Err(error);
+    }
+    Ok(ReplacedFile { parent })
+}
+
+/// Publish `bytes` only when `path` is absent. A hard link from a private temp keeps the create atomic;
+/// any other link error falls back to an exclusive create. `AlreadyExists` means the target is present.
+pub fn create_new_file<'a>(path: &'a Path, bytes: &[u8], hard_link: bool) -> io::Result<ReplacedFile<'a>> {
+    let parent: &'a Path = parent_of(path);
+    if !hard_link {
+        exclusive_write(path, bytes)?;
+        return Ok(ReplacedFile { parent });
+    }
+    let mode = ReplacementMode { open_mode: 0o600, chmod: Some(0o600) };
+    let (temporary, mut file) = open_temp(path, &mode)?;
+    let written = fill_temp(&mut file, bytes, &mode);
+    drop(file);
+    if let Err(error) = written {
+        let _ = fs::remove_file(&temporary);
+        return Err(error);
+    }
+    match fs::hard_link(&temporary, path) {
+        Ok(()) => {
+            let _ = fs::remove_file(&temporary);
+            Ok(ReplacedFile { parent })
+        }
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            let _ = fs::remove_file(&temporary);
+            Err(error)
+        }
+        Err(_) => {
+            let _ = fs::remove_file(&temporary);
+            exclusive_write(path, bytes)?;
+            Ok(ReplacedFile { parent })
+        }
+    }
+}
+
+fn exclusive_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut file = create_file(path)?;
+    let result = (|| {
+        file.write_all(bytes)?;
+        file.sync_all()
+    })();
+    drop(file);
+    if result.is_err() {
+        let _ = fs::remove_file(path);
+    }
+    result
 }
 pub fn random_id() -> culprit_model::Result<String> {
     let mut random = [0u8; 16];

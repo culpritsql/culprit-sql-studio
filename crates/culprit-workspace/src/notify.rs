@@ -12,7 +12,7 @@ use culprit_read::cancellation::CollectionCancellation;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
-    io::{self, Read, Write},
+    io::{self, Write},
     path::{Path, PathBuf},
     sync::{Arc, OnceLock},
     time::Duration,
@@ -208,15 +208,8 @@ impl NotifyRunOptions<'_> {
 
 impl NotifierConfig {
     pub fn from_file(path: &Path) -> Result<Self> {
-        let mut bytes = Vec::new();
-        crate::private_fs::open_regular(path)
-            .map_err(|_| Error::invalid(t!("notify.config.invalid_file")))?
-            .take(NOTIFY_CONFIG_MAX_BYTES + 1)
-            .read_to_end(&mut bytes)
+        let bytes = culprit_admission::durable_fs::read_regular_bounded(path, NOTIFY_CONFIG_MAX_BYTES)
             .map_err(|_| Error::invalid(t!("notify.config.invalid_file")))?;
-        if bytes.len() as u64 > NOTIFY_CONFIG_MAX_BYTES {
-            return Err(Error::invalid(t!("notify.config.invalid_file")));
-        }
         let cfg: Self = serde_json::from_slice(&bytes).map_err(|_| Error::invalid(t!("notify.config.invalid_file")))?;
         cfg.validate_with(&builtin_notifier())?;
         Ok(cfg)
