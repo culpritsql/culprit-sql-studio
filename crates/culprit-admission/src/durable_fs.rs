@@ -51,16 +51,22 @@ fn verify_private_metadata(metadata: &fs::Metadata) -> io::Result<()> {
     Ok(())
 }
 
-/// Create `path` and any missing parents with mode `0o700` on Unix, hardening the leaf descriptor via `O_DIRECTORY | O_NOFOLLOW`.
+/// Create `path` and any missing parents with mode `0o700` on Unix, hardening the leaf via `O_DIRECTORY | O_NOFOLLOW`.
+/// A pre-existing directory owned by another user is refused and left unchanged.
 pub fn create_private_dir(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
-        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+        use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
         fs::DirBuilder::new().recursive(true).mode(0o700).create(path)?;
         let dir = OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
             .open(path)?;
+        let meta = dir.metadata()?;
+        // SAFETY: geteuid takes no arguments and performs no caller-controlled memory access.
+        if meta.uid() != unsafe { libc::geteuid() } {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
         dir.set_permissions(fs::Permissions::from_mode(0o700))?;
     }
     #[cfg(not(unix))]
