@@ -1041,6 +1041,41 @@ fn throttle_observations_bound_both_delays_at_construction() {
 }
 
 #[test]
+fn sanitized_alert_replaces_the_database_name_with_the_shared_placeholder() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let planted = "QqDbName7kLp2";
+    let event = |engine: Option<culprit_model::EngineId>, database_name: Option<&str>| {
+        RedactedAlertEvent {
+            dedup_key: "leak-database-name".into(),
+            category: AlertCategory::HighFinding,
+            transition: AlertTransition::Triggered,
+            severity: AlertSeverity::High,
+            engine,
+            resource_alias: "shop".into(),
+            database_name: database_name.map(str::to_owned),
+            environment: Some("production".into()),
+            headline: "headline".into(),
+            summary: "summary".into(),
+            culprit_query: None,
+            victim_summary: None,
+            developer_action: None,
+            verification: None,
+            proximity_marks: Vec::new(),
+            observed_at: "2026-01-01T00:00:00Z".into(),
+            deep_link: None,
+        }
+        .sanitized_in(&roster)
+    };
+    for engine in [Some(culprit_model::EngineId::from_static("postgres")), None] {
+        let sanitized = event(engine, Some(planted));
+        assert_eq!(sanitized.database_name.as_deref(), Some(culprit_model::REDACTED_PLACEHOLDER));
+        let json = serde_json::to_string(&sanitized).unwrap();
+        assert!(!json.contains(planted), "{json}");
+    }
+    assert_eq!(event(Some(culprit_model::EngineId::from_static("postgres")), None).database_name, None);
+}
+
+#[test]
 fn alert_prose_fields_redact_sql_and_literals_using_engine_grammar() {
     let roster = culprit_portable_roster::builtin_roster();
 
