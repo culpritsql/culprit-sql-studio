@@ -717,8 +717,9 @@ fn resource_bounds_depth_cap_strip_cap_and_unambiguous_escape_prefix_hold() {
             "{id:?} must fail closed when parenthesis nesting exceeds the cap"
         );
         let prose_out = crate::redact::redact_prose_for_grammar(&deep_prose, grammar, ProseSource::Product);
-        assert!(
-            prose_out.contains('…') && !prose_out.contains("done"),
+        assert_eq!(
+            prose_out,
+            "Query `…` done",
             "{id:?} prose code span must fail closed past depth cap: {prose_out:?}"
         );
     }

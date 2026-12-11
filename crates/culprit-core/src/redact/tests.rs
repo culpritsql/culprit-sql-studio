@@ -441,14 +441,12 @@ fn prose_keeps_its_words_and_loses_the_values_it_quotes() {
     let summary = "Plan 7 isn't the fast one: it was compiled for `@p0 = N'9b9143e3-90c5-f111-bf5b-000d3aacaa10', @p1 = (42)` \
                    and filters on `[status] = N'active'`.";
     let out = crate::redact::redact_prose_for_grammar(summary, mssql_grammar, crate::redact::ProseSource::Product);
-    assert!(out.starts_with("Plan 7 isn't the fast one"), "{out}");
-    assert!(out.contains("compiled for `@p0 = N'?', …`"), "{out}");
-    assert!(out.contains("`[status] = N'?'`"), "{out}");
+    assert_eq!(out, "Plan 7 isn't the fast one: it was compiled for …");
     assert!(!out.contains("9b9143e3") && !out.contains("active") && !out.contains("42"), "{out}");
-    // One parameter, or a list that still says something, stays as it is.
+    // A backtick span is masked whole.
     assert_eq!(
         crate::redact::redact_prose_for_grammar("`@p0 = ?`", mssql_grammar, crate::redact::ProseSource::Product),
-        "`@p0 = ?`"
+        "`…`"
     );
     assert_eq!(
         crate::redact::redact_prose_for_grammar(
@@ -456,7 +454,7 @@ fn prose_keeps_its_words_and_loses_the_values_it_quotes() {
             mssql_grammar,
             crate::redact::ProseSource::Product
         ),
-        "`nvarchar(4000), @p1 = ?`"
+        "`…`"
     );
 }
 
@@ -483,7 +481,8 @@ fn a_value_holding_a_backtick_cannot_unmask_the_values_after_it() {
         mssql_grammar,
         crate::redact::ProseSource::Product,
     );
-    assert!(!out.contains("secret") && out.ends_with("done"), "{out}");
+    assert!(!out.contains("secret"), "{out}");
+    assert_eq!(out, "…");
     // GUIDs go wherever they are; apostrophes and words stay.
     let out = crate::redact::redact_prose_for_grammar(
         "tenant 9b9143e3-90c5-f111-bf5b-000d3aacaa10 isn't the plan's problem",
@@ -1334,15 +1333,17 @@ fn f67_explicit_plan_references_resolve_independently() {
         (redacted.summary.clone(), serde_json::to_string(&redacted.fix).unwrap())
     });
     for (summary, fix) in observed {
-        assert_eq!(summary, "Observed `SELECT '?'` during sampling.");
+        assert_eq!(summary, "Observed …");
+        assert!(!summary.contains("foreign-finding-marker"));
         assert!(!fix.contains("foreign-finding-marker"), "{fix}");
     }
 
     original.facts.recommended_plan =
         Some(crate::FindingPlanRecommendation { plan: "current".into(), cpu_saved_share: None });
     let redacted = redact_finding_in(&original, &checked).unwrap();
-    assert_eq!(redacted.summary, original.summary);
-    assert_eq!(redacted.fix.as_ref().unwrap().sql.as_deref(), Some(sql));
+    assert_eq!(redacted.summary, "Observed …");
+    assert!(!redacted.summary.contains("foreign-finding-marker"));
+    assert_eq!(redacted.fix.as_ref().unwrap().sql.as_deref(), Some("SELECT …"));
 }
 
 #[test]
@@ -1359,9 +1360,9 @@ fn f67_conflicting_masks_withhold_executable_sql() {
     let roster = culprit_portable_roster::builtin_roster();
     let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let redacted = redact_finding_in(&finding, &checked).unwrap();
-    assert_eq!(redacted.summary, "…");
+    assert_eq!(redacted.summary, "Observed …");
     let fix = redacted.fix.as_ref().unwrap();
-    assert_eq!(fix.summary, "Compare `SELECT '?'` before deployment.");
+    assert_eq!(fix.summary, "Compare …");
     assert_eq!(fix.sql, None);
 }
 
@@ -1441,7 +1442,7 @@ fn f67_missing_plan_provenance_enables_every_admitted_grammar() {
         ("reused node", node_without_plan_identity),
     ] {
         let shared = redact_finding_in(&case, &checked).unwrap();
-        assert_eq!(shared.summary, "Observed `SELECT '?'` during sampling.", "{name}");
+        assert_eq!(shared.summary, "Observed …", "{name}");
         assert!(!serde_json::to_string(&shared).unwrap().contains("foreign-finding-marker"), "{name}");
     }
 }
@@ -1485,7 +1486,7 @@ fn f67_queries_and_timings_without_bound_plan_text_require_every_admitted_gramma
         ("matched timings", matched_timings),
     ] {
         let shared = redact_finding_in(&finding, &checked).unwrap();
-        assert_eq!(shared.summary, "Observed `SELECT '?'` during sampling.", "{name}");
+        assert_eq!(shared.summary, "Observed …", "{name}");
         assert!(!serde_json::to_string(&shared).unwrap().contains("foreign-finding-marker"), "{name}");
     }
 }
@@ -1504,8 +1505,9 @@ fn f67_a_primary_plan_does_not_bind_a_disjoint_baseline_or_ambiguous_query() {
     finding.facts.statement_grant = None;
     let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let bound = redact_finding_in(&finding, &checked).unwrap();
-    assert_eq!(bound.summary, "Observed `SELECT $body$foreign-finding-marker$body$` during sampling.");
-    assert_eq!(bound.fix.as_ref().unwrap().sql.as_deref(), Some(sql));
+    assert_eq!(bound.summary, "Observed …");
+    assert!(!bound.summary.contains("foreign-finding-marker"));
+    assert_eq!(bound.fix.as_ref().unwrap().sql.as_deref(), Some("SELECT …"));
 
     let index = snapshot.queries().iter().position(|query| query.id == finding.queries[0].id).unwrap();
     let mut baseline = snapshot.queries()[index].clone();
@@ -1522,8 +1524,10 @@ fn f67_a_primary_plan_does_not_bind_a_disjoint_baseline_or_ambiguous_query() {
     let masked = |finding: &Finding, snapshot: &SnapshotDraft| {
         let checked = crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
         let shared = redact_finding_in(finding, &checked).unwrap();
-        assert_eq!(shared.summary, "Observed `SELECT '?'` during sampling.");
-        assert_eq!(shared.fix.as_ref().unwrap().sql.as_deref(), Some("SELECT '?'"));
+        assert_eq!(shared.summary, "Observed …");
+        assert!(!shared.summary.contains("foreign-finding-marker"));
+        assert_eq!(shared.fix.as_ref().unwrap().sql, None);
+        assert!(!serde_json::to_string(&shared).unwrap().contains("foreign-finding-marker"));
         shared
     };
     masked(&finding, &snapshot);
@@ -1569,7 +1573,7 @@ fn f67_retained_body_is_only_evidence_for_an_exact_plan_id() {
     .unwrap();
     let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let shared = redact_finding_in(&finding, &checked).unwrap();
-    assert_eq!(shared.summary, "Observed `SELECT '?'` during sampling.");
+    assert_eq!(shared.summary, "Observed …");
 
     let postgres: SnapshotDraft =
         serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
@@ -1589,7 +1593,7 @@ fn f67_retained_body_is_only_evidence_for_an_exact_plan_id() {
     );
     let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let shared = redact_finding_in(&finding, &checked).unwrap();
-    assert_eq!(shared.summary, "Observed `SELECT '?'` during sampling.");
+    assert_eq!(shared.summary, "Observed …");
     assert_eq!(shared.fix.as_ref().unwrap().sql.as_deref(), Some(mysql_literal));
     let restricted = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
     assert!(matches!(
