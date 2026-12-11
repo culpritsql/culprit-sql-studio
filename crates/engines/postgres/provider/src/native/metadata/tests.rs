@@ -100,7 +100,7 @@ async fn statement_entry_bound_and_extension_version_are_native_facts_in_the_exi
     let before = read(&mut reader, "fixture.invalid", 5432).await.unwrap();
     assert_eq!(reader.calls.len(), 1);
     assert!(reader.calls[0].contains("current_setting('pg_stat_statements.max', true) AS pgss_max_entries"));
-    assert!(!reader.calls[0].contains("pg_stat_statements(false)"));
+    assert!(!reader.calls[0].contains("\"pg_stat_statements\"(false)"));
     let catalog = before.statements.as_ref().unwrap();
     assert_eq!(catalog.max_entries, Some(5000));
     assert_eq!(catalog.extension_version.as_deref(), Some("1.12"));

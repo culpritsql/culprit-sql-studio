@@ -107,7 +107,7 @@ async fn same_held_counter_reader_uses_six_charges_exact_native_entries_and_no_t
                 .original
                 .calls
                 .iter()
-                .filter(|sql| sql.contains("pg_stat_statements(false)"))
+                .filter(|sql| sql.contains("\"public\".\"pg_stat_statements\"(false)"))
                 .count(),
             1
         );
@@ -119,7 +119,7 @@ async fn same_held_counter_reader_uses_six_charges_exact_native_entries_and_no_t
                 .original
                 .calls
                 .iter()
-                .all(|sql| !sql.contains("pg_stat_statements(true)") && !sql.contains("octet_length(s.query)"))
+                .all(|sql| !sql.contains("\"public\".\"pg_stat_statements\"(true)") && !sql.contains("octet_length(s.query)"))
         );
         let native = completed.observation.snapshot_acquisition_context().unwrap();
         assert_eq!(native.partition, completed.partition);
@@ -170,7 +170,7 @@ async fn native_entry_bound_not_a_small_database_limit_controls_admission_before
                 .original
                 .calls
                 .iter()
-                .all(|sql| !sql.contains("pg_stat_statements(false)"))
+                .all(|sql| !sql.contains("\"public\".\"pg_stat_statements\"(false)"))
         );
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
