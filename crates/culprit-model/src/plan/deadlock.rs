@@ -128,8 +128,7 @@ impl DeadlockMessages {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Default, crate::EngineOwners)]
-#[serde(deny_unknown_fields)]
+#[derive(Serialize, TS, Clone, Debug, PartialEq, Default, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct DeadlockFix {
     pub title: String,
@@ -145,6 +144,34 @@ pub struct DeadlockFix {
     /// Recorded catalog messages behind `title` and `detail`.
     #[serde(default, skip_serializing_if = "DeadlockFixMessages::is_empty")]
     pub messages: DeadlockFixMessages,
+}
+
+impl<'de> Deserialize<'de> for DeadlockFix {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Wire {
+            title: String,
+            detail: String,
+            sql: Option<crate::AdviceSql>,
+            finding: Option<String>,
+            #[serde(default)]
+            kind: Option<DeadlockFixKind>,
+            #[serde(default)]
+            messages: DeadlockFixMessages,
+        }
+
+        let wire = Wire::deserialize(deserializer)?;
+        recorded_fix_messages_match(&wire.title, &wire.detail, &wire.messages).map_err(serde::de::Error::custom)?;
+        Ok(Self {
+            title: wire.title,
+            detail: wire.detail,
+            sql: wire.sql,
+            finding: wire.finding,
+            kind: wire.kind,
+            messages: wire.messages,
+        })
+    }
 }
 
 /// The advice a [`DeadlockFix`] gives.
@@ -269,16 +296,7 @@ impl<'de> Deserialize<'de> for Deadlock {
         };
         let mut fixes = Vec::with_capacity(wire.fixes.len());
         for fix in wire.fixes {
-            if let Some(msg) = &fix.messages.title
-                && !prose_matches_recorded_message(&fix.title, msg)
-            {
-                return Err(de::Error::custom("deadlock fix title does not match recorded message"));
-            }
-            if let Some(msg) = &fix.messages.detail
-                && !prose_matches_recorded_message(&fix.detail, msg)
-            {
-                return Err(de::Error::custom("deadlock fix detail does not match recorded message"));
-            }
+            recorded_fix_messages_match(&fix.title, &fix.detail, &fix.messages).map_err(de::Error::custom)?;
             let sql = match fix.sql {
                 Some(deferred) => {
                     let set = fragments.ok_or_else(|| {
@@ -1007,6 +1025,20 @@ fn is_valid_deadlock_message_tree(message: &Message, depth: usize, nodes: &mut u
         }
     }
     true
+}
+
+fn recorded_fix_messages_match(title: &str, detail: &str, messages: &DeadlockFixMessages) -> Result<(), &'static str> {
+    if let Some(msg) = &messages.title
+        && !prose_matches_recorded_message(title, msg)
+    {
+        return Err("deadlock fix title does not match recorded message");
+    }
+    if let Some(msg) = &messages.detail
+        && !prose_matches_recorded_message(detail, msg)
+    {
+        return Err("deadlock fix detail does not match recorded message");
+    }
+    Ok(())
 }
 
 fn prose_matches_recorded_message(prose: &str, message: &Message) -> bool {
