@@ -83,4 +83,66 @@ mod tests {
             Deadlock::new("y", Some("t".into()), vec![process("p2", "64", false), process("p1", "61", true)], vec![]);
         assert_eq!(a.id, b.id);
     }
+
+    /// R49b-H3: a saved deadlock refuses a field its recorded shape does not declare.
+    #[test]
+    fn unknown_fields_on_a_deadlock_and_its_recorded_messages_are_refused() {
+        use super::{DeadlockFix, DeadlockFixMessages, DeadlockMessages};
+
+        let mut graph = Deadlock::new("pasted", None, vec![], vec![]);
+        graph.headline = "Two sessions waited on each other.".into();
+        graph.explanation = "Each held a lock the other needed.".into();
+        graph.fixes.push(DeadlockFix {
+            title: "Retry the victim".into(),
+            detail: "The victim can run again.".into(),
+            ..Default::default()
+        });
+        let encoded = serde_json::to_value(&graph).unwrap();
+        let decoded: Deadlock = serde_json::from_value(encoded.clone()).expect("known deadlock fields");
+        assert_eq!(decoded, graph);
+
+        let mut known = encoded.clone();
+        known["messages"] = serde_json::json!({});
+        known["fixes"][0]["messages"] = serde_json::json!({});
+        let _: Deadlock = serde_json::from_value(known).expect("known message fields");
+
+        let fix_json = serde_json::json!({"title": "Retry the victim", "detail": "The victim can run again."});
+        let fix: DeadlockFix = serde_json::from_value(fix_json.clone()).expect("known fix fields");
+        assert_eq!(fix.title, "Retry the victim");
+        let _: DeadlockMessages = serde_json::from_value(serde_json::json!({})).expect("known deadlock messages");
+        let _: DeadlockFixMessages = serde_json::from_value(serde_json::json!({})).expect("known fix messages");
+
+        fn refused<T: std::fmt::Debug>(label: &str, parsed: Result<T, serde_json::Error>) {
+            let message = parsed.expect_err(label).to_string();
+            assert!(message.contains("unknown field"), "{label}: {message}");
+        }
+
+        let mut root = encoded.clone();
+        root.as_object_mut().unwrap().insert("injected".into(), serde_json::json!(true));
+        refused("deadlock", serde_json::from_value::<Deadlock>(root));
+
+        let mut messages = encoded.clone();
+        messages["messages"] = serde_json::json!({"injected": true});
+        refused("deadlock messages", serde_json::from_value::<Deadlock>(messages));
+
+        let mut fix_extra = encoded.clone();
+        fix_extra["fixes"][0]["injected"] = serde_json::json!(true);
+        refused("fix", serde_json::from_value::<Deadlock>(fix_extra));
+
+        let mut fix_messages = encoded.clone();
+        fix_messages["fixes"][0]["messages"] = serde_json::json!({"injected": true});
+        refused("fix messages", serde_json::from_value::<Deadlock>(fix_messages));
+
+        let mut fix_alone = fix_json;
+        fix_alone["injected"] = serde_json::json!(true);
+        refused("fix alone", serde_json::from_value::<DeadlockFix>(fix_alone));
+        refused(
+            "deadlock messages alone",
+            serde_json::from_value::<DeadlockMessages>(serde_json::json!({"injected": true})),
+        );
+        refused(
+            "fix messages alone",
+            serde_json::from_value::<DeadlockFixMessages>(serde_json::json!({"injected": true})),
+        );
+    }
 }
