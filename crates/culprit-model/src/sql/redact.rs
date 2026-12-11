@@ -1441,7 +1441,6 @@ mod tests {
             limit_offset_comma: false,
             counter_update_last_insert_id: false,
             implicit_statement_boundary: None,
-            #[cfg(feature = "native-profile")]
             maintenance: None,
             redact_template_leads: &[],
             redact_ddl_modifiers: &[],
