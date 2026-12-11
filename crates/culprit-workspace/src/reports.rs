@@ -238,12 +238,14 @@ fn counters_path(dir: &Path, id: &str) -> PathBuf {
     dir.join(format!("{id}{COUNTERS_SUFFIX}"))
 }
 
-/// `<snapshot id>.json`: ids are UTC timestamps, so anything else in the directory (latest pointers, sidecars, marks,
-/// the cloud cache) is not a report.
+/// `<snapshot id>.json`. Latest pointers, marks, the cloud cache, and sidecars are not scans.
+/// A scan id is not required to be a timestamp.
 fn is_report_file(path: &Path) -> bool {
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     name.ends_with(".json")
-        && name.starts_with(|c: char| c.is_ascii_digit())
+        && !name.starts_with("latest")
+        && name != "marks.json"
+        && name != "cloud.json"
         && !name.ends_with(COUNTERS_SUFFIX)
         && !name.ends_with(crate::history::EVENTS_SUFFIX)
         && !name.ends_with(".summary.json")
