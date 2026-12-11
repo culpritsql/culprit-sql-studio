@@ -301,7 +301,7 @@ fn last_names(text: &str, open: char, close: char) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(start) = rest.find(open) {
-        out.push_str(&rest[..start]);
+        let raw_prefix = &rest[..start];
         let mut cursor = &rest[start..];
         let mut last = "";
         while let Some(stripped) = cursor.strip_prefix(open) {
@@ -315,10 +315,14 @@ fn last_names(text: &str, open: char, close: char) -> String {
         }
         // An opening quote that never closes stays as it is.
         if last.is_empty() && cursor.starts_with(open) {
+            out.push_str(raw_prefix);
             out.push(open);
             rest = &cursor[open.len_utf8()..];
             continue;
         }
+        // The short form keeps the last name. The omitted-qualifier mark in front of that chain is not part of it.
+        let prefix = raw_prefix.strip_suffix("….").unwrap_or(raw_prefix);
+        out.push_str(prefix);
         out.push_str(last);
         rest = cursor;
     }
@@ -539,10 +543,7 @@ mod tests {
     fn predicates_read_short() {
         assert_eq!(predicate("[shop].[dbo].[orders].[created_at]>=[@P1]"), "created_at >= @P1");
         // A database qualifier already replaced by the placeholder still shortens to the column.
-        assert_eq!(
-            predicate("….[orders].[customer_id] as [o].[customer_id]<(?)"),
-            "customer_id as customer_id < (?)"
-        );
+        assert_eq!(predicate("….[orders].[customer_id] as [o].[customer_id]<(?)"), "customer_id as customer_id < (?)");
         assert_eq!(predicate("(customer_id = $1)"), "(customer_id = $1)");
         assert_eq!(predicate("(`shop`.`orders`.`status` = 'open')"), "(status = 'open')");
         assert!(!predicate("`a`.`b` = '`'").contains("`"));
