@@ -1657,7 +1657,11 @@ async fn every_mcp_tool_on_stats_never_computes_workspace_token_from_caller_inpu
             true,
         ),
         ("export_finding", json!({ "connection": CONNECTION, "finding_id": format!("missing-index:public.{CANARY}") }), false),
-        ("lint_sql", json!({ "connection": PG_CONN, "sql": format!("CREATE INDEX idx_{CANARY} ON public.{CANARY} (id);") }), true),
+        (
+            "lint_sql",
+            json!({ "connection": PG_CONN, "sql": format!("CREATE INDEX idx_{CANARY} ON public.orders (id);") }),
+            true,
+        ),
         ("drift", json!({ "a": CONNECTION, "b": CANARY }), false),
         ("run_query", json!({ "connection": CONNECTION, "sql": format!("SELECT * FROM public.{CANARY}") }), false),
         (
@@ -3188,11 +3192,11 @@ async fn server_banner_and_dashboard_deadlock_id_are_sanitized_on_stats() {
 
 #[tokio::test]
 async fn verify_covers_all_subject_kinds_statuses_and_masks_before_after_impact_labels() {
-    use std::sync::atomic::{AtomicBool, Ordering};
+    /// Saved scans are re-checked from the retained input. A display-only edit is diffed back, so the phase is
+    /// stamped on that input as well as the prepared snapshot. The live scan has no marker.
+    const BEFORE_PHASE: &str = "verify-before-phase";
 
-    struct AllSubjectVerifyCheck {
-        after_phase: Arc<AtomicBool>,
-    }
+    struct AllSubjectVerifyCheck;
 
     impl culprit_core::Check for AllSubjectVerifyCheck {
         fn info_in(&self, _: culprit_core::CheckEngines<'_>) -> culprit_core::CheckInfo {
@@ -3212,7 +3216,7 @@ async fn verify_covers_all_subject_kinds_statuses_and_masks_before_after_impact_
 
         fn run_in(
             &self,
-            _: &culprit_core::SnapshotDraft,
+            snapshot: &culprit_core::SnapshotDraft,
             _: culprit_core::EngineAccess,
             _: culprit_core::CheckPlans<'_>,
         ) -> Vec<culprit_core::Finding> {
@@ -3243,14 +3247,14 @@ async fn verify_covers_all_subject_kinds_statuses_and_masks_before_after_impact_
                     facts: Default::default(),
                 })
             };
-            if !self.after_phase.load(Ordering::SeqCst) {
+            let before_phase = snapshot.server.edition.as_deref() == Some(BEFORE_PHASE);
+            if before_phase {
                 vec![
                     make("missing-index:dbo.secret_tbl_still", culprit_core::SubjectKind::Table, "dbo.secret_tbl_still", "CANARY_IMPACT_BEFORE_TABLE"),
                     make("unused-index:dbo.secret_idx_fixed", culprit_core::SubjectKind::Index, "dbo.secret_idx_fixed", "CANARY_IMPACT_BEFORE_INDEX"),
                     make("replication-slot:billing_slot", culprit_core::SubjectKind::Database, "billing_slot", "CANARY_IMPACT_BEFORE_DB"),
                     make("heavy-query:q_still_1", culprit_core::SubjectKind::Query, "q_still_1", "CANARY_IMPACT_BEFORE_QUERY"),
                     make("config:work_mem", culprit_core::SubjectKind::Setting, "work_mem", "CANARY_IMPACT_BEFORE_SETTING"),
-                    make("opaque-colonless-db-finding", culprit_core::SubjectKind::Database, "opaque_db_target", "CANARY_IMPACT_BEFORE_COLONLESS"),
                 ]
             } else {
                 vec![
@@ -3258,7 +3262,6 @@ async fn verify_covers_all_subject_kinds_statuses_and_masks_before_after_impact_
                     make("replication-slot:billing_slot", culprit_core::SubjectKind::Database, "billing_slot", "CANARY_IMPACT_AFTER_DB"),
                     make("heavy-query:q_still_1", culprit_core::SubjectKind::Query, "q_still_1", "CANARY_IMPACT_AFTER_QUERY"),
                     make("config:work_mem", culprit_core::SubjectKind::Setting, "work_mem", "CANARY_IMPACT_AFTER_SETTING"),
-                    make("opaque-colonless-db-finding", culprit_core::SubjectKind::Database, "opaque_db_target", "CANARY_IMPACT_AFTER_COLONLESS"),
                     make("duplicate-index:dbo.secret_idx_new", culprit_core::SubjectKind::Index, "dbo.secret_idx_new", "CANARY_IMPACT_NEW_INDEX"),
                 ]
             }
@@ -3267,11 +3270,15 @@ async fn verify_covers_all_subject_kinds_statuses_and_masks_before_after_impact_
 
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/mssql-demo.report.json");
     let make_phase = |tag: &str| {
-        let after_phase = Arc::new(AtomicBool::new(false));
-        let f = fixture_configured(tag, None, |ws| {
-            ws.with_check(Arc::new(AllSubjectVerifyCheck { after_phase: after_phase.clone() }))
-        });
-        let before_report = f.ws.analyze_file(&path).unwrap();
+        let f = fixture_configured(tag, None, |ws| ws.with_check(Arc::new(AllSubjectVerifyCheck)));
+        let mut before_report = f.ws.analyze_file(&path).unwrap();
+        before_report.snapshot.server.edition = Some(BEFORE_PHASE.into());
+        if let Some(evidence) = before_report.evidence.as_mut() {
+            evidence.input.server.edition = Some(BEFORE_PHASE.into());
+            if let Some(collected) = evidence.collected.as_mut() {
+                collected.server.edition = Some(BEFORE_PHASE.into());
+            }
+        }
         reports::save_for_connection(&f.ws, CONNECTION, &before_report).unwrap();
         assert!(
             f.ws.latest_report(CONNECTION, None)
@@ -3282,7 +3289,6 @@ async fn verify_covers_all_subject_kinds_statuses_and_masks_before_after_impact_
                 .any(|finding| finding.id == "unused-index:dbo.secret_idx_fixed"),
             "before_report must replace initial latest.json for {tag}"
         );
-        after_phase.store(true, Ordering::SeqCst);
         f
     };
 
@@ -3305,7 +3311,8 @@ async fn verify_covers_all_subject_kinds_statuses_and_masks_before_after_impact_
     assert_eq!(query_fixed["before"], "CANARY_IMPACT_BEFORE_INDEX");
     assert!(query_fixed["after"].is_null());
 
-    // 2. Fresh workspace at Stats: cover all 5 SubjectKinds, colonless ID, Fixed/StillPresent/New, and impact masking.
+    // 2. Fresh workspace at Stats: cover all 5 SubjectKinds, Fixed/StillPresent/New, and impact masking.
+    // A saved finding id is always `<check>:<subject>`. The colonless string is a caller probe in step 3.
     let f_stats = make_phase("verify-all-subjects-stats");
     let s_stats = server(&f_stats, Options::default());
     f_stats.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
@@ -3317,18 +3324,15 @@ async fn verify_covers_all_subject_kinds_statuses_and_masks_before_after_impact_
         "CANARY_IMPACT_BEFORE_DB",
         "CANARY_IMPACT_BEFORE_QUERY",
         "CANARY_IMPACT_BEFORE_SETTING",
-        "CANARY_IMPACT_BEFORE_COLONLESS",
         "CANARY_IMPACT_AFTER_TABLE",
         "CANARY_IMPACT_AFTER_DB",
         "CANARY_IMPACT_AFTER_QUERY",
         "CANARY_IMPACT_AFTER_SETTING",
-        "CANARY_IMPACT_AFTER_COLONLESS",
         "CANARY_IMPACT_NEW_INDEX",
         "secret_tbl_still",
         "secret_idx_fixed",
         "secret_idx_new",
         "billing_slot",
-        "opaque-colonless-db-finding",
     ] {
         assert!(!stats_json.contains(secret), "verify on Stats leaked `{secret}`: {stats_body}");
     }
@@ -3370,11 +3374,6 @@ async fn verify_covers_all_subject_kinds_statuses_and_masks_before_after_impact_
     assert_eq!(setting_entry["before"], "…");
     assert_eq!(setting_entry["after"], "…");
 
-    let colonless_entry = find_entry("[unknown]").expect("Colon-less Database finding masked to [unknown]");
-    assert_eq!(colonless_entry["status"], "still-present");
-    assert_eq!(colonless_entry["before"], "…");
-    assert_eq!(colonless_entry["after"], "…");
-
     let new_findings = stats_body["new_findings"].as_array().unwrap();
     let new_entry = new_findings
         .iter()
@@ -3383,18 +3382,26 @@ async fn verify_covers_all_subject_kinds_statuses_and_masks_before_after_impact_
     assert_eq!(new_entry["status"], "new");
     assert_eq!(new_entry["after"], "…");
 
-    // 3. Explicit absent ID produces VerifyStatus::Unknown without leaking caller input.
+    // 3. An absent id and a colonless caller id are both unknown, and neither string is echoed.
     let f_unknown = make_phase("verify-all-subjects-unknown");
     let s_unknown = server(&f_unknown, Options::default());
     f_unknown.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
     let unknown_body = success(
         &s_unknown,
         "verify",
-        json!({ "connection": CONNECTION, "finding_ids": ["test.all-subjects:absent_canary_id"] }),
+        json!({
+            "connection": CONNECTION,
+            "finding_ids": ["test.all-subjects:absent_canary_id", "opaque-colonless-db-finding"],
+        }),
     )
     .await;
-    assert!(!unknown_body.to_string().contains("absent_canary_id"));
-    let unknown_entry = &unknown_body["findings"][0];
-    assert_eq!(unknown_entry["status"], "unknown");
-    assert_eq!(unknown_entry["id"], "[unknown]");
+    let unknown_json = unknown_body.to_string();
+    assert!(!unknown_json.contains("absent_canary_id"), "{unknown_body}");
+    assert!(!unknown_json.contains("opaque-colonless-db-finding"), "{unknown_body}");
+    let unknown_findings = unknown_body["findings"].as_array().unwrap();
+    assert_eq!(unknown_findings.len(), 2, "{unknown_body}");
+    for unknown_entry in unknown_findings {
+        assert_eq!(unknown_entry["status"], "unknown");
+        assert_eq!(unknown_entry["id"], "[unknown]");
+    }
 }
