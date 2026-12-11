@@ -169,4 +169,44 @@ mod tests {
         let err = serde_json::from_value::<DeadlockFix>(tampered).expect_err("mismatched title");
         assert!(err.to_string().contains("does not match recorded message"), "{err}");
     }
+
+    /// R49b-L1: a catalog argument the template does not use is not covered by the rendered prose.
+    #[test]
+    fn a_recorded_message_refuses_an_argument_the_template_does_not_use() {
+        use super::{DeadlockFix, DeadlockFixMessages};
+        use crate::i18n::{Message, MessageValue};
+
+        let title = Message::catalog(crate::catalog_key!("core.deadlock.fix.retry.title"), &[]);
+        let rendered = title.render();
+        let detail = Message::catalog(
+            crate::catalog_key!("core.deadlock.fix.retry.detail_code"),
+            &[("code", MessageValue::Text("1205".into()))],
+        );
+        let detail_text = detail.render();
+        let matching = DeadlockFix {
+            title: rendered.clone(),
+            detail: detail_text.clone(),
+            messages: DeadlockFixMessages { title: Some(title), detail: Some(detail) },
+            ..Default::default()
+        };
+        let decoded: DeadlockFix =
+            serde_json::from_value(serde_json::to_value(&matching).unwrap()).expect("declared argument");
+        assert_eq!(decoded.title, rendered);
+        assert_eq!(decoded.detail, detail_text);
+
+        let smuggled = Message::catalog(
+            crate::catalog_key!("core.deadlock.fix.retry.title"),
+            &[("smuggled", MessageValue::Text("canary".into()))],
+        );
+        assert_eq!(smuggled.render(), rendered, "an unused argument does not change the prose");
+        let extra = DeadlockFix {
+            title: rendered,
+            detail: detail_text,
+            messages: DeadlockFixMessages { title: Some(smuggled), detail: None },
+            ..Default::default()
+        };
+        let err =
+            serde_json::from_value::<DeadlockFix>(serde_json::to_value(&extra).unwrap()).expect_err("unused argument");
+        assert!(err.to_string().contains("does not match recorded message"), "{err}");
+    }
 }
