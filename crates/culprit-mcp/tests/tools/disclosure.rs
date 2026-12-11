@@ -567,16 +567,12 @@ fn masked_live_response(
         root["sql"] = json!(MASKED);
         let child = &mut root["blocks"][0];
         assert_eq!(child["session"], "42");
-        assert_eq!(child["waits_for"], "41");
         child["session"] = json!(&t42);
-        child["waits_for"] = json!(&t41);
         assert_eq!(child["sql"], "SELECT N'private-tree'");
         child["sql"] = json!("SELECT N'?'");
         let leaf = &mut child["blocks"][0];
         assert_eq!(leaf["session"], "43");
-        assert_eq!(leaf["waits_for"], "42");
         leaf["session"] = json!(&t43);
-        leaf["waits_for"] = json!(&t42);
         assert_eq!(leaf["sql"], SQL);
         leaf["sql"] = json!(MASKED);
     }
@@ -622,9 +618,7 @@ async fn live_and_blocking_disclose_only_the_permitted_session_and_tree_sql() {
     assert_eq!(chain["head"], live_blocker_id);
     assert_eq!(chain["tree"]["session"], live_blocker_id);
     assert_eq!(chain["tree"]["blocks"][0]["session"], live_middle_id);
-    assert_eq!(chain["tree"]["blocks"][0]["waits_for"], live_blocker_id);
     assert_eq!(chain["tree"]["blocks"][0]["blocks"][0]["session"], live_leaf_id);
-    assert_eq!(chain["tree"]["blocks"][0]["blocks"][0]["waits_for"], live_middle_id);
 }
 
 // A saved query has no provider await. Pause inside its normal report recheck instead.
