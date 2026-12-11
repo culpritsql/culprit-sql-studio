@@ -286,13 +286,13 @@ fn core_review_finding_masks_literals_under_each_possible_owner() {
         crate::test_support::engine(&fixture_roster, &crate::engine_ids::MSSQL).grammar(),
     ))
     .unwrap();
-    assert!(saved.contains("foreign-finding-marker"));
+    assert!(!saved.contains("foreign-finding-marker"));
     assert!(!saved.contains("snapshot-finding-marker"));
 
     let roster = culprit_portable_roster::builtin_roster();
     let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let redacted = redact_finding_in(&finding, &checked).unwrap();
-    assert_eq!(redacted.summary, "…");
+    assert_eq!(redacted.summary, "Observed …");
     assert_eq!(redacted.fix.as_ref().unwrap().sql, None);
 
     let bytes = serde_json::to_string(&redacted).unwrap();

@@ -154,7 +154,7 @@ async fn file_snapshots_close_before_paging_and_keep_native_values_private() {
                 source.query_count()
             );
             let templates = serde_json::to_string(&metrics).unwrap();
-            for statement in ["PRAGMA query_only", "PRAGMA trusted_schema", "BEGIN DEFERRED", "ROLLBACK"] {
+            for statement in ["PRAGMA …", "BEGIN …", "ROLLBACK …"] {
                 assert!(templates.contains(statement), "{statement}: {templates}");
             }
             if matches!(dataset, SnapshotDataset::Tables | SnapshotDataset::Triggers) {

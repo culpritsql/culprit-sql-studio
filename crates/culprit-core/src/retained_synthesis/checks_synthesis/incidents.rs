@@ -299,7 +299,7 @@ mod redaction_tests {
             .require(&crate::engine_ids::MSSQL)
             .unwrap();
         query.sql = DefinitionPayload::sql_with_grammar(&format!("SELECT $token${canary}$token$"), owner.grammar());
-        assert!(serde_json::to_string(&query.sql).unwrap().contains(canary));
+        assert!(!serde_json::to_string(&query.sql).unwrap().contains(canary));
         let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
         incident.redact_for_grammar(roster.require(&crate::engine_ids::POSTGRES).unwrap().grammar());
         assert!(!serde_json::to_string(&incident.affected_queries[0].sql).unwrap().contains(canary));
