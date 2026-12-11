@@ -538,6 +538,11 @@ mod tests {
     #[test]
     fn predicates_read_short() {
         assert_eq!(predicate("[shop].[dbo].[orders].[created_at]>=[@P1]"), "created_at >= @P1");
+        // A database qualifier already replaced by the placeholder still shortens to the column.
+        assert_eq!(
+            predicate("….[orders].[customer_id] as [o].[customer_id]<(?)"),
+            "customer_id as customer_id < (?)"
+        );
         assert_eq!(predicate("(customer_id = $1)"), "(customer_id = $1)");
         assert_eq!(predicate("(`shop`.`orders`.`status` = 'open')"), "(status = 'open')");
         assert!(!predicate("`a`.`b` = '`'").contains("`"));
