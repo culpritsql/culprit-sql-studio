@@ -128,3 +128,64 @@ impl LocalSourceOverhead {
         }
     }
 }
+
+#[cfg(all(test, feature = "collector"))]
+mod tests {
+    use super::*;
+    use culprit_collector_host::outbox::CaptureBinding;
+    use culprit_core::telemetry::{
+        CaptureIdentity, CaptureRevision, CollectionStatus, CollectionStop, ReadWorkSummary, digest,
+    };
+    use culprit_core::{
+        CapturedSourceAcquisition, HistoricalSourceOverhead, RecordedSourceAcquisition, SourceAcquisitionSeal,
+        SourceOverheadCaptureSummary,
+    };
+
+    fn sealed_incomplete(connection: &str, binding: CaptureBinding) -> LocalSourceOverhead {
+        let original = CapturedSourceAcquisition::captured(
+            digest(b"original"),
+            SourceAcquisitionSeal::Sealed,
+            SourceOverheadCaptureSummary {
+                capture: CaptureIdentity {
+                    observation_id: "a".repeat(32),
+                    revision: Some(CaptureRevision {
+                        outbox_id: "b".repeat(32),
+                        owner_epoch: "1".into(),
+                        sequence: "1".into(),
+                    }),
+                },
+                engine: None,
+                status: CollectionStatus::Incomplete(CollectionStop::SourceUnavailable),
+                started_at: "2020-01-01T00:00:00Z".into(),
+                finished_at: Some("2020-01-01T00:00:01Z".into()),
+                source_queries: Some(7),
+                read_metrics: Some(ReadWorkSummary {
+                    connection_work: None,
+                    native_session_work: None,
+                    active_tasks: 0,
+                    untracked_tasks: 7,
+                    templates: vec![],
+                }),
+            },
+        )
+        .unwrap();
+        LocalSourceOverhead {
+            connection: connection.into(),
+            bytes_read: 0,
+            original: RecordedSourceAcquisition::Captured { original: Box::new(original) },
+            report: HistoricalSourceOverhead::Unavailable { reason: "unused".into() },
+            route: Some(binding),
+        }
+    }
+
+    #[test]
+    fn a_reused_connection_name_does_not_attach_an_engine_less_capture() {
+        let view = sealed_incomplete(
+            "shop",
+            CaptureBinding { id: "saved-row".into(), generation: Some("gen-1".into()) },
+        );
+        let roster = culprit_portable_roster::builtin_roster();
+        // The label still matches. Attachment has to follow the journal binding that took the capture.
+        view.admit(&roster, None, AdmitMode::Attach(RouteProof::JournalLabel("shop"))).unwrap_err();
+    }
+}
