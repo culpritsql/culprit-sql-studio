@@ -1017,6 +1017,13 @@ fn is_valid_deadlock_message_tree(message: &Message, depth: usize, nodes: &mut u
     if !ALLOWED_DEADLOCK_MESSAGE_KEYS.contains(&key_text) {
         return false;
     }
+    // An argument the template does not use renders nowhere, so the prose cannot vouch for it (R49b-L1).
+    let Some(used) = crate::i18n::english_argument_names(key_text) else {
+        return false;
+    };
+    if !arguments.keys().all(|name| used.contains(name)) {
+        return false;
+    }
     for value in arguments.values() {
         if let MessageValue::Message(nested) = value
             && !is_valid_deadlock_message_tree(nested, depth + 1, nodes)
