@@ -238,6 +238,9 @@ mod tests {
 
         pg_report.snapshot.server.engine = crate::engine_ids::MSSQL;
         pg_report.snapshot.workload = None;
+        if let Some(identity) = &mut pg_report.snapshot.identity {
+            identity.engine = pg_report.snapshot.server.engine.clone();
+        }
         let mssql_roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
         let mssql_admitted = ResolvedReport::resolve(&pg_report, &mssql_roster).unwrap();
         let mut obs = pg_report.findings[0].clone();
@@ -393,6 +396,9 @@ mod tests {
 
         report.snapshot.server.engine = crate::engine_ids::CLICKHOUSE;
         report.snapshot.workload = None;
+        if let Some(identity) = &mut report.snapshot.identity {
+            identity.engine = report.snapshot.server.engine.clone();
+        }
         let ch_roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::CLICKHOUSE]).unwrap();
         let ch_owner = ch_roster.require(&crate::engine_ids::CLICKHOUSE).unwrap();
         let ch_rules = crate::engines::builtin_analysis_policies().brief_rules_for(ch_owner);
