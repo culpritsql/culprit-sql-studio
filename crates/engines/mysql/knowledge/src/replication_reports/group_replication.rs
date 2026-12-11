@@ -128,13 +128,13 @@ fn source_outcome(source: &StateSourceCoverage, missing: bool) -> Result<SourceO
         state => state,
     };
     let reason = if state == SourceState::Partial {
-        Some(t!("view.group_replication.partial"))
+        Some(culprit_model::message!("view.group_replication.partial"))
     } else if source.error_code.is_some() || source.stopped.is_some() {
-        Some(t!("view.group_replication.unavailable"))
+        Some(culprit_model::message!("view.group_replication.unavailable"))
     } else {
         None
     };
-    Ok(SourceOutcome { source: source.source_id()?, state, reason: reason.map(LocalizedText::raw) })
+    Ok(SourceOutcome { source: source.source_id()?, state, reason: reason.map(LocalizedText::new) })
 }
 
 fn entry(

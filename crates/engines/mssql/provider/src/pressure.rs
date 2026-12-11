@@ -39,7 +39,10 @@ pub(crate) fn counter_signals(c: &HashMap<String, f64>, azure: bool) -> Vec<Sign
         if let Some(compiles) = compiles {
             let ratio = Signal::new(
                 culprit_model::resources::signal_id::COMPILES_PER_BATCH,
-                culprit_model::message!("provider.mssql.signal.plans_compiled", whole = whole),
+                culprit_model::message!(
+                    "provider.mssql.signal.plans_compiled",
+                    whole = culprit_model::i18n::MessageValue::keyword(whole)
+                ),
                 compiles / batches * 100.0,
                 SignalUnit::Percent,
                 SignalScope::Cumulative,
@@ -54,7 +57,10 @@ pub(crate) fn counter_signals(c: &HashMap<String, f64>, azure: bool) -> Vec<Sign
         if let Some(recompiles) = recompiles {
             let recompiled = Signal::new(
                 culprit_model::resources::signal_id::RECOMPILES_PER_BATCH,
-                culprit_model::message!("provider.mssql.signal.plans_recompiled", whole = whole),
+                culprit_model::message!(
+                    "provider.mssql.signal.plans_recompiled",
+                    whole = culprit_model::i18n::MessageValue::keyword(whole)
+                ),
                 recompiles / batches * 100.0,
                 SignalUnit::Percent,
                 SignalScope::Cumulative,
@@ -65,7 +71,10 @@ pub(crate) fn counter_signals(c: &HashMap<String, f64>, azure: bool) -> Vec<Sign
     if let Some(ple) = c.get("Page life expectancy") {
         let life = Signal::new(
             culprit_model::resources::signal_id::PAGE_LIFE,
-            culprit_model::message!("provider.mssql.signal.page_life", whole = whole),
+            culprit_model::message!(
+                "provider.mssql.signal.page_life",
+                whole = culprit_model::i18n::MessageValue::keyword(whole)
+            ),
             *ple,
             SignalUnit::Seconds,
             SignalScope::Now,
@@ -278,7 +287,7 @@ pub(crate) fn wait_total_signals(totals: &WaitTotals, azure: bool) -> Vec<Signal
         culprit_model::resources::signal_id::THREADPOOL_WAIT_MS,
         culprit_model::message!(
             "provider.mssql.signal.threadpool_wait_ms",
-            whole = if azure { "other" } else { "instance" }
+            whole = culprit_model::i18n::MessageValue::keyword(if azure { "other" } else { "instance" })
         ),
         threadpool,
         SignalUnit::Milliseconds,
@@ -290,7 +299,7 @@ pub(crate) fn wait_total_signals(totals: &WaitTotals, azure: bool) -> Vec<Signal
         culprit_model::resources::signal_id::GRANT_WAIT_MS,
         culprit_model::message!(
             "provider.mssql.signal.grant_wait_ms",
-            whole = if azure { "other" } else { "instance" }
+            whole = culprit_model::i18n::MessageValue::keyword(if azure { "other" } else { "instance" })
         ),
         grants,
         SignalUnit::Milliseconds,
@@ -425,7 +434,10 @@ pub(crate) fn sampled_signals(
     if let Some(batches) = rate("Batch Requests/sec") {
         signals.push(Signal::new(
             "batch-requests",
-            culprit_model::message!("provider.mssql.signal.batch_requests", whole = "other"),
+            culprit_model::message!(
+                "provider.mssql.signal.batch_requests",
+                whole = culprit_model::i18n::MessageValue::keyword("other")
+            ),
             batches,
             SignalUnit::PerSecond,
             SignalScope::Sampled,
@@ -438,7 +450,10 @@ pub(crate) fn sampled_signals(
         {
             signals.push(Signal::new(
                 "compiles-per-batch",
-                culprit_model::message!("provider.mssql.signal.plans_compiled", whole = "instance"),
+                culprit_model::message!(
+                    "provider.mssql.signal.plans_compiled",
+                    whole = culprit_model::i18n::MessageValue::keyword("instance")
+                ),
                 compiles / batches * 100.0,
                 SignalUnit::Percent,
                 SignalScope::Sampled,

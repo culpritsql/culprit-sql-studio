@@ -135,6 +135,24 @@ impl CulpritMcp {
         self.ws.roster()
     }
 
+    /// Every tool name registered in the MCP dispatch table.
+    pub fn registered_tool_names() -> Vec<&'static str> {
+        tools::ToolId::ALL.iter().map(|id| id.name()).collect()
+    }
+
+    /// Every tool name advertised by this server configuration.
+    pub fn advertised_tool_names(&self) -> Vec<String> {
+        tools::definitions(
+            self.options.tool_mode,
+            self.local_captures.is_some(),
+            self.warehouse.is_some(),
+            self.roster(),
+        )
+        .into_iter()
+        .map(|tool| tool.name.into_owned())
+        .collect()
+    }
+
     /// Install one explicitly authorized local original-capture reader. No storage is discovered or opened here.
     pub fn with_local_captures(mut self, reader: Arc<dyn LocalCaptureReader>) -> Self {
         self.local_captures = Some(reader);

@@ -1,6 +1,7 @@
 {
   "_meta": {
     "source_hashes": {
+      "engine.agent.capture_requires_query": "9b117284f697045196f8b12c684aacd935ed225e7a35d3ed7969a51288a5865d",
       "engine.agent.changed": "3cbed60d10378d22150a37003485a8fb6add0aec5d9afe581143ecec7d22ce05",
       "engine.agent.no_longer_waiting": "cb55a6b6a232cd884784648dbb76fc1e8f8cd9d5a36a4ae15f48beb05be90fe7",
       "engine.agent.no_randomness": "60ff16d99e198b01170462587eb6c97ce7474018860af321b3bebb37dc016fd0",
@@ -275,6 +276,7 @@
       "service.synthesis.failed": "096e61302b0470af67e5d5c3552cd59f4d18d16ed19a6f283bad8ddd1cffd2bb"
     }
   },
+  "engine.agent.capture_requires_query": "Cette analyse de capture nécessite un accès au niveau des requêtes.",
   "engine.agent.changed": "L’instruction a changé après avoir été affichée : elle a donc été refusée",
   "engine.agent.no_longer_waiting": "Cette demande n’est plus en attente ; l’agent a cessé de l’attendre",
   "engine.agent.no_randomness": "Aucune source d’aléa système",

@@ -93,13 +93,35 @@ impl<'a> NativeCatalog<'a> {
 }
 
 /// Recompute the selected table's typed section from its original catalog.
-pub fn table_full_text(snapshot: &SnapshotDraft, table: &TableStat) -> Result<Option<Value>> {
+pub fn table_full_text(
+    snapshot: &SnapshotDraft,
+    table: &TableStat,
+    policy: culprit_model::disclosure::SqlDisclosure,
+) -> Result<Option<Value>> {
     let Some(report) = crate::explain_table_full_text(snapshot, table)? else { return Ok(None) };
     let entry = report.entries.first().ok_or_else(|| DeliveryProblem::Integrity.error())?;
     let mut value = full_text_fields(entry);
+    // `source_reason` carries driver/engine error text (ProseSource::Engine): withhold on redacted paths.
+    // `limitations` are derived from zero-argument product catalog messages on `source_state`/`read_complete`.
+    let source_reason = if policy.allows_original() { report.source_reason } else { None };
+    let limitations = if policy.allows_original() {
+        report.limitations
+    } else {
+        let mut safe = Vec::new();
+        if report.source_state.is_none() {
+            safe.push(t!("view.table_full_text.limit.source_unknown"));
+        }
+        if report.source_state == Some(SourceState::Partial) {
+            safe.push(t!("view.table_full_text.limit.partial"));
+        }
+        if report.read_complete == Some(false) {
+            safe.push(t!("view.table_full_text.limit.read"));
+        }
+        safe
+    };
     value["source_state"] = json!(report.source_state);
-    value["source_reason"] = json!(report.source_reason);
-    value["limitations"] = json!(report.limitations);
+    value["source_reason"] = json!(source_reason);
+    value["limitations"] = json!(limitations);
     Ok(Some(value))
 }
 
@@ -109,11 +131,31 @@ pub(crate) fn full_text_fields(entry: &TableFullTextEntry) -> Value {
     })
 }
 
-pub fn table_temporal(snapshot: &SnapshotDraft, table: &TableStat) -> Result<Option<Value>> {
+pub fn table_temporal(
+    snapshot: &SnapshotDraft,
+    table: &TableStat,
+    policy: culprit_model::disclosure::SqlDisclosure,
+) -> Result<Option<Value>> {
     let Some(report) = crate::explain_table_temporal(snapshot, table)? else { return Ok(None) };
     let entry = report.entries.first().ok_or_else(|| DeliveryProblem::Integrity.error())?;
+    let source_reason = if policy.allows_original() { report.source_reason } else { None };
+    let limitations = if policy.allows_original() {
+        report.limitations
+    } else {
+        let mut safe = vec![t!("view.table_temporal.limit.history")];
+        if report.source_state.is_none() {
+            safe.push(t!("view.table_catalog.unknown_source"));
+        }
+        if report.source_state == Some(SourceState::Partial) {
+            safe.push(t!("view.table_catalog.partial"));
+        }
+        if report.read_complete == Some(false) {
+            safe.push(t!("view.table_temporal.limit.read"));
+        }
+        safe
+    };
     Ok(Some(json!({
         "fields":entry.fields,"qualification":report.qualification,
-        "source_state":report.source_state,"source_reason":report.source_reason,"limitations":report.limitations,
+        "source_state":report.source_state,"source_reason":source_reason,"limitations":limitations,
     })))
 }

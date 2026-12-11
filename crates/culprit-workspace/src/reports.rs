@@ -238,12 +238,14 @@ fn counters_path(dir: &Path, id: &str) -> PathBuf {
     dir.join(format!("{id}{COUNTERS_SUFFIX}"))
 }
 
-/// `<snapshot id>.json`: ids are UTC timestamps, so anything else in the directory (latest pointers, sidecars, marks,
-/// the cloud cache) is not a report.
+/// `<snapshot id>.json`. Latest pointers, marks, the cloud cache, and sidecars are not scans.
+/// A scan id is not required to be a timestamp.
 fn is_report_file(path: &Path) -> bool {
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     name.ends_with(".json")
-        && name.starts_with(|c: char| c.is_ascii_digit())
+        && !name.starts_with("latest")
+        && name != "marks.json"
+        && name != "cloud.json"
         && !name.ends_with(COUNTERS_SUFFIX)
         && !name.ends_with(crate::history::EVENTS_SUFFIX)
         && !name.ends_with(".summary.json")
@@ -1487,6 +1489,18 @@ mod tests {
         // Without its summary, a report has no row.
         fs::remove_file(dir.join(format!("{}.summary.json", report.snapshot.id))).unwrap();
         assert!(list(&dir).unwrap().is_empty());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_non_timestamp_report_id_is_listed_and_pointers_are_not() {
+        let dir = std::env::temp_dir().join(format!("culprit-custom-report-id-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let report = fixture_report("custom_scan_canary_secret_database_8471", 60);
+        save(&dir, &report).unwrap();
+        fs::write(dir.join("marks.json"), b"{}").unwrap();
+        fs::write(dir.join("cloud.json"), b"{}").unwrap();
+        assert_eq!(report_ids(&dir), vec![report.snapshot.id.clone()]);
         fs::remove_dir_all(dir).unwrap();
     }
 

@@ -464,8 +464,10 @@ fn verification_reads_fixed_still_present_and_new_for_every_engine() {
         }
         let unknown = compare_reports(&before, &after, &["no-such:id".into()]);
         assert_eq!(unknown.findings[0].status, VerifyStatus::Unknown);
-        let md = export::verification_markdown(&v);
+        let md = export::verification_markdown(&v, &ExportOptions { redact: false, ..Default::default() });
         assert!(md.contains("✅ Fixed") && md.contains("🆕 New"), "{file}");
+        let redacted_md = export::verification_markdown(&v, &ExportOptions::default());
+        assert!(redacted_md.contains("✅ Fixed") && redacted_md.contains("🆕 New"), "{file}");
     }
 }
 

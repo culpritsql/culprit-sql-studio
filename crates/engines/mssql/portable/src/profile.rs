@@ -616,16 +616,17 @@ fn signal_scope(server: ServerPolicyInput<'_>, key: &str) -> MeasurementScope {
 
 #[cfg(feature = "native-profile")]
 fn scoped_signal_label(key: &str, scope: SignalScope) -> Option<culprit_model::i18n::Message> {
+    use culprit_model::i18n::MessageValue;
     let whole = if scope == SignalScope::Sampled { "instance" } else { "server" };
     Some(match key {
-        "batch-requests" => culprit_model::message!("provider.mssql.signal.batch_requests", whole = "server"),
-        "compiles-per-batch" => culprit_model::message!("provider.mssql.signal.plans_compiled", whole = whole),
-        "recompiles-per-batch" => culprit_model::message!("provider.mssql.signal.plans_recompiled", whole = "server"),
-        "page-life" => culprit_model::message!("provider.mssql.signal.page_life", whole = "server"),
-        "new-connections" => culprit_model::message!("provider.mssql.signal.new_connections", whole = "server"),
-        "pooled-reuse" => culprit_model::message!("provider.mssql.signal.pooled_reuse", whole = "server"),
-        "threadpool-wait-ms" => culprit_model::message!("provider.mssql.signal.threadpool_wait_ms", whole = "instance"),
-        "grant-wait-ms" => culprit_model::message!("provider.mssql.signal.grant_wait_ms", whole = "instance"),
+        "batch-requests" => culprit_model::message!("provider.mssql.signal.batch_requests", whole = MessageValue::keyword("server")),
+        "compiles-per-batch" => culprit_model::message!("provider.mssql.signal.plans_compiled", whole = MessageValue::keyword(whole)),
+        "recompiles-per-batch" => culprit_model::message!("provider.mssql.signal.plans_recompiled", whole = MessageValue::keyword("server")),
+        "page-life" => culprit_model::message!("provider.mssql.signal.page_life", whole = MessageValue::keyword("server")),
+        "new-connections" => culprit_model::message!("provider.mssql.signal.new_connections", whole = MessageValue::keyword("server")),
+        "pooled-reuse" => culprit_model::message!("provider.mssql.signal.pooled_reuse", whole = MessageValue::keyword("server")),
+        "threadpool-wait-ms" => culprit_model::message!("provider.mssql.signal.threadpool_wait_ms", whole = MessageValue::keyword("instance")),
+        "grant-wait-ms" => culprit_model::message!("provider.mssql.signal.grant_wait_ms", whole = MessageValue::keyword("instance")),
         _ => return None,
     })
 }

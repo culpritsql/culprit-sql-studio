@@ -69,3 +69,27 @@ fn unavailable_source_and_invalid_retention_cannot_become_a_healthy_or_synthetic
     let other_name = format!("{}.Independent", report.snapshot.tables[0].schema);
     assert!(super::table(&report, &other_name).unwrap().get("temporal_configuration").is_none());
 }
+
+#[test]
+fn table_temporal_withholds_engine_source_reason_on_stats_and_keeps_it_on_query() {
+    const CANARY: &str = "CANARY_SQL_SERVER_TEMPORAL_REASON_7741";
+    let mut report = scan(TableTemporalCase::SystemVersioned);
+    let name = format!("{}.{}", report.snapshot.tables[0].schema, report.snapshot.tables[0].name);
+    let source =
+        report.snapshot.sources.iter_mut().find(|source| source.source == culprit_core::source_id::TABLES).unwrap();
+    source.state = culprit_core::SourceState::Partial;
+    source.reason = Some(culprit_core::LocalizedText::raw(CANARY));
+
+    let owner = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let masker = IdentityMasker::unstamped();
+    let granted =
+        super::table_at_publication(&report, &name, owner, super::test_policy(owner, AgentAccess::Query), &masker)
+            .unwrap();
+    assert_eq!(granted["temporal_configuration"]["source_reason"], CANARY);
+
+    let stats =
+        super::table_at_publication(&report, &name, owner, super::test_policy(owner, AgentAccess::Stats), &masker)
+            .unwrap();
+    assert!(stats["temporal_configuration"]["source_reason"].is_null(), "Stats leaked source_reason: {stats}");
+    assert!(!stats.to_string().contains(CANARY), "Stats leaked temporal engine reason: {stats}");
+}

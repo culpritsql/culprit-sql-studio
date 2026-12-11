@@ -3,6 +3,8 @@
     "source_hashes": {
       "mcp.artifact.description": "c17a9efa33a87e5d2f30995ca867fbd58bd14ae30a365e9a1c872eb54ae8b444",
       "mcp.artifact.title": "17afd8c8a1e7e5df96d5eaba768eaa079b575a19a3beff8aed81776472c3b474",
+      "mcp.error.no_session": "064b760070ed737c259fac147e839520b3a1f19c8f9ef1d8aab3f56610ed2838",
+      "mcp.error.population_requires_query": "f54aed24d35de1080ff75059c2e61f2bbdb13dfcc41797d7433c8a41dc63cdfb",
       "mcp.fleet_attention.description": "9e1f98470e86edde4c604a908da50c096b2cb42d3ee4b671d8d24310d6969acc",
       "mcp.fleet_attention.title": "c8ee91d855672a28b6a722d0dda2bfb75cccc49be2ff48251de2d1c0670412b0",
       "mcp.fleet_attention.unavailable": "6fb183c663f4777119c1568f7f69ae62e9bba0900da47ca502699fc355aff297",
@@ -40,6 +42,8 @@
   },
   "mcp.artifact.description": "Lire les métadonnées SQL/de plan ou un fragment de texte des références originales exactes renvoyées par un incident, constat ou changement. Copiez la ressource et les références ; autorisez explicitement les contenus de récupération complets avec full_payloads. Omettez continuation pour un inventaire, puis copiez une continuation reçue pour chaque fragment. Les fragments gardent le SHA complet et ne représentent jamais du SQL complet ni un plan analysé. Chaque action paie la preuve originale complète dans les mêmes limites de lecture de l’archive.",
   "mcp.artifact.title": "Artefacts SQL et plans originaux",
+  "mcp.error.no_session": "Aucune session active correspondante pour {connection}",
+  "mcp.error.population_requires_query": "Le filtrage par population de charge de travail nécessite un accès au niveau des requêtes.",
   "mcp.fleet_attention.description": "Triage à l'échelle de la flotte sur les bases archivées (jusqu'à {limit} ressources par page) : incidents actifs et incertains, constats graves, régressions récentes, groupes de capacité partagée et fraîcheur du collecteur sans ouvrir de base source.",
   "mcp.fleet_attention.title": "Attention de la flotte",
   "mcp.fleet_attention.unavailable": "La vue d'attention de la flotte n'est pas configurée sur cette délégation d'archive.",

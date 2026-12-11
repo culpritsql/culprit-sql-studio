@@ -1,3 +1,10 @@
 {
-  "_meta": {}
+  "_meta": {
+    "source_hashes": {
+      "mcp.error.no_session": "064b760070ed737c259fac147e839520b3a1f19c8f9ef1d8aab3f56610ed2838",
+      "mcp.error.population_requires_query": "f54aed24d35de1080ff75059c2e61f2bbdb13dfcc41797d7433c8a41dc63cdfb"
+    }
+  },
+  "mcp.error.no_session": "{connection} 没有匹配的活动会话",
+  "mcp.error.population_requires_query": "按工作负载总体筛选需要查询级访问权限。"
 }

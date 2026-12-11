@@ -49,8 +49,41 @@ impl CulpritMcp {
         check_operation(&operation)?;
         receipt.admit()?;
         let source = self.start_agent_read(connections, &args.connection)?;
+        let policy = self.publication_sql(&source, &args.connection)?;
+        culprit_workspace::presentation::local_capture::check_analysis_grant(args.analysis, policy)?;
+        let masker = source.identity_masker();
+        let resolved_observation_id = if policy.allows_original() {
+            args.observation_id.clone()
+        } else {
+            let Ok(requested) = culprit_model::RedactionToken::parse(&args.observation_id) else {
+                return Err(hidden_connection(&args.connection).into());
+            };
+            let ids = reader
+                .list_scoped_observation_ids(source.local_capture_scope_request(operation.clone()))
+                .await
+                .map_err(|error| {
+                    if culprit_workspace::capture_scope_denied(&error) {
+                        hidden_connection(&args.connection)
+                    } else {
+                        error
+                    }
+                });
+            let ids = self.authorized_result(&source, &args.connection, ids)?;
+            check_operation(&operation)?;
+            let mut matched: Option<String> = None;
+            for id in ids {
+                let candidate = masker.mask(culprit_model::SensitiveKind::ObservationId, &id);
+                if culprit_model::RedactionToken::parse(&candidate).is_ok_and(|token| token.ct_eq(&requested)) {
+                    matched = Some(id);
+                }
+            }
+            let Some(resolved) = matched else {
+                return Err(hidden_connection(&args.connection).into());
+            };
+            resolved
+        };
         let result = reader
-            .analyze_authorized(source.local_capture_request(&args.observation_id, args.analysis, operation.clone()))
+            .analyze_authorized(source.local_capture_request(&resolved_observation_id, args.analysis, operation.clone()))
             .await
             .map_err(|error| {
                 if culprit_workspace::capture_scope_denied(&error) {
@@ -65,6 +98,7 @@ impl CulpritMcp {
         }
         check_operation(&operation)?;
         let policy = self.publication_sql(&source, &args.connection)?;
+        culprit_workspace::presentation::local_capture::check_analysis_grant(args.analysis, policy)?;
         let masker = source.identity_masker();
         let value = culprit_workspace::presentation::local_capture::public_json_with(analysis, policy, &masker)?;
         let value = super::response::bounded(value)?;
