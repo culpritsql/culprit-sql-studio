@@ -145,4 +145,28 @@ mod tests {
             serde_json::from_value::<DeadlockFixMessages>(serde_json::json!({"injected": true})),
         );
     }
+
+    /// R49b-M2: a fix read on its own uses the same recorded-message check as a fix inside a deadlock.
+    #[test]
+    fn a_fix_read_on_its_own_refuses_a_title_that_does_not_match_its_recorded_message() {
+        use super::{DeadlockFix, DeadlockFixMessages};
+        use crate::i18n::Message;
+
+        let title = Message::catalog(crate::catalog_key!("core.deadlock.fix.retry.title"), &[]);
+        let rendered = title.render();
+        let fix = DeadlockFix {
+            title: rendered.clone(),
+            detail: "The victim can run again.".into(),
+            messages: DeadlockFixMessages { title: Some(title), detail: None },
+            ..Default::default()
+        };
+        let encoded = serde_json::to_value(&fix).unwrap();
+        let decoded: DeadlockFix = serde_json::from_value(encoded.clone()).expect("matching title");
+        assert_eq!(decoded.title, rendered);
+
+        let mut tampered = encoded;
+        tampered["title"] = serde_json::json!("not the recorded title");
+        let err = serde_json::from_value::<DeadlockFix>(tampered).expect_err("mismatched title");
+        assert!(err.to_string().contains("does not match recorded message"), "{err}");
+    }
 }
