@@ -1051,6 +1051,35 @@ pub fn redact_verification(
     *summary = culprit_core::verification::summary(findings, new_findings.len());
 }
 
+/// One shared disclosure projection for a timeline event inside [`changes`] and the events tool.
+pub fn change_event(event: &mut culprit_core::ChangeEvent, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
+    let culprit_core::ChangeEvent {
+        id,
+        kind: _,
+        source: _,
+        action: _,
+        at: _,
+        after: _,
+        until: _,
+        title,
+        detail,
+        table,
+        object,
+        minor: _,
+        by,
+        job_execution,
+    } = event;
+    *id = masker.mask_if(policy, SensitiveKind::NativeIdentity, id);
+    mask_localized_text(title, policy, masker);
+    if let Some(detail) = detail {
+        mask_localized_text(detail, policy, masker);
+    }
+    *table = masker.mask_opt(policy, SensitiveKind::NativeIdentity, table.as_deref());
+    *object = masker.mask_opt(policy, SensitiveKind::NativeIdentity, object.as_deref());
+    *by = masker.mask_opt(policy, SensitiveKind::LoginName, by.as_deref());
+    *job_execution = None;
+}
+
 /// One shared disclosure projection for [`culprit_core::Changes`] across CLI JSON and other surfaces.
 pub fn changes(
     changes: &mut culprit_core::Changes,
@@ -1129,31 +1158,7 @@ pub fn changes(
     }
 
     for event in events {
-        let culprit_core::ChangeEvent {
-            id,
-            kind: _,
-            source: _,
-            action: _,
-            at: _,
-            after: _,
-            until: _,
-            title,
-            detail,
-            table,
-            object,
-            minor: _,
-            by,
-            job_execution,
-        } = event;
-        *id = masker.mask_if(policy, SensitiveKind::NativeIdentity, id);
-        mask_localized_text(title, policy, masker);
-        if let Some(detail) = detail {
-            mask_localized_text(detail, policy, masker);
-        }
-        *table = masker.mask_opt(policy, SensitiveKind::NativeIdentity, table.as_deref());
-        *object = masker.mask_opt(policy, SensitiveKind::NativeIdentity, object.as_deref());
-        *by = masker.mask_opt(policy, SensitiveKind::LoginName, by.as_deref());
-        *job_execution = None;
+        change_event(event, policy, masker);
     }
 
     Ok(())

@@ -962,7 +962,7 @@ impl CulpritMcp {
                     .into());
                 }
                 let masker = source.identity_masker();
-                Ok(view::changes(&result, policy, &masker))
+                Ok(view::changes(&result, policy, &masker, self.roster())?)
             }),
             Some(ToolId::Events) => tool_task(move || async move {
                 let (connection, request) = input.checked(|a: EventsArgs| {
@@ -1406,7 +1406,7 @@ impl CulpritMcp {
         let engine = self.roster().require(&source.engine())?;
         let policy = crate::disclosure::for_current_grant(engine, &current);
         let masker = source.identity_masker();
-        Ok(view::progress_at_publication(&progress, plan, policy, &masker))
+        view::progress_at_publication(&progress, plan, policy, &masker, self.roster())
     }
 
     fn list_connections(&self, connections: &AgentConnections) -> Result<Value> {
