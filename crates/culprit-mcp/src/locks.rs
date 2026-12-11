@@ -633,11 +633,12 @@ mod tests {
         for canary in ["CANARY_SOURCE", "CANARY_ISO", "CANARY_KIND", "CANARY_MODE", "CANARY_WAIT_MODE"] {
             assert!(!serialized.contains(canary), "deadlocks on Stats leaked `{canary}`: {serialized}");
         }
-        assert_eq!(on_stats["source"], "…");
-        assert_eq!(on_stats["deadlocks"][0]["processes"][0]["isolation"], "…");
-        assert_eq!(on_stats["deadlocks"][0]["locks"][0]["kind"], "…");
-        assert_eq!(on_stats["deadlocks"][0]["locks"][0]["held_by"][0]["mode"], "…");
-        assert_eq!(on_stats["deadlocks"][0]["locks"][0]["wanted_by"][0]["mode"], "…");
+        let withheld = culprit_model::REDACTED_PLACEHOLDER;
+        assert_eq!(on_stats["source"], withheld);
+        assert_eq!(on_stats["deadlocks"][0]["processes"][0]["isolation"], withheld);
+        assert_eq!(on_stats["deadlocks"][0]["locks"][0]["kind"], withheld);
+        assert_eq!(on_stats["deadlocks"][0]["locks"][0]["held_by"][0]["mode"], withheld);
+        assert_eq!(on_stats["deadlocks"][0]["locks"][0]["wanted_by"][0]["mode"], withheld);
 
         // Positive control: known engine tokens survive on Stats.
         let known = DeadlockReport {

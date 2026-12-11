@@ -121,11 +121,8 @@ pub fn lint_sql(report: &Report, findings: &[Finding], policy: SqlDisclosure, ma
         .enumerate()
         .map(|(index, f)| {
             // Never sign caller-supplied SQL identifiers with the workspace masking key.
-            let id = if policy.allows_original() {
-                f.id.to_string()
-            } else {
-                format!("lint:{}:{}", f.check, index + 1)
-            };
+            let id =
+                if policy.allows_original() { f.id.to_string() } else { format!("lint:{}:{}", f.check, index + 1) };
             let fix_sql = unproven_fix_sql(f.fix.as_ref().and_then(|fix| fix.sql.as_deref()), policy);
             json!({
                 "id": id,
@@ -1255,7 +1252,7 @@ mod tests {
         let stats = cloud(&signals, test_policy(engine, AgentAccess::Stats), &masker);
         assert!(!stats.to_string().contains("prod-billing-canary"), "cloud leaked resource on Stats: {stats}");
         assert!(!stats.to_string().contains("secret-tier"), "cloud leaked tier on Stats: {stats}");
-        assert_eq!(stats["resource"], "…");
+        assert_eq!(stats["resource"], culprit_model::REDACTED_PLACEHOLDER);
         assert_eq!(stats["summary"], "…");
         assert_eq!(stats["notes"], json!(["…"]));
         assert_eq!(stats["episodes"][0]["title"], "…");
