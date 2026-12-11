@@ -930,17 +930,21 @@ pub fn index_advice(
     known_findings: Option<&BTreeMap<String, String>>,
     roster: &culprit_core::Roster,
 ) -> Result<()> {
+    let engine = advice
+        .engine
+        .as_ref()
+        .ok_or_else(|| culprit_core::telemetry::DeliveryProblem::InvalidContract.error())?;
+    let owner = roster.require(engine)?;
+    let policy = policy.for_owner(&owner.id(), owner.grammar());
     if policy.allows_original() {
         return Ok(());
     }
-    withhold_invalid_instant(&mut advice.taken_at);
-    let grammar = advice.engine.as_ref().map(|engine| roster.require(engine).map(|e| e.grammar())).transpose()?;
+    let grammar = owner.grammar();
+    let culprit_core::IndexAdvice { connection: _, engine: _, taken_at, counters, candidates, cleanups, tables, notes } =
+        advice;
+    withhold_invalid_instant(taken_at);
     let sanitize_ident = |raw: &mut String| {
-        if let Some(grammar) = grammar {
-            *raw = sanitize_relation_identifier(raw, grammar, 1, 1);
-        } else {
-            *raw = masker.mask(SensitiveKind::NativeIdentity, raw);
-        }
+        *raw = sanitize_relation_identifier(raw, grammar, 1, 1);
     };
     let sanitize_opt_ident = |raw: &mut Option<String>| {
         if let Some(value) = raw {
@@ -948,71 +952,126 @@ pub fn index_advice(
         }
     };
 
-    mask_string(&mut advice.counters, policy);
-    for candidate in &mut advice.candidates {
-        sanitize_ident(&mut candidate.schema);
-        sanitize_ident(&mut candidate.table);
-        for key in &mut candidate.keys {
+    mask_string(counters, policy);
+    for candidate in candidates {
+        let culprit_core::IndexCandidate {
+            schema,
+            table,
+            keys,
+            include,
+            source: _,
+            reason,
+            sql,
+            filter,
+            widens,
+            queries,
+            requests,
+            db_time_share: _,
+            lookups: _,
+            estimated_improvement: _,
+            table_rows: _,
+            writes_per_day: _,
+            write_cost,
+            verify,
+            finding_id,
+        } = candidate;
+        sanitize_ident(schema);
+        sanitize_ident(table);
+        for key in keys {
             sanitize_ident(key);
         }
-        for col in &mut candidate.include {
+        for col in include {
             sanitize_ident(col);
         }
-        sanitize_opt_ident(&mut candidate.widens);
-        mask_string(&mut candidate.reason, policy);
-        candidate.sql = candidate.sql.as_deref().map(|sql| policy.sql(sql).into_owned());
-        candidate.filter = candidate.filter.as_deref().map(|sql| policy.sql(sql).into_owned());
-        mask_opt_string(&mut candidate.write_cost, policy);
-        for query in &mut candidate.queries {
-            query.text = policy.sql(&query.text).into_owned();
+        sanitize_opt_ident(widens);
+        mask_string(reason, policy);
+        *sql = sql.as_deref().map(|text| policy.sql(text).into_owned());
+        *filter = filter.as_deref().map(|text| policy.sql(text).into_owned());
+        mask_opt_string(write_cost, policy);
+        for query in queries {
+            let culprit_core::AdviceQuery { id: _, text, share: _, runs_per_day: _ } = query;
+            *text = policy.sql(text).into_owned();
         }
-        for req in &mut candidate.requests {
-            for col in &mut req.equality {
+        for request in requests {
+            let culprit_core::MergedRequest { equality, inequality, include, lookups: _, improvement: _ } = request;
+            for col in equality {
                 sanitize_ident(col);
             }
-            for col in &mut req.inequality {
+            for col in inequality {
                 sanitize_ident(col);
             }
-            for col in &mut req.include {
+            for col in include {
                 sanitize_ident(col);
             }
         }
-        mask_strings(&mut candidate.verify, policy);
-        if let Some(finding_id) = &mut candidate.finding_id {
+        mask_strings(verify, policy);
+        if let Some(finding_id) = finding_id {
             *finding_id = mask_finding_id_str(finding_id, policy, masker, known_findings);
         }
     }
-    for cleanup in &mut advice.cleanups {
-        sanitize_ident(&mut cleanup.schema);
-        sanitize_ident(&mut cleanup.table);
-        sanitize_ident(&mut cleanup.index);
-        for key in &mut cleanup.keys {
+    for cleanup in cleanups {
+        let culprit_core::IndexCleanup {
+            kind: _,
+            schema,
+            table,
+            index,
+            keys,
+            other,
+            other_keys,
+            size_bytes: _,
+            reads: _,
+            writes: _,
+            reason,
+            sql,
+            caveats,
+            finding_id,
+        } = cleanup;
+        sanitize_ident(schema);
+        sanitize_ident(table);
+        sanitize_ident(index);
+        for key in keys {
             sanitize_ident(key);
         }
-        sanitize_opt_ident(&mut cleanup.other);
-        for key in &mut cleanup.other_keys {
+        sanitize_opt_ident(other);
+        for key in other_keys {
             sanitize_ident(key);
         }
-        mask_string(&mut cleanup.reason, policy);
-        cleanup.sql = cleanup.sql.as_deref().map(|sql| policy.sql(sql).into_owned());
-        mask_strings(&mut cleanup.caveats, policy);
-        if let Some(finding_id) = &mut cleanup.finding_id {
+        mask_string(reason, policy);
+        *sql = sql.as_deref().map(|text| policy.sql(text).into_owned());
+        mask_strings(caveats, policy);
+        if let Some(finding_id) = finding_id {
             *finding_id = mask_finding_id_str(finding_id, policy, masker, known_findings);
         }
     }
-    for table in &mut advice.tables {
-        sanitize_ident(&mut table.schema);
-        sanitize_ident(&mut table.table);
-        mask_string(&mut table.reason, policy);
-        table.sql = table.sql.as_deref().map(|sql| policy.sql(sql).into_owned());
-        for query in &mut table.queries {
-            query.text = policy.sql(&query.text).into_owned();
+    for table in tables {
+        let culprit_core::TableAdvice {
+            kind: _,
+            schema,
+            table,
+            reason,
+            rows: _,
+            indexes: _,
+            writes_per_day: _,
+            full_scans_per_day: _,
+            rows_scanned_per_day: _,
+            forwarded_per_day: _,
+            sql,
+            queries,
+            finding_id,
+        } = table;
+        sanitize_ident(schema);
+        sanitize_ident(table);
+        mask_string(reason, policy);
+        *sql = sql.as_deref().map(|text| policy.sql(text).into_owned());
+        for query in queries {
+            let culprit_core::AdviceQuery { id: _, text, share: _, runs_per_day: _ } = query;
+            *text = policy.sql(text).into_owned();
         }
-        if let Some(finding_id) = &mut table.finding_id {
+        if let Some(finding_id) = finding_id {
             *finding_id = mask_finding_id_str(finding_id, policy, masker, known_findings);
         }
     }
-    mask_strings(&mut advice.notes, policy);
+    mask_strings(notes, policy);
     Ok(())
 }
 
