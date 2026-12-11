@@ -439,7 +439,8 @@ fn verification_markdown_says_what_it_said() {
             after: None,
             note: Some("A note about it.".into()),
         });
-        out.push(format!("=== {file}\n{}", export::verification_markdown(&v)));
+        let raw = ExportOptions { redact: false, ..Default::default() };
+        out.push(format!("=== {file}\n{}", export::verification_markdown(&v, &raw)));
     }
     pin("verification", &out.join("\n"));
 }

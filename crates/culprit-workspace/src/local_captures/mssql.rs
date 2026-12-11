@@ -22,14 +22,19 @@ impl MssqlCapturedAnalysis {
         }
     }
 
-    #[cfg(feature = "collector")]
-    pub(super) fn captured_engine(&self) -> Option<culprit_core::EngineId> {
-        match self {
+    /// Every variant is SQL Server's own; a carried original read must name the same owner.
+    pub(super) fn captured_engine(&self) -> Result<culprit_core::EngineId> {
+        let owner = culprit_core::engine_ids::MSSQL;
+        let carried = match self {
             Self::ManagedInstanceResources(resources) => Some(resources.read().description.target.engine()),
             Self::MemoryClerks(clerks) => Some(clerks.original().read().description.target.engine()),
             Self::HyperscaleLogComponents(components) => Some(components.original().read().description.target.engine()),
             Self::PoolSettings(pool) => Some(pool.read().description.target.engine()),
             Self::PageServerReads(_) | Self::WaitCounters(_) => None,
+        };
+        if carried.is_some_and(|engine| engine != owner) {
+            return Err(culprit_core::telemetry::DeliveryProblem::InvalidContract.error());
         }
+        Ok(owner)
     }
 }

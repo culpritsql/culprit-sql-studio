@@ -4,10 +4,12 @@ use super::{
     artifacts::VerificationObserver,
     attempts,
     completed_capture::{
-        CaptureLookup, CompletedCaptureBudget, CompletedCaptureRead, ReadRequest, authenticate_completed_capture,
+        CaptureLookup, CaptureReadAuthority, CaptureRoute, CompletedCaptureBudget, CompletedCaptureRead, ReadRequest,
+        authenticate_completed_capture,
     },
     problem, read_identity, repository,
 };
+use super::completed_capture::CaptureBinding;
 use culprit_core::telemetry::*;
 use culprit_model::locate_error;
 use culprit_model::{Result, limits::OperationHandle};
@@ -21,6 +23,8 @@ pub struct InspectedCaptureManifest {
     sha256: String,
     sealed: bool,
     bytes_read: u64,
+    /// Journal saved id and generation, rechecked with the manifest seal before this value is returned.
+    binding: Option<CaptureBinding>,
 }
 impl InspectedCaptureManifest {
     pub fn connection(&self) -> &str {
@@ -37,6 +41,9 @@ impl InspectedCaptureManifest {
     }
     pub fn bytes_read(&self) -> u64 {
         self.bytes_read
+    }
+    pub fn binding(&self) -> Option<&CaptureBinding> {
+        self.binding.as_ref()
     }
 }
 impl Outbox {
@@ -76,6 +83,56 @@ impl Outbox {
                     attempts::read_manifest_observed(&directory, &journal, &capture, &mut read)?;
                 }
                 read.check_worker_authority()
+            })
+        })
+        .await
+        .map_err(|_| locate_error!(problem(OutboxProblem::Storage)))?
+    }
+
+    /// Owner-free scoped capture-ID list for token matching on redacted grants (IDs only; no load, verify, or analysis).
+    pub async fn list_scoped_observation_ids(
+        directory: &Path,
+        route: CaptureRoute<'_>,
+        authority: CaptureReadAuthority,
+        operation: OperationHandle,
+    ) -> Result<Vec<String>> {
+        if operation.is_cancelled() {
+            return Err(CollectionStop::Cancelled.error());
+        }
+        if operation.remaining().is_zero() {
+            return Err(CollectionStop::TimedOut.error());
+        }
+        let directory = directory.to_owned();
+        let saved_id = route.id.to_owned();
+        let saved_generation = route.generation.to_owned();
+        let language = culprit_model::i18n::current();
+        tokio::task::spawn_blocking(move || {
+            culprit_model::i18n::scope(&language.code, || {
+                authority()?;
+                if operation.is_cancelled() {
+                    return Err(CollectionStop::Cancelled.error());
+                }
+                if operation.remaining().is_zero() {
+                    return Err(CollectionStop::TimedOut.error());
+                }
+                let is_missing = |path: &Path| {
+                    matches!(std::fs::symlink_metadata(path), Err(err) if err.kind() == std::io::ErrorKind::NotFound)
+                };
+                if is_missing(&directory.join("captures"))
+                    && is_missing(&directory.join("identity.json"))
+                    && is_missing(&directory.join(crate::journal_open::CAPTURE_JOURNAL_FILENAME))
+                {
+                    authority()?;
+                    return Ok(Vec::new());
+                }
+                let identity = read_identity(&directory)?;
+                let journal = repository::Journal::open_scoped(
+                    &directory.join(crate::journal_open::CAPTURE_JOURNAL_FILENAME),
+                    &identity.id,
+                )?;
+                let ids = journal.scoped_observation_ids(&saved_id, &saved_generation)?;
+                authority()?;
+                Ok(ids)
             })
         })
         .await
@@ -125,6 +182,16 @@ impl OutboxDelivery {
         focused: bool,
     ) -> Result<()> {
         Outbox::preflight_scoped_capture(&self.root, lookup, budget, operation, focused).await
+    }
+
+    /// Owner-free scoped capture-ID list for token matching on redacted grants (IDs only).
+    pub async fn list_scoped_observation_ids(
+        &self,
+        route: CaptureRoute<'_>,
+        authority: CaptureReadAuthority,
+        operation: OperationHandle,
+    ) -> Result<Vec<String>> {
+        Outbox::list_scoped_observation_ids(&self.root, route, authority, operation).await
     }
 
     /// The same serialized Files worker performs original lookup, bounded read and postcheck through projection.
@@ -179,6 +246,7 @@ fn inspect(
                 sha256: original.sha256,
                 sealed: original.sealed,
                 bytes_read: read.bytes_read,
+                binding: before.binding,
             })
         })
         .transpose()

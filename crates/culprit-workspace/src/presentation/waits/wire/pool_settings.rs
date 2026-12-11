@@ -3,7 +3,7 @@ use culprit_core::PoolSettingsReport;
 use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
 use serde_json::{Value, json};
 
-use crate::presentation::mask::IdentityMasker;
+use crate::presentation::mask::{IdentityMasker, is_exact_measurement, is_timestamp};
 
 const FIELD_LIMIT: usize = 6;
 const TEXT_LIMIT: usize = 1024;
@@ -14,6 +14,15 @@ fn text(value: &str) -> String {
         value.push('…');
     }
     value
+}
+
+fn disclosed_measurement(value: &str, policy: Option<SqlDisclosure>) -> String {
+    match policy {
+        Some(policy) if !policy.allows_original() && !is_exact_measurement(value) && !is_timestamp(value) => {
+            text(&policy.opaque(value))
+        }
+        _ => text(value),
+    }
 }
 
 pub fn value(report: &PoolSettingsReport, policy: SqlDisclosure) -> Value {
@@ -29,7 +38,7 @@ pub fn value_with(report: &PoolSettingsReport, policy: SqlDisclosure, masker: &I
         report.member_database.as_deref().map(|name| text(&masker.mask_if(policy, SensitiveKind::DatabaseName, name)));
     let logical_server =
         report.logical_server.as_deref().map(|name| text(&masker.mask_if(policy, SensitiveKind::HostEndpoint, name)));
-    render(report, pool, member_database, logical_server)
+    render(report, pool, member_database, logical_server, Some(policy))
 }
 
 pub(crate) fn local_operator_value(report: &PoolSettingsReport) -> Value {
@@ -38,6 +47,7 @@ pub(crate) fn local_operator_value(report: &PoolSettingsReport) -> Value {
         report.elastic_pool.as_ref().map(|pool| text(&pool.native.id)),
         report.member_database.as_deref().map(text),
         report.logical_server.as_deref().map(text),
+        None,
     )
 }
 
@@ -46,6 +56,7 @@ fn render(
     pool: Option<String>,
     member_database: Option<String>,
     logical_server: Option<String>,
+    policy: Option<SqlDisclosure>,
 ) -> Value {
     json!({"title":text(&report.title),"summary":text(&report.summary),"scope":"pool","source_state":report.source_state,
         "target_scope":report.target.as_ref().map(|target|match target { culprit_core::telemetry::CollectionTarget::Database(_) => "database", culprit_core::telemetry::CollectionTarget::Shared(_) => "shared", culprit_core::telemetry::CollectionTarget::ConfiguredConnection(_) => "configured-connection" }),
@@ -54,7 +65,7 @@ fn render(
         "native_rows":report.native_source.as_ref().map(|source|source.records),"observed_rows":report.observed_rows,"read_complete":report.read_complete,
         "original_read_bounds":report.context.as_ref().and_then(|context|context.native()).map(|context|json!({"from":text(&context.observed_from),"until":text(&context.observed_until)})),
         "observed_at":report.observed_at.as_deref().map(text),"fields_available":report.fields.len(),"fields_limited":report.fields.len()>FIELD_LIMIT,
-        "fields":report.fields.iter().take(FIELD_LIMIT).map(|field|json!({"key":text(&field.key),"label":text(&field.label),"native_value":field.native_value.as_deref().map(text),"unit":text(&field.unit),"value":field.value.as_deref().map(text),"explanation":text(&field.explanation)})).collect::<Vec<_>>(),
+        "fields":report.fields.iter().take(FIELD_LIMIT).map(|field|json!({"key":text(&field.key),"label":text(&field.label),"native_value":field.native_value.as_deref().map(|v| disclosed_measurement(v, policy)),"unit":text(&field.unit),"value":field.value.as_deref().map(|v| disclosed_measurement(v, policy)),"explanation":text(&field.explanation)})).collect::<Vec<_>>(),
         "limitations":report.limitations.iter().take(8).map(|value|text(value)).collect::<Vec<_>>(),"investigation":text(&report.investigation),"verify":text(&report.verify)})
 }
 #[cfg(test)]
@@ -76,6 +87,10 @@ pub(crate) fn captured_with(
     for field in report["fields"].as_array_mut().into_iter().flatten() {
         let name = field["key"].as_str().ok_or_else(|| culprit_core::telemetry::DeliveryProblem::Integrity.error())?;
         let reference = analysis.reference(name)?.key()?;
+        let reference = match policy {
+            Some(policy) if !policy.allows_original() => masker.mask(SensitiveKind::NativeIdentity, &reference),
+            _ => reference,
+        };
         field["reference"] = json!(reference);
     }
     let original = analysis.report();

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use culprit_core::{
     Finding, FindingId, GenericSection, JobEntryRow, JobsSection, LocalizedText, Metric, SectionCell, SnapshotDraft,
     SourceOutcome, SubjectKind,
-    i18n::{Message, MessageValue},
+    i18n::Message,
     telemetry::{ActivityKey, NativeActivityIdentity, NativeIdentity},
 };
 use culprit_model::{
@@ -84,84 +84,80 @@ impl crate::Workspace {
     }
 }
 
-/// True when `value` is a pure ASCII signed integer, decimal, or grouped integer (such as `format::digits`).
+/// True when `value` is a bounded ASCII signed integer, decimal, or grouped integer (such as `format::digits`).
+///
+/// Enforces a strict grammar: optional leading `-`, digits only (1..=39 digits, `<= 64` bytes total),
+/// at most one `.` with digits on both sides, and grouping separators only between integer digits
+/// (never leading, trailing, consecutive, or after `.`).
 pub fn is_exact_measurement(value: &str) -> bool {
     let trimmed = value.trim();
-    if trimmed.is_empty() {
+    if trimmed.is_empty() || trimmed.len() > 64 {
         return false;
     }
     let body = trimmed.strip_prefix('-').unwrap_or(trimmed);
     let mut digits = 0usize;
     let mut saw_dot = false;
+    let mut prev_was_digit = false;
     for ch in body.chars() {
         if ch.is_ascii_digit() {
             digits += 1;
-        } else if ch == '.' && !saw_dot && digits > 0 {
+            if digits > culprit_model::redact::MAX_VALID_DIGITS {
+                return false;
+            }
+            prev_was_digit = true;
+        } else if ch == '.' && !saw_dot && prev_was_digit {
             saw_dot = true;
-        } else if matches!(ch, ',' | '_' | ' ' | '\u{a0}' | '\u{202f}') && digits > 0 {
-            continue;
+            prev_was_digit = false;
+        } else if matches!(ch, ',' | '_' | ' ' | '\u{a0}' | '\u{202f}') && !saw_dot && prev_was_digit {
+            prev_was_digit = false;
         } else {
             return false;
         }
     }
-    digits > 0
+    digits > 0 && prev_was_digit
 }
 
-/// True when `value` is an ISO-8601 / RFC-3339 or SQL offset-free timestamp (`YYYY-MM-DD[T ]HH:MM:SS...`).
+/// True when `value` is a validated ISO-8601 / RFC-3339 or SQL offset-free timestamp (`YYYY-MM-DD[T ]HH:MM:SS...`).
 pub fn is_timestamp(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    if bytes.len() < 19 {
-        return false;
-    }
-    let digits = |range: std::ops::Range<usize>| bytes[range].iter().all(u8::is_ascii_digit);
-    if !(digits(0..4)
-        && bytes[4] == b'-'
-        && digits(5..7)
-        && bytes[7] == b'-'
-        && digits(8..10)
-        && matches!(bytes[10], b'T' | b' ')
-        && digits(11..13)
-        && bytes[13] == b':'
-        && digits(14..16)
-        && bytes[16] == b':'
-        && digits(17..19))
-    {
-        return false;
-    }
-    let mut rest = &bytes[19..];
-    if let Some(after_dot) = rest.strip_prefix(b".") {
-        let frac = after_dot.iter().take_while(|b| b.is_ascii_digit()).count();
-        if frac == 0 {
-            return false;
-        }
-        rest = &after_dot[frac..];
-    }
-    rest.is_empty()
-        || rest == b"Z"
-        || (rest.len() == 6
-            && matches!(rest[0], b'+' | b'-')
-            && rest[1..3].iter().all(u8::is_ascii_digit)
-            && rest[3] == b':'
-            && rest[4..6].iter().all(u8::is_ascii_digit))
+    culprit_model::redact::is_valid_timestamp(value)
 }
 
-/// True when `scan_id` is strictly a product timestamp-shaped scan ID (e.g. `20261011T120001.000Z` or RFC-3339).
+/// True when `scan_id` is strictly a validated product timestamp-shaped scan ID (`YYYYMMDDTHHMMSS[.f{1..=9}][Z]` or RFC-3339).
 pub fn is_timestamp_scan_id(value: &str) -> bool {
     if is_timestamp(value) {
         return true;
     }
     let bytes = value.as_bytes();
-    if bytes.len() < 15 {
+    if bytes.len() < 15 || bytes[8] != b'T' {
         return false;
     }
-    if !(bytes[0..8].iter().all(u8::is_ascii_digit) && bytes[8] == b'T' && bytes[9..15].iter().all(u8::is_ascii_digit))
-    {
+    let parse = |slice: &[u8]| -> Option<u16> {
+        let mut out = 0u16;
+        for &b in slice {
+            if !b.is_ascii_digit() {
+                return None;
+            }
+            out = out.checked_mul(10)?.checked_add(u16::from(b - b'0'))?;
+        }
+        Some(out)
+    };
+    let (Some(year), Some(month), Some(day), Some(hour), Some(minute), Some(second)) = (
+        parse(&bytes[0..4]),
+        parse(&bytes[4..6]),
+        parse(&bytes[6..8]),
+        parse(&bytes[9..11]),
+        parse(&bytes[11..13]),
+        parse(&bytes[13..15]),
+    ) else {
+        return false;
+    };
+    if !culprit_model::redact::is_valid_calendar_clock(year, month, day, hour, minute, second) {
         return false;
     }
     let mut rest = &bytes[15..];
     if let Some(after_dot) = rest.strip_prefix(b".") {
         let frac = after_dot.iter().take_while(|b| b.is_ascii_digit()).count();
-        if frac == 0 {
+        if !(1..=9).contains(&frac) {
             return false;
         }
         rest = &after_dot[frac..];
@@ -170,67 +166,19 @@ pub fn is_timestamp_scan_id(value: &str) -> bool {
 }
 
 /// Whether `finding.id` (`<check>:<subject_key>`) embeds a database, table, index, file, or holder identity.
+///
+/// Decided strictly from the typed [`SubjectKind`]; never from string heuristics.
 pub fn finding_id_embeds_identity(finding: &Finding) -> bool {
     match finding.subject.kind {
-        SubjectKind::Table | SubjectKind::Index => true,
         SubjectKind::Query | SubjectKind::Setting => false,
-        SubjectKind::Database => {
-            let Some((_, suffix)) = finding.id.as_str().split_once(':') else {
-                return false;
-            };
-            !finding.facts.storage_files.is_empty()
-                || finding.facts.cleanup_holder.is_some()
-                || finding.facts.cleanup_retention_key.is_some()
-                || finding.facts.table.is_some()
-                || !finding.facts.catalog_refs.is_empty()
-                || suffix.contains(['/', '\\', '.'])
-                || (!finding.subject.name.is_empty()
-                    && suffix.to_ascii_lowercase().contains(&finding.subject.name.to_ascii_lowercase()))
-        }
+        SubjectKind::Table | SubjectKind::Index | SubjectKind::Database => true,
     }
 }
 
-/// Fallback classifier for finding IDs when only the ID string is available (e.g. absorbed refinement targets or dashboard items).
-pub fn finding_id_str_embeds_identity(id: &str) -> bool {
-    let Some((check, suffix)) = id.split_once(':') else {
-        return false;
-    };
-    if matches!(
-        check,
-        "config"
-            | "last-actual-plans"
-            | "heavy-query"
-            | "chatty-query"
-            | "failing-query"
-            | "lock-time"
-            | "big-result"
-            | "temp-spill"
-            | "regression"
-            | "planning-time"
-            | "jit-overhead"
-            | "log-volume"
-    ) {
-        return false;
-    }
-    if matches!(suffix, "server" | "counter") {
-        return false;
-    }
-    // Pure integer query IDs, 16-char hex query hashes, or `*:query-<digits>` plan-insight IDs carry no object identity.
-    let signed_int = suffix.strip_prefix('-').unwrap_or(suffix);
-    if !signed_int.is_empty() && signed_int.bytes().all(|b| b.is_ascii_digit()) {
-        return false;
-    }
-    if suffix.len() == 16 && suffix.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return false;
-    }
-    if suffix.rsplit_once(':').is_some_and(|(_, tail)| {
-        tail.strip_prefix("query-").is_some_and(|n| {
-            let digits = n.strip_prefix('-').unwrap_or(n);
-            !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
-        })
-    }) {
-        return false;
-    }
+/// Fallback classifier when only an untyped finding-ID string is available without a [`Finding`].
+///
+/// Always fails closed (`true`) so unknown or unparseable IDs are treated as carrying identity.
+pub fn finding_id_str_embeds_identity(_id: &str) -> bool {
     true
 }
 
@@ -240,10 +188,22 @@ pub fn mask_finding_id(finding: &Finding, policy: SqlDisclosure, masker: &Identi
         return finding.id.clone();
     }
     let Some((check, suffix)) = finding.id.as_str().split_once(':') else {
-        return finding.id.clone();
+        return FindingId::from_static("finding:[redacted]");
     };
     let token = masker.mask(SensitiveKind::NativeIdentity, suffix);
-    FindingId::parse(&format!("{check}:{token}")).unwrap_or_else(|_| finding.id.clone())
+    FindingId::parse(&format!("{check}:{token}")).unwrap_or_else(|_| FindingId::from_static("finding:[redacted]"))
+}
+
+/// Mask an identity-bearing finding's ID using its typed [`Finding::subject`] (never a check-name heuristic).
+pub fn mask_finding_id_for_redaction(finding: &Finding, masker: &IdentityMasker<'_>) -> String {
+    if !finding_id_embeds_identity(finding) {
+        return finding.id.as_str().to_owned();
+    }
+    let Some((check, suffix)) = finding.id.as_str().split_once(':') else {
+        return "[unknown]".to_owned();
+    };
+    let token = masker.mask(SensitiveKind::NativeIdentity, suffix);
+    format!("{check}:{token}")
 }
 
 /// Mask a finding ID string using an optional precomputed map from original finding IDs to projected IDs.
@@ -262,19 +222,38 @@ pub fn mask_finding_id_str(
     if !finding_id_str_embeds_identity(raw) {
         return raw.to_owned();
     }
-    let Some((check, suffix)) = raw.split_once(':') else {
-        return raw.to_owned();
-    };
-    let token = masker.mask(SensitiveKind::NativeIdentity, suffix);
-    format!("{check}:{token}")
+    match raw.split_once(':') {
+        Some((check, suffix)) if culprit_core::analysis::is_builtin_check_id(check) => {
+            let token = masker.mask(SensitiveKind::NativeIdentity, suffix);
+            format!("{check}:{token}")
+        }
+        _ => REDACTED_PLACEHOLDER.to_owned(),
+    }
 }
 
-/// Resolve either a raw finding ID or a workspace-keyed tokenized finding ID against `finding` in constant time.
-pub fn matches_finding_id(finding: &Finding, requested: &str, masker: &IdentityMasker<'_>) -> bool {
-    if finding.id == requested {
-        return true;
+/// Resolve either a raw finding ID (when `allows_original`), the id publication actually prints, or a
+/// workspace-keyed token. Under `!allows_original`, a raw identity-bearing ID is refused.
+pub fn matches_finding_id(
+    finding: &Finding,
+    requested: &str,
+    allows_original: bool,
+    masker: &IdentityMasker<'_>,
+) -> bool {
+    let embeds_identity = finding_id_embeds_identity(finding);
+    if allows_original {
+        if finding.id == requested {
+            return true;
+        }
+    } else if !embeds_identity {
+        return finding.id == requested;
     }
-    if !masker.is_keyed() || !finding_id_embeds_identity(finding) {
+    if !masker.is_keyed() {
+        if !allows_original && embeds_identity {
+            return requested == mask_finding_id_for_redaction(finding, masker);
+        }
+        return false;
+    }
+    if !embeds_identity {
         return false;
     }
     let Some((orig_check, orig_suffix)) = finding.id.as_str().split_once(':') else {
@@ -337,46 +316,19 @@ fn identity_kind_for_key(key: &str) -> Option<SensitiveKind> {
 }
 
 fn mask_message(message: &mut Message, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
-    match message {
-        Message::Text { text } => {
-            *text = policy.opaque(text).to_owned();
+    culprit_model::redact::redact_message_with(message, &mut |arg_name, raw| {
+        if let Some(kind) = identity_kind_for_key(arg_name) {
+            masker.mask(kind, raw)
+        } else if is_exact_measurement(raw) || is_timestamp(raw) {
+            raw.to_owned()
+        } else {
+            policy.opaque(raw).to_owned()
         }
-        Message::Catalog { key: _, arguments } => {
-            for (arg_name, value) in arguments.iter_mut() {
-                match value {
-                    MessageValue::Number(_)
-                    | MessageValue::Count(_)
-                    | MessageValue::Duration(_)
-                    | MessageValue::Bytes(_)
-                    | MessageValue::Percent(_)
-                    | MessageValue::Digits(_)
-                    | MessageValue::DateSpan { .. } => {}
-                    MessageValue::Message(nested) => mask_message(nested, policy, masker),
-                    MessageValue::EngineError(raw) => {
-                        *raw = culprit_model::REDACTED_PLACEHOLDER.to_owned();
-                    }
-                    MessageValue::Text(raw) => {
-                        if let Some(kind) = identity_kind_for_key(arg_name) {
-                            *raw = masker.mask(kind, raw);
-                        } else if is_exact_measurement(raw) || is_timestamp(raw) {
-                            // Keep exact big-integer measurements and timestamps.
-                        } else {
-                            *raw = policy.opaque(raw).to_owned();
-                        }
-                    }
-                }
-            }
-        }
-        Message::Sequence { messages, separator: _ } => {
-            for part in messages {
-                mask_message(part, policy, masker);
-            }
-        }
-    }
+    });
 }
 
 /// Mask a [`LocalizedText`] per disclosure level: catalog-built text keeps its catalog key with arguments masked by kind;
-/// uncataloged free text is withheld (`"…"` when non-empty).
+/// uncataloged free text is the opaque cut (`"…"` when non-empty), not a value replaced inside kept structure.
 pub fn mask_localized_text(text: &mut LocalizedText, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
     if policy.allows_original() {
         return;
@@ -384,8 +336,7 @@ pub fn mask_localized_text(text: &mut LocalizedText, policy: SqlDisclosure, mask
     if text.source().is_some() {
         text.redact(|message| mask_message(message, policy, masker));
     } else {
-        let masked = policy.opaque(text.text()).to_owned();
-        *text = LocalizedText::raw(masked);
+        *text = LocalizedText::raw(policy.opaque(text.text()).to_owned());
     }
 }
 
@@ -587,4 +538,467 @@ pub fn mask_source_outcome(
         }
     });
     masked
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_core::i18n::{Message, MessageValue};
+
+    fn redacted_pg() -> SqlDisclosure {
+        let roster = culprit_portable_roster::builtin_roster();
+        let engine = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
+        SqlDisclosure::redacted(engine.grammar())
+    }
+
+    #[test]
+    fn mask_message_rejects_unregistered_keys_arbitrary_separators_and_invalid_digits_or_dates() {
+        let policy = redacted_pg();
+        let masker = IdentityMasker::unstamped();
+
+        // 1. Unregistered catalog key must never render verbatim.
+        let mut unregistered = LocalizedText::new(Message::catalog("SELECT 'secret-catalog-key'", &[]));
+        mask_localized_text(&mut unregistered, policy, &masker);
+        assert!(
+            !unregistered.text().contains("secret-catalog-key"),
+            "unregistered catalog key leaked: {}",
+            unregistered.text()
+        );
+        assert_eq!(unregistered.text(), REDACTED_PLACEHOLDER);
+
+        // 2. Arbitrary Sequence separator must never survive redaction.
+        let mut bad_sep = LocalizedText::new(Message::sequence(
+            vec![
+                culprit_model::message!("view.tuning.forced.title"),
+                culprit_model::message!("view.tuning.hint.title"),
+            ],
+            " SECRET_SEPARATOR_CANARY ",
+        ));
+        mask_localized_text(&mut bad_sep, policy, &masker);
+        assert!(!bad_sep.text().contains("SECRET_SEPARATOR_CANARY"), "arbitrary separator leaked: {}", bad_sep.text());
+
+        // 3. Invalid Digits argument must never pass arbitrary text through.
+        let mut bad_digits = LocalizedText::new(culprit_model::message!(
+            "view.tuning.summary.rows",
+            count = MessageValue::Digits("SELECT 'secret-digits-canary'".into())
+        ));
+        mask_localized_text(&mut bad_digits, policy, &masker);
+        assert!(
+            !bad_digits.text().contains("secret-digits-canary"),
+            "invalid Digits argument leaked: {}",
+            bad_digits.text()
+        );
+
+        // 4. Invalid DateSpan bounds must never pass arbitrary text through.
+        let mut bad_dates = LocalizedText::new(culprit_model::message!(
+            "model.scans.over_when",
+            span = culprit_model::message!("model.span.hours", n = 24.0, count = MessageValue::Count(24.0)),
+            when =
+                MessageValue::DateSpan { from: "secret-date-from-canary".into(), to: "secret-date-to-canary".into() }
+        ));
+        mask_localized_text(&mut bad_dates, policy, &masker);
+        assert!(!bad_dates.text().contains("secret-date-from-canary"), "invalid DateSpan leaked: {}", bad_dates.text());
+        assert!(!bad_dates.text().contains("secret-date-to-canary"), "invalid DateSpan leaked: {}", bad_dates.text());
+
+        // Positive controls: registered key, allow-listed separator, valid digits, and valid RFC-3339 date span stay.
+        let mut good = LocalizedText::new(Message::sequence(
+            vec![
+                culprit_model::message!("view.tuning.summary.rows", count = MessageValue::Digits("42".into())),
+                culprit_model::message!(
+                    "model.scans.over_when",
+                    span = culprit_model::message!("model.span.hours", n = 24.0, count = MessageValue::Count(24.0)),
+                    when = MessageValue::DateSpan {
+                        from: "2026-10-01T00:00:00Z".into(),
+                        to: "2026-10-02T00:00:00Z".into(),
+                    }
+                ),
+            ],
+            " · ",
+        ));
+        let original = good.text().to_owned();
+        mask_localized_text(&mut good, policy, &masker);
+        assert_eq!(good.text(), original);
+    }
+
+    #[test]
+    fn finding_projection_and_message_masking_preserve_select_branches_and_closed_codes() {
+        let policy = redacted_pg();
+        let masker = IdentityMasker::unstamped();
+
+        // 1. Historical failing_query recorded message must keep past tense ("failed") and "every", while masking engine error.
+        let report_fixture: culprit_core::Report = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/mysql-demo.report.json"
+        )))
+        .unwrap();
+        let mut snapshot = report_fixture.snapshot;
+        snapshot.taken_at = "2026-10-20T12:00:00Z".into();
+        let workload = snapshot.workload.as_mut().unwrap();
+        workload.window_start = Some("2026-10-01T00:00:00Z".into());
+        workload.window_end = Some("2026-10-20T12:00:00Z".into());
+        workload.window_hours = Some(19.5 * 24.0);
+        workload.queries.truncate(1);
+        let q = &mut workload.queries[0];
+        q.executions = 500.0;
+        q.first_seen = Some("2026-10-01T00:00:00Z".into());
+        q.last_seen = Some("2026-10-02T00:00:00Z".into());
+        let costs = q.costs.get_or_insert_default();
+        costs.failed = Some(500.0);
+        costs.aborted = None;
+        costs.top_error = Some("DETAIL: Key (email)=(alice@secret.invalid) already exists".into());
+        let roster = culprit_portable_roster::builtin_roster();
+        let owner = roster.require(&culprit_core::engine_ids::MYSQL).unwrap();
+        let mysql_policy = SqlDisclosure::redacted(owner.grammar());
+        let report = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
+        let mut failing = report
+            .findings
+            .iter()
+            .find(|f| f.check == "failing-query")
+            .expect("historical failing-query finding")
+            .clone();
+        assert!(failing.title.contains("failed"), "fixture must produce past-tense title: {}", failing.title);
+        crate::presentation::findings::project_with(
+            &mut failing,
+            mysql_policy,
+            crate::presentation::findings::FixSql::ReportGrammar,
+            &masker,
+        );
+        assert!(!failing.title.contains("alice@secret.invalid"), "leaked error: {}", failing.title);
+        assert!(
+            failing.title.contains("failed"),
+            "redacted historical failing-query title lost past-tense select branch: {}",
+            failing.title
+        );
+
+        // 2. Documented MSSQL Query Store failure code NO_INDEX must survive redaction in tuning messages,
+        //    while arbitrary engine error text is withheld.
+        let known_val = culprit_mssql::workload_advice::FailureReason::classify("NO_INDEX").to_message_value();
+        let mut forced_known = LocalizedText::new(culprit_model::message!(
+            "check.tuning_advice.forcing_fails.title",
+            statement = "SELECT * FROM orders",
+            n = 5,
+            count = MessageValue::Count(5.0),
+            reason = known_val
+        ));
+        mask_localized_text(&mut forced_known, policy, &masker);
+        assert!(
+            forced_known.text().contains("NO_INDEX"),
+            "documented NO_INDEX code was erased on redaction: {}",
+            forced_known.text()
+        );
+        let unknown_val =
+            culprit_mssql::workload_advice::FailureReason::classify("secret driver error for alice@corp.invalid")
+                .to_message_value();
+        let mut forced_unknown = LocalizedText::new(culprit_model::message!(
+            "check.tuning_advice.forcing_fails.title",
+            statement = "SELECT * FROM orders",
+            n = 5,
+            count = MessageValue::Count(5.0),
+            reason = unknown_val
+        ));
+        mask_localized_text(&mut forced_unknown, policy, &masker);
+        assert!(!forced_unknown.text().contains("alice@corp.invalid"));
+        assert!(forced_unknown.text().contains(REDACTED_PLACEHOLDER));
+    }
+
+    #[test]
+    fn finding_id_classification_uses_typed_subject_and_fails_closed_on_unknown_or_unparseable_ids() {
+        let policy = redacted_pg();
+        let masker = IdentityMasker::unstamped();
+        let make = |id: &str, kind: SubjectKind, name: &str| -> Finding {
+            Finding::from(culprit_model::finding::Finding {
+                id: FindingId::parse(id).unwrap(),
+                check: culprit_core::CheckId::parse(id.split_once(':').unwrap().0).unwrap(),
+                category: culprit_core::Category::Configuration,
+                severity: culprit_core::Severity::Low,
+                actionability: Default::default(),
+                confidence: culprit_core::Confidence::Medium,
+                title: "Test".into(),
+                summary: "Test".into(),
+                subject: culprit_core::Subject { kind, name: name.into() },
+                impact: Default::default(),
+                metrics: vec![],
+                queries: vec![],
+                fix: None,
+                verify: vec![],
+                verification_basis: Default::default(),
+                caveats: vec![],
+                last_seen: None,
+                inactive: false,
+                facts: Default::default(),
+            })
+        };
+
+        // Typed SubjectKind governs identity classification (never punctuation or check-name heuristics).
+        assert!(finding_id_embeds_identity(&make("held-cleanup:secret_slot_name", SubjectKind::Database, "other")));
+        assert!(finding_id_embeds_identity(&make("sql-agent:nightly_payroll_job", SubjectKind::Database, "other")));
+        assert!(finding_id_embeds_identity(&make("missing-index:shop.orders", SubjectKind::Table, "shop.orders")));
+        assert!(finding_id_embeds_identity(&make("unused-index:ix_orders", SubjectKind::Index, "ix_orders")));
+        assert!(!finding_id_embeds_identity(&make("heavy-query:42", SubjectKind::Query, "42")));
+        assert!(!finding_id_embeds_identity(&make("config:work_mem", SubjectKind::Setting, "work_mem")));
+
+        // String-only fallback has no leaky heuristics and fails closed on unknown, colon-less, or `:query-N` IDs.
+        for raw in [
+            "custom-check:secret_schema.secret_table:query-42",
+            "config:secret_table_name",
+            "heavy-query:secret_table_name",
+            "colonless_secret_id",
+            "bad\nsecret_id",
+        ] {
+            assert!(finding_id_str_embeds_identity(raw), "{raw} must be treated as identity-bearing");
+            let masked = mask_finding_id_str(raw, policy, &masker, None);
+            assert!(!masked.contains("secret"), "mask_finding_id_str leaked `{raw}` -> `{masked}`");
+            assert_ne!(masked, raw, "mask_finding_id_str returned raw `{raw}`");
+        }
+
+        // When masking a typed FindingId would fail FindingId::parse (> 512 bytes), return a safe sentinel, never raw.
+        let long_check = "c".repeat(490);
+        let raw_long = format!("{long_check}:secret_table");
+        let long_finding = make(&raw_long, SubjectKind::Table, "secret_table");
+        let ingress = RedactionIngress::from_test_secret(&culprit_core::Secret::from("42".repeat(32))).unwrap();
+        let keyed_masker = IdentityMasker::keyed(ingress);
+        let masked_long = mask_finding_id(&long_finding, policy, &keyed_masker);
+        assert!(
+            !masked_long.as_str().contains("secret_table"),
+            "mask_finding_id fell back to raw finding.id on parse failure: {masked_long}"
+        );
+        assert_ne!(masked_long, long_finding.id);
+    }
+
+    #[test]
+    fn mask_message_masks_every_text_arg_and_bounds_measurements_and_timestamps() {
+        use std::collections::BTreeMap;
+        const CANARY: &str = "CANARY_MASK_MSG_ARG_9876543";
+        let policy = redacted_pg();
+        let ingress = RedactionIngress::from_test_secret(&culprit_core::Secret::from("51".repeat(32))).unwrap();
+        let masker = IdentityMasker::keyed(ingress);
+        let english = culprit_model::i18n::english();
+
+        for key in english.keys() {
+            let template = english.message(key).expect("english key has template");
+            let arg_kinds = culprit_model::i18n::argument_kinds(template).expect("english template parses");
+            let arguments: BTreeMap<String, MessageValue> =
+                arg_kinds.keys().map(|name| (name.clone(), MessageValue::Text(CANARY.to_owned()))).collect();
+            let mut text = LocalizedText::new(Message::Catalog { key: key.to_owned(), arguments });
+            mask_localized_text(&mut text, policy, &masker);
+            let wire = serde_json::to_string(&text).unwrap();
+            assert!(!wire.contains(CANARY), "mask_localized_text leaked canary in wire for {key}: {wire}");
+            assert!(
+                !text.text().contains(CANARY),
+                "mask_localized_text leaked canary in text for {key}: {}",
+                text.text()
+            );
+        }
+
+        // Exact measurements and timestamps enforce tight digit bounds, strict separator grammar, and calendar/clock validation.
+        for valid in ["0", "-42", "1,234,567", "1,234.56", "1_000_000", "1\u{a0}000\u{202f}000.25"] {
+            assert!(is_exact_measurement(valid), "valid measurement `{valid}` rejected");
+        }
+        assert!(is_exact_measurement(&"9".repeat(39)));
+        assert!(!is_exact_measurement(&"9".repeat(40)));
+        for invalid in ["1.", "-1.", ".5", "-.5", "1,,2", "1,", ",1", "1.2,3", "1._2", "1.2_", "1,_ \u{a0}\u{202f},_"] {
+            assert!(!is_exact_measurement(invalid), "malformed measurement `{invalid}` was accepted");
+        }
+        assert!(!is_exact_measurement(&format!("1{}", ",".repeat(50))));
+        assert!(is_timestamp("2026-02-28T23:59:59.123456789Z"));
+        assert!(!is_timestamp("9999-99-99T99:99:99Z"));
+        assert!(!is_timestamp("2026-01-01T00:00:00.1234567890Z"));
+        assert!(is_timestamp_scan_id("20261011T120001.123456789Z"));
+        assert!(!is_timestamp_scan_id("99999999T999999Z"));
+        assert!(!is_timestamp_scan_id("20260229T120001Z"));
+        assert!(!is_timestamp_scan_id("20261011T120001.1234567890Z"));
+
+        // Depth 1, 2, 3 nested Text leaves and raw forms are withheld through mask_localized_text.
+        let (sample_key, sample_arg) = english
+            .keys()
+            .find_map(|key| {
+                let template = english.message(key)?;
+                let arg_kinds = culprit_model::i18n::argument_kinds(template).ok()?;
+                let arg = arg_kinds.keys().find(|arg| {
+                    let probe = Message::Catalog {
+                        key: key.to_owned(),
+                        arguments: BTreeMap::from([(arg.to_string(), MessageValue::Text(CANARY.to_owned()))]),
+                    };
+                    probe.render().contains(CANARY)
+                })?;
+                Some((key.to_owned(), arg.clone()))
+            })
+            .expect("catalog has at least one key that renders a text argument");
+        let depth_3 = Message::Catalog {
+            key: sample_key.clone(),
+            arguments: BTreeMap::from([(
+                sample_arg.clone(),
+                MessageValue::Message(Box::new(Message::Sequence {
+                    messages: vec![Message::Text { text: CANARY.to_owned() }],
+                    separator: ", ".to_owned(),
+                })),
+            )]),
+        };
+        assert!(
+            depth_3.render().contains(CANARY),
+            "depth-3 sample key `{sample_key}` arg `{sample_arg}` must interpolate into render() before masking"
+        );
+        let depth_values = [
+            (1, MessageValue::Message(Box::new(Message::Text { text: CANARY.to_owned() }))),
+            (
+                2,
+                MessageValue::Message(Box::new(Message::Sequence {
+                    messages: vec![Message::Text { text: CANARY.to_owned() }],
+                    separator: " ".to_owned(),
+                })),
+            ),
+            (3, MessageValue::Message(Box::new(depth_3))),
+        ];
+        for key in english.keys() {
+            let template = english.message(key).expect("english key has template");
+            let arg_kinds = culprit_model::i18n::argument_kinds(template).expect("english template parses");
+            for (depth, val) in &depth_values {
+                let mut arguments: BTreeMap<String, MessageValue> =
+                    arg_kinds.keys().map(|name| (name.clone(), val.clone())).collect();
+                arguments.insert("extra_undeclared".to_owned(), val.clone());
+                let mut text = LocalizedText::new(Message::Catalog { key: key.to_owned(), arguments });
+                mask_localized_text(&mut text, policy, &masker);
+                let wire = serde_json::to_string(&text).unwrap();
+                assert!(!wire.contains(CANARY), "mask_localized_text leaked depth-{depth} in wire for {key}: {wire}");
+                assert!(
+                    !text.text().contains(CANARY),
+                    "mask_localized_text leaked depth-{depth} in text for {key}: {}",
+                    text.text()
+                );
+            }
+        }
+        for mut raw in [
+            LocalizedText::new(Message::Text { text: CANARY.to_owned() }),
+            LocalizedText::new(Message::Sequence {
+                messages: vec![Message::Text { text: CANARY.to_owned() }],
+                separator: " ".to_owned(),
+            }),
+            LocalizedText::raw(CANARY),
+        ] {
+            mask_localized_text(&mut raw, policy, &masker);
+            assert!(!raw.text().contains(CANARY));
+            assert!(!serde_json::to_string(&raw).unwrap().contains(CANARY));
+        }
+    }
+
+    #[test]
+    fn mask_finding_id_str_only_preserves_registered_check_ids_and_for_redaction_covers_all_subjects() {
+        let policy = redacted_pg();
+        let masker = IdentityMasker::unstamped();
+
+        // R44b-H8: arbitrary pre-colon prefixes (hostnames, 3-part names, unregistered slugs) must NOT leak.
+        for hostile in [
+            "prod-billing-01.corp.internal:5432",
+            "secret_db.dbo.customers:ix_1",
+            "unregistered-check-slug:secret_target",
+        ] {
+            let masked = mask_finding_id_str(hostile, policy, &masker, None);
+            assert_eq!(
+                masked, REDACTED_PLACEHOLDER,
+                "unregistered pre-colon prefix `{hostile}` must withhold whole id to placeholder, got `{masked}`"
+            );
+            assert!(!masked.contains("prod-billing-01"));
+            assert!(!masked.contains("secret_db"));
+            assert!(!masked.contains("unregistered-check-slug"));
+        }
+
+        // Registered built-in check IDs retain `<check>:<token>` while masking the target suffix.
+        for (raw, check) in [
+            ("missing-index:dbo.secret_orders", "missing-index"),
+            ("unused-index:public.ix_secret", "unused-index"),
+            ("config:work_mem", "config"),
+        ] {
+            let masked = mask_finding_id_str(raw, policy, &masker, None);
+            assert!(
+                masked.starts_with(&format!("{check}:")),
+                "registered check id `{check}` should keep prefix in `{masked}`"
+            );
+            assert!(!masked.contains("secret_orders") && !masked.contains("ix_secret"));
+        }
+
+        // R43b-H14 / R44a-L1: direct coverage of mask_finding_id_for_redaction across all 5 SubjectKinds + colon-less ID.
+        let make = |id: &str, kind: SubjectKind, name: &str| -> Finding {
+            let check = id.split_once(':').map_or("config", |(prefix, _)| prefix);
+            Finding::from(culprit_model::finding::Finding {
+                id: FindingId::parse(id).unwrap(),
+                check: culprit_core::CheckId::parse(check).unwrap(),
+                category: culprit_core::Category::Configuration,
+                severity: culprit_core::Severity::Low,
+                actionability: Default::default(),
+                confidence: culprit_core::Confidence::Medium,
+                title: "Test".into(),
+                summary: "Test".into(),
+                subject: culprit_core::Subject { kind, name: name.into() },
+                impact: Default::default(),
+                metrics: vec![],
+                queries: vec![],
+                fix: None,
+                verify: vec![],
+                verification_basis: Default::default(),
+                caveats: vec![],
+                last_seen: None,
+                inactive: false,
+                facts: Default::default(),
+            })
+        };
+        let table = make("missing-index:dbo.secret_orders", SubjectKind::Table, "dbo.secret_orders");
+        let index = make("unused-index:public.ix_secret", SubjectKind::Index, "public.ix_secret");
+        let db = make("replication-slot:billing_slot", SubjectKind::Database, "billing_slot");
+        let query = make("heavy-query:q_1", SubjectKind::Query, "q_1");
+        let setting = make("config:work_mem", SubjectKind::Setting, "work_mem");
+        // A saved finding id is always `<check>:<subject>`. A colon-less string never becomes a Finding;
+        // the string door is what refuses it.
+        assert_eq!(mask_finding_id_str("opaque-colonless-id", policy, &masker, None), REDACTED_PLACEHOLDER);
+
+        assert_eq!(
+            mask_finding_id_for_redaction(&table, &masker),
+            format!("missing-index:{}", masker.mask(SensitiveKind::NativeIdentity, "dbo.secret_orders"))
+        );
+        assert_eq!(
+            mask_finding_id_for_redaction(&index, &masker),
+            format!("unused-index:{}", masker.mask(SensitiveKind::NativeIdentity, "public.ix_secret"))
+        );
+        assert_eq!(
+            mask_finding_id_for_redaction(&db, &masker),
+            format!("replication-slot:{}", masker.mask(SensitiveKind::NativeIdentity, "billing_slot"))
+        );
+        assert_eq!(mask_finding_id_for_redaction(&query, &masker), "heavy-query:q_1");
+        assert_eq!(mask_finding_id_for_redaction(&setting, &masker), "config:work_mem");
+    }
+
+    #[test]
+    fn an_unstamped_published_id_selects_its_finding_and_the_raw_id_does_not() {
+        let masker = IdentityMasker::unstamped();
+        let finding = Finding::from(culprit_model::finding::Finding {
+            id: FindingId::parse("config:sqlite-statistics").unwrap(),
+            check: culprit_core::CheckId::parse("config").unwrap(),
+            category: culprit_core::Category::Configuration,
+            severity: culprit_core::Severity::Low,
+            actionability: Default::default(),
+            confidence: culprit_core::Confidence::Medium,
+            title: "Test".into(),
+            summary: "Test".into(),
+            subject: culprit_core::Subject { kind: SubjectKind::Database, name: "demo.db".into() },
+            impact: Default::default(),
+            metrics: vec![],
+            queries: vec![],
+            fix: None,
+            verify: vec![],
+            verification_basis: Default::default(),
+            caveats: vec![],
+            last_seen: None,
+            inactive: false,
+            facts: Default::default(),
+        });
+        let published = mask_finding_id_for_redaction(&finding, &masker);
+        assert_eq!(published, "config:[redacted]");
+        assert!(
+            matches_finding_id(&finding, &published, false, &masker),
+            "the id findings publishes must open the finding"
+        );
+        assert!(
+            !matches_finding_id(&finding, "config:sqlite-statistics", false, &masker),
+            "a raw database id stays refused when the publication is unstamped"
+        );
+    }
 }

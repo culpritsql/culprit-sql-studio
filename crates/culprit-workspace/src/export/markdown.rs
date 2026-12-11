@@ -281,7 +281,17 @@ fn severity_dot(f: &Finding) -> &'static str {
 }
 
 /// The verification as Markdown, for a PR comment after the fix shipped.
-pub fn verification_markdown(v: &Verification) -> String {
+pub fn verification_markdown(v: &Verification, options: &ExportOptions) -> String {
+    let redacted;
+    let v = if options.redact {
+        let mut copy = v.clone();
+        let masker = crate::presentation::mask::IdentityMasker::unstamped();
+        crate::presentation::disclosure::redact_verification(&mut copy, None, &masker);
+        redacted = copy;
+        &redacted
+    } else {
+        v
+    };
     let mut out = String::new();
     let _ = writeln!(out, "**{}**\n", text(&v.summary));
     for f in v.findings.iter().chain(v.new_findings.iter()) {

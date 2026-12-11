@@ -15,6 +15,9 @@ pub struct VerifyArgs {
     pub connection: String,
     /// Finding ids to check (from `culprit findings`). Omit to check every finding of the latest scan.
     pub ids: Vec<String>,
+    /// Keep unredacted finding text and impact labels in shared Markdown or JSON output (redacted by default).
+    #[arg(long)]
+    pub no_redact: bool,
 }
 
 #[derive(Args)]
@@ -73,11 +76,19 @@ pub async fn verify(ws: &Workspace, args: VerifyArgs, out: &Out) -> Result<u8> {
         eprintln!("{}", t!("cli.verify.rescanning", connection = &args.connection));
     }
     let v = ws.verify(&args.connection, &args.ids).await?;
+    let options = ExportOptions { redact: !args.no_redact, notes: Vec::new() };
     match out.format() {
         Format::Json | Format::Sarif => {
-            out.value(&serde_json::to_value(&v).map_err(|e| Error::internal(e.to_string()))?)
+            let published;
+            let body = if options.redact {
+                published = crate::output::disclosure::verification(&v);
+                &published
+            } else {
+                &v
+            };
+            out.value(&serde_json::to_value(body).map_err(|e| Error::internal(e.to_string()))?)
         }
-        Format::Md => print!("{}", export::verification_markdown(&v)),
+        Format::Md => print!("{}", export::verification_markdown(&v, &options)),
         Format::Text => {
             let color = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
             let paint =

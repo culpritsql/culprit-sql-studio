@@ -86,6 +86,18 @@ pub fn all() -> Vec<RegisteredCheck> {
     checks::builtins().into_iter().map(RegisteredCheck::builtin).collect()
 }
 
+/// True when `id` is the check identifier of a registered built-in diagnosis.
+pub fn is_builtin_check_id(id: &str) -> bool {
+    use std::collections::BTreeSet;
+    use std::sync::LazyLock;
+    static BUILTIN_CHECK_IDS: LazyLock<BTreeSet<String>> = LazyLock::new(|| {
+        let empty = crate::Roster::new(std::iter::empty(), &[]).expect("empty roster");
+        let engines = crate::CheckEngines::Admitted(&empty);
+        checks::builtins().into_iter().map(|check| check.info_in(engines).id.into_string()).collect()
+    });
+    BUILTIN_CHECK_IDS.contains(id)
+}
+
 pub fn pipeline_in(extra: &[Arc<dyn Check>], roster: &crate::Roster) -> Pipeline {
     let engines = crate::CheckEngines::Admitted(roster);
     extra.iter().fold(Pipeline::builtin(), |pipeline, check| pipeline.with_check_in(check.clone(), engines))

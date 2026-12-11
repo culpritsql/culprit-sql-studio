@@ -50,6 +50,7 @@ impl CulpritMcp {
         if report.database != args.resource.database {
             return Err(DeliveryProblem::DestinationChanged.error().into());
         }
+        self.roster().admit_value(&report).map_err(Error::from)?;
         let value = presentation::value(&report)?;
         check(&cancellation)?;
         delegation.check()?;

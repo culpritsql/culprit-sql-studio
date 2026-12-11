@@ -24,11 +24,13 @@ macro_rules! tools {
         pub(crate) enum ToolId { $($handler),+ }
 
         impl ToolId {
+            pub(crate) const ALL: &'static [Self] = &[$(Self::$handler),+];
+
             pub(crate) fn find(name: &str) -> Option<Self> {
                 match name { $($name => Some(Self::$handler),)+ _ => None }
             }
 
-            pub(super) const fn name(self) -> &'static str {
+            pub(crate) const fn name(self) -> &'static str {
                 match self { $(Self::$handler => $name),+ }
             }
 
@@ -102,6 +104,7 @@ fn advertised_tools_are_all_registered_with_the_same_single_handler_name() {
         }
         assert!(names.insert(id.name()));
     }
-    assert_eq!(tools.len(), 37);
+    let expected: std::collections::BTreeSet<&str> = ToolId::ALL.iter().map(|id| id.name()).collect();
+    assert_eq!(names, expected);
     assert!(ToolId::find("not_registered").is_none());
 }

@@ -129,10 +129,11 @@ impl OutboxCaptureReader {
             .map_err(|_| DeliveryProblem::Storage.error())?;
         check(&operation)?;
         let permit = Arc::new(permit);
-        if matches!(analysis.read_plan(), LocalCaptureReadPlan::SourceOverhead)
+        let route_engine = admitted_route.as_ref().map(|route| route.owner.id());
+        let captured = if matches!(analysis.read_plan(), LocalCaptureReadPlan::SourceOverhead)
             && let LocalOutbox::Directory(directory) = &self.source
         {
-            return Outbox::with_inspected_manifest(
+            Outbox::with_inspected_manifest(
                 directory,
                 lookup,
                 self.budget,
@@ -140,9 +141,9 @@ impl OutboxCaptureReader {
                 permit,
                 self.metadata_projection(label.to_owned()),
             )
-            .await;
-        }
-        match &self.source {
+            .await?
+        } else {
+            match &self.source {
             LocalOutbox::Delivery(delivery) => {
                 self.project(delivery, lookup, label, analysis, operation, permit.clone(), admitted_route).await
             }
@@ -171,7 +172,10 @@ impl OutboxCaptureReader {
                 drop(ownership);
                 result
             }
-        }
+        }?
+        };
+        captured.admit_in(&self.roster, route_engine.as_ref())?;
+        Ok(captured)
     }
 
     #[allow(clippy::too_many_arguments)] // The collector owns and retains the reader permit.
@@ -208,6 +212,7 @@ impl OutboxCaptureReader {
                         }
                         Ok(LocalCapturedAnalysis::IncidentHistory(Box::new(LocalIncidentHistory {
                             connection: capture.connection().into(),
+                            engine: capture.source().target.engine(),
                             original: capture.original().clone(),
                             report: Box::new(report),
                             collected_from: capture.collected_from().into(),
@@ -347,6 +352,35 @@ impl LocalCaptureReader for OutboxCaptureReader {
 
     fn analyze_authorized<'a>(&'a self, request: AuthorizedLocalCaptureRequest<'a>) -> LocalCaptureTask<'a> {
         Box::pin(async move { self.analyze_scoped(request.lookup(), Some(&request.authority)).await })
+    }
+
+    fn list_scoped_observation_ids<'a>(&'a self, scope: AuthorizedLocalCaptureScope) -> LocalCaptureIdsTask<'a> {
+        Box::pin(async move {
+            let route = CaptureRoute { id: &scope.authority.id, generation: &scope.authority.generation };
+            let result = match &self.source {
+                LocalOutbox::Directory(directory) => {
+                    Outbox::list_scoped_observation_ids(
+                        directory,
+                        route,
+                        scope.authority.check.clone(),
+                        scope.operation,
+                    )
+                    .await
+                }
+                LocalOutbox::Delivery(delivery) => {
+                    delivery
+                        .list_scoped_observation_ids(route, scope.authority.check.clone(), scope.operation)
+                        .await
+                }
+            };
+            result.map_err(|error| {
+                if capture_scope_denied(&error) || culprit_collector_host::outbox::is_capture_binding_mismatch(&error) {
+                    denied_capture_scope(&scope.authority.alias)
+                } else {
+                    error
+                }
+            })
+        })
     }
 }
 

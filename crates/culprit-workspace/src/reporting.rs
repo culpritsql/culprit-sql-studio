@@ -100,12 +100,22 @@ impl<'a> ReportSelection<'a> {
         self.0.findings.iter().position(|finding| finding.id == id)
     }
 
+    /// Select the finding whose published id is `id`. Publication is always redacted, so a raw database id does not match.
+    pub fn finding_index_as_published(&self, id: &str) -> Option<usize> {
+        let masker = crate::presentation::mask::IdentityMasker::from_snapshot(&self.0.snapshot);
+        self.finding_index_with_masker(id, false, &masker)
+    }
+
     pub fn finding_index_with_masker(
         &self,
         id: &str,
+        allows_original: bool,
         masker: &crate::presentation::mask::IdentityMasker<'_>,
     ) -> Option<usize> {
-        self.0.findings.iter().position(|finding| crate::presentation::mask::matches_finding_id(finding, id, masker))
+        self.0
+            .findings
+            .iter()
+            .position(|finding| crate::presentation::mask::matches_finding_id(finding, id, allows_original, masker))
     }
 
     /// `None` means there is no query history. Otherwise, whether that history contains the id.

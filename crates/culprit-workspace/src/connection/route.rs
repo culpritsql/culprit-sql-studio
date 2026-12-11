@@ -19,6 +19,15 @@ impl SavedRoute {
         culprit_core::SessionActionRoute { connection: self.name.clone(), revision: self.revision.clone() }
     }
 
+    /// The journal binding this saved row is now. Callers compare it to the binding stored on a capture.
+    #[cfg(feature = "collector")]
+    pub(crate) fn capture_binding(&self) -> culprit_collector_host::outbox::CaptureBinding {
+        culprit_collector_host::outbox::CaptureBinding {
+            id: self.stored.id.clone(),
+            generation: Some(self.stored.generation.clone()),
+        }
+    }
+
     #[cfg(feature = "collector")]
     pub(crate) fn for_collection(mut self) -> Self {
         self.changed = |_| culprit_core::telemetry::CollectionStop::SourceChanged.error();

@@ -511,7 +511,7 @@ pub fn query_cost_message<P, C, V, W, T>(
         message!(
             "support.cost.time_over",
             time = MessageValue::Duration(time),
-            of = of,
+            of = MessageValue::keyword(of),
             span = span,
             share = MessageValue::Percent(impact.share)
         )

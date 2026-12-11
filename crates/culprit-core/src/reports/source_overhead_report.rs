@@ -57,6 +57,11 @@ pub struct SourceOverheadCaptureSummary {
     pub read_metrics: Option<ReadWorkSummary>,
 }
 impl SourceOverheadEvidence {
+    /// A finished capture names its engine. A missing engine on any other status stays unknown.
+    pub fn require_established_owner(&self) -> crate::Result<()> {
+        require_established_owner(self.engine.as_ref(), &self.status)
+    }
+
     pub fn summary(&self) -> crate::Result<SourceOverheadCaptureSummary> {
         Ok(SourceOverheadCaptureSummary {
             capture: self.capture.clone(),
@@ -105,6 +110,11 @@ pub struct CollectedSourceOverheadAnalysis {
 }
 
 impl SourceOverheadCaptureSummary {
+    /// A finished capture names its engine. A missing engine on any other status stays unknown.
+    pub fn require_established_owner(&self) -> crate::Result<()> {
+        require_established_owner(self.engine.as_ref(), &self.status)
+    }
+
     pub fn is_valid(&self) -> bool {
         let until = self.finished_at.as_deref().unwrap_or(&self.started_at);
         let Some(bounds) = crate::telemetry::ObservationBounds::new(&self.started_at, until) else { return false };
@@ -121,6 +131,14 @@ impl SourceOverheadCaptureSummary {
                         })
                     })
             })
+    }
+}
+
+fn require_established_owner(engine: Option<&EngineId>, status: &CollectionStatus) -> crate::Result<()> {
+    if engine.is_none() && matches!(status, CollectionStatus::Complete) {
+        Err(crate::telemetry::DeliveryProblem::InvalidContract.error())
+    } else {
+        Ok(())
     }
 }
 

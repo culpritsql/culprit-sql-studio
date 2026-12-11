@@ -1,6 +1,6 @@
 //! The message syntax, as the app implements it too (`app/src/lib/message-format.ts`): a subset of ICU MessageFormat.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::Lang;
 
@@ -135,6 +135,44 @@ fn render(nodes: &[Node], args: &[(&str, Arg)], lang: &Lang, count: Option<f64>,
             }
         }
     }
+}
+
+/// Return the declared branch keys for every argument used strictly in `{arg, select, ...}` blocks
+/// (never interpolated directly as `{arg}` or used in `{arg, plural, ...}`).
+pub fn select_only_branches(message: &str) -> Result<BTreeMap<String, BTreeSet<String>>, String> {
+    fn walk(
+        nodes: &[Node],
+        selects: &mut BTreeMap<String, BTreeSet<String>>,
+        non_select: &mut BTreeSet<String>,
+    ) {
+        for node in nodes {
+            match node {
+                Node::Arg(name) => {
+                    non_select.insert(name.clone());
+                }
+                Node::Plural(name, cases) => {
+                    non_select.insert(name.clone());
+                    cases.values().for_each(|c| walk(c, selects, non_select));
+                }
+                Node::Select(name, cases) => {
+                    let keys: BTreeSet<String> = cases.keys().cloned().collect();
+                    selects
+                        .entry(name.clone())
+                        .and_modify(|existing| existing.retain(|key| keys.contains(key)))
+                        .or_insert(keys);
+                    cases.values().for_each(|c| walk(c, selects, non_select));
+                }
+                Node::Text(_) | Node::Pound => {}
+            }
+        }
+    }
+    let mut selects = BTreeMap::new();
+    let mut non_select = BTreeSet::new();
+    walk(&parse(message)?, &mut selects, &mut non_select);
+    for name in non_select {
+        selects.remove(&name);
+    }
+    Ok(selects)
 }
 
 /// What `message` asks for: each argument's name and how it's used (`text`, `plural` or `select`).

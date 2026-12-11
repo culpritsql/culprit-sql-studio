@@ -244,8 +244,8 @@ fn words(wording: &Wording<'_>, runs: &FailingRuns<'_>, diagnosis: &FailureDiagn
                 let message = culprit_model::message!(
                     "check.failing_query.title.fails_with",
                     handle = &handle,
-                    tense = tense,
-                    how_often = how_often,
+                    tense = culprit_model::i18n::MessageValue::keyword(tense),
+                    how_often = culprit_model::i18n::MessageValue::keyword(how_often),
                     share = culprit_model::i18n::MessageValue::Percent(rate),
                     error = culprit_model::i18n::MessageValue::EngineError(e.clone())
                 );

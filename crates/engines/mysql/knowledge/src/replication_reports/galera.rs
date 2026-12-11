@@ -52,15 +52,15 @@ pub fn explain(evidence: MemberRead<'_, MariadbGaleraMetadata, MariadbGaleraPoin
         entries.push(entry(row, row.point));
     }
     let reason = if let Some(stop) = coverage.stopped {
-        Some(stop.error().message)
+        Some(stop.message())
     } else if coverage.error_code == Some(culprit_model::ErrorCode::PermissionDenied) {
-        Some(t!("view.galera.denied"))
+        Some(culprit_model::message!("view.galera.denied"))
     } else if coverage.error_code == Some(culprit_model::ErrorCode::Unsupported) {
-        Some(t!("view.galera.unsupported"))
+        Some(culprit_model::message!("view.galera.unsupported"))
     } else if coverage.error_code.is_some() {
-        Some(t!("view.galera.unavailable"))
+        Some(culprit_model::message!("view.galera.unavailable"))
     } else if !evidence.read_complete || coverage.state == SourceState::Partial {
-        Some(t!("view.galera.partial"))
+        Some(culprit_model::message!("view.galera.partial"))
     } else {
         None
     };
@@ -71,7 +71,7 @@ pub fn explain(evidence: MemberRead<'_, MariadbGaleraMetadata, MariadbGaleraPoin
         } else {
             coverage.state
         },
-        reason: reason.map(LocalizedText::raw),
+        reason: reason.map(LocalizedText::new),
     };
     let mut limitations = limitations();
     if !evidence.read_complete || coverage.state == SourceState::Partial {

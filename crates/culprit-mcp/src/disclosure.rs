@@ -3,12 +3,12 @@
 use std::collections::BTreeMap;
 
 use culprit_core::{
-    Dashboard, Drift, DriftKind, EngineId, Finding, IndexAdvice, ItemKind, ResolvedEngine, ResolvedReport, Result,
-    TileKey, Verification, VerifyStatus, t,
+    Dashboard, Drift, EngineId, Finding, IndexAdvice, ItemKind, ResolvedEngine, ResolvedReport, Result, Roster,
+    TileKey, Verification, t,
 };
 use culprit_model::{
-    REDACTED_PLACEHOLDER, SensitiveKind,
-    disclosure::{QueryAccess, SqlDisclosure, SqlFragment},
+    SensitiveKind,
+    disclosure::{QueryAccess, SqlDisclosure},
 };
 use culprit_workspace::{
     AgentAccess,
@@ -41,6 +41,7 @@ fn mask_optional_text(text: &mut Option<String>, policy: SqlDisclosure) {
 
 pub(super) fn dashboard(
     dashboard: &mut Dashboard,
+    engine: ResolvedEngine,
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
     findings: Option<&[Finding]>,
@@ -54,6 +55,12 @@ pub(super) fn dashboard(
         .map(|f| (f.id.to_string(), mask_finding_id(f, policy, masker).to_string()))
         .collect();
     let known_ref = (!known.is_empty()).then_some(&known);
+    dashboard.product = culprit_workspace::presentation::disclosure::sanitize_product_label(&dashboard.product, engine);
+    dashboard.database = masker.mask_if(policy, SensitiveKind::DatabaseName, &dashboard.database);
+    if !is_timestamp_scan_id(&dashboard.report_id) {
+        dashboard.report_id = masker.mask(SensitiveKind::ScanId, &dashboard.report_id);
+    }
+    mask_optional_text(&mut dashboard.coverage, policy);
     dashboard.headline = policy.opaque(&dashboard.headline).into();
     for tile in &mut dashboard.tiles {
         tile.takeaway = policy.opaque(&tile.takeaway).into();
@@ -77,13 +84,12 @@ pub(super) fn dashboard(
                 ItemKind::Session => {
                     item.id = masker.mask(SensitiveKind::SessionId, &item.id);
                 }
-                ItemKind::IndexAdd | ItemKind::IndexCleanup => {
+                ItemKind::IndexAdd | ItemKind::IndexCleanup | ItemKind::Deadlock => {
                     item.id = masker.mask(SensitiveKind::NativeIdentity, &item.id);
                 }
                 ItemKind::Query
                 | ItemKind::Wait
                 | ItemKind::Signal
-                | ItemKind::Deadlock
                 | ItemKind::Rule
                 | ItemKind::PlanChange
                 | ItemKind::Capability => {}
@@ -96,87 +102,43 @@ pub(super) fn dashboard(
     }
 }
 
-pub(super) fn verification(verification: &mut Verification, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
-    if policy.allows_original() {
-        return;
-    }
-    for report_id in [&mut verification.before_report_id, &mut verification.after_report_id] {
-        if let Some(id) = report_id
-            && !is_timestamp_scan_id(id)
-        {
-            *id = masker.mask(SensitiveKind::ScanId, id);
-        }
-    }
-    for finding in &mut verification.findings {
-        if finding.status == VerifyStatus::Unknown && finding.before.is_none() && finding.after.is_none() {
-            finding.id = "[unknown]".into();
-            finding.title = REDACTED_PLACEHOLDER.into();
-            mask_optional_text(&mut finding.note, policy);
-            continue;
-        }
-        finding.id = mask_finding_id_str(&finding.id, policy, masker, None);
-        finding.title = policy.opaque(&finding.title).to_owned();
-        mask_optional_text(&mut finding.note, policy);
-    }
-    for finding in &mut verification.new_findings {
-        finding.id = mask_finding_id_str(&finding.id, policy, masker, None);
-        finding.title = policy.opaque(&finding.title).to_owned();
-        mask_optional_text(&mut finding.note, policy);
-    }
+pub(super) fn verification(
+    verification: &mut Verification,
+    masked_finding_ids: &BTreeMap<String, String>,
+    policy: SqlDisclosure,
+    masker: &IdentityMasker<'_>,
+) {
+    culprit_workspace::presentation::disclosure::verification(verification, Some(masked_finding_ids), policy, masker);
 }
 
-pub(super) fn drift(drift: &mut Drift, a: SqlDisclosure, b: SqlDisclosure) {
-    for item in &mut drift.items {
-        if a.allows_original() && b.allows_original() {
-            continue;
-        }
-        item.title.clone_from(&item.subject);
-        let side = |text: &str, policy: SqlDisclosure| match item.kind {
-            DriftKind::Index | DriftKind::Table => policy.sql(text).into_owned(),
-            DriftKind::Setting | DriftKind::Column => policy.project(SqlFragment::Literal(text)).into_owned(),
-            DriftKind::Version => text.to_owned(),
-        };
-        item.a = item.a.as_deref().map(|text| side(text, a));
-        item.b = item.b.as_deref().map(|text| side(text, b));
-        // A proposed statement can copy a definition from the opposite side.
-        item.sql = None;
-        item.sql_for = None;
-    }
+pub(super) fn drift(
+    drift: &mut Drift,
+    a: SqlDisclosure,
+    b: SqlDisclosure,
+    masker_a: &IdentityMasker<'_>,
+    masker_b: &IdentityMasker<'_>,
+    roster: &Roster,
+) -> Result<()> {
+    culprit_workspace::presentation::disclosure::drift(drift, a, b, masker_a, masker_b, roster)
 }
 
-pub(super) fn index_advice(advice: &mut IndexAdvice, policy: SqlDisclosure) {
+pub(super) fn index_advice(
+    advice: &mut IndexAdvice,
+    policy: SqlDisclosure,
+    masker: &IdentityMasker<'_>,
+    findings: Option<&[Finding]>,
+    roster: &Roster,
+) -> Result<()> {
     if policy.allows_original() {
-        return;
+        return Ok(());
     }
-    for candidate in &mut advice.candidates {
-        candidate.reason = policy.opaque(&candidate.reason).into();
-        candidate.sql = candidate.sql.as_deref().map(|sql| policy.sql(sql).into_owned());
-        candidate.filter = candidate.filter.as_deref().map(|sql| policy.sql(sql).into_owned());
-        mask_optional_text(&mut candidate.write_cost, policy);
-        for query in &mut candidate.queries {
-            query.text = policy.sql(&query.text).into_owned();
-        }
-        for verification in &mut candidate.verify {
-            *verification = policy.opaque(verification).into();
-        }
-    }
-    for cleanup in &mut advice.cleanups {
-        cleanup.reason = policy.opaque(&cleanup.reason).into();
-        cleanup.sql = cleanup.sql.as_deref().map(|sql| policy.sql(sql).into_owned());
-        for caveat in &mut cleanup.caveats {
-            *caveat = policy.opaque(caveat).into();
-        }
-    }
-    for table in &mut advice.tables {
-        table.reason = policy.opaque(&table.reason).into();
-        table.sql = table.sql.as_deref().map(|sql| policy.sql(sql).into_owned());
-        for query in &mut table.queries {
-            query.text = policy.sql(&query.text).into_owned();
-        }
-    }
-    for note in &mut advice.notes {
-        *note = policy.opaque(note).into();
-    }
+    let known: BTreeMap<String, String> = findings
+        .into_iter()
+        .flatten()
+        .map(|f| (f.id.to_string(), mask_finding_id(f, policy, masker).to_string()))
+        .collect();
+    let known_ref = (!known.is_empty()).then_some(&known);
+    culprit_workspace::presentation::disclosure::index_advice(advice, policy, masker, known_ref, roster)
 }
 
 /// Render the selected finding and its original query links. A redacted export

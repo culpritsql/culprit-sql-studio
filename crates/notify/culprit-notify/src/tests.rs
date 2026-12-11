@@ -790,7 +790,7 @@ async fn retry_after_restart_delivers_the_exact_evaluated_text() {
     let mut state = store.load().unwrap().state;
     let events = AlertEvaluator::new(AlertEvaluationPolicy::default()).unwrap().evaluate(&batch, &mut state).unwrap();
     let [event] = events.as_slice() else { panic!("expected one incident") };
-    assert_eq!(event.headline, r#"shop\'s \"orders\" in \\archive\norders"#);
+    assert_eq!(event.headline, r#"shop\'s \"?\" in \\archive\norders"#);
     let expected = serde_json::to_value(event).unwrap();
     let routes = [NotificationRoute {
         name: "ops".into(),
@@ -827,6 +827,7 @@ async fn retry_after_restart_delivers_the_exact_evaluated_text() {
         serde_json::from_slice::<serde_json::Value>(calls[index].body.as_ref().unwrap().expose_secret()).unwrap()
     };
     assert_eq!(payload(0)["headline"], payload(1)["headline"]);
+    assert_eq!(payload(1)["headline"], event.headline);
     assert_eq!(payload(0), expected);
     assert!(calls[0].body.as_ref().unwrap().expose_secret() == calls[1].body.as_ref().unwrap().expose_secret());
 }
