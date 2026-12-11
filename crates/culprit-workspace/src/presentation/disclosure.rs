@@ -1237,6 +1237,110 @@ mod tests {
     use crate::redaction_ingress::RedactionIngress;
 
     #[test]
+    fn disclosure_bounds_timestamps_counts_and_closed_progress_text() {
+        let roster = culprit_portable_roster::builtin_roster();
+        let grammar = roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar();
+        let policy = SqlDisclosure::redacted(grammar);
+        let masker = IdentityMasker::unstamped();
+        let kept_at = "2026-10-11T12:00:00Z";
+        let rows_basis = "Rows each operator has produced against the optimizer's estimate, weighted by cost";
+
+        let mut progress =
+            culprit_core::QueryProgress::unobserved("42", culprit_core::engine_ids::MSSQL, "not-a-time".into());
+        progress.page_server_reads = Some("1".repeat(21));
+        progress.state = Some("CANARY_STATE".into());
+        progress.wait = Some("CANARY_WAIT".into());
+        progress.phase = Some("CANARY_PHASE".into());
+        progress.percent_basis = Some("CANARY_BASIS".into());
+        progress.phase_percent_basis = Some("CANARY_PHASE_BASIS".into());
+        query_progress(&mut progress, policy, &masker, &roster).unwrap();
+        assert_eq!(progress.taken_at, "…", "an unparseable progress time is withheld");
+        assert_eq!(progress.page_server_reads.as_deref(), Some(culprit_model::REDACTED_PLACEHOLDER));
+        assert_eq!(progress.state.as_deref(), Some(culprit_model::REDACTED_PLACEHOLDER));
+        assert_eq!(progress.wait.as_deref(), Some(culprit_model::REDACTED_PLACEHOLDER));
+        assert_eq!(progress.phase.as_deref(), Some(culprit_model::REDACTED_PLACEHOLDER));
+        assert_eq!(progress.percent_basis.as_deref(), Some(culprit_model::REDACTED_PLACEHOLDER));
+        assert_eq!(progress.phase_percent_basis.as_deref(), Some(culprit_model::REDACTED_PLACEHOLDER));
+
+        let mut kept = culprit_core::QueryProgress::unobserved("42", culprit_core::engine_ids::MSSQL, kept_at.into());
+        kept.page_server_reads = Some("9007199254740993".into());
+        kept.state = Some("active".into());
+        kept.percent_basis = Some(rows_basis.into());
+        query_progress(&mut kept, policy, &masker, &roster).unwrap();
+        assert_eq!(kept.taken_at, kept_at);
+        assert_eq!(kept.page_server_reads.as_deref(), Some("9007199254740993"));
+        assert_eq!(kept.state.as_deref(), Some("active"));
+        assert_eq!(kept.percent_basis.as_deref(), Some(rows_basis));
+
+        let mut event = culprit_core::ChangeEvent::new(
+            culprit_core::EventKind::Restart,
+            culprit_core::EventSource::Database,
+            "subject",
+            kept_at,
+            culprit_core::message!("engine.history.restarted"),
+        );
+        event.at = "not-a-time".into();
+        event.after = Some("also-not".into());
+        event.until = Some(kept_at.into());
+        let mut changes = culprit_core::Changes {
+            connection: "shop".into(),
+            engine: culprit_core::engine_ids::MSSQL,
+            source: culprit_core::TimelineSource::IntervalHistory,
+            population: None,
+            baseline: culprit_core::Period { start: "not-a-time".into(), end: kept_at.into() },
+            recent: culprit_core::Period {
+                start: kept_at.into(),
+                end: "2026-10-11T14:00:00Z".into(),
+            },
+            baseline_total: culprit_core::PeriodStats::measured(1.0, 1.0),
+            recent_total: culprit_core::PeriodStats::measured(1.0, 1.0),
+            baseline_coverage: 1.0,
+            min_executions: 1.0,
+            threshold: 1.5,
+            summary: String::new(),
+            queries: vec![culprit_core::QueryChange {
+                query_id: "q".into(),
+                text: "SELECT 1".into(),
+                object_name: None,
+                status: culprit_core::ChangeStatus::Unchanged,
+                baseline: None,
+                recent: None,
+                ratio: None,
+                impact_ms: 0.0,
+                recent_share: 0.0,
+                plan_switch: Some(culprit_core::PlanSwitch {
+                    at: Some("not-a-time".into()),
+                    ..Default::default()
+                }),
+                same_plan: false,
+                headline: String::new(),
+                reason: None,
+                context: Vec::new(),
+            }],
+            unchanged: 0,
+            notes: Vec::new(),
+            periods_from_scans: None,
+            events: vec![event],
+        };
+        super::changes(&mut changes, policy, &masker, &roster).unwrap();
+        assert_eq!(changes.baseline.start, "…");
+        assert_eq!(changes.baseline.end, kept_at);
+        assert_eq!(changes.recent.start, kept_at);
+        assert_eq!(changes.queries[0].plan_switch.as_ref().unwrap().at.as_deref(), Some("…"));
+        assert_eq!(changes.events[0].at, "…");
+        assert_eq!(changes.events[0].after.as_deref(), Some("…"));
+        assert_eq!(changes.events[0].until.as_deref(), Some(kept_at));
+
+        let mut advice = culprit_core::IndexAdvice {
+            engine: Some(culprit_core::engine_ids::MSSQL),
+            taken_at: "not-a-time".into(),
+            ..Default::default()
+        };
+        index_advice(&mut advice, policy, &masker, None, &roster).unwrap();
+        assert_eq!(advice.taken_at, "…");
+    }
+
+    #[test]
     fn index_note_with_unparseable_masked_finding_id_becomes_none() {
         let mut report: Report = serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
