@@ -29,8 +29,14 @@ impl Host {
             std::process::id(),
             NEXT.fetch_add(1, Ordering::SeqCst)
         ));
-        let workspace =
-            Arc::new(Workspace::open_in(&directory, std::sync::Arc::new(culprit_portable_roster::builtin_roster())));
+        let workspace = Arc::new(
+            Workspace::create_in(
+                &directory,
+                std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+                std::sync::Arc::new(culprit_workspace::secrets::Memory::default()),
+            )
+            .unwrap(),
+        );
         let auth = if engine == culprit_core::engine_ids::SQLITE { AuthKind::NONE } else { AuthKind::PASSWORD };
         workspace
             .add_connection(NewConnection {
@@ -451,8 +457,7 @@ async fn analyze_capture_on_stats_redacts_blocking_sql_and_identities_and_refuse
     let admitted = host.server.ws.agent_read("local-evidence").unwrap();
     let saved = admitted.local_capture_route();
     let route = CaptureRoute { id: saved.id, generation: saved.generation };
-    let blocking_fixture =
-        LocalCaptureFixture::with_shutdown_on(source, rows, SourceShutdown::Quiescent, route).await;
+    let blocking_fixture = LocalCaptureFixture::with_shutdown_on(source, rows, SourceShutdown::Quiescent, route).await;
     drop(admitted);
     host.server = host.server.clone().with_local_captures(Arc::new(
         OutboxCaptureReader::delivery(
@@ -609,8 +614,7 @@ async fn analyze_capture_checks_grant_before_lookup_requires_token_on_stats_and_
     let saved = admitted.local_capture_route();
     let route = CaptureRoute { id: saved.id, generation: saved.generation };
     let masker = admitted.identity_masker();
-    let blocking_fixture =
-        LocalCaptureFixture::with_shutdown_on(source, rows, SourceShutdown::Quiescent, route).await;
+    let blocking_fixture = LocalCaptureFixture::with_shutdown_on(source, rows, SourceShutdown::Quiescent, route).await;
     drop(admitted);
     let counting_reader = Arc::new(CountingOutboxReader {
         inner: OutboxCaptureReader::delivery(
@@ -672,7 +676,12 @@ async fn analyze_capture_checks_grant_before_lookup_requires_token_on_stats_and_
     );
 
     let token_reply = call_blocking(&valid_token).await;
-    assert_ne!(token_reply.is_error, Some(true), "keyed observation token must succeed on Stats: {}", body(&token_reply));
+    assert_ne!(
+        token_reply.is_error,
+        Some(true),
+        "keyed observation token must succeed on Stats: {}",
+        body(&token_reply)
+    );
     assert_eq!(counting_reader.analyze_calls.load(Ordering::SeqCst), 1);
     let payload = body(&token_reply);
     for field in ["title", "summary", "investigation", "verify"] {
@@ -691,10 +700,7 @@ async fn analyze_capture_checks_grant_before_lookup_requires_token_on_stats_and_
         assert!(text.is_empty() || text == "…", "metadata_queue.limitations not masked: {text:?}");
     }
     let explanations = mq["explanations"].as_array().expect("metadata_queue.explanations array");
-    assert!(
-        !explanations.is_empty(),
-        "MetadataQueueCase::Observed must populate metadata_queue.explanations: {mq}"
-    );
+    assert!(!explanations.is_empty(), "MetadataQueueCase::Observed must populate metadata_queue.explanations: {mq}");
     for exp in explanations {
         for field in ["victim_summary", "mechanism", "investigation", "verify"] {
             let text = exp[field].as_str().unwrap_or_default();
@@ -850,8 +856,8 @@ async fn analyze_capture_enforces_roster_admission_and_captured_engine_equality(
             Box::pin(async { Err(DeliveryProblem::Integrity.error()) })
         }
     }
-    let server_pg = CulpritMcp::new(ws_pg, crate::Options::default())
-        .with_local_captures(Arc::new(CountingReader(calls.clone())));
+    let server_pg =
+        CulpritMcp::new(ws_pg, crate::Options::default()).with_local_captures(Arc::new(CountingReader(calls.clone())));
     let args = json!({
         "connection": "mssql-conn",
         "observation_id": "a".repeat(32),
@@ -865,7 +871,11 @@ async fn analyze_capture_enforces_roster_admission_and_captured_engine_equality(
         "analyze_capture must refuse connection whose engine is excluded from roster: {}",
         body(&reply)
     );
-    assert_eq!(calls.load(Ordering::SeqCst), 0, "reader must not be invoked when saved connection engine is unadmitted");
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        0,
+        "reader must not be invoked when saved connection engine is unadmitted"
+    );
 
     // 2. Saved connection is POSTGRES (full roster), custom LocalCaptureReader returns an MSSQL
     // capture -> analyze_capture must refuse engine mismatch.
@@ -902,15 +912,11 @@ async fn analyze_capture_enforces_roster_admission_and_captured_engine_equality(
         }
     }
 
-    let mut host = Host::with_saved_connection(
-        culprit_core::engine_ids::POSTGRES,
-        "postgres://reader@localhost:5432/fixture",
-    );
+    let mut host =
+        Host::with_saved_connection(culprit_core::engine_ids::POSTGRES, "postgres://reader@localhost:5432/fixture");
     host.server.ws.set_agent_access("local-evidence", AgentAccess::Query).unwrap();
-    host.server = host
-        .server
-        .clone()
-        .with_local_captures(Arc::new(ForeignEngineReader(Mutex::new(Some(mssql_analysis)))));
+    host.server =
+        host.server.clone().with_local_captures(Arc::new(ForeignEngineReader(Mutex::new(Some(mssql_analysis)))));
     let args = json!({
         "connection": "local-evidence",
         "observation_id": fixture.manifest.capture.observation_id,

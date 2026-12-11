@@ -35,7 +35,8 @@ async fn selected_local_history_uses_canonical_values_and_preserves_all_three_cl
             .ws
             .identity_masker()
             .mask(culprit_model::SensitiveKind::ObservationId, &fixture.manifest.capture.observation_id);
-        let args = json!({"connection":"local-evidence","observation_id":token,"analysis":"managed_instance_resources"});
+        let args =
+            json!({"connection":"local-evidence","observation_id":token,"analysis":"managed_instance_resources"});
         let result = host.server.handle("fixture", "analyze_capture", args.as_object().unwrap().clone()).await;
         assert_ne!(result.is_error, Some(true), "{case:?}");
         let value = body(&result);
