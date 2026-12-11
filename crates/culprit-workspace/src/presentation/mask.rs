@@ -231,8 +231,8 @@ pub fn mask_finding_id_str(
     }
 }
 
-/// Resolve either a raw finding ID (when `allows_original`) or a workspace-keyed tokenized finding ID
-/// against `finding` in constant time. Under `!allows_original`, raw identity-bearing IDs are refused.
+/// Resolve either a raw finding ID (when `allows_original`), the id publication actually prints, or a
+/// workspace-keyed token. Under `!allows_original`, a raw identity-bearing ID is refused.
 pub fn matches_finding_id(
     finding: &Finding,
     requested: &str,
@@ -247,7 +247,13 @@ pub fn matches_finding_id(
     } else if !embeds_identity {
         return finding.id == requested;
     }
-    if !masker.is_keyed() || !embeds_identity {
+    if !masker.is_keyed() {
+        if !allows_original && embeds_identity {
+            return requested == mask_finding_id_for_redaction(finding, masker);
+        }
+        return false;
+    }
+    if !embeds_identity {
         return false;
     }
     let Some((orig_check, orig_suffix)) = finding.id.as_str().split_once(':') else {
@@ -587,10 +593,8 @@ mod tests {
         let mut bad_dates = LocalizedText::new(culprit_model::message!(
             "model.scans.over_when",
             span = culprit_model::message!("model.span.hours", n = 24.0, count = MessageValue::Count(24.0)),
-            when = MessageValue::DateSpan {
-                from: "secret-date-from-canary".into(),
-                to: "secret-date-to-canary".into(),
-            }
+            when =
+                MessageValue::DateSpan { from: "secret-date-from-canary".into(), to: "secret-date-to-canary".into() }
         ));
         mask_localized_text(&mut bad_dates, policy, &masker);
         assert!(!bad_dates.text().contains("secret-date-from-canary"), "invalid DateSpan leaked: {}", bad_dates.text());
@@ -682,10 +686,9 @@ mod tests {
             "documented NO_INDEX code was erased on redaction: {}",
             forced_known.text()
         );
-        let unknown_val = culprit_mssql::workload_advice::FailureReason::classify(
-            "secret driver error for alice@corp.invalid",
-        )
-        .to_message_value();
+        let unknown_val =
+            culprit_mssql::workload_advice::FailureReason::classify("secret driver error for alice@corp.invalid")
+                .to_message_value();
         let mut forced_unknown = LocalizedText::new(culprit_model::message!(
             "check.tuning_advice.forcing_fails.title",
             statement = "SELECT * FROM orders",
@@ -774,15 +777,17 @@ mod tests {
         for key in english.keys() {
             let template = english.message(key).expect("english key has template");
             let arg_kinds = culprit_model::i18n::argument_kinds(template).expect("english template parses");
-            let arguments: BTreeMap<String, MessageValue> = arg_kinds
-                .keys()
-                .map(|name| (name.clone(), MessageValue::Text(CANARY.to_owned())))
-                .collect();
+            let arguments: BTreeMap<String, MessageValue> =
+                arg_kinds.keys().map(|name| (name.clone(), MessageValue::Text(CANARY.to_owned()))).collect();
             let mut text = LocalizedText::new(Message::Catalog { key: key.to_owned(), arguments });
             mask_localized_text(&mut text, policy, &masker);
             let wire = serde_json::to_string(&text).unwrap();
             assert!(!wire.contains(CANARY), "mask_localized_text leaked canary in wire for {key}: {wire}");
-            assert!(!text.text().contains(CANARY), "mask_localized_text leaked canary in text for {key}: {}", text.text());
+            assert!(
+                !text.text().contains(CANARY),
+                "mask_localized_text leaked canary in text for {key}: {}",
+                text.text()
+            );
         }
 
         // Exact measurements and timestamps enforce tight digit bounds, strict separator grammar, and calendar/clock validation.
@@ -791,19 +796,7 @@ mod tests {
         }
         assert!(is_exact_measurement(&"9".repeat(39)));
         assert!(!is_exact_measurement(&"9".repeat(40)));
-        for invalid in [
-            "1.",
-            "-1.",
-            ".5",
-            "-.5",
-            "1,,2",
-            "1,",
-            ",1",
-            "1.2,3",
-            "1._2",
-            "1.2_",
-            "1,_ \u{a0}\u{202f},_",
-        ] {
+        for invalid in ["1.", "-1.", ".5", "-.5", "1,,2", "1,", ",1", "1.2,3", "1._2", "1.2_", "1,_ \u{a0}\u{202f},_"] {
             assert!(!is_exact_measurement(invalid), "malformed measurement `{invalid}` was accepted");
         }
         assert!(!is_exact_measurement(&format!("1{}", ",".repeat(50))));

@@ -100,6 +100,12 @@ impl<'a> ReportSelection<'a> {
         self.0.findings.iter().position(|finding| finding.id == id)
     }
 
+    /// Select the finding whose published id is `id`. Publication is always redacted, so a raw database id does not match.
+    pub fn finding_index_as_published(&self, id: &str) -> Option<usize> {
+        let masker = crate::presentation::mask::IdentityMasker::from_snapshot(&self.0.snapshot);
+        self.finding_index_with_masker(id, false, &masker)
+    }
+
     pub fn finding_index_with_masker(
         &self,
         id: &str,

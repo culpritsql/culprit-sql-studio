@@ -74,7 +74,7 @@ pub(super) fn show(
     out: &Out,
 ) -> Result<u8> {
     let select = |report: culprit_workspace::ReportSelection<'_>| {
-        report.finding_index(&finding).ok_or_else(|| {
+        report.finding_index_as_published(&finding).ok_or_else(|| {
             Error::not_found(t!("engine.share.no_finding", id = &finding, name = &connection))
                 .with_hint(t!("cli.list_findings", connection = &connection))
         })
