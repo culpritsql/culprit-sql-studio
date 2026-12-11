@@ -1082,6 +1082,29 @@ mod tests {
     }
 
     #[test]
+    fn mcp_query_progress_follows_the_shared_page_server_read_rule() {
+        let mut observed = culprit_core::QueryProgress::unobserved(
+            "42",
+            culprit_core::engine_ids::MSSQL,
+            "2020-01-01T12:00:00Z".into(),
+        );
+        observed.page_server_reads = Some("12 pages".into());
+        let roster = culprit_portable_roster::builtin_roster();
+        let grammar = roster.require(&observed.engine).unwrap().grammar();
+        let masker = IdentityMasker::unstamped();
+        let policy = SqlDisclosure::redacted(grammar);
+        let value = progress_at_publication(&observed, None, policy, &masker);
+        let mut disclosed = observed.clone();
+        culprit_workspace::presentation::disclosure::query_progress(&mut disclosed, policy, &masker, &roster).unwrap();
+        assert_eq!(
+            value["page_server_reads"],
+            json!(disclosed.page_server_reads),
+            "MCP query_progress must publish the shared disclosure count, not a second copy of the rule"
+        );
+        assert_ne!(value["page_server_reads"], "12 pages");
+    }
+
+    #[test]
     fn progress_masks_the_statement_for_stats_without_changing_the_observation() {
         let roster = culprit_portable_roster::builtin_roster();
         let engine = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
