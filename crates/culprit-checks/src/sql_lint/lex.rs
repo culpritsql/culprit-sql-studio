@@ -56,8 +56,14 @@ pub fn try_contains_identifier(
             continue;
         }
         let before = lower_sql[..at].chars().last();
-        let after = lower_sql[at + lower_ident.len()..].chars().next();
+        let rest = &lower_sql[at + lower_ident.len()..];
+        let after = rest.chars().next();
         if !is_word(before) && !is_word(after) {
+            // `db.schema.table` uses the name as a qualifier. A dropped column is the name itself.
+            let qualifier = rest.trim_start();
+            if qualifier.starts_with('.') || qualifier.starts_with("].[") {
+                continue;
+            }
             return Ok(true);
         }
     }
