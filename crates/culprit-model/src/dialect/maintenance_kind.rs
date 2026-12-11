@@ -55,7 +55,7 @@ impl MaintenanceKind {
 
 /// Typed maintenance classification derived once at ingress from the original statement text
 /// before S5 cuts maintenance statements. Carries only a closed enum, never SQL text or relation names.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(tag = "state", rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
 #[engine_owners(api = crate, generic_id)]
@@ -64,6 +64,27 @@ pub enum StatementMaintenance {
     OtherStatement,
     InvalidStatement,
     StatementTooLarge,
+}
+
+impl<'de> Deserialize<'de> for StatementMaintenance {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        // Unit variants of an internally tagged enum ignore unknown fields. Struct variants do not,
+        // so the wire shape uses those and maps back onto the unit variants (R50a-M2).
+        #[derive(Deserialize)]
+        #[serde(tag = "state", rename_all = "kebab-case", deny_unknown_fields)]
+        enum Wire {
+            Maintenance { kind: MaintenanceKind },
+            OtherStatement {},
+            InvalidStatement {},
+            StatementTooLarge {},
+        }
+        Ok(match Wire::deserialize(deserializer)? {
+            Wire::Maintenance { kind } => Self::Maintenance { kind },
+            Wire::OtherStatement {} => Self::OtherStatement,
+            Wire::InvalidStatement {} => Self::InvalidStatement,
+            Wire::StatementTooLarge {} => Self::StatementTooLarge,
+        })
+    }
 }
 
 impl StatementMaintenance {
