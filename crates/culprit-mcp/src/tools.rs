@@ -1338,6 +1338,10 @@ impl CulpritMcp {
                 if let Some(probe) = &self.saved_report_probe {
                     probe();
                 }
+                // A grant change fences the captured route. Publish against the row that exists now, and recompute
+                // when that row's disclosure level differs from the one the first lint used.
+                let current = self.ws.agent_connection_snapshot().map_err(|_| self.store_unavailable())?;
+                let source = self.start_agent_read(&current, &a.connection)?;
                 let publication_policy = self.publication_sql(&source, &a.connection)?;
                 let findings = if initial_policy.allows_original() != publication_policy.allows_original() {
                     lint_for(publication_policy)
