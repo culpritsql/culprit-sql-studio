@@ -322,12 +322,16 @@ fn mask_message(message: &mut Message, policy: SqlDisclosure, masker: &IdentityM
 }
 
 /// Mask a [`LocalizedText`] per disclosure level: catalog-built text keeps its catalog key with arguments masked by kind;
-/// uncataloged free text is withheld (`"…"` when non-empty).
+/// uncataloged free text is the opaque cut (`"…"` when non-empty), not a value replaced inside kept structure.
 pub fn mask_localized_text(text: &mut LocalizedText, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
     if policy.allows_original() {
         return;
     }
-    text.redact(|message| mask_message(message, policy, masker));
+    if text.source().is_some() {
+        text.redact(|message| mask_message(message, policy, masker));
+    } else {
+        *text = LocalizedText::raw(policy.opaque(text.text()).to_owned());
+    }
 }
 
 pub fn mask_section_cell(key: &str, cell: &mut SectionCell, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
@@ -949,7 +953,9 @@ mod tests {
         let db = make("replication-slot:billing_slot", SubjectKind::Database, "billing_slot");
         let query = make("heavy-query:q_1", SubjectKind::Query, "q_1");
         let setting = make("config:work_mem", SubjectKind::Setting, "work_mem");
-        let colonless = make("opaque-colonless-id", SubjectKind::Database, "billing_slot");
+        // A saved finding id is always `<check>:<subject>`. A colon-less string never becomes a Finding;
+        // the string door is what refuses it.
+        assert_eq!(mask_finding_id_str("opaque-colonless-id", policy, &masker, None), REDACTED_PLACEHOLDER);
 
         assert_eq!(
             mask_finding_id_for_redaction(&table, &masker),
@@ -965,6 +971,5 @@ mod tests {
         );
         assert_eq!(mask_finding_id_for_redaction(&query, &masker), "heavy-query:q_1");
         assert_eq!(mask_finding_id_for_redaction(&setting, &masker), "config:work_mem");
-        assert_eq!(mask_finding_id_for_redaction(&colonless, &masker), "[unknown]");
     }
 }

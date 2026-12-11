@@ -661,8 +661,9 @@ fn verification_markdown_withholds_unredacted_fields_by_default_and_rebuilds_sum
         assert!(redacted_md.contains("🆕 New: …"), "{redacted_md}");
 
         let raw_md = verification_markdown(&v, &ExportOptions { redact: false, ..Default::default() });
-        assert!(raw_md.contains("CANARY_FIXED_TITLE"), "{raw_md}");
-        assert!(raw_md.contains("CANARY_STILL_NOTE"), "{raw_md}");
-        assert!(raw_md.contains("CANARY_NEW_TITLE"), "{raw_md}");
+        // Unredacted export still escapes Markdown. The title is present; emphasis characters are not left live.
+        assert!(raw_md.contains(r"CANARY\_FIXED\_TITLE"), "{raw_md}");
+        assert!(raw_md.contains(r"CANARY\_STILL\_NOTE"), "{raw_md}");
+        assert!(raw_md.contains(r"CANARY\_NEW\_TITLE"), "{raw_md}");
     });
 }
