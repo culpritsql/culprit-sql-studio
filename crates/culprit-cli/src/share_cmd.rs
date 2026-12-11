@@ -69,6 +69,14 @@ pub fn digest(ws: &Workspace, args: DigestArgs, out: &Out) -> Result<u8> {
     Ok(0)
 }
 
+/// JSON and SARIF body for `culprit verify`. `--no-redact` keeps the verification; the default redacts it.
+pub(crate) fn verification_json_body(
+    source: &culprit_core::Verification,
+    args: &VerifyArgs,
+) -> culprit_core::Verification {
+    if args.no_redact { source.clone() } else { crate::output::disclosure::verification(source) }
+}
+
 /// Re-scan and report each finding as fixed, still present or can't tell, plus new findings.
 /// Return the findings exit code if a finding you asked about is still present.
 pub async fn verify(ws: &Workspace, args: VerifyArgs, out: &Out) -> Result<u8> {
@@ -79,14 +87,8 @@ pub async fn verify(ws: &Workspace, args: VerifyArgs, out: &Out) -> Result<u8> {
     let options = ExportOptions { redact: !args.no_redact, notes: Vec::new() };
     match out.format() {
         Format::Json | Format::Sarif => {
-            let published;
-            let body = if options.redact {
-                published = crate::output::disclosure::verification(&v);
-                &published
-            } else {
-                &v
-            };
-            out.value(&serde_json::to_value(body).map_err(|e| Error::internal(e.to_string()))?)
+            let published = verification_json_body(&v, &args);
+            out.value(&serde_json::to_value(&published).map_err(|e| Error::internal(e.to_string()))?)
         }
         Format::Md => print!("{}", export::verification_markdown(&v, &options)),
         Format::Text => {
@@ -133,6 +135,51 @@ fn targeted_verify_uses_the_same_findings_exit_as_scan_and_lint() {
     assert_eq!(verification_exit(true, true), 3);
     assert_eq!(verification_exit(true, false), 0);
     assert_eq!(verification_exit(false, true), 0);
+}
+
+#[cfg(test)]
+#[test]
+fn verify_json_redacts_report_and_finding_ids_unless_no_redact() {
+    let source = culprit_core::Verification {
+        connection: "shop".into(),
+        before_report_id: Some("canary-before-report-id".into()),
+        after_report_id: Some("canary-after-report-id".into()),
+        before_taken_at: "CANARY_BAD_BEFORE_TIME".into(),
+        after_taken_at: "2026-10-11T14:00:00Z".into(),
+        summary: "POISONED_VERIFY_SUMMARY_CANARY".into(),
+        findings: vec![culprit_core::VerifiedFinding {
+            id: "missing-index:canary_db.shop.orders(secret_col)".into(),
+            title: "CANARY_FIXED_TITLE".into(),
+            status: culprit_core::VerifyStatus::Fixed,
+            before: Some("CANARY_BEFORE_IMPACT".into()),
+            after: None,
+            note: None,
+        }],
+        new_findings: Vec::new(),
+    };
+    let disclosed = crate::output::disclosure::verification(&source);
+    assert_eq!(disclosed.before_report_id.as_deref(), Some(culprit_model::REDACTED_PLACEHOLDER));
+    assert_eq!(disclosed.after_report_id.as_deref(), Some(culprit_model::REDACTED_PLACEHOLDER));
+    assert_eq!(disclosed.findings[0].id, "[unknown]");
+    assert_eq!(disclosed.before_taken_at, "…");
+    assert_eq!(disclosed.after_taken_at, "2026-10-11T14:00:00Z");
+    let redacted_args = VerifyArgs { connection: "shop".into(), ids: Vec::new(), no_redact: false };
+    let published = verification_json_body(&source, &redacted_args);
+    let json = serde_json::to_string(&published).unwrap();
+    assert!(!json.contains("canary-before-report-id"), "{json}");
+    assert!(!json.contains("canary-after-report-id"), "{json}");
+    assert!(!json.contains("CANARY_FIXED_TITLE"), "{json}");
+    assert!(!json.contains("CANARY_BAD_BEFORE_TIME"), "{json}");
+    assert_eq!(published.findings[0].id, "[unknown]");
+
+    let granted = VerifyArgs { connection: "shop".into(), ids: Vec::new(), no_redact: true };
+    let raw = verification_json_body(&source, &granted);
+    assert_eq!(raw.before_report_id.as_deref(), Some("canary-before-report-id"));
+    assert_eq!(raw.after_report_id.as_deref(), Some("canary-after-report-id"));
+    assert_eq!(raw.findings[0].id, "missing-index:canary_db.shop.orders(secret_col)");
+    assert_eq!(raw.findings[0].title, "CANARY_FIXED_TITLE");
+    assert_eq!(raw.summary, "POISONED_VERIFY_SUMMARY_CANARY");
+    assert_eq!(raw.before_taken_at, "CANARY_BAD_BEFORE_TIME");
 }
 
 /// A finding or the whole latest scan as Markdown (for a PR) or one self-contained HTML page.

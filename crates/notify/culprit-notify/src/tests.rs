@@ -148,19 +148,73 @@ fn sample_incident(revision: &str, lifecycle: &str, first_obs: &str, obs_until: 
 #[test]
 fn incident_sql_is_withheld_without_an_admitted_owner() {
     let at = "2026-11-25T12:00:00Z";
-    let batch = AlertBatchInput {
+    let roster =
+        Arc::new(culprit_portable_roster::builtin_subset(&[culprit_model::EngineId::from_static("postgres")]).unwrap());
+    let evaluator = AlertEvaluator::new_in(AlertEvaluationPolicy::default(), Arc::clone(&roster)).unwrap();
+    let mut state = DeduplicationState::default();
+    let availability = evaluator
+        .evaluate(
+            &AlertBatchInput {
+                evaluated_at: at.into(),
+                availability: vec![sample_availability(at)],
+                ..Default::default()
+            },
+            &mut state,
+        )
+        .unwrap();
+    assert_eq!(availability.len(), 1);
+    let kept = state.clone();
+    let refuse = |batch: AlertBatchInput| {
+        let mut next = kept.clone();
+        let error =
+            evaluator.evaluate(&batch, &mut next).expect_err("a missing or unadmitted alert engine refuses the batch");
+        assert_eq!(error.code, ErrorCode::InvalidInput);
+        assert_eq!(next, kept);
+    };
+    refuse(AlertBatchInput {
         evaluated_at: at.into(),
         incidents: vec![sample_incident("1", "active", at, at)],
+        availability: vec![sample_availability(at)],
         ..Default::default()
-    };
-    let roster = std::sync::Arc::new(
-        culprit_portable_roster::builtin_subset(&[culprit_model::EngineId::from_static("postgres")]).unwrap(),
-    );
-    let evaluator = AlertEvaluator::new_in(AlertEvaluationPolicy::default(), roster).unwrap();
-    let events = evaluator.evaluate(&batch, &mut DeduplicationState::default()).unwrap();
-    assert_eq!(events.len(), 1);
-    assert_eq!(events[0].transition, AlertTransition::Triggered);
-    assert!(events[0].culprit_query.is_none());
+    });
+    let mut missing_incident = sample_incident("1", "active", at, at);
+    missing_incident.engine = None;
+    refuse(AlertBatchInput { evaluated_at: at.into(), incidents: vec![missing_incident], ..Default::default() });
+    refuse(AlertBatchInput {
+        evaluated_at: at.into(),
+        findings: vec![sample_finding("index", at)],
+        ..Default::default()
+    });
+    let mut missing_finding = sample_finding("index", at);
+    missing_finding.engine = None;
+    refuse(AlertBatchInput { evaluated_at: at.into(), findings: vec![missing_finding], ..Default::default() });
+    refuse(AlertBatchInput { evaluated_at: at.into(), regressions: vec![sample_regression(at)], ..Default::default() });
+    let mut missing_regression = sample_regression(at);
+    missing_regression.engine = None;
+    refuse(AlertBatchInput { evaluated_at: at.into(), regressions: vec![missing_regression], ..Default::default() });
+
+    let incident = sample_incident("1", "active", at, at);
+    let withheld = RedactedAlertEvent {
+        dedup_key: incident.dedup_key(),
+        category: AlertCategory::Incident,
+        transition: AlertTransition::Triggered,
+        severity: AlertSeverity::Critical,
+        engine: incident.engine.clone(),
+        resource_alias: incident.connection_alias.clone(),
+        database_name: incident.database_name.clone(),
+        environment: incident.environment.clone(),
+        headline: incident.title.clone(),
+        summary: incident.victim_summary.clone(),
+        culprit_query: incident.culprit_query.clone(),
+        victim_summary: Some(incident.victim_summary.clone()),
+        developer_action: Some(incident.developer_action.clone()),
+        verification: Some(incident.verification.clone()),
+        proximity_marks: Vec::new(),
+        observed_at: incident.observed_until.clone(),
+        deep_link: None,
+    }
+    .sanitized_in(&roster);
+    assert!(withheld.culprit_query.is_none());
 }
 
 #[test]

@@ -40,6 +40,54 @@ fn mask_opt_string(value: &mut Option<String>, policy: SqlDisclosure) {
     }
 }
 
+fn withhold_invalid_instant(value: &mut String) {
+    if !value.is_empty() && culprit_model::parse_utc_instant(value).is_err() {
+        *value = "…".to_owned();
+    }
+}
+
+fn withhold_invalid_instant_opt(value: &mut Option<String>) {
+    if let Some(text) = value {
+        withhold_invalid_instant(text);
+    }
+}
+
+fn bound_page_server_reads(reads: &mut String) {
+    if culprit_model::Counter::from_native_decimal(reads).is_none() {
+        *reads = culprit_model::REDACTED_PLACEHOLDER.to_owned();
+    }
+}
+
+fn closed_progress_text(text: &str) -> bool {
+    const SESSION: &[&str] = &[
+        "active",
+        "idle",
+        "idle in transaction",
+        "idle in transaction (aborted)",
+        "fastpath function call",
+        "disabled",
+        "running",
+        "suspended",
+        "runnable",
+        "sleeping",
+        "background",
+        "dormant",
+        "pending",
+        "rollback",
+    ];
+    const ROWS_BASIS: &str = "Rows each operator has produced against the optimizer's estimate, weighted by cost";
+    text == ROWS_BASIS || SESSION.iter().any(|known| text.eq_ignore_ascii_case(known))
+}
+
+fn admit_closed_progress_text(value: &mut Option<String>) {
+    if let Some(text) = value
+        && !text.is_empty()
+        && !closed_progress_text(text)
+    {
+        *text = culprit_model::REDACTED_PLACEHOLDER.to_owned();
+    }
+}
+
 fn mask_strings(values: &mut [String], policy: SqlDisclosure) {
     for text in values {
         mask_string(text, policy);
@@ -882,16 +930,21 @@ pub fn index_advice(
     known_findings: Option<&BTreeMap<String, String>>,
     roster: &culprit_core::Roster,
 ) -> Result<()> {
+    let engine = advice
+        .engine
+        .as_ref()
+        .ok_or_else(|| culprit_core::telemetry::DeliveryProblem::InvalidContract.error())?;
+    let owner = roster.require(engine)?;
+    let policy = policy.for_owner(&owner.id(), owner.grammar());
     if policy.allows_original() {
         return Ok(());
     }
-    let grammar = advice.engine.as_ref().map(|engine| roster.require(engine).map(|e| e.grammar())).transpose()?;
+    let grammar = owner.grammar();
+    let culprit_core::IndexAdvice { connection: _, engine: _, taken_at, counters, candidates, cleanups, tables, notes } =
+        advice;
+    withhold_invalid_instant(taken_at);
     let sanitize_ident = |raw: &mut String| {
-        if let Some(grammar) = grammar {
-            *raw = sanitize_relation_identifier(raw, grammar, 1, 1);
-        } else {
-            *raw = masker.mask(SensitiveKind::NativeIdentity, raw);
-        }
+        *raw = sanitize_relation_identifier(raw, grammar, 1, 1);
     };
     let sanitize_opt_ident = |raw: &mut Option<String>| {
         if let Some(value) = raw {
@@ -899,71 +952,126 @@ pub fn index_advice(
         }
     };
 
-    mask_string(&mut advice.counters, policy);
-    for candidate in &mut advice.candidates {
-        sanitize_ident(&mut candidate.schema);
-        sanitize_ident(&mut candidate.table);
-        for key in &mut candidate.keys {
+    mask_string(counters, policy);
+    for candidate in candidates {
+        let culprit_core::IndexCandidate {
+            schema,
+            table,
+            keys,
+            include,
+            source: _,
+            reason,
+            sql,
+            filter,
+            widens,
+            queries,
+            requests,
+            db_time_share: _,
+            lookups: _,
+            estimated_improvement: _,
+            table_rows: _,
+            writes_per_day: _,
+            write_cost,
+            verify,
+            finding_id,
+        } = candidate;
+        sanitize_ident(schema);
+        sanitize_ident(table);
+        for key in keys {
             sanitize_ident(key);
         }
-        for col in &mut candidate.include {
+        for col in include {
             sanitize_ident(col);
         }
-        sanitize_opt_ident(&mut candidate.widens);
-        mask_string(&mut candidate.reason, policy);
-        candidate.sql = candidate.sql.as_deref().map(|sql| policy.sql(sql).into_owned());
-        candidate.filter = candidate.filter.as_deref().map(|sql| policy.sql(sql).into_owned());
-        mask_opt_string(&mut candidate.write_cost, policy);
-        for query in &mut candidate.queries {
-            query.text = policy.sql(&query.text).into_owned();
+        sanitize_opt_ident(widens);
+        mask_string(reason, policy);
+        *sql = sql.as_deref().map(|text| policy.sql(text).into_owned());
+        *filter = filter.as_deref().map(|text| policy.sql(text).into_owned());
+        mask_opt_string(write_cost, policy);
+        for query in queries {
+            let culprit_core::AdviceQuery { id: _, text, share: _, runs_per_day: _ } = query;
+            *text = policy.sql(text).into_owned();
         }
-        for req in &mut candidate.requests {
-            for col in &mut req.equality {
+        for request in requests {
+            let culprit_core::MergedRequest { equality, inequality, include, lookups: _, improvement: _ } = request;
+            for col in equality {
                 sanitize_ident(col);
             }
-            for col in &mut req.inequality {
+            for col in inequality {
                 sanitize_ident(col);
             }
-            for col in &mut req.include {
+            for col in include {
                 sanitize_ident(col);
             }
         }
-        mask_strings(&mut candidate.verify, policy);
-        if let Some(finding_id) = &mut candidate.finding_id {
+        mask_strings(verify, policy);
+        if let Some(finding_id) = finding_id {
             *finding_id = mask_finding_id_str(finding_id, policy, masker, known_findings);
         }
     }
-    for cleanup in &mut advice.cleanups {
-        sanitize_ident(&mut cleanup.schema);
-        sanitize_ident(&mut cleanup.table);
-        sanitize_ident(&mut cleanup.index);
-        for key in &mut cleanup.keys {
+    for cleanup in cleanups {
+        let culprit_core::IndexCleanup {
+            kind: _,
+            schema,
+            table,
+            index,
+            keys,
+            other,
+            other_keys,
+            size_bytes: _,
+            reads: _,
+            writes: _,
+            reason,
+            sql,
+            caveats,
+            finding_id,
+        } = cleanup;
+        sanitize_ident(schema);
+        sanitize_ident(table);
+        sanitize_ident(index);
+        for key in keys {
             sanitize_ident(key);
         }
-        sanitize_opt_ident(&mut cleanup.other);
-        for key in &mut cleanup.other_keys {
+        sanitize_opt_ident(other);
+        for key in other_keys {
             sanitize_ident(key);
         }
-        mask_string(&mut cleanup.reason, policy);
-        cleanup.sql = cleanup.sql.as_deref().map(|sql| policy.sql(sql).into_owned());
-        mask_strings(&mut cleanup.caveats, policy);
-        if let Some(finding_id) = &mut cleanup.finding_id {
+        mask_string(reason, policy);
+        *sql = sql.as_deref().map(|text| policy.sql(text).into_owned());
+        mask_strings(caveats, policy);
+        if let Some(finding_id) = finding_id {
             *finding_id = mask_finding_id_str(finding_id, policy, masker, known_findings);
         }
     }
-    for table in &mut advice.tables {
-        sanitize_ident(&mut table.schema);
-        sanitize_ident(&mut table.table);
-        mask_string(&mut table.reason, policy);
-        table.sql = table.sql.as_deref().map(|sql| policy.sql(sql).into_owned());
-        for query in &mut table.queries {
-            query.text = policy.sql(&query.text).into_owned();
+    for table in tables {
+        let culprit_core::TableAdvice {
+            kind: _,
+            schema,
+            table,
+            reason,
+            rows: _,
+            indexes: _,
+            writes_per_day: _,
+            full_scans_per_day: _,
+            rows_scanned_per_day: _,
+            forwarded_per_day: _,
+            sql,
+            queries,
+            finding_id,
+        } = table;
+        sanitize_ident(schema);
+        sanitize_ident(table);
+        mask_string(reason, policy);
+        *sql = sql.as_deref().map(|text| policy.sql(text).into_owned());
+        for query in queries {
+            let culprit_core::AdviceQuery { id: _, text, share: _, runs_per_day: _ } = query;
+            *text = policy.sql(text).into_owned();
         }
-        if let Some(finding_id) = &mut table.finding_id {
+        if let Some(finding_id) = finding_id {
             *finding_id = mask_finding_id_str(finding_id, policy, masker, known_findings);
         }
     }
-    mask_strings(&mut advice.notes, policy);
+    mask_strings(notes, policy);
     Ok(())
 }
 
@@ -1051,6 +1159,40 @@ pub fn redact_verification(
     *summary = culprit_core::verification::summary(findings, new_findings.len());
 }
 
+/// One shared disclosure projection for a timeline event inside [`changes`] and the events tool.
+pub fn change_event(event: &mut culprit_core::ChangeEvent, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
+    let culprit_core::ChangeEvent {
+        id,
+        kind: _,
+        source: _,
+        action: _,
+        at,
+        after,
+        until,
+        title,
+        detail,
+        table,
+        object,
+        minor: _,
+        by,
+        job_execution,
+    } = event;
+    if !policy.allows_original() {
+        withhold_invalid_instant(at);
+        withhold_invalid_instant_opt(after);
+        withhold_invalid_instant_opt(until);
+    }
+    *id = masker.mask_if(policy, SensitiveKind::NativeIdentity, id);
+    mask_localized_text(title, policy, masker);
+    if let Some(detail) = detail {
+        mask_localized_text(detail, policy, masker);
+    }
+    *table = masker.mask_opt(policy, SensitiveKind::NativeIdentity, table.as_deref());
+    *object = masker.mask_opt(policy, SensitiveKind::NativeIdentity, object.as_deref());
+    *by = masker.mask_opt(policy, SensitiveKind::LoginName, by.as_deref());
+    *job_execution = None;
+}
+
 /// One shared disclosure projection for [`culprit_core::Changes`] across CLI JSON and other surfaces.
 pub fn changes(
     changes: &mut culprit_core::Changes,
@@ -1070,8 +1212,8 @@ pub fn changes(
         engine: _,
         source: _,
         population,
-        baseline: _,
-        recent: _,
+        baseline,
+        recent,
         baseline_total: _,
         recent_total: _,
         baseline_coverage: _,
@@ -1085,6 +1227,10 @@ pub fn changes(
         events,
     } = changes;
 
+    withhold_invalid_instant(&mut baseline.start);
+    withhold_invalid_instant(&mut baseline.end);
+    withhold_invalid_instant(&mut recent.start);
+    withhold_invalid_instant(&mut recent.end);
     if let Some(id) = population {
         *id = mask_native_identity(id, SensitiveKind::NativeIdentity, policy, masker);
     }
@@ -1113,11 +1259,11 @@ pub fn changes(
         if let Some(object) = object_name {
             *object = sanitize_relation_identifier(object, grammar, 4, keep_parts);
         }
-        if let Some(culprit_core::changes::PlanSwitch { from: _, to: _, from_label, to_label, at: _, what }) =
-            plan_switch
+        if let Some(culprit_core::changes::PlanSwitch { from: _, to: _, from_label, to_label, at, what }) = plan_switch
         {
             mask_opt_string(from_label, policy);
             mask_opt_string(to_label, policy);
+            withhold_invalid_instant_opt(at);
             mask_opt_string(what, policy);
         }
         mask_string(headline, policy);
@@ -1129,31 +1275,7 @@ pub fn changes(
     }
 
     for event in events {
-        let culprit_core::ChangeEvent {
-            id,
-            kind: _,
-            source: _,
-            action: _,
-            at: _,
-            after: _,
-            until: _,
-            title,
-            detail,
-            table,
-            object,
-            minor: _,
-            by,
-            job_execution,
-        } = event;
-        *id = masker.mask_if(policy, SensitiveKind::NativeIdentity, id);
-        mask_localized_text(title, policy, masker);
-        if let Some(detail) = detail {
-            mask_localized_text(detail, policy, masker);
-        }
-        *table = masker.mask_opt(policy, SensitiveKind::NativeIdentity, table.as_deref());
-        *object = masker.mask_opt(policy, SensitiveKind::NativeIdentity, object.as_deref());
-        *by = masker.mask_opt(policy, SensitiveKind::LoginName, by.as_deref());
-        *job_execution = None;
+        change_event(event, policy, masker);
     }
 
     Ok(())
@@ -1174,10 +1296,10 @@ pub fn query_progress(
     let culprit_core::QueryProgress {
         session,
         engine: _,
-        taken_at: _,
+        taken_at,
         running: _,
-        state: _,
-        wait: _,
+        state,
+        wait,
         wait_ms: _,
         elapsed_ms: _,
         cpu_ms: _,
@@ -1189,11 +1311,11 @@ pub fn query_progress(
         plan,
         nodes: _,
         percent: _,
-        percent_basis: _,
+        percent_basis,
         hot_node: _,
-        phase: _,
+        phase,
         phase_percent: _,
-        phase_percent_basis: _,
+        phase_percent_basis,
         note,
         current_work,
         current_work_report,
@@ -1202,10 +1324,14 @@ pub fn query_progress(
     } = progress;
 
     *session = masker.mask_if(policy, SensitiveKind::SessionId, session);
-    if let Some(reads) = page_server_reads
-        && (reads.is_empty() || !reads.bytes().all(|b| b.is_ascii_digit()))
-    {
-        *reads = culprit_model::REDACTED_PLACEHOLDER.to_owned();
+    withhold_invalid_instant(taken_at);
+    admit_closed_progress_text(state);
+    admit_closed_progress_text(wait);
+    admit_closed_progress_text(phase);
+    admit_closed_progress_text(percent_basis);
+    admit_closed_progress_text(phase_percent_basis);
+    if let Some(reads) = page_server_reads {
+        bound_page_server_reads(reads);
     }
     if let Some(report) = page_server_reads_report {
         project_page_server_read_explanation(report, policy);
@@ -1230,6 +1356,309 @@ pub fn query_progress(
 mod tests {
     use super::*;
     use crate::redaction_ingress::RedactionIngress;
+
+    #[test]
+    fn disclosure_bounds_timestamps_counts_and_closed_progress_text() {
+        let roster = culprit_portable_roster::builtin_roster();
+        let grammar = roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar();
+        let policy = SqlDisclosure::redacted(grammar);
+        let masker = IdentityMasker::unstamped();
+        let kept_at = "2026-10-11T12:00:00Z";
+        let rows_basis = "Rows each operator has produced against the optimizer's estimate, weighted by cost";
+
+        let mut progress =
+            culprit_core::QueryProgress::unobserved("42", culprit_core::engine_ids::MSSQL, "not-a-time".into());
+        progress.page_server_reads = Some("1".repeat(21));
+        progress.state = Some("CANARY_STATE".into());
+        progress.wait = Some("CANARY_WAIT".into());
+        progress.phase = Some("CANARY_PHASE".into());
+        progress.percent_basis = Some("CANARY_BASIS".into());
+        progress.phase_percent_basis = Some("CANARY_PHASE_BASIS".into());
+        query_progress(&mut progress, policy, &masker, &roster).unwrap();
+        assert_eq!(progress.taken_at, "…", "an unparseable progress time is withheld");
+        assert_eq!(progress.page_server_reads.as_deref(), Some(culprit_model::REDACTED_PLACEHOLDER));
+        assert_eq!(progress.state.as_deref(), Some(culprit_model::REDACTED_PLACEHOLDER));
+        assert_eq!(progress.wait.as_deref(), Some(culprit_model::REDACTED_PLACEHOLDER));
+        assert_eq!(progress.phase.as_deref(), Some(culprit_model::REDACTED_PLACEHOLDER));
+        assert_eq!(progress.percent_basis.as_deref(), Some(culprit_model::REDACTED_PLACEHOLDER));
+        assert_eq!(progress.phase_percent_basis.as_deref(), Some(culprit_model::REDACTED_PLACEHOLDER));
+
+        let mut kept = culprit_core::QueryProgress::unobserved("42", culprit_core::engine_ids::MSSQL, kept_at.into());
+        kept.page_server_reads = Some("9007199254740993".into());
+        kept.state = Some("active".into());
+        kept.percent_basis = Some(rows_basis.into());
+        query_progress(&mut kept, policy, &masker, &roster).unwrap();
+        assert_eq!(kept.taken_at, kept_at);
+        assert_eq!(kept.page_server_reads.as_deref(), Some("9007199254740993"));
+        assert_eq!(kept.state.as_deref(), Some("active"));
+        assert_eq!(kept.percent_basis.as_deref(), Some(rows_basis));
+
+        let mut event = culprit_core::ChangeEvent::new(
+            culprit_core::EventKind::Restart,
+            culprit_core::EventSource::Database,
+            "subject",
+            kept_at,
+            culprit_core::message!("engine.history.restarted"),
+        );
+        event.at = "not-a-time".into();
+        event.after = Some("also-not".into());
+        event.until = Some(kept_at.into());
+        let mut changes = culprit_core::Changes {
+            connection: "shop".into(),
+            engine: culprit_core::engine_ids::MSSQL,
+            source: culprit_core::TimelineSource::IntervalHistory,
+            population: None,
+            baseline: culprit_core::Period { start: "not-a-time".into(), end: kept_at.into() },
+            recent: culprit_core::Period {
+                start: kept_at.into(),
+                end: "2026-10-11T14:00:00Z".into(),
+            },
+            baseline_total: culprit_core::PeriodStats::measured(1.0, 1.0),
+            recent_total: culprit_core::PeriodStats::measured(1.0, 1.0),
+            baseline_coverage: 1.0,
+            min_executions: 1.0,
+            threshold: 1.5,
+            summary: String::new(),
+            queries: vec![culprit_core::QueryChange {
+                query_id: "q".into(),
+                text: "SELECT 1".into(),
+                object_name: None,
+                status: culprit_core::ChangeStatus::Unchanged,
+                baseline: None,
+                recent: None,
+                ratio: None,
+                impact_ms: 0.0,
+                recent_share: 0.0,
+                plan_switch: Some(culprit_core::PlanSwitch {
+                    at: Some("not-a-time".into()),
+                    ..Default::default()
+                }),
+                same_plan: false,
+                headline: String::new(),
+                reason: None,
+                context: Vec::new(),
+            }],
+            unchanged: 0,
+            notes: Vec::new(),
+            periods_from_scans: None,
+            events: vec![event],
+        };
+        super::changes(&mut changes, policy, &masker, &roster).unwrap();
+        assert_eq!(changes.baseline.start, "…");
+        assert_eq!(changes.baseline.end, kept_at);
+        assert_eq!(changes.recent.start, kept_at);
+        assert_eq!(changes.queries[0].plan_switch.as_ref().unwrap().at.as_deref(), Some("…"));
+        assert_eq!(changes.events[0].at, "…");
+        assert_eq!(changes.events[0].after.as_deref(), Some("…"));
+        assert_eq!(changes.events[0].until.as_deref(), Some(kept_at));
+
+        let mut advice = culprit_core::IndexAdvice {
+            engine: Some(culprit_core::engine_ids::MSSQL),
+            taken_at: "not-a-time".into(),
+            ..Default::default()
+        };
+        index_advice(&mut advice, policy, &masker, None, &roster).unwrap();
+        assert_eq!(advice.taken_at, "…");
+    }
+
+    #[test]
+    fn index_advice_binds_the_advice_owner_before_keeping_original_sql() {
+        let roster = culprit_portable_roster::builtin_roster();
+        let postgres = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
+        struct Grant;
+        impl culprit_model::disclosure::QueryAccess for Grant {
+            fn allows_original_sql(&self, owner: &culprit_core::EngineId) -> bool {
+                owner == &culprit_core::engine_ids::POSTGRES
+            }
+        }
+        let policy = SqlDisclosure::at_publication(postgres, &Grant);
+        assert!(policy.allows_original());
+        let mut advice = culprit_core::IndexAdvice {
+            engine: Some(culprit_core::engine_ids::MSSQL),
+            candidates: vec![culprit_core::IndexCandidate {
+                schema: "shop".into(),
+                table: "orders".into(),
+                keys: vec!["id".into()],
+                include: Vec::new(),
+                source: culprit_core::CandidateSource::Optimizer,
+                reason: String::new(),
+                sql: Some("SELECT 'CANARY_SQL'".into()),
+                filter: None,
+                widens: None,
+                queries: Vec::new(),
+                requests: Vec::new(),
+                db_time_share: None,
+                lookups: None,
+                estimated_improvement: None,
+                table_rows: None,
+                writes_per_day: None,
+                write_cost: None,
+                verify: Vec::new(),
+                finding_id: None,
+            }],
+            ..Default::default()
+        };
+        let masker = IdentityMasker::unstamped();
+        index_advice(&mut advice, policy, &masker, None, &roster).unwrap();
+        assert_ne!(
+            advice.candidates[0].sql.as_deref(),
+            Some("SELECT 'CANARY_SQL'"),
+            "a grant for another engine must not keep the advice owner's SQL"
+        );
+    }
+
+    fn mssql_original_grant(roster: &culprit_core::Roster) -> SqlDisclosure {
+        struct Grant;
+        impl culprit_model::disclosure::QueryAccess for Grant {
+            fn allows_original_sql(&self, owner: &culprit_core::EngineId) -> bool {
+                owner == &culprit_core::engine_ids::MSSQL
+            }
+        }
+        let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
+        SqlDisclosure::at_publication(owner, &Grant)
+    }
+
+    #[test]
+    fn granted_disclosure_keeps_original_sql_progress_and_verification() {
+        let roster = culprit_portable_roster::builtin_roster();
+        let policy = mssql_original_grant(&roster);
+        assert!(policy.allows_original());
+        let masker = IdentityMasker::unstamped();
+        let sql = "SELECT 'CANARY_GRANTED_SQL'";
+
+        let mut changes = culprit_core::Changes {
+            connection: "shop".into(),
+            engine: culprit_core::engine_ids::MSSQL,
+            source: culprit_core::TimelineSource::IntervalHistory,
+            population: None,
+            baseline: culprit_core::Period { start: "not-a-time".into(), end: "2026-10-11T12:00:00Z".into() },
+            recent: culprit_core::Period {
+                start: "2026-10-11T12:00:00Z".into(),
+                end: "2026-10-11T14:00:00Z".into(),
+            },
+            baseline_total: culprit_core::PeriodStats::measured(1.0, 1.0),
+            recent_total: culprit_core::PeriodStats::measured(1.0, 1.0),
+            baseline_coverage: 1.0,
+            min_executions: 1.0,
+            threshold: 1.5,
+            summary: "CANARY_CHANGES_SUMMARY".into(),
+            queries: vec![culprit_core::QueryChange {
+                query_id: "q".into(),
+                text: sql.into(),
+                object_name: None,
+                status: culprit_core::ChangeStatus::Unchanged,
+                baseline: None,
+                recent: None,
+                ratio: None,
+                impact_ms: 0.0,
+                recent_share: 0.0,
+                plan_switch: None,
+                same_plan: false,
+                headline: String::new(),
+                reason: None,
+                context: Vec::new(),
+            }],
+            unchanged: 0,
+            notes: Vec::new(),
+            periods_from_scans: None,
+            events: Vec::new(),
+        };
+        super::changes(&mut changes, policy, &masker, &roster).unwrap();
+        assert_eq!(changes.queries[0].text, sql, "a grant for this engine keeps the change SQL");
+        assert_eq!(changes.baseline.start, "not-a-time");
+        assert_eq!(changes.summary, "CANARY_CHANGES_SUMMARY");
+
+        let mut progress =
+            culprit_core::QueryProgress::unobserved("42", culprit_core::engine_ids::MSSQL, "not-a-time".into());
+        progress.statement = Some(sql.into());
+        progress.state = Some("CANARY_STATE".into());
+        query_progress(&mut progress, policy, &masker, &roster).unwrap();
+        assert_eq!(progress.statement.as_deref(), Some(sql), "a grant for this engine keeps the progress statement");
+        assert_eq!(progress.taken_at, "not-a-time");
+        assert_eq!(progress.state.as_deref(), Some("CANARY_STATE"));
+
+        let mut verification = culprit_core::Verification {
+            connection: "shop".into(),
+            before_report_id: Some("canary-before-report-id".into()),
+            after_report_id: Some("canary-after-report-id".into()),
+            before_taken_at: "CANARY_BAD_BEFORE_TIME".into(),
+            after_taken_at: "2026-10-11T14:00:00Z".into(),
+            summary: "POISONED_VERIFY_SUMMARY_CANARY".into(),
+            findings: vec![culprit_core::VerifiedFinding {
+                id: "missing-index:canary_db.shop.orders(secret_col)".into(),
+                title: "CANARY_FIXED_TITLE".into(),
+                status: culprit_core::VerifyStatus::Fixed,
+                before: Some("CANARY_BEFORE_IMPACT".into()),
+                after: None,
+                note: None,
+            }],
+            new_findings: Vec::new(),
+        };
+        super::verification(&mut verification, None, policy, &masker);
+        assert_eq!(verification.findings[0].title, "CANARY_FIXED_TITLE");
+        assert_eq!(verification.findings[0].id, "missing-index:canary_db.shop.orders(secret_col)");
+        assert_eq!(verification.before_report_id.as_deref(), Some("canary-before-report-id"));
+        assert_eq!(verification.after_report_id.as_deref(), Some("canary-after-report-id"));
+        assert_eq!(verification.before_taken_at, "CANARY_BAD_BEFORE_TIME");
+        assert_eq!(verification.summary, "POISONED_VERIFY_SUMMARY_CANARY");
+    }
+
+    #[test]
+    fn redact_verification_publishes_report_ids_and_finding_ids() {
+        let masker = IdentityMasker::unstamped();
+        let kept_scan = "20261011T120001.123456789Z";
+        let mapped = "slow-query:query-7";
+        let mut known = BTreeMap::new();
+        known.insert(mapped.to_owned(), "published-slow-query".to_owned());
+        let mut verification = culprit_core::Verification {
+            connection: "shop".into(),
+            before_report_id: Some(kept_scan.into()),
+            after_report_id: Some("canary-after-report-id".into()),
+            before_taken_at: "CANARY_BAD_BEFORE_TIME".into(),
+            after_taken_at: "2026-10-11T14:00:00Z".into(),
+            summary: "POISONED_VERIFY_SUMMARY_CANARY".into(),
+            findings: vec![
+                culprit_core::VerifiedFinding {
+                    id: mapped.into(),
+                    title: "CANARY_STILL_TITLE".into(),
+                    status: culprit_core::VerifyStatus::StillPresent,
+                    before: Some("CANARY_STILL_BEFORE".into()),
+                    after: Some("CANARY_STILL_AFTER".into()),
+                    note: None,
+                },
+                culprit_core::VerifiedFinding {
+                    id: "missing-index:canary_db.shop.orders(secret_col)".into(),
+                    title: "CANARY_FIXED_TITLE".into(),
+                    status: culprit_core::VerifyStatus::Fixed,
+                    before: Some("CANARY_BEFORE_IMPACT".into()),
+                    after: None,
+                    note: None,
+                },
+            ],
+            new_findings: vec![culprit_core::VerifiedFinding {
+                id: "unused-index:canary_db.shop.ix_new".into(),
+                title: "CANARY_NEW_TITLE".into(),
+                status: culprit_core::VerifyStatus::New,
+                before: None,
+                after: Some("CANARY_NEW_AFTER".into()),
+                note: None,
+            }],
+        };
+        redact_verification(&mut verification, Some(&known), &masker);
+        assert_eq!(verification.before_report_id.as_deref(), Some(kept_scan));
+        assert_eq!(verification.after_report_id.as_deref(), Some(culprit_model::REDACTED_PLACEHOLDER));
+        assert_eq!(verification.before_taken_at, "…");
+        assert_eq!(verification.after_taken_at, "2026-10-11T14:00:00Z");
+        assert_eq!(verification.findings[0].id, "published-slow-query");
+        assert_eq!(verification.findings[1].id, "[unknown]");
+        assert_eq!(verification.findings[1].title, "…");
+        assert_eq!(verification.new_findings[0].id, "[unknown]");
+        assert_eq!(
+            verification.summary,
+            culprit_core::verification::summary(&verification.findings, verification.new_findings.len())
+        );
+        assert!(!verification.summary.contains("POISONED_VERIFY_SUMMARY_CANARY"));
+    }
 
     #[test]
     fn index_note_with_unparseable_masked_finding_id_becomes_none() {
