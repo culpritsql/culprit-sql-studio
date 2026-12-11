@@ -1,4 +1,4 @@
-use std::io::{self, BufRead, IsTerminal, Write};
+use std::io::{self, IsTerminal, Read, Write};
 
 use culprit_core::{Error, Result, Secret, t};
 
@@ -63,11 +63,48 @@ async fn read_hidden(prompt: &str) -> Result<Secret> {
     receiver.await.map_err(|_| terminal_failed)?.map_err(|_| read_failed)
 }
 
-fn read_line(mut input: impl BufRead) -> io::Result<Secret> {
-    let mut line = String::new();
-    input.read_line(&mut line)?;
-    line.truncate(line.trim_end_matches(['\r', '\n']).len());
-    Ok(line.into())
+const MAX_PASSWORD_BYTES: usize = 64 * 1024;
+
+/// One reader for a prompted line and for `--password-stdin`. The buffer is reserved up front and wiped on drop.
+/// A line stops at the first newline; stdin reads through EOF. Both refuse more than 64 KiB before the rest is read.
+fn read_capped(input: impl Read, until_newline: bool) -> io::Result<Secret> {
+    let mut raw = zeroize::Zeroizing::new(Vec::<u8>::with_capacity(MAX_PASSWORD_BYTES + 1));
+    let mut limited = input.take((MAX_PASSWORD_BYTES as u64) + 1);
+    if until_newline {
+        let mut byte = [0u8; 1];
+        while raw.len() <= MAX_PASSWORD_BYTES {
+            if limited.read(&mut byte)? == 0 {
+                break;
+            }
+            raw.push(byte[0]);
+            if byte[0] == b'\n' {
+                break;
+            }
+        }
+    } else {
+        limited.read_to_end(&mut raw)?;
+    }
+    if raw.len() > MAX_PASSWORD_BYTES {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "password exceeds 64 KiB"));
+    }
+    let mut text = match String::from_utf8(std::mem::take(&mut *raw)) {
+        Ok(text) => zeroize::Zeroizing::new(text),
+        Err(err) => {
+            let _bytes = zeroize::Zeroizing::new(err.into_bytes());
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "password is not utf-8"));
+        }
+    };
+    let end = text.trim_end_matches(['\r', '\n']).len();
+    text.truncate(end);
+    Ok(std::mem::take(&mut *text).into())
+}
+
+fn read_line(input: impl Read) -> io::Result<Secret> {
+    read_capped(input, true)
+}
+
+pub(super) fn read_to_end(input: impl Read) -> Result<Secret> {
+    read_capped(input, false).map_err(|_| password_read_error())
 }
 
 fn password_read_error() -> Error {
@@ -205,25 +242,10 @@ mod tests {
 
     #[test]
     fn an_unterminated_password_longer_than_the_cap_is_refused_without_reading_the_rest() {
-        /// No outer `BufReader`: `Read::read` never returns more than `buf.len()`, so `take(cap)` stops at the cap.
+        /// `Read::read` never returns more than `buf.len()`, so `take(cap)` stops at the cap.
         struct Stream {
             left: u64,
             consumed: u64,
-            staged: Vec<u8>,
-            pos: usize,
-        }
-        impl Stream {
-            fn stage(&mut self) {
-                if self.pos < self.staged.len() || self.left == 0 {
-                    return;
-                }
-                let n = (8 * 1024).min(self.left as usize);
-                self.staged.clear();
-                self.staged.resize(n, b'a');
-                self.pos = 0;
-                self.left -= n as u64;
-                self.consumed += n as u64;
-            }
         }
         impl std::io::Read for Stream {
             fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
@@ -237,17 +259,7 @@ mod tests {
                 Ok(n)
             }
         }
-        impl std::io::BufRead for Stream {
-            fn fill_buf(&mut self) -> io::Result<&[u8]> {
-                self.stage();
-                Ok(&self.staged[self.pos..])
-            }
-
-            fn consume(&mut self, amt: usize) {
-                self.pos += amt;
-            }
-        }
-        let mut stream = Stream { left: 100 * 1024 * 1024, consumed: 0, staged: Vec::new(), pos: 0 };
+        let mut stream = Stream { left: 100 * 1024 * 1024, consumed: 0 };
         let result = read_line(&mut stream);
         assert!(result.is_err(), "a password with no newline past the cap must be refused");
         assert!(stream.consumed <= 64 * 1024 + 1, "read {} bytes", stream.consumed);
