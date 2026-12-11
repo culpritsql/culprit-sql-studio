@@ -26,6 +26,7 @@ mod incident_history;
 pub use incident_history::LocalIncidentHistory;
 mod source_overhead;
 pub use source_overhead::LocalSourceOverhead;
+pub(crate) use source_overhead::{AdmitMode, RouteProof};
 mod session_census;
 pub use session_census::LocalSessionCensus;
 
@@ -91,7 +92,7 @@ impl LocalCapturedAnalysis {
     /// whose engine was never established is admitted only through [`Self::admit_in`].
     pub fn captured_engine(&self) -> Result<culprit_core::EngineId> {
         match self {
-            Self::SourceOverhead(source) => source.captured_engine().ok_or_else(missing_owner),
+            Self::SourceOverhead(source) => source.captured_engine().cloned().ok_or_else(missing_owner),
             Self::Snapshot(snapshot) => Ok(snapshot.original().read().description.target.engine()),
             Self::Mssql(analysis) => analysis.captured_engine(),
             Self::IncidentHistory(history) => Ok(history.engine.clone()),

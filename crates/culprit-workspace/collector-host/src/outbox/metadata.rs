@@ -9,6 +9,7 @@ use super::{
     },
     problem, read_identity, repository,
 };
+use super::completed_capture::CaptureBinding;
 use culprit_core::telemetry::*;
 use culprit_model::locate_error;
 use culprit_model::{Result, limits::OperationHandle};
@@ -22,6 +23,8 @@ pub struct InspectedCaptureManifest {
     sha256: String,
     sealed: bool,
     bytes_read: u64,
+    /// Journal saved id and generation, rechecked with the manifest seal before this value is returned.
+    binding: Option<CaptureBinding>,
 }
 impl InspectedCaptureManifest {
     pub fn connection(&self) -> &str {
@@ -38,6 +41,9 @@ impl InspectedCaptureManifest {
     }
     pub fn bytes_read(&self) -> u64 {
         self.bytes_read
+    }
+    pub fn binding(&self) -> Option<&CaptureBinding> {
+        self.binding.as_ref()
     }
 }
 impl Outbox {
@@ -240,6 +246,7 @@ fn inspect(
                 sha256: original.sha256,
                 sealed: original.sealed,
                 bytes_read: read.bytes_read,
+                binding: before.binding,
             })
         })
         .transpose()

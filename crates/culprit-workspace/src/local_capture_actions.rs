@@ -19,7 +19,7 @@ pub enum CapturedEvidenceInput {
 impl CapturedEvidenceInput {
     fn captured_engine(&self) -> Option<culprit_core::EngineId> {
         match self {
-            Self::SourceOverhead(captured) => captured.original().and_then(|original| original.summary.engine.clone()),
+            Self::SourceOverhead(captured) => captured.captured_engine().cloned(),
             Self::DatabasePerformanceCounters(captured)
             | Self::TableMemory(captured)
             | Self::FullTextPopulations(captured)
@@ -79,11 +79,18 @@ impl Workspace {
         captured: CapturedEvidenceInput,
         observation: culprit_core::ProviderOperationObservation,
     ) -> Result<culprit_core::ProviderCall<Box<Report>>> {
+        let route = self.connection_service().saved_route(name)?;
+        self.roster().require(&route.stored.engine)?;
+        if let CapturedEvidenceInput::SourceOverhead(source) = &captured {
+            source.admit(
+                self.roster(),
+                Some(&route.stored.engine),
+                crate::local_captures::AdmitMode::Attach(crate::local_captures::RouteProof::JournalLabel(name)),
+            )?;
+        }
         let captured_engine = captured.captured_engine();
         let evidence = captured.into_evidence(name, self.roster())?;
         observation.require_kind(culprit_core::ProviderReadKind::Scan)?;
-        let route = self.connection_service().saved_route(name)?;
-        self.roster().require(&route.stored.engine)?;
         if let Some(engine) = &captured_engine
             && engine != &route.stored.engine
         {
@@ -110,12 +117,14 @@ impl Workspace {
         {
             return Err(crate::local_captures::denied_capture_scope(request.connection));
         }
+        self.roster().require(&selected.stored.engine)?;
         let requested = request.analysis;
         let result = reader.analyze(request).await?;
         connections.require_current_route(&selected)?;
         if result.kind() != requested {
             return Err(DeliveryProblem::InvalidContract.error());
         }
+        result.admit_in(self.roster(), Some(&selected.stored.engine))?;
         Ok(result)
     }
 }
@@ -211,12 +220,7 @@ impl LocalCaptureScan<'_> {
         if analysis.kind() != self.attachment.analysis {
             return Err(DeliveryProblem::InvalidContract.error());
         }
-        if let Some(engine) = analysis.captured_engine() {
-            self.workspace.roster().require(&engine)?;
-            if engine != self.route.stored.engine {
-                return Err(DeliveryProblem::InvalidContract.error());
-            }
-        }
+        analysis.admit_for_scan(self.workspace.roster(), &self.route)?;
         let evidence = (self.attachment.evidence)(analysis)?;
         Box::pin(self.workspace.scan_observation_on(&self.route, options, query_log, Some(evidence), observation))
             .await

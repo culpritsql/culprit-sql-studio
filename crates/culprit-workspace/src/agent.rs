@@ -485,9 +485,7 @@ impl AgentRead<'_> {
             id: route.stored.id.clone(),
             generation: route.stored.generation.clone(),
             check,
-            #[cfg(feature = "collector")]
             roster: self.workspace.roster.clone(),
-            #[cfg(feature = "collector")]
             engine: route.stored.engine.clone(),
         }
     }
