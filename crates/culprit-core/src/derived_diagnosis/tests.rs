@@ -4,9 +4,9 @@ use super::{
     DefinitionPayload, DerivedAttributionStatus, DerivedCaller, DerivedCatalogProvenance, DerivedCausalRole,
     DerivedCausalRoleKind, DerivedChange, DerivedChangeEvaluation, DerivedCheckEvaluation, DerivedContextIssue,
     DerivedDiagnosis, DerivedDiagnosisCounts, DerivedDiagnosisDescription, DerivedDisplayContext,
-    DerivedFindingAssessment, DerivedFindingEvaluations, DerivedFindingScope, DerivedIncident, DerivedIncidentQuery,
-    DerivedInputReference, DerivedInputRole, DerivedOutputCoverage, DerivedOutputCoverageSet, DerivedOutputGap,
-    DerivedQueryIdentity, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticCaptureRef,
+    DerivedFindingAssessment, DerivedFindingEvaluations, DerivedFindingScope, DerivedIncident, DerivedIncidentMessages,
+    DerivedIncidentQuery, DerivedInputReference, DerivedInputRole, DerivedOutputCoverage, DerivedOutputCoverageSet,
+    DerivedOutputGap, DerivedQueryIdentity, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticCaptureRef,
     DiagnosticEvidenceRef, DiagnosticLifecycle, ExportedRecord, IncidentDatabaseSelector, IncidentHistoryEntry,
     NativeActivityIdentity, NativeIdentity, NativeRecordIdentity, PayloadUnavailable, REPRESENTATION_VERSION,
     SharedResourceIdentity, SharedResourceKind, SourceContinuity, SourceObservation, SourcePartition,
@@ -137,6 +137,7 @@ pub(crate) fn incident() -> DerivedIncident {
         developer_action: "Inspect original evidence".into(),
         verification: "Compare a new qualified observation".into(),
         caller: None,
+        messages: DerivedIncidentMessages::default(),
     }
 }
 #[test]

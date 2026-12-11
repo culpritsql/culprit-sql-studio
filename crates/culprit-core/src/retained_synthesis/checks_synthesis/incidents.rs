@@ -204,6 +204,12 @@ pub(super) fn project(
             verification: explanation.verify.unwrap_or_else(|| t!("view.synthesis.verify")),
             caller,
             entry,
+            messages: crate::DerivedIncidentMessages {
+                victim_summary: explanation.victim_message,
+                mechanism: explanation.mechanism_message,
+                developer_action: explanation.action_message,
+                reasons: explanation.limitation_messages,
+            },
         };
         incident.redact_for_grammar(engine.owner().grammar());
         budget.admit(&incident)?;

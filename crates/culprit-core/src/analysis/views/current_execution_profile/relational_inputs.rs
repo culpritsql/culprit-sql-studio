@@ -1,8 +1,9 @@
 //! Word the shared native evidence; no source access, runtime substitution or harmful-reuse verdict.
-use super::{CurrentExecutionProfileEvidence, ExecutionInputRows, ExecutionInputRowsUnavailable, format, t};
+use super::{CurrentExecutionProfileEvidence, ExecutionInputRows, ExecutionInputRowsUnavailable, digits, format, t};
+use crate::i18n::Message;
 use crate::plan_facts::RelationalInputKind;
 
-pub(super) fn mechanisms(evidence: &CurrentExecutionProfileEvidence) -> Vec<String> {
+pub(super) fn mechanism_messages(evidence: &CurrentExecutionProfileEvidence) -> Vec<Message> {
     let mut lines = Vec::new();
     for node in &evidence.nodes {
         if let Some(comparison) = &node.input_rows {
@@ -12,26 +13,22 @@ pub(super) fn mechanisms(evidence: &CurrentExecutionProfileEvidence) -> Vec<Stri
                 RelationalInputKind::LocalTableVariable => "local",
                 _ => "unknown",
             };
-            lines.push(t!(
-                "view.execution_profile.input.kind",
-                node = format::digits(node.node_id.to_string()),
-                kind = kind
-            ));
+            lines.push(crate::message!("view.execution_profile.input.kind", node = digits(node.node_id), kind = kind));
             if let ExecutionInputRows::SerialScan { returned, estimated } = comparison {
-                lines.push(t!(
+                lines.push(crate::message!(
                     "view.execution_profile.input.output",
-                    node = format::digits(node.node_id.to_string()),
-                    rows = format::digits(returned.clone()),
-                    estimate = format::digits(estimated.clone()),
+                    node = digits(node.node_id),
+                    rows = digits(returned),
+                    estimate = digits(estimated),
                     comparison = if comparison.exceeds_estimate() { "above" } else { "within" }
                 ));
             }
             if let Some(output) = &node.output_so_far {
-                lines.push(t!(
+                lines.push(crate::message!(
                     "view.execution_profile.input.output_so_far",
-                    node = format::digits(node.node_id.to_string()),
-                    rows = format::digits(output.returned.clone()),
-                    estimate = format::digits(output.estimated.clone())
+                    node = digits(node.node_id),
+                    rows = digits(&output.returned),
+                    estimate = digits(&output.estimated)
                 ));
             }
         }
@@ -42,12 +39,12 @@ pub(super) fn mechanisms(evidence: &CurrentExecutionProfileEvidence) -> Vec<Stri
             .and_then(|value| value.parse::<i64>().ok())
             .is_some_and(|value| value > 0)
         {
-            lines.push(t!(
+            lines.push(crate::message!(
                 "view.execution_profile.input.spill",
-                node = format::digits(node.node_id.to_string()),
-                threads = format::digits(node.spill_write_pages.interpreted.to_string()),
-                minimum = format::digits(node.spill_write_pages.minimum.clone().unwrap()),
-                maximum = format::digits(node.spill_write_pages.maximum.clone().unwrap())
+                node = digits(node.node_id),
+                threads = digits(&node.spill_write_pages.interpreted),
+                minimum = digits(node.spill_write_pages.minimum.clone().unwrap()),
+                maximum = digits(node.spill_write_pages.maximum.clone().unwrap())
             ));
         }
     }

@@ -5,8 +5,8 @@ use super::{
 };
 use crate::retention::RetentionObservation;
 use culprit_model::{
-    MeasurementScope, NativeActivityIdentity, ObservationBounds, Result, SourceState, format,
-    identity::BlockingRequestState, locate_error, resources::CleanupHorizon, t,
+    MeasurementScope, NativeActivityIdentity, ObservationBounds, Result, SourceState, identity::BlockingRequestState,
+    locate_error, resources::CleanupHorizon, t,
 };
 use culprit_protocol::{NativeReadContext, NativeRecordIdentity};
 
@@ -33,6 +33,14 @@ pub struct TransactionMetadataPresentation {
     pub slru_changes: Vec<PostgresSlruChange>,
     pub observed_xmin_sources: Vec<RetentionObservation>,
     pub limitations: Vec<String>,
+    pub limitation_messages: Vec<culprit_model::i18n::Message>,
+}
+
+impl TransactionMetadataPresentation {
+    fn push_limit(&mut self, message: culprit_model::i18n::Message) {
+        self.limitations.push(message.render());
+        self.limitation_messages.push(message);
+    }
 }
 
 pub fn explain_with_slrus<Actor: TransactionActor>(
@@ -58,21 +66,21 @@ pub fn explain_with_slrus<Actor: TransactionActor>(
         observed_overflows: vec![],
         slru_changes: Vec::new(),
         observed_xmin_sources: vec![],
-        limitations: vec![
-            t!("view.transaction_metadata.limit.scope"),
-            t!("view.transaction_metadata.limit.cause"),
-            t!("view.transaction_metadata.limit.savepoints"),
-            t!("view.transaction_metadata.limit.xmin"),
-            t!("view.transaction_metadata.limit.multixact"),
-        ],
+        limitations: vec![],
+        limitation_messages: vec![],
     };
+    report.push_limit(culprit_model::message!("view.transaction_metadata.limit.scope"));
+    report.push_limit(culprit_model::message!("view.transaction_metadata.limit.cause"));
+    report.push_limit(culprit_model::message!("view.transaction_metadata.limit.savepoints"));
+    report.push_limit(culprit_model::message!("view.transaction_metadata.limit.xmin"));
+    report.push_limit(culprit_model::message!("view.transaction_metadata.limit.multixact"));
     if input.source_state == SourceState::Partial {
-        report.limitations.push(t!("view.transaction_metadata.limit.partial"));
+        report.push_limit(culprit_model::message!("view.transaction_metadata.limit.partial"));
     }
     let Some(point) = point else {
         report.slru_changes = slru_changes(false)?;
         append_slru_words(&mut report);
-        report.limitations.push(t!("view.transaction_metadata.limit.unavailable"));
+        report.push_limit(culprit_model::message!("view.transaction_metadata.limit.unavailable"));
         return Ok(report);
     };
     let Some(reference_key) = input.observation_key else {
@@ -111,7 +119,7 @@ pub fn explain_with_slrus<Actor: TransactionActor>(
     report.observed_overflows = overflows;
     report.observed_xmin_sources = point.retention.oldest_observed(CleanupHorizon::Data).into_iter().cloned().collect();
     if point.request_end != BlockingRequestState::SameStatement {
-        report.limitations.push(t!("view.transaction_metadata.limit.focus"));
+        report.push_limit(culprit_model::message!("view.transaction_metadata.limit.focus"));
     }
     if point.caches.iter().any(|cache| cache.overflowed.is_none())
         || point.slrus.iter().any(|row| {
@@ -129,28 +137,32 @@ pub fn explain_with_slrus<Actor: TransactionActor>(
                 .any(Option::is_none)
         })
     {
-        report.limitations.push(t!("view.transaction_metadata.limit.null"));
+        report.push_limit(culprit_model::message!("view.transaction_metadata.limit.null"));
     }
     if point.slrus.iter().any(|row| {
         row.stats_reset.as_deref().is_some_and(|reset| ObservationBounds::new(reset, &row.observed_at).is_none())
     }) {
-        report.limitations.push(t!("view.transaction_metadata.limit.reset_clock"));
+        report.push_limit(culprit_model::message!("view.transaction_metadata.limit.reset_clock"));
     }
     if !point.retention.is_horizon_complete(CleanupHorizon::Data) {
-        report.limitations.push(t!("view.transaction_metadata.limit.horizon"));
+        report.push_limit(culprit_model::message!("view.transaction_metadata.limit.horizon"));
     }
+    let mut retainers = Vec::new();
     for holder in &report.observed_xmin_sources {
         for horizon in holder.horizons.iter().filter(|horizon| horizon.protects.contains(&CleanupHorizon::Data)) {
-            report.limitations.push(t!(
+            retainers.push(culprit_model::message!(
                 "view.transaction_metadata.retainer",
                 scope = if holder.scope == MeasurementScope::Server { "server" } else { "database" },
                 source = holder.source.as_str(),
                 name = holder.name.as_str(),
                 field = horizon.native_name.as_str(),
-                value = horizon.native_value.as_str(),
-                at = holder.observed_at.as_str()
+                value = culprit_model::i18n::MessageValue::Digits(horizon.native_value.as_str().to_string()),
+                at = culprit_model::i18n::MessageValue::Timestamp(holder.observed_at.as_str().to_string())
             ));
         }
+    }
+    for message in retainers {
+        report.push_limit(message);
     }
     if report.observed_xmin_sources.iter().any(|holder| point.xmin_retaining_session(holder).is_some()) {
         report.investigation.push_str("\n\n");
@@ -165,11 +177,12 @@ pub fn explain_with_slrus<Actor: TransactionActor>(
 
 fn append_slru_words(report: &mut TransactionMetadataPresentation) {
     if !report.slru_changes.iter().any(|change| matches!(change, PostgresSlruChange::Observed { .. })) {
-        report.limitations.push(t!("view.transaction_metadata.limit.counters"));
+        report.push_limit(culprit_model::message!("view.transaction_metadata.limit.counters"));
     }
+    let mut slru_lines = Vec::new();
     for change in &report.slru_changes {
         match change {
-            PostgresSlruChange::Unavailable { kind, reason } => report.limitations.push(t!(
+            PostgresSlruChange::Unavailable { kind, reason } => slru_lines.push(culprit_model::message!(
                 "view.transaction_metadata.slru.unavailable",
                 family = family(*kind),
                 reason = gap(*reason)
@@ -179,33 +192,39 @@ fn append_slru_words(report: &mut TransactionMetadataPresentation) {
             } => {
                 for counter in counters {
                     if let Some(change) = counter.change.as_ref().filter(|change| change.as_str() != "0") {
-                        report.limitations.push(t!(
+                        slru_lines.push(culprit_model::message!(
                             "view.transaction_metadata.slru.change",
                             name = native_name.as_str(),
                             counter = counter.native_name.as_str(),
-                            change = format::digits(change.clone()),
-                            from = observed_from.as_str(),
-                            until = observed_until.as_str(),
-                            reset = stats_reset.as_str()
+                            change = culprit_model::i18n::MessageValue::Digits(change.as_str().to_string()),
+                            from = culprit_model::i18n::MessageValue::Timestamp(observed_from.as_str().to_string()),
+                            until = culprit_model::i18n::MessageValue::Timestamp(observed_until.as_str().to_string()),
+                            reset = culprit_model::i18n::MessageValue::Timestamp(stats_reset.as_str().to_string())
                         ));
                     }
                 }
                 if counters.iter().all(|counter| counter.change.as_deref() == Some("0")) {
-                    report.limitations.push(t!(
+                    slru_lines.push(culprit_model::message!(
                         "view.transaction_metadata.slru.zero",
                         name = native_name.as_str(),
-                        from = observed_from.as_str(),
-                        until = observed_until.as_str()
+                        from = culprit_model::i18n::MessageValue::Timestamp(observed_from.as_str().to_string()),
+                        until = culprit_model::i18n::MessageValue::Timestamp(observed_until.as_str().to_string())
                     ));
                 }
                 if counters.iter().any(|counter| counter.change.is_none()) {
-                    report.limitations.push(t!("view.transaction_metadata.slru.fields", name = native_name.as_str()));
+                    slru_lines.push(culprit_model::message!(
+                        "view.transaction_metadata.slru.fields",
+                        name = native_name.as_str()
+                    ));
                 }
             }
         }
     }
+    for message in slru_lines {
+        report.push_limit(message);
+    }
     if report.slru_changes.iter().any(|change| matches!(change, PostgresSlruChange::Observed { .. })) {
-        report.limitations.push(t!("view.transaction_metadata.slru.scope"));
+        report.push_limit(culprit_model::message!("view.transaction_metadata.slru.scope"));
     }
     if report.slru_changes.iter().any(|change| {
         matches!(
@@ -214,7 +233,7 @@ fn append_slru_words(report: &mut TransactionMetadataPresentation) {
                 | PostgresSlruChange::Observed { after_state: SourceState::Partial, .. }
         )
     }) {
-        report.limitations.push(t!("view.transaction_metadata.slru.partial"));
+        report.push_limit(culprit_model::message!("view.transaction_metadata.slru.partial"));
     }
 }
 

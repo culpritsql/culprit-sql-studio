@@ -304,6 +304,7 @@ impl Synthesizer for IncidentCallerAnalysis {
             developer_action: "Review the recorded request".into(),
             verification: "Compare activity at the next read".into(),
             caller: Some(caller),
+            messages: culprit_core::DerivedIncidentMessages::default(),
         });
         output.validate()?;
         Ok(output)

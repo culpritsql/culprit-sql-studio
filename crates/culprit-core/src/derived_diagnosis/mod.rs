@@ -29,8 +29,8 @@ pub use culprit_protocol::derived_diagnosis::{
 pub use description::DerivedDiagnosisDescription;
 pub use evaluation::{DerivedFindingAssessment, DerivedFindingEvaluations, DerivedFindingScope};
 pub use records::{
-    DerivedCaller, DerivedChange, DerivedDiagnosis, DerivedFinding, DerivedIncident, DerivedIncidentQuery,
-    DerivedQueryIdentity,
+    DerivedCaller, DerivedChange, DerivedDiagnosis, DerivedFinding, DerivedIncident, DerivedIncidentMessages,
+    DerivedIncidentQuery, DerivedQueryIdentity,
 };
 fn invalid() -> crate::Error {
     DeliveryProblem::InvalidContract.error()

@@ -220,11 +220,11 @@ pub use crate::derived_diagnosis::{
     DerivedCausalRole, DerivedCausalRoleKind, DerivedCause, DerivedChange, DerivedChangeEvaluation,
     DerivedCheckEvaluation, DerivedContextIssue, DerivedDiagnosis, DerivedDiagnosisCounts, DerivedDiagnosisDescription,
     DerivedDisplayContext, DerivedFinding, DerivedFindingAssessment, DerivedFindingEvaluations, DerivedFindingScope,
-    DerivedGuidance, DerivedIncident, DerivedIncidentQuery, DerivedInputReference, DerivedInputRole,
-    DerivedOutputCoverage, DerivedOutputCoverageSet, DerivedOutputGap, DerivedQuery, DerivedQueryIdentity,
-    IncidentDatabaseSelector, MAX_DERIVED_CAPTURES, MAX_DERIVED_CHECK_STATES, MAX_DERIVED_EVALUATION_BYTES,
-    MAX_DERIVED_OUTPUT_BYTES, MAX_DERIVED_QUERIES, MAX_DERIVED_RECORD_BYTES, MAX_DERIVED_REFERENCES, MAX_DERIVED_ROWS,
-    MAX_DERIVED_SQL_BYTES,
+    DerivedGuidance, DerivedIncident, DerivedIncidentMessages, DerivedIncidentQuery, DerivedInputReference,
+    DerivedInputRole, DerivedOutputCoverage, DerivedOutputCoverageSet, DerivedOutputGap, DerivedQuery,
+    DerivedQueryIdentity, IncidentDatabaseSelector, MAX_DERIVED_CAPTURES, MAX_DERIVED_CHECK_STATES,
+    MAX_DERIVED_EVALUATION_BYTES, MAX_DERIVED_OUTPUT_BYTES, MAX_DERIVED_QUERIES, MAX_DERIVED_RECORD_BYTES,
+    MAX_DERIVED_REFERENCES, MAX_DERIVED_ROWS, MAX_DERIVED_SQL_BYTES,
 };
 pub use crate::diagnostic_ancestry::{
     DiagnosticAncestryReference, DiagnosticAncestryRole, DiagnosticAncestryTarget, MAX_DIAGNOSTIC_ANCESTRY_LINKS,

@@ -1,11 +1,13 @@
 //! Render one typed operator/task context. Endpoints are independent; no active-operator or skew detector.
 use super::{
     CurrentExecutionProfileReport, DefinitionPayload, ExecutionTaskWaitKind, ParallelOperatorContextGap,
-    ParallelOperatorObservation, format, t,
+    ParallelOperatorObservation, digits, format, t,
 };
+use crate::i18n::Message;
 use std::collections::BTreeSet;
-pub(super) fn append(report: &mut CurrentExecutionProfileReport) {
-    let kinds = append_observations(report);
+pub(super) fn append(report: &mut CurrentExecutionProfileReport) -> Vec<Message> {
+    let (kinds, messages) = append_observations(report);
+    report.mechanisms.extend(messages.iter().map(Message::render));
     if !report.parallel_context.observations.is_empty() {
         report.limitations.push(t!("view.execution_profile.operator_context.independent"));
         report.limitations.push(t!("view.execution_profile.operator_context.not_skew"));
@@ -14,9 +16,11 @@ pub(super) fn append(report: &mut CurrentExecutionProfileReport) {
     for gap in &report.parallel_context.gaps {
         report.limitations.push(t!("view.execution_profile.operator_context.gap", reason = gap_key(*gap)));
     }
+    messages
 }
-fn append_observations(report: &mut CurrentExecutionProfileReport) -> BTreeSet<ExecutionTaskWaitKind> {
+fn append_observations(report: &CurrentExecutionProfileReport) -> (BTreeSet<ExecutionTaskWaitKind>, Vec<Message>) {
     let mut kinds = BTreeSet::new();
+    let mut messages = Vec::new();
     let mut described_nodes = BTreeSet::new();
     let already_named = report
         .evidence
@@ -32,22 +36,22 @@ fn append_observations(report: &mut CurrentExecutionProfileReport) -> BTreeSet<E
             ExecutionTaskWaitKind::ExchangeSynchronization => continue,
         };
         kinds.insert(observation.kind);
-        append_point(observation, key, &mut report.mechanisms);
+        append_point(observation, key, &mut messages);
         if described_nodes.insert(observation.node_id) {
             if !already_named.contains(&observation.node_id)
                 && let Some(object) = &observation.operator.object
             {
-                report.mechanisms.push(t!(
+                messages.push(crate::message!(
                     "view.execution_profile.operator",
-                    node = format::digits(observation.node_id.to_string()),
+                    node = digits(observation.node_id),
                     operator = format::escaped_preview(&observation.operator.native_operator, 256).text,
                     object = format::escaped_preview(object, 512).text
                 ));
             }
-            append_predicate(observation, &mut report.mechanisms);
+            append_predicate(observation, &mut messages);
         }
     }
-    kinds
+    (kinds, messages)
 }
 fn append_actions(report: &mut CurrentExecutionProfileReport, kinds: BTreeSet<ExecutionTaskWaitKind>) {
     for kind in kinds {
@@ -69,41 +73,42 @@ fn append_actions(report: &mut CurrentExecutionProfileReport, kinds: BTreeSet<Ex
     }
 }
 
-fn append_point(observation: &ParallelOperatorObservation, key: &str, mechanisms: &mut Vec<String>) {
-    mechanisms.push(t!(
+fn append_point(observation: &ParallelOperatorObservation, key: &str, messages: &mut Vec<Message>) {
+    use crate::i18n::MessageValue;
+    messages.push(crate::message!(
         "view.execution_profile.operator_context.point",
-        node = format::digits(observation.node_id.to_string()),
-        thread = format::digits(observation.thread_id.to_string()),
+        node = digits(observation.node_id),
+        thread = digits(observation.thread_id),
         kind = key,
-        profile_from = observation.profile_observed_from.as_str(),
-        profile_until = observation.profile_observed_until.as_str(),
-        task_at = observation.task_observed_at.as_str()
+        profile_from = MessageValue::Timestamp(observation.profile_observed_from.as_str().to_string()),
+        profile_until = MessageValue::Timestamp(observation.profile_observed_until.as_str().to_string()),
+        task_at = MessageValue::Timestamp(observation.task_observed_at.as_str().to_string())
     ));
     if let Some(reads) = &observation.physical_reads {
-        mechanisms.push(t!(
+        messages.push(crate::message!(
             "view.execution_profile.operator_context.reads",
-            node = format::digits(observation.node_id.to_string()),
-            thread = format::digits(observation.thread_id.to_string()),
-            reads = format::digits(reads.clone())
+            node = digits(observation.node_id),
+            thread = digits(observation.thread_id),
+            reads = digits(reads)
         ));
     }
     if observation.read_more_than_returned() {
-        mechanisms.push(t!(
+        messages.push(crate::message!(
             "view.execution_profile.operator_context.read_output",
-            node = format::digits(observation.node_id.to_string()),
-            thread = format::digits(observation.thread_id.to_string()),
-            read = format::digits(observation.rows_read.clone().unwrap()),
-            returned = format::digits(observation.rows_returned.clone().unwrap())
+            node = digits(observation.node_id),
+            thread = digits(observation.thread_id),
+            read = digits(observation.rows_read.clone().unwrap()),
+            returned = digits(observation.rows_returned.clone().unwrap())
         ));
     }
 }
 
-fn append_predicate(observation: &ParallelOperatorObservation, mechanisms: &mut Vec<String>) {
+fn append_predicate(observation: &ParallelOperatorObservation, messages: &mut Vec<Message>) {
     for payload in [&observation.operator.predicate, &observation.operator.seek_predicate] {
         if let DefinitionPayload::Available { text, .. } = payload {
-            mechanisms.push(t!(
+            messages.push(crate::message!(
                 "view.execution_profile.operator_context.predicate",
-                node = format::digits(observation.node_id.to_string()),
+                node = digits(observation.node_id),
                 predicate = format::escaped_preview(text, 256).text
             ));
         }

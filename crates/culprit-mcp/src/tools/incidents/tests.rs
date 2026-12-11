@@ -232,6 +232,7 @@ pub(in crate::tools) fn report(database: &culprit_core::DatabaseIdentity) -> Inc
             developer_action: "bounded original action".into(),
             verification: "verify original scope".into(),
             caller: None,
+            messages: culprit_core::DerivedIncidentMessages::default(),
         }],
         analyses: vec![],
         history,

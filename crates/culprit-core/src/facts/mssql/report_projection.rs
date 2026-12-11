@@ -39,7 +39,9 @@ impl MssqlReportFact for MssqlFact {
                 .iter()
                 .map(|row| {
                     let (title, explanation, investigation) = culprit_mssql::native_failures::explanation(&row.kind);
-                    explanation_entry(row.position, title, explanation, investigation)
+                    let mut entry = explanation_entry(row.position, title, explanation, investigation);
+                    entry.title_message = Some(culprit_mssql::native_failures::title_message(&row.kind));
+                    entry
                 })
                 .collect(),
         })

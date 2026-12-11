@@ -140,10 +140,37 @@ pub(super) fn page(
         .entries
         .iter()
         .find(|entry| entry.observation_key == point.key)
-        .map(|entry| Explanation::words(&entry.explanation, &entry.investigation, &entry.verify))
+        .map(|entry| {
+            let mut explanation = Explanation::words(&entry.explanation, &entry.investigation, &entry.verify);
+            explanation.action_message = page_investigation_message(&entry.investigation);
+            explanation
+        })
         .unwrap_or_default();
     explanation.limitations = report.limitations;
     Ok(explanation)
+}
+
+fn page_investigation_message(text: &str) -> Option<crate::i18n::Message> {
+    macro_rules! known {
+        ($($key:literal),* $(,)?) => {
+            [$((crate::t!($key), crate::message!($key))),*]
+        };
+    }
+    let known = known!(
+        "view.page_waits.investigation.unresolved",
+        "view.page_waits.investigation.io",
+        "view.page_waits.investigation.tempdb_catalog",
+        "view.page_waits.investigation.leaf_position",
+        "view.page_waits.investigation.leaf",
+        "view.page_waits.investigation.branch",
+        "view.page_waits.investigation.heap",
+        "view.page_waits.investigation.pfs",
+        "view.page_waits.investigation.gam",
+        "view.page_waits.investigation.sgam",
+        "view.page_waits.investigation.iam",
+        "view.page_waits.investigation.unclassified",
+    );
+    known.into_iter().find(|(rendered, _)| rendered == text).map(|(_, message)| message)
 }
 
 pub fn writers(

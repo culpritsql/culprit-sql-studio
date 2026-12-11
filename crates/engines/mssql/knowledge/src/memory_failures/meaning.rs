@@ -187,5 +187,6 @@ fn render(case: MemoryFailureCase<'_>) -> RetainedFailureExplanation {
         explanation: culprit_model::i18n::t(explanation, &[]),
         investigation: culprit_model::i18n::t(investigation, &[]),
         verify: t!("view.memory_failures.verify"),
+        title_message: None,
     }
 }

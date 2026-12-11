@@ -30,6 +30,11 @@ fn bounded(row: &impl Serialize) -> bool {
 fn prose(value: &str) -> bool {
     !value.trim().is_empty() && value.len() <= MAX_DERIVED_SQL_BYTES
 }
+
+/// Prose that carries a recorded message is that message's rendering, checked on read.
+fn recorded_prose(text: &str, message: Option<&crate::i18n::Message>) -> bool {
+    message.is_none_or(|message| message.render() == text)
+}
 fn sql_payload(payload: &DefinitionPayload) -> bool {
     payload.is_valid()
         && match payload {
@@ -164,6 +169,14 @@ impl DerivedIncident {
             && prose(&self.developer_action)
             && prose(&self.verification)
             && self.mechanism.as_deref().is_none_or(prose)
+            && recorded_prose(&self.victim_summary, self.messages.victim_summary.as_ref())
+            && recorded_prose(&self.developer_action, self.messages.developer_action.as_ref())
+            && self.mechanism.as_ref().is_none_or(|text| recorded_prose(text, self.messages.mechanism.as_ref()))
+            && (self.messages.mechanism.is_none() || self.mechanism.is_some())
+            && self.messages.reasons.iter().all(|message| {
+                let rendered = message.render();
+                self.entry.reasons.iter().any(|reason| reason == &rendered)
+            })
             && queries.clone().count() <= MAX_DERIVED_QUERIES
             && queries.all(DerivedIncidentQuery::is_valid)
             && self.affected_queries.iter().chain(&self.candidate_queries).all(|query| query.causal_role.is_none())

@@ -76,6 +76,7 @@ pub(crate) fn explanation_entry(
         explanation,
         investigation,
         verify: t!("view.native_failures.verify"),
+        title_message: None,
     }
 }
 

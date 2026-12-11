@@ -2,7 +2,7 @@
 
 pub mod extended_events;
 
-use culprit_model::{format, t};
+use culprit_model::{format, i18n::MessageValue, t};
 
 use culprit_mssql_portable::plan::MssqlExtendedEventKind;
 
@@ -35,6 +35,17 @@ pub fn explanation(kind: &MssqlExtendedEventKind) -> (String, String, String) {
             t!("native_logs.mssql.deadlock.explanation"),
             t!("native_logs.mssql.deadlock.investigation"),
         ),
+    }
+}
+pub fn title_message(kind: &MssqlExtendedEventKind) -> culprit_model::i18n::Message {
+    match *kind {
+        MssqlExtendedEventKind::Attention { .. } => culprit_model::message!("native_logs.mssql.attention.title"),
+        MssqlExtendedEventKind::ErrorReported { number, severity, .. } => culprit_model::message!(
+            "native_logs.mssql.error.title",
+            number = MessageValue::Digits(number.to_string()),
+            severity = MessageValue::Count(severity as f64)
+        ),
+        MssqlExtendedEventKind::DeadlockReport { .. } => culprit_model::message!("native_logs.mssql.deadlock.title"),
     }
 }
 pub fn owns_failure_history(engine: &culprit_model::EngineId) -> bool {
