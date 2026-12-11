@@ -145,6 +145,14 @@ fn a_scope_speaks_its_language_and_restores_the_one_before() {
 
 #[cfg(not(culprit_browser_catalog))]
 fn strip_comment_lines(text: &str) -> String {
+    strip_comments(text, true)
+}
+
+/// Line-oriented stand-in. `nested_block_comments` is part of the contract the
+/// character lexer has to meet; this stub still nests every block comment.
+#[cfg(not(culprit_browser_catalog))]
+fn strip_comments(text: &str, nested_block_comments: bool) -> String {
+    let _ = nested_block_comments;
     let mut out = Vec::new();
     let mut block_depth = 0usize;
     for line in text.lines() {
@@ -258,6 +266,67 @@ fn strip_comment_lines_preserves_deref_assignment_and_drops_comments() {
     assert!(!stripped.contains("no.such.doc.single_block"), "must drop single-line /* */ comments");
     assert!(!stripped.contains("no.such.doc.multiline_block"), "must drop multi-line /* */ comment body");
     assert!(!stripped.contains("no.such.doc.nested_block"), "must drop nested /* */ comment body");
+}
+
+#[cfg(not(culprit_browser_catalog))]
+#[test]
+fn typescript_block_comments_do_not_nest_and_strings_keep_comment_markers() {
+    let typescript = "/** files in `engines/*.rs` stay documented. */\nconst refused = t(\"ui.engines.refused\");\n";
+    let ts = strip_comments(typescript, false);
+    assert!(ts.contains("ui.engines.refused"), "a non-nested closer must end the comment: {ts:?}");
+
+    let ts_inner = "/* outer /* inner */ const kept = t(\"ui.beyond_time.constraints.untrusted\");\n";
+    let ts_inner = strip_comments(ts_inner, false);
+    assert!(
+        ts_inner.contains("ui.beyond_time.constraints.untrusted"),
+        "the first closer ends a TypeScript comment: {ts_inner:?}"
+    );
+
+    let rust_nested = "/* outer /* inner */ t!(\"no.such.rust.hidden\"); */ t!(\"no.such.rust.kept\");\n";
+    let rust_nested = strip_comments(rust_nested, true);
+    assert!(!rust_nested.contains("no.such.rust.hidden"), "rust still nests: {rust_nested:?}");
+    assert!(rust_nested.contains("no.such.rust.kept"), "code after the outer closer stays: {rust_nested:?}");
+
+    let mid = "let a = t!(\"no.such.mid.before\"); /* hide t!(\"no.such.mid.hidden\") */ let b = t!(\"no.such.mid.after\"); // t!(\"no.such.mid.line\")\n";
+    let mid = strip_comments(mid, true);
+    assert!(mid.contains("no.such.mid.before"), "{mid:?}");
+    assert!(mid.contains("no.such.mid.after"), "{mid:?}");
+    assert!(!mid.contains("no.such.mid.hidden"), "a mid-line block comment drops: {mid:?}");
+    assert!(!mid.contains("no.such.mid.line"), "a mid-line line comment drops: {mid:?}");
+
+    let quoted =
+        "/* c */ const s = \"/* t!(\\\"no.such.quoted.marker\\\") */\"; const k = t!(\"no.such.after.quote\");\n";
+    let quoted = strip_comments(quoted, false);
+    assert!(quoted.contains("no.such.quoted.marker"), "a string keeps comment markers: {quoted:?}");
+    assert!(quoted.contains("no.such.after.quote"), "code after the comment stays: {quoted:?}");
+
+    let raw = "let q = r#\"\n/* t!(\"no.such.raw.inside\") */\n\"#;\nlet after = t!(\"no.such.raw.after\");\n";
+    let raw = strip_comments(raw, true);
+    assert!(raw.contains("no.such.raw.inside"), "a raw string keeps its text: {raw:?}");
+    assert!(raw.contains("no.such.raw.after"), "{raw:?}");
+
+    let template =
+        "const q = `\n/* t(\"no.such.template.inside\") */\n`;\nconst after = t(\"no.such.template.after\");\n";
+    let template = strip_comments(template, false);
+    assert!(template.contains("no.such.template.inside"), "a template keeps its text: {template:?}");
+    assert!(template.contains("no.such.template.after"), "{template:?}");
+
+    let life = "fn f<'a>(/* t!(\"no.such.lifetime.hidden\") */ t!(\"no.such.lifetime.kept\")) {}\n";
+    let life = strip_comments(life, true);
+    assert!(!life.contains("no.such.lifetime.hidden"), "a lifetime is not a string: {life:?}");
+    assert!(life.contains("no.such.lifetime.kept"), "{life:?}");
+
+    let ch = "let star = '*'; let k = t!(\"no.such.char.after\"); // t!(\"no.such.char.line\")\n";
+    let ch = strip_comments(ch, true);
+    assert!(ch.contains("no.such.char.after"), "{ch:?}");
+    assert!(ch.contains("'*'"), "a char literal stays: {ch:?}");
+    assert!(!ch.contains("no.such.char.line"), "{ch:?}");
+
+    let unclosed =
+        "const q = \"unclosed\n// t(\"no.such.unclosed.hidden\")\nconst after = t(\"no.such.unclosed.after\");\n";
+    let unclosed = strip_comments(unclosed, false);
+    assert!(!unclosed.contains("no.such.unclosed.hidden"), "a quote ends at the newline: {unclosed:?}");
+    assert!(unclosed.contains("no.such.unclosed.after"), "{unclosed:?}");
 }
 
 #[cfg(not(culprit_browser_catalog))]
