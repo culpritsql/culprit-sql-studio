@@ -28,6 +28,8 @@ fn identifier_from_wire(sql: &str) -> String {
 // Attach the real built-in provider's failure to a demo snapshot from the same engine.
 struct NativeFailure {
     native: Box<dyn Provider>,
+    /// Stats progress resolves a session token through `live()`. Rejection tests keep the explain failure.
+    forward_live: bool,
 }
 
 impl NativeFailure {
@@ -80,6 +82,9 @@ impl Provider for NativeFailure {
     }
 
     async fn live(&self) -> Result<LiveState> {
+        if self.forward_live {
+            return self.native.live().await;
+        }
         Err(self.native.explain(FAILED_SQL, ExplainMode::Estimated).await.unwrap_err())
     }
 
@@ -112,7 +117,7 @@ impl Provider for NativeFailure {
     }
 }
 
-fn provider(spec: &ConnectionSpec) -> Result<Box<dyn Provider>> {
+fn provider(spec: &ConnectionSpec, forward_live: bool) -> Result<Box<dyn Provider>> {
     let native: Box<dyn Provider> = if spec.engine == Some(culprit_core::engine_ids::MSSQL) {
         assert_eq!(spec.host, "127.0.0.1");
         culprit_workspace::registry::bind_mssql(
@@ -121,13 +126,30 @@ fn provider(spec: &ConnectionSpec) -> Result<Box<dyn Provider>> {
     } else {
         culprit_workspace::registry::provider(spec)?
     };
-    Ok(Box::new(NativeFailure { native }))
+    Ok(Box::new(NativeFailure { native, forward_live }))
 }
 
 fn fixture_with_native_source(
     tag: &str,
     engine: culprit_core::EngineId,
     input: impl FnOnce(&std::path::Path) -> String,
+) -> Fixture {
+    fixture_native(tag, engine, input, false)
+}
+
+fn fixture_with_live_sessions(
+    tag: &str,
+    engine: culprit_core::EngineId,
+    input: impl FnOnce(&std::path::Path) -> String,
+) -> Fixture {
+    fixture_native(tag, engine, input, true)
+}
+
+fn fixture_native(
+    tag: &str,
+    engine: culprit_core::EngineId,
+    input: impl FnOnce(&std::path::Path) -> String,
+    forward_live: bool,
 ) -> Fixture {
     let dir = std::env::temp_dir().join(format!("culprit-mcp-native-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -142,7 +164,7 @@ fn fixture_with_native_source(
         engine.clone(),
         culprit_workspace::ProviderRegistration::new(
             engine.clone(),
-            Arc::new(|spec, _| provider(spec)),
+            Arc::new(move |spec, _| provider(spec, forward_live)),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
             Vec::new(),
         )

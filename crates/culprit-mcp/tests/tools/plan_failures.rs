@@ -538,7 +538,7 @@ async fn mysql_plan_parse_error_is_safe_with_stats_access() {
 async fn mysql_query_progress_withholds_the_unstructured_parser_note_from_stats() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    let f = fixture_with_native_source("mysql-progress", culprit_core::engine_ids::MYSQL, |_| {
+    let f = fixture_with_live_sessions("mysql-progress", culprit_core::engine_ids::MYSQL, |_| {
         format!("mysql://fixture@127.0.0.1:{port}/db?sslmode=disabled")
     });
     let peer = tokio::spawn(mysql_progress_peer::serve(listener));
@@ -640,7 +640,7 @@ mod mysql_progress_peer {
                 ("read_only", Some("0")),
                 ("observed_at", Some("2020-01-01T06:00:00Z")),
             ]
-        } else if sql.contains("SELECT VERSION() AS version") {
+        } else if sql.contains("SELECT VERSION()") {
             &[("version", Some("8.0.40"))]
         } else if sql.contains("AS server_uuid") {
             &[("server_uuid", Some("f54a461c-0001-4000-8000-000000000001"))]
@@ -730,7 +730,10 @@ mod mysql_progress_peer {
         } else if sql.contains("EXPLAIN FORMAT=JSON FOR CONNECTION 7") {
             &[("EXPLAIN", Some(MALFORMED_PLAN_JSON))]
         } else {
-            assert!(sql.contains("SET SESSION") || sql.contains("@@"), "unexpected MySQL read: {sql}");
+            assert!(
+                sql.contains("SET SESSION") || sql.contains("@@") || sql.starts_with("USE "),
+                "unexpected MySQL read: {sql}"
+            );
             reply(socket, 1, OK).await;
             return;
         };
