@@ -256,4 +256,95 @@ mod tests {
         assert!(!dir.join("AGENTS.md").exists(), "nothing is written when one file can't be");
         let _ = fs::remove_dir_all(dir);
     }
+
+    const UNREADABLE: &str = "This project file could not be read, so nothing was written.";
+
+    fn assert_refusal(dir: &Path, error: &Error) {
+        assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+        assert_eq!(error.message, UNREADABLE, "refusal must be the catalog sentence");
+        assert!(error.hint.is_none());
+        assert!(!error.message.contains("CANARY_MCP"));
+        let rendered = format!("{error:?}");
+        assert!(!rendered.contains(&*dir.display().to_string()), "{rendered}");
+    }
+
+    fn assert_nothing_new(dir: &Path) {
+        assert!(!dir.join("AGENTS.md").exists(), "AGENTS.md was written");
+        assert!(!dir.join(".claude").exists(), "SKILL.md was written");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn init_refuses_a_symlink_fifo_or_oversized_project_file_and_writes_nothing() {
+        use std::os::unix::fs::{FileTypeExt, symlink};
+        use std::time::Duration;
+
+        let dir = temp("unsafe-files");
+        let outside = temp("outside");
+        let secret = outside.join("secret.json");
+        let original = br#"{"token":"CANARY_MCP"}"#;
+        fs::write(&secret, original).unwrap();
+
+        symlink(&secret, dir.join(".mcp.json")).unwrap();
+        let error = init(&InitOptions { dir: dir.clone(), connections: vec![], mcp: true }).unwrap_err();
+        assert_nothing_new(&dir);
+        assert_eq!(fs::read(&secret).unwrap(), original, "the symlink target must stay untouched");
+        assert!(fs::symlink_metadata(dir.join(".mcp.json")).unwrap().file_type().is_symlink());
+        assert_refusal(&dir, &error);
+        fs::remove_file(dir.join(".mcp.json")).unwrap();
+
+        let agents = dir.join("AGENTS.md");
+        symlink(&secret, &agents).unwrap();
+        let error = init(&InitOptions { dir: dir.clone(), connections: vec![], mcp: false }).unwrap_err();
+        assert!(!dir.join(".claude").exists(), "SKILL.md was written");
+        assert!(fs::symlink_metadata(&agents).unwrap().file_type().is_symlink());
+        assert_eq!(fs::read(&secret).unwrap(), original);
+        assert_refusal(&dir, &error);
+        fs::remove_file(&agents).unwrap();
+
+        let skill = dir.join(".claude/skills/culprit/SKILL.md");
+        fs::create_dir_all(skill.parent().unwrap()).unwrap();
+        symlink(&secret, &skill).unwrap();
+        let error = init(&InitOptions { dir: dir.clone(), connections: vec![], mcp: false }).unwrap_err();
+        assert!(!agents.exists(), "AGENTS.md was written");
+        assert!(fs::symlink_metadata(&skill).unwrap().file_type().is_symlink());
+        assert_eq!(fs::read(&secret).unwrap(), original);
+        assert_refusal(&dir, &error);
+        fs::remove_dir_all(dir.join(".claude")).unwrap();
+
+        let oversized = vec![b'A'; (MAX_INIT_FILE_BYTES as usize) + 1];
+        fs::write(&agents, &oversized).unwrap();
+        let error = init(&InitOptions { dir: dir.clone(), connections: vec![], mcp: false }).unwrap_err();
+        assert_eq!(fs::read(&agents).unwrap(), oversized, "an oversized file must not be replaced");
+        assert!(!dir.join(".claude").exists(), "SKILL.md was written");
+        assert_refusal(&dir, &error);
+        fs::remove_file(&agents).unwrap();
+
+        let fifo = dir.join(".mcp.json");
+        let status = std::process::Command::new("mkfifo").arg(&fifo).status().unwrap();
+        assert!(status.success());
+        let fifo_for_unblock = fifo.clone();
+        let dir_for_call = dir.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            let outcome = init(&InitOptions { dir: dir_for_call, connections: vec![], mcp: true });
+            let _ = tx.send(outcome);
+        });
+        match rx.recv_timeout(Duration::from_secs(2)) {
+            Ok(Err(error)) => {
+                let _ = handle.join();
+                assert_nothing_new(&dir);
+                assert!(fs::symlink_metadata(&fifo).unwrap().file_type().is_fifo());
+                assert_refusal(&dir, &error);
+            }
+            Ok(Ok(report)) => panic!("a FIFO must be refused, got {report:?}"),
+            Err(_) => {
+                let _ = std::fs::OpenOptions::new().read(true).write(true).open(&fifo_for_unblock);
+                let _ = handle.join();
+                panic!("init blocked on a FIFO with no writer");
+            }
+        }
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&outside);
+    }
 }
