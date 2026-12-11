@@ -19,9 +19,9 @@ fn showplan_attribute_whitespace_references_preserve_meaning_privacy_and_one_pas
     let xml = available(&once);
     assert_eq!(
         attribute(xml, "StmtSimple", "StatementText"),
-        "SELECT\r\n\t[keep\tcolumn], \"?\" FROM dbo.rows WHERE secret=N'?' AND id=? option (PLAN PER VALUE(ObjectID=?, QueryVariantID=?))"
+        "SELECT\r\n\t[keep\tcolumn], \"?\" FROM dbo.rows WHERE secret='?' AND id=? …"
     );
-    assert_eq!(attribute(xml, "ScalarOperator", "ScalarString"), "[dbo].[rows].[id]\t=\n\r(?)");
+    assert_eq!(attribute(xml, "ScalarOperator", "ScalarString"), "….[rows].[id]\t=\n\r(?)");
     assert_eq!(attribute(xml, "QueryPlan", "QueryVariantID"), "2");
     assert_eq!(attribute(xml, "RelOp", "NodeId"), "7");
     assert_eq!(attribute(xml, "RelOp", "EstimateRows"), "3.5");
@@ -58,7 +58,7 @@ fn showplan_character_combinations_and_existing_entities_keep_their_decoded_valu
         let xml = available(&once);
         assert_eq!(
             attribute(xml, "ScalarOperator", "ScalarString"),
-            format!("keep{decoded}[kept&name] < ? AND value=N'?'")
+            format!("keep{decoded}[kept&name] < ? AND value='?'")
         );
         assert!(!xml.contains("PRIVATE_ENTITY") && !xml.contains("987654321"));
         assert_eq!(once, crate::telemetry::plan_in(xml, mssql_plan_policy));

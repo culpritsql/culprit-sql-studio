@@ -508,30 +508,33 @@ fn sql_server_literals_go_names_and_markers_stay() {
         "SELECT TOP (5) [id] FROM [shop].[orders] WHERE [email] = N'ann@example.com' AND total > 12.5 AND id = @P1 -- vip\n",
         mssql_grammar,
     );
-    assert_eq!(r, "SELECT TOP (?) [id] FROM [shop].[orders] WHERE [email] = N'?' AND total > ? AND id = @P1 -- …\n");
+    assert_eq!(r, "SELECT TOP (?) [id] FROM [shop].[orders] WHERE [email] = '?' AND total > ? AND id = @P1 -- …\n");
     assert_eq!(
-        crate::redact::redact_sql_for_grammar(
+        crate::redact::redact_expression_for_grammar(
             "[db].[shop].[customers].[email]=CONVERT_IMPLICIT(nvarchar(200),[@P1],0) AND [x]=(42)",
             mssql_grammar
         ),
-        "[db].[shop].[customers].[email]=CONVERT_IMPLICIT(nvarchar(200),[@P1],?) AND [x]=(?)"
+        "….[customers].[email]=CONVERT_IMPLICIT(nvarchar(?),[@P1],?) AND [x]=(?)"
     );
     assert_eq!(
-        crate::redact::redact_sql_for_grammar("WHERE [it's] = 'it''s' AND b = 0x1F", mssql_grammar),
+        crate::redact::redact_expression_for_grammar("WHERE [it's] = 'it''s' AND b = 0x1F", mssql_grammar),
         "WHERE [it's] = '?' AND b = ?"
     );
     // A LIKE pattern keeps its wildcard shape, never its text.
     assert_eq!(
-        crate::redact::redact_sql_for_grammar(
+        crate::redact::redact_expression_for_grammar(
             "email LIKE '%@example.com' AND name LIKE 'Al%' AND note LIKE '%x%' AND c = '%'",
             crate::test_support::engine(&roster, &crate::engine_ids::MYSQL).grammar()
         ),
-        "email LIKE '%?' AND name LIKE '?%' AND note LIKE '%?%' AND c = '%?'"
+        "email LIKE '%?' AND name LIKE '?%' AND note LIKE '%?%' AND c = '?'"
     );
-    assert_eq!(crate::redact::redact_sql_for_grammar("WHERE n LIKE N'%smith'", mssql_grammar), "WHERE n LIKE N'%?'");
     assert_eq!(
-        crate::redact::redact_sql_for_grammar("CAST(a AS decimal(12,2)) /* customer 42 */", mssql_grammar),
-        "CAST(a AS decimal(12,2)) /* … */"
+        crate::redact::redact_expression_for_grammar("WHERE n LIKE N'%smith'", mssql_grammar),
+        "WHERE n LIKE '%?'"
+    );
+    assert_eq!(
+        crate::redact::redact_expression_for_grammar("CAST(a AS decimal(12,2)) /* customer 42 */", mssql_grammar),
+        "CAST(a AS decimal(?,?)) /* … */"
     );
 }
 
@@ -547,19 +550,19 @@ fn postgres_literals_go_names_and_markers_stay() {
         "SELECT \"Id\" FROM orders WHERE status = '?'::text AND id = $1 AND n > ?"
     );
     assert_eq!(
-        crate::redact::redact_sql_for_grammar(
+        crate::redact::redact_expression_for_grammar(
             "note = E'it\\'s' OR note = $$a 'b' c$$ OR x = $tag$q$tag$",
             postgres_grammar
         ),
-        "note = E'?' OR note = '?' OR x = '?'"
+        "note = '?' OR note = '?' OR x = '?'"
     );
     assert_eq!(
-        crate::redact::redact_sql_for_grammar("created_at > (now() - '7 days'::interval)", postgres_grammar),
+        crate::redact::redact_expression_for_grammar("created_at > (now() - '7 days'::interval)", postgres_grammar),
         "created_at > (now() - '?'::interval)"
     );
     assert_eq!(
-        crate::redact::redact_sql_for_grammar("name::character varying(20)", postgres_grammar),
-        "name::character varying(20)"
+        crate::redact::redact_expression_for_grammar("name::character varying(20)", postgres_grammar),
+        "name::character varying(?)"
     );
 }
 
@@ -581,13 +584,13 @@ fn mysql_literals_go_names_and_markers_stay() {
     );
     assert_eq!(escaped_dq, "SELECT `id` FROM orders WHERE note = …");
     assert_eq!(
-        crate::redact::redact_sql_for_grammar("(`shop`.`orders`.`customer_id` = 7)", mysql_grammar),
-        "(`shop`.`orders`.`customer_id` = ?)"
+        crate::redact::redact_expression_for_grammar("(`shop`.`orders`.`customer_id` = 7)", mysql_grammar),
+        "(….`orders`.`customer_id` = ?)"
     );
     assert_eq!(crate::redact::redact_sql_for_grammar("SELECT 1--2", mysql_grammar), "SELECT ?--?");
     assert_eq!(
         crate::redact::redact_sql_for_grammar("SELECT /*+ NO_INDEX(o) */ 1", mysql_grammar),
-        "SELECT /*+ NO_INDEX(o) */ ?"
+        "SELECT /* … */ ?"
     );
     assert_eq!(
         crate::redact::redact_sql_in_mode_for_grammar(
@@ -595,7 +598,7 @@ fn mysql_literals_go_names_and_markers_stay() {
             mysql_grammar,
             true
         ),
-        "SELECT \"orders\".\"customer_id\" FROM \"orders\" WHERE status = '?'"
+        "SELECT \"?\".\"?\" FROM \"?\" WHERE status = '?'"
     );
     assert_eq!(
         crate::redact::redact_sql_for_grammar(
@@ -643,14 +646,14 @@ fn showplan_attributes_are_redacted_and_stay_valid_xml() {
     let mssql_plan_policy = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).plan_policy();
     let xml = r#"<StmtSimple StatementText="SELECT a FROM t WHERE b = N&apos;x&apos; AND c = 5" StatementId="1"><ColumnReference Column="@p1" ParameterCompiledValue="N&apos;abc&apos;" /><ScalarOperator ScalarString="[t].[b]=(42)"/></StmtSimple>"#;
     let out = crate::redact::redact_native_in(xml, mssql_plan_policy);
-    assert!(out.contains(r#"StatementText="SELECT a FROM t WHERE b = N&apos;?&apos; AND c = ?""#), "{out}");
-    assert!(out.contains(r#"ParameterCompiledValue="N&apos;?&apos;""#));
+    assert!(out.contains(r#"StatementText="SELECT a FROM t WHERE b = &apos;?&apos; AND c = ?""#), "{out}");
+    assert!(out.contains(r#"ParameterCompiledValue="&apos;?&apos;""#));
     assert!(out.contains(r#"ScalarString="[t].[b]=(?)""#));
     assert!(out.contains(r#"StatementId="1""#));
     let named = r#"<Object Database="[shop_prod]" Schema="[dbo]" Table="[orders]" /><ScalarOperator ScalarString="[shop_prod].[dbo].[orders].[id]=(1)"/>"#;
     let out = crate::redact::redact_native_in(named, mssql_plan_policy);
     assert!(!out.contains("shop_prod"), "{out}");
-    assert!(out.contains(r#"Database="[database]""#) && out.contains(r#"ScalarString="[dbo].[orders].[id]=(?)""#));
+    assert!(out.contains(r#"Database="[database]""#) && out.contains(r#"ScalarString="….[orders].[id]=(?)""#));
 }
 
 #[test]
@@ -692,12 +695,12 @@ fn json_plans_keep_measurements() {
 // A query hint's number tunes the plan: the parallelism insight reads `OPTION (MAXDOP 1)` in a redacted statement
 // as it does in the original.
 #[test]
-fn query_hints_keep_their_numbers() {
+fn query_hints_cut_option_and_mask_top() {
     let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
     let mssql_grammar = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar();
     assert_eq!(
         crate::redact::redact_sql_for_grammar("SELECT * FROM t WHERE id = 5 OPTION (MAXDOP 1, FAST 10)", mssql_grammar),
-        "SELECT * FROM t WHERE id = ? OPTION (MAXDOP 1, FAST 10)"
+        "SELECT * FROM t WHERE id = ? …"
     );
     assert_eq!(
         crate::redact::redact_sql_for_grammar("SELECT TOP 5 x FROM t WHERE y > 3", mssql_grammar),
@@ -1100,9 +1103,9 @@ fn fuzz_redact_sql_and_prose_are_idempotent_and_never_leak_planted_literals() {
             fixture_owner.grammar(),
         );
         assert!(!quoted_hint.contains("PLANTED_QUOTED_HINT"), "{engine:?}: {quoted_hint}");
-        assert_eq!(crate::redact::redact_sql_for_grammar("SELECT 'secret%a", fixture_owner.grammar()), "SELECT '?'");
-        assert_eq!(crate::redact::redact_sql_for_grammar("SELECT 'secret%", fixture_owner.grammar()), "SELECT '?%'");
-        assert_eq!(crate::redact::redact_sql_for_grammar("SELECT '%secret%a", fixture_owner.grammar()), "SELECT '%?'");
+        assert_eq!(crate::redact::redact_sql_for_grammar("SELECT 'secret%a", fixture_owner.grammar()), "SELECT …");
+        assert_eq!(crate::redact::redact_sql_for_grammar("SELECT 'secret%", fixture_owner.grammar()), "SELECT …");
+        assert_eq!(crate::redact::redact_sql_for_grammar("SELECT '%secret%a", fixture_owner.grammar()), "SELECT …");
         let e_col = crate::redact::redact_sql_for_grammar(
             "SELECT e, 'abc\\' FROM t WHERE secret = 'PLANTED_E_COL'",
             fixture_owner.grammar(),

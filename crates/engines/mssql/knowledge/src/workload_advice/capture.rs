@@ -192,7 +192,7 @@ mod tests {
             panic!("expected redacted available hint payload");
         };
         assert!(!text.contains(canary));
-        assert!(text.contains("OPTIMIZE FOR"));
+        assert_eq!(text, "…");
 
         let mut unavailable = sample_hint(DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized });
         unavailable.redact_for_grammar(grammar);
