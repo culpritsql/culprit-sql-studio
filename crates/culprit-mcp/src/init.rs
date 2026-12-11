@@ -44,18 +44,29 @@ pub fn init(options: &InitOptions) -> Result<InitReport> {
     if !options.dir.is_dir() {
         return Err(Error::not_found(format!("{} is not a directory", options.dir.display())));
     }
-    // Work out every file first, so a file Culprit can't safely edit leaves the others untouched too.
+    // Read every file first. A symlink, FIFO, or oversized file is a refusal, and nothing is written.
     let agents = options.dir.join("AGENTS.md");
+    let skill_path = options.dir.join(".claude/skills/culprit/SKILL.md");
+    let agents_existing = read_project_file(&agents)?;
+    let skill_existing = read_project_file(&skill_path)?;
     let mut planned = vec![
-        (agents.clone(), with_section(&agents, &agents_section(&options.connections, options.mcp))?),
-        (options.dir.join(".claude/skills/culprit/SKILL.md"), skill(&options.connections)),
+        (
+            agents.clone(),
+            with_section(&agents, agents_existing.as_deref(), &agents_section(&options.connections, options.mcp))?,
+            agents_existing,
+        ),
+        (skill_path, skill(&options.connections), skill_existing),
     ];
     if options.mcp {
         let path = options.dir.join(".mcp.json");
-        let content = mcp_json(&path, &options.connections)?;
-        planned.push((path, content));
+        let existing = read_project_file(&path)?;
+        let content = mcp_json(&path, existing.as_deref(), &options.connections)?;
+        planned.push((path, content, existing));
     }
-    let mut files = planned.iter().map(|(path, content)| write_file(path, content)).collect::<Result<Vec<_>>>()?;
+    let mut files = planned
+        .iter()
+        .map(|(path, content, existing)| write_file(path, content, existing.as_deref()))
+        .collect::<Result<Vec<_>>>()?;
     for f in &mut files {
         if let Ok(relative) = Path::new(&f.path).strip_prefix(&options.dir) {
             f.path = relative.display().to_string();
@@ -143,9 +154,17 @@ fn display(path: &Path) -> String {
 
 const MAX_INIT_FILE_BYTES: u64 = 4 * 1024 * 1024;
 
-fn write_file(path: &Path, content: &str) -> Result<InitFile> {
-    let existing = culprit_admission::durable_fs::read_regular_string_bounded(path, MAX_INIT_FILE_BYTES).ok();
-    if existing.as_deref() == Some(content) {
+/// `Ok(None)` is a missing file, which init may create. Every other read error refuses the whole init.
+fn read_project_file(path: &Path) -> Result<Option<String>> {
+    match culprit_admission::durable_fs::read_regular_string_bounded(path, MAX_INIT_FILE_BYTES) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(Error::invalid(culprit_core::t!("mcp.error.project_file_unreadable"))),
+    }
+}
+
+fn write_file(path: &Path, content: &str, existing: Option<&str>) -> Result<InitFile> {
+    if existing == Some(content) {
         return Ok(InitFile { path: display(path), action: "unchanged" });
     }
     if let Some(dir) = path.parent() {
@@ -158,9 +177,8 @@ fn write_file(path: &Path, content: &str) -> Result<InitFile> {
 }
 
 /// The markdown file with Culprit's marked section replaced or appended, everything else as it was.
-fn with_section(path: &Path, section: &str) -> Result<String> {
-    let Some(existing) = culprit_admission::durable_fs::read_regular_string_bounded(path, MAX_INIT_FILE_BYTES).ok()
-    else {
+fn with_section(path: &Path, existing: Option<&str>, section: &str) -> Result<String> {
+    let Some(existing) = existing else {
         return Ok(format!("# Agents\n\n{section}"));
     };
     let next = match (existing.find(START), existing.find(END)) {
@@ -179,11 +197,11 @@ fn with_section(path: &Path, section: &str) -> Result<String> {
 }
 
 /// `.mcp.json` with the `culprit` server set and every other server kept.
-fn mcp_json(path: &Path, connections: &[String]) -> Result<String> {
-    let mut config: Value = match fs::read_to_string(path) {
-        Ok(text) => serde_json::from_str(&text)
+fn mcp_json(path: &Path, existing: Option<&str>, connections: &[String]) -> Result<String> {
+    let mut config: Value = match existing {
+        Some(text) => serde_json::from_str(text)
             .map_err(|e| Error::invalid(format!("{} is not valid JSON ({e}); left it untouched", path.display())))?,
-        Err(_) => json!({}),
+        None => json!({}),
     };
     let servers = config
         .as_object_mut()

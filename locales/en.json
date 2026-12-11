@@ -5714,6 +5714,7 @@
   "mcp.error.not_scanned_hint": "Call scan first",
   "mcp.error.plan_insights_args": "Pass query_id or sql",
   "mcp.error.plan_insights_args_hint": "query_id comes from top_queries or a finding's queries",
+  "mcp.error.project_file_unreadable": "This project file could not be read, so nothing was written.",
   "mcp.error.read_only": "run_query only runs statements that read data",
   "mcp.error.read_only_hint": "Send a single SELECT; Culprit never runs writes, DDL or procedure calls for agents",
   "mcp.error.store_unavailable": "Culprit could not read the connection store.",
