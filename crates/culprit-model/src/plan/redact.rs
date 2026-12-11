@@ -1455,6 +1455,79 @@ fn collect_multiline_span_ranges(
     merged
 }
 
+/// Parenthesis depth of `expr` when every backslash mode agrees. `None` when a mode
+/// disagrees, a quote or block comment stays open, or a `)` has no match.
+fn open_paren_depth(expr: &str, grammar: &GrammarProfile) -> Option<usize> {
+    let double_quote = crate::sql::redact::double_quote_for(grammar, false);
+    let modes = crate::sql::redact::redact_backslash_modes(grammar);
+    let depth_in = |backslash| -> Option<isize> {
+        let mut depth = 0isize;
+        let mut valid = true;
+        scan_spanned(
+            expr,
+            ScanOptions::for_redact_mode(grammar, SqlMode { backslash, double_quote }),
+            |_start, _end, span| {
+                match span {
+                    RawSpan::StringLiteral { closed: false, .. }
+                    | RawSpan::QuotedIdentifier { closed: false, .. }
+                    | RawSpan::DollarString { closed: false, .. }
+                    | RawSpan::BlockComment { closed: false, .. } => {
+                        valid = false;
+                        return false;
+                    }
+                    RawSpan::Punct("(") => depth += 1,
+                    RawSpan::Punct(")") => {
+                        depth -= 1;
+                        if depth < 0 {
+                            valid = false;
+                            return false;
+                        }
+                    }
+                    _ => {}
+                }
+                true
+            },
+        );
+        valid.then_some(depth)
+    };
+    let first = depth_in(modes[0]?)?;
+    if let Some(alt) = modes[1]
+        && depth_in(alt)? != first
+    {
+        return None;
+    }
+    usize::try_from(first).ok()
+}
+
+/// Last line of a known expression label whose value is still inside an open parenthesis.
+/// A balanced first line returns `None` so the single-line redactor keeps it.
+fn unbalanced_expression_end(
+    raw: &str,
+    lines: &[(usize, usize)],
+    start: usize,
+    grammar: &GrammarProfile,
+    vocab: &PlanVocab<'_>,
+) -> Option<usize> {
+    let line = &raw[lines[start].0..lines[start].1];
+    let body = line.trim_start();
+    let (key, _) = body.split_once(": ")?;
+    if !is_known_text_label(key.trim(), vocab) {
+        return None;
+    }
+    let value_start = lines[start].0 + (line.len() - body.len()) + key.len() + 2;
+    let mut end = start;
+    loop {
+        let depth = open_paren_depth(&raw[value_start..lines[end].1], grammar)?;
+        if depth == 0 {
+            return (end > start).then_some(end);
+        }
+        if end + 1 >= lines.len() {
+            return Some(end);
+        }
+        end += 1;
+    }
+}
+
 fn redact_text_plan_with(raw: &str, grammar: &GrammarProfile, vocab: &PlanVocab<'_>) -> String {
     if raw.len() > super::MAX_PLAN_BYTES {
         return "…".into();
@@ -1506,6 +1579,26 @@ fn redact_text_plan_with(raw: &str, grammar: &GrammarProfile, vocab: &PlanVocab<
             out.push(redacted);
             in_known_label = false;
             i = span_end + 1;
+            continue;
+        }
+
+        // A line comment ends at the newline, so the rest of an open expression is on the
+        // following plan lines. Cut that whole value once; splitting it would keep a database
+        // qualifier that only the later lines show is a qualifier.
+        if let Some(end) = unbalanced_expression_end(raw, &lines, i, grammar, vocab) {
+            let first = &raw[lines[i].0..lines[i].1];
+            let body = first.trim_start();
+            let indent = &first[..first.len() - body.len()];
+            let key = body.split_once(": ").map(|(key, _)| key).unwrap_or("");
+            let value_start = lines[i].0 + indent.len() + key.len() + 2;
+            let value = &raw[value_start..lines[end].1];
+            let rendered = match redact_text_plan_expression(value, grammar, vocab) {
+                Some(redacted) => format!("{indent}{key}: {redacted}"),
+                None => format!("{indent}…"),
+            };
+            out.push(rendered);
+            in_known_label = true;
+            i = end + 1;
             continue;
         }
 
