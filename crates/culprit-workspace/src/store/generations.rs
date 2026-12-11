@@ -158,24 +158,28 @@ impl Generations {
     }
 
     fn read_state(&self) -> Result<ReadState> {
+        fn generations_unreadable() -> Error {
+            Error::invalid(culprit_core::t!("engine.store.generations_unreadable"))
+        }
+
         let file = match private_fs::open_regular(&self.records) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(ReadState::Missing),
-            Err(error) => return Err(io_error(&self.records, error)),
+            Err(_) => return Err(generations_unreadable()),
         };
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
-            let meta = file.metadata().map_err(|error| io_error(&self.records, error))?;
+            let meta = file.metadata().map_err(|_| generations_unreadable())?;
             // SAFETY: geteuid takes no arguments and performs no caller-controlled memory access.
             if meta.uid() != unsafe { libc::geteuid() } {
-                return Err(io_error(&self.records, io::ErrorKind::PermissionDenied.into()));
+                return Err(generations_unreadable());
             }
         }
         let mut bytes = Vec::new();
-        file.take(MAX_GENERATIONS_BYTES + 1).read_to_end(&mut bytes).map_err(|error| io_error(&self.records, error))?;
+        file.take(MAX_GENERATIONS_BYTES + 1).read_to_end(&mut bytes).map_err(|_| generations_unreadable())?;
         if bytes.len() as u64 > MAX_GENERATIONS_BYTES {
-            return Err(io_error(&self.records, io::ErrorKind::InvalidData.into()));
+            return Err(generations_unreadable());
         }
         match serde_json::from_slice::<State>(&bytes) {
             Ok(state) if state.is_valid() => Ok(ReadState::Valid(state)),

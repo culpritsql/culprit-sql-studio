@@ -608,7 +608,7 @@ fn assert_path_free(message: &str, path: &std::path::Path, canary: &str) {
 #[cfg(unix)]
 fn rerun_exact(test: &str, envs: &[(&str, &std::ffi::OsStr)]) -> std::process::Output {
     let mut command = std::process::Command::new(std::env::current_exe().expect("test binary"));
-    command.arg("--exact").arg(test);
+    command.arg("--exact").arg(test).arg("--nocapture");
     for (key, value) in envs {
         command.env(key, value);
     }

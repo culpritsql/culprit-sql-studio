@@ -244,12 +244,11 @@ impl Workspace {
         // data and config folders when they are the default `…/culprit` ones (never a CULPRIT_HOME someone pointed
         // at a folder of their own).
         let reports_dir = paths.data.join("reports");
-        private_fs::tighten_checked(&reports_dir)
-            .map_err(|error| culprit_core::Error::internal(format!("{}: {error}", reports_dir.display())))?;
+        let unreadable = || culprit_core::Error::invalid(culprit_core::t!("engine.workspace.unreadable"));
+        private_fs::tighten_checked(&reports_dir).map_err(|_| unreadable())?;
         for dir in [&paths.data, &paths.config] {
             if dir.file_name().is_some_and(|n| n == "culprit") {
-                private_fs::tighten_checked(dir)
-                    .map_err(|error| culprit_core::Error::internal(format!("{}: {error}", dir.display())))?;
+                private_fs::tighten_checked(dir).map_err(|_| unreadable())?;
             }
         }
         Ok(Workspace::with_paths(paths, secrets, roster))
