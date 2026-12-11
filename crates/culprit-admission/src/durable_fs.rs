@@ -230,6 +230,13 @@ pub fn replace_file<'a>(path: &'a Path, bytes: &[u8]) -> io::Result<ReplacedFile
     replace_file_with_mode(path, bytes, 0o600)
 }
 
+/// A file the user asked to write. A new file is created at `0o666` (`0o600` when `private`) with no
+/// mode override, so the process umask applies. An existing regular file keeps its mode and is never
+/// widened; `private` also caps that mode at `0o600`.
+pub fn replace_user_file<'a>(path: &'a Path, bytes: &[u8], private: bool) -> io::Result<ReplacedFile<'a>> {
+    replace_file_with_mode(path, bytes, if private { 0o600 } else { 0o644 })
+}
+
 /// Atomically write `bytes` through a randomized, exclusively created sibling temp file (`O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC`),
 /// applying `unix_mode` on the file descriptor (never by path) and syncing before rename. Any failure cleans up the temp file.
 pub fn replace_file_with_mode<'a>(path: &'a Path, bytes: &[u8], unix_mode: u32) -> io::Result<ReplacedFile<'a>> {
@@ -476,5 +483,66 @@ mod tests {
         fs::write(&permissive_lock, b"").unwrap();
         fs::set_permissions(&permissive_lock, fs::Permissions::from_mode(0o644)).unwrap();
         assert!(own_file(&permissive_lock).is_err(), "own_file must refuse 0o644 lock file");
+    }
+
+    fn process_fs_lock() -> &'static std::sync::Mutex<()> {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        &LOCK
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_requested_file_honors_umask_and_never_widens_an_existing_mode() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let _guard = process_fs_lock().lock().unwrap();
+        let previous_umask = unsafe { libc::umask(0o077) };
+        struct RestoreUmask(libc::mode_t);
+        impl Drop for RestoreUmask {
+            fn drop(&mut self) {
+                unsafe { libc::umask(self.0) };
+            }
+        }
+        let _restore_umask = RestoreUmask(previous_umask);
+
+        let directory = tempfile::tempdir().unwrap();
+        let created = directory.path().join("notes.md");
+        replace_user_file(&created, b"notes", false).unwrap().sync_parent().unwrap();
+        let created_mode = fs::metadata(&created).unwrap().permissions().mode() & 0o777;
+        assert_eq!(created_mode, 0o600, "umask 077 applies to a new requested file");
+
+        let existing = directory.path().join("secret.md");
+        fs::write(&existing, b"old").unwrap();
+        fs::set_permissions(&existing, fs::Permissions::from_mode(0o600)).unwrap();
+        replace_user_file(&existing, b"new", false).unwrap().sync_parent().unwrap();
+        assert_eq!(fs::read(&existing).unwrap(), b"new");
+        let kept = fs::metadata(&existing).unwrap().permissions().mode() & 0o777;
+        assert_eq!(kept, 0o600, "replacing a 0600 file must not widen it");
+
+        let tighter = directory.path().join("tighter.md");
+        fs::write(&tighter, b"old").unwrap();
+        fs::set_permissions(&tighter, fs::Permissions::from_mode(0o400)).unwrap();
+        replace_user_file(&tighter, b"new", true).unwrap().sync_parent().unwrap();
+        assert_eq!(fs::read(&tighter).unwrap(), b"new");
+        let capped = fs::metadata(&tighter).unwrap().permissions().mode() & 0o777;
+        assert_eq!(capped, 0o400, "a private replace must not widen a stricter mode");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn publish_of_a_bare_filename_syncs_the_current_directory() {
+        let _guard = process_fs_lock().lock().unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let previous = std::env::current_dir().unwrap();
+        struct RestoreDir(std::path::PathBuf);
+        impl Drop for RestoreDir {
+            fn drop(&mut self) {
+                let _ = std::env::set_current_dir(&self.0);
+            }
+        }
+        let _restore_dir = RestoreDir(previous);
+        std::env::set_current_dir(directory.path()).unwrap();
+        publish(Path::new("state.json"), b"{}").unwrap();
+        assert_eq!(fs::read(directory.path().join("state.json")).unwrap(), b"{}");
     }
 }
