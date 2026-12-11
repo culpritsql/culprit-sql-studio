@@ -86,3 +86,24 @@ impl StatementMaintenance {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{MaintenanceKind, StatementMaintenance};
+
+    /// R50a-M2: a saved maintenance fact refuses a field the wire enum does not declare.
+    #[test]
+    fn statement_maintenance_refuses_an_unknown_field() {
+        let kept = serde_json::json!({"state": "maintenance", "kind": "vacuum"});
+        let decoded: StatementMaintenance = serde_json::from_value(kept).expect("known fields");
+        assert_eq!(decoded, StatementMaintenance::Maintenance { kind: MaintenanceKind::Vacuum });
+
+        for (label, value) in [
+            ("maintenance", serde_json::json!({"state": "maintenance", "kind": "vacuum", "smuggled": "CANARY"})),
+            ("other-statement", serde_json::json!({"state": "other-statement", "smuggled": "CANARY"})),
+        ] {
+            let err = serde_json::from_value::<StatementMaintenance>(value).expect_err(label);
+            assert!(err.to_string().contains("unknown field"), "{label}: {err}");
+        }
+    }
+}
