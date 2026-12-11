@@ -972,4 +972,40 @@ mod tests {
         assert_eq!(mask_finding_id_for_redaction(&query, &masker), "heavy-query:q_1");
         assert_eq!(mask_finding_id_for_redaction(&setting, &masker), "config:work_mem");
     }
+
+    #[test]
+    fn an_unstamped_published_id_selects_its_finding_and_the_raw_id_does_not() {
+        let masker = IdentityMasker::unstamped();
+        let finding = Finding::from(culprit_model::finding::Finding {
+            id: FindingId::parse("config:sqlite-statistics").unwrap(),
+            check: culprit_core::CheckId::parse("config").unwrap(),
+            category: culprit_core::Category::Configuration,
+            severity: culprit_core::Severity::Low,
+            actionability: Default::default(),
+            confidence: culprit_core::Confidence::Medium,
+            title: "Test".into(),
+            summary: "Test".into(),
+            subject: culprit_core::Subject { kind: SubjectKind::Database, name: "demo.db".into() },
+            impact: Default::default(),
+            metrics: vec![],
+            queries: vec![],
+            fix: None,
+            verify: vec![],
+            verification_basis: Default::default(),
+            caveats: vec![],
+            last_seen: None,
+            inactive: false,
+            facts: Default::default(),
+        });
+        let published = mask_finding_id_for_redaction(&finding, &masker);
+        assert_eq!(published, "config:[redacted]");
+        assert!(
+            matches_finding_id(&finding, &published, false, &masker),
+            "the id findings publishes must open the finding"
+        );
+        assert!(
+            !matches_finding_id(&finding, "config:sqlite-statistics", false, &masker),
+            "a raw database id stays refused when the publication is unstamped"
+        );
+    }
 }
