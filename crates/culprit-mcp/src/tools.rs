@@ -900,10 +900,7 @@ impl CulpritMcp {
                     let engine = self.roster().require(&source.engine())?;
                     admitted.session_in(engine.spec(), &a.session)?;
                     a.session.clone()
-                } else {
-                    let Ok(requested) = culprit_model::RedactionToken::parse(&a.session) else {
-                        return Err(session_not_found(&a.connection).into());
-                    };
+                } else if let Ok(requested) = culprit_model::RedactionToken::parse(&a.session) {
                     let live = source.live().await;
                     if let Err(error) = &live
                         && culprit_workspace::store::is_connection_store_failure(error)
@@ -925,6 +922,10 @@ impl CulpritMcp {
                     let engine = self.roster().require(&source.engine())?;
                     admitted.session_in(engine.spec(), &resolved)?;
                     resolved
+                } else {
+                    let engine = self.roster().require(&source.engine())?;
+                    admitted.session_in(engine.spec(), &a.session)?;
+                    return Err(session_not_found(&a.connection).into());
                 };
                 Ok(self.probe_progress(&source, &a.connection, &resolved_session).await?)
             }),
@@ -1324,14 +1325,14 @@ impl CulpritMcp {
                 let initial_policy = self.publication_sql(&source, &a.connection)?;
                 let lint_for =
                     |policy: culprit_model::disclosure::SqlDisclosure| -> Result<Vec<culprit_core::Finding>> {
-                    if policy.allows_original() {
-                        culprit_workspace::lint_sql_in(&snapshot, &a.sql)
-                    } else {
-                        let redacted = culprit_core::redact::redact_snapshot_in(&snapshot)?;
-                        let redacted = culprit_workspace::resolve_snapshot(&redacted, self.roster())?;
-                        culprit_workspace::lint_sql_in(&redacted, &a.sql)
-                    }
-                };
+                        if policy.allows_original() {
+                            culprit_workspace::lint_sql_in(&snapshot, &a.sql)
+                        } else {
+                            let redacted = culprit_core::redact::redact_snapshot_in(&snapshot)?;
+                            let redacted = culprit_workspace::resolve_snapshot(&redacted, self.roster())?;
+                            culprit_workspace::lint_sql_in(&redacted, &a.sql)
+                        }
+                    };
                 let findings = lint_for(initial_policy);
                 #[cfg(test)]
                 if let Some(probe) = &self.saved_report_probe {

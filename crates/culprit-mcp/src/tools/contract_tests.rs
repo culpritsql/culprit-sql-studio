@@ -938,10 +938,10 @@ async fn session_and_connection_replies_admit_owners_after_grants() {
     let reply = full_server.handle("contract", "query_progress", args.clone()).await;
     assert_eq!(body(&reply)["error"], json!(legacy));
 
-    // At Stats, a non-token session gets the fixed NotFound refusal with zero provider calls.
+    // A malformed session is the engine's invalid-input refusal on Stats as well. It never starts a token lookup.
     full.set_agent_access("shop", AgentAccess::Stats).unwrap();
     let stats_reply = full_server.handle("contract", "query_progress", args.clone()).await;
-    assert_eq!(body(&stats_reply)["error"], json!(session_not_found("shop")));
+    assert_eq!(body(&stats_reply)["error"], json!(legacy));
 
     let excluded = Arc::new(Workspace::open_in(
         full.paths().config.clone(),
@@ -1095,20 +1095,25 @@ fn progress_without_a_plan_rejects_an_excluded_typed_context_before_projection()
 async fn oversized_list_connections_is_refused_at_the_call_entry_point() {
     let host = Host::new();
     let server = host.standard_server_with_warehouse();
-    server
-        .ws
-        .add_connection(NewConnection {
-            name: "shop".into(),
-            input: format!("Server=localhost;Database={}", "x".repeat(response::MAX_OUTPUT_BYTES)).into(),
-            engine: Some(culprit_core::engine_ids::MSSQL),
-            auth: Some(culprit_core::AuthKind::PASSWORD),
-            ..Default::default()
-        })
-        .unwrap();
-    assert!(
-        server.list_connections(&server.ws.agent_connection_snapshot().unwrap()).unwrap().to_string().len()
-            > response::MAX_OUTPUT_BYTES
-    );
+    let mut added = 0u32;
+    loop {
+        added += 1;
+        server
+            .ws
+            .add_connection(NewConnection {
+                name: format!("shop{added:04}"),
+                input: "Server=localhost;Database=shop".into(),
+                engine: Some(culprit_core::engine_ids::MSSQL),
+                auth: Some(culprit_core::AuthKind::PASSWORD),
+                ..Default::default()
+            })
+            .unwrap();
+        let published = server.list_connections(&server.ws.agent_connection_snapshot().unwrap()).unwrap();
+        if published.to_string().len() > response::MAX_OUTPUT_BYTES {
+            break;
+        }
+        assert!(added < 4_000, "redacted connection rows stayed under the output cap");
+    }
     let result = server.handle("contract", "list_connections", JsonObject::new()).await;
     assert_capacity(&result);
     assert_eq!(server.ws.audit_log(1).unwrap()[0].message, Some("The response was not delivered.".into()));
