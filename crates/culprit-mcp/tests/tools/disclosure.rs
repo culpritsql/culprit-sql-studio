@@ -1501,8 +1501,26 @@ async fn sweep_mssql_local_capture(
     use culprit_core::telemetry::{ActivityClient, DefinitionPayload, SourceShutdown, TelemetryRecord};
     use culprit_workspace::OutboxCaptureReader;
 
-    let (source, mut rows) = mssql_metadata_queue_evidence(MssqlMetadataQueueCase::RunningHolder);
-    // Keep row 0 (`victim`) untouched so `focus.matches_parent` stays valid; plant canaries on `gate` & `holder`.
+    let (mut source, mut rows) = mssql_metadata_queue_evidence(MssqlMetadataQueueCase::RunningHolder);
+    // A request-database actor has to name the capture's database. Retarget the source and the focus
+    // together so the planted name still exports, then put client and statement canaries on gate and holder.
+    if let culprit_core::telemetry::CollectionTarget::Database(identity) = &mut source.target {
+        identity.database = database_canary.to_owned();
+    }
+    if let culprit_core::telemetry::SourceObservation::Activity {
+        header: Some(culprit_core::telemetry::ActivityCaptureHeader::FocusedBlocking { result }),
+        ..
+    } = &mut source.observation
+    {
+        if let culprit_core::telemetry::CollectionTarget::Database(identity) = &mut result.focus.target {
+            identity.database = database_canary.to_owned();
+        }
+        result.focus.original.database = Some(database_canary.to_owned());
+    }
+    for row in &mut rows {
+        let TelemetryRecord::Activity(obs) = row else { continue };
+        obs.database = Some(database_canary.to_owned());
+    }
     for row in rows.iter_mut().skip(1) {
         let TelemetryRecord::Activity(obs) = row else { continue };
         obs.client = Some(ActivityClient {
@@ -1510,7 +1528,6 @@ async fn sweep_mssql_local_capture(
             user: Some(login_canary.into()),
             host: Some(host_canary.into()),
         });
-        obs.database = Some(database_canary.into());
         obs.statement = DefinitionPayload::from_redacted_text(format!(
             "SELECT id FROM shop.orders WHERE login = '{login_canary}'"
         ));
@@ -1520,6 +1537,15 @@ async fn sweep_mssql_local_capture(
     let route = CaptureRoute { id: saved.id, generation: saved.generation };
     let capture_fixture =
         LocalCaptureFixture::with_shutdown_on(source, rows, SourceShutdown::Quiescent, route).await;
+    assert_eq!(
+        capture_fixture.manifest.status,
+        culprit_core::telemetry::CollectionStatus::Complete,
+        "planted blocking capture must be a finished original: integrity={}, queries={:?}, plans={:?}, unavailable={}",
+        capture_fixture.manifest.references.integrity_complete,
+        capture_fixture.manifest.references.queries,
+        capture_fixture.manifest.references.plans,
+        capture_fixture.manifest.references.unavailable_payloads
+    );
     drop(admitted);
     let reader: Arc<dyn culprit_workspace::LocalCaptureReader> = Arc::new(
         OutboxCaptureReader::delivery(
@@ -2023,8 +2049,8 @@ impl Provider for CanarySweepProvider {
         })
     }
     async fn query_progress(&self, session: &str, _with_plan: bool) -> Result<culprit_core::QueryProgress> {
-        use culprit_core::{DatabaseIdentity, DatabaseLocation};
-        use culprit_core::telemetry::{CollectionTarget, NativeReadContext, SourcePartition};
+        // An independent session point carries no request key. This reply is the running-request shape, so the
+        // planted key survives presentation and Stats can prove it is masked.
         let mut progress = culprit_core::QueryProgress::unobserved(
             session,
             culprit_core::engine_ids::MSSQL,
@@ -2035,28 +2061,6 @@ impl Provider for CanarySweepProvider {
         progress.statement = Some(SQL.into());
         progress.request_key = Some("canary_req_key_4027".into());
         progress.note = Some("CANARY_ENGINE_ERR_PROGRESS_NOTE_3319".into());
-        progress.session_context = Some(Box::new(culprit_core::SessionProgressContext {
-            source: "sys.dm_exec_requests".into(),
-            context: NativeReadContext {
-                target: CollectionTarget::Database(DatabaseIdentity {
-                    engine: culprit_core::engine_ids::MSSQL,
-                    database: "canary_secret_database_8471".into(),
-                    location: DatabaseLocation::Server {
-                        host: "canary_secret_host_6352.internal".into(),
-                        port: 1433,
-                        instance: None,
-                    },
-                    incarnation: None,
-                }),
-                partition: SourcePartition::Target,
-                observed_from: "2026-10-11T11:59:00Z".into(),
-                observed_until: "2026-10-11T12:01:00Z".into(),
-                database_writable: Some(true),
-            },
-            observed_at: "2026-10-11T12:00:00Z".into(),
-            session: session.into(),
-            database: "canary_secret_database_8471".into(),
-        }));
         Ok(progress)
     }
     async fn period_stats(
@@ -2741,7 +2745,12 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
     assert_eq!(chain["head"], expected_blocker_token, "blocking head must match live blocker token");
     assert_eq!(chain["tree"]["session"], expected_blocker_token);
     assert_eq!(chain["tree"]["blocks"][0]["session"], expected_session_token);
-    assert_eq!(chain["tree"]["blocks"][0]["waits_for"], expected_blocker_token);
+    // `waits_for` is the lock phrase. This live fixture has no lock, so the waiter publishes none.
+    // The masked session link is the parent node, checked above.
+    assert!(
+        chain["tree"]["blocks"][0]["waits_for"].is_null(),
+        "a waiter with no lock phrase publishes no waits_for: {chain}"
+    );
 
     let registered: std::collections::BTreeSet<String> =
         CulpritMcp::registered_tool_names().into_iter().map(str::to_owned).collect();
