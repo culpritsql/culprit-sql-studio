@@ -51,6 +51,7 @@ impl RedactedAlertEvent {
     /// Enforce redaction and text bounds. Withhold SQL and prose when the owner cannot be admitted.
     pub fn sanitized_in(mut self, roster: &Roster) -> SanitizedAlertEvent {
         self.dedup_key = sanitize_correlation_key(self.dedup_key);
+        self.database_name = self.database_name.map(|_| culprit_model::REDACTED_PLACEHOLDER.to_owned());
         self.proximity_marks.truncate(MAX_MARKS);
         if let Some(engine) = self.engine.as_ref().and_then(|owner| roster.resolve(owner).ok()) {
             let grammar = engine.grammar();
@@ -86,6 +87,7 @@ impl RedactedAlertEvent {
         mut self,
         _decoder: &crate::store::JournalDecoder,
     ) -> Option<SanitizedAlertEvent> {
+        self.database_name = self.database_name.map(|_| culprit_model::REDACTED_PLACEHOLDER.to_owned());
         let prose_withheld = self.culprit_query.is_none()
             && self.headline.is_empty()
             && self.summary.is_empty()
