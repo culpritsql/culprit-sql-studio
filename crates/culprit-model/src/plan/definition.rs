@@ -71,11 +71,11 @@ impl DefinitionPayload {
     /// Re-redact an existing SQL payload idempotently while preserving an already-derived ingress fact.
     pub fn redact_for_grammar(&mut self, grammar: &crate::GrammarProfile) {
         if let Self::Available { text, sha256, redaction_version, recompile_on_execution } = self {
-            *recompile_on_execution = if grammar.compilation_recheck_directive.is_some() {
-                recompile_on_execution.or_else(|| Self::detect_recompile_on_execution(text, grammar))
-            } else {
-                None
-            };
+            // The fact is derived once, from the raw statement at ingress. Re-redaction never
+            // reads `text`: an unknown fact stays unknown, and a grammar with no directive clears it.
+            if grammar.compilation_recheck_directive.is_none() {
+                *recompile_on_execution = None;
+            }
             *text = crate::sql::redact_sql_with_grammar(text, grammar);
             *sha256 = Digest::sha256(text.as_bytes());
             *redaction_version = REDACTION_VERSION;
