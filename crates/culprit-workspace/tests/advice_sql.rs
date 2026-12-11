@@ -1087,7 +1087,7 @@ fn deadlock_redaction_uses_one_path_scrubbing_fix_sql_and_process_database_acros
         "XE XML batch must render redacted RCSI placeholder ({expected_rcsi}): {batch_json}"
     );
 
-    // 3. Retained DeadlockEvent::redact_for_grammar must clear process.database as well.
+    // 3. Retained DeadlockEvent::redact_in must clear process.database as well.
     let canary_event = "canary_deadlock_event_db";
     let mut event = culprit_protocol::DeadlockEvent {
         position: culprit_model::plan::digest(b"pos"),
