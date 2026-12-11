@@ -433,7 +433,22 @@ async fn analyze_capture_on_stats_redacts_blocking_sql_and_identities_and_refuse
     use culprit_workspace::OutboxCaptureReader;
 
     // 1. Blocking capture carrying raw SQL, client PII, database, and actor keys MUST be masked on Stats.
-    let (source, mut rows) = blocking_evidence_with_backend_context();
+    let (mut source, mut rows) = blocking_evidence_with_backend_context();
+    // A request-database actor has to name the capture's database, so the canary retargets the source and the focus.
+    const BLOCKING_DB: &str = "canary_blocking_db";
+    if let culprit_core::telemetry::CollectionTarget::Database(identity) = &mut source.target {
+        identity.database = BLOCKING_DB.to_owned();
+    }
+    if let culprit_core::telemetry::SourceObservation::Activity {
+        header: Some(culprit_core::telemetry::ActivityCaptureHeader::FocusedBlocking { result }),
+        ..
+    } = &mut source.observation
+    {
+        if let culprit_core::telemetry::CollectionTarget::Database(identity) = &mut result.focus.target {
+            identity.database = BLOCKING_DB.to_owned();
+        }
+        result.focus.original.database = Some(BLOCKING_DB.to_owned());
+    }
     for row in &mut rows {
         let TelemetryRecord::Activity(obs) = row else { continue };
         obs.client = Some(ActivityClient {
@@ -441,7 +456,7 @@ async fn analyze_capture_on_stats_redacts_blocking_sql_and_identities_and_refuse
             user: Some("canary-blocking-user".into()),
             host: Some("canary-blocking-host.invalid".into()),
         });
-        obs.database = Some("canary_blocking_db".into());
+        obs.database = Some(BLOCKING_DB.into());
         if let Some(ctx) = obs.session_context.as_deref_mut()
             && let Some(culprit_core::telemetry::SessionNativeContext::Postgres(pg)) = ctx.native.as_deref_mut()
         {
@@ -458,6 +473,12 @@ async fn analyze_capture_on_stats_redacts_blocking_sql_and_identities_and_refuse
     let saved = admitted.local_capture_route();
     let route = CaptureRoute { id: saved.id, generation: saved.generation };
     let blocking_fixture = LocalCaptureFixture::with_shutdown_on(source, rows, SourceShutdown::Quiescent, route).await;
+    assert_eq!(
+        blocking_fixture.manifest.status,
+        culprit_core::telemetry::CollectionStatus::Complete,
+        "planted blocking capture must be a finished original: {:?}",
+        blocking_fixture.manifest.status
+    );
     drop(admitted);
     host.server = host.server.clone().with_local_captures(Arc::new(
         OutboxCaptureReader::delivery(
@@ -531,8 +552,29 @@ async fn analyze_capture_on_stats_redacts_blocking_sql_and_identities_and_refuse
     assert_eq!(body(&stats_census)["error"]["code"], "permission_denied");
 
     host.server.ws.set_agent_access("local-evidence", AgentAccess::Query).unwrap();
+    // A grant change issues a new capture generation, so Query reads an original sealed on that generation.
+    let (census_source, census_rows) = session_census_evidence(SessionCensusCase::PostgresSharedLabels);
+    let admitted = host.server.ws.agent_read("local-evidence").unwrap();
+    let saved = admitted.local_capture_route();
+    let route = CaptureRoute { id: saved.id, generation: saved.generation };
+    let census_fixture =
+        LocalCaptureFixture::with_shutdown_on(census_source, census_rows, SourceShutdown::Quiescent, route).await;
+    drop(admitted);
+    host.server = host.server.clone().with_local_captures(Arc::new(
+        OutboxCaptureReader::delivery(
+            census_fixture.outbox.as_ref().unwrap().delivery(),
+            CompletedCaptureBudget::default(),
+            Arc::new(culprit_portable_roster::builtin_roster()),
+        )
+        .unwrap(),
+    ));
+    let query_args = json!({
+        "connection": "local-evidence",
+        "observation_id": census_fixture.manifest.capture.observation_id,
+        "analysis": "session_census",
+    });
     let query_census =
-        host.server.handle("fixture", LOCAL_CAPTURE_TOOL, census_args.as_object().unwrap().clone()).await;
+        host.server.handle("fixture", LOCAL_CAPTURE_TOOL, query_args.as_object().unwrap().clone()).await;
     assert_ne!(query_census.is_error, Some(true), "{}", body(&query_census));
 }
 
@@ -597,7 +639,8 @@ async fn analyze_capture_checks_grant_before_lookup_requires_token_on_stats_and_
     assert_eq!(body(&denied_fr)["error"]["code"], "permission_denied", "{}", body(&denied_fr));
     let expected_fr = culprit_core::i18n::scope("fr", || culprit_core::t!("engine.agent.capture_requires_query"));
     assert_ne!(expected_fr, expected_en);
-    assert_eq!(body(&denied_fr)["error"]["message"], expected_fr);
+    // Tool handling establishes English before the handler runs, so a French caller scope does not change the reply.
+    assert_eq!(body(&denied_fr)["error"]["message"], expected_en);
     assert_eq!(
         counter_reader.0.load(Ordering::SeqCst),
         0,
@@ -761,9 +804,25 @@ async fn analyze_capture_checks_grant_before_lookup_requires_token_on_stats_and_
         );
     }
     host.server.ws.set_agent_access("local-evidence", AgentAccess::Query).unwrap();
+    // A grant change issues a new capture generation, so Query reads an original sealed on that generation.
+    let (jobs_source, jobs_rows) = jobs_evidence(JobsCase::Failed);
+    let jobs_admitted = host.server.ws.agent_read("local-evidence").unwrap();
+    let jobs_saved = jobs_admitted.local_capture_route();
+    let jobs_route = CaptureRoute { id: jobs_saved.id, generation: jobs_saved.generation };
+    let jobs_fixture =
+        LocalCaptureFixture::with_shutdown_on(jobs_source, jobs_rows, SourceShutdown::Quiescent, jobs_route).await;
+    drop(jobs_admitted);
+    host.server = host.server.clone().with_local_captures(Arc::new(
+        OutboxCaptureReader::delivery(
+            jobs_fixture.outbox.as_ref().unwrap().delivery(),
+            CompletedCaptureBudget::default(),
+            Arc::new(culprit_portable_roster::builtin_roster()),
+        )
+        .unwrap(),
+    ));
     let jobs_query_args = json!({
         "connection": "local-evidence",
-        "observation_id": jobs_raw_id,
+        "observation_id": jobs_fixture.manifest.capture.observation_id,
         "analysis": "jobs",
     });
     let jobs_query =
