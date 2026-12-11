@@ -142,7 +142,7 @@ pub fn index_name(table: &str, columns: &[String]) -> String {
 }
 
 pub fn supports_online_index_in(server: &ServerInfo, profile: &Profile) -> bool {
-    profile.supports_online_rebuild(profile.server_policy(server))
+    profile.server_policy(server).is_ok_and(|policy| profile.supports_online_rebuild(policy))
 }
 
 /// Create an index that holds only the rows `filter` keeps.

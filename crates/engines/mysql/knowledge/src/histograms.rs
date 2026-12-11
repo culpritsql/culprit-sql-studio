@@ -22,7 +22,7 @@ use culprit_model::{
 
 /// This engine cannot add included columns to an existing index.
 pub fn cannot_include_columns(server: &culprit_model::ServerInfo) -> String {
-    t!("common.widen_index.no_include", engine = culprit_mysql_portable::PROFILE.server_policy(server).name())
+    t!("common.widen_index.no_include", engine = culprit_mysql_portable::PROFILE.server_name(server))
 }
 
 pub fn restore_index_visibility(server: &culprit_model::ServerInfo, schema: &str, table: &str, index: &str) -> Fix {

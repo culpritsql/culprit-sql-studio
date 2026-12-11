@@ -713,14 +713,29 @@ impl PlanProfile {
 
 impl Profile {
     /// Borrow the recorded server metadata using the profile selected for that server.
-    pub fn server_policy<'a>(&self, server: &'a ServerInfo) -> ServerPolicyInput<'a> {
-        ServerPolicyInput {
-            product: self.product(&server.product).expect("an engine profile has a primary product"),
+    /// A profile with no product has no policy. The roster refuses that profile where it is built.
+    pub fn server_policy<'a>(
+        &self,
+        server: &'a ServerInfo,
+    ) -> Result<ServerPolicyInput<'a>, crate::roster::EngineRefusal> {
+        let Some(product) = self.product(&server.product) else {
+            return Err(crate::roster::EngineRefusal::InvalidSource);
+        };
+        Ok(ServerPolicyInput {
+            product,
             version: &server.version,
             edition: server.edition.as_deref(),
             platform: server.platform,
             database: &server.database,
             capabilities: &server.capabilities,
+        })
+    }
+
+    /// Product label for wording. A profile with no product uses the generic label.
+    pub fn server_name(&self, server: &ServerInfo) -> &'static str {
+        match self.server_policy(server) {
+            Ok(policy) => policy.name(),
+            Err(_) => self.label(),
         }
     }
 

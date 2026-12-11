@@ -494,10 +494,10 @@ pub fn wait_report_notes(server: &culprit_model::ServerInfo) -> Vec<String> {
     if !server.has(culprit_model::Capability::PerformanceSchema) {
         vec![t!(
             "view.waits.note.mysql_no_performance_schema",
-            server = culprit_mysql_portable::PROFILE.server_policy(server).name(),
+            server = culprit_mysql_portable::PROFILE.server_name(server),
             now = t!("core.dashboard.tile.now")
         )]
     } else {
-        vec![t!("view.waits.note.mysql", server = culprit_mysql_portable::PROFILE.server_policy(server).name())]
+        vec![t!("view.waits.note.mysql", server = culprit_mysql_portable::PROFILE.server_name(server))]
     }
 }

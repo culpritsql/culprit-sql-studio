@@ -73,7 +73,9 @@ pub fn prepare_index_state(
     profile: &Profile,
     server: &ServerInfo,
 ) {
-    let policy = profile.server_policy(server);
+    let Ok(policy) = profile.server_policy(server) else {
+        return;
+    };
     *state = Some(if is_disabled { profile.inactive_index_state(policy) } else { IndexState::Active });
     if maintained.is_none() {
         *maintained = match *state {

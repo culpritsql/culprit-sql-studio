@@ -207,7 +207,7 @@ pub fn assess_widening<'a>(
     Ok(WideningDecision::Applicable(WideningAssessment {
         index,
         missing,
-        online: !index.clustered && PROFILE.supports_online_rebuild(server.server_policy()),
+        online: !index.clustered && server.server_policy().is_ok_and(|policy| PROFILE.supports_online_rebuild(policy)),
         action,
     }))
 }

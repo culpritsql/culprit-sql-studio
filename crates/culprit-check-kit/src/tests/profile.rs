@@ -2,9 +2,10 @@
 
 use culprit_model::{
     CheckSupport, CleanupEvidence, ConstraintValidation, CounterResetBasis, Dialect, Engine, EngineAbilities, EngineId,
-    IndexState, IndexWriteAccounting, MeasurementScope, OnlineIndexDdlKind, PartitionTail, PlanningStep, Profile,
-    ReadUnit, ReferencedKeyLockKind, ReplicaLagKind, Roster, SessionIdFormat, StatisticsFreshness, StorageFileGrouping,
-    StorageWaitComparison, TextSpec, UnstableQueryGuidance, WriteLog, catalog_key,
+    IndexState, IndexWriteAccounting, MeasurementScope, OnlineIndexDdlKind, PartitionTail, PlanningStep,
+    ProductDescriptor, Profile, ReadUnit, ReferencedKeyLockKind, ReplicaLagKind, Roster, SessionIdFormat,
+    StatisticsFreshness, StorageFileGrouping, StorageWaitComparison, TextSpec, UnstableQueryGuidance, WriteLog,
+    catalog_key,
     dialect::{
         Backslash, DashCommentRule, DoubleQuote, GrammarProfile, IdentifierQuote, MaintenanceGrammar, PredicateCase,
         PreviewLimit, ReadSafetyProfile, SettingTextLiteral, SqlMode,
@@ -51,10 +52,26 @@ impl Dialect for FixtureDialect {
     }
 }
 
+static PRODUCT: ProductDescriptor = ProductDescriptor {
+    id: "fixture",
+    label: "Database",
+    plan_format: KEY_TEXT,
+    prefix: None,
+    wait_history_override: None,
+    index_visibility: None,
+    allows_set_persist: false,
+    sequence_advice: None,
+    histogram: None,
+    slow_log_table_lock_time_counts_run: false,
+    has_userstat_index_counters: false,
+};
+
+static PRODUCTS: &[ProductDescriptor] = &[PRODUCT];
+
 static PROFILE: Profile = Profile {
     id: &ID,
     debug_name: "Fixture",
-    products: &[],
+    products: PRODUCTS,
     connection: &CONNECTION,
     plan: &PLAN,
     grammar: &GRAMMAR,

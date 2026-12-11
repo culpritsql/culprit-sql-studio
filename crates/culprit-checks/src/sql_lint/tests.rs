@@ -13,8 +13,8 @@ use culprit_model::{
     StorageFileGrouping, StorageWaitComparison, TextSpec, UnstableQueryGuidance, WriteLog, catalog_key,
     dialect::{
         Backslash, DashCommentRule, DollarQuote, DoubleQuote, GrammarProfile, HashLineComment, IdentifierQuote,
-        LineCommentEnd, MaintenanceGrammar, PredicateCase, PreviewLimit, ReadSafetyProfile, SettingTextLiteral,
-        SqlMode,
+        IndexKeys, LineCommentEnd, MaintenanceGrammar, NewIndex, PredicateCase, PreviewLimit, ReadSafetyProfile,
+        SettingTextLiteral, SqlMode,
     },
     i18n::CatalogKey,
 };
@@ -36,6 +36,15 @@ struct FixtureDialect;
 impl Dialect for FixtureDialect {
     fn quote(&self, ident: &str) -> String {
         GRAMMAR.quote_strict(ident)
+    }
+
+    fn create_index_with_keys(&self, index: &NewIndex, key_source: IndexKeys<'_>) -> Option<String> {
+        Some(format!(
+            "CREATE INDEX {}\n    ON {} ({});",
+            self.quote(index.name),
+            index.target,
+            key_source.render(self, index, false)
+        ))
     }
 
     fn drop_index(&self, schema: &str, _table: &str, index: &str) -> String {
@@ -803,7 +812,9 @@ fn script_limitation_keeps_findings_but_withholds_all_edits() {
 
     // Any limitation recorded during statement linting (such as an oversized subject key) also
     // withholds all edits across the script while keeping valid findings.
-    let long_index = "x".repeat(200);
+    // The subject key is `{rule}:{name}` (`custom-index-in-tx` plus this name) and must exceed
+    // MAX_SUBJECT_KEY_BYTES (512), the same length the oversized-identifier test uses.
+    let long_index = "x".repeat(600);
     let script_with_subject_limitation =
         format!("BEGIN; CREATE INDEX {long_index} ON public.orders (id); COMMIT;\n{editable}");
     let subject_limited = try_lint_sql_with(
