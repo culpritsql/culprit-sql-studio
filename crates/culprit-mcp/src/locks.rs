@@ -243,6 +243,21 @@ fn sanitize_lock_mode(raw: &str, policy: SqlDisclosure) -> &str {
         .unwrap_or(culprit_model::REDACTED_PLACEHOLDER)
 }
 
+/// A static collection sentence stays readable. A parser appendix and any other prose do not.
+fn publish_deadlock_note<'a>(note: &'a str, policy: SqlDisclosure) -> &'a str {
+    if policy.allows_original() {
+        return note;
+    }
+    let recovery = note.lines().next().unwrap_or("");
+    if recovery == culprit_core::t!("provider.mssql.deadlocks.configured_file_unavailable")
+        || recovery == culprit_core::t!("provider.mssql.deadlocks.configured_file_recent")
+        || recovery == culprit_core::t!("provider.mssql.deadlocks.database_session_recent")
+    {
+        return recovery;
+    }
+    policy.opaque(note)
+}
+
 pub fn deadlocks(
     report: &DeadlockReport,
     engine: ResolvedEngine,
@@ -261,11 +276,7 @@ pub fn deadlocks(
         }
     };
     let sanitize_index = |raw: &str| {
-        if policy.allows_original() {
-            raw.to_owned()
-        } else {
-            sanitize_relation_identifier(raw, grammar, 4, 1)
-        }
+        if policy.allows_original() { raw.to_owned() } else { sanitize_relation_identifier(raw, grammar, 4, 1) }
     };
     json!({
         "source": sanitize_deadlock_source(&report.source, policy),
@@ -280,7 +291,7 @@ pub fn deadlocks(
             "counted_since": report.counted_since,
         },
         "database_scope_note": (!database_scope).then(|| culprit_core::t!("evidence.deadlocks.database_scope")),
-        "note": report.note.as_deref().map(|note| policy.opaque(note)),
+        "note": report.note.as_deref().map(|note| publish_deadlock_note(note, policy)),
         "deadlocks": report.deadlocks.iter().take(20).map(|d| json!({
             "id": masker.mask_if(policy, SensitiveKind::NativeIdentity, &d.id),
             "at": d.at,
@@ -368,8 +379,7 @@ mod tests {
                     note: Some("Original source limitation".into()),
                     ..Default::default()
                 };
-                for (policy, expected_note) in
-                    [(granted_policy(), "Original source limitation"), (test_policy(), "…")]
+                for (policy, expected_note) in [(granted_policy(), "Original source limitation"), (test_policy(), "…")]
                 {
                     let response = deadlocks(&report, engine, policy, &masker, None);
                     assert_eq!(response["scope"], json!(scope));
@@ -385,6 +395,19 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn stats_keeps_a_static_deadlock_collection_sentence_and_drops_a_parser_appendix() {
+        let sentence = culprit_core::t!("provider.mssql.deadlocks.configured_file_unavailable");
+        let report = DeadlockReport {
+            note: Some(format!("{sentence}\n<marker-plan>")),
+            source: "system_health event files".into(),
+            ..Default::default()
+        };
+        let response = deadlocks(&report, test_engine(), test_policy(), &IdentityMasker::unstamped(), None);
+        assert_eq!(response["note"], sentence);
+        assert!(!response.to_string().contains("marker-plan"));
     }
 
     #[test]
