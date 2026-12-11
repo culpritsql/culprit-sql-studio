@@ -361,9 +361,12 @@ fn project_summary(
     for TableDdl { schema, table, original: _, text, items } in table_ddls {
         *schema = masker.mask_if(policy, SensitiveKind::NativeIdentity, schema);
         *table = masker.mask_if(policy, SensitiveKind::NativeIdentity, table);
-        *text = policy.sql(text).into_owned();
+        // Free-text DDL repeats those identities. Withhold it; a typed statement is a different field.
+        *text = policy.opaque(text).into();
         for TableDdlItem { sql, note } in items {
-            *sql = sql.as_deref().map(|raw| policy.sql(raw).into_owned());
+            if let Some(raw) = sql.take() {
+                *sql = Some(policy.opaque(&raw).to_owned());
+            }
             *note = None;
         }
     }
@@ -562,7 +565,6 @@ pub fn report(source: &ResolvedReport<'_>) -> Result<Report> {
     if let Some(workload) = &mut snapshot.workload {
         for query in &mut workload.queries {
             query.text = policy.sql(&query.text).into_owned();
-            query.parameters = query.parameters.as_ref().map(|_| "?".into());
             for plan in &mut query.plans {
                 plan.compiled = None;
             }
