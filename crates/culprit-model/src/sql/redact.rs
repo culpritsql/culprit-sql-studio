@@ -343,14 +343,26 @@ impl<'a, 'grammar> MultiModeScanner<'a, 'grammar> {
     }
 }
 
+/// A closer sitting on an odd run of backslashes is an escaped quote under the other reading, so the
+/// following bytes are not a new token. Withhold from that span (`'it\'s', 'secret'` must not emit `secret`).
+fn ends_with_odd_backslash(body: &str) -> bool {
+    let mut run = 0usize;
+    for byte in body.bytes().rev() {
+        if byte != b'\\' {
+            break;
+        }
+        run += 1;
+    }
+    run % 2 == 1
+}
+
 fn span_is_closed_and_safe(span: RawSpan<'_>, grammar: &GrammarProfile) -> bool {
     match span {
         RawSpan::BlockComment { raw, closed, .. } => {
             closed && (grammar.nested_block_comments || !has_apparent_inner_block_opener(raw))
         }
-        RawSpan::StringLiteral { closed, .. }
-        | RawSpan::QuotedIdentifier { closed, .. }
-        | RawSpan::DollarString { closed, .. } => closed,
+        RawSpan::StringLiteral { closed, body, .. } => closed && !ends_with_odd_backslash(body),
+        RawSpan::QuotedIdentifier { closed, .. } | RawSpan::DollarString { closed, .. } => closed,
         RawSpan::OpaqueText(_) | RawSpan::Placeholder(_) => false,
         _ => true,
     }
@@ -1510,6 +1522,21 @@ fn run_template_statement<'a>(
             return Ok(TemplateOutcome::CutClause(cut_mode));
         }
 
+        // A grammar that does not declare SETTINGS still withholds `SETTINGS name = value`.
+        // `FROM settings` is not an assignment, so the relation name stays.
+        if state.paren_depth == 0
+            && !state.prev_was_dot
+            && let TokenKind::Word(w) = tok.kind
+            && unknown_settings_assignment(scanner, w)?
+        {
+            let mode = if state.is_insert && grammar.insert_format_has_raw_payload {
+                CutMode::ToEof
+            } else {
+                CutMode::ToTerminator
+            };
+            return Ok(TemplateOutcome::CutClause(mode));
+        }
+
         // S6: Implicit statement boundaries at paren depth 0, never after `.` (grammars with implicit boundaries).
         if state.paren_depth == 0
             && !state.prev_was_dot
@@ -1709,6 +1736,13 @@ fn match_cut_clause(
             PeekNonTrivia::Token { tok: Token { kind: TokenKind::Punct("(") }, .. }
         );
         if clause.requires_open_paren != next_is_open_paren {
+            continue;
+        }
+        // `FROM settings` is a relation. The clause is only `SETTINGS name = value`.
+        if clause.words.len() == 1
+            && clause.words[0].eq_ignore_ascii_case("SETTINGS")
+            && !settings_assignment_at(scanner, after_idx)?
+        {
             continue;
         }
         // Any cut clause inside an INSERT on a grammar whose INSERT FORMAT introduces raw non-SQL payloads
@@ -1969,14 +2003,15 @@ fn redact_expression_checked_inner(text: &str, grammar: &GrammarProfile) -> Resu
         }
 
         // S9 (10:37 Amendment): cut clauses, cut-class leads at every paren depth, and non-subquery statement leads immediately after `(`.
-        if !prev_was_dot && matches!(tok.kind, TokenKind::Word(_)) {
-            if match_cut_clause_expr(&mut scanner, grammar, paren_depth)?
+        if !prev_was_dot
+            && let TokenKind::Word(w) = tok.kind
+            && (match_cut_clause_expr(&mut scanner, grammar, paren_depth)?
+                || (paren_depth == 0 && unknown_settings_assignment(&mut scanner, w)?)
                 || match_expr_non_template_lead(&mut scanner, grammar, case_depth)?
-                || (prev_was_open_paren && match_parenthesized_non_subquery_lead(&mut scanner, grammar)?)
-            {
-                withheld = true;
-                break;
-            }
+                || (prev_was_open_paren && match_parenthesized_non_subquery_lead(&mut scanner, grammar)?))
+        {
+            withheld = true;
+            break;
         }
 
         let _ = scanner.pop()?;
@@ -2053,6 +2088,27 @@ fn redact_expression_checked_inner(text: &str, grammar: &GrammarProfile) -> Resu
     Ok(out)
 }
 
+/// `SETTINGS name =` — a relation named `settings` is not this clause. The value is still a secret
+/// on a grammar that does not declare the clause.
+fn settings_assignment_at(scanner: &mut MultiModeScanner<'_, '_>, from_buf_idx: usize) -> Result<bool, RedactLimit> {
+    let PeekNonTrivia::Token { buf_idx, tok: Token { kind: TokenKind::Word(_) } } =
+        scanner.peek_non_trivia_from(from_buf_idx, 0)?
+    else {
+        return Ok(false);
+    };
+    Ok(matches!(
+        scanner.peek_non_trivia_from(buf_idx + 1, 0)?,
+        PeekNonTrivia::Token { tok: Token { kind: TokenKind::Punct("=") }, .. }
+    ))
+}
+
+fn unknown_settings_assignment(scanner: &mut MultiModeScanner<'_, '_>, word: &str) -> Result<bool, RedactLimit> {
+    if !word.eq_ignore_ascii_case("SETTINGS") {
+        return Ok(false);
+    }
+    settings_assignment_at(scanner, 1)
+}
+
 fn match_cut_clause_expr(
     scanner: &mut MultiModeScanner<'_, '_>,
     grammar: &GrammarProfile,
@@ -2069,7 +2125,11 @@ fn match_cut_clause_expr(
             scanner.peek_non_trivia_from(after_idx, 0)?,
             PeekNonTrivia::Token { tok: Token { kind: TokenKind::Punct("(") }, .. }
         );
-        if clause.requires_open_paren == next_is_open_paren {
+        if clause.requires_open_paren == next_is_open_paren
+            && !(clause.words.len() == 1
+                && clause.words[0].eq_ignore_ascii_case("SETTINGS")
+                && !settings_assignment_at(scanner, after_idx)?)
+        {
             return Ok(true);
         }
     }
