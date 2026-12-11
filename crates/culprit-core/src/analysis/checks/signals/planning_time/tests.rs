@@ -150,3 +150,22 @@ fn compilation_directive_requires_compiling_history_and_visible_sql() {
     let ysql = measured(crate::engine_ids::YUGABYTE, Some(10.0), text);
     assert!(crate::analysis::checks::test_kit_run(&PlanningTimeCheck, &ysql).is_empty());
 }
+
+/// R49b-L6: redacting the statement cuts `OPTION (RECOMPILE)`, and the investigation must still come from the fact
+/// recorded before that cut.
+#[test]
+fn a_redacted_statement_keeps_the_recompile_investigation() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let original = measured(
+        crate::engine_ids::MSSQL,
+        Some(10.0),
+        "SELECT id FROM dbo.orders WHERE status = @status OPTION (RECOMPILE)",
+    );
+    assert!(diagnose(&original).fix.as_ref().unwrap().summary.contains("keep the hint if"));
+
+    let redacted = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
+    let text = &redacted.workload.as_ref().unwrap().queries[0].text;
+    assert!(!text.contains("RECOMPILE"), "{text}");
+    let advice = diagnose(&redacted).fix.as_ref().unwrap().summary.clone();
+    assert!(advice.contains("keep the hint if"), "{advice}");
+}
