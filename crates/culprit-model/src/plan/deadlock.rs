@@ -257,8 +257,9 @@ impl<'de> Deserialize<'de> for Deadlock {
             return Err(de::Error::custom("deadlock advice sql requires an owning advice_engine"));
         }
         let fragments = match &wire.advice_engine {
-            Some(owner) => crate::advice_sql::resolve_deadlock_owner_fragments(owner, has_advice_sql)
-                .map_err(de::Error::custom)?,
+            Some(owner) => {
+                crate::advice_sql::resolve_deadlock_owner_fragments(owner, has_advice_sql).map_err(de::Error::custom)?
+            }
             None => None,
         };
         let mut fixes = Vec::with_capacity(wire.fixes.len());
@@ -359,7 +360,8 @@ impl Serialize for Deadlock {
             }
             Some(crate::advice_sql::ActivePresentation::Unscoped)
                 if self.advice_engine.is_some()
-                    || crate::advice_sql::active_presentation_disclosure() == Some(crate::AdviceDisclosure::Redacted) =>
+                    || crate::advice_sql::active_presentation_disclosure()
+                        == Some(crate::AdviceDisclosure::Redacted) =>
             {
                 Err(serde::ser::Error::custom("unscoped deadlock in front-door presentation"))
             }
@@ -451,9 +453,10 @@ impl Deadlock {
 
     fn participant_message(&self, process: &str, opening: bool) -> Message {
         match (self.processes.iter().find(|p| p.id == process).and_then(|p| p.session.clone()), opening) {
-            (Some(session), false) => {
-                Message::catalog(catalog_key!("core.deadlock.participant.session"), &[("id", MessageValue::Text(session))])
-            }
+            (Some(session), false) => Message::catalog(
+                catalog_key!("core.deadlock.participant.session"),
+                &[("id", MessageValue::Text(session))],
+            ),
             (Some(session), true) => Message::catalog(
                 catalog_key!("core.deadlock.participant.session_opening"),
                 &[("id", MessageValue::Text(session))],
@@ -816,15 +819,80 @@ fn who_held_what_message(d: &Deadlock) -> Option<Message> {
     }))
 }
 
+/// The most characters a statement quoted in the story takes, the `…` that marks a cut included.
+const STORY_SQL_MAX_CHARS: usize = 60;
+
+/// The two participants a who-ran-what story quotes, in the order it names them.
+fn story_participants(processes: &[DeadlockProcess]) -> Option<[&DeadlockProcess; 2]> {
+    match processes {
+        [a, b] => Some([a, b]),
+        _ => None,
+    }
+}
+
 /// "Each transaction had already changed rows the other one wanted next: session 539 was running “UPDATE customers …”
-/// and session 545 “UPDATE orders …”".
+/// and session 545 “UPDATE orders …”", as the granted level tells it: the statement as the engine recorded it, its
+/// whitespace collapsed, cut to the story's length. A redacted level never redacts this clip; it takes its own from the
+/// whole redacted statement ([`clip_redacted_statement`]).
 fn clip_statement(sql: &str) -> String {
     let flat = sql.split_whitespace().collect::<Vec<_>>().join(" ");
-    if flat.chars().count() > 60 { format!("{}…", flat.chars().take(59).collect::<String>()) } else { flat }
+    if flat.chars().count() > STORY_SQL_MAX_CHARS {
+        format!("{}…", flat.chars().take(STORY_SQL_MAX_CHARS - 1).collect::<String>())
+    } else {
+        flat
+    }
+}
+
+/// The story's clip at a redacted level, taken from a statement the one SQL entry has already redacted in full: runs
+/// of whitespace collapse to one space and a cut falls only between spans of the one scanner, so a quoted name, a
+/// masked literal, a comment or a placeholder is never split; a cut is marked with `…`.
+fn clip_redacted_statement(redacted: &str, grammar: &crate::dialect::GrammarProfile) -> String {
+    use crate::sql::scanner::{RawSpan, ScanOptions, scan_spanned};
+    let options = ScanOptions::for_redact(grammar, crate::sql::redact::double_quote_for(grammar, false));
+    let mut flat = String::new();
+    let mut flat_chars = 0usize;
+    // `flat`'s byte length and character count after each whole span that is not whitespace.
+    let mut cuts: Vec<(usize, usize)> = Vec::new();
+    let mut gap = false;
+    let mut scanned = 0usize;
+    scan_spanned(redacted, options, |start, end, span| {
+        scanned = end;
+        if matches!(span, RawSpan::Whitespace(_)) {
+            gap = !flat.is_empty();
+            return true;
+        }
+        if gap {
+            flat.push(' ');
+            flat_chars += 1;
+            gap = false;
+        }
+        let raw = &redacted[start..end];
+        flat.push_str(raw);
+        flat_chars += raw.chars().count();
+        cuts.push((flat.len(), flat_chars));
+        true
+    });
+    if scanned == redacted.len() && flat_chars <= STORY_SQL_MAX_CHARS {
+        return flat;
+    }
+    let placeholders: Vec<(usize, usize)> =
+        flat.match_indices(crate::REDACTED_PLACEHOLDER).map(|(at, placeholder)| (at, at + placeholder.len())).collect();
+    let cut = cuts
+        .iter()
+        .rev()
+        .find(|&&(bytes, chars)| {
+            chars < STORY_SQL_MAX_CHARS && !placeholders.iter().any(|&(from, to)| from < bytes && bytes < to)
+        })
+        .map_or(0, |&(bytes, _)| bytes);
+    let mut clipped = flat[..cut].to_owned();
+    if !clipped.ends_with('…') {
+        clipped.push('…');
+    }
+    clipped
 }
 
 fn who_ran_what_message(d: &Deadlock) -> Option<Message> {
-    let [a, b] = d.processes.as_slice() else { return None };
+    let [a, b] = story_participants(&d.processes)?;
     let (sa, sb) = (a.statement.as_deref()?, b.statement.as_deref()?);
     Some(Message::catalog(
         catalog_key!("core.deadlock.story.ran"),
@@ -944,9 +1012,9 @@ fn prose_matches_recorded_message(prose: &str, message: &Message) -> bool {
     if message.render() == prose {
         return true;
     }
-    crate::i18n::languages().iter().any(|lang| {
-        message.render_in(&crate::i18n::LanguageContext::new(&lang.code)) == prose
-    })
+    crate::i18n::languages()
+        .iter()
+        .any(|lang| message.render_in(&crate::i18n::LanguageContext::new(&lang.code)) == prose)
 }
 
 fn is_safe_participant_id(value: &str) -> bool {
@@ -959,16 +1027,40 @@ fn is_safe_retry_code(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 32
         && value.split(' ').count() <= 2
-        && value
-            .split(' ')
-            .all(|tok| !tok.is_empty() && tok.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_'))
+        && value.split(' ').all(|tok| {
+            !tok.is_empty() && tok.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+        })
 }
 
 fn is_safe_ascii_digits(value: &str) -> bool {
     !value.is_empty() && value.len() <= 16 && value.bytes().all(|b| b.is_ascii_digit())
 }
 
-fn redact_deadlock_message(message: &mut Message, grammar: &crate::dialect::GrammarProfile, keep_parts: usize) {
+/// What redacting a deadlock's recorded messages needs besides the messages themselves.
+struct MessageRedaction<'a> {
+    grammar: &'a crate::dialect::GrammarProfile,
+    keep_parts: usize,
+    /// The who-ran-what story's `first_sql` and `second_sql`, clipped from the two participants' statements after
+    /// they were redacted in full; `None` withholds the argument.
+    story_sql: [Option<String>; 2],
+}
+
+impl<'a> MessageRedaction<'a> {
+    /// Call after `processes` are redacted: the story's clips come from the redacted statements, never from the raw
+    /// clip the story recorded.
+    fn after_redacting(
+        processes: &[DeadlockProcess],
+        grammar: &'a crate::dialect::GrammarProfile,
+        keep_parts: usize,
+    ) -> Self {
+        let story_sql = story_participants(processes).map_or([None, None], |participants| {
+            participants.map(|p| p.statement.as_deref().map(|sql| clip_redacted_statement(sql, grammar)))
+        });
+        Self { grammar, keep_parts, story_sql }
+    }
+}
+
+fn redact_deadlock_message(message: &mut Message, redaction: &MessageRedaction<'_>) {
     let mut nodes = 0usize;
     if !is_valid_deadlock_message_tree(message, 0, &mut nodes) {
         *message = Message::Text { text: crate::REDACTED_PLACEHOLDER.to_owned() };
@@ -980,23 +1072,22 @@ fn redact_deadlock_message(message: &mut Message, grammar: &crate::dialect::Gram
     };
     let key_text = key_text.to_owned();
     for (arg_name, arg_value) in arguments.iter_mut() {
-        redact_deadlock_arg(&key_text, arg_name, arg_value, grammar, keep_parts);
+        redact_deadlock_arg(&key_text, arg_name, arg_value, redaction);
     }
 }
 
-fn redact_deadlock_arg(
-    key: &str,
-    arg_name: &str,
-    value: &mut MessageValue,
-    grammar: &crate::dialect::GrammarProfile,
-    keep_parts: usize,
-) {
+fn redact_deadlock_arg(key: &str, arg_name: &str, value: &mut MessageValue, redaction: &MessageRedaction<'_>) {
+    let (grammar, keep_parts) = (redaction.grammar, redaction.keep_parts);
     match value {
-        MessageValue::Message(nested) => redact_deadlock_message(nested, grammar, keep_parts),
+        MessageValue::Message(nested) => redact_deadlock_message(nested, redaction),
         MessageValue::Text(text) => {
             *text = match (key, arg_name) {
-                ("core.deadlock.story.ran", "first_sql" | "second_sql") => {
-                    crate::sql::redact_sql_for_grammar(text, grammar)
+                // The recorded argument is a raw clip: it is replaced, never redacted (R49b-H2).
+                ("core.deadlock.story.ran", "first_sql") => {
+                    redaction.story_sql[0].clone().unwrap_or_else(|| crate::REDACTED_PLACEHOLDER.to_owned())
+                }
+                ("core.deadlock.story.ran", "second_sql") => {
+                    redaction.story_sql[1].clone().unwrap_or_else(|| crate::REDACTED_PLACEHOLDER.to_owned())
                 }
                 (
                     "core.deadlock.headline.key_lookup"
@@ -1093,12 +1184,7 @@ fn redact_deadlock_arg(
     }
 }
 
-fn redact_recorded_prose(
-    prose: &mut String,
-    recorded: &mut Option<Message>,
-    grammar: &crate::dialect::GrammarProfile,
-    keep_parts: usize,
-) {
+fn redact_recorded_prose(prose: &mut String, recorded: &mut Option<Message>, redaction: &MessageRedaction<'_>) {
     if let Some(msg) = recorded.as_mut() {
         let mut nodes = 0usize;
         if !is_valid_deadlock_message_tree(msg, 0, &mut nodes) {
@@ -1106,7 +1192,7 @@ fn redact_recorded_prose(
             *prose = crate::REDACTED_PLACEHOLDER.to_owned();
             return;
         }
-        redact_deadlock_message(msg, grammar, keep_parts);
+        redact_deadlock_message(msg, redaction);
         *prose = msg.render();
     } else if !prose.is_empty() {
         *prose = crate::REDACTED_PLACEHOLDER.to_owned();
@@ -1123,8 +1209,7 @@ fn redact_processes_with_keep(
     keep_parts: usize,
 ) {
     for process in processes {
-        process.statement =
-            process.statement.as_deref().map(|sql| crate::sql::redact_sql_for_grammar(sql, grammar));
+        process.statement = process.statement.as_deref().map(|sql| crate::sql::redact_sql_for_grammar(sql, grammar));
         process.procedure = process
             .procedure
             .as_deref()
@@ -1146,8 +1231,10 @@ fn redact_resources_with_keep(
             .object
             .as_deref()
             .and_then(|obj| crate::plan::redact::sanitize_deadlock_identifier(obj, grammar, keep_parts));
-        resource.index =
-            resource.index.as_deref().and_then(|idx| crate::plan::redact::sanitize_deadlock_identifier(idx, grammar, 1));
+        resource.index = resource
+            .index
+            .as_deref()
+            .and_then(|idx| crate::plan::redact::sanitize_deadlock_identifier(idx, grammar, 1));
     }
 }
 
@@ -1162,11 +1249,7 @@ pub fn redact_processes_and_resources_in(
     redact_resources_with_keep(resources, grammar, keep_parts);
 }
 
-fn redact_deadlock_body(
-    grammar: &crate::dialect::GrammarProfile,
-    keep_parts: usize,
-    deadlock: &mut Deadlock,
-) {
+fn redact_deadlock_body(grammar: &crate::dialect::GrammarProfile, keep_parts: usize, deadlock: &mut Deadlock) {
     redact_processes_with_keep(&mut deadlock.processes, grammar, keep_parts);
     redact_resources_with_keep(&mut deadlock.resources, grammar, keep_parts);
     deadlock.objects = deadlock
@@ -1177,11 +1260,12 @@ fn redact_deadlock_body(
         .into_iter()
         .collect();
 
-    redact_recorded_prose(&mut deadlock.headline, &mut deadlock.messages.headline, grammar, keep_parts);
-    redact_recorded_prose(&mut deadlock.explanation, &mut deadlock.messages.explanation, grammar, keep_parts);
+    let redaction = MessageRedaction::after_redacting(&deadlock.processes, grammar, keep_parts);
+    redact_recorded_prose(&mut deadlock.headline, &mut deadlock.messages.headline, &redaction);
+    redact_recorded_prose(&mut deadlock.explanation, &mut deadlock.messages.explanation, &redaction);
     for fix in &mut deadlock.fixes {
-        redact_recorded_prose(&mut fix.title, &mut fix.messages.title, grammar, keep_parts);
-        redact_recorded_prose(&mut fix.detail, &mut fix.messages.detail, grammar, keep_parts);
+        redact_recorded_prose(&mut fix.title, &mut fix.messages.title, &redaction);
+        redact_recorded_prose(&mut fix.detail, &mut fix.messages.detail, &redaction);
     }
 }
 
