@@ -186,8 +186,10 @@ impl CulpritMcp {
         // Establish ownership on the first poll, before scheduling anything the runtime could drop.
         let (audit, operation) = RequestAudit::start(self.ws.clone(), client, tool, staged);
         if !registered.is_some_and(tools::ToolId::settles_after_cancellation) {
-            let (response, published) =
-                operation.scope(self.handle_request(client, tool, input, cancelled, &audit)).await;
+            // Keep the tool's structured request state off the caller's stack. Dropping this
+            // future still cancels it in the request scope, before the audit guard drops.
+            let request = self.handle_request(client, tool, input, cancelled, &audit);
+            let (response, published) = Box::pin(operation.scope(request)).await;
             if published {
                 audit.delivered();
             }

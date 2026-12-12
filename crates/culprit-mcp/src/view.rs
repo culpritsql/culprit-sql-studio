@@ -1265,9 +1265,9 @@ mod tests {
         )
         .unwrap();
         let mut mixed = foreign.portable().clone();
+        assert!(Plan::new(mixed.clone()).is_ok());
         mixed.index_hints.push(hint.clone());
-        let mixed = Plan::new(mixed).unwrap();
-        assert!(PlanView::resolve(&mixed, &roster).is_err(), "Showplan hints require their native owner");
+        assert!(Plan::new(mixed).is_err(), "Showplan hints require their native owner at admission");
         plan.index_hints = vec![hint.clone()];
         let fix_sql =
             scope.index_advice(&["CANARY_CATALOG", "shop", "orders"], &["customer_id".into()], &[], None).unwrap();
