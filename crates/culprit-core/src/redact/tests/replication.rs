@@ -811,6 +811,7 @@ fn replication_with_rejected_ratio_input(declared_base: bool) -> ReplicationObse
     let mut row = native_row("pg_replication_slots", "slot", &[]);
     let sample = native_sample_mut(&mut row);
     let base = &mut sample.measurements.counters[0];
+    base.native_type = Some("1234".repeat(16));
     if !declared_base {
         base.key = format!("{PRIVATE}-base");
         base.native_name = format!("{PRIVATE}-base-name");
@@ -858,6 +859,9 @@ fn replication_ratio_gaps_keep_their_references_without_revealing_native_labels(
             assert_eq!(ratio.numerator.as_ref(), Some(&gap.key));
             assert_eq!(ratio.base.as_ref(), Some(&base.key));
             assert_eq!(base.key == "kept", declared);
+            let projected_type = base.native_type.as_deref().unwrap();
+            assert_ne!(projected_type, "1234".repeat(16));
+            assert_eq!(culprit_model::RedactionToken::parse(projected_type).is_ok(), keyed);
             assert_eq!(ratio.support, CounterRatioSupport::Unknown);
             assert_eq!(ratio.observed_at.as_deref(), Some(FROM));
             assert_eq!(gap.raw_value, "-17");
@@ -880,4 +884,45 @@ fn a_dangling_replication_ratio_reference_is_refused_before_rekeying() {
         culprit_model::redact::redact_native_replication_sample(sample, &culprit_model::StampLookup::unstamped());
     assert_eq!(result.unwrap_err().detail, CollectionStop::InvalidPage.error().detail);
     assert_eq!(sample, &original);
+}
+
+#[test]
+fn detached_replication_ratios_cannot_gain_compatible_instances_or_reset_clocks() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let source = "pg_replication_slots";
+    for (instance, generation, compatible) in [("a", "1", true), ("b", "1", false), ("a", "2", false)] {
+        let mut row = native_row(source, "slot", &[]);
+        let set = &mut native_sample_mut(&mut row).measurements;
+        set.counters = [
+            ("hits", 3, CounterNature::FractionNumerator, "537003264", "a", "1"),
+            ("base", 4, CounterNature::FractionBase, "1073939712", instance, generation),
+        ]
+        .into_iter()
+        .map(|(key, value, nature, code, member, epoch)| NativeCounterSample {
+            native_instance: Some(format!("{PRIVATE}-{member}")),
+            reset: ResetMarker::Generation(format!("{PRIVATE}-{epoch}")),
+            native_type: Some(code.into()),
+            nature,
+            ..NativeCounterSample::gauge(key, value, CounterUnit::Count, MeasurementScope::Server, source, key)
+        })
+        .collect();
+        set.ratios.push(NativeCounterRatio {
+            kind: CounterRatioKind::BufferCacheHit,
+            support: CounterRatioSupport::Supported,
+            numerator: Some("hits".into()),
+            base: Some("base".into()),
+            observed_at: Some(FROM.into()),
+        });
+        let issues = set.ratios[0].issues(set);
+        assert_eq!(issues.is_empty(), compatible);
+        assert_eq!(issues.contains(&CounterRatioIssue::IncompatibleInputs), !compatible);
+        let context = ObservationReadContext::Collector { observed_from: FROM.into(), observed_until: UNTIL.into() };
+        let mut original = snapshot(crate::engine_ids::POSTGRES, carrier(context, vec![row]));
+        original.redaction_stamps = None;
+        let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
+        assert_private_and_idempotent(&original, &shared);
+        let set = &native_sample(&shared_read(&shared).observations[0]).measurements;
+        assert_eq!(set.ratios[0].issues(set), issues);
+        assert_eq!(set.ratios[0].percent(set).is_some(), compatible);
+    }
 }
