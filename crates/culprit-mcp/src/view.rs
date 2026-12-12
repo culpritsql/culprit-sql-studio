@@ -17,6 +17,7 @@ use culprit_workspace::AgentAccess;
 use culprit_workspace::presentation::{
     catalog::NativeCatalog,
     mask::{IdentityMasker, mask_finding_id},
+    statement::bounded_template,
     text::compact_label as clip,
 };
 use serde_json::{Value, json};
@@ -204,8 +205,8 @@ fn query_row(w: &Workload, q: &QueryStat, policy: SqlDisclosure) -> Value {
         "reads_per_run": q.reads_per_execution().map(|v| round(v, 1)),
         "variant_family": q.variant_family,
         "plans": q.plans.len().max(usize::from(q.plan.is_some())),
-        "object": q.object_name,
-        "text": clip(&policy.sql(&q.text), TEXT_SHORT),
+        "object": q.object_name.as_deref().and_then(|name| policy.object_name(name)),
+        "text": bounded_template(&policy.sql(&q.text), policy, TEXT_SHORT),
     })
 }
 
@@ -276,7 +277,7 @@ fn query_with(
     let (w, q) = select_query(report, id)?;
     let (engine, policy) = policy()?;
     let mut row = query_row(w, q, policy);
-    row["text"] = json!(clip(&policy.sql(&q.text), TEXT_FULL));
+    row["text"] = json!(bounded_template(&policy.sql(&q.text), policy, TEXT_FULL));
     row["parameters"] = json!(q.parameters.as_deref().map(|text| policy.project(SqlFragment::Literal(text))));
     row["executions"] = json!(q.executions);
     row["total_ms"] = json!(round(q.total_time_ms, 1));
@@ -528,7 +529,7 @@ pub fn progress_at_publication(
         })).collect::<Vec<_>>(),
         "plan": tree,
         "note": disclosed.note,
-        "statement": disclosed.statement.as_deref().map(|sql| clip(sql, 2000)),
+        "statement": disclosed.statement.as_deref().map(|sql| bounded_template(sql, policy, 2000)),
     }))
 }
 
@@ -547,7 +548,7 @@ fn plan_value(view: PlanView<'_>, found: &culprit_core::PlanInsights, policy: Sq
         "total_cost": round(plan.total_cost, 4),
         "operators": plan.nodes().len(),
         "virtual_indexes": (!plan.facts().virtual_indexes.is_empty()).then(|| {
-            plan.facts().virtual_indexes.iter().map(|sql| policy.sql(sql)).collect::<Vec<_>>().join(", ")
+            plan.facts().virtual_indexes.iter().filter_map(|name| policy.plan_schema_object(name)).collect::<Vec<_>>().join(", ")
         }),
         "current_type_schema": culprit_workspace::presentation::plan_schema::type_schema(view, policy),
         "warnings": warnings(plan),
@@ -612,7 +613,7 @@ pub fn live(live: &LiveState, policy: SqlDisclosure, masker: &IdentityMasker<'_>
             "blocked_by": masker.mask_opt(policy, SensitiveKind::SessionId, s.blocked_by.as_deref()),
             "blocking_others": blocking.contains(&s.id.as_str()).then_some(true),
             "transaction_ms": s.transaction_ms.map(|v| round(v, 0)),
-            "sql": s.sql.as_deref().map(|t| clip(&policy.sql(t), TEXT_SHORT)),
+            "sql": s.sql.as_deref().map(|t| bounded_template(&policy.sql(t), policy, TEXT_SHORT)),
         })).collect::<Vec<_>>(),
         "waits": live.waits.iter().take(10).map(|w| json!({ "category": w.category, "type": w.wait_type, "ms": w.measured_wait_ms().map(|ms| round(ms, 0)) })).collect::<Vec<_>>(),
     })
@@ -906,7 +907,7 @@ pub fn changes(
                     "why": link.why,
                     "strong": link.strong,
                 })).collect::<Vec<_>>(),
-                "text": clip(&q.text, 400),
+                "text": bounded_template(&q.text, policy, 400),
             }))
             .collect::<Vec<_>>(),
         "events": disclosed.events.iter().map(event_value).collect::<Vec<_>>(),

@@ -29,6 +29,7 @@ pub fn redact_identity(identity: &mut DatabaseIdentity) {
 }
 
 pub fn redact_identity_with(identity: &mut DatabaseIdentity, lookup: &StampLookup<'_>) {
+    identity.database = lookup.mask(SensitiveKind::DatabaseName, &identity.database);
     match &mut identity.location {
         DatabaseLocation::Server { host, port, instance } => {
             if !host.trim().is_empty() {
@@ -62,6 +63,7 @@ pub fn redact_identity_with(identity: &mut DatabaseIdentity, lookup: &StampLooku
 }
 
 pub fn visit_identity(identity: &DatabaseIdentity, visit: &mut dyn FnMut(SensitiveKind, &str)) {
+    visit(SensitiveKind::DatabaseName, &identity.database);
     match &identity.location {
         DatabaseLocation::Server { host, port, instance } => {
             if !host.trim().is_empty() {

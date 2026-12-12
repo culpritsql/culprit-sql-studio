@@ -485,6 +485,9 @@ fn redact_snapshot_with<E>(
             q.native_identity = None;
             q.native_plan_identity = None;
             q.text = redact_stmt(&q.text);
+            let redact_object = |name: &str| culprit_model::sql::redact_identifier_chain_for_grammar(name, grammar);
+            q.object_name = q.object_name.as_deref().and_then(redact_object);
+            q.resolved_write_target = q.resolved_write_target.as_deref().and_then(redact_object);
             q.parameters = q.parameters.as_ref().map(|_| "?".into());
             q.plan = q.plan.as_ref().map(&redact_nested_plan).transpose()?;
             if let Some(history) = &mut q.plan_history {
@@ -631,7 +634,13 @@ pub fn redact_finding_in(finding: &Finding, snapshot: &crate::ResolvedSnapshot<'
     let mut grammars = vec![snapshot.engine().grammar()];
     add_finding_evidence_grammars(finding, snapshot.wire(), snapshot.roster(), &mut grammars)?;
     let display_grammars: Vec<_> = snapshot.roster().engines().map(|owner| owner.grammar()).collect();
-    Ok(redact_finding_with_grammars(finding, &grammars, &display_grammars, Some(snapshot.wire()), Some(snapshot.engine().spec())))
+    Ok(redact_finding_with_grammars(
+        finding,
+        &grammars,
+        &display_grammars,
+        Some(snapshot.wire()),
+        Some(snapshot.engine().spec()),
+    ))
 }
 
 fn add_finding_evidence_grammars(

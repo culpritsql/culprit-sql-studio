@@ -846,6 +846,9 @@ fn shared_snapshots_scrub_catalog_literals_and_all_retained_endpoint_references(
     let mut snapshot: SnapshotDraft =
         serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
     snapshot.server.database = "private-database-canary".into();
+    let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
+    query.object_name = Some("private_db_canary.public.report".into());
+    query.resolved_write_target = Some("private_db_canary.public.orders".into());
     snapshot.bind_identity(crate::DatabaseIdentity::server(
         crate::engine_ids::POSTGRES,
         &snapshot.server.database.clone(),
@@ -901,6 +904,12 @@ fn shared_snapshots_scrub_catalog_literals_and_all_retained_endpoint_references(
     assert!(output.contains("partition_bound=FOR VALUES FROM ('?', '?') TO ('?', '?')"), "{output}");
     assert_eq!(shared.server.database, culprit_model::REDACTED_PLACEHOLDER);
     assert!(!output.contains("private-database-canary"));
+    assert!(!output.contains("private_db_canary"));
+    assert_eq!(shared.identity.as_ref().unwrap().database, shared.server.database);
+    let query = &shared.workload.as_ref().unwrap().queries[0];
+    assert_eq!(query.object_name.as_deref(), Some("….public.report"));
+    assert_eq!(query.resolved_write_target.as_deref(), Some("….public.orders"));
+    crate::ResolvedSnapshot::resolve(&shared, &roster).expect("a shared snapshot must still admit its identities");
     assert_eq!(shared.evictions_before.as_ref().unwrap().count, snapshot.evictions_before.as_ref().unwrap().count);
     assert_eq!(
         serde_json::to_value(&shared).unwrap(),

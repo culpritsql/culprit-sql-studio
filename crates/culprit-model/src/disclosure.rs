@@ -180,6 +180,28 @@ impl SqlDisclosure {
         }
     }
 
+    /// A procedure or relation label can carry a leading server and database qualifier.
+    pub fn object_name(self, name: &str) -> Option<String> {
+        if self.allows_original() {
+            return Some(name.to_owned());
+        }
+        crate::sql::redact_identifier_chain_for_grammar(name, self.grammar)
+    }
+
+    /// Index and trigger labels have at most two parts and obey the plan owner's namespace rules.
+    pub fn plan_schema_object(self, name: &str) -> Option<String> {
+        if self.allows_original() {
+            return Some(name.to_owned());
+        }
+        crate::plan::sanitize_scanner_identifier_keep(
+            name,
+            self.grammar,
+            2,
+            usize::from(self.plan.plan_ident_keep_parts.max(1)),
+            false,
+        )
+    }
+
     /// Summary views use the same validated labels as a full plan projection.
     pub fn plan_labels(self, node: &crate::plan::PlanNode) -> (Option<String>, Option<String>) {
         if self.allows_original() {

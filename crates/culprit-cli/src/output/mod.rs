@@ -872,9 +872,10 @@ impl Out {
         };
         println!("{}", self.paint(DIM, &header));
         for q in queries {
-            let sql = SqlDisclosure::redacted(admitted.snapshot().engine()).sql(&q.text);
-            let text = sql.split_whitespace().collect::<Vec<_>>().join(" ");
-            let short: String = text.chars().take(90).collect();
+            let policy = SqlDisclosure::redacted(admitted.snapshot().engine());
+            let preview =
+                culprit_workspace::presentation::statement::bounded_template(&policy.sql(&q.text), policy, 90);
+            let short = preview.split_whitespace().collect::<Vec<_>>().join(" ");
             // A burst, or fewer runs than days, has no rate a day: when it ran is said after the statement.
             let burst = w.cadence(q).is_burst();
             let runs = match w.scans_of(q).filter(|_| !burst) {
@@ -976,7 +977,7 @@ fn query_json_in(admitted: &culprit_core::ResolvedReport<'_>, q: &QueryStat) -> 
     Ok(json!({
         "id": q.id,
         "text": policy.sql(&q.text),
-        "object_name": q.object_name,
+        "object_name": q.object_name.as_deref().and_then(|name| policy.object_name(name)),
         // Share, runs a day and average as every surface states them: over Culprit's scans where they measured it
         // (`measured_over`), with the source's totals beside them where those differ twofold (`totals`).
         "db_time_share": w.map(|w| w.statement_share(q)),

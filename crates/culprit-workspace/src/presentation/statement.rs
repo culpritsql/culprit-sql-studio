@@ -74,8 +74,8 @@ fn template_prefix(template: &str, policy: SqlDisclosure, max_chars: usize) -> &
     template[..cut].trim_end()
 }
 
-/// Audit lines have no separate truncation flag. Include the marker in the character budget.
-pub(crate) fn bounded_template(template: &str, policy: SqlDisclosure, max_chars: usize) -> String {
+/// Shorten a projected statement only between complete SQL tokens. The marker counts toward the limit.
+pub fn bounded_template(template: &str, policy: SqlDisclosure, max_chars: usize) -> String {
     if max_chars == 0 {
         return String::new();
     }
