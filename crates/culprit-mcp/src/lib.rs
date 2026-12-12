@@ -411,11 +411,19 @@ struct CompletedTool {
     original_failure: Option<culprit_core::Error>,
 }
 impl CompletedTool {
+    fn published_error(error: &AgentReadFailure) -> Value {
+        let failure = match error {
+            AgentReadFailure::Ordinary(error) => Err(error),
+            AgentReadFailure::AdmittedQuery(admitted) => Ok(admitted),
+        };
+        culprit_core::error::mcp_operation_error(failure)
+    }
+
     fn publish(self) -> (CallToolResult, bool) {
         match self.response() {
             Ok(response) => (response, true),
             Err(error) => {
-                let body = json!({"error": culprit_core::error::mcp_operation_error(Err(&error))});
+                let body = json!({"error": Self::published_error(&AgentReadFailure::Ordinary(error))});
                 (CallToolResult::error(vec![ContentBlock::text(body.to_string())]), false)
             }
         }
@@ -427,13 +435,9 @@ impl CompletedTool {
         let mut body = match self.result {
             Ok(value) => value,
             Err(error) => {
-                let failure = match &error {
-                    AgentReadFailure::Ordinary(error) => Err(error),
-                    AgentReadFailure::AdmittedQuery(admitted) => Ok(admitted),
-                };
-                let mut value = json!({"error": culprit_core::error::mcp_operation_error(failure)});
+                let mut value = json!({"error": Self::published_error(&error)});
                 if let Some(original) = self.original_failure {
-                    value["original_error"] = culprit_core::error::mcp_operation_error(Err(&original));
+                    value["original_error"] = Self::published_error(&AgentReadFailure::Ordinary(original));
                 }
                 value
             }
