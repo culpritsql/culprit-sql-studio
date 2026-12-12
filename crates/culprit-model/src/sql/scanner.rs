@@ -77,6 +77,14 @@ pub fn one_line_template(redacted: &str, grammar: &GrammarProfile, max_chars: us
         if flat_chars < max_chars && end >= placeholder_end {
             cut = flat.len();
         }
+        // A newline closes a line comment. Flattening it would turn the following SQL into
+        // part of the comment and a second disclosure would then discard that SQL.
+        if matches!(span, RawSpan::LineComment { .. }) {
+            if redacted[end..].trim().is_empty() {
+                scanned = redacted.len();
+            }
+            return false;
+        }
         true
     });
     if truncated || scanned != redacted.len() {
@@ -1434,6 +1442,19 @@ mod tests {
         assert_eq!(one_line_template(&sql, &grammar, 17), "SELECT…");
         assert_eq!(one_line_template(&sql, &grammar, 18), "SELECT [redacted]…");
         assert_eq!(one_line_template(" SELECT  [redacted]  ", &grammar, 17), "SELECT [redacted]");
+    }
+
+    #[test]
+    fn one_line_template_ends_at_line_comments_without_reclassifying_later_tokens() {
+        let mut grammar = dual_backslash_grammar();
+        grammar.redact_template_leads = &["SELECT"];
+        let project = |sql: &str| one_line_template(&crate::sql::redact_sql_for_grammar(sql, &grammar), &grammar, 240);
+        let source = "SELECT amount FROM orders -- private customer\nWHERE account_id = 123";
+        let preview = project(source);
+        assert_eq!(preview, "SELECT amount FROM orders -- …");
+        assert_eq!(project(&preview), preview);
+        assert_eq!(one_line_template(source, &grammar, 240), "SELECT amount FROM orders -- private customer…");
+        assert_eq!(one_line_template("SELECT '--ord'\nFROM orders", &grammar, 240), "SELECT '--ord' FROM orders");
     }
 
     fn dual_backslash_grammar() -> GrammarProfile {
