@@ -286,10 +286,11 @@ fn standalone_finding_exports_do_not_retain_private_cached_grant_read_receipts()
         identity: read.observations[0].context.identity.clone(),
     });
     assert!(serde_json::to_string(&finding).unwrap().contains("NEW-PRIVATE"));
-    let shared = crate::redact::redact_finding_for_grammar(
+    let shared = crate::redact::redact_finding_for_profile(
         &finding,
-        crate::test_support::engine(&fixture_roster, &crate::engine_ids::MSSQL).grammar(),
-    );
+        crate::test_support::engine(&fixture_roster, &crate::engine_ids::MSSQL).spec(),
+    )
+    .unwrap();
     assert!(shared.facts.statement_grant.is_none());
     assert!(!serde_json::to_string(&shared).unwrap().to_ascii_lowercase().contains("new-private"));
     assert_eq!(shared.metrics.len(), finding.metrics.len());

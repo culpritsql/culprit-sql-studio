@@ -639,13 +639,7 @@ pub fn redact_finding_in(finding: &Finding, snapshot: &crate::ResolvedSnapshot<'
     let mut grammars = vec![snapshot.engine().grammar()];
     add_finding_evidence_grammars(finding, snapshot.wire(), snapshot.roster(), &mut grammars)?;
     let display_grammars: Vec<_> = snapshot.roster().engines().map(|owner| owner.grammar()).collect();
-    Ok(redact_finding_with_grammars(
-        finding,
-        &grammars,
-        &display_grammars,
-        Some(snapshot.wire()),
-        Some(snapshot.engine().spec()),
-    ))
+    redact_finding_with_grammars(finding, &grammars, &display_grammars, Some(snapshot.wire()), snapshot.engine().spec())
 }
 
 fn add_finding_evidence_grammars(
@@ -733,8 +727,9 @@ fn add_finding_evidence_grammars(
     Ok(())
 }
 
-pub(crate) fn redact_finding_for_grammar(finding: &Finding, grammar: &GrammarProfile) -> Finding {
-    redact_finding_with_grammars(finding, &[grammar], &[grammar], None, None)
+pub(crate) fn redact_finding_for_profile(finding: &Finding, profile: &crate::Profile) -> crate::Result<Finding> {
+    let grammar = profile.grammar();
+    redact_finding_with_grammars(finding, &[grammar], &[grammar], None, profile)
 }
 
 /// A label in prose may only denote the one query that this finding and the admitted scan agree on.
@@ -790,14 +785,14 @@ fn redact_finding_with_grammars(
     grammars: &[&GrammarProfile],
     display_grammars: &[&GrammarProfile],
     snapshot: Option<&Snapshot>,
-    profile: Option<&culprit_model::Profile>,
-) -> Finding {
+    profile: &culprit_model::Profile,
+) -> crate::Result<Finding> {
     let mut f = finding.clone();
     // A standalone finding has no shared snapshot against which to rebuild its private read/row reference.
     f.facts.statement_grant = None;
     let mut evidence = snapshot.map(|snapshot| culprit_checks::finding_names::CatalogNameEvidence {
         database: &snapshot.server.database,
-        prose_labels: profile.map(|owner| finding_prose_labels(finding, snapshot, owner)).unwrap_or_default(),
+        prose_labels: finding_prose_labels(finding, snapshot, profile),
         query_ids: snapshot.queries().iter().map(|q| q.id.as_str()).collect(),
         tables: snapshot.tables.iter().map(|t| (t.schema.as_str(), t.name.as_str())).collect(),
         columns: snapshot.columns.iter().map(|c| (c.schema.as_str(), c.table.as_str(), c.name.as_str())).collect(),
@@ -805,8 +800,8 @@ fn redact_finding_with_grammars(
         settings: snapshot.settings.iter().map(|s| s.name.as_str()).collect(),
         sequences: snapshot.sequences().map(|s| s.name.as_str()).collect(),
     });
-    if let (Some(catalog), Some(owner)) = (&mut evidence, profile) {
-        catalog.bind_display_names(&finding.subject, &finding.facts.base, owner.grammar());
+    if let Some(catalog) = &mut evidence {
+        catalog.bind_display_names(&finding.subject, &finding.facts.base, profile.grammar());
     }
     culprit_checks::finding_names::redact_finding_fields(
         &mut f.base,
@@ -815,8 +810,8 @@ fn redact_finding_with_grammars(
         display_grammars,
         evidence.as_ref(),
         profile,
-    );
-    f
+    )?;
+    Ok(f)
 }
 
 #[cfg(test)]

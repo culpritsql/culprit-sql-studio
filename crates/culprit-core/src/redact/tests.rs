@@ -1,6 +1,6 @@
 use super::plan::is_measurement;
 use super::{
-    Finding, add_finding_evidence_grammars, redact_expression_for_grammar, redact_finding_for_grammar,
+    Finding, add_finding_evidence_grammars, redact_expression_for_grammar, redact_finding_for_profile,
     redact_finding_in, redact_identity, redact_identity_with, redact_measurement_with, redact_plan_in_roster,
     redact_snapshot_in, redact_snapshot_with, redact_sql_for_grammar, stamp_snapshot_for_test, visit,
 };
@@ -281,16 +281,22 @@ fn core_review_finding_masks_literals_under_each_possible_owner() {
     query.plan = Some(plan);
     query.plan_history = None;
 
-    let postgres = serde_json::to_string(&crate::redact::redact_finding_for_grammar(
-        &finding,
-        crate::test_support::engine(&fixture_roster, &crate::engine_ids::POSTGRES).grammar(),
-    ))
+    let postgres = serde_json::to_string(
+        &crate::redact::redact_finding_for_profile(
+            &finding,
+            crate::test_support::engine(&fixture_roster, &crate::engine_ids::POSTGRES).spec(),
+        )
+        .unwrap(),
+    )
     .unwrap();
     assert!(!postgres.contains("foreign-finding-marker"));
-    let saved = serde_json::to_string(&crate::redact::redact_finding_for_grammar(
-        &finding,
-        crate::test_support::engine(&fixture_roster, &crate::engine_ids::MSSQL).grammar(),
-    ))
+    let saved = serde_json::to_string(
+        &crate::redact::redact_finding_for_profile(
+            &finding,
+            crate::test_support::engine(&fixture_roster, &crate::engine_ids::MSSQL).spec(),
+        )
+        .unwrap(),
+    )
     .unwrap();
     assert!(!saved.contains("foreign-finding-marker"));
     assert!(!saved.contains("snapshot-finding-marker"));
@@ -1066,10 +1072,11 @@ fn plan_facts_and_plugin_fix_sql_share_the_same_redaction_boundary() {
         )),
         cost: None,
     });
-    let shared = crate::redact::redact_finding_for_grammar(
+    let shared = crate::redact::redact_finding_for_profile(
         finding,
-        crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar(),
-    );
+        crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).spec(),
+    )
+    .unwrap();
     assert!(shared.facts.statement.is_none());
     assert!(!serde_json::to_string(&shared).unwrap().contains("literal-value-canary"));
 }
@@ -1351,6 +1358,49 @@ fn finding_with_current_plan() -> (SnapshotDraft, Finding) {
     finding.facts.plan_change = None;
     finding.facts.recommended_plan = None;
     (snapshot, finding)
+}
+
+#[test]
+fn a_malformed_fix_or_follow_up_refuses_the_whole_finding_before_publication() {
+    use culprit_model::{AdviceIdentifierQuote, AdvicePart, AdviceSql, StatementSqlSource, SuggestedSql};
+
+    let (snapshot, mut finding) = finding_with_current_plan();
+    let roster = culprit_portable_roster::builtin_roster();
+    let admitted = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+    let owner = admitted.engine().spec();
+    let prefix = owner.dialect().advice_fragments().intern("UPDATE STATISTICS ").unwrap();
+    let advice = |name| {
+        AdviceSql::from_parts(vec![
+            AdvicePart::fragment(prefix),
+            AdvicePart::schema_object(name, AdviceIdentifierQuote::Strict),
+        ])
+    };
+    let fix = |sql| Some(crate::Fix { summary: "Review statistics".into(), sql: Some(sql), cost: None });
+    for follow_up in [false, true] {
+        let suggested = |step| {
+            if follow_up {
+                SuggestedSql::Statement {
+                    text: "SELECT 'private-value';\n".into(),
+                    source: StatementSqlSource::User,
+                    follow_up: Some(step),
+                }
+            } else {
+                SuggestedSql::Advice(step)
+            }
+        };
+        finding.fix = fix(suggested(advice("private-name\0")));
+        let refusal = redact_finding_in(&finding, &admitted).unwrap_err();
+        assert_eq!(refusal.code, crate::ErrorCode::InvalidInput);
+        assert!(!serde_json::to_string(&refusal).unwrap().contains("private-"));
+
+        finding.fix = fix(suggested(advice("orders82")));
+        let projected = redact_finding_in(&finding, &admitted).unwrap();
+        let sql = projected.fix.as_ref().and_then(|fix| fix.sql.as_ref());
+        let text = crate::test_support::granted_suggested(owner, sql).unwrap();
+        assert!(text.contains("UPDATE STATISTICS [orders82]"), "{text}");
+        assert_eq!(text.contains("SELECT ?"), follow_up);
+        assert!(!text.contains("private-"));
+    }
 }
 
 #[test]
@@ -1853,10 +1903,11 @@ fn f83_unreproduced_finding_display_uses_admitted_catalog_corroboration() {
         assert!(!serde_json::to_string(&detached).unwrap().contains("display-marker"));
     }
 
-    let no_snapshot = redact_finding_for_grammar(
+    let no_snapshot = redact_finding_for_profile(
         &original,
-        culprit_portable_roster::builtin_roster().require(&crate::engine_ids::MSSQL).unwrap().grammar(),
-    );
+        culprit_portable_roster::builtin_roster().require(&crate::engine_ids::MSSQL).unwrap().spec(),
+    )
+    .unwrap();
     assert_eq!(no_snapshot.subject.name, "…");
     assert_eq!(no_snapshot.facts.catalog_refs, original.facts.catalog_refs);
 }

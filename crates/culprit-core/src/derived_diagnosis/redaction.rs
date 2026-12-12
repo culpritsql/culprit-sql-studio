@@ -3,7 +3,7 @@
 use super::{DefinitionPayload, DerivedChange, DerivedFinding, DerivedIncident};
 use crate::{
     dialect::GrammarProfile,
-    redact::{ProseSource, redact_finding_for_grammar, redact_prose_for_grammar},
+    redact::{ProseSource, redact_finding_for_profile, redact_prose_for_grammar},
 };
 
 fn sql(payload: &mut DefinitionPayload, grammar: &GrammarProfile) {
@@ -53,14 +53,16 @@ impl DerivedIncident {
     }
 }
 impl DerivedFinding {
-    pub fn redact_for_grammar(&mut self, grammar: &GrammarProfile) {
-        self.finding = redact_finding_for_grammar(&self.finding, grammar);
+    pub fn redact_for_profile(&mut self, profile: &crate::Profile) -> crate::Result<()> {
+        self.finding = redact_finding_for_profile(&self.finding, profile)?;
+        let grammar = profile.grammar();
         if let Some(query) = &mut self.query {
             sql(&mut query.sql, grammar);
         }
         if let Some(cause) = &mut self.cause {
             words(&mut cause.summary, grammar, ProseSource::Engine);
         }
+        Ok(())
     }
 }
 impl DerivedChange {
