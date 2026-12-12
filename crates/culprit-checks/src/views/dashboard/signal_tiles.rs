@@ -407,11 +407,13 @@ pub fn logged_errors_tile(total: f64, findings: &[TileFindingRef<'_>]) -> TileOu
     tile
 }
 
+pub type UnfinishedRunCounts<'a, Query> = Vec<(&'a Query, f64)>;
+
 pub struct FailuresTileInput<'a, P, C, V, W, T> {
     pub workload: Option<&'a Workload<P, C, V, W, T>>,
     pub server: &'a ServerInfo,
     pub profile: &'a Profile,
-    pub counted_queries: Vec<(&'a QueryStat<P, C, V, W, T>, f64)>,
+    pub counted_queries: UnfinishedRunCounts<'a, QueryStat<P, C, V, W, T>>,
     pub worst_finding: Option<TileFindingRef<'a>>,
     pub finding_for_query: &'a dyn Fn(&str) -> Option<TileFindingRef<'a>>,
 }
@@ -429,7 +431,7 @@ pub fn failures<P, C, V, W, T>(input: FailuresTileInput<'_, P, C, V, W, T>) -> T
         );
         return TileOutput::new(TileKeyOutput::Failures, TileStatusOutput::Unavailable, why);
     }
-    let mut failing: Vec<(&QueryStat<P, C, V, W, T>, f64, f64)> = input
+    let mut failing: Vec<_> = input
         .counted_queries
         .into_iter()
         .filter(|(_, u)| *u > 0.0)

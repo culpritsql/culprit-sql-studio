@@ -17,6 +17,11 @@ use culprit_model::{
 
 use crate::waits::{WaitTotals, wait_totals};
 
+pub type QueryHandle<'a, Query> = dyn Fn(&Query) -> String + 'a;
+type WaitContributor<'a, Query> = (&'a Query, f64);
+type WaitContributors<'a, Query> = [WaitContributor<'a, Query>];
+type AttributedWaits<'a, Query> = BTreeMap<WaitClass, Vec<WaitContributor<'a, Query>>>;
+
 /// Queries listed per category.
 const MAX_QUERIES: usize = 12;
 /// Internal list selection only; native aggregate and query-attributed populations need not be comparable.
@@ -60,7 +65,7 @@ pub struct WaitsInput<'a, P, C, V, W, T, SW> {
     pub uptime_hours: Option<f64>,
     pub is_monitoring: &'a dyn Fn(&str) -> bool,
     pub native_wait_mechanism: &'a dyn Fn(&str) -> Option<WaitMechanism>,
-    pub query_handle: &'a dyn Fn(&QueryStat<P, C, V, W, T>) -> String,
+    pub query_handle: &'a QueryHandle<'a, QueryStat<P, C, V, W, T>>,
     pub pending_memory_grants: Option<f64>,
     pub activity: Option<ActivityReport>,
     pub engine_notes: &'a dyn Fn(WaitScope) -> Vec<String>,
@@ -142,7 +147,7 @@ pub fn explain<P, C, V, W: WaitReading, T, SW: WaitReading>(
     // Plans Culprit (or a person) asked for are not part of the application's workload.
     let queries: Vec<&QueryStat<P, C, V, W, T>> =
         application_queries().filter(|q| !q.text.trim_start().to_ascii_uppercase().starts_with("EXPLAIN")).collect();
-    let attributed: BTreeMap<WaitClass, Vec<(&QueryStat<P, C, V, W, T>, f64)>> = attribute(&queries);
+    let attributed = attribute(&queries);
     let activity = input.activity;
     if measured <= 0.0 && attributed.is_empty() {
         let activity = activity?;
@@ -259,8 +264,8 @@ fn mechanisms<SW: WaitReading>(
 /// Each query's wait time per shared wait class.
 fn attribute<'a, P, C, V, W: WaitReading, T>(
     queries: &[&'a QueryStat<P, C, V, W, T>],
-) -> BTreeMap<WaitClass, Vec<(&'a QueryStat<P, C, V, W, T>, f64)>> {
-    let mut out: BTreeMap<WaitClass, Vec<(&QueryStat<P, C, V, W, T>, f64)>> = BTreeMap::new();
+) -> AttributedWaits<'a, QueryStat<P, C, V, W, T>> {
+    let mut out = AttributedWaits::new();
     for q in queries {
         let mut per_key: BTreeMap<WaitClass, f64> = BTreeMap::new();
         for w in &q.waits {
@@ -280,7 +285,10 @@ fn attribute<'a, P, C, V, W: WaitReading, T>(
     out
 }
 
-fn fill_queries<P, C, V, W, T>(category: &mut WaitCategory, contributors: &[(&QueryStat<P, C, V, W, T>, f64)]) {
+fn fill_queries<P, C, V, W, T>(
+    category: &mut WaitCategory,
+    contributors: &WaitContributors<'_, QueryStat<P, C, V, W, T>>,
+) {
     let attributed: f64 = contributors.iter().map(|(_, ms)| ms).sum();
     // This ratio only selects a bounded list. It establishes no relationship to an independently captured category.
     category.queries = contributors
@@ -312,9 +320,9 @@ pub fn mean_recorded_ms(recorded_ms: f64, executions: f64) -> Option<f64> {
 fn detail<P, C, V, W, T>(
     workload: Option<&Workload<P, C, V, W, T>>,
     pending_memory_grants: Option<f64>,
-    query_handle: &dyn Fn(&QueryStat<P, C, V, W, T>) -> String,
+    query_handle: &QueryHandle<'_, QueryStat<P, C, V, W, T>>,
     category: &WaitCategory,
-    contributors: &[(&QueryStat<P, C, V, W, T>, f64)],
+    contributors: &WaitContributors<'_, QueryStat<P, C, V, W, T>>,
 ) -> Option<String> {
     let top = category.queries.first();
     // Native query and category totals retain their independent populations; only exact observed time is stated.
@@ -388,7 +396,7 @@ fn capitalize(s: &str) -> String {
 fn handle<P, C, V, W, T>(
     workload: Option<&Workload<P, C, V, W, T>>,
     id: &str,
-    query_handle: &dyn Fn(&QueryStat<P, C, V, W, T>) -> String,
+    query_handle: &QueryHandle<'_, QueryStat<P, C, V, W, T>>,
 ) -> String {
     workload.and_then(|w| w.query(id)).map(query_handle).unwrap_or_else(|| t!("view.waits.query", id = id))
 }

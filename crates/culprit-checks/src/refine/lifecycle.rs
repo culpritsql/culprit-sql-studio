@@ -2,13 +2,13 @@
 
 use std::collections::BTreeSet;
 
+use super::merge::complete_queries;
 use culprit_check_kit::settings::parse_epoch_seconds;
 use culprit_check_kit::workload_finding::{index_work_is_material, slow_log_only};
 use culprit_model::dialect::GrammarProfile;
 use culprit_model::finding::{Actionability, FindingRole, FixActionKind, NothingToCheck};
 use culprit_model::refinement::{FixWithholdingBasis, HistoryBasis, RefinementDecision, RefinementOutcome};
 use culprit_model::sql::{creates_index_for_grammar, creates_unfiltered_index_for_grammar};
-use culprit_model::workload::QueryStat;
 use culprit_model::{Fix, Severity, format, t};
 
 use super::{
@@ -73,20 +73,12 @@ pub struct Decision {
     pub change: Change,
 }
 
-fn known_queries<'a, F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
-    s: &RefineSnapshot<'a, P, C, V, W, T, Tb>,
-    f: &F,
-) -> Option<Vec<&'a QueryStat<P, C, V, W, T>>> {
-    let w = s.workload?;
-    f.finding().queries.iter().map(|r| w.query(&r.id)).collect()
-}
-
 pub fn has_measured_index_work<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
     s: &RefineSnapshot<'_, P, C, V, W, T, Tb>,
     f: &F,
 ) -> bool {
     let Some(w) = s.workload else { return false };
-    known_queries(s, f).is_some_and(|q| index_work_is_material(Some(w), !s.workload_absence_problem, &q))
+    complete_queries(s, f).is_some_and(|q| index_work_is_material(Some(w), !s.workload_absence_problem, &q))
 }
 
 pub fn recommends_unfiltered_index_in<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
@@ -159,7 +151,7 @@ pub fn decide_with_limitations<F: RefinableFinding, P: RefinePlan, C, V, W, T, T
                 });
                 push(at, Change::LastSeen(last), Vec::new());
                 // Missing linked queries cannot establish that ALL statements stopped or ran once.
-                let Some(queries) = known_queries(s, f_entry).filter(|q| !q.is_empty()) else {
+                let Some(queries) = complete_queries(s, f_entry).filter(|q| !q.is_empty()) else {
                     let missing = f.queries.iter().filter(|r| w.query(&r.id).is_none()).map(|r| r.id.clone()).collect();
                     push(at, Change::MissingQueries(missing), Vec::new());
                     continue;
@@ -201,12 +193,13 @@ pub fn decide_with_limitations<F: RefinableFinding, P: RefinePlan, C, V, W, T, T
                 }
             }
             Policy::Once if !f.inactive && about_queries(f_entry) => {
-                if let Some(q) = known_queries(s, f_entry).filter(|q| !q.is_empty() && q.iter().all(|q| ran_once(q))) {
+                if let Some(q) = complete_queries(s, f_entry).filter(|q| !q.is_empty() && q.iter().all(|q| ran_once(q)))
+                {
                     push(at, Change::Once { one: q.len() == 1, slow_log: slow_log_only(s.workload) }, Vec::new());
                 }
             }
             Policy::Gone if about_queries(f_entry) => {
-                let Some(statements) = known_queries(s, f_entry) else { continue };
+                let Some(statements) = complete_queries(s, f_entry) else { continue };
                 if let Some(oversized) = statements.iter().find(|q| q.text.len() > MAX_REFINE_SQL_BYTES) {
                     limitations.push((
                         at,
@@ -248,7 +241,7 @@ pub fn decide_with_limitations<F: RefinableFinding, P: RefinePlan, C, V, W, T, T
             Policy::Creation if f.inactive && s.workload.is_some() => match try_creates_something_for(f_entry, grammar)
             {
                 Ok(true) => {
-                    let q = known_queries(s, f_entry).unwrap_or_default();
+                    let q = complete_queries(s, f_entry).unwrap_or_default();
                     let successor = if q.len() == 1 {
                         match successor_index.as_ref().expect("built for Creation").find_for(
                             s,

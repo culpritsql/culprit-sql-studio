@@ -387,35 +387,34 @@ fn check_column_type_rewrite(
         && !outcome.findings[scope.before_count..]
             .iter()
             .any(|f| f.facts.cause == Some(FindingCause::TableRewrite) && f.subject.name == qual)
-    {
-        if let Some(mut f) = lint_finding(
+        && let Some(mut f) = lint_finding(
             scope.ctx.check_id,
             "table-rewrite",
             LintSubject::Single(&qual),
             Category::Maintenance,
             subject(SubjectKind::Table, &qual),
             &mut outcome.limitations,
-        ) {
-            f.facts.cause = Some(FindingCause::TableRewrite);
-            f.actionability = Actionability::NeedsAttention;
-            f.confidence = Confidence::High;
-            f.severity = if rows >= HIGH_TABLE_ROWS || bytes >= GB { Severity::High } else { Severity::Medium };
-            f.impact.score = base_score(f.severity);
-            let size = table_size_label(rows, bytes);
-            f.impact.set_label(size.clone());
-            f.title = t!("view.sql_lint.table_rewrite.title", table = table.name, size = &size);
-            f.summary = t!(
-                "view.sql_lint.table_rewrite.summary",
-                sql = compact_sql(scope.ctx.stmt),
-                table = &qual,
-                size = size,
-                name = table.name
-            );
-            f.fix = Some(Fix { summary: t!("view.sql_lint.table_rewrite.fix"), sql: None, cost: None });
-            push_table_metrics(&mut f, rows, bytes);
-            f.verify = vec![t!("view.sql_lint.verify.lock_timeout")];
-            outcome.findings.push(f);
-        }
+        )
+    {
+        f.facts.cause = Some(FindingCause::TableRewrite);
+        f.actionability = Actionability::NeedsAttention;
+        f.confidence = Confidence::High;
+        f.severity = if rows >= HIGH_TABLE_ROWS || bytes >= GB { Severity::High } else { Severity::Medium };
+        f.impact.score = base_score(f.severity);
+        let size = table_size_label(rows, bytes);
+        f.impact.set_label(size.clone());
+        f.title = t!("view.sql_lint.table_rewrite.title", table = table.name, size = &size);
+        f.summary = t!(
+            "view.sql_lint.table_rewrite.summary",
+            sql = compact_sql(scope.ctx.stmt),
+            table = &qual,
+            size = size,
+            name = table.name
+        );
+        f.fix = Some(Fix { summary: t!("view.sql_lint.table_rewrite.fix"), sql: None, cost: None });
+        push_table_metrics(&mut f, rows, bytes);
+        f.verify = vec![t!("view.sql_lint.verify.lock_timeout")];
+        outcome.findings.push(f);
     }
     is_rewrite
 }

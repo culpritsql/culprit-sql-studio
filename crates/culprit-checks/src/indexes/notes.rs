@@ -64,10 +64,12 @@ pub fn index_notes(
         };
         if row.is_disabled {
             note(Severity::Medium, disabled(row.state, row.maintained), None);
-        } else if row.reads == Some(0.0) && !row.is_primary_key && !row.is_partition_copy {
-            if let Some((tone, text, finding)) = unread(row, context) {
-                note(tone, text, finding_id(finding));
-            }
+        } else if row.reads == Some(0.0)
+            && !row.is_primary_key
+            && !row.is_partition_copy
+            && let Some((tone, text, finding)) = unread(row, context)
+        {
+            note(tone, text, finding_id(finding));
         }
         if let Some((other, same_keys)) = row.covered_by {
             let text = if same_keys {
