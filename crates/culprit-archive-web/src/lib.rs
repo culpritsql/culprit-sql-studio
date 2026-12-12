@@ -310,18 +310,15 @@ impl ArchiveWebApp {
                             if let Err(err) = self.verify_ref(&envelope.connection) {
                                 return json_error(409, &err);
                             }
-                            respond_result(
+                            self.respond_with_plans(
                                 async {
                                     let mut report = self.incidents.artifacts(&envelope.request, cancellation).await?;
                                     for record in &mut report.records {
-                                        self.roster.require(&record.engine)?;
-                                        for plan in record
-                                            .artifacts
-                                            .iter_mut()
-                                            .filter_map(|artifact| artifact.plan.as_deref_mut())
-                                        {
-                                            *plan = disclosure::plan(plan, &self.roster)?;
-                                        }
+                                        disclosure::artifact_plans(
+                                            &mut record.artifacts,
+                                            &record.engine,
+                                            &self.roster,
+                                        )?;
                                     }
                                     Ok(report)
                                 }
@@ -344,7 +341,7 @@ impl ArchiveWebApp {
                                 disclosure::plan(&plan, &roster)
                             })
                             .await;
-                            respond_result(res)
+                            self.respond_with_plans(res)
                         }
                         Err(err) => json_error(400, &err),
                     }
@@ -401,6 +398,16 @@ impl ArchiveWebApp {
             }
         })
         .await
+    }
+
+    /// Only the final HTTP encoding sees rendered SQL. Each projected plan selects
+    /// its own admitted owner, including plans nested in an artifact collection.
+    fn respond_with_plans<T: Serialize>(&self, result: Result<T>) -> HttpResponse {
+        culprit_model::advice_sql::with_roster_presentation(
+            &self.roster,
+            culprit_model::AdviceDisclosure::Redacted,
+            || respond_result(result),
+        )
     }
 
     fn verify_ref(&self, supplied: &WarehouseConnectionRef) -> Result<()> {
@@ -602,9 +609,16 @@ fn decode_plan_pair(
     before: &serde_json::value::RawValue,
     after: &serde_json::value::RawValue,
 ) -> Result<[Plan; 2]> {
-    let before = WireShape::new(before.get().as_bytes(), WireDepth::Saved)?;
-    let after = WireShape::new(after.get().as_bytes(), WireDepth::Saved)?;
-    Ok([before.decode_in(plans, None)?, after.decode_in(plans, None)?])
+    // Validate both envelopes and owners before deriving advice. Browser-supplied
+    // insights and views are presentation data, even when they resemble saved wire.
+    let before = WireShape::structure(before.get().as_bytes(), WireDepth::Saved, false)?;
+    let after = WireShape::structure(after.get().as_bytes(), WireDepth::Saved, false)?;
+    before.check_companion()?;
+    after.check_companion()?;
+    let before = before.decode_input_in(plans, None)?;
+    let after = after.decode_input_in(plans, None)?;
+    plans.open_pair(&before, &after)?;
+    Ok([culprit_plans::finish_in(before, *plans)?, culprit_plans::finish_in(after, *plans)?])
 }
 
 fn exported_at() -> String {
@@ -920,6 +934,123 @@ mod tests {
     fn fixture_parse_plan(text: &str) -> std::result::Result<Plan, PlanReadError> {
         let roster = culprit_portable_roster::builtin_roster();
         culprit_plans::read_plan_in(text, PlanSource::Detect, true, plan_scope(&roster), |_, _| {})
+    }
+
+    const FILTERED_SCAN: &str = r#"[{"Plan":{
+        "Node Type":"Seq Scan","Schema":"public","Relation Name":"orders",
+        "Startup Cost":0.0,"Total Cost":420.5,"Plan Rows":500,"Plan Width":8,
+        "Filter":"(status = 'archive_private_value')","Rows Removed by Filter":20000,
+        "Actual Rows":500,"Actual Loops":1,"Actual Total Time":12.5
+    }}]"#;
+
+    fn scan_insight(plan: &serde_json::Value) -> &serde_json::Value {
+        plan["insights"]["items"].as_array().unwrap().iter().find(|item| item["rule"] == "scan-filter").unwrap()
+    }
+
+    async fn post_plan(app: &ArchiveWebApp, endpoint: &str, request: serde_json::Value) -> serde_json::Value {
+        let headers =
+            BTreeMap::from([("host".into(), LOOPBACK.into()), ("content-type".into(), "application/json".into())]);
+        let response = app
+            .dispatch(
+                LOOPBACK.parse().unwrap(),
+                "POST",
+                &format!("/api/plans/{endpoint}"),
+                &headers,
+                &serde_json::to_vec(&request).unwrap(),
+                &Default::default(),
+            )
+            .await;
+        let value: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
+        assert_eq!(response.status, 200, "{endpoint}: {value}");
+        let text = value.to_string();
+        for marker in ["archive_private_value", "FORGED_SQL", "FORGED_VIEW"] {
+            assert!(!text.contains(marker), "{endpoint}: {value}");
+        }
+        value
+    }
+
+    #[tokio::test]
+    async fn archive_browser_plan_round_trip_renders_advice_and_ignores_returned_sql_and_view() {
+        use serde_json::json;
+
+        let app = test_app(test_options());
+        let parsed = post_plan(&app, "parse", json!({"text":FILTERED_SCAN})).await;
+        let sql = scan_insight(&parsed)["fix_sql"].as_str().unwrap();
+        assert!(sql.contains("public.orders") && sql.contains("status"), "{sql}");
+        assert!(parsed["raw"].is_null() && parsed["view"].is_null());
+
+        let scope = plan_scope(&app.roster);
+        let wire = serde_json::to_vec(&parsed).unwrap();
+        let saved = WireShape::new(&wire, WireDepth::Saved).unwrap();
+        assert!(saved.decode_in::<AnyNativePlan>(&scope, None).is_err(), "presented SQL is not saved advice");
+
+        let mut tampered = parsed.clone();
+        let mut forged = scan_insight(&parsed).clone();
+        forged["fix_sql"] = json!("FORGED_SQL");
+        tampered["insights"]["items"] = json!([forged]);
+        tampered["view"] = json!({"note": "FORGED_VIEW"});
+        let pair = json!({"a":parsed,"b":tampered,"nameA":"before","nameB":"after"});
+        let request: DiffPlansBody = parse_plan_json(&serde_json::to_vec(&pair).unwrap(), "en").unwrap();
+        let [before, after] = decode_plan_pair(&scope, &request.a, &request.b).unwrap();
+        assert!(before.insights.is_some() && before.view.is_some());
+        assert_eq!(before.encode_wire().unwrap(), after.encode_wire().unwrap());
+        let diff = post_plan(&app, "diff", pair).await;
+        assert_eq!(diff["same_shape"], true);
+        let exported = post_plan(
+            &app,
+            "export-plan",
+            json!({
+                "plan":tampered,"title":"Orders","format":"markdown","options":{"redact":false}
+            }),
+        )
+        .await;
+        assert!(exported["contents"].as_str().unwrap().contains("orders"));
+        let compared = post_plan(
+            &app,
+            "export-diff",
+            json!({
+                "a":tampered,"b":parsed,"nameA":"before","nameB":"after","format":"html","options":{}
+            }),
+        )
+        .await;
+        assert!(compared["contents"].as_str().unwrap().contains("<html"));
+    }
+
+    #[test]
+    fn archive_artifact_plans_render_under_their_own_record_owner() {
+        use culprit_core::{
+            WarehouseArtifactText, WarehouseDefinitionArtifact,
+            telemetry::{DefinitionContentKind, DefinitionPayload},
+        };
+
+        let app = test_app(test_options());
+        let text = FILTERED_SCAN.replace("archive_private_value", "?");
+        let plan = fixture_parse_plan(&text).unwrap();
+        let mut artifacts = [WarehouseDefinitionArtifact {
+            location: "/record/plan".into(),
+            kind: DefinitionContentKind::Plan,
+            label: "Orders".into(),
+            payload: WarehouseArtifactText::Complete { payload: DefinitionPayload::from_redacted_text(text) },
+            matches_requested_sql: false,
+            plan: Some(Box::new(plan)),
+            limitations: vec![],
+        }];
+        let mismatch = disclosure::artifact_plans(&mut artifacts, &ids::SQLITE, &app.roster).unwrap_err();
+        let expected: Error = culprit_core::EngineRefusal::InvalidSource.into();
+        assert_eq!(serde_json::to_value(mismatch).unwrap(), serde_json::to_value(expected).unwrap());
+        let restricted = culprit_portable_roster::builtin_subset(&[ids::SQLITE]).unwrap();
+        let excluded = disclosure::artifact_plans(&mut artifacts, &ids::POSTGRES, &restricted).unwrap_err();
+        assert_eq!(excluded.hint.as_deref(), Some("postgres"));
+        disclosure::artifact_plans(&mut artifacts, &ids::POSTGRES, &app.roster).unwrap();
+        let saved = serde_json::to_value(&artifacts).unwrap();
+        assert!(scan_insight(&saved[0]["plan"])["fix_sql"]["parts"].is_array());
+        let response = app.respond_with_plans(Ok(&artifacts));
+        assert_eq!(response.status, 200);
+        let presented: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
+        assert_eq!(saved[0]["payload"], presented[0]["payload"]);
+        let plan = &presented[0]["plan"];
+        assert!(plan["raw"].is_null() && plan["view"].is_null());
+        assert!(scan_insight(plan)["fix_sql"].as_str().unwrap().contains("public.orders"));
     }
 
     #[tokio::test]

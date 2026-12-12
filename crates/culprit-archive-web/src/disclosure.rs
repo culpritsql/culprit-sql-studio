@@ -1,6 +1,6 @@
 //! Archive authentication permits archive reads. It supplies no live query grant.
 
-use culprit_core::{Error, Plan, Result, Roster, t};
+use culprit_core::{EngineId, EngineRefusal, Error, Plan, Result, Roster, WarehouseDefinitionArtifact, t};
 use culprit_model::disclosure::{SqlDisclosure, publish_plan};
 use culprit_model::plan::{WireDepth, WireShape};
 use culprit_plans::{CompareCatalogs, PlanDiff, compare_in, export_plan_in};
@@ -11,6 +11,21 @@ pub(crate) fn plan(plan: &Plan, roster: &Roster) -> Result<Plan> {
     let scope = plan_scope(roster);
     let admitted = scope.open(plan)?;
     publish_plan(plan, SqlDisclosure::redacted(admitted.policy()))
+}
+
+pub(crate) fn artifact_plans(
+    artifacts: &mut [WarehouseDefinitionArtifact],
+    owner: &EngineId,
+    roster: &Roster,
+) -> Result<()> {
+    roster.require(owner)?;
+    for stored in artifacts.iter_mut().filter_map(|artifact| artifact.plan.as_deref_mut()) {
+        if stored.engine_id() != owner {
+            return Err(EngineRefusal::InvalidSource.into());
+        }
+        *stored = plan(stored, roster)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn diff(diff: PlanDiff, a: &Plan, roster: &Roster) -> Result<PlanDiff> {
@@ -48,7 +63,8 @@ fn projected_options(mut options: ExportOptions, policy: SqlDisclosure) -> Expor
 
 pub(crate) fn export_plan(request: ExportPlanBody, roster: &Roster) -> Result<crate::ExportFile> {
     let scope = plan_scope(roster);
-    let plan: Plan = WireShape::new(request.plan.get().as_bytes(), WireDepth::Saved)?.decode_in(&scope, None)?;
+    let input = WireShape::new(request.plan.get().as_bytes(), WireDepth::Saved)?.decode_input_in(&scope, None)?;
+    let plan = culprit_plans::finish_in(input, scope)?;
     let admitted = scope.open(&plan)?;
     if request.format == ExportFormat::Native {
         return Err(Error::invalid(t!("engine.share.no_native")).with_hint(t!("engine.share.no_native_hint")));
