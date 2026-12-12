@@ -24,7 +24,7 @@ pub struct IdentityMasker<'a> {
 
 enum IdentityMaskerInner<'a> {
     Unstamped,
-    Stamps(StampLookup<'a>),
+    Stamps { lookup: StampLookup<'a>, database: &'a str },
     Keyed(RedactionIngress),
 }
 
@@ -103,7 +103,9 @@ impl<'a> IdentityMasker<'a> {
 
     pub fn from_snapshot(snapshot: &'a SnapshotDraft) -> Self {
         match snapshot.redaction_stamps.as_ref() {
-            Some(stamps) => Self::new(IdentityMaskerInner::Stamps(stamps.lookup())),
+            Some(stamps) => {
+                Self::new(IdentityMaskerInner::Stamps { lookup: stamps.lookup(), database: &snapshot.server.database })
+            }
             None => Self::new(IdentityMaskerInner::Unstamped),
         }
     }
@@ -115,7 +117,7 @@ impl<'a> IdentityMasker<'a> {
     pub fn stamp(&self, kind: SensitiveKind, raw: &str) -> Option<RedactionToken> {
         match &self.inner {
             IdentityMaskerInner::Keyed(ingress) => Some(ingress.stamp_kind(kind, raw)),
-            IdentityMaskerInner::Stamps(_) | IdentityMaskerInner::Unstamped => None,
+            IdentityMaskerInner::Stamps { .. } | IdentityMaskerInner::Unstamped => None,
         }
     }
 
@@ -125,9 +127,17 @@ impl<'a> IdentityMasker<'a> {
         }
         match &self.inner {
             IdentityMaskerInner::Keyed(ingress) => ingress.stamp_kind(kind, raw).as_str().to_owned(),
-            IdentityMaskerInner::Stamps(lookup) => lookup.mask(kind, raw),
+            IdentityMaskerInner::Stamps { lookup, .. } => lookup.mask(kind, raw),
             IdentityMaskerInner::Unstamped => REDACTED_PLACEHOLDER.to_owned(),
         }
+    }
+
+    pub(crate) fn mask_file_reference(&self, file: &mut culprit_model::resources::FileReference) {
+        let selected = match &self.inner {
+            IdentityMaskerInner::Stamps { database, .. } => Some(*database),
+            IdentityMaskerInner::Keyed(_) | IdentityMaskerInner::Unstamped => None,
+        };
+        file.redact_labels(selected, |kind, raw| self.mask(kind, raw));
     }
 
     pub(crate) fn mask_scan_id(&self, id: &mut String) {
