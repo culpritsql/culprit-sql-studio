@@ -38,3 +38,14 @@ pub mod task_space;
 pub mod tempdb_metadata_memory;
 pub mod tuning;
 pub mod worker_starvation;
+
+/// Simulate a producer stamping the original SQL and matching digest without changing the ingress facts.
+#[cfg(test)]
+fn restore_raw_statement(payload: &mut crate::telemetry::DefinitionPayload, raw: &str) {
+    let crate::telemetry::DefinitionPayload::Available { text, sha256, .. } = payload else {
+        panic!("fixture requires an available statement")
+    };
+    assert_ne!(text.as_str(), raw, "fixture must exercise SQL redaction");
+    *text = raw.into();
+    *sha256 = culprit_model::Digest::sha256(raw.as_bytes());
+}

@@ -736,8 +736,9 @@ mod quarantine_tests {
     #[test]
     fn old_delivery_format_is_refused_before_configuration_and_left_in_place() {
         let root = tempfile::tempdir().unwrap();
-        std::fs::File::create(root.path().join("owner.lock")).unwrap();
+        durable_fs::create_file(&root.path().join("owner.lock")).unwrap();
         let path = root.path().join("delivery.sqlite3");
+        durable_fs::create_file(&path).unwrap();
         let connection = Connection::open(&path).unwrap();
         connection
             .execute_batch(

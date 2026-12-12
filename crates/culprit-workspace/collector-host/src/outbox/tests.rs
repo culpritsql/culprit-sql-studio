@@ -256,7 +256,11 @@ async fn the_sealed_outbox_payload_rechecks_source_sql_and_plans_before_delivery
                         if expect_table {
                             assert!(text.contains(TABLE), "the redacted template must reach the outbox");
                         }
-                        assert_eq!(DefinitionPayload::sql_with_grammar(text, owner.grammar()), row.sql);
+                        // This producer supplied no ingress recompile fact. Export may sanitize the bytes, but
+                        // it cannot infer a missing fact from the retained template.
+                        let expected = culprit_model::sql::redact_sql_with_grammar(&statement, owner.grammar());
+                        assert_eq!(row.sql, DefinitionPayload::from_redacted_text(expected));
+                        assert_eq!(row.sql.clone_redacted_for_grammar(owner.grammar()), row.sql);
                         queries += 1;
                     }
                     TelemetryRecord::PlanDefinition(row) => {

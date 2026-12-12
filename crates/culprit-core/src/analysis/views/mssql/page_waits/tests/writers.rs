@@ -3,9 +3,8 @@ use super::{
     DefinitionPayload, DiagnosticEvidenceRef, MssqlPageWriteAccess, MssqlPageWritePlanProof, NativeIdentity,
     NativeReadContext, NativeRecordIdentity, PageWaitRequestState, PageWaitWriterCandidate, PageWaitWriterFocus,
     PageWaitWriterObservation, PageWaitWriterRequest, PageWriteOperation, PageWriterRelation, PageWriterTargetState,
-    PayloadUnavailable, REDACTION_VERSION, REPRESENTATION_VERSION, SessionLifecycle, SharedResourceIdentity,
-    SharedResourceKind, SourcePartition, SourceState, TelemetryStream, WaitResourceKind, batch_id, digest, observation,
-    source, t,
+    PayloadUnavailable, REPRESENTATION_VERSION, SessionLifecycle, SharedResourceIdentity, SharedResourceKind,
+    SourcePartition, SourceState, TelemetryStream, WaitResourceKind, batch_id, digest, observation, source, t,
 };
 use crate::analysis::views::mssql::page_waits::explain_writers;
 mod insert_hotspot;
@@ -521,12 +520,11 @@ fn guarded_sql_is_redacted_for_presentation_without_rewriting_its_native_proof()
     let (focus, context, mut row) = fixture();
     let text = "INSERT INTO app.orders(payload) VALUES ('private-unredacted-writer-value')";
     let candidate = &mut row.candidates[0];
-    candidate.request.as_mut().unwrap().statement = DefinitionPayload::Available {
-        text: text.into(),
-        sha256: culprit_model::Digest::sha256(text.as_bytes()),
-        redaction_version: REDACTION_VERSION,
-        recompile_on_execution: None,
-    };
+    let owner = crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved();
+    let canonical_statement = DefinitionPayload::sql_with_grammar(text, owner.grammar());
+    let mut supplied = canonical_statement.clone();
+    crate::analysis::views::mssql::restore_raw_statement(&mut supplied, text);
+    candidate.request.as_mut().unwrap().statement = supplied;
     candidate.binding = Some(
         MssqlPageWritePlanProof::new(
             &focus.target,
@@ -538,23 +536,8 @@ fn guarded_sql_is_redacted_for_presentation_without_rewriting_its_native_proof()
         .unwrap(),
     );
     let original = row.clone();
-    let report = explain_writers(
-        &focus,
-        &context,
-        Some(&row),
-        Some(&source(SourceState::Partial)),
-        crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved(),
-    )
-    .unwrap();
-    assert_eq!(
-        report.entries[0].sql,
-        Some({
-            let engine_id = crate::engine_ids::MSSQL;
-            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-            let owner = roster.require(&engine_id).unwrap();
-            crate::telemetry::DefinitionPayload::sql_with_grammar(text, owner.grammar())
-        })
-    );
+    let report = explain_writers(&focus, &context, Some(&row), Some(&source(SourceState::Partial)), owner).unwrap();
+    assert_eq!(report.entries[0].sql, Some(canonical_statement));
     assert!(!serde_json::to_string(&report).unwrap().contains("private-unredacted-writer-value"));
     assert_eq!(row, original);
 }
