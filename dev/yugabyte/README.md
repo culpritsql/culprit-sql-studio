@@ -2,6 +2,14 @@
 
 Disposable YSQL/DocDB fixture for dedicated provider development. Verified server: **2026.1.2.0-b137**, reporting PostgreSQL compatibility **15.12**. All seed data is synthetic.
 
+For the full check, run both disposable fixtures from the repository root. The runner seeds each database, runs its live tests and removes its own containers.
+
+```sh
+python3 -B dev/smoke-providers.py yugabyte yugabyte-cluster
+```
+
+## Manual single-node checks
+
 ```sh
 docker run --rm -d --name culprit-yugabyte-provider --cpus 3 --memory 6g \
   -p 127.0.0.1:55434:5433 \
@@ -11,8 +19,8 @@ docker run --rm -d --name culprit-yugabyte-provider --cpus 3 --memory 6g \
   --master_flags=memory_limit_hard_bytes=536870912
 docker exec culprit-yugabyte-provider bin/ysqlsh -h culprit-yugabyte-provider -X -c 'CREATE DATABASE culprit_yugabyte;'
 docker exec -i culprit-yugabyte-provider bin/ysqlsh -h culprit-yugabyte-provider -d culprit_yugabyte -X < dev/yugabyte/seed.sql
-CULPRIT_YSQL_TEST_PORT=55434 cargo test --locked -p culprit-postgres-provider --lib \
-  wire::tests::live_ysql_execution_retains_native_metrics_notices_and_transaction_boundaries -- --ignored
+CULPRIT_YSQL_TEST_PORT=55434 cargo test --locked -p culprit-yugabyte-provider --lib \
+  wire_tests::live_ysql_execution_retains_native_metrics_notices_and_transaction_boundaries -- --ignored
 ```
 
 Wait until `docker exec culprit-yugabyte-provider bin/ysqlsh -h culprit-yugabyte-provider -X -c 'SELECT 1'` succeeds before creating/seeding the database. The opt-in test connects only to loopback, exercises bounded reads and late errors, captures a server warning, obtains native `EXPLAIN (ANALYZE, DIST)` metrics, and verifies a measured update rolls back. It calls no PostgreSQL storage collector or connection probe.
@@ -24,7 +32,8 @@ Populate a reproducible statement workload, then verify the native provider:
 
 ```sh
 docker exec -i culprit-yugabyte-provider bin/ysqlsh -h culprit-yugabyte-provider -d culprit_yugabyte -X < dev/yugabyte/workload.sql
-CULPRIT_YSQL_TEST_PORT=55434 cargo test --locked -p culprit-yugabyte-provider --lib live_native_catalog_workload_sessions_and_stale_identity_guards -- --ignored
+CULPRIT_YSQL_TEST_PORT=55434 cargo test --locked -p culprit-workspace --lib \
+  registry::yugabyte::database_tests::live_native_catalog_workload_sessions_and_stale_identity_guards -- --ignored
 ```
 
 The workload script resets **this disposable container's** statement statistics before running synthetic queries. The
@@ -36,7 +45,8 @@ It verifies existing invalid rows are reported, failed validation does not estab
 listing the constraints after successful validation. The schema and its synthetic data are removed afterward:
 
 ```sh
-CULPRIT_YSQL_TEST_PORT=55434 cargo test --locked -p culprit-yugabyte-provider --lib live_deferred_checks_and_foreign_keys_are_collected_until_validation -- --ignored
+CULPRIT_YSQL_TEST_PORT=55434 cargo test --locked -p culprit-workspace --lib \
+  registry::yugabyte::database_tests::live_deferred_checks_and_foreign_keys_are_collected_until_validation -- --ignored
 ```
 
 Verify session progress and cancellation through Workspace, which serves the desktop and CLI, using this test's
@@ -49,7 +59,8 @@ CULPRIT_YSQL_TEST_PORT=55434 cargo test --locked -p culprit-workspace --test all
 Verify native QPM history with two engine-selected plans for a synthetic statement:
 
 ```sh
-CULPRIT_YSQL_TEST_PORT=55434 cargo test --locked -p culprit-yugabyte-provider --lib live_qpm_history_retains_independent_periods_and_redacted_plans -- --ignored
+CULPRIT_YSQL_TEST_PORT=55434 cargo test --locked -p culprit-workspace --lib \
+  registry::yugabyte::database_tests::live_qpm_history_retains_independent_periods_and_redacted_plans -- --ignored
 cargo test --locked -p culprit-workspace --test all plugin::retained_native_plans_open_offline_without_borrowing_current_catalog_or_measurements
 ```
 
@@ -62,9 +73,10 @@ that no current catalog, statement runtime or fabricated zero row/execution esti
 Verify ASH samples, bounded retention, query identities, restricted-role visibility and one-node global counts:
 
 ```sh
-CULPRIT_YSQL_TEST_PORT=55434 cargo test --locked -p culprit-yugabyte-provider --lib live_ash_history_has_its_own_weights_period_bounds_and_role_scope -- --ignored
-cargo test --locked -p culprit-checks --lib views::waits::tests
-cargo test --locked -p culprit-mcp --lib waits_view::tests
+CULPRIT_YSQL_TEST_PORT=55434 cargo test --locked -p culprit-workspace --lib \
+  registry::yugabyte::database_tests::live_ash_history_has_its_own_weights_period_bounds_and_role_scope -- --ignored
+cargo test --locked -p culprit-workspace --test all check_analysis::waits_words::sampled_activity_says_what_it_retained
+cargo test --locked -p culprit-workspace --lib presentation::waits::wire::tests::activity_output_is_bounded_and_does_not_repeat_raw_history_or_invent_durations
 ```
 
 The live case sleeps only its own disposable sessions long enough to cross sampling ticks, checks observation nodes,
@@ -75,7 +87,10 @@ resource-pressure verdicts from sample shares. Agent-output tests bound the resp
 Verify native command progress, retained COPY results and current-statement ownership:
 
 ```sh
-CULPRIT_YSQL_TEST_PORT=55434 cargo test --locked -p culprit-yugabyte-provider --lib progress -- --include-ignored
+CULPRIT_YSQL_TEST_PORT=55434 cargo test --locked -p culprit-workspace --lib \
+  registry::yugabyte::database_tests::live_copy_progress_keeps_native_counters_and_rejects_retained_results_and_stale_sessions -- --ignored
+CULPRIT_YSQL_TEST_PORT=55434 cargo test --locked -p culprit-workspace --lib \
+  registry::yugabyte::database_tests::live_index_progress_reports_backfill_rows_without_a_guessed_percentage -- --ignored
 ```
 
 These cases build a partial index over a bounded synthetic DocDB table and hold a streamed, batched COPY open.
@@ -91,7 +106,8 @@ temporary login are removed afterward. Temporary PostgreSQL-local tables cannot 
 Verify native HypoPG plans without creating an actual index:
 
 ```sh
-CULPRIT_YSQL_TEST_PORT=55434 cargo test --locked -p culprit-yugabyte-provider --lib live_hypothetical -- --ignored
+CULPRIT_YSQL_TEST_PORT=55434 cargo test --locked -p culprit-workspace --lib \
+  registry::yugabyte::database_tests::live_hypothetical_indexes_use_native_plans_without_persistent_indexes_or_heap_measurements -- --ignored
 ```
 
 This case installs HypoPG in a temporary schema only when absent, checks constant and parameterized native plans,
@@ -111,7 +127,8 @@ Start and seed a fresh disposable cluster:
 docker compose -f dev/yugabyte/cluster.compose.yml up -d --wait --wait-timeout 240
 docker compose -f dev/yugabyte/cluster.compose.yml exec -T yb1 bin/ysqlsh -h culprit-yb-cluster-1 -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE culprit_cluster;'
 docker compose -f dev/yugabyte/cluster.compose.yml exec -T yb1 bin/ysqlsh -h culprit-yb-cluster-1 -d culprit_cluster -X -v ON_ERROR_STOP=1 < dev/yugabyte/cluster-seed.sql
-CULPRIT_YSQL_CLUSTER_TEST=1 cargo test --locked -p culprit-yugabyte-provider --lib cluster_tests:: -- --ignored
+CULPRIT_YSQL_CLUSTER_TEST=1 cargo test --locked -p culprit-workspace --lib \
+  registry::yugabyte::cluster_tests:: -- --ignored --test-threads=1
 ```
 
 The database creation command is for a fresh cluster; the seed itself can be repeated. The fixture explicitly enables
@@ -135,9 +152,10 @@ docker compose -f dev/yugabyte/cluster.compose.yml down
 Verify native node resource observations and their distinct administrative permissions:
 
 ```sh
-CULPRIT_YSQL_TEST_PORT=55434 cargo test --locked -p culprit-yugabyte-provider --lib live_node_resources_are_shared_native_samples_with_their_own_admin_permissions -- --ignored
-cargo test --locked -p culprit-checks --test all provider_audit::shared_node_cpu_and_memory_do_not_become_database_pressure
-cargo test --locked -p culprit-mcp --lib waits_view::tests
+CULPRIT_YSQL_TEST_PORT=55434 cargo test --locked -p culprit-workspace --lib \
+  registry::yugabyte::database_tests::live_node_resources_are_shared_native_samples_with_their_own_admin_permissions -- --ignored
+cargo test --locked -p culprit-workspace --test all check_analysis::provider_audit::shared_node_cpu_and_memory_do_not_become_database_pressure
+cargo test --locked -p culprit-workspace --lib presentation::waits::wire::tests::shared_node_resources_remain_bounded_and_separate_from_database_signals
 ```
 
 The live case keeps global views off, reads native shared resources, checks the node identity and finite values,
@@ -150,9 +168,10 @@ Verify unexpected termination records, native login visibility, independent date
 one-node global reads:
 
 ```sh
-CULPRIT_YSQL_TEST_PORT=55434 cargo test --locked -p culprit-yugabyte-provider --lib live_terminations_preserve_visibility_period_nodes_and_omit_raw_sql -- --ignored
-cargo test --locked -p culprit-checks --test all provider_audit::native_terminations_keep_their_own_dates_and_never_become_workload_failure_rates
-cargo test --locked -p culprit-mcp --lib waits_view::tests
+CULPRIT_YSQL_TEST_PORT=55434 cargo test --locked -p culprit-workspace --lib \
+  registry::yugabyte::database_tests::live_terminations_preserve_visibility_period_nodes_and_omit_raw_sql -- --ignored
+cargo test --locked -p culprit-workspace --test all check_analysis::provider_audit::native_terminations_keep_their_own_dates_and_never_become_workload_failure_rates
+cargo test --locked -p culprit-workspace --lib presentation::waits::wire::tests::termination_output_bounds_records_and_keeps_native_limits_without_repeating_history
 ```
 
 The live case uses 20,000-row sorts with a 64 kB work memory and a session-local zero temporary-file limit on owned
