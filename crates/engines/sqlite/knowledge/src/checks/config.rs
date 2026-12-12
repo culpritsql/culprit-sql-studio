@@ -60,8 +60,8 @@ impl Diagnosis for ConfigDiagnosis {
         VERDICT
     }
 
-    fn word(&self, wording: &Wording<'_>, case: &Self::Case<'_>) -> Words {
-        words(case, |schema, table| wording.qualified_name(&[schema, table]))
+    fn word(&self, _: &Wording<'_>, case: &Self::Case<'_>) -> Words {
+        words(case)
     }
 }
 
@@ -130,7 +130,9 @@ fn evidence<'s>(case: ConfigCase<'s>, database: &str) -> Decision<ConfigCase<'s>
     decision
 }
 
-pub(crate) fn words(case: &ConfigCase<'_>, qualified: impl Fn(&str, &str) -> String) -> Words {
+pub(crate) fn words(case: &ConfigCase<'_>) -> Words {
+    use culprit_model::{AdviceIdentifierQuote, AdviceSql, SuggestedSql};
+    use culprit_sqlite_portable::advice_fragments as frag;
     match *case {
         ConfigCase::NoStatistics { secondary, rows_known } => {
             let mut summary =
@@ -145,7 +147,7 @@ pub(crate) fn words(case: &ConfigCase<'_>, qualified: impl Fn(&str, &str) -> Str
                 metric_labels: vec![t!("check.config.sqlite_statistics.metric.secondary")],
                 fix: Some(Fix {
                     summary: t!("check.config.sqlite_statistics.fix"),
-                    sql: Some("ANALYZE;".into()),
+                    sql: Some(SuggestedSql::from_fragment(frag::ANALYZE_ALL)),
                     cost: Some(t!("check.config.sqlite_statistics.fix_cost")),
                 }),
                 verify: vec![t!("check.config.sqlite_statistics.verify")],
@@ -165,13 +167,13 @@ pub(crate) fn words(case: &ConfigCase<'_>, qualified: impl Fn(&str, &str) -> Str
                 fix: Some(if incremental {
                     Fix {
                         summary: t!("check.config.sqlite_free_pages.fix.incremental"),
-                        sql: Some("PRAGMA incremental_vacuum;".into()),
+                        sql: Some(SuggestedSql::from_fragment(frag::INCREMENTAL_VACUUM)),
                         cost: None,
                     }
                 } else {
                     Fix {
                         summary: t!("check.config.sqlite_free_pages.fix.vacuum"),
-                        sql: Some("PRAGMA auto_vacuum = INCREMENTAL;\nVACUUM;".into()),
+                        sql: Some(SuggestedSql::from_fragment(frag::ENABLE_INCREMENTAL_VACUUM)),
                         cost: Some(t!("check.config.sqlite_free_pages.fix_cost.vacuum")),
                     }
                 }),
@@ -188,7 +190,7 @@ pub(crate) fn words(case: &ConfigCase<'_>, qualified: impl Fn(&str, &str) -> Str
                 metric_labels: vec![t!("check.config.sqlite_foreign_keys.metric.foreign_keys")],
                 fix: Some(Fix {
                     summary: t!("check.config.sqlite_foreign_keys.fix"),
-                    sql: Some("PRAGMA foreign_key_check;\nPRAGMA foreign_keys = ON;".into()),
+                    sql: Some(SuggestedSql::from_fragment(frag::CHECK_FOREIGN_KEYS)),
                     cost: None,
                 }),
                 verify: vec![t!("check.config.sqlite_foreign_keys.verify")],
@@ -209,7 +211,17 @@ pub(crate) fn words(case: &ConfigCase<'_>, qualified: impl Fn(&str, &str) -> Str
                 metric_labels: vec![t!("check.config.sqlite_index_statistics.metric.indexes")],
                 fix: Some(Fix {
                     summary: t!("check.config.sqlite_index_statistics.fix"),
-                    sql: Some(format!("ANALYZE {};", qualified(&table.schema, &table.name))),
+                    sql: {
+                        let mut sql = AdviceSql::builder();
+                        sql.fragment(frag::ANALYZE)
+                            .qualified_object(
+                                &[&table.schema, &table.name],
+                                &frag::ADVICE_SYNTAX,
+                                AdviceIdentifierQuote::Engine,
+                            )
+                            .fragment(frag::SEMICOLON);
+                        Some(SuggestedSql::advice(sql.build()))
+                    },
                     cost: Some(t!("check.config.sqlite_index_statistics.fix_cost")),
                 }),
                 verify: vec![t!("check.config.sqlite_index_statistics.verify")],

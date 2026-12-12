@@ -50,6 +50,12 @@ culprit_model::declare_advice_fragments! {
         RELOAD_CONFIG => ";\nSELECT pg_reload_conf();",
         SETTING_ON => "on",
         TRACK_TOP => "top",
+        AUTOVACUUM_TABLE => "ALTER TABLE ",
+        AUTOVACUUM_THRESHOLDS => " SET (autovacuum_vacuum_scale_factor = 0.01, autovacuum_analyze_scale_factor = 0.02);",
+        SET_SHARED_BUFFERS => "-- A quarter of the server's memory (4GB on a 16 GB server); takes effect after a restart.\nALTER SYSTEM SET shared_buffers = '<a quarter of RAM>';",
+        JIT_ROLE_OFF => "-- For the role the application connects as (takes effect on its next connections):\nALTER ROLE <app_role> SET jit = off;",
+        JIT_THRESHOLD_GUIDANCE => "-- Only if the application uses the threshold Culprit read, with no role, database or session override:\n",
+        JIT_ROLE_ALTERNATIVE => "\n-- Alternative, for the application's role only:\n-- ALTER ROLE <app_role> SET jit = off;",
     };
 }
 

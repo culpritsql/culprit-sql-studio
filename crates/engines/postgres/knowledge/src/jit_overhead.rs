@@ -179,7 +179,11 @@ fn verdict(case: &JitOverhead<'_>) -> Verdict {
     }
 }
 
-fn words(handle: Handle, case: &JitOverhead<'_>, change_setting: impl Fn(&str, &str) -> SettingChange) -> Words {
+fn words(
+    handle: Handle,
+    case: &JitOverhead<'_>,
+    change_setting: impl Fn(&str, &culprit_model::SettingValue<'_>) -> SettingChange,
+) -> Words {
     let (q, jit, share) = (case.q, case.jit, case.share);
     let mut words = Words::default();
     let handle = handle.words();
@@ -211,22 +215,25 @@ fn words(handle: Handle, case: &JitOverhead<'_>, change_setting: impl Fn(&str, &
         t!("check.jit_overhead.metric.per_run"),
         t!("check.jit_overhead.metric.run_time"),
     ];
-    let role = "-- For the role the application connects as (takes effect on its next connections):\nALTER ROLE <app_role> SET jit = off;";
+    use culprit_model::{AdviceSql, SettingValue, SuggestedSql};
+    use culprit_postgres_portable::advice_fragments as frag;
     words.fix = Some(match case.fix {
         JitFix::RoleOff => Fix {
             summary: t!("check.jit_overhead.fix.role_off"),
-            sql: Some(role.into()),
+            sql: Some(SuggestedSql::from_fragment(frag::JIT_ROLE_OFF)),
             cost: Some(t!("check.jit_overhead.fix.role_off_cost")),
         },
         JitFix::Raise { current, target } => {
-            let change = change_setting("jit_above_cost", &format!("{target:.0}"));
+            let change = change_setting("jit_above_cost", &SettingValue::number(target.round_ties_even() as i64));
             Fix {
                 summary: t!("check.jit_overhead.fix.raise", current = format::count(current), how = &change.how),
                 sql: Some(match change.sql {
-                    Some(sql) => format!(
-                        "-- Only if the application uses the threshold Culprit read, with no role, database or session override:\n{sql}\n-- Alternative, for the application's role only:\n-- ALTER ROLE <app_role> SET jit = off;"
+                    Some(sql) => SuggestedSql::advice(
+                        AdviceSql::from_fragment(frag::JIT_THRESHOLD_GUIDANCE)
+                            .concat(sql)
+                            .concat(AdviceSql::from_fragment(frag::JIT_ROLE_ALTERNATIVE)),
                     ),
-                    None => role.to_string(),
+                    None => SuggestedSql::from_fragment(frag::JIT_ROLE_OFF),
                 }),
                 cost: None,
             }

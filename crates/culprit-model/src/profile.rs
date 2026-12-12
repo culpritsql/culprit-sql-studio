@@ -1062,6 +1062,15 @@ impl Profile {
         (self.catalog.change_setting)(server, name, value)
     }
 
+    /// The spelling used by checks that ask the engine to enable a setting.
+    /// A profile without the matching product fragment gets a private literal.
+    pub fn setting_on(&self) -> crate::SettingValue<'static> {
+        self.dialect()
+            .advice_fragments()
+            .intern("on")
+            .map_or_else(|| crate::SettingValue::user("on"), crate::SettingValue::static_fragment)
+    }
+
     pub fn default_setting_value(&self, name: &str) -> Option<&'static str> {
         lookup(self.catalog.default_setting_values, name)
     }

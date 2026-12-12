@@ -183,7 +183,10 @@ fn decision(case: ConnectionChurn) -> Decision<ConnectionChurn> {
     }
 }
 
-fn words(churn: &ConnectionChurn, setting_change: impl Fn(&str, &str) -> SettingChange) -> Words {
+fn words(
+    churn: &ConnectionChurn,
+    setting_change: impl Fn(&str, &culprit_model::SettingValue<'_>) -> SettingChange,
+) -> Words {
     use culprit_model::{ConnectionChurnDetail, ConnectionChurnFix};
     let mut words = Words::default();
     let rate = format::count(churn.rate);
@@ -230,8 +233,9 @@ fn words(churn: &ConnectionChurn, setting_change: impl Fn(&str, &str) -> Setting
     }
     words.impact_label = t!("check.connection_churn.impact", rate = &rate);
     words.metric_labels = vec![t!("check.connection_churn.metric.rate")];
-    let cache_change =
-        churn.raise_thread_cache.then(|| setting_change("thread_cache_size", &format!("{THREAD_CACHE:.0}")));
+    let cache_change = churn
+        .raise_thread_cache
+        .then(|| setting_change("thread_cache_size", &culprit_model::SettingValue::number(THREAD_CACHE as i64)));
     words.fix = Some(match churn.spec.fix {
         ConnectionChurnFix::Static(key) => Fix { summary: culprit_model::i18n::t(key, &[]), sql: None, cost: None },
         ConnectionChurnFix::ThreadCache { raise, kept, fallback } => Fix {
@@ -240,7 +244,7 @@ fn words(churn: &ConnectionChurn, setting_change: impl Fn(&str, &str) -> Setting
                 (None, Some(n)) => culprit_model::i18n::t(kept, &[("threads", format::count(n).into())]),
                 (None, None) => culprit_model::i18n::t(fallback, &[]),
             },
-            sql: cache_change.and_then(|c| c.sql),
+            sql: cache_change.and_then(|c| c.sql).map(culprit_model::SuggestedSql::advice),
             cost: None,
         },
     });

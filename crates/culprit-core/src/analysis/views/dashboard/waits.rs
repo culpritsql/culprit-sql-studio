@@ -50,9 +50,14 @@ pub(super) fn waits_missing(s: &Snapshot, owner: crate::ResolvedEngine, profile:
         MissingWaitEvidence::SampledSessions => {
             let mut tile = Tile::new(TileKey::Waits, TileStatus::Unavailable, t!("view.dashboard.waits.postgres"));
             if is_off(setting(s, "track_io_timing")) {
-                let change = crate::analysis::support::setting_change_in(&s.server, "track_io_timing", "on", profile);
+                let change = crate::analysis::support::setting_change_in(
+                    &s.server,
+                    "track_io_timing",
+                    &profile.setting_on(),
+                    profile,
+                );
                 tile.detail = Some([t!("view.dashboard.waits.postgres_io_timing"), change.how].join(" "));
-                tile.fix_sql = change.sql;
+                tile.fix_sql = change.sql.map(culprit_model::SuggestedSql::advice);
             } else {
                 tile.detail = Some(t!("view.dashboard.waits.postgres_sample"));
             }
