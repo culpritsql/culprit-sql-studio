@@ -23,6 +23,9 @@ pub const MAX_ADVICE_IDENTIFIER_BYTES: usize = 1024;
 pub const MAX_ADVICE_VALUE_BYTES: usize = 4096;
 /// Maximum UTF-8 byte length accepted for a user-derived SQL expression rendered into product advice SQL.
 pub const MAX_ADVICE_EXPRESSION_BYTES: usize = 65_536;
+/// Shared wire and presentation limits for one typed advice statement.
+const MAX_ADVICE_PARTS: usize = 2048;
+const MAX_ADVICE_TOTAL_BYTES: usize = 256 * 1024;
 /// Maximum decimal digit length accepted for an unquoted unsigned integer identifier or value.
 const MAX_UNSIGNED_DIGITS: usize = 20;
 
@@ -335,6 +338,21 @@ pub enum AdvicePart {
 }
 
 impl AdvicePart {
+    fn input_bytes(&self) -> Result<usize> {
+        let (bytes, limit) = match self {
+            Self::Product { text } => (text.as_str().len(), MAX_ADVICE_TOTAL_BYTES),
+            Self::SchemaObject { name, .. } => (name.len(), MAX_ADVICE_IDENTIFIER_BYTES),
+            Self::SensitiveIdentifier { value, .. } => (value.len(), MAX_ADVICE_IDENTIFIER_BYTES),
+            Self::UserExpression { text } => (text.len(), MAX_ADVICE_EXPRESSION_BYTES),
+            Self::UserValue { value, .. } => (value.len(), MAX_ADVICE_VALUE_BYTES),
+            Self::ProductNumber { .. }
+            | Self::ProductSize { .. }
+            | Self::RedactedIdentifier { .. }
+            | Self::RedactedValue => return Ok(0),
+        };
+        (bytes <= limit).then_some(bytes).ok_or_else(crate::invalid_source)
+    }
+
     pub const fn fragment(fragment: AdviceFragment) -> Self {
         Self::Product { text: AdviceProductText::from_fragment(fragment) }
     }
@@ -712,165 +730,8 @@ pub fn with_roster_advice_fragments<R>(
     push_advice_read_frame(current, AdviceReadPin::RosterMultiOwner, Some(map), f)
 }
 
-/// Crate-internal bounded wire buffer for [`AdviceSql`] used only by [`crate::Deadlock`]'s
-/// deserializer so JSON key order (`fixes` before `advice_engine`) never bypasses per-owner
-/// fragment interning. Cannot construct an [`AdviceSql`] without interning every product
-/// fragment against the owning engine's [`AdviceFragmentSet`].
-pub(crate) struct DeferredAdviceSql {
-    parts: Vec<DeferredAdvicePart>,
-}
-
-const MAX_DEFERRED_ADVICE_PARTS: usize = 2048;
-const MAX_DEFERRED_ADVICE_TOTAL_BYTES: usize = 256 * 1024;
-
-#[derive(Deserialize)]
-#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-enum DeferredAdvicePart {
-    Product {
-        text: String,
-    },
-    ProductNumber {
-        value: i64,
-    },
-    ProductSize {
-        value: u64,
-        unit: AdviceSizeUnit,
-    },
-    SchemaObject {
-        name: String,
-        #[serde(default)]
-        quote: AdviceIdentifierQuote,
-    },
-    SensitiveIdentifier {
-        sensitive: SensitiveKind,
-        value: String,
-        #[serde(default)]
-        quote: AdviceIdentifierQuote,
-    },
-    UserExpression {
-        text: String,
-    },
-    UserValue {
-        value: String,
-        #[serde(default)]
-        style: AdviceLiteralStyle,
-    },
-    RedactedIdentifier {
-        sensitive: SensitiveKind,
-    },
-    RedactedValue,
-}
-
-impl DeferredAdvicePart {
-    fn byte_len(&self) -> usize {
-        match self {
-            Self::Product { text } | Self::UserExpression { text } => text.len(),
-            Self::SchemaObject { name, .. } => name.len(),
-            Self::SensitiveIdentifier { value, .. } | Self::UserValue { value, .. } => value.len(),
-            Self::ProductNumber { .. }
-            | Self::ProductSize { .. }
-            | Self::RedactedIdentifier { .. }
-            | Self::RedactedValue => 0,
-        }
-    }
-}
-
-impl<'de> Deserialize<'de> for DeferredAdviceSql {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
-        use serde::de::{self, MapAccess, SeqAccess, Visitor};
-
-        struct PartsVisitor;
-        impl<'de> Visitor<'de> for PartsVisitor {
-            type Value = Vec<DeferredAdvicePart>;
-
-            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.write_str("a bounded array of advice SQL parts")
-            }
-
-            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> std::result::Result<Self::Value, A::Error> {
-                let cap = seq.size_hint().unwrap_or(0).min(MAX_DEFERRED_ADVICE_PARTS);
-                let mut parts = Vec::with_capacity(cap);
-                let mut total_bytes = 0usize;
-                while let Some(part) = seq.next_element::<DeferredAdvicePart>()? {
-                    if parts.len() >= MAX_DEFERRED_ADVICE_PARTS {
-                        return Err(de::Error::custom("advice SQL exceeds part limit"));
-                    }
-                    total_bytes = total_bytes.saturating_add(part.byte_len());
-                    if total_bytes > MAX_DEFERRED_ADVICE_TOTAL_BYTES {
-                        return Err(de::Error::custom("advice SQL exceeds byte limit"));
-                    }
-                    parts.push(part);
-                }
-                Ok(parts)
-            }
-        }
-
-        struct PartsSeed;
-        impl<'de> de::DeserializeSeed<'de> for PartsSeed {
-            type Value = Vec<DeferredAdvicePart>;
-
-            fn deserialize<D: serde::Deserializer<'de>>(
-                self,
-                deserializer: D,
-            ) -> std::result::Result<Self::Value, D::Error> {
-                deserializer.deserialize_seq(PartsVisitor)
-            }
-        }
-
-        struct SqlVisitor;
-        impl<'de> Visitor<'de> for SqlVisitor {
-            type Value = DeferredAdviceSql;
-
-            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.write_str("an advice SQL wire object")
-            }
-
-            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> std::result::Result<Self::Value, A::Error> {
-                let mut parts: Option<Vec<DeferredAdvicePart>> = None;
-                while let Some(key) = map.next_key::<String>()? {
-                    if key == "parts" {
-                        if parts.is_some() {
-                            return Err(de::Error::duplicate_field("parts"));
-                        }
-                        parts = Some(map.next_value_seed(PartsSeed)?);
-                    } else {
-                        return Err(de::Error::unknown_field(&key, &["parts"]));
-                    }
-                }
-                let parts = parts.ok_or_else(|| de::Error::missing_field("parts"))?;
-                Ok(DeferredAdviceSql { parts })
-            }
-        }
-
-        deserializer.deserialize_struct("AdviceSql", &["parts"], SqlVisitor)
-    }
-}
-
-impl DeferredAdviceSql {
-    pub(crate) fn resolve(self, fragments: AdviceFragmentSet) -> std::result::Result<AdviceSql, &'static str> {
-        let mut out = Vec::with_capacity(self.parts.len());
-        for part in self.parts {
-            let resolved = match part {
-                DeferredAdvicePart::Product { text } => {
-                    let fragment = fragments.intern(&text).ok_or("unregistered or unscoped advice product fragment")?;
-                    AdvicePart::fragment(fragment)
-                }
-                DeferredAdvicePart::ProductNumber { value } => AdvicePart::ProductNumber { value },
-                DeferredAdvicePart::ProductSize { value, unit } => AdvicePart::ProductSize { value, unit },
-                DeferredAdvicePart::SchemaObject { name, quote } => AdvicePart::SchemaObject { name, quote },
-                DeferredAdvicePart::SensitiveIdentifier { sensitive, value, quote } => {
-                    AdvicePart::SensitiveIdentifier { sensitive, value, quote }
-                }
-                DeferredAdvicePart::UserExpression { text } => AdvicePart::UserExpression { text },
-                DeferredAdvicePart::UserValue { value, style } => AdvicePart::UserValue { value, style },
-                DeferredAdvicePart::RedactedIdentifier { sensitive } => AdvicePart::RedactedIdentifier { sensitive },
-                DeferredAdvicePart::RedactedValue => AdvicePart::RedactedValue,
-            };
-            out.push(resolved);
-        }
-        Ok(AdviceSql { parts: out })
-    }
-}
+mod read;
+pub(crate) use read::DeferredAdviceSql;
 
 /// Front-door JSON payload already serialized through the ONE advice presentation function.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -1091,7 +952,7 @@ pub fn present_json_for_owners<T: Serialize + crate::EngineOwners<EngineId> + ?S
 /// and serializes as a typed JSON object (`{"parts": [...]}`) in saved/wire form. Inside a
 /// front-door [`with_presentation`] scope it serializes as rendered SQL text via [`present_advice`].
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, TS, crate::EngineOwners)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "DeferredAdviceSql")]
 #[engine_owners(api = crate, generic_id)]
 pub struct AdviceSql {
     parts: Vec<AdvicePart>,
@@ -1193,6 +1054,17 @@ impl AdviceSql {
         self.parts.is_empty()
     }
 
+    fn check_budget(&self) -> Result<()> {
+        if self.parts.len() > MAX_ADVICE_PARTS {
+            return Err(crate::invalid_source());
+        }
+        let mut remaining = MAX_ADVICE_TOTAL_BYTES;
+        for part in &self.parts {
+            remaining = remaining.checked_sub(part.input_bytes()?).ok_or_else(crate::invalid_source)?;
+        }
+        Ok(())
+    }
+
     /// Render the advice SQL under `policy` using the engine's quoter and grammar.
     ///
     /// Every product fragment is verified against `dialect.advice_fragments()`, and any identifier
@@ -1203,6 +1075,7 @@ impl AdviceSql {
         dialect: &dyn Dialect,
         grammar: &GrammarProfile,
     ) -> Result<String> {
+        self.check_budget()?;
         let fragments = dialect.advice_fragments();
         let mut out = String::new();
         let mut i = 0;
@@ -1299,6 +1172,7 @@ impl AdviceSql {
         dialect: &dyn Dialect,
         grammar: &GrammarProfile,
     ) -> Result<Self> {
+        self.check_budget()?;
         let fragments = dialect.advice_fragments();
         if disclosure.allows_original() {
             for part in &self.parts {
@@ -1648,7 +1522,7 @@ pub enum StatementSqlSource {
 /// Serializes as a tagged JSON object in saved/wire form, refusing legacy bare strings. Inside a
 /// front-door [`with_presentation`] scope it serializes as rendered SQL text via [`present_suggested`].
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, TS, crate::EngineOwners)]
-#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields, try_from = "read::SuggestedWire")]
 #[engine_owners(api = crate, generic_id)]
 pub enum SuggestedSql {
     Advice(AdviceSql),
@@ -2409,7 +2283,10 @@ mod tests {
         assert_eq!(parsed, SuggestedSql::advice(AdviceSql::from_parts(vec![AdvicePart::product_number(7)])));
         let statement = r#"{"source":"user","text":"SELECT 1","kind":"statement"}"#;
         assert_eq!(serde_json::from_str::<SuggestedSql>(statement).unwrap(), SuggestedSql::user_statement("SELECT 1"));
+        assert!(serde_json::from_str::<AdviceSql>("[[]]").is_err());
+        assert!(serde_json::from_str::<DeferredAdviceSql>("[[]]").is_err());
         for malformed in [
+            r#"["advice",[]]"#,
             r#"{"kind":"advice","parts":[],"text":"SELECT 1"}"#,
             r#"{"kind":"advice","parts":[],"follow_up":null}"#,
             r#"{"kind":"statement","text":"SELECT 1","source":"user","parts":null}"#,
