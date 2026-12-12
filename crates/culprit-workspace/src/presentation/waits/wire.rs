@@ -765,48 +765,62 @@ fn compilation_entry(
 
 /// A live sample qualified against the route's admitted owner before publication.
 pub struct LiveSample<'a> {
-    sample: &'a WaitSample,
+    original: &'a WaitSample,
+    shared: WaitSample,
     owner: culprit_core::ResolvedEngine,
 }
 
 impl<'a> LiveSample<'a> {
     pub fn new(sample: &'a WaitSample, owner: culprit_core::ResolvedEngine) -> culprit_core::Result<Self> {
         culprit_core::EngineAccess::admitted(owner).require_owner(sample.engine.clone())?;
-        Ok(Self { sample, owner })
+        Ok(Self { original: sample, shared: Self::project(sample, owner), owner })
     }
 
-    pub fn categories(&self) -> impl Iterator<Item = culprit_core::waits::WaitSampleCategory<'a>> {
-        self.sample.categories_in(self.owner.spec())
+    pub fn categories(&self) -> impl Iterator<Item = culprit_core::waits::WaitSampleCategory<'_>> {
+        self.shared.categories_in(self.owner.spec())
     }
 
-    /// The local CLI keeps exact native amounts alongside the presentation used by the tool.
+    pub fn shared_sample(&self) -> &WaitSample {
+        &self.shared
+    }
+
+    /// Reuse one projected sample for both terminal formats and agent publication.
+    /// The measured counts and durations are kept at their original precision.
+    fn project(original: &WaitSample, owner: culprit_core::ResolvedEngine) -> WaitSample {
+        let policy = SqlDisclosure::redacted(owner);
+        let mut sample = original.clone();
+        if !culprit_model::redact::is_valid_timestamp(&sample.taken_at) {
+            sample.taken_at = policy.opaque(&sample.taken_at).to_owned();
+        }
+        sample.method = policy.opaque(&sample.method).to_owned();
+        for note in &mut sample.notes {
+            *note = policy.opaque(note).to_owned();
+        }
+        for wait in &mut sample.categories {
+            culprit_core::redact::redact_wait_stat(wait, owner.spec());
+        }
+        let lookup = culprit_model::StampLookup::unstamped();
+        for signal in &mut sample.signals {
+            culprit_core::redact::redact_pressure_signal(signal, &lookup);
+        }
+        sample
+    }
+
     pub fn local_json(&self, connection: &str) -> Value {
-        json!({ "connection": connection, "sample": self.sample })
+        json!({ "connection": connection, "sample": self.shared_sample() })
     }
 
     pub fn compact_json(&self) -> Value {
-        self.compact_json_inner(None)
+        self.compact_json_with(SqlDisclosure::redacted(self.owner))
     }
 
     pub fn compact_json_with(&self, policy: SqlDisclosure) -> Value {
-        self.compact_json_inner(Some(policy.for_owner(self.owner)))
-    }
-
-    fn compact_json_inner(&self, policy: Option<SqlDisclosure>) -> Value {
-        let s = self.sample;
-        let method = match policy {
-            Some(policy) => policy.opaque(&s.method).to_owned(),
-            None => s.method.clone(),
-        };
-        let notes: Vec<String> = match policy {
-            Some(policy) => s.notes.iter().map(|note| policy.opaque(note).to_owned()).collect(),
-            None => s.notes.clone(),
-        };
+        let s = if policy.for_owner(self.owner).allows_original() { self.original } else { self.shared_sample() };
         json!({
             "taken_at": s.taken_at,
             "seconds": s.seconds.round(),
-            "method": method,
-            "categories": self.categories().map(|category| json!({
+            "method": s.method,
+            "categories": s.categories_in(self.owner.spec()).map(|category| json!({
                 "category": category.label,
                 "share": category.share.map(format::percent),
                 "time": category.duration_ms.map(format::duration),
@@ -814,16 +828,8 @@ impl<'a> LiveSample<'a> {
             })).collect::<Vec<_>>(),
             // An empty sum is -0.0; a count of sessions is never negative.
             "busy_sessions_on_average": s.active_sessions.map(|v| v.max(0.0)),
-            "signals": s.signals.iter().map(|sig| {
-                if policy.is_some_and(|p| !p.allows_original()) {
-                    let mut shared = sig.clone();
-                    culprit_core::redact::redact_pressure_signal(&mut shared, &culprit_model::StampLookup::unstamped());
-                    signal(&shared)
-                } else {
-                    signal(sig)
-                }
-            }).collect::<Vec<_>>(),
-            "notes": notes,
+            "signals": s.signals.iter().map(signal).collect::<Vec<_>>(),
+            "notes": s.notes,
         })
     }
 }
@@ -888,7 +894,22 @@ mod tests {
             seconds: 5.0,
             method: "raw-method-canary".into(),
             total_ms: 20.0,
-            categories: vec![],
+            categories: vec![
+                culprit_core::WaitStat {
+                    mechanism: None,
+                    category: "raw-category-canary".into(),
+                    wait_type: Some("raw-wait-canary".into()),
+                    wait_ms: Some(11.25),
+                    tasks: Some(5.0),
+                },
+                culprit_core::WaitStat {
+                    mechanism: None,
+                    category: "Network".into(),
+                    wait_type: Some("ASYNC_NETWORK_IO".into()),
+                    wait_ms: Some(8.75),
+                    tasks: Some(1.0),
+                },
+            ],
             signals: vec![culprit_core::Signal {
                 key: "raw-signal-key-canary".into(),
                 label: "raw-signal-label-canary".into(),
@@ -906,6 +927,12 @@ mod tests {
         let live = LiveSample::new(&sample, owner).unwrap();
         let granted = live.compact_json_with(granted_policy_for(owner));
         assert_eq!(granted["method"], "raw-method-canary");
+        assert_eq!(granted["categories"][0]["top_wait"], "raw-wait-canary");
+        let local = live.local_json("saved");
+        assert!(!local.to_string().contains("canary"), "{local}");
+        assert_eq!(local["sample"]["categories"][0]["wait_ms"], 11.25);
+        assert_eq!(local["sample"]["categories"][0]["tasks"], 5.0);
+        assert_eq!(local["sample"]["categories"][1]["wait_type"], "ASYNC_NETWORK_IO");
         assert_eq!(granted["notes"][0], "raw-note-canary");
         assert_eq!(granted["signals"][0]["key"], "raw-signal-key-canary");
         assert_eq!(granted["signals"][0]["label"], "raw-signal-label-canary");
@@ -916,6 +943,9 @@ mod tests {
             assert!(!redacted.to_string().contains(canary), "redacted LiveSample leaked `{canary}`: {redacted}");
         }
         assert_eq!(redacted["method"], "…");
+        assert_eq!(live.compact_json(), redacted);
+        assert!(!redacted.to_string().contains("canary"));
+        assert_eq!(redacted["categories"][1]["top_wait"], "ASYNC_NETWORK_IO");
         assert_eq!(redacted["notes"][0], "…");
         assert_eq!(redacted["signals"][0]["key"], culprit_model::REDACTED_PLACEHOLDER);
         assert_eq!(redacted["signals"][0]["label"], "…");

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use clap::Args;
 use culprit_core::{
     Error, FileIo, Pressure, Replica, ReplicaRole, Result, Signal, SignalScope, SignalStatus, SignalUnit,
-    SnapshotDraft as Snapshot, WaitSample, WaitsReport, format, t,
+    SnapshotDraft as Snapshot, WaitsReport, format, t,
 };
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_workspace::presentation::mask::IdentityMasker;
@@ -57,7 +57,7 @@ async fn sample_now(ws: &Workspace, args: WaitsArgs, out: &Out) -> Result<u8> {
     let publication = wire::LiveSample::new(&sample, engine)?;
     match out.format() {
         Format::Json => println!("{:#}", publication.local_json(&connection)),
-        format => print_body(format, &sample_text(&connection, &sample, &publication)),
+        format => print_body(format, &sample_text(&connection, &publication)),
     }
     Ok(0)
 }
@@ -255,7 +255,8 @@ fn report_text(
     body
 }
 
-fn sample_text(name: &str, s: &WaitSample, publication: &wire::LiveSample<'_>) -> String {
+fn sample_text(name: &str, publication: &wire::LiveSample<'_>) -> String {
+    let s = publication.shared_sample();
     let mut body = String::new();
     let title = t!("cli.waits.now_title", name = name, seconds = s.seconds.round().to_string());
     let _ = writeln!(body, "{title} · {}", s.method);
