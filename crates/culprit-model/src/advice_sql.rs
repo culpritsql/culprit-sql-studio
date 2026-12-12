@@ -2368,6 +2368,59 @@ mod tests {
     }
 
     #[test]
+    fn advice_part_and_total_limits_apply_to_every_envelope_before_publication() {
+        let numeric = AdvicePart::product_number(1);
+        let expression = AdvicePart::UserExpression { text: "x".repeat(MAX_ADVICE_EXPRESSION_BYTES) };
+        let mut at_count = vec![numeric.clone(); MAX_ADVICE_PARTS];
+        let mut at_bytes = vec![expression; MAX_ADVICE_TOTAL_BYTES / MAX_ADVICE_EXPRESSION_BYTES];
+        for parts in [&at_count, &at_bytes] {
+            let valid = AdviceSql::from_parts(parts.clone());
+            assert_eq!(serde_json::from_slice::<AdviceSql>(&serde_json::to_vec(&valid).unwrap()).unwrap(), valid);
+        }
+        at_count.push(numeric);
+        at_bytes.push(AdvicePart::UserExpression { text: "x".into() });
+        let giant = vec![AdvicePart::UserExpression { text: "x".repeat(MAX_ADVICE_EXPRESSION_BYTES + 1) }];
+        for parts in [at_count, at_bytes, giant] {
+            let sql = AdviceSql::from_parts(parts);
+            let wire = serde_json::to_vec(&sql).unwrap();
+            assert!(serde_json::from_slice::<AdviceSql>(&wire).is_err());
+            assert!(serde_json::from_slice::<DeferredAdviceSql>(&wire).is_err());
+            for nested in [
+                SuggestedSql::advice(sql.clone()),
+                SuggestedSql::Statement {
+                    text: "SELECT 1".into(),
+                    source: StatementSqlSource::User,
+                    follow_up: Some(sql.clone()),
+                },
+            ] {
+                assert!(serde_json::from_slice::<SuggestedSql>(&serde_json::to_vec(&nested).unwrap()).is_err());
+            }
+            for access in [AdviceDisclosure::Granted, AdviceDisclosure::Redacted] {
+                assert!(sql.render(access, &QuoteDoubleDialect, &TEST_GRAMMAR).is_err());
+                assert!(sql.redact(access, &QuoteDoubleDialect, &TEST_GRAMMAR).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn suggested_sql_reads_either_shape_in_any_order_without_mixing_them() {
+        let numeric = r#"{"parts":[{"value":7,"kind":"product-number"}],"kind":"advice"}"#;
+        let parsed: SuggestedSql = serde_json::from_str(numeric).unwrap();
+        assert_eq!(parsed, SuggestedSql::advice(AdviceSql::from_parts(vec![AdvicePart::product_number(7)])));
+        let statement = r#"{"source":"user","text":"SELECT 1","kind":"statement"}"#;
+        assert_eq!(serde_json::from_str::<SuggestedSql>(statement).unwrap(), SuggestedSql::user_statement("SELECT 1"));
+        for malformed in [
+            r#"{"kind":"advice","parts":[],"text":"SELECT 1"}"#,
+            r#"{"kind":"advice","parts":[],"follow_up":null}"#,
+            r#"{"kind":"statement","text":"SELECT 1","source":"user","parts":null}"#,
+            r#"{"kind":"advice","parts":[],"parts":[]}"#,
+            r#"{"kind":"advice","parts":[{"kind":"product","text":"not registered"}]}"#,
+        ] {
+            assert!(serde_json::from_str::<SuggestedSql>(malformed).is_err(), "{malformed}");
+        }
+    }
+
+    #[test]
     fn advice_sql_renders_all_part_kinds_at_granted_and_redacted_levels() {
         let mut b = AdviceSql::builder();
         b.fragment(GUIDANCE_ALTER_DB)
