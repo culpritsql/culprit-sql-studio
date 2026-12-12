@@ -1,7 +1,6 @@
 //! Portable policy facade and source-owned native evidence.
 
 use crate::{key, t};
-use culprit_model::{ReplicaLagKind, SequenceAllocationAdvice};
 
 pub(crate) mod clickhouse;
 pub(crate) use clickhouse::{CLICKHOUSE_OPERATIONAL_READ, COLUMNAR_HEALTH_CHECK};

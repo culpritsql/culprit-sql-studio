@@ -5,9 +5,7 @@ use super::{
 };
 use crate::Result;
 
-use culprit_postgres_knowledge::request_work::{
-    PostgresCopyCommand, PostgresCopyIo, PostgresCopyProgress, copy::PostgresCopyWorkObservation,
-};
+use culprit_postgres_knowledge::request_work::copy::PostgresCopyWorkObservation;
 pub(super) const ENGINE: EngineId = culprit_postgres_portable::ID;
 
 pub fn postgres_copy_fits_source(point: &PostgresCopyWorkObservation, source: &CollectionDescription) -> bool {

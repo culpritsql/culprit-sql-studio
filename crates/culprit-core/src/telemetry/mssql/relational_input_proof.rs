@@ -14,10 +14,6 @@ pub use culprit_mssql::plan_cache::definitions::{
 };
 use culprit_protocol::CollectionStop;
 
-use culprit_mssql::request_work::execution_profile::{
-    bind_execution_relational_inputs, execution_relational_inputs_match,
-};
-
 pub fn source_supports_relational_inputs(source: &CollectionDescription) -> bool {
     scope(source).is_ok()
 }

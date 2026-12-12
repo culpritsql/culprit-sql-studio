@@ -138,15 +138,6 @@ pub fn query_plan_insights_with_policies(
 }
 
 /// Catalog safety is also used during detection, before the pipeline decides whether a finding is history.
-pub(crate) fn catalog_insights_in(
-    snapshot: &Snapshot,
-    query: &QueryStat,
-    input: PlanInput<'_>,
-    engine: Option<EngineAccess>,
-) -> Vec<PlanInsight> {
-    catalog_insights_with_policies(snapshot, query, input, engine, crate::engines::builtin_analysis_policies())
-}
-
 pub(crate) fn catalog_insights_with_policies(
     snapshot: &Snapshot,
     query: &QueryStat,

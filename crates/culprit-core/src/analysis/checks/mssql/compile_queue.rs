@@ -3,7 +3,7 @@
 use super::compilation_policy::{CapturedCompilations, captured_compilations, workload_query};
 use crate::analysis::evidence::Requirement as Evidence;
 use crate::analysis::support::is_monitoring_query_for_check;
-use crate::{EngineAccess, Finding, ResolvedSnapshot, SourceState, signal_id, t};
+use crate::{Finding, ResolvedSnapshot, SourceState, signal_id, t};
 use culprit_check_kit::{Contributed, Scan};
 use culprit_model::SnapshotBase;
 use culprit_model::finding::{Category, CheckInfo};

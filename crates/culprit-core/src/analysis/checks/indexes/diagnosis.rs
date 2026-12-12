@@ -9,8 +9,6 @@ pub(crate) fn index_subject_key(index: &IndexStat) -> String {
     format!("{}.{}.{}", index.schema, index.table, index.name)
 }
 
-pub(crate) use culprit_check_kit::index_columns_subject_key;
-
 pub(crate) use culprit_checks::indexes::catalog::{KeyLayout, SearchIndex, Usage};
 
 fn layout(index: &IndexStat) -> KeyLayout<'_> {

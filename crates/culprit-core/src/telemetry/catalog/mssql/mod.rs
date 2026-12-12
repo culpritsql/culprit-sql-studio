@@ -2,7 +2,6 @@
 use super::{CollectionStop, Result};
 
 mod projection;
-use culprit_mssql::catalog::relational_projection::MssqlConstraintIssueFields;
 pub use projection::MssqlIndexPresentation;
 
 pub use culprit_mssql::catalog::MssqlCatalogAvailability;

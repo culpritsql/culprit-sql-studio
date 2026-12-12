@@ -7,7 +7,7 @@ use culprit_mysql_knowledge::{
 };
 use culprit_protocol::CollectionStop;
 
-use culprit_mysql_knowledge::admission_history::{MysqlConnectionRefusalInterval, MysqlStatusReading};
+use culprit_mysql_knowledge::admission_history::MysqlStatusReading;
 
 impl TelemetryRecord {
     pub(in crate::telemetry::counter_history) fn recorded_admission_status(

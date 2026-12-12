@@ -12,8 +12,6 @@ use culprit_checks::stale_statistics::{self, StaleStatsDiagnosis, StatisticsEvid
 use culprit_model::{CheckId, SnapshotBase};
 use culprit_mssql::plan_capture::statistics::plan_statistics;
 
-pub(crate) use culprit_checks::stale_statistics::CHANGES_SINCE_UPDATE;
-
 const ID: &str = "stale-stats";
 
 pub fn stale_stats_info(engines: crate::CheckEngines<'_>) -> CheckInfo {

@@ -3,13 +3,13 @@ pub(crate) use crate::analysis::support::counters_may_be_reset;
 pub(crate) use crate::analysis::support::{
     LargeIncludes, app_queries_in, check_query_plan, counter_days, counter_days_for_rate, counter_rate_per_day,
     counters_may_be_reset_in, counters_measure_a_day_in, create_filtered_index_sql_in, drop_large_includes_in,
-    fits_index_filter, index_name, large_includes_in, lower_set, predicate_columns, query_impact, severity_for_impact,
+    fits_index_filter, large_includes_in, lower_set, predicate_columns, query_impact, severity_for_impact,
     severity_for_statement_share, severity_for_time_of, since_phrase_in, supports_online_index_in, watched_days_in,
     writes_per_day,
 };
-pub(crate) use crate::{Finding, IndexStat, MissingIndex, NodeKind, QueryStat, SnapshotDraft as Snapshot};
+pub(crate) use crate::{Finding, IndexStat, MissingIndex, QueryStat, SnapshotDraft as Snapshot};
 pub(crate) use culprit_model::finding::{Category, CheckInfo};
-pub(crate) use culprit_model::{Capability, EngineId, Fix, Severity, format, t};
+pub(crate) use culprit_model::{Capability, EngineId, Fix, Severity, t};
 
 pub(crate) mod diagnosis;
 mod duplicate_index;
@@ -166,12 +166,11 @@ pub(crate) fn new_index_fix_in(
 #[derive(Clone, Copy)]
 pub(crate) struct IndexCatalogRows<'a> {
     pub tables: &'a [crate::TableStat],
-    pub indexes: &'a [IndexStat],
 }
 
 impl<'a> IndexCatalogRows<'a> {
     pub fn from_snapshot(snapshot: &'a Snapshot) -> Self {
-        Self { tables: &snapshot.tables, indexes: &snapshot.indexes }
+        Self { tables: &snapshot.tables }
     }
 
     pub fn table(self, schema: &str, table: &str) -> Option<&'a crate::TableStat> {
@@ -199,16 +198,8 @@ pub(crate) struct IndexTable<'a> {
 }
 
 impl<'a> IndexTable<'a> {
-    pub fn from_catalog(table: &'a crate::TableStat) -> Self {
-        Self { schema: &table.schema, table: &table.name, kind: table.kind.as_deref() }
-    }
-
     pub fn dialect(self, profile: &crate::Profile) -> &'static dyn crate::Dialect {
         profile.table_dialect(self.kind)
-    }
-
-    pub fn qualified(self, profile: &crate::Profile) -> String {
-        self.dialect(profile).qualified(&[self.schema, self.table]).unwrap_or_else(|_| "…".to_owned())
     }
 
     pub fn kit_target(self) -> culprit_check_kit::IndexTarget<'a> {

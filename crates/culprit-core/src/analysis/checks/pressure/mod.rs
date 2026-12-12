@@ -9,7 +9,7 @@ pub(crate) use crate::{EngineAccess, Finding, Pressure, SignalStatus, SignalUnit
 #[cfg(test)]
 pub(crate) use culprit_model::finding::Confidence;
 pub(crate) use culprit_model::finding::{Category, CheckInfo};
-pub(crate) use culprit_model::{Severity, format, key, t};
+pub(crate) use culprit_model::{format, key, t};
 
 pub(crate) mod health;
 pub(crate) mod held_cleanup;

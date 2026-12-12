@@ -18,8 +18,8 @@ pub use culprit_model::changes::{
 
 mod telemetry_changes {
     use super::{
-        ChangeStatus, CompareOptions, Deserialize, EngineId, Period, PeriodData, PeriodStats, PlanPeriods, PlanSwitch,
-        QueryChange, QueryPeriods, Serialize, TS, TimelineSource, dated_time, headline_in, run_time, short_time, times,
+        CompareOptions, Deserialize, EngineId, Period, PeriodData, PeriodStats, QueryChange, Serialize, TS,
+        TimelineSource,
     };
 
     #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
@@ -90,11 +90,12 @@ mod telemetry_changes {
 
     #[cfg(test)]
     mod tests {
-        use super::{
-            ChangeStatus, CompareOptions, Period, PeriodData, PeriodStats, PlanPeriods, PlanSwitch, QueryChange,
-            QueryPeriods, TimelineSource, compare_in, dated_time, headline_in, run_time, short_time, times,
-        };
+        use super::{TimelineSource, compare_in};
         use crate::{format, t};
+        use culprit_model::changes::{
+            ChangeStatus, CompareOptions, Period, PeriodData, PeriodStats, PlanPeriods, PlanSwitch, QueryChange,
+            QueryPeriods, dated_time, headline_in, run_time, short_time, times,
+        };
 
         #[test]
         fn unknown_periods_are_not_read_as_no_executions() {

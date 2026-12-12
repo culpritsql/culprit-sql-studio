@@ -36,7 +36,7 @@ pub(crate) use heavy_query::heavy_query;
 #[cfg(test)]
 pub(crate) use heavy_query::slow_log_only;
 pub(crate) use heavy_query::{
-    HeavyQueryCheck, IdleKind, StatementKind, idle_kind_in, kind_of_with_plan, late_filter_rewrite_in, title_with_cost,
+    HeavyQueryCheck, StatementKind, idle_kind_in, kind_of_with_plan, late_filter_rewrite_in, title_with_cost,
 };
 pub(crate) use parameter_sensitive::ParameterSensitiveCheck;
 pub(crate) use plan_insights::{MIN_SHARE, PlanInsightsCheck, automatic_index_finding_id, plan_insights_for_queries};

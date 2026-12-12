@@ -5,7 +5,6 @@ pub(crate) use mssql::request_memory;
 #[cfg(test)]
 pub(crate) mod tests;
 
-use crate::i18n::Message;
 pub use handles::{
     Handle, app_queries_in, first_verb, is_monitoring_query_in, is_monitoring_text, main_statement, mentions_word,
     names_table, query_handle, query_handle_of, statement_handle, statement_handle_of, write_target_in,
@@ -16,10 +15,15 @@ pub(crate) use handles::{
     is_monitoring_query_for_check, write_targets_with,
 };
 
-use crate::{Finding, FindingFacts, IndexStat, QueryStat, SnapshotDraft as Snapshot};
-use culprit_model::finding::{Category, Confidence, Impact, Subject};
 #[cfg(test)]
-use culprit_model::finding::{DashboardSignalSlot, ElapsedTimeExplanation, FindingRole};
+use crate::FindingFacts;
+use crate::{Finding, IndexStat, QueryStat, SnapshotDraft as Snapshot};
+#[cfg(test)]
+pub(crate) use culprit_check_kit::index_findings::subject;
+#[cfg(test)]
+use culprit_model::finding::{
+    Category, Confidence, DashboardSignalSlot, ElapsedTimeExplanation, FindingRole, Impact, Subject,
+};
 #[cfg(test)]
 use culprit_model::format;
 #[cfg(test)]
@@ -29,10 +33,10 @@ use culprit_model::{EngineId, Severity};
 // bridge(core-cut): removed by the Core re-export sweep
 pub use culprit_check_kit::{
     evidence::severity_for_recent_time,
-    index_findings::{index_name, lower_set, qualified_in, score_for_share, subject},
+    index_findings::lower_set,
     lock_advice::LockHolder,
     predicate_columns::predicate_columns,
-    settings::{days_between, parse_epoch_seconds, per_day_is_measured, setting_change as setting_change_in},
+    settings::{days_between, parse_epoch_seconds, setting_change as setting_change_in},
     workload_finding::{QueryImpact, query_refs, window_phrase},
 };
 
@@ -70,27 +74,13 @@ pub fn finding(check: &str, key: &str, category: Category, subject: Subject) -> 
         _ => None,
     };
     let check = crate::CheckId::parse(check).expect("declared check ID");
-    finding_with_facts(
-        &check,
-        key,
-        category,
-        subject,
-        culprit_model::finding::FindingFacts { refine_role, signal_slot, explains_elapsed_time, ..Default::default() },
-    )
-}
-
-pub(crate) fn finding_with_facts(
-    check: &crate::CheckId,
-    key: &str,
-    category: Category,
-    subject: Subject,
-    facts: culprit_model::finding::FindingFacts,
-) -> Finding {
-    let id = crate::FindingId::new(check, key).expect("bounded finding subject key");
+    let id = crate::FindingId::new(&check, key).expect("bounded finding subject key");
+    let facts =
+        culprit_model::finding::FindingFacts { refine_role, signal_slot, explains_elapsed_time, ..Default::default() };
     Finding {
         base: culprit_model::finding::Finding {
             id,
-            check: check.clone(),
+            check,
             category,
             severity: Severity::Low,
             actionability: Default::default(),
@@ -110,10 +100,6 @@ pub(crate) fn finding_with_facts(
             facts: FindingFacts { base: facts, ..Default::default() },
         },
     }
-}
-
-pub fn severity_for_time(snapshot: &Snapshot, time_ms: f64, share: f64) -> Severity {
-    culprit_check_kit::workload_finding::severity_for_time(snapshot.workload.as_ref(), time_ms, share)
 }
 
 pub fn severity_for_time_of(snapshot: &Snapshot, queries: &[&QueryStat], time_ms: f64, share: f64) -> Severity {
@@ -143,10 +129,6 @@ pub fn burst_hours(snapshot: &Snapshot, q: &QueryStat, hours: f64) -> f64 {
     culprit_check_kit::workload_finding::burst_hours(snapshot.workload.as_ref(), q, hours)
 }
 
-pub fn base_score(severity: Severity) -> f64 {
-    culprit_check_kit::severity_score(severity)
-}
-
 pub fn query_impact(snapshot: &Snapshot, queries: &[&QueryStat]) -> Option<QueryImpact> {
     culprit_check_kit::workload_finding::query_impact(snapshot.workload.as_ref()?, queries)
 }
@@ -159,15 +141,11 @@ pub(crate) fn index_work_is_material(snapshot: &Snapshot, queries: &[&QueryStat]
     )
 }
 
-pub(crate) fn query_cost_context(snapshot: &Snapshot, queries: &[&QueryStat]) -> Option<String> {
-    culprit_check_kit::workload_finding::query_cost_context(snapshot.workload.as_ref(), queries)
-}
-
 #[cfg(test)]
 pub fn apply_query_impact(f: &mut Finding, impact: &QueryImpact) {
     f.impact.db_time_share = Some(impact.share);
     f.impact.time_ms_per_day = impact.per_day_ms;
-    f.impact.score = score_for_share(impact.share);
+    f.impact.score = culprit_check_kit::index_findings::score_for_share(impact.share);
     f.impact.set_keyed_label(key!("support.impact.share"), format::database_time_share(impact.share));
 }
 
@@ -260,26 +238,6 @@ pub fn create_filtered_index_sql_in(
         keys,
         include,
         filter,
-        profile,
-    )
-}
-
-pub(crate) fn create_statement_index_sql_in(
-    snapshot: &Snapshot,
-    table: &crate::TableStat,
-    token: &str,
-    columns: &[String],
-    keys: &[&str],
-    profile: &crate::Profile,
-) -> Option<String> {
-    culprit_check_kit::index_findings::create_statement_index_sql_in(
-        &snapshot.server,
-        &table.schema,
-        &table.name,
-        table.kind.as_deref(),
-        token,
-        columns,
-        keys,
         profile,
     )
 }
@@ -410,10 +368,6 @@ pub fn top_findings_share<'a>(
         snapshot.workload.as_ref(),
         findings.into_iter().map(|f| &f.base),
     )
-}
-
-pub fn rate_per_day(snapshot: &Snapshot, value: f64) -> Option<f64> {
-    snapshot.workload.as_ref()?.rate_per_day(value)
 }
 
 pub fn counter_days_for_rate(snapshot: &Snapshot) -> Option<f64> {
