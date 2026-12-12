@@ -89,7 +89,7 @@ mod tests {
         ] {
             let access = RetainedAccess::resolve(&roster, crate::engine_ids::MYSQL).unwrap();
             let mut rows = FindingRows::new();
-            let mut budget = OutputBudget::new(&envelope).unwrap();
+            let mut budget = OutputBudget::for_replay(&envelope).unwrap();
             rows.admit_from_snapshot(&row.finding, row.clone(), &snapshot, access, &mut budget).unwrap();
             let output = serde_json::to_value(rows.finish()).unwrap();
             let finding = &output[0]["finding"];

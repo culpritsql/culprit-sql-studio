@@ -1,21 +1,153 @@
-//! Bound original selection before running the registered analysis backend.
-use culprit_evidence::original_projection::{OriginalProjection, OriginalProjectionTypes, borrow_originals};
-use culprit_model::{Result, error_detail::DeliveryProblem, locate_error};
-use culprit_protocol::{MAX_SYNTHESIS_CAPTURES, SynthesisBackend, verify_originals};
+//! Select eligible originals and publish one bounded replay over the registered native projection.
+use culprit_evidence::original_projection::{
+    OriginalProjection, OriginalProjectionTypes, SelectedOriginals, borrow_originals,
+};
+use culprit_model::{
+    AnalysisOrigin, ComponentVersion, Result, Roster,
+    derived_diagnosis::{
+        DerivedCatalogProvenance, DerivedCatalogTime, DerivedContextIssue, DerivedDiagnosisCounts,
+        DerivedDisplayContext, DerivedInputRole, DerivedOutputCoverage, DerivedOutputCoverageSet, DerivedOutputGap,
+        valid_derived_label,
+    },
+    error_detail::DeliveryProblem,
+    locate_error,
+    time::canonical_time,
+};
+use culprit_protocol::{
+    MAX_SYNTHESIS_CAPTURES, ReplayOrigin, ReplaySource, SynthesisProjection,
+    derived_diagnosis::{DerivedDiagnosisDescription, DerivedInputReference},
+    synthesis_output_budget::OutputBudget,
+};
 
-pub use culprit_protocol::SynthesisRequest;
+pub struct SynthesisRequest<'a, D: OriginalProjectionTypes> {
+    pub originals: &'a [&'a dyn OriginalProjection<D>],
+    pub recorded_at: &'a str,
+    pub display: &'a DerivedDisplayContext,
+    pub context_issues: Vec<DerivedContextIssue>,
+    pub roster: &'a Roster,
+    pub analyzer: ComponentVersion,
+    pub rules_version: &'a str,
+}
 
-pub fn analyze_originals_in<Original: ?Sized, Display, Issue, Backend>(
-    backend: &Backend,
-    request: SynthesisRequest<'_, Original, Display, Issue>,
-) -> Result<Backend::Reply>
+/// Resolve original clocks and membership before any native interpretation. Keep the saved diagnosis
+/// language independent of the caller's current presentation language.
+pub fn analyze_originals_in<'a, D, P>(
+    request: SynthesisRequest<'a, D>,
+    prepare: impl FnOnce(SelectedOriginals<'a, D>, &'a Roster) -> Result<P>,
+) -> Result<P::Reply>
 where
-    Backend: SynthesisBackend<Original, Display, Issue>,
+    D: OriginalProjectionTypes + 'a,
+    D::Source: ReplaySource,
+    P: SynthesisProjection,
 {
-    if request.originals.is_empty() || request.originals.len() > MAX_SYNTHESIS_CAPTURES {
-        return Err(locate_error!(DeliveryProblem::Integrity.error()));
+    culprit_model::i18n::scope("en", || {
+        if !request.display.is_valid() || !valid_derived_label(request.rules_version) {
+            return Err(locate_error!(invalid()));
+        }
+        let selection = SelectedOriginals::check(request.originals)?;
+        let roster = request.roster;
+        let mut description = description(request)?;
+        let projection = prepare(selection, roster)?;
+        for issue in projection.context_issues() {
+            if !description.context_issues.contains(&issue) {
+                description.context_issues.push(issue);
+            }
+        }
+        description.change_evaluations = projection.change_evaluations()?;
+        if !description.change_evaluations.is_empty() {
+            description.output_coverage.changes = DerivedOutputCoverage::Evaluated;
+        }
+        description.analysis_id = description.expected_analysis_id()?;
+        publish(description, projection)
+    })
+}
+
+fn publish<P: SynthesisProjection>(mut description: DerivedDiagnosisDescription, projection: P) -> Result<P::Reply> {
+    let mut output = P::empty(description.clone());
+    let mut budget = OutputBudget::for_replay(&output)?;
+    let projected = projection.project(&mut output, &mut budget)?;
+    if projected.incidents.is_some() {
+        description.output_coverage.incidents = DerivedOutputCoverage::Evaluated;
     }
-    backend.analyze(request)
+    if projected.findings.is_some() {
+        description.output_coverage.findings = DerivedOutputCoverage::Evaluated;
+    }
+    description.finding_evaluations = projected.evaluations;
+    let count = |n: usize| u32::try_from(n).map_err(|_| DeliveryProblem::Capacity.error());
+    description.counts = DerivedDiagnosisCounts {
+        incidents: count(projected.incidents.unwrap_or_default())?,
+        findings: count(projected.findings.unwrap_or_default())?,
+        changes: count(projected.changes)?,
+    };
+    let header = P::description(&mut output);
+    budget.admit_header_growth(header, &description)?;
+    *header = description;
+    P::validate(&output)?;
+    Ok(output)
+}
+
+fn description<D: OriginalProjectionTypes>(request: SynthesisRequest<'_, D>) -> Result<DerivedDiagnosisDescription>
+where
+    D::Source: ReplaySource,
+{
+    let SynthesisRequest { originals, recorded_at, analyzer, rules_version, display, context_issues, .. } = request;
+    let mut from = None;
+    let mut until = None;
+    let mut inputs = Vec::with_capacity(originals.len());
+    for original in originals {
+        let start =
+            chrono::DateTime::parse_from_rfc3339(original.collected_from()).map_err(|_| locate_error!(invalid()))?;
+        let end =
+            chrono::DateTime::parse_from_rfc3339(original.collected_until()).map_err(|_| locate_error!(invalid()))?;
+        if start > end {
+            return Err(locate_error!(invalid()));
+        }
+        if from.as_ref().is_none_or(|current| start < *current) {
+            from = Some(start);
+        }
+        if until.as_ref().is_none_or(|current| end > *current) {
+            until = Some(end);
+        }
+        let (role, catalog) = match original.source().replay_origin().ok_or_else(|| locate_error!(invalid()))? {
+            ReplayOrigin::Revision => (DerivedInputRole::Revision, None),
+            ReplayOrigin::Observation => (DerivedInputRole::Observation, None),
+            ReplayOrigin::Catalog { observed_until } => (
+                DerivedInputRole::Catalog,
+                Some(DerivedCatalogProvenance {
+                    observed_from: original.collected_from().into(),
+                    observed_until: original.collected_until().into(),
+                    native_time: Some(DerivedCatalogTime::Utc { at: canonical_time(observed_until)? }),
+                }),
+            ),
+        };
+        inputs.push(DerivedInputReference { capture: original.original().clone(), role, catalog });
+    }
+    let unavailable = |reason| DerivedOutputCoverage::ContextUnavailable { reason };
+    Ok(DerivedDiagnosisDescription {
+        analysis_id: String::new(),
+        analyzer,
+        rules_version: rules_version.into(),
+        language: "en".into(),
+        display: display.clone(),
+        recorded_at: canonical_time(recorded_at)?,
+        observed_from: canonical_time(&from.ok_or_else(|| locate_error!(invalid()))?.to_rfc3339())?,
+        observed_until: canonical_time(&until.ok_or_else(|| locate_error!(invalid()))?.to_rfc3339())?,
+        inputs,
+        origin: AnalysisOrigin::RetainedInput,
+        input_read_complete: originals.iter().all(|original| original.is_read_complete()),
+        finding_evaluations: Default::default(),
+        change_evaluations: vec![],
+        context_issues,
+        counts: DerivedDiagnosisCounts::default(),
+        output_coverage: DerivedOutputCoverageSet {
+            incidents: unavailable(DerivedOutputGap::NoDiagnosticRevisions),
+            findings: unavailable(DerivedOutputGap::AnalysisSourceUnavailable),
+            changes: unavailable(DerivedOutputGap::CatalogComparisonUnavailable),
+        },
+    })
+}
+fn invalid() -> culprit_model::Error {
+    DeliveryProblem::Integrity.error()
 }
 
 pub fn synthesize_captures_in<'a, Capture, Proof, Reply>(
@@ -24,7 +156,10 @@ pub fn synthesize_captures_in<'a, Capture, Proof, Reply>(
     verify: impl Fn(&'a Capture) -> Result<Proof>,
     analyze: impl FnOnce(&[Proof]) -> Result<Reply>,
 ) -> Result<Reply> {
-    let originals = verify_originals(primary, context, MAX_SYNTHESIS_CAPTURES, verify)?;
+    if context.len() >= MAX_SYNTHESIS_CAPTURES {
+        return Err(DeliveryProblem::Capacity.error());
+    }
+    let originals = std::iter::once(primary).chain(context.iter().copied()).map(verify).collect::<Result<Vec<_>>>()?;
     analyze(&originals)
 }
 

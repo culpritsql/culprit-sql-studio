@@ -11,6 +11,13 @@ pub struct OutputBudget {
 }
 
 impl OutputBudget {
+    /// Reserve the original empty envelope and the maximum growth of the three decimal counters.
+    pub fn for_replay(empty: &impl Serialize) -> Result<Self> {
+        use crate::derived_diagnosis::{MAX_DERIVED_RECORD_BYTES, MAX_DERIVED_ROWS};
+        let count_growth = 3 * (u32::MAX.to_string().len() - 1);
+        Self::new(empty, crate::MAX_DERIVED_OUTPUT_BYTES, MAX_DERIVED_ROWS, MAX_DERIVED_RECORD_BYTES, count_growth)
+    }
+
     pub fn new(
         header: &impl Serialize,
         capacity_bytes: usize,

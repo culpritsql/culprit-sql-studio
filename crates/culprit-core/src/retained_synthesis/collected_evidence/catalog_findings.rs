@@ -28,20 +28,11 @@ pub struct RetainedCatalogAnalysis {
 
 pub fn supports_catalog_findings(original: &dyn OriginalProjection<NativeProjection>) -> bool {
     original.source().target.database().is_some()
-        && original.source().observation.snapshot().is_some_and(|snapshot| {
-            matches!(
-                snapshot.dataset,
-                SnapshotDataset::Tables
-                    | SnapshotDataset::Indexes
-                    | SnapshotDataset::Columns
-                    | SnapshotDataset::Statistics
-                    | SnapshotDataset::ForeignKeys
-                    | SnapshotDataset::CheckConstraints
-                    | SnapshotDataset::Triggers
-                    | SnapshotDataset::Partitions
-                    | SnapshotDataset::Sequences
-            )
-        })
+        && original
+            .source()
+            .observation
+            .snapshot()
+            .is_some_and(|snapshot| catalogs::selection::supports_standalone(snapshot.dataset))
 }
 
 #[cfg(any(test, feature = "test-support"))]
