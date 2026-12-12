@@ -258,7 +258,7 @@ fn redact_snapshot_with<E>(
             note.refresh_language();
             continue;
         }
-        note.message.set("Collection details omitted from shared data.");
+        note.message.set(crate::message!("core.redact.collection_omitted"));
     }
     for source in &mut s.sources {
         if public_evidence_issue(&source.source, source.reason.as_ref().and_then(crate::LocalizedText::source)) {
@@ -266,11 +266,11 @@ fn redact_snapshot_with<E>(
             continue;
         }
         if let Some(reason) = &mut source.reason {
-            reason.set("Collection details omitted from shared data.");
+            reason.set(crate::message!("core.redact.collection_omitted"));
         }
     }
     for missing in &mut s.server.missing {
-        missing.reason.set("This capability was not collected; diagnostic details omitted from shared data.");
+        missing.reason.set(crate::message!("core.redact.capability_omitted"));
         missing.fix = None;
         missing.action = None;
     }
@@ -510,7 +510,7 @@ fn redact_snapshot_with<E>(
                 match culprit_mssql::workload_advice::AutomaticTuningReason::classify(reason) {
                     culprit_mssql::workload_advice::AutomaticTuningReason::Code(code) => code.as_str().into(),
                     culprit_mssql::workload_advice::AutomaticTuningReason::Other(_) => {
-                        "Failure details omitted from shared data.".into()
+                        crate::t!("core.redact.failure_omitted")
                     }
                 }
             });
@@ -526,7 +526,7 @@ fn redact_snapshot_with<E>(
                 match culprit_mssql::workload_advice::FailureReason::classify(reason) {
                     culprit_mssql::workload_advice::FailureReason::Code(code) => code.as_str().into(),
                     culprit_mssql::workload_advice::FailureReason::Other(_) => {
-                        "Failure details omitted from shared data.".into()
+                        crate::t!("core.redact.failure_omitted")
                     }
                 }
             });
@@ -537,7 +537,7 @@ fn redact_snapshot_with<E>(
                 match culprit_mssql::workload_advice::FailureReason::classify(reason) {
                     culprit_mssql::workload_advice::FailureReason::Code(code) => code.as_str().into(),
                     culprit_mssql::workload_advice::FailureReason::Other(_) => {
-                        "Failure details omitted from shared data.".into()
+                        crate::t!("core.redact.failure_omitted")
                     }
                 }
             });
@@ -581,7 +581,7 @@ fn redact_snapshot_with<E>(
         for replica in &mut p.replicas {
             replica.name = lookup.mask(SensitiveKind::Replica, &replica.name);
             replica.error = replica.error.as_deref().map(|e| {
-                if e.is_empty() { "".into() } else { "Replication error details omitted from shared data.".into() }
+                if e.is_empty() { "".into() } else { crate::t!("core.redact.replication_omitted") }
             });
         }
         // A failed re-key cannot leave a raw native identity in the shared snapshot.
@@ -619,7 +619,7 @@ fn redact_snapshot_with<E>(
             report.note = Some(
                 profile
                     .deadlock_limitation()
-                    .unwrap_or_else(|| "Deadlock collection was limited; details omitted from shared data.".into()),
+                    .unwrap_or_else(|| crate::t!("core.redact.deadlock_omitted")),
             );
         }
     }

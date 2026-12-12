@@ -454,7 +454,8 @@ fn waits_file_json_keeps_both_sessions_and_existing_native_source_gaps_without_f
     let body: serde_json::Value = serde_json::from_str(body).unwrap();
     let notes = body["notes"].as_array().unwrap();
     assert!(notes.contains(&serde_json::json!(culprit_core::t!("view.connection_outcomes.invalid"))));
-    assert!(notes.contains(&serde_json::json!("Independent native activity source gap.")));
+    assert!(notes.contains(&serde_json::json!(culprit_core::t!("core.redact.collection_omitted"))));
+    assert!(!body.to_string().contains("Independent native activity source gap."));
     assert!(body["pressure"].is_null());
     assert!(body.get("connection_outcomes").is_none());
     assert!(!body.to_string().contains("native_rows"));
@@ -529,6 +530,11 @@ async fn cli_and_mcp_publish_the_same_saved_sections_from_the_original() {
         .set_jobs_fact(Some(culprit_core::facts::EngineFact::jobs_from_source(&source, observations, true).unwrap()));
     let owner = ws.roster().require(&snapshot.server.engine).unwrap();
     let mut report: Report = culprit_core::analysis::analyze_admitted(snapshot, &[], ws.roster(), owner).unwrap();
+    // Keep an independent reference to the original grant before dropping the saved
+    // job projection. Both front doors must recover it from the recorded facts.
+    let mut original = json!({});
+    culprit_workspace::presentation::sections::ReportSections::prepared(&report.operational)
+        .write_json(&mut original, None);
     report.job_section = None;
     reports::save_for_connection(&ws, name, &report).unwrap();
 
@@ -574,8 +580,21 @@ async fn cli_and_mcp_publish_the_same_saved_sections_from_the_original() {
     let reply = server.handle("contract", "waits", arguments).await;
     assert_ne!(reply.is_error, Some(true));
     let query: Value = serde_json::from_str(&reply.content[0].as_text().unwrap().text).unwrap();
-    assert_eq!(query["job_section"], mcp["job_section"]);
-    assert_eq!(query["sections"], mcp["sections"]);
+    let original_rows = original["job_section"]["rows"].as_array().unwrap();
+    assert_eq!(original_rows.len(), rows.len());
+    assert_eq!(query["job_rows"], mcp["job_rows"]);
+    assert_eq!(query["job_section"]["rows"], json!(original_rows[..presented]));
+    assert_eq!(query["job_section"]["header"], original["job_section"]["header"]);
+    assert_eq!(query["sections"], original["sections"]);
+    for (private, public) in original_rows.iter().zip(rows) {
+        assert_eq!(public["state"], private["state"]);
+        assert_eq!(public["occurred_at"], private["occurred_at"]);
+        assert_eq!(public["observation_key"], "[redacted]");
+        if private["job_id"].is_string() {
+            assert_eq!(public["job_id"], "[redacted]");
+            assert_ne!(private["job_id"], public["job_id"]);
+        }
+    }
 }
 
 #[tokio::test]
