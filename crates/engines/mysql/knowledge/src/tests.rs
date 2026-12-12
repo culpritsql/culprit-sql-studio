@@ -380,7 +380,13 @@ fn histogram_advice_needs_a_catalog_target_a_fixed_guess_and_an_alternative() {
         if let Some(sql_fragment) = sql_fragment {
             let case = cases.into_iter().next().unwrap();
             assert_eq!(case.severity, Severity::Medium);
-            let sql = crate::histograms::histogram_sql(&case.histogram_strategy, "`sales`.`orders`", "`customer`");
+            let sql = crate::histograms::histogram_sql(&case.histogram_strategy, "sales", "orders", &case.columns);
+            let profile = &culprit_mysql_portable::PROFILE;
+            let render = |disclosure| sql.render(disclosure, profile.dialect(), profile.grammar()).unwrap();
+            let redacted = render(culprit_model::AdviceDisclosure::Redacted);
+            assert!(!redacted.contains("sales"));
+            assert!(redacted.contains("`orders`") && redacted.contains("`customer`"));
+            let sql = render(culprit_model::AdviceDisclosure::Granted);
             assert!(sql.contains(sql_fragment) && sql.contains("`sales`.`orders`"));
         } else {
             assert!(cases.is_empty());

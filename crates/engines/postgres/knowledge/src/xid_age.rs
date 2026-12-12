@@ -41,8 +41,8 @@ impl Diagnosis for XidAgeDiagnosis {
         verdict(case)
     }
 
-    fn word(&self, wording: &Wording<'_>, case: &Self::Case<'_>) -> Words {
-        words(case, |schema, table| wording.qualified_name(&[schema, table]))
+    fn word(&self, _: &Wording<'_>, case: &Self::Case<'_>) -> Words {
+        words(case)
     }
 }
 
@@ -140,7 +140,7 @@ fn verdict(case: &XidAge<'_>) -> Verdict {
     }
 }
 
-fn words(xid: &XidAge<'_>, qualified: impl Fn(&str, &str) -> String) -> Words {
+fn words(xid: &XidAge<'_>) -> Words {
     let age = xid.age;
     let remaining = (WRAPAROUND - age).max(0.0);
     let holder = (!xid.holders.is_empty()).then(|| cleanup_holders_phrase(&xid.holders));
@@ -171,10 +171,7 @@ fn words(xid: &XidAge<'_>, qualified: impl Fn(&str, &str) -> String) -> Words {
     }
     words.fix = Some(Fix {
         summary: t!("check.xid_age.fix"),
-        sql: Some(match xid.oldest {
-            Some(t) => format!("VACUUM (FREEZE, VERBOSE) {};", qualified(&t.schema, &t.name)),
-            None => "VACUUM (FREEZE, VERBOSE);".into(),
-        }),
+        sql: Some(crate::maintenance_advice::freeze(xid.oldest)),
         cost: Some(t!("check.xid_age.fix_cost")),
     });
     words

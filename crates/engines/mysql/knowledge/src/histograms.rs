@@ -1,5 +1,7 @@
 //! Match measured optimizer guesses to known histogram and index catalogs.
 
+use culprit_model::{AdviceIdentifierQuote, AdviceSql, SuggestedSql};
+use culprit_mysql_portable::{PROFILE, advice_fragments as sql};
 use std::{collections::BTreeMap, sync::LazyLock};
 
 use culprit_check_kit::{
@@ -34,12 +36,28 @@ pub fn restore_index_visibility(server: &culprit_model::ServerInfo, schema: &str
         &culprit_mysql_portable::PRIMARY_PRODUCT
     };
     let (visibility, summary) = match product.index_visibility.unwrap_or(IndexVisibility::Invisible) {
-        IndexVisibility::Ignored => ("NOT IGNORED", t!("common.bring_back.mariadb", index = index)),
-        IndexVisibility::Invisible => ("VISIBLE", t!("common.bring_back.mysql", index = index)),
+        IndexVisibility::Ignored => (sql::INDEX_NOT_IGNORED, t!("common.bring_back.mariadb", index = index)),
+        IndexVisibility::Invisible => (sql::INDEX_VISIBLE, t!("common.bring_back.mysql", index = index)),
     };
-    let target = profile.dialect().qualified(&[schema, table]).unwrap_or_else(|_| "…".to_owned());
-    let index = profile.dialect().quote(index).unwrap_or_else(|_| "…".to_owned());
-    Fix { summary, sql: Some(format!("ALTER TABLE {target} ALTER INDEX {index} {visibility};")), cost: None }
+    let mut statement = table_statement(sql::ALTER_TABLE, schema, table);
+    statement.fragment(sql::RESTORE_INDEX).schema_object(index, AdviceIdentifierQuote::Engine).fragment(visibility);
+    Fix { summary, sql: Some(SuggestedSql::advice(statement.build())), cost: None }
+}
+
+fn table_statement(
+    command: culprit_model::AdviceFragment,
+    schema: &str,
+    table: &str,
+) -> culprit_model::AdviceSqlBuilder {
+    let mut statement = AdviceSql::builder();
+    statement.fragment(command).qualified_relation(
+        &[schema, table],
+        &sql::ADVICE_SYNTAX,
+        PROFILE.grammar(),
+        PROFILE.plan.plan_ident_keep_parts,
+        AdviceIdentifierQuote::Engine,
+    );
+    statement
 }
 
 fn node_table(object: &str) -> &str {
@@ -240,12 +258,7 @@ impl Diagnosis for HistogramDiagnosis {
     fn word(&self, wording: &Wording<'_>, case: &HistogramCase) -> Words {
         let profile = wording.profile();
         let name = profile.product(&wording.server().product).map_or_else(|| profile.label(), |product| product.label);
-        words(
-            case,
-            name,
-            |schema, table| wording.qualified_name(&[schema, table]),
-            |identifier| wording.quote_identifier(identifier),
-        )
+        words(case, name)
     }
 }
 
@@ -391,12 +404,7 @@ pub fn decide_missing_histograms<'s>(
         .collect()
 }
 
-fn words(
-    case: &HistogramCase,
-    engine: &str,
-    qualified: impl Fn(&str, &str) -> String,
-    quote: impl Fn(&str) -> String,
-) -> Words {
+fn words(case: &HistogramCase, engine: &str) -> Words {
     let HistogramCase { schema, table, columns, guess, handles, strategy: histogram_strategy, .. } = case;
     let mut words = Words::default();
     if let Some(impact) = &case.impact {
@@ -449,17 +457,16 @@ fn words(
     };
     words.metric_labels =
         vec![t!("check.missing_histogram.metric.columns"), t!("check.missing_histogram.metric.filtered")];
-    let target = qualified(schema, table);
-    let quoted = columns.iter().map(|column| quote(column)).collect::<Vec<_>>().join(", ");
+    let sql = Some(histogram_sql(histogram_strategy, schema, table, columns));
     words.fix = Some(match histogram_strategy {
         HistogramStrategy::AnalyzePersistent => Fix {
             summary: t!("check.missing_histogram.fix.mariadb"),
-            sql: Some(histogram_sql(histogram_strategy, &target, &quoted)),
+            sql,
             cost: Some(t!("check.missing_histogram.fix.cost_mariadb")),
         },
         HistogramStrategy::AnalyzeUpdateHistogram => Fix {
             summary: t!("check.missing_histogram.fix.mysql"),
-            sql: Some(histogram_sql(histogram_strategy, &target, &quoted)),
+            sql,
             cost: Some(t!("check.missing_histogram.fix.cost_mysql")),
         },
     });
@@ -467,13 +474,24 @@ fn words(
     words
 }
 
-pub(crate) fn histogram_sql(strategy: &HistogramStrategy, target: &str, quoted: &str) -> String {
-    match strategy {
-        HistogramStrategy::AnalyzePersistent => {
-            format!("ANALYZE TABLE {target} PERSISTENT FOR COLUMNS ({quoted}) INDEXES ();")
+pub(crate) fn histogram_sql(
+    strategy: &HistogramStrategy,
+    schema: &str,
+    table: &str,
+    columns: &[String],
+) -> SuggestedSql {
+    let (begin, end) = match strategy {
+        HistogramStrategy::AnalyzePersistent => (sql::PERSISTENT_COLUMNS, sql::PERSISTENT_INDEXES),
+        HistogramStrategy::AnalyzeUpdateHistogram => (sql::UPDATE_HISTOGRAM, sql::HISTOGRAM_BUCKETS),
+    };
+    let mut statement = table_statement(sql::ANALYZE_TABLE, schema, table);
+    statement.fragment(begin);
+    for (index, column) in columns.iter().enumerate() {
+        if index > 0 {
+            statement.fragment(sql::COMMA_SPACE);
         }
-        HistogramStrategy::AnalyzeUpdateHistogram => {
-            format!("ANALYZE TABLE {target} UPDATE HISTOGRAM ON {quoted} WITH 64 BUCKETS;")
-        }
+        statement.schema_object(column, AdviceIdentifierQuote::Engine);
     }
+    statement.fragment(end);
+    SuggestedSql::advice(statement.build())
 }

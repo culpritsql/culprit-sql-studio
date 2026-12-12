@@ -43,8 +43,8 @@ impl Diagnosis for HotUpdatesDiagnosis {
         verdict(case)
     }
 
-    fn word(&self, wording: &Wording<'_>, case: &ColdUpdates<'_>) -> Words {
-        words(case, |schema, table| wording.qualified_name(&[schema, table]))
+    fn word(&self, _: &Wording<'_>, case: &ColdUpdates<'_>) -> Words {
+        words(case)
     }
 }
 
@@ -176,7 +176,7 @@ fn verdict(cold: &ColdUpdates<'_>) -> Verdict {
     }
 }
 
-fn words(cold: &ColdUpdates<'_>, qualified: impl Fn(&str, &str) -> String) -> Words {
+fn words(cold: &ColdUpdates<'_>) -> Words {
     let t = cold.table;
     let mut words = Words::default();
     let ratio = format::percent(cold.ratio);
@@ -242,7 +242,9 @@ fn words(cold: &ColdUpdates<'_>, qualified: impl Fn(&str, &str) -> String) -> Wo
         } else {
             t!("check.hot_updates.fix.indexed_column")
         },
-        sql: cold.room.then(|| format!("ALTER TABLE {} SET (fillfactor = 85);", qualified(&t.schema, &t.name))),
+        sql: cold.room.then(|| {
+            crate::maintenance_advice::alter_table(t, culprit_postgres_portable::advice_fragments::SET_FILLFACTOR)
+        }),
         cost: None,
     });
     words.verify = vec![t!("check.hot_updates.verify")];

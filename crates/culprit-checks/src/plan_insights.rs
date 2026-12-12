@@ -209,7 +209,11 @@ fn words(case: &InsightGroup<'_>, handle: Handle, label: String) -> Words {
             .map(|key| culprit_model::i18n::t(key.as_str(), &[]))
             .collect(),
         query_notes: case.references.iter().map(|_| Some(label.clone())).collect(),
-        fix: Some(Fix { summary: insight.fix.clone(), sql: insight.fix_sql.clone(), cost: None }),
+        fix: Some(Fix {
+            summary: insight.fix.clone(),
+            sql: insight.fix_sql.clone().map(culprit_model::SuggestedSql::advice),
+            cost: None,
+        }),
         verify: vec![insight.verify.clone(), t!("check.plan_insights.verify.rescan")],
         ..Words::default()
     };

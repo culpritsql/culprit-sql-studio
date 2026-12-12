@@ -4,6 +4,13 @@ use culprit_model::{AdviceFragmentSet, AdviceSyntax, TableDdlSyntax};
 
 culprit_model::declare_advice_fragments! {
     pub const ENGINE_FRAGMENTS: &[AdviceFragment] = {
+        RESTORE_INDEX => " ALTER INDEX ",
+        INDEX_VISIBLE => " VISIBLE;",
+        INDEX_NOT_IGNORED => " NOT IGNORED;",
+        PERSISTENT_COLUMNS => " PERSISTENT FOR COLUMNS (",
+        PERSISTENT_INDEXES => ") INDEXES ();",
+        UPDATE_HISTOGRAM => " UPDATE HISTOGRAM ON ",
+        HISTOGRAM_BUCKETS => " WITH 64 BUCKETS;",
         END_SESSION_NOTE => "-- Ends the session and rolls back its open transaction\n",
         ERROR_HISTORY => "SELECT MYSQL_ERRNO, RETURNED_SQLSTATE, MESSAGE_TEXT\n  FROM performance_schema.events_statements_history\n WHERE DIGEST = ",
         ERRORS_ONLY => " AND MYSQL_ERRNO <> 0;",

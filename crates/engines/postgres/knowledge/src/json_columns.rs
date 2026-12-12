@@ -51,15 +51,13 @@ fn assess(table: &TableStat, rows: f64, catalog: &[ColumnInfo]) -> Option<TableA
 
 pub static ADVICE: NativeTableAdvice = NativeTableAdvice { decide: assess, word };
 
-fn word(wording: &Wording<'_>, case: &TableAdvice) -> Words {
+fn word(_: &Wording<'_>, case: &TableAdvice) -> Words {
     let rows = case.rows;
     let qual = &case.subject.name;
     let table = &case.table;
     let schema = &case.schema;
     let columns = &case.columns;
     let first = &columns[0];
-    let target = wording.qualified_name(&[schema, table]);
-    let column = wording.quote_identifier(first);
     let display = columns.join("`, `");
     Words {
         impact_label: t!("check.large_rows.json.impact"),
@@ -73,7 +71,7 @@ fn word(wording: &Wording<'_>, case: &TableAdvice) -> Words {
         metric_labels: vec![t!("check.large_rows.json.metric.rows"), t!("check.large_rows.json.metric.column")],
         fix: Some(Fix {
             summary: t!("check.large_rows.json.fix", columns = &display, table = qual),
-            sql: Some(format!("ALTER TABLE {target} ALTER COLUMN {column} TYPE jsonb USING {column}::jsonb;")),
+            sql: Some(crate::maintenance_advice::convert_json(schema, table, first)),
             cost: Some(t!("check.large_rows.json.fix_cost")),
         }),
         verify: vec![t!("check.large_rows.json.verify", table = qual, column = first)],
