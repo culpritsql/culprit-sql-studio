@@ -10,8 +10,10 @@ use culprit_protocol::EvidenceGap;
 use culprit_protocol::TelemetryStream;
 use culprit_protocol::{DiagnosticCaptureRef, ReferenceCoverage};
 
+pub mod context;
 mod domain;
 mod proof;
+pub mod references;
 pub use proof::{
     ExportProjection, OriginalOwners, OriginalProjection, OriginalProjectionRecord, OriginalProjectionTypes,
     validate_native_records_in,
@@ -19,6 +21,13 @@ pub use proof::{
 
 pub use domain::{CaptureDomain, RecordBinding};
 pub(crate) use domain::{ExportCapture, authenticate_row};
+
+/// Borrow journal and warehouse proofs without rematerializing their rows or changing caller order.
+pub fn borrow_originals<D: OriginalProjectionTypes>(
+    proofs: &[impl OriginalProjection<D>],
+) -> Vec<&dyn OriginalProjection<D>> {
+    proofs.iter().map(|proof| proof as &dyn OriginalProjection<D>).collect()
+}
 
 /// Admit the selected rows after the reader has authenticated their receipt and membership.
 pub fn admit_records_in<'a, Row: culprit_protocol::RetainedRecord + 'a>(
@@ -39,6 +48,38 @@ impl OriginalOwners {
     ) -> Result<()> {
         self.include_in(&ExportCapture::<Row>::new(), source, rows)
     }
+}
+
+/// Complete the owner walk for the entire caller-selected batch before consulting the roster.
+pub fn admit_captures_in<'a, D: EvidenceDomain>(
+    captures: impl IntoIterator<Item = &'a EvidenceCapture<D>>,
+    roster: &Roster,
+) -> Result<()> {
+    admit_selection(captures, roster, |owners, capture| {
+        owners.include(capture.source(), capture.records().iter().map(|row| row.row()))
+    })
+}
+
+/// A local journal proof and an analytical archive proof have the same owner semantics.
+pub fn admit_originals_in<Row: culprit_protocol::RetainedRecord>(
+    originals: &[&dyn OriginalProjection<ExportProjection<Row>>],
+    roster: &Roster,
+) -> Result<()> {
+    admit_selection(originals.iter().copied(), roster, |owners, original| {
+        owners.include(original.source(), original.records().iter().map(|row| row.row()))
+    })
+}
+
+fn admit_selection<Read>(
+    reads: impl IntoIterator<Item = Read>,
+    roster: &Roster,
+    include: impl Fn(&mut OriginalOwners, Read) -> Result<()>,
+) -> Result<()> {
+    let mut owners = OriginalOwners::default();
+    for read in reads {
+        include(&mut owners, read)?;
+    }
+    owners.admit(roster)
 }
 
 /// Validate row-to-original structure independently of the caller's roster.
@@ -106,6 +147,9 @@ impl<D: EvidenceDomain> EvidenceCapture<D> {
             .records()
             .iter()
             .map(|row| {
+                if row.batch_id() != row.row().batch_id || row.row().capture != *self.capture() {
+                    return Err(locate_error!(invalid()));
+                }
                 Ok(OriginalProjectionRecord::new(
                     row.row(),
                     row.row_ordinal().checked_sub(1).ok_or_else(|| locate_error!(invalid()))?,

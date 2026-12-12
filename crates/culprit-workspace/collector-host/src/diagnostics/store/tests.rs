@@ -261,6 +261,71 @@ fn a_partial_or_empty_later_population_cannot_silently_drop_old_episodes() {
     assert!(files.commit_diagnostics(partial, forged).is_err(), "unknown native visibility cannot prove resolution");
 }
 #[test]
+fn diagnostic_enrollment_charges_the_retained_update_once_at_the_exact_reservation_boundary() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("outbox");
+    let mut files = Files::create(crate::capture::test_capture_admission(), &path, OutboxLimits::default()).unwrap();
+    baseline(&mut files, vec![activity("42")], true, 0);
+    let input = files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
+    let update = start(&input);
+    let request = super::writer::diagnostic_request(&input, &update, input.controller_target().unwrap()).unwrap();
+    let before = files.status(1, None).unwrap();
+    let reservation = u64::from(request.budget.total_bytes)
+        + crate::outbox::CAPTURE_ALLOWANCE
+        + serde_json::to_vec(&request).unwrap().len() as u64;
+    let exact = before.charged_bytes + reservation + serde_json::to_vec(&update).unwrap().len() as u64;
+
+    // Reopen the same evidence at each ceiling. Different captures can have different timestamp lengths.
+    let reopen = |files: Files, max_bytes| {
+        let limits = OutboxLimits { max_bytes, ..Default::default() };
+        files.journal.test_conn().execute("UPDATE metadata SET limits_json=?1", [encode(&limits).unwrap()]).unwrap();
+        drop(files);
+        Files::open(crate::capture::test_capture_admission(), &path).unwrap()
+    };
+    let mut short = reopen(files, exact - 1);
+    let error = short.commit_diagnostics(input.clone(), update.clone()).unwrap_err();
+    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::Capacity)));
+    let after = short.status(1, None).unwrap();
+    assert_eq!(after.charged_bytes, before.charged_bytes);
+    assert_eq!((after.captures, after.unfinished), (1, 0));
+    assert_eq!(short.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap().parent, input.parent);
+
+    let mut admitted = reopen(short, exact);
+    admitted.commit_diagnostics(input, update).unwrap();
+    assert!(admitted.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().is_none());
+}
+
+#[test]
+fn rejected_diagnostic_enrollment_keeps_the_input_pinned_without_allocating_a_revision() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("outbox");
+    let mut files = Files::create(crate::capture::test_capture_admission(), &path, OutboxLimits::default()).unwrap();
+    let native = baseline(&mut files, vec![activity("42")], true, 0);
+    let input = files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
+    let before = files.status(1, None).unwrap();
+    files
+        .journal
+        .test_conn()
+        .execute_batch(
+            "CREATE TRIGGER reject_step BEFORE INSERT ON diagnostic_steps BEGIN SELECT RAISE(ABORT,'injected'); END",
+        )
+        .unwrap();
+    assert!(files.commit_diagnostics(input.clone(), start(&input)).is_err());
+    let after = files.status(1, None).unwrap();
+    assert_eq!(after.captures, before.captures);
+    assert_eq!(after.charged_bytes, before.charged_bytes);
+    assert_eq!((after.unfinished, after.source_debts), (0, 0));
+    assert!(super::journal::is_pinned(files.journal.test_conn(), &native.observation_id).unwrap());
+    let pending = files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
+    assert_eq!(pending.parent, input.parent);
+
+    files.journal.test_conn().execute_batch("DROP TRIGGER reject_step").unwrap();
+    let output = files.commit_diagnostics(pending, start(&input)).unwrap();
+    assert_eq!(output.revision.unwrap().sequence, "2");
+    assert!(files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().is_none());
+}
+
+#[test]
 fn a_crash_after_local_sealing_replays_cas_and_ack_without_creating_native_debt() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("outbox");

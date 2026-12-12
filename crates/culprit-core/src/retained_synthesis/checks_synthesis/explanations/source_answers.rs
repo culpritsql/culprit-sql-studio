@@ -4,7 +4,6 @@ use super::IncidentExplanations;
 use super::{
     DiagnosticEpisode, Explanation, OriginalProjection, Result, Roster, TelemetryRecord, invalid, locate_error, resolve,
 };
-use crate::SourceState;
 use crate::evidence::NativeProjection;
 use crate::telemetry::{
     CollectionDescription, MssqlAnswer, PostgresAnswer, SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus,

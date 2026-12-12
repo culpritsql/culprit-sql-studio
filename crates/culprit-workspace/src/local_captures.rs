@@ -25,7 +25,6 @@ pub use pool_settings::LocalPoolSettings;
 mod incident_history;
 pub use incident_history::LocalIncidentHistory;
 mod source_overhead;
-pub(crate) use source_overhead::AdmitMode;
 pub use source_overhead::LocalSourceOverhead;
 mod session_census;
 pub use session_census::LocalSessionCensus;
@@ -51,6 +50,8 @@ pub struct LocalCaptureRequest<'a> {
 pub struct LocalCaptureByIdRequest<'a> {
     pub connection: &'a str,
     pub connection_id: &'a str,
+    /// Scans use the issuing generation. `None` permits historical inspection by saved id only.
+    pub generation: Option<&'a str>,
     pub observation_id: &'a str,
     pub analysis: LocalCaptureAnalysisKind,
     pub operation: OperationHandle,
@@ -119,23 +120,6 @@ impl LocalCapturedAnalysis {
             other => require_owner(&other.captured_engine()?, roster, route_engine),
         }
     }
-
-    /// Admission for attaching to a scan through the saved id: every kind needs its owner to equal the route's
-    /// engine; engine-less acquisition metadata must be sealed, incomplete and carry the route's id and generation.
-    #[cfg(feature = "collector")]
-    pub(crate) fn admit_for_scan(
-        &self,
-        roster: &culprit_core::Roster,
-        route: &crate::connection::SavedRoute,
-    ) -> Result<()> {
-        match self {
-            Self::SourceOverhead(source) => {
-                let binding = route.capture_binding();
-                source.admit_for_scan(roster, &route.stored.engine, &binding)
-            }
-            other => other.admit_in(roster, Some(&route.stored.engine)),
-        }
-    }
 }
 
 pub(crate) fn require_owner(
@@ -197,14 +181,36 @@ pub type LocalCaptureIdTask<'a> = Pin<Box<dyn Future<Output = Result<LocalCaptur
 #[cfg(feature = "collector")]
 #[derive(Debug)]
 pub struct LocalCaptureById {
-    saved_id: String,
+    binding: culprit_collector_host::outbox::CaptureBinding,
     analysis: LocalCapturedAnalysis,
 }
 
 #[cfg(feature = "collector")]
 impl LocalCaptureById {
     pub fn saved_id(&self) -> &str {
-        &self.saved_id
+        &self.binding.id
+    }
+
+    /// The authenticated lookup must have been scoped to this exact saved generation.
+    pub(crate) fn into_scan_analysis(
+        self,
+        roster: &culprit_core::Roster,
+        route: &crate::connection::SavedRoute,
+        expected: LocalCaptureAnalysisKind,
+    ) -> Result<LocalCapturedAnalysis> {
+        if self.binding != route.capture_route().into() || self.analysis.kind() != expected {
+            return Err(culprit_core::telemetry::DeliveryProblem::InvalidContract.error());
+        }
+        self.analysis.admit_in(roster, Some(&route.stored.engine))?;
+        if let LocalCapturedAnalysis::SourceOverhead(source) = &self.analysis {
+            source.require_attachment(&self.binding)?;
+        }
+        Ok(self.analysis)
+    }
+
+    /// Inspect the local result without separating it from its verified route.
+    pub fn analysis(&self) -> &LocalCapturedAnalysis {
+        &self.analysis
     }
 
     pub fn into_analysis(self) -> LocalCapturedAnalysis {

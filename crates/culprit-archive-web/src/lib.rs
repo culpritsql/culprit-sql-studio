@@ -998,15 +998,23 @@ mod tests {
         )
         .await;
         assert!(exported["contents"].as_str().unwrap().contains("orders"));
-        let compared = post_plan(
-            &app,
-            "export-diff",
+        let comparison = |format| {
             json!({
-                "a":tampered,"b":parsed,"nameA":"before","nameB":"after","format":"html","options":{}
-            }),
-        )
-        .await;
-        assert!(compared["contents"].as_str().unwrap().contains("<html"));
+                "a":tampered,"b":parsed,"nameA":"before","nameB":"after","format":format,
+                "options":{"redact":false,"notes":[{"title":"<script>archive_private_value</script>"}]}
+            })
+        };
+        let compared = post_plan(&app, "export-diff", comparison("html")).await;
+        assert_eq!(compared["name"], "plan-comparison.html");
+        assert_eq!(compared["format"], "html");
+        let html = compared["contents"].as_str().unwrap();
+        assert!(html.contains("<html") && html.contains("<h1>") && html.contains("<footer>"));
+        assert!(html.contains("<li>…</li>") && !html.contains("<script>"));
+        let markdown = post_plan(&app, "export-diff", comparison("markdown")).await;
+        assert_eq!(markdown["name"], "plan-comparison.md");
+        assert_eq!(markdown["format"], "markdown");
+        let document = markdown["contents"].as_str().unwrap();
+        assert!(document.starts_with("## ") && document.contains("- …") && !document.contains("<script>"));
     }
 
     #[test]

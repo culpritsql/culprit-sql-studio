@@ -3,13 +3,7 @@ use super::*;
 use culprit_core::Report;
 use culprit_core::evidence::test_support::TempdbMetadataMemoryCase;
 use culprit_core::evidence::test_support::tempdb_metadata_memory_evidence;
-use culprit_workspace::LocalSnapshotAnalysis;
 
-async fn analyze(captured: &Captured, kind: LocalCaptureAnalysisKind) -> LocalSnapshotAnalysis {
-    let result = captured.analyze(kind).await;
-    let LocalCapturedAnalysis::Snapshot(result) = result else { panic!("generic original snapshot owner") };
-    result
-}
 fn assert_original(report: &Report, source: &CollectionDescription) {
     let read = culprit_core::facts::mssql::tempdb_metadata_memory(&report.snapshot).unwrap();
     assert!(read.is_valid() && read.read_complete);
@@ -42,33 +36,16 @@ async fn original_metadata_scope_survives_unknown_current_identity_save_and_offl
         batch.requested.runtime_populations = None;
         batch.populations.clear();
         batch.catalog = None;
-        let (_home, workspace, state) = workspace(batch, SourceShutdown::Quiescent);
-        let original = analyze(
-            &captured,
-            LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TempdbMetadataMemory,
-            ),
-        )
-        .await;
-        let expected = match original.report() {
+        let (_home, workspace, state) = captured.workspace(batch, SourceShutdown::Quiescent);
+        let original = captured.read(ScanAttachment::TEMPDB_METADATA_MEMORY).await;
+        let LocalCapturedAnalysis::Snapshot(view) = original.analysis() else { panic!("expected metadata report") };
+        let expected = match view.report() {
             culprit_workspace::LocalSnapshotReport::Mssql(
                 culprit_core::local_capture_analysis::MssqlSnapshotReport::TempdbMetadataMemory(view),
             ) => view.clone(),
             _ => panic!(),
         };
-        let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
-            workspace
-                .scan_with_captured_evidence(
-                    "shop",
-                    &options(),
-                    None,
-                    culprit_workspace::CapturedEvidenceInput::TempdbMetadataMemory(original),
-                    operation,
-                )
-                .await
-        })
-        .await
-        .unwrap();
+        let report = attach(&workspace, "shop", ScanAttachment::TEMPDB_METADATA_MEMORY, original).await.unwrap();
         assert_original(&report, &source);
         assert!(report.snapshot.identity.is_none());
         assert_eq!(report.tempdb_metadata_memory.as_deref(), Some(expected.as_ref()));
@@ -85,43 +62,16 @@ async fn original_metadata_scope_survives_unknown_current_identity_save_and_offl
 async fn wrong_connection_or_selected_report_kind_refuses_before_any_native_scan() {
     let (source, rows) = tempdb_metadata_memory_evidence(TempdbMetadataMemoryCase::Reserved);
     let captured = Captured::from_source("shop", source, rows).await;
-    let (_home, workspace, state) = workspace(snapshots(), SourceShutdown::Quiescent);
-    let original = analyze(
-        &captured,
-        LocalCaptureAnalysisKind::Mssql(
-            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TempdbMetadataMemory,
-        ),
-    )
-    .await;
-    assert_mssql_capture_cannot_move(
-        &workspace,
-        culprit_workspace::CapturedEvidenceInput::TempdbMetadataMemory(original),
-    )
-    .await;
+    let (_home, workspace, state) = captured.workspace(snapshots(), SourceShutdown::Quiescent);
+    let original = captured.read(ScanAttachment::TEMPDB_METADATA_MEMORY).await;
+    assert_mssql_capture_cannot_move(&workspace, ScanAttachment::TEMPDB_METADATA_MEMORY, original).await;
     let (source, rows) = culprit_core::evidence::test_support::performance_counter_evidence(
         culprit_core::evidence::test_support::PerformanceCounterCase::Exact,
     );
-    let wrong = Captured::from_source("shop", source, rows).await;
-    let original = analyze(
-        &wrong,
-        LocalCaptureAnalysisKind::Mssql(
-            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PerformanceCounters,
-        ),
-    )
-    .await;
+    let wrong = captured.next(source, rows).await;
+    let original = wrong.read(ScanAttachment::DATABASE_PERFORMANCE_COUNTERS).await;
     assert_eq!(
-        crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| workspace
-            .scan_with_captured_evidence(
-                "shop",
-                &options(),
-                None,
-                culprit_workspace::CapturedEvidenceInput::TempdbMetadataMemory(original),
-                operation
-            )
-            .await)
-        .await
-        .unwrap_err()
-        .detail,
+        attach(&workspace, "shop", ScanAttachment::TEMPDB_METADATA_MEMORY, original).await.unwrap_err().detail,
         Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::InvalidContract))
     );
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
@@ -151,27 +101,9 @@ async fn conflicting_original_or_unconfirmed_scan_shutdown_cannot_publish_metada
             culprit_core::facts::mssql::set_tempdb_metadata_memory(&mut batch.requested, Some(Box::new(read)));
         }
         let (_home, workspace, state) =
-            workspace(batch, if conflict { SourceShutdown::Quiescent } else { SourceShutdown::Unconfirmed });
-        let original = analyze(
-            &captured,
-            LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TempdbMetadataMemory,
-            ),
-        )
-        .await;
-        let error = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
-            workspace
-                .scan_with_captured_evidence(
-                    "shop",
-                    &options(),
-                    None,
-                    culprit_workspace::CapturedEvidenceInput::TempdbMetadataMemory(original),
-                    operation,
-                )
-                .await
-        })
-        .await
-        .unwrap_err();
+            captured.workspace(batch, if conflict { SourceShutdown::Quiescent } else { SourceShutdown::Unconfirmed });
+        let original = captured.read(ScanAttachment::TEMPDB_METADATA_MEMORY).await;
+        let error = attach(&workspace, "shop", ScanAttachment::TEMPDB_METADATA_MEMORY, original).await.unwrap_err();
         if conflict {
             assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Conflict)));
         } else {
@@ -187,27 +119,9 @@ async fn conflicting_original_or_unconfirmed_scan_shutdown_cannot_publish_metada
 async fn sharing_withholds_indivisible_original_receipts_and_preserves_a_repeatable_unavailable_family() {
     let (source, rows) = tempdb_metadata_memory_evidence(TempdbMetadataMemoryCase::Reserved);
     let captured = Captured::from_source("shop", source, rows).await;
-    let (_home, workspace, _) = workspace(snapshots(), SourceShutdown::Quiescent);
-    let original = analyze(
-        &captured,
-        LocalCaptureAnalysisKind::Mssql(
-            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TempdbMetadataMemory,
-        ),
-    )
-    .await;
-    let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
-        workspace
-            .scan_with_captured_evidence(
-                "shop",
-                &options(),
-                None,
-                culprit_workspace::CapturedEvidenceInput::TempdbMetadataMemory(original),
-                operation,
-            )
-            .await
-    })
-    .await
-    .unwrap();
+    let (_home, workspace, _) = captured.workspace(snapshots(), SourceShutdown::Quiescent);
+    let original = captured.read(ScanAttachment::TEMPDB_METADATA_MEMORY).await;
+    let report = attach(&workspace, "shop", ScanAttachment::TEMPDB_METADATA_MEMORY, original).await.unwrap();
     let roster = workspace.roster();
     let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
     let shared = culprit_core::redact::redact_snapshot_in(

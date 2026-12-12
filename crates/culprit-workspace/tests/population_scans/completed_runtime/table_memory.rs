@@ -34,7 +34,7 @@ async fn selected_table_memory_attaches_after_native_shutdown_and_replays_withou
     for case in TableMemoryCase::ALL {
         let (source, rows) = table_memory_evidence(case);
         let captured = Captured::from_source("shop", source.clone(), rows).await;
-        let (_home, workspace, state) = workspace(snapshots(), SourceShutdown::Quiescent);
+        let (_home, workspace, state) = captured.workspace(snapshots(), SourceShutdown::Quiescent);
         let result = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
             workspace
                 .scan_populations_with_completed_capture(
@@ -118,28 +118,16 @@ async fn distinct_table_incarnations_members_and_captures_coexist_without_curren
             database.location =
                 DatabaseLocation::Server { host: "old-route.invalid".into(), port: 1444, instance: None };
         }
-        let second = Captured::from_source("shop", source.clone(), rows).await;
+        let second = first.next(source.clone(), rows).await;
         let mut batch = snapshots();
         let first_analysis = analyze(&first).await;
         culprit_core::facts::mssql::set_table_memory(
             &mut batch.requested,
             vec![RecordedOperationalRead::Captured { read: Box::new(first_analysis.original().read().clone()) }],
         );
-        let (_home, workspace, state) = workspace(batch, SourceShutdown::Quiescent);
-        let second_analysis = analyze(&second).await;
-        let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
-            workspace
-                .scan_with_captured_evidence(
-                    "shop",
-                    &options(),
-                    None,
-                    culprit_workspace::CapturedEvidenceInput::TableMemory(second_analysis),
-                    operation,
-                )
-                .await
-        })
-        .await
-        .unwrap();
+        let (_home, workspace, state) = second.workspace(batch, SourceShutdown::Quiescent);
+        let second_analysis = second.read(ScanAttachment::TABLE_MEMORY).await;
+        let report = attach(&workspace, "shop", ScanAttachment::TABLE_MEMORY, second_analysis).await.unwrap();
         assert_eq!(culprit_core::facts::mssql::table_memory(&report.snapshot).len(), 2);
         assert_eq!(reports(&report).len(), 2);
         assert_eq!(reports(&report)[1].original.as_ref().unwrap().context.partition, source.partition);
@@ -154,7 +142,7 @@ async fn wrong_saved_connection_cancelled_original_or_unconfirmed_scan_never_pub
     for cause in ["connection", "cancelled", "unconfirmed"] {
         let (source, rows) = table_memory_evidence(TableMemoryCase::Exact);
         let captured = Captured::from_source("shop", source, rows).await;
-        let (_home, workspace, state) = workspace(
+        let (_home, workspace, state) = captured.workspace(
             snapshots(),
             if cause == "unconfirmed" { SourceShutdown::Unconfirmed } else { SourceShutdown::Quiescent },
         );
@@ -178,18 +166,16 @@ async fn wrong_saved_connection_cancelled_original_or_unconfirmed_scan_never_pub
             })
             .await
         } else {
-            let original = analyze(&captured).await;
-            crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
-                workspace
-                    .scan_with_captured_evidence(
-                        if cause == "connection" { "foreign" } else { "shop" },
-                        &options(),
-                        None,
-                        culprit_workspace::CapturedEvidenceInput::TableMemory(original),
-                        operation,
-                    )
-                    .await
-            })
+            workspace
+                .add_connection_in(crate::observed::fixture_reader("foreign", &captured.source().target.engine()))
+                .unwrap();
+            let original = captured.read(ScanAttachment::TABLE_MEMORY).await;
+            attach(
+                &workspace,
+                if cause == "connection" { "foreign" } else { "shop" },
+                ScanAttachment::TABLE_MEMORY,
+                original,
+            )
             .await
         };
         assert!(result.is_err(), "{cause}");
@@ -202,21 +188,9 @@ async fn wrong_saved_connection_cancelled_original_or_unconfirmed_scan_never_pub
 async fn sharing_reanalysis_keeps_each_unavailable_original_status_without_native_owner_or_measurements() {
     let (source, rows) = table_memory_evidence(TableMemoryCase::Exact);
     let captured = Captured::from_source("shop", source, rows).await;
-    let (_home, workspace, _) = workspace(snapshots(), SourceShutdown::Quiescent);
-    let original = analyze(&captured).await;
-    let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
-        workspace
-            .scan_with_captured_evidence(
-                "shop",
-                &options(),
-                None,
-                culprit_workspace::CapturedEvidenceInput::TableMemory(original),
-                operation,
-            )
-            .await
-    })
-    .await
-    .unwrap();
+    let (_home, workspace, _) = captured.workspace(snapshots(), SourceShutdown::Quiescent);
+    let original = captured.read(ScanAttachment::TABLE_MEMORY).await;
+    let report = attach(&workspace, "shop", ScanAttachment::TABLE_MEMORY, original).await.unwrap();
     let roster = workspace.roster();
     let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
     let shared = culprit_core::redact::redact_snapshot_in(

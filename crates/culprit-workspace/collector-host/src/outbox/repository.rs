@@ -13,6 +13,11 @@ use culprit_model::locate_error;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use std::{collections::BTreeSet, path::Path};
 
+pub(crate) mod pins;
+pub(crate) mod retention;
+pub(crate) mod selection;
+pub(crate) use pins::{is_pinned, pin, unpin_owner};
+
 const JOURNAL_VERSION: i64 = 39;
 const APPLICATION_ID: i64 = 0x43554c54;
 const JOURNAL_PAGES: i64 = 4096;
@@ -176,9 +181,6 @@ impl Journal {
     pub(crate) fn with_conn<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
         f(&self.conn)
     }
-    pub(crate) fn with_conn_mut<T>(&mut self, f: impl FnOnce(&mut Connection) -> Result<T>) -> Result<T> {
-        f(&mut self.conn)
-    }
     pub(crate) fn with_tx<T>(&mut self, f: impl FnOnce(&Transaction<'_>) -> Result<T>) -> Result<T> {
         let tx = self
             .conn
@@ -188,6 +190,18 @@ impl Journal {
         tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         Ok(value)
     }
+    /// Account for the new state after every participating store has written its rows and pins.
+    /// A refusal rolls back those writes before they can become visible to another worker.
+    pub(crate) fn with_accounted_tx<T>(&mut self, write: impl FnOnce(&Transaction<'_>) -> Result<T>) -> Result<T> {
+        let max_bytes = self.limits.max_bytes;
+        let extension_metadata_bytes = self.extension_metadata_bytes;
+        self.with_tx(|tx| {
+            let value = write(tx)?;
+            Self::check_commit_capacity(tx, max_bytes, extension_metadata_bytes)?;
+            Ok(value)
+        })
+    }
+
     #[cfg(test)]
     pub(crate) fn test_conn(&self) -> &Connection {
         &self.conn
@@ -341,17 +355,7 @@ impl Journal {
             Some(_) => return Err(locate_error!(problem(OutboxProblem::Integrity))),
             None => (epoch.checked_add(1).ok_or_else(|| locate_error!(problem(OutboxProblem::Integrity)))?, 1),
         };
-        if epoch <= 0 || sequence <= 0 {
-            return Err(locate_error!(problem(OutboxProblem::Integrity)));
-        }
-        let identity = CaptureIdentity {
-            observation_id: durable_fs::random_id()?,
-            revision: Some(CaptureRevision {
-                outbox_id: outbox_id.into(),
-                owner_epoch: epoch.to_string(),
-                sequence: sequence.to_string(),
-            }),
-        };
+        let identity = selection::Position { epoch, sequence }.identity(durable_fs::random_id()?, outbox_id)?;
         tx.execute("UPDATE metadata SET owner_epoch=?1,sequence=?2", params![epoch, sequence])
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let source_work = if request.collection().is_local_output() {
@@ -443,9 +447,7 @@ impl Journal {
             row.get(0).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let sequence: i64 =
             row.get(1).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        if epoch <= 0 || sequence <= 0 {
-            return Err(locate_error!(problem(OutboxProblem::Integrity)));
-        }
+        let identity = selection::Position { epoch, sequence }.identity(id.into(), &self.id)?;
         let request_json: String =
             row.get(3).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         if request_json.len() > MAX_REQUEST_BYTES {
@@ -469,14 +471,7 @@ impl Journal {
         let binding = saved_id.map(|id| CaptureBinding { id, generation: saved_generation });
         Ok(Capture {
             binding,
-            identity: CaptureIdentity {
-                observation_id: id.into(),
-                revision: Some(CaptureRevision {
-                    outbox_id: self.id.clone(),
-                    owner_epoch: epoch.to_string(),
-                    sequence: sequence.to_string(),
-                }),
-            },
+            identity,
             connection: row
                 .get(2)
                 .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?,
@@ -569,7 +564,7 @@ impl Journal {
         Ok((tx, current))
     }
 
-    pub(super) fn check_commit_capacity(
+    fn check_commit_capacity(
         tx: &Transaction<'_>,
         max_bytes: u64,
         extension_metadata_bytes: super::extensions::MetadataBytesFn,
@@ -727,19 +722,7 @@ impl Journal {
         Ok(ids)
     }
     pub(crate) fn unfinished(&self) -> Result<Vec<Capture>> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT observation_id FROM captures WHERE state=?1 LIMIT 2")
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        let ids = stmt
-            .query_map([encode(&OutboxCaptureState::Capturing)?], |row| row.get::<_, String>(0))
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        if ids.len() > 1 {
-            return Err(locate_error!(problem(OutboxProblem::Integrity)));
-        }
-        ids.iter().map(|id| self.capture(id)).collect()
+        selection::unfinished_id(&self.conn)?.iter().map(|id| self.capture(id)).collect()
     }
     pub(crate) fn debts(&self) -> Result<u32> {
         self.conn
@@ -902,20 +885,6 @@ pub(crate) fn bytes_from_sql(bytes: i64) -> Result<u64> {
     bytes.try_into().map_err(|_| locate_error!(problem(OutboxProblem::Integrity)))
 }
 
-/// Every change to a native-group hint invalidates absence sampled before that transaction.
-pub(crate) fn advance_original_history_generation(tx: &Transaction<'_>) -> Result<()> {
-    let generation: i64 = tx
-        .query_row("SELECT original_history_generation FROM metadata", [], |row| row.get(0))
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    let next = generation
-        .checked_add(1)
-        .filter(|_| generation >= 0)
-        .ok_or_else(|| locate_error!(problem(OutboxProblem::Integrity)))?;
-    tx.execute("UPDATE metadata SET original_history_generation=?1", [next])
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    Ok(())
-}
-
 pub(super) fn capture_usage(conn: &Connection) -> Result<(u32, u64)> {
     let (count, charged): (u32, i64) = conn
         .query_row("SELECT count(*),coalesce(sum(charged_bytes),0) FROM captures", [], |row| {
@@ -967,12 +936,6 @@ pub(crate) fn capture_bytes(conn: &Connection) -> Result<u64> {
     bytes_from_sql(bytes)
 }
 
-pub(crate) fn pin(tx: &Transaction<'_>, owner: &str, observation_id: &str) -> Result<()> {
-    tx.execute("INSERT OR IGNORE INTO diagnostic_pins VALUES(?1,?2)", params![owner, observation_id])
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    Ok(())
-}
-
 pub(super) fn pin_focus(
     tx: &Transaction<'_>,
     capture: &str,
@@ -980,17 +943,9 @@ pub(super) fn pin_focus(
 ) -> Result<()> {
     let owner = format!("focus:{capture}");
     for parent in prerequisites {
-        tx.execute("INSERT INTO diagnostic_pins VALUES(?1,?2)", params![owner, parent])
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        pins::pin_new(tx, &owner, &parent)?;
     }
     Ok(())
-}
-
-pub(crate) fn is_pinned(conn: &Connection, observation_id: &str) -> Result<bool> {
-    conn.query_row("SELECT EXISTS(SELECT 1 FROM diagnostic_pins WHERE observation_id=?1)", [observation_id], |row| {
-        row.get(0)
-    })
-    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
 }
 
 impl Journal {
@@ -1021,18 +976,6 @@ pub(crate) fn metadata_bytes_with(
         .ok_or_else(|| locate_error!(problem(OutboxProblem::Capacity)))
 }
 
-pub(super) fn unpin_owner(tx: &Transaction<'_>, owner: &str) -> Result<()> {
-    tx.execute("DELETE FROM diagnostic_pins WHERE owner=?1", [owner])
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    Ok(())
-}
-
-pub(super) fn unpin_pair(tx: &Transaction<'_>, owner: &str, observation_id: &str) -> Result<()> {
-    tx.execute("DELETE FROM diagnostic_pins WHERE owner=?1 AND observation_id=?2", params![owner, observation_id])
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    Ok(())
-}
-
 impl Journal {
     pub(super) fn commit_reservation<T>(
         &mut self,
@@ -1041,9 +984,14 @@ impl Journal {
     ) -> Result<T> {
         let outbox_id = self.id.clone();
         let limits = self.limits.clone();
+        let extension_metadata_bytes = self.extension_metadata_bytes;
         let (tx, space) = self.prepare_reservation(request)?;
         let capture_tx = CaptureTx(&tx);
         let value = f(&capture_tx, space, &outbox_id, &limits)?;
+        // Local replay associations are charged immediately, before any file can be created.
+        if request.collection().is_local_output() {
+            Self::check_commit_capacity(&tx, limits.max_bytes, extension_metadata_bytes)?;
+        }
         tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         Ok(value)
     }
@@ -1052,14 +1000,21 @@ impl Journal {
         &'a mut self,
         capture: &Capture,
         validated: &ValidatedCapture,
-        f: impl FnOnce(&CaptureTx<'_>, &Capture, super::extensions::MetadataBytesFn) -> Result<()>,
+        f: impl FnOnce(&CaptureTx<'_>, &Capture) -> Result<()>,
     ) -> Result<PreparedCommit<'a>> {
-        let max_bytes = self.limits.max_bytes;
+        let limits = self.limits.clone();
         let extension_metadata_bytes = self.extension_metadata_bytes;
         let (tx, current) = self.prepare_commit(capture, validated)?;
         let capture_tx = CaptureTx(&tx);
-        f(&capture_tx, &current, extension_metadata_bytes)?;
-        Self::check_commit_capacity(&tx, max_bytes, extension_metadata_bytes)?;
+        f(&capture_tx, &current)?;
+        // Validate the final state after every store has compacted and enrolled its own payloads.
+        let stored: String = tx
+            .query_row("SELECT limits_json FROM metadata", [], |row| row.get(0))
+            .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+        if decode::<OutboxLimits>(&stored)? != limits {
+            return Err(locate_error!(problem(OutboxProblem::Integrity)));
+        }
+        Self::check_commit_capacity(&tx, limits.max_bytes, extension_metadata_bytes)?;
         Ok(PreparedCommit(tx))
     }
 
@@ -1410,14 +1365,12 @@ impl Journal {
         {
             return Err(locate_error!(culprit_model::error_detail::DeliveryProblem::Conflict.error()));
         }
-        unpin_pair(tx.0, &format!("connection-control:{id}"), id)
+        pins::unpin_pair(tx.0, &format!("connection-control:{id}"), id)
     }
 
     pub(super) fn pin_connection_control(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
         let owner = format!("connection-control:{id}");
-        tx.0.execute("INSERT INTO diagnostic_pins VALUES(?1,?2)", params![owner, id])
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        Ok(())
+        pins::pin_new(tx.0, &owner, id)
     }
 
     pub(super) fn connection_control_state(

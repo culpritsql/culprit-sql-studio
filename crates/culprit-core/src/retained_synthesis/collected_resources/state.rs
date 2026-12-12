@@ -2,7 +2,7 @@
 use super::{
     CollectionTarget, DeliveryProblem, EvidenceCapture, EvidenceFamily, ObjectDefinitionRecord, ObservationBounds,
     ReplicationObservation, Result, SettingObservation, SharedResourceIdentity, SharedResourceKind, SnapshotDataset,
-    SourceOutcome, SourceState, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, TuningObservation,
+    SourceOutcome, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, TuningObservation,
     WaitCounterObservation, invalid,
 };
 use culprit_model::locate_error;
@@ -167,24 +167,7 @@ impl<'a> CapturedState<'a> {
     }
 }
 
-/// One read qualification policy for authenticated archive selections and original local snapshots.
-pub fn read_outcome(coverage: &StateSourceCoverage, rows: usize, read_complete: bool) -> Result<SourceOutcome> {
-    if rows > coverage.records as usize {
-        return Err(locate_error!(invalid()));
-    }
-    // A warehouse gap cannot turn an explicitly unavailable native source into a partially read population.
-    let readable = match coverage.state {
-        SourceState::Collected | SourceState::Empty | SourceState::Partial => true,
-        SourceState::Unavailable | SourceState::NotApplicable => false,
-    };
-    let incomplete_read = readable && (!read_complete || rows != coverage.records as usize);
-    Ok(SourceOutcome {
-        source: crate::coverage::SourceId::parse(&coverage.source)?,
-        state: if incomplete_read { SourceState::Partial } else { coverage.state },
-        reason: incomplete_read
-            .then(|| crate::LocalizedText::new(crate::message!("engine.collected_resources.incomplete_read"))),
-    })
-}
+pub use culprit_model::coverage::read_outcome;
 
 fn native_state(
     capture: &EvidenceCapture,
@@ -231,16 +214,4 @@ fn native_state(
         }
     }
     Ok(native)
-}
-
-#[cfg(test)]
-#[test]
-fn an_unread_point_is_partial_while_observed_empty_and_denied_stay_distinct() {
-    let empty = StateSourceCoverage::observed("fixture".into(), 0, true);
-    let point = StateSourceCoverage::observed("fixture".into(), 1, true);
-    let denied = StateSourceCoverage::unavailable("fixture".into(), crate::ErrorCode::PermissionDenied, None);
-    assert_eq!(read_outcome(&empty, 0, true).unwrap().state, SourceState::Empty);
-    assert_eq!(read_outcome(&point, 0, false).unwrap().state, SourceState::Partial);
-    assert_eq!(read_outcome(&denied, 0, false).unwrap().state, SourceState::Unavailable);
-    assert!(read_outcome(&empty, 1, true).is_err());
 }

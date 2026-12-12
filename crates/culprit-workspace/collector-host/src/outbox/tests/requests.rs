@@ -253,8 +253,8 @@ fn reservation_quota_includes_exact_serialized_request_bytes_before_allocating_a
             "fixture",
             &request,
             &mut lifecycle,
-            None,
-            None,
+            ReservationLinks::default(),
+            |_, _| Ok(()),
         ) {
             Ok(capture) => {
                 assert!(admitted);
@@ -295,8 +295,8 @@ fn one_common_request_byte_limit_accepts_the_boundary_and_refuses_excess_without
             "fixture",
             &request,
             &mut lifecycle,
-            None,
-            None,
+            ReservationLinks::default(),
+            |_, _| Ok(()),
         ) {
             Ok(capture) => {
                 assert_eq!(bytes, MAX_REQUEST_BYTES);
@@ -318,9 +318,16 @@ fn persistent_request_constraint_counts_utf8_bytes_rather_than_sqlite_characters
     let root = tempfile::tempdir().unwrap();
     let mut journal = journal_with_quota(&root, OutboxLimits::default().max_bytes);
     let mut lifecycle = StoreLifecycle::initial();
-    let capture =
-        reserve_capture(&mut journal, &extensions::NoopExtensions, "fixture", &request(), &mut lifecycle, None, None)
-            .unwrap();
+    let capture = reserve_capture(
+        &mut journal,
+        &extensions::NoopExtensions,
+        "fixture",
+        &request(),
+        &mut lifecycle,
+        ReservationLinks::default(),
+        |_, _| Ok(()),
+    )
+    .unwrap();
     let mut request = request_with_size(MAX_REQUEST_BYTES);
     let CollectionSelection::Snapshot {
         dataset: SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission),

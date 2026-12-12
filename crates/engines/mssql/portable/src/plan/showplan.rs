@@ -980,7 +980,7 @@ fn redact_attr_value(element: &str, attr: &str, decoded: &str, grammar: &Grammar
             decoded,
             grammar,
             4,
-            usize::from(crate::profile::PROFILE.plan.plan_ident_keep_parts),
+            usize::from(crate::PLAN_POLICY.plan.plan_ident_keep_parts),
             false,
         ) {
             Some(clean) if clean == decoded => None,

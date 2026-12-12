@@ -93,7 +93,12 @@ LOCAL_DATABASE_FILES = {"tempfile", "rusqlite"}
 WASM_TARGET = "wasm32-unknown-unknown"
 WASM_STACK_BYTES = 32 * 1024 * 1024
 # The browser catalog package has about 25,000 bytes of headroom.
-WASM_MAX_BYTES = 3_718_000
+# Raw executable bytes, including all six engines. Allow compiler variation
+# without losing the saving from the streaming plan reader.
+WASM_MAX_BYTES = 3_200_000
+# These connection-only strings were linked when a plan parser used PROFILE.
+WASM_CONNECTION_MARKERS = (b"trustServerCertificateCA", b"hostNameInCertificate",
+                           b"Enterprise Edition: Core-based Licensing (64-bit)")
 PORTABLE_OWNERS = {
     "culprit-plans": {MODEL_PACKAGE},
     "culprit-wasm": {MODEL_PACKAGE, "culprit-plans", ROSTER_PACKAGE} | PORTABLE_ENGINE_PACKAGES,
@@ -874,7 +879,10 @@ def verify_wasm_artifacts(root=ROOT):
         raise RuntimeError("Wasm distribution must retain the exact shared third-party notices")
     verify_wasm_report(root, files)
     verify_browser_catalog_sources(root)
-    verify_wasm_catalog(root, files["native/culprit_wasm_bg.wasm"].read_bytes())
+    binary = files["native/culprit_wasm_bg.wasm"].read_bytes()
+    if any(marker in binary for marker in WASM_CONNECTION_MARKERS):
+        raise RuntimeError("packaged Wasm contains native connection profile data")
+    verify_wasm_catalog(root, binary)
     print("culprit-wasm: closed standalone package, generated models and executable digests verified")
 
 
@@ -2925,8 +2933,9 @@ def verify_owner_profile(root, rust, owner, model_modules, model_names):
     for name, expected in {"id": "&ID", "plan": "&PLAN", "grammar": "&GRAMMAR", "products": "PRODUCTS"}.items():
         if not matches_static_reference(fields.get(name, ""), expected):
             raise RuntimeError(f"{owner.path}: PLAN_POLICY.{name} must reference {expected}")
-    if re.search(r"\bPROFILE\b", mask_tokens(narrow, literals=True)):
-        raise RuntimeError(f"{owner.path}: PLAN_POLICY must be independent of PROFILE")
+    wide = re.search(r"\b(?:PROFILE|CONNECTION|REPORTING|CAPABILITIES|CATALOG)\b", mask_tokens(narrow, literals=True))
+    if wide:
+        raise RuntimeError(f"{owner.path}: PLAN_POLICY must be independent of {wide[0]}")
     verify_profile_literals(root, rust, modules, names, resolve_external=model_record)
 
 
@@ -3049,13 +3058,28 @@ def verify_lower_transport_manifests(root=ROOT):
 
 
 def verify_narrow_browser_plan_surface(root=ROOT):
-    paths = (ROSTER_PATH / "src/plan_entries.rs", ROSTER_PATH / "src/plan_edit.rs", ROSTER_PATH / "src/plan_lift.rs",
-             Path("crates/culprit-wasm/src/lib.rs"))
-    for path in paths:
+    entries = (ROSTER_PATH / "src/plan_entries.rs", ROSTER_PATH / "src/plan_edit.rs", ROSTER_PATH / "src/plan_lift.rs",
+               Path("crates/culprit-wasm/src/lib.rs"))
+    wide = (r"culprit_core|builtin_roster|builtin_subset|ResolvedEngine|Roster|Profile|PROFILE"
+            r"|ConnectionProfile|ReportingProfile|CapabilityProfile|CONNECTION|REPORTING|CAPABILITIES")
+    entry_reference = re.compile(rf"\b(?:{wide}|Engine)\b")
+    for path in entries:
         source = mask_tokens((root / path).read_text(), literals=True)
-        forbidden = re.search(r"\b(?:culprit_core|builtin_roster|builtin_subset|ResolvedEngine|Roster|Engine|Profile|PROFILE)\b", source)
-        if forbidden:
+        if forbidden := entry_reference.search(source):
             raise RuntimeError(f"{path}: narrow browser plan surface references {forbidden[0]}")
+
+    # Engine is also a quoting style in a dialect.
+    profile_reference = re.compile(rf"\b(?:{wide})\b")
+    crates = root / "crates"
+    sources = set((crates / "culprit-plans/src").rglob("*.rs"))
+    for portable in (crates / "engines").glob("*/portable/src"):
+        for stem in ("plan", "dialect"):
+            sources.update(portable.glob(f"{stem}.rs"))
+            sources.update((portable / stem).rglob("*.rs"))
+    for path in sorted(sources):
+        source = without_native_browser_items(production_source(path.read_text()))
+        if forbidden := profile_reference.search(mask_tokens(source, literals=True)):
+            raise RuntimeError(f"{path.relative_to(root)}: narrow browser plan surface references {forbidden[0]}")
 
 
 PLAN_DIRECT = {
@@ -3252,6 +3276,16 @@ COLLECTOR_HOST_CYCLE_MODULES = (
     "verified_original",
 )
 COLLECTOR_HOST_MODULE_CYCLE_CEILING = 0
+COLLECTOR_CAPTURE_TABLES = frozenset({
+    "metadata", "captures", "batches", "range_heads", "diagnostic_pins", "capture_discard", "file_feed_heads",
+})
+COLLECTOR_TABLE_REFERENCE = re.compile(
+    r"\b(?:FROM|JOIN|INTO|REFERENCES|UPDATE(?:\s+OR\s+\w+)?|TABLE(?:\s+IF\s+(?:NOT\s+)?EXISTS)?"
+    r"|CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?\w+\s+ON"
+    r"|CREATE\s+(?:TEMP(?:ORARY)?\s+)?TRIGGER\b[^;]*?\bON)"
+    r"[\s(]+(?:(?:main|temp)\s*\.\s*)?(" + "|".join(sorted(COLLECTOR_CAPTURE_TABLES)) + r")\b",
+    re.I,
+)
 # Justified synchronous production exceptions outside crates/culprit-process/src:
 # 1. crates/culprit-cli/src/conn_cmd/password.rs: synchronous TTY `stty` inside Drop
 # 2. app/src-tauri/src/sign_in_page.rs: synchronous desktop browser opener (`open`/`explorer`/`xdg-open`)
@@ -4018,14 +4052,15 @@ def _load_collector_host_modules(crate):
     return loaded
 
 
-def collector_host_module_edges(root, rust):
+def collector_host_module_edges(root, rust, loaded=None):
     crate = root / "crates/culprit-workspace/collector-host"
     src = crate / "src"
     if not src.is_dir():
         if rust.strict:
             raise RuntimeError("missing ceiling input crates/culprit-workspace/collector-host/src")
         return {}
-    loaded = _load_collector_host_modules(crate)
+    if loaded is None:
+        loaded = _load_collector_host_modules(crate)
     if not loaded:
         if rust.strict:
             raise RuntimeError("missing ceiling input crates/culprit-workspace/collector-host/src/lib.rs")
@@ -4204,8 +4239,48 @@ def strongly_connected_cycles(edges):
     return sorted(cycles)
 
 
-def collector_host_cycle_ceilings(root, rust):
-    edges = collector_host_module_edges(root, rust)
+def _collector_sql_literals(code):
+    """Keep SQL strings and Rust literal concatenations with their source locations."""
+    if "concat" in code:
+        syntax = mask_tokens(code, literals=True)
+        ranges = []
+        for call in re.finditer(r"\bconcat\s*!\s*\(", syntax):
+            if ranges and call.start() < ranges[-1][1]:
+                continue
+            end = after_balanced(syntax, call.end(), PARENTHESES, "(")
+            pieces = RUST_TOKENS.finditer(code, call.end(), end)
+            yield call.start(), "".join(rust_ascii_string(piece[0]) for piece in pieces)
+            ranges.append((call.start(), end))
+        code = blank_ranges(code, ranges)
+    for token in RUST_TOKENS.finditer(code):
+        spelling = token[0].removeprefix("b")
+        if spelling.startswith(('"', 'r')):
+            yield token.start(), rust_ascii_string(spelling)
+
+
+def collector_host_capture_table_sites(root, loaded):
+    """Only outbox::repository and its children issue SQL against the shared capture tables."""
+    for path, code, module in loaded:
+        # The file body already contains inline modules. Unit-test-only fault injection was stripped by the loader.
+        if module.offset or module.name[:2] == ("outbox", "repository"):
+            continue
+        for offset, sql in _collector_sql_literals(without_doc_attributes(code)):
+            sql = sql.replace(r'\n', '\n').replace(r'\r', '\r').replace(r'\t', '\t').replace(r'\"', '"')
+            sql = re.sub(r"/\*.*?\*/|--[^\n]*|'(?:''|[^'])*'", lambda match: (
+                match[0] if match[0][1:-1].lower() in COLLECTOR_CAPTURE_TABLES else " "
+            ), sql, flags=re.S)
+            if not re.search(r"\b(?:SELECT|INSERT|REPLACE|DELETE|UPDATE|CREATE|DROP|ALTER|REFERENCES)\b"
+                             r"|^\s*(?:FROM|JOIN|LEFT JOIN)\b", sql, re.I):
+                continue
+            sql = re.sub(r"""["'`\[\]]""", "", sql)
+            for match in COLLECTOR_TABLE_REFERENCE.finditer(sql):
+                yield location(path.resolve().relative_to(root.resolve()), code, offset,
+                               f"{match[1].lower()} belongs to outbox::repository")
+
+
+def collector_host_ceilings(root, rust):
+    loaded = _load_collector_host_modules(root / "crates/culprit-workspace/collector-host")
+    edges = collector_host_module_edges(root, rust, loaded)
     sites = []
     for component in strongly_connected_cycles(edges):
         members = set(component)
@@ -4217,6 +4292,7 @@ def collector_host_cycle_ceilings(root, rust):
         ]
         sites.append(f"{' <-> '.join(component)} ({'; '.join(witnesses)})")
     yield "module cycle", "culprit-collector-host", COLLECTOR_HOST_MODULE_CYCLE_CEILING, sites
+    yield "capture table outside repository", "culprit-collector-host", 0, list(collector_host_capture_table_sites(root, loaded))
 
 
 def adapter_glob_ceilings(root):
@@ -4300,7 +4376,7 @@ def architecture_ceilings(root, rust=None):
             yield "foreign engine name", scope, 0, list(foundation_engine_sites(root, knowledge, rust, owner=owner))
     yield from core_namespace_ceilings(root)
     yield from adapter_glob_ceilings(root)
-    yield from collector_host_cycle_ceilings(root, rust)
+    yield from collector_host_ceilings(root, rust)
     yield "raw process spawn", "workspace", RAW_PROCESS_SPAWN_CEILING, raw_process_spawn_sites(root, rust)
     yield "core-cut bridge", "workspace", CORE_CUT_BRIDGE_CEILING, core_cut_bridge_sites(root)
     yield from core_model_ceilings(root, rust)
@@ -5424,7 +5500,9 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
         ("crates/culprit-core/src/local_capture_analysis.rs", "LocalSnapshotReport",
          {"ConnectionOutcomes", "Jobs", "CurrentRequestWork", "StatementWork", "MaintenanceProgress",
           "Storage"} | ENGINE_VARIANTS),
-        ("crates/culprit-core/src/telemetry/mod.rs", "SourceCompletion", STRUCTURAL_SOURCE_COMPLETIONS),
+        ("crates/culprit-protocol/src/capture.rs", "SourceCompletionFields", STRUCTURAL_SOURCE_COMPLETIONS),
+        ("crates/culprit-protocol/src/capture.rs", "ObservationFrame", {"Snapshot", "History"}),
+        ("crates/culprit-protocol/src/capture.rs", "CollectionReadFields", {"Page", "Stopped"}),
     ):
         enum_file = root / enum_rel
         if enum_file.is_file():
@@ -5437,6 +5515,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
                 )
 
     for tagged_rel in (
+        "crates/culprit-protocol/src/capture.rs",
         "crates/culprit-core/src/observation.rs",
         "crates/culprit-core/src/telemetry/observation.rs",
     ):

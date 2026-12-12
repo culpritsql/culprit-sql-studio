@@ -1,5 +1,4 @@
 use super::*;
-use crate::failure::journal_failure;
 use culprit_model::locate_error;
 mod originals;
 use originals::CommitOriginals;
@@ -9,12 +8,6 @@ const DIAGNOSTIC_PAGE_BYTES: u32 = 512 * 1024;
 
 #[cfg(test)]
 mod limits;
-
-struct StoredDiagnosticStep {
-    id: String,
-    update_digest: String,
-    result: Option<String>,
-}
 
 fn local_budget() -> CollectionBudget {
     CollectionBudget {
@@ -26,6 +19,29 @@ fn local_budget() -> CollectionBudget {
         max_queries: 1,
         ..Default::default()
     }
+}
+
+pub(super) fn diagnostic_request(
+    input: &DiagnosticInput,
+    update: &DiagnosticUpdate,
+    target: &CollectionTarget,
+) -> Result<CollectionRequest> {
+    let subject = match target {
+        CollectionTarget::Database(_) => CollectionSubject::Database,
+        CollectionTarget::ConfiguredConnection(_) => {
+            return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()));
+        }
+        CollectionTarget::Shared(resource) => CollectionSubject::Shared { resource: resource.clone() },
+    };
+    Ok(CollectionRequest {
+        subject,
+        selection: CollectionSelection::Diagnostics {
+            parent: input.parent.clone(),
+            controller_version: input.controller_version,
+            step_id: update.step_id.clone(),
+        },
+        budget: local_budget(),
+    })
 }
 
 fn diagnostic_attempts(update: &DiagnosticUpdate) -> impl Iterator<Item = &DiagnosticAttemptReceipt> {
@@ -67,17 +83,12 @@ impl Files {
         if !self.lifecycle.is_recovered() || !self.journal.unfinished()?.is_empty() {
             self.recover()?;
         }
-        let existing: Option<StoredDiagnosticStep> = self.journal.with_conn(|conn| {
-            conn.query_row(
-                "SELECT observation_id,update_digest,result_json FROM diagnostic_steps WHERE input_id=?1 AND step_id=?2",
-                params![input.parent.capture.observation_id, update.step_id],
-                |row| Ok(StoredDiagnosticStep { id: row.get(0)?, update_digest: row.get(1)?, result: row.get(2)? }),
-            )
-            .optional()
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
-        })?;
-        if let Some(stored) = existing {
-            if !valid_digest(&stored.update_digest) || stored.update_digest != update.replay_digest()? {
+        let existing = self
+            .journal
+            .with_conn(|conn| stored::existing_step(conn, &input.parent.capture.observation_id, &update.step_id))?;
+        let replay_digest = update.replay_digest()?;
+        let retry = if let Some(stored) = existing {
+            if !valid_digest(&stored.update_digest) || stored.update_digest != replay_digest {
                 return Err(locate_error!(DeliveryProblem::Conflict.error()));
             }
             let id = stored.id;
@@ -96,37 +107,18 @@ impl Files {
             if capture.state == OutboxCaptureState::Capturing {
                 return Err(locate_error!(problem(OutboxProblem::RecoveryRequired)));
             }
-            self.journal.with_conn(|conn| {
-                conn.execute("DELETE FROM diagnostic_steps WHERE observation_id=?1", [&id])
-                    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-                Ok(())
-            })?;
-        }
+            Some(id)
+        } else {
+            None
+        };
         self.validate_diagnostic_update(&input, &update)?;
         let controller_target = input.controller_target()?.clone();
-        let budget = local_budget();
-        let parts = checkpoint_parts(&update.checkpoint, &budget)?;
-        let request = CollectionRequest {
-            subject: match &controller_target {
-                CollectionTarget::Database(_) => CollectionSubject::Database,
-                CollectionTarget::ConfiguredConnection(_) => {
-                    return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()));
-                }
-                CollectionTarget::Shared(resource) => CollectionSubject::Shared { resource: resource.clone() },
-            },
-            selection: CollectionSelection::Diagnostics {
-                parent: input.parent.clone(),
-                controller_version: input.controller_version,
-                step_id: update.step_id.clone(),
-            },
-            budget,
-        };
+        let request = diagnostic_request(&input, &update, &controller_target)?;
+        let parts = checkpoint_parts(&update.checkpoint, &request.budget)?;
         let binding = self
             .inherited_binding(diagnostic_originals(&input, &update))?
             // An allocation-only attempt is useful in trusted history but cannot convey saved-route authority.
             .filter(|_| diagnostic_attempts(&update).all(|attempt| attempt.manifest_sha256.is_some()));
-        let reservation = self.reserve_local_bound(&input.connection, &request, binding.as_ref())?;
-        let identity = reservation.entry.identity.clone();
         let source = CollectionDescription {
             partition: culprit_core::telemetry::SourcePartition::Target,
             target: controller_target,
@@ -149,25 +141,23 @@ impl Files {
                     .collect::<Result<_>>()?,
             }),
         };
-        let key = update.checkpoint.key()?;
         let encoded_update = encode(&update)?;
-        let replay_digest = update.replay_digest()?;
-        self.journal.with_conn(|conn| {
-            conn.execute(
-                "INSERT INTO diagnostic_steps(observation_id,input_id,controller_key,expected_head,step_id,update_json,update_digest,result_json,archived) VALUES(?1,?2,?3,?4,?5,?6,?7,NULL,0)",
-                params![
-                    identity.observation_id,
-                    input.parent.capture.observation_id,
-                    key,
-                    input.expected_head,
-                    update.step_id,
-                    encoded_update,
-                    replay_digest
-                ],
+        let reservation = self.reserve_local_bound(&input.connection, &request, binding.as_ref(), |tx, identity| {
+            stored::enroll_step(
+                tx,
+                retry,
+                identity,
+                stored::NewStep {
+                    input_id: &input.parent.capture.observation_id,
+                    scope: &update.checkpoint.key()?,
+                    expected_head: input.expected_head.as_deref(),
+                    step_id: &update.step_id,
+                    encoded_update: &encoded_update,
+                    replay_digest: &replay_digest,
+                },
             )
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-            Ok(())
         })?;
+        let identity = reservation.entry.identity.clone();
         let mut files = crate::record_verification::create_bound(
             self.capture_admission.clone(),
             &reservation.directory,
@@ -215,13 +205,8 @@ impl Files {
         {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
-        let acknowledged: bool = self.journal.with_conn(|conn| {
-            conn.query_row(
-                "SELECT acknowledged FROM diagnostic_inputs WHERE observation_id=?1 AND controller_version=?2",
-                params![input.parent.capture.observation_id, input.controller_version],
-                |row| row.get(0),
-            )
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+        let acknowledged = self.journal.with_conn(|conn| {
+            stored::acknowledged(conn, &input.parent.capture.observation_id, input.controller_version)
         })?;
         // A later investigation advances one episode from an acknowledged baseline. Closed siblings from that
         // same baseline still authenticate its input, but only the episodes being revised belong to this commit.

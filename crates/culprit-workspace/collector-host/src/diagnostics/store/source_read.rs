@@ -1,6 +1,5 @@
 //! One authenticated result retains bounded original rows only for closed answer families.
 use super::*;
-use crate::failure::journal_failure;
 use culprit_model::locate_error;
 
 impl CaptureStore {
@@ -15,19 +14,8 @@ impl CaptureStore {
         }
         let lineage = DiagnosticInvestigationLineage::from_intent(intent)?;
         let encoded = encode_investigation(Some(&lineage))?.ok_or_else(|| locate_error!(integrity()))?;
-        let rows = self.journal.with_conn(|conn| {
-            let mut query = conn
-                .prepare(
-                    "SELECT parent_json FROM diagnostic_inputs WHERE controller_version=?1 AND acknowledged=1
-             AND evidence_only=0 AND lineage_json=?2 LIMIT 2",
-                )
-                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-            query
-                .query_map(params![DIAGNOSTIC_CONTROLLER_VERSION, encoded], |row| row.get::<_, String>(0))
-                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
-                .collect::<rusqlite::Result<Vec<_>>>()
-                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
-        })?;
+        let rows =
+            self.journal.with_conn(|conn| stored::consumed_parents(conn, DIAGNOSTIC_CONTROLLER_VERSION, &encoded))?;
         match rows.as_slice() {
             [] => Ok(None),
             [parent] => {

@@ -18,7 +18,7 @@ use std::sync::Arc;
 /// Plans round-trip through the desktop with rendered SQL. Treat returned insights and views as display only.
 type ReturnedPlan = Box<RawValue>;
 
-fn rebuild_pair(roster: &culprit_core::Roster, a: ReturnedPlan, b: ReturnedPlan) -> Result<[Plan; 2]> {
+fn rebuild_pair(roster: &culprit_core::Roster, a: &RawValue, b: &RawValue) -> Result<[Plan; 2]> {
     plan_io::scope(roster).rebuild_returned_pair(WireShape::returned(a.get())?, WireShape::returned(b.get())?)
 }
 
@@ -147,7 +147,7 @@ pub(crate) async fn diff_plans(
     sources: Option<[Option<culprit_workspace::PlanComparisonSource>; 2]>,
 ) -> Result<PlanDiff> {
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
-        let [a, b] = rebuild_pair(ws.roster(), a, b)?;
+        let [a, b] = rebuild_pair(ws.roster(), &a, &b)?;
         let [a, b] = plan_io::open_pair(&a, &b, ws.roster())?;
         ws.diff_plans_in(
             a,
@@ -195,7 +195,7 @@ pub(crate) struct ExportDiffRequest {
 pub(crate) async fn export_diff(ws: Ws<'_>, lang: AppLang<'_>, request: ExportDiffRequest) -> Result<ExportFile> {
     let ExportDiffRequest { a, b, name_a, name_b, format, options, sources } = request;
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
-        let [a, b] = rebuild_pair(ws.roster(), a, b)?;
+        let [a, b] = rebuild_pair(ws.roster(), &a, &b)?;
         let sources = sources.as_ref().map_or([None; 2], |c| c.each_ref().map(Option::as_ref));
         ws.export_diff_from_plans((&a, &name_a), (&b, &name_b), sources, format, &options)
     })
@@ -366,7 +366,7 @@ mod admission_tests {
         malformed.push('}');
         let expected = WireShape::structure(malformed.as_bytes(), WireDepth::Saved, false).err().unwrap();
         let second = serde_json::value::RawValue::from_string(malformed).unwrap();
-        let actual = rebuild_pair(&roster, first, second).unwrap_err();
+        let actual = rebuild_pair(&roster, &first, &second).unwrap_err();
         assert_eq!(actual.code, expected.code);
         assert_eq!(actual.message, expected.message);
         assert_eq!(actual.hint, expected.hint);
@@ -403,7 +403,7 @@ mod admission_tests {
         reply["view"] = serde_json::json!({"note": "FORGED_VIEW"});
         let tampered: ReturnedPlan = serde_json::from_value(reply).unwrap();
         let pristine: ReturnedPlan = serde_json::from_value(original.clone()).unwrap();
-        let [rebuilt, _] = rebuild_pair(ws().roster(), tampered.clone(), pristine.clone()).unwrap();
+        let [rebuilt, _] = rebuild_pair(ws().roster(), &tampered, &pristine).unwrap();
         let checked = granted(ws().roster(), &rebuilt).unwrap().0;
         assert_eq!(checked["insights"], original["insights"]);
         assert_eq!(checked["view"], original["view"]);

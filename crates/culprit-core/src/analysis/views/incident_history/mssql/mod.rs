@@ -1,12 +1,15 @@
 use super::MssqlAnswer;
 mod compilation;
 mod relational_inputs;
-mod temporary_resources;
+#[cfg(test)]
+mod temporary_resources {
+    mod tests;
+}
 
 impl MssqlAnswer {
     pub(crate) fn append_history(&self, reasons: &mut Vec<String>) {
         match self {
-            MssqlAnswer::TemporaryResources(value) => reasons.extend(temporary_resources::explain(value)),
+            MssqlAnswer::TemporaryResources(value) => reasons.extend(value.incident_history_words()),
             MssqlAnswer::QueryCompilation(value) => compilation::append(value, reasons),
             MssqlAnswer::RelationalInputs(value) => relational_inputs::append(value, reasons),
             MssqlAnswer::OutputGrantRetention(_) => reasons.push(culprit_mssql::incident_history::output_retention()),

@@ -129,6 +129,40 @@ fn analyzer() -> Arc<dyn Synthesizer> {
 }
 
 #[tokio::test]
+async fn rejected_synthesis_enrollment_rolls_back_the_revision_and_its_charge_before_retry() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let (root, mut outbox) = box_at(&temp);
+    let native = complete(&mut outbox).await;
+    let parent = original(&root, &native);
+    let before = outbox.status(1, None).await.unwrap();
+    let operation = OperationGuard::new(CompletedCaptureBudget::default().timeout).unwrap();
+    journal_fault(
+        &outbox,
+        "CREATE TRIGGER reject_output BEFORE INSERT ON synthesized_outputs BEGIN SELECT RAISE(ABORT,'injected'); END",
+    )
+    .await;
+    let denied =
+        outbox.delivery().synthesize(selected(parent.clone(), vec![]), operation.handle(), (), analyzer()).await;
+    assert!(denied.is_err());
+    let after = outbox.status(1, None).await.unwrap();
+    assert_eq!(after.captures, before.captures);
+    assert_eq!(after.charged_bytes, before.charged_bytes);
+    assert_eq!((after.unfinished, after.source_debts), (0, 0));
+
+    journal_fault(&outbox, "DROP TRIGGER reject_output").await;
+    let output = outbox
+        .delivery()
+        .synthesize(selected(parent.clone(), vec![]), operation.handle(), (), analyzer())
+        .await
+        .unwrap();
+    assert_eq!(output.capture.revision.as_ref().unwrap().sequence, "2");
+    let replay =
+        outbox.delivery().synthesize(selected(parent, vec![]), operation.handle(), (), analyzer()).await.unwrap();
+    assert_eq!(replay, output);
+    assert_eq!(outbox.status(1, None).await.unwrap().captures, 2);
+}
+
+#[tokio::test]
 async fn synthesis_seals_real_canonical_output_without_native_work_and_replays_the_same_receipt_after_restart() {
     let temp = tempfile::TempDir::new().unwrap();
     let (root, mut outbox) = box_at(&temp);

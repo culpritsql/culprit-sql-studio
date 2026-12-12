@@ -1,6 +1,5 @@
 //! A database key discovers adjacent operational captures. Only their signed rows prove a common counter owner.
 use super::*;
-use crate::failure::journal_failure;
 use culprit_model::locate_error;
 
 pub(super) fn pin_and_retain(
@@ -28,14 +27,11 @@ pub(super) fn pin_and_retain(
         .filter(|(_, hint)| hint.capture != *parent)
         .map(|(index, hint)| (index, &hint.source));
     for index in counter_history_predecessors(source, headers)? {
-        tx.execute(
-            "INSERT OR IGNORE INTO diagnostic_pins VALUES(?1,?2)",
-            rusqlite::params![
-                format!("input:{}", parent.capture.observation_id),
-                candidates[index].capture.capture.observation_id
-            ],
-        )
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        capture_journal::pin(
+            tx,
+            &format!("input:{}", parent.capture.observation_id),
+            &candidates[index].capture.capture.observation_id,
+        )?;
     }
     heads::retain(tx, parent, source, &scope, &scope, from, until)?;
     journal::enforce_metadata_bound(tx)

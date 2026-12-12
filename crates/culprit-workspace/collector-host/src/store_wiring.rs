@@ -9,7 +9,7 @@ use crate::{
         qualification_types::QualificationLeases,
         repository::Capture,
     },
-    qualifications, synthesis,
+    synthesis,
 };
 use culprit_core::telemetry::{
     BuiltinCaptureFiles, CollectionRequest, CollectionSelection, OutboxLimits, OutboxProblem, OutboxStatus,
@@ -20,15 +20,15 @@ use std::{path::Path, sync::Arc};
 
 const SCHEMAS: &[&str] = &[
     diagnostics::store::journal::SCHEMA,
-    qualifications::journal::SCHEMA,
-    synthesis::store::output::SCHEMA,
+    crate::outbox::records::qualifications::SCHEMA,
+    crate::outbox::records::outputs::SCHEMA,
     synthesis::store::automatic::SCHEMA,
 ];
 
 fn extension_metadata_bytes(conn: &Connection) -> Result<u64> {
     let synthesis_bytes = synthesis::store::charged_bytes(conn)?;
     diagnostics::store::journal::charged_bytes(conn)?
-        .checked_add(qualifications::journal::charged_bytes(conn)?)
+        .checked_add(crate::outbox::records::qualifications::charged_bytes(conn)?)
         .and_then(|bytes| bytes.checked_add(synthesis_bytes))
         .ok_or_else(|| locate_error!(OutboxProblem::Capacity.error()))
 }
@@ -79,7 +79,7 @@ impl OutboxExtensions for CollectorExtensions {
         charge: u64,
         limits: &OutboxLimits,
     ) -> Result<()> {
-        synthesis::store::automatic::reserve_allowance(tx, request, count, used, charge, limits)
+        synthesis::store::automatic::reserve_allowance(tx, request.collection(), count, used, charge, limits)
     }
 
     fn verify_reservation_prerequisites(
@@ -112,10 +112,9 @@ impl OutboxExtensions for CollectorExtensions {
         tx: &Transaction<'_>,
         capture: &Capture,
         validated: &ValidatedCapture,
-        total_metadata_bytes: MetadataBytesFn,
     ) -> Result<()> {
         synthesis::store::pin_diagnostic_history_for_commit(tx, capture, validated)?;
-        diagnostics::store::journal::prepare_commit(tx, capture, validated, total_metadata_bytes)?;
+        diagnostics::store::journal::prepare_commit(tx, capture, validated)?;
         synthesis::store::output::complete_output(tx, validated)?;
         synthesis::store::automatic::committed(tx, capture, validated)?;
         Ok(())
@@ -123,7 +122,7 @@ impl OutboxExtensions for CollectorExtensions {
 
     fn on_capture_archived(&self, tx: &Transaction<'_>, capture: &Capture) -> Result<()> {
         diagnostics::store::retirement::archived_capture(tx, capture)?;
-        synthesis::store::automatic::archived(tx, &capture.identity.observation_id)?;
+        synthesis::store::archived(tx, &capture.identity.observation_id)?;
         Ok(())
     }
 
@@ -132,7 +131,7 @@ impl OutboxExtensions for CollectorExtensions {
     }
 
     fn on_before_remove(&self, tx: &Transaction<'_>, observation_id: &str) -> Result<()> {
-        synthesis::store::automatic::before_remove(tx, observation_id)
+        synthesis::store::before_remove(tx, observation_id)
     }
 
     fn on_after_remove(&self, tx: &Transaction<'_>) -> Result<()> {

@@ -1221,10 +1221,18 @@ fn redact_deadlock_body(
 /// and `fixes[].title/detail`, or withholding unrecorded prose whole), and every `DeadlockFix.sql`,
 /// and is idempotent across repeated invocations.
 pub fn redact_for(profile: &crate::Profile, deadlock: &mut Deadlock) {
-    let dialect = profile.dialect();
-    let grammar = profile.grammar();
-    let keep_parts = deadlock_ident_keep_parts(profile.plan.plan_ident_keep_parts);
-    redact_deadlock_body(grammar, keep_parts, Some(profile.plan), deadlock);
+    redact_with_policy(profile.plan, profile.grammar(), deadlock);
+}
+
+/// Standalone codecs have a plan policy without a connection or authentication profile.
+pub fn redact_for_policy(policy: &crate::PlanPolicy, deadlock: &mut Deadlock) {
+    redact_with_policy(policy.plan, policy.grammar(), deadlock);
+}
+
+fn redact_with_policy(plan: &crate::PlanProfile, grammar: &crate::GrammarProfile, deadlock: &mut Deadlock) {
+    let dialect = plan.dialect;
+    let keep_parts = deadlock_ident_keep_parts(plan.plan_ident_keep_parts);
+    redact_deadlock_body(grammar, keep_parts, Some(plan), deadlock);
     for fix in &mut deadlock.fixes {
         fix.sql = fix.sql.as_ref().map(|sql| {
             sql.redact(crate::AdviceDisclosure::Redacted, dialect, grammar)

@@ -30,7 +30,7 @@ async fn native_group_original_attaches_only_after_scan_settlement_and_replays_w
     for case in GaleraCase::ALL {
         let (source, rows) = galera_evidence(case);
         let captured = Captured::from_source("shop", source.clone(), rows).await;
-        let (_home, workspace, state) = workspace(mysql_snapshots(), SourceShutdown::Quiescent);
+        let (_home, workspace, state) = captured.workspace(mysql_snapshots(), SourceShutdown::Quiescent);
         let result = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
             workspace
                 .scan_populations_with_completed_capture(
@@ -81,22 +81,10 @@ async fn independently_scoped_groups_and_members_coexist_without_borrowing_curre
     member.native.id = "other-original-observer".into();
     *epoch = Some("other-original-process".into());
     next.target = CollectionTarget::Shared(member.clone());
-    let second = Captured::from_source("shop", next.clone(), rows).await;
-    let (_home, workspace, state) = workspace(batch, SourceShutdown::Quiescent);
-    let original = analyze(&second).await;
-    let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
-        workspace
-            .scan_with_captured_evidence(
-                "shop",
-                &options(),
-                None,
-                culprit_workspace::CapturedEvidenceInput::Galera(original),
-                operation,
-            )
-            .await
-    })
-    .await
-    .unwrap();
+    let second = first.next(next.clone(), rows).await;
+    let (_home, workspace, state) = second.workspace(batch, SourceShutdown::Quiescent);
+    let original = second.read(ScanAttachment::GALERA).await;
+    let report = attach(&workspace, "shop", ScanAttachment::GALERA, original).await.unwrap();
     let reports = report.galera.as_deref().unwrap();
     assert_eq!(reports.len(), 2);
     assert_eq!(reports[0].original.as_ref().unwrap().context.partition, source.partition);
@@ -110,7 +98,7 @@ async fn wrong_saved_connection_cancelled_original_or_unconfirmed_scan_never_pub
     for cause in ["connection", "cancelled", "unconfirmed"] {
         let (source, rows) = galera_evidence(GaleraCase::Queued);
         let captured = Captured::from_source("shop", source, rows).await;
-        let (_home, workspace, state) = workspace(
+        let (_home, workspace, state) = captured.workspace(
             mysql_snapshots(),
             if cause == "unconfirmed" { SourceShutdown::Unconfirmed } else { SourceShutdown::Quiescent },
         );
@@ -134,19 +122,12 @@ async fn wrong_saved_connection_cancelled_original_or_unconfirmed_scan_never_pub
             })
             .await
         } else {
-            let original = analyze(&captured).await;
-            crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
-                workspace
-                    .scan_with_captured_evidence(
-                        if cause == "connection" { "foreign" } else { "shop" },
-                        &options(),
-                        None,
-                        culprit_workspace::CapturedEvidenceInput::Galera(original),
-                        operation,
-                    )
-                    .await
-            })
-            .await
+            workspace
+                .add_connection_in(crate::observed::fixture_reader("foreign", &captured.source().target.engine()))
+                .unwrap();
+            let original = captured.read(ScanAttachment::GALERA).await;
+            attach(&workspace, if cause == "connection" { "foreign" } else { "shop" }, ScanAttachment::GALERA, original)
+                .await
         };
         assert!(result.is_err(), "{cause}");
         assert_eq!(state.factories.load(Ordering::SeqCst), usize::from(cause == "unconfirmed"));
@@ -158,21 +139,9 @@ async fn wrong_saved_connection_cancelled_original_or_unconfirmed_scan_never_pub
 async fn sharing_reanalysis_keeps_each_unavailable_original_status_without_native_owner_or_measurements() {
     let (source, rows) = galera_evidence(GaleraCase::Queued);
     let captured = Captured::from_source("shop", source, rows).await;
-    let (_home, workspace, _) = workspace(mysql_snapshots(), SourceShutdown::Quiescent);
-    let original = analyze(&captured).await;
-    let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
-        workspace
-            .scan_with_captured_evidence(
-                "shop",
-                &options(),
-                None,
-                culprit_workspace::CapturedEvidenceInput::Galera(original),
-                operation,
-            )
-            .await
-    })
-    .await
-    .unwrap();
+    let (_home, workspace, _) = captured.workspace(mysql_snapshots(), SourceShutdown::Quiescent);
+    let original = captured.read(ScanAttachment::GALERA).await;
+    let report = attach(&workspace, "shop", ScanAttachment::GALERA, original).await.unwrap();
     let roster = workspace.roster();
     let owner = roster.require(&culprit_core::engine_ids::MYSQL).unwrap();
     let shared = culprit_core::redact::redact_snapshot_in(

@@ -1,5 +1,8 @@
 use super::*;
-use culprit_model::{MeasurementScope, NativeIdentity, ResetMarker};
+use culprit_model::{
+    MeasurementScope, NativeIdentity, ObservationBounds, ResetMarker, SharedResourceKind, SourceState,
+};
+use culprit_protocol::{NativeReadContext, SourcePartition};
 use std::collections::BTreeSet;
 
 pub use crate::publication_references::DATABASE_PERFORMANCE_COUNTER_PROFILE;
@@ -21,6 +24,75 @@ pub fn database_performance_candidate(sample: &NativeCounterSet) -> bool {
 
 pub fn validate_database_performance_identity(identity: &NativeIdentity) -> bool {
     crate::publication_references::database_identity_is_valid(identity, culprit_model::time::valid_local_time)
+}
+
+/// A selected database point retains both the recovery identity and the independent source outcome.
+/// A valid unavailable point can describe the original read, but cannot supply a counter sample.
+pub struct DatabaseCounterRead<'a> {
+    context: NativeReadContext,
+    native: &'a NativeIdentity,
+    coverage: &'a StateSourceCoverage,
+}
+
+impl<'a> DatabaseCounterRead<'a> {
+    pub fn population(sources: &'a [StateSourceCoverage]) -> Option<&'a StateSourceCoverage> {
+        let [coverage] = sources else { return None };
+        (PROFILE.source_is_valid(coverage) && coverage.records <= 1 && coverage.state != SourceState::Empty)
+            .then_some(coverage)
+    }
+
+    pub fn bind(
+        context: NativeReadContext,
+        native: &'a NativeIdentity,
+        sources: &'a [StateSourceCoverage],
+    ) -> Result<Self> {
+        let coverage = Self::population(sources).ok_or_else(|| culprit_model::locate_error!(invalid()))?;
+        if context.target.engine() != crate::ID
+            || !context.has_qualified_local_owner()
+            || context.database_writable != Some(true)
+            || !matches!(&context.partition, SourcePartition::InstanceLocal {member: Some(member), epoch: Some(epoch)}
+                if member.kind == SharedResourceKind::Instance && native.key().ok().as_ref() == Some(epoch))
+            || !validate_database_performance_identity(native)
+            || context
+                .target
+                .database()
+                .is_none_or(|database| !database_performance_name_is_admissible(&database.database))
+            || PROFILE.database_field_ids.is_empty()
+        {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        Ok(Self { context, native, coverage })
+    }
+
+    pub fn context(&self) -> &NativeReadContext {
+        &self.context
+    }
+
+    pub fn into_context(self) -> NativeReadContext {
+        self.context
+    }
+
+    pub fn native(&self) -> &NativeIdentity {
+        self.native
+    }
+
+    pub fn coverage(&self) -> &StateSourceCoverage {
+        self.coverage
+    }
+
+    pub fn accepts(&self, sample: &NativeCounterSet) -> bool {
+        self.coverage.records == 1
+            && PROFILE.validate(sample).is_ok()
+            && sample.identity == *self.native
+            && (!self.coverage.complete_scope || sample.counters.len() == PROFILE.database_field_ids.len())
+            && self.context.target.database().is_some_and(|database| {
+                sample.properties.get(DATABASE_PERFORMANCE_NAME_PROPERTY) == Some(&database.database)
+            })
+            && PROFILE.observed_at(sample).ok().flatten().is_some_and(|at| {
+                ObservationBounds::new(&self.context.observed_from, &self.context.observed_until)
+                    .is_some_and(|bounds| bounds.contains(at))
+            })
+    }
 }
 
 pub(super) fn validate_database_performance_sample(

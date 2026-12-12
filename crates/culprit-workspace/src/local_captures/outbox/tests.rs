@@ -336,6 +336,7 @@ async fn scoped_capture_refuses_replaced_edited_and_unbound_routes_before_projec
         .analyze(LocalCaptureByIdRequest {
             connection,
             connection_id: route.id,
+            generation: None,
             observation_id: &fixture.manifest.capture.observation_id,
             operation: operation.handle(),
             analysis: LocalCaptureAnalysisKind::SourceOverhead,
@@ -635,6 +636,7 @@ async fn outbox_capture_reader_enforces_roster_and_route_engine_equality_across_
             .analyze(LocalCaptureByIdRequest {
                 connection: "local-evidence",
                 connection_id: "local-evidence",
+                generation: None,
                 observation_id: id,
                 analysis: kind,
                 operation: guard.handle(),

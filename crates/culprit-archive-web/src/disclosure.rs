@@ -3,7 +3,13 @@
 use culprit_core::{EngineId, EngineRefusal, Error, Plan, Result, Roster, WarehouseDefinitionArtifact, t};
 use culprit_model::disclosure::{SqlDisclosure, publish_plan};
 use culprit_model::plan::WireShape;
+use culprit_plans::export::{
+    html::page,
+    markdown::{change_word, footer, redaction_note, text},
+    svg::escape,
+};
 use culprit_plans::{CompareCatalogs, PlanDiff, compare_in, export_plan_in};
+use std::fmt::Write as _;
 
 use crate::{ExportDiffBody, ExportFormat, ExportOptions, ExportPlanBody, decode_plan_pair, exported_at, plan_scope};
 
@@ -81,49 +87,80 @@ pub(crate) fn export_plan(request: ExportPlanBody, roster: &Roster) -> Result<cr
 }
 
 pub(crate) fn export_diff(request: ExportDiffBody, roster: &Roster) -> Result<crate::ExportFile> {
-    use culprit_plans::export::markdown::{change_word, footer, redaction_note, text};
-    use std::fmt::Write as _;
-
     let scope = plan_scope(roster);
     let [before_plan, after_plan] = decode_plan_pair(&scope, &request.a, &request.b)?;
     let [a, b] = scope.open_pair(&before_plan, &after_plan)?;
-    if request.format == ExportFormat::Native {
-        return Err(Error::invalid(t!("engine.share.no_native")).with_hint(t!("engine.share.no_native_hint")));
-    }
+    type Render = fn(&ComparisonSummary, &str) -> String;
+    let (name, render): (&str, Render) = match request.format {
+        ExportFormat::Html => ("plan-comparison.html", ComparisonSummary::html),
+        ExportFormat::Markdown => ("plan-comparison.md", ComparisonSummary::markdown),
+        ExportFormat::Native => {
+            return Err(Error::invalid(t!("engine.share.no_native")).with_hint(t!("engine.share.no_native_hint")));
+        }
+    };
     let a_policy = SqlDisclosure::redacted(a.policy());
     let b_policy = SqlDisclosure::redacted(b.policy());
     let before = a_policy.opaque(&request.name_a);
     let after = b_policy.opaque(&request.name_b);
     let diff = compare_in((&before_plan, before), (&after_plan, after), CompareCatalogs::default(), scope)?;
     let diff = diff_for_publication(diff, a_policy);
-    let title = t!("engine.export.plan_comparison", a = before, b = after);
-    let mut document = format!("## {}\n\n", text(&title));
-    redaction_note(&mut document, &ExportOptions::default());
-    for headline in &diff.headlines {
-        let _ = writeln!(document, "- {}", text(headline));
-    }
-    if !diff.changes.is_empty() {
-        let _ = writeln!(document, "\n### {}\n", t!("engine.export.what_changed"));
-        for change in &diff.changes {
-            let _ = writeln!(document, "- {} · {}", change_word(change.kind), text(&change.title));
-        }
-    }
-    for note in projected_options(request.options, a_policy).notes {
-        let _ = writeln!(document, "- {}", text(&note.title));
-    }
-    footer(&mut document, None, &exported_at());
-    let (name, contents) = match request.format {
-        ExportFormat::Html => (
-            "plan-comparison.html".into(),
-            format!(
-                "<!doctype html><meta charset=\"utf-8\"><title>{}</title><pre>{}</pre>",
-                culprit_plans::export::svg::escape(&title),
-                culprit_plans::export::svg::escape(&document),
-            ),
-        ),
-        _ => ("plan-comparison.md".into(), document),
+    let summary = ComparisonSummary {
+        title: t!("engine.export.plan_comparison", a = before, b = after),
+        headlines: diff.headlines,
+        changes: diff
+            .changes
+            .into_iter()
+            .map(|change| format!("{} · {}", change_word(change.kind), change.title))
+            .collect(),
+        notes: request.options.notes.iter().map(|note| a_policy.opaque(&note.title).to_owned()).collect(),
     };
-    Ok(crate::ExportFile { name, contents, format: request.format })
+    Ok(crate::ExportFile { name: name.into(), contents: render(&summary, &exported_at()), format: request.format })
+}
+
+/// Archive exports display only published text. Rendering never needs the two source plans.
+struct ComparisonSummary {
+    title: String,
+    headlines: Vec<String>,
+    changes: Vec<String>,
+    notes: Vec<String>,
+}
+
+impl ComparisonSummary {
+    fn markdown(&self, now: &str) -> String {
+        let mut document = format!("## {}\n\n", text(&self.title));
+        redaction_note(&mut document, &ExportOptions::default());
+        for headline in &self.headlines {
+            let _ = writeln!(document, "- {}", text(headline));
+        }
+        if !self.changes.is_empty() {
+            let _ = writeln!(document, "\n### {}\n", t!("engine.export.what_changed"));
+        }
+        for item in self.changes.iter().chain(&self.notes) {
+            let _ = writeln!(document, "- {}", text(item));
+        }
+        footer(&mut document, None, now);
+        document
+    }
+
+    fn html(&self, now: &str) -> String {
+        let mut body = format!("<h1>{}</h1>", escape(&self.title));
+        for headline in &self.headlines {
+            let _ = write!(body, "<p>{}</p>", escape(headline));
+        }
+        for (heading, items) in
+            [(t!("engine.export.what_changed"), &self.changes), (t!("engine.export.insights"), &self.notes)]
+        {
+            if items.is_empty() {
+                continue;
+            }
+            let _ = write!(body, "<h2>{}</h2><ul>", escape(&heading));
+            for item in items {
+                let _ = write!(body, "<li>{}</li>", escape(item));
+            }
+            body.push_str("</ul>");
+        }
+        page(&self.title, &[], &body, &ExportOptions::default(), now)
+    }
 }
 
 pub(crate) fn schema(schema: &mut culprit_core::WindowSchemaCatalog) {

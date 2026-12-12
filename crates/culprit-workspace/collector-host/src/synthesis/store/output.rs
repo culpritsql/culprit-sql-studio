@@ -1,24 +1,22 @@
 //! A diagnosis uses the same local capture, canonical files and Ready transaction as every other delivered range.
-use crate::failure::journal_failure;
-use crate::outbox::{Files, artifacts::ValidatedCapture, problem, repository as capture_journal, storage};
+use crate::outbox::records::outputs;
+use crate::outbox::{Files, artifacts::ValidatedCapture, problem, repository as capture_journal};
 use crate::synthesis::SynthesisInput;
 use culprit_core::telemetry::*;
 use culprit_model::ComponentVersion;
 use culprit_model::Result;
 use culprit_model::locate_error;
 use culprit_model::plan::{JsonSizeError, json_size};
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::Transaction;
 
 const OUTPUT_PAGE_BYTES: u32 = 512 * 1024;
 const OUTPUT_BYTES: u32 = MAX_DERIVED_OUTPUT_BYTES as u32;
 
-struct StoredOutput {
-    observation_id: String,
-    output_digest: String,
-    receipt: Option<String>,
-}
-
 impl Files {
+    pub(super) fn synthesis_output_started(&self, primary: &str) -> Result<bool> {
+        self.journal.with_conn(|conn| outputs::started(conn, primary))
+    }
+
     pub(crate) fn commit_synthesized_output(
         &mut self,
         input: &SynthesisInput,
@@ -39,18 +37,8 @@ impl Files {
         }
         let analysis_id = diagnosis.description.analysis_id.clone();
         let output_digest = content_digest(&diagnosis)?;
-        let stored = self.journal.with_conn(|conn| {
-            conn.query_row(
-                "SELECT observation_id,output_digest,result_json FROM synthesized_outputs WHERE analysis_id=?1",
-                [&analysis_id],
-                |row| {
-                    Ok(StoredOutput { observation_id: row.get(0)?, output_digest: row.get(1)?, receipt: row.get(2)? })
-                },
-            )
-            .optional()
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
-        })?;
-        if let Some(stored) = stored {
+        let stored = self.journal.with_conn(|conn| outputs::lookup(conn, &analysis_id))?;
+        let retry = if let Some(stored) = stored {
             if stored.output_digest != output_digest {
                 return Err(locate_error!(DeliveryProblem::Conflict.error()));
             }
@@ -65,12 +53,10 @@ impl Files {
             if matches!(capture.state, OutboxCaptureState::Ready | OutboxCaptureState::Capturing) {
                 return Err(locate_error!(problem(OutboxProblem::RecoveryRequired)));
             }
-            self.journal.with_conn(|conn| {
-                conn.execute("DELETE FROM synthesized_outputs WHERE analysis_id=?1", [&analysis_id])
-                    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-                Ok(())
-            })?;
-        }
+            Some(stored.observation_id)
+        } else {
+            None
+        };
         let request = CollectionRequest {
             subject: match &input.primary().source().target {
                 CollectionTarget::Database(_) => CollectionSubject::Database,
@@ -93,16 +79,12 @@ impl Files {
         let binding = self.inherited_binding(
             diagnosis.description.inputs.iter().map(|original| original.capture.capture.observation_id.clone()),
         )?;
-        let reservation = self.reserve_local_bound(input.primary().connection(), &request, binding.as_ref())?;
+        let primary_id = &input.primary().original().capture.observation_id;
+        let reservation =
+            self.reserve_local_bound(input.primary().connection(), &request, binding.as_ref(), |tx, identity| {
+                outputs::enroll(tx, retry, identity, &analysis_id, primary_id, &output_digest)
+            })?;
         let identity = reservation.entry.identity.clone();
-        self.journal.with_conn(|conn| {
-            conn.execute(
-                "INSERT INTO synthesized_outputs(analysis_id,primary_observation_id,observation_id,output_digest,result_json) VALUES(?1,?2,?3,?4,NULL)",
-                params![analysis_id, input.primary().original().capture.observation_id, identity.observation_id, output_digest],
-            )
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-            Ok(())
-        })?;
         let mut files = crate::record_verification::create_bound(
             self.capture_admission.clone(),
             &reservation.directory,
@@ -136,12 +118,7 @@ impl Files {
             return Err(locate_error!(integrity()));
         }
         self.finish(reservation)?;
-        let encoded: String = self.journal.with_conn(|conn| {
-            conn.query_row("SELECT result_json FROM synthesized_outputs WHERE analysis_id=?1", [&analysis_id], |row| {
-                row.get(0)
-            })
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
-        })?;
+        let encoded = self.journal.with_conn(|conn| outputs::receipt(conn, &analysis_id))?;
         capture_journal::decode(&encoded)
     }
 }
@@ -204,20 +181,14 @@ pub(crate) fn complete_output(tx: &Transaction<'_>, validated: &ValidatedCapture
         manifest_sha256: validated.manifest_sha.clone(),
         source_scope_id: source.captured_range()?.scope_id,
     };
-    let updated = tx.execute(
-        "UPDATE synthesized_outputs SET result_json=?1 WHERE analysis_id=?2 AND observation_id=?3 AND result_json IS NULL",
-        params![capture_journal::encode(&receipt)?, description.analysis_id, receipt.capture.observation_id],
-    ).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    if updated != 1 {
-        return Err(locate_error!(integrity()));
-    }
+    outputs::complete(tx, &description.analysis_id, &receipt)?;
     // Existing archive-owned derived pins keep referenced originals until this diagnosis is archived.
     for input in &description.inputs {
-        tx.execute(
-            "INSERT OR IGNORE INTO diagnostic_pins(owner,observation_id) VALUES(?1,?2)",
-            params![format!("derived:{}", receipt.capture.observation_id), input.capture.capture.observation_id],
-        )
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        capture_journal::pin(
+            tx,
+            &format!("derived:{}", receipt.capture.observation_id),
+            &input.capture.capture.observation_id,
+        )?;
     }
     Ok(())
 }
@@ -225,15 +196,3 @@ pub(crate) fn complete_output(tx: &Transaction<'_>, validated: &ValidatedCapture
 fn integrity() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
-
-pub(crate) fn charged_bytes(conn: &rusqlite::Connection) -> Result<u64> {
-    let bytes: i64 = conn.query_row(
-        "SELECT coalesce(sum(length(CAST(analysis_id AS BLOB))+length(CAST(primary_observation_id AS BLOB))+length(CAST(observation_id AS BLOB))+length(CAST(output_digest AS BLOB))+length(CAST(coalesce(result_json,'') AS BLOB))+128),0) FROM synthesized_outputs",
-        [], |row| row.get(0),
-    ).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    capture_journal::bytes_from_sql(bytes)
-}
-
-pub(crate) const SCHEMA: &str = "
-CREATE TABLE synthesized_outputs(analysis_id TEXT PRIMARY KEY,primary_observation_id TEXT NOT NULL,observation_id TEXT NOT NULL UNIQUE,output_digest TEXT NOT NULL,result_json TEXT);
-";

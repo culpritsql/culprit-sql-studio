@@ -1196,18 +1196,37 @@ class PlanManifestBoundaryTests(unittest.TestCase):
             self.assertIn('"crates/engines/**/portable/**"', push_paths, workflow)
             self.assertNotIn('"crates/culprit-core/**"', push_paths)
 
-    def test_narrow_plan_surface_never_opens_wide_engine_profiles(self):
+    def copy_browser_entry_points(self):
         paths = (BOUNDARIES.ROSTER_PATH / "src/plan_entries.rs", BOUNDARIES.ROSTER_PATH / "src/plan_edit.rs",
                  BOUNDARIES.ROSTER_PATH / "src/plan_lift.rs", Path("crates/culprit-wasm/src/lib.rs"))
         for path in paths:
-            dest = self.root / path
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_text((BOUNDARIES.ROOT / path).read_text())
+            target = self.root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text((BOUNDARIES.ROOT / path).read_text())
+
+    def test_narrow_plan_surface_never_opens_wide_engine_profiles(self):
+        self.copy_browser_entry_points()
         BOUNDARIES.verify_narrow_browser_plan_surface(self.root)
-        generated = self.root / paths[0]
+        generated = self.root / BOUNDARIES.ROSTER_PATH / "src/plan_entries.rs"
         generated.write_text(generated.read_text().replace("&owner_mssql::PLAN_POLICY", "&owner_mssql::PROFILE"))
         with self.assertRaisesRegex(RuntimeError, r"plan_entries.rs: narrow browser plan surface references PROFILE"):
             BOUNDARIES.verify_narrow_browser_plan_surface(self.root)
+
+    def test_plan_and_dialect_helpers_cannot_reintroduce_connection_profiles(self):
+        self.copy_browser_entry_points()
+        for path in ("crates/engines/mssql/portable/src/plan/parser/inputs.rs",
+                     "crates/engines/mysql/portable/src/dialect.rs",
+                     "crates/culprit-plans/src/redact.rs"):
+            with self.subTest(path=path):
+                helper = self.root / path
+                helper.parent.mkdir(parents=True, exist_ok=True)
+                helper.write_text('use crate::PROFILE as all_policy;')
+                with self.assertRaisesRegex(RuntimeError, r"narrow browser plan surface references PROFILE"):
+                    BOUNDARIES.verify_narrow_browser_plan_surface(self.root)
+                helper.write_text('#[cfg(feature = "native-profile")]\nfn host() { let _ = &crate::PROFILE; }\n'
+                                  'fn quote() { use AdviceIdentifierQuote::Engine; }\n'
+                                  '#[cfg(test)]\nmod tests { use crate::PROFILE; }\n')
+                BOUNDARIES.verify_narrow_browser_plan_surface(self.root)
 
     def test_resolved_graph_forbids_core_via_transitive_edges(self):
         for package, allowed in BOUNDARIES.PORTABLE_OWNERS.items():
@@ -1317,6 +1336,15 @@ class WasmDistributionBoundaryTests(unittest.TestCase):
         with patch.object(BOUNDARIES, "verify_wasm_catalog") as catalog, redirect_stdout(StringIO()):
             BOUNDARIES.verify_wasm_artifacts(self.root)
         catalog.assert_called_once_with(self.root, b"\x00asm\x01\x00\x00\x00")
+
+    def test_verified_wasm_cannot_link_native_connection_profile_data(self):
+        name = "native/culprit_wasm_bg.wasm"
+        binary = self.output / name
+        binary.write_bytes(binary.read_bytes() + b"trustServerCertificateCA")
+        self.report["artifacts"][name] = {"bytes": binary.stat().st_size, "sha256": self.digest(binary)}
+        self.save_report()
+        with self.assertRaisesRegex(RuntimeError, "native connection profile data"):
+            BOUNDARIES.verify_wasm_artifacts(self.root)
 
     def test_verified_wasm_bytes_cannot_exceed_budget(self):
         binary = self.output / "native/culprit_wasm_bg.wasm"
@@ -1569,6 +1597,54 @@ class ArchitectureCeilingTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(RuntimeError, r"missing tracked production module\(s\) for cycle check: synthesis"):
             BOUNDARIES.collector_host_module_edges(self.root, BOUNDARIES.RustSources(self.root, strict=True))
+
+    def test_collector_host_capture_tables_are_owned_by_the_repository(self):
+        base = "crates/culprit-workspace/collector-host"
+        self.write(f"{base}/Cargo.toml", '[package]\nname = "culprit-collector-host"\n')
+        self.write(f"{base}/src/lib.rs", 'mod outbox; mod diagnostics; #[path = "../external.rs"] mod outside;')
+        self.write(f"{base}/src/outbox.rs", "pub mod repository;")
+        self.write(f"{base}/src/outbox/repository.rs", 'mod retention; const OWNED: &str = "SELECT * FROM captures";')
+        self.write(f"{base}/src/outbox/repository/retention.rs", 'const OWNED: &str = "DELETE FROM diagnostic_pins";')
+        outside = self.write(f"{base}/external.rs", "")
+        diagnostics = self.write(f"{base}/src/diagnostics.rs", r'''
+            // "DELETE FROM captures"
+            #[doc = "SELECT id FROM metadata"]
+            const INPUT: &str = "SELECT * FROM diagnostic_inputs";
+            const OTHER: &str = "SELECT * FROM captures_archive JOIN metadata_cache ON 1";
+            const COMMENT: &str = "Information comes from metadata.";
+            const VALUE: &str = "SELECT 'from captures' FROM diagnostic_inputs";
+            #[cfg(test)]
+            mod faults { const FAIL: &str = "UPDATE captures SET state='broken'"; }
+        ''')
+        BOUNDARIES.verify_ceilings(self.root)
+        diagnostics.write_text(r'''
+            mod nested {
+                const JOB: &str = r#"SELECT j.* FROM synthesis_jobs j
+                    LEFT JOIN /* original */ main."CAPTURES" c ON j.primary_id=c.observation_id"#;
+                const GC: &str = "UPDATE OR ABORT [metadata] SET sequence=?1";
+                const PIN: &str = "INSERT OR IGNORE INTO \"diagnostic_pins\" VALUES(?1,?2)";
+                const HEAD: &str = concat!("DELETE FROM\n", "range_", "heads");
+                const RECEIPT: &str = "CREATE TABLE accidental(x TEXT REFERENCES batches(batch_id))";
+                const SCHEMA: &str = "DROP TABLE IF EXISTS capture_discard";
+            }
+        ''')
+        outside.write_text(r'''
+            #[cfg(feature = "test-support")]
+            const BAD: &str = r#"SELECT * FROM file_feed_heads"#;
+        ''')
+        sites = self.measured("culprit-collector-host", "capture table outside repository")
+        self.assertEqual(len(sites), len(BOUNDARIES.COLLECTOR_CAPTURE_TABLES))
+        for table in BOUNDARIES.COLLECTOR_CAPTURE_TABLES:
+            self.assertTrue(any(f"{table} belongs to outbox::repository" in site for site in sites), table)
+        self.assertTrue(any("external.rs:" in site for site in sites))
+        with self.assertRaisesRegex(RuntimeError, r"7 capture table outside repository \(ratchet ceiling 0\)"):
+            BOUNDARIES.verify_ceilings(self.root)
+
+    def test_collector_host_boundary_covers_the_entire_capture_schema(self):
+        path = BOUNDARIES.ROOT / "crates/culprit-workspace/collector-host/src/outbox/repository.rs"
+        schema = path.read_text().split('const CORE_SCHEMA: &str = "', 1)[1].split('";', 1)[0]
+        tables = {line.split()[2].split("(")[0] for line in schema.splitlines() if line.startswith("CREATE TABLE ")}
+        self.assertEqual(tables, BOUNDARIES.COLLECTOR_CAPTURE_TABLES)
 
     def test_raw_process_spawns_are_bounded_outside_culprit_process(self):
         owner = self.write(
@@ -5185,6 +5261,14 @@ class SemanticBoundaryTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "adds non-portable variant"):
                 BOUNDARIES.verify_semantic_boundaries(root)
             src_obs.unlink()
+
+            framing = root / "crates/culprit-protocol/src/capture.rs"
+            framing.parent.mkdir(parents=True, exist_ok=True)
+            for name in ("CollectionReadFields<R, C>", "SourceCompletionFields<Q, S, H>", "ObservationFrame"):
+                with self.subTest(name=name):
+                    framing.write_text(f"pub enum {name} {{\n    PerEngineDetails,\n}}\n")
+                    with self.assertRaisesRegex(RuntimeError, r"adds non-portable variant.*" + name.split("<")[0]):
+                        BOUNDARIES.verify_semantic_boundaries(root)
 
 
 class NativeFailureTextTests(unittest.TestCase):

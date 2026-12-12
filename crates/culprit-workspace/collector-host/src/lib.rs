@@ -4,6 +4,7 @@ pub mod capture;
 mod collection_files;
 pub mod delivery;
 pub mod diagnostics;
+pub mod file_store;
 pub mod fleet;
 pub mod outbox;
 pub mod qualifications;

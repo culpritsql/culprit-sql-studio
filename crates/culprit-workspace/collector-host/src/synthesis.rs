@@ -108,9 +108,3 @@ fn validate_capture_references(captures: &[&DiagnosticCaptureRef]) -> Result<()>
     }
     Ok(())
 }
-
-pub(crate) fn synthesis_metadata_key(value: &impl serde::Serialize) -> Result<String> {
-    serde_json::to_vec(value)
-        .map(|bytes| digest(&bytes))
-        .map_err(|_| locate_error!(DeliveryProblem::InvalidContract.error()))
-}

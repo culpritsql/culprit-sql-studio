@@ -49,7 +49,6 @@ pub mod incident_history;
 pub mod inventory_onboarding;
 mod json;
 mod local_capture_actions;
-pub use local_capture_actions::CapturedEvidenceInput;
 mod local_captures;
 #[cfg(feature = "collector")]
 pub use local_capture_actions::{LocalCaptureScan, ScanAttachment};
@@ -872,7 +871,9 @@ impl Workspace {
         let engine = self.roster.require(&stored.engine)?;
         let report_dir = self.paths.reports_dir(&stored.id);
         let saved = stored.query_log.as_deref().map(std::path::Path::new);
-        let linked = if query_log.is_none() && saved.is_none() {
+        // Auto-linking writes a new generation. A scan with a journal-bound capture must stay on the
+        // selected generation, using only an explicit or already-linked log.
+        let linked = if captured.is_none() && query_log.is_none() && saved.is_none() {
             connections.discover_query_log_on(route, engine)?
         } else {
             None
@@ -929,6 +930,7 @@ impl Workspace {
             if let Some(summary) = &acquisition {
                 collected.attach_provider_acquisition(summary.clone())?;
             }
+            #[cfg(feature = "collector")]
             if let Some(captured) = captured {
                 collected.attach_captured(captured)?;
             }

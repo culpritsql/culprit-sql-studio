@@ -45,6 +45,7 @@ pub mod interactive;
 pub mod limits;
 pub mod live_values;
 pub mod measurement;
+mod named_fields;
 pub mod native_counters;
 #[cfg(not(culprit_browser_catalog))]
 pub mod period;

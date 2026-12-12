@@ -114,17 +114,27 @@ impl Provider for ScanProvider {
         panic!("no application execution")
     }
 }
-fn workspace(fixture: &LocalCaptureFixture, calls: Arc<AtomicUsize>, pending: Option<Arc<PendingScan>>) -> Workspace {
-    workspace_with_incarnation(fixture, calls, pending, None)
+async fn snapshot_on(
+    workspace: &Workspace,
+    source: culprit_core::telemetry::CollectionDescription,
+    rows: Vec<culprit_core::telemetry::TelemetryRecord>,
+) -> LocalCaptureFixture {
+    let saved = culprit_workspace::store::Store::new(workspace.paths()).get("local-evidence").unwrap();
+    let route = culprit_collector_host::outbox::CaptureRoute { id: &saved.id, generation: &saved.generation };
+    LocalCaptureFixture::with_shutdown_on(source, rows, SourceShutdown::Quiescent, route).await
+}
+
+fn workspace(calls: Arc<AtomicUsize>, pending: Option<Arc<PendingScan>>) -> (tempfile::TempDir, Workspace) {
+    workspace_with_incarnation(calls, pending, None)
 }
 fn workspace_with_incarnation(
-    fixture: &LocalCaptureFixture,
     calls: Arc<AtomicUsize>,
     pending: Option<Arc<PendingScan>>,
     incarnation: Option<&'static str>,
-) -> Workspace {
+) -> (tempfile::TempDir, Workspace) {
+    let home = tempfile::tempdir().unwrap();
     let workspace = Workspace::create_in(
-        fixture.directory.parent().unwrap().join("workspace"),
+        home.path().join("workspace"),
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
         std::sync::Arc::new(culprit_workspace::secrets::Memory::default()),
     )
@@ -154,19 +164,16 @@ fn workspace_with_incarnation(
             ..Default::default()
         })
         .unwrap();
-    culprit_workspace::store::Store::new(workspace.paths())
-        .update("local-evidence", |row| row.id = "local-evidence".into())
-        .unwrap();
-    workspace
+    (home, workspace)
 }
 
 #[tokio::test]
 async fn actual_cli_scan_attachment_saves_original_shared_capture_for_offline_default_host_reanalysis() {
     let (source, rows) = memory_clerk_evidence(MemoryClerkCase::SharedInstance);
-    let mut fixture = LocalCaptureFixture::snapshot(source.clone(), rows).await;
-    drop(fixture.outbox.take());
     let calls = Arc::new(AtomicUsize::new(0));
-    let workspace = workspace(&fixture, calls.clone(), None);
+    let (_home, workspace) = workspace(calls.clone(), None);
+    let mut fixture = snapshot_on(&workspace, source.clone(), rows).await;
+    drop(fixture.outbox.take());
     let parsed = args(&[
         "--evidence-outbox",
         fixture.directory.to_str().unwrap(),
@@ -225,12 +232,12 @@ async fn actual_cli_scan_attachment_saves_original_shared_capture_for_offline_de
 #[tokio::test]
 async fn a_corrupt_local_capture_refuses_the_cli_action_before_the_normal_scan() {
     let (source, rows) = memory_clerk_evidence(MemoryClerkCase::SharedInstance);
-    let mut fixture = LocalCaptureFixture::snapshot(source, rows).await;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let (_home, workspace) = workspace(calls.clone(), None);
+    let mut fixture = snapshot_on(&workspace, source, rows).await;
     let file = fixture.capture_directory.join(&fixture.manifest.files[0].file);
     std::fs::write(file, b"{}\n").unwrap();
     drop(fixture.outbox.take());
-    let calls = Arc::new(AtomicUsize::new(0));
-    let workspace = workspace(&fixture, calls.clone(), None);
     let parsed = args(&[
         "--evidence-outbox",
         fixture.directory.to_str().unwrap(),
@@ -266,8 +273,8 @@ impl LocalCaptureIdReader for AwaitedReader {
 #[tokio::test]
 async fn local_cli_cancellation_awaits_the_same_reader_and_preserves_unconfirmed_failure() {
     let (source, rows) = memory_clerk_evidence(MemoryClerkCase::SharedInstance);
-    let fixture = LocalCaptureFixture::snapshot(source, rows).await;
-    let workspace = workspace(&fixture, Arc::new(AtomicUsize::new(0)), None);
+    let (_home, workspace) = workspace(Arc::new(AtomicUsize::new(0)), None);
+    let fixture = snapshot_on(&workspace, source, rows).await;
     let reader = AwaitedReader { started: Notify::new(), release: Notify::new(), settled: AtomicUsize::new(0) };
     let cancellation = CollectionCancellation::default();
     let route = workspace.capture_local_scan("local-evidence", ScanAttachment::MEMORY_CLERKS).unwrap();
@@ -317,9 +324,9 @@ async fn original(workspace: &Workspace, fixture: &LocalCaptureFixture) -> Local
 #[tokio::test]
 async fn simultaneous_local_success_and_cancellation_cannot_enter_the_scan_factory() {
     let (source, rows) = memory_clerk_evidence(MemoryClerkCase::SharedInstance);
-    let fixture = LocalCaptureFixture::snapshot(source, rows).await;
     let pending = Arc::new(PendingScan::default());
-    let workspace = workspace(&fixture, Arc::new(AtomicUsize::new(0)), Some(pending.clone()));
+    let (_home, workspace) = workspace(Arc::new(AtomicUsize::new(0)), Some(pending.clone()));
+    let fixture = snapshot_on(&workspace, source, rows).await;
     let cancellation = CollectionCancellation::default();
     let reader = CompletedReader {
         result: Mutex::new(Some(original(&workspace, &fixture).await)),
@@ -342,31 +349,22 @@ async fn simultaneous_local_success_and_cancellation_cannot_enter_the_scan_facto
 #[tokio::test]
 async fn cancellation_between_the_local_read_and_dispatch_does_not_construct_the_scan_future() {
     let (source, rows) = memory_clerk_evidence(MemoryClerkCase::SharedInstance);
-    let fixture = LocalCaptureFixture::snapshot(source, rows).await;
     let pending = Arc::new(PendingScan::default());
-    let workspace = workspace(&fixture, Arc::new(AtomicUsize::new(0)), Some(pending.clone()));
-    let captured = original(&workspace, &fixture).await.into_analysis();
-    let LocalCapturedAnalysis::Mssql(culprit_workspace::MssqlCapturedAnalysis::MemoryClerks(captured)) = captured
-    else {
-        panic!("requested clerk original");
-    };
+    let (_home, workspace) = workspace(Arc::new(AtomicUsize::new(0)), Some(pending.clone()));
+    let fixture = snapshot_on(&workspace, source, rows).await;
+    let captured = original(&workspace, &fixture).await;
+    assert!(matches!(
+        captured.analysis(),
+        LocalCapturedAnalysis::Mssql(culprit_workspace::MssqlCapturedAnalysis::MemoryClerks(_))
+    ));
+    let route = workspace.capture_local_scan("local-evidence", ScanAttachment::MEMORY_CLERKS).unwrap();
     let cancellation = CollectionCancellation::default();
     cancellation.cancel();
     let mut constructed = false;
     let options = SnapshotOptions::default();
     let error = scan_until_cancelled(&cancellation, || {
         constructed = true;
-        crate::scan_capture::tests::observe(&workspace, async |operation| {
-            workspace
-                .scan_with_captured_evidence(
-                    "local-evidence",
-                    &options,
-                    None,
-                    culprit_workspace::CapturedEvidenceInput::MemoryClerks(captured),
-                    operation,
-                )
-                .await
-        })
+        observe(&workspace, async |operation| route.attach(&options, None, captured, operation).await)
     })
     .await
     .unwrap_err();
@@ -379,9 +377,9 @@ async fn cancellation_between_the_local_read_and_dispatch_does_not_construct_the
 #[tokio::test]
 async fn an_already_ready_signal_precedes_even_an_immediately_ready_local_original() {
     let (source, rows) = memory_clerk_evidence(MemoryClerkCase::SharedInstance);
-    let fixture = LocalCaptureFixture::snapshot(source, rows).await;
     let pending = Arc::new(PendingScan::default());
-    let workspace = workspace(&fixture, Arc::new(AtomicUsize::new(0)), Some(pending.clone()));
+    let (_home, workspace) = workspace(Arc::new(AtomicUsize::new(0)), Some(pending.clone()));
+    let fixture = snapshot_on(&workspace, source, rows).await;
     let cancellation = CollectionCancellation::default();
     let reader = CompletedReader {
         result: Mutex::new(Some(original(&workspace, &fixture).await)),
@@ -404,10 +402,10 @@ async fn an_already_ready_signal_precedes_even_an_immediately_ready_local_origin
 #[tokio::test]
 async fn one_signal_owner_retires_the_same_pending_scan_and_keeps_durable_native_debt() {
     let (source, rows) = memory_clerk_evidence(MemoryClerkCase::SharedInstance);
-    let fixture = LocalCaptureFixture::snapshot(source, rows).await;
     let pending = Arc::new(PendingScan::default());
     let calls = Arc::new(AtomicUsize::new(0));
-    let workspace = workspace(&fixture, calls.clone(), Some(pending.clone()));
+    let (_home, workspace) = workspace(calls.clone(), Some(pending.clone()));
+    let fixture = snapshot_on(&workspace, source, rows).await;
     let reader = OutboxLocalCaptureReader::delivery(
         fixture.outbox.as_ref().unwrap().delivery(),
         CompletedCaptureBudget::default(),
@@ -528,9 +526,9 @@ async fn attaching_a_local_original_never_scans_a_replacement_alias() {
     }
 
     let (source, rows) = memory_clerk_evidence(MemoryClerkCase::SharedInstance);
-    let fixture = LocalCaptureFixture::snapshot(source, rows).await;
     let starts = Arc::new(AtomicUsize::new(0));
-    let workspace = workspace(&fixture, starts.clone(), None);
+    let (_home, workspace) = workspace(starts.clone(), None);
+    let fixture = snapshot_on(&workspace, source, rows).await;
     let reader = ReplaceAfterRead {
         workspace: &workspace,
         reader: OutboxLocalCaptureReader::delivery(
@@ -554,11 +552,11 @@ async fn attaching_a_local_original_never_scans_a_replacement_alias() {
 }
 
 #[tokio::test]
-async fn a_renamed_saved_id_can_still_attach_its_original() {
+async fn a_renamed_saved_id_keeps_historical_access_but_requires_a_new_capture_for_scan() {
     let (source, rows) = memory_clerk_evidence(MemoryClerkCase::SharedInstance);
-    let fixture = LocalCaptureFixture::snapshot(source, rows).await;
     let calls = Arc::new(AtomicUsize::new(0));
-    let workspace = workspace(&fixture, calls.clone(), None);
+    let (_home, workspace) = workspace(calls.clone(), None);
+    let fixture = snapshot_on(&workspace, source, rows).await;
     workspace.rename_connection("local-evidence", "renamed").unwrap();
     let mut renamed = args(&[]).unwrap();
     renamed.connection = "renamed".into();
@@ -568,29 +566,43 @@ async fn a_renamed_saved_id_can_still_attach_its_original() {
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .unwrap();
-    let report = observed_captured_scan(
+    let route = workspace.capture_local_scan("renamed", ScanAttachment::MEMORY_CLERKS).unwrap();
+    let guard = OperationGuard::new(reader.timeout()).unwrap();
+    let mut request = route.request(&fixture.manifest.capture.observation_id, guard.handle());
+    request.generation = None;
+    let historical = reader.analyze(request).await.unwrap();
+    let LocalCapturedAnalysis::Mssql(culprit_workspace::MssqlCapturedAnalysis::MemoryClerks(clerks)) =
+        historical.analysis()
+    else {
+        panic!("requested clerk original")
+    };
+    assert_eq!(clerks.original().read().origin.capture.capture, fixture.manifest.capture);
+    let options = SnapshotOptions::default();
+    let error = observe(&workspace, async |operation| route.attach(&options, None, historical, operation).await)
+        .await
+        .unwrap_err();
+    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
+
+    let result = observed_captured_scan(
         &workspace,
         &renamed,
         &reader,
         clerk_original(&fixture.manifest.capture.observation_id),
         &CollectionCancellation::default(),
     )
-    .await
-    .unwrap();
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
-    assert_eq!(
-        culprit_core::facts::mssql::memory_clerks(&report.snapshot).unwrap().origin.capture.capture,
-        fixture.manifest.capture,
-    );
+    .await;
+    assert!(result.is_err());
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert!(workspace.report_history("renamed").unwrap().is_empty());
 }
 
 #[tokio::test]
 async fn a_local_original_cannot_be_attached_under_another_saved_id() {
     let (source, rows) = memory_clerk_evidence(MemoryClerkCase::SharedInstance);
-    let fixture = LocalCaptureFixture::snapshot(source, rows).await;
     let starts = Arc::new(AtomicUsize::new(0));
     let pending = Arc::new(PendingScan::default());
-    let workspace = workspace(&fixture, starts.clone(), Some(pending.clone()));
+    let (_home, workspace) = workspace(starts.clone(), Some(pending.clone()));
+    let fixture = snapshot_on(&workspace, source, rows).await;
     workspace
         .add_connection_in(NewConnection {
             name: "other".into(),
@@ -617,10 +629,10 @@ async fn a_local_original_cannot_be_attached_under_another_saved_id() {
 #[tokio::test]
 async fn an_original_for_another_section_cannot_reach_the_same_saved_routes_scan() {
     let (source, rows) = memory_clerk_evidence(MemoryClerkCase::SharedInstance);
-    let fixture = LocalCaptureFixture::snapshot(source, rows).await;
     let starts = Arc::new(AtomicUsize::new(0));
     let pending = Arc::new(PendingScan::default());
-    let workspace = workspace(&fixture, starts.clone(), Some(pending.clone()));
+    let (_home, workspace) = workspace(starts.clone(), Some(pending.clone()));
+    let fixture = snapshot_on(&workspace, source, rows).await;
     let captured = original(&workspace, &fixture).await;
     let route = workspace.capture_local_scan("local-evidence", ScanAttachment::SOURCE_OVERHEAD).unwrap();
     assert_eq!(route.saved_id(), captured.saved_id());

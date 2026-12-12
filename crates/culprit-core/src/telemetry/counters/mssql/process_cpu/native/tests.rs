@@ -1,17 +1,16 @@
-use super::{
-    MSSQL_CPU_HISTORY_SOURCE, MSSQL_CPU_POOLS_SOURCE, MSSQL_CPU_PROFILE_SOURCE, MeasurementScope, MssqlCpuHistoryPoint,
-    MssqlCpuPoolPoint, ResetMarker, cpu_profile_header_is_valid, cpu_profile_observation_fits, source_id,
-};
+use super::{cpu_profile_header_is_valid, cpu_profile_observation_fits};
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
     CollectionDescription, CounterNature, CounterUnit, MeasurementValue, NativeCounterSample, NativeCounterSet,
     SnapshotDataset, SourceObservation, StateSnapshotDescription, digest,
 };
+use crate::{MeasurementScope, ResetMarker, source_id};
 use culprit_model::{
     NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
 };
 use culprit_mssql::resources::processor::{
-    MSSQL_CPU_HISTORY_KIND, MSSQL_CPU_HISTORY_OBJECT, MSSQL_CPU_POOL_KIND, MSSQL_CPU_POOL_OBJECT,
+    MSSQL_CPU_HISTORY_KIND, MSSQL_CPU_HISTORY_OBJECT, MSSQL_CPU_HISTORY_SOURCE, MSSQL_CPU_POOL_KIND,
+    MSSQL_CPU_POOL_OBJECT, MSSQL_CPU_POOLS_SOURCE, MSSQL_CPU_PROFILE_SOURCE, MssqlCpuHistoryPoint, MssqlCpuPoolPoint,
 };
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition, canonical_time};
 fn context() -> NativeReadContext {

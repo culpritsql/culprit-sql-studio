@@ -5,7 +5,29 @@ use super::{
     invalid, required_source, rows_for, single_source,
 };
 use crate::local_capture_analysis::MssqlSnapshotReport;
+use crate::telemetry::{ExecutionGrantObservation, TaskSpaceObservation};
 use culprit_model::locate_error;
+
+pub(in crate::retained_synthesis) fn task_allocations<'a>(
+    rows: Vec<&'a crate::Observation>,
+    database: &str,
+    bounds: &ObservationBounds,
+) -> Result<Vec<&'a TaskSpaceObservation>> {
+    rows.into_iter()
+        .map(|row| {
+            row.body
+                .task_allocation()
+                .filter(|point| point.within_bounds(bounds) && point.fits_database_capture(database))
+                .ok_or_else(|| locate_error!(invalid()))
+        })
+        .collect()
+}
+
+pub(in crate::retained_synthesis) fn execution_grants(
+    rows: Vec<&crate::Observation>,
+) -> Result<Vec<&ExecutionGrantObservation>> {
+    rows.into_iter().map(|row| row.body.execution_grant().ok_or_else(|| locate_error!(invalid()))).collect()
+}
 
 pub(super) fn task_space(read: &CapturedOperationalRead, access: EngineAccess) -> Result<LocalSnapshotReport> {
     let (coverage, rows) = single_source(read)?;
@@ -13,27 +35,7 @@ pub(super) fn task_space(read: &CapturedOperationalRead, access: EngineAccess) -
     let database = context.target.database().ok_or_else(|| locate_error!(invalid()))?;
     let bounds = ObservationBounds::new(&context.observed_from, &context.observed_until)
         .ok_or_else(|| locate_error!(invalid()))?;
-    let observations = rows
-        .iter()
-        .map(|row| {
-            let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::TaskSpace(
-                point,
-            ))) = &row.body
-            else {
-                return Err(locate_error!(invalid()));
-            };
-            if !bounds.contains(&point.observed_at)
-                || [&point.before_check, &point.after_check]
-                    .into_iter()
-                    .flatten()
-                    .any(|check| !bounds.contains(&check.observed_at))
-                || !point.fits_database_capture(&database.database)
-            {
-                return Err(locate_error!(invalid()));
-            }
-            Ok(point.as_ref())
-        })
-        .collect::<Result<Vec<_>>>()?;
+    let observations = task_allocations(rows, &database.database, &bounds)?;
     let source =
         crate::retained_synthesis::collected_resources::read_outcome(coverage, observations.len(), read.read_complete)?;
     Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::TaskSpace(Box::new(
@@ -51,18 +53,7 @@ pub(super) fn request_memory(read: &CapturedOperationalRead, access: EngineAcces
     OwnerVisitor::walk(&read.description.observation.collection(), &mut |engine| *engine == owner)
         .map_err(|_| locate_error!(invalid()))?;
     let (coverage, rows) = single_source(read)?;
-    let observations = rows
-        .iter()
-        .map(|row| {
-            let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-                crate::facts::MssqlFact::ExecutionGrant(point),
-            )) = &row.body
-            else {
-                return Err(locate_error!(invalid()));
-            };
-            Ok(point.as_ref())
-        })
-        .collect::<Result<Vec<_>>>()?;
+    let observations = execution_grants(rows)?;
     let source =
         crate::retained_synthesis::collected_resources::read_outcome(coverage, observations.len(), read.read_complete)?;
     let report = culprit_core::analysis::request_memory::explain_in(
@@ -142,11 +133,6 @@ impl MssqlCaptureAnalysis {
             MssqlCaptureAnalysis::TableFullText => Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::TableFullText(
                 Box::new(crate::retained_synthesis::collected_resources::table_full_text_from_read(read)?),
             ))),
-            MssqlCaptureAnalysis::SuspectPages => Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::SuspectPages(
-                Box::new(culprit_mssql::suspect_pages::from_retained(
-                    &crate::telemetry::retained_suspect_pages_from_captured(read)?,
-                )?),
-            ))),
             MssqlCaptureAnalysis::DatabaseProperties => {
                 required_source(read, DATABASE_PROPERTIES_SOURCE)?;
                 let native = database_properties_read(source, read.observations.clone(), read.read_complete)?;
@@ -211,7 +197,8 @@ impl MssqlCaptureAnalysis {
                     culprit_core::analysis::completed_spills::explain_read(&native)?,
                 ))))
             }
-            MssqlCaptureAnalysis::WaitCounters
+            MssqlCaptureAnalysis::SuspectPages
+            | MssqlCaptureAnalysis::WaitCounters
             | MssqlCaptureAnalysis::ManagedInstanceResources
             | MssqlCaptureAnalysis::PoolSettings
             | MssqlCaptureAnalysis::PageServerReads

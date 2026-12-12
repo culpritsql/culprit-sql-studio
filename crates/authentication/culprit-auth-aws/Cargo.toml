@@ -23,7 +23,7 @@ quick-xml = { version = "0.42.0", features = ["serialize"] }
 ureq.workspace = true
 zeroize.workspace = true
 
-[target.'cfg(unix)'.dependencies]
+[target.'cfg(unix)'.dev-dependencies]
 libc = "0.2"
 
 [dev-dependencies]

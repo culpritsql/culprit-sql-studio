@@ -393,8 +393,16 @@ started worker. The SDK authenticates the capture before creating a scan provide
 originals after native shutdown, before analysis and persistence. This explicit action does not schedule source
 collection or grant native cost approval. Cached runtime keeps its exact native database-incarnation guard;
 clerk allocations retain their independently captured shared-instance scope without borrowing the current
-scan's database, member or clocks. The collector-free host accepts opaque results from an explicitly injected
-`LocalCaptureReader`; ordinary scans do not discover captures or acquire clerk data.
+scan's database, member or clocks.
+
+With the collector feature, embedders select a `ScanAttachment` and call `Workspace::capture_local_scan`,
+give `LocalCaptureScan::request` to an `OutboxLocalCaptureReader`, and pass the opaque result to
+`LocalCaptureScan::attach`. The lookup checks the journal and manifest against the same saved connection id and
+generation. Attachment rechecks that binding, the analysis kind, the admitted engine and the current route before
+opening the provider. Receipt-based single and plural scans use the same binding alongside each exact attempt.
+Renaming or editing a row requires fresh originals for scans. A trusted local lookup by saved id alone can still
+inspect historical captures. The collector-free host accepts opaque views from an explicitly injected
+`LocalCaptureReader`. Ordinary scans do not discover captures or acquire clerk data.
 
 Selected-database performance-counter originals use that same attachment owner. The saved connection associates
 an original capture with the report; it does not prove continuity with the current scan's database or member.

@@ -54,6 +54,21 @@ def assert_template_fails(values, expected_substring):
         )
 
 
+def check_configuration_mount(manifest):
+    """The projected ConfigMap is an init-only input. The collector opens the validated copy."""
+    workload = manifest.split("kind: StatefulSet\n", 1)[1].split("\n---", 1)[0]
+    init, containers = workload.split("\n      containers:", 1)
+    collector, volumes = containers.split("\n      volumes:", 1)
+    path = "/run/culprit/collector.json"
+    assert init.index("umask 077") < init.index(f"cat /config/collector.json > {path}")
+    assert init.index(f"cat /config/collector.json > {path}") < init.index(f"validate --config {path}")
+    assert "mountPath: /config" in init and "mountPath: /run/culprit" in init
+    assert path in collector and "mountPath: /config" not in collector
+    assert 'name: validated-config' in collector and 'name: validated-config' in volumes
+    staged = collector.split("mountPath: /run/culprit", 1)[1].split("- name:", 1)[0]
+    assert "readOnly: true" in staged
+
+
 def validate_rendered_config(binary, values):
     with tempfile.TemporaryDirectory(prefix="culprit-helm-smoke-") as temp_dir:
         temp = Path(temp_dir)
@@ -64,6 +79,7 @@ def validate_rendered_config(binary, values):
             "template", "culprit-pilot", str(CHART), "--namespace", "db-monitoring",
             "--show-only", "templates/configmap.yaml", "-f", str(values_file),
         )
+        check_configuration_mount(full.stdout)
         data = extract_configmap_files(cm.stdout)
         if set(data) != {"connections.toml", "collector.json"}:
             raise AssertionError(f"Unexpected ConfigMap keys: {sorted(data)}")
@@ -73,12 +89,21 @@ def validate_rendered_config(binary, values):
         collector_cfg = json.loads(data["collector.json"])
         collector_cfg["workspace"] = str(workspace)
         collector_cfg["state"] = str(temp / "state")
-        cfg_path = temp / "collector.json"
-        cfg_path.write_text(json.dumps(collector_cfg))
-        subprocess.run(
-            [str(binary), "collect", "service", "validate", "--config", str(cfg_path)],
-            check=True, capture_output=True, text=True, timeout=30,
-        )
+        # Kubernetes exposes ConfigMap entries through links. Validate the same
+        # regular file the run container receives, even after the projection rotates.
+        generation = temp / "generation.json"
+        generation.write_text(json.dumps(collector_cfg))
+        projected = temp / "collector.json"
+        projected.symlink_to(generation)
+        command = [str(binary), "collect", "service", "validate", "--config"]
+        linked = subprocess.run([*command, str(projected)], capture_output=True, text=True, timeout=30)
+        if linked.returncode == 0:
+            raise AssertionError("The host followed a configuration link")
+        staged = temp / "validated.json"
+        staged.write_bytes(projected.read_bytes())
+        staged.chmod(0o600)
+        generation.write_text("{}")
+        subprocess.run([*command, str(staged)], check=True, capture_output=True, text=True, timeout=30)
         return full.stdout
 
 
@@ -90,6 +115,7 @@ def main():
     if not binary.is_file():
         raise FileNotFoundError(f"Culprit CLI binary not found at {binary}")
 
+    check_configuration_mount((ROOT / "deploy/collector/kubernetes.yaml").read_text())
     helm("lint", str(CHART))
 
     # Safety gates: single replica max, explicit quiescence/delivery-only, no inline secrets, required WI IDs.

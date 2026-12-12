@@ -133,7 +133,8 @@ impl Files {
         registration: Option<&crate::synthesis::SynthesisRegistration>,
         roster: Option<&culprit_model::Roster>,
     ) -> Result<DiagnosticCaptureRef> {
-        if registration.is_some_and(|identity| !identity.matches(synthesizer)) {
+        if registration.is_some_and(|identity| !identity.matches(&synthesizer.analyzer(), synthesizer.rules_version()))
+        {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
         let analyzer = synthesizer.analyzer();
@@ -142,7 +143,8 @@ impl Files {
         if diagnosis.description.rules_version != rules_version
             || synthesizer.analyzer() != analyzer
             || synthesizer.rules_version() != rules_version
-            || registration.is_some_and(|identity| !identity.matches(synthesizer))
+            || registration
+                .is_some_and(|identity| !identity.matches(&synthesizer.analyzer(), synthesizer.rules_version()))
         {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }

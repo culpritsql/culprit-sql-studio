@@ -12,8 +12,9 @@ use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{CompletedSpillState, DatabaseLocation, SourceState, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::{
-    CompletedCaptureAnalysis, CompletedCaptureScanInput, LocalCaptureAnalysisKind, LocalCaptureRequest,
-    LocalCaptureRoute, LocalCapturedAnalysis, OutboxCaptureReader,
+    CompletedCaptureAnalysis, CompletedCaptureScanInput, LocalCaptureAnalysisKind, LocalCaptureById,
+    LocalCaptureIdReader, LocalCaptureRequest, LocalCaptureRoute, LocalCapturedAnalysis, OutboxCaptureReader,
+    OutboxLocalCaptureReader, ScanAttachment,
 };
 
 mod database_performance_counters;
@@ -28,24 +29,30 @@ fn mysql_snapshots() -> PopulationSnapshots {
     snapshots_from(include_str!("../../../../fixtures/mysql-demo.json"))
 }
 
-/// Use a valid second saved row so an unknown connection cannot stand in for a provenance refusal.
-async fn assert_mssql_capture_cannot_move(workspace: &Workspace, captured: culprit_workspace::CapturedEvidenceInput) {
-    let other = "another-connection";
-    workspace.add_connection_in(crate::observed::fixture_reader(other, &engine_ids::MSSQL)).unwrap();
-    let error = crate::observed::run(workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
-        workspace.scan_with_captured_evidence(other, &options(), None, captured, operation).await
+async fn attach(
+    workspace: &Workspace,
+    name: &str,
+    attachment: ScanAttachment,
+    original: LocalCaptureById,
+) -> Result<Box<culprit_core::Report>> {
+    crate::observed::run(workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+        let route = workspace.capture_local_scan(name, attachment)?;
+        route.attach(&options(), None, original, operation).await
     })
     .await
-    .unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
-    assert!(workspace.report_history(other).unwrap().is_empty());
 }
 
-fn local_capture_fixture_route(id: &str) -> culprit_workspace::LocalCaptureRoute<'_> {
-    culprit_workspace::LocalCaptureRoute {
-        id,
-        generation: culprit_collector_host::analytical::test_support::FIXTURE_ROUTE_GENERATION,
-    }
+/// A real second row keeps a missing connection from standing in for a provenance refusal.
+async fn assert_mssql_capture_cannot_move(
+    workspace: &Workspace,
+    attachment: ScanAttachment,
+    original: LocalCaptureById,
+) {
+    let other = "another-connection";
+    workspace.add_connection_in(crate::observed::fixture_reader(other, &engine_ids::MSSQL)).unwrap();
+    let error = attach(workspace, other, attachment, original).await.unwrap_err();
+    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
+    assert!(workspace.report_history(other).unwrap().is_empty());
 }
 
 #[derive(Clone)]
@@ -87,9 +94,27 @@ impl TelemetrySource for CapturedRows {
     }
 }
 
+/// Keep the same issued connection alive when original files are removed before offline replay.
+struct Issuer {
+    home: tempfile::TempDir,
+    workspace: Workspace,
+    secrets: Arc<culprit_workspace::secrets::Memory>,
+}
+
+impl Issuer {
+    fn new(connection: &str, engine: &culprit_core::EngineId) -> Arc<Self> {
+        let home = tempfile::tempdir().unwrap();
+        let roster = Arc::new(culprit_portable_roster::builtin_roster());
+        let secrets = Arc::new(culprit_workspace::secrets::Memory::default());
+        let workspace = Workspace::create_in(home.path().join("workspace"), roster, secrets.clone()).unwrap();
+        workspace.add_connection_in(crate::observed::fixture_reader(connection, engine)).unwrap();
+        Arc::new(Self { home, workspace, secrets })
+    }
+}
+
 struct Captured {
     _home: tempfile::TempDir,
-    authority: Workspace,
+    issuer: Arc<Issuer>,
     roster: Arc<culprit_core::Roster>,
     connection: String,
     route: culprit_workspace::store::StoredConnection,
@@ -116,11 +141,23 @@ impl Captured {
         Self::from_source("shop", source, rows).await
     }
     async fn from_source(connection: &str, source: CollectionDescription, rows: Vec<TelemetryRecord>) -> Self {
+        let issuer = Issuer::new(connection, &source.target.engine());
+        Self::on(issuer, connection, source, rows).await
+    }
+
+    async fn next(&self, source: CollectionDescription, rows: Vec<TelemetryRecord>) -> Self {
+        Self::on(self.issuer.clone(), &self.connection, source, rows).await
+    }
+
+    async fn on(
+        issuer: Arc<Issuer>,
+        connection: &str,
+        source: CollectionDescription,
+        rows: Vec<TelemetryRecord>,
+    ) -> Self {
         let home = tempfile::tempdir().unwrap();
         let roster = Arc::new(culprit_portable_roster::builtin_roster());
-        let authority = Workspace::open_in(home.path(), roster.clone());
-        authority.add_connection_in(crate::observed::fixture_reader(connection, &source.target.engine())).unwrap();
-        let route = culprit_workspace::store::Store::new(authority.paths()).get(connection).unwrap();
+        let route = culprit_workspace::store::Store::new(issuer.workspace.paths()).get(connection).unwrap();
         let mut outbox = Outbox::create(roster.clone(), &home.path().join("outbox"), Default::default()).unwrap();
         let subject = match &source.target {
             CollectionTarget::ConfiguredConnection(_) => panic!("native fixture cannot represent collector control"),
@@ -179,7 +216,7 @@ impl Captured {
         let attempt = outbox.attempt_receipt(&manifest.capture, None).await.unwrap();
         Self {
             _home: home,
-            authority,
+            issuer,
             roster,
             connection: connection.into(),
             route,
@@ -191,6 +228,33 @@ impl Captured {
         }
     }
 
+    fn workspace(
+        &self,
+        snapshots: PopulationSnapshots,
+        shutdown: SourceShutdown,
+    ) -> (Arc<Issuer>, Workspace, Arc<NativeState>) {
+        let roster = Arc::new(
+            culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshots.requested.server.engine)).unwrap(),
+        );
+        let workspace = Workspace::open_in(self.issuer.home.path().join("workspace"), roster.clone())
+            .with_secrets(self.issuer.secrets.clone())
+            .unwrap();
+        let (workspace, state) = install_native_provider(workspace, roster, snapshots, shutdown);
+        (self.issuer.clone(), workspace, state)
+    }
+
+    async fn read(&self, attachment: ScanAttachment) -> LocalCaptureById {
+        let route = self.issuer.workspace.capture_local_scan(&self.connection, attachment).unwrap();
+        let reader = OutboxLocalCaptureReader::delivery(
+            self.outbox.delivery(),
+            CompletedCaptureBudget::default(),
+            self.roster.clone(),
+        )
+        .unwrap();
+        let guard = culprit_core::limits::OperationGuard::new(reader.timeout()).unwrap();
+        reader.analyze(route.request(&self.manifest.capture.observation_id, guard.handle())).await.unwrap()
+    }
+
     async fn analyze(&self, analysis: LocalCaptureAnalysisKind) -> LocalCapturedAnalysis {
         let reader = OutboxCaptureReader::delivery(
             self.outbox.delivery(),
@@ -199,7 +263,8 @@ impl Captured {
         )
         .unwrap();
         let guard = culprit_core::limits::OperationGuard::new(std::time::Duration::from_secs(5)).unwrap();
-        self.authority
+        self.issuer
+            .workspace
             .analyze_local_capture(
                 &reader,
                 LocalCaptureRequest {
@@ -268,7 +333,7 @@ fn assert_captured(report: &culprit_core::Report, original: &Captured) {
 #[tokio::test]
 async fn a_ready_original_capture_is_authenticated_before_one_normal_scan_and_survives_saved_report_replay() {
     let captured = Captured::new(false).await;
-    let (_home, workspace, state) = workspace(captured.batch(), SourceShutdown::Quiescent);
+    let (_home, workspace, state) = captured.workspace(captured.batch(), SourceShutdown::Quiescent);
     let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
         workspace
             .scan_with_completed_capture(
@@ -301,7 +366,7 @@ async fn a_ready_original_capture_is_authenticated_before_one_normal_scan_and_su
 #[tokio::test]
 async fn the_population_api_attaches_a_partial_native_population_once_without_copying_it_into_execution_groups() {
     let captured = Captured::new(true).await;
-    let (_home, workspace, state) = workspace(captured.batch(), SourceShutdown::Quiescent);
+    let (_home, workspace, state) = captured.workspace(captured.batch(), SourceShutdown::Quiescent);
     let reports = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
         workspace
             .scan_populations_with_completed_capture(
@@ -341,7 +406,7 @@ async fn a_proven_native_database_rename_and_endpoint_alias_preserve_the_origina
         snapshot.server.database = database.database.clone();
         snapshot.bind_identity(database);
     }
-    let (_home, workspace, _) = workspace(batch, SourceShutdown::Quiescent);
+    let (_home, workspace, _) = captured.workspace(batch, SourceShutdown::Quiescent);
     let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
         workspace
             .scan_with_completed_capture(
@@ -379,7 +444,7 @@ async fn unknown_or_conflicting_native_database_authority_refuses_attachment_bef
                 _ => {}
             }
         }
-        let (_home, workspace, state) = workspace(batch, SourceShutdown::Quiescent);
+        let (_home, workspace, state) = captured.workspace(batch, SourceShutdown::Quiescent);
         let selected = SnapshotOptions { workload_population: Some(NativeIdentity::new("7")), ..options() };
         let error = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
             workspace
@@ -427,7 +492,7 @@ async fn an_existing_requested_read_is_never_overwritten_even_by_the_same_authen
         .unwrap();
     let mut batch = captured.batch();
     culprit_core::facts::mssql::set_cached_runtime(&mut batch.requested, Some(Box::new(existing)));
-    let (_home, workspace, state) = workspace(batch, SourceShutdown::Quiescent);
+    let (_home, workspace, state) = captured.workspace(batch, SourceShutdown::Quiescent);
     let error = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
         workspace
             .scan_with_completed_capture(
@@ -449,7 +514,7 @@ async fn an_existing_requested_read_is_never_overwritten_even_by_the_same_authen
 async fn cancellation_tampering_and_local_byte_refusal_cannot_construct_a_scan_provider() {
     for refusal in ["cancelled", "body", "manifest", "bytes"] {
         let captured = Captured::new(false).await;
-        let (_home, workspace, state) = workspace(captured.batch(), SourceShutdown::Quiescent);
+        let (_home, workspace, state) = captured.workspace(captured.batch(), SourceShutdown::Quiescent);
         let cancellation = CollectionCancellation::default();
         if refusal == "cancelled" {
             cancellation.cancel();
@@ -503,7 +568,7 @@ async fn cancellation_tampering_and_local_byte_refusal_cannot_construct_a_scan_p
 #[tokio::test]
 async fn unconfirmed_scan_shutdown_withholds_the_attached_original_and_all_report_populations() {
     let captured = Captured::new(false).await;
-    let (_home, workspace, state) = workspace(captured.batch(), SourceShutdown::Unconfirmed);
+    let (_home, workspace, state) = captured.workspace(captured.batch(), SourceShutdown::Unconfirmed);
     let error = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
         workspace
             .scan_with_completed_capture(
@@ -526,7 +591,7 @@ async fn unconfirmed_scan_shutdown_withholds_the_attached_original_and_all_repor
 #[tokio::test]
 async fn dropping_a_native_scan_future_preserves_existing_ownership_debt_and_never_attaches_or_persists() {
     let captured = Captured::new(false).await;
-    let (_home, workspace, state) = workspace(captured.batch(), SourceShutdown::Quiescent);
+    let (_home, workspace, state) = captured.workspace(captured.batch(), SourceShutdown::Quiescent);
     state.block_snapshots.store(true, Ordering::SeqCst);
     let delivery = captured.outbox.delivery();
     let cancellation = CollectionCancellation::default();
@@ -560,7 +625,7 @@ async fn dropping_a_native_scan_future_preserves_existing_ownership_debt_and_nev
 #[tokio::test]
 async fn ordinary_scans_do_not_read_or_attach_existing_local_captures() {
     let captured = Captured::new(false).await;
-    let (_home, workspace, state) = workspace(captured.batch(), SourceShutdown::Quiescent);
+    let (_home, workspace, state) = captured.workspace(captured.batch(), SourceShutdown::Quiescent);
     std::fs::write(captured.body(), b"not an exported record\n").unwrap();
     let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
         workspace.scan("shop", &options(), operation).await
@@ -581,110 +646,39 @@ async fn captured_evidence_rejects_unadmitted_or_mismatched_engine_before_openin
         hyperscale_log_component_evidence_cases, memory_clerk_evidence, table_memory_evidence,
         tempdb_metadata_memory_evidence,
     };
-    use culprit_core::limits::OperationGuard;
-    use culprit_core::local_capture_analysis::{MssqlCaptureAnalysis, MysqlCaptureAnalysis};
-    use culprit_workspace::{CapturedEvidenceInput, LocalCaptureReader};
 
-    let analyze_snapshot =
-        |source: CollectionDescription, rows: Vec<TelemetryRecord>, kind: LocalCaptureAnalysisKind| async move {
-            let captured = Captured::from_source("shop", source, rows).await;
-            let LocalCapturedAnalysis::Snapshot(analysis) = captured.analyze(kind).await else {
-                panic!("expected snapshot analysis for {kind:?}");
-            };
-            analysis
-        };
-
-    // MSSQL captures sent to a MySQL-only workspace (both unadmitted in roster and mismatched with route engine).
-    let (tm_src, tm_rows) = table_memory_evidence(TableMemoryCase::Exact);
-    let tm =
-        analyze_snapshot(tm_src, tm_rows, LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::TableMemory)).await;
-
-    let (ft_src, ft_rows) = full_text_population_evidence(FullTextPopulationCase::ALL[0]);
-    let ft =
-        analyze_snapshot(ft_src, ft_rows, LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::FullTextPopulations))
-            .await;
-
-    let (td_src, td_rows) = tempdb_metadata_memory_evidence(TempdbMetadataMemoryCase::ALL[0]);
-    let td =
-        analyze_snapshot(td_src, td_rows, LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::TempdbMetadataMemory))
-            .await;
-
-    let (mc_src, mc_rows) = memory_clerk_evidence(MemoryClerkCase::SharedInstance);
-    let mc_captured = Captured::from_source("shop", mc_src, mc_rows).await;
-    let LocalCapturedAnalysis::Mssql(culprit_workspace::MssqlCapturedAnalysis::MemoryClerks(mc)) =
-        mc_captured.analyze(LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::MemoryClerks)).await
-    else {
-        panic!("expected memory clerks");
-    };
-
-    let (hs_src, hs_rows) = hyperscale_log_component_evidence_cases().remove(0);
-    let hs_captured = Captured::from_source("shop", hs_src, hs_rows).await;
-    let LocalCapturedAnalysis::Mssql(culprit_workspace::MssqlCapturedAnalysis::HyperscaleLogComponents(hs)) =
-        hs_captured.analyze(LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::HyperscaleLogComponents)).await
-    else {
-        panic!("expected hyperscale log components");
-    };
-
-    let so_fixture = LocalCaptureFixture::source_acquisition_for("shop", SourceAcquisitionCase::Complete).await;
-    let so_reader = OutboxCaptureReader::delivery(
-        so_fixture.outbox.as_ref().unwrap().delivery(),
-        Default::default(),
-        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
-    )
-    .unwrap();
-    let so_guard = OperationGuard::new(so_reader.timeout()).unwrap();
-    let LocalCapturedAnalysis::SourceOverhead(so) = so_reader
-        .analyze(LocalCaptureRequest {
-            route: Some(local_capture_fixture_route("shop")),
-            connection: "shop",
-            observation_id: &so_fixture.manifest.capture.observation_id,
-            analysis: LocalCaptureAnalysisKind::SourceOverhead,
-            operation: so_guard.handle(),
-        })
-        .await
-        .unwrap()
-    else {
-        panic!("expected source overhead");
-    };
-
-    let mssql_cases: [(&str, CapturedEvidenceInput); 6] = [
-        ("table_memory", CapturedEvidenceInput::TableMemory(tm)),
-        ("full_text_populations", CapturedEvidenceInput::FullTextPopulations(ft)),
-        ("tempdb_metadata_memory", CapturedEvidenceInput::TempdbMetadataMemory(td)),
-        ("memory_clerks", CapturedEvidenceInput::MemoryClerks(mc)),
-        ("hyperscale_log_components", CapturedEvidenceInput::HyperscaleLogComponents(hs)),
-        ("source_overhead", CapturedEvidenceInput::SourceOverhead(*so)),
-    ];
-    for (label, input) in mssql_cases {
-        let (_home, workspace, state) = workspace(mysql_snapshots(), SourceShutdown::Quiescent);
-        let result = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
-            workspace.scan_with_captured_evidence("shop", &options(), None, input, operation).await
-        })
-        .await;
-        assert!(result.is_err(), "{label}: unadmitted MSSQL capture must be rejected on MySQL workspace");
-        assert_eq!(state.factories.load(Ordering::SeqCst), 0, "{label}: rejected capture must not open provider");
-    }
-
-    // MySQL captures sent to an MSSQL-only workspace.
-    let (gr_src, gr_rows) = group_replication_evidence(GroupReplicationCase::Queued);
-    let gr = analyze_snapshot(gr_src, gr_rows, LocalCaptureAnalysisKind::Mysql(MysqlCaptureAnalysis::GroupReplication))
-        .await;
-
-    let (ga_src, ga_rows) = galera_evidence(GaleraCase::Queued);
-    let ga = analyze_snapshot(ga_src, ga_rows, LocalCaptureAnalysisKind::Mysql(MysqlCaptureAnalysis::Galera)).await;
-
-    for (label, input) in [
-        ("group_replication", CapturedEvidenceInput::GroupReplication(gr)),
-        ("galera", CapturedEvidenceInput::Galera(ga)),
+    // Bind each original to the correct saved id AND generation. Only its native engine is foreign.
+    for (attachment, (source, rows)) in [
+        (ScanAttachment::TABLE_MEMORY, table_memory_evidence(TableMemoryCase::Exact)),
+        (ScanAttachment::FULL_TEXT_POPULATIONS, full_text_population_evidence(FullTextPopulationCase::ALL[0])),
+        (ScanAttachment::TEMPDB_METADATA_MEMORY, tempdb_metadata_memory_evidence(TempdbMetadataMemoryCase::ALL[0])),
+        (ScanAttachment::MEMORY_CLERKS, memory_clerk_evidence(MemoryClerkCase::SharedInstance)),
+        (ScanAttachment::HYPERSCALE_LOG_COMPONENTS, hyperscale_log_component_evidence_cases().remove(0)),
+        (ScanAttachment::GROUP_REPLICATION, group_replication_evidence(GroupReplicationCase::Queued)),
+        (ScanAttachment::GALERA, galera_evidence(GaleraCase::Queued)),
     ] {
-        let (_home, workspace, state) = workspace(snapshots(), SourceShutdown::Quiescent);
-        let result = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
-            workspace.scan_with_captured_evidence("shop", &options(), None, input, operation).await
-        })
-        .await;
-        assert!(result.is_err(), "{label}: unadmitted MySQL capture must be rejected on MSSQL workspace");
-        assert_eq!(state.factories.load(Ordering::SeqCst), 0, "{label}: rejected capture must not open provider");
+        let batch = if source.target.engine() == engine_ids::MYSQL { snapshots() } else { mysql_snapshots() };
+        let issuer = Issuer::new("shop", &batch.requested.server.engine);
+        let captured = Captured::on(issuer, "shop", source, rows).await;
+        let (_home, workspace, state) = captured.workspace(batch, SourceShutdown::Quiescent);
+        let original = captured.read(attachment).await;
+        assert!(attach(&workspace, "shop", attachment, original).await.is_err(), "{attachment:?}");
+        assert_eq!(state.factories.load(Ordering::SeqCst), 0, "{attachment:?}");
     }
+
+    let (_home, workspace, state) = workspace(mysql_snapshots(), SourceShutdown::Quiescent);
+    let grant = workspace.agent_read("shop").unwrap();
+    let binding = grant.local_capture_route();
+    let fixture = LocalCaptureFixture::source_acquisition_on(
+        "shop",
+        SourceAcquisitionCase::Complete,
+        Some(culprit_collector_host::outbox::CaptureRoute { id: binding.id, generation: binding.generation }),
+    )
+    .await;
+    let route = workspace.capture_local_scan("shop", ScanAttachment::SOURCE_OVERHEAD).unwrap();
+    let original = source_overhead::read_by_id(&route, &fixture).await;
+    assert!(attach(&workspace, "shop", ScanAttachment::SOURCE_OVERHEAD, original).await.is_err());
+    assert_eq!(state.factories.load(Ordering::SeqCst), 0);
 }
 
 mod group_replication;

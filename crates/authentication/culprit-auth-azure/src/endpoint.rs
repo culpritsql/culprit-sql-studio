@@ -5,11 +5,9 @@ use culprit_model::{
     error::{FailureClass, HttpFailure},
     t,
 };
-use std::{io::Read, sync::OnceLock, time::Duration};
-use zeroize::Zeroizing;
+use std::{sync::OnceLock, time::Duration};
 const IDENTITY_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_REPLY_BYTES: u64 = 64 * 1024;
-const MAX_ASSERTION_BYTES: u64 = 32 * 1024;
 static IDENTITY_REQUESTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
 pub(super) struct IdentityRequest {
     pub config: IdentityConfig,
@@ -104,29 +102,8 @@ fn agent(metadata: bool) -> &'static ureq::Agent {
     let agent = if metadata { &METADATA } else { &LOGIN };
     agent.get_or_init(|| culprit_http::direct_agent(!metadata, IDENTITY_TIMEOUT))
 }
-// Projected Kubernetes tokens rotate by replacing a symlink. Reopen on every refresh, with non-blocking open and bounded read.
 pub(super) fn read_assertion(path: &std::path::Path) -> Result<Secret> {
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC);
-    }
-    let file = options.open(path).map_err(|_| assertion_error())?;
-    if !file.metadata().is_ok_and(|metadata| metadata.is_file()) {
-        return Err(assertion_error());
-    }
-    let mut bytes = Zeroizing::new(Vec::new());
-    file.take(MAX_ASSERTION_BYTES + 1).read_to_end(&mut bytes).map_err(|_| assertion_error())?;
-    if bytes.len() as u64 > MAX_ASSERTION_BYTES {
-        return Err(assertion_error());
-    }
-    let token = std::str::from_utf8(&bytes).map_err(|_| assertion_error())?.trim();
-    if token.is_empty() || token.bytes().any(|byte| byte.is_ascii_control() || byte.is_ascii_whitespace()) {
-        return Err(assertion_error());
-    }
-    Ok(Secret::new(token.to_string()))
+    culprit_auth::read_workload_assertion(path).map_err(|_| assertion_error())
 }
 fn assertion_error() -> Error {
     Error::new(ErrorCode::AuthFailed, t!("engine.identity.assertion_unavailable"))

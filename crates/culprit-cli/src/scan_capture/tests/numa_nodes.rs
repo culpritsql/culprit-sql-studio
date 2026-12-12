@@ -4,10 +4,10 @@ use culprit_core::evidence::test_support::numa_node_evidence;
 #[tokio::test]
 async fn selected_native_node_original_survives_real_cli_save_offline_replay_and_share_withdrawal() {
     let (source, rows) = numa_node_evidence(NumaNodeCase::PartialMemory);
-    let mut fixture = LocalCaptureFixture::snapshot(source.clone(), rows).await;
-    drop(fixture.outbox.take());
     let calls = Arc::new(AtomicUsize::new(0));
-    let workspace = workspace(&fixture, calls.clone(), None);
+    let (_home, workspace) = workspace(calls.clone(), None);
+    let mut fixture = snapshot_on(&workspace, source.clone(), rows).await;
+    drop(fixture.outbox.take());
     let parsed = args(&[
         "--evidence-outbox",
         fixture.directory.to_str().unwrap(),

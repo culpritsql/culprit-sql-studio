@@ -26,6 +26,7 @@ pub(crate) mod qualification_types;
 pub use metadata::InspectedCaptureManifest;
 mod eviction;
 mod file_feeds;
+pub(crate) mod records;
 pub(crate) mod repository;
 #[cfg(test)]
 pub(crate) use culprit_core::telemetry::diagnostic_custody::eligible_source as diagnostic_source_eligible;
@@ -251,15 +252,22 @@ pub(crate) struct Reservation {
     pub(crate) directory: PathBuf,
 }
 
+#[derive(Default)]
+struct ReservationLinks<'a> {
+    control: Option<&'a connection_control::Registration>,
+    binding: Option<&'a completed_capture::CaptureBinding>,
+}
+
 fn reserve_capture(
     journal: &mut repository::Journal,
     extensions: &dyn extensions::OutboxExtensions,
     connection: &str,
     request: &CollectionRequest,
     lifecycle: &mut StoreLifecycle,
-    control: Option<&connection_control::Registration>,
-    binding: Option<&completed_capture::CaptureBinding>,
+    links: ReservationLinks<'_>,
+    enroll: impl FnOnce(&rusqlite::Transaction<'_>, &CaptureIdentity) -> Result<()>,
 ) -> Result<repository::Capture> {
+    let ReservationLinks { control, binding } = links;
     let (capture, epoch) = journal.commit_reservation(request, |tx, space, outbox_id, limits| {
         extensions.reserve_allowance(tx.raw(), request, space.count, space.used, space.charge, limits)?;
         connection_control::reserve_allowance(tx, request, control, space.count, space.used, space.charge, limits)?;
@@ -276,6 +284,7 @@ fn reserve_capture(
         }
         connection_control::allocated_output(tx, request, identity)?;
         repository::pin_focus(tx.raw(), &identity.observation_id, saved_binding::prerequisites(&request.selection))?;
+        enroll(tx.raw(), identity)?;
         Ok((capture, epoch))
     })?;
     lifecycle.record_reservation(epoch, request.collection().is_local_output());
@@ -673,14 +682,21 @@ impl Files {
     pub fn reserve(&mut self, connection: &str, request: &CollectionRequest) -> Result<Reservation> {
         self.reserve_with_connection(connection, request, None, None)
     }
+
+    /// A replay key belongs to the revision that owns it. Failure to record either rolls back both.
     pub(crate) fn reserve_local_bound(
         &mut self,
         connection: &str,
         request: &CollectionRequest,
         binding: Option<&completed_capture::CaptureBinding>,
+        enroll: impl FnOnce(&rusqlite::Transaction<'_>, &CaptureIdentity) -> Result<()>,
     ) -> Result<Reservation> {
-        self.reserve_with_connection(connection, request, None, binding)
+        if !request.collection().is_local_output() {
+            return Err(locate_error!(problem(OutboxProblem::Integrity)));
+        }
+        self.reserve_enrolled(connection, request, ReservationLinks { control: None, binding }, enroll)
     }
+
     fn reserve_with_connection(
         &mut self,
         connection: &str,
@@ -688,6 +704,17 @@ impl Files {
         control: Option<&connection_control::Registration>,
         binding: Option<&completed_capture::CaptureBinding>,
     ) -> Result<Reservation> {
+        self.reserve_enrolled(connection, request, ReservationLinks { control, binding }, |_, _| Ok(()))
+    }
+
+    fn reserve_enrolled(
+        &mut self,
+        connection: &str,
+        request: &CollectionRequest,
+        links: ReservationLinks<'_>,
+        enroll: impl FnOnce(&rusqlite::Transaction<'_>, &CaptureIdentity) -> Result<()>,
+    ) -> Result<Reservation> {
+        let ReservationLinks { control, binding } = links;
         if !self.lifecycle.allows_reservation(&self.authority, request.collection().is_local_output()) {
             return Err(locate_error!(problem(OutboxProblem::RecoveryRequired)));
         }
@@ -718,8 +745,8 @@ impl Files {
             connection,
             request,
             &mut self.store.lifecycle,
-            control,
-            binding.as_ref(),
+            ReservationLinks { control, binding: binding.as_ref() },
+            enroll,
         )?;
         let directory = self.directory(&capture.identity.observation_id)?;
         Ok(Reservation { entry: capture, directory })
@@ -797,8 +824,8 @@ impl Files {
         validated: &artifacts::ValidatedCapture,
     ) -> Result<repository::PreparedCommit<'a>> {
         let extensions = self.extensions.as_ref();
-        self.store.journal.prepare_capture_commit(capture, validated, |tx, current, extension_metadata_bytes| {
-            extensions.on_capture_committed(tx.raw(), capture, validated, extension_metadata_bytes)?;
+        self.store.journal.prepare_capture_commit(capture, validated, |tx, current| {
+            extensions.on_capture_committed(tx.raw(), capture, validated)?;
             repository::Journal::accept_file_feed(tx, &validated.manifest)?;
             connection_control::seal(
                 tx,

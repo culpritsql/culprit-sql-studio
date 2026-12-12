@@ -1011,8 +1011,11 @@ dependencies = [
  "async-trait",
  "culprit-model",
  "culprit-protocol",
+ "rustix",
  "serde",
  "serde_json",
+ "tempfile",
+ "zeroize",
 ]
 
 [[package]]
@@ -1442,7 +1445,6 @@ name = "culprit-mysql-provider"
 version = "0.6.5"
 dependencies = [
  "async-trait",
- "culprit-admission",
  "culprit-model",
  "culprit-mysql-knowledge",
  "culprit-mysql-portable",

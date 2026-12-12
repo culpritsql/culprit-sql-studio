@@ -39,6 +39,7 @@ pub struct LocalSnapshotAnalysis {
     pub(super) report: LocalSnapshotReport,
 }
 impl LocalSnapshotAnalysis {
+    #[cfg(feature = "collector")]
     pub(crate) fn into_read(self) -> Box<CapturedOperationalRead> {
         self.original.into_read()
     }

@@ -4,7 +4,7 @@ use culprit_model::sql::{lexer::readings_for_grammar, without_parameter_list};
 
 #[cfg(test)]
 fn has_mssql_recompile_hint(text: &str) -> bool {
-    crate::PROFILE.compilation_recheck_directive().is_some_and(|directive| {
+    crate::GRAMMAR.compilation_recheck_directive.as_ref().is_some_and(|directive| {
         culprit_model::sql::has_compilation_directive(text, crate::filter_grammar(), directive)
     })
 }

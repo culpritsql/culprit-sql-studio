@@ -151,15 +151,16 @@ fn explain_with(
             render(id, samples, source, None, PerformanceCounterPopulation::SharedServer)
         }
         PerformanceCounterEvidence::Database { source, coverage, observations, read_complete } => {
-            let context = database_performance_context(source).map_err(|_| locate_error!(invalid()))?;
-            let snapshot = source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
-            if snapshot.sources.as_slice() != [coverage.clone()]
-                || observations.iter().any(|row| !matches!(&row.body, crate::ObservationBody::CounterSet(sample) if database_performance_sample_fits_source(sample,source)))
+            let read = source.database_counter_read().map_err(|_| locate_error!(invalid()))?;
+            if read.coverage() != coverage
+                || observations
+                    .iter()
+                    .any(|row| !matches!(&row.body, crate::ObservationBody::CounterSet(sample) if read.accepts(sample)))
             {
                 return Err(locate_error!(invalid()));
             }
             let mut report = captured(
-                &context,
+                read.context(),
                 id,
                 coverage,
                 observations,
@@ -167,19 +168,7 @@ fn explain_with(
                 PerformanceCounterPopulation::SelectedDatabase,
                 None,
             )?;
-            let SourceObservation::Snapshot {
-                header: None,
-                scope:
-                    Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::DatabasePerformanceCountersScope {
-                        native_database,
-                        ..
-                    })),
-                ..
-            } = &source.observation
-            else {
-                return Err(locate_error!(invalid()));
-            };
-            report.native_database_id = Some(native_database.id.clone());
+            report.native_database_id = Some(read.native().id.clone());
             report.database = Some(source.target.database().ok_or_else(|| locate_error!(invalid()))?.database.clone());
             Ok(report)
         }

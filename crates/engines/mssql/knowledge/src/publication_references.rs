@@ -14,6 +14,30 @@ pub fn uses_database_performance_identity(profile: Option<&str>) -> bool {
     profile == Some(DATABASE_PERFORMANCE_COUNTER_PROFILE)
 }
 
+/// A generic counter projection requests an original database proof only for the selected profile.
+pub fn restore_database_counter<'a>(
+    details: &mut Value,
+    original: impl FnOnce() -> Result<crate::resources::performance::DatabaseCounterRead<'a>>,
+) -> Result<()> {
+    let profile = details
+        .get("properties")
+        .and_then(|values| values.get(crate::resources::performance::PERFORMANCE_COUNTER_PROFILE_PROPERTY))
+        .and_then(Value::as_str);
+    if !uses_database_performance_identity(profile) {
+        return Ok(());
+    }
+    let invalid = || DeliveryProblem::Integrity.error();
+    let read = original().map_err(|_| locate_error!(invalid()))?;
+    let identity = details.get_mut("identity").ok_or_else(|| locate_error!(invalid()))?;
+    if read.coverage().records != 1
+        || *identity != database_reference(read.native(), culprit_model::time::valid_local_time)?
+    {
+        return Err(locate_error!(invalid()));
+    }
+    *identity = serde_json::to_value(read.native()).map_err(|_| locate_error!(invalid()))?;
+    Ok(())
+}
+
 pub fn is_page_wait(fact_kind: &str) -> bool {
     fact_kind == "mssql:page-wait"
 }

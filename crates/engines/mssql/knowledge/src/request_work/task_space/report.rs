@@ -109,15 +109,7 @@ pub fn explain<R: TaskSpaceRequest>(
     if observations.len() > MAX_TASK_SPACE_OBSERVATIONS || inconsistent {
         return Err(locate_error!(invalid()));
     }
-    let mut refused = BTreeSet::new();
-    for request in observations.iter().filter_map(|row| row.request.as_ref()) {
-        if !request.is_valid() {
-            return Err(locate_error!(CollectionStop::InvalidPage.error()));
-        }
-        if !request.has_session_generation_authority() {
-            refused.insert(request.key().session.clone());
-        }
-    }
+    let refused = refused_sessions(observations.iter().filter_map(|row| row.request.as_ref()))?;
     let mut keys = BTreeSet::new();
     let entries = observations
         .iter()
@@ -186,11 +178,26 @@ pub fn explain<R: TaskSpaceRequest>(
     })
 }
 
-fn qualified<R: TaskSpaceRequest>(
-    row: &TaskSpaceObservation<R>,
+/// A refused login generation withdraws that session's context from every row in the same read.
+pub(crate) fn refused_sessions<'a, R: TaskSpaceRequest + 'a>(
+    requests: impl Iterator<Item = &'a R>,
+) -> Result<BTreeSet<NativeActivityIdentity>> {
+    let mut refused = BTreeSet::new();
+    for request in requests {
+        if !request.is_valid() {
+            return Err(locate_error!(CollectionStop::InvalidPage.error()));
+        }
+        if !request.has_session_generation_authority() {
+            refused.insert(request.key().session.clone());
+        }
+    }
+    Ok(refused)
+}
+
+pub(crate) fn checked_request<'a, R: TaskSpaceRequest>(
+    row: &'a TaskSpaceObservation<R>,
     refused: &BTreeSet<NativeActivityIdentity>,
-    grammar: &GrammarProfile,
-) -> Option<TaskSpaceCurrentRequest> {
+) -> Option<&'a R> {
     if row.request_context() != TaskRequestContext::CheckedAtBounds {
         return None;
     }
@@ -198,6 +205,15 @@ fn qualified<R: TaskSpaceRequest>(
     if !request.has_session_generation_authority() || refused.contains(&request.key().session) {
         return None;
     }
+    Some(request)
+}
+
+fn qualified<R: TaskSpaceRequest>(
+    row: &TaskSpaceObservation<R>,
+    refused: &BTreeSet<NativeActivityIdentity>,
+    grammar: &GrammarProfile,
+) -> Option<TaskSpaceCurrentRequest> {
+    let request = checked_request(row, refused)?;
     let statement = match request.statement() {
         payload @ DefinitionPayload::Available { .. } => {
             // The native TaskSpace contract is SQL Server's guarded task/request projection. Both original

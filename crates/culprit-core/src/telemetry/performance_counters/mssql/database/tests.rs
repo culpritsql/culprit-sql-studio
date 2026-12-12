@@ -1,18 +1,18 @@
 use super::{
-    CollectionDescription, DATABASE_PERFORMANCE_NAME_PROPERTY, NativeCounterSet, Result, SharedResourceKind,
-    SnapshotDataset, SourceObservation, SourcePartition, StateSnapshotDescription,
-    database_performance_name_is_admissible,
+    CollectionDescription, NativeCounterSet, Result, SnapshotDataset, SourceObservation, StateSnapshotDescription,
 };
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
     CollectionRequest, CollectionSelection, CounterNature, CounterRatioKind, CounterRatioSupport,
-    DATABASE_PERFORMANCE_COUNTER_PROFILE, ExportedRecord, MeasurementValue, NativeCounterRatio, NativeCounterSample,
-    PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE_PROPERTY, PERFORMANCE_COUNTER_ROWS_PROPERTY,
-    TelemetryRecord, digest,
+    DATABASE_PERFORMANCE_COUNTER_PROFILE, DATABASE_PERFORMANCE_NAME_PROPERTY, ExportedRecord, MeasurementValue,
+    MssqlDataset, NativeCounterRatio, NativeCounterSample, PERFORMANCE_COUNTER_CLOCK_PROPERTY,
+    PERFORMANCE_COUNTER_PROFILE_PROPERTY, PERFORMANCE_COUNTER_ROWS_PROPERTY, TelemetryRecord,
+    database_performance_name_is_admissible, digest,
 };
 use crate::{DatabaseIdentity, MeasurementScope, ResetMarker};
-use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SourceContinuity, StateSourceCoverage};
-use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, TelemetryStream};
+use culprit_model::{
+    CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
+};
+use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, SourcePartition, TelemetryStream};
 
 fn native() -> NativeIdentity {
     NativeIdentity::new("7")
@@ -243,6 +243,16 @@ fn unavailable_original_header_retains_known_database_and_never_establishes_zero
     )];
     assert!(source.partition_is_consistent());
     assert!(source.snapshot_read_context().unwrap().has_qualified_local_owner());
+    let read = source.database_counter_read().unwrap();
+    assert_eq!(read.native(), &native());
+    assert_eq!(read.coverage().state, crate::SourceState::Unavailable);
+    assert!(!read.accepts(&sample()));
+    assert!(export(&source, sample()).is_err());
+    let mut details = serde_json::to_value(sample()).unwrap();
+    let reference = serde_json::json!({"key":native().key().unwrap()});
+    details["identity"] = reference.clone();
+    assert!(crate::telemetry::publication::restore_database_counter(&mut details, &source).is_err());
+    assert_eq!(details["identity"], reference);
     for name in ["", " shop", "shop ", "_Total", "_tOtAl", &"x".repeat(128), &"𐐀".repeat(64)] {
         assert!(!database_performance_name_is_admissible(name));
     }

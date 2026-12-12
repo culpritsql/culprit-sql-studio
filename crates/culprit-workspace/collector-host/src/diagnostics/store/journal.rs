@@ -1,15 +1,17 @@
 use super::*;
-use crate::failure::journal_failure;
 #[cfg(test)]
 pub(crate) use crate::outbox::repository::is_pinned;
 pub(crate) use crate::outbox::repository::pin;
 use culprit_model::locate_error;
+#[cfg(test)]
+pub(super) use stored::input_bytes;
+
+pub(crate) use stored::{SCHEMA, charged_bytes};
 
 pub(crate) fn prepare_commit(
     tx: &Transaction<'_>,
     capture: &capture_journal::Capture,
     validated: &ValidatedCapture,
-    extension_metadata_bytes: crate::outbox::extensions::MetadataBytesFn,
 ) -> Result<()> {
     let source = validated.manifest.description.as_ref().ok_or_else(|| locate_error!(integrity()))?;
     let parent = DiagnosticCaptureRef {
@@ -21,10 +23,17 @@ pub(crate) fn prepare_commit(
         let investigation = encode_investigation(validated.manifest.investigation.as_ref())?;
         let parent_json = encode(&parent)?;
         let source_json = encode(source)?;
-        let charge = input_metadata_charge(&parent_json, &source_json, &capture.connection, investigation.as_deref())?;
-        tx.execute("INSERT INTO diagnostic_inputs(observation_id,controller_version,parent_json,source_json,connection,acknowledged,restored_json,charged_bytes,lineage_json) VALUES(?1,?2,?3,?4,?5,0,NULL,?6,?7)",
-            params![capture.identity.observation_id, DIAGNOSTIC_CONTROLLER_VERSION, parent_json, source_json, capture.connection, capture_journal::bytes_to_sql(charge)?, investigation]).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        pin(tx, &format!("input:{}", capture.identity.observation_id), &capture.identity.observation_id)?;
+        stored::enroll_input(
+            tx,
+            stored::NewInput {
+                observation_id: &capture.identity.observation_id,
+                version: DIAGNOSTIC_CONTROLLER_VERSION,
+                parent_json: &parent_json,
+                source_json: &source_json,
+                connection: &capture.connection,
+                investigation: investigation.as_deref(),
+            },
+        )?;
         if let Some(intent) = investigation_intent(source, validated.manifest.investigation.as_ref())? {
             match &intent.execution {
                 DiagnosticExecutionBinding::Shared { owner } => {
@@ -39,39 +48,18 @@ pub(crate) fn prepare_commit(
     } else if capture.request.focus().is_some() {
         // A manual shared result has no controller step to consume it. Keep its original parent until this
         // immutable native result is archived, using the existing archive-owned pin release.
-        tx.execute(
-            "INSERT OR IGNORE INTO diagnostic_pins SELECT ?1,observation_id FROM diagnostic_pins WHERE owner=?2",
-            params![
-                format!("derived:{}", capture.identity.observation_id),
-                format!("focus:{}", capture.identity.observation_id)
-            ],
-        )
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        tx.execute(
-            "DELETE FROM diagnostic_pins WHERE owner=?1",
-            [format!("focus:{}", capture.identity.observation_id)],
-        )
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        let id = &capture.identity.observation_id;
+        capture_journal::pins::transfer(tx, &format!("focus:{id}"), &format!("derived:{id}"))?;
     }
     if capture.request.collection() == TelemetryCollection::Diagnostics {
-        complete_step(tx, capture, validated, extension_metadata_bytes)?;
+        complete_step(tx, capture, validated)?;
     }
     Ok(())
 }
 
-fn complete_step(
-    tx: &Transaction<'_>,
-    capture: &capture_journal::Capture,
-    validated: &ValidatedCapture,
-    extension_metadata_bytes: crate::outbox::extensions::MetadataBytesFn,
-) -> Result<()> {
-    let (input_id, scope, expected, update, update_digest): (String, String, Option<String>, String, String) = tx
-        .query_row(
-            "SELECT input_id,controller_key,expected_head,update_json,update_digest FROM diagnostic_steps WHERE observation_id=?1",
-            [&capture.identity.observation_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
-        )
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+fn complete_step(tx: &Transaction<'_>, capture: &capture_journal::Capture, validated: &ValidatedCapture) -> Result<()> {
+    let stored::PendingStep { input_id, scope, expected, update, update_digest } =
+        stored::pending_step(tx, &capture.identity.observation_id)?;
     let update: DiagnosticUpdate = decode(&update)?;
     let checkpoint = validated.diagnostic_checkpoint.as_ref().ok_or_else(|| locate_error!(integrity()))?;
     if checkpoint != &update.checkpoint
@@ -80,17 +68,10 @@ fn complete_step(
     {
         return Err(locate_error!(integrity()));
     }
-    let current: Option<String> = tx
-        .query_row("SELECT observation_id FROM diagnostic_heads WHERE controller_key=?1", [&scope], |row| row.get(0))
-        .optional()
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    if current != expected {
-        return Err(locate_error!(DeliveryProblem::Conflict.error()));
-    }
+    stored::require_head(tx, &scope, expected)?;
     validate_transition(tx, &scope, &update)?;
     let head_owner = format!("head:{scope}");
-    tx.execute("DELETE FROM diagnostic_pins WHERE owner=?1", [&head_owner])
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+    capture_journal::unpin_owner(tx, &head_owner)?;
     for reference in checkpoint_references(checkpoint) {
         pin(tx, &head_owner, &reference.capture.observation_id)?;
     }
@@ -108,26 +89,10 @@ fn complete_step(
         manifest_sha256: validated.manifest_sha.clone(),
         source_scope_id: validated.range()?.scope_id,
     };
-    tx.execute("INSERT INTO diagnostic_heads VALUES(?1,?2,?3,?4,?5) ON CONFLICT(controller_key) DO UPDATE SET controller_version=excluded.controller_version,observation_id=excluded.observation_id,checkpoint_json=excluded.checkpoint_json,capture_json=excluded.capture_json",
-        params![scope,checkpoint.controller_version, capture.identity.observation_id, encode(checkpoint)?,encode(&result)?]).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    tx.execute("DELETE FROM diagnostic_episodes WHERE controller_key=?1", [&scope])
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    for episode in &checkpoint.episodes {
-        tx.execute(
-            "INSERT INTO diagnostic_episodes VALUES(?1,?2,?3,?4)",
-            params![scope, episode.id, episode.revision, encode(episode)?],
-        )
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    }
+    replace_checkpoint(tx, &scope, checkpoint, &result)?;
     super::original_history::record_original_groups(tx, &capture.identity, &update.revisions)?;
     let derived_owner = format!("derived:{}", capture.identity.observation_id);
-    tx.execute(
-        "INSERT OR IGNORE INTO diagnostic_pins SELECT ?1,observation_id FROM diagnostic_pins WHERE owner=?2",
-        params![derived_owner, format!("original-history:{input_id}")],
-    )
-    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    tx.execute("DELETE FROM diagnostic_pins WHERE owner=?1", [format!("original-history:{input_id}")])
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+    capture_journal::pins::transfer(tx, &format!("original-history:{input_id}"), &derived_owner)?;
     for revision in &update.revisions {
         for reference in [&revision.episode.first, &revision.episode.latest]
             .into_iter()
@@ -143,40 +108,18 @@ fn complete_step(
     for result in update.revisions.iter().flat_map(|revision| revision.episode.source_read_captures()) {
         pin(tx, &derived_owner, &result.capture.observation_id)?;
     }
-    tx.execute(
-        "INSERT OR IGNORE INTO diagnostic_pins SELECT ?1,observation_id FROM diagnostic_pins WHERE owner=?2",
-        params![derived_owner, format!("focus:{input_id}")],
-    )
-    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    tx.execute("DELETE FROM diagnostic_pins WHERE owner=?1", [format!("focus:{input_id}")])
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    let acknowledged = tx
-        .execute(
-            "UPDATE diagnostic_inputs SET acknowledged=1,evidence_only=0 WHERE observation_id=?1 AND controller_version=?2",
-            params![input_id, checkpoint.controller_version],
-        )
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    if acknowledged != 1 {
-        return Err(locate_error!(integrity()));
-    }
-    tx.execute("DELETE FROM diagnostic_pins WHERE owner=?1", [format!("input:{input_id}")])
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    tx.execute(
-        "UPDATE diagnostic_steps SET result_json=?1 WHERE observation_id=?2",
-        params![encode(&result)?, capture.identity.observation_id],
-    )
-    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    let limits: OutboxLimits = tx
-        .query_row("SELECT limits_json FROM metadata", [], |row| row.get::<_, String>(0))
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
-        .and_then(|json| decode(&json))?;
-    let bytes = capture_journal::capture_bytes(tx)?
-        .checked_add(capture_journal::metadata_bytes_with(tx, extension_metadata_bytes)?)
-        .ok_or_else(|| locate_error!(problem(OutboxProblem::Capacity)))?;
-    if bytes > limits.max_bytes {
-        return Err(locate_error!(problem(OutboxProblem::Capacity)));
-    }
+    capture_journal::pins::transfer(tx, &format!("focus:{input_id}"), &derived_owner)?;
+    stored::complete_step(tx, &input_id, checkpoint.controller_version, &result)?;
     super::retirement::compact(tx)
+}
+
+pub(super) fn replace_checkpoint(
+    tx: &Transaction<'_>,
+    scope: &str,
+    checkpoint: &DiagnosticCheckpoint,
+    receipt: &DiagnosticCaptureRef,
+) -> Result<()> {
+    stored::replace_checkpoint(tx, scope, checkpoint, |episode| &episode.revision, receipt)
 }
 
 pub(super) fn validate_transition(tx: &rusqlite::Connection, scope: &str, update: &DiagnosticUpdate) -> Result<()> {
@@ -187,16 +130,7 @@ pub(super) fn validate_transition(tx: &rusqlite::Connection, scope: &str, update
         return Err(locate_error!(integrity()));
     }
     let mut previous = BTreeMap::new();
-    let mut query = tx
-        .prepare("SELECT episode_id,episode_json FROM diagnostic_episodes WHERE controller_key=?1 LIMIT ?2")
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    let rows = query
-        .query_map(params![scope, (MAX_DIAGNOSTIC_EPISODES + 1) as u32], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    for row in rows {
-        let (id, json) = row.map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+    for (id, json) in stored::episodes(tx, scope)? {
         let episode: DiagnosticEpisode = decode(&json)?;
         if !episode.is_valid()
             || episode.id != id
@@ -298,30 +232,3 @@ pub(super) fn episode_references(episode: &DiagnosticEpisode) -> impl Iterator<I
             stage.focus.references().chain(answer.into_iter().flat_map(SourceReadAnswer::references))
         }))
 }
-pub(crate) fn charged_bytes(conn: &rusqlite::Connection) -> Result<u64> {
-    let value: i64 = conn
-        .query_row("SELECT (SELECT coalesce(sum(charged_bytes),0) FROM diagnostic_inputs)+(SELECT coalesce(sum(charged_bytes),0) FROM diagnostic_original_groups)", [], |row| row.get(0))
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    capture_journal::bytes_from_sql(value)
-}
-
-pub(super) fn input_metadata_charge(
-    parent: &str,
-    source: &str,
-    connection: &str,
-    investigation: Option<&str>,
-) -> Result<u64> {
-    [parent.len(), source.len(), connection.len(), investigation.map_or(0, str::len)]
-        .into_iter()
-        .try_fold(CAPTURE_ACCOUNTING, |bytes, length| {
-            bytes.checked_add(length as u64).ok_or_else(|| locate_error!(problem(OutboxProblem::Capacity)))
-        })
-}
-
-pub(crate) const SCHEMA: &str = "
-CREATE TABLE diagnostic_inputs(observation_id TEXT PRIMARY KEY,controller_version INTEGER NOT NULL,parent_json TEXT NOT NULL,source_json TEXT NOT NULL,connection TEXT NOT NULL,acknowledged INTEGER NOT NULL CHECK(acknowledged IN(0,1)),restored_json TEXT,charged_bytes INTEGER NOT NULL CHECK(charged_bytes>=0),restored_sha TEXT,evidence_only INTEGER NOT NULL DEFAULT 0 CHECK(evidence_only IN(0,1)),lineage_json TEXT,original_history_json TEXT);
-CREATE TABLE diagnostic_heads(controller_key TEXT PRIMARY KEY,controller_version INTEGER NOT NULL,observation_id TEXT NOT NULL,checkpoint_json TEXT NOT NULL,capture_json TEXT NOT NULL);
-CREATE TABLE diagnostic_original_groups(group_key TEXT PRIMARY KEY,observation_id TEXT NOT NULL,row_ordinal INTEGER NOT NULL CHECK(row_ordinal>=0),charged_bytes INTEGER NOT NULL CHECK(charged_bytes>=0));
-CREATE TABLE diagnostic_episodes(controller_key TEXT NOT NULL,episode_id TEXT NOT NULL,revision TEXT NOT NULL,episode_json TEXT NOT NULL,PRIMARY KEY(controller_key,episode_id));
-CREATE TABLE diagnostic_steps(observation_id TEXT PRIMARY KEY,input_id TEXT NOT NULL,controller_key TEXT NOT NULL,expected_head TEXT,step_id TEXT NOT NULL,update_json TEXT,update_digest TEXT NOT NULL,result_json TEXT,archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN(0,1)),UNIQUE(input_id,step_id));
-";

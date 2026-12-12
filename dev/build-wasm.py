@@ -6,6 +6,7 @@ import argparse
 import gzip
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -20,14 +21,15 @@ PACKAGE = INPUTS.path("wasm", "package")
 OUTPUT = PACKAGE / "pkg"
 BINDINGS = INPUTS.path("ui", "bindings")
 THIRD_PARTY_NOTICES = ROOT / "target/licenses/THIRD-PARTY-LICENSES.txt"
+BROWSER_OPT_LEVEL = "s"
 PACKAGED_WASM_STACK_BYTES = 32 * 1024 * 1024
 SAVED_PLAN_STACK_BYTES = int((INPUTS.path("wasm", "stack_policy")).read_text()) * 1024 * 1024
 MODEL_ROOTS = ("Plan", "PlanDiff", "Deadlock", "Engine", "CompareContext", "ExportFile", "ExportFormat", "ExportOptions", "PlanFormat", "PlanRule", "ExtendedEventsBatch", "ExtendedEventsFormat", "NativeLogLimits", "Error")
 IMPORT = re.compile(r'(from\s+["\'])(\./[^"\']+)(["\'])')
 
 
-def run(*args: str, capture: bool = False) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(args, cwd=ROOT, text=True, check=True, capture_output=capture)
+def run(*args: str, capture: bool = False, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(args, cwd=ROOT, text=True, check=True, capture_output=capture, env=env)
 
 
 def digest(path: Path) -> str:
@@ -111,13 +113,16 @@ def build(bindgen: str) -> None:
     native = OUTPUT / "native"
     native.mkdir(parents=True)
     shutil.copyfile(THIRD_PARTY_NOTICES, OUTPUT / THIRD_PARTY_NOTICES.name)
-    # Match the existing Core XML budget on this final module only. Dependencies keep their cached flags.
-    run("cargo", "rustc", "--locked", "-p", "culprit-wasm", "--lib", "--no-default-features", "--target", "wasm32-unknown-unknown", "--release", "--", "-C", f"link-arg=-zstack-size={PACKAGED_WASM_STACK_BYTES}")
+    # Optimize the full standalone dependency graph for download size. Only the
+    # final module needs the linear stack reserve for the XML depth limit.
+    run("cargo", "rustc", "--locked", "-p", "culprit-wasm", "--lib", "--no-default-features",
+        "--target", "wasm32-unknown-unknown", "--release", "--", "-C", f"link-arg=-zstack-size={PACKAGED_WASM_STACK_BYTES}",
+        env={**os.environ, "CARGO_PROFILE_RELEASE_OPT_LEVEL": BROWSER_OPT_LEVEL})
     run(bindgen, str(ROOT / "target/wasm32-unknown-unknown/release/culprit_wasm.wasm"), "--target", "web", "--typescript", "--out-name", "culprit_wasm", "--out-dir", str(native))
     models = declaration_closure()
     run("node", str(INPUTS.node_modules / "typescript/bin/tsc"), "--project", str(PACKAGE / "tsconfig.json"))
     run("node", str(INPUTS.node_modules / "typescript/bin/tsc"), "--project", str(PACKAGE / "tsconfig.contract.json"))
-    report = {"target": "wasm32-unknown-unknown", "profile": "release", "stack_policy": {"linear_stack_bytes": PACKAGED_WASM_STACK_BYTES, "scope": "final wasm crate only", "vm_call_stack": "requires actual browser acceptance"}, "tools": available, "cargo_lock_sha256": digest(INPUTS.path("cargo", "lock")), "models": models, "compression": {"gzip_level":9,"brotli_quality":11}, "artifacts": sizes(), "native_or_database_work": False}
+    report = {"target": "wasm32-unknown-unknown", "profile": "release", "opt_level": BROWSER_OPT_LEVEL, "stack_policy": {"linear_stack_bytes": PACKAGED_WASM_STACK_BYTES, "scope": "final wasm crate only", "vm_call_stack": "requires actual browser acceptance"}, "tools": available, "cargo_lock_sha256": digest(INPUTS.path("cargo", "lock")), "models": models, "compression": {"gzip_level":9,"brotli_quality":11}, "artifacts": sizes(), "native_or_database_work": False}
     (OUTPUT / "build-report.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps({"package": str(PACKAGE), "models": len(models), "artifacts": report["artifacts"]}, indent=2))
 

@@ -1,6 +1,6 @@
 //! SQL Server Agent's opt-in read and bounded metadata and history projection.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use culprit_model::{Digest, Result, SharedResourceIdentity, SharedResourceKind, StateSourceCoverage, UtcInstant};
 use culprit_mssql_portable::ID;
@@ -17,6 +17,8 @@ use crate::{
     declared_read::{ReadRoute, ScanPolicy, own},
 };
 
+mod admission;
+pub use admission::{AgentRowRef, AgentSampleRef};
 pub mod capture;
 mod execution;
 pub mod incidents;
@@ -161,17 +163,7 @@ pub trait AgentPoint {
 
 impl AgentRow {
     fn point(&self) -> &dyn AgentPoint {
-        match self {
-            Self::Job(row) => row,
-            Self::Step(row) => row,
-            Self::History(row) => row,
-            Self::Context(row) => row,
-        }
-    }
-
-    fn accepts(&self, source: &str, observed_at: &UtcInstant, metadata: &MssqlAgentJobsMetadata) -> bool {
-        let point = self.point();
-        point.source() == source && point.observed_at() == observed_at && point.supported_by(metadata)
+        AgentRowRef::from(self).point()
     }
 }
 
@@ -236,45 +228,18 @@ impl AgentWitness {
             || observed_from.as_str() != self.context.observed_from
             || observed_until.as_str() != self.context.observed_until
             || description.scope != self.scope
-            || !self.scope.metadata.matches_sources(*records, sources)
         {
             return invalid();
         }
-        let mut rows = AgentRows { sources, jobs: vec![], steps: vec![], history: vec![], context: vec![] };
-        let mut jobs = BTreeSet::new();
-        let mut steps = BTreeSet::new();
-        let mut history = BTreeSet::new();
-        let mut context = BTreeSet::new();
-        for sample in &read.rows {
-            if !sample.row.accepts(sample.source.as_str(), &sample.observed_at, &self.scope.metadata) {
-                return invalid();
-            }
-            let unique = match &sample.row {
-                AgentRow::Job(row) => {
-                    rows.jobs.push(row);
-                    jobs.insert(row.job_id.to_ascii_lowercase())
-                }
-                AgentRow::Step(row) => {
-                    rows.steps.push(row);
-                    steps.insert((row.job_id.to_ascii_lowercase(), row.step_id.as_str()))
-                }
-                AgentRow::History(row) => {
-                    rows.history.push(row);
-                    history.insert(row.instance_id.as_str())
-                }
-                AgentRow::Context(row) => {
-                    rows.context.push(row);
-                    context.insert(row.bound)
-                }
-            };
-            if !unique {
-                return invalid();
-            }
-        }
-        if !rows.context_matches_jobs() {
-            return invalid();
-        }
-        Ok(rows)
+        let samples = read.rows.iter().map(|sample| {
+            let row = AgentRowRef::from(&sample.row);
+            (row.point().observed_at() == &sample.observed_at).then_some(AgentSampleRef {
+                source: sample.source.as_str(),
+                key: &sample.key,
+                row,
+            })
+        });
+        AgentRows::from_original(&self.context, &self.scope.metadata, *records, sources, read.read_complete, samples)
     }
 }
 

@@ -70,7 +70,7 @@ impl Dialect for Timescale {
                 index.target,
                 &frag::ADVICE_SYNTAX,
                 &crate::profile::GRAMMAR,
-                crate::profile::PROFILE.plan.plan_ident_keep_parts,
+                crate::PLAN_POLICY.plan.plan_ident_keep_parts,
                 Engine,
             )
             .fragment(fam::SPACE_OPEN_PAREN)
@@ -96,7 +96,7 @@ impl Dialect for Timescale {
                 &[schema, index],
                 &frag::ADVICE_SYNTAX,
                 &crate::profile::GRAMMAR,
-                crate::profile::PROFILE.plan.plan_ident_keep_parts,
+                crate::PLAN_POLICY.plan.plan_ident_keep_parts,
                 Engine,
             )
             .fragment(fam::SEMICOLON);

@@ -253,7 +253,7 @@ mod tests {
 
     #[test]
     fn stored_redacted_corroborates_local_table_variable_structurally_and_refuses_forgeries() {
-        let grammar = crate::PROFILE.grammar();
+        let grammar = crate::PLAN_POLICY.grammar();
         let local = RelationalInput { kind: Kind::LocalTableVariable, provenance: Provenance::NativeDeclaration };
         let unresolved = RelationalInput { kind: Kind::Unknown, provenance: Provenance::Unresolved };
 

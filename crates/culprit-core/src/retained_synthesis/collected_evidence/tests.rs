@@ -177,6 +177,26 @@ async fn sql_server_suspect_pages_archive_keeps_selected_evidence_distinct_from_
         assert!(matches!(&source.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) }));
         if let Some(case) = case {
             let selected = crate::retained_synthesis::collected_resources::suspect_pages(&archive).unwrap();
+            let kind = crate::LocalCaptureAnalysisKind::Mssql(
+                crate::local_capture_analysis::MssqlCaptureAnalysis::SuspectPages,
+            );
+            let roster = culprit_portable_roster::builtin_roster();
+            let meaning = super::native_operations::NativeMeaning::default();
+            let (context, report) = crate::retained_synthesis::collected_resources::explain_operational_in(
+                &archive, kind, &roster, &meaning,
+            )
+            .unwrap();
+            let crate::LocalSnapshotReport::Mssql(crate::local_capture_analysis::MssqlSnapshotReport::SuspectPages(
+                section,
+            )) = report
+            else {
+                panic!("unexpected selected report");
+            };
+            assert_eq!(serde_json::to_value(&*section).unwrap(), serde_json::to_value(&*selected.report).unwrap());
+            assert_eq!(context.capture_manifest_sha256, selected.context.capture_manifest_sha256);
+            assert_eq!(context.read_gaps, selected.context.read_gaps);
+            assert_eq!(context.metrics, selected.context.metrics);
+            assert!(meaning.for_original(&source).unwrap().is_none());
             assert_eq!(selected.context.source, source);
             assert_eq!(&selected.context.capture, archive.capture());
             assert_eq!(selected.context.records.len(), rows.len());
@@ -285,6 +305,47 @@ async fn original_observation_checks_native_dataset_and_siblings_before_admissio
         {
             let error = original_observation_in(&original, selected, roster).err().expect("malformed original");
             assert_eq!(serde_json::to_value(error).unwrap(), expected);
+        }
+    }
+}
+
+#[tokio::test]
+async fn request_and_task_replay_match_across_the_original_and_operational_views() {
+    use crate::local_capture_analysis::{MssqlCaptureAnalysis as Kind, MssqlSnapshotReport as Report};
+    use crate::retained_synthesis::collected_resources::{explain_operational_in, request_memory_in, task_space_in};
+    let roster = culprit_portable_roster::builtin_roster();
+    let cases = test_support::task_space_evidence_cases()
+        .into_iter()
+        .map(|point| (Kind::TaskSpace, point))
+        .chain(test_support::request_memory_evidence_cases().into_iter().map(|point| (Kind::RequestMemory, point)));
+    for (index, (kind, (source, rows))) in cases.enumerate() {
+        let captured = capture_selected(
+            source,
+            rows,
+            800 + index as u64,
+            "2020-01-01T12:00:00Z",
+            &[EvidenceFamily::OperationalSamples],
+        )
+        .await;
+        let (context, report) = explain_operational_in(
+            &captured,
+            crate::LocalCaptureAnalysisKind::Mssql(kind),
+            &roster,
+            &Default::default(),
+        )
+        .unwrap();
+        assert_eq!(context.capture_manifest_sha256, captured.capture_manifest_sha256());
+        assert_eq!(context.records.len(), captured.records().len());
+        match (kind, report) {
+            (Kind::TaskSpace, crate::LocalSnapshotReport::Mssql(Report::TaskSpace(report))) => {
+                let archived = task_space_in(&captured, &roster).unwrap();
+                assert_eq!(archived.report, *report);
+            }
+            (Kind::RequestMemory, crate::LocalSnapshotReport::Mssql(Report::RequestMemory(report))) => {
+                let archived = request_memory_in(&captured, &roster).unwrap();
+                assert_eq!(archived.report, *report);
+            }
+            _ => panic!("unexpected retained report"),
         }
     }
 }

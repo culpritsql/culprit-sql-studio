@@ -1,6 +1,5 @@
 //! Nearby native point context is selected by original identity and UTC, never by display name or current lookup.
 use super::*;
-use crate::failure::journal_failure;
 use culprit_model::locate_error;
 use rusqlite::{Connection, Transaction};
 use std::collections::BTreeMap;
@@ -316,11 +315,11 @@ pub(crate) fn pin_diagnostic_history(
     let Some(context) = replication_trend_context(source) else { return Ok(()) };
     let selection = replication::select(tx, source, capture, &context)?;
     for hint in selection.hints {
-        tx.execute(
-            "INSERT OR IGNORE INTO diagnostic_pins VALUES(?1,?2)",
-            rusqlite::params![format!("input:{}", capture.capture.observation_id), hint.capture.capture.observation_id],
-        )
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        capture_journal::pin(
+            tx,
+            &format!("input:{}", capture.capture.observation_id),
+            &hint.capture.capture.observation_id,
+        )?;
     }
     retain(tx, capture, source, from, until)?;
     journal::enforce_metadata_bound(tx)
