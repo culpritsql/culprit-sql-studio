@@ -891,6 +891,23 @@ pub fn drift(
     Ok(())
 }
 
+const ADVICE_QUERY_CHARS: usize = 240;
+
+/// Project each complete statement first, then bound its displayed SQL on the admitted owner's token boundaries.
+/// The local desktop view provides the original text. Public routes pass their own revalidated SQL policy.
+pub(crate) fn advice_query_previews(
+    advice: &mut culprit_core::IndexAdvice,
+    grammar: &culprit_model::GrammarProfile,
+    project: impl Fn(&str) -> std::borrow::Cow<'_, str>,
+) {
+    let candidate_queries = advice.candidates.iter_mut().flat_map(|candidate| &mut candidate.queries);
+    let table_queries = advice.tables.iter_mut().flat_map(|table| &mut table.queries);
+    for query in candidate_queries.chain(table_queries) {
+        let culprit_core::AdviceQuery { id: _, text, share: _, runs_per_day: _ } = query;
+        *text = culprit_model::sql::scanner::one_line_template(&project(text), grammar, ADVICE_QUERY_CHARS);
+    }
+}
+
 /// One shared disclosure projection for [`culprit_core::IndexAdvice`] across MCP and CLI JSON outputs.
 pub fn index_advice(
     advice: &mut culprit_core::IndexAdvice,
@@ -903,6 +920,7 @@ pub fn index_advice(
         advice.engine.as_ref().ok_or_else(|| culprit_core::telemetry::DeliveryProblem::InvalidContract.error())?;
     let owner = roster.require(engine)?;
     let policy = policy.for_owner(owner);
+    advice_query_previews(advice, owner.grammar(), |text| policy.sql(text));
     if policy.allows_original() {
         return Ok(());
     }
@@ -931,7 +949,7 @@ pub fn index_advice(
             sql,
             filter,
             widens,
-            queries,
+            queries: _,
             requests,
             db_time_share: _,
             lookups: _,
@@ -955,10 +973,6 @@ pub fn index_advice(
         *sql = sql.as_ref().map(|text| policy.redact_suggested(text)).transpose()?;
         *filter = filter.as_deref().map(|text| policy.sql(text).into_owned());
         mask_opt_string(write_cost, policy);
-        for query in queries {
-            let culprit_core::AdviceQuery { id: _, text, share: _, runs_per_day: _ } = query;
-            *text = policy.sql(text).into_owned();
-        }
         for request in requests {
             let culprit_core::MergedRequest { equality, inequality, include, lookups: _, improvement: _ } = request;
             for col in equality {
@@ -1023,17 +1037,13 @@ pub fn index_advice(
             rows_scanned_per_day: _,
             forwarded_per_day: _,
             sql,
-            queries,
+            queries: _,
             finding_id,
         } = table;
         sanitize_ident(schema);
         sanitize_ident(table);
         mask_string(reason, policy);
         *sql = sql.as_ref().map(|text| policy.redact_suggested(text)).transpose()?;
-        for query in queries {
-            let culprit_core::AdviceQuery { id: _, text, share: _, runs_per_day: _ } = query;
-            *text = policy.sql(text).into_owned();
-        }
         if let Some(finding_id) = finding_id {
             *finding_id = mask_finding_id_str(finding_id, policy, masker, known_findings);
         }
@@ -1449,6 +1459,42 @@ mod tests {
         };
         index_advice(&mut advice, policy, &masker, None, &roster).unwrap();
         assert_eq!(advice.taken_at, "…");
+    }
+
+    #[test]
+    fn advisor_projects_the_entire_query_before_clipping_qualified_names() {
+        let roster = culprit_portable_roster::builtin_roster();
+        let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
+        let (engine, plans) = crate::reporting::scope(owner, &roster);
+        let mut report: Report =
+            serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
+        let statement = format!(
+            "SELECT 'private-value' AS note, {}x FROM [private_server_instance].[private_customer_database].[shop].[orders] WHERE id = 9731",
+            "x, ".repeat(55)
+        );
+        // A character cut inside the second qualifier leaves the first looking like a schema.
+        assert!(statement[..240].contains("[private_server_instance].[private_"));
+        assert!(!statement[..240].contains("[private_customer_database]"));
+        let query = report.snapshot.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == "9").unwrap();
+        query.text = statement.clone();
+        let advice = culprit_core::analysis::index_advice_in(&report, engine, plans).unwrap();
+        let query_text = |advice: &culprit_core::IndexAdvice| {
+            advice.candidates.iter().flat_map(|c| &c.queries).find(|q| q.id == "9").unwrap().text.clone()
+        };
+        assert_eq!(query_text(&advice), statement);
+        let project = |policy| {
+            let mut projected = advice.clone();
+            index_advice(&mut projected, policy, &IdentityMasker::unstamped(), None, &roster).unwrap();
+            query_text(&projected)
+        };
+        let redacted = project(SqlDisclosure::redacted(owner));
+        assert!(redacted.contains("[shop].[orders]"), "{redacted}");
+        assert!(!redacted.contains("private") && !redacted.contains("9731"), "{redacted}");
+        let granted = project(mssql_original_grant(&roster));
+        assert!(granted.contains("'private-value'") && granted.contains("[private_server_instance]"), "{granted}");
+        assert_eq!(granted.matches("[private_").count(), 1, "{granted}");
+        assert!(granted.ends_with('…'), "{granted}");
+        assert!(redacted.chars().count() <= 240 && granted.chars().count() <= 240);
     }
 
     #[test]

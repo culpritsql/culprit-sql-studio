@@ -181,10 +181,11 @@ pub fn advice_query<P, C, V, W, T>(
     workload: Option<&Workload<P, C, V, W, T>>,
     q: &QueryStat<P, C, V, W, T>,
 ) -> AdviceQueryOutput {
-    let text: String = q.text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(240).collect();
     AdviceQueryOutput {
         id: q.id.clone(),
-        text,
+        // Keep the entire private statement through analysis. A partial relation can make a database
+        // look like a table to the disclosure scanner. Each public preview is bounded after projection.
+        text: q.text.clone(),
         share: workload.map(|w| w.statement_share(q)),
         runs_per_day: workload.and_then(|w| match w.scans_of(q).filter(|_| !w.cadence(q).is_burst()) {
             Some(s) => Some(s.per_day(s.runs)),

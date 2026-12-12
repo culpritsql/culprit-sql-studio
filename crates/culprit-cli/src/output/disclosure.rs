@@ -17,12 +17,17 @@ pub(super) fn drift(source: &culprit_core::Drift) -> Result<culprit_core::Drift>
     Ok(drift)
 }
 
-pub(super) fn changes(source: &culprit_core::Changes) -> Result<culprit_core::Changes> {
+pub(super) fn changes(source: &culprit_core::Changes, preview_chars: Option<usize>) -> Result<culprit_core::Changes> {
     let roster = culprit_portable_roster::builtin_roster();
     let policy = SqlDisclosure::redacted(roster.require(&source.engine)?);
     let masker = culprit_workspace::presentation::mask::IdentityMasker::unstamped();
     let mut projected = source.clone();
     culprit_workspace::presentation::disclosure::changes(&mut projected, policy, &masker, &roster)?;
+    if let Some(limit) = preview_chars {
+        for query in &mut projected.queries {
+            query.text = culprit_model::sql::scanner::one_line_template(&query.text, policy.grammar(), limit);
+        }
+    }
     Ok(projected)
 }
 

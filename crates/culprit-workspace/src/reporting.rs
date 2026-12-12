@@ -660,7 +660,9 @@ impl Reports<'_> {
     pub(crate) fn index_advice_at(&self, name: &str, report_id: &str) -> Result<culprit_core::IndexAdvice> {
         let report = self.report_at(name, report_id)?;
         let (engine, plans) = self.view_scope(&report)?;
-        culprit_core::analysis::index_advice_in(&report, engine, plans)
+        let mut advice = culprit_core::analysis::index_advice_in(&report, engine, plans)?;
+        crate::presentation::disclosure::advice_query_previews(&mut advice, engine.grammar(), |text| text.into());
+        Ok(advice)
     }
 
     pub fn report_at(&self, name: &str, report_id: &str) -> Result<Report> {

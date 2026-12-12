@@ -299,14 +299,9 @@ pub fn compose<B: Clone>(input: DigestComposeInput<'_, B>) -> DigestOutput<B> {
     }
 }
 
-/// `text` on one line, cut at `STATEMENT_CHARS` with an ellipsis.
-pub fn one_line(text: &str) -> String {
-    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if flat.chars().count() <= STATEMENT_CHARS {
-        return flat;
-    }
-    let cut: String = flat.chars().take(STATEMENT_CHARS - 1).collect();
-    format!("{}…", cut.trim_end())
+/// Keep complete SQL tokens from this digest's already projected workload.
+pub fn one_line(text: &str, grammar: &GrammarProfile) -> String {
+    sql::scanner::one_line_template(text, grammar, STATEMENT_CHARS)
 }
 
 /// The `n` application queries that use the most database time, ranked active-first then by share.
@@ -327,7 +322,7 @@ pub fn heaviest_queries<P, C, V, W, T, B>(
             DigestTopQueryOutput {
                 id: q.id.clone(),
                 label: query_handle(q),
-                statement: one_line(&q.text),
+                statement: one_line(&q.text, grammar),
                 tables: sql::tables_in_for_grammar(&q.text, grammar),
                 object: q.object_name.clone(),
                 db_time_share: (total_time_ms > 0.0).then(|| c.statement_share.min(1.0)),
@@ -583,15 +578,6 @@ pub fn finding_item<B: Clone>(f: &DigestFindingInput<'_, B>, was: Option<Severit
 mod tests {
     use super::*;
     use culprit_model::workload::Timeline;
-
-    #[test]
-    fn one_line_flattens_and_truncates() {
-        let short = one_line("SELECT\n  a,\n  b\nFROM t");
-        assert_eq!(short, "SELECT a, b FROM t");
-        let long = one_line(&"a ".repeat(120));
-        assert!(long.chars().count() <= STATEMENT_CHARS);
-        assert!(long.ends_with('…'));
-    }
 
     #[test]
     fn day_sentence_scales_across_regimes() {

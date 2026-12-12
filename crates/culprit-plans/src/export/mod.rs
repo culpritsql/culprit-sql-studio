@@ -92,15 +92,18 @@ fn plan_with_policy(plan: &Plan, policy: PlanPolicy) -> PlanInput<'_> {
     PlanInput::for_policy(plan, policy)
 }
 
-fn clip_inline(text: &str, max: usize) -> String {
-    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if flat.chars().count() <= max {
-        flat
-    } else {
-        let mut cut: String = flat.chars().take(max).collect();
-        cut.push('…');
-        cut
-    }
+const PREDICATE_CHARS: usize = 160;
+
+fn clip_inline(text: &str, grammar: &culprit_model::GrammarProfile) -> String {
+    culprit_model::sql::scanner::one_line_template(text, grammar, PREDICATE_CHARS)
+}
+
+#[test]
+fn plan_tree_clips_predicates_before_a_long_identifier() {
+    let grammar = crate::redact::test_double_quote_grammar();
+    let predicate = format!("orders.customer_id = ? AND {} = ?", "long_column".repeat(17));
+    assert_eq!(clip_inline(&predicate, grammar), "orders.customer_id = ? AND…");
+    assert_eq!(clip_inline("orders.customer_id = ?", grammar), "orders.customer_id = ?");
 }
 
 fn tree_node_label_for_grammar(node: &PlanNode, grammar: &culprit_model::GrammarProfile) -> String {
@@ -170,10 +173,10 @@ fn format_plan_tree_for(plan: &Plan, policy: PlanPolicy) -> String {
             line.push_str(&format!(" read {}", culprit_model::format::count(read)));
         }
         if let Some(seek) = &node.seek_predicate {
-            line.push_str(&format!("  seek: {}", clip_inline(seek, 160)));
+            line.push_str(&format!("  seek: {}", clip_inline(seek, grammar)));
         }
         if let Some(filter) = &node.predicate {
-            line.push_str(&format!("  filter: {}", clip_inline(filter, 160)));
+            line.push_str(&format!("  filter: {}", clip_inline(filter, grammar)));
         }
         if !node.warnings.is_empty() {
             let labels: Vec<String> = node.warnings.iter().map(|w| w.label()).collect();

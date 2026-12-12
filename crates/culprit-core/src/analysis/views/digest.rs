@@ -955,6 +955,20 @@ mod tests {
     }
 
     #[test]
+    fn one_line_flattens_and_truncates() {
+        let roster = culprit_portable_roster::builtin_roster();
+        let owner = roster.require(&crate::engine_ids::MSSQL).unwrap();
+        let one_line = |text: &str| super::portable::one_line(text, owner.grammar());
+        let short = one_line("SELECT\n  a,\n  b\nFROM t");
+        assert_eq!(short, "SELECT a, b FROM t");
+        let long = one_line(&"a ".repeat(120));
+        assert!(long.chars().count() <= STATEMENT_CHARS);
+        assert!(long.ends_with('…'));
+        let sql = format!("SELECT [kept  name] FROM [{}]", "long_table".repeat(17));
+        assert_eq!(one_line(&sql), "SELECT [kept  name] FROM…");
+    }
+
+    #[test]
     fn a_digest_lists_the_heaviest_queries_first() {
         let r = report();
         let d = {
