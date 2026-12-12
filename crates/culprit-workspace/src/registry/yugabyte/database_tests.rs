@@ -610,20 +610,29 @@ async fn live_qpm_history_retains_independent_periods_and_redacted_plans() {
         visible.unwrap().unwrap().facts().constants_redacted,
         "the monitoring grant permits safe cache reads without superuser"
     );
-    // Collector statements opt out of QPM without changing the server's tracking configuration.
+    // Use the same owned reader as snapshot collection. The raw admin client bypasses YSQL wire policy.
+    let mut reader = culprit_pgwire_host::ReadSession::new(
+        provider.fixture_connector().clone(),
+        culprit_read::application_budget(std::time::Duration::ZERO),
+    );
     let collector =
         "SELECT sum(id)+count(*)+max(customer_id) FROM public.orders WHERE customer_id=72 /* native_qpm_skip_test */";
-    admin.simple_query(&tagged(collector)).await.unwrap();
+    let result = culprit_pgwire_host::read_query_one(&mut reader, collector).await;
+    reader.finish(result).await.unwrap().expect("the collector aggregate returned a row");
+
+    // Split the marker so this inspection never matches itself. A missing statement cannot prove opt-out.
     let tracked = query_one(
         &admin,
-        "SELECT count(*)::text AS count FROM yb_pg_stat_plans p JOIN pg_stat_statements s
-        ON p.queryid=s.queryid AND p.dbid=s.dbid AND p.userid=s.userid
-        WHERE s.query LIKE '%native_qpm_skip_test%' AND s.query NOT LIKE '%SELECT count(*)::text AS count%'",
+        "SELECT count(*)::text AS statements, count(p.queryid)::text AS plans
+         FROM pg_stat_statements s LEFT JOIN yb_pg_stat_plans p
+           ON p.queryid=s.queryid AND p.dbid=s.dbid AND p.userid=s.userid
+         WHERE strpos(s.query, 'native_qpm_' || 'skip_test') > 0",
     )
     .await
     .unwrap()
     .unwrap();
-    assert_eq!(tracked.string("count"), "0");
+    assert_eq!(tracked.string("statements"), "1", "the collector must appear in statement statistics");
+    assert_eq!(tracked.string("plans"), "0", "collector statements must opt out of QPM");
     let session = provider.fixture_connector().connect_observed(culprit_pgwire_host::COLLECTOR).await.unwrap();
     let probe = native::read_probe(session.fixture_client()).await.unwrap();
     let mut workload = native::read_workload(
