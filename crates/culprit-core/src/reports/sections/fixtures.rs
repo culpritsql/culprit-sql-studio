@@ -227,7 +227,6 @@ fixture!(
 mutable_fixture!(Native, NativeDetail, TableFullText, table_full_text_mut, crate::TableFullTextReport);
 mutable_fixture!(Native, NativeDetail, QueryCompilation, query_compilation_mut, crate::CompilationReport);
 mutable_fixture!(Shared, SharedDetail, ConfiguredLogRates, configured_log_rates_mut, crate::ConfiguredLogRateReport);
-mutable_fixture!(Native, NativeDetail, CompilerAdmission, compiler_admission_mut, crate::CompilerAdmissionReport);
 mutable_fixture!(Shared, SharedDetail, JobHistory, job_history_mut, crate::JobsReport);
 mutable_fixture!(Native, NativeDetail, PageWaits, page_waits_mut, crate::PageWaitReport);
 mutable_fixture!(Native, NativeDetail, NumaNodes, numa_nodes_mut, [crate::InstanceResourceReport]);

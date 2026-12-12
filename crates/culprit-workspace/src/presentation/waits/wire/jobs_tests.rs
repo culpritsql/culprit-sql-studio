@@ -199,13 +199,12 @@ fn stale_or_missing_derived_reports_never_replace_the_original_native_jobs() {
     stale.header.provenance.taken_at = culprit_core::UtcInstant::parse(&report.snapshot.taken_at).unwrap();
     stale.rows[0].entry.explanation = "STALE-PRIVATE-EXPLANATION".into();
     report.set_jobs(Some(Box::new(stale)));
-    report.sections.job_history_mut().unwrap().title = "STALE-PRIVATE-TITLE".into();
-    report.sections.job_history_mut().unwrap().summary = "STALE-PRIVATE-SUMMARY".into();
-    report.sections.job_history_mut().unwrap().native_rows = 999;
-    report.sections.job_history_mut().unwrap().entries[0]
-        .row
-        .metrics
-        .push(Metric::said_text("view.jobs.metric.total_runs", "STALE-PRIVATE-COUNT"));
+    let mut stale = report.sections.job_history().unwrap().clone();
+    stale.title = "STALE-PRIVATE-TITLE".into();
+    stale.summary = "STALE-PRIVATE-SUMMARY".into();
+    stale.native_rows = 999;
+    stale.entries[0].row.metrics.push(Metric::said_text("view.jobs.metric.total_runs", "STALE-PRIVATE-COUNT"));
+    report.set_job_history(Some(Box::new(stale)));
     let mut actual = json!({});
     publish(&mut actual, &report).unwrap();
     assert_eq!(actual, expected);
@@ -244,6 +243,7 @@ fn valid_foreign_carriers_are_refused_even_when_a_cached_report_claims_matching_
         let identity = report.snapshot.identity.as_mut().unwrap();
         identity.engine = report.snapshot.server.engine.clone();
         identity.database.clone_from(&report.snapshot.server.database);
+        report.rebind_section_provenance();
         assert!(report.snapshot.jobs_fact().unwrap().is_valid_jobs_read());
         assert!(report.sections.job_history().is_some(), "a stale cached view must not admit foreign facts");
         let mut output = json!({});
@@ -256,6 +256,7 @@ fn valid_foreign_carriers_are_refused_even_when_a_cached_report_claims_matching_
 fn unknown_outer_identity_retains_independent_native_points_with_the_shared_namespace_limit() {
     let mut report = report();
     report.snapshot.identity = None;
+    report.rebind_section_provenance();
     let mut output = json!({});
     publish(&mut output, &report).unwrap();
     assert_eq!(output["job_section"]["header"]["observed_rows"], 9);
@@ -295,6 +296,7 @@ fn agent_projection_identifies_original_jobs_and_steps_without_borrowing_current
     let mut report = report();
     report.snapshot.server.engine = culprit_core::engine_ids::MSSQL;
     report.snapshot.identity = None;
+    report.rebind_section_provenance();
     let member = SharedResourceIdentity {
         engine: culprit_core::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,

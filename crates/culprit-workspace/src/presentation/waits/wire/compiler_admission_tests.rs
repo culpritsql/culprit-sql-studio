@@ -113,10 +113,11 @@ fn compiler_admission_summary_bounds_both_lanes_and_never_serializes_raw_sql_or_
 fn empty_partial_and_unavailable_compiler_reads_keep_their_original_coverage_in_compact_output() {
     for state in [SourceState::Empty, SourceState::Partial, SourceState::Unavailable] {
         let mut data = data();
-        let original = data.sections.compiler_admission_mut().unwrap();
+        let mut original = data.sections.compiler_admission().unwrap().clone();
         original.source_state = Some(state);
         original.waiters.clear();
         original.gateways.clear();
+        data.set_compiler_admission(Some(original));
         let value = render_redacted_fixture_report(&data).unwrap();
         assert_eq!(value["compiler_admission"]["source_state"], serde_json::to_value(state).unwrap());
         assert_eq!(value["compiler_admission"]["waiters_retained"], 0);
