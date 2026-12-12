@@ -174,7 +174,7 @@ fn redact_snapshot_with<E>(
     .unwrap_or_default();
     if let Some(read) = s.pressure.as_mut().and_then(|pressure| pressure.native.wait_counters.take()) {
         // The raw carrier is validated before masking. Sharing never repairs an invalid original population.
-        let result = wait_counters::redact(read, &snapshot.server, &lookup, &mut source_labels);
+        let result = source_labels.try_read(|labels| wait_counters::redact(read, &snapshot.server, &lookup, labels));
         let redacted = admit_shared_evidence(
             &mut s,
             crate::source_id::WAITS,
@@ -323,7 +323,7 @@ fn redact_snapshot_with<E>(
     let redacted_statement_work = statement_work.map(|read| {
         // Invalid original evidence remains an explicit gap; masking must not repair it into native proof.
         let source = source_labels.name(&read.source);
-        statement_work::redact(read, &lookup, &mut source_labels).unwrap_or_else(|error| {
+        source_labels.try_read(|labels| statement_work::redact(read, &lookup, labels)).unwrap_or_else(|error| {
             Box::new(crate::telemetry::StatementCounterSnapshot::unavailable(
                 &source,
                 error.code,

@@ -110,6 +110,12 @@ fn invalid_originals_and_masking_collisions_are_withheld_with_a_stable_explicit_
         let mut snapshot: Snapshot =
             serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
         snapshot.pressure.get_or_insert_with(Default::default).native.wait_counters = Some(read);
+        // An unrelated surviving source must get the same label after this rejected read disappears.
+        snapshot.sources.push(SourceOutcome {
+            source: culprit_model::SourceId::parse("surviving-private-source").unwrap(),
+            state: SourceState::Empty,
+            reason: None,
+        });
         if let Some(stamps) = colliding_stamps {
             snapshot.redaction_stamps = Some(stamps);
         } else {
@@ -126,6 +132,7 @@ fn invalid_originals_and_masking_collisions_are_withheld_with_a_stable_explicit_
         let encoded = serde_json::to_string(&shared).unwrap();
         assert!(!encoded.contains("private-source-canary"));
         assert!(!encoded.contains("private-reset-canary"));
+        assert!(!encoded.contains("surviving-private-source"));
         assert_eq!(
             serde_json::to_value(
                 crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap()

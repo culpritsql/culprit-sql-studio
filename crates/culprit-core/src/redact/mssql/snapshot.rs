@@ -123,17 +123,19 @@ pub(crate) fn redact_for_sharing(
             culprit_mssql::redact::redact_memory_failures(evidence, lookup);
             FactShareDisposition::Keep
         }
-        MssqlFact::CachedRuntime(read) => match super::cached_runtime::redact(sources, read, lookup) {
-            Ok(()) => {
-                *obs_source = CACHED_RUNTIME_READ_SOURCE.into();
-                FactShareDisposition::Keep
+        MssqlFact::CachedRuntime(read) => {
+            match sources.try_read(|labels| super::cached_runtime::redact(labels, read, lookup)) {
+                Ok(()) => {
+                    *obs_source = CACHED_RUNTIME_READ_SOURCE.into();
+                    FactShareDisposition::Keep
+                }
+                Err(_) => FactShareDisposition::DropAndRecordUnavailable {
+                    order: 0,
+                    source: CACHED_RUNTIME_READ_SOURCE,
+                    message: crate::message!("view.completed_spills.invalid"),
+                },
             }
-            Err(_) => FactShareDisposition::DropAndRecordUnavailable {
-                order: 0,
-                source: CACHED_RUNTIME_READ_SOURCE,
-                message: crate::message!("view.completed_spills.invalid"),
-            },
-        },
+        }
         MssqlFact::AgentJobs { snapshot, read_complete } => {
             let message = if snapshot.is_valid_read(*read_complete) {
                 crate::message!("view.mssql_agent_jobs.sharing_withheld")

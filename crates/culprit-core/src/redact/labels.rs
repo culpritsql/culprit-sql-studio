@@ -7,6 +7,16 @@ use std::collections::BTreeMap;
 pub(super) struct DetachedLabels(BTreeMap<(SensitiveKind, String), usize>);
 
 impl DetachedLabels {
+    pub(super) fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub(super) fn truncate(&mut self, length: usize) {
+        if self.0.len() > length {
+            self.0.retain(|_, ordinal| *ordinal <= length);
+        }
+    }
+
     pub(super) fn distinct(&mut self, kind: SensitiveKind, label: &str, lookup: &StampLookup<'_>) -> String {
         let masked = lookup.mask(kind, label);
         if masked != REDACTED_PLACEHOLDER {

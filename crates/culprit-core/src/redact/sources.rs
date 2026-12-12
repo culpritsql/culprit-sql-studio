@@ -15,6 +15,17 @@ impl<'a, 's> SourceLabels<'a, 's> {
         Self { owner, lookup, detached: DetachedLabels::default() }
     }
 
+    /// Only published reads occupy local ordinals. If the post-projection check refuses a
+    /// read, a second sharing pass will see only the gap and must assign the same labels.
+    pub(super) fn try_read<T>(&mut self, project: impl FnOnce(&mut Self) -> crate::Result<T>) -> crate::Result<T> {
+        let start = self.detached.len();
+        let result = project(self);
+        if result.is_err() {
+            self.detached.truncate(start);
+        }
+        result
+    }
+
     pub(super) fn name(&mut self, source: &str) -> String {
         if source == self.owner.as_str()
             || matches!(source, crate::observation::SOURCE_ACQUISITION | crate::observation::PROVIDER_ACQUISITION)
