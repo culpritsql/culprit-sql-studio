@@ -53,7 +53,7 @@ impl Diagnosis for UntrustedConstraintDiagnosis {
     }
 
     fn word(&self, context: &Wording<'_>, case: &Self::Case<'_>) -> Words {
-        words(case, |parts| context.qualified_name(parts), |name| context.quote_identifier(name))
+        words(case, context.profile())
     }
 }
 
@@ -146,8 +146,31 @@ fn decision(case: UntrustedTable<'_>) -> Decision<UntrustedTable<'_>> {
     }
 }
 
-fn words(case: &UntrustedTable<'_>, qualified: impl Fn(&[&str]) -> String, quote: impl Fn(&str) -> String) -> Words {
-    let UntrustedTable { schema, table, list, disabled, engine, .. } = case;
+fn validation_sql(case: &UntrustedTable<'_>, profile: &culprit_model::Profile) -> Option<culprit_model::SuggestedSql> {
+    use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql, SuggestedSql};
+    let syntax = profile.dialect().advice_syntax()?;
+    let (alter_table, validate) = syntax.validate_constraint?;
+    let statements = case.list.iter().map(|constraint| {
+        let mut statement = AdviceSql::builder();
+        statement
+            .fragment(alter_table)
+            .qualified_relation(
+                &[&case.schema, &case.table],
+                syntax,
+                profile.grammar(),
+                profile.plan.plan_ident_keep_parts,
+                Engine,
+            )
+            .fragment(validate)
+            .schema_object(&constraint.name, Engine)
+            .fragment(syntax.semicolon);
+        statement.build()
+    });
+    AdviceSql::join(statements, syntax.newline).map(SuggestedSql::advice)
+}
+
+fn words(case: &UntrustedTable<'_>, profile: &culprit_model::Profile) -> Words {
+    let UntrustedTable { table, list, disabled, engine, .. } = case;
     let kind = |c: &ConstraintIssue| match c.kind {
         ConstraintKind::ForeignKey => "foreign_key",
         ConstraintKind::Check => "check",
@@ -203,16 +226,11 @@ fn words(case: &UntrustedTable<'_>, qualified: impl Fn(&[&str]) -> String, quote
     } else {
         t!("check.untrusted_constraint.impact.untrusted", n = n, count = &count)
     };
-    let target = qualified(&[schema, table]);
+    let sql = validation_sql(case, profile);
     let fix = Some(if optimizer_trust {
         Fix {
             summary: t!("check.untrusted_constraint.fix.check", n = n),
-            sql: Some(
-                list.iter()
-                    .map(|c| format!("ALTER TABLE {target} WITH CHECK CHECK CONSTRAINT {};", quote(&c.name)))
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            ),
+            sql,
             cost: Some(t!("check.untrusted_constraint.fix.cost_reads")),
         }
     } else {
@@ -222,12 +240,7 @@ fn words(case: &UntrustedTable<'_>, qualified: impl Fn(&[&str]) -> String, quote
             } else {
                 t!("check.untrusted_constraint.fix.validate")
             },
-            sql: Some(
-                list.iter()
-                    .map(|c| format!("ALTER TABLE {target} VALIDATE CONSTRAINT {};", quote(&c.name)))
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            ),
+            sql,
             cost: Some(if deferred {
                 t!("check.untrusted_constraint.fix.cost_ysql")
             } else {

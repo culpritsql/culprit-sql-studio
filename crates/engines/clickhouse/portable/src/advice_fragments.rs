@@ -4,6 +4,7 @@ use culprit_model::{AdviceFragmentSet, AdviceSyntax};
 
 culprit_model::declare_advice_fragments! {
     pub const ENGINE_FRAGMENTS: &[AdviceFragment] = {
+        END_SESSION_NOTE => "-- Ends the session and rolls back its open transaction\n",
         DOT => ".",
         SPACE => " ",
         COMMA_SPACE => ", ",
@@ -37,6 +38,9 @@ pub static ADVICE_SYNTAX: AdviceSyntax = AdviceSyntax {
     asc: None,
     desc: DESC,
     include_open: None,
+    validate_constraint: None,
+    rollback_prepared: None,
+    end_session_note: Some(END_SESSION_NOTE),
     deadlock_write_lock_hint: Some(DEADLOCK_FOR_UPDATE),
     deadlock_rcsi: None,
     ddl: None,

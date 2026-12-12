@@ -223,7 +223,7 @@ fn words(
             (true, false) => t!("check.lock_time.fix.versioning", lead = &lead),
             (false, _) => t!("check.lock_time.fix.holders", lead = &lead),
         },
-        sql,
+        sql: sql.map(culprit_model::SuggestedSql::advice),
         cost: None,
     });
     words.verify = vec![if workload.is_windowed() {

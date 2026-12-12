@@ -4,6 +4,9 @@ use culprit_model::{AdviceFragmentSet, AdviceSyntax, TableDdlSyntax};
 
 culprit_model::declare_advice_fragments! {
     pub const ENGINE_FRAGMENTS: &[AdviceFragment] = {
+        CHECK_ALTER_TABLE => "ALTER TABLE ",
+        VALIDATE_CONSTRAINT => " WITH CHECK CHECK CONSTRAINT ",
+        END_SESSION_NOTE => "-- Ends the session and rolls back its open transaction\n",
         GRANT_VIEW_DATABASE => "GRANT VIEW DATABASE STATE TO ",
         GRANT_VIEW_SERVER => "GRANT VIEW SERVER STATE TO ",
         GRANT_VIEW_PERFORMANCE => "GRANT VIEW SERVER PERFORMANCE STATE TO ",
@@ -92,6 +95,9 @@ pub static ADVICE_SYNTAX: AdviceSyntax = AdviceSyntax {
     asc: None,
     desc: DESC,
     include_open: Some(INCLUDE_OPEN),
+    validate_constraint: Some((CHECK_ALTER_TABLE, VALIDATE_CONSTRAINT)),
+    rollback_prepared: None,
+    end_session_note: Some(END_SESSION_NOTE),
     deadlock_write_lock_hint: Some(DEADLOCK_UPDLOCK_HINT),
     deadlock_rcsi: Some((ALTER_DATABASE, SET_RCSI_WITH_ROLLBACK)),
     ddl: Some(&TABLE_DDL_SYNTAX),

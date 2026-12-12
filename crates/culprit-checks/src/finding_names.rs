@@ -238,11 +238,7 @@ const PRODUCT_UNKEYED_METRIC_LABEL_CHECKS: &[&str] = &[
 ];
 
 fn impact_label_source(check_id: &str) -> ProseSource {
-    if PRODUCT_IMPACT_LABEL_CHECKS.binary_search(&check_id).is_ok() {
-        ProseSource::Product
-    } else {
-        ProseSource::User
-    }
+    if PRODUCT_IMPACT_LABEL_CHECKS.binary_search(&check_id).is_ok() { ProseSource::Product } else { ProseSource::User }
 }
 
 fn metric_label_source(check_id: &str, metric_key: &str) -> ProseSource {
@@ -283,12 +279,12 @@ pub fn redact_finding_fields<F>(
     grammars: &[&GrammarProfile],
     display_grammars: &[&GrammarProfile],
     evidence: Option<&CatalogNameEvidence<'_>>,
+    profile: Option<&culprit_model::Profile>,
 ) {
     let user_prose = |text: &str| {
         mask_finding_text(text, grammars, |text, grammar| redact_prose_for_grammar(text, grammar, ProseSource::User))
             .unwrap_or_else(|| "…".into())
     };
-    let sql = |text: &str| mask_finding_text(text, grammars, redact_sql_for_grammar);
     let redact_label = |text: &mut String, source: ProseSource| {
         if display_grammars.iter().any(|grammar| redact_finding_label_for_grammar(text, grammar, source) != *text) {
             *text = "…".into();
@@ -352,7 +348,16 @@ pub fn redact_finding_fields<F>(
             fix.summary = user_prose(&fix.summary);
         }
         fix.cost = fix.cost.as_deref().map(user_prose);
-        fix.sql = fix.sql.as_deref().and_then(sql);
+        fix.sql = fix.sql.as_ref().and_then(|sql| match sql {
+            culprit_model::SuggestedSql::Advice(_) => {
+                let owner = profile?;
+                sql.redact(culprit_model::AdviceDisclosure::Redacted, owner.dialect(), owner.grammar()).ok()
+            }
+            culprit_model::SuggestedSql::Statement { text, source } => {
+                let text = mask_finding_text(text, grammars, redact_sql_for_grammar)?;
+                Some(culprit_model::SuggestedSql::Statement { text, source: *source })
+            }
+        });
     } else {
         facts.messages.fix_summary = None;
     }
@@ -665,17 +670,15 @@ mod tests {
             inactive: false,
             facts: FindingFacts::default(),
         };
-        redact_finding_fields(&mut finding, |f| f, &[&TEST_GRAMMAR], &[&TEST_GRAMMAR], None);
+        redact_finding_fields(&mut finding, |f| f, &[&TEST_GRAMMAR], &[&TEST_GRAMMAR], None, None);
         assert_eq!(finding.impact.label, "…", "unknown/plugin check impact label must not get ProseSource::Product");
         assert_eq!(
             finding.metrics[0].label, "…",
             "unknown/plugin check metric label must not get ProseSource::Product"
         );
-        for list in [
-            PRODUCT_IMPACT_LABEL_CHECKS,
-            PRODUCT_KEYED_METRIC_LABEL_CHECKS,
-            PRODUCT_UNKEYED_METRIC_LABEL_CHECKS,
-        ] {
+        for list in
+            [PRODUCT_IMPACT_LABEL_CHECKS, PRODUCT_KEYED_METRIC_LABEL_CHECKS, PRODUCT_UNKEYED_METRIC_LABEL_CHECKS]
+        {
             assert!(list.windows(2).all(|w| w[0] < w[1]), "producer allowlist must be strictly sorted");
         }
         assert_eq!(impact_label_source("log-reuse-blocked"), ProseSource::User);
@@ -719,7 +722,7 @@ mod tests {
         tampered.facts.messages.metric_texts.insert(0, MessageValue::Text("CANARY_TEXTLESS_METRIC_999".into()));
         tampered.facts.messages.metric_texts.insert(5, MessageValue::Text("CANARY_OOB_METRIC_999".into()));
 
-        redact_finding_fields(&mut tampered, |f| f, &[&TEST_GRAMMAR], &[&TEST_GRAMMAR], None);
+        redact_finding_fields(&mut tampered, |f| f, &[&TEST_GRAMMAR], &[&TEST_GRAMMAR], None, None);
         let debug = format!("{tampered:?}");
         assert!(!debug.contains("CANARY_FIX_999"), "orphaned fix_summary leaked: {debug}");
         assert!(!debug.contains("CANARY_VERIFY_999"), "out-of-bounds verify message leaked: {debug}");
@@ -761,7 +764,7 @@ mod tests {
         a2.facts.messages.fix_summary = Some(deadlock_fix);
         a2.facts.messages.verify = vec![last_run_verify, deadlock_verify, Message::from("CANARY_TRAILING_VERIFY_999")];
 
-        redact_finding_fields(&mut a2, |f| f, &[&TEST_GRAMMAR], &[&TEST_GRAMMAR], None);
+        redact_finding_fields(&mut a2, |f| f, &[&TEST_GRAMMAR], &[&TEST_GRAMMAR], None, None);
         let debug_a2 = format!("{a2:?}");
         assert!(!debug_a2.contains("CANARY_TRAILING_VERIFY_999"), "trailing verify leaked: {debug_a2}");
         assert_eq!(a2.facts.messages.verify.len(), 2);

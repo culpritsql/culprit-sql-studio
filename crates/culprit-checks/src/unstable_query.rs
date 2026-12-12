@@ -533,7 +533,7 @@ impl<'a> WriteWaits<'a> {
         settings: &[Setting],
         capture: CaptureWords,
         history: IntervalHistoryPolicy,
-    ) -> Option<(String, Option<String>)> {
+    ) -> Option<(String, Option<culprit_model::AdviceSql>)> {
         // A run well past the average, and no lower than a tenth of a second: what the log keeps.
         let bar = [100.0, 200.0, 500.0, 1_000.0, 2_000.0, 5_000.0, 10_000.0]
             .into_iter()
@@ -612,6 +612,6 @@ impl<'a> WriteWaits<'a> {
             }
         }
         summary.push(t!("check.unstable_query.fix.inspect"));
-        Fix { summary: summary.join(" "), sql, cost: None }
+        Fix { summary: summary.join(" "), sql: sql.map(culprit_model::SuggestedSql::advice), cost: None }
     }
 }
