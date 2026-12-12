@@ -51,7 +51,7 @@ impl CulpritMcp {
         operation: Option<OperationHandle>,
     ) -> ToolResult<Value> {
         let input: EventXmlArgs = args(value)?;
-        self.roster().require(&culprit_core::engine_ids::MSSQL)?;
+        self.roster().require(EVENT_XML.engine)?;
         let limits = NativeLogLimits::default();
         if input.xml.len() > limits.input_bytes {
             return Err(ToolFailure::InvalidArguments(DeliveryProblem::Capacity.error()));
@@ -65,7 +65,7 @@ impl CulpritMcp {
         operation: Option<OperationHandle>,
     ) -> ToolResult<Value> {
         let input: EventXelArgs = args(value)?;
-        self.roster().require(&culprit_core::engine_ids::MSSQL)?;
+        self.roster().require(EVENT_XEL.engine)?;
         let limits = NativeLogLimits::default();
         let max_encoded = (limits.input_bytes / 3 + 2) * 4;
         if input.xel_base64.len() > max_encoded {
