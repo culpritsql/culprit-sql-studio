@@ -272,7 +272,7 @@ pub fn plan_history_sql(global_view: bool, visible: Visibility, database_oid: u3
         return Err(Error::new(ErrorCode::PermissionDenied, t!("provider.yugabyte.error.plan_history_privilege"))
             .with_hint(t!("provider.yugabyte.error.plan_history_privilege_hint")));
     }
-    let relation = if global_view { "pg_catalog.\"gv$yb_pg_stat_plans\"" } else { "pg_catalog.yb_pg_stat_plans" };
+    let relation = crate::plan_capture::plan_relation(global_view)?;
     let limit = limit.clamp(1, MAX_HISTORY) + 1;
     // The dependency on the permission subquery must survive planning before the materializing native view runs.
     // Bind the already-selected query IDs to $1.
@@ -280,9 +280,7 @@ pub fn plan_history_sql(global_view: bool, visible: Visibility, database_oid: u3
         "SELECT queryid::text AS query,planid::text AS id,sum(calls)::text AS calls,
         sum(calls::float8*avg_exec_time) AS total_ms,
         sum(calls::float8*avg_exec_time)/NULLIF(sum(calls::float8),0) AS mean_ms,max(max_exec_time)::float8 AS max_ms,
-        {} AS first,{} AS last FROM
-        (SELECT safe.* FROM (SELECT {ALL_STATS} AS allowed OFFSET 0) permission CROSS JOIN LATERAL
-        (SELECT native.* FROM {relation} native WHERE permission.allowed OFFSET 0) safe) guarded_plans
+        {} AS first,{} AS last FROM {relation}
         WHERE dbid={database_oid} AND queryid=ANY($1::bigint[]) AND calls>0 AND {ALL_STATS}
         GROUP BY queryid,planid ORDER BY total_ms DESC,queryid,planid LIMIT {limit}",
         iso("min(first_used)"),
