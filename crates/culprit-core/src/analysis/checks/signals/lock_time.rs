@@ -6,6 +6,7 @@ use crate::analysis::evidence::{QueryMeasure, Requirement as Evidence};
 use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::lock_time::{LockReading, LockTimeDiagnosis};
 use culprit_model::waits::WaitClass;
+use culprit_mysql_knowledge::failure_advice;
 
 const ID: &str = "lock-time";
 
@@ -46,11 +47,9 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &crate::SnapshotBa
         .map(|position| {
             let query = &snapshot.queries()[position];
             let costs = query.costs.as_ref();
-            let times_out = culprit_mysql_knowledge::failure_advice::has_lock_timeout(
-                costs.and_then(|costs| costs.top_error.as_deref()),
-                costs.and_then(|costs| costs.unfinished()),
-                query.executions,
-            );
+            let failure = failure_advice::classify(owner.spec(), costs.and_then(|costs| costs.top_error.as_deref()));
+            let times_out =
+                failure_advice::has_lock_timeout(failure, costs.and_then(|costs| costs.unfinished()), query.executions);
             (
                 position,
                 LockReading {

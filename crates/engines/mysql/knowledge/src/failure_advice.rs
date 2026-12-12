@@ -2,26 +2,43 @@
 
 use culprit_check_kit::lock_advice::LockHolder;
 use culprit_check_kit::query_health::{NativeFailure, StatementError};
-use culprit_model::{AdviceIdentifierQuote, AdviceSql, SensitiveKind, SuggestedSql};
-use culprit_model::{Fix, t};
+use culprit_model::{AdviceIdentifierQuote, AdviceSql, Fix, Profile, SensitiveKind, SuggestedSql, t};
 use culprit_mysql_portable::advice_fragments as sql;
 
-pub fn classify(error: Option<&str>) -> NativeFailure {
-    if error.is_some_and(|error| error.starts_with("3572 ")) {
-        return NativeFailure::Expected;
+/// The collector records a numeric native code, one space and a localized name. Only
+/// the complete code has diagnostic meaning. A name from another locale is never evidence.
+fn recorded_failure(profile: &Profile, error: &str) -> Option<(u32, NativeFailure)> {
+    if *profile.id != crate::ID || profile.failing_query_windowed_aborts_without_codes() {
+        return None;
     }
-    let code = match error.unwrap_or("").split_whitespace().next() {
-        Some("1205") => StatementError::LockWaitTimeout,
-        Some("1213") => StatementError::Deadlock,
-        Some("3024" | "1969") => StatementError::StatementTimeout,
-        Some("1062") => StatementError::Duplicate,
-        _ => StatementError::Other,
+    let (code, name) = error.split_once(' ')?;
+    if name.trim().is_empty() {
+        return None;
+    }
+    let failure = match code {
+        "3572" => NativeFailure::Expected,
+        "1205" => NativeFailure::Error(StatementError::LockWaitTimeout),
+        "1213" => NativeFailure::Error(StatementError::Deadlock),
+        "3024" | "1969" => NativeFailure::Error(StatementError::StatementTimeout),
+        "1062" => NativeFailure::Error(StatementError::Duplicate),
+        _ => return None,
     };
-    NativeFailure::Error(code)
+    Some((code.parse().ok()?, failure))
 }
 
-pub fn has_lock_timeout(error: Option<&str>, unfinished: Option<f64>, executions: f64) -> bool {
-    error.is_some_and(|error| error.starts_with("1205"))
+pub fn classify(profile: &Profile, error: Option<&str>) -> NativeFailure {
+    error
+        .and_then(|value| recorded_failure(profile, value))
+        .map_or(NativeFailure::Error(StatementError::Other), |(_, failure)| failure)
+}
+
+/// Rebuild the public label from the owning catalog without forwarding any input text.
+pub fn shared_error_label(profile: &Profile, error: &str) -> Option<String> {
+    recorded_failure(profile, error).map(|(code, _)| crate::scan::error_label(code))
+}
+
+pub fn has_lock_timeout(failure: NativeFailure, unfinished: Option<f64>, executions: f64) -> bool {
+    failure == NativeFailure::Error(StatementError::LockWaitTimeout)
         && unfinished.is_some_and(|count| {
             count >= 5.0 && culprit_check_kit::query_health::per_execution(count, executions) >= 0.01
         })
@@ -59,6 +76,23 @@ pub fn word(digest: Option<&str>, code: StatementError, holder: Option<LockHolde
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_complete_known_native_code_can_recreate_a_digest_error_label() {
+        let owner = &culprit_mysql_portable::PROFILE;
+        for code in [1205, 1213, 3024, 1969, 1062, 3572] {
+            let raw = format!("{code} private-canary");
+            let rendered = crate::scan::error_label(code);
+            assert_eq!(shared_error_label(owner, &raw), Some(rendered.clone()));
+            assert!(classify(owner, Some(&raw)) == classify(owner, Some(&rendered)));
+        }
+        for invalid in
+            ["", "1205", "1205 ", " 1205 error", "1205extra label", "03572 label", "3572\nlabel", "8723 private-canary"]
+        {
+            assert!(shared_error_label(owner, invalid).is_none());
+            assert!(classify(owner, Some(invalid)) == NativeFailure::Error(StatementError::Other));
+        }
+    }
 
     #[test]
     fn word_quotes_digest_with_mysql_literal_quoter_and_rejects_control_bytes() {
