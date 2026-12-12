@@ -22,6 +22,8 @@ const CHECKSUMS: &str = "SHA256SUMS.txt";
 const CHECKSUM_SIGNATURE: &str = "SHA256SUMS.txt.sig";
 const MAX_SIGNATURE_BYTES: u64 = 4 * 1024;
 const MAX_CHECKSUM_BYTES: u64 = 1024 * 1024;
+const MAX_RELEASE_METADATA_BYTES: u64 = 1024 * 1024;
+const MAX_RELEASE_TAG_BYTES: usize = 64;
 /// Far above any release binary, so a wrong or hostile response can't fill memory.
 const MAX_DOWNLOAD: u64 = 256 * 1024 * 1024;
 
@@ -42,21 +44,51 @@ pub(crate) struct Version {
 impl Version {
     /// `0.2.0`, `v0.2.0` or `0.2.1-beta.1`. Build metadata (`+…`) is ignored.
     pub(crate) fn parse(text: &str) -> Option<Version> {
-        let text = text.trim();
         let text = text.strip_prefix('v').unwrap_or(text);
-        let text = text.split('+').next()?;
+        let text = match text.split_once('+') {
+            Some((version, metadata)) if valid_version_suffix(metadata) => version,
+            Some(_) => return None,
+            None => text,
+        };
         let (core, pre) = match text.split_once('-') {
-            Some((core, pre)) if !pre.is_empty() => (core, Some(pre.to_string())),
+            Some((core, pre)) if valid_version_suffix(pre) => (core, Some(pre.to_string())),
             Some(_) => return None,
             None => (text, None),
         };
         let mut parts = core.split('.');
         let mut numbers = [0u64; 3];
         for slot in &mut numbers {
-            *slot = parts.next()?.parse().ok()?;
+            let number = parts.next()?;
+            if !number.bytes().all(|byte| byte.is_ascii_digit()) {
+                return None;
+            }
+            *slot = number.parse().ok()?;
         }
         parts.next().is_none().then_some(Version { numbers, pre })
     }
+}
+
+/// The exact validated path component is also bound by the signed release manifest.
+struct ReleaseTag {
+    name: String,
+    version: Version,
+}
+
+impl ReleaseTag {
+    fn parse(name: &str) -> Option<Self> {
+        if name.len() > MAX_RELEASE_TAG_BYTES || name.contains('+') {
+            return None;
+        }
+        Some(Self { name: name.to_owned(), version: Version::parse(name)? })
+    }
+
+    fn url(&self) -> String {
+        format!("https://github.com/{REPO}/releases/tag/{}", self.name)
+    }
+}
+
+fn valid_version_suffix(text: &str) -> bool {
+    text.split('.').all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_alphanumeric()))
 }
 
 impl std::fmt::Display for Version {
@@ -220,7 +252,7 @@ fn map_download_error(name: &str, error: &ureq::Error, with_offline_hint: bool) 
 }
 
 /// The latest published release's tag. Drafts and pre-releases are not "latest" on GitHub.
-fn latest_tag(agent: &ureq::Agent) -> Result<String> {
+fn latest_tag(agent: &ureq::Agent) -> Result<ReleaseTag> {
     let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
     let mut request =
         agent.get(&url).header("Accept", "application/vnd.github+json").header("X-GitHub-Api-Version", "2022-11-28");
@@ -246,15 +278,17 @@ fn latest_tag(agent: &ureq::Agent) -> Result<String> {
             t!("cli.update.status_latest", status = status.to_string()),
         ));
     }
-    let text = response.body_mut().read_to_string().map_err(|e| map_read_error(&e))?;
+    let text =
+        culprit_http::read_bounded_string(&mut response, MAX_RELEASE_METADATA_BYTES).map_err(|e| map_read_error(&e))?;
     let body: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
     body.get("tag_name")
         .and_then(Value::as_str)
-        .map(str::to_string)
+        .and_then(ReleaseTag::parse)
         .ok_or_else(|| Error::internal(t!("cli.update.no_tag")))
 }
 
-fn download(agent: &ureq::Agent, tag: &str, name: &str) -> Result<Vec<u8>> {
+fn download(agent: &ureq::Agent, release: &ReleaseTag, name: &str) -> Result<Vec<u8>> {
+    let tag = release.name.as_str();
     // By tag, never /latest/download: a release published between two downloads can't mix versions.
     let url = format!("https://github.com/{REPO}/releases/download/{tag}/{name}");
     let mut response = agent.get(&url).call().map_err(|e| map_download_error(name, &e, true))?;
@@ -262,7 +296,7 @@ fn download(agent: &ureq::Agent, tag: &str, name: &str) -> Result<Vec<u8>> {
         200 => {}
         404 => {
             return Err(Error::not_found(t!("cli.update.no_asset", tag = tag, name = name))
-                .with_hint(t!("cli.update.see", url = release_url(tag))));
+                .with_hint(t!("cli.update.see", url = release.url())));
         }
         status => {
             return Err(Error::new(
@@ -300,10 +334,6 @@ fn version_of(text: &str) -> Result<Version> {
     Version::parse(text).ok_or_else(|| Error::internal(t!("cli.update.not_a_version", text = text)))
 }
 
-fn release_url(tag: &str) -> String {
-    format!("https://github.com/{REPO}/releases/tag/{tag}")
-}
-
 pub async fn run(args: UpdateArgs, out: &Out) -> Result<u8> {
     let json = out.format() == Format::Json;
     let language = culprit_core::i18n::LanguageContext::current();
@@ -311,14 +341,15 @@ pub async fn run(args: UpdateArgs, out: &Out) -> Result<u8> {
         .await
         .map_err(|e| Error::internal(e.to_string()))??;
     match outcome {
-        Outcome::Checked { current, latest, tag } => {
-            let available = latest > current;
+        Outcome::Checked { current, release } => {
+            let latest = &release.version;
+            let available = latest > &current;
             if json {
                 out.value(&json!({
                     "current": current.to_string(),
                     "latest": latest.to_string(),
                     "update_available": available,
-                    "url": release_url(&tag),
+                    "url": release.url(),
                 }));
             } else if available {
                 println!(
@@ -327,7 +358,7 @@ pub async fn run(args: UpdateArgs, out: &Out) -> Result<u8> {
                     t!("cli.update.run")
                 );
             } else {
-                println!("{}", up_to_date(&current, &latest));
+                println!("{}", up_to_date(&current, latest));
             }
         }
         Outcome::UpToDate { current, latest } => {
@@ -370,20 +401,19 @@ fn up_to_date(current: &Version, latest: &Version) -> String {
 }
 
 enum Outcome {
-    Checked { current: Version, latest: Version, tag: String },
+    Checked { current: Version, release: ReleaseTag },
     UpToDate { current: Version, latest: Version },
     Updated { from: Version, to: Version, path: PathBuf },
 }
 
 fn update(check_only: bool) -> Result<Outcome> {
     let current = version_of(CURRENT)?;
-    let tag = latest_tag(&api_agent())?;
-    let latest = version_of(&tag)?;
+    let release = latest_tag(&api_agent())?;
     if check_only {
-        return Ok(Outcome::Checked { current, latest, tag });
+        return Ok(Outcome::Checked { current, release });
     }
-    if latest <= current {
-        return Ok(Outcome::UpToDate { current, latest });
+    if release.version <= current {
+        return Ok(Outcome::UpToDate { current, latest: release.version });
     }
     let asset = asset_for(std::env::consts::OS, std::env::consts::ARCH).ok_or_else(|| {
         Error::new(
@@ -395,7 +425,8 @@ fn update(check_only: bool) -> Result<Outcome> {
     let exe = this_binary()?;
 
     let downloads = download_agent();
-    let binary = download_verified_binary(&tag, asset, UPDATER_KEY, |name| download(&downloads, &tag, name))?;
+    let binary =
+        download_verified_binary(&release.name, asset, UPDATER_KEY, |name| download(&downloads, &release, name))?;
     replace_file(&exe, &binary).map_err(|e| {
         let dir = exe.parent().map(|d| d.display().to_string()).unwrap_or_default();
         if e.kind() == io::ErrorKind::PermissionDenied {
@@ -412,7 +443,7 @@ fn update(check_only: bool) -> Result<Outcome> {
             Error::internal(t!("cli.update.replace_failed", path = exe.display().to_string(), why = e.to_string()))
         }
     })?;
-    Ok(Outcome::Updated { from: current, to: latest, path: exe })
+    Ok(Outcome::Updated { from: current, to: release.version, path: exe })
 }
 
 fn download_verified_binary(
@@ -528,6 +559,34 @@ mod tests {
 
     fn v(text: &str) -> Version {
         Version::parse(text).unwrap()
+    }
+
+    #[test]
+    fn only_a_bounded_release_tag_can_select_the_download_path() {
+        for valid in ["1.0.0", "v0.2.0", "0.2.1-beta.1"] {
+            let tag = ReleaseTag::parse(valid).unwrap();
+            assert_eq!(tag.version, v(valid));
+            assert_eq!(tag.url(), format!("https://github.com/{REPO}/releases/tag/{valid}"));
+        }
+        let limit = format!("1.2.3-{}", "a".repeat(58));
+        assert!(ReleaseTag::parse(&limit).is_some());
+        assert!(ReleaseTag::parse(&format!("{limit}a")).is_none());
+        for invalid in [
+            "v99.0.0+../../another/release",
+            "1.0.0+build.7",
+            "v1.0.0-beta/path",
+            "v1.0.0-beta\\path",
+            "1.0.0-rc?private",
+            "1.0.0-rc#fragment",
+            "1.0.0-beta..1",
+            "1.0.0-.",
+            "1.0.0-rc%2fother",
+            "1.0.0-rc\r\n",
+            " 1.0.0",
+            "1.0.0-β",
+        ] {
+            assert!(ReleaseTag::parse(invalid).is_none());
+        }
     }
 
     #[test]
