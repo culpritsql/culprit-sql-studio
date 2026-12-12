@@ -9,7 +9,7 @@ use crate::{
         qualification_types::QualificationLeases,
         repository::Capture,
     },
-    qualifications, synthesis,
+    synthesis,
 };
 use culprit_core::telemetry::{
     BuiltinCaptureFiles, CollectionRequest, CollectionSelection, OutboxLimits, OutboxProblem, OutboxStatus,
@@ -20,15 +20,15 @@ use std::{path::Path, sync::Arc};
 
 const SCHEMAS: &[&str] = &[
     diagnostics::store::journal::SCHEMA,
-    qualifications::journal::SCHEMA,
-    synthesis::store::output::SCHEMA,
+    crate::outbox::records::qualifications::SCHEMA,
+    crate::outbox::records::outputs::SCHEMA,
     synthesis::store::automatic::SCHEMA,
 ];
 
 fn extension_metadata_bytes(conn: &Connection) -> Result<u64> {
     let synthesis_bytes = synthesis::store::charged_bytes(conn)?;
     diagnostics::store::journal::charged_bytes(conn)?
-        .checked_add(qualifications::journal::charged_bytes(conn)?)
+        .checked_add(crate::outbox::records::qualifications::charged_bytes(conn)?)
         .and_then(|bytes| bytes.checked_add(synthesis_bytes))
         .ok_or_else(|| locate_error!(OutboxProblem::Capacity.error()))
 }
@@ -79,7 +79,7 @@ impl OutboxExtensions for CollectorExtensions {
         charge: u64,
         limits: &OutboxLimits,
     ) -> Result<()> {
-        synthesis::store::automatic::reserve_allowance(tx, request, count, used, charge, limits)
+        synthesis::store::automatic::reserve_allowance(tx, request.collection(), count, used, charge, limits)
     }
 
     fn verify_reservation_prerequisites(

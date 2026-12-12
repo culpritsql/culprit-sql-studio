@@ -15,7 +15,7 @@ mod context;
 mod heads;
 mod journal;
 mod points;
-use context::{ContextPlan, decode_plan, encode_plan};
+use context::{decode_plan, encode_plan};
 pub(crate) use journal::{SCHEMA, before_remove, charged_bytes, committed, pending, reserve_allowance};
 pub(crate) use points::pin_diagnostic_history;
 
@@ -84,7 +84,7 @@ impl OutboxDelivery {
             }
             let selected = files.journal.with_accounted_tx(|tx| {
                 journal::backfill(tx, &registration, &|| control.check())?;
-                let job = journal::next(tx, &registration)?;
+                let job = journal::next(tx, &registration, decode_plan)?;
                 control.check()?;
                 Ok(job)
             })?;
@@ -105,7 +105,7 @@ impl OutboxDelivery {
                 files.journal.with_accounted_tx(|tx| {
                     journal::retain_verified(tx, input.primary())?;
                     if let Some(plan) = plan {
-                        journal::store_plan(tx, &job, &plan)?;
+                        journal::store_plan(tx, &job, &encode_plan(&plan)?, &plan.context)?;
                     }
                     read.check()
                 })?;

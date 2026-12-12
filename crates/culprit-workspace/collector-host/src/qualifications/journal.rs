@@ -1,12 +1,8 @@
 //! Issuance association and its independent artifact pin commit atomically in the existing private journal.
 use super::*;
-use crate::failure::journal_failure;
-use crate::outbox::{Files, RevisionAuthority, repository as capture_journal, storage};
+use crate::outbox::{Files, RevisionAuthority, records::qualifications as bindings, repository as capture_journal};
+use bindings::MAX_BINDING_BYTES;
 use culprit_model::locate_error;
-use rusqlite::{Connection, OptionalExtension, params};
-
-const MAX_QUALIFICATION_BINDINGS: u32 = 256;
-const MAX_BINDING_BYTES: usize = 128 * 1024;
 
 impl Files {
     pub(super) fn install_qualification(
@@ -43,22 +39,7 @@ impl Files {
         }
         let extensions = &mut self.extensions;
         self.store.journal.with_accounted_tx(|tx| {
-            let previous: Option<String> = tx
-                .query_row(
-                    "SELECT binding_json FROM qualifications WHERE connection=?1 AND recipe_id=?2",
-                    params![binding.connection, binding.receipt.recipe_id],
-                    |row| row.get(0),
-                )
-                .optional()
-                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-            if previous.is_none() {
-                let count: u32 = tx
-                    .query_row("SELECT count(*) FROM qualifications", [], |row| row.get(0))
-                    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-                if count >= MAX_QUALIFICATION_BINDINGS {
-                    return Err(locate_error!(capacity()));
-                }
-            }
+            let previous = bindings::lookup(tx, &binding.connection, &binding.receipt.recipe_id)?;
             if let Some(previous) = previous {
                 let previous = decode(&previous)?;
                 binding.revision = previous.revision.checked_add(1).ok_or_else(|| locate_error!(capacity()))?;
@@ -68,7 +49,7 @@ impl Files {
                 capture_journal::unpin_owner(tx, &owner(&previous.id()?))?;
             }
             let id = binding.id()?;
-            save_binding(tx, &binding)?;
+            bindings::save(tx, &binding.connection, &binding.receipt.recipe_id, &encode(&binding)?)?;
             capture_journal::pin(tx, &owner(&id), &binding.receipt.evidence.capture.observation_id)
         })?;
         self.extensions.qualification_leases_mut().ok_or_else(|| locate_error!(integrity()))?.issue(binding)
@@ -77,14 +58,7 @@ impl Files {
     pub(super) fn revoke_qualification(&mut self, connection: &str, recipe_id: &str) -> Result<bool> {
         let extensions = &mut self.extensions;
         self.store.journal.with_accounted_tx(|tx| {
-            let previous: Option<String> = tx
-                .query_row(
-                    "SELECT binding_json FROM qualifications WHERE connection=?1 AND recipe_id=?2",
-                    params![connection, recipe_id],
-                    |row| row.get(0),
-                )
-                .optional()
-                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+            let previous = bindings::lookup(tx, connection, recipe_id)?;
             let Some(previous) = previous else { return Ok(false) };
             let mut binding = decode(&previous)?;
             if !binding.active {
@@ -96,7 +70,7 @@ impl Files {
             }
             binding.active = false;
             binding.revision = binding.revision.checked_add(1).ok_or_else(|| locate_error!(capacity()))?;
-            save_binding(tx, &binding)?;
+            bindings::save(tx, &binding.connection, &binding.receipt.recipe_id, &encode(&binding)?)?;
             capture_journal::unpin_owner(tx, &owner(&id))?;
             Ok(true)
         })
@@ -110,39 +84,7 @@ impl Files {
         if !matches!(self.authority, RevisionAuthority::Local) {
             return Ok(QualificationBindingsRead { bindings: vec![], bytes_read: 0 });
         }
-        let (json, bytes_read) = self.journal.with_conn(|conn| {
-            let mut select = conn
-                .prepare("SELECT length(CAST(binding_json AS BLOB)),binding_json FROM qualifications ORDER BY connection,recipe_id LIMIT ?1")
-                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-            let mut rows = select
-                .query([MAX_QUALIFICATION_BINDINGS + 1])
-                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-            let mut json = Vec::new();
-            let mut bytes = 0u64;
-            while let Some(row) =
-                rows.next().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
-            {
-                control.check()?;
-                let signed_length: i64 =
-                    row.get(0).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-                let length = u64::try_from(signed_length).map_err(|_| locate_error!(integrity()))?;
-                if length > MAX_BINDING_BYTES as u64 || json.len() >= MAX_QUALIFICATION_BINDINGS as usize {
-                    return Err(locate_error!(integrity()));
-                }
-                bytes = bytes.checked_add(length).ok_or_else(|| locate_error!(capacity()))?;
-                if bytes > budget.max_bytes || json.len() >= budget.max_rows as usize {
-                    return Err(locate_error!(DeliveryProblem::Capacity.error()));
-                }
-                json.push(
-                    row.get::<_, String>(1)
-                        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?,
-                );
-            }
-            Ok((json, bytes))
-        })?;
-        if json.len() > MAX_QUALIFICATION_BINDINGS as usize {
-            return Err(locate_error!(integrity()));
-        }
+        let (json, bytes_read) = self.journal.with_conn(|conn| bindings::issued(conn, control, budget))?;
         let mut installed = Vec::new();
         for json in json {
             control.check()?;
@@ -176,22 +118,6 @@ impl Files {
     }
 }
 
-fn save_binding(conn: &Connection, binding: &Binding) -> Result<()> {
-    let json = encode(binding)?;
-    let charge =
-        (json.len() as u64).checked_add(crate::outbox::CAPTURE_ACCOUNTING).ok_or_else(|| locate_error!(capacity()))?;
-    conn.execute(
-        "INSERT INTO qualifications VALUES(?1,?2,?3,?4) ON CONFLICT(connection,recipe_id) DO UPDATE SET binding_json=excluded.binding_json,charged_bytes=excluded.charged_bytes",
-        params![binding.connection,binding.receipt.recipe_id,json,capture_journal::bytes_to_sql(charge)?],
-    ).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    Ok(())
-}
-pub(crate) fn charged_bytes(conn: &Connection) -> Result<u64> {
-    let bytes: i64 = conn
-        .query_row("SELECT coalesce(sum(charged_bytes),0) FROM qualifications", [], |row| row.get(0))
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    capture_journal::bytes_from_sql(bytes)
-}
 fn owner(id: &str) -> String {
     format!("qualification:{id}")
 }
@@ -213,7 +139,3 @@ fn decode(json: &str) -> Result<Binding> {
 fn capacity() -> culprit_model::Error {
     problem(OutboxProblem::Capacity)
 }
-
-pub(crate) const SCHEMA: &str = "
-CREATE TABLE qualifications(connection TEXT NOT NULL,recipe_id TEXT NOT NULL,binding_json TEXT NOT NULL,charged_bytes INTEGER NOT NULL CHECK(charged_bytes>=0),PRIMARY KEY(connection,recipe_id));
-";
