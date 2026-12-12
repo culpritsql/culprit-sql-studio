@@ -24,6 +24,7 @@ use culprit_core::error::AdmittedAgentRoute;
 #[doc(hidden)]
 pub use culprit_core::error::AgentReadFailure;
 use culprit_core::{EngineId, Environment, Error, ErrorCode, LiveState, Report, Result, t};
+use culprit_model::disclosure::SqlDisclosure;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -45,6 +46,7 @@ const POLL: Duration = Duration::from_millis(200);
 /// Requests and decisions nobody picked up are removed after this long.
 const STALE: Duration = Duration::from_secs(300);
 const AUDIT_ROTATE_BYTES: u64 = 10 * 1024 * 1024;
+const MAX_AUDIT_TIMESTAMP_BYTES: usize = 64;
 const MAX_AUDIT_LABEL_CHARS: usize = 128;
 const MAX_AUDIT_MESSAGE_CHARS: usize = 512;
 const MAX_AUDIT_SQL_CHARS: usize = 2048;
@@ -169,7 +171,7 @@ pub struct AuditEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(skip)]
     pub sql_len: Option<usize>,
-    /// Workspace-keyed HMAC fingerprint from ingress stamping when a redaction key is available.
+    /// Connection-scoped HMAC fingerprint from ingress stamping when a redaction key is available.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(skip)]
     pub sql_fingerprint: Option<String>,
@@ -178,6 +180,25 @@ pub struct AuditEntry {
     pub with_indexes: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+}
+
+/// A queued audit carries only bounded redacted templates and the metadata derived at admission.
+/// Private fields prevent a caller from supplying its own statement, length or fingerprint.
+pub struct AuditStatement {
+    destination: PathBuf,
+    connection: Option<String>,
+    policy: Option<SqlDisclosure>,
+    sql: Option<String>,
+    sql_len: Option<usize>,
+    sql_fingerprint: Option<String>,
+    with_indexes: Option<Vec<String>>,
+}
+
+fn bounded_audit_template(template: &str, policy: Option<SqlDisclosure>, limit: usize) -> String {
+    match policy {
+        Some(policy) if limit > 0 => crate::presentation::statement::bounded_template(template, policy, limit),
+        _ => "…".into(),
+    }
 }
 
 /// SHA-256 over the connection name and the SQL, hex-encoded.
@@ -439,6 +460,17 @@ impl AgentRead<'_> {
     /// Fingerprint on the admitted route, before a queued audit write can outlive that route.
     pub fn audit_sql_fingerprint(&self, sql: &str) -> Option<String> {
         self.workspace.audit_sql_fingerprint(Some(&self.admission.route().stored), None, sql)
+    }
+
+    /// Seal the statement before a queued audit write can outlive the admitted connection.
+    pub fn audit_statement(&self, sql: &str, indexes: &[String]) -> AuditStatement {
+        let route = self.admission.route();
+        self.workspace.prepare_audit_statement(
+            Some(&route.name),
+            Some(&route.stored),
+            Some(sql),
+            (!indexes.is_empty()).then_some(indexes),
+        )
     }
 
     pub fn identity_masker(&self) -> crate::presentation::mask::IdentityMasker<'static> {
@@ -1116,66 +1148,59 @@ impl Workspace {
         Some(ingress.audit_sql_fingerprint(sql))
     }
 
-    fn sanitize_audit_entry(&self, entry: &AuditEntry, already_redacted: bool) -> AuditEntry {
-        let mut sanitized = entry.clone();
-        sanitized.client = sanitize_audit_text(&sanitized.client, MAX_AUDIT_LABEL_CHARS, false);
-        if sanitized.client.is_empty() {
-            sanitized.client = "unknown client".into();
+    fn prepare_audit_statement(
+        &self,
+        alias: Option<&str>,
+        saved: Option<&crate::store::StoredConnection>,
+        sql: Option<&str>,
+        indexes: Option<&[String]>,
+    ) -> AuditStatement {
+        let policy = saved.and_then(|row| self.roster.resolve(&row.engine).ok()).map(SqlDisclosure::redacted);
+        let template = |raw: &str, limit| match policy {
+            Some(owner) => bounded_audit_template(&owner.sql(raw), policy, limit),
+            None => "…".into(),
+        };
+        AuditStatement {
+            destination: self.audit_file(),
+            connection: alias
+                .map(|name| sanitize_audit_text(name, MAX_AUDIT_LABEL_CHARS, false))
+                .filter(|name| !name.is_empty()),
+            policy,
+            sql: sql.map(|raw| template(raw, MAX_AUDIT_SQL_CHARS)),
+            sql_len: sql.map(str::len),
+            sql_fingerprint: sql.and_then(|raw| self.audit_sql_fingerprint(saved, alias, raw)),
+            with_indexes: indexes.map(|indexes| {
+                indexes.iter().take(MAX_AUDIT_INDEXES).map(|ddl| template(ddl, MAX_AUDIT_INDEX_CHARS)).collect()
+            }),
         }
-        sanitized.tool = sanitize_audit_text(&sanitized.tool, MAX_AUDIT_LABEL_CHARS, false);
-        sanitized.connection = sanitized
-            .connection
-            .as_deref()
-            .map(|value| sanitize_audit_text(value, MAX_AUDIT_LABEL_CHARS, false))
-            .filter(|value| !value.is_empty());
-        sanitized.message = sanitized
-            .message
-            .as_deref()
-            .map(|value| sanitize_audit_text(value, MAX_AUDIT_MESSAGE_CHARS, true))
-            .filter(|value| !value.is_empty());
-
-        if !already_redacted && (sanitized.sql.is_some() || sanitized.with_indexes.is_some()) {
-            // Never fall back to another engine's grammar when the connection cannot be resolved.
-            let alias = entry.connection.as_deref();
-            let saved = alias.and_then(|name| self.store.get(name).ok());
-            let engine = saved.as_ref().and_then(|conn| self.roster.resolve(&conn.engine).ok());
-            if let Some(raw) = sanitized.sql.as_deref() {
-                if sanitized.sql_len.is_none() {
-                    sanitized.sql_len = Some(raw.len());
-                }
-                if sanitized.sql_fingerprint.is_none() {
-                    sanitized.sql_fingerprint = self.audit_sql_fingerprint(saved.as_ref(), alias, raw);
-                }
-                sanitized.sql = Some(match engine {
-                    Some(engine) => culprit_model::disclosure::SqlDisclosure::redacted(engine).sql(raw).into_owned(),
-                    None => "…".into(),
-                });
-            }
-            if let Some(indexes) = sanitized.with_indexes.as_ref() {
-                sanitized.with_indexes = Some(match engine {
-                    Some(engine) => {
-                        let policy = culprit_model::disclosure::SqlDisclosure::redacted(engine);
-                        indexes.iter().take(MAX_AUDIT_INDEXES).map(|ddl| policy.sql(ddl).into_owned()).collect()
-                    }
-                    None => indexes.iter().take(MAX_AUDIT_INDEXES).map(|_| "…".into()).collect(),
-                });
-            }
-        }
-
-        if let Some(sql) = sanitized.sql.as_deref() {
-            sanitized.sql = Some(truncate_audit_chars(sql, MAX_AUDIT_SQL_CHARS));
-        }
-        if let Some(indexes) = sanitized.with_indexes.as_mut() {
-            indexes.truncate(MAX_AUDIT_INDEXES);
-            for ddl in indexes {
-                *ddl = truncate_audit_chars(ddl, MAX_AUDIT_INDEX_CHARS);
-            }
-        }
-        sanitized
     }
 
-    fn serialize_bounded_audit(&self, entry: &AuditEntry, already_redacted: bool) -> Result<Vec<u8>> {
-        let mut sanitized = self.sanitize_audit_entry(entry, already_redacted);
+    fn serialize_bounded_audit(&self, entry: &AuditEntry, statement: AuditStatement) -> Result<Vec<u8>> {
+        if statement.destination != self.audit_file()
+            || entry.ts.len() > MAX_AUDIT_TIMESTAMP_BYTES
+            || chrono::DateTime::parse_from_rfc3339(&entry.ts).is_err()
+        {
+            return Err(culprit_core::EngineRefusal::InvalidSource.into());
+        }
+        let policy = statement.policy;
+        let client = sanitize_audit_text(&entry.client, MAX_AUDIT_LABEL_CHARS, false);
+        let mut sanitized = AuditEntry {
+            ts: entry.ts.clone(),
+            client: if client.is_empty() { "unknown client".into() } else { client },
+            tool: sanitize_audit_text(&entry.tool, MAX_AUDIT_LABEL_CHARS, false),
+            connection: statement.connection,
+            outcome: entry.outcome,
+            duration_ms: entry.duration_ms,
+            sql: statement.sql,
+            sql_len: statement.sql_len,
+            sql_fingerprint: statement.sql_fingerprint,
+            with_indexes: statement.with_indexes,
+            message: entry
+                .message
+                .as_deref()
+                .map(|message| sanitize_audit_text(message, MAX_AUDIT_MESSAGE_CHARS, true))
+                .filter(|message| !message.is_empty()),
+        };
         let encode = |row: &AuditEntry| -> Result<Vec<u8>> {
             let mut line = serde_json::to_vec(row).map_err(|e| Error::internal(e.to_string()))?;
             line.push(b'\n');
@@ -1188,7 +1213,7 @@ impl Workspace {
         // Shrink optional templates while preserving exact `sql_len` and keyed `sql_fingerprint`.
         if let Some(indexes) = sanitized.with_indexes.as_mut() {
             for ddl in indexes.iter_mut() {
-                *ddl = truncate_audit_chars(ddl, 128);
+                *ddl = bounded_audit_template(ddl, policy, 128);
             }
             indexes.truncate(4);
             line = encode(&sanitized)?;
@@ -1203,7 +1228,7 @@ impl Workspace {
         }
         for sql_cap in [1024usize, 256, 64, 0] {
             if let Some(sql) = sanitized.sql.as_deref() {
-                sanitized.sql = Some(if sql_cap == 0 { "…".into() } else { truncate_audit_chars(sql, sql_cap) });
+                sanitized.sql = Some(bounded_audit_template(sql, policy, sql_cap));
                 line = encode(&sanitized)?;
                 if line.len() <= MAX_AUDIT_ENTRY_BYTES {
                     return Ok(line);
@@ -1214,22 +1239,27 @@ impl Workspace {
             sanitized.message = Some(truncate_audit_chars(msg, 128));
             line = encode(&sanitized)?;
         }
+        if line.len() > MAX_AUDIT_ENTRY_BYTES {
+            return Err(culprit_core::EngineRefusal::InvalidSource.into());
+        }
         Ok(line)
     }
 
-    /// Append one agent tool call to the audit log (readable by the current user only).
+    /// Append a raw tool call. Statement metadata always comes from the supplied SQL and saved route.
     pub fn audit(&self, entry: &AuditEntry) -> Result<()> {
-        self.audit_inner(entry, false)
+        let alias = entry.connection.as_deref();
+        let saved = alias
+            .filter(|_| entry.sql.is_some() || entry.with_indexes.is_some())
+            .and_then(|name| self.store.get(name).ok());
+        let statement =
+            self.prepare_audit_statement(alias, saved.as_ref(), entry.sql.as_deref(), entry.with_indexes.as_deref());
+        self.audit_with_statement(entry, statement)
     }
 
-    /// Append an audit row whose `sql` / `with_indexes` were already grammar-redacted by the front door.
-    /// Still sanitizes/caps all fields, enforces entry size bounds, and preserves `sql_len` and `sql_fingerprint`.
-    pub fn audit_redacted(&self, entry: &AuditEntry) -> Result<()> {
-        self.audit_inner(entry, true)
-    }
-
-    fn audit_inner(&self, entry: &AuditEntry, already_redacted: bool) -> Result<()> {
-        let line = self.serialize_bounded_audit(entry, already_redacted)?;
+    /// Record the queued call under its original connection, even if its alias was reassigned.
+    /// SQL, index templates and connection metadata are taken only from the sealed statement.
+    pub fn audit_with_statement(&self, entry: &AuditEntry, statement: AuditStatement) -> Result<()> {
+        let line = self.serialize_bounded_audit(entry, statement)?;
         let path = self.audit_file();
         private_fs::create_dir(&self.paths.data).map_err(|e| io_error(&self.paths.data, e))?;
         let _lock = private_fs::lock(&path).map_err(|e| io_error(&path, e))?;
@@ -1596,6 +1626,9 @@ mod tests {
         ws.audit(&entry).unwrap();
         let row = ws.audit_log(1).unwrap().pop().unwrap();
         assert!(row.sql_len.is_none() && row.sql_fingerprint.is_none());
+        entry.ts = "x".repeat(MAX_AUDIT_ENTRY_BYTES + 1);
+        assert!(ws.audit(&entry).is_err());
+        assert_eq!(ws.audit_log(10).unwrap().len(), 2);
         let disk = fs::read_to_string(ws.audit_file()).unwrap();
         assert!(!disk.contains("SPLIT_NAME") && !disk.contains("FORGED_FINGERPRINT"));
         let _ = fs::remove_dir_all(dir);
@@ -1607,8 +1640,8 @@ mod tests {
         let source = ws.agent_read("pg-demo").unwrap();
         let sql = "SELECT 'PRIVATE_STATEMENT'";
         let ddl = "CREATE INDEX ix ON orders (id) WHERE secret = 'PRIVATE_INDEX'";
-        let admitted = source.audit_statement(sql, &[ddl.into()]).unwrap();
-        let foreign = source.audit_statement(sql, &[]).unwrap();
+        let admitted = source.audit_statement(sql, &[ddl.into()]);
+        let foreign = source.audit_statement(sql, &[]);
         let entry = AuditEntry {
             ts: rfc3339(now()),
             client: "test".into(),

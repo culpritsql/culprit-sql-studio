@@ -262,7 +262,13 @@ fn sqlite_add_rejects_credentials_without_echoing_or_saving_the_input() {
 #[test]
 fn audit_displays_hypothetical_statements_in_request_order() {
     let h = home("audit-indexes");
+    std::fs::write(
+        h.0.join("connections.toml"),
+        "[connections.shop]\nengine = 'postgres'\nhost = 'fixture.invalid'\nenvironment = 'local'\n",
+    )
+    .unwrap();
     let row = serde_json::json!({
+        "connection": "shop",
         "ts": "2026-10-11T12:00:00Z", "client": "client", "tool": "explain", "outcome": "ok",
         "duration_ms": 1.0, "sql": "SELECT total FROM shop.orders",
         "with_indexes": ["CREATE INDEX by_total ON shop.orders (total)", "CREATE INDEX by_status ON shop.orders (status)"],
