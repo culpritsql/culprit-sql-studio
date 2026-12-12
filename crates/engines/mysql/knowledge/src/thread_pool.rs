@@ -1,9 +1,13 @@
 //! Native group gauges and configuration for MariaDB's fixed-size worker pool.
 use crate::{invalid, reads::NativeEvidenceRow};
-use culprit_model::{NativeIdentity, Result, StateSourceCoverage};
+use culprit_model::{
+    MeasurementScope, NativeIdentity, Result, StateSourceCoverage,
+    native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
+};
 
 pub const MARIADB_THREAD_POOL_GROUPS: &str = "information_schema.thread_pool_groups";
 pub const MAX_GROUPS: u32 = 128;
+const GAUGES_PER_GROUP: usize = 4;
 
 // The queue-detail table takes a group mutex while enumerating clients. Read only the group gauges.
 pub fn groups_query() -> String {
@@ -54,7 +58,7 @@ impl MariadbThreadGroup {
     }
 
     pub fn is_valid(&self) -> bool {
-        self.group < self.group_count
+        self.group < self.group_count && self.group_count <= MAX_GROUPS
     }
 
     pub fn stalled_with_waiters(&self) -> bool {
@@ -65,7 +69,26 @@ impl MariadbThreadGroup {
         !self.stalled && self.queued == 0
     }
 
-    pub fn gauges(&self) -> [(&'static str, u64); 4] {
+    fn identity(&self) -> NativeIdentity {
+        NativeIdentity::new(self.group.to_string()).qualified("configured_groups", self.group_count.to_string())
+    }
+
+    pub fn counters(&self) -> Result<NativeCounterSet> {
+        if !self.is_valid() {
+            return Err(invalid());
+        }
+        let counters = self.gauges().map(|(name, value)| server_gauge(name, value));
+        Ok(NativeCounterSet {
+            identity: self.identity(),
+            scope: MeasurementScope::Server,
+            counters: counters.into(),
+            ratios: vec![],
+            ratio_gaps: vec![],
+            properties: Default::default(),
+        })
+    }
+
+    pub fn gauges(&self) -> [(&'static str, u64); GAUGES_PER_GROUP] {
         [
             ("ACTIVE_THREADS", self.active),
             ("STANDBY_THREADS", self.standby),
@@ -75,33 +98,40 @@ impl MariadbThreadGroup {
     }
 }
 
-/// A stored row lends the canonical counter identity and exact server gauges.
-pub trait RecordedThreadPoolGroup {
-    fn source(&self) -> &str;
-    fn group_identity(&self) -> Option<(&NativeIdentity, usize)>;
-    fn server_gauge(&self, name: &str) -> Option<u64>;
+fn server_gauge(name: &str, value: u64) -> NativeCounterSample {
+    NativeCounterSample::gauge(
+        name,
+        value,
+        CounterUnit::Count,
+        MeasurementScope::Server,
+        MARIADB_THREAD_POOL_GROUPS,
+        name,
+    )
 }
 
-pub fn read_group(
-    records: u32,
-    sources: &[StateSourceCoverage],
-    row: &impl RecordedThreadPoolGroup,
-) -> Option<MariadbThreadGroup> {
+/// Group order is immaterial. Recovery needs all four exact server gauges and the same configured population.
+pub fn read_group(records: u32, sources: &[StateSourceCoverage], set: &NativeCounterSet) -> Option<MariadbThreadGroup> {
     let [scope] = sources else { return None };
-    if row.source() != MARIADB_THREAD_POOL_GROUPS || scope.source != row.source() || !scope.complete_scope {
-        return None;
-    }
-    let (identity, gauges) = row.group_identity()?;
-    let group: u32 = identity.id.parse().ok()?;
-    let group_count: u32 = identity.qualifiers.get("configured_groups")?.parse().ok()?;
-    if records != scope.records
-        || group_count != scope.records
-        || gauges != 4
-        || *identity != NativeIdentity::new(group.to_string()).qualified("configured_groups", group_count.to_string())
+    if scope.source != MARIADB_THREAD_POOL_GROUPS
+        || !scope.is_valid()
+        || !scope.complete_scope
+        || records != scope.records
+        || set.scope != MeasurementScope::Server
+        || set.counters.len() != GAUGES_PER_GROUP
+        || !set.ratios.is_empty()
+        || !set.ratio_gaps.is_empty()
+        || !set.properties.is_empty()
     {
         return None;
     }
-    MariadbThreadGroup::from_recorded_gauges(group, group_count, |name| row.server_gauge(name))
+    let group = set.identity.id.parse().ok()?;
+    let value = |name: &str| {
+        let gauge = set.counters.iter().find(|gauge| gauge.key == name)?;
+        let value = gauge.value.integer()?;
+        (gauge == &server_gauge(name, value)).then_some(value)
+    };
+    let point = MariadbThreadGroup::from_recorded_gauges(group, records, value)?;
+    (point.identity() == set.identity).then_some(point)
 }
 
 fn stalled(value: u64) -> Option<bool> {
@@ -122,4 +152,29 @@ pub fn stalled_guidance() -> String {
 
 pub fn stalled_verification() -> String {
     culprit_model::t!("incident.mariadb.thread_pool.verify")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_complete_matching_population_and_exact_server_gauges_recover_the_group() {
+        let point = MariadbThreadGroup { group: 2, group_count: 3, active: 2, standby: 1, queued: 0, stalled: false };
+        let mut counters = point.counters().unwrap();
+        let coverage = [StateSourceCoverage::collected(MARIADB_THREAD_POOL_GROUPS.into(), 3)];
+        assert_eq!(read_group(3, &coverage, &counters), Some(point));
+        counters.counters.reverse();
+        assert_eq!(read_group(3, &coverage, &counters), Some(point));
+        let partial = [StateSourceCoverage::observed(MARIADB_THREAD_POOL_GROUPS.into(), 3, false)];
+        assert!(read_group(3, &partial, &counters).is_none());
+        let resized = [StateSourceCoverage::collected(MARIADB_THREAD_POOL_GROUPS.into(), 4)];
+        assert!(read_group(4, &resized, &counters).is_none());
+        counters.counters[0].scope = MeasurementScope::Database;
+        assert!(read_group(3, &coverage, &counters).is_none());
+        counters.counters[0].scope = MeasurementScope::Server;
+        counters.counters[0].unit = CounterUnit::Bytes;
+        assert!(read_group(3, &coverage, &counters).is_none());
+        assert!(MariadbThreadGroup { group_count: MAX_GROUPS + 1, ..point }.counters().is_err());
+    }
 }
