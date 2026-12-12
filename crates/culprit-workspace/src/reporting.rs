@@ -96,8 +96,10 @@ impl<'a> ReportSelection<'a> {
         Self(report)
     }
 
+    /// Trusted local callers may use either the original ID or the one a redacted export printed.
     pub fn finding_index(&self, id: &str) -> Option<usize> {
-        self.0.findings.iter().position(|finding| finding.id == id)
+        let masker = crate::presentation::mask::IdentityMasker::from_snapshot(&self.0.snapshot);
+        self.finding_index_with_masker(id, true, masker)
     }
 
     /// Select the finding whose published id is `id`. Publication is always redacted, so a raw database id does not match.

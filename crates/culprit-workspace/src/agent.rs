@@ -688,18 +688,18 @@ impl AgentRead<'_> {
         format: culprit_core::export::ExportFormat,
         options: &culprit_core::export::ExportOptions,
     ) -> Result<culprit_core::export::ExportFile> {
+        if !options.redact {
+            self.require_query_grant()?;
+        }
         let name = &self.admission.route().name;
-        let masker = self.identity_masker();
-        let allows_original = self.access() == AgentAccess::Query;
-        let (report, index) = self
-            .select_saved_report(None, None, |report| {
-                report.finding_index_with_masker(id, allows_original, masker).ok_or_else(|| {
-                    Error::not_found(t!("engine.share.no_finding", id = id, name = name))
-                        .with_hint(t!("engine.share.no_finding_hint", name = name))
-                })
-            })?
-            .ok_or_else(|| crate::share::not_scanned(name))?;
-        crate::share::finding_export(&report, self.workspace.roster(), index, format, options)
+        let public_id = if self.access() == AgentAccess::Query { id } else { culprit_model::REDACTED_PLACEHOLDER };
+        let missing = Error::not_found(t!("engine.share.no_finding", id = public_id, name = name))
+            .with_hint(t!("engine.share.no_finding_hint", name = name));
+        let (report, index) =
+            self.select_report_finding(None, None, id, missing)?.ok_or_else(|| crate::share::not_scanned(name))?;
+        let file = crate::share::finding_export(&report, self.workspace.roster(), index, format, options);
+        // Publishing a rendered document still requires the exact route that admitted the read.
+        self.finish_visible_read(file)
     }
 
     /// Scan only the database that supplied the agent grant. Its own query-log write can advance the grant.
