@@ -3392,4 +3392,16 @@ mod tests {
             wide.len()
         );
     }
+
+    /// A quote glued to an identifier shifts the next literal's boundaries and would emit its body as a name.
+    #[test]
+    fn a_quote_glued_to_an_identifier_does_not_expose_the_next_literal() {
+        let grammar = dual_mode_grammar();
+        let leaked = redact_sql_for_grammar("SELECT c FROM s.t' WHERE c = 'ZzqVal9mX4qR'", &grammar);
+        assert!(!leaked.contains("ZzqVal"), "{leaked}");
+        assert!(leaked.contains('…'), "{leaked}");
+        let national = redact_sql_for_grammar("SELECT c FROM t WHERE c = N'ZzqVal9mX4qR'", &grammar);
+        assert!(!national.contains("ZzqVal"), "{national}");
+        assert_eq!(redact_sql_for_grammar(&leaked, &grammar), leaked);
+    }
 }
