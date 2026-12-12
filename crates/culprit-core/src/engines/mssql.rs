@@ -201,6 +201,10 @@ impl NativeEngineSpec for Mssql {
         &sql_lint::CONTRIBUTION
     }
 
+    fn public_evidence_issues(&self, source: &str) -> &'static [culprit_model::i18n::CatalogKey<'static>] {
+        culprit_mssql::redact::public_evidence_issues(source)
+    }
+
     fn declares_native_source(&self, source: &str) -> bool {
         source == culprit_mssql::replication::MSSQL_REPLICATION_STATE_SOURCE
             || culprit_mssql::replication::samples::is_topology_source(source)

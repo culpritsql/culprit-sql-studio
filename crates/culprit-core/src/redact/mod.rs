@@ -68,52 +68,6 @@ pub(crate) fn redact_counter_reference(
     FactShareDisposition::Keep
 }
 
-/// Only fixed, argument-free evidence rejection messages may survive sharing unchanged.
-fn public_evidence_issue(source: &str, message: Option<&crate::i18n::Message>) -> bool {
-    if source == culprit_mssql::suspect_pages::SOURCE
-        && message == Some(&culprit_mssql::suspect_pages::sharing_withheld())
-    {
-        return true;
-    }
-    let Some(crate::i18n::Message::Catalog { key, arguments }) = message else { return false };
-    arguments.is_empty()
-        && matches!(
-            (source, key.as_str()),
-            (crate::source_id::SESSIONS, "view.connection_outcomes.invalid")
-                | (crate::source_id::RESOURCES, "collection.invalid_source")
-                | (crate::telemetry::CONFIGURED_LOG_RATES_SOURCE, "view.configured_log_rates.invalid")
-                | (crate::telemetry::HYPERSCALE_LOG_COMPONENTS_SOURCE, "view.hyperscale_log_components.invalid")
-                | (
-                    crate::telemetry::HYPERSCALE_LOG_COMPONENTS_SOURCE,
-                    "view.hyperscale_log_components.sharing_withheld"
-                )
-                | (crate::source_id::PERFORMANCE_COUNTERS, "view.counter_ratios.invalid")
-                | (crate::source_id::PERFORMANCE_COUNTERS, "view.performance_counters.invalid")
-                | (crate::source_id::TEMPDB_METADATA_MEMORY, "view.tempdb_metadata_memory.invalid")
-                | (crate::source_id::TEMPDB_METADATA_MEMORY, "view.tempdb_metadata_memory.sharing_withheld")
-                | (crate::source_id::MEMORY_CLERKS, "collected.memory_clerks.invalid")
-                | (crate::source_id::MEMORY_CLERKS, "collected.memory_clerks.sharing_withheld")
-                | (crate::telemetry::DATABASE_PROPERTIES_SOURCE, "view.database_properties.invalid")
-                | (crate::telemetry::INSTANCE_RESOURCES_SOURCE, "view.instance_resources.invalid")
-                | (crate::source_id::FILE_CAPACITY, "view.storage.invalid")
-                | (crate::source_id::FILE_CAPACITY, "view.storage.sharing_withheld")
-                | (crate::telemetry::DATABASE_PROPERTIES_SOURCE, "view.database_properties.sharing_withheld")
-                | (crate::source_id::SUSPECT_PAGES, "view.suspect_pages.invalid")
-                | (crate::source_id::WAITS, "view.wait_counters.invalid")
-                | (crate::telemetry::RetentionCoverage::SOURCE, "view.cleanup.invalid")
-                | (crate::telemetry::TIMESCALE_JOBS_SOURCE, "view.jobs.invalid")
-                | (crate::telemetry::MSSQL_AGENT_JOBS_SOURCE, "view.jobs.invalid")
-                | (crate::telemetry::MSSQL_AGENT_JOBS_SOURCE, "view.mssql_agent_jobs.sharing_withheld")
-                | (crate::telemetry::CACHED_RUNTIME_READ_SOURCE, "view.completed_spills.invalid")
-                | (crate::source_id::COMPILATION_GATEWAYS, "view.compiler_admission.invalid")
-                | (crate::source_id::QUERY_COMPILATION, "view.compilation.invalid")
-                | (crate::source_id::PAGE_WAIT_TARGETS, "view.page_waits.invalid_capture")
-                | (crate::source_id::TASK_SPACE, "view.task_space.invalid_capture")
-                | (crate::source_id::CURRENT_REQUEST_MEMORY, "view.request_memory.invalid_capture")
-                | (crate::source_id::QUERY_STORE, "view.page_server_reads.invalid")
-        )
-}
-
 fn admit_shared_evidence<T>(
     snapshot: &mut Snapshot,
     source: &str,

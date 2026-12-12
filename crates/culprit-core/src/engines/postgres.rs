@@ -94,6 +94,10 @@ impl NativeEngineSpec for Postgres {
         Some(sql_lint::vacuum_refreshes_statistics)
     }
 
+    fn public_evidence_issues(&self, source: &str) -> &'static [culprit_model::i18n::CatalogKey<'static>] {
+        culprit_postgres_knowledge::redact::public_evidence_issues(source)
+    }
+
     fn declares_native_source(&self, source: &str) -> bool {
         culprit_postgres_knowledge::retention::declares_source(source)
             || culprit_postgres_knowledge::replication::declares_source(source)

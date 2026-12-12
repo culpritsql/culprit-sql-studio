@@ -158,3 +158,42 @@ fn shared_envelopes_keep_valid_sample_coordinates_without_accepting_arbitrary_sl
     assert!(!invalid.is_valid_sample());
     assert_eq!(sample.source, invalid.source);
 }
+
+#[test]
+fn public_native_gaps_replay_only_for_the_admitted_source_owner_and_argument_free_reason() {
+    use culprit_model::i18n::{Message, MessageValue};
+    let owner = crate::engine_ids::MYSQL;
+    let other = crate::engine_ids::POSTGRES;
+    let lookup = StampLookup::unstamped();
+    let mut labels = SourceLabels::new(&owner, &lookup);
+    let source = culprit_mysql_knowledge::jobs::SOURCE;
+    let reason = crate::message!("view.mysql_events.sharing_withheld");
+    let mut read = outcome(source);
+    read.state = SourceState::Unavailable;
+    let mut forged = serde_json::to_value(LocalizedText::new(reason.clone())).unwrap();
+    forged["text"] = PRIVATE.into();
+    read.reason = Some(serde_json::from_value(forged).unwrap());
+    labels.outcome(&mut read);
+    assert_eq!(read.source, source);
+    assert_eq!(read.reason_text(), Some(reason.render().as_str()));
+    let mut replayed = read.clone();
+    SourceLabels::new(&owner, &StampLookup::shared()).outcome(&mut replayed);
+    assert_eq!(replayed, read);
+
+    let omitted = crate::message!("core.redact.collection_omitted");
+    let mut foreign = read.clone();
+    SourceLabels::new(&other, &lookup).outcome(&mut foreign);
+    assert_eq!(foreign.reason_text(), Some(omitted.render().as_str()));
+    let mut wrong_source = read.clone();
+    wrong_source.source = crate::source_id::TABLES.into();
+    labels.outcome(&mut wrong_source);
+    assert_eq!(wrong_source.reason_text(), Some(omitted.render().as_str()));
+
+    let mut injected = reason;
+    let Message::Catalog { arguments, .. } = &mut injected else { unreachable!() };
+    arguments.insert("source".into(), MessageValue::Text(PRIVATE.into()));
+    read.reason = Some(LocalizedText::new(injected));
+    labels.outcome(&mut read);
+    assert!(!serde_json::to_string(&read).unwrap().contains(PRIVATE));
+    assert_eq!(read.reason_text(), Some(omitted.render().as_str()));
+}

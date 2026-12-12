@@ -1,18 +1,19 @@
 //! Open provider source labels are data. Only registered terminology is public.
 //! A single projection keeps each coverage outcome joined to its notes and retained rows.
-use super::{labels::DetachedLabels, public_evidence_issue};
+use super::labels::DetachedLabels;
 use crate::{CollectorNote, EngineId, Observation, SourceOutcome};
 use culprit_model::{SensitiveKind, SourceId, StampLookup};
 
 pub(crate) struct SourceLabels<'a, 's> {
     owner: &'a EngineId,
+    native: &'static dyn crate::engines::NativeEngineSpec,
     lookup: &'a StampLookup<'s>,
     detached: DetachedLabels,
 }
 
 impl<'a, 's> SourceLabels<'a, 's> {
     pub(super) fn new(owner: &'a EngineId, lookup: &'a StampLookup<'s>) -> Self {
-        Self { owner, lookup, detached: DetachedLabels::default() }
+        Self { owner, native: crate::engines::native_spec_for_id(owner), lookup, detached: DetachedLabels::default() }
     }
 
     /// Only published reads occupy local ordinals. If the post-projection check refuses a
@@ -56,7 +57,8 @@ impl<'a, 's> SourceLabels<'a, 's> {
         if source == self.owner.as_str()
             || matches!(source, crate::observation::SOURCE_ACQUISITION | crate::observation::PROVIDER_ACQUISITION)
             || crate::source_id::ALL.iter().any(|id| crate::same_source(id, source))
-            || crate::engines::native_spec_for_id(self.owner).declares_native_source(source)
+            || self.native.declares_native_source(source)
+            || !self.native.public_evidence_issues(source).is_empty()
         {
             return source.to_owned();
         }
@@ -71,8 +73,28 @@ impl<'a, 's> SourceLabels<'a, 's> {
         }
     }
 
+    /// A registered key never authorizes retaining the caller's cached text or arguments.
+    fn public_evidence_issue(&self, source: &str, message: Option<&crate::i18n::Message>) -> bool {
+        let Some(crate::i18n::Message::Catalog { key, arguments }) = message else { return false };
+        if !arguments.is_empty() {
+            return false;
+        }
+        let key = key.as_str();
+        matches!(
+            (source, key),
+            (crate::source_id::SESSIONS, "view.connection_outcomes.invalid")
+                | (crate::source_id::RESOURCES, "collection.invalid_source")
+                | (crate::source_id::WAITS, "view.wait_counters.invalid")
+                | (crate::telemetry::RetentionCoverage::SOURCE, "view.cleanup.invalid")
+        ) || self
+            .native
+            .public_evidence_issues(source)
+            .iter()
+            .any(|declared| culprit_model::i18n::catalog_key_text(*declared) == key)
+    }
+
     pub(super) fn note(&mut self, note: &mut CollectorNote, grammar: &crate::dialect::GrammarProfile) {
-        if note.table.is_none() && public_evidence_issue(&note.collector, note.message.source()) {
+        if note.table.is_none() && self.public_evidence_issue(&note.collector, note.message.source()) {
             note.refresh_language();
         } else {
             note.message.set(crate::message!("core.redact.collection_omitted"));
@@ -85,7 +107,7 @@ impl<'a, 's> SourceLabels<'a, 's> {
     }
 
     pub(super) fn outcome(&mut self, source: &mut SourceOutcome) {
-        if public_evidence_issue(&source.source, source.reason.as_ref().and_then(crate::LocalizedText::source)) {
+        if self.public_evidence_issue(&source.source, source.reason.as_ref().and_then(crate::LocalizedText::source)) {
             source.refresh_language();
         } else if let Some(reason) = &mut source.reason {
             reason.set(crate::message!("core.redact.collection_omitted"));

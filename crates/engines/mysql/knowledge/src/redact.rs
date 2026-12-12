@@ -11,6 +11,16 @@ use crate::jobs::ScheduledEventRecord;
 use crate::native_failures::error_log::MysqlErrorLogSnapshot;
 use crate::session_memory::SessionMemorySnapshot;
 
+pub fn public_evidence_issues(source: &str) -> &'static [culprit_model::i18n::CatalogKey<'static>] {
+    match source {
+        crate::jobs::SOURCE => &[
+            culprit_model::catalog_key!("view.jobs.invalid"),
+            culprit_model::catalog_key!("view.mysql_events.sharing_withheld"),
+        ],
+        _ => &[],
+    }
+}
+
 impl<Row, Receipt, Focus> MysqlFact<Row, Receipt, Focus> {
     pub fn withdraw_for_sharing(&mut self) -> FactShareDisposition
     where

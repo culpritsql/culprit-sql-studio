@@ -31,6 +31,11 @@ pub trait NativeEngineSpec: Send + Sync {
         false
     }
 
+    /// Only these fixed catalog reasons may be kept for this native source in a public snapshot.
+    fn public_evidence_issues(&self, _source: &str) -> &'static [culprit_model::i18n::CatalogKey<'static>] {
+        &[]
+    }
+
     /// Only the registered counter schema establishes which key and native name may be shown together.
     fn declares_replication_counter(&self, _key: &str, _native_name: &str) -> bool {
         false

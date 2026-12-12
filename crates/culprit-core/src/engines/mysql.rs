@@ -102,6 +102,10 @@ impl NativeEngineSpec for Mysql {
         culprit_mysql_knowledge::replication::declares_counter(key, native_name)
     }
 
+    fn public_evidence_issues(&self, source: &str) -> &'static [culprit_model::i18n::CatalogKey<'static>] {
+        culprit_mysql_knowledge::redact::public_evidence_issues(source)
+    }
+
     fn declares_native_source(&self, source: &str) -> bool {
         source == culprit_mysql_knowledge::replication_trends::CHANNEL_SOURCE
     }
