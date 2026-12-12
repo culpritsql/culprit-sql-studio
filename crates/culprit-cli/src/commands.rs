@@ -185,7 +185,7 @@ pub(super) async fn explain(ws: &Workspace, args: ExplainArgs, out: &Out) -> Res
         } else {
             ws.query_plan_for_display(&args.connection, query_id, args.plan_id.as_deref()).await?
         };
-        out.prepared_plan(&plan);
+        out.prepared_plan(&plan)?;
         return Ok(0);
     }
     let sql = explain_sql(ws, &args)?;

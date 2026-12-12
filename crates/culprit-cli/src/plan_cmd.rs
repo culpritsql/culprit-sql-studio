@@ -52,7 +52,7 @@ pub async fn run(ws: &Workspace, command: PlanCommand, out: &Out) -> Result<u8> 
         PlanCommand::Show { source } => {
             let (plan, _) = load(ws, plan_roster, &source, false).await?;
             match &plan {
-                LoadedPlan::Prepared(plan) => out.prepared_plan(plan),
+                LoadedPlan::Prepared(plan) => out.prepared_plan(plan)?,
                 _ => out.plan_in(ws.plan_view(plan.plan())?)?,
             }
         }
@@ -315,14 +315,14 @@ mod tests {
         let (loaded, _) = load(&ws, roster, "saved:provider-query:retained-plan", false).await.unwrap();
         let LoadedPlan::Prepared(plan) = loaded else { panic!("retained lookup must carry its preparation") };
         let standalone = culprit_core::analysis::plan_presentation::insight_set_in(plan.view()).unwrap();
+        let policy = culprit_model::disclosure::SqlDisclosure::redacted(plan.view().policy());
         assert!(
-            standalone
-                .insights()
-                .items
-                .iter()
-                .any(|i| i.fix_sql.as_deref().is_some_and(|sql| sql.starts_with("VACUUM")))
+            standalone.insights().items.iter().any(|i| i
+                .fix_sql
+                .as_ref()
+                .is_some_and(|sql| policy.present_advice(sql).unwrap().starts_with("VACUUM")))
         );
-        let (json, text) = Out::new(crate::output::Format::Text).prepared_insight_output(&plan);
+        let (json, text) = Out::new(crate::output::Format::Text).prepared_insight_output(&plan).unwrap();
         let note = json["insights"]["note"].as_str().unwrap();
         assert!(note.contains("2026-11-22T12:00:00Z") && text.contains(note));
         assert!(!text.contains("VACUUM (ANALYZE)"));
