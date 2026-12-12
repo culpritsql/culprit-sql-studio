@@ -411,25 +411,14 @@ pub fn project_archived_index(
 ) -> Option<IndexStat> {
     use crate::family::catalog as family_catalog;
     let index_name = properties.get("name").cloned().unwrap_or_default();
-    let raw_keys = properties.get("key_numbers").map_or("", String::as_str);
-    let key_nums: Vec<i32> = raw_keys.split_whitespace().filter_map(|s| s.parse::<i32>().ok()).collect();
-    let key_count = properties.get("key_count").and_then(|s| s.parse::<usize>().ok()).unwrap_or(key_nums.len());
-    let options: Vec<i32> = properties
-        .get("options")
-        .map_or("", String::as_str)
-        .split_whitespace()
-        .filter_map(|s| s.parse::<i32>().ok())
-        .collect();
-    let expr_md5 = properties.get("expression_md5").map(String::as_str);
-    let (key_cols, include_cols) = family_catalog::resolve_index_columns(
-        table_oid,
-        &index_name,
-        &key_nums,
-        key_count,
-        &options,
-        expr_md5,
-        columns,
-    )?;
+    let (key_cols, include_cols) = crate::family::retained_catalog::IndexColumns {
+        attributes: properties.get("key_numbers")?,
+        key_count: properties.get("key_count").map(String::as_str),
+        attribute_count: properties.get("attribute_count").map(String::as_str),
+        options: properties.get("options").map(String::as_str),
+        expression_digest: properties.get("expression_md5").map(String::as_str),
+    }
+    .resolve(table_oid, &index_name, columns)?;
     let primary = properties.get("primary").is_some_and(|v| matches!(v.as_str(), "t" | "true"));
     let unique = properties.get("unique").is_some_and(|v| matches!(v.as_str(), "t" | "true"));
     let ready = properties.get("ready").is_some_and(|v| matches!(v.as_str(), "t" | "true"));

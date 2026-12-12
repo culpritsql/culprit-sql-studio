@@ -12,6 +12,58 @@ use std::collections::BTreeMap;
 
 type AttributeNames = BTreeMap<(String, u32), String>;
 
+/// Original catalog vectors share an ordinal. Dropping a bad element would shift
+/// sort flags or promote an included column into the searchable key.
+#[derive(Clone, Copy)]
+pub struct IndexColumns<'a> {
+    pub attributes: &'a str,
+    pub key_count: Option<&'a str>,
+    pub attribute_count: Option<&'a str>,
+    pub options: Option<&'a str>,
+    pub expression_digest: Option<&'a str>,
+}
+
+impl IndexColumns<'_> {
+    pub fn resolve(
+        self,
+        table_oid: &str,
+        index_name: &str,
+        names: &AttributeNames,
+    ) -> Option<(Vec<String>, Vec<String>)> {
+        let attributes = original_vector(self.attributes)?;
+        let key_count = self.key_count.map(str::parse::<usize>).transpose().ok()?.unwrap_or(attributes.len());
+        if !(1..=attributes.len()).contains(&key_count)
+            || self.attribute_count.is_some_and(|count| count.parse::<usize>().ok() != Some(attributes.len()))
+            || attributes[key_count..].contains(&0)
+        {
+            return None;
+        }
+        let options = match self.options {
+            None => Vec::new(),
+            Some(raw) => {
+                let declared = original_vector(raw)?;
+                if declared.len() != key_count {
+                    return None;
+                }
+                declared
+            }
+        };
+        catalog::resolve_index_columns(
+            table_oid,
+            index_name,
+            &attributes,
+            key_count,
+            &options,
+            self.expression_digest,
+            names,
+        )
+    }
+}
+
+fn original_vector(text: &str) -> Option<Vec<i32>> {
+    text.split_ascii_whitespace().map(|value| value.parse().ok()).collect()
+}
+
 #[derive(Default)]
 pub struct Relations {
     names: AttributeNames,
@@ -111,7 +163,10 @@ pub fn checks<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::{DefinitionIdentity, DefinitionKind, NativeCatalogDefinition, Relations, Row, foreign_keys};
+    use super::{
+        AttributeNames, DefinitionIdentity, DefinitionKind, IndexColumns, NativeCatalogDefinition, Relations, Row,
+        foreign_keys,
+    };
     use culprit_model::NativeIdentity;
 
     fn definition(kind: DefinitionKind, properties: &[(&str, &str)]) -> NativeCatalogDefinition {
@@ -122,6 +177,42 @@ mod tests {
             definition: None,
             predicate: None,
         }
+    }
+
+    #[test]
+    fn original_vectors_keep_ordinals_and_refuse_malformed_or_displaced_keys() {
+        let names = AttributeNames::from([(("42".into(), 1), "owner_id".into()), (("42".into(), 2), "total".into())]);
+        let original = IndexColumns {
+            attributes: "1 0 2",
+            key_count: Some("2"),
+            attribute_count: Some("3"),
+            options: Some("1 0"),
+            expression_digest: Some("recorded"),
+        };
+        assert_eq!(
+            original.resolve("42", "idx", &names),
+            Some((vec!["owner_id DESC".into(), "(expr:recorded:1)".into()], vec!["total".into()]))
+        );
+        for malformed in [
+            IndexColumns { attributes: "1 ? 2", ..original },
+            IndexColumns { attributes: "1 2 0", ..original },
+            IndexColumns { options: Some("1 ? 0"), ..original },
+            IndexColumns { options: Some("1"), ..original },
+            IndexColumns { attribute_count: Some("4"), ..original },
+            IndexColumns { key_count: Some("missing"), ..original },
+            IndexColumns { key_count: Some("4"), ..original },
+            IndexColumns { key_count: Some("0"), ..original },
+        ] {
+            assert!(malformed.resolve("42", "idx", &names).is_none());
+        }
+        let legacy = IndexColumns {
+            attributes: "1",
+            key_count: None,
+            attribute_count: None,
+            options: None,
+            expression_digest: None,
+        };
+        assert_eq!(legacy.resolve("42", "idx", &names), Some((vec!["owner_id".into()], vec![])));
     }
 
     #[test]
