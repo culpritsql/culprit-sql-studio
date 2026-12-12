@@ -2492,6 +2492,17 @@ fn redact_arrow_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab: 
     Some(out)
 }
 
+/// A clause cut can consume the closing parenthesis. Keep the enclosing operator and
+/// replace its whole predicate in that case, so the public tree is still valid on replay.
+fn redact_tree_predicate(expr: &str, grammar: &GrammarProfile, vocab: &PlanVocab<'_>) -> Option<String> {
+    let public = redact_text_plan_expression(expr, grammar, vocab)?;
+    if take_balanced_parens(&public, grammar).is_some_and(|(_, tail)| tail.is_empty()) {
+        Some(public)
+    } else {
+        Some("(…)".to_owned())
+    }
+}
+
 fn redact_bar_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab: &PlanVocab<'_>) -> Option<String> {
     let (prefix, body) = split_tree_prefix(line, true);
     let body = body.trim_end();
@@ -2511,7 +2522,7 @@ fn redact_bar_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab: &P
         if !rem.trim().is_empty() {
             return None;
         }
-        let redacted = redact_text_plan_expression(expr, grammar, vocab)?;
+        let redacted = redact_tree_predicate(expr, grammar, vocab)?;
         return Some(format!("{prefix}BLOOM FILTER ON {rel} {redacted}"));
     }
     for auto_prefix in ["AUTOMATIC COVERING INDEX ON ", "AUTOMATIC INDEX ON "] {
@@ -2521,7 +2532,7 @@ fn redact_bar_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab: &P
             if !rem.trim().is_empty() {
                 return None;
             }
-            let redacted = redact_text_plan_expression(expr, grammar, vocab)?;
+            let redacted = redact_tree_predicate(expr, grammar, vocab)?;
             return Some(format!("{prefix}{auto_prefix}{rel}{redacted}"));
         }
     }
@@ -2623,7 +2634,7 @@ fn redact_bar_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab: &P
         }
         if rest.starts_with('(') {
             let (expr, expr_tail) = take_balanced_parens(rest, grammar)?;
-            let redacted = redact_text_plan_expression(expr, grammar, vocab)?;
+            let redacted = redact_tree_predicate(expr, grammar, vocab)?;
             out.push(' ');
             out.push_str(&redacted);
             rest = expr_tail.trim_start();
