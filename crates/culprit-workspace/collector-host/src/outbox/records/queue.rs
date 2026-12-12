@@ -6,7 +6,7 @@ use crate::outbox::{
 };
 use culprit_collector::synthesis_health::*;
 use culprit_protocol::{
-    DiagnosticCaptureRef, MAX_DERIVED_OUTPUT_BYTES, OutboxLimits, TelemetryCollection, canonical_time,
+    DiagnosticCaptureRef, MAX_DERIVED_OUTPUT_BYTES, OutboxLimits, SnapshotStreams, TelemetryCollection, canonical_time,
 };
 
 fn integrity() -> culprit_model::Error {
@@ -114,15 +114,14 @@ pub(crate) fn pending_count(conn: &Connection) -> Result<u32> {
         .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
 }
 
-pub(crate) fn eligible(collection: TelemetryCollection) -> bool {
-    collection != TelemetryCollection::CollectorConnections
-        && collection != TelemetryCollection::DerivedDiagnosis
+pub(crate) fn eligible(collection: TelemetryCollection<impl SnapshotStreams>) -> bool {
+    !matches!(collection, TelemetryCollection::CollectorConnections | TelemetryCollection::DerivedDiagnosis)
         && collection.streams().iter().any(|stream| stream.delivery_required())
 }
 
 pub(crate) fn reserve_allowance(
     conn: &Connection,
-    collection: TelemetryCollection,
+    collection: TelemetryCollection<impl SnapshotStreams>,
     count: u32,
     used: u64,
     charge: u64,
