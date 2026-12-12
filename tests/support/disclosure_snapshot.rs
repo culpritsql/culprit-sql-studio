@@ -87,6 +87,9 @@ fn plant_source_coverage(snapshot: &mut SnapshotDraft) {
         SOURCE,
         ObservationBody::SourceAcquisition(RecordedSourceAcquisition::Unavailable { reason: VALUE.into() }),
     );
+    // A saved envelope may carry untrusted sample fields even when this body has no sample identity.
+    observation.key = LOGIN.into();
+    observation.identity = Some(culprit_core::telemetry::NativeIdentity::new(TENANT).qualified(LEAD, HOST));
     observation.coverage = Some(outcome.clone());
     snapshot.sources.push(outcome);
     snapshot.observations.push(observation);
