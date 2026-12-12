@@ -200,10 +200,7 @@ pub(crate) fn decision(case: Case) -> Decision<Case> {
 }
 
 pub(crate) fn words(case: &Case) -> Words {
-    let example = match &case.point {
-        ClickHouseObservation::Failure(row) => row.summary_message(),
-        other => other.summary().into(),
-    };
+    let example = case.point.summary_message();
     let summary = if case.observations > 1 {
         culprit_model::message!(
             "provider.clickhouse.repeated",

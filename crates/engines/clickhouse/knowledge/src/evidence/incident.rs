@@ -175,18 +175,20 @@ impl ClickHouseObservation {
     }
     /// Render the recorded entity and native clock/counters for both live and archived findings.
     pub fn summary(&self) -> String {
-        if let Self::WorkerPoolWindow(row) = self {
-            return row.summary();
+        self.summary_message().render()
+    }
+
+    pub(crate) fn summary_message(&self) -> Message {
+        match self {
+            Self::Failure(row) => row.summary_message(),
+            Self::ExecutionPressure(row) => row.summary_message(),
+            Self::WorkerPoolWindow(row) => row.summary().into(),
+            Self::NodePressure(row) => row.summary().into(),
+            _ => self.object_summary().into(),
         }
-        if let Self::NodePressure(row) = self {
-            return row.summary();
-        }
-        if let Self::Failure(row) = self {
-            return row.summary_message().render();
-        }
-        if let Self::ExecutionPressure(row) = self {
-            return row.summary();
-        }
+    }
+
+    fn object_summary(&self) -> String {
         if let Self::DistributedRegression(row) = self {
             return culprit_model::t!(
                 "provider.clickhouse.regression_summary",

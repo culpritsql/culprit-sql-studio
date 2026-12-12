@@ -114,7 +114,8 @@ async fn each_execution_pressure_finding_links_to_its_exact_archived_counter() {
     let original = capture.verified_original().unwrap();
     let mut verified = 0;
     for (position, stored) in original.records().iter().enumerate() {
-        let Some(ClickHouseObservation::ExecutionPressure(pressure)) = stored.row().record.clickhouse_observation()
+        let Some(point @ ClickHouseObservation::ExecutionPressure(pressure)) =
+            stored.row().record.clickhouse_observation()
         else {
             continue;
         };
@@ -124,8 +125,17 @@ async fn each_execution_pressure_finding_links_to_its_exact_archived_counter() {
             .iter()
             .find(|finding| finding.inputs.as_slice() == std::slice::from_ref(&reference))
             .expect("archived pressure finding must cite its own native record");
+        let original_summary = point.summary();
+        assert!(original_summary.contains(&pressure.request.query_id));
+        assert!(original_summary.contains(&pressure.request.node));
+        let withheld = culprit_model::REDACTED_PLACEHOLDER;
+        let expected =
+            original_summary.replace(&pressure.request.query_id, withheld).replace(&pressure.request.node, withheld);
         assert!(finding.finding.summary.contains(pressure.event.native_name()));
-        assert!(finding.finding.summary.contains(&pressure.request.query_id));
+        assert_eq!(finding.finding.summary, expected);
+        let wire = serde_json::to_string(&finding.finding).unwrap();
+        assert!(!wire.contains(&pressure.request.query_id));
+        assert!(!wire.contains(&pressure.request.node));
         assert!(finding.finding.fix.is_some());
         verified += 1;
     }
