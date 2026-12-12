@@ -250,6 +250,12 @@ mod admission_tests {
 
     const VALID: &str = r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#;
     const UNREADABLE: &str = r#"{"Plan":null}"#;
+    const FILTERED_SCAN: &str = r#"[{"Plan":{
+        "Node Type":"Seq Scan","Schema":"public","Relation Name":"orders",
+        "Startup Cost":0.0,"Total Cost":420.5,"Plan Rows":500,"Plan Width":8,
+        "Filter":"(status = 'open')","Rows Removed by Filter":20000,
+        "Actual Rows":500,"Actual Loops":1,"Actual Total Time":12.5
+    }}]"#;
 
     fn workspace(roster: Roster) -> Arc<Workspace> {
         let dir = std::env::temp_dir().join(format!("culprit-plan-admission-{}", std::process::id()));
@@ -383,9 +389,19 @@ mod admission_tests {
         assert!(app.manage(workspace(culprit_portable_roster::builtin_roster())));
         let ws = || app.state::<Arc<Workspace>>();
         let lang = || app.state::<AppLanguage>();
-        let text = r#"[{"Plan":{"Node Type":"Seq Scan","Schema":"public","Relation Name":"orders","Startup Cost":0.0,"Total Cost":420.5,"Plan Rows":500,"Plan Width":8,"Filter":"(status = 'open')","Rows Removed by Filter":20000,"Actual Rows":500,"Actual Loops":1,"Actual Total Time":12.5}}]"#;
-        let mut reply = parse_plan(ws(), lang(), text.into()).await.unwrap().0;
-        let original = reply.clone();
+        let original = parse_plan(ws(), lang(), FILTERED_SCAN.into()).await.unwrap().0;
+        assert!(serde_json::from_value::<Plan>(original.clone()).is_err());
+        // The desktop JSON file omits rendered, unrestricted advice. The saved reader regenerates it.
+        let mut file = original.clone();
+        let fields = file.as_object_mut().unwrap();
+        fields.remove("view");
+        fields.remove("insights");
+        let reopened = parse_plan(ws(), lang(), serde_json::to_string_pretty(&file).unwrap()).await.unwrap().0;
+        assert_eq!(reopened["insights"], original["insights"]);
+        assert_eq!(reopened["view"], original["view"]);
+        assert_eq!(reopened["raw"], original["raw"]);
+
+        let mut reply = original.clone();
         let scan = reply["insights"]["items"]
             .as_array_mut()
             .unwrap()
@@ -393,7 +409,6 @@ mod admission_tests {
             .find(|insight| insight["rule"] == "scan-filter")
             .unwrap();
         assert!(scan["fix_sql"].as_str().unwrap().contains("public.orders"));
-        assert!(serde_json::from_value::<Plan>(original.clone()).is_err());
         scan["fix_sql"] = serde_json::json!("FORGED_SQL");
         reply["view"] = serde_json::json!({"note": "FORGED_VIEW"});
         let tampered: ReturnedPlan = serde_json::from_value(reply).unwrap();
@@ -416,6 +431,44 @@ mod admission_tests {
         .await
         .unwrap();
         assert!(!exported.contents.contains("FORGED_"));
+    }
+
+    #[test]
+    fn saved_plan_reopening_respects_scan_context_and_withheld_sql() {
+        use serde_json::{Value, json};
+
+        fn scan_filter(plan: &Value) -> &Value {
+            plan["insights"]["items"].as_array().unwrap().iter().find(|item| item["rule"] == "scan-filter").unwrap()
+        }
+
+        let roster = culprit_portable_roster::builtin_roster();
+        let mut file = granted(&roster, &fixture_parse_plan(FILTERED_SCAN).unwrap()).unwrap().0;
+        file.as_object_mut().unwrap().remove("view");
+        let mut withheld = scan_filter(&file).clone();
+        assert!(withheld["fix_sql"].is_string());
+        withheld["fix_sql"] = Value::Null;
+        withheld["severity"] = json!("low");
+        let mut contextual = withheld.clone();
+        contextual["scan_context"] = json!(true);
+        let mut unknown = withheld.clone();
+        unknown.as_object_mut().unwrap().remove("scan_context");
+        for (restrictions, expected_context) in [
+            (json!({"items": [], "note": null, "scan_context": true}), true),
+            (json!({"items": [], "note": null}), true),
+            (json!({"items": [contextual], "note": null, "scan_context": false}), true),
+            (json!({"items": [unknown], "note": null, "scan_context": false}), true),
+            (json!({"items": [withheld], "note": null, "scan_context": false}), false),
+        ] {
+            file["insights"] = restrictions;
+            let reopened = fixture_parse_plan(&serde_json::to_string_pretty(&file).unwrap()).unwrap();
+            let displayed = granted(&roster, &reopened).unwrap().0;
+            let scan = scan_filter(&displayed);
+            assert_eq!(scan["scan_context"], expected_context);
+            assert_eq!(scan.get("fix_sql"), Some(&Value::Null));
+            if !file["insights"]["items"].as_array().unwrap().is_empty() {
+                assert_eq!(scan["severity"], "low");
+            }
+        }
     }
 
     /// Keep format recognition available in tests with all native decoders disabled.
