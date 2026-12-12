@@ -8,16 +8,7 @@ const ORIGINAL_INDEX_CHARGE: u32 = 128;
 
 impl CaptureStore {
     pub(super) fn original_history_witness(&self) -> Result<crate::outbox::OriginalHistoryWitness> {
-        let (complete, generation): (bool, i64) = self.journal.with_conn(|conn| {
-            conn.query_row("SELECT original_history_complete,original_history_generation FROM metadata", [], |row| {
-                Ok((row.get(0)?, row.get(1)?))
-            })
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
-        })?;
-        if generation < 0 {
-            return Err(locate_error!(integrity()));
-        }
-        Ok(crate::outbox::OriginalHistoryWitness { complete, generation })
+        self.journal.with_conn(capture_journal::retention::original_history)
     }
 
     pub(super) fn original_group_references(
@@ -175,15 +166,7 @@ impl CaptureStore {
             return Ok(input);
         }
         let charged_bytes = u32::try_from(json.len()).map_err(|_| locate_error!(problem(OutboxProblem::Capacity)))?;
-        let status = self.journal.status(1, None)?;
-        if status
-            .charged_bytes
-            .checked_add(u64::from(charged_bytes))
-            .is_none_or(|bytes| bytes > self.journal.limits.max_bytes)
-        {
-            return Err(locate_error!(problem(OutboxProblem::Capacity)));
-        }
-        self.journal.with_tx(|tx| {
+        self.journal.with_accounted_tx(|tx| {
             tx.execute(
                 "UPDATE diagnostic_inputs SET original_history_json=?1,charged_bytes=charged_bytes+?2 WHERE observation_id=?3",
                 params![json, charged_bytes, observation],
@@ -263,15 +246,15 @@ pub(super) fn record_original_groups(
     let mut changed = false;
     for (ordinal, revision) in revisions.iter().enumerate() {
         let Some(key) = revision.episode.original_group_key()? else { continue };
-        tx.execute("DELETE FROM diagnostic_pins WHERE owner=?1", [format!("original-group:{key}")])
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        let pin_owner = format!("original-group:{key}");
+        capture_journal::unpin_owner(tx, &pin_owner)?;
         tx.execute("INSERT INTO diagnostic_original_groups VALUES(?1,?2,?3,?4) ON CONFLICT(group_key) DO UPDATE SET observation_id=excluded.observation_id,row_ordinal=excluded.row_ordinal",
             params![key,capture.observation_id,ordinal as u32,ORIGINAL_INDEX_CHARGE]).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        super::journal::pin(tx, &format!("original-group:{key}"), &capture.observation_id)?;
+        capture_journal::pin(tx, &pin_owner, &capture.observation_id)?;
         changed = true;
     }
     if changed {
-        crate::outbox::repository::advance_original_history_generation(tx)?;
+        capture_journal::retention::advance_original_history(tx)?;
     }
     Ok(())
 }

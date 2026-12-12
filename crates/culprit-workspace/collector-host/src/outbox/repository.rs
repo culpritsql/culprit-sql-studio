@@ -13,6 +13,10 @@ use culprit_model::locate_error;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use std::{collections::BTreeSet, path::Path};
 
+pub(crate) mod pins;
+pub(crate) mod retention;
+pub(crate) use pins::{is_pinned, pin, unpin_owner};
+
 const JOURNAL_VERSION: i64 = 39;
 const APPLICATION_ID: i64 = 0x43554c54;
 const JOURNAL_PAGES: i64 = 4096;
@@ -188,6 +192,18 @@ impl Journal {
         tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         Ok(value)
     }
+    /// Account for the new state after every participating store has written its rows and pins.
+    /// A refusal rolls back those writes before they can become visible to another worker.
+    pub(crate) fn with_accounted_tx<T>(&mut self, write: impl FnOnce(&Transaction<'_>) -> Result<T>) -> Result<T> {
+        let max_bytes = self.limits.max_bytes;
+        let extension_metadata_bytes = self.extension_metadata_bytes;
+        self.with_tx(|tx| {
+            let value = write(tx)?;
+            Self::check_commit_capacity(tx, max_bytes, extension_metadata_bytes)?;
+            Ok(value)
+        })
+    }
+
     #[cfg(test)]
     pub(crate) fn test_conn(&self) -> &Connection {
         &self.conn
@@ -569,7 +585,17 @@ impl Journal {
         Ok((tx, current))
     }
 
-    pub(super) fn check_commit_capacity(
+    pub(crate) fn check_stored_capacity(
+        tx: &Transaction<'_>,
+        extension_metadata_bytes: super::extensions::MetadataBytesFn,
+    ) -> Result<()> {
+        let limits = tx
+            .query_row("SELECT limits_json FROM metadata", [], |row| row.get::<_, String>(0))
+            .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+        Self::check_commit_capacity(tx, decode::<OutboxLimits>(&limits)?.max_bytes, extension_metadata_bytes)
+    }
+
+    fn check_commit_capacity(
         tx: &Transaction<'_>,
         max_bytes: u64,
         extension_metadata_bytes: super::extensions::MetadataBytesFn,
@@ -902,20 +928,6 @@ pub(crate) fn bytes_from_sql(bytes: i64) -> Result<u64> {
     bytes.try_into().map_err(|_| locate_error!(problem(OutboxProblem::Integrity)))
 }
 
-/// Every change to a native-group hint invalidates absence sampled before that transaction.
-pub(crate) fn advance_original_history_generation(tx: &Transaction<'_>) -> Result<()> {
-    let generation: i64 = tx
-        .query_row("SELECT original_history_generation FROM metadata", [], |row| row.get(0))
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    let next = generation
-        .checked_add(1)
-        .filter(|_| generation >= 0)
-        .ok_or_else(|| locate_error!(problem(OutboxProblem::Integrity)))?;
-    tx.execute("UPDATE metadata SET original_history_generation=?1", [next])
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    Ok(())
-}
-
 pub(super) fn capture_usage(conn: &Connection) -> Result<(u32, u64)> {
     let (count, charged): (u32, i64) = conn
         .query_row("SELECT count(*),coalesce(sum(charged_bytes),0) FROM captures", [], |row| {
@@ -967,12 +979,6 @@ pub(crate) fn capture_bytes(conn: &Connection) -> Result<u64> {
     bytes_from_sql(bytes)
 }
 
-pub(crate) fn pin(tx: &Transaction<'_>, owner: &str, observation_id: &str) -> Result<()> {
-    tx.execute("INSERT OR IGNORE INTO diagnostic_pins VALUES(?1,?2)", params![owner, observation_id])
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    Ok(())
-}
-
 pub(super) fn pin_focus(
     tx: &Transaction<'_>,
     capture: &str,
@@ -980,17 +986,9 @@ pub(super) fn pin_focus(
 ) -> Result<()> {
     let owner = format!("focus:{capture}");
     for parent in prerequisites {
-        tx.execute("INSERT INTO diagnostic_pins VALUES(?1,?2)", params![owner, parent])
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        pins::pin_new(tx, &owner, &parent)?;
     }
     Ok(())
-}
-
-pub(crate) fn is_pinned(conn: &Connection, observation_id: &str) -> Result<bool> {
-    conn.query_row("SELECT EXISTS(SELECT 1 FROM diagnostic_pins WHERE observation_id=?1)", [observation_id], |row| {
-        row.get(0)
-    })
-    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
 }
 
 impl Journal {
@@ -1019,18 +1017,6 @@ pub(crate) fn metadata_bytes_with(
         .checked_add(Journal::connection_control_bytes(conn)?)
         .and_then(|bytes| bytes.checked_add(extension_bytes))
         .ok_or_else(|| locate_error!(problem(OutboxProblem::Capacity)))
-}
-
-pub(super) fn unpin_owner(tx: &Transaction<'_>, owner: &str) -> Result<()> {
-    tx.execute("DELETE FROM diagnostic_pins WHERE owner=?1", [owner])
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    Ok(())
-}
-
-pub(super) fn unpin_pair(tx: &Transaction<'_>, owner: &str, observation_id: &str) -> Result<()> {
-    tx.execute("DELETE FROM diagnostic_pins WHERE owner=?1 AND observation_id=?2", params![owner, observation_id])
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    Ok(())
 }
 
 impl Journal {
@@ -1410,14 +1396,12 @@ impl Journal {
         {
             return Err(locate_error!(culprit_model::error_detail::DeliveryProblem::Conflict.error()));
         }
-        unpin_pair(tx.0, &format!("connection-control:{id}"), id)
+        pins::unpin_pair(tx.0, &format!("connection-control:{id}"), id)
     }
 
     pub(super) fn pin_connection_control(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
         let owner = format!("connection-control:{id}");
-        tx.0.execute("INSERT INTO diagnostic_pins VALUES(?1,?2)", params![owner, id])
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        Ok(())
+        pins::pin_new(tx.0, &owner, id)
     }
 
     pub(super) fn connection_control_state(

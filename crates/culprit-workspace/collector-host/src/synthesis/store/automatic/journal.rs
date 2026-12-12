@@ -151,12 +151,7 @@ fn pin_owner(id: &str) -> String {
     format!("synthesis:job:{id}")
 }
 pub(super) fn pin(tx: &Transaction<'_>, primary_id: &str, original_id: &str) -> Result<()> {
-    tx.execute(
-        "INSERT OR IGNORE INTO diagnostic_pins(owner,observation_id) VALUES(?1,?2)",
-        params![pin_owner(primary_id), original_id],
-    )
-    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    Ok(())
+    capture_journal::pin(tx, &pin_owner(primary_id), original_id)
 }
 fn enroll(tx: &Transaction<'_>, policy: &str, original: &DiagnosticCaptureRef) -> Result<()> {
     if !original.is_valid() {
@@ -350,8 +345,7 @@ fn finish(conn: &mut Connection, job: &Job, terminal: &Terminal) -> Result<()> {
     if let Terminal::Failed { code } = terminal {
         record_failure(&tx, &job.primary, *code)?;
     }
-    tx.execute("DELETE FROM diagnostic_pins WHERE owner=?1", [pin_owner(&job.primary.capture.observation_id)])
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+    capture_journal::unpin_owner(&tx, &pin_owner(&job.primary.capture.observation_id))?;
     enforce_metadata_bound(&tx)?;
     tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
 }

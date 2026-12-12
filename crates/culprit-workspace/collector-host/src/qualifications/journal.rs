@@ -41,10 +41,8 @@ impl Files {
         {
             return Err(locate_error!(integrity()));
         }
-        let max_bytes = self.store.journal.limits.max_bytes;
-        let extension_metadata_bytes = self.store.journal.extension_metadata_bytes;
         let extensions = &mut self.extensions;
-        self.store.journal.with_tx(|tx| {
+        self.store.journal.with_accounted_tx(|tx| {
             let previous: Option<String> = tx
                 .query_row(
                     "SELECT binding_json FROM qualifications WHERE connection=?1 AND recipe_id=?2",
@@ -67,22 +65,18 @@ impl Files {
                 if let Some(leases) = extensions.qualification_leases_mut() {
                     leases.retire(&previous.id()?);
                 }
-                tx.execute("DELETE FROM diagnostic_pins WHERE owner=?1", [owner(&previous.id()?)])
-                    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+                capture_journal::unpin_owner(tx, &owner(&previous.id()?))?;
             }
             let id = binding.id()?;
             save_binding(tx, &binding)?;
-            capture_journal::pin(tx, &owner(&id), &binding.receipt.evidence.capture.observation_id)?;
-            enforce_capacity(tx, max_bytes, extension_metadata_bytes)
+            capture_journal::pin(tx, &owner(&id), &binding.receipt.evidence.capture.observation_id)
         })?;
         self.extensions.qualification_leases_mut().ok_or_else(|| locate_error!(integrity()))?.issue(binding)
     }
 
     pub(super) fn revoke_qualification(&mut self, connection: &str, recipe_id: &str) -> Result<bool> {
-        let max_bytes = self.store.journal.limits.max_bytes;
-        let extension_metadata_bytes = self.store.journal.extension_metadata_bytes;
         let extensions = &mut self.extensions;
-        self.store.journal.with_tx(|tx| {
+        self.store.journal.with_accounted_tx(|tx| {
             let previous: Option<String> = tx
                 .query_row(
                     "SELECT binding_json FROM qualifications WHERE connection=?1 AND recipe_id=?2",
@@ -103,9 +97,7 @@ impl Files {
             binding.active = false;
             binding.revision = binding.revision.checked_add(1).ok_or_else(|| locate_error!(capacity()))?;
             save_binding(tx, &binding)?;
-            tx.execute("DELETE FROM diagnostic_pins WHERE owner=?1", [owner(&id)])
-                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-            enforce_capacity(tx, max_bytes, extension_metadata_bytes)?;
+            capture_journal::unpin_owner(tx, &owner(&id))?;
             Ok(true)
         })
     }
@@ -166,12 +158,7 @@ impl Files {
             }
             let id = binding.id()?;
             let pinned: bool = self.journal.with_conn(|conn| {
-                conn.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM diagnostic_pins WHERE owner=?1 AND observation_id=?2)",
-                    params![owner(&id), binding.receipt.evidence.capture.observation_id],
-                    |row| row.get(0),
-                )
-                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+                capture_journal::pins::owns_pin(conn, &owner(&id), &binding.receipt.evidence.capture.observation_id)
             })?;
             let capture = self.journal.capture(&binding.receipt.evidence.capture.observation_id)?;
             if !pinned
@@ -199,20 +186,6 @@ fn save_binding(conn: &Connection, binding: &Binding) -> Result<()> {
     ).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     Ok(())
 }
-fn enforce_capacity(
-    conn: &Connection,
-    max_bytes: u64,
-    extension_metadata_bytes: crate::outbox::extensions::MetadataBytesFn,
-) -> Result<()> {
-    let total = capture_journal::capture_bytes(conn)?
-        .checked_add(capture_journal::metadata_bytes_with(conn, extension_metadata_bytes)?)
-        .ok_or_else(|| locate_error!(capacity()))?;
-    if total > max_bytes {
-        return Err(locate_error!(capacity()));
-    }
-    Ok(())
-}
-
 pub(crate) fn charged_bytes(conn: &Connection) -> Result<u64> {
     let bytes: i64 = conn
         .query_row("SELECT coalesce(sum(charged_bytes),0) FROM qualifications", [], |row| row.get(0))

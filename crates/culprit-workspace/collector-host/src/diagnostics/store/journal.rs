@@ -39,19 +39,8 @@ pub(crate) fn prepare_commit(
     } else if capture.request.focus().is_some() {
         // A manual shared result has no controller step to consume it. Keep its original parent until this
         // immutable native result is archived, using the existing archive-owned pin release.
-        tx.execute(
-            "INSERT OR IGNORE INTO diagnostic_pins SELECT ?1,observation_id FROM diagnostic_pins WHERE owner=?2",
-            params![
-                format!("derived:{}", capture.identity.observation_id),
-                format!("focus:{}", capture.identity.observation_id)
-            ],
-        )
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        tx.execute(
-            "DELETE FROM diagnostic_pins WHERE owner=?1",
-            [format!("focus:{}", capture.identity.observation_id)],
-        )
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        let id = &capture.identity.observation_id;
+        capture_journal::pins::transfer(tx, &format!("focus:{id}"), &format!("derived:{id}"))?;
     }
     if capture.request.collection() == TelemetryCollection::Diagnostics {
         complete_step(tx, capture, validated, extension_metadata_bytes)?;
@@ -89,8 +78,7 @@ fn complete_step(
     }
     validate_transition(tx, &scope, &update)?;
     let head_owner = format!("head:{scope}");
-    tx.execute("DELETE FROM diagnostic_pins WHERE owner=?1", [&head_owner])
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+    capture_journal::unpin_owner(tx, &head_owner)?;
     for reference in checkpoint_references(checkpoint) {
         pin(tx, &head_owner, &reference.capture.observation_id)?;
     }
@@ -121,13 +109,7 @@ fn complete_step(
     }
     super::original_history::record_original_groups(tx, &capture.identity, &update.revisions)?;
     let derived_owner = format!("derived:{}", capture.identity.observation_id);
-    tx.execute(
-        "INSERT OR IGNORE INTO diagnostic_pins SELECT ?1,observation_id FROM diagnostic_pins WHERE owner=?2",
-        params![derived_owner, format!("original-history:{input_id}")],
-    )
-    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    tx.execute("DELETE FROM diagnostic_pins WHERE owner=?1", [format!("original-history:{input_id}")])
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+    capture_journal::pins::transfer(tx, &format!("original-history:{input_id}"), &derived_owner)?;
     for revision in &update.revisions {
         for reference in [&revision.episode.first, &revision.episode.latest]
             .into_iter()
@@ -143,13 +125,7 @@ fn complete_step(
     for result in update.revisions.iter().flat_map(|revision| revision.episode.source_read_captures()) {
         pin(tx, &derived_owner, &result.capture.observation_id)?;
     }
-    tx.execute(
-        "INSERT OR IGNORE INTO diagnostic_pins SELECT ?1,observation_id FROM diagnostic_pins WHERE owner=?2",
-        params![derived_owner, format!("focus:{input_id}")],
-    )
-    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    tx.execute("DELETE FROM diagnostic_pins WHERE owner=?1", [format!("focus:{input_id}")])
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+    capture_journal::pins::transfer(tx, &format!("focus:{input_id}"), &derived_owner)?;
     let acknowledged = tx
         .execute(
             "UPDATE diagnostic_inputs SET acknowledged=1,evidence_only=0 WHERE observation_id=?1 AND controller_version=?2",
@@ -159,23 +135,13 @@ fn complete_step(
     if acknowledged != 1 {
         return Err(locate_error!(integrity()));
     }
-    tx.execute("DELETE FROM diagnostic_pins WHERE owner=?1", [format!("input:{input_id}")])
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+    capture_journal::unpin_owner(tx, &format!("input:{input_id}"))?;
     tx.execute(
         "UPDATE diagnostic_steps SET result_json=?1 WHERE observation_id=?2",
         params![encode(&result)?, capture.identity.observation_id],
     )
     .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    let limits: OutboxLimits = tx
-        .query_row("SELECT limits_json FROM metadata", [], |row| row.get::<_, String>(0))
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
-        .and_then(|json| decode(&json))?;
-    let bytes = capture_journal::capture_bytes(tx)?
-        .checked_add(capture_journal::metadata_bytes_with(tx, extension_metadata_bytes)?)
-        .ok_or_else(|| locate_error!(problem(OutboxProblem::Capacity)))?;
-    if bytes > limits.max_bytes {
-        return Err(locate_error!(problem(OutboxProblem::Capacity)));
-    }
+    capture_journal::Journal::check_stored_capacity(tx, extension_metadata_bytes)?;
     super::retirement::compact(tx)
 }
 

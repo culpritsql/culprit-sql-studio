@@ -60,11 +60,7 @@ pub(super) fn retain(
         ],
     )
     .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    tx.execute(
-        "INSERT OR IGNORE INTO diagnostic_pins VALUES(?1,?2)",
-        params![pin_owner(&key), original.capture.observation_id],
-    )
-    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+    capture_journal::pin(tx, &pin_owner(&key), &original.capture.observation_id)?;
     let family_limit = if replication_trend_context(source).is_some() {
         REPLICATION_PRESSURE_CAPTURE_COUNT
     } else if points::is_statement_counter(source) {
@@ -104,8 +100,7 @@ fn trim(tx: &Transaction<'_>, selected: Option<(&str, &str)>, keep: u32) -> Resu
     Ok(())
 }
 fn remove_key(tx: &Transaction<'_>, key: &str) -> Result<()> {
-    tx.execute("DELETE FROM diagnostic_pins WHERE owner=?1", [pin_owner(key)])
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+    capture_journal::unpin_owner(tx, &pin_owner(key))?;
     tx.execute("DELETE FROM synthesis_context_heads WHERE head_key=?1", [key])
         .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     Ok(())

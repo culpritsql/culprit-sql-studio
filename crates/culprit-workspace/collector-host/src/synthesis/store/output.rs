@@ -213,11 +213,11 @@ pub(crate) fn complete_output(tx: &Transaction<'_>, validated: &ValidatedCapture
     }
     // Existing archive-owned derived pins keep referenced originals until this diagnosis is archived.
     for input in &description.inputs {
-        tx.execute(
-            "INSERT OR IGNORE INTO diagnostic_pins(owner,observation_id) VALUES(?1,?2)",
-            params![format!("derived:{}", receipt.capture.observation_id), input.capture.capture.observation_id],
-        )
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        capture_journal::pin(
+            tx,
+            &format!("derived:{}", receipt.capture.observation_id),
+            &input.capture.capture.observation_id,
+        )?;
     }
     Ok(())
 }
