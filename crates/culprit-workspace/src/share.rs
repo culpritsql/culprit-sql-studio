@@ -464,7 +464,7 @@ impl Workspace {
         };
         let verification = match observation.finish_call(result).into_result() {
             Ok(after) => {
-                let masker = self.identity_masker();
+                let masker = self.identity_masker_for_route(route);
                 let masked_finding_ids: std::collections::BTreeMap<String, String> = before
                     .findings
                     .iter()

@@ -15,7 +15,7 @@ use culprit_model::{
 
 use crate::redaction_ingress::RedactionIngress;
 
-/// Resolves raw identities to keyed workspace redaction tokens (when provisioned), pre-stamped tokens,
+/// Resolves raw identities to connection-scoped redaction tokens (when provisioned), pre-stamped tokens,
 /// or [`REDACTED_PLACEHOLDER`] when unstamped.
 pub struct IdentityMasker<'a>(IdentityMaskerInner<'a>);
 
@@ -75,9 +75,9 @@ impl<'a> IdentityMasker<'a> {
 }
 
 impl crate::Workspace {
-    /// Load the workspace's keyed identity masker when provisioned; falls back to unstamped masking otherwise.
-    pub fn identity_masker(&self) -> IdentityMasker<'static> {
-        match RedactionIngress::load(&self.paths.config, self.secrets.as_ref()) {
+    /// Only admitted saved routes can select a key. An unavailable key withholds all identities.
+    pub(crate) fn identity_masker_for_route(&self, route: &crate::connection::SavedRoute) -> IdentityMasker<'static> {
+        match RedactionIngress::for_connection(&self.paths.config, self.secrets.as_ref(), &route.stored) {
             Ok(ingress) => IdentityMasker::keyed(ingress),
             Err(_) => IdentityMasker::unstamped(),
         }

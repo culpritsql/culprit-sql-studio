@@ -10,7 +10,7 @@ use culprit_core::{
     signals::{FileIo, Replica, ReplicaRole},
 };
 use culprit_workspace::{
-    NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace,
+    AgentAccess, NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace,
     secrets::{Memory, SecretStore},
 };
 
@@ -231,6 +231,56 @@ async fn workspace_key_is_stable_across_scans_and_reopen_distinct_across_workspa
             assert!(!blob.contains(canary), "cleartext canary leaked: {canary}");
         }
     }
+}
+
+#[tokio::test]
+async fn a_workspace_keeps_scan_replay_and_agent_tokens_scoped_to_the_saved_connection() {
+    use culprit_model::SensitiveKind;
+
+    let home = tempfile::tempdir().unwrap();
+    let snapshot = fixture_snapshot_with_canaries("same-label");
+    let file = snapshot.pressure.as_ref().unwrap().files[0].name.clone();
+    let ws = provisioned_workspace(&home.path().join("workspace"), Arc::new(Memory::default()), snapshot, false);
+    ws.add_connection(NewConnection {
+        name: "staging".into(),
+        input: "mssql://reader@private-db-host.canary.invalid:14333/culprit_demo".into(),
+        auth: Some(AuthKind::PASSWORD),
+        ..Default::default()
+    })
+    .unwrap();
+    ws.set_agent_access("staging", AgentAccess::Query).unwrap();
+
+    let prod = ws.agent_read("shop").unwrap();
+    assert_eq!(prod.access(), AgentAccess::Stats);
+    let staging = ws.agent_read("staging").unwrap();
+    let left = prod.identity_masker();
+    let right = staging.identity_masker();
+    assert!(left.is_keyed() && right.is_keyed());
+    for &kind in SensitiveKind::ALL {
+        assert_ne!(left.mask(kind, "same-label"), right.mask(kind, "same-label"), "{kind:?}");
+    }
+    let sql = "SELECT * FROM public.orders";
+    assert_ne!(prod.audit_sql_fingerprint(sql).unwrap(), staging.audit_sql_fingerprint(sql).unwrap());
+
+    let scan = crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
+        ws.scan("shop", &SnapshotOptions::default(), operation).await
+    })
+    .await
+    .unwrap();
+    let file_token = |snapshot: &Snapshot| {
+        snapshot.pressure.as_ref().unwrap().files[0].name_token.as_ref().unwrap().as_str().to_owned()
+    };
+    let original = left.mask(SensitiveKind::FilePath, &file);
+    assert_eq!(file_token(&scan.snapshot), original);
+
+    // A trusted embedding can publish a report to another saved row. Its old stamps cannot follow it.
+    culprit_workspace::reports::save_for_connection(&ws, "staging", &scan).unwrap();
+    let replayed = ws.latest_report("staging", None).unwrap().unwrap();
+    assert_eq!(file_token(&replayed.snapshot), right.mask(SensitiveKind::FilePath, &file));
+    assert_ne!(file_token(&replayed.snapshot), original);
+    ws.rename_connection("shop", "renamed").unwrap();
+    let renamed = ws.agent_read("renamed").unwrap().identity_masker();
+    assert_eq!(renamed.mask(SensitiveKind::FilePath, &file), original);
 }
 
 #[tokio::test]

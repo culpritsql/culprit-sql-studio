@@ -265,10 +265,12 @@ impl CollectedPopulationScan {
     ) -> Result<PopulationReports> {
         crate::RequestOperation::expect_reports(1 + self.populations.len());
         crate::run_blocking(move || {
-            let requested = self.requested.prepare(&config, secrets.as_ref())?;
+            let ingress =
+                crate::redaction_ingress::RedactionIngress::for_connection(&config, secrets.as_ref(), &route.stored)?;
+            let requested = self.requested.prepare(&ingress)?;
             let mut populations = Vec::with_capacity(self.populations.len());
             for population in self.populations {
-                let prepared = population.prepare(&config, secrets.as_ref());
+                let prepared = population.prepare(&ingress);
                 let failed = prepared.is_err();
                 populations.push(prepared);
                 if failed {
@@ -373,12 +375,12 @@ pub(crate) struct CollectedScan {
     collection: culprit_core::CollectionProvenance,
 }
 impl CollectedScan {
-    fn prepare(self, config: &std::path::Path, store: &dyn crate::secrets::SecretStore) -> Result<PreparedScan> {
+    fn prepare(self, ingress: &crate::redaction_ingress::RedactionIngress) -> Result<PreparedScan> {
         let Self { dir, checks, roster, engine, mut snapshot, recorded, previous, collection } = self;
         culprit_core::ResolvedSnapshot::open(&snapshot, &roster, engine)?;
         // The settled original and its receipts keep the bytes authenticated by the reader.
         let collected = snapshot.clone();
-        let ingress = crate::redaction_ingress::load_and_stamp_snapshot(&mut snapshot, config, store)?;
+        crate::redaction_ingress::stamp_snapshot_with(&mut snapshot, ingress);
         let checked = culprit_core::Snapshot::try_from(snapshot)?;
         let mut snapshot = checked.into_draft()?;
         let recorded_evidence = recorded.clone();
@@ -414,10 +416,10 @@ impl CollectedScan {
         // How big each table was a day or more ago tells how fast it grows.
         snapshot.sizes_before = history::growth_baseline(&dir, &snapshot);
         // Refresh stamps after history baselines and age references are attached so every baseline carries
-        // tokens from the same workspace key.
-        crate::redaction_ingress::stamp_snapshot_with(&mut snapshot, &ingress);
+        // tokens from the same saved connection key.
+        crate::redaction_ingress::stamp_snapshot_with(&mut snapshot, ingress);
         for reference in &mut age_inputs {
-            crate::redaction_ingress::stamp_baseline_with(reference, &ingress);
+            crate::redaction_ingress::stamp_baseline_with(reference, ingress);
         }
         let input = analysis::Input::collected(snapshot, collected, collection, recorded_evidence, age_inputs);
         let report = Box::new(analysis::admitted(input, &checks, &roster, engine)?);

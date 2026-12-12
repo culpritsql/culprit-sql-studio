@@ -172,10 +172,34 @@ impl Reports<'_> {
         Ok(self.paths.reports_dir(name))
     }
 
-    fn has_workspace_redaction_key(&self) -> bool {
-        self.secrets.is_some_and(|store| {
-            crate::redaction_ingress::RedactionIngress::load(&self.paths.config, store.as_ref()).is_ok()
-        })
+    /// Derive fresh stamps for this saved route, including reports written before stamps were
+    /// connection-scoped. Detached evidence and a missing workspace key grant no token authority.
+    fn bind_saved_input(
+        &self,
+        input: &mut analysis::Input,
+        owner: Option<&crate::store::StoredConnection>,
+        secrets: Option<&dyn crate::secrets::SecretStore>,
+    ) {
+        let ingress = owner.zip(secrets).and_then(|(row, store)| {
+            crate::redaction_ingress::RedactionIngress::for_connection(&self.paths.config, store, row).ok()
+        });
+        if let Some(ingress) = ingress {
+            input.stamp_redaction_tokens(&ingress);
+        } else {
+            input.detach_redaction_tokens();
+        }
+    }
+
+    fn analyze_saved_file(
+        &self,
+        path: &std::path::Path,
+        row: Option<&crate::store::StoredConnection>,
+        secrets: Option<&dyn crate::secrets::SecretStore>,
+    ) -> Result<Report> {
+        let (mut input, owned) = reports::load_saved_input_in(path, row, Some(self.roster))?;
+        input.validate_retained_binding()?;
+        self.bind_saved_input(&mut input, row.filter(|_| owned), secrets);
+        self.replay_route_input(path, input)
     }
 
     pub(crate) async fn background<T: Send + 'static>(
@@ -250,11 +274,7 @@ impl Reports<'_> {
             return Ok(None);
         };
         let path = reports::report_path(directory, &summary.id)?;
-        let retain_stamps = row.is_some()
-            && secrets.is_some_and(|store| {
-                crate::redaction_ingress::RedactionIngress::load(&self.paths.config, store).is_ok()
-            });
-        analyze_saved_file_in(&path, row, retain_stamps, self.roster, self.checks).map(Some)
+        self.analyze_saved_file(&path, row, secrets).map(Some)
     }
 
     pub(crate) fn report_on(
@@ -295,9 +315,7 @@ impl Reports<'_> {
         };
         let path = report_path_at(&directory, &route.name, selected)?;
         let (mut input, collected, owned) = reports::load_route_input(&path, selected, route, self.roster, purpose)?;
-        if !(owned && self.has_workspace_redaction_key()) {
-            input.detach_redaction_tokens();
-        }
+        self.bind_saved_input(&mut input, owned.then_some(&route.stored), self.secrets.map(|store| store.as_ref()));
         if report_id.is_none()
             && (window.is_some_and(|window| {
                 input.snapshot.options.as_ref().map(|options| options.window_in_minutes()) != Some(window)
@@ -354,11 +372,8 @@ impl Reports<'_> {
         row: Option<&crate::store::StoredConnection>,
         select: impl FnOnce(ReportSelection<'_>) -> Result<T>,
     ) -> Result<(Report, T)> {
-        let retain_stamps = row.is_some() && self.has_workspace_redaction_key();
         let (mut input, owned) = reports::load_saved_selection_input(path, row, self.roster)?;
-        if !owned || !retain_stamps {
-            input.detach_redaction_tokens();
-        }
+        self.bind_saved_input(&mut input, row.filter(|_| owned), self.secrets.map(|store| store.as_ref()));
         self.select_from_input(path, input, select)
     }
 
@@ -507,6 +522,19 @@ impl Reports<'_> {
                     .with_hint(t!("engine.reporting.digest_nothing_hint")));
             }
         };
+        let load_ingress = || {
+            use crate::redaction_ingress::RedactionIngress;
+            secrets
+                .map(|store| match row {
+                    Some(row) => RedactionIngress::for_connection(&self.paths.config, store, row),
+                    None => RedactionIngress::for_detached_digest(
+                        &self.paths.config,
+                        store,
+                        directory.unwrap_or(&current_path),
+                    ),
+                })
+                .transpose()
+        };
         let current = reports::load_analysis_input_in(&current_path, Some(self.roster))?;
         reports::require_saved_owner(&current.snapshot, row)?;
         // Decode the selected baseline before resolving either report. A scheduled job may keep a digest as its baseline.
@@ -545,9 +573,7 @@ impl Reports<'_> {
         let unbased = current.snapshot.escalations_before.is_none();
         if let Some(previous) = previous_digest {
             self.roster.admit_value(&previous)?;
-            let ingress = secrets
-                .map(|store| crate::redaction_ingress::RedactionIngress::load(&self.paths.config, store))
-                .transpose()?;
+            let ingress = load_ingress()?;
             if let Some(ingress) = &ingress {
                 stamp_digest_input(&mut current, report.is_some(), ingress);
             }
@@ -562,9 +588,7 @@ impl Reports<'_> {
             .zip(previous_input)
             .map(|(path, input)| rebase_digest_input(path, input, self.roster))
             .transpose()?;
-        let ingress = secrets
-            .map(|store| crate::redaction_ingress::RedactionIngress::load(&self.paths.config, store))
-            .transpose()?;
+        let ingress = load_ingress()?;
         if let Some(ingress) = &ingress {
             stamp_digest_input(&mut current, report.is_some(), ingress);
         }
@@ -641,11 +665,7 @@ impl Reports<'_> {
     ) -> Result<Report> {
         let (directory, row) = self.try_reports_target(name)?;
         let path = report_path_at(&directory, name, report_id)?;
-        let retain_stamps = row.is_some()
-            && secrets.is_some_and(|store| {
-                crate::redaction_ingress::RedactionIngress::load(&self.paths.config, store).is_ok()
-            });
-        analyze_saved_file_in(&path, row.as_ref(), retain_stamps, self.roster, self.checks)
+        self.analyze_saved_file(&path, row.as_ref(), secrets)
     }
 
     /// What differs between the latest scans of two connections: tables, columns, indexes, settings, version.
@@ -721,22 +741,6 @@ pub(crate) fn analyze_file_in(path: &std::path::Path, roster: &Roster, checks: &
     let mut input = reports::load_analysis_input_in(path, Some(roster))?;
     input.validate_retained_binding()?;
     input.detach_redaction_tokens();
-    let (input, engine) = rebase_input(path, input, roster)?;
-    analysis::admitted(input, checks, roster, engine)
-}
-
-fn analyze_saved_file_in(
-    path: &std::path::Path,
-    row: Option<&crate::store::StoredConnection>,
-    retain_stamps: bool,
-    roster: &Roster,
-    checks: &[Arc<dyn Check>],
-) -> Result<Report> {
-    let (mut input, owned) = reports::load_saved_input_in(path, row, Some(roster))?;
-    input.validate_retained_binding()?;
-    if !owned || !retain_stamps {
-        input.detach_redaction_tokens();
-    }
     let (input, engine) = rebase_input(path, input, roster)?;
     analysis::admitted(input, checks, roster, engine)
 }

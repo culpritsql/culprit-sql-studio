@@ -147,7 +147,7 @@ fn summary_of(report: &Report) -> ReportSummary {
     }
 }
 
-fn report_route(row: &crate::store::StoredConnection) -> Result<String> {
+pub(crate) fn report_route(row: &crate::store::StoredConnection) -> Result<String> {
     let identity = (&row.id, &row.engine, &row.host, row.port, &row.database, &row.user, &row.ssh);
     let bytes = serde_json::to_vec(&identity).map_err(|error| Error::internal(error.to_string()))?;
     Ok(culprit_core::telemetry::digest(&bytes))

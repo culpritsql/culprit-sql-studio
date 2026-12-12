@@ -885,8 +885,13 @@ impl CulpritMcp {
                     }
                     PlanSelector::Sql(text) => {
                         let source = self.start_agent_read(&connections, &connection)?;
-                        let (statement, ()) =
-                            admitted.statement(self.roster().require(&source.engine())?, &text, &[], |_, _| ())?;
+                        let (statement, ()) = admitted.statement(
+                            &source,
+                            self.roster().require(&source.engine())?,
+                            &text,
+                            &[],
+                            |_, _| (),
+                        )?;
                         let plan = source.explain_admitted(statement, &[]).await;
                         let policy = self.publication_sql(&source, &connection)?;
                         (plan?, policy)
@@ -1015,8 +1020,13 @@ impl CulpritMcp {
                 let admitted = receipt.admit()?;
                 let source = self.start_agent_read(&connections, &a.connection)?;
                 let indexes = a.with_indexes.unwrap_or_default();
-                let (statement, ()) =
-                    admitted.statement(self.roster().require(&source.engine())?, &a.sql, &indexes, |_, _| ())?;
+                let (statement, ()) = admitted.statement(
+                    &source,
+                    self.roster().require(&source.engine())?,
+                    &a.sql,
+                    &indexes,
+                    |_, _| (),
+                )?;
                 let plan = source.explain_admitted(statement, &indexes).await;
                 let policy = self.publication_sql(&source, &a.connection)?;
                 view::plan_in(self.ws.plan_view(&plan?)?, policy).map_err(ToolFailure::from)
@@ -1586,8 +1596,15 @@ impl CulpritMcp {
     ) -> ToolResult<Value> {
         let source = self.start_agent_read(connections, name)?;
         let access = source.access();
-        let statement =
-            (|| admitted.statement(self.roster().require(&source.engine())?, text, &[], sql::reads_only_for_grammar))();
+        let statement = (|| {
+            admitted.statement(
+                &source,
+                self.roster().require(&source.engine())?,
+                text,
+                &[],
+                sql::reads_only_for_grammar,
+            )
+        })();
         self.publication_connection(&source, name)?;
         let (statement, read_only) = statement?;
         require_query_grant(name, access)?;

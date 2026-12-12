@@ -346,7 +346,7 @@ async fn lint_withholds_both_fix_sql_fields_on_stats() {
     f.ws.set_agent_access(name, AgentAccess::Stats).unwrap();
     let stats = success(&s, "lint_sql", args).await;
     assert!(!stats["findings"].to_string().contains("public.orders"), "redacted lint_sql leaked object name: {stats}");
-    let masker = f.ws.identity_masker();
+    let masker = f.ws.agent_read(name).unwrap().identity_masker();
     let orders_token = masker.mask(culprit_model::SensitiveKind::NativeIdentity, "public.orders");
     assert!(!stats.to_string().contains(&orders_token), "lint_sql must never sign caller SQL with workspace key: {stats}");
     assert!(!stats["findings"].to_string().contains("redacted-"), "lint_sql findings must not carry keyed tokens: {stats}");
@@ -426,7 +426,11 @@ async fn query_discloses_only_the_permitted_statement_and_compiled_values() {
         finding["title"] = json!("…");
     }
     assert_eq!(original["scan"]["database"], "culprit_demo");
-    let masked_db = f.ws.identity_masker().mask(culprit_model::SensitiveKind::DatabaseName, "culprit_demo");
+    let masked_db =
+        f.ws.agent_read(CONNECTION)
+            .unwrap()
+            .identity_masker()
+            .mask(culprit_model::SensitiveKind::DatabaseName, "culprit_demo");
     original["scan"]["database"] = json!(masked_db);
     if original["scan"]["headline"] != "" {
         original["scan"]["headline"] = json!("…");
@@ -584,7 +588,7 @@ async fn live_and_blocking_disclose_only_the_permitted_session_and_tree_sql() {
     let f = disclosure_fixture("live-disclosure", None);
     let s = server(&f, Options::default());
     let args = json!({"connection":CONNECTION});
-    let masker = f.ws.identity_masker();
+    let masker = f.ws.agent_read(CONNECTION).unwrap().identity_masker();
     let mut stats_live = Value::Null;
     let mut stats_blocking = Value::Null;
     for (tool, digest) in [
@@ -975,7 +979,7 @@ async fn verify_never_signs_unknown_caller_ids_on_stats() {
     assert_eq!(findings[0]["id"], real_id);
     assert_eq!(findings[0]["status"], "still-present");
 
-    let masker = f.ws.identity_masker();
+    let masker = f.ws.agent_read(CONNECTION).unwrap().identity_masker();
     let orders_token = masker.mask(culprit_model::SensitiveKind::NativeIdentity, "public.orders");
     let customers_token = masker.mask(culprit_model::SensitiveKind::NativeIdentity, "public.customers");
     let raw_reply = body.to_string();
@@ -1603,8 +1607,8 @@ async fn every_mcp_tool_on_stats_never_computes_workspace_token_from_caller_inpu
     let delegation = Arc::new(culprit_mcp::WarehouseDelegation::read_only(warehouse.clone()).with_fleet(warehouse.clone()));
     let s = server(&f, Options::default()).with_local_captures(capture_reader).with_warehouse(delegation);
 
-    let masker = f.ws.identity_masker();
-    let masker_ref = &masker;
+    let masker = f.ws.agent_read(CONNECTION).unwrap().identity_masker();
+    let pg_masker = f.ws.agent_read(PG_CONN).unwrap().identity_masker();
     let candidates = [
         CANARY.to_owned(),
         format!("public.{CANARY}"),
@@ -1616,10 +1620,12 @@ async fn every_mcp_tool_on_stats_never_computes_workspace_token_from_caller_inpu
         format!("deploy {CANARY}"),
         format!("/tmp/{CANARY}.xel"),
     ];
-    let forbidden_tokens: Vec<String> = culprit_model::SensitiveKind::ALL
-        .iter()
-        .flat_map(|&kind| candidates.iter().map(move |value| masker_ref.mask(kind, value)))
-        .collect();
+    let mut forbidden_tokens = Vec::new();
+    for route in [&masker, &pg_masker] {
+        for &kind in culprit_model::SensitiveKind::ALL {
+            forbidden_tokens.extend(candidates.iter().map(|value| route.mask(kind, value)));
+        }
+    }
 
     let xel_b64 = sweep_base64_encode(SWEEP_SAMPLE_XEL);
     let probes: Vec<(&str, Value, bool)> = vec![
@@ -1805,7 +1811,7 @@ async fn verify_masks_finding_ids_by_typed_subject_not_check_name_heuristic() {
 
     let s = server(&f, Options::default());
     let body = success(&s, "verify", json!({ "connection": CONNECTION })).await;
-    let masker = f.ws.identity_masker();
+    let masker = f.ws.agent_read(CONNECTION).unwrap().identity_masker();
     let expected_table_id =
         format!("config:{}", masker.mask(culprit_model::SensitiveKind::NativeIdentity, "dbo.secret_table_heuristic_trap"));
     let verified_ids: Vec<&str> = body["findings"]
@@ -2358,8 +2364,11 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
         Arc::new(culprit_mcp::WarehouseDelegation::read_only(warehouse.clone()).with_fleet(warehouse.clone()));
     let s = server(&f, Options::default()).with_local_captures(capture_reader).with_warehouse(delegation.clone());
 
-    let masker = f.ws.identity_masker();
+    let masker = f.ws.agent_read(CANARY_CONN).unwrap().identity_masker();
     let expected_db_token = masker.mask(culprit_model::SensitiveKind::DatabaseName, DATABASE_CANARY);
+    let staging_masker = f.ws.agent_read(CANARY_STAGING).unwrap().identity_masker();
+    let expected_staging_db_token = staging_masker.mask(culprit_model::SensitiveKind::DatabaseName, DATABASE_CANARY);
+    assert_ne!(expected_db_token, expected_staging_db_token, "different routes must not correlate");
     let expected_session_token = masker.mask(culprit_model::SensitiveKind::SessionId, SESSION_CANARY);
     let expected_blocker_token = masker.mask(culprit_model::SensitiveKind::SessionId, BLOCKER_SESSION);
     let expected_report_id_token = masker.mask(culprit_model::SensitiveKind::ScanId, &base.snapshot.id);
@@ -2699,7 +2708,7 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
             }
             "drift" => {
                 assert_eq!(body["a"]["database"], expected_db_token);
-                assert_eq!(body["b"]["database"], expected_db_token);
+                assert_eq!(body["b"]["database"], expected_staging_db_token);
             }
             _ => {}
         }
@@ -2950,7 +2959,7 @@ async fn query_progress_requires_session_token_on_stats_and_refuses_raw_identica
     });
     let f = fixture_with_factory("progress-token-oracle", Some(factory));
     f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
-    let masker = f.ws.identity_masker();
+    let masker = f.ws.agent_read(CONNECTION).unwrap().identity_masker();
     let valid_token = masker.mask(culprit_model::SensitiveKind::SessionId, "42");
     let absent_token = masker.mask(culprit_model::SensitiveKind::SessionId, "9999");
     let s = server(&f, Options::default());
@@ -3137,7 +3146,7 @@ async fn server_banner_and_dashboard_deadlock_id_are_sanitized_on_stats() {
     f.ws.set_agent_access("pg-banner", AgentAccess::Stats).unwrap();
 
     let s = server(&f, Options::default());
-    let masker = f.ws.identity_masker();
+    let masker = f.ws.agent_read("pg-banner").unwrap().identity_masker();
     let expected_dl_token = masker.mask(culprit_model::SensitiveKind::NativeIdentity, raw_deadlock_id);
 
     for (tool, args) in [
@@ -3337,7 +3346,7 @@ async fn verify_covers_all_subject_kinds_statuses_and_masks_before_after_impact_
         assert!(!stats_json.contains(secret), "verify on Stats leaked `{secret}`: {stats_body}");
     }
 
-    let masker = f_stats.ws.identity_masker();
+    let masker = f_stats.ws.agent_read(CONNECTION).unwrap().identity_masker();
     let expected_table =
         format!("missing-index:{}", masker.mask(culprit_model::SensitiveKind::NativeIdentity, "dbo.secret_tbl_still"));
     let expected_index_fixed =

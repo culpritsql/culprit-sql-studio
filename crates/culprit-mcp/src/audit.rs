@@ -145,10 +145,10 @@ impl RequestAudit {
                 while let Ok(update) = staged.try_recv() {
                     match update {
                         AuditFields::Connection(name) => entry.connection = Some(name),
-                        AuditFields::Statement { sql, sql_len, raw_for_fingerprint, indexes } => {
+                        AuditFields::Statement { sql, sql_len, sql_fingerprint, indexes } => {
                             entry.sql = Some(sql);
                             entry.sql_len = Some(sql_len);
-                            entry.sql_fingerprint = ws.audit_sql_fingerprint(&raw_for_fingerprint);
+                            entry.sql_fingerprint = sql_fingerprint;
                             entry.with_indexes = indexes;
                             pre_redacted = true;
                         }
