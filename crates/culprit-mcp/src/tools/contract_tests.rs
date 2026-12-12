@@ -187,6 +187,25 @@ async fn cancellation_before_dispatch_and_refused_worker_admission_audit_only_th
 }
 
 #[test]
+fn an_original_file_failure_obeys_the_same_path_policy_as_the_primary_error() {
+    use culprit_core::error::{FailureClass, IoFailure};
+
+    let source = Error::invalid(PRIVATE)
+        .with_hint(PRIVATE)
+        .with_class(FailureClass::Io { kind: IoFailure::Corrupt, code: None });
+    let completed = CompletedTool {
+        result: Err(AgentReadFailure::Ordinary(source.clone())),
+        original_failure: Some(source),
+        acquisition: None,
+    };
+    let value = body(&completed.publish().0);
+    assert_eq!(value["error"], value["original_error"]);
+    assert_eq!(value["error"]["class"], "io.corrupt");
+    assert!(value["error"]["hint"].is_null());
+    assert!(!value.to_string().contains(PRIVATE));
+}
+
+#[test]
 fn the_final_cap_includes_failure_details_and_scan_metadata_and_preserves_inner_refusals() {
     let large = PRIVATE.repeat(response::MAX_OUTPUT_BYTES / PRIVATE.len() + 1);
     let render = |completed: CompletedTool| completed.publish().0;

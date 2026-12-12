@@ -778,18 +778,24 @@ async fn malformed_saved_plan_keeps_its_value_out_of_the_stats_response_and_audi
 
     let s = server(&f, Options::default());
     let expected = format!("{} is not a Culprit report: invalid data", path.display());
+    assert_eq!(reports::load(&path).unwrap_err().message, expected);
+    let filename = format!("{id}.json");
     for tool in ["query_plan", "plan_insights"] {
         let (failed, body) = call(&s, tool, json!({"connection":"replay-demo","query_id":query_id})).await;
         assert!(failed, "{tool}: {body}");
         assert!(!body.to_string().contains("marker-plan"), "{tool}: {body}");
         assert_eq!(body["error"]["code"], "invalid_input", "{body}");
-        assert_eq!(body["error"]["message"], expected, "{body}");
+        assert_eq!(body["error"]["message"], "This file is invalid or too large.", "{body}");
+        assert_eq!(body["error"]["class"], "io.corrupt", "{body}");
+        assert!(body["error"]["hint"].is_null(), "{body}");
+        assert!(!body.to_string().contains(&filename), "{tool}: {body}");
     }
     let rows = f.ws.audit_log(20).unwrap();
     for tool in ["query_plan", "plan_insights"] {
         let entry = rows.iter().find(|entry| entry.tool == tool).expect("a failed saved-plan read is audited");
         let serialized = serde_json::to_string(entry).unwrap();
         assert!(!serialized.contains("marker-plan"), "{entry:?}");
+        assert!(!serialized.contains(&filename), "audit row leaked the report filename: {entry:?}");
         assert!(!serialized.contains(&path.display().to_string()), "audit row leaked filesystem path: {entry:?}");
         assert!(
             entry.message.as_deref().is_some_and(|m| m == "invalid_input" || m.starts_with("invalid_input: ")),
