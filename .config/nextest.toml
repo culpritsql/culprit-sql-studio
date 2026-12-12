@@ -1,0 +1,4 @@
+# Start large archive replays early so other tests can run while history is reconciled.
+[[profile.default.overrides]]
+filter = 'test(collector_diagnostics_native::originals::history_reconciliation::)'
+priority = 10
