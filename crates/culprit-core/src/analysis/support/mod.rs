@@ -36,7 +36,7 @@ pub use culprit_check_kit::{
     index_findings::lower_set,
     lock_advice::LockHolder,
     predicate_columns::predicate_columns,
-    settings::{days_between, parse_epoch_seconds, setting_change as setting_change_in},
+    settings::{parse_epoch_seconds, setting_change as setting_change_in},
     workload_finding::{QueryImpact, query_refs, window_phrase},
 };
 

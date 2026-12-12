@@ -1,11 +1,12 @@
 use super::{
     Handle, QueryStat, Severity, Snapshot, amount_severity_of, counter_days, counter_days_for_rate,
-    counter_rate_per_day, counter_rate_per_day_since, counters_may_be_reset, days_between, find_lock_holder_in,
+    counter_rate_per_day, counter_rate_per_day_since, counters_may_be_reset, find_lock_holder_in,
     is_monitoring_query_in, is_monitoring_text, log_next_waits, mentions_word, parse_epoch_seconds, query_handle,
     query_handle_of, runs_of, runs_of_all, runs_phrase, scans_sentence, setting_change, severity_for_statement_share,
     severity_for_time_of, statement_handle, statement_handle_of, statement_runs, watched_days,
 };
 use crate::t;
+use culprit_check_kit::settings::days_between;
 use culprit_check_kit::workload_finding::query_cost_context;
 use culprit_model::Capability;
 use culprit_mssql::statistics_maintenance_table;

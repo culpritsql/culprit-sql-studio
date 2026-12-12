@@ -1019,7 +1019,7 @@ impl EngineFact {
     pub(crate) fn visit_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str)) {
         match self {
             Self::Clickhouse(fact) => fact.visit_sensitive(visit),
-            Self::Yugabyte(fact) => fact.visit_sensitive(&crate::redact::visit::visit_scoped_message, visit),
+            Self::Yugabyte(fact) => fact.visit_sensitive(visit),
             Self::Mssql(fact) => fact.visit_sensitive(visit),
             Self::Postgres(fact) => fact.visit_sensitive(visit),
             Self::Mysql(fact) => fact.visit_sensitive(visit),
