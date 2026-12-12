@@ -660,7 +660,13 @@ async fn real_openssh_preserves_strict_tls_identity_and_rejects_a_mismatched_hos
     })
     .await
     .expect_err("The certificate only covers localhost, never its IP");
-    assert!(error.message.to_ascii_lowercase().contains("certificate"), "{error:?}");
+    assert_eq!(error.code, ErrorCode::ConnectionFailed);
+    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::ConnectionSecurity));
+    assert_eq!(error.message_source(), culprit_model::message!("provider.pgwire.connect.tls_failed"));
+    assert_eq!(
+        error.hint_source(),
+        Some(culprit_model::message!("provider.pgwire.connect.untrusted_certificate_hint"))
+    );
     assert_eq!(ws.connection("valid").unwrap().host, "localhost");
 }
 
