@@ -65,9 +65,12 @@ spec:
             - |
               umask 077
               mkdir -p /var/lib/culprit/workspace
-              cp /config/connections.toml /var/lib/culprit/workspace/connections.toml.new
-              mv /var/lib/culprit/workspace/connections.toml.new /var/lib/culprit/workspace/connections.toml
-              culprit collect service validate --config /config/collector.json
+              metadata=$(mktemp /var/lib/culprit/workspace/.connections.XXXXXX)
+              trap 'rm -f "$metadata"' EXIT
+              cat /config/connections.toml > "$metadata"
+              mv "$metadata" /var/lib/culprit/workspace/connections.toml
+              cat /config/collector.json > /run/culprit/collector.json
+              culprit collect service validate --config /run/culprit/collector.json
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -76,12 +79,13 @@ spec:
           volumeMounts:
             - { name: state, mountPath: /var/lib/culprit }
             - { name: configuration, mountPath: /config, readOnly: true }
+            - { name: validated-config, mountPath: /run/culprit }
       containers:
         - name: collector
           image: REPLACE_IMAGE_BY_DIGEST
           # This assertion applies to this activation. Never use it to clear uncertain native work,
           # force a replacement owner, or resume after volume loss without independent SQL quiescence proof.
-          args: [collect, service, run, --config, /config/collector.json, --source-quiescent]
+          args: [collect, service, run, --config, /run/culprit/collector.json, --source-quiescent]
           env:
             - { name: CULPRIT_KEYCHAIN, value: "off" }
           resources:
@@ -108,9 +112,12 @@ spec:
             failureThreshold: 3
           volumeMounts:
             - { name: state, mountPath: /var/lib/culprit }
-            - { name: configuration, mountPath: /config, readOnly: true }
+            - { name: validated-config, mountPath: /run/culprit, readOnly: true }
             - { name: direct-identity, mountPath: /var/run/secrets/culprit, readOnly: true }
       volumes:
+        - name: validated-config
+          emptyDir:
+            medium: Memory
         - name: configuration
           configMap:
             name: culprit-pilot
