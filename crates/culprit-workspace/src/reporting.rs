@@ -9,7 +9,7 @@ use culprit_core::{
 use std::sync::Arc;
 
 mod digest_baseline;
-use digest_baseline::read_digest;
+use digest_baseline::{PriorInput, read_digest};
 
 /// A trusted owner's selection of a saved row, regardless of its agent access.
 pub struct LocalSavedReport<'a> {
@@ -534,30 +534,42 @@ impl Reports<'_> {
                     .with_hint(t!("engine.reporting.digest_nothing_hint")));
             }
         };
-        let (current, current_owned) = reports::load_saved_input_in(&current_path, row, Some(self.roster))?;
-        // Decode the selected baseline before resolving either report. A scheduled job may keep a digest as its baseline.
-        let previous_digest = since.map(read_digest).transpose()?.flatten();
-        let previous_file = match (since, name, report) {
-            (Some(path), _, _) if previous_digest.is_none() => Some(path.to_path_buf()),
-            (None, Some(_), None) => {
-                let window = history.first().and_then(|r| r.window_minutes);
-                history
-                    .iter()
-                    .skip(1)
-                    .find(|r| r.window_minutes == window)
-                    .map(|summary| reports::report_path(directory.expect("selected saved directory"), &summary.id))
-                    .transpose()?
+        // A scheduled job can keep a digest as its baseline. Decode current and then prior JSON
+        // before any plan or engine admission. Never reread a file after identifying its shape.
+        let current_document = reports::read_saved_document(&current_path)?;
+        let (previous_digest, previous_scan) = if let Some(path) = since {
+            match read_digest(path)? {
+                PriorInput::Digest(digest) => (Some(*digest), None),
+                PriorInput::Scan(value) => (None, Some((path.to_owned(), value))),
             }
-            _ => None,
+        } else {
+            let window = history.first().and_then(|r| r.window_minutes);
+            let previous = history
+                .iter()
+                .skip(1)
+                .find(|r| r.window_minutes == window)
+                .map(|summary| {
+                    let path = reports::report_path(directory.expect("selected saved directory"), &summary.id)?;
+                    let value = reports::read_saved_document(&path)?;
+                    Ok::<_, Error>((path, value))
+                })
+                .transpose()?;
+            (None, previous)
         };
-        let (previous_input, previous_owned) = previous_file
-            .as_deref()
-            .map(|path| reports::load_saved_input_in(path, row.filter(|_| since.is_none()), Some(self.roster)))
+        let admit = |path: &std::path::Path, value, owner| {
+            reports::decode_saved_document(path, value, owner, Some(self.roster), reports::ReplayPurpose::Analyze)
+        };
+        let (current, current_owned) = admit(&current_path, current_document, row)?;
+        let (previous_input, previous_owned) = previous_scan
+            .map(|(path, value)| {
+                let (input, owned) = admit(&path, value, row.filter(|_| since.is_none()))?;
+                Ok::<_, Error>(((path, input), owned))
+            })
             .transpose()?
             .map_or((None, true), |(input, owned)| (Some(input), owned));
         current.validate_retained_baselines()?;
         ResolvedSnapshot::check_structure(&current.snapshot).map_err(admission_error)?;
-        if let Some(previous) = &previous_input {
+        if let Some((_, previous)) = &previous_input {
             previous.validate_retained_baselines()?;
             ResolvedSnapshot::check_structure(&previous.snapshot).map_err(admission_error)?;
         }
@@ -572,11 +584,8 @@ impl Reports<'_> {
                 error
             })?;
         }
-        let previous_rebased = previous_file
-            .as_deref()
-            .zip(previous_input)
-            .map(|(path, input)| rebase_digest_input(path, input, self.roster))
-            .transpose()?;
+        let previous_rebased =
+            previous_input.map(|(path, input)| rebase_digest_input(&path, input, self.roster)).transpose()?;
         // Compare both sides under one key. An imported baseline never gets to mint a saved
         // connection's tokens, even if its own provenance claims that connection.
         let verified_owner = row.filter(|_| current_owned && previous_owned);
@@ -586,7 +595,10 @@ impl Reports<'_> {
             .map(|store| match verified_owner {
                 Some(row) => RedactionIngress::for_connection(&self.paths.config, store, row),
                 None => {
-                    RedactionIngress::for_detached_digest(&self.paths.config, store, directory.unwrap_or(&current_path))
+                    // Consecutive scheduled scans use different file names in the same source directory.
+                    // Never let a document's connection alias choose this detached key.
+                    let source = directory.or_else(|| current_path.parent()).unwrap_or(&current_path);
+                    RedactionIngress::for_detached_digest(&self.paths.config, store, source)
                 }
             })
             .transpose()?;

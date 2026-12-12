@@ -963,8 +963,23 @@ fn load_saved_input_for(
     roster: Option<&Roster>,
     purpose: storage::ReplayPurpose,
 ) -> Result<(crate::analysis::Input, bool)> {
+    decode_saved_document(path, read_saved_document(path)?, row, roster, purpose)
+}
+
+/// Read and reject malformed or ambiguous JSON before any roster lookup. A paired reader can decode both
+/// selected files before admitting either owner, without reopening a possibly changed file.
+pub(crate) fn read_saved_document(path: &Path) -> Result<serde_json::Value> {
     let bytes = read_report_bytes(path)?;
-    let value = analysis_json(path, &bytes)?;
+    analysis_json(path, &bytes)
+}
+
+pub(crate) fn decode_saved_document(
+    path: &Path,
+    value: serde_json::Value,
+    row: Option<&crate::store::StoredConnection>,
+    roster: Option<&Roster>,
+    purpose: storage::ReplayPurpose,
+) -> Result<(crate::analysis::Input, bool)> {
     let owned = check_report_owner(value.get(storage::OWNER_KEY), row, || EngineRefusal::InvalidSource.into())?;
     let input = decode_analysis_input(path, value, roster, purpose)?;
     require_saved_owner(&input.snapshot, row)?;

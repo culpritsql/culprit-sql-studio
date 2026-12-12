@@ -6,19 +6,18 @@ use culprit_core::{
     Actionability, CheckId, DatabaseIdentity, Digest, DigestCounts, DigestFinding, Error, FindingId,
     MeasurementContext, PlanBaseline, Result, Roster, Severity, UtcInstant, VerificationBasis, t,
 };
-use serde::{Deserialize, de::IgnoredAny};
+use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-#[derive(Deserialize)]
-struct Shape {
-    snapshot: Option<IgnoredAny>,
-    counts: Option<IgnoredAny>,
-    findings: Option<IgnoredAny>,
+#[derive(Debug)]
+pub(super) enum PriorInput {
+    Scan(serde_json::Value),
+    Digest(Box<Digest>),
 }
 
 /// Both the CLI's rendered SQL and the typed wire representation are irrelevant to comparison.
-/// Skip every presentation-only branch, including nested detail SQL, directly in the JSON reader.
+/// Skip every presentation-only branch, including nested detail SQL, when decoding the evidence.
 #[derive(Deserialize)]
 struct PriorDigest {
     database: String,
@@ -93,20 +92,19 @@ impl PriorDigest {
 }
 
 /// A report or snapshot follows the ordinary admitted file loader.
-pub(super) fn read_digest(path: &Path) -> Result<Option<Digest>> {
-    let bytes = reports::read_report_bytes(path)?;
-    let shape: Shape = serde_json::from_slice(&bytes).map_err(|e| reports::malformed_report(path, &bytes, &e))?;
-    if shape.snapshot.is_some() || shape.counts.is_none() || shape.findings.is_none() {
-        return Ok(None);
+pub(super) fn read_digest(path: &Path) -> Result<PriorInput> {
+    let value = reports::read_saved_document(path)?;
+    if value.get("snapshot").is_some() || value.get("counts").is_none() || value.get("findings").is_none() {
+        return Ok(PriorInput::Scan(value));
     }
-    let prior: PriorDigest = serde_json::from_slice(&bytes).map_err(|e| {
+    let prior: PriorDigest = serde_json::from_value(value).map_err(|e| {
         Error::invalid(t!(
             "engine.reporting.not_a_digest",
             file = path.display().to_string(),
-            why = culprit_plans::json_parse_message(&e, Some(&bytes)).render()
+            why = culprit_plans::json_parse_message(&e, None).render()
         ))
     })?;
-    prior.into_comparison().map(Some)
+    prior.into_comparison().map(Box::new).map(PriorInput::Digest)
 }
 
 /// Only fixed rows originate from the previous digest. Replace their selectors and text with
