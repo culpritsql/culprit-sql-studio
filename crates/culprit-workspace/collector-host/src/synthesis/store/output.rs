@@ -19,6 +19,17 @@ struct StoredOutput {
 }
 
 impl Files {
+    pub(super) fn synthesis_output_started(&self, primary: &str) -> Result<bool> {
+        self.journal.with_conn(|conn| {
+            conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM synthesized_outputs WHERE primary_observation_id=?1)",
+                [primary],
+                |row| row.get(0),
+            )
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+        })
+    }
+
     pub(crate) fn commit_synthesized_output(
         &mut self,
         input: &SynthesisInput,
@@ -219,6 +230,32 @@ pub(crate) fn complete_output(tx: &Transaction<'_>, validated: &ValidatedCapture
             &input.capture.capture.observation_id,
         )?;
     }
+    Ok(())
+}
+
+/// Once the primary is removed it cannot be re-enrolled. The one in-flight output still owns
+/// its replay receipt until the archive acknowledges that output.
+pub(super) fn retire_primary(tx: &Transaction<'_>, primary_id: &str) -> Result<()> {
+    let unfinished = capture_journal::selection::unfinished_id(tx)?;
+    tx.execute(
+        "DELETE FROM synthesized_outputs WHERE primary_observation_id=?1 AND observation_id IS NOT ?2",
+        params![primary_id, unfinished],
+    )
+    .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+    Ok(())
+}
+
+pub(super) fn primary_for_output(tx: &Transaction<'_>, output_id: &str) -> Result<Option<String>> {
+    tx.query_row("SELECT primary_observation_id FROM synthesized_outputs WHERE observation_id=?1", [output_id], |row| {
+        row.get(0)
+    })
+    .optional()
+    .map_err(|error| journal_failure(locate_error!(storage()), &error))
+}
+
+pub(super) fn retire_output(tx: &Transaction<'_>, output_id: &str) -> Result<()> {
+    tx.execute("DELETE FROM synthesized_outputs WHERE observation_id=?1", [output_id])
+        .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
     Ok(())
 }
 

@@ -123,7 +123,7 @@ impl OutboxExtensions for CollectorExtensions {
 
     fn on_capture_archived(&self, tx: &Transaction<'_>, capture: &Capture) -> Result<()> {
         diagnostics::store::retirement::archived_capture(tx, capture)?;
-        synthesis::store::automatic::archived(tx, &capture.identity.observation_id)?;
+        synthesis::store::archived(tx, &capture.identity.observation_id)?;
         Ok(())
     }
 
@@ -132,7 +132,7 @@ impl OutboxExtensions for CollectorExtensions {
     }
 
     fn on_before_remove(&self, tx: &Transaction<'_>, observation_id: &str) -> Result<()> {
-        synthesis::store::automatic::before_remove(tx, observation_id)
+        synthesis::store::before_remove(tx, observation_id)
     }
 
     fn on_after_remove(&self, tx: &Transaction<'_>) -> Result<()> {

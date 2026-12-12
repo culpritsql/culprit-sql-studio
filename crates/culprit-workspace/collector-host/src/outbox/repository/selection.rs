@@ -1,0 +1,121 @@
+//! Capture order is journal revision order. A caller supplies its bounded candidate set or cursor,
+//! never a second copy of the sequence or a table name to join against.
+use super::{
+    CaptureIdentity, CaptureRevision, CapturedRange, Connection, DiagnosticCaptureRef, OutboxCaptureState,
+    OutboxProblem, TelemetryCollection, Transaction, decode, encode, journal_failure, problem, storage, valid_id,
+};
+use culprit_model::{Result, locate_error};
+use rusqlite::params;
+
+#[derive(Clone, Copy)]
+pub(crate) struct Position {
+    pub epoch: i64,
+    pub sequence: i64,
+}
+
+impl Position {
+    pub(super) fn identity(self, observation_id: String, outbox_id: &str) -> Result<CaptureIdentity> {
+        if self.epoch <= 0 || self.sequence <= 0 {
+            return Err(locate_error!(problem(OutboxProblem::Integrity)));
+        }
+        Ok(CaptureIdentity {
+            observation_id,
+            revision: Some(CaptureRevision {
+                outbox_id: outbox_id.into(),
+                owner_epoch: self.epoch.to_string(),
+                sequence: self.sequence.to_string(),
+            }),
+        })
+    }
+}
+
+/// A journal pointer to an original. The reader still has to verify its manifest and artifacts.
+pub(crate) struct ReadyEntry {
+    pub position: Position,
+    pub collection: TelemetryCollection,
+    pub original: DiagnosticCaptureRef,
+}
+
+pub(crate) fn visit_ready_after(
+    tx: &Transaction<'_>,
+    after: Position,
+    limit: u32,
+    mut visit: impl FnMut(ReadyEntry) -> Result<()>,
+) -> Result<()> {
+    let owner: String = tx
+        .query_row("SELECT id FROM metadata", [], |row| row.get(0))
+        .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+    let mut statement = tx
+        .prepare(
+            "SELECT observation_id,epoch,sequence,collection,manifest_sha,range_json FROM captures
+         WHERE state=?1 AND (epoch,sequence)>(?2,?3)
+         ORDER BY epoch,sequence LIMIT ?4",
+        )
+        .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+    let rows = statement
+        .query_map(params![encode(&OutboxCaptureState::Ready)?, after.epoch, after.sequence, limit], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                Position { epoch: row.get(1)?, sequence: row.get(2)? },
+                row.get::<_, String>(3)?,
+                row.get::<_, String>(4)?,
+                row.get::<_, String>(5)?,
+            ))
+        })
+        .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+    for row in rows {
+        let (id, position, collection, manifest_sha256, range) =
+            row.map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+        let range: CapturedRange = decode(&range)?;
+        visit(ReadyEntry {
+            position,
+            collection: decode(&collection)?,
+            original: DiagnosticCaptureRef {
+                capture: position.identity(id, &owner)?,
+                manifest_sha256,
+                source_scope_id: range.scope_id,
+            },
+        })?;
+    }
+    Ok(())
+}
+
+/// Missing originals sort first, so an orphan can be settled instead of waiting behind every new capture.
+/// Candidates arrive in queue order to make ties between missing originals deterministic.
+pub(crate) fn oldest_candidate(conn: &Connection, candidates: &[String]) -> Result<Option<String>> {
+    if candidates.is_empty() {
+        return Ok(None);
+    }
+    if candidates.iter().any(|id| !valid_id(id)) {
+        return Err(locate_error!(problem(OutboxProblem::Integrity)));
+    }
+    conn.query_row(
+        "SELECT candidate.value FROM json_each(?1) AS candidate
+         LEFT JOIN captures c ON c.observation_id=candidate.value
+         ORDER BY c.epoch,c.sequence,candidate.key LIMIT 1",
+        [encode(&candidates)?],
+        |row| row.get(0),
+    )
+    .map(Some)
+    .map_err(|error| journal_failure(locate_error!(storage()), &error))
+}
+
+pub(crate) fn contains(conn: &Connection, id: &str) -> Result<bool> {
+    conn.query_row("SELECT EXISTS(SELECT 1 FROM captures WHERE observation_id=?1)", [id], |row| row.get(0))
+        .map_err(|error| journal_failure(locate_error!(storage()), &error))
+}
+
+/// The single unfinished reservation retains its replay state even if the primary retires first.
+pub(crate) fn unfinished_id(conn: &Connection) -> Result<Option<String>> {
+    let mut statement = conn
+        .prepare("SELECT observation_id FROM captures WHERE state=?1 LIMIT 2")
+        .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+    let mut ids = statement
+        .query_map([encode(&OutboxCaptureState::Capturing)?], |row| row.get::<_, String>(0))
+        .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+    let first = ids.next().transpose().map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+    if ids.next().transpose().map_err(|error| journal_failure(locate_error!(storage()), &error))?.is_some() {
+        return Err(locate_error!(problem(OutboxProblem::Integrity)));
+    }
+    Ok(first)
+}

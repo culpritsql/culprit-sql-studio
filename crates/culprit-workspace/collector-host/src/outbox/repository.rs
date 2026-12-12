@@ -15,6 +15,7 @@ use std::{collections::BTreeSet, path::Path};
 
 pub(crate) mod pins;
 pub(crate) mod retention;
+pub(crate) mod selection;
 pub(crate) use pins::{is_pinned, pin, unpin_owner};
 
 const JOURNAL_VERSION: i64 = 39;
@@ -179,9 +180,6 @@ impl Journal {
     }
     pub(crate) fn with_conn<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
         f(&self.conn)
-    }
-    pub(crate) fn with_conn_mut<T>(&mut self, f: impl FnOnce(&mut Connection) -> Result<T>) -> Result<T> {
-        f(&mut self.conn)
     }
     pub(crate) fn with_tx<T>(&mut self, f: impl FnOnce(&Transaction<'_>) -> Result<T>) -> Result<T> {
         let tx = self
@@ -357,17 +355,7 @@ impl Journal {
             Some(_) => return Err(locate_error!(problem(OutboxProblem::Integrity))),
             None => (epoch.checked_add(1).ok_or_else(|| locate_error!(problem(OutboxProblem::Integrity)))?, 1),
         };
-        if epoch <= 0 || sequence <= 0 {
-            return Err(locate_error!(problem(OutboxProblem::Integrity)));
-        }
-        let identity = CaptureIdentity {
-            observation_id: durable_fs::random_id()?,
-            revision: Some(CaptureRevision {
-                outbox_id: outbox_id.into(),
-                owner_epoch: epoch.to_string(),
-                sequence: sequence.to_string(),
-            }),
-        };
+        let identity = selection::Position { epoch, sequence }.identity(durable_fs::random_id()?, outbox_id)?;
         tx.execute("UPDATE metadata SET owner_epoch=?1,sequence=?2", params![epoch, sequence])
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let source_work = if request.collection().is_local_output() {
@@ -459,9 +447,7 @@ impl Journal {
             row.get(0).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let sequence: i64 =
             row.get(1).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        if epoch <= 0 || sequence <= 0 {
-            return Err(locate_error!(problem(OutboxProblem::Integrity)));
-        }
+        let identity = selection::Position { epoch, sequence }.identity(id.into(), &self.id)?;
         let request_json: String =
             row.get(3).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         if request_json.len() > MAX_REQUEST_BYTES {
@@ -485,14 +471,7 @@ impl Journal {
         let binding = saved_id.map(|id| CaptureBinding { id, generation: saved_generation });
         Ok(Capture {
             binding,
-            identity: CaptureIdentity {
-                observation_id: id.into(),
-                revision: Some(CaptureRevision {
-                    outbox_id: self.id.clone(),
-                    owner_epoch: epoch.to_string(),
-                    sequence: sequence.to_string(),
-                }),
-            },
+            identity,
             connection: row
                 .get(2)
                 .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?,
@@ -753,19 +732,7 @@ impl Journal {
         Ok(ids)
     }
     pub(crate) fn unfinished(&self) -> Result<Vec<Capture>> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT observation_id FROM captures WHERE state=?1 LIMIT 2")
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        let ids = stmt
-            .query_map([encode(&OutboxCaptureState::Capturing)?], |row| row.get::<_, String>(0))
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        if ids.len() > 1 {
-            return Err(locate_error!(problem(OutboxProblem::Integrity)));
-        }
-        ids.iter().map(|id| self.capture(id)).collect()
+        selection::unfinished_id(&self.conn)?.iter().map(|id| self.capture(id)).collect()
     }
     pub(crate) fn debts(&self) -> Result<u32> {
         self.conn

@@ -37,3 +37,18 @@ pub(crate) fn pin_diagnostic_history_for_commit(
     }
     Ok(())
 }
+
+pub(crate) fn before_remove(tx: &Transaction<'_>, id: &str) -> Result<()> {
+    automatic::before_remove(tx, id)?;
+    output::retire_primary(tx, id)
+}
+
+pub(crate) fn archived(tx: &Transaction<'_>, id: &str) -> Result<()> {
+    if let Some(primary) = output::primary_for_output(tx, id)?
+        && !crate::outbox::repository::selection::contains(tx, &primary)?
+        && !automatic::pending(tx, &primary)?
+    {
+        output::retire_output(tx, id)?;
+    }
+    Ok(())
+}
