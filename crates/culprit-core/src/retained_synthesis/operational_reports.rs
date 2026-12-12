@@ -34,6 +34,11 @@ pub fn explain_in(
         return Err(locate_error!(invalid()));
     }
     culprit_model::roster::admit_claims(claims, |id| roster.resolve(id).map(|_| ()))?;
+    if let Some(report) =
+        crate::retained_synthesis::collected_evidence::native_operations::project_selected_report(read, kind)?
+    {
+        return Ok(report);
+    }
     if let Some(projection) = meaning.for_original(source)? {
         let expected = owner.id();
         OwnerVisitor::walk(read, &mut |id| *id == expected).map_err(|_| locate_error!(invalid()))?;

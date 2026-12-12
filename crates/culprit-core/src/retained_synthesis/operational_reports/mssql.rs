@@ -142,11 +142,6 @@ impl MssqlCaptureAnalysis {
             MssqlCaptureAnalysis::TableFullText => Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::TableFullText(
                 Box::new(crate::retained_synthesis::collected_resources::table_full_text_from_read(read)?),
             ))),
-            MssqlCaptureAnalysis::SuspectPages => Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::SuspectPages(
-                Box::new(culprit_mssql::suspect_pages::from_retained(
-                    &crate::telemetry::retained_suspect_pages_from_captured(read)?,
-                )?),
-            ))),
             MssqlCaptureAnalysis::DatabaseProperties => {
                 required_source(read, DATABASE_PROPERTIES_SOURCE)?;
                 let native = database_properties_read(source, read.observations.clone(), read.read_complete)?;
@@ -211,7 +206,8 @@ impl MssqlCaptureAnalysis {
                     culprit_core::analysis::completed_spills::explain_read(&native)?,
                 ))))
             }
-            MssqlCaptureAnalysis::WaitCounters
+            MssqlCaptureAnalysis::SuspectPages
+            | MssqlCaptureAnalysis::WaitCounters
             | MssqlCaptureAnalysis::ManagedInstanceResources
             | MssqlCaptureAnalysis::PoolSettings
             | MssqlCaptureAnalysis::PageServerReads

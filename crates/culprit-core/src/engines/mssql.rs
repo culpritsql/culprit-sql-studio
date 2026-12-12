@@ -10,6 +10,7 @@ pub use culprit_mssql_portable::ID;
 pub(super) use portable::PRIMARY_PRODUCT;
 
 mod sql_lint;
+pub(crate) mod suspect_pages;
 
 pub(super) struct Mssql;
 
