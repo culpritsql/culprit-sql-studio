@@ -356,12 +356,10 @@ impl Files {
         let captures = path.join("captures");
         durable_fs::create_directory(&captures)
             .map_err(|io| io_failure_at(locate_error!(storage()), &io, &captures))?;
-        let journal = repository::Journal::create_with_extensions(
+        let journal = repository::Journal::create(
             &path.join(crate::journal_open::CAPTURE_JOURNAL_FILENAME),
             &identity.id,
             limits,
-            extensions.schemas(),
-            extensions.metadata_bytes_fn(),
         )?;
         if matches!(&identity.authority, RevisionAuthority::Local) {
             journal.mark_local_history_complete()?;
@@ -391,12 +389,8 @@ impl Files {
     ) -> Result<Self> {
         let owner = lock(&path.join("owner.lock"))?;
         let identity = read_identity(path)?;
-        let journal = repository::Journal::open_with_metadata(
-            &path.join(crate::journal_open::CAPTURE_JOURNAL_FILENAME),
-            &identity.id,
-            true,
-            extensions.metadata_bytes_fn(),
-        )?;
+        let journal =
+            repository::Journal::open(&path.join(crate::journal_open::CAPTURE_JOURNAL_FILENAME), &identity.id, true)?;
         Ok(Self {
             store: CaptureStore {
                 capture_admission,
@@ -409,20 +403,10 @@ impl Files {
             _owner: owner,
         })
     }
-    pub(crate) fn inspect_with_metadata(
-        path: &Path,
-        limit: u32,
-        cursor: Option<&str>,
-        extension_metadata_bytes: extensions::MetadataBytesFn,
-    ) -> Result<OutboxStatus> {
+    pub(crate) fn inspect_with_metadata(path: &Path, limit: u32, cursor: Option<&str>) -> Result<OutboxStatus> {
         let identity = read_identity(path)?;
-        repository::Journal::open_with_metadata(
-            &path.join(crate::journal_open::CAPTURE_JOURNAL_FILENAME),
-            &identity.id,
-            false,
-            extension_metadata_bytes,
-        )?
-        .status(limit, cursor)
+        repository::Journal::open(&path.join(crate::journal_open::CAPTURE_JOURNAL_FILENAME), &identity.id, false)?
+            .status(limit, cursor)
     }
     pub fn status(&self, limit: u32, cursor: Option<&str>) -> Result<OutboxStatus> {
         self.journal.status(limit, cursor)

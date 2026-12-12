@@ -75,7 +75,6 @@ pub(crate) struct Journal {
     conn: Connection,
     pub(crate) id: String,
     pub(crate) limits: OutboxLimits,
-    pub(crate) extension_metadata_bytes: super::extensions::MetadataBytesFn,
     _inspection_lock: Option<std::fs::File>,
 }
 pub(super) struct ReservationSpace {
@@ -140,18 +139,7 @@ impl Journal {
         .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
     }
-    #[cfg(test)]
-    pub(super) fn create(path: &Path, id: &str, limits: OutboxLimits) -> Result<Self> {
-        Self::create_with_extensions(path, id, limits, &[], super::extensions::zero_metadata_bytes)
-    }
-
-    pub(crate) fn create_with_extensions(
-        path: &Path,
-        id: &str,
-        limits: OutboxLimits,
-        extra_schemas: &[&str],
-        extension_metadata_bytes: super::extensions::MetadataBytesFn,
-    ) -> Result<Self> {
+    pub(crate) fn create(path: &Path, id: &str, limits: OutboxLimits) -> Result<Self> {
         durable_fs::create_file(path)
             .map_err(|io| io_failure_at(locate_error!(storage()), &io, path))?
             .sync_all()
@@ -165,7 +153,7 @@ impl Journal {
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         tx.execute_batch(CORE_SCHEMA)
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        for schema in extra_schemas {
+        for schema in super::records::SCHEMAS {
             tx.execute_batch(schema)
                 .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         }
@@ -176,7 +164,7 @@ impl Journal {
         tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let directory = path.parent().ok_or_else(|| locate_error!(problem(OutboxProblem::Storage)))?;
         durable_fs::sync_directory(directory).map_err(|io| io_failure_at(locate_error!(storage()), &io, directory))?;
-        Ok(Self { conn, id: id.into(), limits, extension_metadata_bytes, _inspection_lock: None })
+        Ok(Self { conn, id: id.into(), limits, _inspection_lock: None })
     }
     pub(crate) fn with_conn<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
         f(&self.conn)
@@ -194,10 +182,9 @@ impl Journal {
     /// A refusal rolls back those writes before they can become visible to another worker.
     pub(crate) fn with_accounted_tx<T>(&mut self, write: impl FnOnce(&Transaction<'_>) -> Result<T>) -> Result<T> {
         let max_bytes = self.limits.max_bytes;
-        let extension_metadata_bytes = self.extension_metadata_bytes;
         self.with_tx(|tx| {
             let value = write(tx)?;
-            Self::check_commit_capacity(tx, max_bytes, extension_metadata_bytes)?;
+            Self::check_commit_capacity(tx, max_bytes)?;
             Ok(value)
         })
     }
@@ -221,22 +208,13 @@ impl Journal {
         Ok(())
     }
     pub(super) fn open(path: &Path, id: &str, owner: bool) -> Result<Self> {
-        Self::open_with_metadata(path, id, owner, super::extensions::zero_metadata_bytes)
-    }
-
-    pub(crate) fn open_with_metadata(
-        path: &Path,
-        id: &str,
-        owner: bool,
-        extension_metadata_bytes: super::extensions::MetadataBytesFn,
-    ) -> Result<Self> {
         let inspection_lock = if owner { None } else { crate::journal_open::inspection_lock(path) };
-        Self::open_with_inspection(path, id, owner, inspection_lock, false, extension_metadata_bytes)
+        Self::open_with_inspection(path, id, owner, inspection_lock, false)
     }
 
     /// Scoped denials must not acquire the outbox's owner or inspection lock.
     pub(super) fn open_scoped(path: &Path, id: &str) -> Result<Self> {
-        Self::open_with_inspection(path, id, false, None, true, super::extensions::zero_metadata_bytes)
+        Self::open_with_inspection(path, id, false, None, true)
     }
 
     fn open_with_inspection(
@@ -245,7 +223,6 @@ impl Journal {
         owner: bool,
         inspection_lock: Option<std::fs::File>,
         scoped: bool,
-        extension_metadata_bytes: super::extensions::MetadataBytesFn,
     ) -> Result<Self> {
         let preflight = crate::journal_open::read_only(path, owner || inspection_lock.is_some(), storage)?;
         if scoped {
@@ -290,7 +267,7 @@ impl Journal {
         if owner {
             configure_owner(&conn)?;
         }
-        Ok(Self { conn, id: id.into(), limits, extension_metadata_bytes, _inspection_lock: inspection_lock })
+        Ok(Self { conn, id: id.into(), limits, _inspection_lock: inspection_lock })
     }
     pub(super) fn prepare_reservation(
         &mut self,
@@ -299,13 +276,12 @@ impl Journal {
         let request_json = encode_request(request)?;
         let request_bytes = request_json.len() as u64;
         let charge = reservation_charge(request, request_bytes)?;
-        let extension_metadata_bytes = self.extension_metadata_bytes;
         let tx = self
             .conn
             .transaction()
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let (count, used) = capture_usage(&tx)?;
-        let diagnostic_bytes = metadata_bytes_with(&tx, extension_metadata_bytes)?;
+        let diagnostic_bytes = metadata_bytes(&tx)?;
         let used = used.checked_add(diagnostic_bytes).ok_or_else(|| locate_error!(problem(OutboxProblem::Capacity)))?;
         let debts: u32 = tx
             .query_row(
@@ -564,15 +540,8 @@ impl Journal {
         Ok((tx, current))
     }
 
-    fn check_commit_capacity(
-        tx: &Transaction<'_>,
-        max_bytes: u64,
-        extension_metadata_bytes: super::extensions::MetadataBytesFn,
-    ) -> Result<()> {
-        if capture_bytes(tx)?
-            .checked_add(metadata_bytes_with(tx, extension_metadata_bytes)?)
-            .is_none_or(|bytes| bytes > max_bytes)
-        {
+    fn check_commit_capacity(tx: &Transaction<'_>, max_bytes: u64) -> Result<()> {
+        if capture_bytes(tx)?.checked_add(metadata_bytes(tx)?).is_none_or(|bytes| bytes > max_bytes) {
             return Err(locate_error!(problem(OutboxProblem::Capacity)));
         }
         Ok(())
@@ -759,7 +728,7 @@ impl Journal {
                 Ok((row.get(0)?, row.get(1)?))
             })
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        let diagnostic_bytes = metadata_bytes_with(&tx, self.extension_metadata_bytes)?;
+        let diagnostic_bytes = metadata_bytes(&tx)?;
         let charged_bytes = bytes_from_sql(charged_bytes)?
             .checked_add(diagnostic_bytes)
             .ok_or_else(|| locate_error!(problem(OutboxProblem::Integrity)))?;
@@ -965,13 +934,21 @@ impl Journal {
     }
 }
 
-pub(crate) fn metadata_bytes_with(
-    conn: &Connection,
-    extension_metadata_bytes: super::extensions::MetadataBytesFn,
-) -> Result<u64> {
-    let extension_bytes = extension_metadata_bytes(conn)?;
+fn connection_control_bytes(conn: &Connection) -> Result<u64> {
+    let bytes: i64 = conn
+            .query_row(
+                "SELECT coalesce(sum(length(CAST(coalesce(connection_pending_json,'') AS BLOB))+length(CAST(coalesce(connection_result_json,'') AS BLOB))),0) FROM captures",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+    bytes_from_sql(bytes)
+}
+
+fn metadata_bytes(conn: &Connection) -> Result<u64> {
+    let extension_bytes = super::records::charged_bytes(conn)?;
     file_feed_charged_bytes(conn)?
-        .checked_add(Journal::connection_control_bytes(conn)?)
+        .checked_add(connection_control_bytes(conn)?)
         .and_then(|bytes| bytes.checked_add(extension_bytes))
         .ok_or_else(|| locate_error!(problem(OutboxProblem::Capacity)))
 }
@@ -984,13 +961,12 @@ impl Journal {
     ) -> Result<T> {
         let outbox_id = self.id.clone();
         let limits = self.limits.clone();
-        let extension_metadata_bytes = self.extension_metadata_bytes;
         let (tx, space) = self.prepare_reservation(request)?;
         let capture_tx = CaptureTx(&tx);
         let value = f(&capture_tx, space, &outbox_id, &limits)?;
         // Local replay associations are charged immediately, before any file can be created.
         if request.collection().is_local_output() {
-            Self::check_commit_capacity(&tx, limits.max_bytes, extension_metadata_bytes)?;
+            Self::check_commit_capacity(&tx, limits.max_bytes)?;
         }
         tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         Ok(value)
@@ -1003,7 +979,6 @@ impl Journal {
         f: impl FnOnce(&CaptureTx<'_>, &Capture) -> Result<()>,
     ) -> Result<PreparedCommit<'a>> {
         let limits = self.limits.clone();
-        let extension_metadata_bytes = self.extension_metadata_bytes;
         let (tx, current) = self.prepare_commit(capture, validated)?;
         let capture_tx = CaptureTx(&tx);
         f(&capture_tx, &current)?;
@@ -1014,7 +989,7 @@ impl Journal {
         if decode::<OutboxLimits>(&stored)? != limits {
             return Err(locate_error!(problem(OutboxProblem::Integrity)));
         }
-        Self::check_commit_capacity(&tx, limits.max_bytes, extension_metadata_bytes)?;
+        Self::check_commit_capacity(&tx, limits.max_bytes)?;
         Ok(PreparedCommit(tx))
     }
 
@@ -1285,18 +1260,7 @@ impl Journal {
 
     #[cfg(test)]
     pub(super) fn connection_control_charged_bytes(&self) -> Result<u64> {
-        Self::connection_control_bytes(&self.conn)
-    }
-
-    fn connection_control_bytes(conn: &Connection) -> Result<u64> {
-        let bytes: i64 = conn
-            .query_row(
-                "SELECT coalesce(sum(length(CAST(coalesce(connection_pending_json,'') AS BLOB))+length(CAST(coalesce(connection_result_json,'') AS BLOB))),0) FROM captures",
-                [],
-                |row| row.get(0),
-            )
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        bytes_from_sql(bytes)
+        connection_control_bytes(&self.conn)
     }
 
     pub(super) fn next_connection_control(&self) -> Result<Option<String>> {
@@ -1317,7 +1281,6 @@ impl Journal {
         previous_charged: u64,
         charge: u64,
     ) -> Result<()> {
-        let extension_metadata_bytes = self.extension_metadata_bytes;
         let max_captures = self.limits.max_captures;
         let max_bytes = self.limits.max_bytes;
         let tx = self
@@ -1325,7 +1288,7 @@ impl Journal {
             .transaction()
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let (count, used) = capture_usage(&tx)?;
-        let metadata = metadata_bytes_with(&tx, extension_metadata_bytes)?;
+        let metadata = metadata_bytes(&tx)?;
         let used = used
             .checked_sub(previous_charged)
             .and_then(|bytes| bytes.checked_add(charge))
@@ -1442,7 +1405,6 @@ impl Journal {
     }
 
     pub(super) fn restore_file_feed_position(&mut self, id: &str, archived: FileFeedPosition) -> Result<()> {
-        let extension_metadata_bytes = self.extension_metadata_bytes;
         let max_bytes = self.limits.max_bytes;
         let tx = self
             .conn
@@ -1464,10 +1426,7 @@ impl Journal {
         }
         tx.execute("INSERT INTO file_feed_heads(feed_id,position) VALUES(?1,?2)", params![id, encode(&archived)?])
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        if capture_bytes(&tx)?
-            .checked_add(metadata_bytes_with(&tx, extension_metadata_bytes)?)
-            .is_none_or(|bytes| bytes > max_bytes)
-        {
+        if capture_bytes(&tx)?.checked_add(metadata_bytes(&tx)?).is_none_or(|bytes| bytes > max_bytes) {
             return Err(locate_error!(DeliveryProblem::Capacity.error()));
         }
         tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))

@@ -22,3 +22,18 @@ fn integrity() -> culprit_model::Error {
 fn capacity() -> culprit_model::Error {
     problem(OutboxProblem::Capacity)
 }
+
+/// Schema and charge ownership are inseparable. Every journal, including an inspection,
+/// accounts for all durable participants regardless of the native adapter installed.
+pub(super) const SCHEMAS: &[&str] = &[diagnostics::SCHEMA, qualifications::SCHEMA, outputs::SCHEMA, queue::SCHEMA];
+
+pub(super) fn charged_bytes(conn: &Connection) -> Result<u64> {
+    [
+        diagnostics::charged_bytes(conn)?,
+        qualifications::charged_bytes(conn)?,
+        outputs::charged_bytes(conn)?,
+        queue::charged_bytes(conn)?,
+    ]
+    .into_iter()
+    .try_fold(0_u64, |total, charge| total.checked_add(charge).ok_or_else(|| locate_error!(capacity())))
+}

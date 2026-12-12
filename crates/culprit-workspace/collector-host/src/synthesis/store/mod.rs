@@ -8,13 +8,7 @@ use culprit_core::telemetry::{
     DiagnosticCaptureRef, OutboxProblem, counter_history_barrier, diagnostic_custody::eligible_manifest,
 };
 use culprit_model::{Result, locate_error};
-use rusqlite::{Connection, Transaction};
-
-pub(crate) fn charged_bytes(conn: &Connection) -> Result<u64> {
-    outputs::charged_bytes(conn)?
-        .checked_add(automatic::charged_bytes(conn)?)
-        .ok_or_else(|| locate_error!(OutboxProblem::Capacity.error()))
-}
+use rusqlite::Transaction;
 
 pub(crate) fn pin_diagnostic_history_for_commit(
     tx: &Transaction<'_>,

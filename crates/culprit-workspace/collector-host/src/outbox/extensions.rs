@@ -4,15 +4,7 @@ use culprit_core::telemetry::{CollectionRequest, OutboxLimits};
 use culprit_model::Result;
 use rusqlite::{Connection, Transaction};
 
-pub(crate) type MetadataBytesFn = fn(&Connection) -> Result<u64>;
-
-pub(crate) fn zero_metadata_bytes(_conn: &Connection) -> Result<u64> {
-    Ok(0)
-}
-
 pub(crate) trait OutboxExtensions: Send {
-    fn schemas(&self) -> &'static [&'static str];
-    fn metadata_bytes_fn(&self) -> MetadataBytesFn;
     fn check_host_ready(&self, conn: &Connection, request: &CollectionRequest) -> Result<()>;
     fn reserve_allowance(
         &self,
@@ -42,12 +34,6 @@ pub(super) struct NoopExtensions;
 
 #[cfg(test)]
 impl OutboxExtensions for NoopExtensions {
-    fn schemas(&self) -> &'static [&'static str] {
-        &[]
-    }
-    fn metadata_bytes_fn(&self) -> MetadataBytesFn {
-        zero_metadata_bytes
-    }
     fn check_host_ready(&self, _conn: &Connection, _request: &CollectionRequest) -> Result<()> {
         Ok(())
     }

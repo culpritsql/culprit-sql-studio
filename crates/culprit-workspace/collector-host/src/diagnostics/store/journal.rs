@@ -6,7 +6,8 @@ use culprit_model::locate_error;
 #[cfg(test)]
 pub(super) use stored::input_bytes;
 
-pub(crate) use stored::{SCHEMA, charged_bytes};
+#[cfg(test)]
+pub(crate) use stored::charged_bytes;
 
 pub(crate) fn prepare_commit(
     tx: &Transaction<'_>,

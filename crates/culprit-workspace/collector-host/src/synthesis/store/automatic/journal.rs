@@ -1,9 +1,9 @@
 //! Only the native composition selects catalog and point context for the queue.
 use super::*;
-pub(crate) use crate::outbox::records::queue::{SCHEMA, before_remove, charged_bytes, pending, reserve_allowance};
 pub(super) use crate::outbox::records::queue::{
     backfill, backlog, complete, enforce_metadata_bound, failed, install, next, registration, store_plan,
 };
+pub(crate) use crate::outbox::records::queue::{before_remove, pending, reserve_allowance};
 use crate::outbox::records::queue::{eligible, enroll};
 use rusqlite::Transaction;
 pub(crate) fn committed(

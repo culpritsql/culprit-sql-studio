@@ -128,17 +128,12 @@ impl Outbox {
             root: self.root.clone(),
         }
     }
-    pub(crate) async fn inspect_with_metadata(
-        path: &Path,
-        limit: u32,
-        cursor: Option<&str>,
-        extension_metadata_bytes: extensions::MetadataBytesFn,
-    ) -> Result<OutboxStatus> {
+    pub(crate) async fn inspect_with_metadata(path: &Path, limit: u32, cursor: Option<&str>) -> Result<OutboxStatus> {
         let path = path.to_owned();
         let cursor = cursor.map(str::to_owned);
         let language = culprit_model::i18n::LanguageContext::current();
         tokio::task::spawn_blocking(move || {
-            language.run(|| Files::inspect_with_metadata(&path, limit, cursor.as_deref(), extension_metadata_bytes))
+            language.run(|| Files::inspect_with_metadata(&path, limit, cursor.as_deref()))
         })
         .await
         .map_err(|_| locate_error!(problem(OutboxProblem::Storage)))?

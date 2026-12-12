@@ -3,35 +3,17 @@ use crate::{
     capture::CaptureAdmission,
     diagnostics,
     outbox::{
-        CaptureStore, Outbox,
-        artifacts::ValidatedCapture,
-        extensions::{MetadataBytesFn, OutboxExtensions},
-        qualification_types::QualificationLeases,
-        repository::Capture,
+        CaptureStore, Outbox, artifacts::ValidatedCapture, extensions::OutboxExtensions,
+        qualification_types::QualificationLeases, repository::Capture,
     },
     synthesis,
 };
 use culprit_core::telemetry::{
-    BuiltinCaptureFiles, CollectionRequest, CollectionSelection, OutboxLimits, OutboxProblem, OutboxStatus,
+    BuiltinCaptureFiles, CollectionRequest, CollectionSelection, OutboxLimits, OutboxStatus,
 };
-use culprit_model::{Result, locate_error};
+use culprit_model::Result;
 use rusqlite::{Connection, Transaction};
 use std::{path::Path, sync::Arc};
-
-const SCHEMAS: &[&str] = &[
-    diagnostics::store::journal::SCHEMA,
-    crate::outbox::records::qualifications::SCHEMA,
-    crate::outbox::records::outputs::SCHEMA,
-    synthesis::store::automatic::SCHEMA,
-];
-
-fn extension_metadata_bytes(conn: &Connection) -> Result<u64> {
-    let synthesis_bytes = synthesis::store::charged_bytes(conn)?;
-    diagnostics::store::journal::charged_bytes(conn)?
-        .checked_add(crate::outbox::records::qualifications::charged_bytes(conn)?)
-        .and_then(|bytes| bytes.checked_add(synthesis_bytes))
-        .ok_or_else(|| locate_error!(OutboxProblem::Capacity.error()))
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SynthesisPolicyState {
@@ -54,14 +36,6 @@ impl CollectorExtensions {
 }
 
 impl OutboxExtensions for CollectorExtensions {
-    fn schemas(&self) -> &'static [&'static str] {
-        SCHEMAS
-    }
-
-    fn metadata_bytes_fn(&self) -> MetadataBytesFn {
-        extension_metadata_bytes
-    }
-
     fn check_host_ready(&self, conn: &Connection, request: &CollectionRequest) -> Result<()> {
         synthesis::store::automatic::check_host_ready(
             conn,
@@ -176,7 +150,7 @@ impl crate::outbox::Files {
     }
 
     pub fn inspect(path: &Path, limit: u32, cursor: Option<&str>) -> Result<OutboxStatus> {
-        Self::inspect_with_metadata(path, limit, cursor, extension_metadata_bytes)
+        Self::inspect_with_metadata(path, limit, cursor)
     }
 }
 
@@ -203,6 +177,6 @@ impl Outbox {
     }
 
     pub async fn inspect(path: &Path, limit: u32, cursor: Option<&str>) -> Result<OutboxStatus> {
-        Self::inspect_with_metadata(path, limit, cursor, extension_metadata_bytes).await
+        Self::inspect_with_metadata(path, limit, cursor).await
     }
 }
