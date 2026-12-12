@@ -21,7 +21,12 @@ fn assert_original(report: &Report, source: &CollectionDescription) {
     let retained = report.evidence.as_ref().unwrap().collected.as_ref().unwrap();
     assert_eq!(culprit_core::facts::mssql::tempdb_metadata_memory(retained), Some(read));
     assert_eq!(
-        serde_json::to_value(culprit_workspace::reports::display(report)).unwrap()["tempdb_metadata_memory"],
+        *culprit_workspace::reports::displayed_detail(
+            &serde_json::to_value(culprit_workspace::reports::display(report)).unwrap(),
+            "native",
+            "tempdb_metadata_memory"
+        )
+        .unwrap(),
         serde_json::to_value(view).unwrap()
     );
 }

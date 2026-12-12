@@ -22,9 +22,9 @@ async function inject(page: Page, scenario: "shared" | "unavailable" | "both" = 
       selected.observed_observations = 0;
       selected.native_counter_rows = null;
       selected.missing_fields = [];
-      sectionBody(fixture, "native", "performance-counters")!.push(selected);
+      sectionBody(fixture, "native", "performance_counters")!.push(selected);
     }
-    copyDetail(report, fixture, "performance-counters"); report.snapshot.sources = fixture.snapshot.sources;
+    copyDetail(report, fixture, "performance_counters"); report.snapshot.sources = fixture.snapshot.sources;
     setState({ report: { ...state.report, report } });
   }, { storePath: "/e2e/report-store.ts", fixturePath: "/src/test/performance-counters.ts", scenario,
     withheld: english["view.performance_counters.sharing_withheld"] });

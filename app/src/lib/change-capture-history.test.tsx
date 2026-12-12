@@ -66,7 +66,7 @@ test("native partial, denied, empty and disabled histories never disappear behin
   for (const name of ["change_feed_empty", "change_feed_denied", "change_feed_partial"] as const) {
     const report = health();
     const history = changeFeedHistoryCase(name);
-    report.sections.push(nativeSection({ kind: "change-feed", body: [history] }));
+    report.sections.push(nativeSection({ kind: "change_feed", body: [history] }));
     const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="PostgreSQL" />);
     expect(html).toContain(history.summary);expect(html).not.toContain(t("ui.health.empty"));
   }
@@ -110,7 +110,7 @@ test("one unavailable family never replaces its independently observed sibling o
   const feed = changeFeedHistoryCase("change_feed_exact");
   report.sections.push(
     nativeSection({ kind: "cdc", body: [cdc] }),
-    nativeSection({ kind: "change-feed", body: [feed] }),
+    nativeSection({ kind: "change_feed", body: [feed] }),
   );
   const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="SQL Server" />);
   expect(html).toContain(cdc.summary);
@@ -119,5 +119,5 @@ test("one unavailable family never replaces its independently observed sibling o
   expect(html).toContain(feed.context!.observed_until);
   expect(html).not.toContain(t("ui.health.empty"));
   expect(sectionBody(report, "native", "cdc")?.[0]?.source_state).toBe(cdc.source_state);
-  expect(sectionBody(report, "native", "change-feed")?.[0]?.context).toEqual(feed.context);
+  expect(sectionBody(report, "native", "change_feed")?.[0]?.context).toEqual(feed.context);
 });

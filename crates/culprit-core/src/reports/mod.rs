@@ -5,9 +5,11 @@ pub mod compilation_report;
 pub mod compiler_admission_report;
 pub mod counter_ratio_report;
 // bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_protocol::reports::{connection_outcome_report, current_request_work_report, session_census_report};
+pub use culprit_protocol::reports::{
+    connection_outcome_report, current_request_work_report, incident_history_report, session_census_report,
+    wait_counter_report,
+};
 pub mod completed_spill_report;
-pub mod incident_history_report;
 pub mod index_configuration_report;
 pub mod indexed_views_report;
 pub mod instance_resource_report;
@@ -35,4 +37,3 @@ pub mod storage_report;
 pub mod task_space_report;
 pub mod tempdb_metadata_memory_report;
 pub mod tuning_report;
-pub mod wait_counter_report;

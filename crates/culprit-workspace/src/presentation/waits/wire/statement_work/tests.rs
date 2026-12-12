@@ -220,7 +220,11 @@ fn a_withheld_or_mismatched_view_is_explicitly_unavailable_and_never_dumps_nativ
         let mut data = data(1);
         match change {
             "withheld" => data.set_statement_work(None),
-            "source" => data.sections.statement_work_mut().unwrap().source = "unrelated-native-source".into(),
+            "source" => {
+                let mut unrelated = data.sections.statement_work().unwrap().clone();
+                unrelated.source = "unrelated-native-source".into();
+                data.set_statement_work(Some(Box::new(unrelated)));
+            }
             _ => {
                 data.sections.statement_work_mut().unwrap().context.as_mut().unwrap().observed_until =
                     "2020-01-01T12:00:02Z".into()

@@ -11,7 +11,7 @@ async function inject(page: Page, unavailable = false) {
     if (state.report.status !== "ready") throw new Error("A settled report is required");
     const report = structuredClone(state.report.report);
     const fixture = unavailable ? memoryClerkHealthReport(null) : memoryClerkHealthReport();
-    copyDetail(report, fixture, "memory-clerks");
+    copyDetail(report, fixture, "memory_clerks");
     report.snapshot.sources = fixture.snapshot.sources;
     setState({ report: { ...state.report, report } });
   }, { storePath: "/e2e/report-store.ts", fixturePath: "/src/test/memory-clerks.ts", unavailable });

@@ -8,7 +8,7 @@ impl Provider for NoEditorCatalog {
         culprit_portable_roster::builtin_roster().require(&(culprit_core::engine_ids::POSTGRES)).unwrap()
     }
 
-    fn editor_catalog_queries(&self) -> Option<culprit_core::engines::EditorCatalogQueries> {
+    fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
         None
     }
 

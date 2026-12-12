@@ -87,7 +87,10 @@ async fn authentic_wait_captures_and_saved_scans_share_exact_rows_counts_clocks_
                 serde_json::to_value(&saved.snapshot.pressure.as_ref().unwrap().native.wait_counters).unwrap()
             );
             let display = serde_json::to_value(culprit_workspace::reports::display(&reloaded)).unwrap();
-            assert_eq!(display["wait_counters"], serde_json::to_value(report).unwrap());
+            assert_eq!(
+                *culprit_workspace::reports::displayed_detail(&display, "shared", "wait_counters").unwrap(),
+                serde_json::to_value(report).unwrap()
+            );
             assert!(analysis.report.entries.iter().any(|entry| entry.title == "SLEEP_TASK"));
             assert!(serde_json::to_string(&analysis).unwrap().contains("9007199254740993"));
         }
@@ -157,7 +160,10 @@ async fn pool_current_originals_and_saved_reports_keep_scope_tier_visibility_and
         let raw = reloaded.snapshot.pressure.as_ref().unwrap().native.wait_counters.as_deref().unwrap();
         assert_eq!(raw, &read);
         let display = serde_json::to_value(culprit_workspace::reports::display(&reloaded)).unwrap();
-        assert_eq!(display["wait_counters"], serde_json::to_value(expected).unwrap());
+        assert_eq!(
+            *culprit_workspace::reports::displayed_detail(&display, "shared", "wait_counters").unwrap(),
+            serde_json::to_value(expected).unwrap()
+        );
         if !records.is_empty() {
             assert!(serde_json::to_string(expected).unwrap().contains("9007199254740993"));
         }

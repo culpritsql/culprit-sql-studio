@@ -115,6 +115,22 @@ pub struct WaitSample {
     pub max_wait_time_ms: culprit_model::Counter,
 }
 
+impl From<WaitSample> for culprit_protocol::wait_semantics::WaitCounterObservation {
+    fn from(sample: WaitSample) -> Self {
+        Self {
+            mechanism: sample.mechanism(),
+            source: sample.source_id().into(),
+            reset: sample.reset_marker(),
+            wait_type: sample.name,
+            scope: sample.scope,
+            waiting_tasks_count: sample.waiting_tasks_count.get().to_string(),
+            wait_time_ms: sample.wait_time_ms.get().to_string(),
+            signal_wait_time_ms: sample.signal_wait_time_ms.get().to_string(),
+            max_wait_time_ms: sample.max_wait_time_ms.get().to_string(),
+        }
+    }
+}
+
 impl WaitSample {
     pub fn decode(row: &crate::row::NativeRow, scope: WaitScope) -> culprit_model::Result<Self> {
         use crate::row::{integer, invalid_data, text};

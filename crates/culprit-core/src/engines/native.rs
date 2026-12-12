@@ -1,6 +1,6 @@
-use super::EditorCatalogQueries;
 use super::{ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence, OperationalDashboard, SettingChange};
 use crate::Engine;
+use culprit_protocol::editor::EditorCatalogQueries;
 
 /// Only native statuses explicitly declared for a replica role can be shared.
 #[derive(Clone, Copy, Default)]

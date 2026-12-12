@@ -46,5 +46,5 @@ export function pageServerReadHealthReport(view: PageServerReadReport | null = p
   return healthReportFixture({ snapshot: { id: "page-server-presentation", server: { engine: "postgres" }, pressure: null,
     sources: view ? [] : [{ source: "query_store", state: "unavailable", reason: { text: t("view.page_server_reads.invalid"), source: { kind: "catalog", key: "view.page_server_reads.invalid", arguments: {} } } }],
     resources: [] },
-    sections: view ? [nativeSection({ kind: "page-server-reads", body: view })] : [] });
+    sections: view ? [nativeSection({ kind: "page_server_reads", body: view })] : [] });
 }

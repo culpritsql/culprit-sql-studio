@@ -1,8 +1,8 @@
 //! SQL Server and Azure SQL.
 
 use super::{
-    EditorCatalogQueries, ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence, NativeEngineSpec,
-    OperationalDashboard, SettingChange, key, t,
+    ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence, NativeEngineSpec, OperationalDashboard,
+    SettingChange, key, t,
 };
 use crate::retained_synthesis::collected_evidence::catalogs;
 use culprit_mssql_portable as portable;
@@ -13,15 +13,6 @@ mod sql_lint;
 pub(crate) mod suspect_pages;
 
 pub(super) struct Mssql;
-
-const EDITOR_CATALOG: EditorCatalogQueries = EditorCatalogQueries {
-    columns: "/* culprit */ SELECT c.TABLE_SCHEMA, c.TABLE_NAME, t.TABLE_TYPE, c.COLUMN_NAME, c.DATA_TYPE
-               FROM INFORMATION_SCHEMA.COLUMNS c
-               JOIN INFORMATION_SCHEMA.TABLES t ON t.TABLE_SCHEMA = c.TABLE_SCHEMA AND t.TABLE_NAME = c.TABLE_NAME
-              ORDER BY c.TABLE_SCHEMA, c.TABLE_NAME, c.ORDINAL_POSITION",
-    databases: "/* culprit */ SELECT name FROM sys.databases WHERE state = 0 ORDER BY name",
-    supplemental: None,
-};
 
 const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
     crate::source_id::TABLES,
@@ -131,64 +122,13 @@ static PLAN_ANALYSIS_POLICY: culprit_check_kit::engine_policy::PlanAnalysisPolic
         ..culprit_check_kit::engine_policy::PlanAnalysisPolicy::DEFAULT
     };
 
-const SHORT_PLAN_RULE_LABELS: &[culprit_check_kit::plan_rule_labels::RuleLabel] = &[
-    (
-        culprit_model::plan::PlanRuleId::from_static("key-lookups"),
-        culprit_model::catalog_key!("view.dashboard.plans.rule.key_lookups"),
-    ),
-    (
-        culprit_model::plan::PlanRuleId::from_static("missing-index-hint"),
-        culprit_model::catalog_key!("view.dashboard.plans.rule.missing_index_hint"),
-    ),
-    (
-        culprit_model::plan::PlanRuleId::from_static("implicit-conversion"),
-        culprit_model::catalog_key!("view.dashboard.plans.rule.implicit_conversion"),
-    ),
-    (
-        culprit_model::plan::PlanRuleId::from_static("scalar-udf"),
-        culprit_model::catalog_key!("view.dashboard.plans.rule.scalar_udf"),
-    ),
-    (
-        culprit_model::plan::PlanRuleId::from_static("parallelism-blocked"),
-        culprit_model::catalog_key!("view.dashboard.plans.rule.parallelism_blocked"),
-    ),
-    (
-        culprit_model::plan::PlanRuleId::from_static("eager-spool"),
-        culprit_model::catalog_key!("view.dashboard.plans.rule.eager_spool"),
-    ),
-    (
-        culprit_model::plan::PlanRuleId::from_static("memory-grant"),
-        culprit_model::catalog_key!("view.dashboard.plans.rule.memory_grant"),
-    ),
-    (
-        culprit_model::plan::PlanRuleId::from_static("missing-statistics"),
-        culprit_model::catalog_key!("view.dashboard.plans.rule.missing_statistics"),
-    ),
-    (
-        culprit_model::plan::PlanRuleId::from_static("optimizer-timeout"),
-        culprit_model::catalog_key!("view.dashboard.plans.rule.optimizer_timeout"),
-    ),
-    (
-        culprit_model::plan::PlanRuleId::from_static("legacy-ce"),
-        culprit_model::catalog_key!("view.dashboard.plans.rule.legacy_ce"),
-    ),
-    (
-        culprit_model::plan::PlanRuleId::from_static("many-to-many"),
-        culprit_model::catalog_key!("view.dashboard.plans.rule.many_to_many"),
-    ),
-    (
-        culprit_model::plan::PlanRuleId::from_static("remote-query"),
-        culprit_model::catalog_key!("view.dashboard.plans.rule.remote_query"),
-    ),
-];
-
 pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnalysisPolicy =
     culprit_check_kit::engine_policy::EngineAnalysisPolicy {
         id: &portable::ID,
         plan: &PLAN_ANALYSIS_POLICY,
         brief_rules: &portable::BRIEF_RULES,
         non_config_settings: &["query_store_options.current_storage_size_mb"],
-        short_plan_rule_labels: SHORT_PLAN_RULE_LABELS,
+        short_plan_rule_labels: culprit_mssql::plan_labels::SHORT_PLAN_RULE_LABELS,
         connection_detail_signals: &[
             crate::signal_id::SESSION_LENGTH,
             crate::signal_id::POOLED_REUSE,
@@ -448,8 +388,8 @@ impl NativeEngineSpec for Mssql {
         }
     }
 
-    fn editor_catalog_queries(&self) -> Option<EditorCatalogQueries> {
-        Some(EDITOR_CATALOG)
+    fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
+        Some(culprit_mssql::catalog::EDITOR_CATALOG)
     }
 
     fn commit_counter_kind(

@@ -501,6 +501,17 @@ impl CatalogRow {
     }
 }
 
+pub const EDITOR_CATALOG: culprit_protocol::editor::EditorCatalogQueries = culprit_protocol::editor::EditorCatalogQueries {
+    columns: "/* culprit */ SELECT c.TABLE_SCHEMA, c.TABLE_NAME, t.TABLE_TYPE, c.COLUMN_NAME, c.COLUMN_TYPE
+               FROM information_schema.COLUMNS c
+               JOIN information_schema.TABLES t ON t.TABLE_SCHEMA = c.TABLE_SCHEMA AND t.TABLE_NAME = c.TABLE_NAME
+              WHERE c.TABLE_SCHEMA = DATABASE()
+              ORDER BY c.TABLE_SCHEMA, c.TABLE_NAME, c.ORDINAL_POSITION",
+    databases: "/* culprit */ SELECT SCHEMA_NAME FROM information_schema.SCHEMATA
+              WHERE SCHEMA_NAME NOT IN ('mysql', 'sys', 'performance_schema', 'information_schema') ORDER BY SCHEMA_NAME",
+    supplemental: None,
+};
+
 #[cfg(test)]
 mod table_engine_tests {
     use super::TableEngines;

@@ -57,8 +57,13 @@ pub fn mssql_pool_current_authority(source: &CollectionDescription) -> Result<Op
     }
     Ok(Some(authority))
 }
-impl WaitCounterObservation {
-    pub fn fits_source(&self, source: &CollectionDescription) -> bool {
+impl crate::telemetry::WaitCounterBinding for WaitCounterObservation {
+    fn is_valid_for(&self, engine: crate::EngineId) -> bool {
+        self.is_valid()
+            && self.mechanism == crate::engines::native_spec_for_id(&engine).native_wait_mechanism(&self.wait_type)
+    }
+
+    fn fits_source(&self, source: &CollectionDescription) -> bool {
         let authority = match mssql_pool_current_authority(source) {
             Ok(Some(authority)) => authority,
             Ok(None) => {

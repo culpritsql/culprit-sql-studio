@@ -1,11 +1,17 @@
 //! A later execution-grant point can explain a retained request, never absence of that request or its cause.
 use super::{
     ActivityRequestFocus, ActivityScopeBasis, Deserialize, FocusSourceState, NativeIdentity, ObservationBounds,
-    Serialize, TS, canonical_time,
+    Serialize, TS,
 };
-use crate::telemetry::{ActivityWaitClass, MAX_REQUEST_MEMORY_OBSERVATIONS, WaitMechanism};
+use crate::telemetry::{ActivityWaitClass, WaitMechanism};
 
-use culprit_mssql::request_work::{memory::ExecutionGrantObservation, participant::RequestObservation};
+use culprit_mssql::request_work::{
+    memory::{
+        ExecutionGrantObservation,
+        focus::{GrantPoint, GrantRole, GrantRoster},
+    },
+    participant::RequestObservation,
+};
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -71,77 +77,47 @@ impl ActivityRequestFocus {
 }
 
 impl ActivityRequestMemoryFocusResult {
+    fn roster(&self) -> GrantRoster<'_> {
+        GrantRoster { subject: self.subject.as_ref(), resource: self.resource.as_ref(), peers: &self.peers }
+    }
+
+    fn point(&self) -> Option<GrantPoint<'_>> {
+        if !self.focus.is_request_memory_focus()
+            || self.source == FocusSourceState::Matched
+                && ObservationBounds::new(&self.focus.original_observed_at, &self.observed_from).is_none()
+            || self.source != FocusSourceState::Matched && self.membership != RequestMemoryMembership::Unverified
+            || (self.membership == RequestMemoryMembership::Observed) != self.subject.is_some()
+        {
+            return None;
+        }
+        GrantPoint::new(self.focus.request_origin(), &self.observed_from, &self.observed_until, Some(self.roster()))
+    }
+
     pub fn is_valid(&self) -> bool {
-        let mut identities = std::collections::BTreeSet::new();
-        self.focus.is_request_memory_focus()
-            && ObservationBounds::new(&self.observed_from, &self.observed_until).is_some()
-            && (self.source != FocusSourceState::Matched
-                || ObservationBounds::new(&self.focus.original_observed_at, &self.observed_from).is_some())
-            && (self.source == FocusSourceState::Matched || self.membership == RequestMemoryMembership::Unverified)
-            && self.subject.as_ref().is_none_or(NativeIdentity::is_valid)
-            && self.resource.as_ref().is_none_or(NativeIdentity::is_valid)
-            && (self.membership == RequestMemoryMembership::Observed) == self.subject.is_some()
-            && (self.membership == RequestMemoryMembership::Observed
-                || self.resource.is_none() && self.peers.is_empty())
-            && (self.resource.is_some() || self.peers.is_empty())
-            && self.peers.len() < MAX_REQUEST_MEMORY_OBSERVATIONS
-            && self.peers.iter().all(|identity| {
-                identity.is_valid() && Some(identity) != self.subject.as_ref() && identities.insert(identity)
-            })
+        self.point().is_some()
     }
-    fn accepts_participant<Request: RequestObservation>(&self, row: &ExecutionGrantObservation<Request>) -> bool {
-        self.is_valid()
-            && self.source == FocusSourceState::Matched
-            && self.membership == RequestMemoryMembership::Observed
-            && self.focus.target.database().is_some_and(|database| row.is_admission_participant(&database.database))
-            && row.resource == self.resource
-            && ObservationBounds::new(&self.observed_from, &self.observed_until)
-                .is_some_and(|bounds| bounds.contains(&row.observed_at))
+
+    fn role<Request: RequestObservation>(&self, row: &ExecutionGrantObservation<Request>) -> Option<GrantRole> {
+        self.point()?.member(row)
     }
+
     pub fn is_subject<Request: RequestObservation>(&self, row: &ExecutionGrantObservation<Request>) -> bool {
-        self.accepts_participant(row)
-            && Some(&row.identity) == self.subject.as_ref()
-            && row.request.as_ref().is_some_and(|request| {
-                request.key() == &self.focus.original.key
-                    && request.statement_identity() == Some(&self.focus.statement_identity)
-            })
+        self.role(row) == Some(GrantRole::Subject)
     }
+
     pub fn is_peer<Request: RequestObservation>(&self, row: &ExecutionGrantObservation<Request>) -> bool {
-        self.accepts_participant(row)
-            && self.resource.is_some()
-            && self.peers.contains(&row.identity)
-            && row.request.as_ref().is_some_and(|request| request.key() != &self.focus.original.key)
+        self.role(row) == Some(GrantRole::Peer)
     }
+
     pub fn accepts_observation<Request: RequestObservation>(&self, row: &ExecutionGrantObservation<Request>) -> bool {
-        self.is_subject(row) || self.is_peer(row)
+        self.role(row).is_some()
     }
+
     /// Full native input closure; partial archive reads remain partial and cannot settle incident analysis.
     pub fn matches_observations<'a, Request: RequestObservation + 'a>(
         &self,
         rows: impl IntoIterator<Item = &'a ExecutionGrantObservation<Request>>,
     ) -> bool {
-        let mut subject = 0usize;
-        let mut peers = std::collections::BTreeSet::new();
-        let mut point = None;
-        let mut source = None;
-        for row in rows {
-            let Ok(observed_at) = canonical_time(&row.observed_at) else { return false };
-            if point.as_ref().is_some_and(|at| at != &observed_at)
-                || source.is_some_and(|source| source != row.source.as_str())
-                || !self.accepts_observation(row)
-            {
-                return false;
-            }
-            point = Some(observed_at);
-            source = Some(row.source.as_str());
-            if self.is_subject(row) {
-                subject += 1;
-            } else if !peers.insert(&row.identity) {
-                return false;
-            }
-        }
-        self.is_valid()
-            && subject == usize::from(self.membership == RequestMemoryMembership::Observed)
-            && peers.len() == self.peers.len()
+        self.point().is_some_and(|point| point.subject_index(rows).is_ok())
     }
 }

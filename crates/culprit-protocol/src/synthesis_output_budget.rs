@@ -2,6 +2,18 @@
 use culprit_model::{Result, error_detail::DeliveryProblem, plan::json_size};
 use serde::Serialize;
 
+/// Reserve future decimal growth on the actual wire shape, including zero and omitted counts.
+fn count_growth(count: u32) -> usize {
+    (u32::MAX.ilog10() - count.checked_ilog10().unwrap_or_default()) as usize
+}
+
+/// Appending later evaluations can widen both counters, even when their detail is omitted.
+pub fn evaluations_fit(inventory: &crate::derived_diagnosis::DerivedFindingEvaluations) -> bool {
+    use crate::derived_diagnosis::MAX_DERIVED_EVALUATION_BYTES;
+    let reserved = count_growth(inventory.assessment_count) + count_growth(inventory.omitted_assessments);
+    json_size(inventory, MAX_DERIVED_EVALUATION_BYTES - reserved).is_ok()
+}
+
 pub struct OutputBudget {
     capacity: usize,
     row_limit: usize,
@@ -14,7 +26,7 @@ impl OutputBudget {
     /// Reserve the original empty envelope and the maximum growth of the three decimal counters.
     pub fn for_replay(empty: &impl Serialize) -> Result<Self> {
         use crate::derived_diagnosis::{MAX_DERIVED_RECORD_BYTES, MAX_DERIVED_ROWS};
-        let count_growth = 3 * (u32::MAX.to_string().len() - 1);
+        let count_growth = 3 * count_growth(0);
         Self::new(empty, crate::MAX_DERIVED_OUTPUT_BYTES, MAX_DERIVED_ROWS, MAX_DERIVED_RECORD_BYTES, count_growth)
     }
 
@@ -64,6 +76,13 @@ fn capacity() -> culprit_model::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decimal_reservation_exactly_covers_future_wire_counts() {
+        for count in [0, 1, 9, 10, 99, 100, 4_000_000_000, u32::MAX] {
+            assert_eq!(count_growth(count) + count.to_string().len(), u32::MAX.to_string().len());
+        }
+    }
 
     #[test]
     fn refusing_a_row_leaves_capacity_for_small_rows() {

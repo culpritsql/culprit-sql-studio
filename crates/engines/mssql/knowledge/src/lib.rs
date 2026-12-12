@@ -34,6 +34,7 @@ pub mod operations;
 pub mod page_wait_blocking;
 pub mod plan_cache;
 pub mod plan_capture;
+pub mod plan_labels;
 pub mod platform;
 pub mod probe;
 pub mod publication_references;

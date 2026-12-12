@@ -145,9 +145,27 @@ pub trait ReplaySource {
     fn replay_origin(&self) -> Option<ReplayOrigin<'_>>;
 }
 
-use crate::derived_diagnosis::{DerivedChangeEvaluation, DerivedDiagnosisDescription, DerivedFindingEvaluations};
+use crate::derived_diagnosis::{DerivedChangeEvaluation, DerivedDiagnosisDescription, DerivedFindingScope};
 use crate::synthesis_output_budget::OutputBudget;
-use culprit_model::derived_diagnosis::DerivedContextIssue;
+use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, DerivedContextIssue};
+use culprit_model::{CheckAssessment, finding::LockedCheck};
+
+/// One assessed population, including the unavailability facts behind its locked checks.
+/// The scope and catalog indexes refer to the caller's authenticated original order.
+pub struct AssessedChecks<'a> {
+    pub owner: Engine,
+    pub input: u16,
+    pub scope: DerivedFindingScope,
+    pub assessments: &'a [CheckAssessment],
+    pub locked: &'a [LockedCheck],
+    pub limitations: Vec<CollectedAnalysisLimit>,
+    pub catalog_inputs: &'a [u16],
+}
+
+/// Record borrowed check results while their native report is still available.
+pub trait EvaluationSink {
+    fn record(&mut self, checks: AssessedChecks<'_>) -> Result<()>;
+}
 
 /// Only the native projection knows the concrete incident, finding and change unions.
 /// An evaluated empty family must stay distinct from a family that could not be evaluated.
@@ -156,7 +174,6 @@ pub struct ProjectedEvidence {
     pub incidents: Option<usize>,
     pub findings: Option<usize>,
     pub changes: usize,
-    pub evaluations: DerivedFindingEvaluations,
 }
 
 /// The native owner prepares the interpretations and lends a concrete reply to the portable replay service.
@@ -166,7 +183,12 @@ pub trait SynthesisProjection {
     fn context_issues(&self) -> Vec<DerivedContextIssue>;
     fn change_evaluations(&self) -> Result<Vec<DerivedChangeEvaluation>>;
     fn empty(description: DerivedDiagnosisDescription) -> Self::Reply;
-    fn project(self, output: &mut Self::Reply, budget: &mut OutputBudget) -> Result<ProjectedEvidence>;
+    fn project(
+        self,
+        output: &mut Self::Reply,
+        budget: &mut OutputBudget,
+        evaluations: &mut dyn EvaluationSink,
+    ) -> Result<ProjectedEvidence>;
     fn description(output: &mut Self::Reply) -> &mut DerivedDiagnosisDescription;
     fn validate(output: &Self::Reply) -> Result<()>;
 }

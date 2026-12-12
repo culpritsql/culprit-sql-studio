@@ -96,7 +96,7 @@ test("failed acquisition, raw-only data and stale derived-only data cannot becom
   expect(gap).toContain("Native source permission denied.");
   expect(gap).not.toContain(t("ui.health.empty"));
   const rawOnly = healthReportFixture({ snapshot: { observations: [observationFixture({ kind: "engine", data: { engine: "mssql", fact: { kind: "cached-runtime", data: fixture.read } } })] } });
-  for (const report of [health(rawOnly), health({ sections: [nativeSection({ kind: "completed-spills", body: fixture.report })] })]) {
+  for (const report of [health(rawOnly), health({ sections: [nativeSection({ kind: "completed_spills", body: fixture.report })] })]) {
     const html = renderHealth(report);
     expect(html).toContain(t("view.completed_spills.invalid"));
     expect(html).not.toContain(EXACT_SPILL_COUNT);

@@ -22,6 +22,21 @@ pub(crate) use compilation::apply as apply_compilation_baseline;
 mod display;
 pub use display::{DisplayReport, display};
 
+/// Check the actual client wire, including tag selection and the absence of stale flat fields.
+#[cfg(any(test, feature = "test-support"))]
+pub fn displayed_detail<'a>(wire: &'a serde_json::Value, family: &str, id: &str) -> Option<&'a serde_json::Value> {
+    assert!(wire.get(id).is_none(), "unexpected legacy {id} field");
+    let sections = wire["sections"].as_array().expect("typed report section list");
+    let mut matching =
+        sections.iter().filter(|section| section["header"]["id"] == id || section["detail"]["kind"] == id);
+    let section = matching.next()?;
+    assert!(matching.next().is_none(), "duplicate {id} section");
+    assert_eq!(section["kind"], family);
+    assert_eq!(section["header"]["id"], id);
+    assert_eq!(section["detail"]["kind"], id);
+    Some(section["detail"].get("body").expect("tagged section body"))
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 pub struct ReportSummary {
     /// The format of the report it points to ([`culprit_core::SNAPSHOT_FORMAT`]). A summary without it, or with
@@ -1674,7 +1689,10 @@ mod tests {
         assert!(explanation.entries.is_empty());
         assert_eq!(explanation.sources[0].state, culprit_core::SourceState::Unavailable);
         let client = serde_json::to_value(display(&report)).unwrap();
-        assert_eq!(client["replication"], serde_json::to_value(explanation).unwrap());
+        assert_eq!(
+            *crate::reports::displayed_detail(&client, "shared", "replication").unwrap(),
+            serde_json::to_value(explanation).unwrap()
+        );
         assert!(client.get("evidence").is_none());
     }
 

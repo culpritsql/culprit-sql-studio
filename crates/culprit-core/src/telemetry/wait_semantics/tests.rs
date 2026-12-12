@@ -2,6 +2,7 @@ use super::{
     LogRateGovernanceReason, NativeWaitMeaning, QueryWaitSemantics, WaitCaptureCoverage, WaitCaptureState, WaitClass,
     WaitDisposition, WaitMechanism,
 };
+use crate::telemetry::WaitCounterBinding;
 use crate::telemetry::{QueryHistoryDescription, WaitCounterObservation};
 use culprit_model::TelemetryInterval;
 use std::collections::{BTreeMap, BTreeSet};

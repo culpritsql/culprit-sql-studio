@@ -1396,8 +1396,9 @@ mod tests {
             culprit_core::SourceState::Unavailable,
         ] {
             let mut data = compilation_report_data(0);
-            let original = data.sections.query_compilation_mut().unwrap();
+            let mut original = data.sections.query_compilation().unwrap().clone();
             original.source_state = Some(state);
+            data.set_query_compilation(Some(original));
             let response = render_granted_fixture_report(&data).unwrap();
             let compilation = &response["query_compilation"];
             assert_eq!(compilation["source_state"], serde_json::to_value(state).unwrap());

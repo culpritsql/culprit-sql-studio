@@ -41,8 +41,8 @@ async function inject(page: Page, evidence: PageWaitSnapshot | null, view: PageW
     report.snapshot.resources = [];
     report.snapshot.observations = evidence ? [{ source: evidence.source, scope: "database", body: { kind: "engine", data: { engine: "mssql", fact: { kind: "page-waits", data: evidence } } } }] : [];
     report.snapshot.sources = [source];
-    removeDetail(report, "memory-failures", "native-failures", "request-memory", "session-memory", "page-waits");
-    if (view) setNative(report, { kind: "page-waits", body: view });
+    removeDetail(report, "memory_failures", "native_failures", "request_memory", "session_memory", "page_waits");
+    if (view) setNative(report, { kind: "page_waits", body: view });
     setState({ report: { ...state.report, report } });
   }, { path: "/e2e/report-store.ts", evidence, view, source });
 }

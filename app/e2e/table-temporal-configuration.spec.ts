@@ -37,8 +37,8 @@ async function setConfiguration(page: Page, configuration: MssqlTableTemporalCon
       ["view.table_temporal.field.retention_unit", String(configuration?.history_retention_period_unit)],
       ["view.table_temporal.field.retention_unit_desc", configuration?.history_retention_period_unit_desc ?? ""],
     ] as const;
-    removeDetail(report, "table-temporal");
-    if (configuration) setNative(report, { kind: "table-temporal", body: {
+    removeDetail(report, "table_temporal");
+    if (configuration) setNative(report, { kind: "table_temporal", body: {
       title: words["view.table_temporal.title"], summary: "One captured table configuration",
       source_state: report.snapshot.sources?.find((source) => source.source === "tables")?.state ?? null,
       source_reason: null, observed_from: null, observed_until: null, native_rows: null,

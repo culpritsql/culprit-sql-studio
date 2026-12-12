@@ -10,7 +10,7 @@ async function inject(page: Page, withheld = false) {
     const current = getState().report;
     if (current.status !== "ready") throw new Error("The owned demo report must be ready");
     const report = structuredClone(current.report);
-    setNative(report, { kind: "table-memory", body: Array.from({ length: withheld ? 1 : 13 }, (_, index) => {
+    setNative(report, { kind: "table_memory", body: Array.from({ length: withheld ? 1 : 13 }, (_, index) => {
       const original = tableMemoryReport(index);
       return withheld ? {
         ...original, original: null, native_rows: null, observed_rows: 0, read_complete: false,

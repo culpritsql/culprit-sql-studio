@@ -935,19 +935,15 @@ async fn crash_child() {
     std::process::exit(73);
 }
 #[tokio::test]
-#[allow(clippy::disallowed_types, reason = "test fixture spawns a child process")]
 async fn process_death_at_each_commit_boundary_recovers_without_a_source_read() {
     for phase in ["reserved", "active", "sealed", "transaction", "committed"] {
         let temp = tempfile::TempDir::new().unwrap();
         let (path, outbox) = box_at(&temp);
         drop(outbox);
-        let child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "outbox::tests::crash_child", "--nocapture"])
-            .env("CULPRIT_OUTBOX_CRASH_PHASE", phase)
-            .env("CULPRIT_OUTBOX_CRASH_PATH", &path)
-            .output()
-            .unwrap();
-        assert_eq!(child.status.code(), Some(73), "{}", String::from_utf8_lossy(&child.stderr));
+        crate::collector::run_crash_case(module_path!(), "crash_child", |child| {
+            child.env("CULPRIT_OUTBOX_CRASH_PHASE", phase).env("CULPRIT_OUTBOX_CRASH_PATH", &path);
+        })
+        .await;
         let mut outbox = Outbox::open(crate::collector::capture::test_capture_admission(), &path).unwrap();
         let report = outbox.recover().await.unwrap();
         let status = outbox.status(20, None).await.unwrap();

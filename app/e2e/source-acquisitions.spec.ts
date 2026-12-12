@@ -9,7 +9,7 @@ async function inject(page: Page, withheld = false) {
     const current = getState().report;
     if (current.status !== "ready") throw new Error("The demo report must be ready");
     const report = structuredClone(current.report);
-    setShared(report, { kind: "source-acquisitions", body: withheld ? [{ kind: "unavailable", reason: words["view.source_overhead.sharing_withheld"] }]
+    setShared(report, { kind: "source_acquisitions", body: withheld ? [{ kind: "unavailable", reason: words["view.source_overhead.sharing_withheld"] }]
       : Array.from({ length: 13 }, (_, index) => historicalAcquisition(index)) });
     setState({ report: { ...current, report } });
   }, { storePath: "/e2e/report-store.ts", fixturePath: "/src/test/source-acquisitions.ts", withheld, words: english });

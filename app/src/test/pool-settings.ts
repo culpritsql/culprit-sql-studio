@@ -22,7 +22,7 @@ export function poolSettingsReport(): PoolSettingsReport {
 }
 export function poolSettingsHealthReport(pool = poolSettingsReport()) {
   const report = tableMemoryHealthReport([]);
-  report.sections.push(nativeSection({ kind: "pool-settings", body: pool }));
+  report.sections.push(nativeSection({ kind: "pool_settings", body: pool }));
   return report;
 }
 

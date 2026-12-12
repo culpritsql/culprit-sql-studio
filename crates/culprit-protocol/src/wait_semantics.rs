@@ -9,7 +9,45 @@ pub const MAX_NATIVE_WAIT_CATEGORIES: usize = 256;
 pub const MAX_NATIVE_WAIT_CATEGORY_BYTES: usize = 128;
 pub const MAX_NATIVE_WAIT_NAME_BYTES: usize = 256;
 
-use culprit_model::waits::WaitClass;
+use culprit_model::waits::{WaitClass, WaitMechanism};
+
+/// A native nonzero counter row. Absence does not establish an observed zero or an unchanged reset epoch.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct WaitCounterObservation {
+    pub mechanism: Option<WaitMechanism>,
+    pub source: String,
+    pub wait_type: String,
+    pub scope: culprit_model::MeasurementScope,
+    pub reset: culprit_model::ResetMarker,
+    pub waiting_tasks_count: String,
+    pub wait_time_ms: String,
+    pub signal_wait_time_ms: String,
+    pub max_wait_time_ms: String,
+}
+impl WaitCounterObservation {
+    /// Resource waiting is the checked difference of this original row's millisecond totals. A contradictory
+    /// native point remains inspectable; neither input is clamped or replaced with a synthetic zero.
+    pub fn resource_wait_time_ms(&self) -> Option<String> {
+        if !self.is_valid() {
+            return None;
+        }
+        self.wait_time_ms
+            .parse::<u64>()
+            .ok()?
+            .checked_sub(self.signal_wait_time_ms.parse::<u64>().ok()?)
+            .map(|value| value.to_string())
+    }
+
+    pub fn is_valid(&self) -> bool {
+        valid_key(&self.source)
+            && valid_key(&self.wait_type)
+            && [&self.waiting_tasks_count, &self.wait_time_ms, &self.signal_wait_time_ms, &self.max_wait_time_ms]
+                .into_iter()
+                .all(|value| culprit_model::Counter::from_native_decimal(value).is_some())
+            && culprit_model::time::valid_reset(&self.reset)
+    }
+}
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]

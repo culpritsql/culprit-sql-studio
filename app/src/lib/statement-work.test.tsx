@@ -84,7 +84,7 @@ function health(report: Report): string {
 function healthReport(evidence = statementEvidence()): Report {
   return healthReportFixture({ snapshot: { id: "counter-snapshot", server: { engine: "mysql" }, sources: [],
     observations: [observationFixture({ kind: "statement-work", data: evidence }, evidence.source)] },
-    sections: [sharedSection({ kind: "statement-work", body: statementReport() })],
+    sections: [sharedSection({ kind: "statement_work", body: statementReport() })],
   });
 }
 
@@ -107,7 +107,7 @@ test("Health never hides retained native counters when their explanation was wit
       evidence.coverage.error_code = "permission_denied";
     }
     const report = healthReport(evidence);
-    removeDetail(report, "statement-work");
+    removeDetail(report, "statement_work");
     const html = health(report);
     expect(html).toContain(t("view.statement_work.title"));
     expect(html).toContain(t("view.statement_work.invalid"));
@@ -125,7 +125,7 @@ test("Health preserves an unavailable native report without fabricating healthy 
   const unavailable = statementReport([]);
   unavailable.source_state = "unavailable";
   unavailable.source_reason = "The native counters were not readable.";
-  report.sections = [sharedSection({ kind: "statement-work", body: unavailable })];
+  report.sections = [sharedSection({ kind: "statement_work", body: unavailable })];
   const html = health(report);
   expect(html).toContain("The native counters were not readable.");
   expect(html).not.toContain(t("ui.health.empty"));

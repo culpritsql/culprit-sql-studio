@@ -14,7 +14,7 @@ async function inject(page: Page, view: PageServerReadReport) {
     report.snapshot.pressure = null;
     report.snapshot.resources = [];
     report.snapshot.sources = [];
-    setNative(report, { kind: "page-server-reads", body: view });
+    setNative(report, { kind: "page_server_reads", body: view });
     setState({report:{...state.report,report}});
   }, {view,path:"/e2e/report-store.ts"});
 }

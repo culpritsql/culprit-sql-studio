@@ -9,7 +9,7 @@ async function setHistory(page: Page, withdrawn = false) {
     const current = getState().report;if (current.status !== "ready") throw new Error("A settled report is required");
     const report = structuredClone(current.report);
     setNative(report, { kind: "cdc", body: [cdcHistoryCase(withdrawn ? "withdrawn" : "cdc_exact")] });
-    setNative(report, { kind: "change-feed", body: withdrawn ? [] : [changeFeedHistoryCase("change_feed_many")] });
+    setNative(report, { kind: "change_feed", body: withdrawn ? [] : [changeFeedHistoryCase("change_feed_many")] });
     setState({ report: { ...current, report } });
   }, { storePath: "/e2e/report-store.ts", fixturePath: "/src/test/change-capture.ts", withdrawn });
 }

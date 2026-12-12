@@ -2,6 +2,7 @@
 
 pub mod checks_synthesis;
 pub mod collected_context;
+pub mod evaluation;
 pub mod operational_reports;
 pub mod report_parts;
 

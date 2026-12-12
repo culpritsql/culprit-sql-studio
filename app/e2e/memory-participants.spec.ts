@@ -66,8 +66,8 @@ async function inject(page: Page, evidence: SessionMemorySnapshot | null, view: 
       ? [{ source: evidence.source, scope: "server", body: { kind: "engine", data: { engine: "mysql", fact: { kind: "session-memory-snapshot", data: evidence } } } }]
       : [];
     report.snapshot.sources = [source];
-    removeDetail(report, "memory-failures", "native-failures", "request-memory", "session-memory");
-    if (view) setNative(report, { kind: "session-memory", body: view });
+    removeDetail(report, "memory_failures", "native_failures", "request_memory", "session_memory");
+    if (view) setNative(report, { kind: "session_memory", body: view });
     setState({ report: { ...state.report, report } });
   }, { path: "/e2e/report-store.ts", evidence, view, source });
 }
@@ -134,7 +134,7 @@ test("original grant output-wait details use the shared qualified request and wi
         uptime_hours: null, signals: [], grants: [], oldest_transaction: null, files: [], replicas: [], cpus: null, numa_nodes: null,
         request_memory: evidence,
       };
-      setNative(report, { kind: "request-memory", body: view });
+      setNative(report, { kind: "request_memory", body: view });
       report.snapshot.sources = [{ source: evidence.source, state: view.source_state ?? "partial", reason: null }];
       setState({ report: { ...state.report, report } });
     }, { path: "/e2e/report-store.ts", evidence, view: report });

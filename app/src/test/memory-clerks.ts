@@ -44,6 +44,6 @@ export function memoryClerkHealthReport(view: MemoryClerkReport | null = memoryC
     snapshot: { id: "memory-clerk-presentation", server: { engine: "mssql" }, resources: [], pressure: null,
       sources: [{ source: "memory clerks", state: view ? "partial" : "unavailable",
         reason: view ? null : { text: t("collected.memory_clerks.source.unavailable") } }] },
-    sections: view ? [nativeSection({ kind: "memory-clerks", body: view })] : [],
+    sections: view ? [nativeSection({ kind: "memory_clerks", body: view })] : [],
   });
 }

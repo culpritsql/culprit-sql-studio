@@ -417,3 +417,13 @@ pub(crate) fn statistics(session: &mut impl Session) -> Result<Option<Vec<Stat1R
         .collect::<Result<_>>()?;
     Ok(Some(rows))
 }
+
+pub const EDITOR_CATALOG: culprit_protocol::editor::EditorCatalogQueries =
+    culprit_protocol::editor::EditorCatalogQueries {
+        columns: EDITOR_COLUMNS,
+        databases: EDITOR_DATABASES,
+        supplemental: Some(culprit_protocol::editor::SupplementalCatalogQueries {
+            list_tables: EDITOR_VIRTUAL_TABLES,
+            columns_for: editor_virtual_columns,
+        }),
+    };

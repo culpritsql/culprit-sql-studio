@@ -16,6 +16,7 @@ use std::collections::BTreeSet;
 use ts_rs::TS;
 
 pub mod capture;
+pub mod focus;
 pub mod output_retention;
 pub mod participants;
 pub mod report;
@@ -235,13 +236,20 @@ impl<Request: RequestObservation> ExecutionGrantObservation<Request> {
 
     /// Same-read candidates, never blockers or a complete resource population. Caller owns the read context.
     pub fn shares_admission_resource(&self, other: &Self, database: &str) -> bool {
+        self.request.as_ref().map(|request| request.key()) != other.request.as_ref().map(|request| request.key())
+            && self.is_admission_participant(database)
+            && other.is_admission_participant(database)
+            && self.same_resource_point(other)
+    }
+
+    fn same_resource_point(&self, other: &Self) -> bool {
         self.source == other.source
             && self.resource.is_some()
             && self.resource == other.resource
-            && self.request.as_ref().map(|request| request.key()) != other.request.as_ref().map(|request| request.key())
-            && self.is_admission_participant(database)
-            && other.is_admission_participant(database)
-            && canonical_time(&self.observed_at).ok() == canonical_time(&other.observed_at).ok()
+            && canonical_time(&self.observed_at)
+                .ok()
+                .zip(canonical_time(&other.observed_at).ok())
+                .is_some_and(|(first, later)| first == later)
     }
 
     /// Database captures retain unresolved native reservations without claiming them as database demand.

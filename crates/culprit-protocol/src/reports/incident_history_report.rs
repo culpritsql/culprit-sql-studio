@@ -1,8 +1,9 @@
 //! Read-only selected revision history. These display values never authorize source work or session actions.
 use crate::{
-    MeasurementScope, SourceState,
-    telemetry::{DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle},
+    DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle,
+    collector_fleet::DiagnosticAnalysisIssue,
 };
+use culprit_model::{MeasurementScope, SourceState};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -11,8 +12,8 @@ pub const MAX_INCIDENT_HISTORY_REVISIONS: usize = 256;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub enum IncidentHistoryProvenance {
     /// The original capture reader authenticated the selected revision bodies, not every referenced payload.
     AuthenticatedCapture,
@@ -20,9 +21,8 @@ pub enum IncidentHistoryProvenance {
     ImportedArtifact,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct IncidentHistoryEvidence {
     pub label: String,
     pub capture: DiagnosticCaptureRef,
@@ -31,9 +31,8 @@ pub struct IncidentHistoryEvidence {
     pub availability: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct IncidentHistoryEntry {
     pub controller_version: u32,
     pub revision_id: String,
@@ -63,15 +62,14 @@ pub struct IncidentHistoryEntry {
     /// The recorded attempt's recipe, without its private focus/approval or any executable authority.
     pub followup_recipe: Option<String>,
     pub followup_recipe_version: Option<u32>,
-    pub issue: Option<crate::telemetry::DiagnosticAnalysisIssue>,
+    pub issue: Option<DiagnosticAnalysisIssue>,
     pub reasons: Vec<String>,
     /// Historical guidance only; no executable session action or fresh-source authority is carried here.
     pub next_step: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct IncidentHistoryReport {
     pub provenance: IncidentHistoryProvenance,
     /// Complete reading of the selected input says nothing about unselected revisions/controller state.

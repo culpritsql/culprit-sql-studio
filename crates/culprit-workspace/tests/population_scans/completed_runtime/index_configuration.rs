@@ -58,7 +58,12 @@ async fn original_catalog_configuration_survives_scan_shutdown_and_saved_reanaly
         let replay = workspace.report_at("shop", &id).unwrap();
         assert_eq!(serde_json::to_value(&replay.sections.index_configuration().unwrap()).unwrap(), expected);
         assert_eq!(
-            serde_json::to_value(culprit_workspace::reports::display(&replay)).unwrap()["index_configuration"],
+            *culprit_workspace::reports::displayed_detail(
+                &serde_json::to_value(culprit_workspace::reports::display(&replay)).unwrap(),
+                "native",
+                "index_configuration"
+            )
+            .unwrap(),
             expected
         );
         assert_eq!(state.factories.load(Ordering::SeqCst), 1);

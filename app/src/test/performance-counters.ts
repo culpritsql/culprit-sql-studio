@@ -37,7 +37,7 @@ export function performanceCounterHealthReport(view: PerformanceCounterReport | 
   return healthReportFixture({
     snapshot: { id: "counter-presentation", server: { engine: "mssql" }, resources: [], pressure: null,
       sources: [{ source: "performance counters", state: view ? "partial" : "unavailable", reason: null }] },
-    sections: view ? [nativeSection({ kind: "performance-counters", body: [view] })] : [],
+    sections: view ? [nativeSection({ kind: "performance_counters", body: [view] })] : [],
   });
 }
 

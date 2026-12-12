@@ -88,6 +88,16 @@ pub fn object_identity(row: &NativeRow, object: &str, clock: &str) -> Result<Mss
     })
 }
 
+pub const EDITOR_CATALOG: culprit_protocol::editor::EditorCatalogQueries =
+    culprit_protocol::editor::EditorCatalogQueries {
+        columns: "/* culprit */ SELECT c.TABLE_SCHEMA, c.TABLE_NAME, t.TABLE_TYPE, c.COLUMN_NAME, c.DATA_TYPE
+               FROM INFORMATION_SCHEMA.COLUMNS c
+               JOIN INFORMATION_SCHEMA.TABLES t ON t.TABLE_SCHEMA = c.TABLE_SCHEMA AND t.TABLE_NAME = c.TABLE_NAME
+              ORDER BY c.TABLE_SCHEMA, c.TABLE_NAME, c.ORDINAL_POSITION",
+        databases: "/* culprit */ SELECT name FROM sys.databases WHERE state = 0 ORDER BY name",
+        supplemental: None,
+    };
+
 #[cfg(test)]
 mod tests {
     use super::*;

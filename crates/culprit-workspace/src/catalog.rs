@@ -1,7 +1,8 @@
 //! The live catalog for editor completion: databases, tables and views with their columns, read using the provider's
 //! catalog queries through the read-only run path. Cheap, and it works on connections that were never scanned.
 
-use culprit_core::{Provider, Result, ResultSet, engines::EditorCatalogQueries};
+use culprit_core::{Provider, Result, ResultSet};
+use culprit_protocol::editor::EditorCatalogQueries;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 

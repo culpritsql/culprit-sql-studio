@@ -5,6 +5,7 @@ use super::{
     SourceOutcome, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, TuningObservation,
     WaitCounterObservation, invalid,
 };
+use crate::telemetry::WaitCounterBinding;
 use culprit_model::locate_error;
 
 pub(super) struct CapturedState<'a> {

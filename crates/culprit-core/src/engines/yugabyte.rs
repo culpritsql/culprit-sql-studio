@@ -1,7 +1,7 @@
 //! YugabyteDB: PostgreSQL's SQL grammar over DocDB's distributed LSM storage.
 use super::{
-    EditorCatalogQueries, ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence, NativeEngineSpec,
-    OperationalDashboard, SettingChange, key, t,
+    ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence, NativeEngineSpec, OperationalDashboard,
+    SettingChange, key, t,
 };
 use crate::retained_synthesis::collected_evidence::catalogs;
 
@@ -35,7 +35,7 @@ pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnaly
         plan: &culprit_check_kit::engine_policy::PlanAnalysisPolicy::DEFAULT,
         brief_rules: &portable::BRIEF_RULES,
         non_config_settings: &["datfrozenxid_age", "pg_stat_statements.dealloc"],
-        short_plan_rule_labels: super::postgres::SHORT_PLAN_RULE_LABELS,
+        short_plan_rule_labels: culprit_yugabyte_knowledge::family::plan_labels::SHORT_PLAN_RULE_LABELS,
         connection_detail_signals: &[crate::signal_id::SESSION_LENGTH, crate::signal_id::SESSIONS_ABANDONED],
     };
 
@@ -117,8 +117,8 @@ impl NativeEngineSpec for Yugabyte {
         }
     }
 
-    fn editor_catalog_queries(&self) -> Option<EditorCatalogQueries> {
-        Some(super::postgres::EDITOR_CATALOG)
+    fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
+        Some(culprit_yugabyte_knowledge::family::catalog::EDITOR_CATALOG)
     }
 
     fn operational_dashboard(&self) -> OperationalDashboard {

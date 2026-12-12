@@ -11,7 +11,7 @@ async function openResourceEvidence(page: Page, name: "exact" | "cpu_exact" | "s
     const state = getState();
     if (state.report.status !== "ready") throw new Error("A settled report is required");
     const report = structuredClone(state.report.report);
-    setNative(report, { kind: "instance-resources", body: instanceResourceCase(name).report });
+    setNative(report, { kind: "instance_resources", body: instanceResourceCase(name).report });
     setState({ report: { ...state.report, report } });
   }, { storePath: "/e2e/report-store.ts", fixturePath: "/src/test/instance-resources.ts", name });
   await page.locator('[data-tile="health"]').click();

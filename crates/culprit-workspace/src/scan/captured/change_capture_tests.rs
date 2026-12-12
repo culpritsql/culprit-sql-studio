@@ -87,11 +87,14 @@ async fn independent_original_families_replay_idempotently_after_current_databas
     assert_eq!(feed_report.source_state, SourceState::Partial);
     assert_eq!(feed_report.sources[2].records, 2);
     let displayed = serde_json::to_value(crate::reports::display(&report)).unwrap();
-    assert!(displayed.get("cdc").is_none() && displayed.get("change_feed").is_none());
+    assert!(displayed.get("change_capture").is_none());
     assert!(displayed["snapshot"].get("operations").is_none());
-    assert_eq!(displayed["change_capture"]["cdc"], serde_json::to_value(&report.sections.cdc()).unwrap());
     assert_eq!(
-        displayed["change_capture"]["change_feed"],
+        *crate::reports::displayed_detail(&displayed, "native", "cdc").unwrap(),
+        serde_json::to_value(&report.sections.cdc()).unwrap()
+    );
+    assert_eq!(
+        *crate::reports::displayed_detail(&displayed, "native", "change_feed").unwrap(),
         serde_json::to_value(&report.sections.change_feed()).unwrap()
     );
     assert_eq!(

@@ -19,7 +19,7 @@ test("component-only and failed-source-only evidence cannot fall through to heal
   const report = hyperscaleLogHealthReport();
   const render = () => renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="SQL Server" />);
   expect(render()).toContain("9007199254740993"); expect(render()).not.toContain(t("ui.health.empty"));
-  removeDetail(report, "hyperscale-log-components");
+  removeDetail(report, "hyperscale_log_components");
   report.snapshot.sources = [{ source: "hyperscale-log-components", state: "unavailable", reason: null }];
   expect(render()).toContain(t("view.hyperscale_log_components.title")); expect(render()).not.toContain("9007199254740993");
   report.snapshot.sources[0]!.state = "collected";

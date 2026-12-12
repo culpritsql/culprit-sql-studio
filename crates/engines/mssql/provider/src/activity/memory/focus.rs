@@ -27,38 +27,7 @@ impl<R: NativeRead> ActivityReader<R> {
     }
 }
 fn select(frame: &mut MemoryFrame, origin: RequestOrigin<'_>) -> Result<GrantParticipants> {
-    let actor = origin.actor;
-    let numeric_key = format!("{}:{}", actor.session.id, actor.request.as_ref().ok_or_else(invalid_data)?.id);
-    let unverified = frame.grants.iter().any(|row| {
-        row.identity.id == numeric_key
-            && row.request.as_ref().is_none_or(|request| {
-                &request.key != actor || request.statement_identity.as_ref() != Some(origin.statement_identity)
-            })
-    });
-    let database = origin.target.database().ok_or_else(invalid_data)?;
-    let mut subjects = frame.grants.iter().filter(|row| {
-        row.identity.id == numeric_key
-            && row.request.as_ref().is_some_and(|request| {
-                &request.key == actor && request.statement_identity.as_ref() == Some(origin.statement_identity)
-            })
-            && row.is_admission_participant(&database.database)
-    });
-    let subject = subjects.next().cloned();
-    if subjects.next().is_some() {
-        return Err(invalid_data());
-    }
-    let mut peers = Vec::new();
-    frame.grants.retain(|row| {
-        let Some(subject) = &subject else { return false };
-        if row.identity == subject.identity {
-            return true;
-        }
-        if subject.shares_admission_resource(row, &database.database) {
-            peers.push(row.identity.clone());
-            return true;
-        }
-        false
-    });
+    let selected = GrantParticipants::retain_native(origin, &mut frame.grants).ok_or_else(invalid_data)?;
     let participants = frame
         .grants
         .iter()
@@ -66,11 +35,7 @@ fn select(frame: &mut MemoryFrame, origin: RequestOrigin<'_>) -> Result<GrantPar
         .map(|request| (&request.key, &request.statement_identity))
         .collect::<BTreeSet<_>>();
     frame.activity.records.retain(|row| participants.contains(&(&row.facts.key, &row.facts.statement_identity)));
-    Ok(match subject {
-        Some(grant) => GrantParticipants::Observed { subject: grant.identity, resource: grant.resource, peers },
-        None if unverified => GrantParticipants::Unverified,
-        None => GrantParticipants::NotObserved,
-    })
+    Ok(selected)
 }
 
 #[cfg(test)]

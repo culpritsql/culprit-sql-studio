@@ -169,7 +169,7 @@ macro_rules! detail_accessor {
 macro_rules! details {
     ($family:ident, $detail:ident { $( $name:ident => $kind:ident($container:ident<$body:ty>), )+ }) => {
         #[derive(Clone, Debug, Serialize, Deserialize, TS, crate::EngineOwners)]
-        #[serde(tag = "kind", content = "body", rename_all = "kebab-case", deny_unknown_fields)]
+        #[serde(tag = "kind", content = "body", rename_all = "snake_case", deny_unknown_fields)]
         #[ts(export)]
         pub enum $detail {
             $( $kind($container<$body>), )+

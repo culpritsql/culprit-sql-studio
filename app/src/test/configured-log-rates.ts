@@ -23,6 +23,6 @@ export function configuredLogRateReport(): ConfiguredLogRateReport {
 export function configuredLogRateHealthReport(view: ConfiguredLogRateReport | null = configuredLogRateReport()): Report {
   return healthReportFixture({
     snapshot: { id: "configured-limit-presentation", server: { engine: "mssql" }, sources: view ? [] : [{ source: "configured-log-rates", state: "unavailable", reason: { text: t("view.configured_log_rates.unavailable") } }], resources: [], pressure: null },
-    sections: view ? [sharedSection({ kind: "configured-log-rates", body: view })] : [],
+    sections: view ? [sharedSection({ kind: "configured_log_rates", body: view })] : [],
   });
 }

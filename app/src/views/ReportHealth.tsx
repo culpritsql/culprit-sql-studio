@@ -14,7 +14,7 @@ export function HealthTab(props: HealthTabProps) {
   const extras = owner === undefined ? undefined : engineViews(owner);
   const Lead = healthLeadPanelFor(engine ?? owner);
   const failures = extractNativeFailures(snapshot);
-  const nativeReport = sectionBody(report, "shared", "native-failures");
+  const nativeReport = sectionBody(report, "shared", "native_failures");
   const cleanupReads = extractNativeCleanupReads(snapshot);
   return <HealthFrame {...props} presentation={{
     lead: Lead && <Lead key={snapshot.id} snapshot={snapshot} />,

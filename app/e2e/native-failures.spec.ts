@@ -60,8 +60,8 @@ async function inject(page: Page, evidence: MysqlErrorLogSnapshot | null, view: 
       ...(evidence ? [{ source: evidence.source, scope: "database" as const, body: { kind: "engine" as const, data: { engine: "mysql" as const, fact: { kind: "error-log" as const, data: evidence } } } }] : []),
     ];
     report.snapshot.sources = [source];
-    removeDetail(report, "memory-failures", "native-failures");
-    if (view) setShared(report, { kind: "native-failures", body: view });
+    removeDetail(report, "memory_failures", "native_failures");
+    if (view) setShared(report, { kind: "native_failures", body: view });
     setState({ report: { ...state.report, report } });
   }, { path: "/e2e/report-store.ts", evidence, view, source, requested });
 }

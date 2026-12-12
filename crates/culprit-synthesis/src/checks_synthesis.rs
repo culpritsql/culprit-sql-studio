@@ -65,14 +65,15 @@ where
 fn publish<P: SynthesisProjection>(mut description: DerivedDiagnosisDescription, projection: P) -> Result<P::Reply> {
     let mut output = P::empty(description.clone());
     let mut budget = OutputBudget::for_replay(&output)?;
-    let projected = projection.project(&mut output, &mut budget)?;
+    let mut evaluations = crate::evaluation::Evaluations::default();
+    let projected = projection.project(&mut output, &mut budget, &mut evaluations)?;
     if projected.incidents.is_some() {
         description.output_coverage.incidents = DerivedOutputCoverage::Evaluated;
     }
     if projected.findings.is_some() {
         description.output_coverage.findings = DerivedOutputCoverage::Evaluated;
     }
-    description.finding_evaluations = projected.evaluations;
+    description.finding_evaluations = evaluations.finish();
     let count = |n: usize| u32::try_from(n).map_err(|_| DeliveryProblem::Capacity.error());
     description.counts = DerivedDiagnosisCounts {
         incidents: count(projected.incidents.unwrap_or_default())?,

@@ -28,6 +28,6 @@ export function selectedIndexConfiguration() {
     parent_kind: "table", parent_object: structuredClone(entry.parent_object), parent_schema: entry.parent_schema, parent_name: entry.parent_name, index_id: entry.index_id, name: entry.index_name, type_code: entry.type_code,
     parent_modified_without_offset: entry.parent_modified_without_offset,
   } } });
-  const report = healthReportFixture({ sections: [nativeSection({ kind: "index-configuration", body: [view] })], snapshot: { id: "native-owner", server: { engine: "mssql" }, sources: [{ source: "indexes", state: "partial" }] } });
+  const report = healthReportFixture({ sections: [nativeSection({ kind: "index_configuration", body: [view] })], snapshot: { id: "native-owner", server: { engine: "mssql" }, sources: [{ source: "indexes", state: "partial" }] } });
   return { report, index };
 }

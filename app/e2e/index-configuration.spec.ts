@@ -10,7 +10,7 @@ async function setConfiguration(page: Page, mode: "health" | "schema") {
     if (current.status !== "ready") throw new Error("A settled report is required");
     const report = structuredClone(current.report);
     const { report: fixture, index: selected } = selectedIndexConfiguration();
-    const view = sectionBody(fixture, "native", "index-configuration")![0]!;
+    const view = sectionBody(fixture, "native", "index_configuration")![0]!;
     const entry = view.entries[0]!;
     const index = report.snapshot.indexes[0]!;
     const native = selected.mssql!.configuration!;
@@ -25,7 +25,7 @@ async function setConfiguration(page: Page, mode: "health" | "schema") {
       }));
       view.observed_rows = view.presented_rows = view.entries.length;
     }
-    setNative(report, { kind: "index-configuration", body: [view] });
+    setNative(report, { kind: "index_configuration", body: [view] });
     report.snapshot.sources = [
       ...(report.snapshot.sources ?? []).filter((source) => source.source !== "indexes"),
       { source: "indexes", state: "partial", reason: null },

@@ -465,18 +465,29 @@ pub fn mask_section_cell(key: &str, cell: &mut SectionCell, policy: SqlDisclosur
     }
 }
 
+fn project_section_source(
+    source: &mut culprit_model::SourceId,
+    owner: &culprit_model::EngineId,
+    masker: &IdentityMasker<'_>,
+) {
+    if !culprit_core::redact::public_source_name(owner, source.as_str()) {
+        *source = culprit_model::SourceId::try_from(masker.mask(SensitiveKind::SourceName, source.as_str()))
+            .expect("source tokens are bounded, nonempty identifiers");
+    }
+}
+
 pub(super) fn project_section_header(header: &mut SectionHeader, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
     let SectionHeader {
         id: _,
         title,
         provenance,
         status: _,
-        sources: _,
+        sources,
         observed_rows: _,
         unavailable_reasons,
         limitations,
     } = header;
-    let SectionProvenance { engine: _, scan_id, database, taken_at: _ } = provenance;
+    let SectionProvenance { engine, scan_id, database, taken_at: _ } = provenance;
     *database = None;
     if policy.allows_original() {
         return;
@@ -485,7 +496,11 @@ pub(super) fn project_section_header(header: &mut SectionHeader, policy: SqlDisc
         masker.mask_scan_id(id);
     }
     mask_localized_text(title, policy, masker);
-    for SectionReason { source: _, message } in unavailable_reasons {
+    for culprit_model::SectionSource { source, state: _ } in sources {
+        project_section_source(source, engine, masker);
+    }
+    for SectionReason { source, message } in unavailable_reasons {
+        project_section_source(source, engine, masker);
         mask_localized_text(message, policy, masker);
     }
     for limitation in limitations {
@@ -520,6 +535,9 @@ pub fn project_generic_section(section: &mut GenericSection, policy: SqlDisclosu
     project_section_header(header, policy, masker);
     if policy.allows_original() {
         return;
+    }
+    if !culprit_core::redact::public_source_name(&header.provenance.engine, &header.id) {
+        header.id = masker.mask(SensitiveKind::SourceName, &header.id);
     }
     let SectionBody { summary, values, entries, tables, prose } = body;
     if let Some(summary) = summary {
@@ -557,7 +575,8 @@ pub fn project_jobs_section(
     if policy.allows_original() {
         return;
     }
-    for JobEntryRow { source: _, job_id, observation_key, state: _, occurred_at: _, entry, metrics } in rows {
+    for JobEntryRow { source, job_id, observation_key, state: _, occurred_at: _, entry, metrics } in rows {
+        project_section_source(source, &header.provenance.engine, masker);
         if let Some(id) = job_id {
             *id = masker.mask(SensitiveKind::NativeIdentity, id);
         }
@@ -647,6 +666,42 @@ pub fn mask_source_outcome(
 mod tests {
     use super::*;
     use culprit_core::i18n::{Message, MessageValue};
+
+    #[test]
+    fn only_registered_sources_survive_in_section_headers_reasons_and_rows() {
+        let wire: culprit_core::Report = serde_json::from_slice(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/report-sections/mssql-agent-and-suspect-pages.report.json"
+        )))
+        .unwrap();
+        let roster = culprit_portable_roster::builtin_roster();
+        let policy = SqlDisclosure::redacted(roster.require(&wire.snapshot.server.engine).unwrap());
+        let masker = IdentityMasker::unstamped();
+        let mut jobs = wire.sections.jobs().unwrap().clone();
+        let registered = jobs.header.sources[0].source.clone();
+        let private = culprit_model::SourceId::from_static("section-source-private-735");
+        jobs.header.sources.push(culprit_model::SectionSource {
+            source: private.clone(),
+            state: Some(culprit_model::SourceState::Unavailable),
+        });
+        jobs.header
+            .unavailable_reasons
+            .push(SectionReason { source: private.clone(), message: LocalizedText::raw("private-section-error-217") });
+        jobs.rows[0].source = private.clone();
+        project_jobs_section(&mut jobs, policy, &masker);
+        assert_eq!(jobs.header.sources[0].source, registered);
+        assert_eq!(jobs.header.sources[1].source, jobs.rows[0].source);
+        assert_eq!(jobs.header.unavailable_reasons[0].source, jobs.rows[0].source);
+        assert_eq!(jobs.rows[0].source.as_str(), REDACTED_PLACEHOLDER);
+        let wire_text = serde_json::to_string(&jobs).unwrap();
+        assert!(!wire_text.contains(private.as_str()));
+        assert!(!wire_text.contains("private-section-error-217"));
+
+        let mut generic = wire.sections.generic().next().unwrap().clone();
+        generic.header.id = private.as_str().to_owned();
+        project_generic_section(&mut generic, policy, &masker);
+        assert_eq!(generic.header.id, REDACTED_PLACEHOLDER);
+    }
 
     fn redacted_pg() -> SqlDisclosure {
         let roster = culprit_portable_roster::builtin_roster();

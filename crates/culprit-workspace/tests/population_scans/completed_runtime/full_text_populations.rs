@@ -57,7 +57,12 @@ async fn completed_full_text_original_attaches_only_after_scan_shutdown_and_repl
         let replay = workspace.report_at("shop", &id).unwrap();
         assert_eq!(serde_json::to_value(&replay.sections.full_text_populations()).unwrap(), expected);
         assert_eq!(
-            serde_json::to_value(culprit_workspace::reports::display(&replay)).unwrap()["full_text_populations"],
+            *culprit_workspace::reports::displayed_detail(
+                &serde_json::to_value(culprit_workspace::reports::display(&replay)).unwrap(),
+                "native",
+                "full_text_populations"
+            )
+            .unwrap(),
             expected
         );
         assert_eq!(state.factories.load(Ordering::SeqCst), 1);

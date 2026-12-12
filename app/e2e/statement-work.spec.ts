@@ -15,8 +15,8 @@ async function inject(page: Page, evidence: StatementCounterSnapshot, view: Stat
     report.snapshot.pressure = null;
     report.snapshot.resources = [];
     report.snapshot.observations = [...(report.snapshot.observations ?? []).filter((o) => o.body.kind !== "statement-work"), { source: evidence.source, scope: "database", body: { kind: "statement-work", data: evidence } }];
-    removeDetail(report, "statement-work");
-    if (view) setShared(report, { kind: "statement-work", body: view });
+    removeDetail(report, "statement_work");
+    if (view) setShared(report, { kind: "statement_work", body: view });
     setState({ report: { ...state.report, report } });
   }, { path: "/e2e/report-store.ts", evidence, view });
 }

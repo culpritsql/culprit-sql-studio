@@ -117,14 +117,14 @@ test("a comparison history is separate from the jobs coverage section", () => {
   const history = jobsReport();
   const report = healthReportFixture({
     snapshot: { server: { engine: "postgres" }, sources: [], scan_request: { collect_native_failures: true } },
-    sections: [sharedSection({ kind: "job-history", body: history })],
+    sections: [sharedSection({ kind: "job_history", body: history })],
   });
   const render = () => renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="PostgreSQL" />);
-  expect(sectionBody(report, "shared", "job-history")).toBe(history);
+  expect(sectionBody(report, "shared", "job_history")).toBe(history);
   expect(render()).toContain(`aria-label="${t("view.native_failures.title")}"`);
   report.sections.push(jobsCoverage("postgres", t("view.jobs.title"), JOBS_SOURCE, "empty"));
   expect(render()).not.toContain(`aria-label="${t("view.native_failures.title")}"`);
-  expect(sectionBody(report, "shared", "job-history")).toBe(history);
+  expect(sectionBody(report, "shared", "job_history")).toBe(history);
 });
 
 test("Agent history reuses folded exact text, local-clock limits and source binding without a Timescale window", () => {

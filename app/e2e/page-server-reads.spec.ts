@@ -18,7 +18,7 @@ async function inject(page: Page, view: PageServerReadReport | null) {
     report.snapshot.pressure = null;
     report.snapshot.resources = [];
     report.snapshot.sources = fixture.snapshot.sources;
-    copyDetail(report, fixture, "page-server-reads");
+    copyDetail(report, fixture, "page_server_reads");
     setState({ report: { ...state.report, report } });
   }, { view, storePath: "/e2e/report-store.ts", fixturePath: "/src/test/page-server-reads.ts" });
 }
@@ -80,7 +80,7 @@ test("language reread replaces derived words and preserves the exact historical 
       }
       const { pageServerReadReport } = await import(fixturePath);
       const refreshed = { ...report, snapshot: { ...report.snapshot, pressure: null, resources: [] } };
-      setNative(refreshed, { kind: "page-server-reads", body: pageServerReadReport(1) });
+      setNative(refreshed, { kind: "page_server_reads", body: pageServerReadReport(1) });
       return refreshed;
     };
   }, { apiPath: "/src/lib/api.ts", storePath: "/e2e/report-store.ts", fixturePath: "/src/test/page-server-reads.ts" });

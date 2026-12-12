@@ -109,7 +109,7 @@ pub trait Provider: Send + Sync {
     }
 
     /// An embedded provider can select its own catalog dialect while retaining the bounded read lifecycle.
-    fn editor_catalog_queries(&self) -> Option<crate::engines::EditorCatalogQueries> {
+    fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
         crate::native_spec(self.engine()).editor_catalog_queries()
     }
 
