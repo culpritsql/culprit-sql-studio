@@ -2,11 +2,10 @@ use super::{
     ActivityBlockingFocusResult, ActivityCaptureHeader, ActivityFrameRow, ActivityObservation, ActivityPopulation,
     ActivityRequestFocus, ActivityScopeBasis, ActivitySnapshotDescription, ActivityWaitOwner,
     BlockingClosureDescription, BlockingClosureStatus, BlockingReport, BlockingRequestState, CaptureIdentity,
-    CaptureRevision, CollectionDescription, CollectionStop, DiagnosticEvidenceRef, EngineAccess,
-    FocusedRequestBinding, FocusedRequestMembership, MAX_BLOCKING_DEPTH, MAX_BLOCKING_LOOKUPS,
-    MAX_BLOCKING_PARTICIPANTS, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceObservation,
-    SourcePartition, SourceState, StateSourceCoverage, TransactionWaitOwner, digest, explain_in, explain_in_roster,
-    explain_with, t,
+    CaptureRevision, CollectionDescription, CollectionStop, DiagnosticEvidenceRef, EngineAccess, FocusedRequestBinding,
+    FocusedRequestMembership, MAX_BLOCKING_DEPTH, MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS, NativeIdentity,
+    SharedResourceIdentity, SharedResourceKind, SourceObservation, SourcePartition, SourceState, StateSourceCoverage,
+    TransactionWaitOwner, digest, explain_in, explain_in_roster, explain_with, t,
 };
 use crate::MaintenanceDirection;
 use crate::analysis::views::maintenance::tests as native;
@@ -141,7 +140,7 @@ fn native_relationships_feed_the_existing_graph_and_maintenance_participation_wi
         Some(culprit_model::StatementMaintenance::Maintenance { kind: culprit_model::MaintenanceKind::Vacuum })
     );
     let head_context = graph.chains[0].tree.context.as_ref().unwrap();
-    assert_eq!(head_context.sql.as_deref(), Some("…"));
+    assert_eq!(head_context.sql.as_deref(), Some("VACUUM …"));
     assert_eq!(head_context.maintenance, Some(culprit_model::MaintenanceKind::Vacuum));
     assert!(graph.chains[0].headline.contains(&culprit_model::MaintenanceKind::Vacuum.label()));
     assert_eq!(value.maintenance.as_ref().unwrap().entries[0].direction, MaintenanceDirection::BlockingSession);

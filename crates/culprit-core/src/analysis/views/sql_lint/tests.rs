@@ -2683,59 +2683,26 @@ fn lint_declines_opaque_table_names() {
     snapshot.tables.push(table);
 
     let opaque = ["TRUNCATE TABLE “a//b”", "TRUNCATE TABLE sample.“a//b”", r#"TRUNCATE TABLE “sample”."a//b""#];
-    let subjects = opaque.map(|sql| {
-        {
-            let snapshot: &crate::SnapshotDraft = &snapshot;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::analysis::lint_sql_in(
-                snapshot,
-                sql,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-            .unwrap()
-        }
-        .into_iter()
-        .map(|f| f.subject.name.clone())
-        .collect::<Vec<_>>()
-    });
-    assert_eq!(subjects, [Vec::<String>::new(), vec![], vec![]]);
-
-    let ascii = r#"TRUNCATE TABLE sample."a//b""#;
-    let script = format!("{}; {ascii}", opaque[0]);
-    let findings = {
-        let snapshot: &crate::SnapshotDraft = &snapshot;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::analysis::lint_sql_in(
-            snapshot,
-            &script,
-            crate::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-        .unwrap()
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+    let owner = roster.require(&snapshot.server.engine).unwrap();
+    let engine = crate::EngineAccess::admitted(owner);
+    let plans = crate::CheckEngines::Admitted(&roster).plans();
+    let limited = |sql: &str| {
+        let outcome = super::lint_sql_outcome_in(&snapshot, sql, engine, plans).unwrap();
+        assert_eq!(outcome.limitations, [super::SqlLintLimitation::OpaqueIdentifier]);
+        assert_eq!(super::lint_sql_in(&snapshot, sql, engine, plans).unwrap_err().code, crate::ErrorCode::InvalidInput);
+        assert_eq!(super::apply_sql_fixes_in(&snapshot, sql, engine, plans).unwrap(), (sql.to_owned(), 0));
+        outcome.findings
     };
+    for sql in opaque {
+        assert!(limited(sql).is_empty());
+    }
+    let ascii = r#"TRUNCATE TABLE sample."a//b""#;
+    let findings = limited(&format!("{}; {ascii}", opaque[0]));
     assert_eq!(findings.len(), 1);
     assert_eq!(findings[0].subject.name, "sample.a//b");
     assert_eq!(findings[0].facts.statement.as_ref().unwrap().sql, ascii);
-    assert_eq!(
-        {
-            let snapshot: &crate::SnapshotDraft = &snapshot;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::analysis::apply_sql_fixes_in(
-                snapshot,
-                &script,
-                crate::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-            .unwrap()
-        },
-        (script, 0)
-    );
+    assert!(findings[0].fix.as_ref().and_then(|fix| fix.sql.as_ref()).is_none());
 }
 
 #[test]
@@ -3054,10 +3021,16 @@ fn admitted_lint_and_rewrite_match_saved_entry_output() {
     let plans = crate::CheckEngines::Admitted(&roster).plans();
     let admitted = super::lint_sql_in(&snapshot, &sql, engine, plans).unwrap();
     assert!(!admitted.is_empty());
+    // Advice is now persisted with provenance. The granted JSON contract keeps the original SQL bytes.
+    let target = culprit_model::AdvicePresentation::granted_for(roster.require(&crate::engine_ids::POSTGRES).unwrap());
+    let displayed = culprit_model::present_json_string(&admitted, target).unwrap();
     assert_eq!(
-        crate::telemetry::digest(&serde_json::to_vec(&admitted).unwrap()),
-        "afcef10f1aeab619c3bb5f50a76358c8108f98f93ded0f6a7f78d01cf9b13457"
+        crate::telemetry::digest(displayed.as_bytes()),
+        "afcef10f1aeab619c3bb5f50a76358c8108f98f93ded0f6a7f78d01cf9b13457",
+        "{displayed}"
     );
+    let wire = serde_json::to_vec(&admitted).unwrap();
+    assert_eq!(crate::telemetry::digest(&wire), "6449b2c1c8d423c5087e2a84bde7a799ec1239f073764aea7ae135ba87893921");
     let rewritten = super::apply_sql_fixes_in(&snapshot, &sql, engine, plans).unwrap();
     assert_eq!(rewritten.0, "CREATE INDEX CONCURRENTLY idx_example ON public.orders (created_at);");
     assert_eq!(rewritten.1, 1);

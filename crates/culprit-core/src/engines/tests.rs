@@ -625,7 +625,7 @@ Mssql.wait_not_per_statement.1.cpu: Query Store didn't record this wait for indi
 Mssql.wait_not_per_statement.1.memory: Query Store didn't record this wait for individual queries in the window.
 Mssql.index_advice_sources.1.true: Some("This login can't read SQL Server's missing-index requests (VIEW DATABASE STATE), so candidates come from captured plans and foreign keys only.")
 Mssql.index_advice_sources.1.false: Some("This login can't read SQL Server's missing-index requests (VIEW DATABASE STATE), so candidates come from captured plans and foreign keys only.")
-Mssql.refresh_statistics: Update the statistics now; if this table changes fast, schedule the update in a maintenance job. | Some("UPDATE STATISTICS public.orders;") | Some("Reads a sample of the table; run it outside peak hours on very large tables.")
+Mssql.refresh_statistics: Update the statistics now; if this table changes fast, schedule the update in a maintenance job. | Some("UPDATE STATISTICS [public].[orders];") | Some("Reads a sample of the table; run it outside peak hours on very large tables.")
 Postgres.plan_format.Postgres: EXPLAIN or EXPLAIN ANALYZE, as text or FORMAT JSON
 Postgres.plan_format.Timescale: PostgreSQL EXPLAIN, including hypertable and chunk operators
 Postgres.accepts: A postgres:// or JDBC URL, libpq's key=value pairs, an Npgsql connection string, or host:port/database.
@@ -850,7 +850,7 @@ Mysql.wait_not_per_statement.4.cpu: No statement recorded this in performance_sc
 Mysql.wait_not_per_statement.4.memory: MySQL doesn't attribute this wait to statements; it is a server-wide total.
 Mysql.index_advice_sources.4.true: Some("MySQL doesn't record missing-index requests. Candidates come from the plans of logged statements and foreign keys; performance_schema would add rows read without an index.")
 Mysql.index_advice_sources.4.false: Some("MySQL doesn't record missing-index requests. Candidates come from the plans of logged statements and foreign keys; performance_schema would add rows read without an index.")
-Mysql.refresh_statistics: Recompute the table's statistics. | Some("ANALYZE TABLE public.orders;") | None
+Mysql.refresh_statistics: Recompute the table's statistics. | Some("ANALYZE TABLE `public`.`orders`;") | None
 Sqlite.plan_format.Sqlite: EXPLAIN QUERY PLAN, as the sqlite3 shell prints it
 Sqlite.accepts: The database file. Culprit opens it read-only and needs nothing from your app.
 Sqlite.waiting_state: active
@@ -926,7 +926,7 @@ Sqlite.wait_not_per_statement.0.cpu: SQLite keeps no waits.
 Sqlite.wait_not_per_statement.0.memory: SQLite keeps no waits.
 Sqlite.index_advice_sources.0.true: Some("SQLite doesn't record missing-index requests. Candidates come from the indexes it builds for itself on every run of the logged statements, and foreign keys.")
 Sqlite.index_advice_sources.0.false: Some("SQLite keeps no history of the statements it ran, so candidates come from foreign keys only. With the application's query log on the connection, the indexes SQLite builds for itself on every run join them.")
-Sqlite.refresh_statistics: Run ANALYZE, so the planner knows each table's size and how selective each index is. | Some("ANALYZE public.orders;") | Some("ANALYZE reads the indexes and briefly takes the write lock to store what it found.")
+Sqlite.refresh_statistics: Run ANALYZE, so the planner knows each table's size and how selective each index is. | Some("ANALYZE \"public\".\"orders\";") | Some("ANALYZE reads the indexes and briefly takes the write lock to store what it found.")
 Clickhouse.plan_format.Clickhouse: ClickHouse EXPLAIN PLAN JSON
 Clickhouse.accepts: Use a ClickHouse HTTP endpoint, database and read-only account.
 Clickhouse.waiting_state: active
