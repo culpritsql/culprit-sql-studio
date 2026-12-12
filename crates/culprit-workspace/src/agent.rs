@@ -1604,6 +1604,54 @@ mod tests {
     }
 
     #[test]
+    fn concurrent_store_refusals_append_once_per_call_to_a_fresh_audit_log() {
+        const CLIENTS: usize = 4;
+        let root = tempfile::tempdir().unwrap();
+        let roster = Arc::new(culprit_portable_roster::builtin_roster());
+        for round in 0..32 {
+            let home = root.path().join(round.to_string());
+            private_fs::create_dir(&home).unwrap();
+            fs::write(home.join("connections.toml"), b"[private-fixture").unwrap();
+            let ws = Arc::new(Workspace::open_in(&home, roster.clone()));
+            let ready = std::sync::Barrier::new(CLIENTS);
+            std::thread::scope(|scope| {
+                for id in 0..CLIENTS {
+                    let ws = &ws;
+                    let ready = &ready;
+                    scope.spawn(move || {
+                        let refused = ws.agent_connection_snapshot().is_err();
+                        let entry = AuditEntry {
+                            ts: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                            client: id.to_string(),
+                            tool: "findings".into(),
+                            connection: None,
+                            outcome: AuditOutcome::Error,
+                            duration_ms: 0.1,
+                            sql: None,
+                            sql_len: None,
+                            sql_fingerprint: None,
+                            with_indexes: None,
+                            message: Some("internal".into()),
+                        };
+                        ready.wait();
+                        assert!(refused);
+                        ws.audit(&entry).unwrap_or_else(|error| {
+                            panic!(
+                                "audit {round}/{id}: {error:?}; {:?}",
+                                culprit_core::error::local_operation_error_detail(&error)
+                            );
+                        });
+                    });
+                }
+            });
+            let mut clients: Vec<_> =
+                ws.audit_log(CLIENTS + 1).unwrap().into_iter().map(|entry| entry.client).collect();
+            clients.sort();
+            assert_eq!(clients, ["0", "1", "2", "3"]);
+        }
+    }
+
+    #[test]
     fn raw_audit_rederives_metadata_and_never_clips_inside_sql_identifiers() {
         let (ws, dir) = workspace("bounded-audit");
         let crossing_name = r#""SPLIT_NAME with spaces""#;

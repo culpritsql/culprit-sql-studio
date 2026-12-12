@@ -266,6 +266,20 @@ async fn malformed_and_unreadable_stores_have_the_same_concurrent_stdio_refusal(
     assert_eq!(left.stderr, b"Culprit could not read the connection store.\n");
     assert_eq!(left.tool_replies, vec![left.tool_replies[0].clone(); aliases.len()]);
     assert_eq!(left, right);
+    for workspace in [&malformed, &unreadable] {
+        assert_store_refusals_recorded(workspace, aliases.len());
+    }
+}
+
+fn assert_store_refusals_recorded(home: &Home, count: usize) {
+    let rows = fs::read_to_string(home.0.join("audit.jsonl")).unwrap();
+    assert_eq!(rows.lines().count(), count, "one audit row per rejected call");
+    for row in rows.lines() {
+        let entry: culprit_workspace::AuditEntry = serde_json::from_str(row).unwrap();
+        assert_eq!(entry.tool, "findings");
+        assert_eq!(entry.outcome, culprit_workspace::AuditOutcome::Error);
+        assert!(entry.connection.is_none() && entry.sql.is_none() && entry.sql_fingerprint.is_none());
+    }
 }
 
 #[tokio::test]
@@ -274,6 +288,8 @@ async fn stdio_audit_failure_prints_one_fixed_warning_without_changing_tool_repl
     fs::write(dir.0.join("connections.toml"), b"[private-fixture").unwrap();
     let aliases = ["visible", "hidden", "missing"];
     let recorded = call_stdio(&dir, &aliases).await;
+    assert_eq!(recorded.stderr, b"Culprit could not read the connection store.\n");
+    assert_store_refusals_recorded(&dir, aliases.len());
     fs::remove_file(dir.0.join("audit.jsonl")).unwrap();
     fs::create_dir(dir.0.join("audit.jsonl")).unwrap();
     let failed = call_stdio(&dir, &aliases).await;
