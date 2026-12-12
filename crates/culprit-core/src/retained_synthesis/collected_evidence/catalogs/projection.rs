@@ -120,7 +120,6 @@ pub(crate) fn project_sqlite_catalog(
     input: u16,
     original: &dyn OriginalProjection<NativeProjection>,
 ) -> Result<bool> {
-    use crate::CatalogObjectRef;
     use culprit_sqlite_knowledge::retained_catalog::{self, CatalogRow, RecordedRow};
 
     let rows = original.records().iter().map(|row| {
@@ -139,40 +138,13 @@ pub(crate) fn project_sqlite_catalog(
     });
     let Some(projected) = retained_catalog::project(&native.dataset.qualified_name()?, rows)? else { return Ok(false) };
     for (positions, row) in projected.rows {
-        let key = match row {
-            CatalogRow::Table(table) => {
-                let key = CatalogObjectRef::Table { schema: table.schema.clone(), table: table.name.clone() };
-                context.tables.push((*table).into());
-                key
-            }
-            CatalogRow::Index(index) => {
-                let key = CatalogObjectRef::Index {
-                    schema: index.schema.clone(),
-                    table: index.table.clone(),
-                    index: index.name.clone(),
-                };
-                context.indexes.push((*index).into());
-                key
-            }
-            CatalogRow::Column(column) => {
-                let key = CatalogObjectRef::Column {
-                    schema: column.schema.clone(),
-                    table: column.table.clone(),
-                    column: column.name.clone(),
-                };
-                context.columns.push(column);
-                key
-            }
-            CatalogRow::ForeignKey(foreign_key) => {
-                let key = CatalogObjectRef::ForeignKey {
-                    schema: foreign_key.schema.clone(),
-                    table: foreign_key.table.clone(),
-                    name: foreign_key.name.clone(),
-                };
-                context.foreign_keys.push(foreign_key);
-                key
-            }
-        };
+        let key = row.object_reference();
+        match row {
+            CatalogRow::Table(table) => context.tables.push((*table).into()),
+            CatalogRow::Index(index) => context.indexes.push((*index).into()),
+            CatalogRow::Column(column) => context.columns.push(column),
+            CatalogRow::ForeignKey(foreign_key) => context.foreign_keys.push(foreign_key),
+        }
         for position in positions {
             super::super::record_provenance(&mut context.provenance, key.clone(), input, position);
         }
