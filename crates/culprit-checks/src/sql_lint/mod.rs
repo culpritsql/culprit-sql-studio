@@ -246,6 +246,8 @@ pub enum SqlLintLimitation {
     StatementTooLarge { bytes: usize, max_bytes: usize },
     /// A single statement exceeded [`MAX_LINT_TOKENS_PER_STATEMENT`].
     TooManyTokens { max_tokens: usize },
+    /// A statement contained an identifier the selected grammar could not resolve.
+    OpaqueIdentifier,
     /// A workload query exceeded [`MAX_LINT_SQL_BYTES`] during active-reference checking.
     WorkloadQueryTooLarge { bytes: usize, max_bytes: usize },
     /// An identifier from the untrusted SQL statement was empty or whitespace-only after unquoting.
@@ -273,6 +275,7 @@ impl fmt::Display for SqlLintLimitation {
             Self::TooManyTokens { max_tokens } => {
                 write!(f, "SQL statement exceeds the {max_tokens}-token lint limit")
             }
+            Self::OpaqueIdentifier => f.write_str(&t!("view.sql_lint.opaque_identifier")),
             Self::WorkloadQueryTooLarge { bytes, max_bytes } => {
                 write!(f, "Workload query size ({bytes} bytes) exceeds the {max_bytes}-byte lint limit")
             }
@@ -425,15 +428,16 @@ fn tokenize_script(
                 let upper = tokens.iter().map(|t| t.to_ascii_uppercase()).collect();
                 Some(ScriptTokens { tokens, upper })
             }
-            Err(TokenizeError::InputTooLarge { bytes, max_bytes }) => {
-                limitations.push(SqlLintLimitation::StatementTooLarge { bytes, max_bytes });
+            Err(error) => {
+                limitations.push(match error {
+                    TokenizeError::InputTooLarge { bytes, max_bytes } => {
+                        SqlLintLimitation::StatementTooLarge { bytes, max_bytes }
+                    }
+                    TokenizeError::TooManyTokens { max_tokens } => SqlLintLimitation::TooManyTokens { max_tokens },
+                    TokenizeError::OpaqueIdentifier => SqlLintLimitation::OpaqueIdentifier,
+                });
                 None
             }
-            Err(TokenizeError::TooManyTokens { max_tokens }) => {
-                limitations.push(SqlLintLimitation::TooManyTokens { max_tokens });
-                None
-            }
-            Err(TokenizeError::OpaqueIdentifier) => None,
         })
         .collect()
 }
@@ -455,6 +459,7 @@ pub fn try_lint_sql_with(
     let statements: Vec<String> = spans.iter().map(|span| span.statement.clone()).collect();
     let mut outcome = SqlLintOutcome::default();
     let script_tokens = tokenize_script(&statements, grammar, &mut outcome.limitations);
+    let fully_tokenized = script_tokens.iter().all(Option::is_some);
     let script_state = OnceCell::new();
     let created_indexes = collect_script_indexes(&script_tokens, grammar, contribution);
     let mut in_transaction = false;
@@ -468,8 +473,11 @@ pub fn try_lint_sql_with(
         let evidence =
             StatementEvidence { sql: source.into(), start: utf16, end: utf16 + source.encode_utf16().count(), line };
         let first = outcome.findings.len();
-        let confirmed =
-            if outcome.limitations.is_empty() { ConfirmedStatement::read(sql, span, &confirmed_spans) } else { None };
+        let confirmed = if fully_tokenized && outcome.limitations.is_empty() {
+            ConfirmedStatement::read(sql, span, &confirmed_spans)
+        } else {
+            None
+        };
         if let Some(parsed) = script_tokens[idx].as_ref() {
             lint_single_statement(
                 check_id,
@@ -492,7 +500,7 @@ pub fn try_lint_sql_with(
             finding.facts.statement = Some(evidence.clone());
         }
     }
-    if !outcome.limitations.is_empty() {
+    if !fully_tokenized || !outcome.limitations.is_empty() {
         for finding in &mut outcome.findings {
             if let Some(fix) = finding.fix.as_mut() {
                 fix.sql = None;
@@ -545,7 +553,7 @@ pub fn try_apply_sql_fixes_with(
     let statements: Vec<String> = spans.iter().map(|span| span.statement.clone()).collect();
     let mut limitations = Vec::new();
     let script_tokens = tokenize_script(&statements, grammar, &mut limitations);
-    if !limitations.is_empty() {
+    if !limitations.is_empty() || script_tokens.iter().any(Option::is_none) {
         return Ok((sql.to_string(), 0));
     }
     let script_state = OnceCell::new();
@@ -592,16 +600,21 @@ pub fn try_apply_sql_fixes_with(
             {
                 let trimmed = fix_sql.trim();
                 if !emitted_fk_fixes.iter().any(|prev| prev == trimmed) {
+                    let Ok(fix_spans) = try_split_statement_spans(trimmed, grammar) else {
+                        return Ok((sql.to_string(), 0));
+                    };
+                    if fix_spans.is_empty() {
+                        return Ok((sql.to_string(), 0));
+                    }
+                    for fix_span in fix_spans {
+                        let Ok(tokens) = try_tokenize(&fix_span.statement, grammar) else {
+                            return Ok((sql.to_string(), 0));
+                        };
+                        let upper: Vec<String> = tokens.iter().map(|t| t.to_ascii_uppercase()).collect();
+                        collect_statement_indexes(&tokens, &upper, grammar, contribution, &mut created_indexes);
+                    }
                     out.push_str(trimmed);
                     out.push('\n');
-                    if let Ok(fix_spans) = try_split_statement_spans(trimmed, grammar) {
-                        for fix_span in fix_spans {
-                            if let Ok(tokens) = try_tokenize(&fix_span.statement, grammar) {
-                                let upper: Vec<String> = tokens.iter().map(|t| t.to_ascii_uppercase()).collect();
-                                collect_statement_indexes(&tokens, &upper, grammar, contribution, &mut created_indexes);
-                            }
-                        }
-                    }
                     emitted_fk_fixes.push(trimmed.to_string());
                     applied += 1;
                 }
