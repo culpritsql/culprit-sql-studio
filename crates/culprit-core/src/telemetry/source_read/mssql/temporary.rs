@@ -63,16 +63,7 @@ impl SourceReadFocus {
         let tasks = rows
             .iter()
             .map(|(receipt, row)| {
-                receipt.validate_canonical_record(source, &row.record)?;
-                if receipt.capture != row.capture
-                    || receipt.batch_id != row.batch_id
-                    || receipt.payload_sha256 != row.payload_sha256()?
-                {
-                    return Err(crate::locate_error!(invalid()));
-                }
-                let TelemetryRecord::Operational(point) = &row.record else {
-                    return Err(crate::locate_error!(invalid()));
-                };
+                let point = super::original_point(source, receipt, row)?;
                 let task = point.body.task_allocation().ok_or_else(|| crate::locate_error!(invalid()))?;
                 Ok((*receipt, task))
             })

@@ -1,5 +1,4 @@
 use super::MssqlAnswer;
-mod compilation;
 mod relational_inputs;
 #[cfg(test)]
 mod temporary_resources {
@@ -10,7 +9,7 @@ impl MssqlAnswer {
     pub(crate) fn append_history(&self, reasons: &mut Vec<String>) {
         match self {
             MssqlAnswer::TemporaryResources(value) => reasons.extend(value.incident_history_words()),
-            MssqlAnswer::QueryCompilation(value) => compilation::append(value, reasons),
+            MssqlAnswer::QueryCompilation(value) => reasons.extend(value.incident_history_words()),
             MssqlAnswer::RelationalInputs(value) => relational_inputs::append(value, reasons),
             MssqlAnswer::OutputGrantRetention(_) => reasons.push(culprit_mssql::incident_history::output_retention()),
             MssqlAnswer::WorkerStarvation(value) => {

@@ -1,95 +1,35 @@
-//! Compilation context for an exact retained Query Store query is not a plan-regression or TVP verdict.
-//! The current acquisition owner is independent of the failed historical execution population.
+//! Authenticate the historical runtime receipt and the selected compilation capture before
+//! binding their retained native query candidates.
 use super::{MssqlAnswer, MssqlPrerequisite, NativeQueryIdentity, TelemetryRecord};
 use crate::Result;
-use crate::telemetry::MssqlDataset;
-use crate::telemetry::MssqlQuestion;
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{
-    CollectionDescription, CompilationCounterPoint, DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent,
-    DiagnosticOriginalCondition, ExportedRecord, MAX_QUERY_COMPILATION_OBSERVATIONS, MssqlQueryCompilation,
-    NativeSourceReadScope, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadAnswer,
-    SourceReadExecutionScope, SourceReadFocus, SourceReadHeader, SourceReadPrerequisite, SourceReadQuestion,
-    SourceReadStageState, StatementReferences, query_store_database_namespace, query_store_query_identity_is_complete,
-    valid_key,
+    CollectionDescription, DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent,
+    DiagnosticOriginalCondition, ExportedRecord, MAX_QUERY_COMPILATION_OBSERVATIONS, MssqlDataset, MssqlQuestion,
+    SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadAnswer, SourceReadExecutionScope,
+    SourceReadFocus, SourceReadHeader, SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState,
+    compilation_counter_point, query_store_database_namespace,
 };
-use culprit_model::{NativeIdentity, NativePlanIdentity, ObservationBounds, TelemetryInterval};
-use culprit_protocol::{
-    DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, TelemetryStream,
+use culprit_model::{NativePlanIdentity, ObservationBounds};
+pub use culprit_mssql::source_read::query_compilation::{
+    QueryCompilationAnswer, QueryCompilationGap, QueryCompilationSelection,
 };
-use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
-use ts_rs::TS;
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum QueryCompilationGap {
-    ActualExecutionPlan,
-    RuntimeInputs,
-    ComparableExecutionWork,
-    BlockingAndGrantDemand,
-    StatisticsAndForcingContext,
-}
-impl QueryCompilationGap {
-    pub const ALL: &'static [Self] = &[
-        Self::ActualExecutionPlan,
-        Self::RuntimeInputs,
-        Self::ComparableExecutionWork,
-        Self::BlockingAndGrantDemand,
-        Self::StatisticsAndForcingContext,
-    ];
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum QueryCompilationSelection {
-    Observed {
-        observation: Box<DiagnosticEvidenceRef>,
-        counters: Box<CompilationCounterPoint>,
-    },
-    /// The bounded retained roster supplied no row for this native query number. It proves no eviction/recovery.
-    NotObserved,
-    /// A row reused the native query number with another complete incarnation. It cannot replace the original.
-    IncarnationChanged,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct QueryCompilationAnswer {
-    pub basis: DiagnosticEvidenceRef,
-    pub basis_context: NativeReadContext,
-    pub original_interval: TelemetryInterval,
-    /// These remain the original Query Store references, never a current cache-handle or statement-text join.
-    pub original_references: StatementReferences,
-    pub query: NativeQueryIdentity,
-    pub plan: NativePlanIdentity,
-    pub cohort: NativeIdentity,
-    pub execution_type: u8,
-    pub result: DiagnosticCaptureRef,
-    pub result_context: NativeReadContext,
-    pub source_state: crate::SourceState,
-    pub selection: QueryCompilationSelection,
-    pub unresolved: Vec<QueryCompilationGap>,
-}
-impl QueryCompilationAnswer {
+impl SourceReadFocus {
+    /// Call `focus.query_compilation_answer(...)` in place of `QueryCompilationAnswer::from_originals(focus, ...)`.
     /// Both captures and their canonical row rosters must be independently authenticated by the caller.
     /// The same canonical observer verifies the complete roster, retaining every selected native-query candidate
     /// and its original ordinal. A manually chosen prefix supplies no authentication or completeness.
-    pub fn from_originals(
-        focus: &SourceReadFocus,
+    pub fn query_compilation_answer(
+        &self,
         original_source: &CollectionDescription,
         original: &ExportedRecord,
         source: &CollectionDescription,
         capture: &DiagnosticCaptureRef,
         rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
-    ) -> Result<Self> {
-        let basis_context = focus.original_context(original_source)?;
+    ) -> Result<QueryCompilationAnswer> {
+        let basis_context = self.original_context(original_source)?;
         let SourceObservation::Snapshot {
             snapshot,
             header: Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader { focus_key, execution: result_context })),
@@ -103,7 +43,7 @@ impl QueryCompilationAnswer {
         {
             return Err(crate::locate_error!(invalid()));
         }
-        let execution = SourceReadExecutionScope::from_context(focus.question, result_context)?;
+        let execution = SourceReadExecutionScope::from_context(self.question, result_context)?;
         let Some(DiagnosticOriginalCondition::MssqlQueryHistory { execution_type, query, plan, cohort }) =
             DiagnosticOriginalCondition::from_record(original_source, &original.record)
         else {
@@ -114,33 +54,38 @@ impl QueryCompilationAnswer {
         };
         let query = NativeQueryIdentity { query_id: query.id, qualifiers: query.qualifiers };
         let plan = NativePlanIdentity { plan_id: plan.id, query: query.clone(), qualifiers: plan.qualifiers };
+        let namespace = query_store_database_namespace(&original_source.target, &original_source.partition)
+            .ok_or_else(|| crate::locate_error!(invalid()))?;
         let history = original_source.query_history().ok_or_else(|| crate::locate_error!(invalid()))?;
-        if focus.question != SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory)
+        if self.question != SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory)
             || !matches!(
-                focus.prerequisite,
+                self.prerequisite,
                 SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedQueryHistoryFailure { .. })
             )
-            || !focus.matches_basis(original_source, original, &execution)
+            || !self.matches_basis(original_source, original, &execution)
             || !source.partition_is_consistent()
             || !source.observation.covers_request()
             || source.target.engine() != crate::engine_ids::MSSQL
-            || focus.key()? != *focus_key
+            || self.key()? != *focus_key
             || !capture.is_valid()
-            || capture.capture == focus.basis.capture
+            || capture.capture == self.basis.capture
             || source.captured_range()?.scope_id != capture.source_scope_id
             || snapshot.dataset != SnapshotDataset::Mssql(MssqlDataset::QueryCompilation)
             || (snapshot.records as usize) > MAX_QUERY_COMPILATION_OBSERVATIONS
             || (snapshot.records as usize) < rows.len()
             || rows.len() > MAX_QUERY_COMPILATION_OBSERVATIONS
-            || query_store_database_namespace(&original_source.target, &original_source.partition)
-                != query_store_database_namespace(&source.target, &source.partition)
+            || query_store_database_namespace(&source.target, &source.partition) != Some(namespace)
             || ObservationBounds::new(&basis_context.observed_until, &result_context.observed_from).is_none()
         {
             return Err(crate::locate_error!(invalid()));
         }
-        let selection = select_original_query(source, capture, rows, &query)?;
-        let answer = Self {
-            basis: focus.basis.as_ref().clone(),
+        let candidates = rows.iter().map(|(receipt, row)| {
+            let point = super::original_point(source, receipt, row)?;
+            Ok((*receipt, compilation_counter_point(point)?))
+        });
+        let selection = QueryCompilationSelection::from_candidates(&query, capture, snapshot.records, candidates)?;
+        let answer = QueryCompilationAnswer {
+            basis: self.basis.as_ref().clone(),
             basis_context,
             original_interval: history.interval.clone(),
             original_references: original_runtime.key.references.clone(),
@@ -159,99 +104,6 @@ impl QueryCompilationAnswer {
         }
         Ok(answer)
     }
-
-    pub fn is_valid(&self) -> bool {
-        let scope = NativeSourceReadScope::from_context(&self.result_context);
-        self.basis.is_valid()
-            && self.basis.stream == TelemetryStream::QueryRuntime
-            && matches!(self.basis.native_key, NativeRecordIdentity::Runtime(_))
-            && self.result.is_valid()
-            && self.result.capture != self.basis.capture
-            && scope.is_ok_and(|scope| scope.matches_context(&self.basis_context))
-            && self.result_context.target.engine() == crate::engine_ids::MSSQL
-            && ObservationBounds::new(&self.basis_context.observed_until, &self.result_context.observed_from).is_some()
-            && valid_key(&self.original_interval.native_id)
-            && ObservationBounds::new(&self.original_interval.from, &self.original_interval.until).is_some()
-            && query_store_query_identity_is_complete(&self.query)
-            && self.plan.is_valid()
-            && self.plan.query == self.query
-            && self.original_references.is_resolved()
-            && self.original_references.query.as_ref().is_some_and(|reference| reference.native == self.query.native())
-            && self.original_references.plan.as_ref().is_some_and(|reference| reference.native == self.plan.native())
-            && self.cohort.is_valid()
-            && matches!(self.execution_type, 3 | 4)
-            && self.cohort.qualifiers.get("execution_type") == Some(&self.execution_type.to_string())
-            && self.unresolved == QueryCompilationGap::ALL
-            && match &self.selection {
-                QueryCompilationSelection::Observed { observation, counters } => {
-                    observation.is_valid()
-                        && observation.capture_ref() == self.result
-                        && counters.is_valid()
-                        && MssqlQueryCompilation::identity_key(&counters.identity).ok()
-                            == MssqlQueryCompilation::identity_key(&self.query).ok()
-                        && matches!(&observation.native_key, NativeRecordIdentity::Operational { source, key }
-                            if source == crate::source_id::QUERY_COMPILATION && key == &counters.observation_key)
-                        && matches!(self.source_state, crate::SourceState::Collected | crate::SourceState::Partial)
-                }
-                QueryCompilationSelection::NotObserved => true,
-                QueryCompilationSelection::IncarnationChanged => {
-                    matches!(self.source_state, crate::SourceState::Collected | crate::SourceState::Partial)
-                }
-            }
-    }
-
-    pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
-        let selected = match &self.selection {
-            QueryCompilationSelection::Observed { observation, .. } => Some(observation.as_ref()),
-            _ => None,
-        };
-        std::iter::once(&self.basis).chain(selected)
-    }
-}
-
-fn select_original_query(
-    source: &CollectionDescription,
-    capture: &DiagnosticCaptureRef,
-    rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
-    original: &NativeQueryIdentity,
-) -> Result<QueryCompilationSelection> {
-    let expected = MssqlQueryCompilation::identity_key(original)?;
-    let mut keys = BTreeSet::new();
-    let mut selected = None;
-    let mut query_number_seen = false;
-    let mut previous = None;
-    for (reference, row) in rows {
-        if row.capture != capture.capture
-            || reference.capture_ref() != *capture
-            || previous.is_some_and(|ordinal| reference.row_ordinal <= ordinal)
-        {
-            return Err(crate::locate_error!(invalid()));
-        }
-        previous = Some(reference.row_ordinal);
-        reference.validate_canonical_record(source, &row.record)?;
-        let TelemetryRecord::Operational(native) = &row.record else { return Err(crate::locate_error!(invalid())) };
-        let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-            crate::facts::MssqlFact::MssqlQueryCompilation(point),
-        )) = &native.body
-        else {
-            return Err(crate::locate_error!(invalid()));
-        };
-        if native.source != crate::source_id::QUERY_COMPILATION || !keys.insert(point.identity.query_id.clone()) {
-            return Err(crate::locate_error!(invalid()));
-        }
-        query_number_seen |= point.identity.query_id == original.query_id;
-        if MssqlQueryCompilation::identity_key(&point.identity)? == expected {
-            selected = Some(QueryCompilationSelection::Observed {
-                observation: Box::new((*reference).clone()),
-                counters: Box::new(crate::telemetry::compilation_counter_point(native)?),
-            });
-        }
-    }
-    Ok(selected.unwrap_or(if query_number_seen {
-        QueryCompilationSelection::IncarnationChanged
-    } else {
-        QueryCompilationSelection::NotObserved
-    }))
 }
 
 impl DiagnosticEpisode {
@@ -269,7 +121,7 @@ impl DiagnosticEpisode {
             return Err(crate::locate_error!(invalid()));
         }
         let DiagnosticFocus::SourceRead { focus } = &intent.focus else { return Err(crate::locate_error!(invalid())) };
-        let answer = QueryCompilationAnswer::from_originals(focus, original_source, original, source, capture, rows)?;
+        let answer = focus.query_compilation_answer(original_source, original, source, capture, rows)?;
         self.transition_source_read(
             focus,
             SourceReadStageState::Answered {
