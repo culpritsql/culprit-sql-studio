@@ -272,10 +272,11 @@ impl Store {
             }
         };
         let mut parsed: ConnectionsFile = toml::from_str(&text).map_err(|e| {
+            // message() is the reason. Display also quotes the source line, which can hold a password.
             Error::invalid(culprit_core::t!(
                 "engine.store.file_invalid",
                 file = self.file.display().to_string(),
-                why = e.to_string()
+                why = e.message().to_string()
             ))
         })?;
         for (name, conn) in &mut parsed.connections {
