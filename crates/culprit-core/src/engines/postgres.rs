@@ -181,7 +181,7 @@ impl NativeEngineSpec for Postgres {
 
     fn replica_lag_advice(&self) -> culprit_checks::replica_lag::NativeAdvice {
         culprit_checks::replica_lag::NativeAdvice {
-            inspect_slot: Some(culprit_postgres_knowledge::family::replica_view::slot_inspection_sql),
+            inspect_slot: Some(portable::advice_fragments::family::slot_inspection_sql),
             ..Default::default()
         }
     }
