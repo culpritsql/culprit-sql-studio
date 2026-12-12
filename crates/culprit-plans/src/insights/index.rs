@@ -9,59 +9,8 @@ fn index_sql_in(
     keys: &[String],
     include: &[String],
     kind: Option<&str>,
-) -> Option<String> {
-    let keys = keys
-        .iter()
-        .map(|value| culprit_model::plan::SqlIdent::new(value.as_str()))
-        .collect::<culprit_model::Result<Vec<_>>>()
-        .ok()?;
-    let include = include
-        .iter()
-        .map(|value| culprit_model::plan::SqlIdent::new(value.as_str()))
-        .collect::<culprit_model::Result<Vec<_>>>()
-        .ok()?;
-    index_sql_for_policy(input.policy(), table?, &keys, &include, kind)
-}
-
-pub(super) fn index_sql_for_policy(
-    policy: PlanPolicy,
-    table: &culprit_model::plan::PlanRelationName,
-    keys: &[culprit_model::plan::SqlIdent],
-    include: &[culprit_model::plan::SqlIdent],
-    kind: Option<&str>,
-) -> Option<String> {
-    if keys.is_empty() {
-        return None;
-    }
-    let schema = table.schema.as_ref()?.as_str();
-    let dialect = policy.dialect();
-    let target = qualified_relation(dialect, table)?;
-    // The catalog DDL path interprets trailing ASC/DESC as a sort direction. These are decoded
-    // names, so quote complete components before invoking the dialect's statement-key path.
-    let quoted = keys.iter().map(|key| dialect.quote(key.as_str())).collect::<Result<Vec<_>, _>>().ok()?;
-    let tokens = quoted.iter().map(String::as_str).collect::<Vec<_>>();
-    let include = include.iter().map(|key| key.as_str().to_owned()).collect::<Vec<_>>();
-    let name: String = std::iter::once(format!("IX_{}", table.relation.as_str()))
-        .chain(keys.iter().map(|key| key.as_str().replace(' ', "")))
-        .collect::<Vec<_>>()
-        .join("_")
-        .chars()
-        .filter(|c| c.is_alphanumeric() || *c == '_')
-        .take(60)
-        .collect();
-    let name = if policy.preserves_generated_index_name_case() { name } else { name.to_ascii_lowercase() };
-    policy.table_dialect(kind).create_index_with_keys(
-        &culprit_model::dialect::NewIndex {
-            target: &target,
-            unique: false,
-            name: &name,
-            keys: &[],
-            include: &include,
-            filter: None,
-            online: culprit_model::dialect::Online::Unknown,
-        },
-        culprit_model::dialect::IndexKeys::Statement { keys: &tokens, table_schema: schema },
-    )
+) -> Option<culprit_model::AdviceSql> {
+    input.policy().index_advice(&table?.qualified_parts()?, keys, include, kind)
 }
 
 /// The filter a scan applies: its own, or MySQL EXPLAIN ANALYZE's Filter node above it.
@@ -189,10 +138,9 @@ pub(super) fn scan_filter(cx: &Cx) -> Vec<Draft> {
                 let index = culprit_model::plan::format_plan_ident_for_grammar(&index, grammar);
                 let key = culprit_model::plan::format_plan_ident_for_grammar(&keys[0], grammar);
                 d.fix = t!("insight.scan_filter.fix.has_index", index = &index, key = &key, table = &leaf);
-                d.fix_sql = n
-                    .advice_relation(cx.input.policy().plan)
-                    .and_then(|name| cx.input.qualified(name))
-                    .and_then(|target| cx.input.dialect().refresh_statistics(&target));
+                d.fix_sql = n.advice_relation(cx.input.policy().plan).and_then(|name| name.qualified_parts()).and_then(
+                    |parts| cx.input.dialect().refresh_statistics_advice(culprit_model::AdviceRelation::Parts(&parts)),
+                );
             }
             Some(None) => {
                 let starts_with = if n.kind == NodeKind::Seek { format::list(&cols) } else { format::list_or(&cols) };

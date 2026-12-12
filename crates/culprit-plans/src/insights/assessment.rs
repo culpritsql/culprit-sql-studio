@@ -246,6 +246,9 @@ mod tests {
     #[test]
     fn retained_restrictions_cannot_authorize_sql_and_table_absence_is_typed() {
         let mut plan = plan();
+        culprit_model::declare_advice_fragments! {
+            const TEST_SQL: &[AdviceFragment] = { INDEX => "CREATE INDEX example ON orders (id);" };
+        }
         let insight = PlanInsight {
             rule: PortablePlanRule::Spill.id(),
             area: crate::insights::InsightArea::Index,
@@ -257,7 +260,7 @@ mod tests {
             detail: String::new(),
             fix: String::new(),
             fix_message: None,
-            fix_sql: Some("CREATE INDEX example ON orders (id);".into()),
+            fix_sql: Some(culprit_model::AdviceSql::from_fragment(TEST_SQL[0])),
             verify: String::new(),
             index_hint: None,
             scan_context: Some(false),

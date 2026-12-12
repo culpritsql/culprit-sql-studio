@@ -171,7 +171,7 @@ pub struct PlanProfile {
 #[derive(Clone, Copy)]
 pub struct LeadingWildcardAdvice {
     pub wording: fn(&str, &str) -> String,
-    pub index_sql: Option<fn(LeadingWildcardIndexInput<'_>) -> Option<String>>,
+    pub index_sql: Option<fn(LeadingWildcardIndexInput<'_>) -> Option<crate::AdviceSql>>,
 }
 
 impl LeadingWildcardAdvice {
@@ -180,10 +180,10 @@ impl LeadingWildcardAdvice {
     }
 }
 
-/// SQL generation receives a qualified, quoted target and a decoded column.
+/// The owner receives decoded parts and decides how each one is quoted.
 pub struct LeadingWildcardIndexInput<'a> {
     pub dialect: &'a dyn Dialect,
-    pub qualified_table: &'a str,
+    pub target: crate::AdviceRelation<'a>,
     pub table_leaf: &'a str,
     pub column: &'a crate::SqlIdent,
     pub table_kind: Option<&'a str>,
@@ -200,14 +200,14 @@ pub struct NonSargableAdviceInput<'a> {
 }
 
 /// Render statistics advice and any supported maintenance SQL.
-pub type StatisticsAdviceFn = fn(StatisticsAdviceInput<'_>) -> (String, Option<String>);
+pub type StatisticsAdviceFn = fn(StatisticsAdviceInput<'_>) -> (String, Option<crate::AdviceSql>);
 
 /// An actionable relation and plain predicate columns, already resolved by the plan rule.
 pub struct StatisticsAdviceInput<'a> {
     pub dialect: &'a dyn Dialect,
     pub grammar: &'a GrammarProfile,
     pub table_leaf: &'a str,
-    pub qualified_table: Option<&'a str>,
+    pub target: Option<crate::AdviceRelation<'a>>,
     pub columns: &'a [crate::SqlIdent],
     pub on_expression: bool,
     pub flavor: Option<&'a str>,
@@ -226,28 +226,22 @@ impl StatisticsAdviceInput<'_> {
             .collect()
     }
 
-    pub fn refresh(&self) -> Option<String> {
-        self.dialect.refresh_statistics(self.qualified_table?)
+    pub fn refresh(&self) -> Option<crate::AdviceSql> {
+        self.dialect.refresh_statistics_advice(self.target?)
     }
 
-    pub fn quoted_columns(&self) -> String {
-        self.columns
-            .iter()
-            .map(|column| self.dialect.quote(column.as_str()).unwrap_or_else(|_| "…".to_owned()))
-            .collect::<Vec<_>>()
-            .join(", ")
+    pub fn write_columns(&self, out: &mut crate::AdviceSqlBuilder, syntax: &crate::AdviceSyntax) {
+        for (i, column) in self.columns.iter().enumerate() {
+            if i != 0 {
+                out.fragment(syntax.comma_space);
+            }
+            out.schema_object(column.as_str(), crate::AdviceIdentifierQuote::Engine);
+        }
     }
 
     pub fn statistic_name(&self, prefix: &str, suffix: &str) -> String {
         let columns = self.columns.iter().map(crate::SqlIdent::as_str).collect::<Vec<_>>().join("_");
-        let name = format!("{prefix}{}_{columns}{suffix}", self.table_leaf).to_ascii_lowercase();
-        if name.starts_with(|ch: char| ch.is_ascii_alphabetic() || ch == '_')
-            && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-        {
-            name
-        } else {
-            self.dialect.quote(&name).unwrap_or_else(|_| "…".to_owned())
-        }
+        format!("{prefix}{}_{columns}{suffix}", self.table_leaf).to_ascii_lowercase()
     }
 }
 
@@ -372,7 +366,7 @@ pub struct CatalogProfile {
     pub default_setting_values: &'static [(&'static str, &'static str)],
     pub database_setting: fn(ServerPolicyInput<'_>, &str, &str) -> Option<SettingChange>,
     pub supports_online_rebuild: fn(ServerPolicyInput<'_>) -> bool,
-    pub refresh_statistics: fn(&dyn Dialect, &str) -> Fix,
+    pub refresh_statistics: fn(&dyn Dialect, crate::AdviceRelation<'_>) -> Fix,
     pub index_advice_sources: fn(ServerPolicyInput<'_>, bool) -> Option<String>,
     pub metadata_only_type_widening: fn(&str, TypeParameters, &str, TypeParameters) -> bool,
     pub force_plan_sql: fn(&str, &str) -> Option<String>,
@@ -1071,7 +1065,7 @@ impl Profile {
         (self.catalog.supports_online_rebuild)(server)
     }
 
-    pub fn refresh_statistics(&self, target: &str) -> Fix {
+    pub fn refresh_statistics(&self, target: crate::AdviceRelation<'_>) -> Fix {
         (self.catalog.refresh_statistics)(self.dialect(), target)
     }
 

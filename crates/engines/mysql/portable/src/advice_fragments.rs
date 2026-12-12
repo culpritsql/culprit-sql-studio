@@ -4,6 +4,9 @@ use culprit_model::{AdviceFragmentSet, AdviceSyntax, TableDdlSyntax};
 
 culprit_model::declare_advice_fragments! {
     pub const ENGINE_FRAGMENTS: &[AdviceFragment] = {
+        PERSIST_COLUMNS => " PERSISTENT FOR COLUMNS (",
+        PERSIST_INDEXES => ") INDEXES ();",
+        UPDATE_HISTOGRAM => " UPDATE HISTOGRAM ON ",
         DOT => ".",
         SPACE => " ",
         COMMA_SPACE => ", ",

@@ -283,18 +283,6 @@ fn conditions(n: &PlanNode) -> String {
     [n.seek_predicate.as_deref(), n.predicate.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(" AND ")
 }
 
-pub(super) fn qualified_relation(
-    dialect: &dyn culprit_model::dialect::Dialect,
-    name: &culprit_model::PlanRelationName,
-) -> Option<String> {
-    let schema = name.schema.as_ref()?.as_str();
-    let relation = name.relation.as_str();
-    match &name.catalog {
-        Some(catalog) => dialect.qualified(&[catalog.as_str(), schema, relation]).ok(),
-        None => dialect.qualified(&[schema, relation]).ok(),
-    }
-}
-
 fn table_leaf(table: &str) -> String {
     clean_identifier(table.rsplit('.').next().unwrap_or(table))
 }

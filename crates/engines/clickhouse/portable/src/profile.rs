@@ -607,7 +607,7 @@ fn change_setting(_: ServerPolicyInput<'_>, name: &str, value: &str) -> SettingC
     SettingChange { how: t!("core.engines.clickhouse.setting", name = name, value = value), sql: None }
 }
 
-fn refresh_statistics(_: &dyn Dialect, _: &str) -> Fix {
+fn refresh_statistics(_: &dyn Dialect, _: culprit_model::AdviceRelation<'_>) -> Fix {
     Fix { summary: t!("core.engines.clickhouse.sort_key"), sql: None, cost: None }
 }
 
@@ -667,7 +667,7 @@ fn non_sargable_advice(_: culprit_model::NonSargableAdviceInput<'_>) -> String {
     culprit_model::t!("core.engines.clickhouse.sort_key")
 }
 
-fn statistics_advice(_: culprit_model::StatisticsAdviceInput<'_>) -> (String, Option<String>) {
+fn statistics_advice(_: culprit_model::StatisticsAdviceInput<'_>) -> (String, Option<culprit_model::AdviceSql>) {
     (culprit_model::t!("core.engines.clickhouse.sort_key"), None)
 }
 

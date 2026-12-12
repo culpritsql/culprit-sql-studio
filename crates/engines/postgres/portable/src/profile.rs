@@ -154,20 +154,27 @@ pub(crate) static CONNECTION: ConnectionProfile = ConnectionProfile {
 static TIMESCALE_PER_CHUNK: Timescale = Timescale { per_chunk: true };
 static TIMESCALE_WITHOUT_PER_CHUNK: Timescale = Timescale { per_chunk: false };
 
-fn trigram_index_sql(input: culprit_model::LeadingWildcardIndexInput<'_>) -> Option<String> {
-    let concurrently = match input.table_kind {
+fn trigram_index_sql(input: culprit_model::LeadingWildcardIndexInput<'_>) -> Option<culprit_model::AdviceSql> {
+    use crate::advice_fragments as sql;
+    use culprit_model::AdviceIdentifierQuote::Engine;
+    let mut b = culprit_model::AdviceSql::builder();
+    b.fragment(sql::TRIGRAM_INDEX);
+    match input.table_kind {
         Some("timescale-unresolved") => return None,
-        Some("hypertable" | "timescale-chunk") => "",
-        _ => " CONCURRENTLY",
-    };
+        Some("hypertable" | "timescale-chunk") => {}
+        _ => {
+            b.fragment(sql::CONCURRENTLY);
+        }
+    }
     let column = input.column.as_str();
     let index = format!("ix_{}_{}_trgm", input.table_leaf.to_ascii_lowercase(), column.to_ascii_lowercase());
-    let index = input.dialect.quote(&index).ok()?;
-    let column = input.dialect.quote(column).ok()?;
-    Some(format!(
-        "CREATE EXTENSION IF NOT EXISTS pg_trgm;\nCREATE INDEX{concurrently} {index}\n    ON {} USING gin ({column} gin_trgm_ops);",
-        input.qualified_table
-    ))
+    b.schema_object(index, Engine)
+        .fragment(sql::family::ON_NEWLINE)
+        .relation(input.target, &sql::ADVICE_SYNTAX, &GRAMMAR, PLAN.plan_ident_keep_parts, Engine)
+        .fragment(sql::GIN_OPEN)
+        .schema_object(column, Engine)
+        .fragment(sql::GIN_CLOSE);
+    Some(b.build())
 }
 
 pub(crate) static PLAN: PlanProfile = PlanProfile {
@@ -641,12 +648,24 @@ fn database_setting(server: ServerPolicyInput<'_>, name: &str, value: &str) -> O
     })
 }
 
-fn refresh_statistics(dialect: &dyn Dialect, target: &str) -> Fix {
+fn refresh_statistics(dialect: &dyn Dialect, target: culprit_model::AdviceRelation<'_>) -> Fix {
     Fix {
         summary: t!("core.engines.postgres.refresh_statistics.summary"),
-        sql: dialect
-            .refresh_statistics(target)
-            .map(|analyze| format!("{analyze}\nALTER TABLE {target} SET (autovacuum_analyze_scale_factor = 0.02);")),
+        sql: dialect.refresh_statistics_advice(target).map(|analyze| {
+            use crate::advice_fragments as sql;
+            let mut b = culprit_model::AdviceSql::builder();
+            b.push_advice(analyze)
+                .fragment(sql::ALTER_TABLE_ANALYZE)
+                .relation(
+                    target,
+                    &sql::ADVICE_SYNTAX,
+                    &GRAMMAR,
+                    PLAN.plan_ident_keep_parts,
+                    culprit_model::AdviceIdentifierQuote::Engine,
+                )
+                .fragment(sql::LOWER_ANALYZE_SCALE);
+            b.build().into()
+        }),
         cost: Some(t!("core.engines.postgres.refresh_statistics.cost")),
     }
 }
@@ -690,10 +709,7 @@ fn missing_unfinished_runs_reason(_: bool, _: Option<&str>, _: &str) -> String {
 }
 
 #[cfg(feature = "native-profile")]
-fn table_ddl_generated_column_clauses(
-    nullable: bool,
-    default: Option<&str>,
-) -> Option<culprit_model::AdviceSql> {
+fn table_ddl_generated_column_clauses(nullable: bool, default: Option<&str>) -> Option<culprit_model::AdviceSql> {
     use crate::advice_fragments::{self as frag, family as fam};
     let nullability = if nullable { fam::NULL_KW } else { fam::NOT_NULL };
     let mut b = culprit_model::AdviceSql::builder();
@@ -735,7 +751,7 @@ fn non_sargable_advice(input: culprit_model::NonSargableAdviceInput<'_>) -> Stri
     )
 }
 
-fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (String, Option<String>) {
+fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (String, Option<culprit_model::AdviceSql>) {
     let table = input.table_label();
     if input.on_expression {
         return (culprit_model::t!("insight.misestimate.fix.postgres_expression", table = &table), input.refresh());
@@ -743,14 +759,26 @@ fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (String
     if input.columns.len() < 2 {
         return (culprit_model::t!("insight.misestimate.fix.postgres", table = &table), input.refresh());
     }
-    let sql = input.qualified_table.map(|target| {
-        let statistic = input.statistic_name("", "_stats");
-        let columns = input.quoted_columns();
-        format!(
-            "ANALYZE {target};
-CREATE STATISTICS {statistic} (dependencies, mcv) ON {columns} FROM {target};
-ANALYZE {target};"
-        )
+    let sql = input.target.map(|target| {
+        use crate::advice_fragments as sql;
+        use culprit_model::AdviceIdentifierQuote::Engine;
+        let mut b = culprit_model::AdviceSql::builder();
+        let syntax = &sql::ADVICE_SYNTAX;
+        let keep = PLAN.plan_ident_keep_parts;
+        b.fragment(sql::family::ANALYZE)
+            .relation(target, syntax, &GRAMMAR, keep, Engine)
+            .fragment(sql::STATS_OPEN)
+            .schema_object(input.statistic_name("", "_stats"), culprit_model::AdviceIdentifierQuote::Regular)
+            .fragment(sql::DEPENDENCIES);
+        input.write_columns(&mut b, syntax);
+        b.fragment(sql::STATS_FROM)
+            .relation(target, syntax, &GRAMMAR, keep, Engine)
+            .fragment(syntax.semicolon)
+            .fragment(syntax.newline)
+            .fragment(sql::family::ANALYZE)
+            .relation(target, syntax, &GRAMMAR, keep, Engine)
+            .fragment(syntax.semicolon);
+        b.build()
     });
     (culprit_model::t!("insight.misestimate.fix.postgres_columns", table = &table), sql)
 }

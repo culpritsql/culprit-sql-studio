@@ -625,6 +625,7 @@ mod tests {
             title: Some(Message::Text { text: "An update of orders fails".into() }),
             summary: Some(Message::Text { text: "summary".into() }),
             metric_texts,
+            ..Default::default()
         };
         let wrapped = FlattenedFindingFacts { base, extra: Some("tag".into()) };
 
@@ -1339,7 +1340,7 @@ mod tests {
                 }
             }
 
-            let msgs = FindingMessages { title: None, summary: None, metric_texts };
+            let msgs = FindingMessages { metric_texts, ..Default::default() };
 
             // 1. Direct JSON round-trip.
             let json = serde_json::to_string(&msgs).expect("valid map must serialize to JSON");
@@ -1376,7 +1377,7 @@ mod tests {
         for over_size in [limit + 1, limit + 16] {
             let metric_texts: BTreeMap<u32, MessageValue> =
                 (0..over_size as u32).map(|i| (i, MessageValue::Text(format!("v{i}")))).collect();
-            let msgs = FindingMessages { title: None, summary: None, metric_texts };
+            let msgs = FindingMessages { metric_texts, ..Default::default() };
             assert!(
                 serde_json::to_string(&msgs).is_err(),
                 "serializing FindingMessages with {over_size} entries must fail"

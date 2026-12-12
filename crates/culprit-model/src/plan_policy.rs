@@ -42,6 +42,44 @@ impl PlanPolicy {
         .unwrap_or(self.dialect())
     }
 
+    /// Build advice from decoded names. Object positions are retained until presentation.
+    pub fn index_advice(
+        self,
+        parts: &[&str],
+        keys: &[String],
+        include: &[String],
+        table_kind: Option<&str>,
+    ) -> Option<crate::AdviceSql> {
+        let table = parts.last()?;
+        if keys.is_empty()
+            || parts
+                .iter()
+                .copied()
+                .chain(keys.iter().chain(include).map(String::as_str))
+                .any(|name| !crate::dialect::is_valid_quoted_identifier_content(name))
+        {
+            return None;
+        }
+        let name: String = std::iter::once(format!("IX_{table}"))
+            .chain(keys.iter().cloned())
+            .collect::<Vec<_>>()
+            .join("_")
+            .chars()
+            .filter(|c| c.is_alphanumeric() || *c == '_')
+            .take(60)
+            .collect();
+        let name = if self.preserves_generated_index_name_case() { name } else { name.to_ascii_lowercase() };
+        self.table_dialect(table_kind).create_index_advice(&crate::NewIndexSpec {
+            target: crate::AdviceRelation::Parts(parts),
+            unique: false,
+            name: &name,
+            keys: crate::AdviceIndexKeys::Columns(keys),
+            include,
+            filter: None,
+            online: crate::dialect::Online::Unknown,
+        })
+    }
+
     pub fn preserves_generated_index_name_case(self) -> bool {
         self.preserves_generated_index_name_case
     }
@@ -134,7 +172,7 @@ impl PlanPolicy {
         (self.plan.non_sargable_advice)(input)
     }
 
-    pub fn statistics_advice(self, input: crate::StatisticsAdviceInput<'_>) -> (String, Option<String>) {
+    pub fn statistics_advice(self, input: crate::StatisticsAdviceInput<'_>) -> (String, Option<crate::AdviceSql>) {
         match self.plan.statistics_advice {
             Some(advice) => advice(input),
             None => (crate::t!("insight.misestimate.fix.refresh", table = input.table_label()), input.refresh()),

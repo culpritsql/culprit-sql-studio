@@ -354,7 +354,7 @@ mod tests {
                 target: AdviceRelation::Parts(invalid_parts),
                 unique: false,
                 name: "ix_orders",
-                keys: &keys,
+                keys: culprit_model::AdviceIndexKeys::Catalog(&keys),
                 include: &[],
                 filter: None,
                 online: Online::No,
@@ -381,13 +381,16 @@ mod tests {
                 target: AdviceRelation::Parts(&["", "orders"]),
                 unique: false,
                 name: "ix_orders",
-                keys: &keys,
+                keys: culprit_model::AdviceIndexKeys::Catalog(&keys),
                 include: &[],
                 filter: None,
                 online: Online::No,
             })
             .unwrap();
         let rendered = valid.render(AdviceDisclosure::Redacted, &Sqlite, &GRAMMAR).unwrap();
-        assert!(rendered.starts_with("CREATE INDEX IF NOT EXISTS \"ix_orders\"\n    ON \"orders\" (\"id\")"), "{rendered}");
+        assert!(
+            rendered.starts_with("CREATE INDEX IF NOT EXISTS \"ix_orders\"\n    ON \"orders\" (\"id\")"),
+            "{rendered}"
+        );
     }
 }

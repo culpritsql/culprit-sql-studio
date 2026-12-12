@@ -118,13 +118,13 @@ pub mod derived_diagnosis;
 pub mod reports;
 
 pub use advice_sql::{
-    AdviceDisclosure, AdviceFragment, AdviceFragmentSet, AdviceIdentifierQuote, AdviceLiteralStyle, AdvicePart,
-    AdvicePresentation, AdviceProductText, AdviceRelation, AdviceSizeUnit, AdviceSql, AdviceSqlBuilder, AdviceSyntax,
-    MAX_ADVICE_EXPRESSION_BYTES, MAX_ADVICE_IDENTIFIER_BYTES, MAX_ADVICE_VALUE_BYTES, NewIndexSpec, PresentedJson,
-    SettingValue, StatementSqlSource, SuggestedSql, TableDdlSyntax, present_advice, present_json_for_engine,
-    present_json_for_owners, present_json_pretty_with_map, present_json_string, present_json_string_with_map,
-    present_json_value, present_json_value_with_map, present_suggested, presentation_map_for_roster,
-    resolve_read_advice_fragments, with_advice_fragments, with_engine_advice_fragments,
+    AdviceDisclosure, AdviceFragment, AdviceFragmentSet, AdviceIdentifierQuote, AdviceIndexKeys, AdviceLiteralStyle,
+    AdvicePart, AdvicePresentation, AdviceProductText, AdviceRelation, AdviceSizeUnit, AdviceSql, AdviceSqlBuilder,
+    AdviceSyntax, MAX_ADVICE_EXPRESSION_BYTES, MAX_ADVICE_IDENTIFIER_BYTES, MAX_ADVICE_VALUE_BYTES, NewIndexSpec,
+    PresentedJson, SettingValue, StatementSqlSource, SuggestedSql, TableDdlSyntax, present_advice,
+    present_json_for_engine, present_json_for_owners, present_json_pretty_with_map, present_json_string,
+    present_json_string_with_map, present_json_value, present_json_value_with_map, present_suggested,
+    presentation_map_for_roster, resolve_read_advice_fragments, with_advice_fragments, with_engine_advice_fragments,
     with_optional_advice_fragments, with_optional_engine_advice_fragments, with_presentation, with_presentation_map,
     with_roster_advice_fragments,
 };

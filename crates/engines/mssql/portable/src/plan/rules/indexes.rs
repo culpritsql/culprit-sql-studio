@@ -10,46 +10,10 @@ pub(super) fn index_sql_for_policy(
     keys: &[culprit_model::SqlIdent],
     include: &[culprit_model::SqlIdent],
     kind: Option<&str>,
-) -> Option<String> {
-    if keys.is_empty() {
-        return None;
-    }
-    let schema = table.schema.as_ref()?.as_str();
-    let dialect = policy.dialect();
-    let target = qualified_relation(dialect, table)?;
-    // The catalog DDL path interprets trailing ASC/DESC as a sort direction. These are decoded
-    // names, so quote complete components before invoking the dialect's statement-key path.
-    let mut quoted = Vec::with_capacity(keys.len());
-    for key in keys {
-        quoted.push(dialect.quote(key.as_str()).ok()?);
-    }
-    let tokens = quoted.iter().map(String::as_str).collect::<Vec<_>>();
-    let include = include
-        .iter()
-        .filter(|column| !keys.iter().any(|key| key.as_str().eq_ignore_ascii_case(column.as_str())))
-        .map(|column| column.as_str().to_owned())
-        .collect::<Vec<_>>();
-    let name: String = std::iter::once(format!("IX_{}", table.relation.as_str()))
-        .chain(keys.iter().map(|key| key.as_str().replace(' ', "")))
-        .collect::<Vec<_>>()
-        .join("_")
-        .chars()
-        .filter(|c| c.is_alphanumeric() || *c == '_')
-        .take(60)
-        .collect();
-    let name = if policy.preserves_generated_index_name_case() { name } else { name.to_ascii_lowercase() };
-    policy.table_dialect(kind).create_index_with_keys(
-        &culprit_model::dialect::NewIndex {
-            target: &target,
-            unique: false,
-            name: &name,
-            keys: &[],
-            include: &include,
-            filter: None,
-            online: culprit_model::dialect::Online::Unknown,
-        },
-        culprit_model::dialect::IndexKeys::Statement { keys: &tokens, table_schema: schema },
-    )
+) -> Option<culprit_model::AdviceSql> {
+    let keys = keys.iter().map(ToString::to_string).collect::<Vec<_>>();
+    let include = include.iter().map(ToString::to_string).collect::<Vec<_>>();
+    policy.index_advice(&table.qualified_parts()?, &keys, &include, kind)
 }
 
 pub(super) fn output_columns(n: &PlanNode) -> Vec<String> {

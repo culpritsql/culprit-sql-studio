@@ -69,6 +69,18 @@ pub struct PlanRelationName {
     pub relation: SqlIdent,
 }
 
+impl PlanRelationName {
+    /// Preserve the original position of every part, including a catalog that disclosure masks.
+    pub fn qualified_parts(&self) -> Option<Vec<&str>> {
+        let schema = self.schema.as_ref()?.as_str();
+        let table = self.relation.as_str();
+        Some(match &self.catalog {
+            Some(catalog) => vec![catalog.as_str(), schema, table],
+            None => vec![schema, table],
+        })
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 #[serde(deny_unknown_fields)]

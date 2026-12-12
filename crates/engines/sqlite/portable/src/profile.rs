@@ -466,10 +466,10 @@ fn change_setting(_server: ServerPolicyInput<'_>, name: &str, value: &str) -> Se
     }
 }
 
-fn refresh_statistics(dialect: &dyn Dialect, target: &str) -> Fix {
+fn refresh_statistics(dialect: &dyn Dialect, target: culprit_model::AdviceRelation<'_>) -> Fix {
     Fix {
         summary: t!("core.engines.sqlite.refresh_statistics.summary"),
-        sql: dialect.refresh_statistics(target),
+        sql: dialect.refresh_statistics_advice(target).map(Into::into),
         cost: Some(t!("core.engines.sqlite.refresh_statistics.cost")),
     }
 }

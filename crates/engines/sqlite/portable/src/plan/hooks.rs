@@ -52,14 +52,7 @@ fn insights(input: ContributionInput<'_>, _: Option<&OwnerFacts>, out: &mut Vec<
         draft.title = t!("insight.automatic_index.title", table = &leaf);
         draft.detail = detail;
         draft.fix = t!("insight.automatic_index.fix");
-        draft.fix_sql = index_sql_for(
-            policy.dialect(),
-            policy.dialect(),
-            policy.preserves_generated_index_name_case(),
-            &table,
-            &keys,
-            &[],
-        );
+        draft.fix_sql = policy.index_advice(&[&table], &keys, &[], None);
         draft.verify = t!("insight.automatic_index.verify");
         out.push(draft.finish(input.plan, policy));
     }
@@ -113,46 +106,6 @@ pub fn engine_built_indexes(plan: &PortablePlan) -> Vec<EngineBuiltIndex> {
         .collect()
 }
 
-fn qualified_with(dialect: &dyn culprit_model::dialect::Dialect, table: &str) -> String {
-    let parts: Vec<String> = table.split('.').map(clean_identifier).collect();
-    dialect.qualified(&parts.iter().map(String::as_str).collect::<Vec<_>>()).unwrap_or_else(|_| "…".to_owned())
-}
-
 fn table_leaf(table: &str) -> String {
     clean_identifier(table.rsplit('.').next().unwrap_or(table))
-}
-
-fn index_sql_for(
-    dialect: &dyn culprit_model::dialect::Dialect,
-    table_dialect: &dyn culprit_model::dialect::Dialect,
-    preserve_name_case: bool,
-    table: &str,
-    keys: &[String],
-    include: &[String],
-) -> Option<String> {
-    if keys.is_empty() {
-        return None;
-    }
-    // Named as the findings name the same index (`support::index_name` in culprit-checks), so a plan's insight and the
-    // finding about it never spell one index two ways: `IX_`, the table and the keys, lower case where the engine folds
-    // names.
-    let name: String = std::iter::once(format!("IX_{}", table_leaf(table)))
-        .chain(keys.iter().map(|k| k.replace(' ', "")))
-        .collect::<Vec<_>>()
-        .join("_")
-        .chars()
-        .filter(|c| c.is_alphanumeric() || *c == '_')
-        .take(60)
-        .collect();
-    let name = if preserve_name_case { name } else { name.to_ascii_lowercase() };
-    let target = qualified_with(dialect, table);
-    table_dialect.create_index(&culprit_model::dialect::NewIndex {
-        target: &target,
-        unique: false,
-        name: &name,
-        keys,
-        include,
-        filter: None,
-        online: culprit_model::dialect::Online::Unknown,
-    })
 }

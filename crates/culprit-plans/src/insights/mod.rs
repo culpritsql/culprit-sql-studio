@@ -122,10 +122,6 @@ impl<'a> PlanInput<'a> {
         self.policy().dialect()
     }
 
-    pub(super) fn qualified(self, table: &culprit_model::plan::PlanRelationName) -> Option<String> {
-        qualified_relation(self.dialect(), table)
-    }
-
     pub fn estimated_work_threshold(self) -> Option<f64> {
         self.policy().plan_work_threshold(self.wire().cost_input())
     }
@@ -882,18 +878,6 @@ pub fn relation_label_for_grammar(
     grammar: &culprit_model::GrammarProfile,
 ) -> String {
     culprit_model::plan::format_plan_relation_for_grammar(name, grammar)
-}
-
-pub(super) fn qualified_relation(
-    dialect: &dyn culprit_model::dialect::Dialect,
-    name: &culprit_model::plan::PlanRelationName,
-) -> Option<String> {
-    let schema = name.schema.as_ref()?.as_str();
-    let relation = name.relation.as_str();
-    match &name.catalog {
-        Some(catalog) => dialect.qualified(&[catalog.as_str(), schema, relation]).ok(),
-        None => dialect.qualified(&[schema, relation]).ok(),
-    }
 }
 
 fn table_leaf(table: &str) -> String {

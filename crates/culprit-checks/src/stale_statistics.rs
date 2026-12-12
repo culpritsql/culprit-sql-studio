@@ -198,8 +198,9 @@ fn words(wording: &Wording<'_>, case: &StaleTable) -> Words {
     let fix = if case.auto_update {
         Fix { summary: t!("check.stale_stats.fix.auto_update"), sql: None, cost: None }
     } else {
-        let target = wording.qualified_name(&[&s.schema, &s.table]);
-        wording.profile().refresh_statistics(&target)
+        wording
+            .profile()
+            .refresh_statistics(culprit_model::AdviceRelation::Qualified { schema: &s.schema, table: &s.table })
     };
     Words {
         title,

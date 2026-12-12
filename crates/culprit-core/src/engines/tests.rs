@@ -464,8 +464,12 @@ fn words(owner: crate::ResolvedEngine) -> Vec<String> {
             );
         }
     }
-    let fix = spec.refresh_statistics("public.orders");
-    line("refresh_statistics", format!("{} | {:?} | {:?}", fix.summary, fix.sql, fix.cost));
+    let fix = spec.refresh_statistics(culprit_model::AdviceRelation::Qualified { schema: "public", table: "orders" });
+    let sql = fix
+        .sql
+        .as_ref()
+        .map(|s| s.render(culprit_model::AdviceDisclosure::Granted, spec.dialect(), spec.grammar()).unwrap());
+    line("refresh_statistics", format!("{} | {:?} | {:?}", fix.summary, sql, fix.cost));
     out
 }
 

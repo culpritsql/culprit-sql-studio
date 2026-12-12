@@ -503,10 +503,7 @@ fn table_ddl_with_items(items: Vec<culprit_model::SuggestedSql>) -> culprit_mode
         "public",
         "orders",
         false,
-        items
-            .into_iter()
-            .map(|sql| culprit_model::catalog::TableDdlItem { sql: Some(sql), note: None })
-            .collect(),
+        items.into_iter().map(|sql| culprit_model::catalog::TableDdlItem { sql: Some(sql), note: None }).collect(),
     )
 }
 
@@ -613,7 +610,7 @@ fn foreign_engine_product_fragment_is_refused_on_report_read() {
         target: culprit_model::AdviceRelation::Qualified { schema: "dbo", table: "orders" },
         unique: false,
         name: "ix_orders_status",
-        keys: &["status".into()],
+        keys: culprit_model::AdviceIndexKeys::Catalog(&["status".into()]),
         include: &[],
         filter: None,
         online: Online::Yes,
@@ -624,7 +621,8 @@ fn foreign_engine_product_fragment_is_refused_on_report_read() {
 
     // 1. MSSQL fragment injected into a PostgreSQL Report must be refused on read.
     let mut pg_report = analyze(snapshot("postgres-demo.json"));
-    pg_report.summary.table_ddls = vec![table_ddl_with_items(vec![culprit_model::SuggestedSql::advice(mssql_index.clone())])];
+    pg_report.summary.table_ddls =
+        vec![table_ddl_with_items(vec![culprit_model::SuggestedSql::advice(mssql_index.clone())])];
     let pg_with_mssql = serde_json::to_value(&pg_report).unwrap();
     assert!(
         serde_json::from_value::<Report>(pg_with_mssql).is_err(),
@@ -641,7 +639,8 @@ fn foreign_engine_product_fragment_is_refused_on_report_read() {
 
     // 2. MySQL fragment injected into a PostgreSQL Report must be refused on read.
     let mut pg_report_my = analyze(snapshot("postgres-demo.json"));
-    pg_report_my.summary.table_ddls = vec![table_ddl_with_items(vec![culprit_model::SuggestedSql::advice(mysql_index)])];
+    pg_report_my.summary.table_ddls =
+        vec![table_ddl_with_items(vec![culprit_model::SuggestedSql::advice(mysql_index)])];
     let pg_with_mysql = serde_json::to_value(&pg_report_my).unwrap();
     assert!(
         serde_json::from_value::<Report>(pg_with_mysql).is_err(),
@@ -650,7 +649,8 @@ fn foreign_engine_product_fragment_is_refused_on_report_read() {
 
     // 3. PostgreSQL fragment injected into an MSSQL Report must be refused on read.
     let mut ms_report = analyze(snapshot("mssql-demo.json"));
-    ms_report.summary.table_ddls = vec![table_ddl_with_items(vec![culprit_model::SuggestedSql::advice(pg_index.clone())])];
+    ms_report.summary.table_ddls =
+        vec![table_ddl_with_items(vec![culprit_model::SuggestedSql::advice(pg_index.clone())])];
     let ms_with_pg = serde_json::to_value(&ms_report).unwrap();
     assert!(
         serde_json::from_value::<Report>(ms_with_pg).is_err(),
@@ -694,7 +694,7 @@ fn every_engine_advice_builder_fragment_round_trips_through_wire_json() {
                 target: culprit_model::AdviceRelation::Qualified { schema: "app", table: "orders" },
                 unique,
                 name: "ix_orders_cust",
-                keys: &["customer_id".into(), "created_at DESC".into()],
+                keys: culprit_model::AdviceIndexKeys::Catalog(&["customer_id".into(), "created_at DESC".into()]),
                 include: &include,
                 filter,
                 online,
@@ -706,8 +706,8 @@ fn every_engine_advice_builder_fragment_round_trips_through_wire_json() {
         if let Some(sql) = dialect.drop_index_advice("app", "orders", "ix_orders_cust") {
             advice_samples.push(sql);
         }
-        if let Some(sql) =
-            dialect.refresh_statistics_advice(culprit_model::AdviceRelation::Qualified { schema: "app", table: "orders" })
+        if let Some(sql) = dialect
+            .refresh_statistics_advice(culprit_model::AdviceRelation::Qualified { schema: "app", table: "orders" })
         {
             advice_samples.push(sql);
         }
@@ -721,8 +721,20 @@ fn every_engine_advice_builder_fragment_round_trips_through_wire_json() {
                 "fixture",
                 None,
                 vec![
-                    DeadlockProcess { id: "p1".into(), session: Some("1".into()), victim: true, database: Some("shop".into()), ..Default::default() },
-                    DeadlockProcess { id: "p2".into(), session: Some("2".into()), victim: false, database: Some("shop".into()), ..Default::default() },
+                    DeadlockProcess {
+                        id: "p1".into(),
+                        session: Some("1".into()),
+                        victim: true,
+                        database: Some("shop".into()),
+                        ..Default::default()
+                    },
+                    DeadlockProcess {
+                        id: "p2".into(),
+                        session: Some("2".into()),
+                        victim: false,
+                        database: Some("shop".into()),
+                        ..Default::default()
+                    },
                 ],
                 vec![culprit_model::plan::DeadlockResource {
                     id: "r1".into(),
@@ -743,8 +755,20 @@ fn every_engine_advice_builder_fragment_round_trips_through_wire_json() {
                 "fixture",
                 None,
                 vec![
-                    DeadlockProcess { id: "p1".into(), session: Some("1".into()), victim: true, database: Some("shop".into()), ..Default::default() },
-                    DeadlockProcess { id: "p2".into(), session: Some("2".into()), victim: false, database: Some("shop".into()), ..Default::default() },
+                    DeadlockProcess {
+                        id: "p1".into(),
+                        session: Some("1".into()),
+                        victim: true,
+                        database: Some("shop".into()),
+                        ..Default::default()
+                    },
+                    DeadlockProcess {
+                        id: "p2".into(),
+                        session: Some("2".into()),
+                        victim: false,
+                        database: Some("shop".into()),
+                        ..Default::default()
+                    },
                 ],
                 vec![
                     culprit_model::plan::DeadlockResource {
@@ -857,7 +881,8 @@ fn every_engine_advice_builder_fragment_round_trips_through_wire_json() {
             ref_columns: vec!["id".into()],
             delete_rule: None,
         });
-        for ddl in culprit_core::dialect::snapshot_table_ddls_for(&ddl_snap, culprit_core::EngineAccess::admitted(engine))
+        for ddl in
+            culprit_core::dialect::snapshot_table_ddls_for(&ddl_snap, culprit_core::EngineAccess::admitted(engine))
         {
             for item in ddl.items {
                 if let Some(culprit_model::SuggestedSql::Advice(sql)) = item.sql {
@@ -940,12 +965,8 @@ fn table_ddl_refuses_legacy_text_serializes_empty_items_and_redacts_notes() {
 
     // Unscoped presentation must fail closed even when `items` is empty.
     assert!(
-        culprit_model::present_json_for_owners(
-            &empty_ddl,
-            &roster,
-            culprit_model::AdviceDisclosure::Redacted,
-        )
-        .is_err(),
+        culprit_model::present_json_for_owners(&empty_ddl, &roster, culprit_model::AdviceDisclosure::Redacted,)
+            .is_err(),
         "unscoped TableDdl presentation must fail closed"
     );
 
@@ -961,25 +982,17 @@ fn table_ddl_refuses_legacy_text_serializes_empty_items_and_redacts_notes() {
             TableDdlItem::note(Message::from("CANARY_DDL_NOTE_SECRET")),
         ],
     );
-    let granted_text = noted
-        .render_text(culprit_model::AdviceDisclosure::Granted, pg.dialect(), pg.grammar())
-        .unwrap();
+    let granted_text = noted.render_text(culprit_model::AdviceDisclosure::Granted, pg.dialect(), pg.grammar()).unwrap();
     assert!(granted_text.contains("CANARY_DDL_NOTE_SECRET"));
     assert!(granted_text.contains("CANARY_DDL_SQL_SECRET"));
 
-    let redacted_text = noted
-        .render_text(culprit_model::AdviceDisclosure::Redacted, pg.dialect(), pg.grammar())
-        .unwrap();
+    let redacted_text =
+        noted.render_text(culprit_model::AdviceDisclosure::Redacted, pg.dialect(), pg.grammar()).unwrap();
     assert!(!redacted_text.contains("CANARY_DDL_NOTE_SECRET"), "redacted render_text leaked note: {redacted_text}");
     assert!(!redacted_text.contains("CANARY_DDL_SQL_SECRET"), "redacted render_text leaked sql: {redacted_text}");
 
-    let presented_redacted = culprit_model::present_json_for_engine(
-        &noted,
-        pg,
-        &roster,
-        culprit_model::AdviceDisclosure::Redacted,
-    )
-    .unwrap();
+    let presented_redacted =
+        culprit_model::present_json_for_engine(&noted, pg, &roster, culprit_model::AdviceDisclosure::Redacted).unwrap();
     let presented_str = serde_json::to_string(&presented_redacted).unwrap();
     assert!(
         !presented_str.contains("CANARY_DDL_NOTE_SECRET"),
@@ -1024,10 +1037,9 @@ fn deadlock_redaction_uses_one_path_scrubbing_fix_sql_and_process_database_acros
     );
 
     // 1. Live deadlock redaction path (`deadlock::redact_in`).
-    let mut live_graph =
-        culprit_mssql_portable::plan::deadlocks::parse_deadlock_xml(&key_lookup_xdl, "system_health")
-            .unwrap()
-            .remove(0);
+    let mut live_graph = culprit_mssql_portable::plan::deadlocks::parse_deadlock_xml(&key_lookup_xdl, "system_health")
+        .unwrap()
+        .remove(0);
     culprit_model::deadlock::redact_in(&mut live_graph, mssql.spec());
     assert!(
         live_graph.processes.iter().all(|p| p.database.is_none()),
@@ -1073,13 +1085,9 @@ fn deadlock_redaction_uses_one_path_scrubbing_fix_sql_and_process_database_acros
         scope,
     )
     .unwrap();
-    let batch_presented = culprit_model::present_json_for_engine(
-        &batch,
-        mssql,
-        &roster,
-        culprit_model::AdviceDisclosure::Granted,
-    )
-    .unwrap();
+    let batch_presented =
+        culprit_model::present_json_for_engine(&batch, mssql, &roster, culprit_model::AdviceDisclosure::Granted)
+            .unwrap();
     let batch_json = serde_json::to_string(&batch_presented).unwrap();
     assert!(!batch_json.contains(canary_xml), "XE XML batch leaked db canary at Granted: {batch_json}");
     assert!(
@@ -1137,7 +1145,7 @@ fn sql_disclosure_for_owner_and_redacted_always_pair_same_owner_dialect_and_gram
             target: AdviceRelation::Qualified { schema: "dbo", table: "orders" },
             unique: false,
             name: "idx_orders_customer",
-            keys: &["customer_id".into()],
+            keys: culprit_model::AdviceIndexKeys::Catalog(&["customer_id".into()]),
             include: &[],
             filter: None,
             online: Online::No,
@@ -1153,7 +1161,7 @@ fn sql_disclosure_for_owner_and_redacted_always_pair_same_owner_dialect_and_gram
             target: AdviceRelation::Qualified { schema: "public", table: "orders" },
             unique: false,
             name: "idx_orders_customer",
-            keys: &["customer_id".into()],
+            keys: culprit_model::AdviceIndexKeys::Catalog(&["customer_id".into()]),
             include: &[],
             filter: None,
             online: Online::No,
@@ -1170,10 +1178,7 @@ fn sql_disclosure_for_owner_and_redacted_always_pair_same_owner_dialect_and_gram
             rendered_index.contains("[dbo].[orders]") && !rendered_index.contains("\"dbo\""),
             "for_owner must quote with the target owner's dialect, got: {rendered_index}"
         );
-        assert_eq!(
-            switched.present_advice(&mssql_stats).unwrap(),
-            "UPDATE STATISTICS [database].[dbo].[orders];"
-        );
+        assert_eq!(switched.present_advice(&mssql_stats).unwrap(), "UPDATE STATISTICS [database].[dbo].[orders];");
     }
 
     // 2. Redacted disclosure constructed via SqlDisclosure::redacted must carry the owner's dialect
@@ -1703,8 +1708,14 @@ fn deadlock_redaction_strips_database_qualifiers_from_objects_procedures_and_pro
     mysql_event.redact_in(mysql.spec());
     assert_eq!(mysql_event, mysql_event_once, "MySQL DeadlockEvent redaction must be idempotent on pass 2");
     let mysql_event_wire = serde_json::to_string(&mysql_event).unwrap();
-    assert!(!mysql_event_wire.contains("canary_mysql_ev_db"), "MySQL DeadlockEvent leaked db canary: {mysql_event_wire}");
-    assert!(!mysql_event_wire.contains("CANARY_MYSQL_EV_VAL"), "MySQL DeadlockEvent leaked val canary: {mysql_event_wire}");
+    assert!(
+        !mysql_event_wire.contains("canary_mysql_ev_db"),
+        "MySQL DeadlockEvent leaked db canary: {mysql_event_wire}"
+    );
+    assert!(
+        !mysql_event_wire.contains("CANARY_MYSQL_EV_VAL"),
+        "MySQL DeadlockEvent leaked val canary: {mysql_event_wire}"
+    );
 }
 
 #[test]
@@ -1791,12 +1802,11 @@ fn deadlock_redaction_does_not_classify_and_is_idempotent_across_every_fix_kind(
         culprit_mssql_portable::advice_fragments::SET_RCSI_WITH_ROLLBACK.as_str(),
     );
     assert_eq!(
-        rcsi.sql.as_ref().expect("RCSI SQL must survive repeated redaction").render(
-            AdviceDisclosure::Granted,
-            mssql.dialect(),
-            mssql.grammar()
-        )
-        .unwrap(),
+        rcsi.sql
+            .as_ref()
+            .expect("RCSI SQL must survive repeated redaction")
+            .render(AdviceDisclosure::Granted, mssql.dialect(), mssql.grammar())
+            .unwrap(),
         expected_rcsi
     );
 
@@ -1833,10 +1843,9 @@ fn deadlock_redaction_does_not_classify_and_is_idempotent_across_every_fix_kind(
     );
 
     // 3. MSSQL & MySQL LockConversion (WriteLock with SQL + Retry).
-    for (label, engine, object) in [
-        ("mssql lock-conversion", mssql, "canary_db.dbo.orders"),
-        ("mysql lock-conversion", mysql, "canary_db.orders"),
-    ] {
+    for (label, engine, object) in
+        [("mssql lock-conversion", mssql, "canary_db.dbo.orders"), ("mysql lock-conversion", mysql, "canary_db.orders")]
+    {
         let converted = check_idempotent(
             label,
             engine,
@@ -2101,11 +2110,7 @@ fn warehouse_deadlock_replay_routes_projected_deadlocks_through_redaction() {
         .find(|f| f.kind == Some(DeadlockFixKind::ReadCommittedSnapshot))
         .expect("replayed MSSQL deadlock retains RCSI fix");
     assert_eq!(
-        rcsi.sql
-            .as_ref()
-            .unwrap()
-            .render(AdviceDisclosure::Granted, mssql.dialect(), mssql.grammar())
-            .unwrap(),
+        rcsi.sql.as_ref().unwrap().render(AdviceDisclosure::Granted, mssql.dialect(), mssql.grammar()).unwrap(),
         expected_rcsi
     );
     let telemetry = WindowTelemetry { deadlocks: vec![projected.clone()], ..Default::default() };
@@ -2458,10 +2463,9 @@ fn deadlock_story_redacts_recorded_messages_across_every_locale_and_withholds_un
         wire_val.get("messages").is_some(),
         "classified Deadlock must record structured messages on the wire: {wire_val}"
     );
-    let round_tripped: Deadlock = culprit_model::with_roster_advice_fragments(&roster, None, || {
-        serde_json::from_value(wire_val.clone())
-    })
-    .expect("classified Deadlock with recorded messages must round-trip");
+    let round_tripped: Deadlock =
+        culprit_model::with_roster_advice_fragments(&roster, None, || serde_json::from_value(wire_val.clone()))
+            .expect("classified Deadlock with recorded messages must round-trip");
     assert_eq!(round_tripped, classified);
 
     for tampered_field in ["headline", "explanation"] {
@@ -2560,7 +2564,10 @@ fn deadlock_story_redacts_recorded_messages_across_every_locale_and_withholds_un
         "CANARY_UNRECORDED_FIX_TITLE",
         "CANARY_UNRECORDED_FIX_DETAIL",
     ] {
-        assert!(!presented_str.contains(canary), "redacted presentation leaked unrecorded prose `{canary}`: {presented_str}");
+        assert!(
+            !presented_str.contains(canary),
+            "redacted presentation leaked unrecorded prose `{canary}`: {presented_str}"
+        );
     }
 
     culprit_model::deadlock::redact_in(&mut unrecorded, pg.spec());
@@ -2667,10 +2674,9 @@ fn deadlock_pinned_engine_refuses_foreign_owner_under_roster_and_redacted_presen
 
     // Positive multi-owner roster control (cf321ca60 clause 6): with_roster_advice_fragments with
     // a default engine still accepts another roster-admitted owner when no single-engine container pins it.
-    let multi_owner_ok: Deadlock = culprit_model::with_roster_advice_fragments(&roster, Some(pg), || {
-        serde_json::from_str(&mssql_wire)
-    })
-    .expect("multi-owner roster scope must still accept an admitted engine's deadlock");
+    let multi_owner_ok: Deadlock =
+        culprit_model::with_roster_advice_fragments(&roster, Some(pg), || serde_json::from_str(&mssql_wire))
+            .expect("multi-owner roster scope must still accept an admitted engine's deadlock");
     assert_eq!(multi_owner_ok, mssql_dl);
 
     // 2. R48a-M2: Redacted presentation must propagate AdviceSql::redact errors (fail closed)
@@ -2735,10 +2741,7 @@ fn real_engines_relation_advice_follows_one_chain_rule_with_collapsed_database_p
             .render(AdviceDisclosure::Granted, dialect, grammar)
             .unwrap_or_else(|e| panic!("{engine_label} {op_label} Granted render failed: {e}"));
         for part in expected_granted_parts {
-            assert!(
-                granted.contains(part),
-                "{engine_label} {op_label} Granted must keep `{part}`, got: {granted}"
-            );
+            assert!(granted.contains(part), "{engine_label} {op_label} Granted must keep `{part}`, got: {granted}");
         }
 
         let redacted = sql
@@ -2758,10 +2761,7 @@ fn real_engines_relation_advice_follows_one_chain_rule_with_collapsed_database_p
             "{engine_label} {op_label} Redacted placeholder count mismatch: {redacted}"
         );
         for secret in forbidden {
-            assert!(
-                !redacted.contains(secret),
-                "{engine_label} {op_label} Redacted leaked `{secret}`: {redacted}"
-            );
+            assert!(!redacted.contains(secret), "{engine_label} {op_label} Redacted leaked `{secret}`: {redacted}");
         }
 
         let scrubbed = sql
@@ -2778,10 +2778,7 @@ fn real_engines_relation_advice_follows_one_chain_rule_with_collapsed_database_p
         );
         let wire = serde_json::to_string(&scrubbed).unwrap();
         for secret in forbidden {
-            assert!(
-                !wire.contains(secret),
-                "{engine_label} {op_label} redacted wire leaked `{secret}`: {wire}"
-            );
+            assert!(!wire.contains(secret), "{engine_label} {op_label} redacted wire leaked `{secret}`: {wire}");
         }
     };
 
@@ -2848,7 +2845,7 @@ fn real_engines_relation_advice_follows_one_chain_rule_with_collapsed_database_p
                 target: relation,
                 unique: false,
                 name: "ix_orders_status",
-                keys: &["status".into()],
+                keys: culprit_model::AdviceIndexKeys::Catalog(&["status".into()]),
                 include: &[],
                 filter: None,
                 online: Online::No,
@@ -2876,11 +2873,8 @@ fn real_engines_relation_advice_follows_one_chain_rule_with_collapsed_database_p
         let drop_sql = dialect
             .drop_index_advice(two_part_lead, "orders", "ix_orders_status")
             .unwrap_or_else(|| panic!("{engine_id} must produce drop_index_advice"));
-        let drop_leaf = if engine_id == POSTGRES || engine_id == YUGABYTE || is_sqlite {
-            "ix_orders_status"
-        } else {
-            "orders"
-        };
+        let drop_leaf =
+            if engine_id == POSTGRES || engine_id == YUGABYTE || is_sqlite { "ix_orders_status" } else { "orders" };
         let (expected_drop_target, expects_drop_db, drop_forbidden) = target_for(drop_leaf, 2);
         check_single_relation_advice(
             engine_id.as_str(),
@@ -2965,10 +2959,8 @@ fn real_engines_relation_advice_follows_one_chain_rule_with_collapsed_database_p
                 }))
                 .unwrap(),
             );
-            let ddls = culprit_core::dialect::snapshot_table_ddls_for(
-                &ddl_snap,
-                culprit_core::EngineAccess::admitted(engine),
-            );
+            let ddls =
+                culprit_core::dialect::snapshot_table_ddls_for(&ddl_snap, culprit_core::EngineAccess::admitted(engine));
             let advice_ddls: Vec<AdviceSql> = ddls
                 .into_iter()
                 .flat_map(|d| d.items)
@@ -3052,7 +3044,7 @@ fn sqlite_advice_preserves_builtin_main_and_temp_qualifiers_when_declared_in_gra
                 target: AdviceRelation::Qualified { schema: builtin, table: "orders" },
                 unique: false,
                 name: "ix_orders_status",
-                keys: &["status".into()],
+                keys: culprit_model::AdviceIndexKeys::Catalog(&["status".into()]),
                 include: &[],
                 filter: None,
                 online: Online::No,
@@ -3068,14 +3060,12 @@ fn sqlite_advice_preserves_builtin_main_and_temp_qualifiers_when_declared_in_gra
         let drop_2 = dialect.drop_index_advice(builtin, "orders", "ix_orders_status").unwrap();
         let drop_2_red = drop_2.render(AdviceDisclosure::Redacted, dialect, grammar).unwrap();
         assert!(
-            drop_2_red.contains(&format!("\"{builtin}\".\"ix_orders_status\""))
-                && !drop_2_red.contains("[database]"),
+            drop_2_red.contains(&format!("\"{builtin}\".\"ix_orders_status\"")) && !drop_2_red.contains("[database]"),
             "SQLite 2-part drop_index_advice must preserve builtin `{builtin}`, got: {drop_2_red}"
         );
 
-        let analyze_2 = dialect
-            .refresh_statistics_advice(AdviceRelation::Qualified { schema: builtin, table: "orders" })
-            .unwrap();
+        let analyze_2 =
+            dialect.refresh_statistics_advice(AdviceRelation::Qualified { schema: builtin, table: "orders" }).unwrap();
         let analyze_2_red = analyze_2.render(AdviceDisclosure::Redacted, dialect, grammar).unwrap();
         assert!(
             analyze_2_red.contains(&format!("\"{builtin}\".\"orders\"")) && !analyze_2_red.contains("[database]"),
@@ -3105,10 +3095,8 @@ fn sqlite_advice_preserves_builtin_main_and_temp_qualifiers_when_declared_in_gra
             default: None,
             generated: false,
         });
-        let ddl = culprit_core::dialect::snapshot_table_ddls_for(
-            &ddl_snap,
-            culprit_core::EngineAccess::admitted(sqlite),
-        );
+        let ddl =
+            culprit_core::dialect::snapshot_table_ddls_for(&ddl_snap, culprit_core::EngineAccess::admitted(sqlite));
         let SuggestedSql::Advice(create_table) = ddl[0].items[0].sql.as_ref().unwrap() else {
             panic!("expected generated AdviceSql for SQLite table DDL");
         };
@@ -3125,7 +3113,7 @@ fn sqlite_advice_preserves_builtin_main_and_temp_qualifiers_when_declared_in_gra
                 target: AdviceRelation::Parts(&["cat_secret", builtin, "orders"]),
                 unique: false,
                 name: "ix_orders_status",
-                keys: &["status".into()],
+                keys: culprit_model::AdviceIndexKeys::Catalog(&["status".into()]),
                 include: &[],
                 filter: None,
                 online: Online::No,
@@ -3140,9 +3128,8 @@ fn sqlite_advice_preserves_builtin_main_and_temp_qualifiers_when_declared_in_gra
             "SQLite 3-part create_index_advice must collapse cat_secret.{builtin} to one [database], got: {create_3_red}"
         );
 
-        let analyze_3 = dialect
-            .refresh_statistics_advice(AdviceRelation::Parts(&["cat_secret", builtin, "orders"]))
-            .unwrap();
+        let analyze_3 =
+            dialect.refresh_statistics_advice(AdviceRelation::Parts(&["cat_secret", builtin, "orders"])).unwrap();
         let analyze_3_red = analyze_3.render(AdviceDisclosure::Redacted, dialect, grammar).unwrap();
         assert!(
             analyze_3_red.contains("[database].\"orders\"")

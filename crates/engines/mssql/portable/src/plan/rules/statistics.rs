@@ -33,13 +33,12 @@ pub(super) fn missing_statistics(cx: &Cx) -> Vec<Draft> {
         .filter_map(|n| missing_statistics_columns(n).map(|evidence| (*n, evidence)))
         .take(1)
         .map(|(n, columns)| {
-            let mut d = Draft::new(MssqlPlanRule::MissingStatistics.id(), InsightArea::Statistics, cx.subtree(n), vec![n.id]);
+            let mut d =
+                Draft::new(MssqlPlanRule::MissingStatistics.id(), InsightArea::Statistics, cx.subtree(n), vec![n.id]);
             d.cap = Severity::Low;
             let grammar = cx.policy.grammar();
-            let formatted_columns: Vec<String> = columns
-                .iter()
-                .map(|c| culprit_model::plan::format_plan_ident_for_grammar(c, grammar))
-                .collect();
+            let formatted_columns: Vec<String> =
+                columns.iter().map(|c| culprit_model::plan::format_plan_ident_for_grammar(c, grammar)).collect();
             d.title = t!(
                 "insight.missing_statistics.title",
                 named = known(!formatted_columns.is_empty()),
@@ -53,7 +52,7 @@ pub(super) fn missing_statistics(cx: &Cx) -> Vec<Draft> {
                 d.fix = relational_input_advice(kind, &what_for(n, cx.policy.grammar()));
             } else {
                 d.fix = t!("insight.missing_statistics.fix");
-                d.fix_sql = Some("SELECT name, is_auto_create_stats_on, is_read_only\n  FROM sys.databases\n WHERE database_id = DB_ID();".into());
+                d.fix_sql = Some(culprit_model::AdviceSql::from_fragment(crate::advice_fragments::INSPECT_AUTO_STATS));
             }
             d.verify = t!("insight.missing_statistics.verify");
             d

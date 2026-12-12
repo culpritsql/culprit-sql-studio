@@ -5,6 +5,19 @@ pub use culprit_postgres_family_portable::advice_fragments as family;
 
 culprit_model::declare_advice_fragments! {
     pub const ENGINE_FRAGMENTS: &[AdviceFragment] = {
+        WORK_MEM_PROBE => "SET work_mem = '32MB';  -- test in your session first",
+        JIT_ROLE => "-- In your session, then EXPLAIN ANALYZE again and compare:\nSET jit = off;\n-- If it's faster, for the application's role:\n-- ALTER ROLE app_user SET jit = off;",
+        JIT_SESSION => "-- In your session only, then EXPLAIN ANALYZE again and compare:\nSET jit = off;",
+        VACUUM_ANALYZE => "VACUUM (ANALYZE) ",
+        TRIGRAM_INDEX => "CREATE EXTENSION IF NOT EXISTS pg_trgm;\nCREATE INDEX ",
+        CONCURRENTLY => "CONCURRENTLY ",
+        GIN_OPEN => " USING gin (",
+        GIN_CLOSE => " gin_trgm_ops);",
+        STATS_OPEN => ";\nCREATE STATISTICS ",
+        DEPENDENCIES => " (dependencies, mcv) ON ",
+        STATS_FROM => " FROM ",
+        ALTER_TABLE_ANALYZE => "\nALTER TABLE ",
+        LOWER_ANALYZE_SCALE => " SET (autovacuum_analyze_scale_factor = 0.02);",
         INDEX_CONCURRENTLY => "INDEX CONCURRENTLY ",
         DROP_INDEX_CONCURRENTLY => "DROP INDEX CONCURRENTLY ",
         TERMINATE_BACKEND_OPEN => "SELECT pg_terminate_backend(",

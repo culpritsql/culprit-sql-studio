@@ -16,7 +16,7 @@ pub const REDACTED_PLACEHOLDER: &str = "[redacted]";
 /// Equal strings of different kinds produce distinct tokens under the same workspace key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS, crate::EngineOwners)]
 #[serde(rename_all = "kebab-case")]
-#[engine_owners(api = crate)]
+#[engine_owners(api = crate, generic_id)]
 pub enum SensitiveKind {
     FilePath,
     HostEndpoint,

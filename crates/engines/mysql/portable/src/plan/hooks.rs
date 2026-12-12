@@ -122,9 +122,12 @@ fn known(yes: bool) -> &'static str {
     if yes { "true" } else { "false" }
 }
 
-fn qualified_with(dialect: &dyn culprit_model::dialect::Dialect, table: &str) -> String {
-    let parts: Vec<String> = table.split('.').map(clean_identifier).collect();
-    dialect.qualified(&parts.iter().map(String::as_str).collect::<Vec<_>>()).unwrap_or_else(|_| "…".to_owned())
+fn advice_parts(node: &PlanNode) -> Option<Vec<&str>> {
+    let name = node.names.relation.as_ref()?;
+    match (&name.catalog, &name.schema) {
+        (None, None) => Some(vec![name.relation.as_str()]),
+        _ => name.qualified_parts(),
+    }
 }
 
 fn table_leaf_label(node: &PlanNode, grammar: &culprit_model::GrammarProfile) -> String {
@@ -142,41 +145,6 @@ fn table_leaf(table: &str) -> String {
     clean_identifier(table.rsplit('.').next().unwrap_or(table))
 }
 
-fn index_sql_for(
-    dialect: &dyn culprit_model::dialect::Dialect,
-    table_dialect: &dyn culprit_model::dialect::Dialect,
-    preserve_name_case: bool,
-    table: &str,
-    keys: &[String],
-    include: &[String],
-) -> Option<String> {
-    if keys.is_empty() {
-        return None;
-    }
-    // Named as the findings name the same index (`support::index_name` in culprit-checks), so a plan's insight and the
-    // finding about it never spell one index two ways: `IX_`, the table and the keys, lower case where the engine folds
-    // names.
-    let name: String = std::iter::once(format!("IX_{}", table_leaf(table)))
-        .chain(keys.iter().map(|k| k.replace(' ', "")))
-        .collect::<Vec<_>>()
-        .join("_")
-        .chars()
-        .filter(|c| c.is_alphanumeric() || *c == '_')
-        .take(60)
-        .collect();
-    let name = if preserve_name_case { name } else { name.to_ascii_lowercase() };
-    let target = qualified_with(dialect, table);
-    table_dialect.create_index(&culprit_model::dialect::NewIndex {
-        target: &target,
-        unique: false,
-        name: &name,
-        keys,
-        include,
-        filter: None,
-        online: culprit_model::dialect::Online::Unknown,
-    })
-}
-
 fn join_buffer(cx: &Context<'_>) -> Vec<InsightDraft> {
     let policy = cx.policy;
     let mut out = Vec::new();
@@ -185,7 +153,6 @@ fn join_buffer(cx: &Context<'_>) -> Vec<InsightDraft> {
         .iter()
         .filter(|n| n.facts().join_buffer.is_some() && (n.predicate.is_some() || n.seek_predicate.is_some()))
     {
-        let table = what(n);
         let how = n.facts().join_buffer.clone().unwrap_or_default();
         // One read of a small table into the buffer costs too little for an index to be worth having. Batched Key
         // Access buffers the rows joined so far and looks each one up through an index: no full read to speak of.
@@ -244,10 +211,9 @@ fn join_buffer(cx: &Context<'_>) -> Vec<InsightDraft> {
                     columns = &columns,
                     table = &leaf
                 );
-                d.fix_sql = n
-                    .object
-                    .as_ref()
-                    .and_then(|t| policy.dialect().refresh_statistics(&qualified_with(policy.dialect(), t)));
+                d.fix_sql = advice_parts(n).and_then(|parts| {
+                    policy.dialect().refresh_statistics_advice(culprit_model::AdviceRelation::Parts(&parts))
+                });
             }
             None => {
                 // An index pays for a join when the rows to match are few next to the table: one lookup each against
@@ -262,14 +228,8 @@ fn join_buffer(cx: &Context<'_>) -> Vec<InsightDraft> {
                 d.title = t!("insight.join_buffer.title", table = &leaf, how = &how);
                 d.detail = t!("insight.join_buffer.detail", table = &leaf, n = read, rows = format::count(read));
                 d.fix = t!("insight.join_buffer.fix", table = &leaf, named = named, columns = &columns);
-                d.fix_sql = index_sql_for(
-                    policy.dialect(),
-                    policy.dialect(),
-                    policy.preserves_generated_index_name_case(),
-                    &table,
-                    &cols,
-                    &[],
-                );
+                d.fix_sql = advice_parts(n)
+                    .and_then(|parts| policy.index_advice(&parts, &cols, &[], n.facts().table_kind.as_deref()));
             }
         }
         d.verify = t!("insight.join_buffer.verify", table = &leaf);
@@ -428,10 +388,9 @@ fn index_ignored(cx: &Context<'_>) -> Vec<InsightDraft> {
             t!("insight.index_ignored.detail_expected", kept = kept, rows = rows, indexes = indexes)
         };
         d.fix = t!("insight.index_ignored.fix");
-        d.fix_sql = n
-            .object
-            .as_ref()
-            .and_then(|t| cx.policy.dialect().refresh_statistics(&qualified_with(cx.policy.dialect(), t)));
+        d.fix_sql = advice_parts(n).and_then(|parts| {
+            cx.policy.dialect().refresh_statistics_advice(culprit_model::AdviceRelation::Parts(&parts))
+        });
         d.verify = t!("insight.index_ignored.verify");
         out.push(d);
     }

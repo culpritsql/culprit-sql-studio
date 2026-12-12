@@ -1218,6 +1218,8 @@ fn redact_deadlock_arg(key: &str, arg_name: &str, value: &mut MessageValue, reda
             }
         }
         MessageValue::EngineError(_)
+        | MessageValue::Keyword(_)
+        | MessageValue::Timestamp(_)
         | MessageValue::Count(_)
         | MessageValue::Duration(_)
         | MessageValue::Bytes(_)

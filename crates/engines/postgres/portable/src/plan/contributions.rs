@@ -165,11 +165,16 @@ fn heap_fetches(input: &ContributionInput<'_>, nodes: &[&PlanNode]) -> Option<In
         if target.catalog.is_some() {
             return None;
         }
-        let schema = target.schema.as_ref()?;
-        let dialect = input.policy.dialect();
-        let schema = dialect.quote(schema.as_str()).ok()?;
-        let relation = dialect.quote(target.relation.as_str()).ok()?;
-        Some(format!("VACUUM (ANALYZE) {schema}.{relation};"))
+        use crate::advice_fragments as sql;
+        let mut b = culprit_model::AdviceSql::builder();
+        b.fragment(sql::VACUUM_ANALYZE)
+            .qualified_object(
+                &target.qualified_parts()?,
+                &sql::ADVICE_SYNTAX,
+                culprit_model::AdviceIdentifierQuote::Engine,
+            )
+            .fragment(sql::family::SEMICOLON);
+        Some(b.build())
     });
     draft.verify = t!("insight.heap_fetches.verify");
     Some(draft)
@@ -235,7 +240,7 @@ fn lossy_bitmap(
         draft.detail.push_str(&t!("insight.lossy_bitmap.detail_brin"));
     }
     draft.fix = t!("insight.lossy_bitmap.fix");
-    draft.fix_sql = Some("SET work_mem = '32MB';  -- test in your session first".into());
+    draft.fix_sql = Some(culprit_model::AdviceSql::from_fragment(crate::advice_fragments::WORK_MEM_PROBE));
     draft.verify = t!("insight.lossy_bitmap.verify");
     Some(draft)
 }
@@ -290,17 +295,8 @@ fn jit(plan: &PortablePlan) -> Option<InsightDraft> {
     ]
     .join(" ");
     draft.fix = if dominates { t!("insight.jit.fix_dominates") } else { t!("insight.jit.fix") };
-    draft.fix_sql = Some(if dominates {
-        "-- In your session, then EXPLAIN ANALYZE again and compare:
-SET jit = off;
--- If it's faster, for the application's role:
--- ALTER ROLE app_user SET jit = off;"
-            .into()
-    } else {
-        "-- In your session only, then EXPLAIN ANALYZE again and compare:
-SET jit = off;"
-            .into()
-    });
+    let advice = if dominates { crate::advice_fragments::JIT_ROLE } else { crate::advice_fragments::JIT_SESSION };
+    draft.fix_sql = Some(culprit_model::AdviceSql::from_fragment(advice));
     draft.verify = t!("insight.jit.verify");
     Some(draft)
 }
@@ -363,7 +359,11 @@ mod tests {
         let rows = collect(&plan);
         let ids: Vec<_> = rows.iter().map(|insight| insight.rule.as_str()).collect();
         assert_eq!(ids, ["partition-filtering", "heap-fetches", "lossy-bitmap", "workers-short", "jit"]);
-        assert_eq!(rows[1].fix_sql.as_deref(), Some(r#"VACUUM (ANALYZE) "shop.with.dot"."orders using logs";"#));
+        let policy = crate::PLAN_POLICY;
+        let sql = rows[1].fix_sql.as_ref().map(|sql| {
+            sql.render(culprit_model::AdviceDisclosure::Granted, policy.dialect(), policy.grammar()).unwrap()
+        });
+        assert_eq!(sql.as_deref(), Some(r#"VACUUM (ANALYZE) "shop.with.dot"."orders using logs";"#));
         assert_eq!(rows[2].severity, Severity::Low);
         assert_eq!(rows[4].severity, Severity::Medium);
         assert_eq!(rows[4].impact, 0.6);

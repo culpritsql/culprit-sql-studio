@@ -558,10 +558,10 @@ fn database_setting(server: ServerPolicyInput<'_>, name: &str, value: &str) -> O
     })
 }
 
-fn refresh_statistics(dialect: &dyn Dialect, target: &str) -> Fix {
+fn refresh_statistics(dialect: &dyn Dialect, target: culprit_model::AdviceRelation<'_>) -> Fix {
     Fix {
         summary: t!("core.engines.yugabyte.refresh_statistics.summary"),
-        sql: dialect.refresh_statistics(target),
+        sql: dialect.refresh_statistics_advice(target).map(Into::into),
         cost: Some(t!("core.engines.yugabyte.refresh_statistics.cost")),
     }
 }
@@ -572,10 +572,7 @@ fn wait_report_scope_and_source(_: WaitPolicyPeriod<'_>, _: bool) -> (culprit_mo
 }
 
 #[cfg(feature = "native-profile")]
-fn table_ddl_generated_column_clauses(
-    _: bool,
-    _: Option<&str>,
-) -> Option<culprit_model::AdviceSql> {
+fn table_ddl_generated_column_clauses(_: bool, _: Option<&str>) -> Option<culprit_model::AdviceSql> {
     None
 }
 
@@ -641,6 +638,6 @@ fn non_sargable_advice(input: culprit_model::NonSargableAdviceInput<'_>) -> Stri
     )
 }
 
-fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (String, Option<String>) {
+fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (String, Option<culprit_model::AdviceSql>) {
     (culprit_model::t!("insight.misestimate.fix.yugabyte", table = input.table_label()), input.refresh())
 }

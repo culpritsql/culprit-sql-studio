@@ -619,10 +619,10 @@ fn supports_online_rebuild(server: ServerPolicyInput<'_>) -> bool {
         })
 }
 
-fn refresh_statistics(dialect: &dyn Dialect, target: &str) -> Fix {
+fn refresh_statistics(dialect: &dyn Dialect, target: culprit_model::AdviceRelation<'_>) -> Fix {
     Fix {
         summary: t!("core.engines.mssql.refresh_statistics.summary"),
-        sql: dialect.refresh_statistics(target),
+        sql: dialect.refresh_statistics_advice(target).map(Into::into),
         cost: Some(t!("core.engines.mssql.refresh_statistics.cost")),
     }
 }
@@ -662,10 +662,7 @@ fn is_large_value_column_type(data_type: &str) -> bool {
 }
 
 #[cfg(feature = "native-profile")]
-fn table_ddl_generated_column_clauses(
-    nullable: bool,
-    _: Option<&str>,
-) -> Option<culprit_model::AdviceSql> {
+fn table_ddl_generated_column_clauses(nullable: bool, _: Option<&str>) -> Option<culprit_model::AdviceSql> {
     use crate::advice_fragments as frag;
     let nullability = if nullable { frag::NULL_KW } else { frag::NOT_NULL };
     let mut b = culprit_model::AdviceSql::builder();
@@ -865,7 +862,7 @@ fn non_sargable_advice(input: culprit_model::NonSargableAdviceInput<'_>) -> Stri
     )
 }
 
-fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (String, Option<String>) {
+fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (String, Option<culprit_model::AdviceSql>) {
     let table = input.table_label();
     let combined = input.columns.len() >= 2;
     let fix = if combined {
@@ -873,17 +870,23 @@ fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (String
     } else {
         culprit_model::t!("insight.misestimate.fix.mssql", table = &table)
     };
-    let sql = input.qualified_table.map(|target| {
-        let mut sql = format!("UPDATE STATISTICS {target} WITH FULLSCAN;");
+    let sql = input.target.map(|target| {
+        use crate::advice_fragments as sql;
+        use culprit_model::AdviceIdentifierQuote::Engine;
+        let mut b = culprit_model::AdviceSql::builder();
+        let syntax = &sql::ADVICE_SYNTAX;
+        let keep = PLAN.plan_ident_keep_parts;
+        b.fragment(sql::UPDATE_STATISTICS).relation(target, syntax, &GRAMMAR, keep, Engine).fragment(sql::FULLSCAN);
         if combined {
-            let name = input.statistic_name("st_", "");
-            let columns = input.quoted_columns();
-            sql.push_str(&format!(
-                "
-CREATE STATISTICS {name} ON {target} ({columns});"
-            ));
+            b.fragment(sql::CREATE_STATISTICS)
+                .schema_object(input.statistic_name("st_", ""), culprit_model::AdviceIdentifierQuote::Regular)
+                .fragment(sql::ON_INLINE)
+                .relation(target, syntax, &GRAMMAR, keep, Engine)
+                .fragment(syntax.space_open_paren);
+            input.write_columns(&mut b, syntax);
+            b.fragment(syntax.close_paren).fragment(syntax.semicolon);
         }
-        sql
+        b.build()
     });
     (fix, sql)
 }
