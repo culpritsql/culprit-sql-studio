@@ -2244,6 +2244,46 @@ impl FindingProseLabels {
         }
     }
 
+    /// Catalog rows distinguish the relation from its member. Project only the relation as
+    /// such, then attach the separately verified index or column to the result.
+    pub fn include_catalog_object(
+        &mut self,
+        schema: &str,
+        table: &str,
+        member: Option<&str>,
+        grammar: &GrammarProfile,
+    ) {
+        let relation = format!("{schema}.{table}");
+        let projected = if grammar.is_regular_identifier(schema) && grammar.is_regular_identifier(table) {
+            redact_identifier_chain_for_grammar(&relation, grammar)
+        } else {
+            None
+        };
+        let Some(projected) = projected else {
+            // A malformed spelling must not turn a database qualifier into free text.
+            if grammar.two_part_relation_leads_with_database {
+                if let Some(member) = member {
+                    self.0.insert(format!("{relation}.{member}"), "…".into());
+                }
+                self.0.insert(relation, "…".into());
+            }
+            return;
+        };
+        if let Some(member) = member {
+            let name = format!("{relation}.{member}");
+            if grammar.is_regular_identifier(member) {
+                self.include_object(&name, format!("{projected}.{member}"), grammar);
+            } else if relation != projected {
+                self.0.insert(name, "…".into());
+            }
+        }
+        self.include_object(&relation, projected, grammar);
+    }
+
+    pub fn projected_display_name(&self, name: &str) -> Option<&str> {
+        self.0.get(name).map(String::as_str)
+    }
+
     pub fn include_deadlock_object(&mut self, name: &str, profile: &crate::Profile) {
         if let Some(projected) = crate::plan::deadlock::projected_object(name, profile) {
             self.include_object(name, projected, profile.grammar());
