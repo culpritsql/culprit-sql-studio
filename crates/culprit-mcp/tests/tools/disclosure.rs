@@ -2430,6 +2430,7 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
         next_analyzed_ts =
             next_analyzed_ts.max(chrono::Utc::now() + chrono::Duration::seconds(2)) + chrono::Duration::seconds(1);
         analyzed.snapshot.taken_at = next_analyzed_ts.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true);
+        analyzed.rebind_section_provenance();
         reports::save_for_connection(&f.ws, CANARY_CONN, analyzed).unwrap();
         assert_eq!(
             f.ws.latest_report(CANARY_CONN, None).unwrap().unwrap().snapshot.id,

@@ -1165,6 +1165,7 @@ fn redacted_report_masks_generic_sections_finding_identities_facts_and_refinemen
     ];
 
     r.snapshot.id = "canary-non-timestamp-scan-id".into();
+    r.rebind_section_provenance();
     r.set_generic(vec![GenericSection {
         header: SectionHeader {
             id: "custom_section".into(),
