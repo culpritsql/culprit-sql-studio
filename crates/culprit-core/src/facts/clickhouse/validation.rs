@@ -5,7 +5,7 @@ use super::{
 use crate::Result;
 use culprit_clickhouse_knowledge::reads::{self, NativeRow, Operational, QualifiedOperationalPoint, ReadScope};
 use culprit_model::SourceId;
-use culprit_protocol::{CapturedRead, CollectionDescriptionFields, ObservationFrame, Sample};
+use culprit_protocol::{CapturedRead, CollectionDescriptionFields, ObservationFrame};
 
 fn invalid() -> crate::Error {
     CollectionStop::InvalidPage.error()
@@ -101,14 +101,10 @@ fn capture_read<'a>(
     };
     let mut rows = Vec::new();
     for row in observations {
-        rows.push(Sample {
-            source: SourceId::parse(row.source.as_str()).map_err(|_| invalid())?,
-            key: row.key.clone(),
-            // The original union binds health samples to the completed acquisition frame.
-            // Their native clocks remain in the row.
-            observed_at: observed_until.clone(),
-            row: observation(row)?.clone(),
-        });
+        // Health samples use the completed acquisition clock. The native clocks remain in the row.
+        rows.push(
+            row.observed_sample().bind(observed_until.clone(), observation(row)?.clone()).map_err(|_| invalid())?,
+        );
     }
     Ok(CapturedRead::<Operational> { description, rows, read_complete })
 }

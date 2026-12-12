@@ -4,7 +4,6 @@ use crate::{
     ObservationBody, Result,
     facts::{EngineFact, MssqlFact},
 };
-use culprit_model::ids::SourceId;
 use culprit_mssql::agent_jobs as lower;
 use culprit_protocol::{CollectionSubject, Sample};
 impl MssqlAgentJobsSnapshot {
@@ -43,5 +42,5 @@ fn sample(value: &crate::Observation) -> Result<Sample<lower::AgentRow>> {
         }
         _ => return Err(invalid()),
     };
-    Ok(Sample { source: SourceId::parse(value.source.as_str())?, key: value.key.clone(), observed_at, row })
+    value.observed_sample().bind(observed_at, row)
 }

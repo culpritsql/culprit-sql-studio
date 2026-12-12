@@ -48,6 +48,8 @@ pub use interactive_session::{
     Session, SessionActionOutcome, SessionActionTarget, SessionResourceUsage, SessionStatementContext,
 };
 mod native_read_sql;
+mod observation;
+pub use observation::{ObservedSample, ObservedSourceId};
 mod outbox;
 mod page_prerequisite;
 mod published_resources;
