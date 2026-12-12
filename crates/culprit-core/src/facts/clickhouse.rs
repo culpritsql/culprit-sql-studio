@@ -13,6 +13,7 @@ pub use culprit_clickhouse_knowledge::evidence::ClickhouseFact;
 
 /// Bind the engine's payload to Core's authenticated capture and selection envelopes.
 pub(super) trait CaptureEnvelope {
+    fn withdraw_for_sharing(&mut self, lookup: &culprit_model::StampLookup<'_>) -> crate::redact::FactShareDisposition;
     fn definition_fields(&self, prefix: &str) -> Vec<DefinitionReference<'_>>;
     fn snapshot_collection(&self, snapshot: &StateSnapshotDescription) -> TelemetryCollection;
     fn scope_focus_key(&self) -> crate::Result<Option<String>>;
@@ -44,6 +45,18 @@ pub(super) trait CaptureEnvelope {
 }
 
 impl CaptureEnvelope for ClickhouseFact {
+    fn withdraw_for_sharing(&mut self, lookup: &culprit_model::StampLookup<'_>) -> crate::redact::FactShareDisposition {
+        use crate::redact::FactShareDisposition;
+        match self.redact_snapshot_observation(lookup) {
+            Ok(()) => FactShareDisposition::Keep,
+            Err(_) => FactShareDisposition::DropAndRecordUnavailable {
+                order: 0,
+                source: culprit_clickhouse_knowledge::evidence::SCAN_OBSERVATION_SOURCE,
+                message: crate::message!("collection.invalid_source"),
+            },
+        }
+    }
+
     fn definition_fields(&self, prefix: &str) -> Vec<DefinitionReference<'_>> {
         self.sample_definition()
             .map(|(suffix, payload)| DefinitionReference {
@@ -235,21 +248,6 @@ pub fn observations_mut(snapshot: &mut Snapshot) -> impl Iterator<Item = &mut Cl
         ObservationBody::Engine(EngineFact::Clickhouse(ClickhouseFact::Observation(point))) => Some(point.as_mut()),
         _ => None,
     })
-}
-
-pub(super) fn withdraw_for_sharing(
-    fact: &mut ClickhouseFact,
-    lookup: &culprit_model::StampLookup<'_>,
-) -> crate::redact::FactShareDisposition {
-    use crate::redact::FactShareDisposition;
-    match fact.redact_snapshot_observation(lookup) {
-        Ok(()) => FactShareDisposition::Keep,
-        Err(_) => FactShareDisposition::DropAndRecordUnavailable {
-            order: 0,
-            source: culprit_clickhouse_knowledge::evidence::SCAN_OBSERVATION_SOURCE,
-            message: crate::message!("collection.invalid_source"),
-        },
-    }
 }
 
 pub fn scan_observation(point: ClickHouseObservation) -> Observation {
