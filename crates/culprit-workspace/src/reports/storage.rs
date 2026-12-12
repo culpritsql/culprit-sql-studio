@@ -137,7 +137,10 @@ fn target<'a>(mut value: &'a mut Value, path: &[Step]) -> Option<&'a mut Value> 
 
 fn apply(value: &mut Value, diff: Difference) -> ReadResult<()> {
     let invalid = || message!("engine.reports.bad_evidence");
-    let growth_limit = diff.changes.len();
+    // Each new slot emitted by difference() has a corresponding Set. All arrays share
+    // this budget, even across a shrink, and their new slots must fit the report limit.
+    const MAX_DIFF_GROWTH: usize = super::MAX_REPORT_BYTES as usize / std::mem::size_of::<Value>();
+    let mut remaining_growth = diff.changes.len().min(MAX_DIFF_GROWTH);
     for change in diff.changes {
         match change {
             Change::Set { path, value: after } => {
@@ -161,10 +164,9 @@ fn apply(value: &mut Value, diff: Difference) -> ReadResult<()> {
             }
             Change::Resize { path, length } => {
                 let array = target(value, &path).and_then(Value::as_array_mut).ok_or_else(invalid)?;
-                // A tiny malformed file cannot request an unbounded allocation. Added slots require set operations.
-                if length > array.len().saturating_add(growth_limit) {
-                    return Err(invalid());
-                }
+                let added = length.saturating_sub(array.len());
+                remaining_growth = remaining_growth.checked_sub(added).ok_or_else(invalid)?;
+                array.try_reserve(added).map_err(|_| invalid())?;
                 array.resize(length, Value::Null);
             }
         }
