@@ -511,6 +511,55 @@ fn sharing_an_admitted_label_preserves_original_capture_ids_keys_and_digest() {
 }
 
 #[tokio::test]
+async fn finding_exports_reuse_the_published_route_token_and_require_a_current_query_grant_for_originals() {
+    use culprit_core::export::{ExportFormat, ExportOptions};
+    use culprit_workspace::presentation::mask::{IdentityMasker, mask_finding_id_for_redaction};
+
+    let home = tempfile::tempdir().unwrap();
+    let ws = provisioned_workspace(
+        &home.path().join("workspace"),
+        Arc::new(Memory::default()),
+        fixture_snapshot_with_canaries("export-private-label"),
+        false,
+    );
+    let scan = crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
+        ws.scan("shop", &SnapshotOptions::default(), operation).await
+    })
+    .await
+    .unwrap();
+    let finding = scan.findings.iter().find(|f| f.check == "missing-index").unwrap();
+    let stats = ws.agent_read("shop").unwrap();
+    assert_eq!(stats.access(), AgentAccess::Stats);
+    let public_id = mask_finding_id_for_redaction(finding, &stats.identity_masker());
+    assert!(public_id.starts_with("missing-index:redacted-"));
+    let raw = ExportOptions { redact: false, ..Default::default() };
+    let masked = ExportOptions::default();
+    let denied = stats.export_finding(&public_id, ExportFormat::Markdown, &raw).unwrap_err();
+    assert_eq!(denied.code, ErrorCode::NotFound);
+    assert_eq!(mask_finding_id_for_redaction(finding, &IdentityMasker::for_report(&scan)), public_id);
+    let (replay, selected) =
+        ws.select_from_latest("shop", None, |view| Ok(view.finding_index_as_published(&public_id))).unwrap().unwrap();
+    assert_eq!(replay.findings[selected.unwrap()].id, finding.id);
+    for format in [ExportFormat::Markdown, ExportFormat::Html] {
+        for file in [
+            stats.export_finding(&public_id, format, &masked).unwrap(),
+            ws.export_finding("shop", &public_id, format, &masked).unwrap(),
+        ] {
+            assert!(file.contents.contains(&public_id));
+            assert!(!file.contents.contains(finding.id.as_str()));
+        }
+    }
+
+    ws.set_agent_access("shop", AgentAccess::Query).unwrap();
+    let granted = ws.agent_read("shop").unwrap();
+    let original = granted.export_finding(&public_id, ExportFormat::Markdown, &raw).unwrap();
+    assert!(original.contents.contains(finding.id.as_str()));
+    ws.set_agent_access("shop", AgentAccess::Stats).unwrap();
+    let stale = granted.export_finding(&public_id, ExportFormat::Markdown, &raw).unwrap_err();
+    assert_eq!(stale.code, ErrorCode::NotFound);
+}
+
+#[tokio::test]
 async fn owned_selection_and_route_replay_preserve_stamps_only_with_provenance_and_workspace_key() {
     use culprit_core::export::{ExportFormat, ExportOptions};
 
