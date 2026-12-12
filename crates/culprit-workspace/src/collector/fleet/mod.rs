@@ -7,7 +7,7 @@ mod journal;
 pub mod onboarding;
 mod scheduler;
 mod storage;
-#[cfg(any(test, feature = "collector-test-support"))]
+#[cfg(any(test, feature = "test-support"))]
 #[path = "tests/fixture.rs"]
 pub mod test_support;
 mod windows;

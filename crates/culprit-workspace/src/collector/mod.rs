@@ -44,7 +44,7 @@ pub use culprit_collector::{health, lifecycle};
 
 #[doc(hidden)]
 pub mod capture_files {
-    #[cfg(feature = "collector-test-support")]
+    #[cfg(feature = "test-support")]
     pub use culprit_collector::collection_files::MAX_MANIFEST_BYTES;
     pub use culprit_collector::{capture_binding::SavedBindingSeal, collection_files::CaptureFiles};
 }

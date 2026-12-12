@@ -1,7 +1,7 @@
 //! Existing fenced recovery writer, composed over the sole immutable recovery reader.
 use culprit_evidence::delivery::{mutations::*, recovery::*};
 use culprit_model::locate_error;
-#[cfg(any(test, feature = "collector-test-support"))]
+#[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub mod memory_fixture;
 mod recovery;

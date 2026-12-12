@@ -4,7 +4,7 @@ pub(crate) use culprit_collector::capture::SOURCE_SHUTDOWN_TIMEOUT;
 pub(crate) use culprit_collector::capture::collect_prepared;
 pub use culprit_collector::capture::{CaptureAdmission, CaptureReservation, SourceFactory};
 pub use culprit_collector::capture::{CollectionAdmissionWindow, SOURCE_ADMISSION_START_WINDOW};
-#[cfg(any(test, feature = "collector-test-support"))]
+#[cfg(any(test, feature = "test-support"))]
 use culprit_core::telemetry::BuiltinCaptureFiles;
 use culprit_core::telemetry::CollectionManifest;
 
@@ -12,7 +12,7 @@ pub type CaptureResult = culprit_protocol::CaptureArtifact<CollectionManifest>;
 
 pub use culprit_collector::capture::{collect, collect_diagnosed, collect_once};
 
-#[cfg(any(test, feature = "collector-test-support"))]
+#[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub fn test_capture_admission() -> std::sync::Arc<dyn CaptureAdmission<BuiltinCaptureFiles>> {
     std::sync::Arc::new(culprit_portable_roster::builtin_roster())
