@@ -272,11 +272,11 @@ impl Store {
             }
         };
         let mut parsed: ConnectionsFile = toml::from_str(&text).map_err(|e| {
-            // message() is the reason. Display also quotes the source line, which can hold a password.
+            // message() is the reason, without the source line. A rejected value is still quoted inside that reason.
             Error::invalid(culprit_core::t!(
                 "engine.store.file_invalid",
                 file = self.file.display().to_string(),
-                why = e.message().to_string()
+                why = toml_reason(&e)
             ))
         })?;
         for (name, conn) in &mut parsed.connections {
@@ -728,6 +728,36 @@ impl Store {
 
 fn io_error(path: &Path, error: std::io::Error) -> Error {
     Error::internal(format!("{}: {error}", path.display()))
+}
+
+/// The parser reason, with each double-quoted value replaced by `?`. Field names stay in backticks.
+fn toml_reason(error: &toml::de::Error) -> String {
+    let mut reason = String::new();
+    let mut rest = error.message();
+    while let Some(start) = rest.find('"') {
+        reason.push_str(&rest[..start]);
+        reason.push('?');
+        rest = &rest[start + 1..];
+        let mut escaped = false;
+        let mut end = None;
+        for (index, ch) in rest.char_indices() {
+            if escaped {
+                escaped = false;
+                continue;
+            }
+            if ch == '\\' {
+                escaped = true;
+                continue;
+            }
+            if ch == '"' {
+                end = Some(index);
+                break;
+            }
+        }
+        rest = end.and_then(|index| rest.get(index + 1..)).unwrap_or("");
+    }
+    reason.push_str(rest);
+    reason
 }
 
 #[cfg(test)]
