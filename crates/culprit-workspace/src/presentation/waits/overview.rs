@@ -36,6 +36,10 @@ impl<'a> RetainedOverview<'a> {
         self.activity_unavailable().into_iter().chain(self.sessions_unavailable())
     }
 
+    pub(super) fn write_cluster_json(&self, response: &mut serde_json::Value) {
+        self.cluster.write_json(response);
+    }
+
     pub fn termination_text(&self) -> String {
         self.cluster.termination_text()
     }

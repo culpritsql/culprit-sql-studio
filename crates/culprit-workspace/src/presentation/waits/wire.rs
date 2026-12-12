@@ -7,11 +7,13 @@ use crate::presentation::{
     },
     reference,
     sections::ReportSections,
-    waits::{self, WaitDetail},
+    waits::{self, WaitDetail, overview::RetainedOverview},
 };
 #[cfg(test)]
 use culprit_core::Report;
-use culprit_core::{FileIo, Replica, Signal, SnapshotDraft, WaitSample, WaitsReport, format};
+use culprit_core::{
+    FileIo, Replica, ResolvedReport, ResolvedSnapshot, Signal, SnapshotDraft, WaitSample, WaitsReport, format,
+};
 use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
 use serde_json::{Value, json};
 
@@ -259,20 +261,58 @@ fn query_preview(
     Some(culprit_model::sql::scanner::one_line_template(&sql, policy.grammar(), limit))
 }
 
-/// Retain the complete CLI rows, using the same proven source statement as the bounded MCP rows.
-pub fn shared_waits(admitted: &culprit_core::ResolvedSnapshot<'_>, width: usize) -> Option<WaitsReport> {
-    let mut waits = crate::explain_waits_in(admitted)?;
-    let policy = SqlDisclosure::redacted(admitted.engine());
-    let snapshot = admitted.wire();
-    for query in waits.categories.iter_mut().flat_map(|category| &mut category.queries) {
-        query.text = query_preview(snapshot, &query.id, Some(&query.text), width, policy).unwrap_or_default();
+/// Retained native evidence and its overview must be read from the same
+/// authorized snapshot. Keep the original private for receipts and for
+/// redacting complete statements before shortening query previews.
+pub struct RetainedWaits<'a> {
+    admitted: &'a ResolvedReport<'a>,
+    policy: SqlDisclosure,
+    display: ResolvedSnapshot<'a>,
+    overview: RetainedOverview<'a>,
+}
+
+pub fn with_retained<T>(
+    admitted: &ResolvedReport<'_>,
+    policy: SqlDisclosure,
+    render: impl FnOnce(RetainedWaits<'_>) -> culprit_core::Result<T>,
+) -> culprit_core::Result<T> {
+    let source = admitted.snapshot();
+    let policy = policy.for_owner(source.engine());
+    let shared;
+    let display = if policy.allows_original() {
+        *source
+    } else {
+        shared = culprit_core::redact::redact_snapshot_in(source)?;
+        ResolvedSnapshot::open(&shared, source.roster(), source.engine())?.with_policies(source.policies())
+    };
+    let overview = RetainedOverview::from_snapshot(&display);
+    render(RetainedWaits { admitted, policy, display, overview })
+}
+
+impl RetainedWaits<'_> {
+    pub fn snapshot(&self) -> &SnapshotDraft {
+        self.display.wire()
     }
-    if let Some(activity) = &mut waits.activity {
-        for query in activity.categories.iter_mut().flat_map(|category| &mut category.queries) {
-            query.text = query_preview(snapshot, &query.id, query.text.as_deref(), width, policy);
+
+    pub fn overview(&self) -> &RetainedOverview<'_> {
+        &self.overview
+    }
+
+    /// Retain the complete CLI rows, using the same proven source statement as bounded MCP rows.
+    pub fn rows(&self, width: usize) -> Option<WaitsReport> {
+        let mut waits = crate::explain_waits_in(&self.display)?;
+        let policy = self.policy;
+        let snapshot = self.admitted.snapshot().wire();
+        for query in waits.categories.iter_mut().flat_map(|category| &mut category.queries) {
+            query.text = query_preview(snapshot, &query.id, Some(&query.text), width, policy).unwrap_or_default();
         }
+        if let Some(activity) = &mut waits.activity {
+            for query in activity.categories.iter_mut().flat_map(|category| &mut category.queries) {
+                query.text = query_preview(snapshot, &query.id, query.text.as_deref(), width, policy);
+            }
+        }
+        Some(waits)
     }
-    Some(waits)
 }
 
 #[cfg(test)]
@@ -291,7 +331,7 @@ pub(crate) fn render_granted_fixture_report(report: &Report) -> culprit_core::Re
     let roster = culprit_portable_roster::builtin_roster();
     let report = crate::resolve_report(report, &roster)?;
     let snapshot = report.snapshot();
-    report_in(&report, crate::explain_waits_in(snapshot), granted_policy_for(snapshot.engine()))
+    report_in(&report, granted_policy_for(snapshot.engine()))
 }
 
 #[cfg(test)]
@@ -299,29 +339,28 @@ pub(crate) fn render_redacted_fixture_report(report: &Report) -> culprit_core::R
     let roster = culprit_portable_roster::builtin_roster();
     let report = crate::resolve_report(report, &roster)?;
     let snapshot = report.snapshot();
-    report_in(&report, crate::explain_waits_in(snapshot), SqlDisclosure::redacted(snapshot.engine()))
+    report_in(&report, SqlDisclosure::redacted(snapshot.engine()))
 }
 
-pub fn report_in(
-    admitted: &culprit_core::ResolvedReport<'_>,
-    waits: Option<WaitsReport>,
-    policy: SqlDisclosure,
-) -> culprit_core::Result<Value> {
+pub fn report_in(admitted: &culprit_core::ResolvedReport<'_>, policy: SqlDisclosure) -> culprit_core::Result<Value> {
     let masker = IdentityMasker::from_snapshot(admitted.snapshot().wire());
-    report_in_with(admitted, waits, policy, &masker)
+    report_in_with(admitted, policy, &masker)
 }
 
 pub fn report_in_with(
     admitted: &culprit_core::ResolvedReport<'_>,
-    waits: Option<WaitsReport>,
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
 ) -> culprit_core::Result<Value> {
-    let owner = admitted.snapshot().engine();
-    let policy = policy.for_owner(owner);
-    let report = admitted.wire();
-    let snapshot = &report.snapshot;
-    let overview = waits::overview::RetainedOverview::from_snapshot(admitted.snapshot());
+    with_retained(admitted, policy, |view| compact_report(view, masker))
+}
+
+fn compact_report(view: RetainedWaits<'_>, masker: &IdentityMasker<'_>) -> culprit_core::Result<Value> {
+    let admitted = view.admitted;
+    let policy = view.policy;
+    let snapshot = admitted.snapshot().wire();
+    let overview = view.overview();
+    let waits = crate::explain_waits_in(&view.display);
     let activity = waits.as_ref().and_then(|w| w.activity.as_ref()).map(|a| {
         json!({
             "period":a.period,
@@ -385,7 +424,7 @@ pub fn report_in_with(
             "program": t.program.as_deref().map(|p| masker.mask_if(policy, SensitiveKind::NativeIdentity, p)),
         })),
     });
-    write_retained_with(&mut response, admitted, policy, masker)?;
+    view.write_json(&mut response, masker)?;
     ReportSections::retained(admitted)?.projected(policy, masker).write_json(&mut response, Some(JOB_ENTRY_LIMIT));
     if let Some(activity) = activity {
         response["activity"] = activity;
@@ -400,60 +439,57 @@ pub fn write_retained(
     policy: SqlDisclosure,
 ) -> culprit_core::Result<()> {
     let masker = IdentityMasker::from_snapshot(admitted.snapshot().wire());
-    write_retained_with(response, admitted, policy, &masker)
+    with_retained(admitted, policy, |view| view.write_json(response, &masker))
 }
 
-pub fn write_retained_with(
-    response: &mut Value,
-    admitted: &culprit_core::ResolvedReport<'_>,
-    policy: SqlDisclosure,
-    masker: &IdentityMasker<'_>,
-) -> culprit_core::Result<()> {
-    let owner = admitted.snapshot().engine();
-    let policy = policy.for_owner(owner);
-    let report = admitted.wire();
-    let snapshot = &report.snapshot;
-    statement_work::attach(response, report)?;
-    completed_spills::attach(response, report, policy, masker);
-    page_server_reads::attach(response, report, policy)?;
-    connection_outcomes::attach(response, report)?;
-    counter_ratios::attach(response, report);
-    wait_counters::attach(response, report);
-    performance_counters::attach(response, report);
-    write_prepared_with(response, &report.operational, policy, masker);
-    crate::presentation::query_history::RetainedHistory::from_report(admitted)
-        .write_json(response)
-        .inspect_err(|_| crate::RequestOperation::presentation_failed())?;
-    source_acquisitions::attach(response, report);
-    configured_log_rates::attach(response, report);
-    instance_resources::attach(response, report, policy, masker);
-    if let Some(native) = snapshot.pressure.as_ref().and_then(|pressure| pressure.native.replication.as_deref()) {
-        match crate::explain_replication(native, true, REPLICATION_ENTRIES) {
-            Ok(evidence) => {
-                response["replication_evidence"] = replication_value_with(&evidence, policy, masker);
-            }
-            Err(_) => {
-                response["replication_evidence_unavailable"] =
-                    json!(culprit_core::t!("mcp.waits.replication_unavailable"));
+impl RetainedWaits<'_> {
+    pub fn write_json(&self, response: &mut Value, masker: &IdentityMasker<'_>) -> culprit_core::Result<()> {
+        let admitted = self.admitted;
+        let policy = self.policy;
+        let report = admitted.wire();
+        let snapshot = &report.snapshot;
+        statement_work::attach(response, report)?;
+        completed_spills::attach(response, report, policy, masker);
+        page_server_reads::attach(response, report, policy)?;
+        connection_outcomes::attach(response, report)?;
+        counter_ratios::attach(response, report);
+        wait_counters::attach(response, report);
+        performance_counters::attach(response, report);
+        write_prepared_with(response, &report.operational, policy, masker);
+        crate::presentation::query_history::RetainedHistory::from_report(admitted)
+            .write_json(response)
+            .inspect_err(|_| crate::RequestOperation::presentation_failed())?;
+        source_acquisitions::attach(response, report);
+        configured_log_rates::attach(response, report);
+        instance_resources::attach(response, report, policy, masker);
+        if let Some(native) = snapshot.pressure.as_ref().and_then(|pressure| pressure.native.replication.as_deref()) {
+            match crate::explain_replication(native, true, REPLICATION_ENTRIES) {
+                Ok(evidence) => {
+                    response["replication_evidence"] = replication_value_with(&evidence, policy, masker);
+                }
+                Err(_) => {
+                    response["replication_evidence_unavailable"] =
+                        json!(culprit_core::t!("mcp.waits.replication_unavailable"));
+                }
             }
         }
-    }
-    for detail in waits::details(admitted) {
-        let key = detail.key();
-        match detail {
-            WaitDetail::Compilation(compilation) => {
-                response[key] = compilation_value_with(compilation, policy, masker)?
+        for detail in waits::details(admitted) {
+            let key = detail.key();
+            match detail {
+                WaitDetail::Compilation(compilation) => {
+                    response[key] = compilation_value_with(compilation, policy, masker)?
+                }
+                WaitDetail::CompilerAdmission(admission) => {
+                    response[key] = compiler_admission_value_with(admission, policy, masker)
+                }
+                WaitDetail::PageWaits(pages) => response[key] = page_waits_value_with(pages, policy, masker),
+                WaitDetail::TaskSpace(tasks) => response[key] = task_space_value_with(tasks, policy, masker),
+                WaitDetail::Cleanup(cleanup) => response[key] = cleanup_value_with(cleanup, policy, masker),
             }
-            WaitDetail::CompilerAdmission(admission) => {
-                response[key] = compiler_admission_value_with(admission, policy, masker)
-            }
-            WaitDetail::PageWaits(pages) => response[key] = page_waits_value_with(pages, policy, masker),
-            WaitDetail::TaskSpace(tasks) => response[key] = task_space_value_with(tasks, policy, masker),
-            WaitDetail::Cleanup(cleanup) => response[key] = cleanup_value_with(cleanup, policy, masker),
         }
+        self.overview.write_cluster_json(response);
+        Ok(())
     }
-    waits::yugabyte::ClusterWaits::from_snapshot(admitted.snapshot()).write_json(response);
-    Ok(())
 }
 
 fn mask_query_identity(
@@ -917,7 +953,7 @@ mod tests {
         let snapshot = admitted.snapshot();
         let waits = crate::explain_waits_in(snapshot).unwrap();
         let source = waits.source.clone();
-        let reply = report_in(&admitted, Some(waits), SqlDisclosure::redacted(snapshot.engine())).unwrap();
+        let reply = report_in(&admitted, SqlDisclosure::redacted(snapshot.engine())).unwrap();
         assert_eq!(reply["connection"], "mssql-demo");
         assert_eq!(reply["source"], source);
         assert!(reply["categories"].is_array());
@@ -945,9 +981,7 @@ mod tests {
         let roster = culprit_portable_roster::builtin_roster();
         let admitted = crate::resolve_report(&saved, &roster).unwrap();
         let owner = admitted.snapshot().engine();
-        let waits = crate::explain_waits_in(admitted.snapshot()).unwrap();
-
-        let granted = report_in(&admitted, Some(waits.clone()), granted_policy_for(owner)).unwrap();
+        let granted = report_in(&admitted, granted_policy_for(owner)).unwrap();
         let granted_sig = granted["signals"]
             .as_array()
             .unwrap()
@@ -957,7 +991,7 @@ mod tests {
         assert_eq!(granted_sig["label"], "raw-saved-signal-label-canary");
         assert_eq!(granted_sig["healthy"], "raw-saved-healthy-canary");
 
-        let redacted = report_in(&admitted, Some(waits), SqlDisclosure::redacted(owner)).unwrap();
+        let redacted = report_in(&admitted, SqlDisclosure::redacted(owner)).unwrap();
         let redacted_sig = redacted["signals"]
             .as_array()
             .unwrap()
@@ -1280,8 +1314,8 @@ mod tests {
         let roster = culprit_portable_roster::builtin_roster();
         let report = crate::resolve_report(&data, &roster).unwrap();
         let engine = report.snapshot().engine();
-        let stats = report_in(&report, None, SqlDisclosure::redacted(engine)).unwrap();
-        let query = report_in(&report, None, SqlDisclosure::at_publication(engine, &QueryGrant)).unwrap();
+        let stats = report_in(&report, SqlDisclosure::redacted(engine)).unwrap();
+        let query = report_in(&report, SqlDisclosure::at_publication(engine, &QueryGrant)).unwrap();
         let stats = &stats["query_compilation"]["entries"][0];
         let mut query = query["query_compilation"]["entries"][0].clone();
         assert_eq!(query["statement"]["preview"], sql_prefix);
@@ -1930,7 +1964,7 @@ mod tests {
         let roster = culprit_portable_roster::builtin_roster();
         let admitted = crate::resolve_report(&data, &roster).unwrap();
         let policy = SqlDisclosure::redacted(admitted.snapshot().engine());
-        let response = report_in(&admitted, None, policy).unwrap();
+        let response = report_in(&admitted, policy).unwrap();
 
         // Exact measurements survive redaction.
         assert_eq!(response["pool_settings"]["fields"][0]["native_value"], "0");

@@ -94,49 +94,49 @@ fn print_snapshot(name: &str, admitted: &culprit_core::ResolvedReport<'_>, out: 
     let policy = SqlDisclosure::redacted(original.engine());
     let masker = IdentityMasker::from_snapshot(original.wire());
     let width = if out.format() == Format::Json { JSON_WIDTH } else { TEXT_WIDTH };
-    let waits = wire::shared_waits(original, width);
     let sections = ReportSections::retained(admitted)?.projected(policy, &masker);
-    let shared = culprit_core::redact::redact_snapshot_in(original)?;
-    let display = culprit_core::ResolvedSnapshot::open(&shared, original.roster(), original.engine())?;
-    let snapshot = display.wire();
-    let overview = RetainedOverview::from_snapshot(&display);
-    let history = RetainedHistory::from_report(admitted);
-    match out.format() {
-        Format::Json => {
-            let mut value = json!({
-                "connection": name,
-                "waits": waits,
-                "pressure": snapshot.pressure.as_ref().map(|pressure| &pressure.base),
-                "operations": overview.operations(),
-            });
-            wire::write_retained_with(&mut value, admitted, policy, &masker)?;
-            sections.write_json(&mut value, None);
-            let notes = overview.notes().collect::<Vec<_>>();
-            if !notes.is_empty() {
-                value["notes"] = json!(notes);
+    wire::with_retained(admitted, policy, |view| {
+        let waits = view.rows(width);
+        let snapshot = view.snapshot();
+        let overview = view.overview();
+        let history = RetainedHistory::from_report(admitted);
+        match out.format() {
+            Format::Json => {
+                let mut value = json!({
+                    "connection": name,
+                    "waits": waits,
+                    "pressure": snapshot.pressure.as_ref().map(|pressure| &pressure.base),
+                    "operations": overview.operations(),
+                });
+                view.write_json(&mut value, &masker)?;
+                sections.write_json(&mut value, None);
+                let notes = overview.notes().collect::<Vec<_>>();
+                if !notes.is_empty() {
+                    value["notes"] = json!(notes);
+                }
+                out.value(&value);
             }
-            out.value(&value);
-        }
-        format => {
-            print_body(format, &report_text(name, snapshot, waits.as_ref(), &overview));
-            for section in sections.iter() {
-                if format == Format::Md {
-                    println!("\n{}", section.markdown());
-                } else {
-                    println!("\n{}", section.text());
+            format => {
+                print_body(format, &report_text(name, snapshot, waits.as_ref(), overview));
+                for section in sections.iter() {
+                    if format == Format::Md {
+                        println!("\n{}", section.markdown());
+                    } else {
+                        println!("\n{}", section.text());
+                    }
+                }
+                for fragment in history.iter() {
+                    let text = culprit_workspace::presentation::native::query_history_fragment(fragment);
+                    if format == Format::Md {
+                        println!("\n{}", culprit_model::presentation::section::markdown_text_block(&text));
+                    } else {
+                        println!("\n{text}");
+                    }
                 }
             }
-            for fragment in history.iter() {
-                let text = culprit_workspace::presentation::native::query_history_fragment(fragment);
-                if format == Format::Md {
-                    println!("\n{}", culprit_model::presentation::section::markdown_text_block(&text));
-                } else {
-                    println!("\n{text}");
-                }
-            }
         }
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 fn print_body(format: Format, body: &str) {

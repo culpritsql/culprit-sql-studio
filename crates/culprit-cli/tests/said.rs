@@ -535,6 +535,9 @@ async fn cli_and_mcp_publish_the_same_saved_sections_from_the_original() {
     let mut original = json!({});
     culprit_workspace::presentation::sections::ReportSections::prepared(&report.operational)
         .write_json(&mut original, None);
+    // A replayed observation owns its clock even when the enclosing scan started earlier.
+    original["job_section"]["header"]["provenance"]["taken_at"] =
+        json!(source.observation.snapshot().unwrap().observed_until);
     report.job_section = None;
     reports::save_for_connection(&ws, name, &report).unwrap();
 
@@ -672,7 +675,7 @@ async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
         assert!(cli.status.success(), "{}", String::from_utf8_lossy(&cli.stderr));
         let cli: Value = serde_json::from_slice(&cli.stdout).unwrap();
         let args = json!({ "connection": name, "report_id": report.snapshot.id }).as_object().unwrap().clone();
-        let reply = server.handle("contract", "waits", args).await;
+        let reply = server.handle("contract", "waits", args.clone()).await;
         let mcp: Value = serde_json::from_str(&reply.content[0].as_text().unwrap().text).unwrap();
         assert_ne!(reply.is_error, Some(true), "{mcp}");
         for key in ["node_resources", "terminations", "terminations_unavailable"] {
@@ -695,10 +698,34 @@ async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
             assert!(text.contains(cli["terminations"]["requested_end"].as_str().unwrap()));
             assert!(cli.get("terminations_unavailable").is_none());
         } else {
-            assert_eq!(cli["terminations_unavailable"], "Native termination history unavailable.");
+            assert_eq!(cli["terminations_unavailable"], culprit_core::t!("core.redact.collection_omitted"));
             assert!(text.contains(cli["terminations_unavailable"].as_str().unwrap()));
             assert!(cli.get("terminations").is_none());
         }
+        let private_node = format!("{:032x}", 12);
+        for private in [
+            "Native cluster measurements",
+            "Native termination buffer",
+            "Login scope",
+            "Native termination history unavailable.",
+            private_node.as_str(),
+        ] {
+            for public in [cli.to_string(), mcp.to_string(), text.clone()] {
+                assert!(!public.contains(private), "shared cluster output exposed {private}");
+            }
+        }
+        ws.set_agent_access(name, AgentAccess::Query).unwrap();
+        let reply = server.handle("contract", "waits", args).await;
+        assert_ne!(reply.is_error, Some(true));
+        let granted: Value = serde_json::from_str(&reply.content[0].as_text().unwrap().text).unwrap();
+        assert_eq!(granted["node_resources"]["nodes"][0]["node"], private_node);
+        assert!(granted["node_resources"].to_string().contains("Native cluster measurements"));
+        if available {
+            assert!(granted["terminations"].to_string().contains("Login scope"));
+        } else {
+            assert_eq!(granted["terminations_unavailable"], "Native termination history unavailable.");
+        }
+        ws.set_agent_access(name, AgentAccess::Stats).unwrap();
     }
 }
 
