@@ -507,6 +507,82 @@ Both took a shared lock to read, then asked for an exclusive lock to write. A sh
         )
     }
 
+    #[test]
+    fn public_graph_aliases_preserve_only_real_edges_and_are_stable_on_replay() {
+        let roster = culprit_portable_roster::builtin_roster();
+        let engine = roster.require(&crate::engine_ids::MSSQL).unwrap();
+        let mut graph = who_ran_what("SELECT 'PRIVATE_value'", "DELETE FROM orders");
+        graph.id = "PRIVATE_graph".into();
+        graph.at = Some("PRIVATE_timestamp".into());
+        graph.source = "PRIVATE_source".into();
+        for (index, process) in graph.processes.iter_mut().enumerate() {
+            process.id = format!("PRIVATE_process_{index}");
+            process.session = Some(format!("PRIVATE_session_{index}"));
+            process.isolation = Some("PRIVATE_isolation".into());
+            process.wait_mode = Some("PRIVATE_wait".into());
+        }
+        for (index, resource) in graph.resources.iter_mut().enumerate() {
+            resource.id = format!("PRIVATE_resource_{index}");
+            resource.holders[0].process = graph.processes[index].id.clone();
+            resource.waiters[0].process = graph.processes[1 - index].id.clone();
+            resource.holders[0].mode = Some("PRIVATE_mode".into());
+        }
+        // A missing reference that already spells the eventual first alias cannot point at that process.
+        graph.resources[0].holders.push(LockHolder { process: "p1".into(), mode: Some("S".into()) });
+        graph.resources[0].kind = "PRIVATE_kind".into();
+        crate::deadlock::classify_in(engine.spec(), &mut graph);
+        graph.fixes[0].finding = Some("PRIVATE_finding".into());
+        let report = super::DeadlockReport {
+            note: Some("PRIVATE_note".into()),
+            counted_since: Some("PRIVATE_since".into()),
+            source: "PRIVATE_collection".into(),
+            deadlocks: vec![graph.clone()],
+            ..Default::default()
+        };
+        let granted = culprit_model::present_json_value(&report, culprit_model::AdvicePresentation::granted_for(engine)).unwrap();
+        let public = culprit_model::present_json_value(&report, culprit_model::AdvicePresentation::redacted_for(engine)).unwrap();
+        assert_eq!(granted["deadlocks"][0]["processes"][0]["session"], "PRIVATE_session_0");
+        assert_eq!(granted["deadlocks"][0]["resources"][0]["kind"], "PRIVATE_kind");
+        assert_eq!(granted["note"], "PRIVATE_note");
+        assert!(!public.to_string().contains("PRIVATE_"));
+        crate::deadlock::redact_in(&mut graph, engine.spec());
+        let first = &graph.processes[0];
+        let second = &graph.processes[1];
+        assert_ne!(first.id, second.id);
+        assert_ne!(first.session, second.session);
+        assert_eq!(graph.resources[0].holders[0].process, first.id);
+        assert_eq!(graph.resources[0].waiters[0].process, second.id);
+        assert!(graph.processes.iter().all(|p| p.id != graph.resources[0].holders[1].process));
+        assert_eq!(graph.resources[0].holders[1].mode.as_deref(), Some("S"));
+        assert_eq!(graph.resources[1].kind, "transaction");
+        assert!(graph.explanation.contains(first.session.as_deref().unwrap()));
+        assert!(graph.explanation.contains(second.session.as_deref().unwrap()));
+        let once = serde_json::to_string(&graph).unwrap();
+        assert!(!once.contains("PRIVATE_"));
+        crate::deadlock::redact_in(&mut graph, engine.spec());
+        assert_eq!(serde_json::to_string(&graph).unwrap(), once);
+    }
+
+    #[test]
+    fn ambiguous_participant_ids_cannot_impersonate_a_valid_process() {
+        let roster = culprit_portable_roster::builtin_roster();
+        let engine = roster.require(&crate::engine_ids::MSSQL).unwrap();
+        let mut graph = who_ran_what("SELECT 1", "SELECT 2");
+        graph.processes[1].id = graph.processes[0].id.clone();
+        let mut other = graph.processes[0].clone();
+        other.id = "p3".into();
+        graph.processes.push(other);
+        crate::deadlock::redact_in(&mut graph, engine.spec());
+        assert_ne!(graph.processes[0].id, graph.processes[1].id);
+        assert_eq!(graph.processes[0].session, graph.processes[2].session);
+        for reference in [&graph.resources[0].holders[0].process, &graph.resources[0].waiters[0].process] {
+            assert!(graph.processes.iter().all(|p| &p.id != reference));
+        }
+        let once = graph.clone();
+        crate::deadlock::redact_in(&mut graph, engine.spec());
+        assert_eq!(graph, once);
+    }
+
     /// The story's two statement arguments as the recorded explanation holds them.
     fn story_sql(d: &Deadlock) -> [String; 2] {
         use culprit_model::i18n::{Message, MessageValue};
