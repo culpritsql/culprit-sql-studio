@@ -4,7 +4,7 @@ use culprit_core::{
     CatalogObjectRef, Category, Finding, FindingFacts, Fix, Impact, Metric, QueryRef, Report, Severity, Subject,
     SubjectKind,
 };
-use culprit_model::{SensitiveKind, disclosure::SqlDisclosure, resources::FileReference};
+use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
 
 use crate::presentation::mask::{IdentityMasker, mask_finding_id};
 
@@ -210,24 +210,8 @@ fn project_facts(facts: &mut FindingFacts, policy: SqlDisclosure, masker: &Ident
     for key in index_keys {
         *key = masker.mask(SensitiveKind::NativeIdentity, key);
     }
-    for FileReference {
-        name,
-        name_token,
-        kind: _,
-        context: _,
-        database,
-        scope: _,
-        stats_reset: _,
-        write_operation: _,
-    } in storage_files
-    {
-        *name = name_token
-            .as_ref()
-            .map(|token| token.as_str().to_owned())
-            .unwrap_or_else(|| masker.mask(SensitiveKind::FilePath, name));
-        if let Some(db) = database {
-            *db = masker.mask(SensitiveKind::DatabaseName, db);
-        }
+    for file in storage_files {
+        file.redact_labels(None, |kind, raw| masker.mask(kind, raw));
     }
     if let Some(holder) = cleanup_holder {
         *holder = masker.mask(SensitiveKind::NativeIdentity, holder);

@@ -8,7 +8,8 @@ use culprit_check_kit::{
     storage::{STORAGE_MIN_OPERATIONS, same_storage_population, timed_storage_operation},
 };
 use culprit_model::{
-    CheckId, Engine, FileKind, Fix, MetricKey, Platform, ResetMarker, Result, Severity, StorageFileGrouping, Unit,
+    CheckId, FileKind, Fix, MetricKey, Platform, RedactionStamps, ResetMarker, Result, SensitiveKind, Severity,
+    StorageFileGrouping, Unit,
     finding::{Category, Confidence, DashboardSignalSlot, FindingFacts, Subject, SubjectKind},
     format, key,
     resources::{FileIo, FileReference, FileScope, FileWriteOperation},
@@ -77,6 +78,16 @@ struct FileGroup<'a> {
 }
 
 impl FileGroup<'_> {
+    fn operation(&self) -> Operation {
+        if !self.write {
+            Operation::Read
+        } else if self.files.iter().all(|f| f.write_operation == Some(FileWriteOperation::Flush)) {
+            Operation::Flush
+        } else {
+            Operation::Write
+        }
+    }
+
     fn accepts(&self, file: &FileIo) -> bool {
         self.files.first().is_some_and(|first| same_storage_population(first, file))
     }
@@ -177,9 +188,10 @@ enum FileLabel {
     Files(FileKind),
 }
 
-fn file_label(engine: Engine, g: &FileGroup) -> FileLabel {
-    let one = (g.files.len() == 1).then(|| g.files[0].name.clone());
-    match (engine.spec().storage_file_grouping(), g.kind, g.database.as_deref()) {
+fn file_label(grouping: StorageFileGrouping, files: &[FileIo]) -> FileLabel {
+    let first = &files[0];
+    let one = (files.len() == 1).then(|| first.name.clone());
+    match (grouping, first.kind, first.database.as_deref()) {
         (StorageFileGrouping::DatabaseFiles, _, Some("tempdb")) => FileLabel::Tempdb,
         (StorageFileGrouping::DatabaseFiles, FileKind::Log, Some(db)) => FileLabel::Log(db.into()),
         (StorageFileGrouping::DatabaseFiles, _, Some(db)) => match one {
@@ -287,23 +299,17 @@ fn slow_files(scan: &Scan<'_>) -> Vec<SlowFiles> {
         Some(Platform::AzureSqlManagedInstance) => StorageHost::ManagedInstance,
         _ => StorageHost::Volume,
     };
+    let identities = scan.storage_identities();
     slow_groups(&p.files)
         .into_iter()
         .filter_map(|g| {
-            let write = g.write;
-            let operation = if !write {
-                Operation::Read
-            } else if g.files.iter().all(|f| f.write_operation == Some(FileWriteOperation::Flush)) {
-                Operation::Flush
-            } else {
-                Operation::Write
-            };
+            let operation = g.operation();
             let references: Vec<_> = g.files.iter().map(|file| file.reference()).collect();
-            let mut keys = references.iter().map(FileReference::custody_key).collect::<Option<Vec<_>>>()?;
+            let mut keys = references.iter().map(|file| identities.key(file)).collect::<Option<Vec<_>>>()?;
             keys.sort();
             let key = culprit_model::plan::digest(keys.join("|").as_bytes());
             // Request size supplies context, not a workload identity or an elapsed query delay.
-            let bulk = !write && g.bulk();
+            let bulk = !g.write && g.bulk();
             let shared = g.files.iter().any(|file| {
                 file.scope != Some(FileScope::Database)
                     || file.database.as_deref().is_none_or(|db| !db.eq_ignore_ascii_case(&server.database))
@@ -319,10 +325,11 @@ fn slow_files(scan: &Scan<'_>) -> Vec<SlowFiles> {
             } else {
                 Severity::Medium
             };
+            let files: Vec<_> = g.files.iter().map(|f| (*f).clone()).collect();
             Some(SlowFiles {
-                label: file_label(scan.engine(), &g),
+                label: file_label(scan.engine().spec().storage_file_grouping(), &files),
                 database: server.database.clone(),
-                files: g.files.iter().map(|f| (*f).clone()).collect(),
+                files,
                 references,
                 key,
                 operation,
@@ -352,25 +359,70 @@ fn decision(case: SlowFiles) -> Decision<SlowFiles> {
     }
 }
 
-fn words(slow: &SlowFiles) -> Words {
-    let label = label_words(&slow.label);
-    let op = slow.operation.key();
-    let mut words = Words { subject_name: Some(label_name(&slow.label)), ..Default::default() };
-    let avg = format::storage_latency(slow.avg_ms);
-    words.title = if slow.bulk {
-        t!(
-            "check.slow_storage.title.bulk",
-            label = &label,
-            average = &avg,
-            size = format::bytes(slow.avg_bytes.unwrap_or(0.0))
-        )
+/// A stored finding may carry either the original references or the already
+/// projected ones. Bind the complete group before rewording any label or period.
+pub struct StorageEvidence<'a> {
+    pub files: &'a [FileIo],
+    pub database: &'a str,
+    pub grouping: StorageFileGrouping,
+    pub stamps: &'a RedactionStamps,
+}
+
+impl StorageEvidence<'_> {
+    pub(crate) fn published(&self, references: &[FileReference]) -> Option<(Words, Vec<FileReference>)> {
+        let stamps = self.stamps.lookup();
+        let database = stamps.mask(SensitiveKind::DatabaseName, self.database);
+        for group in slow_groups(self.files) {
+            if group.files.len() != references.len() {
+                continue;
+            }
+            let Some(projected) =
+                group.files.iter().map(|file| file.projected(self.database, &stamps)).collect::<Option<Vec<_>>>()
+            else {
+                continue;
+            };
+            let public: Vec<_> = projected.iter().map(FileIo::reference).collect();
+            if public != references
+                && group.files.iter().zip(references).any(|(file, expected)| &file.reference() != expected)
+            {
+                continue;
+            }
+            let labels = observation_words(
+                &file_label(self.grouping, &projected),
+                group.operation(),
+                group.avg_ms(),
+                group.ops,
+                group.avg_bytes().filter(|_| !group.write && group.bulk()),
+                &projected,
+                &database,
+            );
+            return Some((labels, public));
+        }
+        None
+    }
+}
+
+fn observation_words(
+    label: &FileLabel,
+    operation: Operation,
+    avg_ms: f64,
+    ops: f64,
+    bulk_size: Option<f64>,
+    files: &[FileIo],
+    database: &str,
+) -> Words {
+    let mut words = Words { subject_name: Some(label_name(label)), ..Default::default() };
+    let label = label_words(label);
+    let op = operation.key();
+    let avg = format::storage_latency(avg_ms);
+    words.title = if let Some(size) = bulk_size {
+        t!("check.slow_storage.title.bulk", label = &label, average = &avg, size = format::bytes(size))
     } else {
         t!("check.slow_storage.title.average", operation = op, label = &label, average = &avg)
     };
-    let coverage = slow
-        .files
+    let coverage = files
         .iter()
-        .map(|file| file.coverage(&slow.database))
+        .map(|file| file.coverage(database))
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect::<Vec<_>>()
@@ -382,15 +434,29 @@ fn words(slow: &SlowFiles) -> Words {
         operation = op,
         label = &label,
         average = &avg,
-        n = slow.ops,
-        count = format::count(slow.ops),
+        n = ops,
+        count = format::count(ops),
         period = period
     )];
-    if slow.bulk {
-        summary.push(t!("check.slow_storage.summary.bulk", size = format::bytes(slow.avg_bytes.unwrap_or(0.0))));
+    if let Some(size) = bulk_size {
+        summary.push(t!("check.slow_storage.summary.bulk", size = format::bytes(size)));
     }
     words.summary = summary.join(" ");
     words.impact_label = t!("check.slow_storage.impact", average = &avg, operation = op);
+    words
+}
+
+fn words(slow: &SlowFiles) -> Words {
+    let op = slow.operation.key();
+    let mut words = observation_words(
+        &slow.label,
+        slow.operation,
+        slow.avg_ms,
+        slow.ops,
+        slow.avg_bytes.filter(|_| slow.bulk),
+        &slow.files,
+        &slow.database,
+    );
     words.fix = Some(Fix {
         summary: match slow.host {
             StorageHost::AzureSqlDatabase => t!(

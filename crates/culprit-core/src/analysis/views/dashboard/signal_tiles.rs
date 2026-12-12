@@ -74,6 +74,7 @@ pub(super) fn storage(report: &Report, profile: &Profile) -> Tile {
     };
     map_tile(portable::storage(StorageTileInput {
         files: recorded,
+        identities: culprit_model::resources::StorageIdentities::new(&s.server.database, s.redaction_stamps.as_ref()),
         database: &s.server.database,
         profile,
         missing_reason,

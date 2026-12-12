@@ -9,7 +9,6 @@ use culprit_model::{
     resources::{
         FileIo, FileReference, FileScope, FileWriteOperation, IoAccounting, Replica, ReplicaRole, Signal, signal_id,
     },
-    signals::file_reference_key,
     t,
     time::WorkloadKind,
     workload::{QueryStat, Workload},
@@ -106,6 +105,7 @@ fn io_context(file: &FileIo) -> String {
 
 pub struct StorageTileInput<'a> {
     pub files: &'a [FileIo],
+    pub identities: culprit_model::resources::StorageIdentities<'a>,
     pub database: &'a str,
     pub profile: &'a Profile,
     pub missing_reason: String,
@@ -128,7 +128,7 @@ fn storage_item(input: &StorageTileInput<'_>, file: &FileIo, ordinal: usize) -> 
         name
     };
     let reference = file.reference();
-    let identity = file_reference_key(&reference).ok();
+    let identity = input.identities.key(&reference);
     let status = identity.as_ref().and_then(|_| (input.file_severity)(&reference)).map(severity_status);
     // Detached observations still have timings. Their row ordinal is only a display key.
     let id = identity.unwrap_or_else(|| format!("file-row-{ordinal}"));

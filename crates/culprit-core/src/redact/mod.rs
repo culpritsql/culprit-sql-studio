@@ -798,6 +798,14 @@ fn redact_finding_with_grammars(
     f.facts.statement_grant = None;
     let mut evidence = snapshot.map(|snapshot| culprit_checks::finding_names::CatalogNameEvidence {
         database: &snapshot.server.database,
+        storage: snapshot.pressure.as_ref().zip(snapshot.redaction_stamps.as_ref()).map(|(pressure, stamps)| {
+            culprit_checks::slow_storage::StorageEvidence {
+                files: &pressure.files,
+                database: &snapshot.server.database,
+                grouping: profile.storage_file_grouping(),
+                stamps,
+            }
+        }),
         prose_labels: finding_prose_labels(finding, snapshot, profile),
         query_ids: snapshot.queries().iter().map(|q| q.id.as_str()).collect(),
         tables: snapshot.tables.iter().map(|t| (t.schema.as_str(), t.name.as_str())).collect(),

@@ -1064,11 +1064,16 @@ fn schema_and_setting_changes_really_verify_with_natural_assessments() {
 }
 
 fn snapshot_with_slow_file() -> Snapshot {
+    use culprit_model::{RedactionStamps, SensitiveKind};
+
     let mut s = snapshot();
     s.pressure.get_or_insert_default().files = vec![culprit_core::signals::FileIo {
-        context: culprit_core::FileIoContext::STORAGE,
+        context: culprit_core::FileIoContext {
+            replica_id: Some("file-replica-canary".into()),
+            ..culprit_core::FileIoContext::STORAGE
+        },
         name: "/private/file-path-canary/data.db".into(),
-        name_token: Some(culprit_model::RedactionToken::parse(&format!("redacted-{}", "a".repeat(64))).unwrap()),
+        name_token: None,
         kind: culprit_core::FileKind::Data,
         database: Some(s.server.database.clone()),
         reads: 5000.0,
@@ -1078,13 +1083,23 @@ fn snapshot_with_slow_file() -> Snapshot {
         write_ms: Some(0.0),
         write_bytes: Some(0.0),
         scope: Some(culprit_core::FileScope::Database),
-        stats_reset: None,
+        stats_reset: Some("file-epoch-canary".into()),
         queued_read_ms: None,
         queued_write_ms: None,
         logical_size: None,
         maximum_size: None,
         write_operation: None,
     }];
+    // A native scan binds the entire file population to its snapshot, including
+    // the selected database and any native replica/reset labels.
+    let mut entries = std::collections::BTreeMap::new();
+    culprit_core::redact::visit_snapshot_sensitive(&s, &mut |kind, raw| {
+        let token = super::fixture_file_token(&format!("{kind:?}:{raw}"));
+        entries.insert((kind, raw.to_owned()), token);
+    });
+    let file = &mut s.pressure.as_mut().unwrap().files[0];
+    file.name_token = Some(entries[&(SensitiveKind::FilePath, file.name.clone())].clone());
+    s.redaction_stamps = Some(RedactionStamps::from_entries(entries));
     s
 }
 
@@ -1105,7 +1120,7 @@ fn sharing_file_evidence_keeps_finding_links_without_the_path() {
             .unwrap()
     };
     let shared = {
-        let snapshot = redacted.clone();
+        let snapshot: Snapshot = serde_json::from_slice(&serde_json::to_vec(&redacted).unwrap()).unwrap();
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
@@ -1120,10 +1135,20 @@ fn sharing_file_evidence_keeps_finding_links_without_the_path() {
         linked.facts.storage_files.contains(&reference),
         "shared finding evidence still refers to its displayed source row"
     );
-    assert_eq!(
-        culprit_core::signals::file_reference_key(&reference).unwrap(),
-        culprit_core::signals::file_reference_key(&s.pressure.as_ref().unwrap().files[0].reference()).unwrap()
-    );
+    let identities = culprit_model::resources::StorageIdentities::new(&s.server.database, s.redaction_stamps.as_ref());
+    let original_file = &s.pressure.as_ref().unwrap().files[0];
+    let key = identities.key(&original_file.reference()).unwrap();
+    assert_eq!(culprit_core::signals::file_reference_key(&reference).unwrap(), key);
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&s.server.engine)).unwrap();
+    let source = culprit_core::ResolvedSnapshot::resolve(&s, &roster).unwrap();
+    let published = culprit_core::redact::redact_finding_in(finding, &source).unwrap();
+    assert_eq!(published.facts.storage_files, [reference]);
+    let mut forged = original_file.reference();
+    forged.name_token = Some(super::fixture_file_token("another-file"));
+    assert!(identities.key(&forged).is_none());
+    let mut unbound = original_file.reference();
+    unbound.context.replica_id = Some("unbound-replica".into());
+    assert!(identities.key(&unbound).is_none());
     let shared_again = {
         let snapshot = {
             let snapshot: &culprit_core::SnapshotDraft = &redacted;
@@ -1139,8 +1164,15 @@ fn sharing_file_evidence_keeps_finding_links_without_the_path() {
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     assert!(shared_again.findings.iter().any(|f| f.id == finding.id.as_str()), "repeated sharing preserves the link");
-    assert!(!serde_json::to_string(&shared).unwrap().contains("file-path-canary"));
-    assert!(!serde_json::to_string(&shared_again).unwrap().contains("file-path-canary"));
+    for wire in [
+        serde_json::to_string(&shared).unwrap(),
+        serde_json::to_string(&shared_again).unwrap(),
+        serde_json::to_string(&published).unwrap(),
+    ] {
+        for marker in ["file-path-canary", "file-replica-canary", "file-epoch-canary"] {
+            assert!(!wire.contains(marker), "leaked {marker}");
+        }
+    }
 }
 
 #[test]
@@ -1175,6 +1207,7 @@ fn detached_report_entry_points_clear_tokens_from_both_replay_copies() {
     assert!(linked.is_none());
     for detached in [ws.analyze_file(&path).unwrap(), selected_report] {
         assert!(detached.findings.iter().all(|finding| finding.id != finding_id));
+        assert!(detached.findings.iter().all(|finding| finding.check != "slow-storage"));
         let evidence = detached.evidence.unwrap();
         for snapshot in [&detached.snapshot, &*evidence.input, evidence.collected.as_deref().unwrap()] {
             assert!(snapshot.pressure.as_ref().unwrap().files[0].name_token.is_none());
