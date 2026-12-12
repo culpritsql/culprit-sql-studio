@@ -849,6 +849,28 @@ mod tests {
     }
 
     #[test]
+    fn growth_is_bounded_across_the_whole_saved_difference() {
+        for next in [0, 1] {
+            let mut arrays = serde_json::json!([[], []]);
+            let diff = Difference {
+                changes: vec![
+                    Change::Resize { path: vec![Step::Index(0)], length: 3 },
+                    Change::Set { path: vec![Step::Index(0), Step::Index(0)], value: Value::Null },
+                    Change::Resize { path: vec![Step::Index(next)], length: if next == 0 { 6 } else { 3 } },
+                ],
+            };
+            assert!(apply(&mut arrays, diff).is_err());
+            assert!(arrays.as_array().unwrap().iter().map(|a| a.as_array().unwrap().len()).sum::<usize>() <= 3);
+        }
+
+        let mut arrays = serde_json::json!([[], []]);
+        let after = serde_json::json!([[null, 1, 2], [3, null]]);
+        let diff = difference(&arrays, &after);
+        apply(&mut arrays, diff).unwrap();
+        assert_eq!(arrays, after);
+    }
+
+    #[test]
     fn deep_plan_differences_do_not_deepen_the_serialized_document() {
         let mut before = serde_json::json!(0);
         let mut after = serde_json::json!(1);
