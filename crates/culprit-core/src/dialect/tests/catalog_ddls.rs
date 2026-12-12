@@ -163,4 +163,11 @@ fn table_ddl_preserves_postgres_identity_generated_sqlite_virtual_and_yugabyte_s
     let yb_ddl = render(yugabyte, table_ddl_refs(yugabyte, &yb_table, &[], &[&yb_pk], &[]));
     assert!(yb_ddl.contains("PRIMARY KEY ((\"tenant\", \"id\") HASH, \"created_at\" DESC)"), "{yb_ddl}");
     assert!(yb_ddl.contains("SPLIT INTO 3 TABLETS"), "{yb_ddl}");
+    // A native definition is untrusted UTF-8. A non-statement must not be sliced
+    // inside a multi-byte character while looking for CREATE.
+    let mut index = yb_pk;
+    index.is_primary_key = false;
+    index.definition = Some("CREATEé_private".into());
+    let ddl = render(yugabyte, table_ddl_refs(yugabyte, &yb_table, &[], &[&index], &[]));
+    assert!(!ddl.contains("CREATEé_private"));
 }

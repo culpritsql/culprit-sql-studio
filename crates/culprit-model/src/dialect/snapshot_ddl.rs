@@ -203,8 +203,7 @@ pub fn table_ddl_for(
         .filter(|i| !i.is_primary_key && (!hooks.skips_undefined_secondary_indexes() || i.definition.is_some()))
     {
         if let Some(def) = idx.definition
-            && def.len() >= 7
-            && def[..7].eq_ignore_ascii_case("CREATE ")
+            && def.get(.."CREATE ".len()).is_some_and(|prefix| prefix.eq_ignore_ascii_case("CREATE "))
         {
             items.push(TableDdlItem::sql(SuggestedSql::engine_statement(format!(
                 "{};",
