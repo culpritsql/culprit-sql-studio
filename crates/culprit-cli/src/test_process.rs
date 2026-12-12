@@ -1,8 +1,10 @@
+use crate::test_home::Home;
 use std::{
+    ffi::OsStr,
     fs::{self, File},
     io,
-    path::{Path, PathBuf},
-    process::{Child, Command, Output, Stdio},
+    path::PathBuf,
+    process::{Child, Output, Stdio},
     time::{Duration, Instant},
 };
 
@@ -13,9 +15,17 @@ pub(crate) struct CapturedChild {
 }
 
 impl CapturedChild {
-    pub(crate) fn spawn(command: &mut Command, home: &Path) -> io::Result<Self> {
-        let stdout = home.join("fixture.stdout");
-        let stderr = home.join("fixture.stderr");
+    pub(crate) fn spawn(home: &Home, args: &[&str], overrides: &[(&str, Option<&OsStr>)]) -> io::Result<Self> {
+        let mut command = home.command(std::env::current_exe()?);
+        command.args(args);
+        for &(name, value) in overrides {
+            match value {
+                Some(value) => command.env(name, value),
+                None => command.env_remove(name),
+            };
+        }
+        let stdout = home.0.join("fixture.stdout");
+        let stderr = home.0.join("fixture.stderr");
         // Files keep the child independent of pipe capacity and make output available after kill.
         let child = command
             .stdin(Stdio::null())

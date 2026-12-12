@@ -763,19 +763,14 @@ mod tests {
     const STACK_FIXTURE: &str = "stack-fixture";
     const CHILD_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
-    #[allow(clippy::disallowed_types, reason = "test fixture spawns a child process")]
-    fn child_command(home: &test_home::Home, test: &str) -> std::process::Command {
-        let mut command = home.command(std::env::current_exe().unwrap());
-        command.args(["--exact", test, "--ignored", "--nocapture"]);
-        command
+    fn fixture_args(test: &str) -> [&str; 4] {
+        ["--exact", test, "--ignored", "--nocapture"]
     }
 
-    #[allow(clippy::disallowed_types, reason = "test fixture spawns a child process")]
-    fn set_up_child(home: &test_home::Home, test: &str) -> std::process::Command {
+    fn spawn_stack_fixture(home: &test_home::Home, test: &str) -> test_process::CapturedChild {
         std::fs::write(home.0.join(STACK_FIXTURE), STACK_FIXTURE).unwrap();
-        let mut command = child_command(home, test);
-        command.env(CHILD_MARKER, &home.0);
-        command
+        test_process::CapturedChild::spawn(home, &fixture_args(test), &[(CHILD_MARKER, Some(home.0.as_os_str()))])
+            .unwrap()
     }
 
     fn require_fixture_home() -> PathBuf {
@@ -799,9 +794,8 @@ mod tests {
     #[test]
     fn saved_report_commands_succeed_when_main_thread_has_windows_one_mib_stack() {
         let home = test_home::home("small-main-stack");
-        let mut command = set_up_child(&home, "tests::saved_report_small_stack_fixture");
-        let (output, timed_out) =
-            test_process::CapturedChild::spawn(&mut command, &home.0).unwrap().wait(CHILD_WAIT).unwrap();
+        let mut child = spawn_stack_fixture(&home, "tests::saved_report_small_stack_fixture");
+        let (output, timed_out) = child.wait(CHILD_WAIT).unwrap();
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert!(
             !timed_out && output.status.success() && stdout.contains("1 passed"),
@@ -824,19 +818,23 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&default, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
-        let mut command = home.command(std::env::current_exe().unwrap());
-        command
-            .args(["--exact", "tests::saved_report_commands_succeed_when_main_thread_has_windows_one_mib_stack"])
-            .env(CHILD_MARKER, "")
-            .env_remove("CULPRIT_HOME")
-            .env("XDG_CONFIG_HOME", &config)
-            .env("XDG_DATA_HOME", home.0.join("data"))
-            .env("HOME", &home.0)
-            .env("USERPROFILE", &home.0)
-            .env("APPDATA", &config)
-            .env("LOCALAPPDATA", home.0.join("data"));
-        let (output, timed_out) =
-            test_process::CapturedChild::spawn(&mut command, &home.0).unwrap().wait(CHILD_WAIT).unwrap();
+        let data = home.0.join("data");
+        let mut child = test_process::CapturedChild::spawn(
+            &home,
+            &["--exact", "tests::saved_report_commands_succeed_when_main_thread_has_windows_one_mib_stack"],
+            &[
+                (CHILD_MARKER, Some("".as_ref())),
+                ("CULPRIT_HOME", None),
+                ("XDG_CONFIG_HOME", Some(config.as_os_str())),
+                ("XDG_DATA_HOME", Some(data.as_os_str())),
+                ("HOME", Some(home.0.as_os_str())),
+                ("USERPROFILE", Some(home.0.as_os_str())),
+                ("APPDATA", Some(config.as_os_str())),
+                ("LOCALAPPDATA", Some(data.as_os_str())),
+            ],
+        )
+        .unwrap();
+        let (output, timed_out) = child.wait(CHILD_WAIT).unwrap();
         assert!(!timed_out && output.status.success(), "{output:?}");
         assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
         assert_eq!(std::fs::read_to_string(&store).unwrap(), canary);
@@ -847,10 +845,13 @@ mod tests {
         }
 
         let direct = test_home::home("direct-stack-child");
-        let mut command = child_command(&direct, "tests::saved_report_small_stack_fixture");
-        command.env(CHILD_MARKER, "").env_remove("CULPRIT_HOME").env_remove("CULPRIT_KEYCHAIN");
-        let (output, timed_out) =
-            test_process::CapturedChild::spawn(&mut command, &direct.0).unwrap().wait(CHILD_WAIT).unwrap();
+        let mut child = test_process::CapturedChild::spawn(
+            &direct,
+            &fixture_args("tests::saved_report_small_stack_fixture"),
+            &[(CHILD_MARKER, Some("".as_ref())), ("CULPRIT_HOME", None), ("CULPRIT_KEYCHAIN", None)],
+        )
+        .unwrap();
+        let (output, timed_out) = child.wait(CHILD_WAIT).unwrap();
         assert!(!timed_out && !output.status.success(), "{output:?}");
         assert!(String::from_utf8_lossy(&output.stderr).contains("this fixture requires a private test home"));
     }
@@ -858,8 +859,7 @@ mod tests {
     #[test]
     fn child_deadline_preserves_output_and_reaps_the_stalled_fixture() {
         let home = test_home::home("stalled-child");
-        let mut command = set_up_child(&home, "tests::stalled_stack_fixture");
-        let mut child = test_process::CapturedChild::spawn(&mut command, &home.0).unwrap();
+        let mut child = spawn_stack_fixture(&home, "tests::stalled_stack_fixture");
         let deadline = std::time::Instant::now() + CHILD_WAIT;
         while !home.0.join("entered").exists() {
             assert!(std::time::Instant::now() < deadline && !child.exited().unwrap(), "fixture did not enter");

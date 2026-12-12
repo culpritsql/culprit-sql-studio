@@ -78,7 +78,7 @@ pub fn blocking(live: &LiveState, policy: SqlDisclosure, masker: &IdentityMasker
     response
 }
 
-fn graph_field<'a>(raw: &'a str, policy: SqlDisclosure, public: fn(&str) -> &'static str) -> &'a str {
+fn graph_field(raw: &str, policy: SqlDisclosure, public: fn(&str) -> &'static str) -> &str {
     if policy.allows_original() { raw } else { public(raw) }
 }
 
@@ -305,8 +305,7 @@ mod tests {
         };
         let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
         let response =
-            deadlocks(&report, engine.clone(), SqlDisclosure::redacted(engine), &IdentityMasker::unstamped(), None)
-                .unwrap();
+            deadlocks(&report, engine, SqlDisclosure::redacted(engine), &IdentityMasker::unstamped(), None).unwrap();
         assert_eq!(response["note"], sentence);
         assert!(!response.to_string().contains("marker-plan"));
     }
@@ -327,16 +326,10 @@ mod tests {
                 ..Default::default()
             };
             let kept =
-                deadlocks(&report, mssql.clone(), SqlDisclosure::redacted(mssql), &IdentityMasker::unstamped(), None)
+                deadlocks(&report, mssql, SqlDisclosure::redacted(mssql), &IdentityMasker::unstamped(), None).unwrap();
+            let withheld =
+                deadlocks(&report, postgres, SqlDisclosure::redacted(postgres), &IdentityMasker::unstamped(), None)
                     .unwrap();
-            let withheld = deadlocks(
-                &report,
-                postgres.clone(),
-                SqlDisclosure::redacted(postgres),
-                &IdentityMasker::unstamped(),
-                None,
-            )
-            .unwrap();
             assert_eq!(kept["note"], sentence);
             assert_eq!(withheld["note"], "…");
             assert!(!kept.to_string().contains("marker-plan"));

@@ -2235,8 +2235,10 @@ impl culprit_core::Check for CanaryFindingCheck {
         _: culprit_core::CheckPlans<'_>,
     ) -> Vec<culprit_core::Finding> {
         let check = culprit_core::CheckId::parse("test.canary-table").unwrap();
-        let mut facts = culprit_model::finding::FindingFacts::default();
-        facts.index_advice = Some(culprit_model::finding::IndexAdviceRole::Add);
+        let facts = culprit_model::finding::FindingFacts {
+            index_advice: Some(culprit_model::finding::IndexAdviceRole::Add),
+            ..Default::default()
+        };
         vec![culprit_core::Finding::from(culprit_model::finding::Finding {
             id: culprit_core::FindingId::new(&check, "shop.canary_secret_table_7731").unwrap(),
             check,

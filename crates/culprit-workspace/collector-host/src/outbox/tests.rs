@@ -1056,16 +1056,16 @@ fn store_lifecycle_enforces_epoch_and_recovery_transitions() {
 
     state.finish_recovery();
     assert!(state.is_recovered());
-    assert_eq!(state.plan_diagnostic_epoch(7).unwrap(), true);
+    assert!(state.plan_diagnostic_epoch(7).unwrap());
     state.enter_diagnostic_epoch(7);
     assert_eq!(state.epoch(), Some(7));
     assert!(state.allows_reservation(&remote, true));
     assert!(!state.allows_reservation(&remote, false));
-    assert_eq!(state.plan_diagnostic_epoch(7).unwrap(), false);
+    assert!(!state.plan_diagnostic_epoch(7).unwrap());
     assert!(state.plan_diagnostic_epoch(8).is_err());
 
     assert!(state.plan_remote_epoch(8).is_err());
-    assert_eq!(state.plan_remote_epoch(7).unwrap(), false);
+    assert!(!state.plan_remote_epoch(7).unwrap());
     state.enter_remote_epoch(7);
     assert!(state.native_epoch_enabled());
     assert!(!state.native_reservation_started());
@@ -1139,7 +1139,7 @@ async fn list_scoped_observation_ids_returns_empty_on_uninitialized_outbox_and_f
     assert_eq!(limited, vec![created_ids[2].clone(), created_ids[1].clone()]);
     let all = journal.scoped_observation_ids(route.id, route.generation).unwrap();
     assert_eq!(all.len(), 3);
-    assert!(repository::Journal::MAX_SCOPED_OBSERVATION_IDS > 0);
+    const { assert!(repository::Journal::MAX_SCOPED_OBSERVATION_IDS > 0) };
 
     let _ = std::fs::remove_dir_all(&base);
 }

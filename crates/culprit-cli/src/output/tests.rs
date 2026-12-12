@@ -820,13 +820,10 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
         }],
     });
     let mut evidence_snapshot = r.snapshot.clone();
-    if let Some(workload) = &mut evidence_snapshot.workload {
-        if let Some(first) = workload.queries.first_mut() {
-            first.text =
-                "SELECT * FROM secrets WHERE host = 'canary-evidence-host.invalid' AND code = 'CANARY_EVIDENCE_SQL'"
-                    .into();
-        }
-    }
+    let first =
+        evidence_snapshot.workload.as_mut().and_then(|workload| workload.queries.first_mut()).expect("fixture query");
+    first.text =
+        "SELECT * FROM secrets WHERE host = 'canary-evidence-host.invalid' AND code = 'CANARY_EVIDENCE_SQL'".into();
     r.evidence = Some(ReportEvidence { input: Box::new(evidence_snapshot), collected: None, recorded_changes: vec![] });
 
     let roster = culprit_portable_roster::builtin_roster();
@@ -1264,14 +1261,9 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
         (SensitiveKind::HostEndpoint, "canary-snap-stamp.invalid".into()),
         token,
     )])));
-    if let Some(workload) = &mut r.snapshot.workload {
-        if let Some(first) = workload.queries.first_mut() {
-            first.parameters = Some("CANARY_QUERY_PARAM_SECRET".into());
-            if let Some(plan) = first.plans.first_mut() {
-                plan.compiled = Some("CANARY_COMPILED_PLAN_PARAM".into());
-            }
-        }
-    }
+    let first = r.snapshot.workload.as_mut().and_then(|workload| workload.queries.first_mut()).expect("fixture query");
+    first.parameters = Some("CANARY_QUERY_PARAM_SECRET".into());
+    first.plans.first_mut().expect("fixture plan").compiled = Some("CANARY_COMPILED_PLAN_PARAM".into());
     if let Some(column) = r.snapshot.columns.first_mut() {
         column.default = Some("'CANARY_COL_DEFAULT_SECRET'".into());
     }
