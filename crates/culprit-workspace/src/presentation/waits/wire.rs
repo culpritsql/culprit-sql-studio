@@ -426,7 +426,7 @@ impl RetainedWaits<'_> {
         crate::presentation::query_history::RetainedHistory::from_report(admitted)
             .write_json(response)
             .inspect_err(|_| crate::RequestOperation::presentation_failed())?;
-        source_acquisitions::attach(response, report);
+        source_acquisitions::attach(response, report, policy, masker);
         configured_log_rates::attach(response, report);
         instance_resources::attach(response, report, policy, masker);
         if let Some(native) = snapshot.pressure.as_ref().and_then(|pressure| pressure.native.replication.as_deref()) {

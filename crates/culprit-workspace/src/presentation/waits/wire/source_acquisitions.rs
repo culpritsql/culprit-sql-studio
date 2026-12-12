@@ -37,7 +37,12 @@ pub fn value_with(
         }),
     }
 }
-pub(super) fn attach(response: &mut Value, report: &culprit_core::Report) {
+pub(super) fn attach(
+    response: &mut Value,
+    report: &culprit_core::Report,
+    policy: SqlDisclosure,
+    masker: &crate::presentation::mask::IdentityMasker<'_>,
+) {
     let mut original = crate::source_overhead::explain_snapshot(&report.snapshot);
     if original.is_empty() && !report.source_acquisitions.is_empty() {
         original.push(HistoricalSourceOverhead::Unavailable {
@@ -45,7 +50,8 @@ pub(super) fn attach(response: &mut Value, report: &culprit_core::Report) {
         });
     }
     if !original.is_empty() {
-        response["source_acquisitions"] = json!(original.iter().map(value).collect::<Vec<_>>());
+        response["source_acquisitions"] =
+            Value::Array(original.iter().map(|row| value_with(row, policy, masker)).collect());
     }
 }
 
