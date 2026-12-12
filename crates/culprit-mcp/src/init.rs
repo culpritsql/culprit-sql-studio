@@ -52,7 +52,7 @@ pub fn init(options: &InitOptions) -> Result<InitReport> {
     let mut planned = vec![
         (
             agents.clone(),
-            with_section(&agents, agents_existing.as_deref(), &agents_section(&options.connections, options.mcp))?,
+            with_section(agents_existing.as_deref(), &agents_section(&options.connections, options.mcp))?,
             agents_existing,
         ),
         (skill_path, skill(&options.connections), skill_existing),
@@ -60,7 +60,7 @@ pub fn init(options: &InitOptions) -> Result<InitReport> {
     if options.mcp {
         let path = options.dir.join(".mcp.json");
         let existing = read_project_file(&path)?;
-        let content = mcp_json(&path, existing.as_deref(), &options.connections)?;
+        let content = mcp_json(existing.as_deref(), &options.connections)?;
         planned.push((path, content, existing));
     }
     let mut files = planned
@@ -168,16 +168,16 @@ fn write_file(path: &Path, content: &str, existing: Option<&str>) -> Result<Init
         return Ok(InitFile { path: display(path), action: "unchanged" });
     }
     if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir).map_err(|e| Error::internal(format!("{}: {e}", dir.display())))?;
+        fs::create_dir_all(dir).map_err(|_| Error::internal(project_file_rejected()))?;
     }
     culprit_admission::durable_fs::replace_user_file(path, content.as_bytes(), false)
         .and_then(|replaced| replaced.sync_parent())
-        .map_err(|e| Error::internal(format!("{}: {e}", path.display())))?;
+        .map_err(|_| Error::internal(project_file_rejected()))?;
     Ok(InitFile { path: display(path), action: if existing.is_some() { "updated" } else { "created" } })
 }
 
 /// The markdown file with Culprit's marked section replaced or appended, everything else as it was.
-fn with_section(path: &Path, existing: Option<&str>, section: &str) -> Result<String> {
+fn with_section(existing: Option<&str>, section: &str) -> Result<String> {
     let Some(existing) = existing else {
         return Ok(format!("# Agents\n\n{section}"));
     };
@@ -186,38 +186,34 @@ fn with_section(path: &Path, existing: Option<&str>, section: &str) -> Result<St
             format!("{}{}{}", &existing[..start], section, existing[end + END.len()..].trim_start_matches('\n'))
         }
         (None, None) => format!("{}\n\n{section}", existing.trim_end()),
-        _ => {
-            return Err(Error::invalid(format!(
-                "{} has an unbalanced Culprit section; fix the {START} … {END} markers first",
-                path.display()
-            )));
-        }
+        _ => return Err(Error::invalid(project_file_rejected())),
     };
     Ok(next)
 }
 
 /// `.mcp.json` with the `culprit` server set and every other server kept.
-fn mcp_json(path: &Path, existing: Option<&str>, connections: &[String]) -> Result<String> {
+fn project_file_rejected() -> String {
+    culprit_core::t!("mcp.error.project_file_rejected")
+}
+
+fn mcp_json(existing: Option<&str>, connections: &[String]) -> Result<String> {
     let mut config: Value = match existing {
-        Some(text) => serde_json::from_str(text)
-            .map_err(|e| Error::invalid(format!("{} is not valid JSON ({e}); left it untouched", path.display())))?,
+        Some(text) => serde_json::from_str(text).map_err(|_| Error::invalid(project_file_rejected()))?,
         None => json!({}),
     };
     let servers = config
         .as_object_mut()
-        .ok_or_else(|| Error::invalid(format!("{} is not a JSON object", path.display())))?
+        .ok_or_else(|| Error::invalid(project_file_rejected()))?
         .entry("mcpServers")
         .or_insert_with(|| json!({}));
-    let servers = servers
-        .as_object_mut()
-        .ok_or_else(|| Error::invalid(format!("{}: mcpServers is not an object", path.display())))?;
+    let servers = servers.as_object_mut().ok_or_else(|| Error::invalid(project_file_rejected()))?;
     let mut args = vec![json!("mcp")];
     for c in connections {
         args.push(json!("--connection"));
         args.push(json!(c));
     }
     servers.insert("culprit".into(), json!({ "command": "culprit", "args": args }));
-    Ok(serde_json::to_string_pretty(&config).map_err(|e| Error::internal(e.to_string()))? + "\n")
+    Ok(serde_json::to_string_pretty(&config).map_err(|_| Error::internal(project_file_rejected()))? + "\n")
 }
 
 #[cfg(test)]
@@ -285,18 +281,19 @@ mod tests {
         let error = init(&InitOptions { dir: dir.clone(), connections: vec![], mcp: true }).unwrap_err();
         assert_eq!(fs::read_to_string(dir.join(".mcp.json")).unwrap(), broken);
         assert!(!dir.join("AGENTS.md").exists());
+        assert_eq!(error.message, REJECTED);
         assert!(!error.message.contains(path_canary), "{error}");
         assert!(!error.message.contains(body_canary), "{error}");
         let _ = fs::remove_dir_all(&dir);
 
-        for (tag, broken) in [
-            ("shape", format!("\"{body_canary}\"")),
-            ("servers", format!("{{\"mcpServers\":\"{body_canary}\"}}")),
-        ] {
+        for (tag, broken) in
+            [("shape", format!("\"{body_canary}\"")), ("servers", format!("{{\"mcpServers\":\"{body_canary}\"}}"))]
+        {
             let dir = temp(&format!("{path_canary}-{tag}"));
             fs::write(dir.join(".mcp.json"), &broken).unwrap();
             let error = init(&InitOptions { dir: dir.clone(), connections: vec![], mcp: true }).unwrap_err();
             assert_eq!(fs::read_to_string(dir.join(".mcp.json")).unwrap(), broken);
+            assert_eq!(error.message, REJECTED);
             assert!(!error.message.contains(path_canary), "{error}");
             assert!(!error.message.contains(body_canary), "{error}");
             let _ = fs::remove_dir_all(&dir);
@@ -307,12 +304,14 @@ mod tests {
         fs::write(dir.join("AGENTS.md"), &broken).unwrap();
         let error = init(&InitOptions { dir: dir.clone(), connections: vec![], mcp: false }).unwrap_err();
         assert_eq!(fs::read_to_string(dir.join("AGENTS.md")).unwrap(), broken);
+        assert_eq!(error.message, REJECTED);
         assert!(!error.message.contains(path_canary), "{error}");
         assert!(!error.message.contains(body_canary), "{error}");
         let _ = fs::remove_dir_all(&dir);
     }
 
     const UNREADABLE: &str = "This project file could not be read, so nothing was written.";
+    const REJECTED: &str = "This project file could not be used, so nothing was written.";
 
     fn assert_refusal(dir: &Path, error: &Error) {
         assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
