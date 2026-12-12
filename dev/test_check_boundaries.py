@@ -2536,7 +2536,8 @@ class ArchitectureCeilingTests(unittest.TestCase):
                 pub plan: PlanProfile,
                 pub reporting: ReportingProfile,
             }
-            pub struct PlanProfile { callback: fn(TypeParameters) -> Option<CheckSupport> }
+            pub type AllowsRedirectTarget = fn(&str, &str, u16, &[(&str, &str)]) -> bool;
+            pub struct PlanProfile { callback: fn(TypeParameters) -> Option<CheckSupport>, redirect: AllowsRedirectTarget }
             pub struct ReportingProfile {}
             pub struct ServerPolicyInput<'a> { name: &'a str }
             pub type TypeParameters = Option<(u32, Option<u32>)>;
@@ -2554,6 +2555,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
         for old, new, diagnostic in (
             ("witness: &str", "witness: &crate::Snapshot", "Snapshot is outside the profile type allow-list"),
             ("fn(TypeParameters)", "fn(crate::Snapshot)", "PlanProfile:.*Snapshot"),
+            ("fn(&str, &str, u16,", "fn(crate::Snapshot, &str, u16,", "profile type graph reaches crate::Snapshot"),
             ("Option<CheckSupport> { None }",
              "([u8; { 2 }], Option<crate::Snapshot>) { ([0; 2], None) }", "Profile::check:.*Snapshot"),
             ("detail: Choice", "detail: crate::Snapshot", "profile type graph reaches crate::Snapshot"),
