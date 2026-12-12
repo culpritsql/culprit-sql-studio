@@ -57,10 +57,13 @@ fn digest_publishes_advice_as_sql_and_never_replays_baseline_text() {
         json(&h, &["digest", "--report", file, "--since", since, "--top", "100"])
     };
     let replay = compare(&current);
-    assert_eq!(replay["since"]["taken_at"], current["taken_at"]);
+    // The test launcher explicitly disables the keychain. Identical placeholders cannot prove
+    // equal databases. The provisioned comparison is covered by reporting::tests.
+    assert!(replay["since"].is_null());
     assert_eq!(replay["top"], current["top"]);
     assert_eq!(replay["index_advice"], current["index_advice"]);
-    assert_eq!(replay["since"]["fixed"], serde_json::json!([]));
+    let index = current["findings"].as_array().unwrap().iter().find(|row| row["check"] == "duplicate-index").unwrap();
+    assert!(index["id"].as_str().unwrap().starts_with("duplicate-index:[redacted]"));
 
     // Previously emitted wire advice and public SQL are display payloads. Neither supplies evidence.
     let mut prior = current.clone();
@@ -78,10 +81,26 @@ fn digest_publishes_advice_as_sql_and_never_replays_baseline_text() {
         row["detail"] = serde_json::json!({"summary": VALUE, "fix":{"sql": VALUE}});
     }
     let compared = compare(&prior);
-    let fixed = compared["since"]["fixed"].as_array().unwrap();
-    assert!(!fixed.is_empty(), "a current assessment must support a recovered baseline item");
-    assert!(fixed.iter().any(|row| row["title"].as_str().is_some_and(|s| !s.is_empty() && s != "[redacted]")));
+    assert!(compared["since"].is_null());
+    assert_eq!(compared["top"], current["top"]);
     assert!(!compared.to_string().contains(VALUE));
+}
+
+#[test]
+fn an_offline_file_digest_cannot_take_a_saved_connections_identity() {
+    let h = home("offline-digest");
+    let ws = Workspace::open_in(h.0.clone(), Arc::new(culprit_portable_roster::builtin_roster()));
+    ws.add_connection(NewConnection {
+        name: "saved".into(),
+        input: "postgres://reader@example.invalid:5432/shop".into(),
+        auth: Some(culprit_core::AuthKind::NONE),
+        ..Default::default()
+    })
+    .unwrap();
+    let output = cli(&h).args(["--json", "digest", "saved"]).output().unwrap();
+    assert!(!output.status.success());
+    let refused: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(refused["error"]["code"], "permission_denied");
 }
 
 #[test]

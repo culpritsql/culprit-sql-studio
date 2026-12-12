@@ -32,7 +32,7 @@ fn fixture_digest(report: &Report, previous: Option<&Report>, top: usize, top_qu
 
 fn fixture_digest_details(report: &Report, digest: culprit_core::Digest) -> culprit_core::Digest {
     let (owner, roster) = fixture_scope(&report.snapshot);
-    with_details_in(report, digest, roster, owner).unwrap()
+    with_details_in(report, digest, roster, owner, None, None).unwrap()
 }
 
 fn save(paths: &Paths, at: &str, population: Option<NativeIdentity>) -> (PathBuf, Report) {
@@ -142,6 +142,98 @@ fn explicit_baseline_decode_wins_over_the_excluded_digest_owner() {
         let expected = read_digest(since).unwrap_err();
         let actual = service.digest(None, Some(&path), Some(since), 5, 5).unwrap_err();
         assert_eq!((actual.code, actual.message, actual.hint), (expected.code, expected.message, expected.hint));
+    }
+}
+
+#[test]
+fn public_digest_replays_only_scoped_selectors_and_never_renders_imported_fields() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths(home.path());
+    let secrets = digest_secrets(&paths);
+    let store = crate::store::Store::new(&paths);
+    let roster = Arc::new(culprit_portable_roster::builtin_roster());
+    let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[], secrets: Some(&secrets) };
+    let scan = home.path().join("scan.json");
+    std::fs::write(&scan, include_bytes!("../../../../fixtures/pg-demo.report.json")).unwrap();
+    let prior = home.path().join("previous-digest.json");
+    let current = service.digest_json(None, Some(&scan), None, 100, 5).unwrap();
+    let compare = |baseline: &serde_json::Value| {
+        std::fs::write(&prior, serde_json::to_vec(baseline).unwrap()).unwrap();
+        service.digest_json(None, Some(&scan), Some(&prior), 100, 5)
+    };
+    let wire = serde_json::to_value(service.digest(None, Some(&scan), None, 100, 5).unwrap()).unwrap();
+    assert!(wire["top"].as_array().unwrap().iter().any(|row| row["detail"]["fix"]["sql"].is_object()));
+    assert!(current["top"].as_array().unwrap().iter().any(|row| row["detail"]["fix"]["sql"].is_string()));
+    for prior in [&current, &wire] {
+        let replay = compare(prior).unwrap();
+        assert_eq!(replay["since"]["taken_at"], current["taken_at"]);
+        assert_eq!(replay["top"], current["top"]);
+        assert_eq!(replay["index_advice"], current["index_advice"]);
+        for group in ["new", "fixed", "worse", "again"] {
+            assert_eq!(replay["since"][group], serde_json::json!([]), "{group}");
+        }
+    }
+    let mut raw = current.clone();
+    let row = raw["findings"].as_array_mut().unwrap().iter_mut().find(|row| row["check"] == "hot-updates").unwrap();
+    assert!(row["id"].as_str().unwrap().starts_with("hot-updates:redacted-"));
+    row["id"] = "hot-updates:archive.wide".into();
+    let refusal = compare(&raw).unwrap_err();
+    assert!(!serde_json::to_string(&refusal).unwrap().contains("archive.wide"));
+
+    let marker = "PRIVATE_imported_digest_input";
+    let mut hostile = current.clone();
+    hostile["connection"] = marker.into();
+    hostile["server"] = marker.into();
+    hostile["top"][0]["detail"]["fix"] = serde_json::json!({
+        "summary": marker, "sql": {"kind":"advice","parts":[{"kind":"product","text":marker}]}
+    });
+    hostile["index_advice"] = serde_json::json!({"create":[{"sql":marker}]});
+    for row in hostile["findings"].as_array_mut().unwrap() {
+        row["id"] = format!("{}:{marker}:{}", row["check"].as_str().unwrap(), row["id"].as_str().unwrap()).into();
+        row["title"] = marker.into();
+        row["impact"] = marker.into();
+        row["also"] = serde_json::json!([marker]);
+        row["detail"] = serde_json::json!({"summary":marker, "fix":{"sql":marker}});
+    }
+    let compared = compare(&hostile).unwrap();
+    let fixed = compared["since"]["fixed"].as_array().unwrap();
+    assert!(!fixed.is_empty(), "a current assessment must support a recovered baseline item");
+    assert!(fixed.iter().any(|row| row["title"].as_str().is_some_and(|s| !s.is_empty() && s != "[redacted]")));
+    assert!(!compared.to_string().contains(marker));
+}
+
+#[test]
+fn digest_masks_database_qualifiers_and_keeps_each_index_and_query_link() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths(home.path());
+    let secrets = digest_secrets(&paths);
+    let store = crate::store::Store::new(&paths);
+    let roster = Arc::new(culprit_portable_roster::builtin_roster());
+    let path = home.path().join("mysql.json");
+    std::fs::write(&path, include_bytes!("../../../../fixtures/mysql-demo.json")).unwrap();
+    for key in [None, Some(&secrets)] {
+        let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[], secrets: key };
+        let digest = service.digest(None, Some(&path), None, 100, 20).unwrap();
+        let ids = digest.findings.iter().map(|row| row.id.as_str()).collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(ids.len(), digest.findings.len());
+        assert!(digest.top.iter().all(|row| ids.contains(row.id.as_str())));
+        let mut links = digest.top_queries.iter().flat_map(|query| &query.findings).peekable();
+        assert!(links.peek().is_some());
+        assert!(links.all(|id| ids.contains(id.as_str())));
+        let advice = digest.index_advice.as_ref().unwrap();
+        let row = advice.drop.iter().find(|row| row.kind == "duplicate").expect("duplicate index");
+        let target = row.finding.as_deref().unwrap();
+        let alias = target.strip_prefix("duplicate-index:").unwrap();
+        assert!(ids.contains(target));
+        assert!(row.table.ends_with(".orders") || row.table.ends_with(".products"), "{}", row.table);
+        if key.is_some() {
+            assert!(culprit_model::RedactionToken::parse(alias).is_ok(), "{alias}");
+        } else {
+            assert!(alias.starts_with(culprit_model::REDACTED_PLACEHOLDER), "{alias}");
+        }
+        let wire = serde_json::to_string(&digest).unwrap();
+        assert!(!wire.contains("shop."));
+        assert!(!wire.contains("`shop`."));
     }
 }
 

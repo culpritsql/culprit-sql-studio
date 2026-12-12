@@ -92,14 +92,24 @@ fn escalation(report: &Report) -> &culprit_core::Finding {
     report.findings.iter().find(|f| f.id == ID).expect("the escalation finding")
 }
 
+fn digest_escalation(digest: &Digest) -> &culprit_core::DigestFinding {
+    let mut rows = digest.findings.iter().filter(|finding| finding.check == "lock-escalations");
+    let finding = rows.next().expect("the escalation in the digest");
+    assert!(rows.next().is_none());
+    let token = finding.id.strip_prefix("lock-escalations:").unwrap();
+    assert!(culprit_model::RedactionToken::parse(token).is_ok(), "{}", finding.id);
+    assert_ne!(finding.id, ID);
+    finding
+}
+
 fn assert_raw_escalation_context(digest: &Digest, count: u32) {
-    let finding = digest.findings.iter().find(|finding| finding.id == ID).expect("raw escalation context");
+    let finding = digest_escalation(digest);
     assert_eq!(finding.count, Some(f64::from(count)));
     assert_eq!(finding.count_since, None);
     assert_eq!(finding.severity, Severity::Low);
     assert_eq!(finding.actionability, culprit_core::Actionability::Information);
-    assert!(digest.top.iter().all(|finding| finding.id != ID));
-    assert!(digest.since.as_ref().is_none_or(|since| since.again.iter().all(|finding| finding.id != ID)));
+    assert!(digest.top.iter().all(|row| row.id != finding.id));
+    assert!(digest.since.as_ref().is_none_or(|since| since.again.iter().all(|row| row.id != finding.id)));
 }
 
 #[tokio::test]
@@ -176,7 +186,6 @@ fn a_scheduled_digest_keeps_raw_escalations_without_reconstructing_native_counte
         write(name, serde_json::to_vec(&s).unwrap())
     };
     let started = "2026-10-11T12:13:03Z";
-    let finding = |d: &Digest| d.findings.iter().find(|f| f.id == ID).cloned().expect("raw escalation context");
     let first = ws.digest(None, Some(&report("a.json", "2026-10-12T06:00:00Z", 2, started)), None, 10, 5).unwrap();
     assert_eq!(first.server_started_at.as_deref(), Some(started));
     let first_path = write("first.json", serde_json::to_vec(&first).unwrap());
@@ -186,14 +195,15 @@ fn a_scheduled_digest_keeps_raw_escalations_without_reconstructing_native_counte
         ("probe-restarted", "2026-10-13T06:00:00Z", 1, "2026-10-13T01:00:00Z"),
     ] {
         let current = ws.digest(None, Some(&report(name, at, count, probe_started)), Some(&first_path), 10, 5).unwrap();
-        let context = finding(&current);
+        let context = digest_escalation(&current);
+        assert_eq!(context.id, digest_escalation(&first).id, "{name}");
         assert_eq!(context.count, Some(f64::from(count)), "{name}");
         assert_eq!(context.severity, Severity::Low, "{name}");
         assert_eq!(context.actionability, culprit_core::Actionability::Information, "{name}");
         assert!(!context.title.contains("no observed increase"), "{name}");
         assert!(!context.title.contains("since Oct 12"), "{name}");
-        assert!(current.since.as_ref().unwrap().again.iter().all(|row| row.id != ID), "{name}");
-        assert!(current.top.iter().all(|row| row.id != ID), "{name}");
+        assert!(current.since.as_ref().unwrap().again.iter().all(|row| row.id != context.id), "{name}");
+        assert!(current.top.iter().all(|row| row.id != context.id), "{name}");
     }
     std::fs::remove_dir_all(home).unwrap();
 }
@@ -395,7 +405,6 @@ fn a_redacted_digest_identity_never_supplies_the_missing_per_index_counter_proof
     let scan = |name: &str, taken_at: &str, escalations: u32| {
         write(name, serde_json::to_vec(&server_scan(taken_at, escalations)).unwrap())
     };
-    let finding = |d: &Digest| d.findings.iter().find(|f| f.id == ID).cloned().expect("the escalation in the digest");
 
     let first = ws.digest(None, Some(&scan("a.json", "2026-10-21T06:00:00Z", 2)), None, 10, 5).unwrap();
     let kept = first.identity.as_ref().expect("the digest's identity");
@@ -405,7 +414,7 @@ fn a_redacted_digest_identity_never_supplies_the_missing_per_index_counter_proof
     // Equal raw totals do not establish that this interval was quiet.
     let same = ws.digest(None, Some(&scan("b.json", "2026-10-22T06:00:00Z", 2)), Some(&first_path), 10, 5).unwrap();
     assert_raw_escalation_context(&same, 2);
-    assert!(!finding(&same).title.contains("no observed increase"));
+    assert!(!digest_escalation(&same).title.contains("no observed increase"));
     let same_path = write("same.json", serde_json::to_vec(&same).unwrap());
 
     // A larger total also cannot establish how many events belong to this interval or member.
@@ -455,7 +464,7 @@ fn a_digest_since_a_report_of_a_real_server_compares_escalations_with_it() {
     let before = scan("a.json", "2026-10-21T06:00:00Z", 2);
     let now = scan("b.json", "2026-10-22T06:00:00Z", 5);
     let digest = ws.digest(None, Some(&now), Some(&before), 10, 5).unwrap();
-    let finding = digest.findings.iter().find(|f| f.id == ID).expect("the escalation in the digest");
+    let finding = digest_escalation(&digest);
     assert_eq!(finding.severity, Severity::High);
     assert!(finding.title.contains("3 times since Oct 21, 06:00 UTC"), "{}", finding.title);
     let _ = std::fs::remove_dir_all(home);

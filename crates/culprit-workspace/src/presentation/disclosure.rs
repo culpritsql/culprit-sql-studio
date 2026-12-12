@@ -916,7 +916,7 @@ pub(crate) fn advice_query_previews(
 
 /// The first field of a qualified table name can be a database. Ask the same relation
 /// projection used by query handles before treating it as a publishable schema.
-fn project_advice_relation(schema: &mut String, table: &mut String, policy: SqlDisclosure) {
+pub(crate) fn project_advice_relation(schema: &mut String, table: &mut String, policy: SqlDisclosure) {
     let full = format!("{schema}.{table}");
     let grammar = policy.grammar();
     *schema = if policy.object_name(&full).as_deref() == Some(full.as_str()) {
