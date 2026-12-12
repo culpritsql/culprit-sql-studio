@@ -8,6 +8,9 @@ use culprit_core::{
 };
 use std::sync::Arc;
 
+mod digest_baseline;
+use digest_baseline::read_digest;
+
 /// A trusted owner's selection of a saved row, regardless of its agent access.
 pub struct LocalSavedReport<'a> {
     workspace: &'a crate::Workspace,
@@ -474,7 +477,6 @@ impl Reports<'_> {
     /// The digest of a scan: `report` (a report or snapshot file) or the connection's latest saved scan, compared with
     /// `since` (a file) or the saved scan before it. Both are re-checked with the current checks, so a finding means
     /// the same thing on each side. `top` caps each list; `top_queries` is how many of the heaviest queries it lists.
-    #[cfg(test)]
     pub(crate) fn digest(
         &self,
         name: Option<&str>,
@@ -483,18 +485,31 @@ impl Reports<'_> {
         top: usize,
         top_queries: usize,
     ) -> Result<culprit_core::Digest> {
-        self.digest_with_secrets(name, report, since, top, top_queries, None)
+        self.digest_with_owner(name, report, since, top, top_queries).map(|(digest, _)| digest)
     }
 
-    pub(crate) fn digest_with_secrets(
+    /// The public digest contains copyable SQL strings. Only the current scan owns its advice,
+    /// even when the previous scan or an embedded plan was produced by a different engine.
+    pub fn digest_json(
         &self,
         name: Option<&str>,
         report: Option<&std::path::Path>,
         since: Option<&std::path::Path>,
         top: usize,
         top_queries: usize,
-        secrets: Option<&dyn crate::secrets::SecretStore>,
-    ) -> Result<culprit_core::Digest> {
+    ) -> Result<serde_json::Value> {
+        let (digest, owner) = self.digest_with_owner(name, report, since, top, top_queries)?;
+        culprit_model::present_json_for_engine(&digest, owner, self.roster, culprit_model::AdviceDisclosure::Redacted)
+    }
+
+    fn digest_with_owner(
+        &self,
+        name: Option<&str>,
+        report: Option<&std::path::Path>,
+        since: Option<&std::path::Path>,
+        top: usize,
+        top_queries: usize,
+    ) -> Result<(culprit_core::Digest, culprit_core::ResolvedEngine)> {
         // A digest is posted where the database's data must not go: every report it reads is checked again from its
         // redacted snapshot, so titles, headlines and details can only quote SQL the lexer has already redacted.
         let recheck = |(input, engine)| analysis::shared_in(input, self.checks, self.roster, engine);
@@ -550,7 +565,12 @@ impl Reports<'_> {
         let (engine, plans) = scope(current_engine, self.roster);
         let unbased = current.snapshot.escalations_before.is_none();
         if let Some(previous) = &previous_digest {
-            self.roster.admit_value(previous)?;
+            self.roster.admit_value(previous).map_err(|error| {
+                // A baseline's engine tag is untrusted. Keep the refusal without quoting that tag.
+                let mut error = Error::from(error);
+                error.hint = None;
+                error
+            })?;
         }
         let previous_rebased = previous_file
             .as_deref()
@@ -560,7 +580,9 @@ impl Reports<'_> {
         // Compare both sides under one key. An imported baseline never gets to mint a saved
         // connection's tokens, even if its own provenance claims that connection.
         let verified_owner = row.filter(|_| current_owned && previous_owned);
-        let ingress = secrets
+        let ingress = self
+            .secrets
+            .map(|store| store.as_ref())
             .map(|store| match verified_owner {
                 Some(row) => RedactionIngress::for_connection(&self.paths.config, store, row),
                 None => {
@@ -569,13 +591,18 @@ impl Reports<'_> {
             })
             .transpose()?;
 
+        let finish = |report: &Report, digest| {
+            with_details_in(report, digest, self.roster, current_engine).map(|digest| (digest, current_engine))
+        };
         current.bind_redaction_tokens(ingress.as_ref());
         if let Some(previous) = previous_digest {
             // A digest has no per-index native owner/reset proof and must not borrow a saved scan's baseline.
             current.snapshot.escalations_before = None;
             let current = recheck((current, current_engine))?;
-            let digest = culprit_core::analysis::digest_since_in(&current, &previous, top, top_queries, engine, plans)?;
-            return with_details_in(&current, digest, self.roster, current_engine);
+            let mut digest =
+                culprit_core::analysis::digest_since_in(&current, &previous, top, top_queries, engine, plans)?;
+            digest_baseline::publish_fixed(&mut digest, self.roster);
+            return finish(&current, digest);
         }
         let previous = previous_rebased
             .map(|(mut input, engine)| {
@@ -603,11 +630,11 @@ impl Reports<'_> {
             }
             let current = analysis::admitted_shared(current, redacted, self.checks, self.roster, current_engine)?;
             let digest = culprit_core::analysis::digest_in(&current, Some(previous), top, top_queries, engine, plans)?;
-            return with_details_in(&current, digest, self.roster, current_engine);
+            return finish(&current, digest);
         }
         let current = recheck((current, current_engine))?;
         let digest = culprit_core::analysis::digest_in(&current, None, top, top_queries, engine, plans)?;
-        with_details_in(&current, digest, self.roster, current_engine)
+        finish(&current, digest)
     }
 
     /// The index advisor's plan for a connection, from its latest saved report re-checked with the current checks (so
@@ -812,24 +839,6 @@ fn with_details_in(
             .transpose()?;
     }
     Ok(digest)
-}
-
-/// `path` as a digest (`culprit digest` output), or `None` when it is a report or snapshot instead.
-fn read_digest(path: &std::path::Path) -> Result<Option<culprit_core::Digest>> {
-    let bytes = reports::read_report_bytes(path)?;
-    let value: serde_json::Value =
-        serde_json::from_slice(&bytes).map_err(|e| reports::malformed_report(path, &bytes, &e))?;
-    if value.get("snapshot").is_some() || value.get("counts").is_none() || value.get("findings").is_none() {
-        return Ok(None);
-    }
-    serde_json::from_value(value).map(Some).map_err(|e| {
-        // The category and position only. The parser's own text quotes the value that failed, which can be private.
-        Error::invalid(t!(
-            "engine.reporting.not_a_digest",
-            file = path.display().to_string(),
-            why = culprit_plans::json_parse_message(&e, Some(&bytes)).render()
-        ))
-    })
 }
 
 pub(crate) fn drift_reports_in(a: &ResolvedReport<'_>, b: &ResolvedReport<'_>) -> Result<Drift> {

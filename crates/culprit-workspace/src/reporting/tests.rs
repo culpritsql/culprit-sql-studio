@@ -146,7 +146,7 @@ fn digest_comparison_rejects_malformed_evidence_and_unadmitted_owners_without_ec
         *malformed.pointer_mut(field).unwrap() = marker.into();
         std::fs::write(&prior, serde_json::to_vec(&malformed).unwrap()).unwrap();
         let err = service.digest(None, Some(&path), Some(&prior), 5, 5).unwrap_err();
-        assert!(!err.to_string().contains(marker), "{field}");
+        assert!(!serde_json::to_string(&err).unwrap().contains(marker), "{field}");
     }
     let mut duplicate = digest;
     duplicate["findings"][1]["id"] = duplicate["findings"][0]["id"].clone();

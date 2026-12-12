@@ -58,14 +58,14 @@ pub struct ExportArgs {
 
 /// Always JSON: the digest is data for a consumer (a pipeline, a bot) that decides how to show it.
 pub fn digest(ws: &Workspace, args: DigestArgs, out: &Out) -> Result<u8> {
-    let d = ws.digest(
+    let digest = ws.report_service().digest_json(
         args.connection.as_deref(),
         args.report.as_deref(),
         args.since.as_deref(),
         args.top,
         args.top_queries,
     )?;
-    out.value(&serde_json::to_value(&d).map_err(|e| Error::internal(e.to_string()))?);
+    out.value(&digest);
     Ok(0)
 }
 
