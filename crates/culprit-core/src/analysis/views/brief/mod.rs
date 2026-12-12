@@ -210,7 +210,7 @@ mod tests {
 
     #[test]
     fn brief_sql_classification_and_diagnostic_notice_ignore_comments_strings_and_over_bound_input() {
-        let mut pg_report: Report =
+        let pg_report: Report =
             serde_json::from_str(include_str!("../../../../../../fixtures/pg-demo.report.json")).unwrap();
         let pg_roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
         let pg_admitted = ResolvedReport::resolve(&pg_report, &pg_roster).unwrap();
@@ -250,14 +250,11 @@ mod tests {
             "over-bound fix SQL must fail closed rather than parsing unboundedly: {oversized_brief}"
         );
 
-        pg_report.snapshot.server.engine = crate::engine_ids::MSSQL;
-        pg_report.snapshot.workload = None;
-        if let Some(identity) = &mut pg_report.snapshot.identity {
-            identity.engine = pg_report.snapshot.server.engine.clone();
-        }
+        let mssql_report: Report =
+            serde_json::from_str(include_str!("../../../../../../fixtures/mssql-demo.report.json")).unwrap();
         let mssql_roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-        let mssql_admitted = ResolvedReport::resolve(&pg_report, &mssql_roster).unwrap();
-        let mut obs = pg_report.findings[0].clone();
+        let mssql_admitted = ResolvedReport::resolve(&mssql_report, &mssql_roster).unwrap();
+        let mut obs = mssql_report.findings[0].clone();
         obs.queries.clear();
         obs.inactive = false;
         obs.actionability = crate::Actionability::Information;
@@ -288,7 +285,7 @@ mod tests {
             "real CREATE EVENT SESSION must still trigger diagnostic session notice: {real_event_session}"
         );
 
-        let mut guarded = pg_report.findings[0].clone();
+        let mut guarded = mssql_report.findings[0].clone();
         guarded.queries.clear();
         guarded.inactive = false;
         guarded.actionability = crate::Actionability::NeedsAttention;
@@ -389,7 +386,7 @@ mod tests {
 
     #[test]
     fn brief_unwraps_guards_for_owner_only_and_classifies_clickhouse_analyze_as_upkeep() {
-        let mut report: Report =
+        let report: Report =
             serde_json::from_str(include_str!("../../../../../../fixtures/pg-demo.report.json")).unwrap();
         let all_roster = culprit_portable_roster::builtin_roster();
         let pg_admitted = ResolvedReport::resolve(&report, &all_roster).unwrap();
@@ -411,11 +408,25 @@ mod tests {
             "non-owner IF NOT EXISTS guard unwrapper must not unwrap SQL for PostgreSQL: {pg_brief}"
         );
 
-        report.snapshot.server.engine = crate::engine_ids::CLICKHOUSE;
-        report.snapshot.workload = None;
-        if let Some(identity) = &mut report.snapshot.identity {
-            identity.engine = report.snapshot.server.engine.clone();
-        }
+        let sqlite = all_roster.require(&crate::engine_ids::SQLITE).unwrap();
+        let sqlite_rules = crate::engines::builtin_analysis_policies().brief_rules_for(sqlite);
+        assert!(
+            (sqlite_rules.classify_fix_statement)(&["PRAGMA".into(), "OPTIMIZE".into()])
+                .is_some_and(|class| class.upkeep)
+        );
+        pg_finding.fix = Some(Fix {
+            summary: "Foreign maintenance advice.".into(),
+            sql: Some(culprit_model::SuggestedSql::user_statement("PRAGMA optimize;")),
+            cost: None,
+        });
+        let pg_brief = agent_brief_in(&pg_admitted, &pg_finding).unwrap();
+        assert!(
+            !pg_brief.contains("upkeep of the database"),
+            "SQLite maintenance syntax must not classify a PostgreSQL fix, even with both engines registered: {pg_brief}"
+        );
+
+        let ch_snapshot: Snapshot =
+            serde_json::from_str(include_str!("../../../../../../fixtures/clickhouse-demo.json")).unwrap();
         let ch_roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::CLICKHOUSE]).unwrap();
         let ch_owner = ch_roster.require(&crate::engine_ids::CLICKHOUSE).unwrap();
         let ch_rules = crate::engines::builtin_analysis_policies().brief_rules_for(ch_owner);
@@ -424,8 +435,9 @@ mod tests {
                 .is_some_and(|class| class.upkeep),
             "ClickHouse's own BriefRules must classify ANALYZE as upkeep"
         );
-        let ch_admitted = ResolvedReport::resolve(&report, &ch_roster).unwrap();
-        let mut ch_finding = report.findings[0].clone();
+        let ch_report = crate::analysis::analyze_admitted(ch_snapshot, &[], &ch_roster, ch_owner).unwrap();
+        let ch_admitted = ResolvedReport::resolve(&ch_report, &ch_roster).unwrap();
+        let mut ch_finding = ch_report.findings[0].clone();
         ch_finding.queries.clear();
         ch_finding.inactive = false;
         ch_finding.actionability = crate::Actionability::NeedsAttention;
