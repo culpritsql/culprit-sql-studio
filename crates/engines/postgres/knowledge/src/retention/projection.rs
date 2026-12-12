@@ -1,5 +1,5 @@
 //! A cleanup population preserves measured ages, horizon order and ties. Native identities,
-//! session generations and free-form source text are private, including on an embedded self.
+//! session generations and free-form source text are private, including on an embedded read.
 use super::{RetentionHorizon, RetentionObservation, RetentionSnapshot};
 use culprit_model::{Result, SensitiveKind as Kind, redact::keep_declared};
 use culprit_protocol::CollectionStop;

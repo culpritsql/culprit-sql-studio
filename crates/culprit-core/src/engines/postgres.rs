@@ -96,6 +96,7 @@ impl NativeEngineSpec for Postgres {
 
     fn declares_native_source(&self, source: &str) -> bool {
         culprit_postgres_knowledge::retention::declares_source(source)
+            || culprit_postgres_knowledge::replication::declares_source(source)
     }
 
     fn transaction_states(&self) -> &'static [&'static str] {

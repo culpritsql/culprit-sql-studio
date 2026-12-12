@@ -68,7 +68,8 @@ fn slot(name: &str, database: &str) -> RetentionObservation {
 }
 
 fn fixture() -> SnapshotDraft {
-    serde_json::from_str(include_str!("../../../../../../fixtures/postgres-demo.json")).unwrap()
+    serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/postgres-demo.json")))
+        .unwrap()
 }
 
 fn original() -> SnapshotDraft {
