@@ -5,9 +5,11 @@ use culprit_core::evidence::test_support::PerformanceCounterCase;
 use culprit_core::evidence::test_support::compilation_definition_evidence_cases;
 use culprit_core::evidence::test_support::database_properties_evidence;
 use culprit_core::evidence::test_support::performance_counter_evidence;
+use culprit_model::SensitiveKind;
 use culprit_workspace::LocalCaptureAnalysisKind;
 use culprit_workspace::{
-    AgentAccess, AuthorizedLocalCaptureRequest, LocalCaptureReader, LocalCaptureRequest, LocalCaptureTask,
+    AuthorizedLocalCaptureRequest, AuthorizedLocalCaptureScope, LocalCaptureIdsTask, LocalCaptureReader,
+    LocalCaptureRequest, LocalCaptureTask,
 };
 
 #[tokio::test]
@@ -85,7 +87,7 @@ async fn every_shared_operational_report_reaches_the_existing_english_mcp_operat
         drop(fixture.outbox.take());
         let calls = Arc::new(AtomicUsize::new(0));
         let roster = Arc::new(culprit_portable_roster::builtin_roster());
-        let (server, workspace) = server_and_workspace(&fixture, calls.clone(), roster.clone());
+        let (server, workspace) = server_and_workspace(&fixture, calls.clone(), roster.clone(), AgentAccess::Query);
         let (error, value) =
             culprit_core::i18n::scope_async("fr", analyze(&server, &fixture.manifest.capture.observation_id, kind))
                 .await;
@@ -594,6 +596,15 @@ async fn canonical_file_census_summary_reaches_bounded_local_mcp_with_no_native_
 
 #[tokio::test]
 async fn stats_jobs_local_original_and_waits_keep_service_state_without_native_private_metrics() {
+    check_job_history(AgentAccess::Stats).await;
+}
+
+#[tokio::test]
+async fn query_jobs_keep_exact_original_references_without_private_metrics() {
+    check_job_history(AgentAccess::Query).await;
+}
+
+async fn check_job_history(access: AgentAccess) {
     use culprit_core::evidence::test_support::{MssqlAgentJobsCase, mssql_agent_jobs_evidence};
 
     let (source, records) = mssql_agent_jobs_evidence(MssqlAgentJobsCase::Failed);
@@ -608,19 +619,35 @@ async fn stats_jobs_local_original_and_waits_keep_service_state_without_native_p
     let mut fixture = LocalCaptureFixture::snapshot(source.clone(), records).await;
     drop(fixture.outbox.take());
     let receipt = fixture.original_reference();
-    let expected_reference = digest(
-        format!(
-            "local-snapshot-entry:{}:{}:{}:{history_key}",
-            receipt.manifest_sha256, receipt.source_scope_id, receipt.capture.observation_id,
-        )
-        .as_bytes(),
+    let raw_reference = format!(
+        "local-snapshot-entry:{}:{}:{}:{history_key}",
+        receipt.manifest_sha256, receipt.source_scope_id, receipt.capture.observation_id,
     );
     let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
     let native_calls = Arc::new(AtomicUsize::new(0));
-    let (server, workspace) = server_and_workspace(&fixture, native_calls.clone(), Arc::new(roster));
-    assert_eq!(workspace.agent_access("local-evidence").unwrap(), AgentAccess::Stats);
-
-    let (error, local) = analyze(&server, &receipt.capture.observation_id, LocalCaptureAnalysisKind::Jobs).await;
+    let (server, workspace) = server_and_workspace(&fixture, native_calls.clone(), Arc::new(roster), access);
+    let digest = digest(raw_reference.as_bytes());
+    let (observation, expected_reference, expected_key) = match access {
+        AgentAccess::Stats => {
+            let masker = workspace.agent_read("local-evidence").unwrap().identity_masker();
+            let observation = masker.mask(SensitiveKind::ObservationId, &receipt.capture.observation_id);
+            let reference = masker.mask(SensitiveKind::NativeIdentity, &raw_reference);
+            let key = masker.mask(SensitiveKind::ObservationId, &history_key);
+            for token in [&observation, &reference, &key] {
+                assert!(culprit_model::RedactionToken::parse(token).is_ok());
+            }
+            let (denied, raw) = analyze(&server, &receipt.capture.observation_id, LocalCaptureAnalysisKind::Jobs).await;
+            assert!(denied);
+            assert_eq!(raw["error"]["code"], "not_found");
+            let (denied, restricted) = analyze(&server, &observation, LocalCaptureAnalysisKind::SessionCensus).await;
+            assert!(denied);
+            assert_eq!(restricted["error"]["code"], "permission_denied");
+            (observation, reference, key)
+        }
+        AgentAccess::Query => (receipt.capture.observation_id.clone(), digest.clone(), history_key.clone()),
+        AgentAccess::Off => unreachable!("a granted local analysis"),
+    };
+    let (error, local) = analyze(&server, &observation, LocalCaptureAnalysisKind::Jobs).await;
     assert!(!error, "{local}");
     let header = source.observation.snapshot().unwrap();
     assert_eq!(local["original_read_bounds"], json!({ "from": header.observed_from, "until": header.observed_until }));
@@ -630,6 +657,10 @@ async fn stats_jobs_local_original_and_waits_keep_service_state_without_native_p
     let original_entries = jobs["entries"].as_array().unwrap();
     let original_history = original_entries.iter().find(|entry| entry["reference"] == expected_reference).unwrap();
     assert_eq!(original_history["kind"], "retained-step");
+    if access == AgentAccess::Stats {
+        assert!(!local.to_string().contains(&receipt.capture.observation_id));
+        assert!(!local.to_string().contains(&digest));
+    }
     assert_eq!(original_history["state"], "failed");
     assert!(original_history["occurred_at"].is_null());
     assert_eq!(original_history["entry"]["verification"].as_array().unwrap().len(), 1);
@@ -654,7 +685,10 @@ async fn stats_jobs_local_original_and_waits_keep_service_state_without_native_p
     assert_public_agent_metrics(live_rows);
     assert!(section["header"]["provenance"]["database"].is_null());
     assert_eq!(section["header"]["provenance"]["taken_at"], header.observed_until);
-    assert!(live_rows.iter().any(|row| row["observation_key"] == history_key && row["occurred_at"].is_null()));
+    assert!(live_rows.iter().any(|row| row["observation_key"] == expected_key && row["occurred_at"].is_null()));
+    if access == AgentAccess::Stats {
+        assert!(live_rows.iter().all(|row| row["observation_key"] != history_key));
+    }
     assert_eq!(native_calls.load(Ordering::SeqCst), 0);
 }
 
@@ -692,6 +726,7 @@ struct ChangingJobsAuthority {
     change: JobsAuthorityChange,
     workspace: Arc<Workspace>,
     reader: OutboxCaptureReader,
+    attempted_reads: Arc<AtomicUsize>,
     verified_reads: Arc<AtomicUsize>,
 }
 
@@ -704,8 +739,13 @@ impl LocalCaptureReader for ChangingJobsAuthority {
         self.reader.analyze(request)
     }
 
+    fn list_scoped_observation_ids<'a>(&'a self, scope: AuthorizedLocalCaptureScope) -> LocalCaptureIdsTask<'a> {
+        self.reader.list_scoped_observation_ids(scope)
+    }
+
     fn analyze_authorized<'a>(&'a self, request: AuthorizedLocalCaptureRequest<'a>) -> LocalCaptureTask<'a> {
         Box::pin(async move {
+            self.attempted_reads.fetch_add(1, Ordering::SeqCst);
             let revoke = || self.workspace.set_agent_access("local-evidence", AgentAccess::Off);
             match self.change {
                 JobsAuthorityChange::RevokeBeforeReading => {
@@ -744,8 +784,14 @@ async fn jobs_refuses_changed_saved_authority_before_the_body_and_rechecks_after
         drop(fixture.outbox.take());
         let calls = Arc::new(AtomicUsize::new(0));
         let roster = Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MYSQL]).unwrap());
-        let (server, workspace) = server_and_workspace(&fixture, calls.clone(), roster.clone());
-        let id = &fixture.manifest.capture.observation_id;
+        let (server, workspace) = server_and_workspace(&fixture, calls.clone(), roster.clone(), AgentAccess::Stats);
+        let token = workspace
+            .agent_read("local-evidence")
+            .unwrap()
+            .identity_masker()
+            .mask(SensitiveKind::ObservationId, &fixture.manifest.capture.observation_id);
+        let id = token.as_str();
+        assert!(culprit_model::RedactionToken::parse(id).is_ok());
         assert!(!analyze(&server, id, LocalCaptureAnalysisKind::Jobs).await.0);
         let after = matches!(change, JobsAuthorityChange::RevokeAfterVerification);
         if !after {
@@ -758,15 +804,18 @@ async fn jobs_refuses_changed_saved_authority_before_the_body_and_rechecks_after
         let reader =
             OutboxCaptureReader::directory(fixture.directory.clone(), CompletedCaptureBudget::default(), roster)
                 .unwrap();
+        let attempted_reads = Arc::new(AtomicUsize::new(0));
         let verified_reads = Arc::new(AtomicUsize::new(0));
         let raced = server.clone().with_local_captures(Arc::new(ChangingJobsAuthority {
             change,
             workspace: workspace.clone(),
             reader,
+            attempted_reads: attempted_reads.clone(),
             verified_reads: verified_reads.clone(),
         }));
         let refused = analyze(&raced, id, LocalCaptureAnalysisKind::Jobs).await;
         assert!(refused.0, "{change:?}: {}", refused.1);
+        assert_eq!(attempted_reads.load(Ordering::SeqCst), 1, "{change:?}");
         assert_eq!(verified_reads.load(Ordering::SeqCst), usize::from(after), "{change:?}");
         workspace.set_agent_access("local-evidence", AgentAccess::Off).unwrap();
         assert_eq!(refused, analyze(&server, id, LocalCaptureAnalysisKind::Jobs).await, "{change:?}");
