@@ -32,15 +32,16 @@ fn pair(case: Case) -> (TransactionMetadataAnswer, Original, Original) {
         test_support::transaction_metadata_slru_pair(&input.focus, &input.execution, case);
     let before = original(source, rows, "before");
     let after = original(after_source, after_rows, "after");
-    let answer = TransactionMetadataAnswer::from_originals(
-        &input.focus,
-        &input.source,
-        &input.original,
-        &after.source,
-        &after.reference.capture_ref(),
-        &[(&after.reference, &after.row)],
-    )
-    .unwrap();
+    let answer = input
+        .focus
+        .transaction_metadata_answer(
+            &input.source,
+            &input.original,
+            &after.source,
+            &after.reference.capture_ref(),
+            &[(&after.reference, &after.row)],
+        )
+        .unwrap();
     (answer, before, after)
 }
 fn inputs<'a>(before: &'a Original, after: &'a Original) -> [SlruOriginal<'a>; 2] {

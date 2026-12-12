@@ -1,29 +1,20 @@
 //! Pure interpretation and wording for closed PostgreSQL transaction-metadata answers.
 use super::{
     POSTGRES_TRANSACTION_METADATA_SOURCE, PostgresSlruChange, PostgresSlruChangeGap, PostgresSlruKind,
-    PostgresTransactionMetadata, TransactionActor, TransactionMetadataWait, invalid,
+    PostgresTransactionMetadata, TransactionActor, TransactionMetadataAnswer, TransactionMetadataWait, invalid,
 };
 use crate::retention::RetentionObservation;
 use culprit_model::{
     MeasurementScope, NativeActivityIdentity, ObservationBounds, Result, SourceState, identity::BlockingRequestState,
     locate_error, resources::CleanupHorizon, t,
 };
-use culprit_protocol::{NativeReadContext, NativeRecordIdentity};
+use culprit_protocol::NativeRecordIdentity;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
-/// Borrowed fields from a validated transaction-metadata answer.
-pub struct TransactionMetadataInput<'a> {
-    pub mechanism: TransactionMetadataWait,
-    pub source_state: SourceState,
-    pub observation_key: Option<&'a NativeRecordIdentity>,
-    pub basis_key: &'a NativeRecordIdentity,
-    pub result_context: &'a NativeReadContext,
-    pub request_end: Option<BlockingRequestState>,
-    pub overflowed_backends: &'a [NativeActivityIdentity],
-}
-
-/// Pure report content produced from an authenticated answer, optional native point and SLRU deltas.
-#[derive(Clone, Debug, PartialEq)]
-pub struct TransactionMetadataPresentation {
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TransactionMetadataReport {
     pub mechanism: TransactionMetadataWait,
     pub source_state: SourceState,
     pub summary: String,
@@ -33,10 +24,12 @@ pub struct TransactionMetadataPresentation {
     pub slru_changes: Vec<PostgresSlruChange>,
     pub observed_xmin_sources: Vec<RetentionObservation>,
     pub limitations: Vec<String>,
+    /// Catalog messages whose render is `limitations`. Absent on older rows.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub limitation_messages: Vec<culprit_model::i18n::Message>,
 }
 
-impl TransactionMetadataPresentation {
+impl TransactionMetadataReport {
     fn push_limit(&mut self, message: culprit_model::i18n::Message) {
         self.limitations.push(message.render());
         self.limitation_messages.push(message);
@@ -44,11 +37,14 @@ impl TransactionMetadataPresentation {
 }
 
 pub fn explain_with_slrus<Actor: TransactionActor>(
-    input: &TransactionMetadataInput<'_>,
+    answer: &TransactionMetadataAnswer,
     point: Option<&PostgresTransactionMetadata<Actor>>,
     slru_changes: impl FnOnce(bool) -> Result<Vec<PostgresSlruChange>>,
-) -> Result<TransactionMetadataPresentation> {
-    let (summary, investigation) = match input.mechanism {
+) -> Result<TransactionMetadataReport> {
+    if !answer.is_valid() {
+        return Err(locate_error!(invalid()));
+    }
+    let (summary, investigation) = match answer.mechanism {
         TransactionMetadataWait::Subtransaction => (
             t!("view.transaction_metadata.subtransaction.mechanism"),
             t!("view.transaction_metadata.subtransaction.action"),
@@ -57,9 +53,9 @@ pub fn explain_with_slrus<Actor: TransactionActor>(
             (t!("view.transaction_metadata.multixact.mechanism"), t!("view.transaction_metadata.multixact.action"))
         }
     };
-    let mut report = TransactionMetadataPresentation {
-        mechanism: input.mechanism,
-        source_state: input.source_state,
+    let mut report = TransactionMetadataReport {
+        mechanism: answer.mechanism,
+        source_state: answer.source_state,
         summary,
         investigation,
         verify: t!("view.transaction_metadata.verify"),
@@ -74,7 +70,7 @@ pub fn explain_with_slrus<Actor: TransactionActor>(
     report.push_limit(culprit_model::message!("view.transaction_metadata.limit.savepoints"));
     report.push_limit(culprit_model::message!("view.transaction_metadata.limit.xmin"));
     report.push_limit(culprit_model::message!("view.transaction_metadata.limit.multixact"));
-    if input.source_state == SourceState::Partial {
+    if answer.source_state == SourceState::Partial {
         report.push_limit(culprit_model::message!("view.transaction_metadata.limit.partial"));
     }
     let Some(point) = point else {
@@ -83,37 +79,23 @@ pub fn explain_with_slrus<Actor: TransactionActor>(
         report.push_limit(culprit_model::message!("view.transaction_metadata.limit.unavailable"));
         return Ok(report);
     };
-    let Some(reference_key) = input.observation_key else {
+    let Some(reference) = &answer.observation else {
         return Err(locate_error!(invalid()));
     };
-    let NativeRecordIdentity::Activity(key) = input.basis_key else {
+    let NativeRecordIdentity::Activity(key) = &answer.basis.native_key else {
         return Err(locate_error!(invalid()));
     };
     let expected =
         NativeRecordIdentity::Operational { source: POSTGRES_TRANSACTION_METADATA_SOURCE.into(), key: point.key()? };
-    let Some(bounds) =
-        ObservationBounds::new(&input.result_context.observed_from, &input.result_context.observed_until)
-    else {
-        return Err(locate_error!(invalid()));
-    };
-    if !point.is_valid()
-        || *reference_key != expected
+    if !point.matches_execution(&answer.result_context)
+        || reference.native_key != expected
         || point.focus != *key
-        || input.request_end != Some(point.request_end)
-        || input.result_context.target.database().is_none_or(|database| database.database != point.database)
-        || !bounds.contains(&point.observed_at)
-        || point.retention.holders.iter().any(|holder| !bounds.contains(&holder.observed_at))
-        || point.slrus.iter().any(|row| !bounds.contains(&row.observed_at))
+        || answer.request_end != Some(point.request_end)
     {
         return Err(locate_error!(invalid()));
     }
-    let overflows = point
-        .caches
-        .iter()
-        .filter(|cache| cache.overflowed == Some(true))
-        .filter_map(|cache| cache.actor.transaction_witness().map(|witness| witness.key.session.clone()))
-        .collect::<Vec<_>>();
-    if overflows != input.overflowed_backends {
+    let overflows = point.overflowed_backends();
+    if overflows != answer.overflowed_backends {
         return Err(locate_error!(invalid()));
     }
     report.observed_overflows = overflows;
@@ -175,7 +157,7 @@ pub fn explain_with_slrus<Actor: TransactionActor>(
     Ok(report)
 }
 
-fn append_slru_words(report: &mut TransactionMetadataPresentation) {
+fn append_slru_words(report: &mut TransactionMetadataReport) {
     if !report.slru_changes.iter().any(|change| matches!(change, PostgresSlruChange::Observed { .. })) {
         report.push_limit(culprit_model::message!("view.transaction_metadata.limit.counters"));
     }

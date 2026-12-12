@@ -65,15 +65,15 @@ async fn captures(case: Continued, sequence: u64) -> Captures {
         (0..second.records().len()).map(|position| current.reference(position).unwrap()).collect::<Vec<_>>();
     let rows =
         references.iter().zip(second.records()).map(|(reference, row)| (reference, row.row())).collect::<Vec<_>>();
-    let answer = TransactionMetadataAnswer::from_originals(
-        &focus,
-        fresh.source(),
-        fresh.records()[0].row(),
-        second.source(),
-        current.original(),
-        &rows,
-    )
-    .unwrap();
+    let answer = focus
+        .transaction_metadata_answer(
+            fresh.source(),
+            fresh.records()[0].row(),
+            second.source(),
+            current.original(),
+            &rows,
+        )
+        .unwrap();
     let pending = before.enroll_source_read(focus.clone()).unwrap();
     let pending = DiagnosticRevision::between(Some(&before), pending, "2020-01-01T12:01:11Z").unwrap().unwrap().episode;
     let collecting = pending.transition_source_read(&focus, SourceReadStageState::Collecting).unwrap();

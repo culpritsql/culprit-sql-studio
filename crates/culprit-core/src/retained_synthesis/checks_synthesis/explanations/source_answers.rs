@@ -13,8 +13,7 @@ use crate::telemetry::{
 #[cfg(test)]
 use crate::telemetry::{
     DeliveryProblem, MssqlPrerequisite, MysqlAnswer, MysqlPrerequisite, OutputGrantRetentionAnswer,
-    SnapshotCaptureHeader, SourceObservation, SourceReadPrerequisite, TransactionMetadataAnswer,
-    TransactionMetadataWait,
+    SnapshotCaptureHeader, SourceObservation, SourceReadPrerequisite, TransactionMetadataWait,
 };
 mod metadata_locks;
 mod mssql;
@@ -152,8 +151,7 @@ mod tests {
         CollectionDescription, DeliveryProblem, DiagnosticEpisode, IncidentExplanations, MssqlAnswer,
         MssqlPrerequisite, MysqlAnswer, MysqlPrerequisite, NativeProjection, OriginalProjection,
         OutputGrantRetentionAnswer, PostgresAnswer, SnapshotCaptureHeader, SourceObservation, SourceReadAnswer,
-        SourceReadFocus, SourceReadPrerequisite, SourceReadStageState, TelemetryRecord, TransactionMetadataAnswer,
-        TransactionMetadataWait,
+        SourceReadFocus, SourceReadPrerequisite, SourceReadStageState, TelemetryRecord, TransactionMetadataWait,
     };
 
     use crate::evidence::EvidenceCapture;
@@ -374,15 +372,16 @@ mod tests {
                 .await
                 .unwrap();
         let original = captured.verified_original().unwrap();
-        let answer = TransactionMetadataAnswer::from_originals(
-            &fixture.focus,
-            &fixture.source,
-            &fixture.original,
-            original.source(),
-            original.original(),
-            &[],
-        )
-        .unwrap();
+        let answer = fixture
+            .focus
+            .transaction_metadata_answer(
+                &fixture.source,
+                &fixture.original,
+                original.source(),
+                original.original(),
+                &[],
+            )
+            .unwrap();
         assert!(answer.observation.is_none());
         let episode = fixture
             .episode

@@ -215,15 +215,9 @@ pub(super) fn trial_with_end(end: BlockingRequestState) -> Trial {
     };
     native.request_end = end;
     let (point, result) = exported(&point_source, point.record, 2);
-    let answer = TransactionMetadataAnswer::from_originals(
-        &focus,
-        &source,
-        &original,
-        &point_source,
-        &result.capture_ref(),
-        &[(&result, &point)],
-    )
-    .unwrap();
+    let answer = focus
+        .transaction_metadata_answer(&source, &original, &point_source, &result.capture_ref(), &[(&result, &point)])
+        .unwrap();
     update.checkpoint.episodes[index] = episode
         .enroll_source_read(focus.clone())
         .unwrap()

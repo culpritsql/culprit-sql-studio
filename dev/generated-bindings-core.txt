@@ -233,8 +233,8 @@ TimescaleJobRun.ts TimescaleJobRunVisibility.ts TimescaleJobRunWindow.ts Timesca
 TimescaleJobStatistics.ts TimescaleJobTimestamp.ts TimescaleJobViewCapability.ts TimescaleJobViewKind.ts
 TimescaleJobViewState.ts TimescaleJobsMetadata.ts TimescaleMaterialization.ts
 TimescaleMaterializationObjective.ts TimescaleRelationLabel.ts TimescaleReportedJobProcedure.ts
-TimescaleReportedJobState.ts TransactionActivity.ts TransactionMetadataAnswer.ts
-TransactionMetadataContinuation.ts TransactionMetadataReport.ts
+TimescaleReportedJobState.ts TransactionActivity.ts
+TransactionMetadataContinuation.ts
 TuningAdvice.ts TuningExplanation.ts TuningFact.ts TuningObservation.ts
 TuningRecommendation.ts TuningReport.ts Verification.ts
 VerificationBasis.ts VerifiedFinding.ts VerifyStatus.ts WaitClass.ts

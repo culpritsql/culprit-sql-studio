@@ -428,15 +428,10 @@ pub fn transaction_metadata_answer(
         })
         .collect::<Vec<_>>();
     let pairs = references.iter().zip(&exports).collect::<Vec<_>>();
-    let answer = TransactionMetadataAnswer::from_originals(
-        &original.focus,
-        &original.source,
-        &original.original,
-        &source,
-        &result,
-        &pairs,
-    )
-    .unwrap();
+    let answer = original
+        .focus
+        .transaction_metadata_answer(&original.source, &original.original, &source, &result, &pairs)
+        .unwrap();
     let point = exports.first().map(|row| {
         let TelemetryRecord::Operational(crate::Observation {
             body:

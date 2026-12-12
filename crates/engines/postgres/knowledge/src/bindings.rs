@@ -20,6 +20,8 @@ fn export_engine_declarations() {
     PostgresSettingsAcquisition::export(&config).unwrap();
     PostgresSettingsAcquisitionGap::export(&config).unwrap();
     PostgresSettingsAdviceLimit::export(&config).unwrap();
+    crate::transaction_metadata::TransactionMetadataAnswer::export(&config).unwrap();
+    crate::transaction_metadata::report::TransactionMetadataReport::export(&config).unwrap();
     crate::transaction_metadata::TransactionMetadataWait::export(&config).unwrap();
     crate::transaction_metadata::PostgresSlruChange::export(&config).unwrap();
     crate::transaction_metadata::PostgresSlruChangeGap::export(&config).unwrap();

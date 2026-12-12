@@ -16,6 +16,38 @@ mod fixture;
 use fixture::*;
 
 #[test]
+fn the_single_transaction_metadata_receipt_keeps_its_source_ordinal_and_nullable_slots() {
+    let answer = trial().answer;
+    let wire = serde_json::to_value(&answer).unwrap();
+    let restored = serde_json::from_value::<TransactionMetadataAnswer>(wire.clone()).unwrap();
+    assert_eq!(restored, answer);
+    assert!(restored.is_valid());
+    for name in ["observation", "request_end"] {
+        let mut missing = wire.clone();
+        missing.as_object_mut().unwrap().remove(name);
+        assert!(serde_json::from_value::<TransactionMetadataAnswer>(missing).is_err());
+    }
+    let mut empty = answer.clone();
+    empty.observation = None;
+    empty.request_end = None;
+    empty.overflowed_backends.clear();
+    empty.source_state = crate::SourceState::Empty;
+    let empty = serde_json::from_slice::<TransactionMetadataAnswer>(&serde_json::to_vec(&empty).unwrap()).unwrap();
+    assert!(empty.is_valid());
+    let mut another_row = answer.clone();
+    another_row.observation.as_mut().unwrap().row_ordinal = 1;
+    assert!(!another_row.is_valid());
+    let mut another_source = answer;
+    let culprit_protocol::NativeRecordIdentity::Operational { source, .. } =
+        &mut another_source.observation.as_mut().unwrap().native_key
+    else {
+        panic!()
+    };
+    *source = "different-source".into();
+    assert!(!another_source.is_valid());
+}
+
+#[test]
 fn a_second_exact_observation_preserves_initial_answer_and_stage_identity_across_roundtrip() {
     let trial = trial();
     let (episode, source, row, reference) = fresh(&trial, "2020-01-01T12:01:10Z", 3);
@@ -206,15 +238,9 @@ fn completed_second_observation_keeps_both_receipts_and_cannot_nominate_a_third(
     let TelemetryRecord::Activity(actor) = &row.record else { panic!() };
     let (result_source, result, receipt) =
         point(&focus, &source, actor, "2020-01-01T12:01:12Z", "2020-01-01T12:01:13Z", "2020-01-01T12:01:14Z", 4);
-    let answer = TransactionMetadataAnswer::from_originals(
-        &focus,
-        &source,
-        &row,
-        &result_source,
-        &receipt.capture_ref(),
-        &[(&receipt, &result)],
-    )
-    .unwrap();
+    let answer = focus
+        .transaction_metadata_answer(&source, &row, &result_source, &receipt.capture_ref(), &[(&receipt, &result)])
+        .unwrap();
     let completed = episode
         .enroll_source_read(focus.clone())
         .unwrap()

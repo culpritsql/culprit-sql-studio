@@ -1,15 +1,13 @@
 //! Original native transaction metadata keeps cache state, shared counters and retention sources independent.
-use super::RetentionObservation;
 use crate::telemetry::PostgresQuestion;
 use crate::telemetry::{
     ActivityObservation, CollectionDescription, PostgresDataset, SessionNativeContext, SnapshotCaptureHeader,
     SnapshotDataset, SourceObservation, SourceReadQuestion,
 };
-use culprit_model::{ActivityScopeBasis, NativeActivityIdentity, ObservationBounds};
+use culprit_model::ActivityScopeBasis;
+pub use culprit_postgres_knowledge::transaction_metadata::report::TransactionMetadataReport;
 use culprit_postgres_knowledge::transaction_metadata::{ActorWitness, TransactionActor};
 use culprit_protocol::SourcePartition;
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
 pub use culprit_postgres_knowledge::retention::MAX_TRANSACTION_METADATA_RETAINERS;
 pub use culprit_postgres_knowledge::transaction_metadata::{
@@ -55,25 +53,15 @@ pub fn transaction_metadata_fits_source(point: &PostgresTransactionMetadata, sou
         return false;
     };
     let execution = &header.execution;
-    let Some(database) = source.target.database() else { return false };
-    point.is_valid()
-        && source.observation.source_read_question()
-            == Some(SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata))
-        && source.target.engine() == crate::engine_ids::POSTGRES
+    source.observation.source_read_question()
+        == Some(SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata))
         && snapshot.dataset == SnapshotDataset::Postgres(PostgresDataset::TransactionMetadata)
+        && execution.target == source.target
+        && source.partition == SourcePartition::Target
+        && point.matches_execution(execution)
         && snapshot
             .coverage_state()
             .is_ok_and(|state| state != crate::SourceState::Collected || point.observation_is_complete())
-        && database.database == point.database
-        && execution.target == source.target
-        && source.partition == SourcePartition::Target
-        && execution.has_qualified_local_owner()
-        && execution.database_writable.is_some()
-        && ObservationBounds::new(&execution.observed_from, &execution.observed_until).is_some_and(|bounds| {
-            bounds.contains(&point.observed_at)
-                && point.slrus.iter().all(|row| bounds.contains(&row.observed_at))
-                && point.retention.holders.iter().all(|holder| bounds.contains(&holder.observed_at))
-        })
 }
 
 pub(crate) fn redact_transaction_metadata(
@@ -83,24 +71,6 @@ pub(crate) fn redact_transaction_metadata(
     for row in &mut point.caches {
         row.actor.redact_for_grammar(grammar);
     }
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-pub struct TransactionMetadataReport {
-    pub mechanism: TransactionMetadataWait,
-    pub source_state: crate::SourceState,
-    pub summary: String,
-    pub investigation: String,
-    pub verify: String,
-    pub observed_overflows: Vec<NativeActivityIdentity>,
-    pub slru_changes: Vec<PostgresSlruChange>,
-    pub observed_xmin_sources: Vec<RetentionObservation>,
-    pub limitations: Vec<String>,
-    /// Catalog messages whose render is `limitations`. Absent on older rows.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub limitation_messages: Vec<crate::i18n::Message>,
 }
 
 #[cfg(test)]
