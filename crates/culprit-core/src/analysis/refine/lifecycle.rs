@@ -27,7 +27,7 @@ impl Decision {
         Self { at: d.at, queries: d.queries, tables: d.tables, change: d.change }
     }
 
-    fn into_portable(&self) -> PortableDecision {
+    fn to_portable(&self) -> PortableDecision {
         PortableDecision {
             at: self.at,
             queries: self.queries.clone(),
@@ -37,14 +37,14 @@ impl Decision {
     }
 
     fn apply_state(&self, f: &mut Finding) {
-        self.into_portable().apply_state(f);
+        self.to_portable().apply_state(f);
     }
 
     fn render(&self, s: &Snapshot, f: &mut Finding) {
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&s.server.engine)).unwrap();
         let owner = roster.require(&s.server.engine).unwrap();
         let access = crate::EngineAccess::admitted(owner);
-        let portable = self.into_portable();
+        let portable = self.to_portable();
         with_context(s, access.profile(), Some(access), None, |cx| portable.render(cx, f));
     }
 }

@@ -35,7 +35,7 @@ pub fn explain_recorded(
             mechanism_messages.push(crate::message!(
                 "view.execution_profile.uneven",
                 node = digits(node.node_id),
-                threads = digits(&node.rows_returned.observed),
+                threads = digits(node.rows_returned.observed),
                 minimum = digits(minimum),
                 maximum = digits(maximum)
             ));

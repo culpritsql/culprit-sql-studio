@@ -1549,7 +1549,7 @@ fn azure_index_recommendations_are_weighed_against_the_indexes_there() {
         "{:?}",
         widen.caveats
     );
-    let sql = super::granted_fix(&culprit_core::engine_ids::MSSQL, &widen).unwrap();
+    let sql = super::granted_fix(&culprit_core::engine_ids::MSSQL, widen).unwrap();
     assert!(
         sql.starts_with(
             "CREATE NONCLUSTERED INDEX [ix_support_tickets_customer_priority]\n    ON [shop].[support_tickets] ([customer_id], [priority])\n    INCLUDE ([status])\n    WITH (DROP_EXISTING = ON"
