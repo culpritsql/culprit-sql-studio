@@ -41,7 +41,9 @@ pub(super) struct EventRecord {
 }
 
 fn read_record(dir: &Path, id: &str) -> Option<EventRecord> {
-    std::fs::read(path(dir, id)).ok().and_then(|b| serde_json::from_slice(&b).ok())
+    const MAX_EVENT_BYTES: u64 = 16 * 1024 * 1024;
+    let bytes = crate::private_fs::read_regular_bounded(&path(dir, id), MAX_EVENT_BYTES).ok()?;
+    serde_json::from_slice(&bytes).ok()
 }
 
 #[cfg(test)]

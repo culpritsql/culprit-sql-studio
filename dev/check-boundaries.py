@@ -4913,8 +4913,8 @@ NATIVE_DETAIL_SITES = {
         "crates/engines/sqlite/provider/src/read.rs": 1,
     },
     "attach_storage_detail": {
-        NATIVE_ERROR_MODULE: 1,
-        "crates/culprit-collector/src/failure.rs": 2,
+        NATIVE_ERROR_MODULE: 2,  # Declaration and the shared OS error mapper.
+        "crates/culprit-collector/src/failure.rs": 1,  # SQLite journals.
         "crates/culprit-evidence/src/delivery/object_store/bridge.rs": 1,
     },
     "native_detail_for_response": {},

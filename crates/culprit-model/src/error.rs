@@ -236,6 +236,26 @@ impl Error {
         self
     }
 
+    /// Report a file operation with a portable class. The path never enters the shared message.
+    pub fn file(code: ErrorCode, path: &Path, cause: &std::io::Error) -> Self {
+        let kind = IoFailure::from(cause.kind());
+        let message = match kind {
+            IoFailure::NotFound => crate::message!("common.error.file.not_found"),
+            IoFailure::Permission => crate::message!("common.error.file.permission"),
+            IoFailure::Full => crate::message!("common.error.file.full"),
+            IoFailure::Corrupt => crate::message!("common.error.file.invalid"),
+            IoFailure::Other => crate::message!("common.error.file.other"),
+        };
+        Self::new(code, message).with_class(FailureClass::Io { kind, code: None }).with_os_error(cause, Some(path))
+    }
+
+    /// Native OS errors may add local detail. A synthetic error might contain arbitrary input.
+    pub fn with_os_error(self, cause: &std::io::Error, path: Option<&Path>) -> Self {
+        let Some(code) = cause.raw_os_error() else { return self };
+        self.with_class(FailureClass::Io { kind: IoFailure::from(cause.kind()), code: Some(StorageCode::Os(code)) })
+            .attach_storage_detail(cause.to_string(), path)
+    }
+
     /// Retain the system's sentence and any known path for an immediate local operation response.
     pub fn attach_storage_detail(mut self, sentence: String, path: Option<&Path>) -> Self {
         if matches!(self.diagnostic().and_then(|diagnostic| diagnostic.class), Some(FailureClass::Io { .. })) {
@@ -389,6 +409,29 @@ pub fn mcp_operation_error(failure: Result<&AdmittedQueryFailure, &Error>) -> se
 mod tests {
     use super::*;
     use crate::error_detail::CollectionStop;
+
+    #[test]
+    fn file_errors_keep_paths_local_and_never_repeat_custom_errors() {
+        let marker = "CANARY_FILE_ERROR_05b4";
+        let path = Path::new(marker);
+        let cause = std::io::Error::from_raw_os_error(2);
+        let error = Error::file(ErrorCode::NotFound, path, &cause);
+        assert!(local_operation_error_detail(&error).unwrap().contains(marker));
+        assert!(local_operation_error_detail(&error.clone()).is_none());
+        assert!(!serde_json::to_string(&error).unwrap().contains(marker));
+        assert!(!format!("{error:?}").contains(marker));
+        assert_eq!(error.code, ErrorCode::NotFound);
+        assert_eq!(error.diagnostic().unwrap().class.unwrap().storage_code(), Some(StorageCode::Os(2)));
+
+        let synthetic = std::io::Error::new(std::io::ErrorKind::InvalidData, marker);
+        let invalid = Error::file(ErrorCode::InvalidInput, path, &synthetic);
+        assert!(local_operation_error_detail(&invalid).is_none());
+        assert!(!serde_json::to_string(&invalid).unwrap().contains(marker));
+        assert_eq!(
+            invalid.diagnostic().unwrap().class,
+            Some(FailureClass::Io { kind: IoFailure::Corrupt, code: None })
+        );
+    }
 
     #[test]
     fn replacing_one_localized_source_leaves_the_other_source_and_diagnostic_intact() {

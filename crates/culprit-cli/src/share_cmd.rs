@@ -199,7 +199,7 @@ pub fn write_file(file: &ExportFile, path: Option<&PathBuf>, private: bool) -> R
         Some(path) => {
             culprit_admission::durable_fs::replace_user_file(path, file.contents.as_bytes(), private)
                 .and_then(|replaced| replaced.sync_parent())
-                .map_err(|e| Error::invalid(format!("{}: {e}", path.display())))?;
+                .map_err(|e| crate::input::invalid_file(path, e))?;
             eprintln!("{}", t!("cli.wrote", path = path.display().to_string()));
         }
         None => {

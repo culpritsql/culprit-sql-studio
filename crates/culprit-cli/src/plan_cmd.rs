@@ -1,6 +1,5 @@
 //! `culprit plan`: read plans saved by other tools and compare any two plans.
 
-use std::io::Read;
 use std::path::Path;
 
 use std::path::PathBuf;
@@ -136,15 +135,14 @@ async fn load(
     comparison: bool,
 ) -> Result<(LoadedPlan, String)> {
     let submitted = |plan| LoadedPlan::Submitted(Box::new(plan));
-    if source == "-" {
-        let mut bytes = Vec::new();
-        std::io::stdin().read_to_end(&mut bytes).map_err(|e| Error::invalid(e.to_string()))?;
-        return Ok((submitted(plans::decode(&bytes)?.parse_in(plan_roster)?), culprit_core::t!("cli.plan_cmd.stdin")));
-    }
     let path = Path::new(source);
-    if path.is_file() {
-        let bytes = std::fs::read(path).map_err(|e| Error::invalid(format!("{source}: {e}")))?;
-        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| source.into());
+    if source == "-" || path.is_file() {
+        let bytes = crate::input::bytes_or_stdin(path, plans::MAX_ENCODED_PLAN_BYTES as u64)?;
+        let name = if source == "-" {
+            culprit_core::t!("cli.plan_cmd.stdin")
+        } else {
+            path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| source.into())
+        };
         return Ok((submitted(plans::decode(&bytes)?.parse_in(plan_roster)?), name));
     }
     let parts: Vec<&str> = source.split(':').collect();

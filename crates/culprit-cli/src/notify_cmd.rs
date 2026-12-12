@@ -7,7 +7,7 @@ use culprit_notify::AlertBatchInput;
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::notify::{NotifierConfig, NotifyRunOptions};
 use std::{
-    io::{Read, Write},
+    io::Write,
     path::{Path, PathBuf},
 };
 
@@ -80,23 +80,8 @@ pub(crate) async fn run(command: NotifyCommand, out: &Out) -> Result<u8> {
 }
 
 fn read_batch(path: &Path) -> Result<AlertBatchInput> {
-    let mut bytes = Vec::new();
-    if path.as_os_str() == "-" {
-        std::io::stdin()
-            .lock()
-            .take(MAX_BATCH_INPUT_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| Error::invalid(t!("notify.cli.invalid_input")))?;
-    } else {
-        std::fs::File::open(path)
-            .map_err(|_| Error::invalid(t!("notify.cli.invalid_input")))?
-            .take(MAX_BATCH_INPUT_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| Error::invalid(t!("notify.cli.invalid_input")))?;
-    }
-    if bytes.len() as u64 > MAX_BATCH_INPUT_BYTES {
-        return Err(Error::invalid(t!("notify.cli.invalid_input")));
-    }
+    let bytes = crate::input::bytes_or_stdin(path, MAX_BATCH_INPUT_BYTES)
+        .map_err(|_| Error::invalid(t!("notify.cli.invalid_input")))?;
     serde_json::from_slice(&bytes).map_err(|_| Error::invalid(t!("notify.cli.invalid_input")))
 }
 

@@ -26,7 +26,7 @@ impl From<ErrorKind> for IoFailure {
             ErrorKind::NotFound => Self::NotFound,
             ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem => Self::Permission,
             ErrorKind::StorageFull | ErrorKind::QuotaExceeded => Self::Full,
-            ErrorKind::InvalidData | ErrorKind::UnexpectedEof => Self::Corrupt,
+            ErrorKind::InvalidData | ErrorKind::UnexpectedEof | ErrorKind::FileTooLarge => Self::Corrupt,
             _ => Self::Other,
         }
     }

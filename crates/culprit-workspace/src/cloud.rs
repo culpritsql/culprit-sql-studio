@@ -70,7 +70,8 @@ struct Cache<'a> {
 }
 impl MetricsCache for Cache<'_> {
     fn read(&self) -> Option<Vec<u8>> {
-        std::fs::read(self.directory.join("cloud.json")).ok()
+        const MAX_CLOUD_CACHE_BYTES: u64 = 16 * 1024 * 1024;
+        crate::private_fs::read_regular_bounded(&self.directory.join("cloud.json"), MAX_CLOUD_CACHE_BYTES).ok()
     }
     fn write(&self, bytes: &[u8]) {
         let Ok(_lock) = self.routes.lock_current(self.route) else {

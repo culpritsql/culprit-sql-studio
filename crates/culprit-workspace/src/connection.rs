@@ -854,7 +854,7 @@ impl Connections<'_> {
 
     fn move_to_removed(&self, dir: &std::path::Path, label: &str) -> Result<()> {
         let removed = self.paths.removed_reports_dir();
-        crate::private_fs::create_dir(&removed).map_err(|e| Error::internal(format!("{}: {e}", removed.display())))?;
+        crate::private_fs::create_dir(&removed).map_err(|e| crate::private_fs::io_error(&removed, e))?;
         let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%SZ");
         let mut to = removed.join(format!("{label}-{stamp}"));
         for n in 2.. {
@@ -863,9 +863,8 @@ impl Connections<'_> {
             }
             to = removed.join(format!("{label}-{stamp}-{n}"));
         }
-        std::fs::rename(dir, &to).map_err(|e| {
-            Error::internal(format!("{}: {e}", dir.display())).with_hint(t!("engine.connection.removed_reports_hint"))
-        })
+        std::fs::rename(dir, &to)
+            .map_err(|e| crate::private_fs::io_error(dir, e).with_hint(t!("engine.connection.removed_reports_hint")))
     }
 
     /// Mark a connection production, staging, development or local. Production refuses session kills and asks before

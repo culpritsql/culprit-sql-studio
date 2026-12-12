@@ -1,23 +1,15 @@
 use culprit_model::{
     Error,
-    error::{FailureClass, IoFailure, StorageCode},
+    error::{FailureClass, StorageCode},
 };
 use std::path::Path;
 
 pub fn io_failure(error: Error, cause: &std::io::Error) -> Error {
-    filesystem_failure(error, cause, None)
+    error.with_os_error(cause, None)
 }
 
 pub fn io_failure_at(error: Error, cause: &std::io::Error, path: impl AsRef<Path>) -> Error {
-    filesystem_failure(error, cause, Some(path.as_ref()))
-}
-
-fn filesystem_failure(error: Error, cause: &std::io::Error, path: Option<&Path>) -> Error {
-    // Filesystem helpers can also reject inputs with a synthetic error, such as a non-regular file.
-    let Some(code) = cause.raw_os_error() else { return error };
-    error
-        .with_class(FailureClass::Io { kind: IoFailure::from(cause.kind()), code: Some(StorageCode::Os(code)) })
-        .attach_storage_detail(cause.to_string(), path)
+    error.with_os_error(cause, Some(path.as_ref()))
 }
 
 pub fn ownership_failure(error: Error, cause: &crate::durable_fs::OwnershipError, path: &Path) -> Error {
@@ -38,7 +30,7 @@ pub fn journal_failure(error: Error, cause: &rusqlite::Error) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_model::error::local_operation_error_detail;
+    use culprit_model::error::{IoFailure, local_operation_error_detail};
     use culprit_model::error_detail::DeliveryProblem;
     use culprit_model::locate_error;
     use rusqlite::{Error as SqliteError, ffi, types::Type};

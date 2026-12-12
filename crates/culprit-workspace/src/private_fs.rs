@@ -4,6 +4,11 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
+/// Private files expose their path only through the local diagnostic channel.
+pub(crate) fn io_error(path: &Path, cause: io::Error) -> culprit_core::Error {
+    culprit_core::Error::file(culprit_core::ErrorCode::Internal, path, &cause)
+}
+
 /// Create `path` and any missing parents, each readable by the current user only (not just the last one: a parent
 /// left at the default 0755 lets other local users list connection names).
 pub fn create_dir(path: &Path) -> io::Result<()> {

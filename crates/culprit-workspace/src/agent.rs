@@ -12,6 +12,7 @@ std::thread_local! {
     pub(crate) static REPORT_SELECTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+use crate::private_fs::io_error;
 use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::io::{self, BufRead, Read, Seek, SeekFrom, Write};
@@ -213,10 +214,6 @@ fn rfc3339(t: chrono::DateTime<chrono::Utc>) -> String {
 
 fn expired(expires_at: &str) -> bool {
     chrono::DateTime::parse_from_rfc3339(expires_at).map(|t| t < now()).unwrap_or(true)
-}
-
-fn io_error(path: &Path, error: io::Error) -> Error {
-    Error::internal(format!("{}: {error}", path.display()))
 }
 
 fn older_than(path: &Path, age: Duration) -> bool {

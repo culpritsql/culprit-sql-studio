@@ -39,20 +39,28 @@ fn path(dir: &Path) -> PathBuf {
 }
 
 pub fn list(dir: &Path) -> Vec<Mark> {
+    load(dir).unwrap_or_default()
+}
+
+fn load(dir: &Path) -> Result<Vec<Mark>> {
     const MAX_MARKS_BYTES: u64 = 4 * 1024 * 1024;
-    let mut marks: Vec<Mark> = private_fs::read_regular_bounded(&path(dir), MAX_MARKS_BYTES)
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default();
+    let file = path(dir);
+    let bytes = match private_fs::read_regular_bounded(&file, MAX_MARKS_BYTES) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(private_fs::io_error(&file, error)),
+    };
+    let mut marks: Vec<Mark> = serde_json::from_slice(&bytes)
+        .map_err(|_| private_fs::io_error(&file, std::io::ErrorKind::InvalidData.into()))?;
     marks.sort_by(|a, b| a.at.cmp(&b.at));
-    marks
+    Ok(marks)
 }
 
 fn save(dir: &Path, marks: &[Mark]) -> Result<()> {
-    private_fs::create_dir(dir).map_err(|e| Error::internal(format!("{}: {e}", dir.display())))?;
+    private_fs::create_dir(dir).map_err(|e| crate::private_fs::io_error(dir, e))?;
     let json = serde_json::to_vec_pretty(marks).map_err(|e| Error::internal(e.to_string()))?;
     crate::RequestOperation::begin_commit()?;
-    private_fs::write_atomic(&path(dir), &json).map_err(|e| Error::internal(format!("{}: {e}", dir.display())))
+    private_fs::write_atomic(&path(dir), &json).map_err(|e| crate::private_fs::io_error(dir, e))
 }
 
 /// Check a timeline mark without touching the store.
@@ -91,8 +99,9 @@ fn normalized(
 pub fn add(dir: &Path, text: &str, at: Option<&str>, by: &str) -> Result<Mark> {
     let now = chrono::Utc::now();
     let (text, at) = normalized(text, at, now)?;
-    let _lock = private_fs::lock(&path(dir)).map_err(|e| Error::internal(e.to_string()))?;
-    let mut marks = list(dir);
+    let file = path(dir);
+    let _lock = private_fs::lock(&file).map_err(|e| private_fs::io_error(&file, e))?;
+    let mut marks = load(dir)?;
     let mut stamp = now.timestamp_millis();
     while marks.iter().any(|m| m.id == format!("m{stamp}")) {
         stamp += 1;
@@ -114,8 +123,9 @@ pub fn add(dir: &Path, text: &str, at: Option<&str>, by: &str) -> Result<Mark> {
 }
 
 pub fn remove(dir: &Path, id: &str) -> Result<Mark> {
-    let _lock = private_fs::lock(&path(dir)).map_err(|e| Error::internal(e.to_string()))?;
-    let mut marks = list(dir);
+    let file = path(dir);
+    let _lock = private_fs::lock(&file).map_err(|e| private_fs::io_error(&file, e))?;
+    let mut marks = load(dir)?;
     let index = marks.iter().position(|m| m.id == id).ok_or_else(|| {
         Error::not_found(t!("engine.marks.not_found", id = id)).with_hint(t!("engine.marks.not_found_hint"))
     })?;
@@ -127,6 +137,19 @@ pub fn remove(dir: &Path, id: &str) -> Result<Mark> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rejected_marks_file_is_never_replaced_on_mutation() {
+        let home = tempfile::tempdir().unwrap();
+        let file = path(home.path());
+        let before = b"CANARY_MARKS_26ac";
+        std::fs::write(&file, before).unwrap();
+        for error in [add(home.path(), "new", None, "cli"), remove(home.path(), "id")] {
+            let error = error.unwrap_err();
+            assert!(!serde_json::to_string(&error).unwrap().contains("CANARY_MARKS_26ac"));
+            assert_eq!(std::fs::read(&file).unwrap(), before);
+        }
+    }
 
     #[test]
     fn marks_round_trip() {

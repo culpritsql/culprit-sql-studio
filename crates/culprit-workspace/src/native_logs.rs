@@ -11,7 +11,7 @@ use culprit_core::{
 pub mod formats;
 mod mssql;
 mod postgres;
-use std::{fs::File, io::Read, path::Path};
+use std::{io::Read, path::Path};
 
 pub const LOG_IMPORT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -78,7 +78,7 @@ pub fn analyze_file_with(
         return Err(not_regular_file());
     }
     check(operation)?;
-    let file = File::open(path).map_err(read_failed)?;
+    let file = crate::private_fs::open_regular(path).map_err(read_failed)?;
     let opened = file.metadata().map_err(read_failed)?;
     if !opened.is_file() {
         return Err(not_regular_file());
