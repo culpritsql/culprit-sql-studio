@@ -24,7 +24,11 @@ mod replication_trends;
 mod settings;
 mod statement_counters;
 use crate::retained_synthesis::{
-    collected_evidence::{RetainedCatalogAnalysis, catalogs::CatalogContext, native_operations::NativeMeaning},
+    collected_evidence::{
+        RetainedCatalogAnalysis,
+        catalogs::{CatalogContext, selection::catalog_snapshot},
+        native_operations::NativeMeaning,
+    },
     report_parts::ReportPartsBuilder,
 };
 use culprit_protocol::{
@@ -35,7 +39,7 @@ pub mod incidents;
 pub mod queries;
 
 // Advance this policy when retained interpretation changes, including builds sharing a package version.
-pub const BUILTIN_RULES_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "/retained-diagnosis-25");
+pub const BUILTIN_RULES_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "/retained-diagnosis-26");
 
 pub struct ChecksSynthesizer {
     pipeline: Arc<culprit_core::analysis::Pipeline>,
@@ -126,25 +130,9 @@ impl ReplaySource for CollectionDescription {
         match &self.observation {
             SourceObservation::DerivedDiagnosis(_) => None,
             SourceObservation::Diagnostics(_) => Some(ReplayOrigin::Revision),
-            source => Some(match source.snapshot() {
-                Some(snapshot)
-                    if matches!(
-                        snapshot.dataset,
-                        SnapshotDataset::Tables
-                            | SnapshotDataset::Indexes
-                            | SnapshotDataset::Columns
-                            | SnapshotDataset::Statistics
-                            | SnapshotDataset::Settings
-                            | SnapshotDataset::ForeignKeys
-                            | SnapshotDataset::CheckConstraints
-                            | SnapshotDataset::Objects
-                            | SnapshotDataset::Triggers
-                            | SnapshotDataset::Partitions
-                    ) =>
-                {
-                    ReplayOrigin::Catalog { observed_until: &snapshot.observed_until }
-                }
-                _ => ReplayOrigin::Observation,
+            _ => Some(match catalog_snapshot(self) {
+                Some(snapshot) => ReplayOrigin::Catalog { observed_until: &snapshot.observed_until },
+                None => ReplayOrigin::Observation,
             }),
         }
     }

@@ -1,6 +1,6 @@
 use super::{
     CollectionDescription, OriginalProjection, Result, RetainedAccess, SnapshotCaptureHeader, SnapshotDataset,
-    SourceObservation, SourcePartition,
+    SourceObservation, SourcePartition, StateSnapshotDescription,
 };
 use crate::DerivedContextIssue as Issue;
 use crate::evidence::NativeProjection;
@@ -9,22 +9,31 @@ use culprit_model::locate_error;
 use culprit_protocol::{CatalogCandidate, CatalogHeads};
 
 pub fn dataset(original: &dyn OriginalProjection<NativeProjection>) -> Option<SnapshotDataset> {
-    let dataset = original.source().observation.snapshot()?.dataset;
+    catalog_snapshot(original.source()).map(|snapshot| snapshot.dataset)
+}
+
+/// Classify catalog reads once for both input provenance and catalog projection.
+/// Settings have a separate evaluator and object definitions can contribute context.
+pub(crate) fn catalog_snapshot(source: &CollectionDescription) -> Option<&StateSnapshotDescription> {
+    source.observation.snapshot().filter(|snapshot| {
+        supports_standalone(snapshot.dataset)
+            || matches!(snapshot.dataset, SnapshotDataset::Settings | SnapshotDataset::Objects)
+    })
+}
+
+pub(crate) fn supports_standalone(dataset: SnapshotDataset) -> bool {
     matches!(
         dataset,
         SnapshotDataset::Tables
             | SnapshotDataset::Indexes
             | SnapshotDataset::Columns
             | SnapshotDataset::Statistics
-            | SnapshotDataset::Settings
             | SnapshotDataset::ForeignKeys
             | SnapshotDataset::CheckConstraints
-            | SnapshotDataset::Objects
             | SnapshotDataset::Triggers
             | SnapshotDataset::Partitions
             | SnapshotDataset::Sequences
     )
-    .then_some(dataset)
 }
 
 #[cfg(test)]

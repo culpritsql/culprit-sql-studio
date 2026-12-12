@@ -6,6 +6,7 @@ use culprit_core::{
 };
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_workspace::registry;
+use std::sync::Arc;
 
 #[tokio::test]
 async fn selected_file_catalog_reopens_with_only_observed_structure() {
@@ -143,7 +144,7 @@ async fn selected_catalog_details_keep_exact_values_after_the_file_is_gone() {
         .unwrap();
     drop(writer);
 
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap();
+    let roster = Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap());
     let provider = registry::provider(&culprit_core::ConnectionSpec {
         engine: Some(culprit_core::engine_ids::SQLITE),
         database: Some(path.to_string_lossy().into()),
@@ -214,6 +215,7 @@ async fn selected_catalog_details_keep_exact_values_after_the_file_is_gone() {
                     entry("items").values[0].cell,
                     culprit_model::SectionCell::Text { text: culprit_model::LocalizedText::raw("9007199254740993") },
                 );
+                assert_sequence_replay(&archive, roster.clone());
                 fixture.remove_first_row(TelemetryStream::OperationalSamples);
                 let read = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
                 let missing = culprit_workspace::collected_resources::catalog_section_in(&read, &roster).unwrap();
@@ -223,6 +225,31 @@ async fn selected_catalog_details_keep_exact_values_after_the_file_is_gone() {
             _ => unreachable!(),
         }
     }
+}
+
+fn assert_sequence_replay(archive: &culprit_core::evidence::EvidenceCapture, roster: Arc<culprit_core::Roster>) {
+    use culprit_evidence::original_projection::OriginalProjection;
+
+    let analyzer = culprit_workspace::ChecksSynthesizer::new_in(
+        Arc::new(culprit_core::analysis::Pipeline::builtin()),
+        "sequence-catalog-test",
+        roster,
+    )
+    .unwrap();
+    let display = DerivedDisplayContext { connection_alias: "Items".into(), environment: None, database_name: None };
+    let diagnosis = analyzer.synthesize_captures(archive, &[], archive.collected_until(), &display).unwrap();
+    let [input] = diagnosis.description.inputs.as_slice() else { panic!("expected the original sequence capture") };
+    assert_eq!(input.capture, *archive.verified_original().unwrap().original());
+    assert_eq!(input.role, DerivedInputRole::Catalog);
+    let at = canonical_time(&archive.source().observation.snapshot().unwrap().observed_until).unwrap();
+    assert_eq!(input.catalog.as_ref().unwrap().native_time, Some(DerivedCatalogTime::Utc { at }));
+    let evaluations = &diagnosis.description.finding_evaluations;
+    assert!(
+        evaluations
+            .assessments
+            .iter()
+            .any(|assessment| assessment.input == 0 && matches!(assessment.scope, DerivedFindingScope::Catalog))
+    );
 }
 
 #[cfg(feature = "collector")]
