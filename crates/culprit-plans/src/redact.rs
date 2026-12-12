@@ -124,7 +124,7 @@ fn redact_prop_value(key: &str, value: &str, policy: PlanRedaction) -> Option<St
                 }
             }
             codes::PROP_SIGNED_INT => {
-                if value.trim().parse::<i64>().is_ok() {
+                if culprit_model::plan::is_signed_int(value) {
                     value.to_owned()
                 } else {
                     "…".into()
@@ -227,7 +227,7 @@ fn redact_node_facts(n: &PlanNode, policy: PlanRedaction) -> culprit_model::plan
     let mut f = n.facts.clone();
     f.scan_completion = f.scan_completion.take().filter(|scan| scan.is_valid());
     f.serial_execution_count =
-        f.serial_execution_count.as_deref().filter(|v| is_unsigned_int(v) && *v != "0").map(str::to_owned);
+        f.serial_execution_count.take().filter(|v| culprit_model::plan_facts::valid_serial_execution_count(v));
     f.selectivity_guess =
         f.selectivity_guess.as_deref().and_then(|v| match_fact_catalog(policy.plan, "selectivity_guess", v));
     f.partition_pruning =
@@ -412,7 +412,7 @@ fn redact_plan_for(plan: &Plan, policy: PlanRedaction) -> Plan {
         f.query_identifier = f
             .query_identifier
             .as_deref()
-            .filter(|v| v.trim().parse::<i64>().is_ok() || is_hex_hash(v))
+            .filter(|v| culprit_model::plan::is_signed_int(v) || is_hex_hash(v))
             .map(str::to_owned);
         f.virtual_indexes = f.virtual_indexes.iter().filter_map(|v| policy.schema_object(v)).collect();
         for trigger in &mut f.trigger_timings {
@@ -439,21 +439,17 @@ pub fn redact_parameter_context(
 }
 
 fn redact_parameter_context_for(context: &mut culprit_model::plan_facts::PlanParameterContext, policy: PlanRedaction) {
-    culprit_model::plan::facts::redact_parameter_context(
-        context,
-        |name| redact_plan_text(name, policy),
-        |data_type| {
-            if policy.redact_parameter_type_schema {
-                if let Some(redact_type) = policy.redact_parameter_type {
-                    redact_type(data_type)
-                } else {
-                    Some(sanitize_sql_type_name(data_type, policy.grammar, true).unwrap_or_else(|| "…".into()))
-                }
+    culprit_model::plan::facts::redact_parameter_context(context, policy.grammar, |data_type| {
+        if policy.redact_parameter_type_schema {
+            if let Some(redact_type) = policy.redact_parameter_type {
+                redact_type(data_type)
             } else {
-                Some(redact_plan_text(data_type, policy))
+                sanitize_sql_type_name(data_type, policy.grammar, true)
             }
-        },
-    );
+        } else {
+            sanitize_sql_type_name(data_type, policy.grammar, false)
+        }
+    });
 }
 
 /// Redact a raw native plan document using the engine's declared plan vocabulary: XML plans delegate to the owner's
@@ -793,6 +789,54 @@ mod tests {
             panic!("text must not invoke XML callback")
         });
         assert!(!text.contains("SECRET-TEXT"));
+    }
+
+    #[test]
+    fn sql_type_metadata_requires_a_single_identifier_or_declared_modifiers() {
+        for data_type in [
+            "numeric(10, 2)",
+            "nvarchar(MAX)",
+            "timestamp(3) with time zone",
+            "DOUBLE PRECISION",
+            "character varying(32)",
+            "INT UNSIGNED",
+            "integer[]",
+        ] {
+            assert_eq!(sanitize_sql_type_name(data_type, &TEST_GRAMMAR, false).as_deref(), Some(data_type));
+        }
+        let qualified = "private_database.schema.InvoiceType";
+        assert_eq!(sanitize_sql_type_name(qualified, &TEST_GRAMMAR, false).as_deref(), Some("schema.InvoiceType"));
+        assert_eq!(sanitize_sql_type_name(qualified, &TEST_GRAMMAR, true).as_deref(), Some("InvoiceType"));
+        for malformed in [
+            "varchar(10) secret_tenant",
+            "int(host)",
+            "nvarchar(host)",
+            "decimal(10,2) secret",
+            "timestamp with secret zone",
+            "public..foo",
+            "a.b.c.d.e",
+            "secret foo",
+            "private(20)",
+        ] {
+            assert_eq!(sanitize_sql_type_name(malformed, &TEST_GRAMMAR, false), None, "{malformed}");
+        }
+    }
+
+    #[test]
+    fn portable_numeric_facts_require_canonical_counts_and_identifiers() {
+        let mut plan = bare_plan();
+        plan.root.facts.serial_execution_count = Some(u64::MAX.to_string());
+        plan.facts.query_identifier = Some("-17".into());
+        let published = redact_portable_plan(&plan, test_policy(), None);
+        assert_eq!(published.root.facts.serial_execution_count, plan.root.facts.serial_execution_count);
+        assert_eq!(published.facts.query_identifier, plan.facts.query_identifier);
+        for (count, id) in [("0000", " +123 "), ("01", "01"), ("0", "+1"), ("18446744073709551616", "-0")] {
+            plan.root.facts.serial_execution_count = Some(count.into());
+            plan.facts.query_identifier = Some(id.into());
+            let published = redact_portable_plan(&plan, test_policy(), None);
+            assert_eq!(published.root.facts.serial_execution_count, None);
+            assert_eq!(published.facts.query_identifier, None);
+        }
     }
 
     #[test]

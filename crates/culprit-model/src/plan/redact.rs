@@ -516,8 +516,10 @@ pub fn sanitize_sql_type_name(text: &str, grammar: &GrammarProfile, strip_schema
             return None;
         }
     }
-    if strip_schema && let Some(dot) = first.last_dot_outside_parens {
-        return Some(trimmed[dot + 1..].trim().to_owned());
+    let keep = if strip_schema { 1 } else { crate::sql::qualifiers::relation_parts(grammar) };
+    if first.dots.len() >= keep {
+        let start = first.dots[first.dots.len() - keep] + 1;
+        return Some(trimmed[start..].trim().to_owned());
     }
     Some(trimmed.to_owned())
 }
@@ -525,67 +527,117 @@ pub fn sanitize_sql_type_name(text: &str, grammar: &GrammarProfile, strip_schema
 #[derive(PartialEq, Eq)]
 struct SqlTypeScan {
     tokens: usize,
-    last_dot_outside_parens: Option<usize>,
+    dots: Vec<usize>,
+}
+
+enum TypeToken<'a> {
+    Name(&'a str),
+    Dot(usize),
+    Size,
+    Punct(&'a str),
 }
 
 fn scan_sql_type_tokens(text: &str, grammar: &GrammarProfile, mode: SqlMode) -> Option<SqlTypeScan> {
-    let mut valid = true;
-    let mut tokens = 0usize;
-    let mut paren_depth = 0usize;
-    let mut bracket_depth = 0usize;
-    let mut last_dot_outside_parens = None;
-    let mut saw_word = false;
+    use TypeToken::{Dot, Name, Punct, Size};
 
+    let mut tokens = Vec::new();
+    let mut valid = true;
     scan_spanned(text, ScanOptions::for_redact_mode(grammar, mode), |start, end, span| {
-        if matches!(span, RawSpan::Whitespace(_)) {
-            return true;
-        }
-        tokens += 1;
-        if tokens > 32 {
-            valid = false;
-            return false;
-        }
-        match span {
-            RawSpan::Word(_) => {
-                if end - start > MAX_IDENTIFIER_COMPONENT_BYTES {
-                    valid = false;
-                    return false;
-                }
-                saw_word = true;
+        let raw = &text[start..end];
+        let token = match span {
+            RawSpan::Whitespace(_) => return true,
+            RawSpan::Word(_) if raw.len() <= MAX_IDENTIFIER_COMPONENT_BYTES => Name(raw),
+            RawSpan::QuotedIdentifier { closed: true, .. } if grammar.is_valid_quoted_identifier_token(raw) => {
+                Name(raw)
             }
-            RawSpan::QuotedIdentifier { closed: true, .. } => {
-                if !grammar.is_valid_quoted_identifier_token(&text[start..end]) {
-                    valid = false;
-                    return false;
-                }
-                saw_word = true;
-            }
-            RawSpan::Number(_) if paren_depth > 0 => {
-                if text[start..end].parse::<u32>().ok().is_none_or(|n| n > 65535) {
-                    valid = false;
-                    return false;
-                }
-            }
-            RawSpan::Punct("(") => paren_depth += 1,
-            RawSpan::Punct(")") if paren_depth > 0 => paren_depth -= 1,
-            RawSpan::Punct("[") => bracket_depth += 1,
-            RawSpan::Punct("]") if bracket_depth > 0 => bracket_depth -= 1,
-            RawSpan::Punct(",") if paren_depth > 0 => {}
-            RawSpan::Punct(".") if paren_depth == 0 => {
-                last_dot_outside_parens = Some(start);
-            }
+            RawSpan::Number(_) if raw.bytes().all(|b| b.is_ascii_digit()) && raw.parse::<u16>().is_ok() => Size,
+            RawSpan::Punct(".") => Dot(start),
+            RawSpan::Punct("(" | ")" | "," | "[" | "]") => Punct(raw),
             _ => {
                 valid = false;
                 return false;
             }
-        }
-        true
+        };
+        tokens.push(token);
+        valid = tokens.len() <= 32;
+        valid
     });
+    if !valid {
+        return None;
+    }
 
-    if valid && saw_word && paren_depth == 0 && bracket_depth == 0 {
-        Some(SqlTypeScan { tokens, last_dot_outside_parens })
-    } else {
-        None
+    let [Name(base), tail @ ..] = tokens.as_slice() else { return None };
+    let mut rest = tail;
+    let mut dots = Vec::new();
+    while let [Dot(dot), Name(_), tail @ ..] = rest {
+        dots.push(*dot);
+        rest = tail;
+    }
+    while let [head @ .., Punct("["), Punct("]")] = rest {
+        rest = head;
+    }
+    // A user-defined type occupies one identifier chain. Only known built-in spellings
+    // can consume additional words or native modifiers.
+    if dots.len() > 3 || (!rest.is_empty() && (!dots.is_empty() || !valid_type_suffix(base, rest))) {
+        return None;
+    }
+    Some(SqlTypeScan { tokens: tokens.len(), dots })
+}
+
+fn valid_type_suffix(base: &str, rest: &[TypeToken<'_>]) -> bool {
+    use TypeToken::{Name, Punct, Size};
+
+    let lower = base.to_ascii_lowercase();
+    let (base, rest) = match (lower.as_str(), rest) {
+        ("double", [Name(next)]) => return next.eq_ignore_ascii_case("precision"),
+        ("bit" | "char" | "character", [Name(next), tail @ ..]) if next.eq_ignore_ascii_case("varying") => {
+            ("varying", tail)
+        }
+        (base, tail) => (base, tail),
+    };
+    let rest = match rest {
+        [Punct("("), Size, Punct(")"), tail @ ..]
+            if matches!(
+                base,
+                "char"
+                    | "character"
+                    | "nchar"
+                    | "nvarchar"
+                    | "varchar"
+                    | "binary"
+                    | "varbinary"
+                    | "bit"
+                    | "varying"
+                    | "numeric"
+                    | "decimal"
+                    | "float"
+                    | "datetime2"
+                    | "datetimeoffset"
+                    | "time"
+                    | "timestamp"
+                    | "timestamptz"
+                    | "interval"
+            ) =>
+        {
+            tail
+        }
+        [Punct("("), Size, Punct(","), Size, Punct(")")] => return matches!(base, "decimal" | "numeric"),
+        [Punct("("), Name(max), Punct(")")] => {
+            return max.eq_ignore_ascii_case("max") && matches!(base, "nvarchar" | "varchar" | "varbinary");
+        }
+        other => other,
+    };
+    match rest {
+        [] => true,
+        [Name(prep), Name(time), Name(zone)] if matches!(base, "time" | "timestamp") => {
+            (prep.eq_ignore_ascii_case("with") || prep.eq_ignore_ascii_case("without"))
+                && time.eq_ignore_ascii_case("time")
+                && zone.eq_ignore_ascii_case("zone")
+        }
+        [Name(modifier)] if matches!(base, "tinyint" | "smallint" | "mediumint" | "int" | "integer" | "bigint") => {
+            modifier.eq_ignore_ascii_case("unsigned") || modifier.eq_ignore_ascii_case("signed")
+        }
+        _ => false,
     }
 }
 
@@ -1174,9 +1226,9 @@ fn is_unsigned_int(s: &str) -> bool {
     !s.is_empty() && s.len() <= 20 && s.bytes().all(|b| b.is_ascii_digit())
 }
 
-fn is_signed_int(s: &str) -> bool {
+pub fn is_signed_int(s: &str) -> bool {
     let digits = s.strip_prefix('-').unwrap_or(s);
-    is_unsigned_int(digits) && s.parse::<i64>().is_ok()
+    is_unsigned_int(digits) && s.parse::<i64>().is_ok_and(|value| value.to_string() == s)
 }
 
 pub fn is_hex_hash(s: &str) -> bool {

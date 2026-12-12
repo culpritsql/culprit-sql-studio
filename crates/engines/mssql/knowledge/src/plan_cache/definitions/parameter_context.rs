@@ -1,12 +1,9 @@
 //! Original scalar facts are bound to one retained statement, not an execution count.
 use super::{binding::PayloadBinding, *};
-use culprit_model::{
-    plan::{
-        digest,
-        facts::{PlanParameterContext, PlanParameterIssue, redact_parameter_context},
-        json_size,
-    },
-    sql::redact_expression_for_grammar,
+use culprit_model::plan::{
+    digest,
+    facts::{PlanParameterContext, PlanParameterIssue, redact_parameter_context},
+    json_size,
 };
 
 pub const MAX_MSSQL_PARAMETER_CONTEXT_BYTES: usize = 16 * 1024;
@@ -96,9 +93,5 @@ impl MssqlParameterContextProof {
 
 fn redact_context(context: &mut PlanParameterContext) {
     let grammar = culprit_mssql_portable::PROFILE.grammar();
-    redact_parameter_context(
-        context,
-        |name| redact_expression_for_grammar(name, grammar),
-        culprit_mssql_portable::plan::redact_parameter_type,
-    );
+    redact_parameter_context(context, grammar, culprit_mssql_portable::plan::redact_parameter_type);
 }

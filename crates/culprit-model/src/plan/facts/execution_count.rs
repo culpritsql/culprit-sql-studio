@@ -2,9 +2,11 @@
 use serde::{Deserialize, Deserializer};
 
 pub(super) fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
-    Ok(Option::<String>::deserialize(deserializer)?.filter(|value| {
-        value.len() <= 20 && value.parse::<u64>().is_ok_and(|count| count > 0 && count.to_string() == *value)
-    }))
+    Ok(Option::<String>::deserialize(deserializer)?.filter(|value| valid_serial_execution_count(value)))
+}
+
+pub fn valid_serial_execution_count(value: &str) -> bool {
+    value.len() <= 20 && value.parse::<u64>().is_ok_and(|count| count > 0 && count.to_string() == value)
 }
 
 #[cfg(test)]
