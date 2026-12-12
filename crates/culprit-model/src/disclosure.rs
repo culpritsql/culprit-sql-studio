@@ -185,7 +185,24 @@ impl SqlDisclosure {
         if self.allows_original() {
             (node.object.clone(), node.index.clone())
         } else {
-            node.projected_labels(self.grammar, self.plan)
+            use crate::plan::{
+                format_plan_ident_for_grammar, format_plan_relation_for_grammar, is_valid_decoded_plan_ident,
+                sanitize_plan_relation_name,
+            };
+            let (object, index) = node.projected_labels(self.grammar, self.plan);
+            let relation = node
+                .names
+                .relation
+                .as_ref()
+                .and_then(|name| sanitize_plan_relation_name(name, self.plan))
+                .map(|name| format_plan_relation_for_grammar(&name, self.grammar));
+            let typed_index = node
+                .names
+                .index
+                .as_ref()
+                .filter(|name| is_valid_decoded_plan_ident(name.as_str()))
+                .map(|name| format_plan_ident_for_grammar(name.as_str(), self.grammar));
+            (relation.or(object), typed_index.or(index))
         }
     }
 

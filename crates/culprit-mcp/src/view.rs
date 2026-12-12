@@ -1232,6 +1232,81 @@ mod tests {
     }
 
     #[test]
+    fn published_plan_labels_hints_and_insights_obey_the_same_owner_policy() {
+        use culprit_model::disclosure::{project_insights, publish_plan};
+        use culprit_model::plan::{
+            InsightArea, InsightDraft, PlanIndexHint, PlanInsights, PlanRelationName, PlanRuleId, SqlIdent,
+        };
+
+        let roster = culprit_portable_roster::builtin_roster();
+        let source = culprit_workspace::plan_io::read(
+            r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders","Total Cost":12.5}}"#,
+            &roster,
+        )
+        .unwrap();
+        let owner = roster.require(&source.engine).unwrap();
+        let scope = owner.plan_policy();
+        let stats = SqlDisclosure::redacted(scope);
+        let granted = test_policy(owner, AgentAccess::Query);
+        let mut plan = source.portable().clone();
+        let target = PlanRelationName {
+            catalog: Some(SqlIdent::new("CANARY_CATALOG").unwrap()),
+            schema: Some(SqlIdent::new("shop").unwrap()),
+            relation: SqlIdent::new("orders").unwrap(),
+        };
+        plan.root.names.relation = Some(target.clone());
+        plan.root.names.partition_parent = Some(target.clone());
+        plan.root.names.index = Some(SqlIdent::new("customer index").unwrap());
+        plan.root.names.alias = Some(SqlIdent::new("\u{202e}CANARY_ALIAS").unwrap());
+        plan.root.object = Some("CANARY_CATALOG.shop.orders".into());
+        plan.root.index = Some("ix;CANARY_INDEX".into());
+        let hint = PlanIndexHint {
+            target: Some(target),
+            equality: vec![SqlIdent::new("customer_id").unwrap(), SqlIdent::new("\u{202e}CANARY_COLUMN").unwrap()],
+            inequality: vec![],
+            include: vec![],
+            impact_pct: 50.0,
+        };
+        plan.index_hints.push(hint.clone());
+        let fix_sql =
+            scope.index_advice(&["CANARY_CATALOG", "shop", "orders"], &["customer_id".into()], &[], None).unwrap();
+        let mut item =
+            InsightDraft::new(PlanRuleId::from_static("missing-index"), InsightArea::Index, 0.5, vec![plan.root.id]);
+        item.fix_sql = Some(fix_sql);
+        item.index_hint = Some(hint);
+        item.title = "CANARY_TITLE".into();
+        plan.insights = Some(PlanInsights { items: vec![item.finish(&plan, &scope)], ..Default::default() });
+        let wire = Plan::new(plan).unwrap();
+        let view = PlanView::resolve(&wire, &roster).unwrap();
+        let insights = wire.insights.as_ref().unwrap();
+        let public = publish_plan(&wire, stats).unwrap();
+        let projected = serde_json::to_value(&public).unwrap();
+        assert!(!projected.to_string().contains("CANARY"), "{projected}");
+        assert_eq!(public.root.object.as_deref(), Some("shop.orders"));
+        assert!(public.root.index.is_none());
+        assert_eq!(public.root.names.partition_parent.as_ref().unwrap().schema.as_ref().unwrap().as_str(), "shop");
+        let labels = node_label(&wire.root, stats);
+        assert!(labels.contains("shop.orders") && labels.contains("\"customer index\""), "{labels}");
+        assert!(!labels.contains("CANARY"));
+        let summary = plan_value(view, insights, stats);
+        assert!(!summary.to_string().contains("CANARY"), "{summary}");
+        assert_eq!(summary["index_hints"][0]["equality"], json!(["customer_id"]));
+        assert_eq!(summary["index_hints"][0]["target"]["schema"], "shop");
+        let result = plan_insights_with(view, insights, stats, |_| Some(0.5)).unwrap();
+        assert!(!result.to_string().contains("CANARY"), "{result}");
+        assert!(result["insights"][0]["fix_sql"].as_str().unwrap().contains("customer_id"));
+        assert!(plan_value(view, insights, granted).to_string().contains("CANARY_CATALOG"));
+        assert!(node_label(&wire.root, granted).contains("CANARY_INDEX"));
+
+        let mut invalid = insights.clone();
+        let mut sql = culprit_model::AdviceSql::builder();
+        sql.schema_object("", culprit_model::AdviceIdentifierQuote::Engine);
+        invalid.items[0].fix_sql = Some(sql.build());
+        assert!(plan_insights_with(view, &invalid, stats, |_| None).is_err());
+        assert!(project_insights(&mut invalid, stats).is_err());
+    }
+
+    #[test]
     fn captured_plan_share_is_stable_at_the_mcp_rounding_boundary() {
         let children: Vec<_> = [59.95, 0.1, 0.2, 39.75]
             .into_iter()
