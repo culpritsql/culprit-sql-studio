@@ -950,47 +950,73 @@ async fn analyze_capture_enforces_roster_admission_and_captured_engine_equality(
         Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .unwrap();
-    let guard = culprit_core::limits::OperationGuard::new(outbox_reader.timeout()).unwrap();
-    let mssql_analysis = outbox_reader
-        .analyze(LocalCaptureRequest {
-            route: Some(LocalCaptureRoute {
-                id: "local-evidence",
-                generation: culprit_collector_host::analytical::test_support::FIXTURE_ROUTE_GENERATION,
-            }),
-            connection: "local-evidence",
-            observation_id: &fixture.manifest.capture.observation_id,
-            analysis: LocalCaptureAnalysisKind::SourceOverhead,
-            operation: guard.handle(),
-        })
-        .await
-        .unwrap();
-
-    struct ForeignEngineReader(Mutex<Option<LocalCapturedAnalysis>>);
+    struct ForeignEngineReader(Arc<Mutex<Option<LocalCapturedAnalysis>>>);
+    impl ForeignEngineReader {
+        fn reply(&self) -> LocalCaptureTask<'_> {
+            let value = self.0.lock().unwrap().take();
+            Box::pin(async move { value.ok_or_else(|| DeliveryProblem::Integrity.error()) })
+        }
+    }
     impl LocalCaptureReader for ForeignEngineReader {
         fn timeout(&self) -> Duration {
             Duration::from_secs(1)
         }
         fn analyze<'a>(&'a self, _: LocalCaptureRequest<'a>) -> LocalCaptureTask<'a> {
-            let value = self.0.lock().unwrap().take();
-            Box::pin(async move { value.ok_or_else(|| DeliveryProblem::Integrity.error()) })
+            self.reply()
+        }
+    }
+    struct Unchecked(ForeignEngineReader);
+    impl LocalCaptureReader for Unchecked {
+        fn timeout(&self) -> Duration {
+            self.0.timeout()
+        }
+        fn analyze<'a>(&'a self, _: LocalCaptureRequest<'a>) -> LocalCaptureTask<'a> {
+            panic!("this reader only accepts authorized requests")
+        }
+        fn analyze_authorized<'a>(
+            &'a self,
+            _: culprit_workspace::AuthorizedLocalCaptureRequest<'a>,
+        ) -> LocalCaptureTask<'a> {
+            self.0.reply()
         }
     }
 
     let mut host =
         Host::with_saved_connection(culprit_core::engine_ids::POSTGRES, "postgres://reader@localhost:5432/fixture");
     host.server.ws.set_agent_access("local-evidence", AgentAccess::Query).unwrap();
-    host.server =
-        host.server.clone().with_local_captures(Arc::new(ForeignEngineReader(Mutex::new(Some(mssql_analysis)))));
     let args = json!({
         "connection": "local-evidence",
         "observation_id": fixture.manifest.capture.observation_id,
         "analysis": "source_overhead",
     });
-    let reply = host.server.handle("fixture", LOCAL_CAPTURE_TOOL, args.as_object().unwrap().clone()).await;
-    assert_eq!(
-        reply.is_error,
-        Some(true),
-        "analyze_capture must refuse MSSQL capture returned for a POSTGRES connection: {}",
-        body(&reply)
-    );
+    for override_authorization in [false, true] {
+        let guard = culprit_core::limits::OperationGuard::new(outbox_reader.timeout()).unwrap();
+        let mssql_analysis = outbox_reader
+            .analyze(LocalCaptureRequest {
+                route: Some(LocalCaptureRoute {
+                    id: "local-evidence",
+                    generation: culprit_collector_host::analytical::test_support::FIXTURE_ROUTE_GENERATION,
+                }),
+                connection: "local-evidence",
+                observation_id: &fixture.manifest.capture.observation_id,
+                analysis: LocalCaptureAnalysisKind::SourceOverhead,
+                operation: guard.handle(),
+            })
+            .await
+            .unwrap();
+
+        let payload = Arc::new(Mutex::new(Some(mssql_analysis)));
+        let reader = ForeignEngineReader(payload.clone());
+        let reader: Arc<dyn LocalCaptureReader> =
+            if override_authorization { Arc::new(Unchecked(reader)) } else { Arc::new(reader) };
+        host.server = host.server.clone().with_local_captures(reader);
+        let reply = host.server.handle("fixture", LOCAL_CAPTURE_TOOL, args.as_object().unwrap().clone()).await;
+        assert_eq!(
+            reply.is_error,
+            Some(true),
+            "analyze_capture must refuse MSSQL capture returned for a POSTGRES connection: {}",
+            body(&reply)
+        );
+        assert!(payload.lock().unwrap().is_none(), "must reject the returned capture");
+    }
 }

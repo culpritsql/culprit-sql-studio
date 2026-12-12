@@ -83,7 +83,11 @@ impl CulpritMcp {
             resolved
         };
         let result = reader
-            .analyze_authorized(source.local_capture_request(&resolved_observation_id, args.analysis, operation.clone()))
+            .analyze_authorized(source.local_capture_request(
+                &resolved_observation_id,
+                args.analysis,
+                operation.clone(),
+            ))
             .await
             .map_err(|error| {
                 if culprit_workspace::capture_scope_denied(&error) {
@@ -96,6 +100,8 @@ impl CulpritMcp {
         if analysis.kind() != args.analysis {
             return Err(DeliveryProblem::InvalidContract.error().into());
         }
+        // An installed reader may override analyze_authorized. The host owns the final route check.
+        analysis.admit_in(self.roster(), Some(&source.engine()))?;
         check_operation(&operation)?;
         let policy = self.publication_sql(&source, &args.connection)?;
         culprit_workspace::presentation::local_capture::check_analysis_grant(args.analysis, policy)?;
