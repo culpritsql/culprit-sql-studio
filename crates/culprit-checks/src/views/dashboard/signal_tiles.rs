@@ -3,7 +3,7 @@
 use culprit_check_kit::statement_handle::query_handle;
 use culprit_check_kit::storage::{STORAGE_MIN_OPERATIONS, same_storage_population};
 use culprit_model::{
-    Capability, MetricKey, Profile, ServerInfo, Severity,
+    Capability, MetricKey, Profile, ServerInfo, Severity, catalog_key,
     file_kind::FileKind,
     format, i18n,
     resources::{
@@ -16,8 +16,8 @@ use culprit_model::{
 };
 
 use super::{
-    ItemKindOutput, TileItemOutput, TileKeyOutput, TileMetricOutput, TileOutput, TileStatusOutput, family_in,
-    no_workload, severity_status, signal_status, signal_value, span,
+    ItemKindOutput, MetricFormat, TileItemOutput, TileKeyOutput, TileMetricOutput, TileOutput, TileStatusOutput,
+    family_in, no_workload, severity_status, signal_status, signal_value,
 };
 
 pub struct TileFindingRef<'a> {
@@ -192,20 +192,20 @@ pub fn storage(input: StorageTileInput<'_>) -> TileOutput {
     };
     let mut tile = TileOutput::new(TileKeyOutput::Storage, status, takeaway);
     if let Some((avg, _)) = read {
-        tile.metrics.push(TileMetricOutput::new(
+        tile.metrics.push(TileMetricOutput::measured(
             "read-ms",
-            &t!("view.dashboard.storage.metric.read"),
+            catalog_key!("view.dashboard.storage.metric.read"),
             Some(avg),
-            format::storage_latency(avg),
+            MetricFormat::StorageLatency,
         ));
     }
     if let Some((avg, _)) = log {
         let label = if flush {
-            t!("view.dashboard.storage.metric.log_flush")
+            catalog_key!("view.dashboard.storage.metric.log_flush")
         } else {
-            t!("view.dashboard.storage.metric.log_write")
+            catalog_key!("view.dashboard.storage.metric.log_write")
         };
-        tile.metrics.push(TileMetricOutput::new("log-write-ms", &label, Some(avg), format::storage_latency(avg)));
+        tile.metrics.push(TileMetricOutput::measured("log-write-ms", label, Some(avg), MetricFormat::StorageLatency));
     }
     let mut rows: Vec<_> = files
         .iter()
@@ -270,19 +270,19 @@ pub fn connections(input: ConnectionsTileInput<'_>) -> TileOutput {
     let mut tile = TileOutput::new(TileKeyOutput::Connections, status, takeaway);
     if let Some(r) = rate {
         tile.metrics.push(if r.value >= 1.0 {
-            TileMetricOutput::new(
+            TileMetricOutput::measured(
                 "per-second",
-                &t!("view.dashboard.connections.metric.per_second"),
+                catalog_key!("view.dashboard.connections.metric.per_second"),
                 Some(r.value),
-                format::count(r.value),
+                MetricFormat::Count,
             )
         } else {
             let per_minute = (r.value * 60.0).round();
-            TileMetricOutput::new(
+            TileMetricOutput::measured(
                 "per-minute",
-                &t!("view.dashboard.connections.metric.per_minute"),
+                catalog_key!("view.dashboard.connections.metric.per_minute"),
                 Some(per_minute),
-                format::count(per_minute),
+                MetricFormat::Count,
             )
         });
     }
@@ -388,11 +388,11 @@ pub fn logged_errors_tile(total: f64, findings: &[TileFindingRef<'_>]) -> TileOu
         ),
     );
     tile.detail = Some(t!("view.dashboard.failures.log_detail"));
-    tile.metrics.push(TileMetricOutput::new(
+    tile.metrics.push(TileMetricOutput::measured(
         "records",
-        &t!("view.dashboard.failures.metric.log_records"),
+        catalog_key!("view.dashboard.failures.metric.log_records"),
         Some(total),
-        format::count(total),
+        MetricFormat::Count,
     ));
     tile.items = findings
         .iter()
@@ -452,17 +452,17 @@ pub fn failures<P, C, V, W, T>(input: FailuresTileInput<'_, P, C, V, W, T>) -> T
         }
     };
     let mut tile = TileOutput::new(TileKeyOutput::Failures, status, takeaway);
-    tile.metrics.push(TileMetricOutput::new(
+    tile.metrics.push(TileMetricOutput::measured(
         "statements",
-        &t!("view.dashboard.failures.metric.statements"),
+        catalog_key!("view.dashboard.failures.metric.statements"),
         Some(failing.len() as f64),
-        failing.len().to_string(),
+        MetricFormat::Integer,
     ));
-    tile.metrics.push(TileMetricOutput::new(
+    tile.metrics.push(TileMetricOutput::measured(
         "runs",
-        &t!("view.dashboard.failures.metric.unfinished"),
+        catalog_key!("view.dashboard.failures.metric.unfinished"),
         Some(total),
-        format::count(total),
+        MetricFormat::Count,
     ));
     tile.items = failing
         .iter()
@@ -602,23 +602,23 @@ pub fn statistics<P, C, V, W, T>(input: StatisticsTileInput<'_, P, C, V, W, T>) 
                 t.detail = input.slow_log_note;
             }
             t.metrics = vec![
-                TileMetricOutput::new(
+                TileMetricOutput::measured(
                     "queries",
-                    &t!("view.dashboard.metric.queries"),
+                    catalog_key!("view.dashboard.metric.queries"),
                     Some(w.query_count),
-                    format::count(w.query_count),
+                    MetricFormat::Count,
                 ),
-                TileMetricOutput::new(
+                TileMetricOutput::measured(
                     "plans",
-                    &t!("view.dashboard.metric.with_plans"),
+                    catalog_key!("view.dashboard.metric.with_plans"),
                     Some(input.planned_count as f64),
-                    with_plans,
+                    MetricFormat::Integer,
                 ),
-                TileMetricOutput::new(
+                TileMetricOutput::measured(
                     "window-hours",
-                    &t!("view.dashboard.metric.covers"),
+                    catalog_key!("view.dashboard.metric.covers"),
                     w.measurement_hours(),
-                    span(w.measurement_hours().unwrap_or_default()),
+                    MetricFormat::Hours,
                 ),
             ];
             t.items = input
@@ -635,11 +635,11 @@ pub fn statistics<P, C, V, W, T>(input: StatisticsTileInput<'_, P, C, V, W, T>) 
             t
         }
     };
-    tile.metrics.push(TileMetricOutput::new(
+    tile.metrics.push(TileMetricOutput::measured(
         "locked",
-        &t!("view.dashboard.statistics.metric.locked"),
+        catalog_key!("view.dashboard.statistics.metric.locked"),
         Some(locked as f64),
-        locked.to_string(),
+        MetricFormat::Integer,
     ));
     if locked > 0 && tile.detail.is_none() {
         let needs: Vec<String> = {

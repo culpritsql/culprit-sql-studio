@@ -4,11 +4,12 @@ use culprit_checks::views::dashboard::health::{
     HealthTileInput, HeldCleanupFinding, OldestTransactionInput, OperationalHealthFinding, attach_operational,
     health as portable_health,
 };
+use culprit_checks::views::dashboard::{MetricFormat, TileMetricOutput};
 use culprit_model::Profile;
 use culprit_model::finding::DashboardSignalSlot;
 use culprit_model::t;
 
-use super::{Report, Tile, TileKey, TileMetric, TileStatus, map_tile, signal_tiles::collector_note, tile_to_output};
+use super::{Report, Tile, TileKey, TileStatus, map_tile, signal_tiles::collector_note, tile_to_output};
 
 pub(super) fn health(report: &Report, profile: &Profile) -> Tile {
     let s = &report.snapshot;
@@ -36,18 +37,24 @@ pub(super) fn health(report: &Report, profile: &Profile) -> Tile {
             let status = if view.available > 0 { TileStatus::Info } else { TileStatus::Unavailable };
             let mut tile = Tile::new(TileKey::Health, status, view.headline);
             tile.detail = Some(view.detail);
-            tile.metrics.push(TileMetric::new(
-                "available-nodes",
-                &view.available_label,
-                Some(view.available as f64),
-                view.available.to_string(),
-            ));
-            tile.metrics.push(TileMetric::new(
-                "expected-nodes",
-                &view.expected_label,
-                resources.nodes_expected.map(|n| n as f64),
-                view.expected_display,
-            ));
+            tile.metrics.push(
+                TileMetricOutput::measured(
+                    "available-nodes",
+                    culprit_yugabyte_knowledge::dashboard::AVAILABLE_NODES,
+                    Some(view.available as f64),
+                    MetricFormat::Integer,
+                )
+                .into(),
+            );
+            tile.metrics.push(
+                TileMetricOutput::measured(
+                    "expected-nodes",
+                    culprit_yugabyte_knowledge::dashboard::EXPECTED_NODES,
+                    resources.nodes_expected.map(|n| n as f64),
+                    MetricFormat::IntegerOr(culprit_yugabyte_knowledge::dashboard::UNKNOWN_COUNT),
+                )
+                .into(),
+            );
             return map_tile(attach_operational(&operational_findings, tile_to_output(&tile)));
         }
         if let Some(reason) = s.source_problem(&[crate::source_id::DOCDB_NODE_RESOURCES]) {

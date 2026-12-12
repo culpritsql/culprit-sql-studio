@@ -1,13 +1,27 @@
 //! One dashboard projection for CLI and agent readers.
 use super::mask::{IdentityMasker, is_timestamp_scan_id, mask_finding_id, mask_finding_id_str};
-use culprit_core::{Dashboard, Finding, ItemKind, ResolvedEngine, Result, TileKey};
+use culprit_core::{Dashboard, Finding, ItemKind, ResolvedEngine, Result, Tile, TileKey, TileMetric, TileStatus, t};
 use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
 use std::collections::BTreeMap;
 
-fn mask_optional_text(text: &mut Option<String>, policy: SqlDisclosure) {
-    if let Some(value) = text {
-        *value = policy.opaque(value).into();
-    }
+/// Only typed measurements can explain a tile publicly. A status is still useful when
+/// there are no measurements, for instance when the live read was unavailable.
+fn summarize_tile(tile: &mut Tile) {
+    tile.title = tile.key.label();
+    tile.detail = None;
+    tile.next = None;
+    tile.metrics = tile.metrics.iter().filter_map(TileMetric::public_measurement).collect();
+    tile.takeaway = if tile.metrics.is_empty() {
+        match tile.status {
+            TileStatus::Good => t!("ui.dashboard.status.good"),
+            TileStatus::Info => t!("ui.dashboard.status.info"),
+            TileStatus::Unavailable => t!("ui.dashboard.status.unavailable"),
+            TileStatus::Watch => t!("ui.dashboard.status.watch"),
+            TileStatus::Bad => t!("ui.dashboard.status.bad"),
+        }
+    } else {
+        tile.metrics.iter().map(|m| format!("{} {}", m.label, m.text)).collect::<Vec<_>>().join(" · ")
+    };
 }
 
 pub fn project(
@@ -31,11 +45,9 @@ pub fn project(
     if !is_timestamp_scan_id(&dashboard.report_id) {
         dashboard.report_id = masker.mask(SensitiveKind::ScanId, &dashboard.report_id);
     }
-    mask_optional_text(&mut dashboard.coverage, policy);
-    dashboard.headline = policy.opaque(&dashboard.headline).into();
+    dashboard.coverage = dashboard.coverage.as_deref().map(|value| policy.opaque(value).into());
     for tile in &mut dashboard.tiles {
-        tile.takeaway = policy.opaque(&tile.takeaway).into();
-        mask_optional_text(&mut tile.detail, policy);
+        summarize_tile(tile);
         // The statistics tile copies SQL from a finding or a capability action. Neither carries grammar proof.
         tile.fix_sql = if tile.key == TileKey::Statistics {
             None
@@ -44,7 +56,7 @@ pub fn project(
         };
         for item in &mut tile.items {
             item.label = policy.opaque(&item.label).into();
-            mask_optional_text(&mut item.value, policy);
+            item.value = None;
             if let Some(finding_id) = &mut item.finding_id {
                 *finding_id = mask_finding_id_str(finding_id, policy, masker, known_ref);
             }
@@ -66,10 +78,72 @@ pub fn project(
                 | ItemKind::Capability => {}
             }
         }
-        for metric in &mut tile.metrics {
-            metric.label = policy.opaque(&metric.label).into();
-            metric.text = policy.opaque(&metric.text).into();
-        }
+    }
+    dashboard.summarize();
+    if let Some(tile) = dashboard.attention.first().and_then(|key| dashboard.tile(*key)) {
+        dashboard.headline = format!("{} · {}", tile.title, tile.takeaway);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fixture_admission::{admit_report, analyze_fixture, fixture_engine};
+
+    #[test]
+    fn only_a_producer_can_authorize_public_labels_and_numeric_formatting() {
+        let report =
+            analyze_fixture(serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap());
+        let mut dashboard = crate::dashboard_report_in(&admit_report(&report)).unwrap();
+        let owner = fixture_engine(&dashboard.engine);
+        let marker = "PRIVATE_dashboard_subject";
+        dashboard.coverage = Some(marker.into());
+        dashboard.headline = marker.into();
+        let tile = dashboard.tiles.iter_mut().find(|tile| tile.key == TileKey::Findings).unwrap();
+        tile.title = marker.into();
+        tile.takeaway = marker.into();
+        tile.detail = Some(marker.into());
+        tile.next = Some(marker.into());
+        let item = tile.items.first_mut().unwrap();
+        item.label = marker.into();
+        item.value = Some(marker.into());
+        let original = tile.metric("high").unwrap().clone();
+        let high = tile.metrics.iter_mut().find(|m| m.key == "high").unwrap();
+        high.key = marker.into();
+        high.label = marker.into();
+        high.text = marker.into();
+        let mut wire = serde_json::to_value(&original).unwrap();
+        assert!(wire.get("definition").is_none());
+        wire["label"] = marker.into();
+        wire["text"] = marker.into();
+        wire["definition"] = serde_json::json!({"key": "high", "label": marker, "format": "Integer"});
+        let decoded: TileMetric = serde_json::from_value(wire).unwrap();
+        assert!(decoded.public_measurement().is_none());
+        tile.metrics.push(decoded);
+        tile.metrics.push(TileMetric::new("high", marker, Some(99.0), marker));
+
+        let masker = IdentityMasker::unstamped();
+        let mut granted = dashboard.clone();
+        struct Grant;
+        impl culprit_model::disclosure::QueryAccess for Grant {
+            fn allows_original_sql(&self, owner: &culprit_core::EngineId) -> bool {
+                owner == &culprit_core::engine_ids::POSTGRES
+            }
+        }
+        project(&mut granted, owner, SqlDisclosure::at_publication(owner, &Grant), &masker, None).unwrap();
+        assert_eq!(granted, dashboard);
+
+        project(&mut dashboard, owner, SqlDisclosure::redacted(owner), &masker, Some(&report.findings)).unwrap();
+        let tile = dashboard.tile(TileKey::Findings).unwrap();
+        assert_eq!(tile.title, TileKey::Findings.label());
+        assert_eq!(tile.metrics.iter().filter(|m| m.key == "high").count(), 1);
+        assert_eq!(tile.metric("high").unwrap(), &original);
+        assert_eq!(original.label, t!("view.dashboard.findings.metric.high"));
+        assert_eq!(original.text, original.value.unwrap().to_string());
+        assert!(tile.takeaway.contains(&format!("{} {}", original.label, original.text)));
+        assert_eq!(dashboard.coverage.as_deref(), Some("…"));
+        assert!(!dashboard.headline.is_empty() && dashboard.headline != "…");
+        assert!(!serde_json::to_string(&dashboard).unwrap().contains(marker));
+    }
 }

@@ -1,9 +1,11 @@
 //! Portable right-now (live sessions) dashboard tile.
 
 use culprit_check_kit::statement_handle::statement_handle;
-use culprit_model::{Profile, changes::short_time, format, t};
+use culprit_model::{Profile, catalog_key, changes::short_time, format, t};
 
-use super::{ItemKindOutput, TileItemOutput, TileKeyOutput, TileMetricOutput, TileOutput, TileStatusOutput};
+use super::{
+    ItemKindOutput, MetricFormat, TileItemOutput, TileKeyOutput, TileMetricOutput, TileOutput, TileStatusOutput,
+};
 
 pub struct LiveSessionInput<'a> {
     pub id: &'a str,
@@ -118,39 +120,35 @@ pub fn now(live: &LiveStateInput<'_>) -> TileOutput {
     let mut tile = TileOutput::new(TileKeyOutput::Now, status, takeaway);
     let long_idle = idle_tx.iter().filter(|s| s.transaction_ms.is_some_and(|ms| ms >= 600_000.0)).count();
     tile.metrics = vec![
-        TileMetricOutput::new(
+        TileMetricOutput::measured(
             "active",
-            &t!("view.dashboard.now.metric.running"),
+            catalog_key!("view.dashboard.now.metric.running"),
             Some(active.len() as f64),
-            active.len().to_string(),
+            MetricFormat::Integer,
         ),
-        TileMetricOutput::new(
+        TileMetricOutput::measured(
             "blocked",
-            &t!("view.dashboard.now.metric.blocked"),
+            catalog_key!("view.dashboard.now.metric.blocked"),
             (!live.blocking_incomplete).then_some(blocked as f64),
-            if live.blocking_incomplete {
-                t!("view.dashboard.now.at_least", count = blocked.to_string())
-            } else {
-                blocked.to_string()
-            },
+            if live.blocking_incomplete { MetricFormat::AtLeast(blocked) } else { MetricFormat::Integer },
         ),
-        TileMetricOutput::new(
+        TileMetricOutput::measured(
             "idle-in-transaction",
-            &t!("view.dashboard.now.metric.idle"),
+            catalog_key!("view.dashboard.now.metric.idle"),
             Some(idle_tx.len() as f64),
-            idle_tx.len().to_string(),
+            MetricFormat::Integer,
         ),
-        TileMetricOutput::new(
+        TileMetricOutput::measured(
             "long-idle-in-transaction",
-            &t!("view.dashboard.now.metric.long_idle"),
+            catalog_key!("view.dashboard.now.metric.long_idle"),
             Some(long_idle as f64),
-            long_idle.to_string(),
+            MetricFormat::Integer,
         ),
-        TileMetricOutput::new(
+        TileMetricOutput::measured(
             "sessions",
-            &t!("view.dashboard.now.metric.sessions"),
+            catalog_key!("view.dashboard.now.metric.sessions"),
             Some(live.sessions.len() as f64),
-            live.sessions.len().to_string(),
+            MetricFormat::Integer,
         ),
     ];
     let mut items: Vec<TileItemOutput> = chains

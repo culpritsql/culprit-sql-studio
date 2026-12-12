@@ -1,14 +1,14 @@
 //! Portable health dashboard tile.
 
 use culprit_model::{
-    Profile, Severity, format,
+    Profile, Severity, catalog_key, format,
     resources::{Signal, SignalStatus, signal_id},
     t,
 };
 
 use super::{
-    ItemKindOutput, TileItemOutput, TileKeyOutput, TileMetricOutput, TileOutput, TileStatusOutput, severity_status,
-    signal_status, signal_value,
+    ItemKindOutput, MetricFormat, TileItemOutput, TileKeyOutput, TileMetricOutput, TileOutput, TileStatusOutput,
+    severity_status, signal_status, signal_value,
 };
 
 pub struct OperationalHealthFinding<'a> {
@@ -135,18 +135,23 @@ pub fn health(input: HealthTileInput<'_>) -> TileOutput {
     };
     let healthy = graded - bad - watch;
     tile.metrics = vec![
-        TileMetricOutput::new("bad", &t!("view.dashboard.health.metric.bad"), Some(bad as f64), bad.to_string()),
-        TileMetricOutput::new(
-            "watch",
-            &t!("view.dashboard.health.metric.watch"),
-            Some(watch as f64),
-            watch.to_string(),
+        TileMetricOutput::measured(
+            "bad",
+            catalog_key!("view.dashboard.health.metric.bad"),
+            Some(bad as f64),
+            MetricFormat::Integer,
         ),
-        TileMetricOutput::new(
+        TileMetricOutput::measured(
+            "watch",
+            catalog_key!("view.dashboard.health.metric.watch"),
+            Some(watch as f64),
+            MetricFormat::Integer,
+        ),
+        TileMetricOutput::measured(
             "healthy",
-            &t!("view.dashboard.health.metric.healthy"),
+            catalog_key!("view.dashboard.health.metric.healthy"),
             Some(healthy as f64),
-            healthy.to_string(),
+            MetricFormat::Integer,
         ),
     ];
     tile.items = items;

@@ -2,6 +2,7 @@
 //! behind it and names where to look next. Built from a report (plus, optionally, one live read), so the app, the CLI
 //! and the MCP server say the same thing.
 
+use culprit_checks::views::dashboard::{MetricDefinition, TileMetricOutput};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -213,11 +214,34 @@ pub struct TileMetric {
     pub value: Option<f64>,
     /// The value as a person reads it: "4 h 12 min", "71%".
     pub text: String,
+    /// Only a live producer can supply these instructions. Decoded strings, even if a document
+    /// claims a definition, carry no authority to name or format public measurements.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub(crate) definition: Option<MetricDefinition>,
 }
 
 impl TileMetric {
     pub fn new(key: &str, label: &str, value: Option<f64>, text: impl Into<String>) -> TileMetric {
-        TileMetric { key: key.into(), label: label.into(), value, text: text.into() }
+        TileMetric { key: key.into(), label: label.into(), value, text: text.into(), definition: None }
+    }
+
+    /// Rebuild all text from the producer's definition. The label and text on the wire are
+    /// intended for local display only, including those from an older version of Culprit.
+    pub fn public_measurement(&self) -> Option<Self> {
+        Some(self.definition?.render(self.value).into())
+    }
+}
+
+impl From<TileMetricOutput> for TileMetric {
+    fn from(output: TileMetricOutput) -> Self {
+        Self {
+            key: output.key,
+            label: output.label,
+            value: output.value,
+            text: output.text,
+            definition: output.definition,
+        }
     }
 }
 

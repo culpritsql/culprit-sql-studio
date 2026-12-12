@@ -2,9 +2,11 @@
 
 use std::collections::HashSet;
 
-use culprit_model::{format, t};
+use culprit_model::{catalog_key, format, t};
 
-use super::{ItemKindOutput, TileItemOutput, TileKeyOutput, TileMetricOutput, TileOutput, TileStatusOutput};
+use super::{
+    ItemKindOutput, MetricFormat, TileItemOutput, TileKeyOutput, TileMetricOutput, TileOutput, TileStatusOutput,
+};
 
 pub struct IndexTileQuery<'a> {
     pub id: &'a str,
@@ -115,24 +117,29 @@ pub fn indexes(input: IndexesTileInput<'_>) -> TileOutput {
         (!input.counters.is_empty()).then(|| t!("view.dashboard.indexes.counted", period = input.counters))
     });
     tile.metrics = vec![
-        TileMetricOutput::new("add", &t!("view.dashboard.indexes.metric.add"), Some(adds as f64), adds.to_string()),
-        TileMetricOutput::new(
+        TileMetricOutput::measured(
+            "add",
+            catalog_key!("view.dashboard.indexes.metric.add"),
+            Some(adds as f64),
+            MetricFormat::Integer,
+        ),
+        TileMetricOutput::measured(
             "cleanup",
-            &t!("view.dashboard.indexes.metric.cleanup"),
+            catalog_key!("view.dashboard.indexes.metric.cleanup"),
             Some(cleanups as f64),
-            cleanups.to_string(),
+            MetricFormat::Integer,
         ),
-        TileMetricOutput::new(
+        TileMetricOutput::measured(
             "reclaim",
-            &t!("view.dashboard.indexes.metric.reclaim"),
+            catalog_key!("view.dashboard.indexes.metric.reclaim"),
             Some(reclaim),
-            format::bytes(reclaim),
+            MetricFormat::Bytes,
         ),
-        TileMetricOutput::new(
+        TileMetricOutput::measured(
             "tables",
-            &t!("view.dashboard.indexes.metric.tables"),
+            catalog_key!("view.dashboard.indexes.metric.tables"),
             Some(input.tables_count as f64),
-            input.tables_count.to_string(),
+            MetricFormat::Integer,
         ),
     ];
     let mut items: Vec<TileItemOutput> = input
