@@ -1122,7 +1122,15 @@ mod tests {
         assert_eq!(azure.table, "shop.orders");
         assert_eq!(azure.keys, ["channel", "created_at"]);
         assert!(azure.reason.contains("64 out of 100"), "{}", azure.reason);
-        assert!(azure.sql.as_deref().is_some_and(|q| q.starts_with("CREATE NONCLUSTERED INDEX [nci_1]")));
+        assert!(
+            crate::test_support::granted_suggested(
+                crate::test_support::engine(&culprit_portable_roster::builtin_roster(), &report.snapshot.server.engine)
+                    .spec(),
+                azure.sql.as_ref()
+            )
+            .as_deref()
+            .is_some_and(|q| q.starts_with("CREATE NONCLUSTERED INDEX [nci_1]"))
+        );
         assert_eq!(azure.finding.as_deref(), Some("tuning-advice:create-index:shop.orders(channel,created_at)"));
         // A caller may withhold executable advice after analysis, for example for archived schema evidence. The
         // digest must honor that final permission even while the original native script remains inspectable.

@@ -222,23 +222,11 @@ mod tests {
         index.is_clustered = false;
         index.is_unique = true;
         index.columns = vec!["device_id".into()];
-        assert!(
-            create_sql(&snapshot, &index, {
-                let engine_id = snapshot.server.engine.clone();
-                let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-                let owner = roster.require(&engine_id).unwrap();
-                owner.spec()
-            })
-            .is_none()
-        );
+        let owner = crate::test_support::engine(&culprit_portable_roster::builtin_roster(), &snapshot.server.engine);
+        assert!(create_sql(&snapshot, &index, owner.spec()).is_none());
         index.columns.push("observed_at DESC".into());
-        let sql = create_sql(&snapshot, &index, {
-            let engine_id = snapshot.server.engine.clone();
-            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-            let owner = roster.require(&engine_id).unwrap();
-            owner.spec()
-        })
-        .unwrap();
+        let advice = create_sql(&snapshot, &index, owner.spec());
+        let sql = crate::test_support::granted_suggested(owner.spec(), advice.as_ref()).unwrap();
         assert!(
             sql.starts_with("CREATE UNIQUE INDEX")
                 && !sql.contains("CONCURRENTLY")
@@ -326,7 +314,16 @@ mod tests {
             d.items.iter().find(|i| i.kind == DriftKind::Index && i.presence == DriftPresence::OnlyA).unwrap();
         assert!(missing.subject.ends_with(&dropped.name), "{missing:?}");
         assert_eq!(missing.sql_for.as_deref(), Some("prod"));
-        assert!(missing.sql.as_deref().unwrap().contains(&dropped.name));
+        assert!(
+            crate::test_support::granted_suggested(
+                crate::test_support::engine(&culprit_portable_roster::builtin_roster(), &b.snapshot.server.engine)
+                    .spec(),
+                missing.sql.as_ref()
+            )
+            .as_deref()
+            .unwrap()
+            .contains(&dropped.name)
+        );
         assert!(missing.title.contains("in alpha that prod lacks"));
         assert!(d.items.iter().any(|i| i.presence == DriftPresence::Renamed && i.title.contains(&old_name)));
         assert!(d.items.iter().any(|i| i.kind == DriftKind::Column && i.title.contains("bigint")));

@@ -74,7 +74,11 @@ fn flags_blocking_create_index_unless_concurrent() {
     };
     assert_eq!(out.len(), 1);
     assert!(out[0].id.starts_with("sql-lint:blocking-index:"));
-    assert!(out[0].fix.as_ref().unwrap().sql.as_deref().unwrap().contains("CREATE INDEX CONCURRENTLY"));
+    assert!(
+        crate::test_support::granted_fix(&s, out[0].fix.as_ref().unwrap())
+            .unwrap()
+            .contains("CREATE INDEX CONCURRENTLY")
+    );
 
     let ok_sql = format!("CREATE INDEX CONCURRENTLY idx_test ON {table} (created_at);");
     assert!(
@@ -531,7 +535,7 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
         .unwrap()
     };
     assert_eq!(
-        non_tx_out[0].fix.as_ref().unwrap().sql.as_deref(),
+        crate::test_support::granted_fix(&s, non_tx_out[0].fix.as_ref().unwrap()).as_deref(),
         Some(format!("create  unique\n  index CONCURRENTLY idx_new on {table} (id);").as_str())
     );
 
@@ -986,7 +990,8 @@ fn assert_lint_rewrite(snapshot: &Snapshot, sql: &str, expected: Option<&str>) {
         .unwrap()
     };
     assert!(!findings.is_empty(), "{sql}");
-    let fixes: Vec<_> = findings.iter().filter_map(|f| f.fix.as_ref()?.sql.as_deref()).collect();
+    let fixes: Vec<_> =
+        findings.iter().filter_map(|f| crate::test_support::granted_fix(snapshot, f.fix.as_ref()?)).collect();
     assert_eq!(fixes, expected.into_iter().collect::<Vec<_>>(), "{sql}");
     if expected.is_none() {
         assert_eq!(
@@ -2363,7 +2368,10 @@ fn postgres_array_brackets_neither_hide_nor_invent_statement_boundaries() {
     let findings = lint_in(&snapshot, sql);
     assert_eq!(findings.len(), 1);
     assert_eq!(findings[0].id, "sql-lint:vacuum-full:public.orders");
-    assert_eq!(findings[0].fix.as_ref().unwrap().sql.as_deref(), Some("VACUUM (ANALYZE) orders;"));
+    assert_eq!(
+        crate::test_support::granted_fix(&snapshot, findings[0].fix.as_ref().unwrap()).as_deref(),
+        Some("VACUUM (ANALYZE) orders;")
+    );
     assert_eq!(apply_in(&snapshot, sql), (r"SELECT ARRAY[E'C:\'];still inside']; VACUUM (ANALYZE) orders;".into(), 1));
 
     let sql = r"SELECT ARRAY[E'C:\']; VACUUM FULL orders; still inside'];";
@@ -2591,7 +2599,7 @@ fn core_boundaries_allow_edits_for_ordinary_scripts() {
             .unwrap()
         };
         assert_eq!(findings.len(), 1, "{:?}: {sql}", snapshot.server.engine);
-        let fix = findings[0].fix.as_ref().unwrap().sql.as_deref().unwrap();
+        let fix = crate::test_support::granted_fix(snapshot, findings[0].fix.as_ref().unwrap()).unwrap();
         assert!(fix.starts_with(replacement_or_prefix), "{fix}");
         let (output, edits) = {
             let snapshot: &crate::SnapshotDraft = snapshot;

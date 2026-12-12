@@ -46,7 +46,7 @@ mod tests {
         f.caveats = vec!["A repeated complete message.".into(), "Another caveat.".into()];
         if let Some(fix) = &mut f.fix {
             fix.summary = "A repeated complete message.".into();
-            fix.sql = Some(format!("SELECT * FROM {prefix}"));
+            fix.sql = Some(culprit_model::SuggestedSql::user_statement(format!("SELECT * FROM {prefix}")));
         }
         let before = policy_fields(&f);
         let mut findings = vec![f];

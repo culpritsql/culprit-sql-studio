@@ -96,7 +96,7 @@ fn capability_actions_are_facts_and_their_sentences_stay_intact() {
     snapshot.server.missing = vec![MissingCapability::sql(
         Capability::IntervalHistory,
         "La collecte n’est pas disponible.",
-        "ALTER DATABASE CURRENT SET QUERY_STORE = ON;",
+        culprit_model::AdviceSql::from_fragment(culprit_mssql_portable::advice_fragments::ENABLE_CURRENT_QUERY_STORE),
     )];
     snapshot.server.missing[0].fix = Some("Instructions mention CREATE TABLE example; without authorizing it.".into());
     let report = {
@@ -118,7 +118,14 @@ fn capability_actions_are_facts_and_their_sentences_stay_intact() {
         .unwrap()
     };
     let tile = dashboard.tile(TileKey::Statistics).unwrap();
-    assert_eq!(tile.fix_sql.as_deref(), Some("ALTER DATABASE CURRENT SET QUERY_STORE = ON;"));
+    assert_eq!(
+        crate::test_support::granted_suggested(
+            crate::test_support::engine(&culprit_portable_roster::builtin_roster(), &snapshot.server.engine).spec(),
+            tile.fix_sql.as_ref()
+        )
+        .as_deref(),
+        Some("ALTER DATABASE CURRENT SET QUERY_STORE = ON (OPERATION_MODE = READ_WRITE);")
+    );
     assert!(tile.takeaway.ends_with("La collecte n’est pas disponible."));
     assert_eq!(report.summary.no_workload_capability, Some(Capability::IntervalHistory));
     snapshot.server.missing[0].action = None;
