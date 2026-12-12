@@ -255,7 +255,7 @@ fn catalog_expressions_and_tuning_bodies_are_references_with_their_native_metada
     assert_eq!(details["max_length"], 80);
     // A long hint body made of individually admissible names, so its retained payload still exceeds the preview.
     let columns = format!("{}, ", "x".repeat(98)).repeat(1_999);
-    let hint_sql = format!("{columns}{}", "y".repeat(100));
+    let hint_sql = format!("SELECT {columns}{}", "y".repeat(93));
     assert_eq!(hint_sql.len(), 200_000);
     let hint = NativeQueryHint {
         hint_id: "1".into(),

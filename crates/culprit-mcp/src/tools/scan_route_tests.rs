@@ -285,10 +285,12 @@ async fn scan_and_verify_publish_setup_errors_after_linking_their_log() {
         fixture.seed_baseline();
         let before = fixture.server.ws.report_history(ALIAS).unwrap().len();
         let stored = culprit_workspace::store::Store::new(fixture.server.ws.paths()).get(ALIAS).unwrap();
-        let journal =
-            SourceAdmission::acquire(fixture.dir.join("source-admission"), SourceAdmissionScope::saved(&stored.id))
-                .await
-                .unwrap();
+        let journal = SourceAdmission::acquire(
+            fixture.server.ws.paths().data.join("source-admission"),
+            SourceAdmissionScope::saved(&stored.id),
+        )
+        .await
+        .unwrap();
         journal
             .started(
                 observation_identity().unwrap().observation_id,

@@ -3834,27 +3834,31 @@ fn statistics_maintenance_is_not_told_to_batch_application_updates() {
 
 #[test]
 fn heavy_counter_advice_preserves_compound_updates_on_all_engines_and_windows() {
-    for (engine, sql) in [
+    for (engine, fixture, sql) in [
         (
             culprit_core::engine_ids::MSSQL,
+            "mssql-demo.json",
             "UPDATE shop.counters SET n = n + 1, updated_at = SYSUTCDATETIME() OUTPUT INSERTED.n WHERE id = @id",
         ),
         (
             culprit_core::engine_ids::POSTGRES,
+            "postgres-demo.json",
             "UPDATE shop.counters SET n = n + 1, updated_at = now() WHERE id = $1 RETURNING n",
         ),
         (
             culprit_core::engine_ids::MYSQL,
+            "mysql-demo.json",
             "UPDATE shop.counters SET n = LAST_INSERT_ID(n + 1), updated_at = NOW() WHERE id = ?",
         ),
         (
             culprit_core::engine_ids::SQLITE,
+            "sqlite-demo.json",
             "UPDATE counters SET n = n + 1, updated_at = CURRENT_TIMESTAMP WHERE id = ? RETURNING n",
         ),
     ] {
         for hours in [1.0, 24.0, 168.0, 720.0] {
-            let mut s = snapshot("mssql-demo.json");
-            s.server.engine = engine.clone();
+            let mut s = snapshot(fixture);
+            assert_eq!(s.server.engine, engine);
             let w = s.workload.as_mut().unwrap();
             let mut q = w.queries[0].clone();
             q.text = sql.into();

@@ -154,7 +154,8 @@ proptest! {
         let text = mutate(&corpus, sample, &edits);
         if let Ok(plan) = crate::fixture_admission::parse_plan_fixture(&text) {
             let json = serde_json::to_string(&plan).expect("a parsed plan serializes");
-            let back: culprit_core::Plan = serde_json::from_str(&json).expect("a saved plan reads back");
+            let back = culprit_core::Plan::decode_wire(json.as_bytes(), crate::fixture_admission::fixture_roster(), Some(plan.engine_id()))
+                .expect("a saved plan reads back under its admitted engine");
             prop_assert_eq!(back.nodes().len(), plan.nodes().len());
         }
     }

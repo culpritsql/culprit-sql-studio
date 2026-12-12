@@ -20,17 +20,23 @@ mod workspace_write_tests {
     #[tokio::test(flavor = "current_thread")]
     async fn a_contended_store_write_leaves_the_command_runtime_responsive() {
         let dir = std::env::temp_dir().join(format!("culprit-app-write-lock-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let held = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(dir.join("queries.toml.lock"))
-            .unwrap();
+        let ws = Arc::new(
+            Workspace::create_in(
+                &dir,
+                Arc::new(culprit_portable_roster::builtin_roster()),
+                Arc::new(culprit_workspace::secrets::Memory::default()),
+            )
+            .unwrap(),
+        );
+        // Let the store create the private lock. Contend on that same file while updating the query.
+        ws.save_query(culprit_workspace::saved::SaveQuery {
+            name: "health".into(),
+            sql: "SELECT 0".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        let held = std::fs::OpenOptions::new().read(true).write(true).open(dir.join("queries.toml.lock")).unwrap();
         held.lock().unwrap();
-        let ws = Arc::new(Workspace::open_in(&dir, std::sync::Arc::new(culprit_portable_roster::builtin_roster())));
         let (started, waiting) = tokio::sync::oneshot::channel();
         let write = tokio::spawn(blocking_workspace(ws.clone(), LanguageContext::english(), move |ws| {
             let _ = started.send(());
@@ -46,7 +52,9 @@ mod workspace_write_tests {
         let saved = tokio::time::timeout(Duration::from_secs(2), write).await.unwrap().unwrap().unwrap();
         assert!(runtime_progressed_while_waiting);
         assert_eq!(saved.name, "health");
-        assert_eq!(ws.saved_queries().unwrap().len(), 1);
+        let queries = ws.saved_queries().unwrap();
+        assert_eq!(queries.len(), 1);
+        assert_eq!(queries[0].sql, "SELECT 1");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -519,10 +519,21 @@ fn fixtures_reports_are_typed_wire_and_demo_sidecars_match_presentation() {
         let sidecar_text = std::fs::read_to_string(&sidecar_path).unwrap();
         let sidecar_value: serde_json::Value = serde_json::from_str(&sidecar_text).unwrap();
         let roster = culprit_portable_roster::builtin_roster();
-        let report = culprit_model::with_roster_advice_fragments(&roster, None, || {
+        let mut report = culprit_model::with_roster_advice_fragments(&roster, None, || {
             serde_json::from_str::<culprit_core::Report>(&wire_text)
         })
         .unwrap();
+        // Deserialization discards saved plan views. Rebuild them from the admitted
+        // evidence for ordinary reports, as the desktop analysis does before projection.
+        if rel.parent().is_some_and(|p| p.as_os_str().is_empty()) {
+            let engine = roster.require(&report.snapshot.server.engine).unwrap();
+            culprit_core::analysis::annotate_plans_in(
+                &mut report.snapshot,
+                culprit_core::EngineAccess::admitted(engine),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap();
+        }
         let admitted = ResolvedReport::resolve(&report, &roster).unwrap();
         let expected = culprit_model::present_json_for_engine(
             &report,
@@ -2973,6 +2984,9 @@ fn real_engines_relation_advice_follows_one_chain_rule_with_collapsed_database_p
         // 4. snapshot_table_ddls_for (generated CREATE TABLE + FK REFERENCES + CREATE INDEX)
         if dialect.advice_syntax().and_then(|s| s.ddl).is_some() {
             let mut ddl_snap = snapshot(fixture_name);
+            // Reconstructing a distributed table requires its captured sharding facts.
+            let storage =
+                ddl_snap.tables.iter_mut().find(|table| table.name == "orders").and_then(|table| table.storage.take());
             ddl_snap.tables.clear();
             ddl_snap.columns.clear();
             ddl_snap.indexes.clear();
@@ -2981,6 +2995,7 @@ fn real_engines_relation_advice_follows_one_chain_rule_with_collapsed_database_p
             let table: culprit_core::TableStat = serde_json::from_value(serde_json::json!({
                 "schema": two_part_lead,
                 "name": "orders",
+                "storage": storage,
                 "has_primary_key": false
             }))
             .unwrap();
