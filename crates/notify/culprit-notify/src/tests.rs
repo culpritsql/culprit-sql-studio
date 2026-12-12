@@ -1214,3 +1214,70 @@ fn alert_prose_fields_are_withheld_when_engine_is_missing_or_unadmitted() {
     let loaded = store.load().unwrap();
     assert!(loaded.requires_replacement, "engine=null journal event with unwithheld prose must be rejected");
 }
+
+#[test]
+fn alert_publication_withholds_bare_private_text_and_rejects_it_on_journal_replay() {
+    const PRIVATE: &str = "QqPrivateAlert7cX2";
+    let at = "2026-11-25T12:00:00Z";
+    let mut incident = sample_incident("1", "active", at, at);
+    incident.connection_alias = PRIVATE.into();
+    incident.database_name = Some(PRIVATE.into());
+    incident.environment = Some(PRIVATE.into());
+    incident.title = PRIVATE.into();
+    incident.victim_summary = PRIVATE.into();
+    incident.developer_action = PRIVATE.into();
+    incident.verification = PRIVATE.into();
+    incident.culprit_query = Some(format!("SELECT id FROM orders WHERE token = '{PRIVATE}'"));
+    let mut availability = sample_availability(at);
+    availability.connection_alias = PRIVATE.into();
+    availability.context_issues = vec![PRIVATE.into()];
+    availability.state = PRIVATE.into();
+    let mut regression = sample_regression(at);
+    regression.proximity_marks = vec![PRIVATE.into()];
+    let batch = AlertBatchInput {
+        evaluated_at: at.into(),
+        incidents: vec![incident],
+        availability: vec![availability],
+        regressions: vec![regression],
+        ..Default::default()
+    };
+    let evaluator = AlertEvaluator::new(AlertEvaluationPolicy {
+        archive_viewer_origin: Some("https://archive.example.org".into()),
+        ..Default::default()
+    })
+    .unwrap();
+    let events = evaluator.evaluate(&batch, &mut DeduplicationState::default()).unwrap();
+    assert_eq!(events.len(), 3);
+    for event in &events {
+        let wire = serde_json::to_string(event).unwrap();
+        assert!(!wire.contains(PRIVATE), "{wire}");
+        assert!(!event.headline.is_empty() && !event.summary.is_empty());
+        assert_eq!(event.deep_link.as_deref(), Some("https://archive.example.org"));
+    }
+    assert!(events[0].culprit_query.as_deref().unwrap().contains("orders"));
+
+    let state = stage_routed_batch(batch);
+    assert_eq!(state.pending_deliveries.len(), 2);
+    let dir = tempfile::tempdir().unwrap();
+    let store = DurableFileDeduplicationStore::open(dir.path()).unwrap();
+    store.save(&state).unwrap();
+    assert_eq!(store.load().unwrap().state, state);
+    let path = dir.path().join("notify-dedup.json");
+    let stored: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let pending = &stored["state"]["pending_deliveries"];
+    assert!(!pending.to_string().contains(PRIVATE));
+    for (field, text) in [
+        ("headline", PRIVATE.into()),
+        ("summary", PRIVATE.into()),
+        ("developer_action", PRIVATE.into()),
+        ("resource_alias", PRIVATE.into()),
+        ("culprit_query", format!("SELECT '{PRIVATE}'")),
+        ("deep_link", format!("https://archive.example.org/?resource={PRIVATE}")),
+    ] {
+        let mut edited = stored.clone();
+        edited["state"]["pending_deliveries"][0]["event"][field] = text.into();
+        std::fs::write(&path, serde_json::to_vec(&edited).unwrap()).unwrap();
+        let loaded = store.load().unwrap();
+        assert!(loaded.requires_replacement && loaded.state.pending_deliveries.is_empty(), "{field}");
+    }
+}
