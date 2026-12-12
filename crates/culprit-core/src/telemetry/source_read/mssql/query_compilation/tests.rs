@@ -31,8 +31,7 @@ struct Originals {
 }
 impl Originals {
     fn answer(&self) -> Result<QueryCompilationAnswer> {
-        QueryCompilationAnswer::from_originals(
-            &self.focus,
+        self.focus.query_compilation_answer(
             &self.original_source,
             &self.original,
             &self.source,
@@ -357,6 +356,9 @@ fn foreign_or_changed_native_read_owner_and_backward_bounds_cannot_answer_origin
 }
 #[test]
 fn answer_requires_original_receipts_and_cannot_drop_competing_evidence_or_relabel_counters() {
+    let mut values = originals();
+    values.rows[0].1.batch_id = digest(b"other-batch");
+    assert!(values.answer().is_err());
     let mut values = originals();
     values.rows[0].0.payload_sha256 = digest(b"other-content");
     assert!(values.answer().is_err());

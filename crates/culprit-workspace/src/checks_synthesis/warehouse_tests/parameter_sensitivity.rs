@@ -653,15 +653,15 @@ async fn recycled_incarnations_vanished_plans_and_compilation_followups_preserve
             .filter(|(_, r)| focus.retains_result_record(&r.row().record))
             .map(|(r, row)| (r, row.row()))
             .collect::<Vec<_>>();
-        let answer = QueryCompilationAnswer::from_originals(
-            &focus,
-            full_history.source(),
-            full_history.records()[runtime_pos].row(),
-            comp_cap.source(),
-            &comp_cap.verified_original().unwrap().original().clone(),
-            &selected,
-        )
-        .unwrap();
+        let answer = focus
+            .query_compilation_answer(
+                full_history.source(),
+                full_history.records()[runtime_pos].row(),
+                comp_cap.source(),
+                &comp_cap.verified_original().unwrap().original().clone(),
+                &selected,
+            )
+            .unwrap();
         let answered = episode
             .enroll_source_read(focus.clone())
             .unwrap()

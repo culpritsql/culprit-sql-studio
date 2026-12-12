@@ -167,7 +167,7 @@ ProviderAcquisitionReport.ts ProviderAcquisitionSummary.ts ProviderFactoryOutcom
 ProviderIncident.ts ProviderIncidentSource.ts ProviderReadCoverage.ts ProviderReadDisposition.ts
 ProviderReadFailure.ts ProviderReadGap.ts ProviderReadKind.ts ProviderReaderDisposition.ts
 ProviderReaderSummary.ts ProviderSetupAccounting.ts
-QueryCompilationAnswer.ts QueryCompilationGap.ts QueryCompilationSelection.ts QueryCosts.ts QueryDefinition.ts
+QueryCosts.ts QueryDefinition.ts
 QueryHint.ts QueryHistoryDescription.ts QueryHistoryFragment.ts QueryHistoryPopulationBinding.ts
 QueryHistoryPopulationBindingEntry.ts QueryProgress.ts QueryRef.ts QueryRuntimeFragmentEntry.ts
 QueryRuntimeFragmentMetric.ts QueryRuntimeFragmentReport.ts QueryStat.ts

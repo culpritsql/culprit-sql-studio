@@ -125,15 +125,15 @@ fn answer(
         })
         .collect::<Vec<_>>();
     let CollectionSelection::SourceRead { focus, .. } = &original.request.selection else { panic!() };
-    QueryCompilationAnswer::from_originals(
-        focus,
-        &original.source,
-        &original.row,
-        source,
-        &capture,
-        &references.iter().zip(&exports).collect::<Vec<_>>(),
-    )
-    .unwrap()
+    focus
+        .query_compilation_answer(
+            &original.source,
+            &original.row,
+            source,
+            &capture,
+            &references.iter().zip(&exports).collect::<Vec<_>>(),
+        )
+        .unwrap()
 }
 fn assert_selected_call(trace: &ReadTrace, id: &str, limit: usize) {
     let calls = trace.calls();

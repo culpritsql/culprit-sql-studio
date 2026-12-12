@@ -31,6 +31,7 @@ use crate::resources::managed_instance::report::{
 use crate::resources::managed_instance::{
     MssqlManagedInstanceResourceHistory, MssqlManagedInstanceResourceLayout, MssqlManagedInstanceResourceSample,
 };
+use crate::source_read::query_compilation::{QueryCompilationAnswer, QueryCompilationGap, QueryCompilationSelection};
 use crate::source_read::temporary::{
     TemporaryResourceAnswer, TemporaryResourceContribution, TemporaryResourceMechanism,
 };
@@ -368,6 +369,9 @@ fn export_engine_declarations() {
     MssqlDataset::export(&config).unwrap();
     crate::focused_recipe::MssqlFocusedRecipeKind::export(&config).unwrap();
     MssqlQuestion::export(&config).unwrap();
+    QueryCompilationAnswer::export(&config).unwrap();
+    QueryCompilationGap::export(&config).unwrap();
+    QueryCompilationSelection::export(&config).unwrap();
     TemporaryResourceAnswer::export(&config).unwrap();
     TemporaryResourceContribution::export(&config).unwrap();
     TemporaryResourceMechanism::export(&config).unwrap();
