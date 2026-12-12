@@ -46,6 +46,23 @@ fn safe_rows(batch: ParsedLogBatch) -> DecodedLog {
     }
 }
 
+pub(super) fn project(
+    evidence: &mut culprit_core::facts::EngineFact,
+    disclosure: culprit_model::AdviceDisclosure,
+) -> culprit_core::Result<()> {
+    use culprit_core::facts::{EngineFact, PostgresFact};
+    let EngineFact::Postgres(PostgresFact::LogFailures(input)) = evidence else {
+        return Err(super::invalid_capture());
+    };
+    if input.resource.is_some() {
+        return Err(super::invalid_capture());
+    }
+    if !disclosure.allows_original() {
+        input.redact_for_sharing();
+    }
+    Ok(())
+}
+
 pub(super) fn into_fact(
     observations: Vec<culprit_core::telemetry::PostgresLogFailureObservation>,
     source: String,

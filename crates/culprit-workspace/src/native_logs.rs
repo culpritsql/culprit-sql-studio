@@ -15,6 +15,10 @@ use std::{io::Read, path::Path};
 
 pub const LOG_IMPORT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
+fn invalid_capture() -> Error {
+    Error::invalid(t!("native_logs.invalid_capture"))
+}
+
 /// The selected importer determines the native evidence owner. A nested graph cannot choose another dialect.
 /// Project the evidence and its advice together at the display boundary. Local reads keep their original
 /// observations. Unowned log evidence uses the same engine projection as shared snapshot observations.
@@ -23,28 +27,17 @@ pub fn prepare_presentation(
     roster: &culprit_core::Roster,
     disclosure: culprit_model::AdviceDisclosure,
 ) -> Result<(NativeLogAnalysis, culprit_model::AdvicePresentation)> {
-    let invalid = || Error::invalid(t!("native_logs.invalid_capture"));
-    let input = formats::INPUTS.iter().find(|entry| entry.format == analysis.input.format).ok_or_else(invalid)?;
+    let input =
+        formats::INPUTS.iter().find(|entry| entry.format == analysis.input.format).ok_or_else(invalid_capture)?;
     let owner = roster.require(input.engine)?;
     if &analysis.evidence.engine() != input.engine
         || analysis.native_events.as_ref().is_some_and(|events| {
             events.deadlocks.iter().any(|entry| entry.graph.advice_engine().is_some_and(|id| id != input.engine))
         })
     {
-        return Err(invalid());
+        return Err(invalid_capture());
     }
-    if !disclosure.allows_original() {
-        use culprit_core::facts::{EngineFact, MssqlFact, PostgresFact};
-        match &mut analysis.evidence {
-            EngineFact::Mssql(MssqlFact::ExtendedEvents(events)) if events.resource.is_none() => {
-                events.redact_for_sharing();
-            }
-            EngineFact::Postgres(PostgresFact::LogFailures(log)) if log.resource.is_none() => {
-                log.redact_for_sharing();
-            }
-            _ => return Err(invalid()),
-        }
-    }
+    (input.project)(&mut analysis.evidence, disclosure)?;
     Ok((analysis, culprit_model::AdvicePresentation::for_owner(disclosure, owner)))
 }
 
@@ -168,7 +161,7 @@ fn analyze(
     };
     let evidence = decoded.observations.into_fact(source_name.into(), started, utc_now());
     if !evidence.is_valid_native_failures_read() {
-        return Err(Error::invalid(t!("native_logs.invalid_capture")));
+        return Err(invalid_capture());
     }
     let report = culprit_core::analysis::native_failures::explain(&evidence, Some(&source))?;
     Ok(NativeLogAnalysis {

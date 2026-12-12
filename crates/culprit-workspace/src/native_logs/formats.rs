@@ -8,18 +8,22 @@ pub struct InputFormat {
     /// The engine this importer is registered for.
     pub engine: &'static culprit_core::EngineId,
     event_extension: Option<&'static str>,
+    pub(super) project:
+        fn(&mut culprit_core::facts::EngineFact, culprit_model::AdviceDisclosure) -> culprit_core::Result<()>,
 }
 
 pub const EVENT_XML: InputFormat = InputFormat {
     name: "mssql-xe-xml",
     format: NativeLogFormat::MssqlExtendedEventsXml,
     engine: &culprit_core::engine_ids::MSSQL,
+    project: super::mssql::project,
     event_extension: Some("xml"),
 };
 pub const EVENT_XEL: InputFormat = InputFormat {
     name: "mssql-xe-xel",
     format: NativeLogFormat::MssqlExtendedEventsXel,
     engine: &culprit_core::engine_ids::MSSQL,
+    project: super::mssql::project,
     event_extension: Some("xel"),
 };
 
@@ -28,18 +32,21 @@ pub const INPUTS: &[InputFormat] = &[
         name: "json",
         format: NativeLogFormat::PostgresJson,
         engine: &culprit_core::engine_ids::POSTGRES,
+        project: super::postgres::project,
         event_extension: None,
     },
     InputFormat {
         name: "csv13",
         format: NativeLogFormat::PostgresCsv13,
         engine: &culprit_core::engine_ids::POSTGRES,
+        project: super::postgres::project,
         event_extension: None,
     },
     InputFormat {
         name: "csv",
         format: NativeLogFormat::PostgresCsv,
         engine: &culprit_core::engine_ids::POSTGRES,
+        project: super::postgres::project,
         event_extension: None,
     },
     EVENT_XEL,
