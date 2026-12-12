@@ -533,12 +533,12 @@ async fn cli_and_mcp_publish_the_same_saved_sections_from_the_original() {
     // Keep an independent reference to the original grant before dropping the saved
     // job projection. Both front doors must recover it from the recorded facts.
     let mut original = json!({});
-    culprit_workspace::presentation::sections::ReportSections::prepared(&report.operational)
+    culprit_workspace::presentation::sections::ReportSections::prepared(&report.sections)
         .write_json(&mut original, None);
     // A replayed observation owns its clock even when the enclosing scan started earlier.
     original["job_section"]["header"]["provenance"]["taken_at"] =
         json!(source.observation.snapshot().unwrap().observed_until);
-    report.job_section = None;
+    report.set_jobs(None);
     reports::save_for_connection(&ws, name, &report).unwrap();
 
     let cli = execute(&h, &["--format", "json", "waits", name], None);

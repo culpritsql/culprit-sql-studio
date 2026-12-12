@@ -20,7 +20,7 @@ async fn selected_native_node_original_survives_real_cli_save_offline_replay_and
     let report = observed_scan(&workspace, &parsed).await.unwrap();
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     let original = &culprit_core::facts::mssql::numa_nodes(&report.snapshot)[0];
-    let view = &report.numa_nodes.as_ref().unwrap()[0];
+    let view = &report.sections.numa_nodes().unwrap()[0];
     let nodes = view.numa_nodes.as_ref().unwrap();
     assert_eq!(nodes.populations.len(), 2);
     assert_eq!(nodes.populations[1].source_state, culprit_core::SourceState::Partial);
@@ -44,18 +44,21 @@ async fn selected_native_node_original_survives_real_cli_save_offline_replay_and
     .unwrap();
     let saved = offline.analyze_file(&path).unwrap();
     assert_eq!(&culprit_core::facts::mssql::numa_nodes(&saved.snapshot)[0], original);
-    assert_eq!(serde_json::to_value(&saved.numa_nodes).unwrap(), serde_json::to_value(&report.numa_nodes).unwrap());
+    assert_eq!(
+        serde_json::to_value(saved.sections.numa_nodes()).unwrap(),
+        serde_json::to_value(report.sections.numa_nodes()).unwrap()
+    );
     let roster = culprit_portable_roster::builtin_roster();
     let snapshot = culprit_workspace::resolve_snapshot(&report.snapshot, &roster).unwrap();
     let shared = culprit_core::redact::redact_snapshot_in(&snapshot).unwrap();
     let shared = culprit_core::analysis::analyze_admitted(shared, &[], &roster, snapshot.engine()).unwrap();
-    let withdrawn = shared.numa_nodes.as_ref().unwrap()[0].numa_nodes.as_ref().unwrap();
+    let withdrawn = shared.sections.numa_nodes().unwrap()[0].numa_nodes.as_ref().unwrap();
     assert!(withdrawn.context.is_none() && withdrawn.populations.is_empty());
     assert!(!withdrawn.read_complete);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     let mut compact = serde_json::json!({});
     let policy = culprit_model::disclosure::SqlDisclosure::redacted(snapshot.engine());
-    culprit_workspace::presentation::waits::wire::write_prepared(&mut compact, &report.operational, policy);
+    culprit_workspace::presentation::waits::wire::write_prepared(&mut compact, &report.sections, policy);
     assert_eq!(compact["numa_nodes"][0]["numa_nodes"]["populations"].as_array().unwrap().len(), 2);
     let text = culprit_workspace::presentation::native::instance_resources(view);
     assert!(text.contains(&nodes.populations[0].title) && text.contains(&nodes.populations[1].title));

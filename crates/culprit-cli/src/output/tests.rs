@@ -60,14 +60,14 @@ fn shared_prepared_json_distinguishes_an_empty_native_population_from_no_section
     let roster = culprit_portable_roster::builtin_roster();
     let engine = roster.require(&report.snapshot.server.engine).unwrap();
     let policy = culprit_model::disclosure::SqlDisclosure::redacted(engine);
-    report.operational = Default::default();
+    report.sections = Default::default();
     let mut missing = json!({});
-    culprit_workspace::presentation::waits::wire::write_prepared(&mut missing, &report.operational, policy);
+    culprit_workspace::presentation::waits::wire::write_prepared(&mut missing, &report.sections, policy);
     assert!(missing.get("galera").is_none());
 
-    report.galera = Some(Vec::new());
+    report.set_galera(Some(Vec::new()));
     let mut measured = json!({});
-    culprit_workspace::presentation::waits::wire::write_prepared(&mut measured, &report.operational, policy);
+    culprit_workspace::presentation::waits::wire::write_prepared(&mut measured, &report.sections, policy);
     assert_eq!(measured["galera"], json!([]));
 }
 
@@ -118,9 +118,12 @@ fn compact_saved_scan_json_preserves_both_counter_populations_without_private_or
         culprit_core::PerformanceCounterPopulation::SelectedDatabase,
         &culprit_core::message!("view.performance_counters.sharing_withheld"),
     );
-    report.performance_counters = vec![shared, selected];
+    report.set_performance_counters(vec![shared, selected]);
     let value = serde_json::to_value(report_json(&report, Some(Path::new("saved-report.json")))).unwrap();
-    assert_eq!(value["performance_counters"], serde_json::to_value(&report.performance_counters).unwrap());
+    assert_eq!(
+        value["performance_counters"],
+        serde_json::to_value(report.sections.performance_counters().unwrap()).unwrap()
+    );
     assert_eq!(value["performance_counters"][0]["population"], "shared-server");
     assert_eq!(value["performance_counters"][1]["population"], "selected-database");
     assert_eq!(value["performance_counters"][1]["source_state"], "unavailable");
@@ -143,9 +146,11 @@ fn public_section_headers_withhold_the_original_database_address_and_preserve_th
     let output = serde_json::to_value(report_json(&published, None)).unwrap();
     let golden: Value = serde_json::from_str(include_str!("../../tests/said/sections.json")).unwrap();
     assert_eq!(json!({ "sections": output["sections"], "job_section": output["job_section"] }), golden);
-    let original = serde_json::to_value(&scan).unwrap();
-    for path in ["/sections/0", "/job_section"] {
-        let orig_database = original.pointer(&format!("{path}/header/provenance/database")).unwrap();
+    for (path, header) in [
+        ("/sections/0", &scan.sections.generic().next().unwrap().header),
+        ("/job_section", &scan.sections.jobs().unwrap().header),
+    ] {
+        let orig_database = serde_json::to_value(&header.provenance.database).unwrap();
         assert_eq!(orig_database["location"]["host"], "agent.example");
         assert!(output.pointer(&format!("{path}/header/provenance/database")).unwrap().is_null());
     }
@@ -170,7 +175,7 @@ fn compact_scan_history_stays_visible_without_an_event_finding_or_private_origin
         };
         assert!(history.header.provenance.database.is_some());
         let original = serde_json::to_value(&history).unwrap();
-        scan.sections = Some(vec![history.clone()]);
+        scan.set_generic(vec![history.clone()]);
         let roster = culprit_portable_roster::builtin_roster();
         let admitted = culprit_workspace::resolve_report(&scan, &roster).unwrap();
         let published = disclosure::report(&admitted).unwrap();
@@ -198,7 +203,7 @@ fn compact_scan_history_stays_visible_without_an_event_finding_or_private_origin
         ] {
             assert!(!shown.to_string().contains(private));
         }
-        assert_eq!(serde_json::to_value(&scan.sections.as_ref().unwrap()[0]).unwrap(), original);
+        assert_eq!(serde_json::to_value(scan.sections.generic().next().unwrap()).unwrap(), original);
     }
 }
 
@@ -210,7 +215,7 @@ fn markdown_scan_preserves_historical_counts_and_limits_as_bounded_text_without_
         scan.findings.clear();
         let history = suspect_history(case);
         let expected = Section::Generic(&history).text();
-        scan.sections = Some(vec![history.clone()]);
+        scan.set_generic(vec![history.clone()]);
         let output = markdown_report(&scan);
         assert!(output.contains(&expected));
         assert!(output.contains(&history.header.title.to_string()));
@@ -225,14 +230,14 @@ fn markdown_scan_preserves_historical_counts_and_limits_as_bounded_text_without_
     history.body.values.iter_mut().find(|value| value.key == "database").unwrap().cell =
         culprit_core::SectionCell::Text { text: "shop\n```\n<img src=x> [link](javascript:test)\u{1b}[31m".into() };
     let original = serde_json::to_value(&history).unwrap();
-    scan.sections = Some(vec![history]);
+    scan.set_generic(vec![history]);
     let output = markdown_report(&scan);
     let opening = output.lines().find(|line| line.starts_with("````") && line.ends_with("text")).unwrap();
     let fence = opening.strip_suffix("text").unwrap();
     assert_eq!(output.lines().last(), Some(fence));
     assert!(output.contains("<img src=x>"), "native labels are literal content inside the enclosing text fence");
     assert!(!output.contains('\u{1b}'));
-    assert_eq!(serde_json::to_value(&scan.sections.as_ref().unwrap()[0]).unwrap(), original);
+    assert_eq!(serde_json::to_value(scan.sections.generic().next().unwrap()).unwrap(), original);
 }
 
 #[test]
@@ -398,7 +403,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
     let mut r = report();
     // Tier 1: raw SQL & ActivityClient PII in task_space, page_waits, completed_spills,
     // query_compilation, page_server_reads.
-    r.task_space = Some(TaskSpaceReport {
+    r.set_task_space(Some(TaskSpaceReport {
         source_state: Some(SourceState::Collected),
         source_reason: None,
         title: "Task space".into(),
@@ -431,8 +436,8 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
             investigation: "Task investigate".into(),
             verify: "Task verify".into(),
         }],
-    });
-    r.page_waits = Some(PageWaitReport {
+    }));
+    r.set_page_waits(Some(PageWaitReport {
         source_state: Some(SourceState::Collected),
         source_reason: None,
         title: "Page waits".into(),
@@ -492,8 +497,8 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
             investigation: "Page wait investigate".into(),
             verify: "Page wait verify".into(),
         }],
-    });
-    r.completed_spills = Some(Box::new(
+    }));
+    r.set_completed_spills(Some(Box::new(
         serde_json::from_value(json!({
             "context": native_context("canary-spill-host.invalid", "canary-spill-db"),
             "sources": [],
@@ -538,8 +543,8 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
             }]
         }))
         .unwrap(),
-    ));
-    r.query_compilation = Some(
+    )));
+    r.set_query_compilation(Some(
         serde_json::from_value(json!({
             "source_state": "collected",
             "source_reason": null,
@@ -570,8 +575,8 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
             "comparison": null
         }))
         .unwrap(),
-    );
-    r.page_server_reads = Some(Box::new(
+    ));
+    r.set_page_server_reads(Some(Box::new(
         serde_json::from_value(json!({
             "source": "query_store",
             "availability": "available",
@@ -618,10 +623,10 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
             }]
         }))
         .unwrap(),
-    ));
+    )));
 
-    // Tier 2: host, server, database, pool, object, session identities across OperationalReports.
-    r.pool_settings = Some(Box::new(PoolSettingsReport {
+    // Tier 2: host, server, database, pool, object, session identities across report sections.
+    r.set_pool_settings(Some(Box::new(PoolSettingsReport {
         target: Some(CollectionTarget::Database(DatabaseIdentity::server(
             engine_ids::MSSQL,
             "canary-pool-db",
@@ -648,8 +653,8 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
         limitations: vec![],
         investigation: "Pool investigate".into(),
         verify: "Pool verify".into(),
-    }));
-    r.tempdb_metadata_memory = Some(Box::new(TempdbMetadataMemoryReport {
+    })));
+    r.set_tempdb_metadata_memory(Some(Box::new(TempdbMetadataMemoryReport {
         context: ObservationReadContext::Native {
             context: Box::new(native_context("canary-tempdb-host.invalid", "canary-tempdb-db")),
         },
@@ -665,8 +670,8 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
         summary: "Tempdb summary".into(),
         limitations: vec![],
         entries: vec![],
-    }));
-    r.storage = Some(Box::new(StorageReport {
+    })));
+    r.set_storage(Some(Box::new(StorageReport {
         target: CollectionTarget::Database(DatabaseIdentity::server(
             engine_ids::MSSQL,
             "canary-storage-db",
@@ -690,8 +695,8 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
         summary: "Storage summary".into(),
         limitations: vec![],
         entries: vec![],
-    }));
-    r.table_memory = Some(
+    })));
+    r.set_table_memory(Some(
         serde_json::from_value(json!([{
             "original": {
                 "context": native_context("canary-tablemem-host.invalid", "canary-tablemem-db"),
@@ -721,8 +726,8 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
             "limitations": []
         }]))
         .unwrap(),
-    );
-    r.compiler_admission = Some(
+    ));
+    r.set_compiler_admission(Some(
         serde_json::from_value(json!({
             "source_state": "collected",
             "source_reason": null,
@@ -745,8 +750,8 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
             }]
         }))
         .unwrap(),
-    );
-    r.memory_clerks = Some(Box::new(MemoryClerkReport {
+    ));
+    r.set_memory_clerks(Some(Box::new(MemoryClerkReport {
         context: Some(ObservationReadContext::Native {
             context: Box::new(native_context("canary-clerk-host.invalid", "canary-clerk-db")),
         }),
@@ -770,8 +775,8 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
             explanation: "Clerk".into(),
             fields: vec![],
         }],
-    }));
-    r.wait_counters = Some(Box::new(WaitCounterReport {
+    })));
+    r.set_wait_counters(Some(Box::new(WaitCounterReport {
         context: Some(ObservationReadContext::Native {
             context: Box::new(native_context("canary-wait-host.invalid", "canary-wait-db")),
         }),
@@ -785,8 +790,8 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
         summary: "Wait counters summary".into(),
         limitations: vec![],
         entries: vec![],
-    }));
-    r.replication = Some(Box::new(ReplicationReport {
+    })));
+    r.set_replication(Some(Box::new(ReplicationReport {
         context: ObservationReadContext::Native {
             context: Box::new(native_context("canary-repl-host.invalid", "canary-repl-db")),
         },
@@ -801,8 +806,8 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
         summary: "Replication summary".into(),
         limitations: vec![],
         entries: vec![],
-    }));
-    r.statement_work = Some(Box::new(StatementWorkReport {
+    })));
+    r.set_statement_work(Some(Box::new(StatementWorkReport {
         source: "mssql.statement_work".into(),
         context: Some(Box::new(native_context("canary-stmtwork-host.invalid", "canary-stmtwork-db"))),
         source_state: Some(SourceState::Collected),
@@ -811,8 +816,8 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
         summary: "Statement work summary".into(),
         limitations: vec![],
         entries: vec![],
-    }));
-    r.maintenance_progress = Some(MaintenanceProgressReport {
+    })));
+    r.set_maintenance_progress(Some(MaintenanceProgressReport {
         source: "pg.maintenance".into(),
         context: native_context("canary-maint-host.invalid", "canary-maint-db"),
         source_state: SourceState::Collected,
@@ -840,7 +845,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
             investigation: "Check".into(),
             verify: "Verify".into(),
         }],
-    });
+    }));
     // Report-level provenance baseline database & raw evidence snapshot.
     r.provenance = Some(AnalysisProvenance {
         analyzer: ComponentVersion { component: "culprit".into(), version: Some("0.6.5".into()), revision: None },
@@ -877,11 +882,11 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
     let admitted = culprit_workspace::resolve_report(&r, &roster).unwrap();
     let published = disclosure::report(&admitted).unwrap();
     assert!(published.evidence.is_none());
-    assert!(published.jobs.is_none());
+    assert!(published.sections.job_history().is_none());
 
     let json_out = serde_json::to_string(&report_json(&published, None)).unwrap();
     let md_out = markdown_report(&published);
-    let text_out = culprit_workspace::presentation::native::scan_text(&published.operational, true).join("\n");
+    let text_out = culprit_workspace::presentation::native::scan_text(&published.sections, true).join("\n");
 
     let canaries = [
         "CANARY_TASK_SQL",
@@ -1047,7 +1052,7 @@ fn redacted_report_strips_provenance_baseline_stamps_identities_measurement_and_
     let raw_report_json = serde_json::to_string(&published).unwrap();
     let cli_json = serde_json::to_string(&report_json(&published, None)).unwrap();
     let cli_md = markdown_report(&published);
-    let cli_text = culprit_workspace::presentation::native::scan_text(&published.operational, true).join("\n");
+    let cli_text = culprit_workspace::presentation::native::scan_text(&published.sections, true).join("\n");
     let export_opts = ExportOptions { redact: true, ..ExportOptions::default() };
     let export_md = report_markdown_in(&admitted, &export_opts).unwrap();
     let export_html = report_html_in(&admitted, &export_opts).unwrap();
@@ -1160,7 +1165,7 @@ fn redacted_report_masks_generic_sections_finding_identities_facts_and_refinemen
     ];
 
     r.snapshot.id = "canary-non-timestamp-scan-id".into();
-    r.sections = Some(vec![GenericSection {
+    r.set_generic(vec![GenericSection {
         header: SectionHeader {
             id: "custom_section".into(),
             title: LocalizedText::raw("CANARY_UNCATALOGED_SECTION_TITLE"),
@@ -1225,7 +1230,7 @@ fn redacted_report_masks_generic_sections_finding_identities_facts_and_refinemen
     // Identity-free query finding ID stays unchanged.
     assert!(published.findings.iter().any(|f| f.id == query_finding_id.as_str()));
     // The scan and its provenance have the same redacted identity.
-    let sec = &published.sections.as_ref().unwrap()[0];
+    let sec = published.sections.generic().next().unwrap();
     assert_ne!(published.snapshot.id, r.snapshot.id);
     assert_eq!(sec.header.provenance.scan_id.as_deref(), Some(published.snapshot.id.as_str()));
     // Exact count survives in section body.
@@ -1393,7 +1398,7 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
     }];
 
     // Nested task_space canaries.
-    r.task_space = Some(TaskSpaceReport {
+    r.set_task_space(Some(TaskSpaceReport {
         source_state: Some(SourceState::Collected),
         source_reason: Some("CANARY_TS_SOURCE_REASON".into()),
         title: "CANARY_TS_TITLE".into(),
@@ -1430,10 +1435,10 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
             investigation: "CANARY_TS_ENTRY_INV".into(),
             verify: "CANARY_TS_ENTRY_VERIFY".into(),
         }],
-    });
+    }));
 
     // Nested page_waits canaries (task_address, resource.native, blocking contexts & owners).
-    r.page_waits = Some(PageWaitReport {
+    r.set_page_waits(Some(PageWaitReport {
         source_state: Some(SourceState::Collected),
         source_reason: Some("CANARY_PW_SOURCE_REASON".into()),
         title: "CANARY_PW_TITLE".into(),
@@ -1493,10 +1498,10 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
             investigation: "CANARY_PW_ENTRY_INV".into(),
             verify: "CANARY_PW_ENTRY_VERIFY".into(),
         }],
-    });
+    }));
 
     // Nested query_compilation canaries (source_reason, limitations, metrics, qualifiers, monitoring_template_id, unavailable_explanation, comparison).
-    r.query_compilation = Some(
+    r.set_query_compilation(Some(
         serde_json::from_value(json!({
             "source_state": "collected",
             "source_reason": "CANARY_QC_SOURCE_REASON",
@@ -1541,10 +1546,10 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
             }
         }))
         .unwrap(),
-    );
+    ));
 
     // Nested page_server_reads canaries (RuntimeFragment drop, native_plan, native_fragment, metrics, limitations, unavailable_explanation).
-    r.page_server_reads = Some(Box::new(
+    r.set_page_server_reads(Some(Box::new(
         serde_json::from_value(json!({
             "source": "canary-psr-source",
             "availability": "available",
@@ -1636,17 +1641,17 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
             ]
         }))
         .unwrap(),
-    ));
+    )));
 
     let roster = culprit_portable_roster::builtin_roster();
     let admitted = culprit_workspace::resolve_report(&r, &roster).unwrap();
     let published = disclosure::report(&admitted).unwrap();
-    assert_eq!(published.page_server_reads.as_ref().unwrap().entries.len(), 1);
+    assert_eq!(published.sections.page_server_reads().unwrap().entries.len(), 1);
 
     let raw_json = serde_json::to_string(&published).unwrap();
     let cli_json = serde_json::to_string(&report_json(&published, None)).unwrap();
     let cli_md = markdown_report(&published);
-    let cli_text = culprit_workspace::presentation::native::scan_text(&published.operational, true).join("\n");
+    let cli_text = culprit_workspace::presentation::native::scan_text(&published.sections, true).join("\n");
     let export_opts = ExportOptions { redact: true, ..ExportOptions::default() };
     let export_md = report_markdown_in(&admitted, &export_opts).unwrap();
     let export_html = report_html_in(&admitted, &export_opts).unwrap();

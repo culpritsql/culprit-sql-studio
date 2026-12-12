@@ -44,7 +44,7 @@ async fn both_cli_histories_retain_original_scope_sources_and_clocks_through_off
         let (originals, view) = if flag == "--cdc-capture" {
             (
                 culprit_core::facts::mssql::change_capture_originals(&report.snapshot, MssqlChangeCaptureFamily::Cdc),
-                serde_json::to_value(report.change_capture.cdc.as_ref().unwrap()).unwrap(),
+                serde_json::to_value(report.sections.cdc().unwrap()).unwrap(),
             )
         } else {
             (
@@ -52,7 +52,7 @@ async fn both_cli_histories_retain_original_scope_sources_and_clocks_through_off
                     &report.snapshot,
                     MssqlChangeCaptureFamily::ChangeFeed,
                 ),
-                serde_json::to_value(report.change_capture.change_feed.as_ref().unwrap()).unwrap(),
+                serde_json::to_value(report.sections.change_feed().unwrap()).unwrap(),
             )
         };
         let culprit_core::telemetry::RecordedOperationalRead::Captured { read } = &originals[0] else { panic!() };
@@ -78,9 +78,9 @@ async fn both_cli_histories_retain_original_scope_sources_and_clocks_through_off
         .unwrap();
         let saved = offline.analyze_file(&path).unwrap();
         let reopened = if flag == "--cdc-capture" {
-            serde_json::to_value(&saved.change_capture.cdc).unwrap()
+            serde_json::to_value(saved.sections.cdc()).unwrap()
         } else {
-            serde_json::to_value(&saved.change_capture.change_feed).unwrap()
+            serde_json::to_value(saved.sections.change_feed()).unwrap()
         };
         assert_eq!(reopened, view);
         assert_eq!(calls.load(Ordering::SeqCst), 1);
@@ -88,7 +88,7 @@ async fn both_cli_histories_retain_original_scope_sources_and_clocks_through_off
         let policy = culprit_model::disclosure::SqlDisclosure::redacted(
             culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
         );
-        culprit_workspace::presentation::waits::wire::write_prepared(&mut compact, &report.operational, policy);
+        culprit_workspace::presentation::waits::wire::write_prepared(&mut compact, &report.sections, policy);
         let key = if flag == "--cdc-capture" { "cdc" } else { "change_feed" };
         assert!(compact.get("cdc").is_none() && compact.get("change_feed").is_none());
         assert_eq!(
