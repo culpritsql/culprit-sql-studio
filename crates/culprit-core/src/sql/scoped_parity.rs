@@ -238,7 +238,11 @@ fn scoped_statement_inspection_matches_saved_entries() {
             );
         }
         for name in ["order", "Order Details", "a\"b", "a]b"] {
-            assert_eq!(format!("{:?}", grammar.quote_strict(name)), expected.next().unwrap(), "{engine:?}: {name}");
+            assert_eq!(
+                format!("{:?}", grammar.quote_strict(name).unwrap()),
+                expected.next().unwrap(),
+                "{engine:?}: {name}"
+            );
         }
     }
     assert!(expected.next().is_none());

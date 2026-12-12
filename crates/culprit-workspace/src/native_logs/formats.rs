@@ -5,18 +5,43 @@ use culprit_core::NativeLogFormat;
 pub struct InputFormat {
     pub name: &'static str,
     pub format: NativeLogFormat,
+    /// The engine this importer is registered for.
+    pub engine: &'static culprit_core::EngineId,
     event_extension: Option<&'static str>,
 }
 
-pub const EVENT_XML: InputFormat =
-    InputFormat { name: "mssql-xe-xml", format: NativeLogFormat::MssqlExtendedEventsXml, event_extension: Some("xml") };
-pub const EVENT_XEL: InputFormat =
-    InputFormat { name: "mssql-xe-xel", format: NativeLogFormat::MssqlExtendedEventsXel, event_extension: Some("xel") };
+pub const EVENT_XML: InputFormat = InputFormat {
+    name: "mssql-xe-xml",
+    format: NativeLogFormat::MssqlExtendedEventsXml,
+    engine: &culprit_core::engine_ids::MSSQL,
+    event_extension: Some("xml"),
+};
+pub const EVENT_XEL: InputFormat = InputFormat {
+    name: "mssql-xe-xel",
+    format: NativeLogFormat::MssqlExtendedEventsXel,
+    engine: &culprit_core::engine_ids::MSSQL,
+    event_extension: Some("xel"),
+};
 
 pub const INPUTS: &[InputFormat] = &[
-    InputFormat { name: "json", format: NativeLogFormat::PostgresJson, event_extension: None },
-    InputFormat { name: "csv13", format: NativeLogFormat::PostgresCsv13, event_extension: None },
-    InputFormat { name: "csv", format: NativeLogFormat::PostgresCsv, event_extension: None },
+    InputFormat {
+        name: "json",
+        format: NativeLogFormat::PostgresJson,
+        engine: &culprit_core::engine_ids::POSTGRES,
+        event_extension: None,
+    },
+    InputFormat {
+        name: "csv13",
+        format: NativeLogFormat::PostgresCsv13,
+        engine: &culprit_core::engine_ids::POSTGRES,
+        event_extension: None,
+    },
+    InputFormat {
+        name: "csv",
+        format: NativeLogFormat::PostgresCsv,
+        engine: &culprit_core::engine_ids::POSTGRES,
+        event_extension: None,
+    },
     EVENT_XEL,
     EVENT_XML,
 ];

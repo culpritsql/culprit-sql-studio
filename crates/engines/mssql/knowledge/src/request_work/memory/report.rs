@@ -618,7 +618,7 @@ mod tests {
     #[test]
     fn qualified_participants_enforces_mssql_generation_authority_against_unestablished_and_foreign_generations() {
         use culprit_model::{
-            ActivityKey, ActivityScopeBasis, NativeActivityIdentity,
+            ActivityKey, ActivityScopeBasis, MeasurementScope, NativeActivityIdentity,
             plan::{DefinitionPayload, PayloadUnavailable},
         };
         use culprit_protocol::activity::{ActivityBlockingStatus, ActivityCounters};
@@ -660,7 +660,7 @@ mod tests {
                 identity: NativeIdentity::new("1").qualified("requested_without_offset", "2020-01-01T10:00:00.003"),
                 observed_at: "2020-01-01T08:01:00Z".into(),
                 state: ExecutionGrantState::Granted,
-                scope: None,
+                scope: Some(MeasurementScope::Database),
                 resource: None,
                 request: Some(point),
                 request_association: RequestGrantAssociation::GenerationChecked,

@@ -43,10 +43,10 @@ fn insights(input: ContributionInput<'_>, _: Option<&OwnerFacts>, out: &mut Vec<
         return Err(Error::invalid(t!("engine.plans.source_engine_mismatch")));
     }
     let nodes = input.plan.nodes();
-    let drafts = partition_filtering(input.plan, &nodes)
+    let drafts = partition_filtering(input.plan, &nodes, input.policy.grammar())
         .into_iter()
         .chain(heap_fetches(&input, &nodes))
-        .chain(lossy_bitmap(input.plan, &nodes))
+        .chain(lossy_bitmap(input.plan, &nodes, input.policy.grammar()))
         .chain(workers_short(input.plan, &nodes))
         .chain(jit(input.plan));
     out.extend(drafts.map(|draft| draft.finish(input.plan, input.policy)));
@@ -63,15 +63,24 @@ fn relation_key(relation: &PlanRelationName) -> RelationKey<'_> {
     )
 }
 
-fn display_relation((catalog, schema, table): RelationKey<'_>) -> String {
-    [catalog, schema, Some(table)].into_iter().flatten().collect::<Vec<_>>().join(".")
+fn display_relation((catalog, schema, table): RelationKey<'_>, grammar: &culprit_model::GrammarProfile) -> String {
+    [catalog, schema, Some(table)]
+        .into_iter()
+        .flatten()
+        .map(|part| culprit_model::plan::format_plan_ident_for_grammar(part, grammar))
+        .collect::<Vec<_>>()
+        .join(".")
 }
 
 fn rows_out(node: &PlanNode) -> f64 {
     node.act_rows.unwrap_or_else(|| node.est_rows_total())
 }
 
-fn partition_filtering(plan: &PortablePlan, nodes: &[&PlanNode]) -> Vec<InsightDraft> {
+fn partition_filtering(
+    plan: &PortablePlan,
+    nodes: &[&PlanNode],
+    grammar: &culprit_model::GrammarProfile,
+) -> Vec<InsightDraft> {
     if plan.kind != PlanKind::Actual {
         return Vec::new();
     }
@@ -109,7 +118,7 @@ fn partition_filtering(plan: &PortablePlan, nodes: &[&PlanNode]) -> Vec<InsightD
                 "insight.partition_filtering.title",
                 n = count,
                 count = format::digits(count.to_string()),
-                table = display_relation(parent)
+                table = display_relation(parent, grammar)
             );
             draft.detail = t!(
                 "insight.partition_filtering.detail",
@@ -128,8 +137,11 @@ fn table_target(node: &PlanNode) -> Option<&PlanRelationName> {
     node.advice_relation(crate::PLAN_POLICY.plan).or(node.names.relation.as_ref())
 }
 
-fn table_label(node: &PlanNode) -> &str {
-    table_target(node).map_or(node.op.as_str(), |name| name.relation.as_str())
+fn table_label(node: &PlanNode, grammar: &culprit_model::GrammarProfile) -> String {
+    table_target(node).map_or_else(
+        || node.op.clone(),
+        |name| culprit_model::plan::format_plan_ident_for_grammar(name.relation.as_str(), grammar),
+    )
 }
 
 fn heap_fetches(input: &ContributionInput<'_>, nodes: &[&PlanNode]) -> Option<InsightDraft> {
@@ -145,21 +157,19 @@ fn heap_fetches(input: &ContributionInput<'_>, nodes: &[&PlanNode]) -> Option<In
         vec![node.id],
     );
     draft.cap = Severity::Medium;
-    let table = table_label(node);
-    draft.title = t!("insight.heap_fetches.title", table = table, n = fetches, times = format::count(fetches));
+    let table = table_label(node, input.policy.grammar());
+    draft.title = t!("insight.heap_fetches.title", table = &table, n = fetches, times = format::count(fetches));
     draft.detail = t!("insight.heap_fetches.detail");
-    draft.fix = t!("insight.heap_fetches.fix", table = table);
+    draft.fix = t!("insight.heap_fetches.fix", table = &table);
     draft.fix_sql = table_target(node).and_then(|target| {
         if target.catalog.is_some() {
             return None;
         }
         let schema = target.schema.as_ref()?;
         let dialect = input.policy.dialect();
-        Some(format!(
-            "VACUUM (ANALYZE) {}.{};",
-            dialect.quote(schema.as_str()),
-            dialect.quote(target.relation.as_str())
-        ))
+        let schema = dialect.quote(schema.as_str()).ok()?;
+        let relation = dialect.quote(target.relation.as_str()).ok()?;
+        Some(format!("VACUUM (ANALYZE) {schema}.{relation};"))
     });
     draft.verify = t!("insight.heap_fetches.verify");
     Some(draft)
@@ -190,7 +200,11 @@ fn bitmap_has_possible_brin(node: &PlanNode) -> bool {
     if has_index && all_marked { brin } else { combined }
 }
 
-fn lossy_bitmap(plan: &PortablePlan, nodes: &[&PlanNode]) -> Option<InsightDraft> {
+fn lossy_bitmap(
+    plan: &PortablePlan,
+    nodes: &[&PlanNode],
+    grammar: &culprit_model::GrammarProfile,
+) -> Option<InsightDraft> {
     let (node, lossy) = nodes.iter().copied().find_map(|node| {
         let lossy = node.facts.lossy_heap_blocks?;
         let exact = node.facts.exact_heap_blocks?;
@@ -204,11 +218,11 @@ fn lossy_bitmap(plan: &PortablePlan, nodes: &[&PlanNode]) -> Option<InsightDraft
         vec![node.id],
     );
     draft.cap = if maybe_brin { Severity::Low } else { Severity::Medium };
-    let (table, pages) = (table_label(node), format::count(lossy));
+    let (table, pages) = (table_label(node, grammar), format::count(lossy));
     draft.title = if maybe_brin {
-        t!("insight.lossy_bitmap.title_pages", table = table, n = lossy, pages = &pages)
+        t!("insight.lossy_bitmap.title_pages", table = &table, n = lossy, pages = &pages)
     } else {
-        t!("insight.lossy_bitmap.title", table = table)
+        t!("insight.lossy_bitmap.title", table = &table)
     };
     let rechecked = node.facts.rows_removed_by_recheck.unwrap_or(0.0) * node.act_executions.unwrap_or(1.0).max(1.0);
     draft.detail = if rechecked > 0.0 {

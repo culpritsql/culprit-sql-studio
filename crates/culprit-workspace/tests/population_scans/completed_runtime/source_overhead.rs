@@ -123,3 +123,62 @@ async fn sealed_success_and_failure_history_attach_after_shutdown_and_reread_off
         assert!(matches!(shared.source_acquisitions.as_slice(), [HistoricalSourceOverhead::Unavailable { .. }]));
     }
 }
+
+async fn read_by_id(
+    route: &culprit_workspace::LocalCaptureScan<'_>,
+    fixture: &LocalCaptureFixture,
+) -> culprit_workspace::LocalCaptureById {
+    use culprit_workspace::LocalCaptureIdReader;
+    let reader = culprit_workspace::OutboxLocalCaptureReader::delivery(
+        fixture.outbox.as_ref().unwrap().delivery(),
+        Default::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
+    let guard = OperationGuard::new(reader.timeout()).unwrap();
+    reader.analyze(route.request(&fixture.manifest.capture.observation_id, guard.handle())).await.unwrap()
+}
+
+#[tokio::test]
+async fn by_id_attach_admits_a_sealed_failed_capture_only_on_the_saved_route_and_generation_that_took_it() {
+    let (_home, workspace, state) = workspace(snapshots(), SourceShutdown::Quiescent);
+    let current = workspace.agent_read("shop").unwrap().local_capture_route().generation.to_owned();
+    let route = workspace.capture_local_scan("shop", culprit_workspace::ScanAttachment::SOURCE_OVERHEAD).unwrap();
+    let saved_id = route.saved_id().to_owned();
+    let fixture = LocalCaptureFixture::source_acquisition_on(
+        "shop",
+        SourceAcquisitionCase::Failed,
+        Some(culprit_collector_host::outbox::CaptureRoute { id: &saved_id, generation: &current }),
+    )
+    .await;
+
+    // Positive control: the route and generation that took the capture attach it; the view keeps no engine.
+    let captured = read_by_id(&route, &fixture).await;
+    let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+        route.attach(&options(), None, captured, operation).await
+    })
+    .await
+    .unwrap();
+    assert_eq!(state.factories.load(Ordering::SeqCst), 1);
+    let [HistoricalSourceOverhead::Available { report: view, .. }] = report.source_acquisitions.as_slice() else {
+        panic!()
+    };
+    assert!(view.evidence.engine.is_none());
+
+    // A newer generation of the same saved row cannot attach the engine-less capture taken under the older one.
+    workspace.set_agent_access("shop", culprit_workspace::AgentAccess::Query).unwrap();
+    assert_ne!(workspace.agent_read("shop").unwrap().local_capture_route().generation, current);
+    let route = workspace.capture_local_scan("shop", culprit_workspace::ScanAttachment::SOURCE_OVERHEAD).unwrap();
+    assert_eq!(route.saved_id(), saved_id);
+    let captured = read_by_id(&route, &fixture).await;
+    let error = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+        route.attach(&options(), None, captured, operation).await
+    })
+    .await
+    .unwrap_err();
+    assert_eq!(
+        error.detail,
+        Some(culprit_core::ErrorDetail::Delivery(culprit_core::telemetry::DeliveryProblem::InvalidContract))
+    );
+    assert_eq!(state.factories.load(Ordering::SeqCst), 1, "a refused attachment opens no provider");
+}

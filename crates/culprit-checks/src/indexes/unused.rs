@@ -182,6 +182,9 @@ pub(super) fn cases<'a>(
     let unused = catalog::unused(rows, facts.usage, since, redundant, |i| {
         profile.foreign_key_requires_backing_index() && backer(i).is_some()
     });
+    let Ok(server) = profile.server_policy(&fields.server) else {
+        return Vec::new();
+    };
     let mut groups: Vec<(&str, &str, Vec<usize>)> = Vec::new();
     for i in unused {
         let row = &fields.indexes[i];
@@ -224,7 +227,7 @@ pub(super) fn cases<'a>(
                 cleanup: indexes.iter().map(|i| cleanup(i)).collect(),
                 table_kind: row.and_then(|table| table.kind.as_deref()),
                 profile,
-                server: profile.server_policy(&fields.server),
+                server,
                 schema,
                 table,
                 indexes,

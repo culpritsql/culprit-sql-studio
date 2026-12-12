@@ -37,8 +37,8 @@ mod tests {
     #[test]
     fn ysql_identifier_vocabulary_and_aliases_preserve_engine_identity() {
         assert!(RESERVED_IDENTIFIERS.windows(2).all(|pair| pair[0] < pair[1]));
-        assert_eq!(Yugabyte.quote("nonconcurrently"), "\"nonconcurrently\"");
-        assert_eq!(Yugabyte.quote("system_user"), "system_user");
+        assert_eq!(Yugabyte.quote("nonconcurrently").unwrap(), "\"nonconcurrently\"");
+        assert_eq!(Yugabyte.quote("system_user").unwrap(), "system_user");
         assert_eq!(ALIASES, &["yugabytedb", "ysql"]);
         assert_eq!(PROFILE.product("YugabyteDB 2026.1").unwrap().id, "yugabyte");
         assert_eq!(PROFILE.wire_sql_syntax, "postgres");

@@ -127,6 +127,7 @@ static PLAN: PlanProfile = PlanProfile {
         args: &[("code", "SQLITE_BUSY")],
     }),
     deadlock_limitation: None,
+    keeps_deadlock_collection_sentence: |_| false,
     dialect: &Sqlite,
     parent_advice_kinds: &[],
     table_dialects: &[],
@@ -162,6 +163,10 @@ static PLAN: PlanProfile = PlanProfile {
     plan_ident_keep_parts: 1,
     plan_text_syntax: culprit_model::plan::plan_redaction_codes::TEXT_SYNTAX_BAR_TREE,
     plan_sensitive_operators: &[],
+    plan_synthetic_targets: &[],
+    plan_table_operators: &[],
+    plan_safe_descriptions: &[],
+    plan_object_labels: &[],
 };
 
 static CATALOG: CatalogProfile = CatalogProfile {

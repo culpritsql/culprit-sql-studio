@@ -26,7 +26,8 @@ async fn live_disappeared_relations_leave_measurements_unknown_and_collection_su
         .unwrap()
         .spec()
         .dialect()
-        .quote(probe.timescale_schema.as_deref().unwrap());
+        .quote(probe.timescale_schema.as_deref().unwrap())
+        .unwrap();
     let row = culprit_pgwire_host::rows::query_one(&client, &format!(
             "SELECT {api}.approximate_row_count(to_regclass('public.culprit_absent_relation')) AS rows,
                     {api}.hypertable_index_size(to_regclass('public.culprit_absent_relation')) AS bytes,

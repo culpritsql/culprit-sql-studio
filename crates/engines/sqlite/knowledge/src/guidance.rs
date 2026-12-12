@@ -23,10 +23,7 @@ pub fn existing_index_change(
         }
     } else {
         ExistingIndexChange::Separate {
-            reason: t!(
-                "common.widen_index.no_include",
-                engine = culprit_sqlite_portable::PROFILE.server_policy(server).name()
-            ),
+            reason: t!("common.widen_index.no_include", engine = culprit_sqlite_portable::PROFILE.server_name(server)),
         }
     }
 }

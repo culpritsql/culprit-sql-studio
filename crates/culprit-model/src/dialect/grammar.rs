@@ -46,6 +46,8 @@ pub struct GrammarProfile {
     pub predicate_case: PredicateCase,
     pub bare_predicate_keywords: &'static [&'static str],
     pub reserved_identifiers: &'static [&'static str],
+    /// The engine's regular (unquoted) identifier rule: the only names rendered bare.
+    pub regular_identifier: RegularIdentifier,
     pub dollar_quote: DollarQuote,
     /// Whether `AS $$...$$` starts an opaque routine body even when ordinary dollar quoting is disabled.
     pub as_dollar_routine_bodies: bool,
@@ -170,6 +172,39 @@ pub enum ImplicitBoundaryException {
     MergeThenAction(&'static str),
     /// `word` after `ON` in `ALTER TABLE` (`DELETE`/`UPDATE`).
     AlterTableOnAction(&'static str),
+}
+
+/// ASCII characters an engine admits at one position of a regular (unquoted) identifier.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IdentifierChars {
+    pub letters: bool,
+    pub digits: bool,
+    /// Further ASCII bytes admitted at this position (`_`, `$`, `@`, `#`).
+    pub extra: &'static [u8],
+}
+
+impl IdentifierChars {
+    fn admits(self, c: char) -> bool {
+        c.is_ascii()
+            && ((self.letters && c.is_ascii_alphabetic())
+                || (self.digits && c.is_ascii_digit())
+                || self.extra.contains(&(c as u8)))
+    }
+}
+
+/// An engine's declared regular-identifier grammar: what may start a bare name and what may follow.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RegularIdentifier {
+    pub start: IdentifierChars,
+    pub rest: IdentifierChars,
+}
+
+impl RegularIdentifier {
+    /// `[A-Za-z_][A-Za-z0-9_]*`: the narrowest common rule, for portable fixtures that model no engine.
+    pub const ASCII_WORD: Self = Self {
+        start: IdentifierChars { letters: true, digits: false, extra: b"_" },
+        rest: IdentifierChars { letters: true, digits: true, extra: b"_" },
+    };
 }
 
 pub enum IdentifierQuote {
@@ -461,13 +496,77 @@ impl GrammarProfile {
         if text.as_bytes()[end] == b'\n' && text[..end].ends_with('\r') { end - 1 } else { end }
     }
 
-    pub fn quote_strict(&self, name: &str) -> String {
-        match self.strict_identifier_quote {
+    /// Whether `name` may be rendered bare: the shared content predicate holds, every character fits this
+    /// grammar's declared regular-identifier start and continue sets, it does not read as a number (a
+    /// digit-leading name with no letter), and it is not a reserved word of this grammar. Everything else is
+    /// rendered through [`Self::quote_strict`].
+    pub fn is_regular_identifier(&self, name: &str) -> bool {
+        let rule = self.regular_identifier;
+        let mut chars = name.chars();
+        is_valid_quoted_identifier_content(name)
+            && chars.next().is_some_and(|c| rule.start.admits(c))
+            && chars.all(|c| rule.rest.admits(c))
+            && !reads_as_number(name)
+            && !self.is_reserved_identifier(name)
+    }
+
+    /// A single decoded name for text output: bare when [`Self::is_regular_identifier`], otherwise
+    /// [`Self::quote_strict`].
+    pub fn render_identifier(&self, name: &str) -> Result<String, EmptyIdentifier> {
+        if self.is_regular_identifier(name) { Ok(name.to_owned()) } else { self.quote_strict(name) }
+    }
+
+    pub fn quote_strict(&self, name: &str) -> Result<String, EmptyIdentifier> {
+        let name = refuse_empty(name)?;
+        Ok(match self.strict_identifier_quote {
             IdentifierQuote::BracketDoubling => format!("[{}]", name.replace(']', "]]")),
             IdentifierQuote::BacktickBackslash => format!("`{}`", name.replace('\\', "\\\\").replace('`', "\\`")),
             IdentifierQuote::BacktickDoubling => format!("`{}`", name.replace('`', "``")),
             IdentifierQuote::DoubleQuoteDoubling => format!("\"{}\"", name.replace('"', "\"\"")),
+        })
+    }
+
+    /// Decode one closed quoted identifier token (`"..."`, `` `...` ``, or `[...]`) under this
+    /// grammar's escaping rules and return `true` iff its decoded body satisfies
+    /// [`is_valid_quoted_identifier_content`]. Rejects oversized tokens without allocating.
+    pub fn is_valid_quoted_identifier_token(&self, token: &str) -> bool {
+        let Some((open, close, backslash_escapes)) = (match token.as_bytes().first() {
+            Some(b'"') => Some(('"', '"', self.double_quoted_identifier_backslash_escapes)),
+            Some(b'`') if self.accept_backtick_identifiers => {
+                Some(('`', '`', self.backtick_identifier_backslash_escapes))
+            }
+            Some(b'[') if self.accept_bracket_identifiers => Some(('[', ']', false)),
+            _ => None,
+        }) else {
+            return false;
+        };
+        let Some(body) = token.strip_prefix(open).and_then(|s| s.strip_suffix(close)) else {
+            return false;
+        };
+        if body.is_empty() || body.len() > MAX_IDENTIFIER_COMPONENT_BYTES * 2 {
+            return false;
         }
+        let mut decoded = String::with_capacity(body.len());
+        let mut chars = body.chars();
+        while let Some(c) = chars.next() {
+            if backslash_escapes && c == '\\' {
+                let Some(escaped) = chars.next() else {
+                    return false;
+                };
+                decoded.push(escaped);
+            } else if c == close {
+                if chars.next() != Some(close) {
+                    return false;
+                }
+                decoded.push(close);
+            } else {
+                decoded.push(c);
+            }
+            if decoded.len() > MAX_IDENTIFIER_COMPONENT_BYTES {
+                return false;
+            }
+        }
+        is_valid_quoted_identifier_content(&decoded)
     }
 
     pub fn folds_bare_predicate_identifiers(&self, qualified: bool) -> bool {
@@ -519,6 +618,80 @@ impl GrammarProfile {
     }
 }
 
+/// Maximum byte length of a single delimited or bare SQL identifier component across plan and
+/// SQL scanner acceptance.
+pub const MAX_IDENTIFIER_COMPONENT_BYTES: usize = 128;
+
+/// True iff `c` is a Unicode Format (`Cf`) character (BiDi overrides/isolates, zero-width
+/// spaces/joiners, soft hyphen, BOM, tag characters, etc.).
+pub fn is_unicode_format_char(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x00AD
+            | 0x0600..=0x0605
+            | 0x061C
+            | 0x06DD
+            | 0x070F
+            | 0x0890..=0x0891
+            | 0x08E2
+            | 0x180E
+            | 0x200B..=0x200F
+            | 0x202A..=0x202E
+            | 0x2060..=0x206F
+            | 0xFEFF
+            | 0xFFF9..=0xFFFB
+            | 0x110BD
+            | 0x110CD
+            | 0x13430..=0x1343F
+            | 0x1BCA0..=0x1BCA3
+            | 0x1D173..=0x1D17A
+            | 0xE0001
+            | 0xE0020..=0xE007F
+    )
+}
+
+/// True iff `c` is forbidden inside any accepted SQL identifier component: Unicode control (`Cc`),
+/// format (`Cf`), or line/paragraph separators (`Zl`/`Zp`: U+2028, U+2029).
+pub fn is_forbidden_identifier_char(c: char) -> bool {
+    c.is_control() || is_unicode_format_char(c) || matches!(c, '\u{2028}' | '\u{2029}')
+}
+
+/// Shared Class-1 acceptance predicate for the decoded content of a delimited SQL identifier
+/// component (and single-part plan identifier): non-empty, at most
+/// [`MAX_IDENTIFIER_COMPONENT_BYTES`] bytes, and free of Unicode `Cc`, `Cf`, `U+2028`, and
+/// `U+2029` characters.
+pub fn is_valid_quoted_identifier_content(raw: &str) -> bool {
+    !raw.is_empty() && raw.len() <= MAX_IDENTIFIER_COMPONENT_BYTES && !raw.chars().any(is_forbidden_identifier_char)
+}
+
+/// Whether a bare name would be read as a numeric literal: it starts with an ASCII digit and either holds no
+/// ASCII letter (`123`, `1_000`, `1.5`), or is a hex (`0x1F`), binary (`0b101`) or exponent (`1e10`, `1.5e-3`,
+/// `2E+4`) literal. Such a name is never rendered bare, whatever an engine's identifier sets admit.
+fn reads_as_number(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    if !bytes.first().is_some_and(u8::is_ascii_digit) {
+        return false;
+    }
+    if !bytes.iter().any(u8::is_ascii_alphabetic) {
+        return true;
+    }
+    let all = |run: &[u8], admit: fn(&u8) -> bool| !run.is_empty() && run.iter().all(admit);
+    match bytes {
+        [b'0', b'x' | b'X', hex @ ..] if all(hex, u8::is_ascii_hexdigit) => return true,
+        [b'0', b'b' | b'B', bits @ ..] if all(bits, |b| matches!(b, b'0' | b'1')) => return true,
+        _ => {}
+    }
+    let Some(at) = bytes.iter().position(|b| matches!(b, b'e' | b'E')) else { return false };
+    let (whole, fraction) = match bytes[..at].iter().position(|&b| b == b'.') {
+        Some(dot) => (&bytes[..dot], &bytes[dot + 1..at]),
+        None => (&bytes[..at], &[][..]),
+    };
+    let exponent = bytes[at + 1..].strip_prefix(b"+").or_else(|| bytes[at + 1..].strip_prefix(b"-"));
+    all(whole, u8::is_ascii_digit)
+        && fraction.iter().all(u8::is_ascii_digit)
+        && all(exponent.unwrap_or(&bytes[at + 1..]), u8::is_ascii_digit)
+}
+
 fn is_unsigned_decimal(value: &str) -> bool {
     let (whole, fraction) = value.split_once('.').unwrap_or((value, ""));
     !(whole.is_empty() && fraction.is_empty()) && whole.bytes().chain(fraction.bytes()).all(|c| c.is_ascii_digit())
@@ -555,13 +728,26 @@ pub enum IndexKeys<'a> {
     Statement { keys: &'a [&'a str], table_schema: &'a str },
 }
 
+/// An identifier with no characters. Quoters refuse it instead of emitting an empty quoted name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EmptyIdentifier;
+
+fn refuse_empty(name: &str) -> Result<&str, EmptyIdentifier> {
+    if name.is_empty() { Err(EmptyIdentifier) } else { Ok(name) }
+}
+
 pub trait Dialect: Send + Sync {
     /// A name quoted for a script, with its closing delimiter doubled so a name can never end the quoting early.
-    fn quote(&self, ident: &str) -> String;
+    /// An empty name is refused.
+    fn quote(&self, ident: &str) -> Result<String, EmptyIdentifier>;
 
-    /// Names joined with dots, each quoted: `[dbo].[orders]`, `public.orders`.
-    fn qualified(&self, parts: &[&str]) -> String {
-        parts.iter().map(|p| self.quote(p)).collect::<Vec<_>>().join(".")
+    /// Names joined with dots, each quoted: `[dbo].[orders]`, `public.orders`. An empty part is refused.
+    fn qualified(&self, parts: &[&str]) -> Result<String, EmptyIdentifier> {
+        let mut quoted = Vec::with_capacity(parts.len());
+        for part in parts {
+            quoted.push(self.quote(part)?);
+        }
+        Ok(quoted.join("."))
     }
 
     /// `CREATE INDEX`, built without blocking writes where the engine (and, for SQL Server, the edition) can; `None`
@@ -621,28 +807,28 @@ pub fn strip_direction(column: &str) -> &str {
 }
 
 /// The included columns that aren't keys already, quoted.
-pub fn included(d: &dyn Dialect, index: &NewIndex) -> Vec<String> {
+pub fn included(d: &dyn Dialect, index: &NewIndex) -> Result<Vec<String>, EmptyIdentifier> {
     index.include.iter().filter(|c| !index.keys.iter().any(|k| k.eq_ignore_ascii_case(c))).map(|c| d.quote(c)).collect()
 }
 
 impl IndexKeys<'_> {
-    pub fn render(self, dialect: &dyn Dialect, index: &NewIndex, force_order: bool) -> String {
+    pub fn render(self, dialect: &dyn Dialect, index: &NewIndex, force_order: bool) -> Result<String, EmptyIdentifier> {
         let asc = if force_order { " ASC" } else { "" };
-        match self {
-            Self::Catalog => index
-                .keys
-                .iter()
-                .map(|key| {
+        let parts = match self {
+            Self::Catalog => {
+                let mut parts = Vec::with_capacity(index.keys.len());
+                for key in index.keys {
                     let name = strip_direction(key);
                     let descending =
                         if force_order { key.to_ascii_uppercase().ends_with(" DESC") } else { name.len() != key.len() };
                     let direction = if descending { " DESC" } else { asc };
-                    format!("{}{direction}", dialect.quote(name))
-                })
-                .collect::<Vec<_>>(),
+                    parts.push(format!("{}{direction}", dialect.quote(name)?));
+                }
+                parts
+            }
             Self::Statement { keys, .. } => keys.iter().map(|token| format!("{token}{asc}")).collect(),
-        }
-        .join(", ")
+        };
+        Ok(parts.join(", "))
     }
 }
 

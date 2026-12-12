@@ -83,3 +83,23 @@ fn the_probe_exposes_the_unwrapped_tree_and_query_text() {
     let parsed = CODEC_POSTGRES_JSON.codec.unwrap().parse(&probe, &crate::PLAN_POLICY).unwrap();
     assert_eq!(parsed.plan.statement.as_deref(), Some("SELECT * FROM orders"));
 }
+
+#[cfg(feature = "plan-codecs")]
+#[test]
+fn function_scan_text_decoder_keeps_schema_and_function_name_separate() {
+    let quoted = r#"Function Scan on "my.schema"."my.func" f  (cost=0.00..1.00 rows=1 width=4)"#;
+    let tree = text::to_json(quoted).unwrap();
+    let plan = tree.get(0).and_then(|t| t.get("Plan")).and_then(serde_json::Value::as_object).unwrap();
+    assert_eq!(plan.get("Schema").and_then(serde_json::Value::as_str), Some("my.schema"));
+    assert_eq!(plan.get("Function Name").and_then(serde_json::Value::as_str), Some("my.func"));
+    assert_eq!(plan.get("Alias").and_then(serde_json::Value::as_str), Some("f"));
+
+    let parsed = CODEC_POSTGRES_TEXT.codec.unwrap().parse(&probe(quoted), &crate::PLAN_POLICY).unwrap();
+    assert_eq!(parsed.plan.root.props.get("Function Name").map(String::as_str), Some("my.func"));
+
+    let plain = "Table Function Scan on public.my_func  (cost=0.00..1.00 rows=1 width=4)";
+    let plain_tree = text::to_json(plain).unwrap();
+    let plain_plan = plain_tree.get(0).and_then(|t| t.get("Plan")).and_then(serde_json::Value::as_object).unwrap();
+    assert_eq!(plain_plan.get("Schema").and_then(serde_json::Value::as_str), Some("public"));
+    assert_eq!(plain_plan.get("Function Name").and_then(serde_json::Value::as_str), Some("my_func"));
+}

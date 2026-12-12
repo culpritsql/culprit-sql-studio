@@ -150,6 +150,12 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     read_safety: &READ_SAFETY,
 };
 
+fn keeps_deadlock_collection_sentence(line: &str) -> bool {
+    line == t!("provider.mssql.deadlocks.configured_file_unavailable")
+        || line == t!("provider.mssql.deadlocks.configured_file_recent")
+        || line == t!("provider.mssql.deadlocks.database_session_recent")
+}
+
 pub(crate) static PLAN: PlanProfile = PlanProfile {
     system_relation: |catalog, schema, _| {
         catalog.is_some_and(|name| name.eq_ignore_ascii_case("mssqlsystemresource"))
@@ -183,6 +189,7 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
         args: &[("error", "1205")],
     }),
     deadlock_limitation: None,
+    keeps_deadlock_collection_sentence,
     dialect: &Mssql,
     parent_advice_kinds: &[],
     table_dialects: &[],
@@ -218,6 +225,10 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
     plan_ident_keep_parts: 2,
     plan_text_syntax: culprit_model::plan::plan_redaction_codes::TEXT_SYNTAX_NONE,
     plan_sensitive_operators: &[],
+    plan_synthetic_targets: &[],
+    plan_table_operators: &[],
+    plan_safe_descriptions: &[],
+    plan_object_labels: &[],
 };
 
 static CATALOG: CatalogProfile = CatalogProfile {
@@ -452,7 +463,9 @@ fn inactive_index_state(_: ServerPolicyInput<'_>) -> IndexState {
 }
 
 fn hide_index(_: ServerPolicyInput<'_>, schema: &str, table: &str, index: &str) -> Option<String> {
-    Some(format!("ALTER INDEX {} ON {} DISABLE;", Mssql.quote(index), Mssql.qualified(&[schema, table])))
+    let index = Mssql.quote(index).ok()?;
+    let table = Mssql.qualified(&[schema, table]).ok()?;
+    Some(format!("ALTER INDEX {index} ON {table} DISABLE;"))
 }
 
 fn unused_index_advice(_: ServerPolicyInput<'_>, _: Option<&str>) -> String {
@@ -611,16 +624,34 @@ fn signal_scope(server: ServerPolicyInput<'_>, key: &str) -> MeasurementScope {
 
 #[cfg(feature = "native-profile")]
 fn scoped_signal_label(key: &str, scope: SignalScope) -> Option<culprit_model::i18n::Message> {
+    use culprit_model::i18n::MessageValue;
     let whole = if scope == SignalScope::Sampled { "instance" } else { "server" };
     Some(match key {
-        "batch-requests" => culprit_model::message!("provider.mssql.signal.batch_requests", whole = "server"),
-        "compiles-per-batch" => culprit_model::message!("provider.mssql.signal.plans_compiled", whole = whole),
-        "recompiles-per-batch" => culprit_model::message!("provider.mssql.signal.plans_recompiled", whole = "server"),
-        "page-life" => culprit_model::message!("provider.mssql.signal.page_life", whole = "server"),
-        "new-connections" => culprit_model::message!("provider.mssql.signal.new_connections", whole = "server"),
-        "pooled-reuse" => culprit_model::message!("provider.mssql.signal.pooled_reuse", whole = "server"),
-        "threadpool-wait-ms" => culprit_model::message!("provider.mssql.signal.threadpool_wait_ms", whole = "instance"),
-        "grant-wait-ms" => culprit_model::message!("provider.mssql.signal.grant_wait_ms", whole = "instance"),
+        "batch-requests" => {
+            culprit_model::message!("provider.mssql.signal.batch_requests", whole = MessageValue::keyword("server"))
+        }
+        "compiles-per-batch" => {
+            culprit_model::message!("provider.mssql.signal.plans_compiled", whole = MessageValue::keyword(whole))
+        }
+        "recompiles-per-batch" => {
+            culprit_model::message!("provider.mssql.signal.plans_recompiled", whole = MessageValue::keyword("server"))
+        }
+        "page-life" => {
+            culprit_model::message!("provider.mssql.signal.page_life", whole = MessageValue::keyword("server"))
+        }
+        "new-connections" => {
+            culprit_model::message!("provider.mssql.signal.new_connections", whole = MessageValue::keyword("server"))
+        }
+        "pooled-reuse" => {
+            culprit_model::message!("provider.mssql.signal.pooled_reuse", whole = MessageValue::keyword("server"))
+        }
+        "threadpool-wait-ms" => culprit_model::message!(
+            "provider.mssql.signal.threadpool_wait_ms",
+            whole = MessageValue::keyword("instance")
+        ),
+        "grant-wait-ms" => {
+            culprit_model::message!("provider.mssql.signal.grant_wait_ms", whole = MessageValue::keyword("instance"))
+        }
         _ => return None,
     })
 }
@@ -760,12 +791,12 @@ fn non_sargable_advice(input: culprit_model::NonSargableAdviceInput<'_>) -> Stri
 }
 
 fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (String, Option<String>) {
-    let table = input.table_leaf;
+    let table = input.table_label();
     let combined = input.columns.len() >= 2;
     let fix = if combined {
-        culprit_model::t!("insight.misestimate.fix.mssql_columns", table = table)
+        culprit_model::t!("insight.misestimate.fix.mssql_columns", table = &table)
     } else {
-        culprit_model::t!("insight.misestimate.fix.mssql", table = table)
+        culprit_model::t!("insight.misestimate.fix.mssql", table = &table)
     };
     let sql = input.qualified_table.map(|target| {
         let mut sql = format!("UPDATE STATISTICS {target} WITH FULLSCAN;");

@@ -11,6 +11,7 @@ pub async fn inspect_source_overhead(directory: &Path, observation_id: &str) -> 
         return Ok(None);
     };
     let evidence = SourceOverheadEvidence::from_manifest(&manifest);
+    evidence.require_established_owner()?;
     let mut report = culprit_core::analysis::source_overhead::explain(&evidence)?;
     report.limitations.push(t!("view.source_overhead.limit.local"));
     Ok(Some(report))

@@ -30,7 +30,7 @@ impl LargeIncludes {
                 "check.missing_index.caveat.large",
                 columns = columns,
                 n = n,
-                counted = if apart.is_some() { "yes" } else { "no" },
+                counted = culprit_model::i18n::MessageValue::keyword(if apart.is_some() { "yes" } else { "no" }),
                 table = format!("{schema}.{table}")
             ),
         }

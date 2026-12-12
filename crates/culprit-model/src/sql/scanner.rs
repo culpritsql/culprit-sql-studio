@@ -1372,6 +1372,7 @@ mod tests {
             predicate_case: PredicateCase::FoldAll,
             bare_predicate_keywords: &[],
             reserved_identifiers: &[],
+            regular_identifier: crate::dialect::RegularIdentifier::ASCII_WORD,
             dollar_quote: DollarQuote::Disabled,
             as_dollar_routine_bodies: false,
             unicode_quotes: None,

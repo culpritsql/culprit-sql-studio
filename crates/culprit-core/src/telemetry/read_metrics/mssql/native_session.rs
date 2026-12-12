@@ -90,6 +90,53 @@ impl NativeSessionReadWork {
         });
         Ok(work.summary(reference, binding))
     }
+
+    /// Engine-neutral check that this work holds a settled, source-bound native server-side cost measurement
+    /// overlapping `source.observation`'s window with settled qualification phases.
+    pub fn has_settled_measurement_for(&self, source: &CollectionDescription) -> bool {
+        let Ok(summary) = self.summary(Some(source)) else {
+            return false;
+        };
+        if summary.state != NativeReadWorkState::Settled
+            || summary.issue.is_some()
+            || summary.binding == NativeReadOwnerBinding::Contradictory
+            || summary.interval.is_none()
+        {
+            return false;
+        }
+        self.as_mssql().is_some_and(|mssql| {
+            mssql.issue.is_none()
+                && mssql.settlement == NativeReadSettlement::Quiescent
+                && mssql.qualification_work.as_deref().is_none_or(MssqlQualificationReadWork::phases_settled)
+                && mssql.interval.as_deref().is_some_and(|interval| {
+                    interval.context.target == source.target
+                        && interval.latest.is_some()
+                        && interval.has_comparable_counters()
+                        && interval_overlaps_source_window(
+                            &interval.context.observed_from,
+                            &interval.context.observed_until,
+                            source.observation_window(),
+                        )
+                })
+        })
+    }
+}
+
+fn interval_overlaps_source_window(
+    interval_from: &str,
+    interval_until: &str,
+    source_window: Option<(&str, &str)>,
+) -> bool {
+    let Some((src_from, src_until)) = source_window else {
+        return true;
+    };
+    let parse = |raw: &str| chrono::DateTime::parse_from_rfc3339(raw).ok();
+    match (parse(interval_from), parse(interval_until), parse(src_from), parse(src_until)) {
+        (Some(int_from), Some(int_until), Some(src_from), Some(src_until)) => {
+            int_from <= int_until && src_from <= src_until && int_from <= src_until && src_from <= int_until
+        }
+        _ => false,
+    }
 }
 
 #[cfg(test)]

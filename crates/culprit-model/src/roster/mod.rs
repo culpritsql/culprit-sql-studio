@@ -56,6 +56,7 @@ impl From<EngineRefusal> for crate::Error {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RosterBuildError {
     DuplicateId(EngineId),
+    MissingProduct(EngineId),
 }
 
 pub struct Roster {
@@ -76,6 +77,9 @@ impl Roster {
             .map(|profile| {
                 if !installed.insert(profile.id) {
                     return Err(RosterBuildError::DuplicateId(profile.id.clone()));
+                }
+                if profile.products().is_empty() {
+                    return Err(RosterBuildError::MissingProduct(profile.id.clone()));
                 }
                 Ok(Engine::from_profile(profile))
             })

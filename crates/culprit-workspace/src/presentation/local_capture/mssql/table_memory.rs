@@ -17,7 +17,12 @@ pub(super) fn value_with(
     if let Some(original) = &report.original
         && report.observed_rows == 1
     {
-        value["entries"][0]["reference"] = json!(super::reference(analysis, &original.target.key()?));
+        value["entries"][0]["reference"] = json!(crate::presentation::local_capture::entry_reference_with(
+            analysis,
+            &original.target.key()?,
+            policy,
+            masker
+        ));
     }
     Ok(value)
 }

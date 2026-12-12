@@ -5,4 +5,4 @@ import type { MessageValue } from "./MessageValue";
 /**
  * Recorded catalog messages for finding prose and metric texts so redaction masks arguments by their declared kind.
  */
-export type FindingMessages = { title?: Message, summary?: Message, fix_summary?: Message, verify?: Array<Message>, metric_texts?: { [key in number]: MessageValue }, };
+export type FindingMessages = { title?: Message, summary?: Message, metric_texts?: { [key in string]: MessageValue }, };

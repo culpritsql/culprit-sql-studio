@@ -54,8 +54,8 @@ impl<'a> ObservedTvpLoop<'a> {
     }
 
     fn render(self, cx: &Cx) -> Draft {
-        let input = what(cx.input.policy().plan, self.outer);
-        let inner = what(cx.input.policy().plan, self.inner);
+        let input = what_for_grammar(cx.input.policy(), self.outer);
+        let inner = what_for_grammar(cx.input.policy(), self.inner);
         let impact = (cx.subtree(self.inner) + cx.share(self.join)).min(1.0);
         let mut draft = Draft::new(
             culprit_model::plan::PortablePlanRule::NestedLoops.id(),

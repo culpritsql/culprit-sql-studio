@@ -63,6 +63,11 @@ static GRAMMAR: GrammarProfile = GrammarProfile {
     predicate_case: PredicateCase::Preserve,
     bare_predicate_keywords: &[],
     reserved_identifiers: &[],
+    // ClickHouse bare identifiers: a letter or `_`, then letters, digits or `_`.
+    regular_identifier: culprit_model::dialect::RegularIdentifier {
+        start: culprit_model::dialect::IdentifierChars { letters: true, digits: false, extra: b"_" },
+        rest: culprit_model::dialect::IdentifierChars { letters: true, digits: true, extra: b"_" },
+    },
     dollar_quote: culprit_model::dialect::DollarQuote::AsciiWordTag,
     as_dollar_routine_bodies: false,
     unicode_quotes: Some(culprit_model::dialect::UnicodeQuotes { string: ('‘', '’'), identifier: ('“', '”') }),
@@ -332,6 +337,7 @@ static PLAN: PlanProfile = PlanProfile {
     unsupported_format: None,
     deadlock_retry_detail: None,
     deadlock_limitation: None,
+    keeps_deadlock_collection_sentence: |_| false,
     dialect: &ClickHouse,
     parent_advice_kinds: &[],
     table_dialects: &[],
@@ -367,6 +373,10 @@ static PLAN: PlanProfile = PlanProfile {
     plan_ident_keep_parts: 1,
     plan_text_syntax: culprit_model::plan::plan_redaction_codes::TEXT_SYNTAX_PARENTHESIZED,
     plan_sensitive_operators: crate::plan::redaction::SENSITIVE_OPERATORS,
+    plan_synthetic_targets: &[],
+    plan_table_operators: crate::plan::redaction::TABLE_OPERATORS,
+    plan_safe_descriptions: crate::plan::redaction::SAFE_DESCRIPTIONS,
+    plan_object_labels: &[],
 };
 
 static CATALOG: CatalogProfile = CatalogProfile {
@@ -684,7 +694,7 @@ mod tests {
         assert_eq!(grammar.default_double_quote, DoubleQuote::Identifier);
         assert_eq!(grammar.unicode_quote("“orders”"), Some((DoubleQuote::Identifier, "“orders”".len(), true)));
         assert!(grammar.slash_line_comments && grammar.nested_block_comments);
-        assert_eq!(PLAN_POLICY.dialect().quote("a`b\\c"), r"`a\`b\\c`");
+        assert_eq!(PLAN_POLICY.dialect().quote("a`b\\c").unwrap(), r"`a\`b\\c`");
         assert!(PROFILE.session_advice("RESET").is_none());
         assert!(PROFILE.session_actions().is_empty());
         assert_eq!(

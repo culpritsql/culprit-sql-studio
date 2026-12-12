@@ -104,7 +104,7 @@ impl<'a> ResolvedServer<'a> {
         self.product_descriptor().map_or_else(|| self.engine.label(), |product| product.label)
     }
 
-    pub fn server_policy(&self) -> ServerPolicyInput<'a> {
+    pub fn server_policy(&self) -> Result<ServerPolicyInput<'a>, crate::roster::EngineRefusal> {
         self.engine.spec().server_policy(self.wire)
     }
 }

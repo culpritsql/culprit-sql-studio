@@ -319,8 +319,9 @@ impl Connector {
                 result.map_err(map_error)?;
             }
         }
-        if let (Scope::Database, Some(db)) = (scope, &self.database) {
-            let quoted = self.owner.grammar().quote_strict(db);
+        if let (Scope::Database, Some(db)) = (scope, &self.database)
+            && let Ok(quoted) = self.owner.grammar().quote_strict(db)
+        {
             conn.query_drop(format!("USE {quoted} {TAG}")).await.map_err(map_error)?;
         }
         Ok(conn)

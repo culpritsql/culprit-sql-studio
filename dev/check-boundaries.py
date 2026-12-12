@@ -2289,9 +2289,11 @@ def profile_surface(module):
                 if not argument:
                     raise RuntimeError(f"{module.path}: cannot scan {label} parameter {parameter}")
                 value = parameter[argument.end():]
-                if (identity[-1] == "Profile" and method[1] == "server_policy"
-                        and re.fullmatch(r"&\s*'a\s+ServerInfo", value)):
-                    continue  # The single input-only bridge from saved metadata.
+                if identity[-1] == "Profile" and (
+                    (method[1] == "server_policy" and re.fullmatch(r"&\s*'a\s+ServerInfo", value))
+                    or (method[1] == "server_name" and re.fullmatch(r"&\s*ServerInfo", value))
+                ):
+                    continue  # Saved server metadata is an input to policy selection, not a profile result.
                 yield block.end() + method.start(), label, value, False
 
 
@@ -2537,6 +2539,7 @@ PROFILE_SURFACE_TYPES |= PROFILE_PORTABLE_INPUTS | {identity[-1] for identity in
     "IdentifierQuote", "PredicateCase", "DashCommentRule", "HashLineComment", "LineCommentEnd", "SettingTextLiteral", "PreviewLimit", "Backslash",
     "DollarQuote", "UnicodeQuotes", "DoubleQuote", "SqlToken", "MaintenanceKind", "HistogramStrategy", "IndexVisibility", "LineCommentKind",
     "ImplicitBoundaryException", "RedactCutClause",
+    "RegularIdentifier", "IdentifierChars", "EmptyIdentifier", "EngineRefusal",
 }
 
 PROFILE_STATIC_TYPES = {

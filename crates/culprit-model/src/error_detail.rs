@@ -128,6 +128,15 @@ impl CollectionStop {
         !matches!(self, Self::Pending | Self::CancellationUnconfirmed)
     }
 
+    pub fn message(self) -> crate::i18n::Message {
+        match self {
+            Self::TimedOut => crate::message!("model.limits.timeout"),
+            Self::CancellationUnconfirmed => crate::message!("collection.cancellation_unconfirmed"),
+            Self::SourceNotReady => crate::message!("collection.source_not_ready"),
+            _ => crate::message!("collection.source_stopped"),
+        }
+    }
+
     pub fn error(self) -> Error {
         let error = match self {
             Self::TimedOut => crate::limits::timeout_error(),

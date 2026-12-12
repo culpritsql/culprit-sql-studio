@@ -1,8 +1,8 @@
 use super::plan::is_measurement;
 use super::{
-    Finding, add_finding_evidence_grammars, redact_finding_for_grammar, redact_finding_in, redact_identity,
-    redact_identity_with, redact_measurement_with, redact_plan_in_roster, redact_snapshot_in, redact_snapshot_with,
-    redact_expression_for_grammar, redact_sql_for_grammar, stamp_snapshot_for_test, visit,
+    Finding, add_finding_evidence_grammars, redact_expression_for_grammar, redact_finding_for_grammar,
+    redact_finding_in, redact_identity, redact_identity_with, redact_measurement_with, redact_plan_in_roster,
+    redact_snapshot_in, redact_snapshot_with, redact_sql_for_grammar, stamp_snapshot_for_test, visit,
 };
 use crate::SnapshotDraft;
 
@@ -588,10 +588,7 @@ fn mysql_literals_go_names_and_markers_stay() {
         "(….`orders`.`customer_id` = ?)"
     );
     assert_eq!(crate::redact::redact_sql_for_grammar("SELECT 1--2", mysql_grammar), "SELECT ?--?");
-    assert_eq!(
-        crate::redact::redact_sql_for_grammar("SELECT /*+ NO_INDEX(o) */ 1", mysql_grammar),
-        "SELECT /* … */ ?"
-    );
+    assert_eq!(crate::redact::redact_sql_for_grammar("SELECT /*+ NO_INDEX(o) */ 1", mysql_grammar), "SELECT /* … */ ?");
     assert_eq!(
         crate::redact::redact_sql_in_mode_for_grammar(
             "SELECT \"orders\".\"customer_id\" FROM \"orders\" WHERE status = 'secret'",
@@ -614,10 +611,7 @@ fn database_names_drop_from_four_part_names() {
     let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
     let mssql = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar();
     assert_eq!(
-        redact_expression_for_grammar(
-            "[shop_prod].[dbo].[orders].[id]=[@P1] AND [dbo].[orders].[x]=1 AND [a]",
-            mssql,
-        ),
+        redact_expression_for_grammar("[shop_prod].[dbo].[orders].[id]=[@P1] AND [dbo].[orders].[x]=1 AND [a]", mssql,),
         "….[orders].[id]=[@P1] AND ….[orders].[x]=? AND [a]"
     );
     assert_eq!(
@@ -1278,10 +1272,7 @@ fn scoped_partition_bounds_use_the_engines_default_quotes() {
     set_bound(&mut mysql);
     stamp_snapshot_for_test(&mut mysql);
     let shared = redact(&mysql);
-    assert_eq!(
-        shared.tables[0].storage.as_ref().unwrap().options,
-        [r#"partition_bound=FOR VALUES IN ("?", '?')"#]
-    );
+    assert_eq!(shared.tables[0].storage.as_ref().unwrap().options, [r#"partition_bound=FOR VALUES IN ("?", '?')"#]);
     assert!(!serde_json::to_string(&shared).unwrap().contains("partition-marker"));
     assert!(!serde_json::to_string(&shared).unwrap().contains("2026-10-01"));
     assert_eq!(serde_json::to_vec(&redact(&shared)).unwrap(), serde_json::to_vec(&shared).unwrap());
@@ -2298,4 +2289,127 @@ fn redact_identifier_chain_respects_grammar_ident_keep_parts_and_rejects_bidi_r4
             );
         }
     }
+}
+
+#[test]
+fn tampered_snapshot_with_canary_in_every_registered_message_key_text_arg_redacts_cleanly() {
+    use culprit_model::i18n::{LocalizedText, Message, MessageValue};
+    use std::collections::BTreeMap;
+
+    const CANARY: &str = "CANARY_SNAPSHOT_MSG_ARG_9876543";
+    let roster = culprit_portable_roster::builtin_roster();
+    let mut snapshot: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../fixtures/yugabyte-demo.json")).unwrap();
+    let english = culprit_model::i18n::english();
+
+    let mut tampered_notes = Vec::new();
+    for key in english.keys() {
+        let template = english.message(key).expect("english key has template");
+        let arg_kinds = culprit_model::i18n::argument_kinds(template).expect("english template parses");
+        let arguments: BTreeMap<String, MessageValue> =
+            arg_kinds.keys().map(|name| (name.clone(), MessageValue::Text(CANARY.to_owned()))).collect();
+        tampered_notes.push(LocalizedText::new(Message::Catalog { key: key.to_owned(), arguments }));
+    }
+    assert!(!tampered_notes.is_empty());
+
+    let activity = crate::facts::yugabyte::activity_history_mut(&mut snapshot).unwrap();
+    activity.period.notes = tampered_notes;
+    if let Some(history) =
+        snapshot.workload.as_mut().and_then(|w| w.queries.first_mut()).and_then(|q| q.plan_history.as_mut())
+    {
+        history.source.set(crate::message!(
+            "model.observation.source.ysql",
+            relation = CANARY,
+            scope = "node",
+            node = "01234567-89ab-cdef-0123-456789abcdef",
+            limited = "yes",
+            role = CANARY
+        ));
+    }
+
+    stamp_snapshot_for_test(&mut snapshot);
+    let mut shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
+    shared.render_observation_messages();
+    let wire = serde_json::to_string(&shared).unwrap();
+    assert!(
+        !wire.contains(CANARY),
+        "tampered snapshot leaked catalog message text-arg canary after redact_snapshot_in"
+    );
+}
+
+#[test]
+fn tampered_snapshot_with_nested_and_raw_message_text_leaves_redacts_cleanly() {
+    use culprit_model::i18n::{LocalizedText, Message, MessageValue};
+    use std::collections::BTreeMap;
+
+    const CANARY: &str = "CANARY_SNAPSHOT_NESTED_TEXT_9876543";
+    let roster = culprit_portable_roster::builtin_roster();
+    let mut snapshot: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../fixtures/yugabyte-demo.json")).unwrap();
+    let english = culprit_model::i18n::english();
+    let (sample_key, sample_arg) = english
+        .keys()
+        .find_map(|key| {
+            let template = english.message(key)?;
+            let arg_kinds = culprit_model::i18n::argument_kinds(template).ok()?;
+            let arg = arg_kinds.keys().find(|arg| {
+                let probe = Message::Catalog {
+                    key: key.to_owned(),
+                    arguments: BTreeMap::from([(arg.to_string(), MessageValue::Text(CANARY.to_owned()))]),
+                };
+                probe.render().contains(CANARY)
+            })?;
+            Some((key.to_owned(), arg.clone()))
+        })
+        .expect("catalog has at least one key that renders a text argument");
+
+    let depth_3 = Message::Catalog {
+        key: sample_key.clone(),
+        arguments: BTreeMap::from([(
+            sample_arg.clone(),
+            MessageValue::Message(Box::new(Message::Sequence {
+                messages: vec![Message::Text { text: CANARY.to_owned() }],
+                separator: ", ".to_owned(),
+            })),
+        )]),
+    };
+    assert!(
+        depth_3.render().contains(CANARY),
+        "depth-3 sample key `{sample_key}` arg `{sample_arg}` must interpolate into render() before redaction"
+    );
+    let depth_values = [
+        MessageValue::Message(Box::new(Message::Text { text: CANARY.to_owned() })),
+        MessageValue::Message(Box::new(Message::Sequence {
+            messages: vec![Message::Text { text: CANARY.to_owned() }],
+            separator: " ".to_owned(),
+        })),
+        MessageValue::Message(Box::new(depth_3)),
+    ];
+
+    let mut tampered_notes = Vec::new();
+    for key in english.keys() {
+        let template = english.message(key).expect("english key has template");
+        let arg_kinds = culprit_model::i18n::argument_kinds(template).expect("english template parses");
+        for val in &depth_values {
+            let mut arguments: BTreeMap<String, MessageValue> =
+                arg_kinds.keys().map(|name| (name.clone(), val.clone())).collect();
+            arguments.insert("extra_undeclared".to_owned(), val.clone());
+            tampered_notes.push(LocalizedText::new(Message::Catalog { key: key.to_owned(), arguments }));
+        }
+    }
+    tampered_notes.push(LocalizedText::new(Message::Text { text: CANARY.to_owned() }));
+    tampered_notes.push(LocalizedText::new(Message::Sequence {
+        messages: vec![Message::Text { text: CANARY.to_owned() }],
+        separator: " ".to_owned(),
+    }));
+    tampered_notes.push(LocalizedText::raw(CANARY));
+
+    let activity = crate::facts::yugabyte::activity_history_mut(&mut snapshot).unwrap();
+    activity.period.notes = tampered_notes;
+
+    stamp_snapshot_for_test(&mut snapshot);
+    let mut shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
+    shared.render_observation_messages();
+    let wire = serde_json::to_string(&shared).unwrap();
+    assert!(!wire.contains(CANARY), "tampered snapshot leaked nested/raw message text canary after redact_snapshot_in");
 }

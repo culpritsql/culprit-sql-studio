@@ -100,6 +100,8 @@ pub struct PlanProfile {
     pub unsupported_format: Option<fn(&str) -> Option<CatalogKey<'static>>>,
     pub deadlock_retry_detail: Option<TextSpec>,
     pub deadlock_limitation: Option<TextSpec>,
+    /// A leading collection sentence the engine itself wrote, kept when the rest of a note is withheld.
+    pub keeps_deadlock_collection_sentence: fn(&str) -> bool,
     pub dialect: &'static dyn Dialect,
     /// Native table kinds whose index and statistics advice must address the catalog parent.
     pub parent_advice_kinds: &'static [&'static str],
@@ -136,6 +138,16 @@ pub struct PlanProfile {
     pub plan_ident_keep_parts: u8,
     pub plan_text_syntax: u8,
     pub plan_sensitive_operators: &'static [&'static str],
+    /// Closed set of synthetic angle-bracket targets (`<temporary>`, `<derived#>`, etc.) allowed on operator lines.
+    /// `#` matches 1..=10 ASCII digits.
+    pub plan_synthetic_targets: &'static [&'static str],
+    /// Parenthesized-syntax operators whose `(...)` argument names a table identifier (stripped to `plan_ident_keep_parts`).
+    pub plan_table_operators: &'static [&'static str],
+    /// Closed set of static phase descriptions allowed verbatim inside parenthesized-syntax operators / JSON descriptions.
+    pub plan_safe_descriptions: &'static [&'static str],
+    /// Text-plan `Key: value` labels whose value is a comma-separated list of object names (capped at `plan_ident_keep_parts`)
+    /// rather than a SQL expression (e.g. `Relation`, `Trigger`, `Conflict Arbiter Indexes`).
+    pub plan_object_labels: &'static [&'static str],
 }
 
 /// Advice an owner can give for a leading wildcard on a filtered column.
@@ -176,6 +188,7 @@ pub type StatisticsAdviceFn = fn(StatisticsAdviceInput<'_>) -> (String, Option<S
 /// An actionable relation and plain predicate columns, already resolved by the plan rule.
 pub struct StatisticsAdviceInput<'a> {
     pub dialect: &'a dyn Dialect,
+    pub grammar: &'a GrammarProfile,
     pub table_leaf: &'a str,
     pub qualified_table: Option<&'a str>,
     pub columns: &'a [crate::SqlIdent],
@@ -185,12 +198,27 @@ pub struct StatisticsAdviceInput<'a> {
 }
 
 impl StatisticsAdviceInput<'_> {
+    pub fn table_label(&self) -> String {
+        crate::plan::format_plan_ident_for_grammar(self.table_leaf, self.grammar)
+    }
+
+    pub fn column_labels(&self) -> Vec<String> {
+        self.columns
+            .iter()
+            .map(|column| crate::plan::format_plan_ident_for_grammar(column.as_str(), self.grammar))
+            .collect()
+    }
+
     pub fn refresh(&self) -> Option<String> {
         self.dialect.refresh_statistics(self.qualified_table?)
     }
 
     pub fn quoted_columns(&self) -> String {
-        self.columns.iter().map(|column| self.dialect.quote(column.as_str())).collect::<Vec<_>>().join(", ")
+        self.columns
+            .iter()
+            .map(|column| self.dialect.quote(column.as_str()).unwrap_or_else(|_| "…".to_owned()))
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 
     pub fn statistic_name(&self, prefix: &str, suffix: &str) -> String {
@@ -201,7 +229,7 @@ impl StatisticsAdviceInput<'_> {
         {
             name
         } else {
-            self.dialect.quote(&name)
+            self.dialect.quote(&name).unwrap_or_else(|_| "…".to_owned())
         }
     }
 }
@@ -690,14 +718,29 @@ impl PlanProfile {
 
 impl Profile {
     /// Borrow the recorded server metadata using the profile selected for that server.
-    pub fn server_policy<'a>(&self, server: &'a ServerInfo) -> ServerPolicyInput<'a> {
-        ServerPolicyInput {
-            product: self.product(&server.product).expect("an engine profile has a primary product"),
+    /// A profile with no product has no policy. The roster refuses that profile where it is built.
+    pub fn server_policy<'a>(
+        &self,
+        server: &'a ServerInfo,
+    ) -> Result<ServerPolicyInput<'a>, crate::roster::EngineRefusal> {
+        let Some(product) = self.product(&server.product) else {
+            return Err(crate::roster::EngineRefusal::InvalidSource);
+        };
+        Ok(ServerPolicyInput {
+            product,
             version: &server.version,
             edition: server.edition.as_deref(),
             platform: server.platform,
             database: &server.database,
             capabilities: &server.capabilities,
+        })
+    }
+
+    /// Product label for wording. A profile with no product uses the generic label.
+    pub fn server_name(&self, server: &ServerInfo) -> &'static str {
+        match self.server_policy(server) {
+            Ok(policy) => policy.name(),
+            Err(_) => self.label(),
         }
     }
 
@@ -826,6 +869,10 @@ impl Profile {
 
     pub fn deadlock_limitation(&self) -> Option<String> {
         self.plan.deadlock_limitation.as_ref().map(TextSpec::render)
+    }
+
+    pub fn keeps_deadlock_collection_sentence(&self, line: &str) -> bool {
+        (self.plan.keeps_deadlock_collection_sentence)(line)
     }
 
     pub fn dialect(&self) -> &'static dyn Dialect {

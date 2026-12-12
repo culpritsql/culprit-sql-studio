@@ -101,7 +101,7 @@ fn oversized_grant(cx: &Cx, granted: f64, used: f64) -> Draft {
     draft.fix = t!("insight.memory_grant.oversized.fix");
     draft.verify = t!("insight.memory_grant.oversized.verify");
     if let Some(input) = parameters::oversized_grant_input(cx) {
-        detail.push(input.detail());
+        detail.push(input.detail(cx.policy.grammar()));
         if !draft.nodes.contains(&input.node.id) {
             draft.nodes.push(input.node.id);
         }

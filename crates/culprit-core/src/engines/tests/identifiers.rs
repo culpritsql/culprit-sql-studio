@@ -1,7 +1,8 @@
 use crate::{Dialect, NewIndex, Online};
 
 fn analyze(dialect: &dyn Dialect, schema: &str, table: &str) -> String {
-    dialect.refresh_statistics(&dialect.qualified(&[schema, table])).unwrap()
+    let target = dialect.qualified(&[schema, table]).unwrap();
+    dialect.refresh_statistics(&target).unwrap()
 }
 
 #[test]
@@ -78,8 +79,9 @@ fn sqlite_qualifies_the_index_with_the_tables_schema() {
     ON "orders.old" ("from");"#,
         ),
     ] {
+        let target = dialect.qualified(&[schema, table]).unwrap();
         let sql = dialect.create_index(&NewIndex {
-            target: &dialect.qualified(&[schema, table]),
+            target: &target,
             unique: false,
             name: "index",
             keys: &["from".into()],
@@ -125,7 +127,7 @@ fn check_reserved_words(dialect: &dyn Dialect, production: &[&str], expected: &s
     assert_eq!(words.len(), 101, "keyword count from the supported parser versions");
     assert!(words.windows(2).all(|pair| pair[0] < pair[1]), "expected sorted, unique keywords");
     for word in words {
-        let quoted = dialect.quote(word);
+        let quoted = dialect.quote(word).unwrap();
         assert_eq!(quoted, format!(r#""{word}""#));
         assert_eq!(crate::sql::identifier_parts(&quoted).unwrap(), [word]);
         assert_eq!(analyze(dialect, word, word), format!("ANALYZE {quoted}.{quoted};"));
@@ -174,8 +176,16 @@ fn postgres_and_ysql_reserve_different_words() {
 #[test]
 fn ordinary_identifiers_keep_their_original_spelling_in_each_dialect() {
     let roster = culprit_portable_roster::builtin_roster();
+    for fixture_owner in roster.engines() {
+        assert_eq!(
+            fixture_owner.spec().dialect().quote(""),
+            Err(culprit_model::dialect::EmptyIdentifier),
+            "{:?}",
+            fixture_owner.id()
+        );
+    }
     for name in
-        ["", "orders", "public", "order_items2", "_audit", "between", "bigint", "time", "index", "hash", "tablegroup"]
+        ["orders", "public", "order_items2", "_audit", "between", "bigint", "time", "index", "hash", "tablegroup"]
     {
         for fixture_owner in roster.engines() {
             let engine = fixture_owner.id();
@@ -190,13 +200,14 @@ fn ordinary_identifiers_keep_their_original_spelling_in_each_dialect() {
                 ref owner if *owner == crate::engine_ids::SQLITE => format!(r#""{name}""#),
                 _ => unreachable!("fixture owner outside the built-in roster"),
             };
-            assert_eq!(fixture_owner.spec().dialect().quote(name), expected, "{engine:?}");
+            assert_eq!(fixture_owner.spec().dialect().quote(name).unwrap(), expected, "{engine:?}");
         }
         assert_eq!(
             crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES)
                 .spec()
                 .table_dialect(Some("hypertable"))
-                .quote(name),
+                .quote(name)
+                .unwrap(),
             name
         );
     }
@@ -286,4 +297,139 @@ fn reserved_statement_identifiers_are_known_only_for_the_postgres_grammars() {
             .spec()
             .is_reserved_identifier("nonconcurrently")
     );
+}
+
+/// Item A (queue B, 14:27): a plan name renders bare only when the engine's declared regular-identifier
+/// grammar admits every character, the shared content predicate passes and it is no reserved word of that
+/// grammar; everything else is strictly quoted.
+fn render_plan_name(engine: &crate::EngineId, name: &str) -> String {
+    let roster = culprit_portable_roster::builtin_roster();
+    culprit_model::plan::format_plan_ident_for_grammar(name, crate::test_support::engine(&roster, engine).grammar())
+}
+
+#[test]
+fn postgres_plan_names_follow_its_regular_identifier_grammar() {
+    let pg = &crate::engine_ids::POSTGRES;
+    assert_eq!(render_plan_name(pg, "14_sensor_readings_pkey"), r#""14_sensor_readings_pkey""#);
+    assert_eq!(render_plan_name(pg, "123"), r#""123""#);
+    for numeric_or_digit_leading in ["0x1F", "0b101", "1e10", "123", "1st_orders"] {
+        assert_eq!(render_plan_name(pg, numeric_or_digit_leading), format!("\"{numeric_or_digit_leading}\""));
+    }
+    assert_eq!(render_plan_name(pg, "orders"), "orders");
+    assert_eq!(render_plan_name(pg, "_hyper_1_14_chunk"), "_hyper_1_14_chunk");
+    assert_eq!(render_plan_name(pg, "a$b"), "a$b");
+    assert_eq!(render_plan_name(pg, "$a"), r#""$a""#);
+    assert_eq!(render_plan_name(pg, "@Rows"), r#""@Rows""#);
+    assert_eq!(render_plan_name(pg, "#tmp"), "\"#tmp\"");
+    assert_eq!(render_plan_name(pg, "##global"), "\"##global\"");
+    assert_eq!(render_plan_name(pg, "group"), r#""group""#);
+    assert_eq!(render_plan_name(pg, "GrOuP"), r#""GrOuP""#);
+}
+
+#[test]
+fn yugabyte_plan_names_follow_its_regular_identifier_grammar() {
+    let yb = &crate::engine_ids::YUGABYTE;
+    assert_eq!(render_plan_name(yb, "14_sensor_readings_pkey"), r#""14_sensor_readings_pkey""#);
+    assert_eq!(render_plan_name(yb, "123"), r#""123""#);
+    assert_eq!(render_plan_name(yb, "orders"), "orders");
+    assert_eq!(render_plan_name(yb, "a$b"), "a$b");
+    assert_eq!(render_plan_name(yb, "@Rows"), r#""@Rows""#);
+    assert_eq!(render_plan_name(yb, "nonconcurrently"), r#""nonconcurrently""#);
+}
+
+#[test]
+fn mysql_plan_names_follow_its_regular_identifier_grammar() {
+    let my = &crate::engine_ids::MYSQL;
+    assert_eq!(render_plan_name(my, "14_sensor_readings_pkey"), "14_sensor_readings_pkey");
+    assert_eq!(render_plan_name(my, "2026orders"), "2026orders");
+    assert_eq!(render_plan_name(my, "123"), "`123`");
+    // A name MySQL would lex as a numeric literal is never bare, letter or not.
+    assert_eq!(render_plan_name(my, "0x1F"), "`0x1F`");
+    assert_eq!(render_plan_name(my, "0b101"), "`0b101`");
+    assert_eq!(render_plan_name(my, "1e10"), "`1e10`");
+    assert_eq!(render_plan_name(my, "1st_orders"), "1st_orders");
+    assert_eq!(render_plan_name(my, "orders"), "orders");
+    assert_eq!(render_plan_name(my, "a$b"), "a$b");
+    assert_eq!(render_plan_name(my, "@Rows"), "`@Rows`");
+}
+
+#[test]
+fn clickhouse_plan_names_follow_its_regular_identifier_grammar() {
+    let ch = &crate::engine_ids::CLICKHOUSE;
+    assert_eq!(render_plan_name(ch, "14_sensor_readings_pkey"), "`14_sensor_readings_pkey`");
+    assert_eq!(render_plan_name(ch, "123"), "`123`");
+    assert_eq!(render_plan_name(ch, "orders"), "orders");
+    assert_eq!(render_plan_name(ch, "a$b"), "`a$b`");
+    assert_eq!(render_plan_name(ch, "@Rows"), "`@Rows`");
+}
+
+#[test]
+fn sqlite_plan_names_follow_its_regular_identifier_grammar() {
+    let lite = &crate::engine_ids::SQLITE;
+    assert_eq!(render_plan_name(lite, "14_sensor_readings_pkey"), r#""14_sensor_readings_pkey""#);
+    assert_eq!(render_plan_name(lite, "123"), r#""123""#);
+    assert_eq!(render_plan_name(lite, "orders"), "orders");
+    assert_eq!(render_plan_name(lite, "a$b"), "a$b");
+    assert_eq!(render_plan_name(lite, "@Rows"), r#""@Rows""#);
+}
+
+#[test]
+fn mssql_plan_names_follow_its_regular_identifier_grammar() {
+    let ms = &crate::engine_ids::MSSQL;
+    assert_eq!(render_plan_name(ms, "14_sensor_readings_pkey"), "[14_sensor_readings_pkey]");
+    assert_eq!(render_plan_name(ms, "123"), "[123]");
+    assert_eq!(render_plan_name(ms, "orders"), "orders");
+    assert_eq!(render_plan_name(ms, "@Rows"), "@Rows");
+    assert_eq!(render_plan_name(ms, "#tmp"), "#tmp");
+    assert_eq!(render_plan_name(ms, "##global"), "##global");
+    assert_eq!(render_plan_name(ms, "a$b"), "a$b");
+    assert_eq!(render_plan_name(ms, "$a"), "[$a]");
+    assert_eq!(render_plan_name(ms, "@x; DROP TABLE t"), "[@x; DROP TABLE t]");
+    assert_eq!(render_plan_name(ms, "PK]_Orders"), "[PK]]_Orders]");
+}
+
+#[test]
+fn hostile_plan_names_stay_strictly_quoted_on_every_engine() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let hostile = [
+        "CANARY_SCHEMA'",
+        "orders WHERE x = 'CANARY_REL'",
+        "ix; CANARY_NAMES_IDX",
+        "a; CANARY_NAMES_ALIAS",
+        "parent WHERE s = 'CANARY_PARENT'",
+        "bad; CANARY_HINT_REL",
+        "bad; CANARY_HINT_EQ",
+        "bad; CANARY_HINT_INEQ",
+        "bad; CANARY_HINT_INC",
+        "bad; CANARY_CHG_SCH",
+        "s.on",
+        "a.b",
+        "PK]_Orders",
+        r#"hrel|<img&`x](y"#,
+        "x\"y",
+        "my`idx",
+        "alice@prod.internal",
+        "123 orders",
+        "public.123",
+        "-987654321",
+        r#"bad|<img&`x](y"#,
+        "orders\u{202E}CANARY",
+        "",
+    ];
+    for owner in roster.engines() {
+        let grammar = owner.grammar();
+        for name in hostile {
+            if name.is_empty() {
+                assert_eq!(grammar.quote_strict(name), Err(culprit_model::dialect::EmptyIdentifier));
+                assert_eq!(culprit_model::plan::format_plan_ident_for_grammar(name, grammar), "…");
+            } else {
+                assert_eq!(
+                    culprit_model::plan::format_plan_ident_for_grammar(name, grammar),
+                    grammar.quote_strict(name).unwrap(),
+                    "{:?} must strictly quote {name:?}",
+                    owner.id()
+                );
+            }
+        }
+    }
 }

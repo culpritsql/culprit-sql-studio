@@ -35,13 +35,5 @@ pub(crate) fn compare_redacted_in(
     if let Some(pair) = native {
         return compare_native_pair_for(pair, before_name, after_name, catalogs, [before.policy(), after.policy()]);
     }
-    let a = crate::redact::portable(before);
-    let b = crate::redact::portable(after);
-    crate::plan_diff::diff_for_admitted_pair(
-        PlanInput::for_policy(&a, before.policy()),
-        before_name,
-        PlanInput::for_policy(&b, after.policy()),
-        after_name,
-        catalogs,
-    )
+    crate::plan_diff::redacted_diff(before, before_name, after, after_name, catalogs)
 }

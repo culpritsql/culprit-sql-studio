@@ -19,7 +19,7 @@ pub fn redact(data_type: &str) -> Option<String> {
     let retained_name = if parts.len() > 2 {
         parts[parts.len() - 2..]
             .iter()
-            .map(|part| crate::PLAN_POLICY.dialect().quote(part))
+            .map(|part| crate::PLAN_POLICY.dialect().quote(part).unwrap_or_else(|_| "…".to_owned()))
             .collect::<Vec<_>>()
             .join(".")
     } else {

@@ -57,6 +57,21 @@ pub fn public_json(payload: &DefinitionPayload) -> Value {
     }
 }
 
+pub fn public_json_with(payload: &DefinitionPayload, policy: culprit_model::disclosure::SqlDisclosure) -> Value {
+    match payload {
+        DefinitionPayload::Available { text, .. } => {
+            let text = if policy.allows_original() {
+                std::borrow::Cow::Borrowed(text.as_str())
+            } else {
+                policy.sql(text)
+            };
+            let preview = SqlPreview::new(&text);
+            json!({"availability":"available", "preview":preview.text, "preview_truncated":preview.truncated})
+        }
+        DefinitionPayload::Unavailable { reason } => json!({"availability":"unavailable", "reason":reason}),
+    }
+}
+
 /// The returned text, including a truncation marker, fits the requested character limit.
 pub fn bounded_text(value: &str, limit: usize) -> String {
     let preview = SqlPreview::bounded(value, limit);

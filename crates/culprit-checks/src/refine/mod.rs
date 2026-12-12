@@ -800,7 +800,7 @@ pub(crate) fn database_prefix(database: &str, grammar: &GrammarProfile) -> Optio
     if database.is_empty() {
         return None;
     }
-    let quoted = grammar.quote_strict(database);
+    let quoted = grammar.quote_strict(database).ok()?;
     let open = quoted.chars().next()?;
     Some((format!("{quoted}.{open}"), open.to_string()))
 }
@@ -1336,6 +1336,7 @@ mod tests {
             predicate_case: PredicateCase::FoldAll,
             bare_predicate_keywords: &[],
             reserved_identifiers: &[],
+            regular_identifier: culprit_model::dialect::RegularIdentifier::ASCII_WORD,
             dollar_quote: DollarQuote::Disabled,
             as_dollar_routine_bodies: false,
             unicode_quotes: None,

@@ -8,10 +8,10 @@ use culprit_core::{
         FocusedRequestBinding, digest,
     },
 };
-use culprit_model::disclosure::SqlDisclosure;
+use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
 use serde_json::{Value, json};
 
-use super::statement::public_json as statement;
+use super::statement::{public_json as statement, public_json_with as statement_with};
 mod blocking;
 mod context;
 mod incident_history;
@@ -37,41 +37,104 @@ pub fn public_json_with(
     public_json_inner(analysis, Some(policy), masker)
 }
 
+pub(super) fn requires_query_grant(policy: Option<SqlDisclosure>) -> Result<()> {
+    if policy.is_some_and(|policy| !policy.allows_original()) {
+        return Err(culprit_core::Error::new(
+            culprit_core::ErrorCode::PermissionDenied,
+            culprit_core::message!("engine.agent.capture_requires_query"),
+        ));
+    }
+    Ok(())
+}
+
+/// True when `analysis` has a redacted projection safe for non-original disclosure levels (e.g. `Stats`).
+pub fn allows_analysis(analysis: crate::LocalCaptureAnalysisKind, policy: SqlDisclosure) -> bool {
+    use culprit_core::local_capture_analysis::LocalCaptureAnalysisKind as Kind;
+    if policy.allows_original() {
+        return true;
+    }
+    match analysis {
+        Kind::SourceOverhead | Kind::Jobs | Kind::CatalogObjects | Kind::CatalogMeasurements | Kind::Blocking => true,
+        Kind::IncidentHistory
+        | Kind::QueryWaitFragments
+        | Kind::RuntimeFragments
+        | Kind::ConnectionOutcomes
+        | Kind::Replication
+        | Kind::CurrentRequestWork
+        | Kind::StatementWork
+        | Kind::MaintenanceProgress
+        | Kind::Storage
+        | Kind::SessionCensus => false,
+        Kind::Mssql(kind) => mssql::allows_analysis(kind),
+        Kind::Mysql(kind) => mysql::allows_analysis(kind),
+    }
+}
+
+/// Check whether `analysis` is permitted under `policy` before performing any outbox lookup.
+pub fn check_analysis_grant(analysis: crate::LocalCaptureAnalysisKind, policy: SqlDisclosure) -> Result<()> {
+    if !allows_analysis(analysis, policy) {
+        return requires_query_grant(Some(policy));
+    }
+    Ok(())
+}
+
 fn public_json_inner(
     analysis: LocalCapturedAnalysis,
     policy: Option<SqlDisclosure>,
     masker: &IdentityMasker<'_>,
 ) -> Result<Value> {
     Ok(match analysis {
-        LocalCapturedAnalysis::IncidentHistory(analysis) => incident_history::captured(&analysis)?,
+        LocalCapturedAnalysis::IncidentHistory(analysis) => {
+            requires_query_grant(policy)?;
+            incident_history::captured(&analysis)?
+        }
         LocalCapturedAnalysis::SourceOverhead(analysis) => json!({
-            "source_overhead": crate::presentation::waits::wire::source_acquisitions::value(analysis.report()),
+            "source_overhead": match policy {
+                Some(policy) => crate::presentation::waits::wire::source_acquisitions::value_with(analysis.report(), policy, masker),
+                None => crate::presentation::waits::wire::source_acquisitions::value(analysis.report()),
+            },
             "seal": analysis.original().map(|original| original.seal),
             "local_verification_bytes": analysis.bytes_read(),
         }),
         LocalCapturedAnalysis::RuntimeFragments(analysis) => {
+            requires_query_grant(policy)?;
             json!({"runtime_fragments":Fragment::Runtime(analysis.report()).public_json().inspect_err(|_| crate::RequestOperation::presentation_failed())?,"local_verification_bytes":analysis.bytes_read()})
         }
         LocalCapturedAnalysis::QueryWaitFragments(analysis) => {
+            requires_query_grant(policy)?;
             json!({"query_wait_fragments": Fragment::Waits(analysis.report()).public_json().inspect_err(|_| crate::RequestOperation::presentation_failed())?, "local_verification_bytes": analysis.bytes_read()})
         }
         LocalCapturedAnalysis::Catalog(analysis) => {
             let mut section = culprit_model::presentation::section::public_generic(analysis.section());
+            let mut original = analysis.original().clone();
             if let Some(policy) = policy {
                 super::mask::project_generic_section(&mut section, policy, masker);
+                if !policy.allows_original() {
+                    original.capture.observation_id =
+                        masker.mask(SensitiveKind::ObservationId, &original.capture.observation_id);
+                    if let Some(revision) = &mut original.capture.revision {
+                        revision.outbox_id = masker.mask(SensitiveKind::NativeIdentity, &revision.outbox_id);
+                    }
+                }
             }
             json!({
                 "section": section,
-                "original": analysis.original(),
+                "original": original,
                 "collected_from": analysis.collected_from(),
                 "collected_until": analysis.collected_until(),
                 "local_verification_bytes": analysis.bytes_read(),
             })
         }
         LocalCapturedAnalysis::Snapshot(analysis) => snapshots::captured_with(&analysis, policy, masker)?,
-        LocalCapturedAnalysis::Blocking(analysis) => blocking::captured(&analysis)?,
-        LocalCapturedAnalysis::SessionCensus(analysis) => session_census::captured(&analysis)?,
-        LocalCapturedAnalysis::Replication(analysis) => replication::captured(&analysis)?,
+        LocalCapturedAnalysis::Blocking(analysis) => blocking::captured_with(&analysis, policy, masker)?,
+        LocalCapturedAnalysis::SessionCensus(analysis) => {
+            requires_query_grant(policy)?;
+            session_census::captured(&analysis)?
+        }
+        LocalCapturedAnalysis::Replication(analysis) => {
+            requires_query_grant(policy)?;
+            replication::captured(&analysis)?
+        }
         LocalCapturedAnalysis::Mssql(native) => mssql::captured_with(native, policy, masker)?,
     })
 }
@@ -87,20 +150,26 @@ pub(crate) fn native_snapshot_with(
 ) -> Result<Value> {
     match analysis.report() {
         LocalSnapshotReport::Mssql(report) => mssql::snapshot_with(analysis, report, policy, masker),
-        LocalSnapshotReport::Mysql(report) => Ok(mysql::snapshot(analysis, report)),
+        LocalSnapshotReport::Mysql(report) => Ok(mysql::snapshot_with(analysis, report, policy, masker)),
         _ => Err(DeliveryProblem::InvalidContract.error()),
     }
 }
 
-fn member_snapshot(
+fn member_snapshot_with(
     analysis: &LocalSnapshotAnalysis,
     view: culprit_check_kit::replication::MemberReportView<'_>,
+    policy: Option<SqlDisclosure>,
+    masker: &IdentityMasker<'_>,
 ) -> Value {
     let original_entries = view.entries;
-    let mut value = super::waits::wire::member_replication::local_operator_value(view);
+    let mut value = match policy {
+        Some(policy) => super::waits::wire::member_replication::value_with(view, policy, masker),
+        None => super::waits::wire::member_replication::local_operator_value(view),
+    };
     if let Some(entries) = value["entries"].as_array_mut() {
         for (entry, original) in entries.iter_mut().zip(original_entries) {
-            entry["reference"] = json!(entry_reference(analysis, &original.reference.observation_key));
+            entry["reference"] =
+                json!(entry_reference_with(analysis, &original.reference.observation_key, policy, masker));
         }
     }
     value
@@ -114,11 +183,24 @@ pub fn participant_for(
     qualified_statement: Option<&DefinitionPayload>,
     engine: &culprit_core::EngineId,
 ) -> Value {
+    participant_for_with(row, observed_at, qualified_statement, engine, None, &IdentityMasker::unstamped())
+}
+
+pub(crate) fn participant_for_with(
+    row: &ActivityObservation,
+    observed_at: &str,
+    qualified_statement: Option<&DefinitionPayload>,
+    engine: &culprit_core::EngineId,
+    policy: Option<SqlDisclosure>,
+    masker: &IdentityMasker<'_>,
+) -> Value {
     participant_with_authority(
         row,
         observed_at,
         qualified_statement,
         row.has_session_generation_authority_for_engine(engine),
+        policy,
+        masker,
     )
 }
 
@@ -127,14 +209,30 @@ fn participant_with_authority(
     observed_at: &str,
     qualified_statement: Option<&DefinitionPayload>,
     session_authority: bool,
+    policy: Option<SqlDisclosure>,
+    masker: &IdentityMasker<'_>,
 ) -> Value {
     let qualified_statement = qualified_statement.filter(|_| row.key.request.is_some() && session_authority);
-    json!({
-        "actor":row.key, "observed_at":observed_at, "scope":row.scope,
-        "state":row.state, "command":row.command, "client":row.client,"database":row.database,
-        "idle":row.idle,"session_generation_disqualified":!session_authority,
-        "statement":qualified_statement.map(statement),
-    })
+    match policy.filter(|policy| !policy.allows_original()) {
+        Some(policy) => json!({
+            "actor": super::mask::mask_activity_key(&row.key, policy, masker),
+            "observed_at": observed_at,
+            "scope": row.scope,
+            "state": policy.opaque(&row.state),
+            "command": row.command.as_deref().map(|command| policy.opaque(command)),
+            "client": Value::Null,
+            "database": row.database.as_deref().map(|db| masker.mask(SensitiveKind::DatabaseName, db)),
+            "idle": row.idle,
+            "session_generation_disqualified": !session_authority,
+            "statement": qualified_statement.map(|payload| statement_with(payload, policy)),
+        }),
+        None => json!({
+            "actor":row.key, "observed_at":observed_at, "scope":row.scope,
+            "state":row.state, "command":row.command, "client":row.client,"database":row.database,
+            "idle":row.idle,"session_generation_disqualified":!session_authority,
+            "statement":qualified_statement.map(statement),
+        }),
+    }
 }
 
 /// Match the original through the existing native result, not a session-number lookup in a later frame.
@@ -194,12 +292,23 @@ pub fn summary(
         "entries_available":available,"entries_presented":entries.len(),"entries_omitted":available.saturating_sub(entries.len()),"entries_limited":available>ENTRY_LIMIT,"entries":entries})
 }
 pub fn entry_reference(analysis: &LocalSnapshotAnalysis, key: &str) -> String {
+    entry_reference_with(analysis, key, None, &IdentityMasker::unstamped())
+}
+
+pub(crate) fn entry_reference_with(
+    analysis: &LocalSnapshotAnalysis,
+    key: &str,
+    policy: Option<SqlDisclosure>,
+    masker: &IdentityMasker<'_>,
+) -> String {
     let capture = &analysis.original().read().origin.capture;
-    digest(
-        format!(
-            "local-snapshot-entry:{}:{}:{}:{key}",
-            capture.manifest_sha256, capture.source_scope_id, capture.capture.observation_id
-        )
-        .as_bytes(),
-    )
+    let raw = format!(
+        "local-snapshot-entry:{}:{}:{}:{key}",
+        capture.manifest_sha256, capture.source_scope_id, capture.capture.observation_id
+    );
+    if policy.is_some_and(|policy| !policy.allows_original()) {
+        masker.mask(SensitiveKind::NativeIdentity, &raw)
+    } else {
+        digest(raw.as_bytes())
+    }
 }

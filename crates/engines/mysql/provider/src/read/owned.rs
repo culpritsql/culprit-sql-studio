@@ -411,8 +411,9 @@ async fn initialize(
     } else {
         phase.optional_setup(client, setting).await?;
     }
-    if let (Scope::Database, Some(database)) = (scope, &connector.database) {
-        let quoted = culprit_mysql_portable::PROFILE.grammar().quote_strict(database);
+    if let (Scope::Database, Some(database)) = (scope, &connector.database)
+        && let Ok(quoted) = culprit_mysql_portable::PROFILE.grammar().quote_strict(database)
+    {
         phase.setup(client, format!("USE {quoted}")).await?;
     }
     Ok(())

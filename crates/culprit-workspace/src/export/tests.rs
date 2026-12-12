@@ -600,8 +600,7 @@ fn shared_demo_exports_keep_is_not_null_and_recorded_product_quotes_a1_a2() {
         let redacted = ExportOptions { redact: true, ..Default::default() };
 
         // A1 & A2 (MSSQL): missing-index keeps `IS NOT NULL`; last-actual-plans keeps `pick "Last run"`.
-        let mssql: Report =
-            serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
+        let mssql: Report = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
         let mssql_admitted = culprit_core::ResolvedReport::resolve(&mssql, &roster).unwrap();
 
         let missing_index = mssql
@@ -634,10 +633,7 @@ fn shared_demo_exports_keep_is_not_null_and_recorded_product_quotes_a1_a2() {
             deadlocks_md.contains("Find \"deadlock detected\""),
             "A2: expected product quote Find \"deadlock detected\" in:\n{deadlocks_md}"
         );
-        assert!(
-            !deadlocks_md.contains("Find \"?\""),
-            "A2: product quote was masked in:\n{deadlocks_md}"
-        );
+        assert!(!deadlocks_md.contains("Find \"?\""), "A2: product quote was masked in:\n{deadlocks_md}");
     });
 }
 
@@ -649,14 +645,8 @@ fn redacted_disclosure_uses_expression_entry_for_predicates_defaults_and_index_f
         serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
     snapshot.columns[0].default = Some("coalesce(status, 'open')".into());
     snapshot.indexes[0].filter = Some("status = 'open' AND total > 100".into());
-    let plan = snapshot
-        .workload
-        .as_mut()
-        .unwrap()
-        .queries
-        .iter_mut()
-        .find_map(|q| q.plan.as_mut())
-        .expect("pg demo plan");
+    let plan =
+        snapshot.workload.as_mut().unwrap().queries.iter_mut().find_map(|q| q.plan.as_mut()).expect("pg demo plan");
     plan.edit_portable(|p| {
         p.root.predicate = Some("status = 'open' AND amount > 100".into());
         p.root.seek_predicate = Some("tenant_id = 42".into());
@@ -689,4 +679,79 @@ fn redacted_disclosure_uses_expression_entry_for_predicates_defaults_and_index_f
         Some("status = '?' AND total > ?"),
         "presentation::disclosure::report must route index.filter through expression redaction"
     );
+}
+
+#[test]
+fn verification_markdown_withholds_unredacted_fields_by_default_and_rebuilds_summary() {
+    use culprit_core::{Verification, VerifiedFinding, VerifyStatus};
+
+    culprit_core::i18n::scope("en", || {
+        let v = Verification {
+            connection: "prod".into(),
+            before_report_id: Some("canary-before-report-id".into()),
+            after_report_id: Some("canary-after-report-id".into()),
+            before_taken_at: "CANARY_BAD_BEFORE_TIME".into(),
+            after_taken_at: "2026-10-11T14:00:00Z".into(),
+            summary: "POISONED_VERIFY_SUMMARY_CANARY".into(),
+            findings: vec![
+                VerifiedFinding {
+                    id: "missing-index:canary_db.shop.orders(secret_col)".into(),
+                    title: "CANARY_FIXED_TITLE secret_customer_table".into(),
+                    status: VerifyStatus::Fixed,
+                    before: Some("CANARY_BEFORE_IMPACT".into()),
+                    after: None,
+                    note: Some("CANARY_FIXED_NOTE".into()),
+                },
+                VerifiedFinding {
+                    id: "slow-query:query-7".into(),
+                    title: "CANARY_STILL_TITLE".into(),
+                    status: VerifyStatus::StillPresent,
+                    before: Some("CANARY_STILL_BEFORE".into()),
+                    after: Some("CANARY_STILL_AFTER".into()),
+                    note: Some("CANARY_STILL_NOTE".into()),
+                },
+            ],
+            new_findings: vec![VerifiedFinding {
+                id: "unused-index:canary_db.shop.ix_new".into(),
+                title: "CANARY_NEW_TITLE".into(),
+                status: VerifyStatus::New,
+                before: None,
+                after: Some("CANARY_NEW_AFTER".into()),
+                note: Some("CANARY_NEW_NOTE".into()),
+            }],
+        };
+
+        let redacted_md = verification_markdown(&v, &ExportOptions::default());
+        for canary in [
+            "canary-before-report-id",
+            "canary-after-report-id",
+            "CANARY_BAD_BEFORE_TIME",
+            "POISONED_VERIFY_SUMMARY_CANARY",
+            "canary_db",
+            "secret_col",
+            "CANARY_FIXED_TITLE",
+            "secret_customer_table",
+            "CANARY_BEFORE_IMPACT",
+            "CANARY_FIXED_NOTE",
+            "CANARY_STILL_TITLE",
+            "CANARY_STILL_BEFORE",
+            "CANARY_STILL_AFTER",
+            "CANARY_STILL_NOTE",
+            "CANARY_NEW_TITLE",
+            "CANARY_NEW_AFTER",
+            "CANARY_NEW_NOTE",
+        ] {
+            assert!(!redacted_md.contains(canary), "redacted verification_markdown leaked `{canary}`:\n{redacted_md}");
+        }
+        assert!(redacted_md.contains("1 of 2 fixed; 1 still present. 1 new finding."), "{redacted_md}");
+        assert!(redacted_md.contains("✅ Fixed: …"), "{redacted_md}");
+        assert!(redacted_md.contains("⏳ Still present: …"), "{redacted_md}");
+        assert!(redacted_md.contains("🆕 New: …"), "{redacted_md}");
+
+        let raw_md = verification_markdown(&v, &ExportOptions { redact: false, ..Default::default() });
+        // Unredacted export still escapes Markdown. The title is present; emphasis characters are not left live.
+        assert!(raw_md.contains(r"CANARY\_FIXED\_TITLE"), "{raw_md}");
+        assert!(raw_md.contains(r"CANARY\_STILL\_NOTE"), "{raw_md}");
+        assert!(raw_md.contains(r"CANARY\_NEW\_TITLE"), "{raw_md}");
+    });
 }

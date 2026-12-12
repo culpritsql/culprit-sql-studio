@@ -163,3 +163,480 @@ async fn cancellation_at_projection_withdraws_publication_and_keeps_the_same_gat
     let status = fixture.outbox.as_ref().unwrap().status(10, None).await.unwrap();
     assert_eq!(status.ready, 0);
 }
+
+#[tokio::test]
+async fn source_overhead_checked_invariant_refuses_complete_without_engine_mismatched_engine_unsealed_and_foreign_or_stale_route()
+ {
+    use culprit_core::{AuthKind, ProviderOperationObservation, SnapshotOptions, engine_ids};
+
+    let full_roster = Arc::new(culprit_portable_roster::builtin_roster());
+
+    // -------------------------------------------------------------------------
+    // Case 1: Sealed Complete manifest tampered to strip `description` (engine == None)
+    // must be refused everywhere (standalone inspect_source_overhead, OutboxCaptureReader,
+    // and OutboxLocalCaptureReader).
+    // -------------------------------------------------------------------------
+    {
+        let mut fixture = LocalCaptureFixture::source_acquisition(SourceAcquisitionCase::Complete).await;
+        drop(fixture.outbox.take());
+        let id = fixture.manifest.capture.observation_id.clone();
+        let manifest_path = fixture.capture_directory.join("manifest.json");
+        let mut value: serde_json::Value = serde_json::from_slice(&std::fs::read(&manifest_path).unwrap()).unwrap();
+        value["description"] = serde_json::Value::Null;
+        let tampered_bytes = serde_json::to_vec(&value).unwrap();
+        std::fs::write(&manifest_path, &tampered_bytes).unwrap();
+        let new_sha = culprit_core::telemetry::digest(&tampered_bytes);
+        let journal_path = fixture.directory.join("journal.sqlite3");
+        assert!(journal_path.exists(), "outbox journal must exist at {}", journal_path.display());
+        let conn = rusqlite::Connection::open(&journal_path).unwrap();
+        let updated = conn
+            .execute(
+                "UPDATE captures SET manifest_sha = ?1 WHERE observation_id = ?2",
+                rusqlite::params![new_sha, &id],
+            )
+            .unwrap();
+        assert_eq!(updated, 1);
+        drop(conn);
+
+        assert!(
+            crate::inspect_source_overhead(&fixture.directory, &id).await.is_err(),
+            "inspect_source_overhead must refuse Complete manifest with engine == None"
+        );
+        let dir_reader =
+            OutboxCaptureReader::directory(fixture.directory.clone(), Default::default(), full_roster.clone()).unwrap();
+        assert!(
+            analyze(&dir_reader, "local-evidence", &id).await.is_err(),
+            "OutboxCaptureReader::analyze must refuse Complete manifest with engine == None"
+        );
+        let guard = OperationGuard::new(dir_reader.timeout()).unwrap();
+        assert!(
+            dir_reader
+                .analyze_authorized(AuthorizedLocalCaptureRequest {
+                    authority: CaptureReadAuthority {
+                        alias: "local-evidence".into(),
+                        id: "local-evidence".into(),
+                        generation: culprit_collector_host::analytical::test_support::FIXTURE_ROUTE_GENERATION.into(),
+                        check: Arc::new(|| Ok(())),
+                        roster: full_roster.clone(),
+                        engine: engine_ids::MSSQL,
+                    },
+                    observation_id: &id,
+                    analysis: LocalCaptureAnalysisKind::SourceOverhead,
+                    operation: guard.handle(),
+                })
+                .await
+                .is_err(),
+            "OutboxCaptureReader::analyze_authorized must refuse Complete manifest with engine == None"
+        );
+        let local_reader =
+            OutboxLocalCaptureReader::directory(fixture.directory.clone(), Default::default(), full_roster.clone())
+                .unwrap();
+        let guard = OperationGuard::new(local_reader.timeout()).unwrap();
+        assert!(
+            local_reader
+                .analyze(LocalCaptureByIdRequest {
+                    connection: "local-evidence",
+                    connection_id: "local-evidence",
+                    observation_id: &id,
+                    analysis: LocalCaptureAnalysisKind::SourceOverhead,
+                    operation: guard.handle(),
+                })
+                .await
+                .is_err(),
+            "OutboxLocalCaptureReader::analyze must refuse Complete manifest with engine == None"
+        );
+    }
+
+    // -------------------------------------------------------------------------
+    // Case 2: Complete capture with Some(MSSQL) engine refused on a POSTGRES route
+    // (scan_with_captured_evidence and LocalCaptureScan::attach).
+    // -------------------------------------------------------------------------
+    {
+        let home = tempfile::tempdir().unwrap();
+        let ws = crate::Workspace::open_in(home.path(), full_roster.clone());
+        ws.add_connection_in(crate::NewConnection {
+            name: "pg-route".into(),
+            input: "postgres://reader@fixture.example.test/orders".into(),
+            auth: Some(AuthKind::PASSWORD),
+            ..Default::default()
+        })
+        .unwrap();
+        let scan_route = ws.capture_local_scan("pg-route", crate::ScanAttachment::SOURCE_OVERHEAD).unwrap();
+        let stored_id = scan_route.saved_id().to_owned();
+        let grant = ws.agent_read("pg-route").unwrap();
+        let cap_route = grant.local_capture_route();
+        let fixture = LocalCaptureFixture::source_acquisition_on(
+            "pg-route",
+            SourceAcquisitionCase::Complete,
+            Some(CaptureRoute { id: &stored_id, generation: cap_route.generation }),
+        )
+        .await;
+        let id = &fixture.manifest.capture.observation_id;
+        let local_reader = OutboxLocalCaptureReader::delivery(
+            fixture.outbox.as_ref().unwrap().delivery(),
+            Default::default(),
+            full_roster.clone(),
+        )
+        .unwrap();
+        let guard = OperationGuard::new(local_reader.timeout()).unwrap();
+        let by_id = local_reader
+            .analyze(LocalCaptureByIdRequest {
+                connection: "pg-route",
+                connection_id: &stored_id,
+                observation_id: id,
+                analysis: LocalCaptureAnalysisKind::SourceOverhead,
+                operation: guard.handle(),
+            })
+            .await
+            .unwrap();
+        let err = scan_route
+            .attach(&SnapshotOptions::default(), None, by_id, ProviderOperationObservation::unobserved())
+            .await
+            .and_then(|call| call.into_result())
+            .unwrap_err();
+        assert_eq!(err.detail, Some(ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
+
+        let reader = OutboxCaptureReader::delivery(
+            fixture.outbox.as_ref().unwrap().delivery(),
+            Default::default(),
+            full_roster.clone(),
+        )
+        .unwrap();
+        let guard = OperationGuard::new(reader.timeout()).unwrap();
+        let LocalCapturedAnalysis::SourceOverhead(captured) = reader
+            .analyze(LocalCaptureRequest {
+                route: Some(LocalCaptureRoute { id: &stored_id, generation: cap_route.generation }),
+                connection: "pg-route",
+                observation_id: id,
+                analysis: LocalCaptureAnalysisKind::SourceOverhead,
+                operation: guard.handle(),
+            })
+            .await
+            .unwrap()
+        else {
+            panic!("expected SourceOverhead")
+        };
+        let err = ws
+            .scan_with_captured_evidence(
+                "pg-route",
+                &SnapshotOptions::default(),
+                None,
+                crate::CapturedEvidenceInput::SourceOverhead(*captured),
+                ProviderOperationObservation::unobserved(),
+            )
+            .await
+            .and_then(|call| call.into_result())
+            .unwrap_err();
+        assert_eq!(err.detail, Some(ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
+    }
+
+    // -------------------------------------------------------------------------
+    // Case 3: Failed (engine == None, sealed) capture:
+    //   (a) foreign connection refused on attach & read;
+    //   (b) stale/older generation refused on LocalCaptureScan::attach & OutboxCaptureReader;
+    // -------------------------------------------------------------------------
+    {
+        let home = tempfile::tempdir().unwrap();
+        let ws = crate::Workspace::open_in(home.path(), full_roster.clone());
+        for name in ["conn-a", "conn-b"] {
+            ws.add_connection_in(crate::NewConnection {
+                name: name.into(),
+                input: "mssql://reader@fixture.example.test/orders".into(),
+                auth: Some(AuthKind::PASSWORD),
+                ..Default::default()
+            })
+            .unwrap();
+        }
+        // Build Failed capture bound to conn-a's initial generation (gen_v1).
+        let conn_a_v1 = ws.agent_read("conn-a").unwrap();
+        let route_a_v1 = conn_a_v1.local_capture_route();
+        let id_a = route_a_v1.id.to_owned();
+        let gen_a_v1 = route_a_v1.generation.to_owned();
+        let failed_a = LocalCaptureFixture::source_acquisition_on(
+            "conn-a",
+            SourceAcquisitionCase::Failed,
+            Some(CaptureRoute { id: &id_a, generation: &gen_a_v1 }),
+        )
+        .await;
+        let obs_a = failed_a.manifest.capture.observation_id.clone();
+
+        // (a) Foreign connection conn-b cannot read or attach conn-a's failed capture.
+        let reader_a = OutboxCaptureReader::delivery(
+            failed_a.outbox.as_ref().unwrap().delivery(),
+            Default::default(),
+            full_roster.clone(),
+        )
+        .unwrap();
+        let conn_b = ws.agent_read("conn-b").unwrap();
+        let guard = OperationGuard::new(reader_a.timeout()).unwrap();
+        assert!(
+            reader_a
+                .analyze_authorized(conn_b.local_capture_request(
+                    &obs_a,
+                    LocalCaptureAnalysisKind::SourceOverhead,
+                    guard.handle(),
+                ))
+                .await
+                .is_err(),
+            "foreign connection must not read conn-a's failed capture"
+        );
+
+        let local_a = OutboxLocalCaptureReader::delivery(
+            failed_a.outbox.as_ref().unwrap().delivery(),
+            Default::default(),
+            full_roster.clone(),
+        )
+        .unwrap();
+        let guard = OperationGuard::new(local_a.timeout()).unwrap();
+        let by_id_a = local_a
+            .analyze(LocalCaptureByIdRequest {
+                connection: "conn-a",
+                connection_id: &id_a,
+                observation_id: &obs_a,
+                analysis: LocalCaptureAnalysisKind::SourceOverhead,
+                operation: guard.handle(),
+            })
+            .await
+            .unwrap();
+        let scan_b = ws.capture_local_scan("conn-b", crate::ScanAttachment::SOURCE_OVERHEAD).unwrap();
+        let err = scan_b
+            .attach(&SnapshotOptions::default(), None, by_id_a, ProviderOperationObservation::unobserved())
+            .await
+            .and_then(|call| call.into_result())
+            .unwrap_err();
+        assert_eq!(err.detail, Some(ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
+
+        // (b) Bump conn-a's generation (gen_v2 != gen_v1): reading with gen_v2 AND attaching the gen_v1
+        // failed capture (engine == None) via LocalCaptureScan::attach must BOTH be refused.
+        ws.set_agent_access("conn-a", crate::AgentAccess::Query).unwrap();
+        let conn_a_v2 = ws.agent_read("conn-a").unwrap();
+        assert_ne!(conn_a_v2.local_capture_route().generation, gen_a_v1);
+        let guard = OperationGuard::new(reader_a.timeout()).unwrap();
+        assert!(
+            reader_a
+                .analyze_authorized(conn_a_v2.local_capture_request(
+                    &obs_a,
+                    LocalCaptureAnalysisKind::SourceOverhead,
+                    guard.handle(),
+                ))
+                .await
+                .is_err(),
+            "stale generation must be refused by OutboxCaptureReader"
+        );
+        let guard = OperationGuard::new(local_a.timeout()).unwrap();
+        let by_id_stale = local_a
+            .analyze(LocalCaptureByIdRequest {
+                connection: "conn-a",
+                connection_id: &id_a,
+                observation_id: &obs_a,
+                analysis: LocalCaptureAnalysisKind::SourceOverhead,
+                operation: guard.handle(),
+            })
+            .await
+            .unwrap();
+        let scan_a_v2 = ws.capture_local_scan("conn-a", crate::ScanAttachment::SOURCE_OVERHEAD).unwrap();
+        let err = scan_a_v2
+            .attach(&SnapshotOptions::default(), None, by_id_stale, ProviderOperationObservation::unobserved())
+            .await
+            .and_then(|call| call.into_result())
+            .unwrap_err();
+        assert_eq!(
+            err.detail,
+            Some(ErrorDetail::Delivery(DeliveryProblem::InvalidContract)),
+            "LocalCaptureScan::attach must refuse failed (engine == None) capture from an older generation"
+        );
+    }
+
+    // -------------------------------------------------------------------------
+    // Case 4: Unsealed (Provisional) and missing-manifest (Unavailable) SourceOverhead
+    // captures are refused on attachment (LocalCaptureScan::attach & scan_with_captured_evidence).
+    // -------------------------------------------------------------------------
+    {
+        let root = tempfile::tempdir().unwrap();
+        let outbox_dir = root.path().join("outbox");
+        let mut outbox = Outbox::create(crate::capture_fixture_roster(), &outbox_dir, Default::default()).unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let ws = crate::Workspace::open_in(home.path(), full_roster.clone());
+        ws.add_connection_in(crate::NewConnection {
+            name: "provisional-conn".into(),
+            input: "mssql://reader@fixture.example.test/orders".into(),
+            auth: Some(AuthKind::PASSWORD),
+            ..Default::default()
+        })
+        .unwrap();
+        let grant = ws.agent_read("provisional-conn").unwrap();
+        let cap_route = grant.local_capture_route();
+        let req = CollectionRequest {
+            subject: CollectionSubject::Database,
+            selection: CollectionSelection::plain_activity(),
+            budget: CollectionBudget::default(),
+        };
+        let delivery = outbox.delivery();
+        let mut lease = outbox
+            .reserve_saved(
+                "provisional-conn",
+                &req,
+                CaptureRoute { id: cap_route.id, generation: cap_route.generation },
+            )
+            .await
+            .unwrap();
+        let obs_id = lease.identity().observation_id.clone();
+
+        // Missing-manifest allocation -> LocalSourceOverhead Unavailable -> refused on scan_with_captured_evidence & attach.
+        let local_reader =
+            OutboxLocalCaptureReader::delivery(delivery, Default::default(), full_roster.clone()).unwrap();
+        let guard = OperationGuard::new(local_reader.timeout()).unwrap();
+        let unavailable_by_id = local_reader
+            .analyze(LocalCaptureByIdRequest {
+                connection: "provisional-conn",
+                connection_id: cap_route.id,
+                observation_id: &obs_id,
+                analysis: LocalCaptureAnalysisKind::SourceOverhead,
+                operation: guard.handle(),
+            })
+            .await
+            .unwrap();
+        let scan_unavail = ws.capture_local_scan("provisional-conn", crate::ScanAttachment::SOURCE_OVERHEAD).unwrap();
+        let err = scan_unavail
+            .attach(&SnapshotOptions::default(), None, unavailable_by_id, ProviderOperationObservation::unobserved())
+            .await
+            .and_then(|call| call.into_result())
+            .unwrap_err();
+        assert_eq!(err.detail, Some(ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
+
+        let guard = OperationGuard::new(local_reader.timeout()).unwrap();
+        let LocalCapturedAnalysis::SourceOverhead(unavailable_so) = local_reader
+            .analyze(LocalCaptureByIdRequest {
+                connection: "provisional-conn",
+                connection_id: cap_route.id,
+                observation_id: &obs_id,
+                analysis: LocalCaptureAnalysisKind::SourceOverhead,
+                operation: guard.handle(),
+            })
+            .await
+            .unwrap()
+            .into_analysis()
+        else {
+            panic!("expected SourceOverhead")
+        };
+        let err = ws
+            .scan_with_captured_evidence(
+                "provisional-conn",
+                &SnapshotOptions::default(),
+                None,
+                crate::CapturedEvidenceInput::SourceOverhead(*unavailable_so),
+                ProviderOperationObservation::unobserved(),
+            )
+            .await
+            .and_then(|call| call.into_result())
+            .unwrap_err();
+        assert_eq!(
+            err.detail,
+            Some(ErrorDetail::Delivery(DeliveryProblem::InvalidContract)),
+            "scan_with_captured_evidence must refuse missing-manifest (Unavailable) SourceOverhead"
+        );
+
+        // Now write a real unsealed (Provisional) manifest via PendingOpen while the lease is still open.
+        struct PendingOpen {
+            entered: tokio::sync::Notify,
+        }
+        #[async_trait::async_trait]
+        impl culprit_collector_host::capture::SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles>
+            for PendingOpen
+        {
+            fn capture_admission(
+                &self,
+            ) -> Arc<
+                dyn culprit_collector_host::capture::CaptureAdmission<
+                    culprit_core::telemetry::BuiltinCaptureFiles,
+                >,
+            > {
+                crate::capture_fixture_roster()
+            }
+            async fn open(&self, _: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+                self.entered.notify_one();
+                std::future::pending().await
+            }
+        }
+        let lease_dir = lease.directory().to_owned();
+        let lease_identity = lease.identity().clone();
+        let cancellation = culprit_read::cancellation::CollectionCancellation::default();
+        let pending = PendingOpen { entered: tokio::sync::Notify::new() };
+        let gate = culprit_admission::SourceGate::default();
+        {
+            let acquiring = culprit_collector_host::capture::collect(
+                &gate,
+                &pending,
+                req,
+                &lease_dir,
+                lease_identity,
+                &cancellation,
+                Some(&mut lease),
+            );
+            tokio::pin!(acquiring);
+            tokio::select! {
+                result = &mut acquiring => panic!("controlled acquisition must still be pending: {result:?}"),
+                _ = pending.entered.notified() => (),
+            }
+            let guard = OperationGuard::new(local_reader.timeout()).unwrap();
+            let provisional_by_id = local_reader
+                .analyze(LocalCaptureByIdRequest {
+                    connection: "provisional-conn",
+                    connection_id: cap_route.id,
+                    observation_id: &obs_id,
+                    analysis: LocalCaptureAnalysisKind::SourceOverhead,
+                    operation: guard.handle(),
+                })
+                .await
+                .unwrap();
+            let scan_prov = ws.capture_local_scan("provisional-conn", crate::ScanAttachment::SOURCE_OVERHEAD).unwrap();
+            let err = scan_prov
+                .attach(&SnapshotOptions::default(), None, provisional_by_id, ProviderOperationObservation::unobserved())
+                .await
+                .and_then(|call| call.into_result())
+                .unwrap_err();
+            assert_eq!(
+                err.detail,
+                Some(ErrorDetail::Delivery(DeliveryProblem::InvalidContract)),
+                "LocalCaptureScan::attach must refuse unsealed (Provisional) SourceOverhead"
+            );
+
+            let guard = OperationGuard::new(local_reader.timeout()).unwrap();
+            let LocalCapturedAnalysis::SourceOverhead(provisional_so) = local_reader
+                .analyze(LocalCaptureByIdRequest {
+                    connection: "provisional-conn",
+                    connection_id: cap_route.id,
+                    observation_id: &obs_id,
+                    analysis: LocalCaptureAnalysisKind::SourceOverhead,
+                    operation: guard.handle(),
+                })
+                .await
+                .unwrap()
+                .into_analysis()
+            else {
+                panic!("expected SourceOverhead")
+            };
+            assert_eq!(provisional_so.original().unwrap().seal, SourceAcquisitionSeal::Provisional);
+            let err = ws
+                .scan_with_captured_evidence(
+                    "provisional-conn",
+                    &SnapshotOptions::default(),
+                    None,
+                    crate::CapturedEvidenceInput::SourceOverhead(*provisional_so),
+                    ProviderOperationObservation::unobserved(),
+                )
+                .await
+                .and_then(|call| call.into_result())
+                .unwrap_err();
+            assert_eq!(
+                err.detail,
+                Some(ErrorDetail::Delivery(DeliveryProblem::InvalidContract)),
+                "scan_with_captured_evidence must refuse unsealed (Provisional) SourceOverhead"
+            );
+
+            cancellation.cancel();
+            let _ = acquiring.await;
+        }
+        lease.finish().await.unwrap();
+    }
+}

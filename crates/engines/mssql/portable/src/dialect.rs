@@ -6,8 +6,8 @@ use culprit_model::dialect::{
     Backslash::Literal,
     DashCommentRule, Dialect,
     DoubleQuote::{Identifier, String as StringQuote},
-    GrammarProfile, IdentifierQuote, ImplicitStatementBoundary, IndexKeys, NewIndex, Online, PredicateCase,
-    PreviewLimit, ReadSafetyProfile, SettingTextLiteral, SqlMode, SqlToken as Token, included, unique,
+    EmptyIdentifier, GrammarProfile, IdentifierQuote, ImplicitStatementBoundary, IndexKeys, NewIndex, Online,
+    PredicateCase, PreviewLimit, ReadSafetyProfile, SettingTextLiteral, SqlMode, SqlToken as Token, included, unique,
 };
 #[cfg(feature = "native-profile")]
 use culprit_model::dialect::{
@@ -18,8 +18,11 @@ use culprit_model::dialect::{
 pub(super) struct Mssql;
 
 impl Dialect for Mssql {
-    fn quote(&self, ident: &str) -> String {
-        format!("[{}]", ident.replace(']', "]]"))
+    fn quote(&self, ident: &str) -> Result<String, EmptyIdentifier> {
+        if ident.is_empty() {
+            return Err(EmptyIdentifier);
+        }
+        Ok(format!("[{}]", ident.replace(']', "]]")))
     }
 
     fn plan_column_reference_alias_suffix(&self) -> bool {
@@ -27,14 +30,10 @@ impl Dialect for Mssql {
     }
 
     fn create_index_with_keys(&self, index: &NewIndex, key_source: IndexKeys<'_>) -> Option<String> {
-        let mut sql = format!(
-            "CREATE {}NONCLUSTERED INDEX {}\n    ON {} ({})",
-            unique(index),
-            self.quote(index.name),
-            index.target,
-            key_source.render(self, index, false)
-        );
-        let include = included(self, index);
+        let name = self.quote(index.name).ok()?;
+        let keys = key_source.render(self, index, false).ok()?;
+        let mut sql = format!("CREATE {}NONCLUSTERED INDEX {name}\n    ON {} ({keys})", unique(index), index.target);
+        let include = included(self, index).ok()?;
         if !include.is_empty() {
             sql.push_str(&format!("\n    INCLUDE ({})", include.join(", ")));
         }
@@ -52,7 +51,10 @@ impl Dialect for Mssql {
     }
 
     fn drop_index(&self, schema: &str, table: &str, index: &str) -> String {
-        format!("DROP INDEX {} ON {};", self.quote(index), self.qualified(&[schema, table]))
+        match (self.quote(index), self.qualified(&[schema, table])) {
+            (Ok(index), Ok(table)) => format!("DROP INDEX {index} ON {table};"),
+            _ => String::new(),
+        }
     }
 
     fn refresh_statistics(&self, target: &str) -> Option<String> {
@@ -108,7 +110,7 @@ pub fn quote_event_session_identifier(name: &str) -> culprit_model::Result<Strin
     if name.is_empty() || name.chars().count() > MAX_SYSNAME_CHARS || name.chars().any(is_forbidden_tsql_ddl_char) {
         return Err(culprit_model::Error::invalid(culprit_model::t!("collection.invalid_source")));
     }
-    Ok(Mssql.quote(name))
+    Mssql.quote(name).map_err(|_| culprit_model::Error::invalid(culprit_model::t!("collection.invalid_source")))
 }
 
 fn mutating_function(_: &str) -> bool {
@@ -141,6 +143,11 @@ pub static GRAMMAR: GrammarProfile = GrammarProfile {
         "collate", "exists", "distinct", "from",
     ],
     reserved_identifiers: &[],
+    // T-SQL regular identifiers: a letter, `_`, `@` or `#`, then letters, digits, `@`, `#`, `$` or `_`.
+    regular_identifier: culprit_model::dialect::RegularIdentifier {
+        start: culprit_model::dialect::IdentifierChars { letters: true, digits: false, extra: b"_@#" },
+        rest: culprit_model::dialect::IdentifierChars { letters: true, digits: true, extra: b"_@#$" },
+    },
     dollar_quote: culprit_model::dialect::DollarQuote::Disabled,
     as_dollar_routine_bodies: false,
     unicode_quotes: None,

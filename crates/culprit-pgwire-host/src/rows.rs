@@ -78,7 +78,7 @@ pub fn iso(expression: &str) -> String {
     format!("to_char(({expression}) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')")
 }
 
-pub fn quote_ident_for(profile: &Profile, name: &str) -> String {
+pub fn quote_ident_for(profile: &Profile, name: &str) -> Result<String, culprit_model::dialect::EmptyIdentifier> {
     if name.is_empty() { profile.grammar().quote_strict(name) } else { profile.dialect().quote(name) }
 }
 
@@ -92,13 +92,13 @@ mod tests {
         let roster = crate::fixture::roster();
         let postgres = crate::fixture::roster().require(&engine_ids::POSTGRES).unwrap().spec();
         let ysql = roster.require(&engine_ids::YUGABYTE).unwrap().spec();
-        assert_eq!(quote_ident_for(postgres, ""), "\"\"");
-        assert_eq!(quote_ident_for(ysql, ""), "\"\"");
-        assert_eq!(quote_ident_for(postgres, "order"), r#""order""#);
-        assert_eq!(quote_ident_for(postgres, "nonconcurrently"), "nonconcurrently");
-        assert_eq!(quote_ident_for(ysql, "nonconcurrently"), r#""nonconcurrently""#);
-        assert_eq!(quote_ident_for(postgres, "app_user"), "app_user");
-        assert_eq!(quote_ident_for(postgres, "AppUser"), "\"AppUser\"");
-        assert_eq!(quote_ident_for(postgres, "we\"ird"), "\"we\"\"ird\"");
+        assert_eq!(quote_ident_for(postgres, ""), Err(culprit_model::dialect::EmptyIdentifier));
+        assert_eq!(quote_ident_for(ysql, ""), Err(culprit_model::dialect::EmptyIdentifier));
+        assert_eq!(quote_ident_for(postgres, "order").unwrap(), r#""order""#);
+        assert_eq!(quote_ident_for(postgres, "nonconcurrently").unwrap(), "nonconcurrently");
+        assert_eq!(quote_ident_for(ysql, "nonconcurrently").unwrap(), r#""nonconcurrently""#);
+        assert_eq!(quote_ident_for(postgres, "app_user").unwrap(), "app_user");
+        assert_eq!(quote_ident_for(postgres, "AppUser").unwrap(), "\"AppUser\"");
+        assert_eq!(quote_ident_for(postgres, "we\"ird").unwrap(), "\"we\"\"ird\"");
     }
 }

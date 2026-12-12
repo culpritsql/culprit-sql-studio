@@ -103,13 +103,29 @@ fn clip_inline(text: &str, max: usize) -> String {
     }
 }
 
-fn tree_node_label(node: &PlanNode) -> String {
+fn tree_node_label_for_grammar(node: &PlanNode, grammar: &culprit_model::GrammarProfile) -> String {
     let mut label = node.op.clone();
-    if let Some(object) = &node.object {
+    if let Some(relation) = &node.names.relation {
+        let has_non_plain = relation
+            .catalog
+            .iter()
+            .chain(&relation.schema)
+            .chain(std::iter::once(&relation.relation))
+            .any(|part| !grammar.is_regular_identifier(part.as_str()));
+        if node.object.is_none() || has_non_plain {
+            label.push(' ');
+            label.push_str(&culprit_model::plan::format_plan_relation_for_grammar(relation, grammar));
+        } else if let Some(object) = &node.object {
+            label.push(' ');
+            label.push_str(object);
+        }
+    } else if let Some(object) = &node.object {
         label.push(' ');
         label.push_str(object);
     }
-    if let Some(index) = &node.index {
+    if let Some(index) = &node.names.index {
+        label.push_str(&format!(" ({})", culprit_model::plan::format_plan_ident_for_grammar(index.as_str(), grammar)));
+    } else if let Some(index) = &node.index {
         label.push_str(&format!(" ({index})"));
     }
     label
@@ -120,6 +136,7 @@ pub fn format_plan_tree_in(view: PlanInput<'_>) -> String {
 }
 
 fn format_plan_tree_for(plan: &Plan, policy: PlanPolicy) -> String {
+    let grammar = policy.grammar();
     let own_times = culprit_model::plan::self_times(plan).map(|own| {
         let total: f64 = own.values().sum();
         (own, total)
@@ -135,13 +152,14 @@ fn format_plan_tree_for(plan: &Plan, policy: PlanPolicy) -> String {
         plan: &Plan,
         node: &PlanNode,
         depth: usize,
+        grammar: &culprit_model::GrammarProfile,
         node_share: &dyn Fn(&PlanNode) -> Option<f64>,
         out: &mut String,
     ) {
         let cost = node_share(node)
             .map(|s| format!("{:>4}", culprit_model::format::percent(s)))
             .unwrap_or_else(|| "   -".into());
-        let mut line = format!("{cost}  {}{}", "  ".repeat(depth), tree_node_label(node));
+        let mut line = format!("{cost}  {}{}", "  ".repeat(depth), tree_node_label_for_grammar(node, grammar));
         if plan.weighed() {
             line.push_str(&format!("  rows est {}", culprit_model::format::count(node.est_rows_total())));
         }
@@ -164,11 +182,11 @@ fn format_plan_tree_for(plan: &Plan, policy: PlanPolicy) -> String {
         out.push_str(&line);
         out.push('\n');
         for child in &node.children {
-            visit(plan, child, depth + 1, node_share, out);
+            visit(plan, child, depth + 1, grammar, node_share, out);
         }
     }
     let mut out = String::new();
-    visit(plan, &plan.root, 0, &node_share, &mut out);
+    visit(plan, &plan.root, 0, grammar, &node_share, &mut out);
     if let Some(note) = shares.as_ref().and_then(|shares| shares.note(None)) {
         out.push_str(&format!("   -  {note}\n"));
     }
@@ -189,9 +207,9 @@ pub fn estimated_cost(plan: &Plan) -> String {
     }
 }
 
-pub fn table(node: &PlanNode) -> Option<String> {
+pub fn table_for_grammar(node: &PlanNode, grammar: &culprit_model::GrammarProfile) -> Option<String> {
     if let Some(relation) = &node.names.relation {
-        return Some(relation.relation.as_str().to_owned());
+        return Some(culprit_model::plan::format_plan_ident_for_grammar(relation.relation.as_str(), grammar));
     }
     let object = node.object.as_deref()?;
     Some(
@@ -201,9 +219,14 @@ pub fn table(node: &PlanNode) -> Option<String> {
     )
 }
 
-pub fn where_(node: &PlanNode) -> String {
-    let index = node.names.index.as_ref().map(culprit_model::plan::SqlIdent::as_str).or(node.index.as_deref());
-    match (table(node), index) {
+pub fn where_for_grammar(node: &PlanNode, grammar: &culprit_model::GrammarProfile) -> String {
+    let index = node
+        .names
+        .index
+        .as_ref()
+        .map(|i| culprit_model::plan::format_plan_ident_for_grammar(i.as_str(), grammar))
+        .or_else(|| node.index.clone());
+    match (table_for_grammar(node, grammar), index) {
         (Some(t), Some(i)) => format!("{t} · {i}"),
         (Some(t), None) => t,
         (None, _) => node.detail.clone().unwrap_or_default(),
@@ -233,8 +256,8 @@ pub fn top_costs_in(view: PlanInput<'_>, limit: usize) -> Vec<(&PlanNode, f64)> 
     shares::PlanShares::new(view).top_costs(limit)
 }
 
-pub fn node_label(node: &PlanNode) -> String {
-    match table(node) {
+pub fn node_label_for_grammar(node: &PlanNode, grammar: &culprit_model::GrammarProfile) -> String {
+    match table_for_grammar(node, grammar) {
         Some(table) => t!("engine.export.step_on", op = &node.op, table = table),
         None => node.op.clone(),
     }
@@ -300,7 +323,7 @@ fn share_title(title: &str, policy: PlanPolicy, redact: bool) -> Cow<'_, str> {
 }
 
 /// Borrowed identity of one comparison. This is neither serialized state nor native execution authority.
-struct DiffExport<'a> {
+pub(crate) struct DiffExport<'a> {
     pub before: &'a Plan,
     pub after: &'a Plan,
     pub difference: &'a PlanDiff,

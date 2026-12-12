@@ -485,6 +485,7 @@ fn redact_snapshot_with<E>(
             q.native_identity = None;
             q.native_plan_identity = None;
             q.text = redact_stmt(&q.text);
+            q.parameters = q.parameters.as_ref().map(|_| "?".into());
             q.plan = q.plan.as_ref().map(&redact_nested_plan).transpose()?;
             if let Some(history) = &mut q.plan_history {
                 history.source.redact(|message| redact_scoped_message(message, &lookup));

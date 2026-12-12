@@ -20,7 +20,7 @@ fn setting_literals_preserve_existing_advice_values() {
         let sql = crate::test_support::engine(&roster, &pg.engine)
             .spec()
             .change_setting(
-                crate::test_support::engine(&roster, &pg.engine).spec().server_policy(&pg),
+                crate::test_support::engine(&roster, &pg.engine).spec().server_policy(&pg).unwrap(),
                 "example.cost",
                 value,
             )
@@ -33,7 +33,7 @@ fn setting_literals_preserve_existing_advice_values() {
         let sql = crate::test_support::engine(&roster, &pg.engine)
             .spec()
             .change_setting(
-                crate::test_support::engine(&roster, &pg.engine).spec().server_policy(&pg),
+                crate::test_support::engine(&roster, &pg.engine).spec().server_policy(&pg).unwrap(),
                 "application_name",
                 value,
             )
@@ -70,7 +70,11 @@ fn setting_advice_uses_each_engines_public_statement_formatter() {
             _ => unreachable!("fixture owner outside the built-in roster"),
         };
         assert_eq!(
-            fixture_owner.spec().change_setting(fixture_owner.spec().server_policy(&info), name, value).sql.as_deref(),
+            fixture_owner
+                .spec()
+                .change_setting(fixture_owner.spec().server_policy(&info).unwrap(), name, value)
+                .sql
+                .as_deref(),
             expected,
             "{engine:?}"
         );
@@ -79,7 +83,7 @@ fn setting_advice_uses_each_engines_public_statement_formatter() {
     let sql = crate::test_support::engine(&roster, &maria.engine)
         .spec()
         .change_setting(
-            crate::test_support::engine(&roster, &maria.engine).spec().server_policy(&maria),
+            crate::test_support::engine(&roster, &maria.engine).spec().server_policy(&maria).unwrap(),
             "log_output",
             "a\0b\u{1a}",
         )
@@ -89,7 +93,7 @@ fn setting_advice_uses_each_engines_public_statement_formatter() {
     let sql = crate::test_support::engine(&roster, &ms.engine)
         .spec()
         .change_setting(
-            crate::test_support::engine(&roster, &ms.engine).spec().server_policy(&ms),
+            crate::test_support::engine(&roster, &ms.engine).spec().server_policy(&ms).unwrap(),
             "option",
             r"reader's\",
         )
@@ -107,7 +111,7 @@ fn yugabyte_setting_advice_quotes_the_selected_database() {
         ("quarterly-archive\"west", "ALTER DATABASE \"quarterly-archive\"\"west\" SET work_mem = '4MB';"),
     ] {
         info.database = database.into();
-        let change = profile.change_setting(profile.server_policy(&info), "work_mem", "4MB");
+        let change = profile.change_setting(profile.server_policy(&info).unwrap(), "work_mem", "4MB");
         assert_eq!(change.sql.as_deref(), Some(expected), "YugabyteDB database {database:?}");
     }
 }
@@ -118,7 +122,7 @@ fn mysql_performance_schema_wait_report_names_mysql() {
     crate::i18n::scope("en", || {
         let info = server(crate::engine_ids::MYSQL, "MySQL 8.4", "8.4.2", vec![Capability::PerformanceSchema]);
         let profile = crate::test_support::engine(&roster, &info.engine).spec();
-        let server = profile.server_policy(&info);
+        let server = profile.server_policy(&info).unwrap();
         for (uptime_hours, expected) in [
             (None, "performance_schema totals since MySQL started"),
             (Some(3.0), "performance_schema totals since MySQL started 3 hours ago"),
@@ -137,14 +141,14 @@ fn postgres_setting_advice_withholds_sql_only_where_the_value_cannot_be_written(
     let pg = server(crate::engine_ids::POSTGRES, "PostgreSQL", "17", vec![]);
     let spec = crate::test_support::engine(&roster, &pg.engine).spec();
     for change in [
-        spec.change_setting(spec.server_policy(&pg), "application_name", "x\0y"),
-        spec.database_setting(spec.server_policy(&pg), "work_mem", "x\0y").unwrap(),
-        spec.change_setting(spec.server_policy(&pg), "application_name", "x\ny"),
+        spec.change_setting(spec.server_policy(&pg).unwrap(), "application_name", "x\0y"),
+        spec.database_setting(spec.server_policy(&pg).unwrap(), "work_mem", "x\0y").unwrap(),
+        spec.change_setting(spec.server_policy(&pg).unwrap(), "application_name", "x\ny"),
     ] {
         assert!(!change.how.is_empty());
         assert_eq!(change.sql, None);
     }
-    let database_sql = |value| spec.database_setting(spec.server_policy(&pg), "work_mem", value).unwrap().sql;
+    let database_sql = |value| spec.database_setting(spec.server_policy(&pg).unwrap(), "work_mem", value).unwrap().sql;
     assert_eq!(database_sql("4MB\n").as_deref(), Some("ALTER DATABASE shop SET work_mem = '4MB\n';"));
     assert_eq!(database_sql(r"a\'b").as_deref(), Some(r"ALTER DATABASE shop SET work_mem = E'a\\''b';"));
 }
@@ -432,7 +436,7 @@ fn words(owner: crate::ResolvedEngine) -> Vec<String> {
         _ => vec![server(engine.clone(), label, "16.4", vec![])],
     };
     for (i, s) in servers.iter().enumerate() {
-        let policy = spec.server_policy(s);
+        let policy = spec.server_policy(s).unwrap();
         for kind in [None, Some("hypertable"), Some("timescale-chunk")] {
             line(&format!("unused_index_advice.{i}.{kind:?}"), spec.unused_index_advice(policy, kind).to_string());
         }

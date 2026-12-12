@@ -89,36 +89,5 @@ impl DerivedChange {
 
 /// Retain catalog authority while redacting the saved arguments, not just the cached English rendering.
 fn redact_event_message(message: &mut crate::i18n::Message, grammar: &GrammarProfile, source: ProseSource) {
-    use crate::i18n::{Message, MessageValue};
-    match message {
-        Message::Text { text } => words(text, grammar, source),
-        Message::Sequence { messages, separator } => {
-            if !matches!(separator.as_str(), " " | ", " | "; " | ": " | "\n") {
-                words(separator, grammar, source);
-            }
-            for message in messages {
-                redact_event_message(message, grammar, source);
-            }
-        }
-        Message::Catalog { arguments, .. } => {
-            let redact_text = |text: &str| redact_prose_for_grammar(text, grammar, source);
-            for value in arguments.values_mut() {
-                match value {
-                    MessageValue::Message(message) => redact_event_message(message, grammar, source),
-                    MessageValue::Text(_)
-                    | MessageValue::EngineError(_)
-                    | MessageValue::Timestamp(_)
-                    | MessageValue::DateSpan { .. }
-                    | MessageValue::Digits(_)
-                    | MessageValue::Number(_)
-                    | MessageValue::Count(_)
-                    | MessageValue::Duration(_)
-                    | MessageValue::Bytes(_)
-                    | MessageValue::Percent(_) => {
-                        culprit_model::redact::redact_recorded_value(value, &redact_text);
-                    }
-                }
-            }
-        }
-    }
+    culprit_model::redact::redact_recorded_message(message, &|text| redact_prose_for_grammar(text, grammar, source));
 }

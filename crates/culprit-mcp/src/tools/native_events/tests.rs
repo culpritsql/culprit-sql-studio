@@ -150,3 +150,41 @@ async fn binary_xel_mcp_tool_decodes_base64_payload_in_evidence_only_mode_withou
     }
     host.assert_source_free();
 }
+
+#[tokio::test]
+async fn analyze_event_xml_and_xel_refuse_when_owner_engine_is_excluded_from_roster() {
+    let dir = std::env::temp_dir().join(format!(
+        "culprit-mcp-native-events-roster-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+    ));
+    let pg_only =
+        std::sync::Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap());
+    let ws = std::sync::Arc::new(culprit_workspace::Workspace::open_in(&dir, pg_only));
+    let server = CulpritMcp::new(ws, crate::Options::default());
+
+    let xml_args = json!({
+        "xml": "<event name=\"attention\" package=\"sqlserver\" timestamp=\"2020-01-01T12:00:00Z\"/>"
+    })
+    .as_object()
+    .unwrap()
+    .clone();
+    let xml_reply = server.handle("roster-test", NATIVE_EVENTS_TOOL, xml_args).await;
+    assert_eq!(
+        xml_reply.is_error,
+        Some(true),
+        "analyze_event_xml must refuse MSSQL format when MSSQL is excluded from roster: {}",
+        body(&xml_reply)
+    );
+
+    // Valid base64 for b"test" (fails roster admission before decoding).
+    let xel_args = json!({ "xel_base64": "dGVzdA==" }).as_object().unwrap().clone();
+    let xel_reply = server.handle("roster-test", NATIVE_EVENTS_XEL_TOOL, xel_args).await;
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(
+        xel_reply.is_error,
+        Some(true),
+        "analyze_event_xel must refuse MSSQL format when MSSQL is excluded from roster: {}",
+        body(&xel_reply)
+    );
+}

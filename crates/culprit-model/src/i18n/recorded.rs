@@ -24,6 +24,34 @@ pub enum Message {
     Sequence { messages: Vec<Message>, separator: String },
 }
 
+/// Closed select-branch keyword. Product code constructs keywords only from `&'static str`;
+/// deserialized values are validated against the catalog message's declared `select` branches
+/// on render and redaction, clamping unknown values to `"other"`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(transparent)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate, generic_id)]
+pub struct MessageKeyword(String);
+
+impl MessageKeyword {
+    pub fn new(value: &'static str) -> Self {
+        Self(value.to_owned())
+    }
+
+    pub fn other() -> Self {
+        Self("other".to_owned())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub fn clamp_to_other(&mut self) {
+        self.0.clear();
+        self.0.push_str("other");
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", content = "value", rename_all = "kebab-case")]
 #[ts(export)]
@@ -31,6 +59,8 @@ pub enum Message {
 #[engine_owners(api = crate, generic_id)]
 pub enum MessageValue {
     Text(String),
+    /// Closed select-branch keyword constructed from `&'static str` in product code.
+    Keyword(#[ts(as = "String")] MessageKeyword),
     /// Raw engine or driver error text: rendered at the granted level and replaced with a withheld placeholder on redaction.
     EngineError(String),
     Number(f64),
@@ -153,7 +183,24 @@ impl Message {
         match self {
             Self::Text { text } => text.clone(),
             Self::Catalog { key, arguments } => {
-                let arguments: Vec<_> = arguments.iter().map(|(key, value)| (key.as_str(), value.render())).collect();
+                let key_str = super::catalog_key_text(borrow_catalog_key(key));
+                let branches = super::catalog_select_branches(key_str);
+                let arguments: Vec<_> = arguments
+                    .iter()
+                    .map(|(name, value)| {
+                        let rendered = match value {
+                            MessageValue::Keyword(kw) => {
+                                let allowed = branches
+                                    .as_ref()
+                                    .and_then(|map| map.get(name))
+                                    .is_some_and(|set| set.contains(kw.as_str()));
+                                Arg::Text(if allowed { kw.as_str().to_owned() } else { "other".to_owned() })
+                            }
+                            other => other.render(),
+                        };
+                        (name.as_str(), rendered)
+                    })
+                    .collect();
                 super::t(borrow_catalog_key(key), &arguments)
             }
             Self::Sequence { messages, separator } => {
@@ -175,8 +222,9 @@ impl Message {
                 for (name, value) in arguments {
                     match value {
                         MessageValue::Message(nested) => nested.visit_leaves(visit),
-                        other @ (MessageValue::Text(_)
+                        MessageValue::Text(_)
                         | MessageValue::EngineError(_)
+                        | MessageValue::Keyword(_)
                         | MessageValue::Timestamp(_)
                         | MessageValue::Number(_)
                         | MessageValue::Count(_)
@@ -184,7 +232,7 @@ impl Message {
                         | MessageValue::Bytes(_)
                         | MessageValue::Percent(_)
                         | MessageValue::Digits(_)
-                        | MessageValue::DateSpan { .. }) => visit(MessageLeaf::Argument(name, other)),
+                        | MessageValue::DateSpan { .. } => visit(MessageLeaf::Argument(name, value)),
                     }
                 }
             }
@@ -193,18 +241,52 @@ impl Message {
 
     /// Mutably walk every leaf `Message::Text` and every non-message catalog argument recursively.
     pub(crate) fn visit_leaves_mut(&mut self, visit: &mut dyn FnMut(MessageLeafMut<'_>)) {
+        self.visit_leaves_mut_inner(None, visit);
+    }
+
+    /// Sanitize message structure for redaction (unregistered catalog keys become `placeholder`,
+    /// disallowed sequence separators become `" "`, unknown `Keyword` arguments clamp to `"other"`)
+    /// and visit every remaining leaf `Message::Text` and non-message catalog argument.
+    pub(crate) fn redact_leaves_mut(&mut self, placeholder: &str, visit: &mut dyn FnMut(MessageLeafMut<'_>)) {
+        self.visit_leaves_mut_inner(Some(placeholder), visit);
+    }
+
+    fn visit_leaves_mut_inner(&mut self, redact_placeholder: Option<&str>, visit: &mut dyn FnMut(MessageLeafMut<'_>)) {
         match self {
             Self::Text { text } => visit(MessageLeafMut::Text(text)),
-            Self::Sequence { messages, .. } => {
+            Self::Sequence { messages, separator } => {
+                if redact_placeholder.is_some() && !crate::redact::is_allowed_sequence_separator(separator) {
+                    *separator = " ".into();
+                }
                 for message in messages {
-                    message.visit_leaves_mut(visit);
+                    message.visit_leaves_mut_inner(redact_placeholder, visit);
                 }
             }
-            Self::Catalog { arguments, .. } => {
+            Self::Catalog { key, arguments } => {
+                let branches = if let Some(placeholder) = redact_placeholder {
+                    let key_str = super::catalog_key_text(borrow_catalog_key(key));
+                    let Some(branches) = super::catalog_select_branches(key_str) else {
+                        *self = Self::Text { text: placeholder.into() };
+                        return;
+                    };
+                    Some(branches)
+                } else {
+                    None
+                };
                 for (name, value) in arguments {
                     match value {
-                        MessageValue::Message(nested) => nested.visit_leaves_mut(visit),
-                        other @ (MessageValue::Text(_)
+                        MessageValue::Message(nested) => nested.visit_leaves_mut_inner(redact_placeholder, visit),
+                        MessageValue::Keyword(kw) if branches.is_some() => {
+                            if !branches
+                                .as_ref()
+                                .and_then(|map| map.get(name))
+                                .is_some_and(|set| set.contains(kw.as_str()))
+                            {
+                                kw.clamp_to_other();
+                            }
+                        }
+                        MessageValue::Keyword(_)
+                        | MessageValue::Text(_)
                         | MessageValue::EngineError(_)
                         | MessageValue::Timestamp(_)
                         | MessageValue::Number(_)
@@ -213,7 +295,7 @@ impl Message {
                         | MessageValue::Bytes(_)
                         | MessageValue::Percent(_)
                         | MessageValue::Digits(_)
-                        | MessageValue::DateSpan { .. }) => visit(MessageLeafMut::Argument(name, other)),
+                        | MessageValue::DateSpan { .. } => visit(MessageLeafMut::Argument(name, value)),
                     }
                 }
             }
@@ -222,9 +304,16 @@ impl Message {
 }
 
 impl MessageValue {
+    /// Construct a closed select-branch keyword from a static string literal.
+    pub fn keyword(value: &'static str) -> Self {
+        Self::Keyword(MessageKeyword::new(value))
+    }
+
     fn render(&self) -> Arg {
         match self {
             Self::Text(value) | Self::EngineError(value) => value.into(),
+            // Standalone keywords have no enclosing catalog template to declare branches; never echo raw input.
+            Self::Keyword(_) => "other".into(),
             Self::Number(value) => (*value).into(),
             Self::Count(value) => crate::format::count(*value).into(),
             Self::Duration(value) => crate::format::duration(*value).into(),
@@ -241,6 +330,7 @@ impl MessageValue {
     pub fn render_text(&self) -> String {
         match self {
             Self::Text(value) | Self::EngineError(value) => value.clone(),
+            Self::Keyword(_) => "other".to_owned(),
             Self::Number(value) | Self::Count(value) => crate::format::count(*value),
             Self::Duration(value) => crate::format::duration(*value),
             Self::Bytes(value) => crate::format::bytes(*value),
@@ -340,6 +430,45 @@ mod tests {
         assert!(en.contains("1.2K"), "{en}");
         assert!(fr.contains(if cfg!(feature = "locales") { "1,2K" } else { "1.2K" }), "{fr}");
         assert_eq!(en != fr, cfg!(feature = "locales"));
+    }
+
+    #[cfg(not(culprit_browser_catalog))]
+    #[test]
+    fn keyword_wire_form_is_distinct_from_text_and_unknown_deserialized_keywords_render_other() {
+        let kw = MessageValue::keyword("past");
+        let text = MessageValue::Text("past".into());
+        assert_ne!(serde_json::to_value(&kw).unwrap(), serde_json::to_value(&text).unwrap());
+        assert_eq!(serde_json::to_value(&kw).unwrap(), serde_json::json!({"kind": "keyword", "value": "past"}));
+
+        // Deserialized adversarial keywords (SQL injection payload and long string) must never be echoed
+        // and must select the `other` branch both on direct render and after redaction.
+        let long = "x".repeat(512);
+        for payload in ["'; DROP", long.as_str()] {
+            let wire = serde_json::json!({
+                "kind": "catalog",
+                "key": "check.failing_query.title.fails_with",
+                "arguments": {
+                    "handle": {"kind": "keyword", "value": payload},
+                    "tense": {"kind": "keyword", "value": payload},
+                    "how_often": {"kind": "keyword", "value": payload},
+                    "share": {"kind": "percent", "value": 0.5},
+                    "error": {"kind": "engine-error", "value": "secret-error"}
+                }
+            });
+            let mut restored: Message = serde_json::from_value(wire).unwrap();
+            let rendered = restored.render();
+            assert!(!rendered.contains(payload), "deserialized keyword echoed on render: {rendered}");
+            // `tense` fell back to `other` ("fails"), not `past` ("failed").
+            assert!(rendered.contains("fails"), "expected `other` branch on render: {rendered}");
+
+            crate::redact::redact_recorded_message(&mut restored, &|_| crate::REDACTED_PLACEHOLDER.to_owned());
+            let redacted_wire = serde_json::to_string(&restored).unwrap();
+            assert!(!redacted_wire.contains(payload), "deserialized keyword survived redaction: {redacted_wire}");
+            assert!(!redacted_wire.contains("secret-error"));
+            let redacted = restored.render();
+            assert!(!redacted.contains(payload));
+            assert!(redacted.contains("fails"), "expected `other` branch after redaction: {redacted}");
+        }
     }
 
     #[cfg(culprit_browser_catalog)]
