@@ -41,7 +41,14 @@ pub struct BriefInput<'a, P, C, V, W, T> {
 pub fn render_agent_brief<'a, P, C, V, W, T, Facts: PortableFacts>(
     input: &BriefInput<'a, P, C, V, W, T>,
     finding: &Finding<Facts>,
-) -> String {
+    disclosure: culprit_model::AdviceDisclosure,
+) -> culprit_model::Result<String> {
+    let fix_sql = finding
+        .fix
+        .as_ref()
+        .and_then(|fix| fix.sql.as_ref())
+        .map(|sql| culprit_model::present_suggested(sql, disclosure, input.profile.dialect(), input.profile.grammar()))
+        .transpose()?;
     let mut out = String::new();
     let _ = writeln!(out, "# {}\n", finding.title);
     let _ = writeln!(
@@ -118,7 +125,7 @@ pub fn render_agent_brief<'a, P, C, V, W, T, Facts: PortableFacts>(
 
     if let Some(fix) = &finding.fix {
         let _ = writeln!(out, "{}\n\n{}\n", t!("view.brief.section.fix"), fix.summary);
-        if let Some(sql) = &fix.sql {
+        if let Some(sql) = &fix_sql {
             let _ = writeln!(out, "```sql\n{sql}\n```\n");
         }
         if let Some(cost) = &fix.cost {
@@ -143,8 +150,13 @@ pub fn render_agent_brief<'a, P, C, V, W, T, Facts: PortableFacts>(
         }
         let _ = writeln!(out);
     }
-    let _ = writeln!(out, "{}\n\n{}", t!("view.brief.section.codebase"), codebase::codebase(input, finding));
-    out
+    let _ = writeln!(
+        out,
+        "{}\n\n{}",
+        t!("view.brief.section.codebase"),
+        codebase::codebase(input, finding, fix_sql.as_deref())
+    );
+    Ok(out)
 }
 
 /// The share of database time a finding's statement is said to take, on every surface that lists its statements (the

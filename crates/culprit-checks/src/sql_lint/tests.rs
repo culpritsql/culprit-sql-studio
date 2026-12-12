@@ -798,7 +798,7 @@ fn script_limitation_keeps_findings_but_withholds_all_edits() {
         "findings must remain when a script records a limitation: {limited:?}"
     );
     assert!(
-        limited.findings.iter().all(|f| f.fix.as_ref().and_then(super::user_edit).is_none()),
+        limited.findings.iter().all(|f| f.fix.as_ref().and_then(|fix| fix.sql.as_ref()).is_none()),
         "no edit may be offered when a script records a limitation: {:?}",
         limited.findings
     );
@@ -843,7 +843,7 @@ fn script_limitation_keeps_findings_but_withholds_all_edits() {
         "{subject_limited:?}"
     );
     assert!(
-        subject_limited.findings.iter().all(|f| f.fix.as_ref().and_then(super::user_edit).is_none()),
+        subject_limited.findings.iter().all(|f| f.fix.as_ref().and_then(|fix| fix.sql.as_ref()).is_none()),
         "{:?}",
         subject_limited.findings
     );

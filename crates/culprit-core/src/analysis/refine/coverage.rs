@@ -104,7 +104,9 @@ mod tests {
         candidate.facts.index_keys = vec!["state".into()];
         candidate.fix = Some(Fix {
             summary: "Candidate index".into(),
-            sql: Some("CREATE INDEX ix_orders_state ON shop.orders (state)".into()),
+            sql: Some(culprit_model::SuggestedSql::user_statement(
+                "CREATE INDEX ix_orders_state ON shop.orders (state)",
+            )),
             cost: None,
         });
         let mut fk = finding("unindexed-fk", "shop.orders(state)", &s.queries()[0].id);
@@ -300,7 +302,12 @@ mod tests {
     #[test]
     fn filtered_or_sql_less_candidates_leave_foreign_key_advice_visible() {
         let s = snapshot();
-        for sql in [None, Some("CREATE INDEX ix_orders_state ON shop.orders (state) WHERE state = 1".into())] {
+        for sql in [
+            None,
+            Some(culprit_model::SuggestedSql::user_statement(
+                "CREATE INDEX ix_orders_state ON shop.orders (state) WHERE state = 1",
+            )),
+        ] {
             let mut findings = index_pair(&s);
             findings[0].fix.as_mut().unwrap().sql = sql;
             Rule(Policy::ForeignKey).refine_fixture(&s, &mut findings);

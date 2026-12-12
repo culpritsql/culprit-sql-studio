@@ -28,6 +28,7 @@ use crate::refine::PortableFacts;
 pub(super) fn codebase<'a, P, C, V, W, T, Facts: PortableFacts>(
     input: &BriefInput<'a, P, C, V, W, T>,
     finding: &Finding<Facts>,
+    fix_sql: Option<&str>,
 ) -> String {
     let statements: Vec<&'a QueryStat<P, C, V, W, T>> =
         finding.queries.iter().filter_map(|r| input.workload?.query(&r.id)).collect();
@@ -36,7 +37,14 @@ pub(super) fn codebase<'a, P, C, V, W, T, Facts: PortableFacts>(
         statements.iter().copied().filter(|q| !culprit_model::sql::is_session_statement(&q.text)).collect();
     let reads_only =
         |statement: &str| input.owner.is_some_and(|owner| culprit_model::sql::reads_only_for_grammar(statement, owner));
-    let sql = FixSql::read(finding, input.profile.grammar(), input.owner_rules, input.all_rules, reads_only);
+    let sql = FixSql::read(
+        finding,
+        fix_sql.unwrap_or_default(),
+        input.profile.grammar(),
+        input.owner_rules,
+        input.all_rules,
+        reads_only,
+    );
     let waited = (!app.is_empty()).then(|| wait_investigation(input, finding, &app, &sql)).flatten();
     word_codebase(
         CodebaseInputs {
@@ -641,13 +649,13 @@ impl FixSql {
 
     fn read<Facts: PortableFacts>(
         finding: &Finding<Facts>,
+        sql: &str,
         grammar: &GrammarProfile,
         owner_rules: &BriefRules,
         rules: &[&BriefRules],
         reads_only: impl Fn(&str) -> bool,
     ) -> FixSql {
         let facts = finding.facts.portable();
-        let sql = finding.fix.as_ref().and_then(|f| f.sql.as_deref()).unwrap_or_default();
         let mut out = FixSql {
             in_the_application: facts.advice.application == ApplicationAdvice::Alternative,
             session_drop: facts.advice.diagnostic_cleanup,

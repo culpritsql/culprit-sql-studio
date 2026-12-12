@@ -1635,7 +1635,13 @@ pub enum StatementSqlSource {
 #[engine_owners(api = crate, generic_id)]
 pub enum SuggestedSql {
     Advice(AdviceSql),
-    Statement { text: String, source: StatementSqlSource },
+    Statement {
+        text: String,
+        source: StatementSqlSource,
+        /// Product SQL added by refinement retains its own disclosure policy.
+        #[serde(default)]
+        follow_up: Option<AdviceSql>,
+    },
 }
 
 impl Serialize for SuggestedSql {
@@ -1655,11 +1661,18 @@ impl Serialize for SuggestedSql {
         #[serde(tag = "kind", rename_all = "kebab-case")]
         enum Wire<'a> {
             Advice { parts: &'a [AdvicePart] },
-            Statement { text: &'a str, source: StatementSqlSource },
+            Statement {
+                text: &'a str,
+                source: StatementSqlSource,
+                #[serde(skip_serializing_if = "Option::is_none")]
+                follow_up: Option<&'a AdviceSql>,
+            },
         }
         let wire = match self {
             Self::Advice(sql) => Wire::Advice { parts: &sql.parts },
-            Self::Statement { text, source } => Wire::Statement { text, source: *source },
+            Self::Statement { text, source, follow_up } => {
+                Wire::Statement { text, source: *source, follow_up: follow_up.as_ref() }
+            }
         };
         wire.serialize(serializer)
     }
@@ -1681,11 +1694,21 @@ impl SuggestedSql {
     }
 
     pub fn user_statement(text: impl Into<String>) -> Self {
-        Self::Statement { text: text.into(), source: StatementSqlSource::User }
+        Self::Statement { text: text.into(), source: StatementSqlSource::User, follow_up: None }
     }
 
     pub fn engine_statement(text: impl Into<String>) -> Self {
-        Self::Statement { text: text.into(), source: StatementSqlSource::Engine }
+        Self::Statement { text: text.into(), source: StatementSqlSource::Engine, follow_up: None }
+    }
+
+    /// Append a product-authored step without reclassifying the original statement.
+    pub fn append_advice(&mut self, step: AdviceSql, separator: AdviceFragment) {
+        let target = match self {
+            Self::Advice(advice) => advice,
+            Self::Statement { follow_up, .. } => follow_up.get_or_insert_with(|| AdviceSql::from_parts(Vec::new())),
+        };
+        target.parts.push(AdvicePart::fragment(separator));
+        target.parts.extend(step.parts);
     }
 
     pub fn as_advice(&self) -> Option<&AdviceSql> {
@@ -1703,12 +1726,16 @@ impl SuggestedSql {
     ) -> Result<String> {
         match self {
             Self::Advice(sql) => sql.render(disclosure, dialect, grammar),
-            Self::Statement { text, .. } => {
-                if disclosure.allows_original() {
-                    Ok(text.clone())
+            Self::Statement { text, follow_up, .. } => {
+                let mut rendered = if disclosure.allows_original() {
+                    text.clone()
                 } else {
-                    Ok(crate::sql::redact_sql_for_grammar(text, grammar))
+                    crate::sql::redact_sql_for_grammar(text, grammar)
+                };
+                if let Some(step) = follow_up {
+                    rendered.push_str(&step.render(disclosure, dialect, grammar)?);
                 }
+                Ok(rendered)
             }
         }
     }
@@ -1725,9 +1752,11 @@ impl SuggestedSql {
         }
         match self {
             Self::Advice(sql) => Ok(Self::Advice(sql.redact(disclosure, dialect, grammar)?)),
-            Self::Statement { text, source } => {
-                Ok(Self::Statement { text: crate::sql::redact_sql_for_grammar(text, grammar), source: *source })
-            }
+            Self::Statement { text, source, follow_up } => Ok(Self::Statement {
+                text: crate::sql::redact_sql_for_grammar(text, grammar),
+                source: *source,
+                follow_up: follow_up.as_ref().map(|step| step.redact(disclosure, dialect, grammar)).transpose()?,
+            }),
         }
     }
 }

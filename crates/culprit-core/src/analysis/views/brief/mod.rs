@@ -40,7 +40,10 @@ pub fn agent_brief_in(report: &ResolvedReport<'_>, finding: &Finding) -> crate::
         },
         idle_kind: &|q| crate::analysis::queries::idle_kind_in(s, q, profile),
     };
-    Ok(portable::render_agent_brief(&input, &finding.base))
+    // The local brief is a private view. An enclosing publication may impose a stricter disclosure.
+    let disclosure =
+        culprit_model::advice_sql::active_presentation_disclosure().unwrap_or(culprit_model::AdviceDisclosure::Granted);
+    portable::render_agent_brief(&input, &finding.base, disclosure)
 }
 
 /// Whether a re-scan can show the finding gone (`culprit verify`, the step every export adds after *How to verify*).
@@ -161,8 +164,11 @@ mod tests {
         finding.category = Category::Queries;
         finding.facts.advice.disposition = AdviceDisposition::Change;
         finding.facts.advice.application = ApplicationAdvice::Preferred;
-        finding.fix =
-            Some(Fix { summary: "Change the calling code.".into(), sql: Some("SELECT 1".into()), cost: None });
+        finding.fix = Some(Fix {
+            summary: "Change the calling code.".into(),
+            sql: Some(culprit_model::SuggestedSql::user_statement("SELECT 1")),
+            cost: None,
+        });
         let fallback = "The fix's SQL is only the fallback it names";
         let preferred = "The change the fix prefers is in the application's code";
 
@@ -217,7 +223,11 @@ mod tests {
             "/* ALTER DATABASE prod SET work_mem = '64MB'; */ SELECT 1;",
             "SELECT 'a; ALTER DATABASE prod SET work_mem = ''64MB''';",
         ] {
-            pg_finding.fix = Some(Fix { summary: "Check query.".into(), sql: Some(sql.into()), cost: None });
+            pg_finding.fix = Some(Fix {
+                summary: "Check query.".into(),
+                sql: Some(culprit_model::SuggestedSql::user_statement(sql)),
+                cost: None,
+            });
             let brief = agent_brief_in(&pg_admitted, &pg_finding).unwrap();
             assert!(
                 !brief.contains("kept in this database alone"),
@@ -229,7 +239,11 @@ mod tests {
             "ALTER DATABASE prod SET work_mem = '64MB'; {}",
             " ".repeat(culprit_checks::sql_lint::MAX_LINT_SQL_BYTES)
         );
-        pg_finding.fix = Some(Fix { summary: "Oversized fix.".into(), sql: Some(oversized_db_setting), cost: None });
+        pg_finding.fix = Some(Fix {
+            summary: "Oversized fix.".into(),
+            sql: Some(culprit_model::SuggestedSql::user_statement(oversized_db_setting)),
+            cost: None,
+        });
         let oversized_brief = agent_brief_in(&pg_admitted, &pg_finding).unwrap();
         assert!(
             !oversized_brief.contains("kept in this database alone"),
@@ -252,7 +266,11 @@ mod tests {
             "/* CREATE EVENT SESSION trace_me ON SERVER; */ SELECT 1;",
             "SELECT 'CREATE EVENT SESSION trace_me ON SERVER';",
         ] {
-            obs.fix = Some(Fix { summary: "Inspect first.".into(), sql: Some(sql.into()), cost: None });
+            obs.fix = Some(Fix {
+                summary: "Inspect first.".into(),
+                sql: Some(culprit_model::SuggestedSql::user_statement(sql)),
+                cost: None,
+            });
             let brief = agent_brief_in(&mssql_admitted, &obs).unwrap();
             assert!(
                 !brief.contains("optional diagnostic event session"),
@@ -261,7 +279,7 @@ mod tests {
         }
         obs.fix = Some(Fix {
             summary: "Inspect first.".into(),
-            sql: Some("CREATE EVENT SESSION trace_me ON SERVER;".into()),
+            sql: Some(culprit_model::SuggestedSql::user_statement("CREATE EVENT SESSION trace_me ON SERVER;")),
             cost: None,
         });
         let real_event_session = agent_brief_in(&mssql_admitted, &obs).unwrap();
@@ -277,9 +295,9 @@ mod tests {
         guarded.facts.fix_kind = None;
         guarded.fix = Some(Fix {
             summary: "Add index.".into(),
-            sql: Some(
-                "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'ix)') CREATE INDEX ix ON orders (id);".into(),
-            ),
+            sql: Some(culprit_model::SuggestedSql::user_statement(
+                "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'ix)') CREATE INDEX ix ON orders (id);",
+            )),
             cost: None,
         });
         let guarded_brief = agent_brief_in(&mssql_admitted, &guarded).unwrap();
@@ -382,10 +400,9 @@ mod tests {
         pg_finding.facts.fix_kind = None;
         pg_finding.fix = Some(Fix {
             summary: "Guarded non-owner DDL.".into(),
-            sql: Some(
-                "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'ix') CREATE INDEX ix ON public.orders (id);"
-                    .into(),
-            ),
+            sql: Some(culprit_model::SuggestedSql::user_statement(
+                "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'ix') CREATE INDEX ix ON public.orders (id);",
+            )),
             cost: None,
         });
         let pg_brief = agent_brief_in(&pg_admitted, &pg_finding).unwrap();
@@ -415,7 +432,7 @@ mod tests {
         ch_finding.facts.fix_kind = None;
         ch_finding.fix = Some(Fix {
             summary: "Refresh table statistics.".into(),
-            sql: Some("ANALYZE TABLE default.events;".into()),
+            sql: Some(culprit_model::SuggestedSql::user_statement("ANALYZE TABLE default.events;")),
             cost: None,
         });
         let ch_brief = agent_brief_in(&ch_admitted, &ch_finding).unwrap();

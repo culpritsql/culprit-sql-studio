@@ -97,11 +97,20 @@ pub fn recommends_unfiltered_index_in<F: RefinableFinding, P: RefinePlan, C, V, 
     let finding = f.finding();
     finding.is_actionable()
         && has_measured_index_work(s, f)
-        && finding
-            .fix
-            .as_ref()
-            .and_then(|fix| fix.sql.as_deref())
-            .is_some_and(|sql| sql.len() <= MAX_REFINE_SQL_BYTES && creates_unfiltered_index_for_grammar(sql, grammar))
+        && finding.fix.as_ref().and_then(|fix| fix.sql.as_ref()).is_some_and(|sql| match sql {
+            culprit_model::SuggestedSql::Advice(advice) => {
+                super::creates_index_advice(f.facts())
+                    && !advice
+                        .parts()
+                        .iter()
+                        .any(|part| matches!(part, culprit_model::AdvicePart::UserExpression { .. }))
+            }
+            culprit_model::SuggestedSql::Statement { text, follow_up, .. } => {
+                follow_up.is_none()
+                    && text.len() <= MAX_REFINE_SQL_BYTES
+                    && creates_unfiltered_index_for_grammar(text, grammar)
+            }
+        })
 }
 
 pub fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
@@ -282,15 +291,20 @@ pub fn decide_with_limitations<F: RefinableFinding, P: RefinePlan, C, V, W, T, T
                 let creates_idx = match f_facts.fix_kind {
                     Some(FixActionKind::CreateIndex) => true,
                     Some(_) => false,
-                    None => match f.fix.as_ref().and_then(|fix| fix.sql.as_deref()) {
-                        Some(sql) if sql.len() > MAX_REFINE_SQL_BYTES => {
+                    None => match f.fix.as_ref().and_then(|fix| fix.sql.as_ref()) {
+                        Some(culprit_model::SuggestedSql::Statement { text: sql, .. })
+                            if sql.len() > MAX_REFINE_SQL_BYTES =>
+                        {
                             limitations.push((
                                 at,
                                 RefineLimitation::SqlTooLarge { bytes: sql.len(), max_bytes: MAX_REFINE_SQL_BYTES },
                             ));
                             false
                         }
-                        Some(sql) => creates_index_for_grammar(sql, grammar),
+                        Some(culprit_model::SuggestedSql::Statement { text, .. }) => {
+                            creates_index_for_grammar(text, grammar)
+                        }
+                        Some(culprit_model::SuggestedSql::Advice(_)) => super::creates_index_advice(f_facts),
                         None => false,
                     },
                 };
@@ -514,8 +528,7 @@ impl Decision {
                 }
                 f.facts.portable_mut().nothing_to_check = Some(NothingToCheck::UntilItReturns);
                 f.facts.portable_mut().advice.running_totals_explained = false;
-                let line = if f.queries.is_empty()
-                    && f.facts.portable().refine_role == Some(FindingRole::MissingIndex)
+                let line = if f.queries.is_empty() && f.facts.portable().refine_role == Some(FindingRole::MissingIndex)
                 {
                     t!("refine.lifecycle.verify_if_asked_again")
                 } else if f.queries.len() <= 1 {

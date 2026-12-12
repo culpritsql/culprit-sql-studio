@@ -396,6 +396,9 @@ fn evidence(case: DeadRows<'_>) -> Decision<DeadRows<'_>> {
     };
     if let Some(catalog_ref) = catalog_ref {
         decision.facts.cause = Some(FindingCause::DeadRows);
+        if matches!(decision.case, DeadRows::Backlog(Backlog { cause: Cause::Behind(_) | Cause::Off, .. })) {
+            decision.facts.fix_kind = Some(culprit_model::finding::FixActionKind::RefreshStatistics);
+        }
         decision.facts.catalog_refs.push(catalog_ref);
     }
     decision.evidence.impact.score = score;
