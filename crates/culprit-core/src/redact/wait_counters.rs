@@ -12,6 +12,10 @@ pub fn redact_wait_stat(wait: &mut crate::WaitStat, profile: &crate::Profile) {
     if let Some(name) = &wait.wait_type
         && crate::waits::known_category_class(name).is_none()
         && !declared_native_type(profile.id, name)
+        && !crate::engines::native_spec_for_id(profile.id)
+            .wait_display_labels()
+            .iter()
+            .any(|&key| culprit_model::i18n::matches_catalog_phrase(key, name))
     {
         wait.wait_type = None;
     }

@@ -320,6 +320,13 @@ impl NativeEngineSpec for Postgres {
         })
     }
 
+    fn wait_display_labels(&self) -> &'static [culprit_model::i18n::CatalogKey<'static>] {
+        &[
+            culprit_model::catalog_key!("provider.postgres.wait.data_files"),
+            culprit_model::catalog_key!("provider.postgres.wait.running"),
+        ]
+    }
+
     fn client_result_output_wait_type(&self) -> Option<&'static str> {
         Some("Client: ClientWrite")
     }

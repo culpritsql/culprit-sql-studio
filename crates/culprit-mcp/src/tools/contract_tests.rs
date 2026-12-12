@@ -360,6 +360,8 @@ async fn saved_waits_projects_both_query_lists_and_rechecks_the_route() {
     let reply = server.handle("contract", "waits", args.clone()).await;
     let mut expected = body(&reply);
     assert_ne!(reply.is_error, Some(true), "{expected}");
+    assert_eq!(expected["activity"]["period"]["source"]["text"], culprit_model::REDACTED_PLACEHOLDER);
+    assert!(!expected.to_string().contains("Fixture activity"));
     let recorded = &mut expected["categories"][0]["queries"][0];
     assert_eq!(recorded["id"], id);
     assert_eq!(recorded["recorded_ms"].as_f64(), Some(75.0));

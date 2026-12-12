@@ -213,8 +213,8 @@ fn file(f: &FileIo) -> Value {
     })
 }
 
-/// Keep the original display preview for Query. For Stats, project the complete
-/// statement before the preview can cut through a literal or flatten a comment.
+/// A displayable row may reveal text only from its full, matching workload statement.
+/// Apply the owner policy before any shortening or whitespace normalization.
 fn query_preview(
     snapshot: &SnapshotDraft,
     id: &str,
@@ -222,19 +222,18 @@ fn query_preview(
     limit: usize,
     policy: SqlDisclosure,
 ) -> Option<String> {
-    let preview = preview?;
-    if policy.allows_original() {
-        return Some(preview.chars().take(limit).collect());
-    }
-
+    preview?;
     let query = snapshot.workload.as_ref()?.query(id)?;
+    if policy.allows_original() {
+        let flat = query.text.split_whitespace().flat_map(|word| word.chars().chain(std::iter::once(' ')));
+        return Some(flat.take(limit).collect::<String>().trim_end().to_owned());
+    }
     let sql = policy.sql(&query.text);
     Some(culprit_model::sql::scanner::one_line_template(&sql, policy.grammar(), limit))
 }
 
-/// Retained native evidence and its overview must be read from the same
-/// authorized snapshot. Keep the original private for receipts and for
-/// redacting complete statements before shortening query previews.
+/// Activity, cluster metadata and retained coverage always use the shared projection.
+/// A query grant applies at the specific pressure and statement publication boundaries.
 pub struct RetainedWaits<'a> {
     admitted: &'a ResolvedReport<'a>,
     policy: SqlDisclosure,
@@ -249,20 +248,16 @@ pub fn with_retained<T>(
 ) -> culprit_core::Result<T> {
     let source = admitted.snapshot();
     let policy = policy.for_owner(source.engine());
-    let shared;
-    let display = if policy.allows_original() {
-        *source
-    } else {
-        shared = culprit_core::redact::redact_snapshot_in(source)?;
-        ResolvedSnapshot::open(&shared, source.roster(), source.engine())?.with_policies(source.policies())
-    };
+    let shared = culprit_core::redact::redact_snapshot_in(source)?;
+    let display = ResolvedSnapshot::open(&shared, source.roster(), source.engine())?.with_policies(source.policies());
     let overview = RetainedOverview::from_snapshot(&display);
     render(RetainedWaits { admitted, policy, display, overview })
 }
 
 impl RetainedWaits<'_> {
-    pub fn snapshot(&self) -> &SnapshotDraft {
-        self.display.wire()
+    pub fn pressure(&self) -> Option<&culprit_core::Pressure> {
+        let source = if self.policy.allows_original() { self.admitted.snapshot().wire() } else { self.display.wire() };
+        source.pressure.as_ref()
     }
 
     pub fn overview(&self) -> &RetainedOverview<'_> {
@@ -375,7 +370,7 @@ fn compact_report(view: RetainedWaits<'_>, masker: &IdentityMasker<'_>) -> culpr
                 .collect()
         })
         .unwrap_or_default();
-    let pressure = view.snapshot().pressure.as_ref();
+    let pressure = view.pressure();
     let mut response = json!({
         "connection": snapshot.connection,
         "source": waits.as_ref().map(|w| w.source.clone()),

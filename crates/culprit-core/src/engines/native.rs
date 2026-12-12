@@ -288,6 +288,12 @@ pub trait NativeEngineSpec: Send + Sync {
         None
     }
 
+    /// Exact, argument-free catalog phrases this owner emits in saved wait rows.
+    /// Recognition permits display only. It never establishes a wait mechanism.
+    fn wait_display_labels(&self) -> &'static [culprit_model::i18n::CatalogKey<'static>] {
+        &[]
+    }
+
     /// Meaning of an individual source-native wait type, independently of translated category labels.
     fn native_wait_mechanism(&self, native_type: &str) -> Option<crate::telemetry::WaitMechanism> {
         (self.client_result_output_wait_type() == Some(native_type))

@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 
 use clap::Args;
 use culprit_core::{
-    Error, FileIo, Pressure, Replica, ReplicaRole, Result, Signal, SignalScope, SignalStatus, SignalUnit,
-    SnapshotDraft as Snapshot, WaitsReport, format, t,
+    Error, FileIo, Pressure, Replica, ReplicaRole, Result, Signal, SignalScope, SignalStatus, SignalUnit, WaitsReport,
+    format, t,
 };
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_workspace::presentation::mask::IdentityMasker;
@@ -97,7 +97,7 @@ fn print_snapshot(name: &str, admitted: &culprit_core::ResolvedReport<'_>, out: 
     let sections = ReportSections::retained(admitted)?.projected(policy, &masker);
     wire::with_retained(admitted, policy, |view| {
         let waits = view.rows(width);
-        let snapshot = view.snapshot();
+        let pressure = view.pressure();
         let overview = view.overview();
         let history = RetainedHistory::from_report(admitted);
         match out.format() {
@@ -105,7 +105,7 @@ fn print_snapshot(name: &str, admitted: &culprit_core::ResolvedReport<'_>, out: 
                 let mut value = json!({
                     "connection": name,
                     "waits": waits,
-                    "pressure": snapshot.pressure.as_ref().map(|pressure| &pressure.base),
+                    "pressure": pressure.map(|p| &p.base),
                     "operations": overview.operations(),
                 });
                 view.write_json(&mut value, &masker)?;
@@ -117,7 +117,7 @@ fn print_snapshot(name: &str, admitted: &culprit_core::ResolvedReport<'_>, out: 
                 out.value(&value);
             }
             format => {
-                print_body(format, &report_text(name, snapshot, waits.as_ref(), overview));
+                print_body(format, &report_text(name, pressure, waits.as_ref(), overview));
                 for section in sections.iter() {
                     if format == Format::Md {
                         println!("\n{}", section.markdown());
@@ -154,7 +154,7 @@ fn bar(share: f64) -> String {
 
 fn report_text(
     name: &str,
-    snapshot: &Snapshot,
+    pressure: Option<&Pressure>,
     waits: Option<&WaitsReport>,
     overview: &RetainedOverview<'_>,
 ) -> String {
@@ -246,7 +246,7 @@ fn report_text(
         let _ = writeln!(body, "\n{}", t!("cli.note", note = reason));
     }
     body.push_str(&overview.termination_text());
-    if let Some(p) = &snapshot.pressure {
+    if let Some(p) = pressure {
         write_signals(&mut body, &t!("cli.waits.health"), p, &p.signals);
         write_storage(&mut body, &p.files);
         write_replicas(&mut body, &p.replicas);

@@ -195,3 +195,29 @@ fn wait_rows_keep_only_declared_category_and_native_names_in_shared_snapshots() 
     super::redact_wait_stat(&mut foreign, &culprit_postgres_portable::PROFILE);
     assert!(foreign.wait_type.is_none());
 }
+
+#[test]
+fn wait_display_labels_are_exact_localized_and_owned_but_never_mechanisms() {
+    let postgres = &culprit_postgres_portable::PROFILE;
+    let native = crate::engines::native_spec_for_id(postgres.id);
+    for language in ["en", "de"] {
+        let label = culprit_model::i18n::scope(language, || crate::t!("provider.postgres.wait.data_files"));
+        let mut row = crate::WaitStat {
+            category: "IO".into(),
+            wait_type: Some(label.clone()),
+            wait_ms: Some(11.25),
+            tasks: None,
+            mechanism: None,
+        };
+        super::redact_wait_stat(&mut row, postgres);
+        assert_eq!(row.wait_type.as_deref(), Some(label.as_str()));
+        assert!(native.native_wait_mechanism(&label).is_none());
+        assert!(row.mechanism.is_none());
+        super::redact_wait_stat(&mut row, &culprit_mssql_portable::PROFILE);
+        assert!(row.wait_type.is_none());
+        row.wait_type = Some(format!("{label} private-suffix"));
+        super::redact_wait_stat(&mut row, postgres);
+        assert!(row.wait_type.is_none());
+        assert_eq!(row.wait_ms, Some(11.25));
+    }
+}
