@@ -515,9 +515,10 @@ async fn scan_shared_resource_replay(engine: EngineId, evidence: SharedResourceE
         vec![],
     )
     .unwrap();
-    let workspace = provisioned_workspace(root.path().to_owned(), Arc::new(culprit_portable_roster::builtin_roster()))
-        .with_provider(engine.clone(), registration)
-        .unwrap();
+    let workspace =
+        provisioned_workspace(root.path().join("workspace"), Arc::new(culprit_portable_roster::builtin_roster()))
+            .with_provider(engine.clone(), registration)
+            .unwrap();
     workspace.add_connection(crate::observed::fixture_reader("shop", &engine)).unwrap();
     let options = SnapshotOptions { collect_shared_resources: true, ..Default::default() };
     crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
