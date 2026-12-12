@@ -1015,10 +1015,10 @@ fn plan_tree_props_and_facts_redact_by_owner_vocabulary_across_all_six_engines()
         assert!(!wire.contains("SubPlan 2"), "{id:?} leaked commented SubPlan 2: {wire}");
         assert_eq!(redacted.portable().root.props.get("Rows").map(String::as_str), Some("1200"), "{id:?}");
         assert_eq!(redacted.portable().root.props.get("Filter").map(String::as_str), Some("?"), "{id:?}");
-        assert_eq!(redacted.portable().root.props.get("SecretMetric").map(String::as_str), Some("…"), "{id:?}");
+        assert_eq!(redacted.portable().root.props.get("SecretMetric"), None, "{id:?}");
         assert_eq!(redacted.portable().props.get("ElapsedMs").map(String::as_str), Some("12.5"), "{id:?}");
         assert_eq!(redacted.portable().props.get("Rows").map(String::as_str), Some("…"), "{id:?}");
-        assert_eq!(redacted.portable().props.get("UnlistedProp").map(String::as_str), Some("…"), "{id:?}");
+        assert_eq!(redacted.portable().props.get("UnlistedProp"), None, "{id:?}");
         let again = crate::redact::redact_plan_in(crate::test_support::plan(&roster, &redacted));
         assert_eq!(serde_json::to_string(&again).unwrap(), wire, "{id:?} not idempotent");
     }
@@ -2640,6 +2640,19 @@ fn round43b_h6_h7_position_decides_digit_leading_plan_names_and_masks_numbers_in
         diff_json.contains("14_sensor_readings_pkey"),
         "TimescaleDB compare diff lost 14_sensor_readings_pkey: {diff_json}"
     );
+}
+
+#[test]
+fn undeclared_native_plan_keys_drop_at_every_depth() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let policy = roster.require(&crate::engine_ids::POSTGRES).unwrap().plan_policy();
+    let original = r#"[{"Plan":{"Node Type":"Seq Scan","app.secret_token":"x","prod-db.internal":1,"Plans":[{"Node Type":"Sort","host=private":false}]},"api-key":"secret"}]"#;
+    let public = crate::redact::redact_native_in(original, policy);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&public).unwrap(),
+        serde_json::json!([{"Plan":{"Node Type":"Seq Scan","Plans":[{"Node Type":"Sort"}]}}])
+    );
+    assert_eq!(crate::redact::redact_native_in(&public, policy), public);
 }
 
 #[test]

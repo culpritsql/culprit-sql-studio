@@ -93,9 +93,9 @@ fn is_sample_sentence(value: &str) -> bool {
     .any(|key| matches_catalog_phrase(key, value))
 }
 
-fn redact_prop_value(key: &str, value: &str, policy: PlanRedaction) -> String {
+fn redact_prop_value(key: &str, value: &str, policy: PlanRedaction) -> Option<String> {
     if let Some((_, role)) = policy.plan.plan_prop_keys.iter().find(|(k, _)| *k == key) {
-        return match *role {
+        return Some(match *role {
             codes::PROP_METRIC => {
                 if is_measurement(value) {
                     value.to_owned()
@@ -158,29 +158,26 @@ fn redact_prop_value(key: &str, value: &str, policy: PlanRedaction) -> String {
                 }
             }
             _ => "…".into(),
-        };
+        });
     }
     if let Some((_, allowed)) = policy.plan.plan_prop_enums.iter().find(|(k, _)| *k == key) {
-        return if allowed.iter().any(|candidate| candidate.eq_ignore_ascii_case(value.trim())) {
+        return Some(if allowed.iter().any(|candidate| candidate.eq_ignore_ascii_case(value.trim())) {
             value.to_owned()
         } else {
             "…".into()
-        };
+        });
     }
-    if let Some(matched) = match_fact_catalog(policy.plan, key, value) {
-        return matched;
+    if key == "Sample" {
+        return Some(if is_sample_sentence(value) { value.to_owned() } else { "…".into() });
     }
-    if key == "Sample" && is_sample_sentence(value) {
-        return value.to_owned();
+    if is_dynamic_pruning_prop_key(key, policy.plan) {
+        return Some(if is_pruning_ratio(value) { value.to_owned() } else { "…".into() });
     }
-    if is_dynamic_pruning_prop_key(key, policy.plan) && is_pruning_ratio(value) {
-        return value.to_owned();
-    }
-    "…".into()
+    match_fact_catalog(policy.plan, key, value)
 }
 
 fn redact_props(props: &Properties, policy: PlanRedaction) -> Properties {
-    props.iter().map(|(k, v)| (k.clone(), redact_prop_value(k, v, policy))).collect()
+    props.iter().filter_map(|(k, v)| redact_prop_value(k, v, policy).map(|value| (k.clone(), value))).collect()
 }
 
 fn redact_plan_expression(text: &str, policy: PlanRedaction) -> String {
@@ -815,11 +812,11 @@ mod tests {
         let redacted = redact_portable_plan(&plan, test_policy(), None);
         assert_eq!(redacted.root.props.get("Filter").map(String::as_str), Some("?"));
         assert_eq!(redacted.root.props.get("Rows").map(String::as_str), Some("1200"));
-        assert_eq!(redacted.root.props.get("UnknownMetric").map(String::as_str), Some("…"));
-        assert_eq!(redacted.root.props.get("SecretNumber").map(String::as_str), Some("…"));
+        assert_eq!(redacted.root.props.get("UnknownMetric"), None);
+        assert_eq!(redacted.root.props.get("SecretNumber"), None);
         assert_eq!(redacted.props.get("Filter").map(String::as_str), Some("?"));
         assert_eq!(redacted.props.get("Rows").map(String::as_str), Some("…"));
-        assert_eq!(redacted.props.get("UnknownPlanMetric").map(String::as_str), Some("…"));
+        assert_eq!(redacted.props.get("UnknownPlanMetric"), None);
     }
 
     #[test]

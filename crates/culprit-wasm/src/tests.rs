@@ -882,10 +882,10 @@ fn redact_plan_in_redacts_display_property_literals_for_all_six_engines() {
         let wire = serde_json::to_string(&redacted).unwrap();
         assert_eq!(redacted.portable().props.get("ElapsedMs").map(String::as_str), Some("8kB"), "{engine}");
         assert_eq!(redacted.portable().root.props.get("Rows").map(String::as_str), Some("4MB"), "{engine}");
-        assert_eq!(redacted.portable().props.get("PlanMeasure").map(String::as_str), Some("…"), "{engine}");
-        assert_eq!(redacted.portable().root.props.get("NodeMeasure").map(String::as_str), Some("…"), "{engine}");
-        assert!(redacted.portable().props.contains_key("PlanCanary"), "{engine}");
-        assert!(redacted.portable().root.props.contains_key("NodeCanary"), "{engine}");
+        assert_eq!(redacted.portable().props.get("PlanMeasure"), None, "{engine}");
+        assert_eq!(redacted.portable().root.props.get("NodeMeasure"), None, "{engine}");
+        assert!(!redacted.portable().props.contains_key("PlanCanary"), "{engine}");
+        assert!(!redacted.portable().root.props.contains_key("NodeCanary"), "{engine}");
         for canary in [
             "plan-prop-secret-canary",
             "987654321",

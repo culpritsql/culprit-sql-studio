@@ -1322,12 +1322,11 @@ fn redact_json_object(
     depth: usize,
 ) {
     if depth > MAX_JSON_PLAN_DEPTH {
-        for val in map.values_mut() {
-            *val = serde_json::Value::String("…".into());
-        }
+        map.clear();
         return;
     }
-    for (key, val) in map.iter_mut() {
+    // Undeclared key names can carry the same private data as their values.
+    map.retain(|key, val| {
         if let Some((_, role)) = vocab.json_keys.iter().find(|(k, _)| *k == key.as_str()) {
             redact_json_value_by_role(val, *role, grammar, vocab, depth + 1);
         } else if let Some((_, allowed)) = vocab.json_enums.iter().find(|(k, _)| *k == key.as_str()) {
@@ -1337,9 +1336,10 @@ fn redact_json_object(
                 _ => *val = serde_json::Value::String("…".into()),
             }
         } else {
-            *val = serde_json::Value::String("…".into());
+            return false;
         }
-    }
+        true
+    });
 }
 
 fn redact_json_value_by_role(
