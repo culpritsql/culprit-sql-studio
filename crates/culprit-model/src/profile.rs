@@ -268,8 +268,12 @@ pub enum PlanSpillAdvice {
     StatementMemoryGrant,
 }
 
+pub type PlanHintReader = fn(&crate::plan::PortablePlan) -> Option<crate::plan::PlanStatementHints>;
+
 /// Native evidence and wording for portable rules about repeated query work.
 pub struct PlanQueryWork {
+    /// The plan owner recognizes native hint syntax and validates saved evidence.
+    pub inspect_hints: Option<PlanHintReader>,
     pub not_in: Option<PlanNotInWork>,
     pub correlated_subquery: Option<PlanCorrelatedSubquery>,
     pub buffered_loop: Option<PlanBufferedLoop>,
@@ -278,8 +282,17 @@ pub struct PlanQueryWork {
 }
 
 impl PlanQueryWork {
-    pub const NONE: Self =
-        Self { not_in: None, correlated_subquery: None, buffered_loop: None, exclude_loop_inner: None };
+    pub const NONE: Self = Self {
+        inspect_hints: None,
+        not_in: None,
+        correlated_subquery: None,
+        buffered_loop: None,
+        exclude_loop_inner: None,
+    };
+
+    pub fn statement_hints(&self, plan: &crate::plan::PortablePlan) -> Option<crate::plan::PlanStatementHints> {
+        (self.inspect_hints?)(plan)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

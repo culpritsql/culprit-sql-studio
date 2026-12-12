@@ -152,7 +152,7 @@ fn property_statement_redactor_hides_canaries_is_idempotent_and_enforces_limits(
                 sql.push_str("col = ");
                 sql.push_str(rng.pick(&value_slots));
             }
-            if rng.next_u64() % 3 == 0 {
+            if rng.next_u64().is_multiple_of(3) {
                 sql.push_str("; ");
                 sql.push_str(rng.pick(&statement_forms));
             }

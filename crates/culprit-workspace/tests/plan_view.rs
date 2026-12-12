@@ -411,10 +411,10 @@ async fn landing_three_pin_redacted_retained_plan_bytes() {
         assert!(!text.contains(withheld), "{withheld} escaped redaction");
     }
     assert_eq!(shared.plan_version(), culprit_core::PLAN_WIRE_VERSION);
-    if std::env::var_os("CULPRIT_DEBUG_PLAN_VIEW").is_some() {
-        std::eprintln!("PLAN_VIEW_WIRE {text}");
-    }
-    assert_eq!(digest(&bytes), "c0f3ac4f19a45bb500461e8440d571b96ff97899ad2b289cbd58051a0c42e05c");
+    assert_eq!(shared.statement.as_deref(), Some("SELECT id FROM shop.widgets WHERE name = '?'"));
+    assert_eq!(shared.root.act_rows, Some(7.0));
+    assert_eq!(shared.root.act_executions, Some(1.0));
+    assert_eq!(digest(&bytes), "061befce2454f776aeaefc4fce60360058a1f1ec33b5d4ea53c1adf1516c20f8");
 }
 
 #[test]

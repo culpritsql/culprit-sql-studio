@@ -4,6 +4,8 @@ use super::{Token, expressions::MAX_EXPRESSION_DEPTH, word};
 use culprit_model::sql::lexer::{literal_fragments_for_grammar, literal_free_readings_for_grammar};
 
 const MAX_HINTS: usize = 6;
+const LOOP_JOIN: usize = 6;
+const RECOMPILE: usize = 7;
 const PROFILE_HINT: usize = 5;
 const MAX_DOP: u32 = 32_767;
 const MAX_PERCENT: u32 = 100;
@@ -13,11 +15,14 @@ const MAX_DECIMAL_DIGITS: usize = 38;
 pub(super) enum TextForm {
     Original,
     Redacted,
+    /// Plan advice can describe a join override. The relation binder still refuses that syntax.
+    ExecutionHints,
 }
 
 pub(super) struct StatementScope<'tokens, 'sql> {
     pub(super) text: &'sql str,
     pub(super) tokens: &'tokens [Token<'sql>],
+    pub(super) hints: culprit_model::plan::PlanStatementHints,
 }
 
 /// Return only a proved statement token scope. Original SQL and native statement text are never rewritten.
@@ -49,7 +54,7 @@ pub(super) fn statement<'a, 'sql>(
         return None;
     }
     let Some(at) = option else {
-        return Some(StatementScope { text, tokens });
+        return Some(StatementScope { text, tokens, hints: Default::default() });
     };
     let Token::Word(option) = tokens[at] else {
         return None;
@@ -62,23 +67,42 @@ pub(super) fn statement<'a, 'sql>(
     if tail.first() != Some(&Token::Punct('(')) || tail.last() != Some(&Token::Punct(')')) {
         return None;
     }
-    let mut seen = [false; MAX_HINTS];
+    let mut seen = [false; RECOMPILE + 1];
+    let mut hints = culprit_model::plan::PlanStatementHints::default();
     let mut count = 0usize;
     for hint in tail[1..tail.len() - 1].split(|token| *token == Token::Punct(',')) {
-        let category = hint_category(text, hint, &literals, form)?;
+        let category = hint_category(text, hint, &literals, form, &mut hints)?;
         if seen[category] || count == MAX_HINTS {
             return None;
         }
         seen[category] = true;
         count += 1;
     }
-    (count > 0 && (literals.is_empty() || seen[PROFILE_HINT]))
-        .then_some(StatementScope { text: text.get(..offset)?, tokens: &tokens[..at] })
+    (count > 0 && (literals.is_empty() || seen[PROFILE_HINT])).then_some(StatementScope {
+        text: text.get(..offset)?,
+        tokens: &tokens[..at],
+        hints,
+    })
 }
-fn hint_category(text: &str, tokens: &[Token<'_>], literals: &[&str], form: TextForm) -> Option<usize> {
+fn hint_category(
+    text: &str,
+    tokens: &[Token<'_>],
+    literals: &[&str],
+    form: TextForm,
+    hints: &mut culprit_model::plan::PlanStatementHints,
+) -> Option<usize> {
     let Token::Word(name) = tokens.first()? else {
         return None;
     };
+    if matches!(form, TextForm::ExecutionHints) {
+        if tokens.len() == 2 && word(tokens.first(), "LOOP") && word(tokens.get(1), "JOIN") {
+            hints.forced_loop_join = true;
+            return Some(LOOP_JOIN);
+        }
+        if tokens.len() == 1 && word(tokens.first(), "RECOMPILE") {
+            return Some(RECOMPILE);
+        }
+    }
     if word(tokens.first(), "HASH") && tokens.len() == 2 && word(tokens.get(1), "GROUP") {
         return Some(0);
     }
@@ -90,7 +114,9 @@ fn hint_category(text: &str, tokens: &[Token<'_>], literals: &[&str], form: Text
     }
     if word(tokens.first(), "MAXDOP") {
         let spelling = numeric_spelling(text, name, &tokens[1..], false)?;
-        return unsigned(spelling).filter(|value| *value <= MAX_DOP).map(|_| 1);
+        let value = unsigned(spelling).filter(|value| *value <= MAX_DOP)?;
+        hints.maxdop_one = value == 1;
+        return Some(1);
     }
     let category = if word(tokens.first(), "MIN_GRANT_PERCENT") {
         2
