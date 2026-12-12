@@ -126,6 +126,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     WarehouseFleetCursor WarehouseFleetFilter WarehouseFleetFreshness WarehouseFleetGap WarehouseFleetReport WarehouseFleetRequest
     WarehouseFleetRow WarehouseFleetRowTelemetry WarehouseFleetSharedGroup WarehouseFleetSort WarehouseFleetSummary
     WarehouseWindowGap WarehouseWindowQuery protocol/WarehouseWindowReportFields WarehouseWindowView WindowNativeClock WindowOriginal WindowWorkload
+    DiagnosticAncestryRole WindowOriginalTime WindowRowTime WindowRowPlacement WindowPublishedRules
     CollectionManifest
     FleetCollectionEvent FleetGap FleetGapPage FleetGapReason FleetSummary FleetWork
     MonitoringEnrollmentSummary MonitoringGap MonitoringGapReason MonitoringScheduleSummary

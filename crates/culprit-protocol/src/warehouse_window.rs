@@ -173,3 +173,67 @@ impl WarehouseWindowGap {
         }
     }
 }
+
+pub const MAX_COLLECTED_WINDOW_INPUTS: usize = 512;
+
+/// One already-authenticated Observation header, retaining its independent native clock.
+#[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct WindowOriginalTime {
+    pub original: DiagnosticCaptureRef,
+    pub native_clock: WindowNativeClock,
+}
+#[derive(Clone, Debug, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub enum WindowRowTime {
+    /// Only the row's exact Observation inputs; catalog/as-of parents are not execution clocks.
+    Originals {
+        inputs: Vec<WindowOriginalTime>,
+    },
+    /// The typed event's own UTC clock. Source and uncertain after/until bounds remain on the change.
+    /// This is not a native execution clock or a claim that the change caused a nearby symptom.
+    RecordedChange {
+        at: String,
+        after: Option<String>,
+        until: Option<String>,
+    },
+    Unknown,
+}
+#[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct WindowRowPlacement {
+    pub time: WindowRowTime,
+    /// None means an original clock is unknown. False is a qualified clock outside this window.
+    /// Overlap selects candidates only and never establishes causality, current health or ownership.
+    pub overlaps_window: Option<bool>,
+    pub read_complete: bool,
+    /// Rendered from this placement. The text never establishes evidence or admission.
+    pub qualification: String,
+}
+
+#[derive(Clone, Debug, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub enum WindowPublishedRules {
+    MatchesCurrentBuiltin,
+    /// A custom/newer/older policy is distinct. Its lexical version is not a freshness order.
+    OtherRules {
+        expected: String,
+    },
+}
+
+impl WindowRowPlacement {
+    pub fn explanation(&self) -> String {
+        if !self.read_complete {
+            return culprit_model::t!("window.reader.row_incomplete");
+        }
+        match self.overlaps_window {
+            Some(true) => culprit_model::t!("window.reader.row_selected"),
+            Some(false) => culprit_model::t!("window.reader.row_outside"),
+            None => culprit_model::t!("window.reader.row_unplaced"),
+        }
+    }
+}

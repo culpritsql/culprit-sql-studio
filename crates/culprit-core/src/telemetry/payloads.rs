@@ -6,11 +6,7 @@ use super::{DefinitionPayload, ObjectDefinitionFact, TelemetryRecord, TuningFact
 use super::{MssqlColumnDefinition, ObjectDefinitionRecord};
 use std::borrow::Cow;
 
-pub struct DefinitionReference<'a> {
-    pub kind: DefinitionContentKind,
-    pub pointer: Cow<'static, str>,
-    pub payload: &'a DefinitionPayload,
-}
+pub use culprit_protocol::DefinitionReference;
 fn reference<'a>(
     kind: DefinitionContentKind,
     pointer: impl Into<Cow<'static, str>>,

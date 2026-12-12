@@ -133,7 +133,7 @@ fn one_exhaustive_reference_owner_retains_prerequisites_and_still_obeys_revision
     for reference in compiler.focus.references() {
         assert!(revision.inputs.contains(reference));
         assert!(revision.referenced_evidence().unwrap().iter().any(|link| {
-            matches!(link.target, crate::diagnostic_ancestry::DiagnosticAncestryTarget::Record(value) if value == reference)
+            matches!(link.target, culprit_protocol::DiagnosticAncestryTarget::Record(value) if value == reference)
         }));
     }
     let mut missing = revision.clone();

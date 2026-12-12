@@ -71,7 +71,7 @@ DerivedDiagnosis.ts
 DerivedFinding.ts
 DerivedIncident.ts DerivedIncidentMessages.ts DerivedIncidentQuery.ts
 DerivedQueryIdentity.ts
-DiagnosticAnalysisIssue.ts DiagnosticAnalysisStatus.ts DiagnosticAncestryRole.ts DiagnosticAttemptReceipt.ts
+DiagnosticAnalysisIssue.ts DiagnosticAnalysisStatus.ts DiagnosticAttemptReceipt.ts
 DiagnosticCaptureDescription.ts DiagnosticCaptureRef.ts DiagnosticCheckpoint.ts DiagnosticCheckpointPart.ts
 DiagnosticEpisode.ts DiagnosticEvidenceRef.ts DiagnosticExecutionBinding.ts DiagnosticFocus.ts
 DiagnosticInputIneligibility.ts DiagnosticInputQualification.ts DiagnosticInvestigationEvent.ts
@@ -240,9 +240,9 @@ WaitMechanism.ts WaitSample.ts WaitStat.ts
 WarehouseAnalysisLimitations.ts WarehouseAwsProfile.ts WarehouseAzureProfile.ts WarehouseConnectionInfo.ts
 WarehouseConnectionRef.ts WarehouseConnectionSettings.ts WarehouseEndpoint.ts WarehouseIncidentView.ts
 WarehouseRecovery.ts WindowActivityPoint.ts WindowJobsPoint.ts
-WindowMemoryClerkPoint.ts WindowMemoryGrantKind.ts WindowMemoryGrantPoint.ts WindowOriginalTime.ts
-WindowPublishedAnalysis.ts WindowPublishedChange.ts WindowPublishedFinding.ts WindowPublishedRules.ts
-WindowReplicationPoint.ts WindowResourceCapture.ts WindowRowPlacement.ts WindowRowTime.ts WindowSchemaCatalog.ts
+WindowMemoryClerkPoint.ts WindowMemoryGrantKind.ts WindowMemoryGrantPoint.ts
+WindowPublishedAnalysis.ts WindowPublishedChange.ts WindowPublishedFinding.ts
+WindowReplicationPoint.ts WindowResourceCapture.ts WindowSchemaCatalog.ts
 WindowSpillPoint.ts WindowStoragePoint.ts WindowTelemetry.ts WindowWaitDelta.ts WindowWaitInterval.ts
 WorkerStarvationAnswer.ts
 Workload.ts WorkloadDependency.ts

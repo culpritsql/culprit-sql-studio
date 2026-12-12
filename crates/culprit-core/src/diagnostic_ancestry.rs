@@ -1,43 +1,11 @@
 //! One closed, nonrecursive reference walk for local synthesis and warehouse incident assembly.
 //! Naming an original is not authentication; each caller retains its existing verified read/session owner.
 use crate::{Result, telemetry::*};
-use serde::Serialize;
 use std::collections::BTreeSet;
-use ts_rs::TS;
 
-pub const MAX_DIAGNOSTIC_ANCESTRY_LINKS: usize = 1024;
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, TS)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum DiagnosticAncestryRole {
-    Input,
-    SignalEvidence,
-    ReportedEvidence,
-    AnswerEvidence,
-    FirstObservation,
-    LatestObservation,
-    PeakObservation,
-    SourceBasis,
-    SourceResult,
-    Recovery,
-    Investigation,
-    SharedExecutionOwner,
-    AnalysisObservation,
-    AnalysisCatalog,
-    AnalysisRevision,
-    AnalysisRelatedEvidence,
-}
-#[derive(Clone, Copy, Debug)]
-pub enum DiagnosticAncestryTarget<'a> {
-    Record(&'a DiagnosticEvidenceRef),
-    Capture(&'a DiagnosticCaptureRef),
-}
-#[derive(Clone, Copy, Debug)]
-pub struct DiagnosticAncestryReference<'a> {
-    pub role: DiagnosticAncestryRole,
-    pub target: DiagnosticAncestryTarget<'a>,
-}
+use culprit_protocol::{
+    DiagnosticAncestryReference, DiagnosticAncestryRole, DiagnosticAncestryTarget, MAX_DIAGNOSTIC_ANCESTRY_LINKS,
+};
 impl DiagnosticRevision {
     pub fn referenced_evidence(&self) -> Result<Vec<DiagnosticAncestryReference<'_>>> {
         if !self.is_valid() {

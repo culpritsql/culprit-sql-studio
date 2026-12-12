@@ -227,9 +227,6 @@ pub use crate::derived_diagnosis::{
     MAX_DERIVED_EVALUATION_BYTES, MAX_DERIVED_OUTPUT_BYTES, MAX_DERIVED_QUERIES, MAX_DERIVED_RECORD_BYTES,
     MAX_DERIVED_REFERENCES, MAX_DERIVED_ROWS, MAX_DERIVED_SQL_BYTES,
 };
-pub use crate::diagnostic_ancestry::{
-    DiagnosticAncestryReference, DiagnosticAncestryRole, DiagnosticAncestryTarget, MAX_DIAGNOSTIC_ANCESTRY_LINKS,
-};
 pub use crate::digest::{
     Digest, DigestChanges, DigestCounts, DigestDay, DigestDeadlockPattern, DigestDeadlocks, DigestDetail,
     DigestFinding, DigestIndexAdvice, DigestIndexCreate, DigestIndexDrop, DigestMetric, DigestQuery, DigestTopQuery,
@@ -448,6 +445,9 @@ pub use culprit_mssql::resources::managed_instance::report::{
 pub use culprit_mysql_knowledge::replication_reports::galera::{GaleraOrigin, GaleraReport};
 pub use culprit_mysql_knowledge::replication_reports::group_replication::{
     GroupReplicationOrigin, GroupReplicationReport,
+};
+pub use culprit_protocol::{
+    DiagnosticAncestryReference, DiagnosticAncestryRole, DiagnosticAncestryTarget, MAX_DIAGNOSTIC_ANCESTRY_LINKS,
 };
 
 #[cfg(test)]

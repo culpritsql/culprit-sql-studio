@@ -8,7 +8,7 @@ use crate::{
 use serde::Serialize;
 use ts_rs::TS;
 
-pub const MAX_COLLECTED_WINDOW_INPUTS: usize = 512;
+pub use culprit_protocol::MAX_COLLECTED_WINDOW_INPUTS;
 pub const MAX_COLLECTED_WINDOW_ROWS: usize = 100_000;
 pub const MAX_COLLECTED_WINDOW_INPUT_BYTES: usize = 64 * 1024 * 1024;
 

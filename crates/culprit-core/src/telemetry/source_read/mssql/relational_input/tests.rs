@@ -392,12 +392,12 @@ fn later_authenticated_current_work_parent_is_the_basis_while_the_first_observat
     assert!(revision.inputs.contains(&selected));
     assert!(revision.referenced_evidence().unwrap().iter().any(|link| {
         link.role == crate::DiagnosticAncestryRole::FirstObservation
-            && matches!(link.target, crate::diagnostic_ancestry::DiagnosticAncestryTarget::Record(value)
+            && matches!(link.target, culprit_protocol::DiagnosticAncestryTarget::Record(value)
                 if value == &first)
     }));
     assert!(revision.referenced_evidence().unwrap().iter().any(|link| {
         link.role == crate::DiagnosticAncestryRole::SourceBasis
-            && matches!(link.target, crate::diagnostic_ancestry::DiagnosticAncestryTarget::Record(value)
+            && matches!(link.target, culprit_protocol::DiagnosticAncestryTarget::Record(value)
                 if value == &selected)
     }));
     let mut foreign_scope = focus;
