@@ -451,11 +451,18 @@ pub fn visit_resource_counter_set(sample: &NativeCounterSet, visit: &mut dyn FnM
 
 /// Sensitive domain classification for native replication sample identity qualifiers.
 pub fn replication_qualifier_kind(row_kind: Option<&str>, key: &str) -> SensitiveKind {
+    known_replication_qualifier(row_kind, key).unwrap_or(SensitiveKind::NativeQualifierValue)
+}
+
+fn known_replication_qualifier(row_kind: Option<&str>, key: &str) -> Option<SensitiveKind> {
     match key {
-        "native_id" if row_kind == Some("sender") => SensitiveKind::SessionId,
-        "native_id" if row_kind == Some("slot") => SensitiveKind::ReplicationSlot,
-        "backend_start" => SensitiveKind::SessionGeneration,
-        _ => SensitiveKind::NativeQualifierValue,
+        "native_id" => Some(match row_kind {
+            Some("sender") => SensitiveKind::SessionId,
+            Some("slot") => SensitiveKind::ReplicationSlot,
+            _ => SensitiveKind::NativeQualifierValue,
+        }),
+        "backend_start" => Some(SensitiveKind::SessionGeneration),
+        _ => None,
     }
 }
 
@@ -470,20 +477,26 @@ pub fn replication_property_value_kind(row_kind: Option<&str>, name: &str) -> Se
 }
 
 pub fn redact_native_replication_sample(sample: &mut NativeReplicationSample, lookup: &StampLookup<'_>) -> Result<()> {
-    redact_native_replication_with_sources(sample, lookup, |name| lookup.mask(SensitiveKind::CounterObject, name))
+    redact_native_replication_with_labels(sample, lookup, |kind, label| lookup.mask(kind, label))
 }
 
 /// Replication producers repeat their source on each native counter. Source policy comes from
 /// the enclosing reader, which can retain declared names and preserve local coverage joins.
-pub fn redact_native_replication_with_sources(
+pub fn redact_native_replication_with_labels(
     sample: &mut NativeReplicationSample,
     lookup: &StampLookup<'_>,
-    mut source: impl FnMut(&str) -> String,
+    mut project: impl FnMut(SensitiveKind, &str) -> String,
 ) -> Result<()> {
     let row_kind = sample.measurements.properties.get("kind").cloned();
     sample.measurements.identity.id = lookup.mask(SensitiveKind::NativeIdentity, &sample.measurements.identity.id);
-    for (key, value) in &mut sample.measurements.identity.qualifiers {
-        *value = lookup.mask(replication_qualifier_kind(row_kind.as_deref(), key), value);
+    let qualifiers = &mut sample.measurements.identity.qualifiers;
+    for (key, value) in std::mem::take(qualifiers) {
+        let kind = known_replication_qualifier(row_kind.as_deref(), &key);
+        let key = if kind.is_some() { key } else { project(SensitiveKind::NativeQualifierKey, &key) };
+        let value = lookup.mask(kind.unwrap_or(SensitiveKind::NativeQualifierValue), &value);
+        if qualifiers.insert(key, value).is_some() {
+            return Err(CollectionStop::InvalidPage.error());
+        }
     }
     redact_replication_properties(&mut sample.measurements.properties, row_kind.as_deref(), lookup);
     for counter in &mut sample.measurements.counters {
@@ -491,7 +504,7 @@ pub fn redact_native_replication_with_sources(
         if !schema_name(&counter.key) {
             counter.key = lookup.mask(SensitiveKind::CounterKey, &counter.key);
         }
-        counter.native_object = source(&counter.native_object);
+        counter.native_object = project(SensitiveKind::SourceName, &counter.native_object);
         if !schema_name(&counter.native_name) {
             counter.native_name = lookup.mask(SensitiveKind::CounterName, &counter.native_name);
         }
@@ -519,7 +532,11 @@ pub fn visit_native_replication_sample(sample: &NativeReplicationSample, visit: 
     let row_kind = sample.measurements.properties.get("kind").map(String::as_str);
     visit(SensitiveKind::NativeIdentity, &sample.measurements.identity.id);
     for (key, value) in &sample.measurements.identity.qualifiers {
-        visit(replication_qualifier_kind(row_kind, key), value);
+        let kind = known_replication_qualifier(row_kind, key);
+        if kind.is_none() {
+            visit(SensitiveKind::NativeQualifierKey, key);
+        }
+        visit(kind.unwrap_or(SensitiveKind::NativeQualifierValue), value);
     }
     for (key, value) in &sample.measurements.properties {
         visit(SensitiveKind::PropertyKey, key);
@@ -529,7 +546,6 @@ pub fn visit_native_replication_sample(sample: &NativeReplicationSample, visit: 
     }
     for counter in &sample.measurements.counters {
         visit(SensitiveKind::CounterKey, &counter.key);
-        visit(SensitiveKind::CounterObject, &counter.native_object);
         visit(SensitiveKind::SourceName, &counter.native_object);
         visit(SensitiveKind::CounterName, &counter.native_name);
         if let Some(instance) = &counter.native_instance {

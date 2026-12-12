@@ -37,6 +37,14 @@ impl<'a, 's> SourceLabels<'a, 's> {
         self.detached.distinct(SensitiveKind::SourceName, source, self.lookup)
     }
 
+    /// A native sample can hold both registered source names and open provider keys.
+    pub(super) fn project(&mut self, kind: SensitiveKind, value: &str) -> String {
+        match kind {
+            SensitiveKind::SourceName => self.name(value),
+            _ => self.detached.distinct(kind, value, self.lookup),
+        }
+    }
+
     pub(super) fn note(&mut self, note: &mut CollectorNote, grammar: &crate::dialect::GrammarProfile) {
         if note.table.is_none() && public_evidence_issue(&note.collector, note.message.source()) {
             note.refresh_language();
@@ -67,7 +75,7 @@ impl<'a, 's> SourceLabels<'a, 's> {
             observation.key.clear();
             observation.window = None;
         } else if observation.body.has_provider_sample_key() {
-            observation.key = self.detached.distinct(SensitiveKind::ObservationId, &observation.key, self.lookup);
+            observation.key = self.project(SensitiveKind::ObservationId, &observation.key);
         }
         observation.identity = None;
         observation.source = self.name(&observation.source).into();

@@ -714,7 +714,12 @@ fn private_replication_sources_cannot_escape_through_coverage_rows_or_their_nati
     let roster = culprit_portable_roster::builtin_roster();
     let source = "REPLICATION-PRIVATE-channel";
     for keyed in [false, true] {
-        let row = native_row(source, "sender", &[("kind", "sender"), ("state", "streaming")]);
+        let mut row = native_row(source, "sender", &[("kind", "sender"), ("state", "streaming")]);
+        let sample = native_sample_mut(&mut row);
+        for id in ["private", "other"] {
+            sample.measurements.identity.qualifiers.insert(format!("{PRIVATE}-{id}"), format!("{PRIVATE}-{id}-value"));
+        }
+        sample.key = sample.measurements.key().unwrap();
         let context = ObservationReadContext::Collector { observed_from: FROM.into(), observed_until: UNTIL.into() };
         let mut read = carrier(context, vec![row]);
         read.sources.push(StateSourceCoverage::collected("REPLICATION-PRIVATE-no-rows".into(), 0));
@@ -742,6 +747,9 @@ fn private_replication_sources_cannot_escape_through_coverage_rows_or_their_nati
         let sample = native_sample(&read.observations[0]);
         assert_eq!(&read.observations[0].source, label);
         assert_eq!(&sample.measurements.counters[0].native_object, label);
+        assert_eq!(sample.measurements.identity.qualifiers.len(), 4);
+        assert!(sample.measurements.identity.qualifiers.contains_key("native_id"));
+        assert!(sample.measurements.identity.qualifiers.contains_key("backend_start"));
         assert_eq!(sample.measurements.counters[0].value, MeasurementValue::Integer("9007199254740993".into()));
     }
 }

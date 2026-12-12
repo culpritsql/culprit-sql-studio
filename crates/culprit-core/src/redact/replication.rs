@@ -32,8 +32,8 @@ pub(super) fn redact(
         match &mut row.fact {
             ReplicationFact::Engine(fact) => fact.redact_replication_for_sharing(lookup)?,
             ReplicationFact::Native(sample) => {
-                culprit_model::redact::redact_native_replication_with_sources(sample, lookup, |name| {
-                    sources.name(name)
+                culprit_model::redact::redact_native_replication_with_labels(sample, lookup, |kind, value| {
+                    sources.project(kind, value)
                 })?;
             }
         }
