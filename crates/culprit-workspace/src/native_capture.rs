@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use culprit_collector_host::capture::CaptureAdmission;
+use crate::collector::capture::CaptureAdmission;
 use culprit_core::telemetry::protocol::CaptureFileAdmission;
 use culprit_core::{
     Engine, EngineId, Result, Roster,

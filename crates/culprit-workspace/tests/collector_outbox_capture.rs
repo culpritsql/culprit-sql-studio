@@ -1,13 +1,13 @@
 //! Scripted native lifecycle only; owned provider fixtures separately establish live compatibility.
 use culprit_admission::SourceGate;
-use culprit_collector_host::capture::{CaptureAdmission, CaptureReservation, SourceFactory, collect};
-use culprit_collector_host::outbox::{CapturePublication, Outbox};
 use culprit_core::evidence::test_support;
 use culprit_core::read_adapter::{SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotSource};
 use culprit_core::telemetry::protocol::ArchiveOutbox;
 use culprit_core::{Result, telemetry::*};
 use culprit_read::ReadBatch;
 use culprit_read::cancellation::CollectionCancellation;
+use culprit_workspace::collector::capture::{CaptureAdmission, CaptureReservation, SourceFactory, collect};
+use culprit_workspace::collector::outbox::{CapturePublication, Outbox};
 use std::{
     collections::VecDeque,
     path::PathBuf,

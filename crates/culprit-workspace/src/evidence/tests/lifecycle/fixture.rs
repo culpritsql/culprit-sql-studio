@@ -1,10 +1,10 @@
 use super::*;
+use crate::collector::analytical::encoding::BatchEncoder;
+use crate::collector::delivery::object_store::ObjectRecoveryStore;
+use crate::collector::delivery::recovery::RecoveryStore;
 use crate::evidence::EvidenceRecoveryProvider;
 use async_trait::async_trait;
 use culprit_auth::CredentialResolver;
-use culprit_collector_host::analytical::encoding::BatchEncoder;
-use culprit_collector_host::delivery::object_store::ObjectRecoveryStore;
-use culprit_collector_host::delivery::recovery::RecoveryStore;
 use culprit_core::PublishedResourcePosition;
 use culprit_core::evidence::CommittedRange;
 use culprit_core::evidence::test_support::JsonProjection;

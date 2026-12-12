@@ -1,6 +1,6 @@
 use super::*;
+use crate::collector::outbox::{CompletedActivity, CompletedBlocking};
 use crate::local_captures::blocking::LocalActivityRow;
-use culprit_collector_host::outbox::{CompletedActivity, CompletedBlocking};
 
 pub(super) fn explain(
     capture: CompletedBlocking,

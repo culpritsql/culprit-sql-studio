@@ -3,7 +3,7 @@ use super::*;
 
 const ORIGINAL_INDEX_CHARGE: u32 = 128;
 
-pub(crate) fn original_group(conn: &JournalRead<'_>, key: &str) -> Result<Option<(String, u32)>> {
+pub fn original_group(conn: &JournalRead<'_>, key: &str) -> Result<Option<(String, u32)>> {
     conn.db()
         .query_row(
             "SELECT observation_id,row_ordinal FROM diagnostic_original_groups WHERE group_key=?1",
@@ -13,7 +13,7 @@ pub(crate) fn original_group(conn: &JournalRead<'_>, key: &str) -> Result<Option
         .optional()
         .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
 }
-pub(crate) fn original_history(conn: &JournalRead<'_>, observation: &str) -> Result<Option<String>> {
+pub fn original_history(conn: &JournalRead<'_>, observation: &str) -> Result<Option<String>> {
     conn.db()
         .query_row(
             "SELECT original_history_json FROM diagnostic_inputs WHERE observation_id=?1",
@@ -22,7 +22,7 @@ pub(crate) fn original_history(conn: &JournalRead<'_>, observation: &str) -> Res
         )
         .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
 }
-pub(crate) fn attach_history(tx: &CaptureTx<'_>, observation: &str, json: &str) -> Result<()> {
+pub fn attach_history(tx: &CaptureTx<'_>, observation: &str, json: &str) -> Result<()> {
     let charged_bytes = u32::try_from(json.len()).map_err(|_| locate_error!(problem(OutboxProblem::Capacity)))?;
 
     let attached = tx
@@ -38,12 +38,7 @@ pub(crate) fn attach_history(tx: &CaptureTx<'_>, observation: &str, json: &str) 
     }
     Ok(())
 }
-pub(crate) fn replace_original_group(
-    tx: &CaptureTx<'_>,
-    capture: &CaptureIdentity,
-    key: &str,
-    ordinal: usize,
-) -> Result<()> {
+pub fn replace_original_group(tx: &CaptureTx<'_>, capture: &CaptureIdentity, key: &str, ordinal: usize) -> Result<()> {
     let ordinal = u32::try_from(ordinal).map_err(|_| locate_error!(integrity()))?;
     let pin_owner = format!("original-group:{key}");
     capture_journal::unpin_owner(tx, &pin_owner)?;
@@ -52,7 +47,7 @@ pub(crate) fn replace_original_group(
     capture_journal::pin(tx, &pin_owner, &capture.observation_id)?;
     Ok(())
 }
-pub(crate) fn consumed_parents(conn: &JournalRead<'_>, version: u32, encoded: &str) -> Result<Vec<String>> {
+pub fn consumed_parents(conn: &JournalRead<'_>, version: u32, encoded: &str) -> Result<Vec<String>> {
     let mut query = conn
         .db()
         .prepare(

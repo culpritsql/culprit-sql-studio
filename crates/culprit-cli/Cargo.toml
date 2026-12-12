@@ -25,7 +25,6 @@ culprit-http.workspace = true
 culprit-auth.workspace = true
 culprit-core.workspace = true
 culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["native-profile"] }
-culprit-collector-host.workspace = true
 culprit-notify.workspace = true
 culprit-workspace = { workspace = true, features = ["auth-azure", "store-adx", "store-clickhouse", "recovery-azure", "recovery-s3", "notify-all"] }
 culprit-mcp.workspace = true
@@ -48,7 +47,7 @@ serde_json.workspace = true
 culprit-core = { workspace = true, features = ["test-support"] }
 culprit-evidence = { workspace = true, features = ["test-support"] }
 async-trait.workspace = true
-culprit-collector-host = { workspace = true, features = ["test-support"] }
+culprit-workspace = { workspace = true, features = ["collector", "collector-test-support"] }
 tempfile.workspace = true
 
 [target.'cfg(unix)'.dependencies]

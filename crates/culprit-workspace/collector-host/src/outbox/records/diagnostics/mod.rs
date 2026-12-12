@@ -6,17 +6,17 @@ use culprit_model::CaptureIdentity;
 use culprit_protocol::{CheckpointEpisode, DiagnosticCaptureRef, DiagnosticCheckpoint, MAX_DIAGNOSTIC_EPISODES};
 mod history;
 mod retirement;
-pub(crate) use history::*;
-pub(crate) use retirement::*;
+pub use history::*;
+pub use retirement::*;
 mod inputs;
 mod steps;
-pub(crate) use inputs::*;
-pub(crate) const MAX_CHECKPOINT_BYTES: usize = 4 * 1024 * 1024;
+pub use inputs::*;
+pub const MAX_CHECKPOINT_BYTES: usize = 4 * 1024 * 1024;
 
-pub(crate) use steps::*;
+pub use steps::*;
 
 /// Live commits and cold recovery must atomically replace both copies of the active episode set.
-pub(crate) fn replace_checkpoint<E: CheckpointEpisode + serde::Serialize>(
+pub fn replace_checkpoint<E: CheckpointEpisode + serde::Serialize>(
     tx: &CaptureTx<'_>,
     scope: &str,
     checkpoint: &DiagnosticCheckpoint<E>,
@@ -52,7 +52,7 @@ pub(crate) fn replace_checkpoint<E: CheckpointEpisode + serde::Serialize>(
     Ok(())
 }
 
-pub(crate) fn episodes(conn: &JournalRead<'_>, scope: &str) -> Result<Vec<(String, String)>> {
+pub fn episodes(conn: &JournalRead<'_>, scope: &str) -> Result<Vec<(String, String)>> {
     let mut query = conn
         .db()
         .prepare("SELECT episode_id,episode_json FROM diagnostic_episodes WHERE controller_key=?1 LIMIT ?2")
@@ -66,7 +66,7 @@ pub(crate) fn episodes(conn: &JournalRead<'_>, scope: &str) -> Result<Vec<(Strin
 }
 /// Request and file bytes belong to the capture. These independent controller payloads can
 /// survive eviction of those files. SQLite measures their UTF-8 bytes without loading each body.
-pub(crate) fn charged_bytes(conn: &JournalRead<'_>) -> Result<u64> {
+pub fn charged_bytes(conn: &JournalRead<'_>) -> Result<u64> {
     let payloads: i64 = conn
         .db()
         .query_row(
@@ -84,19 +84,14 @@ pub(crate) fn charged_bytes(conn: &JournalRead<'_>) -> Result<u64> {
         .ok_or_else(|| locate_error!(problem(OutboxProblem::Capacity)))
 }
 
-pub(crate) fn input_bytes(conn: &JournalRead<'_>) -> Result<u64> {
+pub fn input_bytes(conn: &JournalRead<'_>) -> Result<u64> {
     let value: i64 = conn.db()
         .query_row("SELECT (SELECT coalesce(sum(charged_bytes),0) FROM diagnostic_inputs)+(SELECT coalesce(sum(charged_bytes),0) FROM diagnostic_original_groups)", [], |row| row.get(0))
         .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     capture_journal::bytes_from_sql(value)
 }
 
-pub(crate) fn input_metadata_charge(
-    parent: &str,
-    source: &str,
-    connection: &str,
-    investigation: Option<&str>,
-) -> Result<u64> {
+pub fn input_metadata_charge(parent: &str, source: &str, connection: &str, investigation: Option<&str>) -> Result<u64> {
     [parent.len(), source.len(), connection.len(), investigation.map_or(0, str::len)]
         .into_iter()
         .try_fold(CAPTURE_ACCOUNTING, |bytes, length| {

@@ -1,6 +1,5 @@
 //! The actual recovery, encoding, immutable-index, publication and typed-reader path over a local warehouse stand-in.
 use async_trait::async_trait;
-use culprit_collector_host::analytical::encoding::BatchEncoder;
 use culprit_core::evidence::CommittedRange;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::test_support::Blobs;
@@ -20,6 +19,7 @@ use culprit_evidence::analytical::read_store::AnalyticalReadStore;
 use culprit_evidence::analytical::{ProjectionCatalog, RowProjection};
 use culprit_evidence::delivery::recovery::RangeProof;
 use culprit_evidence::delivery::recovery::reopen;
+use culprit_workspace::collector::analytical::encoding::BatchEncoder;
 use serde_json::{Map, Value};
 use std::{
     collections::BTreeMap,

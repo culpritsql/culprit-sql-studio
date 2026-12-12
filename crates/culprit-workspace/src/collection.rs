@@ -6,13 +6,13 @@ mod qualification;
 pub use overhead::inspect_source_overhead;
 #[cfg(test)]
 mod tests;
+use crate::collector::capture;
+use crate::collector::capture::SourceFactory;
+use crate::collector::fleet::FleetCaptureOutcome;
+use crate::collector::fleet::FleetSourceAdmission;
+use crate::collector::outbox::Outbox;
 use crate::{Workspace, connection::SavedRoute, source_operation::RouteAdmission};
 use culprit_admission::SourceAdmission;
-use culprit_collector_host::capture;
-use culprit_collector_host::capture::SourceFactory;
-use culprit_collector_host::fleet::FleetCaptureOutcome;
-use culprit_collector_host::fleet::FleetSourceAdmission;
-use culprit_collector_host::outbox::Outbox;
 use culprit_core::{
     Result,
     telemetry::{
@@ -328,10 +328,8 @@ impl Workspace {
             let observe_connection = admitted.is_some_and(|admission| admission.investigation.is_none())
                 && !request.collection().is_local_output()
                 && !request.selection.requires_authenticated_parent();
-            let binding = culprit_collector_host::outbox::CaptureRoute {
-                id: &route.stored.id,
-                generation: &route.stored.generation,
-            };
+            let binding =
+                crate::collector::outbox::CaptureRoute { id: &route.stored.id, generation: &route.stored.generation };
             let mut lease = if observe_connection {
                 outbox
                     .reserve_saved_connection(name, &request, binding, &route.revision, route.stored.engine.clone())

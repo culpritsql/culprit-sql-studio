@@ -273,7 +273,7 @@ fn a_channel_measurement_requires_both_its_engine_and_its_declared_acquisition()
 
 #[tokio::test]
 async fn sustained_channel_lag_survives_delayed_analysis_and_replays_positive_recovery() {
-    use culprit_collector_host::delivery::{file_store::FileRecoveryStore, recovery::RecoveryStore};
+    use culprit_workspace::collector::delivery::{file_store::FileRecoveryStore, recovery::RecoveryStore};
     let directory = tempfile::tempdir().unwrap();
     let contract =
         Contract::new("pipeline".into(), "shard".into(), "file:replication-pressure".into(), digest(b"schema"))
@@ -346,10 +346,12 @@ async fn sustained_channel_lag_survives_delayed_analysis_and_replays_positive_re
             }
         }
         let heads = store.diagnostic_heads(None, 10).await.unwrap();
-        let restored =
-            culprit_collector_host::delivery::diagnostic_recovery::load_diagnostic_checkpoint(&store, &heads.heads[0])
-                .await
-                .unwrap();
+        let restored = culprit_workspace::collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint(
+            &store,
+            &heads.heads[0],
+        )
+        .await
+        .unwrap();
         assert_eq!(restored.checkpoint(), &checkpoint);
     }
     assert_eq!(harness.calls.counts(), [captures.len() as u32; 4]);

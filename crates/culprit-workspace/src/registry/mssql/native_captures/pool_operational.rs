@@ -1,6 +1,6 @@
 //! Reopen sealed SQL Server pool state over the native-shaped script. The fixture establishes no native cost qualification.
 use super::scripted;
-use culprit_collector_host::outbox::{CompletedCaptureBudget, Outbox};
+use crate::collector::outbox::{CompletedCaptureBudget, Outbox};
 use culprit_core::{SourceState, TelemetryProvider, telemetry::*};
 use culprit_mssql_provider::native_test_support::pool_operational_fixture;
 use culprit_read::cancellation::CollectionCancellation;

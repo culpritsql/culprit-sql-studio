@@ -2,7 +2,7 @@
 use super::*;
 use std::collections::BTreeSet;
 
-pub(crate) fn release_archived_heads(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
+pub fn release_archived_heads(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
     let mut heads = tx
         .db()
         .prepare("SELECT controller_key FROM diagnostic_heads WHERE observation_id=?1")
@@ -18,7 +18,7 @@ pub(crate) fn release_archived_heads(tx: &CaptureTx<'_>, id: &str) -> Result<()>
 }
 
 /// This is called only in the transaction that records an exact verified archive/eviction receipt.
-pub(crate) fn archived(tx: &CaptureTx<'_>, observation_id: &str) -> Result<()> {
+pub fn archived(tx: &CaptureTx<'_>, observation_id: &str) -> Result<()> {
     tx.db().execute(
         "UPDATE diagnostic_steps SET archived=1,update_json=NULL WHERE observation_id=?1 AND result_json IS NOT NULL",
         [observation_id],
@@ -45,7 +45,7 @@ pub(crate) fn archived(tx: &CaptureTx<'_>, observation_id: &str) -> Result<()> {
 }
 
 /// The current checkpoint and every queued/native/focus owner remain authoritative, including Deferred work.
-pub(crate) fn compact(tx: &CaptureTx<'_>, protect: ProtectCheckpoint) -> Result<()> {
+pub fn compact(tx: &CaptureTx<'_>, protect: ProtectCheckpoint) -> Result<()> {
     let mut protected = protected_captures(tx, protect)?;
     let steps = {
         let mut query = tx

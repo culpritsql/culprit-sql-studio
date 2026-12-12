@@ -157,7 +157,7 @@ fn explain_wait_counters(capture: CompletedSnapshot) -> Result<LocalWaitCounters
 }
 
 fn explain_managed_instance_resources(
-    captured: culprit_collector_host::outbox::CompletedResourceSamples,
+    captured: crate::collector::outbox::CompletedResourceSamples,
 ) -> Result<crate::LocalManagedInstanceResources> {
     let connection = captured.connection().to_owned();
     let collected_from = captured.collected_from().to_owned();
@@ -170,7 +170,7 @@ fn explain_managed_instance_resources(
 
 pub(super) fn resource_samples(
     analysis: LocalCaptureAnalysisKind,
-    capture: culprit_collector_host::outbox::CompletedResourceSamples,
+    capture: crate::collector::outbox::CompletedResourceSamples,
 ) -> Result<LocalCapturedAnalysis> {
     match analysis {
         LocalCaptureAnalysisKind::Mssql(Analysis::ManagedInstanceResources) => Ok(LocalCapturedAnalysis::Mssql(

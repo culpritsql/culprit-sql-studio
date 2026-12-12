@@ -1,5 +1,4 @@
 use super::*;
-use culprit_collector_host::analytical::test_support::local_snapshot_evidence_cases;
 use culprit_core::evidence::test_support::DatabasePropertiesCase;
 use culprit_core::evidence::test_support::PerformanceCounterCase;
 use culprit_core::evidence::test_support::compilation_definition_evidence_cases;
@@ -7,6 +6,7 @@ use culprit_core::evidence::test_support::database_properties_evidence;
 use culprit_core::evidence::test_support::performance_counter_evidence;
 use culprit_model::SensitiveKind;
 use culprit_workspace::LocalCaptureAnalysisKind;
+use culprit_workspace::collector::analytical::test_support::local_snapshot_evidence_cases;
 use culprit_workspace::{
     AuthorizedLocalCaptureRequest, AuthorizedLocalCaptureScope, LocalCaptureIdsTask, LocalCaptureReader,
     LocalCaptureRequest, LocalCaptureTask,

@@ -1,6 +1,6 @@
 //! The metadata route neither requires complete native rows nor opens result streams.
 use super::*;
-use culprit_collector_host::outbox::InspectedCaptureManifest;
+use crate::collector::outbox::InspectedCaptureManifest;
 use culprit_core::{
     CapturedSourceAcquisition, HistoricalSourceOverhead, RecordedSourceAcquisition, SourceAcquisitionSeal,
     SourceOverheadEvidence, message,

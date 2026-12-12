@@ -1,7 +1,7 @@
 //! Original counter movements must survive pinning, delayed analysis and authenticated archive replay.
 use super::*;
-use culprit_collector_host::delivery::{file_store::FileRecoveryStore, recovery::RecoveryStore};
 use culprit_model::ResetMarker;
+use culprit_workspace::collector::delivery::{file_store::FileRecoveryStore, recovery::RecoveryStore};
 
 fn errors(error: PostgresReplicationError, second: u32, count: u64, member: &str) -> Frame {
     let source_name = error.native_source();
@@ -171,10 +171,12 @@ async fn scheduled_subscription_errors_are_pinned_reported_once_and_read_back_fr
         super::super::super::recovery::archive_capture(&harness.outbox, &store, owner.fence(), &contract, &derived)
             .await;
         let heads = store.diagnostic_heads(None, 10).await.unwrap();
-        let restored =
-            culprit_collector_host::delivery::diagnostic_recovery::load_diagnostic_checkpoint(&store, &heads.heads[0])
-                .await
-                .unwrap();
+        let restored = culprit_workspace::collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint(
+            &store,
+            &heads.heads[0],
+        )
+        .await
+        .unwrap();
         assert_eq!(restored.checkpoint(), &harness.checkpoint().await);
     }
     assert_eq!(harness.calls.counts(), [4; 4]);

@@ -1,6 +1,6 @@
 //! Existing provider factory and sealed snapshot receipt reader shared by owned native controls.
+use crate::collector::capture::SourceFactory;
 use crate::registry::mysql::fixture::channel_replication::required;
-use culprit_collector_host::capture::SourceFactory;
 use culprit_core::{Provider, Result, telemetry::*};
 use std::path::Path;
 
@@ -10,9 +10,8 @@ pub(super) struct Factory(pub(super) Box<dyn Provider>);
 impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     fn capture_admission(
         &self,
-    ) -> std::sync::Arc<
-        dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
-    > {
+    ) -> std::sync::Arc<dyn crate::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>
+    {
         crate::capture_fixture_roster()
     }
 

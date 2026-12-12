@@ -3,13 +3,13 @@
 //! -> `commit_pipeline` & Gold `CulpritIncidentsV1`, proving materially reduced shared WAL sync work without
 //! charging server-wide WAL counters to a selected query.
 use super::*;
-use crate::registry::postgres::PostgresBinding;
-use culprit_collector_host::{
+use crate::collector::{
     analytical::test_support::native_capture::{Captured, OwnedCaptures},
     capture::SourceFactory,
     outbox::CompletedCaptureBudget,
     synthesis::{SynthesisCapture, SynthesisInput, SynthesisRequest},
 };
+use crate::registry::postgres::PostgresBinding;
 use culprit_core::TelemetryProvider;
 use culprit_core::evidence::NativeProjection;
 use culprit_core::{
@@ -26,9 +26,8 @@ struct Factory(PostgresBinding);
 impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     fn capture_admission(
         &self,
-    ) -> std::sync::Arc<
-        dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
-    > {
+    ) -> std::sync::Arc<dyn crate::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>
+    {
         crate::capture_fixture_roster()
     }
 

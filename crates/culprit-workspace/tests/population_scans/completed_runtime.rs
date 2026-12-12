@@ -1,16 +1,16 @@
 //! Synthetic native rows pass through the real capture, Outbox, scan and report owners; no database is contacted.
 use super::*;
 use culprit_admission::SourceGate;
-use culprit_collector_host::capture;
-use culprit_collector_host::capture::SourceFactory;
-use culprit_collector_host::outbox::CompletedCaptureBudget;
-use culprit_collector_host::outbox::Outbox;
-use culprit_collector_host::outbox::OutboxDelivery;
 use culprit_core::engine_ids;
 use culprit_core::evidence::test_support::cached_runtime_evidence_cases;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{CompletedSpillState, DatabaseLocation, SourceState, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
+use culprit_workspace::collector::capture;
+use culprit_workspace::collector::capture::SourceFactory;
+use culprit_workspace::collector::outbox::CompletedCaptureBudget;
+use culprit_workspace::collector::outbox::Outbox;
+use culprit_workspace::collector::outbox::OutboxDelivery;
 use culprit_workspace::{
     CompletedCaptureAnalysis, CompletedCaptureScanInput, LocalCaptureAnalysisKind, LocalCaptureById,
     LocalCaptureIdReader, LocalCaptureRequest, LocalCaptureRoute, LocalCapturedAnalysis, OutboxCaptureReader,
@@ -195,7 +195,7 @@ impl Captured {
             budget: CollectionBudget::default(),
         };
         let capture_route =
-            culprit_collector_host::outbox::CaptureRoute { id: &route.id, generation: &route.generation };
+            culprit_workspace::collector::outbox::CaptureRoute { id: &route.id, generation: &route.generation };
         let mut lease = outbox.reserve_saved(connection, &request, capture_route).await.unwrap();
         let directory = lease.directory().to_owned();
         let identity = lease.identity().clone();
@@ -639,13 +639,13 @@ async fn ordinary_scans_do_not_read_or_attach_existing_local_captures() {
 
 #[tokio::test]
 async fn captured_evidence_rejects_unadmitted_or_mismatched_engine_before_opening_provider() {
-    use culprit_collector_host::analytical::test_support::{LocalCaptureFixture, SourceAcquisitionCase};
     use culprit_core::evidence::test_support::{
         FullTextPopulationCase, GaleraCase, GroupReplicationCase, MemoryClerkCase, TableMemoryCase,
         TempdbMetadataMemoryCase, full_text_population_evidence, galera_evidence, group_replication_evidence,
         hyperscale_log_component_evidence_cases, memory_clerk_evidence, table_memory_evidence,
         tempdb_metadata_memory_evidence,
     };
+    use culprit_workspace::collector::analytical::test_support::{LocalCaptureFixture, SourceAcquisitionCase};
 
     // Bind each original to the correct saved id AND generation. Only its native engine is foreign.
     for (attachment, (source, rows)) in [
@@ -672,7 +672,7 @@ async fn captured_evidence_rejects_unadmitted_or_mismatched_engine_before_openin
     let fixture = LocalCaptureFixture::source_acquisition_on(
         "shop",
         SourceAcquisitionCase::Complete,
-        Some(culprit_collector_host::outbox::CaptureRoute { id: binding.id, generation: binding.generation }),
+        Some(culprit_workspace::collector::outbox::CaptureRoute { id: binding.id, generation: binding.generation }),
     )
     .await;
     let route = workspace.capture_local_scan("shop", ScanAttachment::SOURCE_OVERHEAD).unwrap();

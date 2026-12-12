@@ -3,9 +3,9 @@ use super::*;
 use culprit_collector::capture_read::{CompletedCaptureBudget, ReadControl};
 
 const MAX_QUALIFICATION_BINDINGS: u32 = 256;
-pub(crate) const MAX_BINDING_BYTES: usize = 128 * 1024;
+pub const MAX_BINDING_BYTES: usize = 128 * 1024;
 
-pub(crate) fn lookup(conn: &JournalRead<'_>, connection: &str, recipe_id: &str) -> Result<Option<String>> {
+pub fn lookup(conn: &JournalRead<'_>, connection: &str, recipe_id: &str) -> Result<Option<String>> {
     conn.db()
         .query_row(
             "SELECT binding_json FROM qualifications WHERE connection=?1 AND recipe_id=?2",
@@ -16,7 +16,7 @@ pub(crate) fn lookup(conn: &JournalRead<'_>, connection: &str, recipe_id: &str) 
         .map_err(|error| journal_failure(locate_error!(storage()), &error))
 }
 
-pub(crate) fn save(tx: &CaptureTx<'_>, connection: &str, recipe_id: &str, json: &str) -> Result<()> {
+pub fn save(tx: &CaptureTx<'_>, connection: &str, recipe_id: &str, json: &str) -> Result<()> {
     let count: u32 = tx
         .db()
         .query_row("SELECT count(*) FROM qualifications", [], |row| row.get(0))
@@ -36,7 +36,7 @@ pub(crate) fn save(tx: &CaptureTx<'_>, connection: &str, recipe_id: &str, json: 
     Ok(())
 }
 
-pub(crate) fn issued(
+pub fn issued(
     conn: &JournalRead<'_>,
     control: &ReadControl,
     budget: CompletedCaptureBudget,
@@ -71,7 +71,7 @@ pub(crate) fn issued(
     Ok((json, bytes))
 }
 
-pub(crate) fn charged_bytes(conn: &JournalRead<'_>) -> Result<u64> {
+pub fn charged_bytes(conn: &JournalRead<'_>) -> Result<u64> {
     let bytes: i64 = conn
         .db()
         .query_row("SELECT coalesce(sum(charged_bytes),0) FROM qualifications", [], |row| row.get(0))

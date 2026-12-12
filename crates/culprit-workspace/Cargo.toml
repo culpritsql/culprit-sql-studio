@@ -23,7 +23,12 @@ yugabyte = ["dep:culprit-yugabyte-provider", "dep:culprit-pgwire-host"]
 mysql = ["dep:culprit-mysql-provider"]
 sqlite = ["dep:culprit-sqlite-provider"]
 clickhouse = ["dep:culprit-clickhouse-provider"]
-collector = ["dep:culprit-collector-host", "evidence", "dep:winapi-util"]
+collector = ["dep:culprit-collector", "dep:culprit-collector-host", "evidence", "dep:winapi-util", "tokio/fs"]
+# Only expose fixtures when collector is already active. A no-default test build stays source-free.
+collector-test-support = [
+    "culprit-collector?/test-support", "culprit-collector-host?/test-support",
+    "culprit-core/test-support", "culprit-evidence/test-support", "dep:tempfile",
+]
 evidence = ["dep:culprit-synthesis", "dep:culprit-warehouse", "dep:culprit-store-registry"]
 warehouse-adx = ["evidence", "culprit-store-registry/warehouse-adx", "dep:culprit-store-adx"]
 warehouse-clickhouse = ["evidence", "culprit-store-registry/warehouse-clickhouse", "dep:culprit-store-clickhouse"]
@@ -91,7 +96,9 @@ culprit-auth-aws = { workspace = true, optional = true }
 culprit-auth-azure = { workspace = true, optional = true }
 async-trait.workspace = true
 culprit-core = { workspace = true, features = ["native-plan-codecs"] }
+culprit-collector = { workspace = true, optional = true }
 culprit-collector-host = { workspace = true, optional = true }
+tempfile = { workspace = true, optional = true }
 culprit-evidence.workspace = true
 culprit-http = { workspace = true, optional = true }
 culprit-process.workspace = true
@@ -154,7 +161,8 @@ culprit-sqlite-portable = { path = "../engines/sqlite/portable", default-feature
 culprit-core = { workspace = true, features = ["test-support"] }
 culprit-evidence = { workspace = true, features = ["test-support"] }
 culprit-synthesis = { workspace = true, features = ["test-support"] }
-culprit-collector-host = { workspace = true, features = ["test-support"] }
+# Integration tests use the same local fixtures as the collector's unit tests.
+culprit-workspace = { path = ".", default-features = false, features = ["collector-test-support"] }
 culprit-checks.workspace = true
 proptest.workspace = true
 rusqlite.workspace = true

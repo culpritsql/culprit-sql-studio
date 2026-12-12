@@ -23,7 +23,7 @@ CREATE INDEX synthesis_head_scope ON synthesis_context_heads(scope_key,family_ke
 ";
 
 #[derive(Clone)]
-pub(crate) struct Job<P> {
+pub struct Job<P> {
     pub primary: DiagnosticCaptureRef,
     policy: String,
     pub plan: Option<P>,
@@ -35,7 +35,7 @@ enum Terminal {
     Failed { code: culprit_model::ErrorCode },
 }
 
-pub(crate) fn registration(conn: &JournalRead<'_>) -> Result<Option<SynthesisRegistration>> {
+pub fn registration(conn: &JournalRead<'_>) -> Result<Option<SynthesisRegistration>> {
     let encoded: Option<(String, String)> = conn
         .db()
         .query_row("SELECT policy_key,registration_json FROM synthesis_configuration WHERE id=1", [], |row| {
@@ -54,7 +54,7 @@ pub(crate) fn registration(conn: &JournalRead<'_>) -> Result<Option<SynthesisReg
         .transpose()
 }
 
-pub(crate) fn install(tx: &CaptureTx<'_>, registration: &SynthesisRegistration) -> Result<()> {
+pub fn install(tx: &CaptureTx<'_>, registration: &SynthesisRegistration) -> Result<()> {
     registration.validate()?;
     let key = registration.key()?;
     if let Some(previous) = self::registration(tx)? {
@@ -112,18 +112,18 @@ fn carry_committed_results(tx: &CaptureTx<'_>, previous: &str, replacement: &str
     Ok(())
 }
 
-pub(crate) fn pending_count(conn: &JournalRead<'_>) -> Result<u32> {
+pub fn pending_count(conn: &JournalRead<'_>) -> Result<u32> {
     conn.db()
         .query_row("SELECT count(*) FROM synthesis_jobs", [], |row| row.get(0))
         .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
 }
 
-pub(crate) fn eligible(collection: TelemetryCollection<impl SnapshotStreams>) -> bool {
+pub fn eligible(collection: TelemetryCollection<impl SnapshotStreams>) -> bool {
     !matches!(collection, TelemetryCollection::CollectorConnections | TelemetryCollection::DerivedDiagnosis)
         && collection.streams().iter().any(|stream| stream.delivery_required())
 }
 
-pub(crate) fn reserve_allowance(
+pub fn reserve_allowance(
     conn: &JournalRead<'_>,
     collection: TelemetryCollection<impl SnapshotStreams>,
     count: u32,
@@ -156,10 +156,10 @@ pub(crate) fn reserve_allowance(
 fn pin_owner(id: &str) -> String {
     format!("synthesis:job:{id}")
 }
-pub(crate) fn pin(tx: &CaptureTx<'_>, primary_id: &str, original_id: &str) -> Result<()> {
+pub fn pin(tx: &CaptureTx<'_>, primary_id: &str, original_id: &str) -> Result<()> {
     capture_journal::pin(tx, &pin_owner(primary_id), original_id)
 }
-pub(crate) fn enroll(tx: &CaptureTx<'_>, policy: &str, original: &DiagnosticCaptureRef) -> Result<()> {
+pub fn enroll(tx: &CaptureTx<'_>, policy: &str, original: &DiagnosticCaptureRef) -> Result<()> {
     if !original.is_valid() {
         return Err(locate_error!(integrity()));
     }
@@ -202,7 +202,7 @@ pub(crate) fn enroll(tx: &CaptureTx<'_>, policy: &str, original: &DiagnosticCapt
 
 /// Old retained originals are visited in bounded sequence pages, not an unbounded history scan.
 /// New Ready transactions enroll independently, so advancing this cursor cannot hide newly committed work.
-pub(crate) fn backfill<D: SnapshotStreams + serde::de::DeserializeOwned>(
+pub fn backfill<D: SnapshotStreams + serde::de::DeserializeOwned>(
     tx: &CaptureTx<'_>,
     expected: &SynthesisRegistration,
     check: &dyn Fn() -> Result<()>,
@@ -273,7 +273,7 @@ fn primary_receipt(id: &str, encoded: &str) -> Result<DiagnosticCaptureRef> {
     Ok(primary)
 }
 
-pub(crate) fn next<P>(
+pub fn next<P>(
     tx: &CaptureTx<'_>,
     expected: &SynthesisRegistration,
     decode_plan: fn(&str) -> Result<P>,
@@ -293,12 +293,7 @@ pub(crate) fn next<P>(
     Ok(Some(Job { primary, policy, plan }))
 }
 
-pub(crate) fn store_plan<P>(
-    tx: &CaptureTx<'_>,
-    job: &Job<P>,
-    encoded: &str,
-    context: &[DiagnosticCaptureRef],
-) -> Result<()> {
+pub fn store_plan<P>(tx: &CaptureTx<'_>, job: &Job<P>, encoded: &str, context: &[DiagnosticCaptureRef]) -> Result<()> {
     if encoded.len() > MAX_SYNTHESIS_PLAN_BYTES || context.len() > MAX_SYNTHESIS_CONTEXT_CAPTURES {
         return Err(locate_error!(integrity()));
     }
@@ -312,10 +307,10 @@ pub(crate) fn store_plan<P>(
     enforce_metadata_bound(tx)
 }
 
-pub(crate) fn complete<P>(tx: &CaptureTx<'_>, job: &Job<P>, output: &DiagnosticCaptureRef) -> Result<()> {
+pub fn complete<P>(tx: &CaptureTx<'_>, job: &Job<P>, output: &DiagnosticCaptureRef) -> Result<()> {
     finish(tx, job, &Terminal::Committed { output: output.clone() })
 }
-pub(crate) fn failed<P>(tx: &CaptureTx<'_>, job: &Job<P>, code: culprit_model::ErrorCode) -> Result<()> {
+pub fn failed<P>(tx: &CaptureTx<'_>, job: &Job<P>, code: culprit_model::ErrorCode) -> Result<()> {
     finish(tx, job, &Terminal::Failed { code })
 }
 fn finish<P>(tx: &CaptureTx<'_>, job: &Job<P>, terminal: &Terminal) -> Result<()> {
@@ -337,13 +332,13 @@ fn finish<P>(tx: &CaptureTx<'_>, job: &Job<P>, terminal: &Terminal) -> Result<()
     enforce_metadata_bound(tx)
 }
 
-pub(crate) fn pending(conn: &JournalRead<'_>, primary_id: &str) -> Result<bool> {
+pub fn pending(conn: &JournalRead<'_>, primary_id: &str) -> Result<bool> {
     conn.db()
         .query_row("SELECT EXISTS(SELECT 1 FROM synthesis_jobs WHERE primary_id=?1)", [primary_id], |row| row.get(0))
         .map_err(|error| journal_failure(locate_error!(storage()), &error))
 }
 
-pub(crate) fn before_remove(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
+pub fn before_remove(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
     if pending(tx, id)? {
         return Err(locate_error!(integrity()));
     }
@@ -353,18 +348,18 @@ pub(crate) fn before_remove(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
     heads::remove(tx, id)
 }
 
-pub(crate) fn charged_bytes(conn: &JournalRead<'_>) -> Result<u64> {
+pub fn charged_bytes(conn: &JournalRead<'_>) -> Result<u64> {
     let bytes: i64 = conn.db().query_row("SELECT (SELECT coalesce(sum(length(CAST(policy_key AS BLOB))+length(CAST(registration_json AS BLOB))+64),0) FROM synthesis_configuration)+(SELECT coalesce(sum(length(CAST(latest_json AS BLOB))+72),0) FROM synthesis_failure_watermark)+(SELECT coalesce(sum(length(CAST(primary_id AS BLOB))+length(CAST(policy_key AS BLOB))+length(CAST(primary_json AS BLOB))+length(CAST(coalesce(plan_json,'') AS BLOB))+128),0) FROM synthesis_jobs)+(SELECT coalesce(sum(length(CAST(primary_id AS BLOB))+length(CAST(policy_key AS BLOB))+length(CAST(result_json AS BLOB))+96),0) FROM synthesis_processed)+(SELECT coalesce(sum(length(CAST(head_key AS BLOB))+length(CAST(scope_key AS BLOB))+length(CAST(family_key AS BLOB))+length(CAST(observation_id AS BLOB))+length(CAST(capture_json AS BLOB))+length(CAST(source_json AS BLOB))+length(CAST(collected_from AS BLOB))+length(CAST(collected_until AS BLOB))+128),0) FROM synthesis_context_heads)",[],|row|row.get(0)).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     capture_journal::bytes_from_sql(bytes)
 }
-pub(crate) fn enforce_metadata_bound(conn: &JournalRead<'_>) -> Result<()> {
+pub fn enforce_metadata_bound(conn: &JournalRead<'_>) -> Result<()> {
     if charged_bytes(conn)? > MAX_SYNTHESIS_METADATA_BYTES {
         return Err(locate_error!(problem(OutboxProblem::Capacity)));
     }
     Ok(())
 }
 
-pub(crate) fn backlog(conn: &JournalRead<'_>, limit: u32, check: &dyn Fn() -> Result<()>) -> Result<SynthesisBacklog> {
+pub fn backlog(conn: &JournalRead<'_>, limit: u32, check: &dyn Fn() -> Result<()>) -> Result<SynthesisBacklog> {
     check()?;
     let candidates = pending_candidates(conn)?;
     let pending = u32::try_from(candidates.len()).map_err(|_| locate_error!(integrity()))?;

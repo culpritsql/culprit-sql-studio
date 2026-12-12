@@ -11,14 +11,14 @@ use culprit_protocol::{
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-const MAX_INTENT_BYTES: usize = 256 * 1024;
-const MAX_INTENTS_BYTES: usize = 16 * 1024 * 1024;
+pub(super) const MAX_INTENT_BYTES: usize = 256 * 1024;
+pub(super) const MAX_INTENTS_BYTES: usize = 16 * 1024 * 1024;
 // Preserve the existing aggregate metadata quota independently of the number of implemented questions.
-const MAX_RECEIPTS: usize = 8192;
+pub(super) const MAX_RECEIPTS: usize = 8192;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
-pub(in crate::fleet) struct FocusedReceipt {
+pub struct FocusedReceipt {
     pub key: String,
     pub episode_id: String,
     pub episode_stage_key: String,
@@ -26,7 +26,7 @@ pub(in crate::fleet) struct FocusedReceipt {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-pub(in crate::fleet) enum FocusedSettlement {
+pub enum FocusedSettlement {
     Completed { result: DiagnosticCaptureRef },
     Cancelled { reason: DiagnosticAnalysisIssue },
 }
@@ -41,7 +41,7 @@ impl FocusedReceipt {
             }
     }
 }
-pub(in crate::fleet) enum FocusedStage {
+pub enum FocusedStage {
     Outstanding,
     Completed,
     Cancelled { key: String },
@@ -67,8 +67,9 @@ impl StoredReceipt {
 }
 
 impl<D: ScheduleDomain> ScheduleJournal<D> {
-    #[cfg(test)]
-    pub(in crate::fleet) async fn focused_receipt(&self, stage: &str) -> Result<Option<FocusedReceipt>> {
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub async fn focused_receipt(&self, stage: &str) -> Result<Option<FocusedReceipt>> {
         self.files
             .run(|| {
                 let stage = stage.to_owned();
@@ -76,10 +77,10 @@ impl<D: ScheduleDomain> ScheduleJournal<D> {
             })
             .await
     }
-    pub(in crate::fleet) async fn focused_intents(&self) -> Result<Vec<D::Intent>> {
+    pub async fn focused_intents(&self) -> Result<Vec<D::Intent>> {
         self.files.run(|| |files| files.focused_intents()).await
     }
-    pub(in crate::fleet) async fn focused_intent(&self, key: &str) -> Result<Option<D::Intent>> {
+    pub async fn focused_intent(&self, key: &str) -> Result<Option<D::Intent>> {
         self.files
             .run(|| {
                 let key = key.to_owned();
@@ -87,7 +88,7 @@ impl<D: ScheduleDomain> ScheduleJournal<D> {
             })
             .await
     }
-    pub(in crate::fleet) async fn focused_stage(&self, stage: &str) -> Result<Option<FocusedStage>> {
+    pub async fn focused_stage(&self, stage: &str) -> Result<Option<FocusedStage>> {
         self.files
             .run(|| {
                 let stage = stage.to_owned();
@@ -95,7 +96,7 @@ impl<D: ScheduleDomain> ScheduleJournal<D> {
             })
             .await
     }
-    pub(in crate::fleet) async fn focused_receipt_episode_ids(&self) -> Result<BTreeSet<String>> {
+    pub async fn focused_receipt_episode_ids(&self) -> Result<BTreeSet<String>> {
         self.files
             .run(|| {
                 |files| {
@@ -108,19 +109,15 @@ impl<D: ScheduleDomain> ScheduleJournal<D> {
             })
             .await
     }
-    pub(in crate::fleet) async fn enqueue_focused(
-        &self,
-        intent: D::Intent,
-        state: ScheduleUpdate,
-    ) -> Result<ScheduleClock> {
+    pub async fn enqueue_focused(&self, intent: D::Intent, state: ScheduleUpdate) -> Result<ScheduleClock> {
         self.files.run(|| move |files| files.enqueue_focused(intent, state)).await
     }
     /// The host authenticates exact result consumption first, then releases queued parent ownership after this
     /// transaction. A lost acknowledgement leaves a safe pin for complete startup reconciliation.
-    pub(in crate::fleet) async fn retire_focused(&self, state: ScheduleUpdate) -> Result<ScheduleClock> {
+    pub async fn retire_focused(&self, state: ScheduleUpdate) -> Result<ScheduleClock> {
         self.files.run(|| move |files| files.settle_focused(state, None)).await
     }
-    pub(in crate::fleet) async fn cancel_focused(
+    pub async fn cancel_focused(
         &self,
         state: ScheduleUpdate,
         reason: DiagnosticAnalysisIssue,
@@ -128,7 +125,7 @@ impl<D: ScheduleDomain> ScheduleJournal<D> {
         self.files.run(|| move |files| files.settle_focused(state, Some(reason))).await
     }
     /// This is a complete current working-set reconciliation, never a native latest-N or partial-source inventory.
-    pub(in crate::fleet) async fn prune_focused_receipts(&self, retained: &BTreeSet<String>) -> Result<()> {
+    pub async fn prune_focused_receipts(&self, retained: &BTreeSet<String>) -> Result<()> {
         if retained.len() > MAX_DIAGNOSTIC_EPISODES || retained.iter().any(|id| !valid_digest(id)) {
             return Err(locate_error!(capacity()));
         }
@@ -325,7 +322,7 @@ impl<D: ScheduleDomain> Files<D> {
     }
 }
 
-fn receipts<D: ScheduleDomain>(connection: &Connection) -> Result<Vec<FocusedReceipt>> {
+pub(super) fn receipts<D: ScheduleDomain>(connection: &Connection) -> Result<Vec<FocusedReceipt>> {
     let mut query = connection
         .prepare("SELECT id,episode_id,stage_key,receipt_json FROM investigation_receipts LIMIT ?1")
         .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
@@ -364,7 +361,7 @@ fn receipt(connection: &Connection, stage: &str) -> Result<Option<FocusedReceipt
         .transpose()
 }
 
-fn require_receipt_capacity<D: ScheduleDomain>(connection: &Connection, episode: &str) -> Result<()> {
+pub(super) fn require_receipt_capacity<D: ScheduleDomain>(connection: &Connection, episode: &str) -> Result<()> {
     let (total, episodes, stages): (u32, u32, u32) = connection.query_row(
         "SELECT count(*),count(DISTINCT episode_id),coalesce(sum(CASE WHEN episode_id=?1 THEN 1 ELSE 0 END),0) FROM investigation_receipts",
         [episode], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
@@ -455,6 +452,3 @@ fn decode_receipt(json: &str) -> Result<FocusedReceipt> {
 fn capacity() -> culprit_model::Error {
     DeliveryProblem::Capacity.error()
 }
-
-#[cfg(test)]
-mod tests;

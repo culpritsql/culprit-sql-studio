@@ -4,7 +4,7 @@ use culprit_model::{Result, locate_error};
 use rusqlite::params;
 use std::collections::BTreeSet;
 
-pub(crate) fn pin(tx: &CaptureTx<'_>, owner: &str, observation_id: &str) -> Result<()> {
+pub fn pin(tx: &CaptureTx<'_>, owner: &str, observation_id: &str) -> Result<()> {
     tx.db()
         .execute(
             "INSERT INTO diagnostic_pins(owner,observation_id) VALUES(?1,?2)
@@ -16,14 +16,14 @@ pub(crate) fn pin(tx: &CaptureTx<'_>, owner: &str, observation_id: &str) -> Resu
 }
 
 /// A new reservation must not inherit an existing association, even for the same parent.
-pub(crate) fn pin_new(tx: &CaptureTx<'_>, owner: &str, observation_id: &str) -> Result<()> {
+pub fn pin_new(tx: &CaptureTx<'_>, owner: &str, observation_id: &str) -> Result<()> {
     tx.db()
         .execute("INSERT INTO diagnostic_pins(owner,observation_id) VALUES(?1,?2)", params![owner, observation_id])
         .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
     Ok(())
 }
 
-pub(crate) fn transfer(tx: &CaptureTx<'_>, from: &str, to: &str) -> Result<()> {
+pub fn transfer(tx: &CaptureTx<'_>, from: &str, to: &str) -> Result<()> {
     if from == to {
         return Ok(());
     }
@@ -38,7 +38,7 @@ pub(crate) fn transfer(tx: &CaptureTx<'_>, from: &str, to: &str) -> Result<()> {
     unpin_owner(tx, from)
 }
 
-pub(crate) fn unpin_owner(tx: &CaptureTx<'_>, owner: &str) -> Result<()> {
+pub fn unpin_owner(tx: &CaptureTx<'_>, owner: &str) -> Result<()> {
     tx.db()
         .execute("DELETE FROM diagnostic_pins WHERE owner=?1", [owner])
         .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
@@ -52,7 +52,7 @@ pub(super) fn unpin_pair(tx: &CaptureTx<'_>, owner: &str, observation_id: &str) 
     Ok(())
 }
 
-pub(crate) fn is_pinned(conn: &JournalRead<'_>, observation_id: &str) -> Result<bool> {
+pub fn is_pinned(conn: &JournalRead<'_>, observation_id: &str) -> Result<bool> {
     conn.db()
         .query_row("SELECT EXISTS(SELECT 1 FROM diagnostic_pins WHERE observation_id=?1)", [observation_id], |row| {
             row.get(0)
@@ -60,7 +60,7 @@ pub(crate) fn is_pinned(conn: &JournalRead<'_>, observation_id: &str) -> Result<
         .map_err(|error| journal_failure(locate_error!(storage()), &error))
 }
 
-pub(crate) fn owns_pin(conn: &JournalRead<'_>, owner: &str, observation_id: &str) -> Result<bool> {
+pub fn owns_pin(conn: &JournalRead<'_>, owner: &str, observation_id: &str) -> Result<bool> {
     conn.db()
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM diagnostic_pins WHERE owner=?1 AND observation_id=?2)",
@@ -70,7 +70,7 @@ pub(crate) fn owns_pin(conn: &JournalRead<'_>, owner: &str, observation_id: &str
         .map_err(|error| journal_failure(locate_error!(storage()), &error))
 }
 
-pub(crate) fn targets(conn: &JournalRead<'_>, owner: &str, exclude: Option<&str>, limit: u32) -> Result<Vec<String>> {
+pub fn targets(conn: &JournalRead<'_>, owner: &str, exclude: Option<&str>, limit: u32) -> Result<Vec<String>> {
     let mut query = conn
         .db()
         .prepare(
@@ -85,7 +85,7 @@ pub(crate) fn targets(conn: &JournalRead<'_>, owner: &str, exclude: Option<&str>
         .map_err(|error| journal_failure(locate_error!(storage()), &error))
 }
 
-pub(crate) fn count_owners(conn: &JournalRead<'_>, prefix: &str) -> Result<u32> {
+pub fn count_owners(conn: &JournalRead<'_>, prefix: &str) -> Result<u32> {
     conn.db()
         .query_row(
             "SELECT count(DISTINCT owner) FROM diagnostic_pins WHERE substr(owner,1,length(?1))=?1 COLLATE NOCASE",
@@ -95,7 +95,7 @@ pub(crate) fn count_owners(conn: &JournalRead<'_>, prefix: &str) -> Result<u32> 
         .map_err(|error| journal_failure(locate_error!(storage()), &error))
 }
 
-pub(crate) fn owners(conn: &JournalRead<'_>, prefix: &str, limit: u32) -> Result<Vec<String>> {
+pub fn owners(conn: &JournalRead<'_>, prefix: &str, limit: u32) -> Result<Vec<String>> {
     let mut query = conn
         .db()
         .prepare(

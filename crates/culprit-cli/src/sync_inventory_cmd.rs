@@ -8,8 +8,8 @@ use clap::{
     Args, ValueEnum,
     builder::{PossibleValuesParser, TypedValueParser},
 };
-use culprit_collector_host::fleet::onboarding::OnboardingOptions;
 use culprit_core::{Error, Result, format, t};
+use culprit_workspace::collector::fleet::onboarding::OnboardingOptions;
 use culprit_workspace::{
     Cloud, DiscoveryResult, Workspace,
     inventory_onboarding::{

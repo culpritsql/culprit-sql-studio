@@ -4,13 +4,13 @@ use super::*;
 use culprit_model::CaptureIdentity;
 use culprit_protocol::DiagnosticCaptureRef;
 
-pub(crate) struct StoredOutput {
+pub struct StoredOutput {
     pub observation_id: String,
     pub output_digest: String,
     pub receipt: Option<String>,
 }
 
-pub(crate) fn enroll(
+pub fn enroll(
     tx: &CaptureTx<'_>,
     retry: Option<String>,
     identity: &CaptureIdentity,
@@ -36,7 +36,7 @@ pub(crate) fn enroll(
     Ok(())
 }
 
-pub(crate) fn started(conn: &JournalRead<'_>, primary: &str) -> Result<bool> {
+pub fn started(conn: &JournalRead<'_>, primary: &str) -> Result<bool> {
     conn.db()
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM synthesized_outputs WHERE primary_observation_id=?1)",
@@ -45,7 +45,7 @@ pub(crate) fn started(conn: &JournalRead<'_>, primary: &str) -> Result<bool> {
         )
         .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
 }
-pub(crate) fn lookup(conn: &JournalRead<'_>, analysis_id: &str) -> Result<Option<StoredOutput>> {
+pub fn lookup(conn: &JournalRead<'_>, analysis_id: &str) -> Result<Option<StoredOutput>> {
     conn.db()
         .query_row(
             "SELECT observation_id,output_digest,result_json FROM synthesized_outputs WHERE analysis_id=?1",
@@ -55,12 +55,12 @@ pub(crate) fn lookup(conn: &JournalRead<'_>, analysis_id: &str) -> Result<Option
         .optional()
         .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
 }
-pub(crate) fn receipt(conn: &JournalRead<'_>, analysis_id: &str) -> Result<String> {
+pub fn receipt(conn: &JournalRead<'_>, analysis_id: &str) -> Result<String> {
     conn.db()
         .query_row("SELECT result_json FROM synthesized_outputs WHERE analysis_id=?1", [analysis_id], |row| row.get(0))
         .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
 }
-pub(crate) fn complete(tx: &CaptureTx<'_>, analysis_id: &str, receipt: &DiagnosticCaptureRef) -> Result<()> {
+pub fn complete(tx: &CaptureTx<'_>, analysis_id: &str, receipt: &DiagnosticCaptureRef) -> Result<()> {
     let updated = tx.db().execute(
         "UPDATE synthesized_outputs SET result_json=?1 WHERE analysis_id=?2 AND observation_id=?3 AND result_json IS NULL",
         params![capture_journal::encode(receipt)?, analysis_id, receipt.capture.observation_id],
@@ -72,7 +72,7 @@ pub(crate) fn complete(tx: &CaptureTx<'_>, analysis_id: &str, receipt: &Diagnost
 }
 /// Once the primary is removed it cannot be re-enrolled. The one in-flight output still owns
 /// its replay receipt until the archive acknowledges that output.
-pub(crate) fn retire_primary(tx: &CaptureTx<'_>, primary_id: &str) -> Result<()> {
+pub fn retire_primary(tx: &CaptureTx<'_>, primary_id: &str) -> Result<()> {
     let unfinished = capture_journal::selection::unfinished_id(tx)?;
     tx.db()
         .execute(
@@ -83,7 +83,7 @@ pub(crate) fn retire_primary(tx: &CaptureTx<'_>, primary_id: &str) -> Result<()>
     Ok(())
 }
 
-pub(crate) fn primary_for_output(tx: &CaptureTx<'_>, output_id: &str) -> Result<Option<String>> {
+pub fn primary_for_output(tx: &CaptureTx<'_>, output_id: &str) -> Result<Option<String>> {
     tx.db()
         .query_row(
             "SELECT primary_observation_id FROM synthesized_outputs WHERE observation_id=?1",
@@ -94,7 +94,7 @@ pub(crate) fn primary_for_output(tx: &CaptureTx<'_>, output_id: &str) -> Result<
         .map_err(|error| journal_failure(locate_error!(storage()), &error))
 }
 
-pub(crate) fn retire_output(tx: &CaptureTx<'_>, output_id: &str) -> Result<()> {
+pub fn retire_output(tx: &CaptureTx<'_>, output_id: &str) -> Result<()> {
     tx.db()
         .execute("DELETE FROM synthesized_outputs WHERE observation_id=?1", [output_id])
         .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
@@ -105,7 +105,7 @@ fn integrity() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
 
-pub(crate) fn charged_bytes(conn: &JournalRead<'_>) -> Result<u64> {
+pub fn charged_bytes(conn: &JournalRead<'_>) -> Result<u64> {
     let bytes: i64 = conn.db().query_row(
         "SELECT coalesce(sum(length(CAST(analysis_id AS BLOB))+length(CAST(primary_observation_id AS BLOB))+length(CAST(observation_id AS BLOB))+length(CAST(output_digest AS BLOB))+length(CAST(coalesce(result_json,'') AS BLOB))+128),0) FROM synthesized_outputs",
         [], |row| row.get(0),

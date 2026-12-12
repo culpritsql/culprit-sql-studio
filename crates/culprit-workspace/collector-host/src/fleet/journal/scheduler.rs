@@ -15,13 +15,13 @@ const MAX_ADMISSION_ROW_BYTES: usize = 4096;
 const MAX_ADMISSION_BYTES: usize = 16 * 1024 * 1024;
 
 impl<D: ScheduleDomain> ScheduleJournal<D> {
-    pub(in crate::fleet) async fn scheduler(&self) -> Result<Option<ScheduleState>> {
+    pub async fn scheduler(&self) -> Result<Option<ScheduleState>> {
         self.files.run(|| |files| files.scheduler()).await
     }
-    pub(in crate::fleet) async fn initialize_scheduler(&self, state: ScheduleState) -> Result<ScheduleClock> {
+    pub async fn initialize_scheduler(&self, state: ScheduleState) -> Result<ScheduleClock> {
         self.files.run(|| move |files| files.initialize_scheduler(state)).await
     }
-    pub(in crate::fleet) async fn update_scheduler(&self, state: ScheduleUpdate) -> Result<ScheduleClock> {
+    pub async fn update_scheduler(&self, state: ScheduleUpdate) -> Result<ScheduleClock> {
         self.files.run(|| move |files| files.update_scheduler(state)).await
     }
 }

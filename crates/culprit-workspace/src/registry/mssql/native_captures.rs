@@ -1,6 +1,6 @@
 //! Run the installed SQL Server binding under the shared sealed capture fixture.
 use super::MssqlBinding;
-use culprit_collector_host::{
+use crate::collector::{
     analytical::test_support::{fixture_capture_route, native_capture},
     capture::{CaptureAdmission, SourceFactory},
     outbox::{CompletedCaptureBudget, CompletedCaptureLookup, CompletedSnapshot},

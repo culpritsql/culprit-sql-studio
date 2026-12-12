@@ -2,7 +2,7 @@
 use super::{registration::MAX_SYNTHESIS_RETAINED_HEADS, repository as capture_journal, *};
 use culprit_protocol::DiagnosticCaptureRef;
 
-pub(crate) struct ContextHead {
+pub struct ContextHead {
     pub capture: DiagnosticCaptureRef,
     pub source: String,
     pub from: String,
@@ -16,7 +16,7 @@ fn integrity() -> culprit_model::Error {
 fn pin_owner(key: &str) -> String {
     format!("synthesis:context-head:{key}")
 }
-pub(crate) fn retain(tx: &CaptureTx<'_>, head: ContextHead, scope: &str, family_limit: u32) -> Result<()> {
+pub fn retain(tx: &CaptureTx<'_>, head: ContextHead, scope: &str, family_limit: u32) -> Result<()> {
     let ContextHead { capture, source, from, until, family } = head;
     let original = &capture;
     let revision = original.capture.revision.as_ref().ok_or_else(|| locate_error!(integrity()))?;
@@ -80,7 +80,7 @@ fn remove_key(tx: &CaptureTx<'_>, key: &str) -> Result<()> {
         .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     Ok(())
 }
-pub(crate) fn remove(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
+pub fn remove(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
     let keys: Vec<String> = {
         let mut query = tx
             .db()
@@ -97,7 +97,7 @@ pub(crate) fn remove(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
     }
     Ok(())
 }
-pub(crate) fn select(conn: &JournalRead<'_>, scope: &str) -> Result<Vec<ContextHead>> {
+pub fn select(conn: &JournalRead<'_>, scope: &str) -> Result<Vec<ContextHead>> {
     let mut query = conn.db().prepare("SELECT capture_json,source_json,collected_from,collected_until,family_key FROM synthesis_context_heads WHERE scope_key=?1 ORDER BY epoch DESC,sequence DESC LIMIT ?2").map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     let rows = query
         .query_map(params![scope, MAX_SYNTHESIS_RETAINED_HEADS], |row| {

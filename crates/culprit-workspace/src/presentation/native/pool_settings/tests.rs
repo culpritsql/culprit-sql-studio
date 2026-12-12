@@ -18,12 +18,12 @@ fn redacted_policy() -> SqlDisclosure {
     let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
     SqlDisclosure::redacted(engine)
 }
+use crate::collector::analytical::test_support::LocalCaptureFixture;
+use crate::collector::outbox::CompletedCaptureBudget;
 use crate::{
     LocalCaptureAnalysisKind, LocalCaptureReader, LocalCaptureRequest, LocalCapturedAnalysis, LocalPoolSettings,
     OutboxCaptureReader,
 };
-use culprit_collector_host::analytical::test_support::LocalCaptureFixture;
-use culprit_collector_host::outbox::CompletedCaptureBudget;
 use culprit_core::evidence::test_support::PoolSettingsCase;
 use culprit_core::evidence::test_support::pool_settings_evidence;
 use culprit_core::limits::OperationGuard;
@@ -41,7 +41,7 @@ async fn original(case: PoolSettingsCase) -> Box<LocalPoolSettings> {
         .analyze(LocalCaptureRequest {
             route: Some(crate::LocalCaptureRoute {
                 id: "local-evidence",
-                generation: culprit_collector_host::analytical::test_support::FIXTURE_ROUTE_GENERATION,
+                generation: crate::collector::analytical::test_support::FIXTURE_ROUTE_GENERATION,
             }),
             connection: "local-evidence",
             observation_id: &fixture.manifest.capture.observation_id,

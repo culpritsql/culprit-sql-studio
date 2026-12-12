@@ -1,4 +1,4 @@
-use culprit_collector_host::{
+use crate::collector::{
     analytical::test_support::native_capture::{Captured, OwnedCaptures},
     capture::SourceFactory,
 };
@@ -71,7 +71,7 @@ struct OperationalSource(Arc<dyn Provider>);
 
 #[async_trait::async_trait]
 impl SourceFactory<BuiltinCaptureFiles> for OperationalSource {
-    fn capture_admission(&self) -> Arc<dyn culprit_collector_host::capture::CaptureAdmission<BuiltinCaptureFiles>> {
+    fn capture_admission(&self) -> Arc<dyn crate::collector::capture::CaptureAdmission<BuiltinCaptureFiles>> {
         crate::capture_fixture_roster()
     }
 

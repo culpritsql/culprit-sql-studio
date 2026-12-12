@@ -9,12 +9,12 @@
 //!    reopen -> active & resolved Gold `DerivedDiagnosis` (`CandidatesOnly`, zero `culprit_queries`, table + predicate +
 //!    conditional lock remedy, and explicit non-skew / independent-endpoint caveats).
 use super::*;
-use crate::registry::mssql::fixture_source::{FixtureSource, capture_request};
-use culprit_collector_host::{
+use crate::collector::{
     analytical::test_support::native_capture::{Captured, OwnedCaptures},
     outbox::CompletedCaptureBudget,
     synthesis::{SynthesisCapture, SynthesisInput, SynthesisRequest},
 };
+use crate::registry::mssql::fixture_source::{FixtureSource, capture_request};
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
 use culprit_core::limits::OperationGuard;

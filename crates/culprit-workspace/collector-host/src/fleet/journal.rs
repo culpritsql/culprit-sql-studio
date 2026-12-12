@@ -1,7 +1,5 @@
 //! One static owner and bounded durable job checkpoints. Blocking writes retain ownership if their caller retires.
 use super::admission_state::{IntentIdentity, state_failed};
-pub use super::native_schedule::FleetJournal;
-pub(super) use super::native_schedule::NativeSchedule;
 use crate::failure::{io_failure, io_failure_at, journal_failure, ownership_failure};
 use crate::{blocking_state::BlockingState, durable_fs};
 use culprit_model::Result;
@@ -14,9 +12,7 @@ use std::marker::PhantomData;
 use std::path::Path;
 mod investigations;
 mod scheduler;
-#[cfg(test)]
-pub(in crate::fleet) use investigations::FocusedSettlement;
-pub(in crate::fleet) use investigations::FocusedStage;
+pub use investigations::{FocusedReceipt, FocusedSettlement, FocusedStage};
 
 const MAX_CHECKPOINT_BYTES: usize = 256 * 1024;
 const JOURNAL_VERSION: i64 = 24;
@@ -56,14 +52,14 @@ impl<D: ScheduleDomain> ScheduleJournal<D> {
                 .map_err(|_| locate_error!(state_failed()))??;
         Ok(Self { files: BlockingState::new(files, state_failed), assignment })
     }
-    pub(super) fn validate_assignment(&self, inventory: &impl Serialize, shard: &str) -> Result<()> {
+    pub fn validate_assignment(&self, inventory: &impl Serialize, shard: &str) -> Result<()> {
         let wanted = assignment_key(inventory, shard)?;
         if wanted != self.assignment {
             return Err(locate_error!(culprit_model::Error::invalid(culprit_model::t!("fleet.assignment_changed"))));
         }
         Ok(())
     }
-    pub(super) async fn load(&self, key: &str) -> Result<D::Checkpoint> {
+    pub async fn load(&self, key: &str) -> Result<D::Checkpoint> {
         self.files
             .run(|| {
                 let key = key.to_owned();
@@ -71,15 +67,10 @@ impl<D: ScheduleDomain> ScheduleJournal<D> {
             })
             .await
     }
-    pub(super) async fn save(&self, key: &str, checkpoint: &D::Checkpoint) -> Result<()> {
+    pub async fn save(&self, key: &str, checkpoint: &D::Checkpoint) -> Result<()> {
         self.save_progress(key, checkpoint, None).await
     }
-    pub(super) async fn save_progress(
-        &self,
-        key: &str,
-        checkpoint: &D::Checkpoint,
-        gap: Option<FleetGap>,
-    ) -> Result<()> {
+    pub async fn save_progress(&self, key: &str, checkpoint: &D::Checkpoint, gap: Option<FleetGap>) -> Result<()> {
         let bytes = serde_json::to_string(checkpoint).map_err(|_| locate_error!(state_failed()))?;
         if bytes.len() > MAX_CHECKPOINT_BYTES {
             return Err(locate_error!(state_failed()));
@@ -251,5 +242,24 @@ impl<D: ScheduleDomain> Files<D> {
             page.cursor = ordinal.to_string();
         }
         Ok(page)
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub mod test_support {
+    use super::*;
+    pub const JOURNAL_VERSION: i64 = super::JOURNAL_VERSION;
+    pub const MAX_INTENT_BYTES: usize = investigations::MAX_INTENT_BYTES;
+    pub const MAX_INTENTS_BYTES: usize = investigations::MAX_INTENTS_BYTES;
+    pub const MAX_RECEIPTS: usize = investigations::MAX_RECEIPTS;
+    pub fn receipts<D: ScheduleDomain>(connection: &Connection) -> Result<Vec<FocusedReceipt>> {
+        investigations::receipts::<D>(connection)
+    }
+    pub fn require_receipt_capacity<D: ScheduleDomain>(connection: &Connection, episode: &str) -> Result<()> {
+        investigations::require_receipt_capacity::<D>(connection, episode)
+    }
+    pub fn encode_receipt(receipt: &FocusedReceipt) -> Result<String> {
+        scheduler::encode(receipt)
     }
 }

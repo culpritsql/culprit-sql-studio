@@ -181,7 +181,7 @@ pub type LocalCaptureIdTask<'a> = Pin<Box<dyn Future<Output = Result<LocalCaptur
 #[cfg(feature = "collector")]
 #[derive(Debug)]
 pub struct LocalCaptureById {
-    binding: culprit_collector_host::outbox::CaptureBinding,
+    binding: crate::collector::outbox::CaptureBinding,
     analysis: LocalCapturedAnalysis,
 }
 

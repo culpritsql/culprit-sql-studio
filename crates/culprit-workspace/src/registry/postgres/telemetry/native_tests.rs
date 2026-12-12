@@ -1,8 +1,8 @@
 //! Full capture uses the common controller and files, not a provider-specific export path.
 use super::*;
+use crate::collector::capture::SourceFactory;
+use crate::collector::capture::collect_once;
 use culprit_admission::SourceGate;
-use culprit_collector_host::capture::SourceFactory;
-use culprit_collector_host::capture::collect_once;
 use culprit_core::ConnectionSpec;
 use culprit_core::TelemetryProvider;
 use culprit_core::telemetry::MssqlDataset;
@@ -50,10 +50,9 @@ struct Factory(crate::registry::postgres::PostgresBinding);
 impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     fn capture_admission(
         &self,
-    ) -> std::sync::Arc<
-        dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
-    > {
-        culprit_collector_host::capture::test_capture_admission()
+    ) -> std::sync::Arc<dyn crate::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>
+    {
+        crate::collector::capture::test_capture_admission()
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {

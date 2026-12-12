@@ -1,16 +1,16 @@
 //! Pluggable inventory onboarding: converts cloud discovery results into validated static collector shards
 //! and renders GitOps-ready Helm values or collector service configurations with zero inline secrets.
 
+use crate::collector::fleet::onboarding::{
+    OnboardedConnection, OnboardingCandidate, OnboardingOptions, OnboardingPlan, PlannedShard, plan_inventory_in,
+    validate_onboarding_options,
+};
 use crate::{
     discover::{DiscoveredDatabase, DiscoveryResult},
     private_fs,
     store::StoredConnection,
 };
 use culprit_cloud::discovery::InventoryTargets;
-use culprit_collector_host::fleet::onboarding::{
-    OnboardedConnection, OnboardingCandidate, OnboardingOptions, OnboardingPlan, PlannedShard, plan_inventory_in,
-    validate_onboarding_options,
-};
 #[cfg(test)]
 use culprit_core::engine_ids;
 use culprit_core::{AuthKind, Error, ResolvedEngine, Result, Roster, t, telemetry::OutboxLimits};

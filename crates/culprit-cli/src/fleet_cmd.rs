@@ -3,12 +3,12 @@ use crate::{
     output::{Format, Out},
 };
 use clap::Args;
-use culprit_collector_host::fleet::FleetJournal;
-use culprit_collector_host::fleet::FleetRunner;
-use culprit_collector_host::outbox::Outbox;
 use culprit_core::{Error, Result, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::Workspace;
+use culprit_workspace::collector::fleet::FleetJournal;
+use culprit_workspace::collector::fleet::FleetRunner;
+use culprit_workspace::collector::outbox::Outbox;
 use std::{
     io::Write,
     path::{Path, PathBuf},

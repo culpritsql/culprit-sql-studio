@@ -1,0 +1,48 @@
+//! The host composes source and delivery lifetimes; neither loop owns or cancels the other's I/O future.
+use crate::collector::delivery::worker::DeliveryWorker;
+use crate::collector::fleet::FleetRunner;
+use crate::collector::lifecycle::with_background;
+use crate::collector::outbox::Outbox;
+use culprit_collector::service::source_lifetime;
+use culprit_model::Result;
+use culprit_protocol::{FleetSummary, OutboxRecovery, RangeDomain};
+use culprit_read::cancellation::CollectionCancellation;
+
+pub use culprit_collector::service::{DeliveryJournalRole, ServiceReporter, report_saved_quarantines, run_delivery};
+
+/// Report the committed state once, including rows quarantined by this recovery.
+pub async fn recover_outbox(outbox: &mut Outbox, reporter: &dyn ServiceReporter) -> Result<OutboxRecovery> {
+    let recovery = outbox.recover().await?;
+    let saved = outbox.saved_quarantines().await?;
+    if !saved.entries.is_empty() {
+        reporter.saved_outbox_quarantines(&saved.entries, &saved.quarantine_rules, saved.omitted)?;
+    }
+    Ok(recovery)
+}
+
+pub struct CollectorService<'a, D: RangeDomain + PartialEq> {
+    source: FleetRunner<'a>,
+    delivery: DeliveryWorker<'a, D>,
+}
+impl<'a, D: RangeDomain + PartialEq> CollectorService<'a, D> {
+    pub fn new(source: FleetRunner<'a>, delivery: DeliveryWorker<'a, D>) -> Self {
+        Self { source, delivery }
+    }
+    /// Stop admitting new work, settle the current native operation and the current delivery transition,
+    /// then return. Undelivered committed work remains durable; shutdown does not wait for a healthy target.
+    pub async fn run(
+        &mut self,
+        cancellation: &CollectionCancellation,
+        max_work: Option<u32>,
+        reporter: &dyn ServiceReporter,
+    ) -> Result<FleetSummary> {
+        let source = source_lifetime(
+            cancellation,
+            reporter,
+            max_work,
+            self.source.run(cancellation, max_work, |event| reporter.collection(event)),
+        );
+        let delivery = run_delivery(&mut self.delivery, cancellation, reporter);
+        with_background(cancellation, source, delivery).await
+    }
+}

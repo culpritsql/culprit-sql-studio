@@ -1,7 +1,7 @@
 //! Owned native TABLE tickets -> production deep reader -> unchanged canonical originals -> builtin Gold.
 //! The answer is recorded manually because the new37 recipe remains Unqualified; no admission is fabricated.
 use super::*;
-use culprit_collector_host::{
+use crate::collector::{
     analytical::test_support::native_capture::{Captured, OwnedCaptures},
     capture::SourceFactory,
     outbox::CompletedCaptureBudget,
@@ -23,9 +23,8 @@ struct Factory(Arc<dyn Provider>);
 impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     fn capture_admission(
         &self,
-    ) -> std::sync::Arc<
-        dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
-    > {
+    ) -> std::sync::Arc<dyn crate::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>
+    {
         crate::capture_fixture_roster()
     }
 

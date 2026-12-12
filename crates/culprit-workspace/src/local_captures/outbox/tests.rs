@@ -8,13 +8,13 @@ mod table_full_text;
 mod table_memory;
 mod tempdb_metadata_memory;
 use super::*;
-use culprit_collector_host::analytical::test_support::LocalCaptureFixture;
+use crate::collector::analytical::test_support::LocalCaptureFixture;
 use culprit_core::evidence::test_support::page_server_read_evidence_cases;
 use culprit_core::{ErrorDetail, limits::OperationGuard, query_store_statement_report::QueryStoreStatementBinding};
 mod snapshots;
 
 fn fixture_route(id: &str) -> LocalCaptureRoute<'_> {
-    LocalCaptureRoute { id, generation: culprit_collector_host::analytical::test_support::FIXTURE_ROUTE_GENERATION }
+    LocalCaptureRoute { id, generation: crate::collector::analytical::test_support::FIXTURE_ROUTE_GENERATION }
 }
 
 async fn read(reader: &OutboxCaptureReader, id: &str) -> Result<LocalPageServerReads> {
@@ -267,7 +267,7 @@ mod incident_history;
 
 #[tokio::test]
 async fn scoped_capture_refuses_replaced_edited_and_unbound_routes_before_projection() {
-    use culprit_collector_host::analytical::test_support::SourceAcquisitionCase;
+    use crate::collector::analytical::test_support::SourceAcquisitionCase;
     use culprit_core::ErrorCode;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -363,7 +363,7 @@ async fn scoped_capture_refuses_replaced_edited_and_unbound_routes_before_projec
 
 #[tokio::test]
 async fn issued_capture_lookup_cannot_use_another_rows_observation_even_while_reads_wait() {
-    use culprit_collector_host::analytical::test_support::SourceAcquisitionCase;
+    use crate::collector::analytical::test_support::SourceAcquisitionCase;
     let home = tempfile::tempdir().unwrap();
     let workspace = crate::Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()));
     for name in ["first", "second"] {
@@ -425,7 +425,7 @@ async fn issued_capture_lookup_cannot_use_another_rows_observation_even_while_re
 
 #[tokio::test]
 async fn reassigned_journal_does_not_make_another_rows_sealed_capture_wait_for_a_reader() {
-    use culprit_collector_host::analytical::test_support::SourceAcquisitionCase;
+    use crate::collector::analytical::test_support::SourceAcquisitionCase;
     let home = tempfile::tempdir().unwrap();
     let workspace = crate::Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()));
     for name in ["original", "substitute"] {
@@ -479,7 +479,7 @@ async fn reassigned_journal_does_not_make_another_rows_sealed_capture_wait_for_a
 
 #[tokio::test]
 async fn an_observed_revocation_survives_restoring_the_capture_owners_files() {
-    use culprit_collector_host::analytical::test_support::SourceAcquisitionCase;
+    use crate::collector::analytical::test_support::SourceAcquisitionCase;
     let home = tempfile::tempdir().unwrap();
     let workspace = crate::Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()));
     let name = "capture-owner";
@@ -578,7 +578,7 @@ async fn outbox_capture_reader_enforces_roster_and_route_engine_equality_across_
                 authority: CaptureReadAuthority {
                     alias: "local-evidence".into(),
                     id: "local-evidence".into(),
-                    generation: culprit_collector_host::analytical::test_support::FIXTURE_ROUTE_GENERATION.into(),
+                    generation: crate::collector::analytical::test_support::FIXTURE_ROUTE_GENERATION.into(),
                     check: Arc::new(|| Ok(())),
                     roster: full_roster.clone(),
                     engine: actual_engine.clone(),
@@ -597,7 +597,7 @@ async fn outbox_capture_reader_enforces_roster_and_route_engine_equality_across_
                 authority: CaptureReadAuthority {
                     alias: "local-evidence".into(),
                     id: "local-evidence".into(),
-                    generation: culprit_collector_host::analytical::test_support::FIXTURE_ROUTE_GENERATION.into(),
+                    generation: crate::collector::analytical::test_support::FIXTURE_ROUTE_GENERATION.into(),
                     check: Arc::new(|| Ok(())),
                     roster: full_roster.clone(),
                     engine: other_engine.clone(),
@@ -727,7 +727,7 @@ async fn default_analyze_authorized_and_workspace_analyze_local_capture_enforce_
                 authority: CaptureReadAuthority {
                     alias: "local-evidence".into(),
                     id: "local-evidence".into(),
-                    generation: culprit_collector_host::analytical::test_support::FIXTURE_ROUTE_GENERATION.into(),
+                    generation: crate::collector::analytical::test_support::FIXTURE_ROUTE_GENERATION.into(),
                     check: Arc::new(|| Ok(())),
                     roster: full_roster.clone(),
                     engine: other_engine.clone(),
@@ -750,7 +750,7 @@ async fn default_analyze_authorized_and_workspace_analyze_local_capture_enforce_
                 authority: CaptureReadAuthority {
                     alias: "local-evidence".into(),
                     id: "local-evidence".into(),
-                    generation: culprit_collector_host::analytical::test_support::FIXTURE_ROUTE_GENERATION.into(),
+                    generation: crate::collector::analytical::test_support::FIXTURE_ROUTE_GENERATION.into(),
                     check: Arc::new(|| Ok(())),
                     roster: subset_roster.clone(),
                     engine: actual_engine.clone(),

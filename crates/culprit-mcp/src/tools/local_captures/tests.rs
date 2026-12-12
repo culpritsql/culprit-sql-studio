@@ -294,11 +294,11 @@ mod mysql_metadata_context;
 
 #[tokio::test]
 async fn excluded_local_capture_routes_have_the_same_complete_reply_as_a_hidden_connection() {
-    use culprit_collector_host::{
+    use culprit_workspace::OutboxCaptureReader;
+    use culprit_workspace::collector::{
         analytical::test_support::{LocalCaptureFixture, SourceAcquisitionCase},
         outbox::{CaptureRoute, CompletedCaptureBudget},
     };
-    use culprit_workspace::OutboxCaptureReader;
     const ALIAS: &str = "local-evidence";
 
     for condition in ["deleted", "replaced", "edited", "missing", "unbound"] {
@@ -381,11 +381,11 @@ async fn excluded_local_capture_routes_have_the_same_complete_reply_as_a_hidden_
 
 #[tokio::test]
 async fn denied_scoped_capture_does_not_acquire_an_owned_outbox() {
-    use culprit_collector_host::{
+    use culprit_workspace::OutboxCaptureReader;
+    use culprit_workspace::collector::{
         analytical::test_support::{LocalCaptureFixture, SourceAcquisitionCase},
         outbox::{CompletedCaptureBudget, Outbox},
     };
-    use culprit_workspace::OutboxCaptureReader;
     let mut host = Host::new();
     let fixture =
         LocalCaptureFixture::source_acquisition_on("local-evidence", SourceAcquisitionCase::Complete, None).await;
@@ -426,15 +426,15 @@ async fn denied_scoped_capture_does_not_acquire_an_owned_outbox() {
 
 #[tokio::test]
 async fn analyze_capture_on_stats_redacts_blocking_sql_and_identities_and_refuses_unprojected_variants() {
-    use culprit_collector_host::{
-        analytical::test_support::LocalCaptureFixture,
-        outbox::{CaptureRoute, CompletedCaptureBudget},
-    };
     use culprit_core::evidence::test_support::{
         SessionCensusCase, blocking_evidence_with_backend_context, session_census_evidence,
     };
     use culprit_core::telemetry::{ActivityClient, DefinitionPayload, SourceShutdown, TelemetryRecord};
     use culprit_workspace::OutboxCaptureReader;
+    use culprit_workspace::collector::{
+        analytical::test_support::LocalCaptureFixture,
+        outbox::{CaptureRoute, CompletedCaptureBudget},
+    };
 
     // 1. Blocking capture carrying raw SQL, client PII, database, and actor keys MUST be masked on Stats.
     let (mut source, mut rows) = blocking_evidence_with_backend_context();
@@ -585,13 +585,13 @@ async fn analyze_capture_on_stats_redacts_blocking_sql_and_identities_and_refuse
 
 #[tokio::test]
 async fn analyze_capture_checks_grant_before_lookup_requires_token_on_stats_and_masks_blocking_prose_and_refs() {
-    use culprit_collector_host::{
-        analytical::test_support::LocalCaptureFixture,
-        outbox::{CaptureRoute, CompletedCaptureBudget},
-    };
     use culprit_core::evidence::test_support::{JobsCase, MetadataQueueCase, jobs_evidence, metadata_queue_evidence};
     use culprit_core::telemetry::SourceShutdown;
     use culprit_workspace::OutboxCaptureReader;
+    use culprit_workspace::collector::{
+        analytical::test_support::LocalCaptureFixture,
+        outbox::{CaptureRoute, CompletedCaptureBudget},
+    };
 
     struct CountingOutboxReader {
         inner: OutboxCaptureReader,
@@ -842,8 +842,8 @@ async fn analyze_capture_checks_grant_before_lookup_requires_token_on_stats_and_
 
 #[tokio::test]
 async fn analyze_capture_on_stats_with_uninitialized_outbox_returns_same_not_found_for_raw_and_absent_token() {
-    use culprit_collector_host::outbox::CompletedCaptureBudget;
     use culprit_workspace::OutboxCaptureReader;
+    use culprit_workspace::collector::outbox::CompletedCaptureBudget;
 
     let mut host = Host::new();
     let uninitialized_dir = host.directory.join("never-initialized-outbox");
@@ -882,8 +882,8 @@ async fn analyze_capture_on_stats_with_uninitialized_outbox_returns_same_not_fou
 
 #[tokio::test]
 async fn analyze_capture_enforces_roster_admission_and_captured_engine_equality() {
-    use culprit_collector_host::analytical::test_support::{LocalCaptureFixture, SourceAcquisitionCase};
-    use culprit_collector_host::outbox::CompletedCaptureBudget;
+    use culprit_workspace::collector::analytical::test_support::{LocalCaptureFixture, SourceAcquisitionCase};
+    use culprit_workspace::collector::outbox::CompletedCaptureBudget;
     use culprit_workspace::{LocalCaptureRoute, LocalCapturedAnalysis, OutboxCaptureReader};
     use std::sync::Mutex;
 
@@ -995,7 +995,7 @@ async fn analyze_capture_enforces_roster_admission_and_captured_engine_equality(
             .analyze(LocalCaptureRequest {
                 route: Some(LocalCaptureRoute {
                     id: "local-evidence",
-                    generation: culprit_collector_host::analytical::test_support::FIXTURE_ROUTE_GENERATION,
+                    generation: culprit_workspace::collector::analytical::test_support::FIXTURE_ROUTE_GENERATION,
                 }),
                 connection: "local-evidence",
                 observation_id: &fixture.manifest.capture.observation_id,

@@ -1,6 +1,6 @@
 //! Owned SQL Server Agent history and metadata read back from the installed fixture capture.
 use super::{OwnedCaptures, shutdown_state};
-use culprit_collector_host::outbox::CompletedSnapshot;
+use crate::collector::outbox::CompletedSnapshot;
 use culprit_core::{Error, Result, telemetry::*};
 use culprit_mssql::row::invalid_data;
 use culprit_mssql_provider::native_test_support::{

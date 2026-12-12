@@ -1,7 +1,7 @@
 use super::*;
+use crate::collector::capture::SourceFactory;
+use crate::collector::capture::collect;
 use culprit_admission::SourceGate;
-use culprit_collector_host::capture::SourceFactory;
-use culprit_collector_host::capture::collect;
 use culprit_core::{Error, ErrorCode, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::{
@@ -22,9 +22,8 @@ struct FailingSource {
 impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for FailingSource {
     fn capture_admission(
         &self,
-    ) -> std::sync::Arc<
-        dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
-    > {
+    ) -> std::sync::Arc<dyn crate::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>
+    {
         crate::capture_fixture_roster()
     }
 
@@ -197,9 +196,8 @@ struct PendingOpen {
 impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for PendingOpen {
     fn capture_admission(
         &self,
-    ) -> std::sync::Arc<
-        dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
-    > {
+    ) -> std::sync::Arc<dyn crate::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>
+    {
         crate::capture_fixture_roster()
     }
 

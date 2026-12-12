@@ -4,7 +4,6 @@ use super::test_support;
 use super::test_support::Blobs;
 use super::test_support::Recovery;
 use async_trait::async_trait;
-use culprit_collector_host::delivery::sink::*;
 use culprit_core::evidence::CommittedRange;
 use culprit_core::{Result, telemetry::*};
 use culprit_evidence::delivery::recovery::reopen;
@@ -15,6 +14,7 @@ use culprit_store_adx::client::QueryTransport;
 use culprit_store_adx::deployment::DeploymentAssets;
 use culprit_store_adx::response::Column;
 use culprit_store_adx::response::QueryTable;
+use culprit_workspace::collector::delivery::sink::*;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -115,7 +115,7 @@ fn scope(range: &CommittedRange) -> BTreeMap<String, Value> {
 struct Scenario {
     _scratch: tempfile::TempDir,
     range: CommittedRange,
-    sink: culprit_collector_host::analytical::sink::AnalyticalSink<culprit_core::evidence::NativeRange>,
+    sink: culprit_workspace::collector::analytical::sink::AnalyticalSink<culprit_core::evidence::NativeRange>,
     blobs: Arc<Blobs>,
     ingested: Mutex<BTreeSet<String>>,
 }

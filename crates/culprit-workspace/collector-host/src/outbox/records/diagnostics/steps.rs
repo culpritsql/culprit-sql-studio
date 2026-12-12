@@ -1,12 +1,12 @@
 //! A reservation and its replay key must succeed or fail together.
 use super::*;
-pub(crate) struct StoredDiagnosticStep {
+pub struct StoredDiagnosticStep {
     pub id: String,
     pub update_digest: String,
     pub result: Option<String>,
 }
 
-pub(crate) struct NewStep<'a> {
+pub struct NewStep<'a> {
     pub input_id: &'a str,
     pub scope: &'a str,
     pub expected_head: Option<&'a str>,
@@ -15,7 +15,7 @@ pub(crate) struct NewStep<'a> {
     pub replay_digest: &'a str,
 }
 
-pub(crate) fn enroll_step(
+pub fn enroll_step(
     tx: &CaptureTx<'_>,
     retry: Option<String>,
     identity: &CaptureIdentity,
@@ -47,11 +47,7 @@ pub(crate) fn enroll_step(
     Ok(())
 }
 
-pub(crate) fn existing_step(
-    conn: &JournalRead<'_>,
-    input_id: &str,
-    step_id: &str,
-) -> Result<Option<StoredDiagnosticStep>> {
+pub fn existing_step(conn: &JournalRead<'_>, input_id: &str, step_id: &str) -> Result<Option<StoredDiagnosticStep>> {
     conn.db()
         .query_row(
             "SELECT observation_id,update_digest,result_json FROM diagnostic_steps WHERE input_id=?1 AND step_id=?2",
@@ -61,7 +57,7 @@ pub(crate) fn existing_step(
         .optional()
         .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
 }
-pub(crate) fn acknowledged(conn: &JournalRead<'_>, input_id: &str, version: u32) -> Result<bool> {
+pub fn acknowledged(conn: &JournalRead<'_>, input_id: &str, version: u32) -> Result<bool> {
     conn.db()
         .query_row(
             "SELECT acknowledged FROM diagnostic_inputs WHERE observation_id=?1 AND controller_version=?2",
@@ -70,7 +66,7 @@ pub(crate) fn acknowledged(conn: &JournalRead<'_>, input_id: &str, version: u32)
         )
         .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
 }
-pub(crate) struct NewInput<'a> {
+pub struct NewInput<'a> {
     pub observation_id: &'a str,
     pub version: u32,
     pub parent_json: &'a str,
@@ -79,14 +75,14 @@ pub(crate) struct NewInput<'a> {
     pub investigation: Option<&'a str>,
 }
 
-pub(crate) fn enroll_input(tx: &CaptureTx<'_>, input: NewInput<'_>) -> Result<()> {
+pub fn enroll_input(tx: &CaptureTx<'_>, input: NewInput<'_>) -> Result<()> {
     let NewInput { observation_id, version, parent_json, source_json, connection, investigation } = input;
     let charge = input_metadata_charge(parent_json, source_json, connection, investigation)?;
     tx.db().execute("INSERT INTO diagnostic_inputs(observation_id,controller_version,parent_json,source_json,connection,acknowledged,restored_json,charged_bytes,lineage_json) VALUES(?1,?2,?3,?4,?5,0,NULL,?6,?7)",
             params![observation_id, version, parent_json, source_json, connection, capture_journal::bytes_to_sql(charge)?, investigation]).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     capture_journal::pin(tx, &format!("input:{observation_id}"), observation_id)
 }
-pub(crate) struct PendingStep {
+pub struct PendingStep {
     pub input_id: String,
     pub scope: String,
     pub expected: Option<String>,
@@ -94,7 +90,7 @@ pub(crate) struct PendingStep {
     pub update_digest: String,
 }
 
-pub(crate) fn pending_step(conn: &JournalRead<'_>, id: &str) -> Result<PendingStep> {
+pub fn pending_step(conn: &JournalRead<'_>, id: &str) -> Result<PendingStep> {
     let (input_id, scope, expected, update, update_digest): (String, String, Option<String>, String, String) = conn.db()
         .query_row(
             "SELECT input_id,controller_key,expected_head,update_json,update_digest FROM diagnostic_steps WHERE observation_id=?1",
@@ -104,7 +100,7 @@ pub(crate) fn pending_step(conn: &JournalRead<'_>, id: &str) -> Result<PendingSt
         .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     Ok(PendingStep { input_id, scope, expected, update, update_digest })
 }
-pub(crate) fn require_head(conn: &JournalRead<'_>, scope: &str, expected: Option<String>) -> Result<()> {
+pub fn require_head(conn: &JournalRead<'_>, scope: &str, expected: Option<String>) -> Result<()> {
     let current: Option<String> = conn
         .db()
         .query_row("SELECT observation_id FROM diagnostic_heads WHERE controller_key=?1", [scope], |row| row.get(0))
@@ -115,12 +111,7 @@ pub(crate) fn require_head(conn: &JournalRead<'_>, scope: &str, expected: Option
     }
     Ok(())
 }
-pub(crate) fn complete_step(
-    tx: &CaptureTx<'_>,
-    input_id: &str,
-    version: u32,
-    result: &DiagnosticCaptureRef,
-) -> Result<()> {
+pub fn complete_step(tx: &CaptureTx<'_>, input_id: &str, version: u32, result: &DiagnosticCaptureRef) -> Result<()> {
     let acknowledged = tx.db()
         .execute(
             "UPDATE diagnostic_inputs SET acknowledged=1,evidence_only=0 WHERE observation_id=?1 AND controller_version=?2",

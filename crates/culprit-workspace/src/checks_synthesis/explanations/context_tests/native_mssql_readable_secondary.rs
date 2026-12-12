@@ -11,12 +11,12 @@
 //!    (`redo_col` visible on secondary) -> ended `ReadableSecondaryRecovery` (`NotObserved`) + post-recovery
 //!    `Activity` -> canonical reopen -> `DiagnosticLifecycle::Resolved` Gold retaining the native culprit and action.
 use super::*;
-use crate::registry::mssql::fixture_source::{FixtureSource, capture_request};
-use culprit_collector_host::{
+use crate::collector::{
     analytical::test_support::native_capture::{Captured, OwnedCaptures},
     outbox::CompletedCaptureBudget,
     synthesis::{SynthesisCapture, SynthesisInput, SynthesisRequest},
 };
+use crate::registry::mssql::fixture_source::{FixtureSource, capture_request};
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
 use culprit_core::limits::OperationGuard;

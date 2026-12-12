@@ -1,10 +1,10 @@
 //! Durable records belonging to the workflows that participate in the capture journal.
-pub(crate) mod diagnostics;
-pub(crate) mod heads;
-pub(crate) mod outputs;
-pub(crate) mod qualifications;
-pub(crate) mod queue;
-pub(crate) mod registration;
+pub mod diagnostics;
+pub mod heads;
+pub mod outputs;
+pub mod qualifications;
+pub mod queue;
+pub mod registration;
 
 use super::{problem, repository, storage};
 use crate::failure::journal_failure;

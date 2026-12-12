@@ -1,6 +1,6 @@
 //! Explicit native experiments and local approval administration; input JSON is a request, never authority.
 use super::*;
-use culprit_collector_host::outbox::Outbox;
+use culprit_workspace::collector::outbox::Outbox;
 
 #[derive(Subcommand)]
 pub(crate) enum QualificationCommand {

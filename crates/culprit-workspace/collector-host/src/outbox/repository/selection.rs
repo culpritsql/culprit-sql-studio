@@ -103,7 +103,7 @@ pub(crate) fn oldest_candidate(conn: &JournalRead<'_>, candidates: &[String]) ->
         .map_err(|error| journal_failure(locate_error!(storage()), &error))
 }
 
-pub(crate) fn contains(conn: &JournalRead<'_>, id: &str) -> Result<bool> {
+pub fn contains(conn: &JournalRead<'_>, id: &str) -> Result<bool> {
     conn.db()
         .query_row("SELECT EXISTS(SELECT 1 FROM captures WHERE observation_id=?1)", [id], |row| row.get(0))
         .map_err(|error| journal_failure(locate_error!(storage()), &error))

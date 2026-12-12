@@ -1,12 +1,12 @@
 //! Explicit local originals enter the existing scan owner; ordinary scans never open an Outbox.
 use clap::Args;
-use culprit_collector_host::outbox::CompletedCaptureBudget;
 use culprit_core::{
     Report, Result,
     limits::OperationGuard,
     telemetry::{CollectionStop, DeliveryProblem},
 };
 use culprit_read::cancellation::CollectionCancellation;
+use culprit_workspace::collector::outbox::CompletedCaptureBudget;
 use culprit_workspace::{
     LocalCaptureById, LocalCaptureIdReader, LocalCaptureScan, OutboxLocalCaptureReader, ScanAttachment, Workspace,
 };

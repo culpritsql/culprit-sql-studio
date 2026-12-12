@@ -1,9 +1,9 @@
 use super::*;
-use culprit_admission::SourceGate;
-use culprit_collector_host::{
+use crate::collector::{
     capture::{SourceFactory, collect},
     outbox::Outbox,
 };
+use culprit_admission::SourceGate;
 
 pub(super) struct OriginalAttempt {
     pub receipt: DiagnosticAttemptReceipt,
@@ -15,9 +15,8 @@ struct Factory<'a>(&'a MssqlBinding);
 impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory<'_> {
     fn capture_admission(
         &self,
-    ) -> std::sync::Arc<
-        dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
-    > {
+    ) -> std::sync::Arc<dyn crate::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>
+    {
         crate::capture_fixture_roster()
     }
 

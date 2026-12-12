@@ -19,6 +19,8 @@ pub mod collected_resources;
 #[cfg(feature = "collector")]
 mod collection;
 #[cfg(feature = "collector")]
+pub mod collector;
+#[cfg(feature = "collector")]
 mod native_capture;
 #[cfg(feature = "collector")]
 pub use collection::inspect_source_overhead;

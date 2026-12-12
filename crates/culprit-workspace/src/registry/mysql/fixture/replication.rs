@@ -1,5 +1,5 @@
 use super::operational::OwnedServer;
-use culprit_collector_host::analytical::test_support::native_capture::{Captured, OwnedCaptures};
+use crate::collector::analytical::test_support::native_capture::{Captured, OwnedCaptures};
 use culprit_core::telemetry::*;
 use culprit_mysql_provider::native_test_support as support;
 

@@ -6,7 +6,7 @@ use culprit_model::{Result, locate_error};
 use rusqlite::params;
 use std::collections::BTreeSet;
 
-pub(crate) fn original_history(conn: &JournalRead<'_>) -> Result<OriginalHistoryWitness> {
+pub fn original_history(conn: &JournalRead<'_>) -> Result<OriginalHistoryWitness> {
     let witness = conn
         .db()
         .query_row("SELECT original_history_complete,original_history_generation FROM metadata", [], |row| {
@@ -19,7 +19,7 @@ pub(crate) fn original_history(conn: &JournalRead<'_>) -> Result<OriginalHistory
     Ok(witness)
 }
 
-pub(crate) fn advance_original_history(tx: &CaptureTx<'_>) -> Result<()> {
+pub fn advance_original_history(tx: &CaptureTx<'_>) -> Result<()> {
     write_original_history(tx, original_history(tx)?.complete)
 }
 
@@ -37,7 +37,7 @@ fn write_original_history(tx: &CaptureTx<'_>, complete: bool) -> Result<()> {
     require_single_generation(changed)
 }
 
-pub(crate) fn diagnostic_generation(conn: &JournalRead<'_>) -> Result<i64> {
+pub fn diagnostic_generation(conn: &JournalRead<'_>) -> Result<i64> {
     let value = conn
         .db()
         .query_row("SELECT diagnostic_gc_generation FROM metadata", [], |row| row.get::<_, i64>(0))

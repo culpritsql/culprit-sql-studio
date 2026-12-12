@@ -37,7 +37,7 @@ async fn read_and_write_rejections_keep_http_class_without_response_data() {
             schedules: vec![],
         }],
     };
-    let health = culprit_collector_host::health::CollectorHealth::for_assignments(&inventory, "alpha").unwrap();
+    let health = culprit_workspace::collector::health::CollectorHealth::for_assignments(&inventory, "alpha").unwrap();
 
     for (status, failure) in [
         (401, HttpFailure::Authentication),
