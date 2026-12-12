@@ -1,8 +1,10 @@
-use super::{Finding, Severity, Snapshot, t};
+use super::{Finding, Snapshot, t};
+use crate::Severity;
 use crate::analysis::checks::mssql::config as mssql;
 use crate::analysis::checks::postgres::config as postgres;
 use crate::analysis::postgres_settings_fixture::record_settings_acquisition;
 use crate::analysis::waits::snapshot_with;
+use crate::test_support::granted_fix;
 use crate::{Pressure, Setting, Signal, SignalUnit, TableStorage, WaitStat};
 use culprit_model::SignalScope;
 
@@ -35,7 +37,7 @@ fn rcsi_preserves_lock_symptoms_without_claiming_a_proven_isolation_cure() {
     let advice = found(&mssql::check(&s), "config:read-committed-snapshot").cloned().unwrap();
     assert_eq!(advice.severity, Severity::Low);
     assert!(advice.title.contains("review row versioning"), "{}", advice.title);
-    let sql = advice.fix.as_ref().unwrap().sql.as_deref().unwrap();
+    let sql = granted_fix(&s, advice.fix.as_ref().unwrap()).unwrap();
     assert!(sql.contains("WITH NO_WAIT"));
     assert!(!sql.contains("ROLLBACK"));
 
@@ -176,7 +178,7 @@ fn rcsi_absence_requires_qualified_lock_measurements_for_every_captured_read() {
 fn cost_threshold_only_where_plans_can_go_parallel() {
     let mut s = fixture("mssql-demo.json");
     let f = found(&mssql::check(&s), "config:cost-threshold-for-parallelism").cloned().unwrap();
-    assert!(f.fix.as_ref().unwrap().sql.as_deref().unwrap().contains("show advanced options"));
+    assert!(granted_fix(&s, f.fix.as_ref().unwrap()).unwrap().contains("show advanced options"));
     set(&mut s, "MAXDOP", "1");
     assert!(found(&mssql::check(&s), "config:cost-threshold-for-parallelism").is_none());
     set(&mut s, "MAXDOP", "0");
@@ -208,7 +210,7 @@ fn azure_compatibility_level_is_not_read_from_the_version() {
     assert!(found(&mssql::check(&s), "config:compatibility-level").is_none(), "150 is one step behind 160");
     set(&mut s, "compatibility_level", "130");
     let f = found(&mssql::check(&s), "config:compatibility-level").cloned().unwrap();
-    assert!(f.fix.as_ref().unwrap().sql.as_deref().unwrap().contains("COMPATIBILITY_LEVEL = 160"));
+    assert!(granted_fix(&s, f.fix.as_ref().unwrap()).unwrap().contains("COMPATIBILITY_LEVEL = 160"));
     assert!(f.summary.starts_with("Azure SQL Database supports level 160"), "{}", f.summary);
 }
 
@@ -233,10 +235,10 @@ fn query_store_read_only_says_why() {
     set(&mut s, "query_store_options.max_storage_size_mb", "4096");
     let f = found(&mssql::check(&s), "config:query-store").cloned().unwrap();
     assert!(f.summary.contains("reached its size limit"), "{}", f.summary);
-    assert!(f.fix.as_ref().unwrap().sql.as_deref().unwrap().contains("MAX_STORAGE_SIZE_MB = 8192"));
+    assert!(granted_fix(&s, f.fix.as_ref().unwrap()).unwrap().contains("MAX_STORAGE_SIZE_MB = 8192"));
     set(&mut s, "query_store_options.readonly_reason", "131072");
     let f = found(&mssql::check(&s), "config:query-store").cloned().unwrap();
-    assert!(f.fix.as_ref().unwrap().sql.as_deref().unwrap().contains("QUERY_CAPTURE_MODE = AUTO"));
+    assert!(granted_fix(&s, f.fix.as_ref().unwrap()).unwrap().contains("QUERY_CAPTURE_MODE = AUTO"));
 }
 
 #[test]
@@ -266,7 +268,7 @@ fn settings_on_managed_services_name_the_platform_control() {
     let mut pg = snapshot_with(crate::engine_ids::POSTGRES);
     set(&mut pg, "track_io_timing", "off");
     let fix = found(&postgres::check(&pg), "config:track_io_timing").cloned().unwrap().base.fix.unwrap();
-    assert!(fix.sql.unwrap().starts_with("ALTER SYSTEM SET track_io_timing"));
+    assert!(granted_fix(&pg, &fix).unwrap().starts_with("ALTER SYSTEM SET track_io_timing"));
     {
         let server = &mut pg.server;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
@@ -280,7 +282,7 @@ fn settings_on_managed_services_name_the_platform_control() {
     set(&mut my, "slow_query_log", "OFF");
     set(&mut my, "log_output", "FILE");
     let fix = found(&mysql_config(&my), "config:slow_query_log").cloned().unwrap().base.fix.unwrap();
-    assert!(fix.sql.as_deref().unwrap().contains("slow_query_log = 'ON'"), "{:?}", fix.sql);
+    assert!(granted_fix(&my, &fix).unwrap().contains("slow_query_log = 'ON'"), "{:?}", fix.sql);
     {
         let server = &mut my.server;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
@@ -383,22 +385,14 @@ fn maxdop_zero_matters_only_on_a_bigger_server() {
     });
     let f = found(&mssql::check(&s), "config:maxdop").cloned().unwrap();
     assert!(f.title.contains("all 24 processors"), "{}", f.title);
-    assert!(f.base.fix.unwrap().sql.unwrap().contains("MAXDOP = 8"));
+    assert!(granted_fix(&s, f.fix.as_ref().unwrap()).unwrap().contains("MAXDOP = 8"));
     s.pressure = Some(Pressure {
         base: culprit_model::resources::Pressure { cpus: Some(12.0), numa_nodes: Some(2.0), ..Default::default() },
         ..Default::default()
     });
-    assert!(
-        found(&mssql::check(&s), "config:maxdop")
-            .cloned()
-            .unwrap()
-            .base
-            .fix
-            .unwrap()
-            .sql
-            .unwrap()
-            .contains("MAXDOP = 6")
-    );
+    let findings = mssql::check(&s);
+    let fix = found(&findings, "config:maxdop").unwrap().fix.as_ref().unwrap();
+    assert!(granted_fix(&s, fix).unwrap().contains("MAXDOP = 6"));
 }
 
 // C16: only big tables that churn and follow the server's factor; the title says the factor in use.
@@ -432,19 +426,10 @@ fn postgres_settings_are_worded_where_they_run() {
     set(&mut s, "pg_stat_statements.max", "50000");
     record_settings_acquisition(&mut s, true);
     let out = postgres::check(&s);
-    assert!(
-        found(&out, "config:autovacuum")
-            .unwrap()
-            .fix
-            .as_ref()
-            .unwrap()
-            .sql
-            .as_deref()
-            .unwrap()
-            .starts_with("ALTER SYSTEM SET autovacuum")
-    );
+    let fix = found(&out, "config:autovacuum").unwrap().fix.as_ref().unwrap();
+    assert!(granted_fix(&s, fix).unwrap().starts_with("ALTER SYSTEM SET autovacuum"));
     let max = found(&out, "config:pg_stat_statements.max").unwrap().fix.clone().unwrap();
-    assert!(max.sql.unwrap().contains("pg_stat_statements.max = 100000"));
+    assert!(granted_fix(&s, &max).unwrap().contains("pg_stat_statements.max = 100000"));
     {
         let server = &mut s.server;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
@@ -462,7 +447,7 @@ fn mysql_restart_settings_on_a_managed_server() {
     set(&mut s, "performance_schema", "OFF");
     set(&mut s, "slow_query_log", "OFF");
     let fix = found(&mysql_config(&s), "config:performance_schema").unwrap().fix.clone().unwrap();
-    assert!(fix.sql.as_deref().unwrap().contains("[mysqld]\nperformance_schema = ON"));
+    assert!(granted_fix(&s, &fix).unwrap().contains("[mysqld]\nperformance_schema = ON"));
     {
         let server = &mut s.server;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
@@ -502,7 +487,7 @@ fn sqlite_foreign_keys_off_when_declared_and_recorded() {
     let out = check(&s);
     let f = found(&out, "config:sqlite-foreign-keys").expect("foreign_keys off");
     assert!(f.title.contains("PRAGMA foreign_keys is OFF"), "{}", f.title);
-    assert!(f.fix.as_ref().unwrap().sql.as_deref().unwrap().contains("PRAGMA foreign_keys = ON;"));
+    assert!(granted_fix(&s, f.fix.as_ref().unwrap()).unwrap().contains("PRAGMA foreign_keys = ON;"));
     set(&mut s, "foreign_keys", "1");
     assert!(found(&check(&s), "config:sqlite-foreign-keys").is_none());
 }
@@ -522,7 +507,7 @@ fn postgres_wal_buffers_full_and_mysql_buffer_pool_wait_free() {
     let out = postgres::check(&pg);
     let f = found(&out, "config:wal_buffers").expect("wal_buffers finding");
     assert!(f.title.contains("WAL buffers filled 30K times"), "{}", f.title);
-    assert!(f.fix.as_ref().unwrap().sql.as_deref().unwrap().contains("wal_buffers = '64MB'"));
+    assert!(granted_fix(&pg, f.fix.as_ref().unwrap()).unwrap().contains("wal_buffers = '64MB'"));
     set(&mut pg, "wal_buffers", "64MB");
     assert!(found(&postgres::check(&pg), "config:wal_buffers").is_none());
 

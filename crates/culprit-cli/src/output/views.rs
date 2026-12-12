@@ -8,17 +8,17 @@ use super::{BLUE, BOLD, DIM, Format, GREEN, Out, RED, YELLOW, bar, kb, plan_kind
 use std::fmt::Write as _;
 
 fn plan_json(
-    plan: &culprit_core::Plan,
     view: culprit_core::engines::PlanView<'_>,
     found: &culprit_core::PlanInsights,
-) -> Value {
-    let mut value = json!(plan);
+) -> culprit_core::Result<Value> {
+    let presentation = SqlDisclosure::redacted(view.policy()).advice_presentation();
+    let mut value = culprit_model::present_json_value(view.wire(), presentation)?;
     value["raw"] = Value::Null;
-    value["insights"] = json!(found);
+    value["insights"] = culprit_model::present_json_value(found, presentation)?;
     if let Some(summary) = culprit_core::actual::actual_summary_in(view) {
         value["actual"] = json!(summary);
     }
-    value
+    Ok(value)
 }
 
 pub(super) fn query_progress_json(progress: &culprit_core::QueryProgress, again: bool) -> culprit_core::Result<Value> {
@@ -38,39 +38,32 @@ pub(super) fn index_advice_json(a: &culprit_core::IndexAdvice) -> culprit_core::
 impl Out {
     pub fn plan_in(&self, view: culprit_core::engines::PlanView<'_>) -> culprit_core::Result<()> {
         let found = culprit_core::analysis::plan_presentation::insight_set_in(view)?;
-        self.render_plan(view, found.insights(), |insight| found.stated_share(insight));
-        Ok(())
+        self.render_plan(view, found.insights(), |insight| found.stated_share(insight))
     }
 
-    pub fn prepared_plan(&self, plan: &culprit_workspace::PreparedPlan) {
-        self.render_plan(plan.view(), plan.insights(), |insight| plan.stated_share(insight));
+    pub fn prepared_plan(&self, plan: &culprit_workspace::PreparedPlan) -> culprit_core::Result<()> {
+        self.render_plan(plan.view(), plan.insights(), |insight| plan.stated_share(insight))
     }
 
     fn render_plan(
         &self,
         view: culprit_core::engines::PlanView<'_>,
-        found: &culprit_core::PlanInsights,
+        source: &culprit_core::PlanInsights,
         stated_share: impl Fn(&culprit_core::PlanInsight) -> Option<f64>,
-    ) {
+    ) -> culprit_core::Result<()> {
         let policy = SqlDisclosure::redacted(view.policy());
-        let published = match publish_plan(view.wire(), policy) {
-            Ok(plan) => plan,
-            Err(error) => return self.error(&error),
-        };
-        let view = match culprit_core::engines::PlanView::open(&published, view.policy()) {
-            Ok(view) => view,
-            Err(error) => return self.error(&error),
-        };
-        let mut published_insights = found.clone();
-        if let Err(error) = project_insights(&mut published_insights, policy) {
-            return self.error(&error);
+        let published = publish_plan(view.wire(), policy)?;
+        let view = culprit_core::engines::PlanView::open(&published, view.policy())?;
+        let mut found = source.clone();
+        project_insights(&mut found, policy)?;
+        if self.format == Format::Json {
+            self.json(&plan_json(view, &found)?);
+            return Ok(());
         }
-        let found = &published_insights;
+        // Shares are tied to the original prepared items by identity.
+        let insights = self.plan_insights_text(&found, policy, |index| stated_share(&source.items[index]))?;
         let input = PlanInput::from_view(view);
         let plan = view.wire();
-        if self.format == Format::Json {
-            return self.json(&plan_json(&published, view, found));
-        }
         let summary = culprit_core::actual::actual_summary_in(view);
         let own = culprit_core::self_times(plan);
         match (&summary, &own) {
@@ -162,15 +155,17 @@ impl Out {
         {
             println!("{}", self.paint(DIM, &format!("   —  {note}")));
         }
-        print!("{}", self.plan_insights_text(found, stated_share));
+        print!("{insights}");
+        Ok(())
     }
 
     /// Insights under the tree: what's wrong, how to fix it, how to check, most important first.
     fn plan_insights_text(
         &self,
         found: &culprit_core::PlanInsights,
-        stated_share: impl Fn(&culprit_core::PlanInsight) -> Option<f64>,
-    ) -> String {
+        policy: SqlDisclosure,
+        stated_share: impl Fn(usize) -> Option<f64>,
+    ) -> culprit_core::Result<String> {
         let mut text = String::from("\n");
         if found.items.is_empty() {
             let _ = writeln!(text, "{}", self.paint(BOLD, &t!("cli.plan.no_problems")));
@@ -178,7 +173,7 @@ impl Out {
             let _ =
                 writeln!(text, "{}", self.paint(BOLD, &t!("cli.plan.insights", count = found.items.len().to_string())));
         }
-        for i in &found.items {
+        for (index, i) in found.items.iter().enumerate() {
             let badge = match i.severity {
                 Severity::High => self.paint(RED, &format!("{:<6}", t!("cli.severity.high"))),
                 Severity::Medium => self.paint(YELLOW, &format!("{:<6}", t!("cli.severity.medium"))),
@@ -187,7 +182,7 @@ impl Out {
             let operator = t!("cli.plan.operator", id = i.nodes.first().copied().unwrap_or(0).to_string());
             // A share of the work only where the plan states one (`insights::stated_share`): not a rule's own weight,
             // nor on a plan without costs, a cheap plan or a step whose cost rests on a guess.
-            let share = match stated_share(i) {
+            let share = match stated_share(index) {
                 Some(share) => format!("{} · ", t!("cli.plan.share_of_work", share = format::percent(share))),
                 None => String::new(),
             };
@@ -200,7 +195,7 @@ impl Out {
             let _ = writeln!(text, "        {}", i.detail);
             let _ = writeln!(text, "        {} {}", self.paint(BOLD, &t!("cli.fix")), i.fix);
             if let Some(sql) = &i.fix_sql {
-                for line in sql.lines() {
+                for line in policy.present_advice(sql)?.lines() {
                     let _ = writeln!(text, "            {}", self.paint(DIM, line));
                 }
             }
@@ -209,15 +204,19 @@ impl Out {
         if let Some(note) = &found.note {
             let _ = writeln!(text, "\n{}", self.paint(DIM, note));
         }
-        text
+        Ok(text)
     }
 
     #[cfg(test)]
-    pub(crate) fn prepared_insight_output(&self, plan: &culprit_workspace::PreparedPlan) -> (Value, String) {
-        (
-            plan_json(plan.view().wire(), plan.view(), plan.insights()),
-            self.plan_insights_text(plan.insights(), |i| plan.stated_share(i)),
-        )
+    pub(crate) fn prepared_insight_output(
+        &self,
+        plan: &culprit_workspace::PreparedPlan,
+    ) -> culprit_core::Result<(Value, String)> {
+        let policy = SqlDisclosure::redacted(plan.view().policy());
+        Ok((
+            plan_json(plan.view(), plan.insights())?,
+            self.plan_insights_text(plan.insights(), policy, |index| plan.stated_share(&plan.insights().items[index]))?,
+        ))
     }
 
     fn plan_node(
