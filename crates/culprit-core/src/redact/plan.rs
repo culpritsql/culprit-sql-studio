@@ -41,6 +41,12 @@ pub(crate) fn redact_native_for_profile(raw: &str, profile: &crate::Profile) -> 
 }
 
 fn redact_native_for(raw: &str, plan: &culprit_model::PlanProfile, grammar: &GrammarProfile) -> String {
+    let trimmed = raw.trim_start_matches('\u{feff}').trim_start();
+    // The XML handler only runs when the document starts with `<`. Text placed in front of a
+    // showplan element would otherwise become a text-plan ellipsis and skip the XML refusal.
+    if plan.redact_xml_plan && !trimmed.starts_with('<') && trimmed.contains("<ShowPlanXML") {
+        return culprit_mssql_portable::plan::showplan::redact_showplan(raw, grammar);
+    }
     culprit_plans::redact::redact_native_for_profile(raw, plan, grammar, |raw, grammar| {
         if plan.redact_xml_plan {
             culprit_mssql_portable::plan::showplan::redact_showplan(raw, grammar)

@@ -488,6 +488,12 @@ pub fn try_redact_showplan(xml: &str, grammar: &GrammarProfile) -> Result<String
     if !scanner.saw_markup {
         return Err(ShowplanRedactionError::NoMarkup);
     }
+    // A comment or declaration with no element is not a showplan. The failure
+    // marker is itself a comment; accepting it would replace that marker on a
+    // second pass and the refusal would not be idempotent.
+    if scanner.root_count == 0 {
+        return Err(ShowplanRedactionError::MalformedXml);
+    }
     replacements.sort_by_key(|(range, _)| range.start);
     let mut out = String::with_capacity(xml.len().min(MAX_PLAN_BYTES) + FIXED_XML_DECL.len());
     if decl_end.is_some() {
