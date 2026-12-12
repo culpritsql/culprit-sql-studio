@@ -208,8 +208,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn old_outbox_format_in_abandoned_wal_preserves_the_main_and_log_on_both_paths() {
+    #[tokio::test]
+    async fn old_outbox_format_in_abandoned_wal_preserves_the_main_and_log_on_both_paths() {
         use crate::collector::journal_open::tests::{assert_wal_preserved, leave_abandoned_wal, sidecars};
         for inspect in [true, false] {
             let root = tempfile::tempdir().unwrap();
@@ -219,7 +219,7 @@ mod tests {
                     .unwrap(),
             );
             let database = path.join("journal.sqlite3");
-            leave_abandoned_wal(&database, 37);
+            leave_abandoned_wal(&database, 37).await;
             let before = sidecars(&database);
             let error = if inspect {
                 Files::inspect(&path, 1, None).err().unwrap()

@@ -181,7 +181,6 @@ fn crash_child() {
     std::process::exit(73);
 }
 #[tokio::test]
-#[allow(clippy::disallowed_types, reason = "test fixture spawns a child process")]
 async fn process_death_across_delivery_boundaries_preserves_ids_and_cold_recovery() {
     for point in
         ["after-stage", "after-commit", "before-dispatch", "after-dispatch", "before-publication", "after-publication"]
@@ -198,24 +197,16 @@ async fn process_death_across_delivery_boundaries_preserves_ids_and_cold_recover
         let mut reached = false;
         let mut retired = false;
         for iteration in 0..20 {
-            let mut child = std::process::Command::new(std::env::current_exe().unwrap());
-            child
-                .args(["--exact", "delivery::fault_tests::crash_child", "--nocapture"])
-                .env("CULPRIT_DELIVERY_CRASH_ROOT", root.path())
-                .env("CULPRIT_DELIVERY_RANGE", &id)
-                .env("CULPRIT_DELIVERY_NOW_MS", (1_000_000 + iteration * 1000).to_string());
-            if !reached {
-                child.env("CULPRIT_DELIVERY_CRASH_POINT", point);
-            } else {
-                child.env_remove("CULPRIT_DELIVERY_CRASH_POINT");
-            }
-            let output = child.output().unwrap();
-            assert_eq!(
-                output.status.code(),
-                Some(73),
-                "child did not reach its durable boundary: {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
+            crate::collector::run_crash_case(module_path!(), "crash_child", |child| {
+                child
+                    .env("CULPRIT_DELIVERY_CRASH_ROOT", root.path())
+                    .env("CULPRIT_DELIVERY_RANGE", &id)
+                    .env("CULPRIT_DELIVERY_NOW_MS", (1_000_000 + iteration * 1000).to_string());
+                if !reached {
+                    child.env("CULPRIT_DELIVERY_CRASH_POINT", point);
+                }
+            })
+            .await;
             if root.path().join("crash-reached").exists() && !reached {
                 reached = true;
                 if point == "after-commit" {
@@ -496,7 +487,6 @@ fn quarantine_crash_child() {
 }
 
 #[tokio::test]
-#[allow(clippy::disallowed_types, reason = "test fixture spawns a child process")]
 async fn a_crash_after_quarantine_preserves_status_and_current_health_without_a_live_failure() {
     let root = tempfile::TempDir::new().unwrap();
     let path = root.path().join("delivery");
@@ -506,13 +496,10 @@ async fn a_crash_after_quarantine_preserves_status_and_current_health_without_a_
         let journal = DeliveryJournal::create(&path, contract()).unwrap();
         journal.register(&prepared).await.unwrap();
     }
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "delivery::fault_tests::quarantine_crash_child", "--nocapture"])
-        .env("CULPRIT_QUARANTINE_CRASH_ROOT", root.path())
-        .env("CULPRIT_QUARANTINE_RANGE", &id)
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(73), "{}", String::from_utf8_lossy(&output.stderr));
+    crate::collector::run_crash_case(module_path!(), "quarantine_crash_child", |child| {
+        child.env("CULPRIT_QUARANTINE_CRASH_ROOT", root.path()).env("CULPRIT_QUARANTINE_RANGE", &id);
+    })
+    .await;
 
     let journal = DeliveryJournal::open(&path, contract()).unwrap();
     let entry = journal.status(&id).await.unwrap();
