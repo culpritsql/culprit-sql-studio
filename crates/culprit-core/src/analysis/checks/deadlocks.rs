@@ -59,7 +59,7 @@ mod tests {
     use crate::{Deadlock, DeadlockProcess, DeadlockReport, DeadlockResource, LockHolder, TileKey, TileStatus};
     use culprit_model::{MeasurementScope, Severity};
 
-    fn deadlock(at: &str) -> Deadlock {
+    fn deadlock_for(engine_id: &culprit_model::EngineId, at: &str) -> Deadlock {
         let process = |id: &str, victim| DeadlockProcess {
             id: id.into(),
             session: Some(id.into()),
@@ -87,9 +87,8 @@ mod tests {
             ],
         );
         {
-            let engine_id = crate::engine_ids::MSSQL;
-            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-            let owner = roster.require(&engine_id).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(engine_id)).unwrap();
+            let owner = roster.require(engine_id).unwrap();
             crate::deadlock::classify_in(owner.spec(), &mut d)
         };
         d
@@ -101,7 +100,9 @@ mod tests {
             serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
         snapshot.deadlocks = Some(DeadlockReport {
             scope: Some(MeasurementScope::Database),
-            deadlocks: (0..6).map(|i| deadlock(&format!("2026-10-11T1{i}:00:00Z"))).collect(),
+            deadlocks: (0..6)
+                .map(|i| deadlock_for(&snapshot.server.engine, &format!("2026-10-11T1{i}:00:00Z")))
+                .collect(),
             source: "system_health event files".into(),
             since_hours: 24.0,
             ..Default::default()
@@ -132,7 +133,7 @@ mod tests {
                 serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
             snapshot.deadlocks = Some(DeadlockReport {
                 scope: Some(MeasurementScope::Database),
-                deadlocks: vec![deadlock("2026-10-11T10:00:00Z")],
+                deadlocks: vec![deadlock_for(&snapshot.server.engine, "2026-10-11T10:00:00Z")],
                 source: "system_health event files".into(),
                 since_hours: 24.0,
                 ..Default::default()
@@ -149,7 +150,7 @@ mod tests {
             for scope in [None, Some(MeasurementScope::Server), Some(MeasurementScope::Unknown)] {
                 for database_label in [None, Some("culprit_demo"), Some("billing")] {
                     let mut snapshot = crate::analysis::waits::snapshot_with(engine.clone());
-                    let mut graph = deadlock(&snapshot.taken_at);
+                    let mut graph = deadlock_for(&snapshot.server.engine, &snapshot.taken_at);
                     for process in &mut graph.processes {
                         process.database = database_label.map(str::to_owned);
                     }
@@ -228,7 +229,7 @@ mod tests {
         for database_label in [None, Some("billing")] {
             let mut snapshot: Snapshot =
                 serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
-            let mut graph = deadlock("2026-10-11T11:00:00Z");
+            let mut graph = deadlock_for(&snapshot.server.engine, "2026-10-11T11:00:00Z");
             for process in &mut graph.processes {
                 process.database = database_label.map(str::to_owned);
             }
@@ -389,7 +390,7 @@ mod tests {
     fn an_undated_deadlock_claims_no_window() {
         let mut snapshot: Snapshot =
             serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
-        let mut undated = deadlock("2026-10-11T11:00:00Z");
+        let mut undated = deadlock_for(&snapshot.server.engine, "2026-10-11T11:00:00Z");
         undated.at = None;
         snapshot.deadlocks = Some(DeadlockReport {
             scope: Some(MeasurementScope::Database),
@@ -417,7 +418,7 @@ mod tests {
             (include_str!("../../../../../fixtures/yugabyte-demo.json"), false),
         ] {
             let mut snapshot: Snapshot = serde_json::from_str(fixture).unwrap();
-            let mut graph = deadlock(&snapshot.taken_at);
+            let mut graph = deadlock_for(&snapshot.server.engine, &snapshot.taken_at);
             for process in &mut graph.processes {
                 process.database = Some(snapshot.server.database.clone());
             }

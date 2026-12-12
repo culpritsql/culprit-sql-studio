@@ -138,7 +138,6 @@ export function tableDdl(report: Report, table: Pick<TableStat, "schema" | "name
     (d) => d.schema.toLowerCase() === table.schema.toLowerCase() && d.table.toLowerCase() === table.name.toLowerCase(),
   );
   if (!entry) return table.definition ? `${table.definition.trimEnd().replace(/;$/, "")};` : "";
-  if (!entry.items?.length) return entry.text;
   return entry.items
     .map((item) => (item.sql != null ? item.sql : item.note ? sqlNote(renderMessage(item.note)) : ""))
     .filter((block) => block.length > 0)

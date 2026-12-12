@@ -1,5 +1,6 @@
 //! Shared portable policy for PostgreSQL and YugabyteDB.
 
+pub mod advice_fragments;
 #[cfg(feature = "native-profile")]
 mod brief_rules;
 pub mod plan;

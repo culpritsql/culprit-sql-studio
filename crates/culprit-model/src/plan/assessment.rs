@@ -15,7 +15,7 @@ pub enum PlanRuleWeight {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PlanRemedy {
     Investigate,
-    CandidateSql(String),
+    CandidateSql(crate::AdviceSql),
     TableMissing { table: String },
     ScanContextOnly,
 }

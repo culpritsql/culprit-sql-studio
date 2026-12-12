@@ -291,9 +291,13 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::plan::PlanPageServerIoView::export(&config)?;
     crate::plan::PlanMeasurementRef::export(&config)?;
     crate::plan::PlanCurrentTypeSchemaView::export(&config)?;
+    crate::i18n::Message::export(&config)?;
+    crate::i18n::MessageValue::export(&config)?;
     crate::plan::Deadlock::export(&config)?;
     crate::plan::DeadlockFix::export(&config)?;
     crate::plan::DeadlockFixKind::export(&config)?;
+    crate::plan::DeadlockFixMessages::export(&config)?;
+    crate::plan::DeadlockMessages::export(&config)?;
     crate::plan::DeadlockPattern::export(&config)?;
     crate::plan::DeadlockProcess::export(&config)?;
     crate::plan::DeadlockReport::export(&config)?;

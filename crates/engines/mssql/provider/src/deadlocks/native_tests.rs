@@ -114,7 +114,7 @@ async fn native_deadlock_graphs_keep_positions_and_share_the_interactive_parser(
                 resources: graph.resources.clone(),
                 pattern: graph.pattern,
             };
-            exported.redact_for_grammar(culprit_mssql_portable::PROFILE.grammar());
+            exported.redact_in(&culprit_mssql_portable::PROFILE);
             assert!(exported.is_valid());
             assert!(exported.processes.iter().all(|process| process.login.is_none() && process.host.is_none()));
             assert_eq!(interactive.scope, Some(MeasurementScope::Server));

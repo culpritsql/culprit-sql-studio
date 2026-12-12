@@ -25,6 +25,10 @@ impl Dialect for Mssql {
         Ok(format!("[{}]", ident.replace(']', "]]")))
     }
 
+    fn quote_event_session(&self, ident: &str) -> culprit_model::Result<String> {
+        quote_event_session_identifier(ident)
+    }
+
     fn plan_column_reference_alias_suffix(&self) -> bool {
         true
     }
@@ -63,6 +67,89 @@ impl Dialect for Mssql {
 
     fn end_session(&self, session: &str) -> Option<String> {
         Some(format!("KILL {session};"))
+    }
+
+    fn create_index_advice(&self, index: &culprit_model::NewIndexSpec<'_>) -> Option<culprit_model::AdviceSql> {
+        use crate::advice_fragments as frag;
+        use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
+        let mut b = AdviceSql::builder();
+        b.fragment(frag::CREATE_KW);
+        if index.unique {
+            b.fragment(frag::UNIQUE_KW);
+        }
+        b.fragment(frag::NONCLUSTERED_INDEX)
+            .schema_object(index.name, Engine)
+            .fragment(frag::ON_NEWLINE)
+            .relation(
+                index.target,
+                &frag::ADVICE_SYNTAX,
+                &GRAMMAR,
+                crate::profile::PROFILE.plan.plan_ident_keep_parts,
+                Engine,
+            )
+            .fragment(frag::SPACE_OPEN_PAREN)
+            .index_keys(index.keys, false, &frag::ADVICE_SYNTAX, Engine)
+            .fragment(frag::CLOSE_PAREN)
+            .index_include(index.keys, index.include, &frag::ADVICE_SYNTAX, Engine);
+        if let Some(filter) = index.filter {
+            b.fragment(frag::WHERE_NEWLINE).expression(filter);
+        }
+        match index.online {
+            Online::Yes => b.fragment(frag::WITH_ONLINE_ON),
+            Online::No => b.fragment(frag::SEMICOLON),
+            Online::Unknown => b.fragment(frag::ONLINE_UNKNOWN_NOTE),
+        };
+        Some(b.build())
+    }
+
+    fn drop_index_advice(&self, schema: &str, table: &str, index: &str) -> Option<culprit_model::AdviceSql> {
+        use crate::advice_fragments as frag;
+        use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
+        let mut b = AdviceSql::builder();
+        b.fragment(frag::DROP_INDEX)
+            .schema_object(index, Engine)
+            .fragment(frag::ON_INLINE)
+            .qualified_relation(
+                &[schema, table],
+                &frag::ADVICE_SYNTAX,
+                &GRAMMAR,
+                crate::profile::PROFILE.plan.plan_ident_keep_parts,
+                Engine,
+            )
+            .fragment(frag::SEMICOLON);
+        Some(b.build())
+    }
+
+    fn refresh_statistics_advice(&self, target: culprit_model::AdviceRelation<'_>) -> Option<culprit_model::AdviceSql> {
+        use crate::advice_fragments as frag;
+        use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
+        let mut b = AdviceSql::builder();
+        b.fragment(frag::UPDATE_STATISTICS)
+            .relation(
+                target,
+                &frag::ADVICE_SYNTAX,
+                &GRAMMAR,
+                crate::profile::PROFILE.plan.plan_ident_keep_parts,
+                Engine,
+            )
+            .fragment(frag::SEMICOLON);
+        Some(b.build())
+    }
+
+    fn end_session_advice(&self, session: &str) -> Option<culprit_model::AdviceSql> {
+        use crate::advice_fragments as frag;
+        use culprit_model::{AdviceIdentifierQuote::UnquotedDigits, AdviceSql, SensitiveKind};
+        let mut b = AdviceSql::builder();
+        b.fragment(frag::KILL).sensitive(SensitiveKind::SessionId, session, UnquotedDigits).fragment(frag::SEMICOLON);
+        Some(b.build())
+    }
+
+    fn advice_fragments(&self) -> culprit_model::AdviceFragmentSet {
+        crate::advice_fragments::ADVICE_FRAGMENTS
+    }
+
+    fn advice_syntax(&self) -> Option<&'static culprit_model::AdviceSyntax> {
+        Some(&crate::advice_fragments::ADVICE_SYNTAX)
     }
 }
 

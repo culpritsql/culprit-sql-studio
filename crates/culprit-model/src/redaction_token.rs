@@ -143,6 +143,50 @@ impl SensitiveKind {
             Self::MutationId => "mutation-id",
         }
     }
+
+    /// Fixed placeholder rendered in SQL and plan redaction at the redacted disclosure level.
+    /// Keeps existing spellings (`[database]`, `[server]`); every other kind uses `[<domain_tag>]`.
+    pub const fn sql_placeholder(self) -> &'static str {
+        match self {
+            Self::DatabaseName => "[database]",
+            Self::HostEndpoint | Self::SocketEndpoint => "[server]",
+            Self::FilePath => "[file-path]",
+            Self::Incarnation => "[incarnation]",
+            Self::ConnectionName => "[connection-name]",
+            Self::NativeIdentity => "[native-identity]",
+            Self::NativeQualifierKey => "[native-qualifier-key]",
+            Self::NativeQualifierValue => "[native-qualifier-value]",
+            Self::Epoch => "[epoch]",
+            Self::Node => "[node]",
+            Self::ScanId => "[scan-id]",
+            Self::ObservationId => "[observation-id]",
+            Self::SourceName => "[source-name]",
+            Self::FilterFingerprint => "[filter-fingerprint]",
+            Self::QueryId => "[query-id]",
+            Self::Replica => "[replica]",
+            Self::AvailabilityGroup => "[availability-group]",
+            Self::EndpointUrl => "[endpoint-url]",
+            Self::LoginName => "[login-name]",
+            Self::SessionId => "[session-id]",
+            Self::SessionGeneration => "[session-generation]",
+            Self::ReplicationSlot => "[replication-slot]",
+            Self::WaitType => "[wait-type]",
+            Self::MetricName => "[metric-name]",
+            Self::CounterKey => "[counter-key]",
+            Self::CounterObject => "[counter-object]",
+            Self::CounterName => "[counter-name]",
+            Self::CounterInstance => "[counter-instance]",
+            Self::CounterType => "[counter-type]",
+            Self::ResetGeneration => "[reset-generation]",
+            Self::PropertyKey => "[property-key]",
+            Self::PropertyValue => "[property-value]",
+            Self::NativeState => "[native-state]",
+            Self::DiskName => "[disk-name]",
+            Self::PartName => "[part-name]",
+            Self::PartitionId => "[partition-id]",
+            Self::MutationId => "[mutation-id]",
+        }
+    }
 }
 
 /// A canonical token spelling. Parsing a token establishes its shape only.
@@ -510,5 +554,23 @@ mod tests {
         assert!(!constant_time_eq(b"", b"\0"));
         assert!(!constant_time_eq(b"abc", b"abc\0"));
         assert!(!constant_time_eq(b"abc\0", b"abc"));
+    }
+
+    #[test]
+    fn sensitive_kind_sql_placeholders_keep_existing_spellings_and_never_use_generic_redacted() {
+        assert_eq!(SensitiveKind::DatabaseName.sql_placeholder(), "[database]");
+        assert_eq!(SensitiveKind::HostEndpoint.sql_placeholder(), "[server]");
+        assert_eq!(SensitiveKind::SocketEndpoint.sql_placeholder(), "[server]");
+        for &kind in SensitiveKind::ALL {
+            let placeholder = kind.sql_placeholder();
+            assert!(placeholder.starts_with('[') && placeholder.ends_with(']'), "{kind:?} => {placeholder}");
+            assert_ne!(placeholder, REDACTED_PLACEHOLDER, "{kind:?}");
+            if !matches!(
+                kind,
+                SensitiveKind::DatabaseName | SensitiveKind::HostEndpoint | SensitiveKind::SocketEndpoint
+            ) {
+                assert_eq!(placeholder, format!("[{}]", kind.domain_tag()), "{kind:?}");
+            }
+        }
     }
 }

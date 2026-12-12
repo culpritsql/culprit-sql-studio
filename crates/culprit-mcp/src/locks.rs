@@ -327,7 +327,7 @@ pub fn deadlocks(
             "fixes": d.fixes.iter().map(|fix| json!({
                 "title": policy.opaque(&fix.title),
                 "detail": policy.opaque(&fix.detail),
-                "sql": fix.sql.as_deref().map(|sql| policy.sql(sql)),
+                "sql": fix.sql.as_ref().and_then(|sql| policy.present_advice(sql).ok()),
                 "finding": fix.finding.as_deref().map(|id| mask_finding_id_str(id, policy, masker, known_findings)),
                 "kind": fix.kind,
             })).collect::<Vec<_>>(),
@@ -344,7 +344,7 @@ mod tests {
     }
 
     fn test_policy() -> SqlDisclosure {
-        SqlDisclosure::redacted(test_engine().grammar())
+        SqlDisclosure::redacted(test_engine())
     }
 
     fn granted_policy() -> SqlDisclosure {

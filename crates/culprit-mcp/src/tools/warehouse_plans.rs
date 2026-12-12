@@ -119,7 +119,7 @@ impl CulpritMcp {
         }
         let (plan, collected_until, limitations) = extract_verified_plan(&report, &reference)?;
         let view = self.ws.plan_view(&plan)?;
-        let policy = culprit_model::disclosure::SqlDisclosure::redacted(view.policy().grammar());
+        let policy = culprit_model::disclosure::SqlDisclosure::redacted(view.policy());
         let mut insights_view = crate::view::plan_insights_in(view, policy)?;
         insights_view["collected_until"] = Value::String(collected_until);
         insights_view["qualifications"] = json!(report.qualifications);
@@ -228,7 +228,7 @@ impl CulpritMcp {
             "changes_total": diff.changes.len(),
             "changes": changes,
             "plan_b_insights": crate::view::plan_insights_in(
-                after, culprit_model::disclosure::SqlDisclosure::redacted(after.policy().grammar()),
+                after, culprit_model::disclosure::SqlDisclosure::redacted(after.policy()),
             )?["insights"],
             "qualifications": rep_b.qualifications,
         });

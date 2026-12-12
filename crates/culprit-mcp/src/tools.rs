@@ -829,7 +829,7 @@ impl CulpritMcp {
                 let result = source.dashboard(window, a.live.unwrap_or(true)).await;
                 let mut dashboard = self.authorized_result(&source, &a.connection, result)?;
                 let engine = self.roster().require(&dashboard.engine)?;
-                let policy = self.publication_sql(&source, &a.connection)?.for_owner(&engine.id(), engine.grammar());
+                let policy = self.publication_sql(&source, &a.connection)?.for_owner(engine);
                 let masker = source.identity_masker();
                 let findings = if policy.allows_original() {
                     None
@@ -1305,7 +1305,7 @@ impl CulpritMcp {
                 let report = culprit_workspace::resolve_report(&report, self.roster())?;
                 let engine = report.snapshot().engine();
                 let policy = if redact {
-                    culprit_model::disclosure::SqlDisclosure::redacted(engine.grammar())
+                    culprit_model::disclosure::SqlDisclosure::redacted(engine)
                 } else {
                     crate::disclosure::for_current_grant(engine, &current)
                 };

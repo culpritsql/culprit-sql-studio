@@ -10,12 +10,12 @@ use crate::{ExportDiffBody, ExportFormat, ExportOptions, ExportPlanBody, decode_
 pub(crate) fn plan(plan: &Plan, roster: &Roster) -> Result<Plan> {
     let scope = plan_scope(roster);
     let admitted = scope.open(plan)?;
-    publish_plan(plan, SqlDisclosure::redacted(admitted.policy().grammar()))
+    publish_plan(plan, SqlDisclosure::redacted(admitted.policy()))
 }
 
 pub(crate) fn diff(diff: PlanDiff, a: &Plan, roster: &Roster) -> Result<PlanDiff> {
     let scope = plan_scope(roster);
-    let policy = SqlDisclosure::redacted(scope.open(a)?.policy().grammar());
+    let policy = SqlDisclosure::redacted(scope.open(a)?.policy());
     Ok(diff_for_publication(diff, policy))
 }
 
@@ -53,7 +53,7 @@ pub(crate) fn export_plan(request: ExportPlanBody, roster: &Roster) -> Result<cr
     if request.format == ExportFormat::Native {
         return Err(Error::invalid(t!("engine.share.no_native")).with_hint(t!("engine.share.no_native_hint")));
     }
-    let policy = SqlDisclosure::redacted(admitted.policy().grammar());
+    let policy = SqlDisclosure::redacted(admitted.policy());
     let published = publish_plan(&plan, policy)?;
     export_plan_in(
         &published,
@@ -75,8 +75,8 @@ pub(crate) fn export_diff(request: ExportDiffBody, roster: &Roster) -> Result<cr
     if request.format == ExportFormat::Native {
         return Err(Error::invalid(t!("engine.share.no_native")).with_hint(t!("engine.share.no_native_hint")));
     }
-    let a_policy = SqlDisclosure::redacted(a.policy().grammar());
-    let b_policy = SqlDisclosure::redacted(b.policy().grammar());
+    let a_policy = SqlDisclosure::redacted(a.policy());
+    let b_policy = SqlDisclosure::redacted(b.policy());
     let before = a_policy.opaque(&request.name_a);
     let after = b_policy.opaque(&request.name_b);
     let diff = compare_in((&before_plan, before), (&after_plan, after), CompareCatalogs::default(), scope)?;

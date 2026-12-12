@@ -3,24 +3,28 @@
 //! `classify_in` names the pattern and writes the plain-language story.
 
 pub use crate::plan::deadlock::{
-    Deadlock, DeadlockFix, DeadlockFixKind, DeadlockPattern, DeadlockPolicy, DeadlockProcess, DeadlockReport,
-    DeadlockResource, LockHolder, classify_for, redact_processes_for_grammar,
+    Deadlock, DeadlockFix, DeadlockFixKind, DeadlockFixMessages, DeadlockMessages, DeadlockPattern, DeadlockPolicy,
+    DeadlockProcess, DeadlockReport, DeadlockResource, LockHolder, classify_for, redact_for,
+    redact_processes_and_resources_in,
 };
 
+fn policy_for(profile: &crate::Profile) -> DeadlockPolicy {
+    let syntax = profile.dialect().advice_syntax();
+    DeadlockPolicy {
+        owner: Some(profile.id.clone()),
+        key_lookup_uses_rcsi: profile.deadlock_key_lookup_uses_rcsi(),
+        write_lock_hint_sql: syntax.and_then(|s| s.deadlock_write_lock_hint),
+        rcsi_sql: syntax.and_then(|s| s.deadlock_rcsi),
+        retry_detail: profile.deadlock_retry_detail_message(),
+    }
+}
+
 pub fn redact_in(deadlock: &mut Deadlock, profile: &crate::Profile) {
-    redact_processes_for_grammar(&mut deadlock.processes, profile.grammar());
-    classify_in(profile, deadlock);
+    redact_for(profile, deadlock);
 }
 
 pub fn classify_in(profile: &crate::Profile, deadlock: &mut Deadlock) {
-    classify_for(
-        DeadlockPolicy {
-            key_lookup_uses_rcsi: profile.deadlock_key_lookup_uses_rcsi(),
-            write_lock_hint_sql: profile.deadlock_write_lock_hint_sql(),
-            retry_detail: profile.deadlock_retry_detail(),
-        },
-        deadlock,
-    );
+    classify_for(policy_for(profile), deadlock);
 }
 
 #[cfg(test)]
@@ -78,5 +82,131 @@ mod tests {
         let b =
             Deadlock::new("y", Some("t".into()), vec![process("p2", "64", false), process("p1", "61", true)], vec![]);
         assert_eq!(a.id, b.id);
+    }
+
+    /// R49b-H3: a saved deadlock refuses a field its recorded shape does not declare.
+    #[test]
+    fn unknown_fields_on_a_deadlock_and_its_recorded_messages_are_refused() {
+        use super::{DeadlockFix, DeadlockFixMessages, DeadlockMessages};
+
+        let mut graph = Deadlock::new("pasted", None, vec![], vec![]);
+        graph.headline = "Two sessions waited on each other.".into();
+        graph.explanation = "Each held a lock the other needed.".into();
+        graph.fixes.push(DeadlockFix {
+            title: "Retry the victim".into(),
+            detail: "The victim can run again.".into(),
+            ..Default::default()
+        });
+        let encoded = serde_json::to_value(&graph).unwrap();
+        let decoded: Deadlock = serde_json::from_value(encoded.clone()).expect("known deadlock fields");
+        assert_eq!(decoded, graph);
+
+        let mut known = encoded.clone();
+        known["messages"] = serde_json::json!({});
+        known["fixes"][0]["messages"] = serde_json::json!({});
+        let _: Deadlock = serde_json::from_value(known).expect("known message fields");
+
+        let fix_json = serde_json::json!({"title": "Retry the victim", "detail": "The victim can run again."});
+        let fix: DeadlockFix = serde_json::from_value(fix_json.clone()).expect("known fix fields");
+        assert_eq!(fix.title, "Retry the victim");
+        let _: DeadlockMessages = serde_json::from_value(serde_json::json!({})).expect("known deadlock messages");
+        let _: DeadlockFixMessages = serde_json::from_value(serde_json::json!({})).expect("known fix messages");
+
+        fn refused<T: std::fmt::Debug>(label: &str, parsed: Result<T, serde_json::Error>) {
+            let message = parsed.expect_err(label).to_string();
+            assert!(message.contains("unknown field"), "{label}: {message}");
+        }
+
+        let mut root = encoded.clone();
+        root.as_object_mut().unwrap().insert("injected".into(), serde_json::json!(true));
+        refused("deadlock", serde_json::from_value::<Deadlock>(root));
+
+        let mut messages = encoded.clone();
+        messages["messages"] = serde_json::json!({"injected": true});
+        refused("deadlock messages", serde_json::from_value::<Deadlock>(messages));
+
+        let mut fix_extra = encoded.clone();
+        fix_extra["fixes"][0]["injected"] = serde_json::json!(true);
+        refused("fix", serde_json::from_value::<Deadlock>(fix_extra));
+
+        let mut fix_messages = encoded.clone();
+        fix_messages["fixes"][0]["messages"] = serde_json::json!({"injected": true});
+        refused("fix messages", serde_json::from_value::<Deadlock>(fix_messages));
+
+        let mut fix_alone = fix_json;
+        fix_alone["injected"] = serde_json::json!(true);
+        refused("fix alone", serde_json::from_value::<DeadlockFix>(fix_alone));
+        refused(
+            "deadlock messages alone",
+            serde_json::from_value::<DeadlockMessages>(serde_json::json!({"injected": true})),
+        );
+        refused(
+            "fix messages alone",
+            serde_json::from_value::<DeadlockFixMessages>(serde_json::json!({"injected": true})),
+        );
+    }
+
+    /// R49b-M2: a fix read on its own uses the same recorded-message check as a fix inside a deadlock.
+    #[test]
+    fn a_fix_read_on_its_own_refuses_a_title_that_does_not_match_its_recorded_message() {
+        use super::{DeadlockFix, DeadlockFixMessages};
+        use crate::i18n::Message;
+
+        let title = Message::catalog(crate::catalog_key!("core.deadlock.fix.retry.title"), &[]);
+        let rendered = title.render();
+        let fix = DeadlockFix {
+            title: rendered.clone(),
+            detail: "The victim can run again.".into(),
+            messages: DeadlockFixMessages { title: Some(title), detail: None },
+            ..Default::default()
+        };
+        let encoded = serde_json::to_value(&fix).unwrap();
+        let decoded: DeadlockFix = serde_json::from_value(encoded.clone()).expect("matching title");
+        assert_eq!(decoded.title, rendered);
+
+        let mut tampered = encoded;
+        tampered["title"] = serde_json::json!("not the recorded title");
+        let err = serde_json::from_value::<DeadlockFix>(tampered).expect_err("mismatched title");
+        assert!(err.to_string().contains("does not match recorded message"), "{err}");
+    }
+
+    /// R49b-L1: a catalog argument the template does not use is not covered by the rendered prose.
+    #[test]
+    fn a_recorded_message_refuses_an_argument_the_template_does_not_use() {
+        use super::{DeadlockFix, DeadlockFixMessages};
+        use crate::i18n::{Message, MessageValue};
+
+        let title = Message::catalog(crate::catalog_key!("core.deadlock.fix.retry.title"), &[]);
+        let rendered = title.render();
+        let detail = Message::catalog(
+            crate::catalog_key!("core.deadlock.fix.retry.detail_code"),
+            &[("code", MessageValue::Text("1205".into()))],
+        );
+        let detail_text = detail.render();
+        let matching = DeadlockFix {
+            title: rendered.clone(),
+            detail: detail_text.clone(),
+            messages: DeadlockFixMessages { title: Some(title), detail: Some(detail) },
+            ..Default::default()
+        };
+        let decoded: DeadlockFix =
+            serde_json::from_value(serde_json::to_value(&matching).unwrap()).expect("declared argument");
+        assert_eq!(decoded.title, rendered);
+        assert_eq!(decoded.detail, detail_text);
+
+        let smuggled = Message::catalog(
+            crate::catalog_key!("core.deadlock.fix.retry.title"),
+            &[("smuggled", MessageValue::Text("canary".into()))],
+        );
+        assert_eq!(smuggled.render(), rendered, "an unused argument does not change the prose");
+        let extra = DeadlockFix {
+            title: rendered,
+            detail: detail_text,
+            messages: DeadlockFixMessages { title: Some(smuggled), detail: None },
+            ..Default::default()
+        };
+        let err =
+            serde_json::from_value::<DeadlockFix>(serde_json::to_value(&extra).unwrap()).expect_err("unused argument");
+        assert!(err.to_string().contains("does not match recorded message"), "{err}");
     }
 }

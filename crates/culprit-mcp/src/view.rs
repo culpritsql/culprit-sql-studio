@@ -254,7 +254,7 @@ pub fn query_at_publication(
         id,
         || {
             let engine = culprit_workspace::resolve_report(report, roster)?.snapshot().engine();
-            Ok((engine, policy.for_owner(&engine.id(), engine.grammar())))
+            Ok((engine, policy.for_owner(engine)))
         },
         |plan| Ok(plan_summary_in(PlanView::resolve(plan, roster)?, policy)),
         masker,
@@ -360,7 +360,7 @@ fn node_label(node: &PlanNode, policy: SqlDisclosure) -> String {
 }
 
 fn plan_disclosure(view: PlanView<'_>, policy: SqlDisclosure) -> SqlDisclosure {
-    policy.for_owner(&view.id(), view.policy().grammar())
+    policy.for_owner(view.policy())
 }
 
 fn plan_tree_in(view: PlanView<'_>, policy: SqlDisclosure) -> String {
@@ -641,7 +641,7 @@ pub fn table_at_publication(
 ) -> Result<Value> {
     let s = &report.snapshot;
     culprit_core::ResolvedServer::open(&s.server, owner)?;
-    let policy = policy.for_owner(&owner.id(), owner.grammar());
+    let policy = policy.for_owner(owner);
     let native_catalog = NativeCatalog::from_snapshot(s, owner);
     let wanted = bare(wanted);
     let matches: Vec<_> = s
@@ -1057,7 +1057,7 @@ mod tests {
             "2020-01-01T12:00:00Z".into(),
         );
         let roster = culprit_portable_roster::builtin_roster();
-        let grammar = roster.require(&observed.engine).unwrap().grammar();
+        let engine = roster.require(&observed.engine).unwrap();
         observed.running = Some(true);
         observed.page_server_reads = Some("9007199254740993".into());
         observed.page_server_reads_report =
@@ -1075,13 +1075,13 @@ mod tests {
             }));
         let masker = IdentityMasker::unstamped();
         let value =
-            progress_at_publication(&observed, None, SqlDisclosure::redacted(grammar), &masker, &roster).unwrap();
+            progress_at_publication(&observed, None, SqlDisclosure::redacted(engine), &masker, &roster).unwrap();
         assert_eq!(value["page_server_reads"], "9007199254740993");
         assert_eq!(
             value["page_server_reads_report"],
             culprit_workspace::presentation::waits::wire::page_server_reads::explanation(
                 observed.page_server_reads_report.as_deref().unwrap(),
-                SqlDisclosure::redacted(grammar),
+                SqlDisclosure::redacted(engine),
             ),
         );
         assert_eq!(value["page_server_reads_report"]["metrics"][0]["text"], "9007199254740993");
@@ -1090,7 +1090,7 @@ mod tests {
         observed.page_server_reads = None;
         observed.page_server_reads_report = None;
         let value =
-            progress_at_publication(&observed, None, SqlDisclosure::redacted(grammar), &masker, &roster).unwrap();
+            progress_at_publication(&observed, None, SqlDisclosure::redacted(engine), &masker, &roster).unwrap();
         assert!(value["page_server_reads"].is_null() && value["page_server_reads_report"].is_null());
     }
 
@@ -1216,7 +1216,7 @@ mod tests {
         let tree = plan_tree_in(view, test_policy(roster.require(&view.id()).unwrap(), AgentAccess::Query));
         assert!(!tree.contains('%'), "{tree}");
         assert!(tree.contains("has no cost of its own in the plan, so no share is given"), "{tree}");
-        let summary = plan_summary_in(view, SqlDisclosure::redacted(view.policy().grammar()));
+        let summary = plan_summary_in(view, SqlDisclosure::redacted(view.policy()));
         assert!(summary["hottest"].is_null() && summary["hottest_cost_pct"].is_null(), "{summary}");
     }
 

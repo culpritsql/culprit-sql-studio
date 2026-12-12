@@ -286,7 +286,7 @@ pub(crate) fn render_redacted_fixture_report(report: &Report) -> culprit_core::R
     let roster = culprit_portable_roster::builtin_roster();
     let report = crate::resolve_report(report, &roster)?;
     let snapshot = report.snapshot();
-    report_in(&report, crate::explain_waits_in(snapshot), SqlDisclosure::redacted(snapshot.engine().grammar()))
+    report_in(&report, crate::explain_waits_in(snapshot), SqlDisclosure::redacted(snapshot.engine()))
 }
 
 pub fn report_in(
@@ -305,7 +305,7 @@ pub fn report_in_with(
     masker: &IdentityMasker<'_>,
 ) -> culprit_core::Result<Value> {
     let owner = admitted.snapshot().engine();
-    let policy = policy.for_owner(&owner.id(), owner.grammar());
+    let policy = policy.for_owner(owner);
     let report = admitted.wire();
     let snapshot = &report.snapshot;
     let overview = waits::overview::RetainedOverview::from_snapshot(admitted.snapshot());
@@ -397,7 +397,7 @@ pub fn write_retained_with(
     masker: &IdentityMasker<'_>,
 ) -> culprit_core::Result<()> {
     let owner = admitted.snapshot().engine();
-    let policy = policy.for_owner(&owner.id(), owner.grammar());
+    let policy = policy.for_owner(owner);
     let report = admitted.wire();
     let snapshot = &report.snapshot;
     statement_work::attach(response, report)?;
@@ -904,7 +904,7 @@ mod tests {
         let snapshot = admitted.snapshot();
         let waits = crate::explain_waits_in(snapshot).unwrap();
         let source = waits.source.clone();
-        let reply = report_in(&admitted, Some(waits), SqlDisclosure::redacted(snapshot.engine().grammar())).unwrap();
+        let reply = report_in(&admitted, Some(waits), SqlDisclosure::redacted(snapshot.engine())).unwrap();
         assert_eq!(reply["connection"], "mssql-demo");
         assert_eq!(reply["source"], source);
         assert!(reply["categories"].is_array());
@@ -1264,7 +1264,7 @@ mod tests {
         let roster = culprit_portable_roster::builtin_roster();
         let report = crate::resolve_report(&data, &roster).unwrap();
         let engine = report.snapshot().engine();
-        let stats = report_in(&report, None, SqlDisclosure::redacted(engine.grammar())).unwrap();
+        let stats = report_in(&report, None, SqlDisclosure::redacted(engine)).unwrap();
         let query = report_in(&report, None, SqlDisclosure::at_publication(engine, &QueryGrant)).unwrap();
         let stats = &stats["query_compilation"]["entries"][0];
         let mut query = query["query_compilation"]["entries"][0].clone();
@@ -1576,7 +1576,7 @@ mod tests {
         let rendered = file(&source, granted, &masker);
         assert_eq!(rendered["avg_read"], "500 µs");
         assert_eq!(rendered["avg_write"], "0 ms");
-        let redacted = file(&source, SqlDisclosure::redacted(engine.grammar()), &masker);
+        let redacted = file(&source, SqlDisclosure::redacted(engine), &masker);
         assert_eq!(redacted["avg_read"], "500 µs");
         assert_eq!(redacted["avg_write"], "0 ms");
         assert_eq!(redacted["file"], culprit_model::REDACTED_PLACEHOLDER);
@@ -1913,7 +1913,7 @@ mod tests {
 
         let roster = culprit_portable_roster::builtin_roster();
         let admitted = crate::resolve_report(&data, &roster).unwrap();
-        let policy = SqlDisclosure::redacted(admitted.snapshot().engine().grammar());
+        let policy = SqlDisclosure::redacted(admitted.snapshot().engine());
         let response = report_in(&admitted, None, policy).unwrap();
 
         // Exact measurements survive redaction.

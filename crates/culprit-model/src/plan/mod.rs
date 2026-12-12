@@ -18,6 +18,8 @@ mod node_map;
 mod parse_failure;
 mod portable;
 mod redact;
+#[cfg(test)]
+pub(crate) use redact::sanitize_deadlock_identifier;
 mod serialization;
 pub mod view;
 mod wire;
@@ -32,8 +34,8 @@ pub use assessment::*;
 pub use catalog::*;
 pub use codec::*;
 pub use deadlock::{
-    Deadlock, DeadlockFix, DeadlockFixKind, DeadlockPattern, DeadlockProcess, DeadlockReport, DeadlockResource,
-    LockHolder,
+    Deadlock, DeadlockFix, DeadlockFixKind, DeadlockFixMessages, DeadlockMessages, DeadlockPattern, DeadlockProcess,
+    DeadlockReport, DeadlockResource, LockHolder,
 };
 pub use definition::{DefinitionPayload, PayloadUnavailable, REDACTION_VERSION, digest};
 pub use export::*;
@@ -56,7 +58,8 @@ pub use redact::{
 pub use serialization::{JsonSizeError, json_size};
 pub use view::*;
 pub use wire::{
-    PLAN_WIRE_VERSION, PlanAdmission, PlanWire, WireDepth, WireShape, admit_plan_owners, require_plan_owners,
+    PLAN_WIRE_VERSION, PlanAdmission, PlanInputWire, PlanWire, WireDepth, WireShape, admit_plan_owners,
+    require_plan_owners,
 };
 
 pub const MAX_PLAN_BYTES: usize = 32 * 1024 * 1024;

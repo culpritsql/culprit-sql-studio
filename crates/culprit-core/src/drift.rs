@@ -88,7 +88,8 @@ pub struct DriftItem {
     pub a: Option<String>,
     pub b: Option<String>,
     /// SQL that makes the side missing something match the other, and which connection it is for.
-    pub sql: Option<String>,
+    #[ts(as = "Option<String>")]
+    pub sql: Option<culprit_model::SuggestedSql>,
     pub sql_for: Option<String>,
 }
 

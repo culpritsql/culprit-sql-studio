@@ -272,7 +272,7 @@ mod telemetry_finding {
     }
 
     /// A snapshot together with everything derived from it. This is what a scan produces and what gets stored.
-    #[derive(Serialize, Deserialize, TS, Clone, Debug)]
+    #[derive(Serialize, TS, Clone, Debug)]
     #[ts(export)]
     #[derive(crate::EngineOwners)]
     #[engine_owners(validate = Self::validate_admission_identities)]
@@ -292,6 +292,48 @@ mod telemetry_finding {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(skip)]
         pub evidence: Option<crate::ReportEvidence>,
+    }
+
+    #[derive(Deserialize)]
+    struct ReportWire {
+        #[serde(flatten)]
+        operational: OperationalReports,
+        snapshot: SnapshotDraft,
+        findings: Vec<Finding>,
+        locked: Vec<LockedCheck>,
+        summary: Summary,
+        assessments: Vec<crate::check::CheckAssessment>,
+        #[serde(default)]
+        refinement: Vec<crate::RefinementDecision>,
+        #[serde(default)]
+        provenance: Option<crate::AnalysisProvenance>,
+        #[serde(default)]
+        evidence: Option<crate::ReportEvidence>,
+    }
+
+    impl<'de> Deserialize<'de> for Report {
+        fn deserialize<D: serde::Deserializer<'de>>(input: D) -> std::result::Result<Self, D::Error> {
+            let value = serde_json::Value::deserialize(input)?;
+            let engine_tag = value
+                .pointer("/snapshot/server/engine")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned);
+            let fragments = engine_tag.as_deref().and_then(crate::engines::advice_fragments_for_read);
+            let wire = culprit_model::with_optional_engine_advice_fragments(engine_tag.as_deref(), fragments, || {
+                serde_json::from_value::<ReportWire>(value).map_err(serde::de::Error::custom)
+            })?;
+            Ok(Self {
+                operational: wire.operational,
+                snapshot: wire.snapshot,
+                findings: wire.findings,
+                locked: wire.locked,
+                summary: wire.summary,
+                assessments: wire.assessments,
+                refinement: wire.refinement,
+                provenance: wire.provenance,
+                evidence: wire.evidence,
+            })
+        }
     }
 
     impl std::ops::Deref for Report {

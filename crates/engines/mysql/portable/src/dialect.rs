@@ -41,6 +41,80 @@ impl Dialect for Mysql {
     fn end_session(&self, session: &str) -> Option<String> {
         Some(format!("KILL {session};"))
     }
+
+    fn create_index_advice(&self, index: &culprit_model::NewIndexSpec<'_>) -> Option<culprit_model::AdviceSql> {
+        use crate::advice_fragments as frag;
+        use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
+        let mut b = AdviceSql::builder();
+        b.fragment(frag::CREATE_KW);
+        if index.unique {
+            b.fragment(frag::UNIQUE_KW);
+        }
+        b.fragment(frag::INDEX_KW)
+            .schema_object(index.name, Engine)
+            .fragment(frag::ON_NEWLINE)
+            .relation(
+                index.target,
+                &frag::ADVICE_SYNTAX,
+                &crate::profile::GRAMMAR,
+                crate::profile::PROFILE.plan.plan_ident_keep_parts,
+                Engine,
+            )
+            .fragment(frag::SPACE_OPEN_PAREN)
+            .index_keys(index.keys, false, &frag::ADVICE_SYNTAX, Engine)
+            .fragment(frag::INPLACE_CREATE_SUFFIX);
+        Some(b.build())
+    }
+
+    fn drop_index_advice(&self, schema: &str, table: &str, index: &str) -> Option<culprit_model::AdviceSql> {
+        use crate::advice_fragments as frag;
+        use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
+        let mut b = AdviceSql::builder();
+        b.fragment(frag::ALTER_TABLE)
+            .qualified_relation(
+                &[schema, table],
+                &frag::ADVICE_SYNTAX,
+                &crate::profile::GRAMMAR,
+                crate::profile::PROFILE.plan.plan_ident_keep_parts,
+                Engine,
+            )
+            .fragment(frag::DROP_INDEX_MID)
+            .schema_object(index, Engine)
+            .fragment(frag::INPLACE_DROP_SUFFIX);
+        Some(b.build())
+    }
+
+    fn refresh_statistics_advice(&self, target: culprit_model::AdviceRelation<'_>) -> Option<culprit_model::AdviceSql> {
+        use crate::advice_fragments as frag;
+        use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
+        let mut b = AdviceSql::builder();
+        b.fragment(frag::ANALYZE_TABLE)
+            .relation(
+                target,
+                &frag::ADVICE_SYNTAX,
+                &crate::profile::GRAMMAR,
+                crate::profile::PROFILE.plan.plan_ident_keep_parts,
+                Engine,
+            )
+            .fragment(frag::SEMICOLON);
+        Some(b.build())
+    }
+
+    fn end_session_advice(&self, session: &str) -> Option<culprit_model::AdviceSql> {
+        use crate::advice_fragments as frag;
+        use culprit_model::{AdviceIdentifierQuote::UnquotedDigits, AdviceSql, SensitiveKind};
+        let mut b = AdviceSql::builder();
+        b.fragment(frag::KILL).sensitive(SensitiveKind::SessionId, session, UnquotedDigits).fragment(frag::SEMICOLON);
+        Some(b.build())
+    }
+
+    fn advice_fragments(&self) -> culprit_model::AdviceFragmentSet {
+        crate::advice_fragments::ADVICE_FRAGMENTS
+    }
+
+    fn advice_syntax(&self) -> Option<&'static culprit_model::AdviceSyntax> {
+        Some(&crate::advice_fragments::ADVICE_SYNTAX)
+    }
 }
 
 /// Quote a MySQL/MariaDB single-quoted string literal, escaping both `\` (`\\`) and `'` (`''`)

@@ -659,8 +659,15 @@ fn no_large_value_column_type(_: &str) -> bool {
 }
 
 #[cfg(feature = "native-profile")]
-fn table_ddl_generated_column_clauses(nullability: &str, _: Option<&str>) -> Option<Vec<String>> {
-    Some(vec!["AUTO_INCREMENT".into(), nullability.into()])
+fn table_ddl_generated_column_clauses(
+    nullable: bool,
+    _: Option<&str>,
+) -> Option<culprit_model::AdviceSql> {
+    use crate::advice_fragments as frag;
+    let nullability = if nullable { frag::NULL_KW } else { frag::NOT_NULL };
+    let mut b = culprit_model::AdviceSql::builder();
+    b.fragment(frag::AUTO_INCREMENT).fragment(nullability);
+    Some(b.build())
 }
 
 fn no_fk_type_affinity(_: &str) -> Option<&'static str> {
@@ -808,7 +815,7 @@ fn classify_mysql_lock(
     })
 }
 
-static GRAMMAR: GrammarProfile = GrammarProfile {
+pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
     editor_batch_word: None,
     editor_configuration_section: Some("[mysqld]"),
     strict_identifier_quote: IdentifierQuote::BacktickDoubling,

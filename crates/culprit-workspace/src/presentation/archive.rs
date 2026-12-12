@@ -110,7 +110,7 @@ pub fn present_captures(
         Some(Analysis::PageWaits) => {
             let analysis = resources::page_waits_in(&capture, activity.as_ref(), service.roster())?;
             let owner = service.roster().require(&analysis.context.source.target.engine())?;
-            let policy = SqlDisclosure::redacted(owner.grammar());
+            let policy = SqlDisclosure::redacted(owner);
             output.emit_section(
                 &analysis.context,
                 || wire::page_waits_value(&analysis.report, policy),
@@ -128,7 +128,7 @@ pub fn present_captures(
         Some(Analysis::TaskSpace) => {
             let analysis = resources::task_space_in(&capture, service.roster())?;
             let owner = service.roster().require(&analysis.context.source.target.engine())?;
-            let policy = SqlDisclosure::redacted(owner.grammar());
+            let policy = SqlDisclosure::redacted(owner);
             output.emit_section(
                 &analysis.context,
                 || wire::task_space_value(&analysis.report, policy),
@@ -145,7 +145,7 @@ pub fn present_captures(
         Some(Analysis::CompletedSpills) => {
             let analysis = resources::completed_spills(&capture, definitions.as_ref())?;
             let owner = service.roster().require(&analysis.context.source.target.engine())?;
-            let policy = SqlDisclosure::redacted(owner.grammar());
+            let policy = SqlDisclosure::redacted(owner);
             output.emit_projected(
                 || {
                     let report = wire::completed_spills::value(&analysis.report, policy)?;
@@ -171,7 +171,7 @@ pub fn present_captures(
         Some(Analysis::PageServerReads) => {
             let analysis = resources::page_server_reads(&capture, definitions.as_ref())?;
             let owner = service.roster().require(&analysis.context.source.target.engine())?;
-            let policy = SqlDisclosure::redacted(owner.grammar());
+            let policy = SqlDisclosure::redacted(owner);
             output.emit_projected(
                 || wire::page_server_reads::collected(&analysis, policy),
                 || native::collected_page_server_reads(&analysis),
@@ -199,7 +199,7 @@ pub fn present_captures(
             output.emit_projected(
                 || {
                     let owner = service.roster().require(&analysis.context.source.target.engine())?;
-                    let report = wire::compilation_value(&analysis.report, SqlDisclosure::redacted(owner.grammar()))?;
+                    let report = wire::compilation_value(&analysis.report, SqlDisclosure::redacted(owner))?;
                     let mut reply = wire::collected_section(&analysis.context, report);
                     if let Some(context) = &analysis.baseline_context {
                         reply["baseline_context"] = wire::collected_context(context);
@@ -215,7 +215,7 @@ pub fn present_captures(
         Some(Analysis::CompilerAdmission) => {
             let analysis = resources::compiler_admission(&capture)?;
             let owner = service.roster().require(&analysis.context.source.target.engine())?;
-            let policy = SqlDisclosure::redacted(owner.grammar());
+            let policy = SqlDisclosure::redacted(owner);
             output.emit_section(
                 &analysis.context,
                 || wire::compiler_admission_value(&analysis.report, policy),
@@ -259,7 +259,7 @@ pub fn present_captures(
         Some(Analysis::Replication) => {
             let analysis = resources::replication_in(&capture, service.roster())?;
             let owner = service.roster().require(&analysis.context.source.target.engine())?;
-            let policy = SqlDisclosure::redacted(owner.grammar());
+            let policy = SqlDisclosure::redacted(owner);
             output.emit_section(
                 &analysis.context,
                 || wire::replication_value(&analysis.report, policy),
@@ -285,7 +285,7 @@ pub fn present_captures(
         Some(Analysis::ManagedInstanceResources) => {
             let analysis = resources::managed_instance_resources(&capture)?;
             let owner = service.roster().require(&analysis.context.source.target.engine())?;
-            let policy = SqlDisclosure::redacted(owner.grammar());
+            let policy = SqlDisclosure::redacted(owner);
             output.emit_section(
                 &analysis.context,
                 || wire::managed_instance_resources::value(&analysis.report, policy),
@@ -295,7 +295,7 @@ pub fn present_captures(
         Some(Analysis::InstanceResources) => {
             let analysis = resources::instance_resources(&capture)?;
             let owner = service.roster().require(&analysis.context.source.target.engine())?;
-            let policy = SqlDisclosure::redacted(owner.grammar());
+            let policy = SqlDisclosure::redacted(owner);
             output.emit_section(
                 &analysis.context,
                 || wire::instance_resources::value(&analysis.report, policy),
@@ -305,7 +305,7 @@ pub fn present_captures(
         Some(Analysis::IndexedViews) => {
             let analysis = resources::indexed_views(&capture)?;
             let owner = service.roster().require(&analysis.context.source.target.engine())?;
-            let policy = SqlDisclosure::redacted(owner.grammar());
+            let policy = SqlDisclosure::redacted(owner);
             output.emit_section(
                 &analysis.context,
                 || wire::indexed_views::value(&analysis.report, policy),
@@ -315,7 +315,7 @@ pub fn present_captures(
         Some(Analysis::IndexConfiguration) => {
             let analysis = resources::index_configuration(&capture)?;
             let owner = service.roster().require(&analysis.context.source.target.engine())?;
-            let policy = SqlDisclosure::redacted(owner.grammar());
+            let policy = SqlDisclosure::redacted(owner);
             output.emit_section(
                 &analysis.context,
                 || wire::index_configuration::value(&analysis.report, policy),
@@ -341,7 +341,7 @@ pub fn present_captures(
         Some(Analysis::GroupReplication) => {
             let analysis = resources::group_replication(&capture)?;
             let owner = service.roster().require(&analysis.context.source.target.engine())?;
-            let policy = SqlDisclosure::redacted(owner.grammar());
+            let policy = SqlDisclosure::redacted(owner);
             output.emit_section(
                 &analysis.context,
                 || wire::member_replication::value(analysis.report.public_view(), policy),
@@ -351,7 +351,7 @@ pub fn present_captures(
         Some(Analysis::PoolSettings) => {
             let analysis = resources::pool_settings(&capture)?;
             let owner = service.roster().require(&analysis.context.source.target.engine())?;
-            let policy = SqlDisclosure::redacted(owner.grammar());
+            let policy = SqlDisclosure::redacted(owner);
             output.emit_section(
                 &analysis.context,
                 || wire::pool_settings::value(&analysis.report, policy),
@@ -361,7 +361,7 @@ pub fn present_captures(
         Some(Analysis::Galera) => {
             let analysis = resources::galera(&capture)?;
             let owner = service.roster().require(&analysis.context.source.target.engine())?;
-            let policy = SqlDisclosure::redacted(owner.grammar());
+            let policy = SqlDisclosure::redacted(owner);
             output.emit_section(
                 &analysis.context,
                 || wire::member_replication::value(analysis.report.public_view(), policy),
@@ -371,7 +371,7 @@ pub fn present_captures(
         Some(Analysis::TableMemory) => {
             let analysis = resources::table_memory(&capture)?;
             let owner = service.roster().require(&analysis.context.source.target.engine())?;
-            let policy = SqlDisclosure::redacted(owner.grammar());
+            let policy = SqlDisclosure::redacted(owner);
             output.emit_section(
                 &analysis.context,
                 || wire::table_memory::value(&analysis.report, policy),
@@ -393,7 +393,7 @@ pub fn present_captures(
         Some(Analysis::ChangeFeed) => {
             let analysis = resources::change_feed(&capture)?;
             let owner = service.roster().require(&analysis.context.source.target.engine())?;
-            let policy = SqlDisclosure::redacted(owner.grammar());
+            let policy = SqlDisclosure::redacted(owner);
             output.emit_section(
                 &analysis.context,
                 || wire::change_capture::value(analysis.report.as_ref().into(), policy),
@@ -403,7 +403,7 @@ pub fn present_captures(
         Some(Analysis::Cdc) => {
             let analysis = resources::cdc(&capture)?;
             let owner = service.roster().require(&analysis.context.source.target.engine())?;
-            let policy = SqlDisclosure::redacted(owner.grammar());
+            let policy = SqlDisclosure::redacted(owner);
             output.emit_section(
                 &analysis.context,
                 || wire::change_capture::value(analysis.report.as_ref().into(), policy),
@@ -459,7 +459,7 @@ pub fn present_captures(
         Some(Analysis::Cleanup) => {
             let analysis = resources::cleanup(&capture)?;
             let owner = service.roster().require(&analysis.context.source.target.engine())?;
-            let policy = SqlDisclosure::redacted(owner.grammar());
+            let policy = SqlDisclosure::redacted(owner);
             output.emit_section(
                 &analysis.context,
                 || wire::cleanup_value(&analysis.report, policy),

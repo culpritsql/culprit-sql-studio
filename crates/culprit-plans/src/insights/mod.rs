@@ -503,7 +503,7 @@ struct Draft {
     detail: String,
     fix: String,
     fix_message: Option<culprit_model::i18n::Message>,
-    fix_sql: Option<String>,
+    fix_sql: Option<culprit_model::AdviceSql>,
     verify: String,
 }
 

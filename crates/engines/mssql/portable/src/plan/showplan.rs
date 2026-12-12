@@ -936,8 +936,8 @@ fn split_xml_qname(name: &str) -> Option<(&str, &str)> {
 
 fn redact_attr_value(element: &str, attr: &str, decoded: &str, grammar: &GrammarProfile) -> Option<String> {
     match classify_showplan_attr(element, attr) {
-        AttrClass::Database => Some("[database]".to_string()),
-        AttrClass::Server => Some("[server]".to_string()),
+        AttrClass::Database => Some(culprit_model::SensitiveKind::DatabaseName.sql_placeholder().to_string()),
+        AttrClass::Server => Some(culprit_model::SensitiveKind::HostEndpoint.sql_placeholder().to_string()),
         AttrClass::Boundary => Some("?".to_string()),
         AttrClass::ParameterType => Some(xml_escape(&parameter_types::redact(decoded).unwrap_or_default())),
         AttrClass::TextSql => Some(xml_escape(&redact_sql_for_grammar(decoded, grammar))),

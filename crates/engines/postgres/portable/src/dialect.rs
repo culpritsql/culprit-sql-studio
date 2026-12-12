@@ -145,4 +145,83 @@ impl Dialect for Postgres {
     fn end_session(&self, session: &str) -> Option<String> {
         Some(format!("SELECT pg_terminate_backend({session});"))
     }
+
+    fn create_index_advice(&self, index: &culprit_model::NewIndexSpec<'_>) -> Option<culprit_model::AdviceSql> {
+        use crate::advice_fragments::{self as frag, family as fam};
+        use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
+        let mut b = AdviceSql::builder();
+        b.fragment(fam::CREATE_KW);
+        if index.unique {
+            b.fragment(fam::UNIQUE_KW);
+        }
+        b.fragment(frag::INDEX_CONCURRENTLY)
+            .schema_object(index.name, Engine)
+            .fragment(fam::ON_NEWLINE)
+            .relation(
+                index.target,
+                &frag::ADVICE_SYNTAX,
+                &crate::profile::GRAMMAR,
+                crate::profile::PROFILE.plan.plan_ident_keep_parts,
+                Engine,
+            )
+            .fragment(fam::SPACE_OPEN_PAREN)
+            .index_keys(index.keys, false, &frag::ADVICE_SYNTAX, Engine)
+            .fragment(fam::CLOSE_PAREN)
+            .index_include(index.keys, index.include, &frag::ADVICE_SYNTAX, Engine);
+        if let Some(filter) = index.filter {
+            b.fragment(fam::WHERE_NEWLINE).expression(filter);
+        }
+        b.fragment(fam::SEMICOLON);
+        Some(b.build())
+    }
+
+    fn drop_index_advice(&self, schema: &str, _table: &str, index: &str) -> Option<culprit_model::AdviceSql> {
+        use crate::advice_fragments::{self as frag, family as fam};
+        use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
+        let mut b = AdviceSql::builder();
+        b.fragment(frag::DROP_INDEX_CONCURRENTLY)
+            .qualified_relation(
+                &[schema, index],
+                &frag::ADVICE_SYNTAX,
+                &crate::profile::GRAMMAR,
+                crate::profile::PROFILE.plan.plan_ident_keep_parts,
+                Engine,
+            )
+            .fragment(fam::SEMICOLON);
+        Some(b.build())
+    }
+
+    fn refresh_statistics_advice(&self, target: culprit_model::AdviceRelation<'_>) -> Option<culprit_model::AdviceSql> {
+        use crate::advice_fragments::{self as frag, family as fam};
+        use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
+        let mut b = AdviceSql::builder();
+        b.fragment(fam::ANALYZE)
+            .relation(
+                target,
+                &frag::ADVICE_SYNTAX,
+                &crate::profile::GRAMMAR,
+                crate::profile::PROFILE.plan.plan_ident_keep_parts,
+                Engine,
+            )
+            .fragment(fam::SEMICOLON);
+        Some(b.build())
+    }
+
+    fn end_session_advice(&self, session: &str) -> Option<culprit_model::AdviceSql> {
+        use crate::advice_fragments as frag;
+        use culprit_model::{AdviceIdentifierQuote::UnquotedDigits, AdviceSql, SensitiveKind};
+        let mut b = AdviceSql::builder();
+        b.fragment(frag::TERMINATE_BACKEND_OPEN)
+            .sensitive(SensitiveKind::SessionId, session, UnquotedDigits)
+            .fragment(frag::CLOSE_PAREN_SEMI);
+        Some(b.build())
+    }
+
+    fn advice_fragments(&self) -> culprit_model::AdviceFragmentSet {
+        crate::advice_fragments::ADVICE_FRAGMENTS
+    }
+
+    fn advice_syntax(&self) -> Option<&'static culprit_model::AdviceSyntax> {
+        Some(&crate::advice_fragments::ADVICE_SYNTAX)
+    }
 }

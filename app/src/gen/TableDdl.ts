@@ -4,4 +4,4 @@ import type { TableDdlItem } from "./TableDdlItem";
 /**
  * Rebuilt or captured DDL for one catalog table ([`crate::finding::Summary::table_ddls`]).
  */
-export type TableDdl = { schema: string, table: string, original: boolean, text: string, items?: Array<TableDdlItem>, };
+export type TableDdl = { schema: string, table: string, original: boolean, items: Array<TableDdlItem>, };

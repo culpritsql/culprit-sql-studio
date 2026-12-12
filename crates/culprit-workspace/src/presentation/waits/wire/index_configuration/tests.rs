@@ -13,7 +13,7 @@ impl QueryAccess for GrantedAccess {
 
 fn redacted_policy() -> SqlDisclosure {
     let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
-    SqlDisclosure::redacted(engine.grammar())
+    SqlDisclosure::redacted(engine)
 }
 
 fn granted_policy() -> SqlDisclosure {

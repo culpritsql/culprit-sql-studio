@@ -234,7 +234,7 @@ impl<R: NativeRead> EventReader<R> {
                     resources: graph.resources,
                     pattern: graph.pattern,
                 };
-                row.redact_for_grammar(self.io.engine().grammar());
+                row.redact_in(self.io.engine().spec());
                 self.records.push(row);
             }
         }

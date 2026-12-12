@@ -2,8 +2,8 @@
 
 // bridge(core-cut): removed by the Core re-export sweep
 pub use culprit_model::deadlock::{
-    Deadlock, DeadlockFix, DeadlockFixKind, DeadlockPattern, DeadlockPolicy, DeadlockProcess, DeadlockReport,
-    DeadlockResource, LockHolder, classify_for, classify_in, redact_in, redact_processes_for_grammar,
+    Deadlock, DeadlockFix, DeadlockFixKind, DeadlockFixMessages, DeadlockMessages, DeadlockPattern, DeadlockPolicy,
+    DeadlockProcess, DeadlockReport, DeadlockResource, LockHolder, classify_for, classify_in, redact_in,
 };
 
 /// Classify a deadlock decoded from the native Showplan format.
@@ -58,12 +58,18 @@ mod tests {
                 resource("keylock", "shop.customers", "PK_customers", ("p2", "X"), ("p1", "S")),
             ],
         );
-        crate::deadlock::classify_in(crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).spec(), &mut d);
+        let spec = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).spec();
+        crate::deadlock::classify_in(spec, &mut d);
         assert_eq!(d.pattern, DeadlockPattern::KeyLookup);
         assert!(d.headline.starts_with("Key-lookup deadlock on shop.customers: a read through ix_customers_email"));
         assert!(d.headline.contains("session 61's transaction was rolled back"));
         assert!(d.fixes.iter().any(|f| f.finding.as_deref() == Some("config:read-committed-snapshot")));
-        assert!(d.fixes.iter().any(|f| f.sql.as_deref().is_some_and(|s| s.contains("[shop]"))));
+        assert!(d.fixes.iter().any(|f| {
+            f.sql
+                .as_ref()
+                .and_then(|s| culprit_model::present_advice(s, culprit_model::AdviceDisclosure::Granted, spec.dialect(), spec.grammar()).ok())
+                .is_some_and(|s| s.contains("[shop]"))
+        }));
     }
 
     #[test]
@@ -99,9 +105,19 @@ mod tests {
         };
         let mut c =
             Deadlock::new("pasted", None, vec![process("p1", "61", false), process("p2", "64", true)], vec![shared]);
-        crate::deadlock::classify_in(crate::test_support::engine(&roster, &crate::engine_ids::MYSQL).spec(), &mut c);
+        let mysql_profile = crate::test_support::engine(&roster, &crate::engine_ids::MYSQL).spec();
+        crate::deadlock::classify_in(mysql_profile, &mut c);
         assert_eq!(c.pattern, DeadlockPattern::LockConversion);
-        assert!(c.fixes[0].sql.as_deref().unwrap().contains("FOR UPDATE"));
+        assert!(
+            culprit_model::present_advice(
+                c.fixes[0].sql.as_ref().unwrap(),
+                culprit_model::AdviceDisclosure::Granted,
+                mysql_profile.dialect(),
+                mysql_profile.grammar(),
+            )
+            .unwrap()
+            .contains("FOR UPDATE")
+        );
 
         let mut p = Deadlock::new(
             "pasted",
@@ -305,14 +321,24 @@ mod tests {
                 .filter(|(name, _)| engine == crate::engine_ids::MSSQL || matches!(*name, "key lookup" | "conversion"))
             {
                 let mut d = case.clone();
-                crate::deadlock::classify_in(crate::test_support::engine(&roster, &engine).spec(), &mut d);
+                let spec = crate::test_support::engine(&roster, &engine).spec();
+                crate::deadlock::classify_in(spec, &mut d);
                 out.push(format!("\n## {engine:?} {name}: {:?}\n{}\n{}", d.pattern, d.headline, d.explanation));
                 for fix in &d.fixes {
+                    let rendered = fix.sql.as_ref().map(|sql| {
+                        culprit_model::present_advice(
+                            sql,
+                            culprit_model::AdviceDisclosure::Granted,
+                            spec.dialect(),
+                            spec.grammar(),
+                        )
+                        .unwrap()
+                    });
                     out.push(format!(
                         "- {} | {} | {} | {}",
                         fix.title,
                         fix.detail,
-                        fix.sql.as_deref().unwrap_or("-"),
+                        rendered.as_deref().unwrap_or("-"),
                         fix.finding.as_deref().unwrap_or("-")
                     ));
                 }
@@ -456,5 +482,154 @@ Both took a shared lock to read, then asked for an exclusive lock to write. A sh
 - Take the write lock when you read | Read the rows you are about to change with an update lock, or do the check and the change in one UPDATE … WHERE statement. | BEGIN IMMEDIATE; | -
 - Retry the victim | A deadlock victim can be retried safely; the application should catch SQLITE_BUSY and run the transaction again. | - | -"#
         );
+    }
+
+    /// Two participants that locked each other's transactions in opposite order with no table named, so the
+    /// explanation tells the story by the statements they ran.
+    fn who_ran_what(first: &str, second: &str) -> Deadlock {
+        let lock = |id: &str, holder: &str, waiter: &str| DeadlockResource {
+            id: id.into(),
+            kind: "transaction".into(),
+            object: None,
+            index: None,
+            holders: vec![LockHolder { process: holder.into(), mode: Some("X".into()) }],
+            waiters: vec![LockHolder { process: waiter.into(), mode: Some("X".into()) }],
+        };
+        let mut a = process("p1", "539", true);
+        a.statement = Some(first.into());
+        let mut b = process("p2", "545", false);
+        b.statement = Some(second.into());
+        Deadlock::new(
+            "pasted",
+            Some("2026-10-25T03:30:00Z".into()),
+            vec![a, b],
+            vec![lock("r1", "p1", "p2"), lock("r2", "p2", "p1")],
+        )
+    }
+
+    /// The story's two statement arguments as the recorded explanation holds them.
+    fn story_sql(d: &Deadlock) -> [String; 2] {
+        use culprit_model::i18n::{Message, MessageValue};
+        let Some(Message::Catalog { arguments, .. }) = &d.messages.explanation else {
+            panic!("a who-ran-what explanation is a recorded catalog message: {:?}", d.messages.explanation)
+        };
+        let Some(MessageValue::Message(story)) = arguments.get("story") else {
+            panic!("the explanation carries the story: {arguments:?}")
+        };
+        let Message::Catalog { arguments, .. } = story.as_ref() else {
+            panic!("the story is a recorded catalog message: {story:?}")
+        };
+        ["first_sql", "second_sql"].map(|name| match arguments.get(name) {
+            Some(MessageValue::Text(text)) => text.clone(),
+            other => panic!("story argument {name} is text: {other:?}"),
+        })
+    }
+
+    /// R49b-H2 (`leak-corpus.md`): at a redacted level the who-ran-what story quotes each participant's statement as a
+    /// clip of the whole statement after redaction, cut between tokens, never as a raw clip redacted afterwards. A
+    /// secret across the clip position leaves no fragment, and no quoted name or masked literal is cut in half, on
+    /// every engine.
+    #[test]
+    fn a_redacted_story_clips_the_redacted_statement_at_a_token_boundary() {
+        use crate::engine_ids::{CLICKHOUSE, MSSQL, MYSQL, POSTGRES, SQLITE, YUGABYTE};
+
+        let roster = culprit_portable_roster::builtin_roster();
+        let engines = [MSSQL, MYSQL, POSTGRES, YUGABYTE, CLICKHOUSE, SQLITE];
+        let collapsed = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let other = "UPDATE t SET k = k WHERE k IS NULL";
+        // Classify and redact a story of `first` and `other`. Whatever the input, each clip is the participant's
+        // redacted statement, or a prefix of it marked with `…`, at most 60 characters with every quote it opens
+        // closed, the explanation renders it, and a second redaction pass changes no byte.
+        let redact = |id: &crate::EngineId, first: &str| -> (Deadlock, String) {
+            let spec = crate::test_support::engine(&roster, id).spec();
+            let mut d = who_ran_what(first, other);
+            crate::deadlock::classify_in(spec, &mut d);
+            crate::deadlock::redact_in(&mut d, spec);
+            let clips = story_sql(&d);
+            for (clip, process) in clips.iter().zip(&d.processes) {
+                let statement = collapsed(process.statement.as_deref().expect("a redacted statement"));
+                assert!(clip.chars().count() <= 60, "{id:?}: the clip is longer than the story allows: {clip}");
+                match clip.strip_suffix('…') {
+                    Some(kept) if *clip != statement => assert!(
+                        statement.starts_with(kept),
+                        "{id:?}: clip {clip:?} is not cut from the redacted statement {statement:?}"
+                    ),
+                    _ => assert_eq!(*clip, statement, "{id:?}: an unclipped story quotes the whole redacted statement"),
+                }
+                assert_eq!(clip.matches('\'').count() % 2, 0, "{id:?}: clip {clip:?} cuts a masked literal");
+                assert_eq!(clip.matches("/*").count(), clip.matches("*/").count(), "{id:?}: clip {clip:?} cuts a comment");
+                assert!(d.explanation.contains(clip.as_str()), "{id:?}: {clip:?} is not in {}", d.explanation);
+            }
+            let once = serde_json::to_vec(&d).unwrap();
+            crate::deadlock::redact_in(&mut d, spec);
+            assert_eq!(serde_json::to_vec(&d).unwrap(), once, "{id:?}: a second redaction pass changed {first:?}");
+            let [first_clip, _] = clips;
+            (d, first_clip)
+        };
+        let padded = |start: usize, marker: &str| format!("SELECT {}={marker} FROM t", "p".repeat(start - 8));
+
+        // The three corpus inputs, each with its secret across the 59th character.
+        let three_part = "SELECT a, b, c, d, e, f, g, h, i, j, k FROM canary_secret_db.public.orders WHERE x = 1";
+        let uuid = padded(50, "deadbeef-1234-5678-9abc-def012345678");
+        let dollar = padded(55, "$secret_tag$body$secret_tag$");
+        for id in &engines {
+            let (d, clip) = redact(id, three_part);
+            assert!(!clip.contains("canary_secret"), "{id:?}: the story clip shows part of the database name: {clip}");
+            assert!(!d.explanation.contains("canary_secret"), "{id:?}: {}", d.explanation);
+            let (_, clip) = redact(id, &uuid);
+            assert!(
+                !clip.chars().any(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)),
+                "{id:?}: the story clip shows part of the UUID: {clip}"
+            );
+        }
+        for id in [&POSTGRES, &YUGABYTE] {
+            let (_, clip) = redact(id, &dollar);
+            for fragment in ["sec", "ecr", "cre", "ret", "et_", "t_t", "_ta", "tag", "bod", "ody"] {
+                assert!(!clip.contains(fragment), "{id:?}: the story clip shows part of the dollar quote: {clip}");
+            }
+        }
+
+        // Markers moved so that every offset from 50 to 70 is in turn their first, middle and last character, each with
+        // what a fragment of it looks like in a clip.
+        fn shows_q_or_z(clip: &str) -> bool {
+            clip.contains(['q', 'z'])
+        }
+        fn shows_hex(clip: &str) -> bool {
+            clip.chars().any(|c| c.is_ascii_digit() || ('a'..='f').contains(&c))
+        }
+        fn shows_digit(clip: &str) -> bool {
+            clip.chars().any(|c| c.is_ascii_digit())
+        }
+        // A quoted name the engine keeps appears whole or not at all.
+        fn shows_part_of_the_name(clip: &str) -> bool {
+            shows_q_or_z(clip) && !clip.contains("qz zq qz")
+        }
+        let markers: [(&str, Vec<crate::EngineId>, fn(&str) -> bool); 8] = [
+            ("'qzqzqzqzqzqzqzqzqzqz'", engines.to_vec(), shows_q_or_z),
+            ("deadbeef-1234-5678-9abc-def012345678", engines.to_vec(), shows_hex),
+            ("98765432109876543210", engines.to_vec(), shows_digit),
+            ("/* qzqz qzqz */", engines.to_vec(), shows_q_or_z),
+            ("$qz_tag$qzqzqz$qz_tag$", vec![POSTGRES, YUGABYTE], shows_q_or_z),
+            ("\"qz zq qz\"", vec![POSTGRES, YUGABYTE, CLICKHOUSE], shows_part_of_the_name),
+            ("[qz zq qz]", vec![MSSQL], shows_part_of_the_name),
+            ("`qz zq qz`", vec![MYSQL, SQLITE], shows_part_of_the_name),
+        ];
+        for (_, _, shows_fragment) in &markers {
+            assert!(!shows_fragment(&padded(9, "?")), "the filler itself looks like no marker");
+        }
+        for (marker, owners, shows_fragment) in &markers {
+            let len = marker.chars().count();
+            for offset in 50..=70 {
+                for start in [offset, offset - len / 2, offset + 1 - len] {
+                    for id in owners {
+                        let (_, clip) = redact(id, &padded(start, marker));
+                        assert!(
+                            !shows_fragment(&clip),
+                            "{id:?}: marker {marker} starting at {start} leaves a fragment in the story clip {clip}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }

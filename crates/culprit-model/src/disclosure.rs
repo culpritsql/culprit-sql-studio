@@ -3,9 +3,54 @@
 use std::borrow::Cow;
 
 use crate::{
-    Engine, EngineId, GrammarProfile,
+    AdviceDisclosure, AdvicePresentation, AdviceSql, Dialect, Engine, EngineId, GrammarProfile, PlanPolicy,
+    SuggestedSql,
     sql::{redact_expression_for_grammar, redact_sql_for_grammar},
 };
+
+/// An admitted engine or plan policy that pairs one owner's identity, dialect, and grammar.
+pub trait SqlOwner: Copy {
+    fn owner_id(self) -> &'static EngineId;
+    fn sql_dialect(self) -> &'static dyn Dialect;
+    fn sql_grammar(self) -> &'static GrammarProfile;
+    fn sql_ident_keep_parts(self) -> u8;
+}
+
+impl SqlOwner for Engine {
+    fn owner_id(self) -> &'static EngineId {
+        self.spec().id
+    }
+
+    fn sql_dialect(self) -> &'static dyn Dialect {
+        self.dialect()
+    }
+
+    fn sql_grammar(self) -> &'static GrammarProfile {
+        self.grammar()
+    }
+
+    fn sql_ident_keep_parts(self) -> u8 {
+        self.spec().plan.plan_ident_keep_parts
+    }
+}
+
+impl SqlOwner for PlanPolicy {
+    fn owner_id(self) -> &'static EngineId {
+        self.id
+    }
+
+    fn sql_dialect(self) -> &'static dyn Dialect {
+        self.dialect()
+    }
+
+    fn sql_grammar(self) -> &'static GrammarProfile {
+        self.grammar()
+    }
+
+    fn sql_ident_keep_parts(self) -> u8 {
+        self.plan.plan_ident_keep_parts
+    }
+}
 
 /// Implement this at a composition boundary with a current, verified query grant.
 /// A request's choice of output format or redaction option never supplies this witness.
@@ -14,9 +59,14 @@ pub trait QueryAccess {
 }
 
 /// Disclosure applies to each field before it enters a public response.
+///
+/// Always carries a matched `(owner, dialect, grammar)` tuple from a single admitted owner.
 #[derive(Clone, Copy)]
 pub struct SqlDisclosure {
+    owner: &'static EngineId,
+    dialect: &'static dyn Dialect,
     grammar: &'static GrammarProfile,
+    ident_keep_parts: u8,
     original_owner: Option<Engine>,
 }
 
@@ -28,17 +78,80 @@ pub enum SqlFragment<'a> {
 }
 
 impl SqlDisclosure {
-    pub fn redacted(grammar: &'static GrammarProfile) -> Self {
-        Self { grammar, original_owner: None }
+    pub fn redacted(owner: impl SqlOwner) -> Self {
+        Self {
+            owner: owner.owner_id(),
+            dialect: owner.sql_dialect(),
+            grammar: owner.sql_grammar(),
+            ident_keep_parts: owner.sql_ident_keep_parts(),
+            original_owner: None,
+        }
     }
 
     pub fn at_publication(engine: Engine, access: &impl QueryAccess) -> Self {
-        Self { grammar: engine.grammar(), original_owner: access.allows_original_sql(&engine.id()).then_some(engine) }
+        Self {
+            owner: engine.spec().id,
+            dialect: engine.dialect(),
+            grammar: engine.grammar(),
+            ident_keep_parts: engine.spec().plan.plan_ident_keep_parts,
+            original_owner: access.allows_original_sql(&engine.id()).then_some(engine),
+        }
     }
 
-    /// A snapshot's grant does not authorize fragments from a different plan owner.
-    pub fn for_owner(self, owner: &EngineId, grammar: &'static GrammarProfile) -> Self {
-        Self { grammar, original_owner: self.original_owner.filter(|engine| &engine.id() == owner) }
+    /// Switch to `owner`'s matched dialect and grammar. A snapshot's grant never authorizes
+    /// fragments from a different owner.
+    pub fn for_owner(self, owner: impl SqlOwner) -> Self {
+        let target_id = owner.owner_id();
+        let same_owner = self.original_owner.filter(|engine| engine.spec().id == target_id);
+        Self {
+            owner: target_id,
+            dialect: owner.sql_dialect(),
+            grammar: owner.sql_grammar(),
+            ident_keep_parts: owner.sql_ident_keep_parts(),
+            original_owner: same_owner,
+        }
+    }
+
+    pub fn owner(self) -> &'static EngineId {
+        self.owner
+    }
+
+    pub fn grammar(self) -> &'static GrammarProfile {
+        self.grammar
+    }
+
+    pub fn dialect(self) -> &'static dyn Dialect {
+        self.dialect
+    }
+
+    pub fn advice_presentation(self) -> AdvicePresentation {
+        AdvicePresentation {
+            engine: Some(self.owner),
+            disclosure: self.disclosure_level(),
+            dialect: self.dialect,
+            grammar: self.grammar,
+            ident_keep_parts: self.ident_keep_parts,
+        }
+    }
+
+    pub fn present_advice(self, sql: &AdviceSql) -> crate::Result<String> {
+        crate::present_advice(sql, self.disclosure_level(), self.dialect, self.grammar)
+    }
+
+    pub fn present_suggested(self, sql: &SuggestedSql) -> crate::Result<String> {
+        crate::present_suggested(sql, self.disclosure_level(), self.dialect, self.grammar)
+    }
+
+    pub fn redact_advice(self, sql: &AdviceSql) -> crate::Result<AdviceSql> {
+        sql.redact(self.disclosure_level(), self.dialect, self.grammar)
+    }
+
+    pub fn redact_suggested(self, sql: &SuggestedSql) -> crate::Result<SuggestedSql> {
+        sql.redact(self.disclosure_level(), self.dialect, self.grammar)
+    }
+
+    pub fn disclosure_level(self) -> AdviceDisclosure {
+        AdviceDisclosure::from(self)
     }
 
     pub fn allows_original(self) -> bool {
@@ -77,7 +190,9 @@ pub fn publish_plan<F: crate::plan::NativePlanFacts>(
     wire: &crate::plan::PlanWire<F>,
     policy: SqlDisclosure,
 ) -> crate::Result<crate::plan::PlanWire<F>> {
-    let policy = policy.for_owner(wire.engine_id(), policy.grammar);
+    if policy.owner() != wire.engine_id() {
+        return Err(crate::invalid_source());
+    }
     if policy.allows_original() {
         return Ok(wire.clone());
     }
@@ -109,7 +224,7 @@ pub fn project_insights(insights: &mut crate::plan::PlanInsights, policy: SqlDis
         item.detail = policy.opaque(&item.detail).into();
         item.fix = policy.opaque(&item.fix).into();
         item.verify = policy.opaque(&item.verify).into();
-        item.fix_sql = item.fix_sql.as_deref().map(|sql| policy.sql(sql).into_owned());
+        item.fix_sql = item.fix_sql.as_ref().and_then(|sql| policy.redact_advice(sql).ok());
     }
 }
 

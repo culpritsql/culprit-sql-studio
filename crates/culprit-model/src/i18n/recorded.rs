@@ -209,6 +209,22 @@ impl Message {
         }
     }
 
+    /// Borrow the catalog key and arguments if this message is a `Catalog` variant.
+    pub(crate) fn as_catalog(&self) -> Option<(&str, &BTreeMap<String, MessageValue>)> {
+        match self {
+            Self::Catalog { key, arguments } => Some((super::catalog_key_text(borrow_catalog_key(key)), arguments)),
+            Self::Text { .. } | Self::Sequence { .. } => None,
+        }
+    }
+
+    /// Mutably borrow the catalog key text and arguments if this message is a `Catalog` variant.
+    pub(crate) fn as_catalog_mut(&mut self) -> Option<(&str, &mut BTreeMap<String, MessageValue>)> {
+        match self {
+            Self::Catalog { key, arguments } => Some((super::catalog_key_text(borrow_catalog_key(key)), arguments)),
+            Self::Text { .. } | Self::Sequence { .. } => None,
+        }
+    }
+
     /// Walk every leaf `Message::Text` and every non-message catalog argument recursively.
     pub(crate) fn visit_leaves(&self, visit: &mut dyn FnMut(MessageLeaf<'_>)) {
         match self {

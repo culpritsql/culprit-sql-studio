@@ -166,7 +166,7 @@ pub(crate) async fn warehouse_window(
     connection: WarehouseConnectionRef,
     request: WarehouseWindowQuery,
     request_id: String,
-) -> Result<WarehouseWindowReport> {
+) -> Result<culprit_model::PresentedJson> {
     let language = lang.current();
     let cancellation = ReadCancellation::default();
     let token = &cancellation.0;
@@ -187,7 +187,12 @@ pub(crate) async fn warehouse_window(
                     None => ws.warehouse_window(&connection, &request, token).await,
                 }?;
                 culprit_workspace::admit_window_reply(ws.roster(), &report, &request.resource.database)?;
-                Ok(report)
+                culprit_model::present_json_for_owners(
+                    &report,
+                    ws.roster(),
+                    culprit_model::AdviceDisclosure::Granted,
+                )
+                .map(culprit_model::PresentedJson)
             };
             language.run_async(fut).await
         })

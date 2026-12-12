@@ -507,6 +507,7 @@ pub(super) fn read_snapshot(
             return Err(SavedInputError::Plan(culprit_core::EngineRefusal::InvalidSource.into()));
         }
         preflight_plans(&snapshot, Some(roster))?;
+        return culprit_model::with_roster_advice_fragments(roster, None, || decode_snapshot(&snapshot));
     }
     decode_snapshot(&snapshot)
 }
@@ -514,8 +515,12 @@ pub(super) fn read_snapshot(
 fn decode_snapshot(snapshot: &Value) -> Result<Box<culprit_core::SnapshotDraft>, SavedInputError> {
     // The remote derive reads the DTO. Pair validation stays separate from Serde so an invalid
     // identity or native association has the same typed refusal on every roster.
-    let draft = culprit_core::SnapshotDraft::deserialize(snapshot)
-        .map_err(|error| culprit_plans::json_parse_message(&error, None))?;
+    let engine_tag = snapshot.pointer("/server/engine").and_then(Value::as_str);
+    let fragments = engine_tag.and_then(culprit_core::engines::advice_fragments_for_read);
+    let draft = culprit_model::with_optional_engine_advice_fragments(engine_tag, fragments, || {
+        culprit_core::SnapshotDraft::deserialize(snapshot)
+    })
+    .map_err(|error| culprit_plans::json_parse_message(&error, None))?;
     culprit_core::Snapshot::try_from(draft.clone())
         .map_err(|_| SavedInputError::Plan(culprit_core::EngineRefusal::InvalidSource.into()))?;
     Ok(Box::new(draft))
@@ -961,5 +966,104 @@ mod tests {
             s.queries().iter().find_map(|q| q.plan.as_ref().and_then(|p| p.raw.clone())).unwrap()
         };
         assert!(std::sync::Arc::ptr_eq(&native(&replay.snapshot), &native(collected)));
+    }
+
+    #[test]
+    fn read_snapshot_refuses_foreign_deadlock_advice_engine_under_full_or_foreign_roster() {
+        let full_roster = culprit_portable_roster::builtin_roster();
+        let mssql_only = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+        let mssql = full_roster.require(&engine_ids::MSSQL).unwrap();
+        let pg = full_roster.require(&engine_ids::POSTGRES).unwrap();
+
+        let make_key_lookup = |engine_spec: &culprit_model::Profile| {
+            let mut dl = culprit_core::Deadlock::new(
+                "system_health",
+                Some("2026-10-25T03:30:00Z".into()),
+                vec![
+                    culprit_core::DeadlockProcess {
+                        id: "p1".into(),
+                        session: Some("61".into()),
+                        victim: true,
+                        database: Some("canary_foreign_db".into()),
+                        ..Default::default()
+                    },
+                    culprit_core::DeadlockProcess {
+                        id: "p2".into(),
+                        session: Some("64".into()),
+                        victim: false,
+                        database: Some("canary_foreign_db".into()),
+                        ..Default::default()
+                    },
+                ],
+                vec![
+                    culprit_core::DeadlockResource {
+                        id: "r1".into(),
+                        kind: "keylock".into(),
+                        object: Some("dbo.orders".into()),
+                        index: Some("ix_orders_status".into()),
+                        holders: vec![culprit_core::LockHolder { process: "p1".into(), mode: Some("S".into()) }],
+                        waiters: vec![culprit_core::LockHolder { process: "p2".into(), mode: Some("X".into()) }],
+                    },
+                    culprit_core::DeadlockResource {
+                        id: "r2".into(),
+                        kind: "keylock".into(),
+                        object: Some("dbo.orders".into()),
+                        index: Some("PK_orders".into()),
+                        holders: vec![culprit_core::LockHolder { process: "p2".into(), mode: Some("X".into()) }],
+                        waiters: vec![culprit_core::LockHolder { process: "p1".into(), mode: Some("S".into()) }],
+                    },
+                ],
+            );
+            culprit_core::deadlock::classify_in(engine_spec, &mut dl);
+            dl
+        };
+
+        let mssql_dl = make_key_lookup(mssql.spec());
+        assert!(mssql_dl.fixes.iter().any(|f| f.sql.is_some()), "MSSQL deadlock must carry RCSI advice SQL");
+        let mut mssql_dl_no_fixes = mssql_dl.clone();
+        mssql_dl_no_fixes.fixes.clear();
+        let pg_dl = make_key_lookup(pg.spec());
+
+        let base_pg: Value = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
+        let with_deadlock = |dl: &culprit_core::Deadlock| {
+            let mut snap = base_pg.clone();
+            snap["deadlocks"] = serde_json::json!({
+                "scope": "database",
+                "deadlocks": [dl],
+                "source": "pg_log",
+                "since_hours": 24.0
+            });
+            snap
+        };
+
+        let pg_with_mssql = with_deadlock(&mssql_dl);
+        assert!(
+            read_snapshot(pg_with_mssql.clone(), Some(&full_roster)).is_err(),
+            "PostgreSQL snapshot with MSSQL deadlock advice_engine must be refused under full roster"
+        );
+        assert!(
+            read_snapshot(pg_with_mssql, Some(&mssql_only)).is_err(),
+            "PostgreSQL snapshot with MSSQL deadlock advice_engine must be refused under MSSQL-only roster"
+        );
+
+        let pg_with_mssql_empty = with_deadlock(&mssql_dl_no_fixes);
+        assert!(
+            read_snapshot(pg_with_mssql_empty.clone(), Some(&full_roster)).is_err(),
+            "PostgreSQL snapshot with foreign advice_engine must be refused even when fixes is empty"
+        );
+        assert!(
+            read_snapshot(pg_with_mssql_empty, Some(&mssql_only)).is_err(),
+            "PostgreSQL snapshot with foreign advice_engine must be refused under MSSQL-only roster even when fixes is empty"
+        );
+
+        let pg_with_pg = with_deadlock(&pg_dl);
+        assert!(
+            read_snapshot(pg_with_pg.clone(), Some(&full_roster)).is_ok(),
+            "PostgreSQL snapshot with PostgreSQL deadlock must read cleanly under full roster"
+        );
+        assert!(
+            read_snapshot(pg_with_pg, Some(&mssql_only)).is_err(),
+            "PostgreSQL snapshot with PostgreSQL deadlock must be refused when PostgreSQL is omitted from roster"
+        );
     }
 }

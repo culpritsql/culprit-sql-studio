@@ -54,6 +54,70 @@ impl Dialect for Timescale {
     fn end_session(&self, session: &str) -> Option<String> {
         Postgres.end_session(session)
     }
+
+    fn create_index_advice(&self, index: &culprit_model::NewIndexSpec<'_>) -> Option<culprit_model::AdviceSql> {
+        use crate::advice_fragments::{self as frag, family as fam};
+        use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
+        let mut b = AdviceSql::builder();
+        b.fragment(fam::CREATE_KW);
+        if index.unique {
+            b.fragment(fam::UNIQUE_KW);
+        }
+        b.fragment(fam::INDEX_KW)
+            .schema_object(index.name, Engine)
+            .fragment(fam::ON_NEWLINE)
+            .relation(
+                index.target,
+                &frag::ADVICE_SYNTAX,
+                &crate::profile::GRAMMAR,
+                crate::profile::PROFILE.plan.plan_ident_keep_parts,
+                Engine,
+            )
+            .fragment(fam::SPACE_OPEN_PAREN)
+            .index_keys(index.keys, false, &frag::ADVICE_SYNTAX, Engine)
+            .fragment(fam::CLOSE_PAREN)
+            .index_include(index.keys, index.include, &frag::ADVICE_SYNTAX, Engine);
+        if self.per_chunk && !index.unique {
+            b.fragment(frag::TIMESCALE_TX_PER_CHUNK);
+        }
+        if let Some(filter) = index.filter {
+            b.fragment(fam::WHERE_NEWLINE).expression(filter);
+        }
+        b.fragment(fam::SEMICOLON);
+        Some(b.build())
+    }
+
+    fn drop_index_advice(&self, schema: &str, _table: &str, index: &str) -> Option<culprit_model::AdviceSql> {
+        use crate::advice_fragments::{self as frag, family as fam};
+        use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
+        let mut b = AdviceSql::builder();
+        b.fragment(fam::DROP_INDEX)
+            .qualified_relation(
+                &[schema, index],
+                &frag::ADVICE_SYNTAX,
+                &crate::profile::GRAMMAR,
+                crate::profile::PROFILE.plan.plan_ident_keep_parts,
+                Engine,
+            )
+            .fragment(fam::SEMICOLON);
+        Some(b.build())
+    }
+
+    fn refresh_statistics_advice(&self, target: culprit_model::AdviceRelation<'_>) -> Option<culprit_model::AdviceSql> {
+        Postgres.refresh_statistics_advice(target)
+    }
+
+    fn end_session_advice(&self, session: &str) -> Option<culprit_model::AdviceSql> {
+        Postgres.end_session_advice(session)
+    }
+
+    fn advice_fragments(&self) -> culprit_model::AdviceFragmentSet {
+        Postgres.advice_fragments()
+    }
+
+    fn advice_syntax(&self) -> Option<&'static culprit_model::AdviceSyntax> {
+        Postgres.advice_syntax()
+    }
 }
 
 #[cfg(test)]

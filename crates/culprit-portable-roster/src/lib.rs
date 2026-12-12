@@ -24,7 +24,12 @@ pub fn file_connections() -> impl Iterator<Item = (&'static EngineId, &'static c
 
 /// Look up a built-in portable profile by engine ID without issuing an admission handle.
 pub fn profile_for_id(id: &EngineId) -> Option<&'static culprit_model::Profile> {
-    BUILTIN_PROFILES.iter().copied().find(|profile| profile.id == id)
+    profile_for_tag(id.as_str())
+}
+
+/// Look up a built-in portable profile by engine tag without issuing an admission handle.
+pub fn profile_for_tag(tag: &str) -> Option<&'static culprit_model::Profile> {
+    BUILTIN_PROFILES.iter().copied().find(|profile| profile.id.as_str() == tag)
 }
 
 /// All shipped portable profiles in presentation order, regardless of installed drivers.

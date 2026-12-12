@@ -35,7 +35,7 @@ BROWSER_CATALOG_RAW = {
     "crates/culprit-model/src/engine_facts.rs": (
         "i18n::t(i18n::borrow_catalog_key(&r.message))", "i18n::t(i18n::borrow_catalog_key(&hint))",
     ),
-    "crates/culprit-model/src/presentation.rs": ("i18n::t(self.key)",),
+    "crates/culprit-model/src/presentation.rs": ("i18n::t(self.key)", "Message::catalog(self.key)"),
     "crates/culprit-model/src/profile.rs": ("i18n::t(key)", "i18n::t(key)"),
     # Metric labels also retain their checked key for citation and translation.
     "crates/culprit-model/src/plan_leaves.rs": ("i18n::t(key)", "i18n::t(key)"),
@@ -50,7 +50,7 @@ BROWSER_CATALOG_RAW = {
     "crates/culprit-model/src/format.rs": ("i18n::t(UNITS[unit])", "i18n::t(name)"),
     "crates/culprit-model/src/i18n/recorded.rs": (
         "Self::Catalog", "Self::Catalog", "Self::catalog(pair)", "Self::Catalog", "super::t(borrow_catalog_key(key))",
-        "Self::Catalog", "Self::Catalog",
+        "Self::Catalog", "Self::Catalog", "Self::Catalog", "Self::Catalog",
     ),
     # Rules and variants selected from checked catalog_key! literals.
     "crates/culprit-plans/src/lib.rs": ("i18n::t(codec.label)",),

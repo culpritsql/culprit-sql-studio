@@ -1,5 +1,6 @@
 //! The native picker delegates only the selected XML. Imported labels never select a database or native source.
 use super::localization::AppLang;
+use super::workspace::Ws;
 use crate::requests;
 use culprit_core::{
     NativeLogAnalysis, NativeLogFormat, NativeLogLimits, Result,
@@ -37,12 +38,13 @@ pub(crate) fn cancel_native_events(
 }
 #[tauri::command]
 pub(crate) async fn open_native_events(
+    ws: Ws<'_>,
     app: tauri::AppHandle,
     window: tauri::WebviewWindow,
     requests: State<'_, EventImports>,
     lang: AppLang<'_>,
     request_id: String,
-) -> Result<Option<NativeLogAnalysis>> {
+) -> Result<Option<culprit_model::PresentedJson>> {
     let language = lang.current();
     language
         .run_async(async {
@@ -68,7 +70,7 @@ pub(crate) async fn open_native_events(
                     let Some(picked) = picked else { return Ok(None) };
                     let path = picked.into_path().map_err(|_| unreadable())?;
                     let format = format_for_path(&path)?;
-                    settle_import(permit, &cancellation, move |operation| {
+                    let analysis = settle_import(permit, &cancellation, move |operation| {
                         culprit_workspace::native_logs::analyze_file_with(
                             &path,
                             format,
@@ -76,8 +78,15 @@ pub(crate) async fn open_native_events(
                             operation,
                         )
                     })
-                    .await
-                    .map(Some)
+                    .await?;
+                    let engine = ws.roster().require(&analysis.evidence.engine())?;
+                    culprit_model::present_json_for_engine(
+                        &analysis,
+                        engine,
+                        ws.roster(),
+                        culprit_model::AdviceDisclosure::Granted,
+                    )
+                    .map(|value| Some(culprit_model::PresentedJson(value)))
                 })
                 .await
         })

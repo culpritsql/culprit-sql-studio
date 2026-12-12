@@ -99,7 +99,7 @@ impl NativeFrozenCapture for Reader {
                         resources: graph.resources,
                         pattern: graph.pattern,
                     };
-                    event.redact_for_grammar(self.connector.owner.grammar());
+                    event.redact_in(self.connector.owner.spec());
                     if !event.is_valid() {
                         return Err(native::invalid());
                     }

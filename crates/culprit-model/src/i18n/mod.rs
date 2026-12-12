@@ -278,6 +278,14 @@ pub fn t(key: CatalogKey<'_>, args: &[(&str, Arg)]) -> String {
     LanguageContext::current().t(key, args)
 }
 
+/// The argument names the English template of `key` uses, or `None` when English has no such key
+/// or its template does not parse. Other languages are required to use the same names.
+pub(crate) fn english_argument_names(key: &str) -> Option<std::collections::BTreeSet<String>> {
+    let english = english();
+    let template = english.message_by_text(key)?;
+    argument_kinds(template).ok().map(|kinds| kinds.into_keys().collect())
+}
+
 /// True iff `value` equals the exact catalog text of `key` in any bundled language.
 pub fn matches_catalog_phrase(key: CatalogKey<'_>, value: &str) -> bool {
     let key_str = catalog_key_text(key);

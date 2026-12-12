@@ -358,7 +358,7 @@ impl PlanCoverageWording {
 }
 
 pub struct TableDdlProfile {
-    pub table_ddl_generated_column_clauses: fn(&str, Option<&str>) -> Option<Vec<String>>,
+    pub table_ddl_generated_column_clauses: fn(bool, Option<&str>) -> Option<crate::AdviceSql>,
     pub index_clustering_keywords: [&'static str; 2],
 }
 
@@ -963,6 +963,10 @@ impl Profile {
         self.plan.deadlock_retry_detail.as_ref().map(TextSpec::render)
     }
 
+    pub fn deadlock_retry_detail_message(&self) -> Option<crate::i18n::Message> {
+        self.plan.deadlock_retry_detail.as_ref().map(TextSpec::to_message)
+    }
+
     pub fn deadlock_limitation(&self) -> Option<String> {
         self.plan.deadlock_limitation.as_ref().map(TextSpec::render)
     }
@@ -1094,8 +1098,12 @@ impl Profile {
     }
 
     #[cfg(feature = "native-profile")]
-    pub fn table_ddl_generated_column_clauses(&self, nullability: &str, default: Option<&str>) -> Option<Vec<String>> {
-        (self.catalog.table_ddl?.table_ddl_generated_column_clauses)(nullability, default)
+    pub fn table_ddl_generated_column_clauses(
+        &self,
+        nullable: bool,
+        default: Option<&str>,
+    ) -> Option<crate::AdviceSql> {
+        (self.catalog.table_ddl?.table_ddl_generated_column_clauses)(nullable, default)
     }
 
     #[cfg(feature = "native-profile")]

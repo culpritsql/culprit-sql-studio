@@ -17,7 +17,6 @@ test("Schema DDL renders Rust-built Summary.table_ddls items and localized notes
       schema: "public",
       table: "orders",
       original: false,
-      text: "",
       items: [
         { note: { kind: "catalog", key: "ui.schema_model.logical_ysql", arguments: {} } },
         { sql: 'CREATE TABLE "public"."orders" (\n  "id" bigint NOT NULL,\n  CONSTRAINT "orders_pkey" PRIMARY KEY ("id" ASC)\n) WITH (colocation = false) SPLIT INTO 3 TABLETS;' },
@@ -28,7 +27,6 @@ test("Schema DDL renders Rust-built Summary.table_ddls items and localized notes
       schema: "default",
       table: "events",
       original: false,
-      text: "",
       items: [{ note: { kind: "catalog", key: "provider.clickhouse.ddl", arguments: {} } }],
     },
   ];

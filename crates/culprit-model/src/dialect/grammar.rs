@@ -741,6 +741,11 @@ pub trait Dialect: Send + Sync {
     /// An empty name is refused.
     fn quote(&self, ident: &str) -> Result<String, EmptyIdentifier>;
 
+    /// Quote an event-session identifier. Defaults to [`Dialect::quote`].
+    fn quote_event_session(&self, ident: &str) -> crate::Result<String> {
+        self.quote(ident).map_err(|_| crate::invalid_source())
+    }
+
     /// Names joined with dots, each quoted: `[dbo].[orders]`, `public.orders`. An empty part is refused.
     fn qualified(&self, parts: &[&str]) -> Result<String, EmptyIdentifier> {
         let mut quoted = Vec::with_capacity(parts.len());
@@ -781,6 +786,36 @@ pub trait Dialect: Send + Sync {
     /// references (e.g. Showplan).
     fn plan_column_reference_alias_suffix(&self) -> bool {
         false
+    }
+
+    /// Typed product-generated `CREATE INDEX` advice (never passes through the statement redactor).
+    fn create_index_advice(&self, _index: &crate::NewIndexSpec<'_>) -> Option<crate::AdviceSql> {
+        None
+    }
+
+    /// Typed product-generated `DROP INDEX` advice.
+    fn drop_index_advice(&self, _schema: &str, _table: &str, _index: &str) -> Option<crate::AdviceSql> {
+        None
+    }
+
+    /// Typed product-generated statistics refresh advice (`ANALYZE`, `UPDATE STATISTICS`, `ANALYZE TABLE`).
+    fn refresh_statistics_advice(&self, _target: crate::AdviceRelation<'_>) -> Option<crate::AdviceSql> {
+        None
+    }
+
+    /// Typed product-generated session termination advice (`KILL`, `pg_terminate_backend`, `KILL QUERY`).
+    fn end_session_advice(&self, _session: &str) -> Option<crate::AdviceSql> {
+        None
+    }
+
+    /// Closed static set of product-authored SQL fragments owned by this engine.
+    fn advice_fragments(&self) -> crate::AdviceFragmentSet {
+        crate::AdviceFragmentSet::EMPTY
+    }
+
+    /// Engine-owned punctuation and structural SQL fragments for portable advice builders.
+    fn advice_syntax(&self) -> Option<&'static crate::AdviceSyntax> {
+        None
     }
 }
 

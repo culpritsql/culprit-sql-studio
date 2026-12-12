@@ -104,18 +104,42 @@ pub(crate) async fn deadlocks(
     name: String,
     since_hours: f64,
     asked_for: Option<bool>,
-) -> DesktopResult<culprit_core::DeadlockReport> {
+) -> DesktopResult<culprit_model::PresentedJson> {
     let since_hours =
         culprit_workspace::window::validate_since_hours(since_hours).map_err(DesktopError::for_call(asked_for))?;
-    lang.current().run_async(ws.deadlocks(&name, since_hours)).await.map_err(DesktopError::for_call(asked_for))
+    let reject = DesktopError::for_call(asked_for);
+    lang.current()
+        .run_async(async {
+            let report = ws.deadlocks(&name, since_hours).await.map_err(reject)?;
+            let engine = ws.roster().require(&ws.connection(&name).map_err(reject)?.engine).map_err(reject)?;
+            culprit_model::present_json_for_engine(
+                &report,
+                engine,
+                ws.roster(),
+                culprit_model::AdviceDisclosure::Granted,
+            )
+            .map(culprit_model::PresentedJson)
+            .map_err(reject)
+        })
+        .await
 }
 /// Deadlocks in pasted or dropped text: SQL Server .xdl XML, InnoDB status, Postgres log lines. No connection needed.
 #[tauri::command]
-pub(crate) async fn parse_deadlock(ws: Ws<'_>, lang: AppLang<'_>, text: String) -> Result<Vec<culprit_core::Deadlock>> {
+pub(crate) async fn parse_deadlock(
+    ws: Ws<'_>,
+    lang: AppLang<'_>,
+    text: String,
+) -> Result<culprit_model::PresentedJson> {
     let ws = ws.inner().clone();
     let language = lang.current();
-    culprit_workspace::run_blocking(move || language.run(|| culprit_workspace::plan_io::deadlocks(&text, ws.roster())))
-        .await
+    culprit_workspace::run_blocking(move || {
+        language.run(|| {
+            let (deadlocks, policy) = culprit_workspace::plan_io::deadlocks_with_policy(&text, ws.roster())?;
+            let presentation = culprit_model::AdvicePresentation::granted_for(*policy);
+            culprit_model::present_json_value(&deadlocks, presentation).map(culprit_model::PresentedJson)
+        })
+    })
+    .await
 }
 
 #[cfg(test)]

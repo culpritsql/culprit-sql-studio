@@ -62,6 +62,116 @@ impl Dialect for Sqlite {
     fn end_session(&self, _session: &str) -> Option<String> {
         None
     }
+
+    fn create_index_advice(&self, index: &culprit_model::NewIndexSpec<'_>) -> Option<culprit_model::AdviceSql> {
+        use crate::advice_fragments as frag;
+        use culprit_model::{AdviceIdentifierQuote::Engine, AdviceRelation, AdviceSql};
+        let mut b = AdviceSql::builder();
+        b.fragment(frag::CREATE_KW);
+        if index.unique {
+            b.fragment(frag::UNIQUE_KW);
+        }
+        b.fragment(frag::INDEX_IF_NOT_EXISTS);
+        let leaf_table = match index.target {
+            AdviceRelation::Table(table) => {
+                b.schema_object(index.name, Engine);
+                table
+            }
+            AdviceRelation::Qualified { schema, table } => {
+                if schema.is_empty() {
+                    b.schema_object(index.name, Engine);
+                } else {
+                    b.qualified_relation(
+                        &[schema, index.name],
+                        &frag::ADVICE_SYNTAX,
+                        &GRAMMAR,
+                        crate::profile::PROFILE.plan.plan_ident_keep_parts,
+                        Engine,
+                    );
+                }
+                table
+            }
+            AdviceRelation::Parts(parts) => {
+                let effective = if parts.len() == 2 && parts[0].is_empty() { &parts[1..] } else { parts };
+                match effective.split_last() {
+                    Some((&table, prefix)) if !prefix.is_empty() => {
+                        let mut index_parts = prefix.to_vec();
+                        index_parts.push(index.name);
+                        b.qualified_relation(
+                            &index_parts,
+                            &frag::ADVICE_SYNTAX,
+                            &GRAMMAR,
+                            crate::profile::PROFILE.plan.plan_ident_keep_parts,
+                            Engine,
+                        );
+                        table
+                    }
+                    Some((&table, _)) => {
+                        b.schema_object(index.name, Engine);
+                        table
+                    }
+                    None => {
+                        b.schema_object(index.name, Engine);
+                        ""
+                    }
+                }
+            }
+        };
+        b.fragment(frag::ON_NEWLINE)
+            .schema_object(leaf_table, Engine)
+            .fragment(frag::SPACE_OPEN_PAREN)
+            .index_keys(index.keys, false, &frag::ADVICE_SYNTAX, Engine)
+            .fragment(frag::CLOSE_PAREN);
+        if let Some(filter) = index.filter {
+            b.fragment(frag::WHERE_NEWLINE).expression(filter);
+        }
+        b.fragment(frag::WRITE_LOCK_NOTE);
+        Some(b.build())
+    }
+
+    fn drop_index_advice(&self, schema: &str, _table: &str, index: &str) -> Option<culprit_model::AdviceSql> {
+        use crate::advice_fragments as frag;
+        use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
+        let mut b = AdviceSql::builder();
+        b.fragment(frag::DROP_INDEX_IF_EXISTS)
+            .qualified_relation(
+                &[schema, index],
+                &frag::ADVICE_SYNTAX,
+                &GRAMMAR,
+                crate::profile::PROFILE.plan.plan_ident_keep_parts,
+                Engine,
+            )
+            .fragment(frag::SEMICOLON);
+        Some(b.build())
+    }
+
+    fn refresh_statistics_advice(&self, target: culprit_model::AdviceRelation<'_>) -> Option<culprit_model::AdviceSql> {
+        use crate::advice_fragments as frag;
+        use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
+        let mut b = AdviceSql::builder();
+        b.fragment(frag::ANALYZE)
+            .relation(
+                target,
+                &frag::ADVICE_SYNTAX,
+                &GRAMMAR,
+                crate::profile::PROFILE.plan.plan_ident_keep_parts,
+                Engine,
+            )
+            .fragment(frag::SEMICOLON);
+        Some(b.build())
+    }
+
+    fn advice_fragments(&self) -> culprit_model::AdviceFragmentSet {
+        crate::advice_fragments::ADVICE_FRAGMENTS
+    }
+
+    fn advice_syntax(&self) -> Option<&'static culprit_model::AdviceSyntax> {
+        Some(&crate::advice_fragments::ADVICE_SYNTAX)
+    }
+
+    fn end_session_advice(&self, _session: &str) -> Option<culprit_model::AdviceSql> {
+        None
+    }
 }
 
 pub static GRAMMAR: GrammarProfile = GrammarProfile {
@@ -232,5 +342,52 @@ mod tests {
         );
         assert!(READ_SAFETY.deny_explain_pragma);
         assert!(READ_SAFETY.deny_next_value_for);
+    }
+
+    #[test]
+    fn create_index_advice_refuses_empty_interior_and_trailing_relation_components() {
+        use culprit_model::{AdviceDisclosure, AdvicePart, AdviceRelation, NewIndexSpec};
+
+        let keys = vec!["id".to_string()];
+        for invalid_parts in [&["secret_db", "", "orders"][..], &["secret_db", ""][..], &["", "", "orders"][..]] {
+            let spec = NewIndexSpec {
+                target: AdviceRelation::Parts(invalid_parts),
+                unique: false,
+                name: "ix_orders",
+                keys: &keys,
+                include: &[],
+                filter: None,
+                online: Online::No,
+            };
+            let advice = Sqlite.create_index_advice(&spec).unwrap();
+            if invalid_parts.len() == 3 && invalid_parts[0] == "secret_db" {
+                assert!(
+                    !advice
+                        .parts()
+                        .iter()
+                        .any(|p| matches!(p, AdvicePart::SchemaObject { name, .. } if name == "secret_db")),
+                    "SQLite create_index_advice shifted database qualifier into SchemaObject: {:?}",
+                    advice.parts()
+                );
+            }
+            assert!(advice.render(AdviceDisclosure::Granted, &Sqlite, &GRAMMAR).is_err());
+            assert!(advice.render(AdviceDisclosure::Redacted, &Sqlite, &GRAMMAR).is_err());
+            assert!(advice.redact(AdviceDisclosure::Redacted, &Sqlite, &GRAMMAR).is_err());
+        }
+
+        // Absent optional schema (`["", "orders"]`) still succeeds cleanly.
+        let valid = Sqlite
+            .create_index_advice(&NewIndexSpec {
+                target: AdviceRelation::Parts(&["", "orders"]),
+                unique: false,
+                name: "ix_orders",
+                keys: &keys,
+                include: &[],
+                filter: None,
+                online: Online::No,
+            })
+            .unwrap();
+        let rendered = valid.render(AdviceDisclosure::Redacted, &Sqlite, &GRAMMAR).unwrap();
+        assert!(rendered.starts_with("CREATE INDEX IF NOT EXISTS \"ix_orders\"\n    ON \"orders\" (\"id\")"), "{rendered}");
     }
 }

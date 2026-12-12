@@ -564,6 +564,7 @@ fn read_deadlock(at: &str) -> Deadlock {
         sql: None,
         finding: Some("config:read-committed-snapshot".into()),
         kind: None,
+        messages: Default::default(),
     }];
     d
 }

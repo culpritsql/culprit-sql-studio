@@ -7,7 +7,7 @@ use culprit_model::disclosure::SqlDisclosure;
 
 fn redacted_policy() -> SqlDisclosure {
     let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MYSQL).unwrap();
-    SqlDisclosure::redacted(engine.grammar())
+    SqlDisclosure::redacted(engine)
 }
 fn report(case: GroupReplicationCase) -> GroupReplicationReport {
     let (source, records) = group_replication_evidence(case);

@@ -112,7 +112,7 @@ fn blocking_json(live: &LiveState) -> Value {
 }
 
 pub async fn deadlocks(ws: &Workspace, args: DeadlocksArgs, out: &Out) -> Result<u8> {
-    let report = match (&args.file, &args.connection) {
+    let (report, presentation) = match (&args.file, &args.connection) {
         (Some(path), _) => {
             let text = if path.as_os_str() == "-" {
                 let mut buf = String::new();
@@ -121,17 +121,22 @@ pub async fn deadlocks(ws: &Workspace, args: DeadlocksArgs, out: &Out) -> Result
             } else {
                 std::fs::read_to_string(path).map_err(|e| Error::invalid(format!("{}: {e}", path.display())))?
             };
-            DeadlockReport {
-                deadlocks: culprit_workspace::plan_io::deadlocks(&text, ws.roster())?,
-                source: t!("cli.deadlocks.from_file"),
-                ..Default::default()
-            }
+            let (deadlocks, policy) = culprit_workspace::plan_io::deadlocks_with_policy(&text, ws.roster())?;
+            (
+                DeadlockReport { deadlocks, source: t!("cli.deadlocks.from_file"), ..Default::default() },
+                culprit_model::AdvicePresentation::granted_for(*policy),
+            )
         }
-        (None, Some(connection)) => ws.deadlocks(connection, parse_since(&args.since)?).await?,
+        (None, Some(connection)) => {
+            let report = ws.deadlocks(connection, parse_since(&args.since)?).await?;
+            let engine = ws.roster().require(&ws.connection(connection)?.engine)?;
+            (report, culprit_model::AdvicePresentation::granted_for(engine))
+        }
         (None, None) => return Err(Error::invalid(t!("cli.deadlocks.name_one"))),
     };
     if out.format() == Format::Json {
-        out.value(&serde_json::to_value(&report).unwrap_or(Value::Null));
+        let presented = culprit_model::present_json_value(&report, presentation)?;
+        out.value(&presented);
         return Ok(0);
     }
     println!("{}", report_count_line(&report));
@@ -143,7 +148,7 @@ pub async fn deadlocks(ws: &Workspace, args: DeadlocksArgs, out: &Out) -> Result
     }
     for d in &report.deadlocks {
         println!();
-        print_deadlock(d, out);
+        print_deadlock(d, out, presentation);
     }
     Ok(0)
 }
@@ -193,7 +198,7 @@ fn hours_phrase(hours: f64) -> String {
     }
 }
 
-fn print_deadlock(d: &Deadlock, out: &Out) {
+fn print_deadlock(d: &Deadlock, out: &Out, presentation: culprit_model::AdvicePresentation) {
     let when = d.at.as_deref().map(|t| format!("{} ", t.replace('T', " ").trim_end_matches('Z'))).unwrap_or_default();
     println!("{}{}", out.dim(&when), out.bold(&d.headline));
     println!("  {}", d.explanation);
@@ -220,7 +225,14 @@ fn print_deadlock(d: &Deadlock, out: &Out) {
     }
     for (i, fix) in d.fixes.iter().enumerate() {
         println!("  {}. {}: {}", i + 1, out.bold(&fix.title), fix.detail);
-        if let Some(sql) = &fix.sql {
+        if let Some(sql) = fix
+            .sql
+            .as_ref()
+            .and_then(|sql| {
+                culprit_model::present_advice(sql, presentation.disclosure, presentation.dialect, presentation.grammar)
+                    .ok()
+            })
+        {
             println!("     {sql}");
         }
     }

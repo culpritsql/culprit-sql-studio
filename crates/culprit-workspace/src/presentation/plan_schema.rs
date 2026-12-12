@@ -14,7 +14,7 @@ const MAX_INDEX_COLUMNS: usize = 8;
 
 /// The admitted plan supplies the type schema. Only a current grant for this plan's owner can publish it.
 pub fn type_schema(view: PlanView<'_>, disclosure: SqlDisclosure) -> Option<Value> {
-    if !disclosure.for_owner(&view.id(), view.policy().grammar()).allows_original() {
+    if !disclosure.for_owner(view.policy()).allows_original() {
         return None;
     }
     let words = culprit_core::analysis::plan_presentation::plan_view_resolved(view).ok()?.current_type_schema?;

@@ -54,6 +54,16 @@ pub use native::recorded_capability_label;
 pub(crate) use native::retained_settings_product_id;
 pub use native::{NativeEngineSpec, native_spec};
 
+/// Resolve the closed static [`culprit_model::AdviceFragmentSet`] for `engine_tag` during deserialization.
+///
+/// Honors any explicit roster scope installed via [`culprit_model::with_roster_advice_fragments`]
+/// first; otherwise resolves built-in engine fragment tables directly from the portable roster.
+pub fn advice_fragments_for_read(engine_tag: &str) -> Option<culprit_model::AdviceFragmentSet> {
+    culprit_model::resolve_read_advice_fragments(engine_tag, |tag| {
+        culprit_portable_roster::profile_for_tag(tag).map(|profile| profile.dialect().advice_fragments())
+    })
+}
+
 static BUILTIN_ANALYSIS_POLICIES: std::sync::OnceLock<culprit_check_kit::engine_policy::AnalysisPolicies> =
     std::sync::OnceLock::new();
 

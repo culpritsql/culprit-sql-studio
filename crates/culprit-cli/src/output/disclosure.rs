@@ -9,8 +9,8 @@ pub(super) fn report(source: &ResolvedReport<'_>) -> Result<Report> {
 
 pub(super) fn drift(source: &culprit_core::Drift) -> Result<culprit_core::Drift> {
     let roster = culprit_portable_roster::builtin_roster();
-    let policy_a = SqlDisclosure::redacted(roster.require(&source.a.engine)?.grammar());
-    let policy_b = SqlDisclosure::redacted(roster.require(&source.b.engine)?.grammar());
+    let policy_a = SqlDisclosure::redacted(roster.require(&source.a.engine)?);
+    let policy_b = SqlDisclosure::redacted(roster.require(&source.b.engine)?);
     let masker = culprit_workspace::presentation::mask::IdentityMasker::unstamped();
     let mut drift = source.clone();
     culprit_workspace::presentation::disclosure::drift(&mut drift, policy_a, policy_b, &masker, &masker, &roster)?;
@@ -37,7 +37,8 @@ pub(super) fn query_progress(source: &culprit_core::QueryProgress) -> Result<cul
 
 pub(super) fn index_advice(source: &culprit_core::IndexAdvice) -> Result<culprit_core::IndexAdvice> {
     let roster = culprit_portable_roster::builtin_roster();
-    let engine = source.engine.as_ref().ok_or_else(|| culprit_core::telemetry::DeliveryProblem::InvalidContract.error())?;
+    let engine =
+        source.engine.as_ref().ok_or_else(|| culprit_core::telemetry::DeliveryProblem::InvalidContract.error())?;
     let policy = SqlDisclosure::redacted(roster.require(engine)?.grammar());
     let masker = culprit_workspace::presentation::mask::IdentityMasker::unstamped();
     let mut projected = source.clone();

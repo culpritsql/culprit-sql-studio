@@ -4,7 +4,8 @@ pub use crate::catalog::{TableDdl, TableDdlItem};
 
 use super::grammar::strip_asc_desc;
 use crate::{
-    Profile,
+    AdviceIdentifierQuote::Strict,
+    AdviceSql, AdviceSqlBuilder, Profile, SuggestedSql,
     catalog::{ColumnInfo, ForeignKey},
     i18n::Message,
 };
@@ -36,11 +37,9 @@ pub trait TableDdlHooks {
         None
     }
 
-    fn primary_key_columns(&self, pk_index_position: usize, quote: &dyn Fn(&str) -> String) -> String;
+    fn primary_key_columns(&self, pk_index_position: usize, syntax: &crate::AdviceSyntax, out: &mut AdviceSqlBuilder);
 
-    fn table_suffix(&self) -> String {
-        String::new()
-    }
+    fn table_suffix(&self, _out: &mut AdviceSqlBuilder) {}
 
     fn leading_note(&self) -> Option<Message> {
         None
@@ -65,7 +64,7 @@ pub fn table_ddl_for(
 
     if let Some(missing) = hooks.captured_only() {
         return match original_sql {
-            Some(sql) => single(TableDdlItem::sql(sql)),
+            Some(sql) => single(TableDdlItem::sql(SuggestedSql::engine_statement(sql))),
             None => single(TableDdlItem::note(missing)),
         };
     }
@@ -74,26 +73,26 @@ pub fn table_ddl_for(
     }
     if table.is_virtual {
         return match original_sql {
-            Some(sql) => single(TableDdlItem::sql(sql)),
+            Some(sql) => single(TableDdlItem::sql(SuggestedSql::engine_statement(sql))),
             None => single(TableDdlItem::note(crate::message!("ui.schema_model.virtual_missing"))),
         };
     }
     if spec.requires_sharding_for_index_catalog() && !table.has_sharding {
         return match original_sql {
-            Some(sql) => single(TableDdlItem::sql(sql)),
+            Some(sql) => single(TableDdlItem::sql(SuggestedSql::engine_statement(sql))),
             None => single(TableDdlItem::note(crate::message!("ui.schema_model.docdb_missing"))),
         };
     }
     if original_sql.is_none()
         && columns
             .iter()
-            .any(|c| c.generated && spec.table_ddl_generated_column_clauses("NOT NULL", c.default.as_deref()).is_none())
+            .any(|c| c.generated && spec.table_ddl_generated_column_clauses(false, c.default.as_deref()).is_none())
     {
         return single(TableDdlItem::note(crate::message!("ui.schema_model.generated_missing")));
     }
 
-    let q = |n: &str| spec.grammar().quote_strict(n).unwrap_or_else(|_| "…".to_owned());
-    let qualified_table = format!("{}.{}", q(table.schema), q(table.name));
+    let grammar = spec.grammar();
+    let q = |n: &str| grammar.quote_strict(n).unwrap_or_else(|_| "…".to_owned());
 
     let pk = indexes.iter().enumerate().find(|(_, i)| i.is_primary_key);
     if spec.requires_sharding_for_index_catalog()
@@ -104,48 +103,92 @@ pub fn table_ddl_for(
         return single(TableDdlItem::note(crate::message!("ui.schema_model.primary_key_sharding_missing")));
     }
 
+    let syntax = spec.dialect().advice_syntax();
+    let ddl = syntax.and_then(|s| s.ddl);
+
     let create_table = match original_sql {
-        Some(sql) => sql,
+        Some(sql) => SuggestedSql::engine_statement(sql),
         None => {
-            let mut lines: Vec<String> = columns
-                .iter()
-                .map(|c| {
-                    let mut parts = vec![format!("  {} {}", q(&c.name), c.data_type)];
-                    let nullability = if c.nullable { "NULL" } else { "NOT NULL" };
-                    if c.generated
-                        && let Some(clauses) =
-                            spec.table_ddl_generated_column_clauses(nullability, c.default.as_deref())
-                    {
-                        parts.extend(clauses);
-                    } else {
-                        parts.push(nullability.into());
-                        if let Some(def) = c.default.as_deref().filter(|_| !c.generated) {
-                            parts.push(format!("DEFAULT {def}"));
-                        }
+            let (Some(syntax), Some(ddl)) = (syntax, ddl) else {
+                return single(TableDdlItem::note(crate::message!("ui.schema_model.generated_missing")));
+            };
+            let mut b = AdviceSql::builder();
+            b.fragment(ddl.create_table)
+                .qualified_relation(
+                    &[table.schema, table.name],
+                    syntax,
+                    grammar,
+                    spec.plan.plan_ident_keep_parts,
+                    Strict,
+                )
+                .fragment(ddl.open_body);
+            let mut line_count = 0usize;
+            for c in columns {
+                if line_count > 0 {
+                    b.fragment(ddl.col_sep);
+                }
+                line_count += 1;
+                b.fragment(ddl.col_indent)
+                    .schema_object(&c.name, Strict)
+                    .fragment(syntax.space)
+                    .expression(&c.data_type)
+                    .fragment(syntax.space);
+                if c.generated
+                    && let Some(clauses) = spec.table_ddl_generated_column_clauses(c.nullable, c.default.as_deref())
+                {
+                    b.push_advice(clauses);
+                } else {
+                    b.fragment(if c.nullable { ddl.null_kw } else { ddl.not_null });
+                    if let Some(def) = c.default.as_deref().filter(|_| !c.generated) {
+                        b.fragment(ddl.default_kw).expression(def);
                     }
-                    parts.join(" ")
-                })
-                .collect();
+                }
+            }
 
             if let Some((pk_pos, pk)) = pk {
-                let keys = hooks.primary_key_columns(pk_pos, &q);
-                lines.push(format!("  CONSTRAINT {} PRIMARY KEY ({keys})", q(pk.name)));
+                if line_count > 0 {
+                    b.fragment(ddl.col_sep);
+                }
+                line_count += 1;
+                b.fragment(ddl.constraint_kw).schema_object(pk.name, Strict).fragment(ddl.primary_key_open);
+                hooks.primary_key_columns(pk_pos, syntax, &mut b);
+                b.fragment(syntax.close_paren);
             }
 
             for fk in outgoing_foreign_keys {
-                let cols = fk.columns.iter().map(|c| q(c)).collect::<Vec<_>>().join(", ");
-                let refs = fk.ref_columns.iter().map(|c| q(c)).collect::<Vec<_>>().join(", ");
-                lines.push(format!(
-                    "  CONSTRAINT {} FOREIGN KEY ({cols}) REFERENCES {}.{} ({refs})",
-                    q(&fk.name),
-                    q(&fk.ref_schema),
-                    q(&fk.ref_table)
-                ));
+                if line_count > 0 {
+                    b.fragment(ddl.col_sep);
+                }
+                line_count += 1;
+                b.fragment(ddl.constraint_kw).schema_object(&fk.name, Strict).fragment(ddl.foreign_key_open);
+                for (i, col) in fk.columns.iter().enumerate() {
+                    if i > 0 {
+                        b.fragment(syntax.comma_space);
+                    }
+                    b.schema_object(col, Strict);
+                }
+                b.fragment(ddl.references_kw)
+                    .qualified_relation(
+                        &[&fk.ref_schema, &fk.ref_table],
+                        syntax,
+                        grammar,
+                        spec.plan.plan_ident_keep_parts,
+                        Strict,
+                    )
+                    .fragment(syntax.space_open_paren);
+                for (i, col) in fk.ref_columns.iter().enumerate() {
+                    if i > 0 {
+                        b.fragment(syntax.comma_space);
+                    }
+                    b.schema_object(col, Strict);
+                }
+                b.fragment(syntax.close_paren);
             }
 
-            let distribution = hooks.table_suffix();
-
-            format!("CREATE TABLE {qualified_table} (\n{}\n){distribution};", lines.join(",\n"))
+            b.fragment(ddl.close_body);
+            hooks.table_suffix(&mut b);
+            b.fragment(syntax.semicolon);
+            SuggestedSql::advice(b.build())
         }
     };
 
@@ -163,39 +206,59 @@ pub fn table_ddl_for(
             && def.len() >= 7
             && def[..7].eq_ignore_ascii_case("CREATE ")
         {
-            items.push(TableDdlItem::sql(format!("{};", def.trim_end().trim_end_matches(';'))));
+            items.push(TableDdlItem::sql(SuggestedSql::engine_statement(format!(
+                "{};",
+                def.trim_end().trim_end_matches(';')
+            ))));
             continue;
         }
-        let Some(kind) = spec
-            .table_ddl_index_clustering_keyword(idx.is_clustered)
-            .filter(|_| !spec.requires_native_index_definition())
-        else {
+        let (Some(syntax), Some(ddl)) = (syntax.filter(|_| !spec.requires_native_index_definition()), ddl) else {
             items.push(TableDdlItem::note(crate::message!(
                 "ui.schema_model.index_definition_missing",
                 index = q(idx.name)
             )));
             continue;
         };
-        let keys: Vec<String> = idx
-            .columns
-            .iter()
-            .map(|c| {
-                let (name, desc) = strip_asc_desc(c);
-                format!("{}{}", q(name), if desc { " DESC" } else { "" })
-            })
-            .collect();
-        let unique = if idx.is_unique { "UNIQUE " } else { "" };
-        let include = if idx.include.is_empty() {
-            String::new()
-        } else {
-            format!(" INCLUDE ({})", idx.include.iter().map(|c| q(c)).collect::<Vec<_>>().join(", "))
-        };
-        let filter = idx.filter.map_or_else(String::new, |f| format!(" WHERE {f}"));
-        items.push(TableDdlItem::sql(format!(
-            "CREATE {unique}{kind}INDEX {} ON {qualified_table} ({}){include}{filter};",
-            q(idx.name),
-            keys.join(", ")
-        )));
+        let clustering = ddl.clustering_keywords[usize::from(idx.is_clustered)];
+        let mut b = AdviceSql::builder();
+        b.fragment(ddl.create_kw);
+        if idx.is_unique {
+            b.fragment(ddl.unique_kw);
+        }
+        if let Some(kind) = clustering {
+            b.fragment(kind);
+        }
+        b.fragment(ddl.index_kw)
+            .schema_object(idx.name, Strict)
+            .fragment(ddl.on_kw)
+            .qualified_relation(&[table.schema, table.name], syntax, grammar, spec.plan.plan_ident_keep_parts, Strict)
+            .fragment(syntax.space_open_paren);
+        for (i, col) in idx.columns.iter().enumerate() {
+            if i > 0 {
+                b.fragment(syntax.comma_space);
+            }
+            let (name, desc) = strip_asc_desc(col);
+            b.schema_object(name, Strict);
+            if desc {
+                b.fragment(syntax.desc);
+            }
+        }
+        b.fragment(syntax.close_paren);
+        if !idx.include.is_empty() {
+            b.fragment(ddl.include_open);
+            for (i, col) in idx.include.iter().enumerate() {
+                if i > 0 {
+                    b.fragment(syntax.comma_space);
+                }
+                b.schema_object(col, Strict);
+            }
+            b.fragment(syntax.close_paren);
+        }
+        if let Some(filter) = idx.filter {
+            b.fragment(ddl.where_kw).expression(filter);
+        }
+        b.fragment(syntax.semicolon);
+        items.push(TableDdlItem::sql(SuggestedSql::advice(b.build())));
     }
 
     TableDdl::from_items(table.schema, table.name, has_original, items)
