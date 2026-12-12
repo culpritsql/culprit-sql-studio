@@ -21,6 +21,8 @@ use culprit_model::{
 };
 
 use crate::settings::cohort::PostgresConfigurationAdvice;
+use culprit_model::{AdviceIdentifierQuote, AdviceSizeUnit, AdviceSql, SettingValue, SuggestedSql};
+use culprit_postgres_portable::advice_fragments as frag;
 
 fn value<'a>(base: &'a SnapshotBase, names: &[&str]) -> Option<&'a str> {
     names.iter().find_map(|name| base.setting(name).map(|setting| setting.value.as_str()))
@@ -258,33 +260,35 @@ fn words<P, C, V, W, T>(
 ) -> Words {
     match *case {
         Case::TrackIoTiming => {
-            let change = setting_change(server, "track_io_timing", "on", profile);
+            let change =
+                setting_change(server, "track_io_timing", &SettingValue::static_fragment(frag::SETTING_ON), profile);
             setting_words(
                 t!("check.config.track_io_timing.title"),
                 t!("check.config.track_io_timing.summary"),
                 Fix {
                     summary: [t!("check.config.track_io_timing.fix"), change.how].join(" "),
-                    sql: change.sql,
+                    sql: change.sql.map(SuggestedSql::advice),
                     cost: None,
                 },
             )
         }
         Case::AutovacuumOff => {
-            let change = setting_change(server, "autovacuum", "on", profile);
+            let change =
+                setting_change(server, "autovacuum", &SettingValue::static_fragment(frag::SETTING_ON), profile);
             setting_words(
                 t!("check.config.autovacuum.title"),
                 t!("check.config.autovacuum.summary"),
-                Fix { summary: [t!("check.config.autovacuum.fix"), change.how].join(" "), sql: change.sql, cost: None },
+                Fix {
+                    summary: [t!("check.config.autovacuum.fix"), change.how].join(" "),
+                    sql: change.sql.map(SuggestedSql::advice),
+                    cost: None,
+                },
             )
         }
         Case::AutovacuumScale { factor, ref configured_factor, ref big, biggest } => {
             let rows = biggest.rows.unwrap_or(0.0);
             let mut words = setting_words(
-                t!(
-                    "check.config.autovacuum_scale.title",
-                    share = format::percent(factor),
-                    table = &biggest.name
-                ),
+                t!("check.config.autovacuum_scale.title", share = format::percent(factor), table = &biggest.name),
                 t!(
                     "check.config.autovacuum_scale.summary",
                     factor = configured_factor,
@@ -294,18 +298,21 @@ fn words<P, C, V, W, T>(
                 ),
                 Fix {
                     summary: t!("check.config.autovacuum_scale.fix"),
-                    sql: Some(
-                        big.iter()
-                            .take(5)
-                            .map(|t| {
-                                format!(
-                                    "ALTER TABLE {} SET (autovacuum_vacuum_scale_factor = 0.01, autovacuum_analyze_scale_factor = 0.02);",
-                                    profile.dialect().qualified(&[&t.schema, &t.name])
+                    sql: AdviceSql::join(
+                        big.iter().take(5).map(|table| {
+                            let mut sql = AdviceSql::builder();
+                            sql.fragment(frag::AUTOVACUUM_TABLE)
+                                .qualified_object(
+                                    &[&table.schema, &table.name],
+                                    &frag::ADVICE_SYNTAX,
+                                    AdviceIdentifierQuote::Engine,
                                 )
-                            })
-                            .collect::<Vec<_>>()
-                            .join("\n"),
-                    ),
+                                .fragment(frag::AUTOVACUUM_THRESHOLDS);
+                            sql.build()
+                        }),
+                        frag::family::NEWLINE,
+                    )
+                    .map(SuggestedSql::advice),
                     cost: None,
                 },
             );
@@ -318,13 +325,18 @@ fn words<P, C, V, W, T>(
             words
         }
         Case::StatementsNotTracked => {
-            let change = setting_change(server, "pg_stat_statements.track", "top", profile);
+            let change = setting_change(
+                server,
+                "pg_stat_statements.track",
+                &SettingValue::static_fragment(frag::TRACK_TOP),
+                profile,
+            );
             setting_words(
                 t!("check.config.statements_track.title"),
                 t!("check.config.statements_track.summary"),
                 Fix {
                     summary: [t!("check.config.statements_track.fix"), change.how].join(" "),
-                    sql: change.sql,
+                    sql: change.sql.map(SuggestedSql::advice),
                     cost: None,
                 },
             )
@@ -345,10 +357,7 @@ fn words<P, C, V, W, T>(
                     summary: t!("check.config.shared_buffers.fix"),
                     // The server's memory isn't readable over SQL: the size is the reader's to fill in, never a guess
                     // that could keep a small server from starting.
-                    sql: slow_io.then(|| {
-                        "-- A quarter of the server's memory (4GB on a 16 GB server); takes effect after a restart.\nALTER SYSTEM SET shared_buffers = '<a quarter of RAM>';"
-                            .into()
-                    }),
+                    sql: slow_io.then(|| SuggestedSql::from_fragment(frag::SET_SHARED_BUFFERS)),
                     cost: Some(t!("check.config.shared_buffers.fix_cost")),
                 },
             );
@@ -360,7 +369,8 @@ fn words<P, C, V, W, T>(
                 Some(current) => current.to_string(),
                 None => t!("check.config.wal_buffers.auto_sized"),
             };
-            let change = setting_change(server, "wal_buffers", "64MB", profile);
+            let change =
+                setting_change(server, "wal_buffers", &SettingValue::size(64, AdviceSizeUnit::Megabytes), profile);
             let (count, since) = (format::count(full), clock.words());
             let mut words = setting_words(
                 t!("check.config.wal_buffers.title", n = full, count = &count, since = &since),
@@ -368,7 +378,7 @@ fn words<P, C, V, W, T>(
                 Fix {
                     summary: [t!("check.config.wal_buffers.fix"), change.how, t!("check.config.restart_needed")]
                         .join(" "),
-                    sql: change.sql,
+                    sql: change.sql.map(SuggestedSql::advice),
                     cost: Some(t!("check.config.wal_buffers.fix_cost")),
                 },
             );
@@ -510,7 +520,8 @@ fn statements_evicted_words<P, C, V, W, T>(
         *evicted;
     let over_scans = since_reset.is_some();
     let room = max.map_or(20_000.0, |m| (m * 2.0).max(20_000.0));
-    let change = setting_change(server, "pg_stat_statements.max", &format!("{room:.0}"), profile);
+    let change =
+        setting_change(server, "pg_stat_statements.max", &SettingValue::number(room.round_ties_even() as i64), profile);
     // An estimate at today's limit where it was never raised; a floor otherwise.
     let estimate = if max.is_some() && raised_from.is_none() { "yes" } else { "no" };
     let reset_on = workload.and_then(|w| w.window_start.as_deref()).map(|start| format::friendly_date(start, taken_at));
@@ -610,7 +621,7 @@ fn statements_evicted_words<P, C, V, W, T>(
         summary.join(" "),
         Fix {
             summary: [fix, change.how, t!("check.config.restart_needed")].join(" "),
-            sql: change.sql,
+            sql: change.sql.map(SuggestedSql::advice),
             cost: Some(t!(
                 "check.config.statements_evicted.fix_cost",
                 size = format::bytes(room * 512.0),

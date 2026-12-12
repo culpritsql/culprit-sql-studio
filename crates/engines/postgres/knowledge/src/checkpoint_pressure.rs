@@ -144,7 +144,7 @@ impl Diagnosis for CheckpointPressureDiagnosis {
     }
 
     fn word(&self, wording: &Wording<'_>, case: &Self::Case<'_>) -> Words {
-        words(case, wording.setting_change(WAL_SIZE, &case.proposed).how)
+        words(case, wording.setting_change(WAL_SIZE, &culprit_model::SettingValue::user(case.proposed.as_str())).how)
     }
 }
 

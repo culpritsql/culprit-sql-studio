@@ -165,8 +165,15 @@ fn file_checks_grade_large_supported_measurements_and_dated_failures() {
     };
     let cases = checks::decide_config(&input);
     assert_eq!(cases.len(), 1);
-    let words = checks::config_words(&cases[0], |schema, table| format!("{schema}.{table}"));
-    assert_eq!(words.fix.unwrap().sql.as_deref(), Some("PRAGMA incremental_vacuum;"));
+    let words = checks::config_words(&cases[0]);
+    let profile = &culprit_sqlite_portable::PROFILE;
+    let sql = words.fix.unwrap().sql.unwrap();
+    for disclosure in [culprit_model::AdviceDisclosure::Granted, culprit_model::AdviceDisclosure::Redacted] {
+        assert_eq!(
+            culprit_model::present_suggested(&sql, disclosure, profile.dialect(), profile.grammar()).unwrap(),
+            "PRAGMA incremental_vacuum;"
+        );
+    }
     let failure = checks::LogFailureReading {
         query_id: "q",
         code: "SQLITE_CORRUPT",

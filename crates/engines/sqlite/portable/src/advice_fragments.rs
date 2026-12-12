@@ -41,6 +41,10 @@ culprit_model::declare_advice_fragments! {
         DDL_WHERE => " WHERE ",
         PRAGMA => "PRAGMA ",
         SETTING_EQUALS => " = ",
+        ANALYZE_ALL => "ANALYZE;",
+        INCREMENTAL_VACUUM => "PRAGMA incremental_vacuum;",
+        ENABLE_INCREMENTAL_VACUUM => "PRAGMA auto_vacuum = INCREMENTAL;\nVACUUM;",
+        CHECK_FOREIGN_KEYS => "PRAGMA foreign_key_check;\nPRAGMA foreign_keys = ON;",
     };
 }
 

@@ -346,7 +346,7 @@ impl NativeEngineSpec for Postgres {
                 crate::analysis::support::setting_change_in(
                     &snapshot.server,
                     "track_io_timing",
-                    "on",
+                    &portable::PROFILE.setting_on(),
                     &portable::PROFILE,
                 )
             })
@@ -355,7 +355,17 @@ impl NativeEngineSpec for Postgres {
         let change = io_timing_change.or(computed.as_ref());
         let mut notes = vec![t!("view.waits.note.postgres", now = t!("core.dashboard.tile.now"))];
         if let Some(change) = change {
-            notes.push(match &change.sql {
+            let profile = &portable::PROFILE;
+            let sql = change.sql.as_ref().and_then(|sql| {
+                culprit_model::present_advice(
+                    sql,
+                    culprit_model::AdviceDisclosure::Redacted,
+                    profile.dialect(),
+                    profile.grammar(),
+                )
+                .ok()
+            });
+            notes.push(match sql {
                 Some(sql) => t!("view.waits.note.track_io_timing_sql", how = &change.how, sql = sql.replace('\n', " ")),
                 None => t!("view.waits.note.track_io_timing", how = &change.how),
             });

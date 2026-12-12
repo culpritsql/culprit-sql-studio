@@ -22,13 +22,17 @@ pub fn log_next_waits(
     };
     // A value for the setting, as PostgreSQL reads it (never translated): "2.5s", "800ms".
     let threshold = slower_than.map(|ms| if ms >= 1_000.0 { format!("{}s", ms / 1_000.0) } else { format!("{ms}ms") });
-    let mut changes: Vec<(&str, &str)> = Vec::new();
+    use culprit_model::SettingValue;
+    let mut changes = Vec::new();
     let already = on("log_lock_waits");
     if !already {
-        changes.push(("log_lock_waits", "on"));
+        changes.push((
+            "log_lock_waits",
+            SettingValue::static_fragment(culprit_postgres_portable::advice_fragments::SETTING_ON),
+        ));
     }
     if let Some(t) = threshold.as_deref() {
-        changes.push(("log_min_duration_statement", t));
+        changes.push(("log_min_duration_statement", SettingValue::user(t)));
     }
     if changes.is_empty() {
         return LockHolder { lead: t!("support.lock_holder.postgres.on_already", deadlock = deadlock), sql: None };

@@ -350,7 +350,11 @@ fn decision(case: LogWrites<'_>) -> Decision<LogWrites<'_>> {
     }
 }
 
-fn words(handle: Handle, w: &LogWrites<'_>, setting_change: impl Fn(&str, &str) -> SettingChange) -> Words {
+fn words(
+    handle: Handle,
+    w: &LogWrites<'_>,
+    setting_change: impl Fn(&str, &culprit_model::SettingValue<'_>) -> SettingChange,
+) -> Words {
     let LogWrites { engine, q, workload, bytes, share, per_row, .. } = *w;
     let writes_wal = engine.spec().statement_metrics().log == WriteLog::Wal;
     // The log by its engine's name, as the messages' `select` reads it: WAL, or the transaction log.
@@ -420,8 +424,8 @@ fn words(handle: Handle, w: &LogWrites<'_>, setting_change: impl Fn(&str, &str) 
             fix.extend(drop_unread);
             fix.push(match images {
                 ImagesFix::Compress => {
-                    let change = setting_change("wal_compression", "on");
-                    sql = change.sql;
+                    let change = setting_change("wal_compression", &engine.spec().setting_on());
+                    sql = change.sql.map(culprit_model::SuggestedSql::advice);
                     t!("check.log_volume.fix.compress_images", how = &change.how)
                 }
                 ImagesFix::Compressed => t!("check.log_volume.fix.images_compressed"),
