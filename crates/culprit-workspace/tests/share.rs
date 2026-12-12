@@ -743,6 +743,9 @@ fn workspace_finding_export_notes_quote_and_escape_hostile_plan_names_across_all
 
             let mut r = base_report.clone();
             r.snapshot.server.engine = id.clone();
+            if let Some(identity) = &mut r.snapshot.identity {
+                identity.engine = id.clone();
+            }
             r.snapshot.server.product = owner.spec().label().to_owned();
             r.snapshot.tables.clear();
             r.snapshot.indexes.clear();

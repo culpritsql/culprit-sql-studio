@@ -212,7 +212,7 @@ fn hypothetical_index_verification<F: NativePlanFacts>(
     }
 }
 
-pub(crate) fn diff_for_admitted_pair(
+pub(crate) fn redacted_diff(
     a: PlanInput<'_>,
     name_a: &str,
     b: PlanInput<'_>,
@@ -220,13 +220,23 @@ pub(crate) fn diff_for_admitted_pair(
     catalogs: crate::plan_compare::ScenarioCatalogs<'_>,
 ) -> PlanDiff {
     compare(
-        a.wire(),
+        &crate::redact::portable(a),
         &PlanName::supplied(name_a),
-        b.wire(),
+        &crate::redact::portable(b),
         &PlanName::supplied(name_b),
         catalogs,
-        [a.policy(), b.policy()],
+        [a, b],
     )
+}
+
+pub(crate) fn diff_for_admitted_pair(
+    a: PlanInput<'_>,
+    name_a: &str,
+    b: PlanInput<'_>,
+    name_b: &str,
+    catalogs: crate::plan_compare::ScenarioCatalogs<'_>,
+) -> PlanDiff {
+    compare(a.wire(), &PlanName::supplied(name_a), b.wire(), &PlanName::supplied(name_b), catalogs, [a, b])
 }
 
 fn compare(
@@ -235,8 +245,9 @@ fn compare(
     b: &Plan,
     name_b: &PlanName<'_>,
     catalogs: crate::plan_compare::ScenarioCatalogs<'_>,
-    policies: [PlanPolicy; 2],
+    sources: [PlanInput<'_>; 2],
 ) -> PlanDiff {
+    let policies = sources.map(PlanInput::policy);
     let fa = Flat::new(a);
     let fb = Flat::new(b);
     let mut m = Matching { a: vec![None; fa.nodes.len()], b: vec![None; fb.nodes.len()] };
@@ -352,7 +363,7 @@ fn compare(
         scenarios: Vec::new(),
     };
     diff.headlines = headlines(&diff, a, b, &fa, &fb, [name_a, name_b], policies);
-    diff.scenarios = scenarios(a, b, &diff, name_a, name_b, catalogs, policies);
+    diff.scenarios = scenarios(a, b, &diff, name_a, name_b, catalogs, sources);
     diff
 }
 
@@ -1115,6 +1126,9 @@ fn access_verbs_without_an_index_name_are_literal() {
     culprit_model::i18n::scope("en", || {
         assert_eq!(verb_for(&fixture(NodeKind::Seek, "Index Seek"), &[], grammar), "seeks into orders");
         assert_eq!(verb_for(&fixture(NodeKind::Lookup, "Key Lookup"), &[], grammar), "looks up rows in orders");
-        assert_eq!(verb_for(&fixture(NodeKind::Other, "Bitmap Heap Scan"), &[], grammar), "uses Bitmap Heap Scan on orders");
+        assert_eq!(
+            verb_for(&fixture(NodeKind::Other, "Bitmap Heap Scan"), &[], grammar),
+            "uses Bitmap Heap Scan on orders"
+        );
     });
 }

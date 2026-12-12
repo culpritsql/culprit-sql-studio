@@ -58,17 +58,8 @@ pub(crate) fn compare_native_pair_for(
     catalogs: ScenarioCatalogs<'_>,
     policies: [PlanPolicy; 2],
 ) -> PlanDiff {
-    let [policy_a, policy_b] = policies;
     let [source_a, source_b] = PlanInput::pair(pair.a, pair.b, policies);
-    let a = crate::redact::portable(source_a);
-    let b = crate::redact::portable(source_b);
-    let mut diff = crate::plan_diff::diff_for_admitted_pair(
-        PlanInput::for_policy(&a, policy_a),
-        name_a,
-        PlanInput::for_policy(&b, policy_b),
-        name_b,
-        catalogs,
-    );
+    let mut diff = crate::plan_diff::redacted_diff(source_a, name_a, source_b, name_b, catalogs);
     append_native_scenario(&mut diff, &pair, [source_a, source_b], name_a, name_b);
     diff
 }
@@ -261,6 +252,34 @@ pub(crate) struct ScenarioCatalogs<'a> {
     shared: Option<CatalogStatistics<'a>>,
 }
 
+/// Establish a conversion on the admitted plan. Its display copy can have a masked catalog
+/// qualifier, which is deliberately not a legal column reference. Only return display text.
+fn conversion_expression<'a>(source: PlanInput<'_>, display: &'a Plan) -> Option<&'a str> {
+    let plan = source.wire();
+    let policy = source.policy();
+    let current = |text: &str| {
+        !crate::insights::predicates::current_conversions_in(plan, policy.dialect(), policy.grammar(), text).is_empty()
+    };
+    for (fact, shown) in plan.facts().conversions.iter().zip(&display.facts().conversions) {
+        if current(&fact.expression) {
+            return Some(&shown.expression);
+        }
+    }
+    for (node, shown) in plan.nodes().into_iter().zip(display.nodes()) {
+        if node.id != shown.id || !node.warnings.contains(&PlanWarning::ImplicitConversion) {
+            continue;
+        }
+        for (predicate, rendered) in
+            [(&node.predicate, &shown.predicate), (&node.seek_predicate, &shown.seek_predicate)]
+        {
+            if predicate.as_deref().is_some_and(current) {
+                return rendered.as_deref();
+            }
+        }
+    }
+    None
+}
+
 pub(crate) fn scenarios(
     a: &Plan,
     b: &Plan,
@@ -268,8 +287,9 @@ pub(crate) fn scenarios(
     name_a: &PlanName<'_>,
     name_b: &PlanName<'_>,
     catalogs: ScenarioCatalogs<'_>,
-    policies: [PlanPolicy; 2],
+    sources: [PlanInput<'_>; 2],
 ) -> Vec<Scenario> {
+    let policies = sources.map(PlanInput::policy);
     let mut out = Vec::new();
     let nodes_a: HashMap<u32, &PlanNode> = a.nodes().into_iter().map(|n| (n.id, n)).collect();
     let nodes_b: HashMap<u32, &PlanNode> = b.nodes().into_iter().map(|n| (n.id, n)).collect();
@@ -386,35 +406,12 @@ pub(crate) fn scenarios(
         });
     }
 
-    let converts = |p: &Plan, policy: PlanPolicy| {
-        let dialect = policy.dialect();
-        let grammar = policy.grammar();
-        p.facts()
-            .conversions
-            .iter()
-            .find(|c| {
-                !crate::insights::predicates::current_conversions_in(p, dialect, grammar, &c.expression).is_empty()
-            })
-            .map(|c| c.text())
-            .or_else(|| {
-                p.nodes()
-                    .into_iter()
-                    .filter(|n| n.warnings.contains(&PlanWarning::ImplicitConversion))
-                    .flat_map(|n| [n.predicate.as_ref(), n.seek_predicate.as_ref()])
-                    .flatten()
-                    .find(|text| {
-                        !crate::insights::predicates::current_conversions_in(p, dialect, grammar, text).is_empty()
-                    })
-                    .cloned()
-            })
-    };
-    let (ca, cb) = (converts(a, policies[0]), converts(b, policies[1]));
+    let ca = conversion_expression(sources[0], a);
+    let cb = conversion_expression(sources[1], b);
     if ca.is_some() != cb.is_some() {
         let (who, other, what) = if cb.is_some() { (name_b, name_a, cb) } else { (name_a, name_b, ca) };
         let mut detail = vec![t!("core.plan_compare.conversion.detail")];
-        if let Some(w) = what {
-            // SQL Server prefixes each issue with its effect ("Seek Plan: …", "Cardinality Estimate: …").
-            let expr = w.split_once(": ").filter(|(k, _)| k.len() < 30).map_or(w.as_str(), |(_, e)| e);
+        if let Some(expr) = what {
             detail.push(t!("core.plan_compare.conversion.here", expression = format::predicate(expr)));
         }
         detail.push(t!("core.plan_compare.conversion.cause"));

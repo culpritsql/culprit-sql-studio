@@ -1120,8 +1120,8 @@ mod context_tests {
                 .with_comparison_catalogs([&before, &after], [Some(&left), Some(&right)], true, |[a, b], catalogs| {
                     assert!(a.wire().raw.is_none() && b.wire().raw.is_none());
                     for (format, parent_digest) in [
-                        (ExportFormat::Markdown, "91b8a1f1f29523d3d5097344b935f243c39f4f71e7ba8a2943f71d1e20bb19fb"),
-                        (ExportFormat::Html, "43b4fd71eac2fa314930e626750e442f3f0ea638631a0e49595e55c10fc6630a"),
+                        (ExportFormat::Markdown, "2fedbf661a1d98e62aef2b97be5409bf138a1d7d953d1ac4bb9717adee209092"),
+                        (ExportFormat::Html, "73c92305681cf77c314b48f929d165a77732eafd8c0ccdd6a49e0ed796553ecb"),
                     ] {
                         let file = culprit_plans::export::export_diff_in(
                             (a.wire(), "Before"),
