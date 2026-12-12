@@ -1,4 +1,5 @@
 //! Durable records belonging to the workflows that participate in the capture journal.
+pub(crate) mod diagnostics;
 pub(crate) mod heads;
 pub(crate) mod outputs;
 pub(crate) mod qualifications;

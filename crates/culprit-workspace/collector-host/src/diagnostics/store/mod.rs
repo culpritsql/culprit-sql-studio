@@ -11,13 +11,15 @@ mod source_read;
 mod tests;
 mod writer;
 
+#[cfg(test)]
+use crate::outbox::CAPTURE_ACCOUNTING;
 pub(crate) use crate::outbox::diagnostic_types::{
     DiagnosticCheckpointPage, DiagnosticInput, DiagnosticInputRow, DiagnosticInputState, DiagnosticUpdate,
     RestoredInput, controller_target,
 };
 use crate::outbox::{
-    CAPTURE_ACCOUNTING, CaptureStore, Files, RevisionAuthority, artifacts::ValidatedCapture, problem,
-    repository as capture_journal, storage,
+    CaptureStore, Files, RevisionAuthority, artifacts::ValidatedCapture, problem, records::diagnostics as stored,
+    repository as capture_journal,
 };
 pub(crate) use culprit_core::telemetry::diagnostic_custody::{
     eligible_manifest, evidence_cache_source, source_read_result_focus, source_read_retains_rows,
@@ -26,10 +28,12 @@ use culprit_core::telemetry::diagnostic_custody::{eligible_source, investigation
 use culprit_core::telemetry::*;
 use culprit_model::Result;
 use culprit_model::locate_error;
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::Transaction;
+#[cfg(test)]
+use rusqlite::{OptionalExtension, params};
 use std::collections::{BTreeMap, BTreeSet};
 
-const MAX_CHECKPOINT_BYTES: usize = 4 * 1024 * 1024;
+use stored::MAX_CHECKPOINT_BYTES;
 const MAX_RESTORED_INPUT_BYTES: usize = 4 * 1024 * 1024;
 const MAX_INVESTIGATION_BYTES: usize = crate::collection_files::MAX_MANIFEST_BYTES;
 
