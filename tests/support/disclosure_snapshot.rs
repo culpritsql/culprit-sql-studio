@@ -45,6 +45,9 @@ pub fn marked_snapshot(engine: &EngineId) -> SnapshotDraft {
     {
         query.text = sql.clone();
         query.parameters = Some(VALUE.into());
+        let qualified = format!("{SERVER}.{DATABASE}.{SCHEMA}.{TABLE}");
+        query.object_name = Some(qualified.clone());
+        query.resolved_write_target = Some(qualified);
     }
     if let Some(family) = snapshot.query_families.first_mut() {
         family.sample = sql;
