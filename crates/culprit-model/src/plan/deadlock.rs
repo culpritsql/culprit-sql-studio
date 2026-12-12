@@ -1150,6 +1150,12 @@ fn deadlock_ident_keep_parts(plan_ident_keep_parts: u8) -> usize {
     usize::from(plan_ident_keep_parts.max(1)).min(2)
 }
 
+/// Keep the same relation suffix in the finding as in the graph that established it.
+pub(crate) fn projected_object(name: &str, profile: &crate::Profile) -> Option<String> {
+    let keep_parts = deadlock_ident_keep_parts(profile.plan.plan_ident_keep_parts);
+    crate::plan::redact::sanitize_deadlock_identifier(name, profile.grammar(), keep_parts)
+}
+
 fn redact_processes_with_keep(
     processes: &mut [DeadlockProcess],
     grammar: &crate::dialect::GrammarProfile,

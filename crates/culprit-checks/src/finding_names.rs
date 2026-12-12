@@ -264,8 +264,8 @@ fn metric_label_source(check_id: &str, metric_key: &str) -> ProseSource {
 /// Borrowed catalog names from an admitted scan used to corroborate display names on a shared finding.
 pub struct CatalogNameEvidence<'a> {
     pub database: &'a str,
-    /// The object of an unambiguously referenced query, before projection by the current owner.
-    pub query_object: Option<&'a str>,
+    /// Only labels corroborated by the source of this finding.
+    pub prose_labels: culprit_model::sql::FindingProseLabels,
     pub query_ids: Vec<&'a str>,
     pub tables: Vec<(&'a str, &'a str)>,
     pub columns: Vec<(&'a str, &'a str, &'a str)>,
@@ -287,12 +287,8 @@ pub fn redact_finding_fields<F>(
         mask_finding_text(text, grammars, |text, grammar| redact_prose_for_grammar(text, grammar, ProseSource::User))
             .unwrap_or_else(|| "…".into())
     };
-    let query_object = evidence
-        .and_then(|catalog| catalog.query_object)
-        .zip(profile)
-        .and_then(|(name, owner)| culprit_model::sql::QueryObjectName::project(name, owner.grammar()));
-    let finding_prose = |text: &str| match &query_object {
-        Some(name) => name.redact_prose(text),
+    let finding_prose = |text: &str| match evidence {
+        Some(catalog) => catalog.prose_labels.redact_prose(text),
         None => user_prose(text),
     };
     let redact_label = |text: &mut String, source: ProseSource| {
@@ -324,10 +320,10 @@ pub fn redact_finding_fields<F>(
     facts.messages.verify.truncate(finding.verify.len());
     for (idx, v) in finding.verify.iter_mut().enumerate() {
         if let Some(recorded) = facts.messages.verify.get_mut(idx) {
-            culprit_model::redact::redact_recorded_message(recorded, &user_prose);
+            culprit_model::redact::redact_recorded_message(recorded, &finding_prose);
             *v = recorded.render();
         } else {
-            *v = user_prose(v);
+            *v = finding_prose(v);
         }
     }
     let impact_source = impact_label_source(check_id);
@@ -352,10 +348,10 @@ pub fn redact_finding_fields<F>(
     }
     if let Some(fix) = &mut finding.fix {
         if let Some(recorded) = &mut facts.messages.fix_summary {
-            culprit_model::redact::redact_recorded_message(recorded, &user_prose);
+            culprit_model::redact::redact_recorded_message(recorded, &finding_prose);
             fix.summary = recorded.render();
         } else {
-            fix.summary = user_prose(&fix.summary);
+            fix.summary = finding_prose(&fix.summary);
         }
         fix.cost = fix.cost.as_deref().map(user_prose);
         fix.sql = fix.sql.as_ref().and_then(|sql| match sql {
@@ -650,7 +646,7 @@ mod tests {
 
         let catalog = CatalogNameEvidence {
             database: "shop",
-            query_object: None,
+            prose_labels: Default::default(),
             query_ids: vec![],
             tables: vec![("app", "'real_table'")],
             columns: vec![],
