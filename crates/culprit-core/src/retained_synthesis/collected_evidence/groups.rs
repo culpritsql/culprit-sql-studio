@@ -103,10 +103,8 @@ enum QueryInclusion {
 fn inclusion(query: Option<&QueryDefinition>) -> QueryInclusion {
     match query.map(|query| query.origin) {
         Some(StatementOrigin::Application) => QueryInclusion::Application,
-        None | Some(StatementOrigin::Unknown) => QueryInclusion::Unresolved,
-        Some(StatementOrigin::Culprit | StatementOrigin::CulpritMonitoring | StatementOrigin::EngineInternal) => {
-            QueryInclusion::Excluded
-        }
+        Some(origin) if origin.excludes_application_work() => QueryInclusion::Excluded,
+        _ => QueryInclusion::Unresolved,
     }
 }
 

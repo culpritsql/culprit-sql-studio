@@ -149,24 +149,13 @@ fn counter_only_limitations(
             return Err(locate_error!(invalid()));
         };
         if StatementQueryMetrics::from_sample(sample)?.is_none() {
-            let reason = precision_or_duration_reason(sample);
+            let reason = StatementQueryMetrics::unavailable_reason(sample);
             if !limitations.contains(&reason) {
                 limitations.push(reason);
             }
         }
     }
     Ok(limitations)
-}
-
-fn precision_or_duration_reason(sample: &StatementCounterSample) -> CollectedAnalysisLimit {
-    if sample.totals.iter().any(|counter| {
-        matches!(counter.key, RuntimeMetricKey::Executions | RuntimeMetricKey::Duration)
-            && counter.total.exact_real().is_none()
-    }) {
-        CollectedAnalysisLimit::CounterPrecision
-    } else {
-        CollectedAnalysisLimit::DurationUnavailable
-    }
 }
 
 fn all_entries_guarded(rows: &[CounterRow<'_>]) -> bool {
@@ -478,7 +467,7 @@ fn evaluate_population<'a>(
             None => (row.sample, None),
         };
         let Some(metrics) = StatementQueryMetrics::from_sample(effective_sample)? else {
-            limitations.push(limit(row.record_id.clone(), precision_or_duration_reason(effective_sample)));
+            limitations.push(limit(row.record_id.clone(), StatementQueryMetrics::unavailable_reason(effective_sample)));
             denominator_ok = false;
             partial = true;
             record_definition_gap(&mut limitations, row.record_id.clone(), joined.map(|(_, def)| *def));

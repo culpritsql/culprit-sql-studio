@@ -3,6 +3,7 @@ use super::{StatementCounter, StatementCounterSample};
 use crate::CollectionStop;
 use culprit_model::{
     Error, ResetMarker, Result,
+    derived_diagnosis::CollectedAnalysisLimit,
     native_counters::MeasurementValue,
     runtime_measurement::{MAX_STATEMENT_METRICS, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit},
     workload::{QueryStat, Spread},
@@ -29,6 +30,18 @@ pub struct StatementQueryMetrics {
 }
 
 impl StatementQueryMetrics {
+    /// Explain why a validated sample could not be represented in the query projection.
+    pub fn unavailable_reason(sample: &StatementCounterSample) -> CollectedAnalysisLimit {
+        if sample.totals.iter().any(|counter| {
+            matches!(counter.key, RuntimeMetricKey::Executions | RuntimeMetricKey::Duration)
+                && counter.total.exact_real().is_none()
+        }) {
+            CollectedAnalysisLimit::CounterPrecision
+        } else {
+            CollectedAnalysisLimit::DurationUnavailable
+        }
+    }
+
     /// A point may have unknown lifetime and still contain a measured total. That supplies no rate, share,
     /// first execution time, execution population or application classification.
     pub fn from_sample(sample: &StatementCounterSample) -> Result<Option<Self>> {

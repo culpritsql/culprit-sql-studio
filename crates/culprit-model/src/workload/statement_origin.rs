@@ -19,6 +19,12 @@ impl StatementOrigin {
         matches!(self, Self::CulpritMonitoring | Self::Culprit)
     }
 
+    /// Unknown origin retains its measured cost in the denominator. Only a proven
+    /// non-application origin can remove a statement from that population.
+    pub fn excludes_application_work(self) -> bool {
+        self.is_culprit() || self == Self::EngineInternal
+    }
+
     pub fn from_sql_for_grammar(text: &str, grammar: &crate::dialect::GrammarProfile) -> (Self, Option<Digest>) {
         let Ok(Some(comments)) = crate::sql::lexer::block_comments_for_grammar(text, grammar) else {
             return (Self::Unknown, None);

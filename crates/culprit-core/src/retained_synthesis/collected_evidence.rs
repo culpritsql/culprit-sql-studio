@@ -476,7 +476,7 @@ fn snapshot(
 }
 
 pub fn limit(record_id: Option<String>, reason: CollectedAnalysisLimit) -> CollectedAnalysisLimitation {
-    CollectedAnalysisLimitation { record_id, reason }
+    CollectedAnalysisLimitation::new(record_id, reason)
 }
 
 fn finish_retained_report(

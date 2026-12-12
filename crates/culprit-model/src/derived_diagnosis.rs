@@ -46,6 +46,12 @@ pub struct CollectedAnalysisLimitation {
     pub reason: CollectedAnalysisLimit,
 }
 
+impl CollectedAnalysisLimitation {
+    pub fn new(record_id: Option<String>, reason: CollectedAnalysisLimit) -> Self {
+        Self { record_id, reason }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
