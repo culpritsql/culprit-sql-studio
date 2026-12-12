@@ -654,7 +654,7 @@ fn forced_plans_are_listed_with_who_forced_them() {
     }
     pin(
         "tuning_advice_forced_plans",
-        &s.server.engine,
+        &culprit_core::engine_ids::MSSQL,
         &all,
         r#"id: tuning-advice:forced-plans · Low · High · score 8.2 · share None
 title: Automatic tuning forced a plan in Query Store
@@ -1173,7 +1173,7 @@ fn a_low_azure_score_gives_way_to_a_heavy_statement() {
     all.extend(advice(&recommended(vec![recommend("support_tickets", &["customer_id", "status"], &[], 3.0)])));
     pin(
         "tuning_advice_heavy_statement",
-        &s.server.engine,
+        &culprit_core::engine_ids::MSSQL,
         &all,
         r#"id: tuning-advice:create-index:shop.support_tickets(customer_id,status) · Low · Medium · score 8.3 · share None
 title: Azure SQL recommends an index on support_tickets (customer_id and status)

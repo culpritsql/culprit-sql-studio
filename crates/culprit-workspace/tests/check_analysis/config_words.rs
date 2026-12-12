@@ -342,7 +342,7 @@ fn a_read_only_query_store_says_why() {
     }
     pin(
         "config_mssql_query_store_read_only",
-        &s.server.engine,
+        &culprit_core::engine_ids::MSSQL,
         &all,
         r#"id: config:query-store · Medium · Medium · score 17.6 · share None
 title: Query Store stopped recording
@@ -736,7 +736,7 @@ fn autovacuum_scale_names_the_biggest_table() {
     }
     pin(
         "config_postgres_autovacuum_scale",
-        &s.server.engine,
+        &culprit_core::engine_ids::POSTGRES,
         &all,
         r#"id: config:autovacuum-scale · Low · Medium · score 6.4 · share None
 title: Autovacuum waits for 20% of orders to change before cleaning it
