@@ -197,6 +197,11 @@ fn redact_connection_outcome_row(
         lookup,
         |key, value| known_schema && public_connection_property(key, value, native_fields, database),
     )?;
+    // Only the verified target name can retain this property key. Give it the same
+    // pseudonym as the target, so database-scoped measurements remain verifiable.
+    if let Some(name) = row.counters.properties.get_mut("datname") {
+        *name = lookup.mask(SensitiveKind::DatabaseName, name);
+    }
     for counter in &mut row.counters.counters {
         if !native_fields.contains(&counter.key.as_str()) {
             counter.key = lookup.mask(SensitiveKind::CounterKey, &counter.key);
@@ -408,7 +413,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(observations[0].source, "conn_stats");
-        assert_eq!(observations[0].counters.properties.get("datname").map(String::as_str), Some("fixture"));
+        let database = &target.database().unwrap().database;
+        assert_eq!(database, &stamps.lookup().mask(SensitiveKind::DatabaseName, "fixture"));
+        assert_ne!(database, "fixture");
+        assert_eq!(observations[0].counters.properties.get("datname"), Some(database));
         let wire = serde_json::to_string(&(&target, &context, &sources, &observations)).unwrap();
         for secret in [
             "private-db.invalid",

@@ -212,7 +212,10 @@ fn mapped_and_unmapped_labels_are_masked_without_changing_exact_measurements_or_
         (active.key.as_str(), active.native_name.as_str(), active.native_object.as_str()),
         ("active_time", "active_time", "pg_stat_database")
     );
-    for key in ["datname", "server_version_num", "counter_observed_at", "has_sessions"] {
+    let database = &redacted.target.database().unwrap().database;
+    assert_eq!(database, &lookup.mask(SensitiveKind::DatabaseName, "fixture"));
+    assert_eq!(mapped.counters.properties.get("datname"), Some(database));
+    for key in ["server_version_num", "counter_observed_at", "has_sessions"] {
         assert_eq!(mapped.counters.properties.get(key), read.observations[0].counters.properties.get(key));
     }
     let unmapped = &redacted.observations[1];
@@ -221,6 +224,7 @@ fn mapped_and_unmapped_labels_are_masked_without_changing_exact_measurements_or_
     assert_eq!(redacted.sources[1].source, unmapped.source);
     assert!(redacted.profile(unmapped).is_none());
     let json = serde_json::to_string(&redacted).unwrap();
+    assert!(!json.contains("fixture"));
     assert!(!json.contains("private"));
     assert!(!json.contains("user:secret"));
     assert!(json.contains("9007199254740993") && json.contains("18446744073709551615"));
