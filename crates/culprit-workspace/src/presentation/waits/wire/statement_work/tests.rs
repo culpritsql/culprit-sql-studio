@@ -101,7 +101,7 @@ fn install(data: &mut Report, native: StatementCounterSnapshot) {
             }
         })
         .collect();
-    data.statement_work = Some(Box::new(StatementWorkReport {
+    data.set_statement_work(Some(Box::new(StatementWorkReport {
         source: native.source.clone(),
         context: native.context.clone(),
         source_state: Some(native.coverage.state),
@@ -110,7 +110,7 @@ fn install(data: &mut Report, native: StatementCounterSnapshot) {
         summary: "Recorded counter points.".into(),
         limitations: vec![culprit_core::t!("view.statement_work.limit.reset")],
         entries,
-    }));
+    })));
     data.snapshot.set_statement_work(Some(Box::new(native)));
 }
 
@@ -219,10 +219,10 @@ fn a_withheld_or_mismatched_view_is_explicitly_unavailable_and_never_dumps_nativ
     for change in ["withheld", "source", "clock"] {
         let mut data = data(1);
         match change {
-            "withheld" => data.statement_work = None,
-            "source" => data.statement_work.as_mut().unwrap().source = "unrelated-native-source".into(),
+            "withheld" => data.sections.statement_work() = None,
+            "source" => data.sections.statement_work_mut().unwrap().source = "unrelated-native-source".into(),
             _ => {
-                data.statement_work.as_mut().unwrap().context.as_mut().unwrap().observed_until =
+                data.sections.statement_work_mut().unwrap().context.as_mut().unwrap().observed_until =
                     "2020-01-01T12:00:02Z".into()
             }
         }

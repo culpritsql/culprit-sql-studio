@@ -123,162 +123,13 @@ mod telemetry_finding {
     }
 
     /// One line under an index in the schema view ([`Summary::index_notes`]).
-    /// Typed operational explanations derived during preparation before checks read the snapshot.
-    /// Kept in one shared structure so adding a diagnostic family never requires duplicating field lists across
-    /// core model, check pipeline, and display projection.
-    #[derive(Serialize, Deserialize, TS, Clone, Debug, Default)]
-    #[ts(export)]
-    #[derive(crate::EngineOwners)]
-    pub struct OperationalReports {
-        /// Independent current catalog points and authenticated historical originals remain separate.
-        #[serde(default)]
-        pub index_configuration: Vec<crate::IndexConfigurationReport>,
-        #[serde(default)]
-        pub indexed_views: Vec<crate::IndexedViewsReport>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub numa_nodes: Option<Vec<crate::InstanceResourceReport>>,
-        #[serde(default)]
-        pub change_capture: culprit_mssql::operations::change_capture::ChangeCaptureReports,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub runtime_fragments: Option<Box<crate::query_runtime_report::QueryRuntimeFragmentReport>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub query_wait_fragments: Option<Box<crate::query_wait_report::QueryWaitFragmentReport>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub table_full_text: Option<Box<crate::TableFullTextReport>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub table_temporal: Option<Box<crate::TableTemporalReport>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub instance_resources: Option<Box<crate::InstanceResourceReport>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub storage: Option<Box<crate::StorageReport>>,
-        #[serde(default)]
-        pub source_acquisitions: Vec<crate::HistoricalSourceOverhead>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub provider_acquisition: Option<Box<crate::ProviderAcquisitionReport>>,
-        #[serde(default)]
-        pub performance_counters: Vec<crate::PerformanceCounterReport>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub memory_clerks: Option<Box<crate::MemoryClerkReport>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub tempdb_metadata_memory: Option<Box<crate::TempdbMetadataMemoryReport>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub table_memory: Option<Vec<culprit_mssql::operations::table_memory::TableMemoryReport>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub group_replication: Option<Vec<crate::GroupReplicationReport>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub galera: Option<Vec<crate::GaleraReport>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub full_text_populations:
-            Option<Vec<culprit_mssql::operations::full_text_populations::FullTextPopulationReport>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub database_properties: Option<Box<culprit_mssql::catalog::database_properties::DatabasePropertiesReport>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub pool_settings: Option<Box<crate::PoolSettingsReport>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub managed_instance_resources: Option<Box<crate::ManagedInstanceResourceReport>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub sections: Option<Vec<crate::GenericSection>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub wait_counters: Option<Box<crate::WaitCounterReport>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub counter_ratios: Option<Box<crate::CounterRatioReport>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub completed_spills: Option<Box<crate::CompletedSpillReport>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub jobs: Option<Box<crate::JobsReport>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub job_section: Option<Box<crate::JobsSection<crate::JobEntryRow>>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub statement_work: Option<Box<crate::StatementWorkReport>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub page_server_reads: Option<Box<crate::page_server_read_report::PageServerReadReport>>,
-        /// A localized view of retained memory-failure observations; raw native documents remain in the snapshot.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub memory_failures: Option<crate::retained_failure_report::RetainedFailureReport>,
-        /// Explanations refer to retained native diagnostic rows in the input snapshot.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub native_failures: Option<crate::retained_failure_report::RetainedFailureReport>,
-        /// Native current-request reservations, explained without inferring their allocating statement.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub request_memory: Option<crate::MemoryParticipantsReport>,
-        /// Native tracked session allocations remain separate from execution reservations and process RSS.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub session_memory: Option<crate::MemoryParticipantsReport>,
-        /// Observed waiting participants and bounded page metadata remain separate from latch-owner evidence.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub page_waits: Option<crate::PageWaitReport>,
-        /// Capture-local task counters and independently qualified request context, never allocator ownership.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub task_space: Option<crate::TaskSpaceReport>,
-        /// Native compilation lifetimes and working-memory observations, independent of execution and current ownership.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub query_compilation: Option<crate::CompilationReport>,
-        /// Current compiler admission participants and independently scoped gateway context.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub compiler_admission: Option<crate::CompilerAdmissionReport>,
-        /// Generation-bound native progress is a point observation, not completion or incident causality.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub maintenance_progress: Option<crate::MaintenanceProgressReport>,
-        /// Native replication points retain original scope, clocks and availability independently of legacy summaries.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub replication: Option<Box<crate::ReplicationReport>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub connection_outcomes: Option<Box<crate::ConnectionOutcomeReport>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub configured_log_rates: Option<Box<crate::ConfiguredLogRateReport>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub hyperscale_log_components: Option<Box<crate::HyperscaleLogComponentReport>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub cleanup: Option<crate::CleanupReport>,
-    }
-
     /// A snapshot together with everything derived from it. This is what a scan produces and what gets stored.
     #[derive(Serialize, TS, Clone, Debug)]
     #[ts(export)]
     #[derive(crate::EngineOwners)]
     #[engine_owners(validate = Self::validate_admission_identities)]
     pub struct Report {
-        #[serde(flatten)]
-        pub operational: OperationalReports,
+        pub sections: crate::SectionSet,
         pub snapshot: SnapshotDraft,
         pub findings: Vec<Finding>,
         pub locked: Vec<LockedCheck>,
@@ -296,8 +147,7 @@ mod telemetry_finding {
 
     #[derive(Deserialize)]
     struct ReportWire {
-        #[serde(flatten)]
-        operational: OperationalReports,
+        sections: crate::SectionSet,
         snapshot: SnapshotDraft,
         findings: Vec<Finding>,
         locked: Vec<LockedCheck>,
@@ -321,7 +171,7 @@ mod telemetry_finding {
                 serde_json::from_value::<ReportWire>(value).map_err(serde::de::Error::custom)
             })?;
             Ok(Self {
-                operational: wire.operational,
+                sections: wire.sections,
                 snapshot: wire.snapshot,
                 findings: wire.findings,
                 locked: wire.locked,
@@ -334,23 +184,9 @@ mod telemetry_finding {
         }
     }
 
-    impl std::ops::Deref for Report {
-        type Target = OperationalReports;
-
-        fn deref(&self) -> &Self::Target {
-            &self.operational
-        }
-    }
-
-    impl std::ops::DerefMut for Report {
-        fn deref_mut(&mut self) -> &mut Self::Target {
-            &mut self.operational
-        }
-    }
-
-    impl OperationalReports {
+    impl Report {
         pub fn section(&self, id: &str) -> Option<&crate::GenericSection> {
-            self.sections.as_deref()?.iter().find(|section| section.header.id == id)
+            self.sections.section(id)
         }
     }
 
@@ -367,25 +203,7 @@ mod telemetry_finding {
             &self,
             visitor: &mut crate::OwnerVisitor<'_, crate::EngineId>,
         ) -> crate::OwnerWalkResult {
-            let matches_scan = |origin: &culprit_model::SectionProvenance| {
-                origin.engine == self.snapshot.server.engine
-                    && origin.scan_id.as_deref() == Some(self.snapshot.id.as_str())
-                    && origin.taken_at.as_str() == self.snapshot.taken_at
-                    && origin.database == self.snapshot.identity
-            };
-            visitor.check_integrity(
-                self.snapshot_identities_match()
-                    && self.operational.sections.iter().flatten().all(|section| {
-                        matches_scan(&section.header.provenance)
-                            && (section.header.id != culprit_mssql::suspect_pages::SOURCE
-                                || self.snapshot.server.engine == crate::engine_ids::MSSQL)
-                    })
-                    && self
-                        .operational
-                        .job_section
-                        .as_ref()
-                        .is_none_or(|section| matches_scan(&section.header.provenance)),
-            )
+            visitor.check_integrity(self.snapshot_identities_match() && self.sections.is_bound_to(&self.snapshot))
         }
 
         /// The input the analysis read: the retained original, or, for a report without retained evidence (`--json`
@@ -474,7 +292,7 @@ mod telemetry_finding {
     }
 }
 
-pub use telemetry_finding::{Finding, OperationalReports, Report, canonical_index_key, snapshot_index_usage};
+pub use telemetry_finding::{Finding, Report, canonical_index_key, snapshot_index_usage};
 
 #[cfg(test)]
 mod tests {

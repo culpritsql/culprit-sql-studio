@@ -3825,24 +3825,33 @@ def verify_report_disclosure_exit(root, rust):
         syntax = mask_tokens(code, literals=True)
         if not re.search(r"\bpub\s+fn\s+report\s*\(", syntax):
             raise RuntimeError("crates/culprit-workspace/src/presentation/disclosure.rs: missing pub fn report")
-        for struct_name in ("Report", "OperationalReports"):
-            matches = list(re.finditer(rf"\blet\s+{struct_name}\s*\{{", syntax))
-            if not matches:
+        matches = list(re.finditer(r"\blet\s+Report\s*\{", syntax))
+        if not matches:
+            raise RuntimeError(
+                "crates/culprit-workspace/src/presentation/disclosure.rs: missing exhaustive let Report destructuring"
+            )
+        for match in matches:
+            end = after_balanced(syntax, match.end(), BRACES, "{") - 1
+            if ".." in syntax[match.end():end]:
                 raise RuntimeError(
-                    f"crates/culprit-workspace/src/presentation/disclosure.rs: missing exhaustive let {struct_name} destructuring"
+                    location(projector.relative_to(root), code, match.start(),
+                             "Report disclosure destructuring cannot use '..' rest pattern")
                 )
-            for match in matches:
-                end = after_balanced(syntax, match.end(), BRACES, "{") - 1
-                if ".." in syntax[match.end():end]:
-                    raise RuntimeError(
-                        location(projector.relative_to(root), code, match.start(),
-                                 f"{struct_name} disclosure destructuring cannot use '..' rest pattern")
-                    )
         if rest := re.search(r"(?:\{|,)\s*\.\.\s*\}", syntax):
             raise RuntimeError(
                 location(projector.relative_to(root), code, rest.start(),
                          "disclosure destructuring cannot use '..' rest pattern")
             )
+        if not re.search(r"\bproject_sections\s*\(", rust_function_body(syntax, "report")):
+            raise RuntimeError("report disclosure must project its section set")
+        section_match = rust_function_body(syntax, "project_sections")
+        for family in ("ReportSection", "SharedDetail", "NativeDetail"):
+            if not re.search(rf"\b{family}\s*::", section_match):
+                raise RuntimeError(f"missing exhaustive {family} disclosure match")
+        # A new section must force an explicit decision at compile time. Reject
+        # catch-all variables as well as a bare wildcard.
+        if re.search(r"(?:\{|,|\})\s*(?:ref\s+)?(?:mut\s+)?[a-z_]\w*\s*=>", section_match):
+            raise RuntimeError("section disclosure must not use a catch-all match arm")
     elif rust.strict:
         raise RuntimeError("missing crates/culprit-workspace/src/presentation/disclosure.rs")
 

@@ -161,7 +161,7 @@ fn scan_pipeline_reuses_the_pure_view_for_independent_native_points_and_tied_ret
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
-    let explained = report.cleanup.as_ref().unwrap();
+    let explained = report.sections.cleanup().unwrap();
     assert_eq!(serde_json::to_value(explained).unwrap(), serde_json::to_value(expected).unwrap());
     assert!(!explained.sources.iter().any(|source| source.source == unrelated.source));
     assert_eq!(crate::facts::mssql::cleanups(&report.snapshot).cloned().collect::<Vec<_>>(), raw);
@@ -189,7 +189,7 @@ fn semantic_empty_native_horizon_and_failed_canonical_sources_keep_their_origina
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
-        let explained = report.cleanup.as_ref().unwrap();
+        let explained = report.sections.cleanup().unwrap();
         assert_eq!(explained.sources, original);
         assert_eq!(report.snapshot.sources, original);
         assert_eq!(explained.entries.len(), 1);
@@ -232,7 +232,7 @@ fn invalid_native_wrappers_withhold_only_their_explanation_and_preserve_raw_fact
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
-        let explained = report.cleanup.as_ref().unwrap();
+        let explained = report.sections.cleanup().unwrap();
         assert_eq!(explained.entries.len(), 1, "{defect}");
         assert_eq!(explained.entries[0].mechanisms, [CleanupMechanism::ConfirmedDatabaseTransaction]);
         assert_eq!(crate::facts::mssql::cleanups(&report.snapshot).cloned().collect::<Vec<_>>(), raw);
@@ -263,7 +263,7 @@ fn unknown_retention_qualification_preserves_native_holders_without_claiming_a_c
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
-    let explained = report.cleanup.as_ref().unwrap();
+    let explained = report.sections.cleanup().unwrap();
     assert_eq!(explained.entries.len(), 1);
     assert_eq!(explained.entries[0].reference.identity.as_ref(), Some(&original.identity));
     assert_eq!(explained.entries[0].mechanisms, [CleanupMechanism::SessionHorizon]);
@@ -305,7 +305,7 @@ fn invalid_retention_rows_do_not_erase_other_positive_holders_or_independent_pvs
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
-        let explained = report.cleanup.as_ref().unwrap();
+        let explained = report.sections.cleanup().unwrap();
         assert_eq!(explained.entries.len(), 2);
         assert!(explained.entries.iter().any(|entry| entry.reference.identity.as_ref() == Some(&good.identity)));
         assert!(
@@ -339,7 +339,7 @@ fn server_scoped_slot_or_walsender_context_can_name_another_database_without_bec
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
-        let explained = report.cleanup.as_ref().unwrap();
+        let explained = report.sections.cleanup().unwrap();
         assert_eq!(explained.entries.len(), 1);
         assert_eq!(explained.entries[0].reference.identity.as_ref(), Some(&global.identity));
         assert!(
@@ -363,7 +363,7 @@ fn contradictory_unavailable_native_rows_keep_the_original_failure_and_other_pos
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
-    let explained = report.cleanup.as_ref().unwrap();
+    let explained = report.sections.cleanup().unwrap();
     assert_eq!(explained.entries.len(), 1);
     assert_eq!(explained.entries[0].mechanisms, [CleanupMechanism::ConfirmedDatabaseTransaction]);
     assert_eq!(explained.sources.iter().find(|source| source.source == unavailable.source), Some(&unavailable));
@@ -392,7 +392,7 @@ fn explicit_zero_row_custom_source_keeps_its_failure_but_unrelated_sources_do_no
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
-    assert_eq!(report.cleanup.as_ref().unwrap().sources, vec![source]);
+    assert_eq!(report.sections.cleanup().unwrap().sources, vec![source]);
     crate::facts::mssql::clear_cleanups(&mut snapshot);
     snapshot.sources.remove(0);
     assert!(

@@ -49,8 +49,8 @@ fn change_feed_native_fields_are_escaped_and_fixed_entry_field_and_text_budgets_
         "/../../fixtures/mssql-demo.report.json"
     )))
     .unwrap();
-    scan.change_capture.change_feed = Some(vec![r]);
-    assert!(crate::presentation::native::scan_markdown(&scan.operational).contains(&text));
+    scan.set_change_feed(Some(vec![r]));
+    assert!(crate::presentation::native::scan_markdown(&scan.sections).contains(&text));
 }
 
 #[test]

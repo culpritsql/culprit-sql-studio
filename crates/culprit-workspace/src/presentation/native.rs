@@ -1498,9 +1498,9 @@ fn assert_markdown_scan_section(text: String, fence: &str, populate: impl FnOnce
         "/../../fixtures/mssql-demo.report.json"
     )))
     .unwrap();
-    scan.operational = Default::default();
+    scan.sections = Default::default();
     populate(&mut scan);
-    assert_eq!(scan_markdown(&scan.operational), format!("{fence}text\n{text}\n{fence}\n"));
+    assert_eq!(scan_markdown(&scan.sections), format!("{fence}text\n{text}\n{fence}\n"));
 }
 
 #[cfg(test)]

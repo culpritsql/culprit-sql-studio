@@ -1,6 +1,6 @@
 //! Project an admitted report for publication without rerunning its checks.
 //!
-//! [`Report`], [`OperationalReports`], and every retained nested projection struct are destructured
+//! [`Report`], [`ReportSection`], and every retained nested projection struct are destructured
 //! exhaustively (no `..`) so adding any new field breaks the build until an explicit disclosure rule
 //! is assigned to it.
 
@@ -12,10 +12,10 @@ use culprit_core::page_server_read_report::{
 use culprit_core::reports::query_store_statement_report::QueryStoreStatementExplanation;
 use culprit_core::telemetry::TaskSpaceIdentity;
 use culprit_core::{
-    CheckAssessment, CompilationExplanation, CompilationReport, LockedCheck, ObservedWaitResource, OperationalReports,
+    CheckAssessment, CompilationExplanation, CompilationReport, LockedCheck, NativeDetail, ObservedWaitResource,
     PageWaitActivityReference, PageWaitBlockingContext, PageWaitBlockingParticipation, PageWaitExplanation,
-    PageWaitReport, PageWaitTaskReference, RefinementDecision, RefinementOutcome, Report, ResolvedReport, Result,
-    TaskSpaceCurrentRequest, TaskSpaceExplanation, TaskSpaceReport,
+    PageWaitReport, PageWaitTaskReference, RefinementDecision, RefinementOutcome, Report, ReportSection,
+    ResolvedReport, Result, SectionSet, SharedDetail, TaskSpaceCurrentRequest, TaskSpaceExplanation, TaskSpaceReport,
 };
 use culprit_model::catalog::{TableDdl, TableDdlItem};
 use culprit_model::disclosure::SqlDisclosure;
@@ -28,7 +28,7 @@ use culprit_model::{NativeQueryIdentity, SensitiveKind};
 use crate::presentation::findings::{self, FixSql};
 use crate::presentation::mask::{
     IdentityMasker, mask_activity_key, mask_finding_id_str, mask_localized_text, mask_native_identity,
-    project_generic_section, project_jobs_section,
+    project_generic_section, project_jobs_section, project_section_header,
 };
 
 fn mask_string(value: &mut String, policy: SqlDisclosure) {
@@ -433,115 +433,64 @@ fn project_summary(
     Ok(())
 }
 
-fn project_operational(operational: &mut OperationalReports, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
-    let OperationalReports {
-        index_configuration,
-        indexed_views,
-        numa_nodes,
-        change_capture,
-        runtime_fragments,
-        query_wait_fragments,
-        table_full_text,
-        table_temporal,
-        instance_resources,
-        storage,
-        source_acquisitions,
-        provider_acquisition,
-        performance_counters,
-        memory_clerks,
-        tempdb_metadata_memory,
-        table_memory,
-        group_replication,
-        galera,
-        full_text_populations,
-        database_properties,
-        pool_settings,
-        managed_instance_resources,
-        sections,
-        wait_counters,
-        counter_ratios,
-        completed_spills,
-        jobs,
-        job_section,
-        statement_work,
-        page_server_reads,
-        memory_failures,
-        native_failures,
-        request_memory,
-        session_memory,
-        page_waits,
-        task_space,
-        query_compilation,
-        compiler_admission,
-        maintenance_progress,
-        replication,
-        connection_outcomes,
-        configured_log_rates,
-        hyperscale_log_components,
-        cleanup,
-    } = operational;
-
-    // Projected sections (safe field-level disclosure without forging original contexts/identities).
-    for section in sections.iter_mut().flatten() {
-        project_generic_section(section, policy, masker);
-    }
-    if let Some(section) = job_section {
-        project_jobs_section(section, policy, masker);
-    }
-    if let Some(report) = task_space {
-        project_task_space(report, policy, masker);
-    }
-    if let Some(report) = page_waits {
-        project_page_waits(report, policy, masker);
-    }
-    if let Some(report) = query_compilation {
-        project_query_compilation(report, policy, masker);
-    }
-    if let Some(report) = page_server_reads {
-        project_page_server_reads(report, policy, masker);
-    }
-
-    // Withheld whole: carry non-optional NativeReadContext/ObservationReadContext/CollectionTarget,
-    // raw server/host/replica/object/session identities, private receipts, or are superseded by
-    // public sections (`jobs` -> `job_section`) without a safe field-level projector.
-    *jobs = None;
-    *completed_spills = None;
-    *pool_settings = None;
-    *tempdb_metadata_memory = None;
-    *storage = None;
-    *table_memory = None;
-    *compiler_admission = None;
-    *instance_resources = None;
-    *numa_nodes = None;
-    *memory_clerks = None;
-    *wait_counters = None;
-    *replication = None;
-    *statement_work = None;
-    *maintenance_progress = None;
-    *runtime_fragments = None;
-    *query_wait_fragments = None;
-    index_configuration.clear();
-    indexed_views.clear();
-    *change_capture = Default::default();
-    *table_full_text = None;
-    *table_temporal = None;
-    source_acquisitions.clear();
-    *provider_acquisition = None;
-    performance_counters.clear();
-    *group_replication = None;
-    *galera = None;
-    *full_text_populations = None;
-    *database_properties = None;
-    *managed_instance_resources = None;
-    *counter_ratios = None;
-    *memory_failures = None;
-    *native_failures = None;
-    *request_memory = None;
-    *session_memory = None;
-    *connection_outcomes = None;
-    *configured_log_rates = None;
-    *hyperscale_log_components = None;
-    *cleanup = None;
+fn project_sections(sections: &mut SectionSet, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
+    sections.retain_mut(|section| {
+        match section {
+            ReportSection::Generic(value) => project_generic_section(value, policy, masker),
+            ReportSection::Jobs(value) => project_jobs_section(value, policy, masker),
+            ReportSection::Shared { header: _, detail } => match detail {
+                SharedDetail::SourceAcquisitions(_)
+                | SharedDetail::ProviderAcquisition(_)
+                | SharedDetail::WaitCounters(_)
+                | SharedDetail::CounterRatios(_)
+                | SharedDetail::StatementWork(_)
+                | SharedDetail::NativeFailures(_)
+                | SharedDetail::MaintenanceProgress(_)
+                | SharedDetail::Replication(_)
+                | SharedDetail::ConnectionOutcomes(_)
+                | SharedDetail::ConfiguredLogRates(_)
+                | SharedDetail::Cleanup(_)
+                | SharedDetail::JobHistory(_) => return false,
+            },
+            ReportSection::Native { header, detail } => {
+                match detail {
+                    NativeDetail::TaskSpace(value) => project_task_space(value, policy, masker),
+                    NativeDetail::PageWaits(value) => project_page_waits(value, policy, masker),
+                    NativeDetail::QueryCompilation(value) => project_query_compilation(value, policy, masker),
+                    NativeDetail::PageServerReads(value) => project_page_server_reads(value, policy, masker),
+                    NativeDetail::IndexConfiguration(_)
+                    | NativeDetail::IndexedViews(_)
+                    | NativeDetail::NumaNodes(_)
+                    | NativeDetail::RuntimeFragments(_)
+                    | NativeDetail::QueryWaitFragments(_)
+                    | NativeDetail::TableFullText(_)
+                    | NativeDetail::TableTemporal(_)
+                    | NativeDetail::InstanceResources(_)
+                    | NativeDetail::Storage(_)
+                    | NativeDetail::PerformanceCounters(_)
+                    | NativeDetail::MemoryClerks(_)
+                    | NativeDetail::TempdbMetadataMemory(_)
+                    | NativeDetail::TableMemory(_)
+                    | NativeDetail::GroupReplication(_)
+                    | NativeDetail::Galera(_)
+                    | NativeDetail::FullTextPopulations(_)
+                    | NativeDetail::DatabaseProperties(_)
+                    | NativeDetail::PoolSettings(_)
+                    | NativeDetail::ManagedInstanceResources(_)
+                    | NativeDetail::CompletedSpills(_)
+                    | NativeDetail::MemoryFailures(_)
+                    | NativeDetail::RequestMemory(_)
+                    | NativeDetail::SessionMemory(_)
+                    | NativeDetail::CompilerAdmission(_)
+                    | NativeDetail::HyperscaleLogComponents(_)
+                    | NativeDetail::Cdc(_)
+                    | NativeDetail::ChangeFeed(_) => return false,
+                }
+                project_section_header(header, policy, masker);
+            }
+        }
+        true
+    });
 }
 
 fn project_provenance(provenance: &mut culprit_core::AnalysisProvenance, policy: SqlDisclosure) {
@@ -615,7 +564,7 @@ pub fn report(source: &ResolvedReport<'_>) -> Result<Report> {
     let policy = SqlDisclosure::redacted(source.snapshot().engine());
     let masker = IdentityMasker::for_report(source.wire());
     let mut report = source.wire().clone();
-    let Report { operational, snapshot, findings, locked, summary, assessments, refinement, provenance, evidence } =
+    let Report { sections, snapshot, findings, locked, summary, assessments, refinement, provenance, evidence } =
         &mut report;
 
     *snapshot = culprit_core::redact::redact_snapshot_in(source.snapshot())?;
@@ -666,7 +615,7 @@ pub fn report(source: &ResolvedReport<'_>) -> Result<Report> {
     // Raw replay snapshots and recorded change events stay private to the saved report on disk.
     *evidence = None;
 
-    project_operational(operational, policy, &masker);
+    project_sections(sections, policy, &masker);
 
     Ok(report)
 }

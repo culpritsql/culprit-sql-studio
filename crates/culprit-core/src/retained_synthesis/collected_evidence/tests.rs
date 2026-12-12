@@ -150,11 +150,11 @@ async fn registering_native_ids_does_not_add_unavailable_sources_to_unrelated_ar
         for (id, state) in expected_extra {
             assert_eq!(snapshot.source_outcome(id).unwrap().state, *state);
         }
-        let sections = &report.operational;
-        assert_eq!(sections.database_properties.is_some(), owns_sections);
-        assert_eq!(sections.memory_clerks.is_some(), owns_sections);
-        assert_eq!(sections.instance_resources.is_some(), owns_sections);
-        assert_eq!(!sections.performance_counters.is_empty(), owns_sections);
+        let sections = &report.sections;
+        assert_eq!(sections.database_properties().is_some(), owns_sections);
+        assert_eq!(sections.memory_clerks().is_some(), owns_sections);
+        assert_eq!(sections.instance_resources().is_some(), owns_sections);
+        assert_eq!(sections.performance_counters().is_some_and(|reports| !reports.is_empty()), owns_sections);
         assert_eq!(sections.section(source_id::SUSPECT_PAGES).is_some(), owns_sections);
     }
 }

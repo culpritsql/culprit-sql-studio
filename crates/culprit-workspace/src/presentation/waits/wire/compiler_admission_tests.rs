@@ -52,7 +52,7 @@ fn data() -> Report {
             )],
         }),
     );
-    data.compiler_admission = Some(CompilerAdmissionReport {
+    data.set_compiler_admission(Some(CompilerAdmissionReport {
         source_state: Some(SourceState::Partial),
         source_reason: Some("Synthetic partial native gateway read.".into()),
         title: t!("view.compiler_admission.title"),
@@ -77,7 +77,7 @@ fn data() -> Report {
                 explanation: "Active: 1; configured limit: 4; waiting: 9007199254740993.".into(),
             })
             .collect(),
-    });
+    }));
     data
 }
 
@@ -113,7 +113,7 @@ fn compiler_admission_summary_bounds_both_lanes_and_never_serializes_raw_sql_or_
 fn empty_partial_and_unavailable_compiler_reads_keep_their_original_coverage_in_compact_output() {
     for state in [SourceState::Empty, SourceState::Partial, SourceState::Unavailable] {
         let mut data = data();
-        let original = data.compiler_admission.as_mut().unwrap();
+        let original = data.sections.compiler_admission_mut().unwrap();
         original.source_state = Some(state);
         original.waiters.clear();
         original.gateways.clear();

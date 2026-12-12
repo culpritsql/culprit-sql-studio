@@ -1,0 +1,235 @@
+//! Stored sections are a closed union. A missing section and a section
+//! whose source observed no rows are different observations.
+use crate::SnapshotDraft;
+use culprit_model::{GenericSection, JobEntryRow, JobsSection, Result, SectionHeader, SectionProvenance, UtcInstant};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+mod coverage;
+#[cfg(any(test, feature = "test-support"))]
+mod fixtures;
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, TS, crate::EngineOwners)]
+#[ts(export)]
+pub struct SectionSet(Vec<ReportSection>);
+
+#[derive(Clone, Debug, Serialize, Deserialize, TS, crate::EngineOwners)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+#[ts(export)]
+pub enum ReportSection {
+    Generic(Box<GenericSection>),
+    Jobs(Box<JobsSection<JobEntryRow>>),
+    Shared { header: Box<SectionHeader>, detail: SharedDetail },
+    Native { header: Box<SectionHeader>, detail: NativeDetail },
+}
+
+impl ReportSection {
+    pub fn header(&self) -> &SectionHeader {
+        match self {
+            Self::Generic(section) => &section.header,
+            Self::Jobs(section) => &section.header,
+            Self::Shared { header, .. } | Self::Native { header, .. } => header,
+        }
+    }
+
+    fn declared_id(&self) -> &str {
+        match self {
+            Self::Generic(section) => &section.header.id,
+            Self::Jobs(_) => culprit_check_kit::sections::JOBS_SECTION_ID,
+            Self::Shared { detail, .. } => detail.id(),
+            Self::Native { detail, .. } => detail.id(),
+        }
+    }
+}
+
+impl SnapshotDraft {
+    pub(crate) fn section_origin(&self) -> Result<SectionProvenance> {
+        Ok(SectionProvenance {
+            engine: self.server.engine.clone(),
+            scan_id: Some(self.id.clone()),
+            database: self.identity.clone(),
+            taken_at: UtcInstant::parse(&self.taken_at)?,
+        })
+    }
+}
+
+impl SectionSet {
+    pub(crate) fn collect(sections: impl IntoIterator<Item = Result<ReportSection>>) -> Result<Self> {
+        sections.into_iter().collect::<Result<Vec<_>>>().map(Self)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &ReportSection> {
+        self.0.iter()
+    }
+
+    pub fn retain_mut(&mut self, keep: impl FnMut(&mut ReportSection) -> bool) {
+        self.0.retain_mut(keep);
+    }
+
+    pub fn generic(&self) -> impl Iterator<Item = &GenericSection> {
+        self.iter().filter_map(|section| match section {
+            ReportSection::Generic(value) => Some(value.as_ref()),
+            _ => None,
+        })
+    }
+
+    pub fn jobs(&self) -> Option<&JobsSection<JobEntryRow>> {
+        self.iter().find_map(|section| match section {
+            ReportSection::Jobs(value) => Some(value.as_ref()),
+            _ => None,
+        })
+    }
+
+    pub fn section(&self, id: &str) -> Option<&GenericSection> {
+        self.generic().find(|section| section.header.id == id)
+    }
+
+    /// The pipeline can receive the same contribution through a native step
+    /// and a plug-in. Only an exact duplicate may be coalesced.
+    pub(crate) fn contribute(&mut self, value: GenericSection) -> Result<()> {
+        if let Some(existing) = self.0.iter().find(|item| item.declared_id() == value.header.id) {
+            if matches!(existing, ReportSection::Generic(section) if **section == value) {
+                return Ok(());
+            }
+            return Err(culprit_model::EngineRefusal::InvalidSource.into());
+        }
+        self.0.push(ReportSection::Generic(Box::new(value)));
+        Ok(())
+    }
+
+    pub fn replace(&mut self, section: ReportSection) {
+        if let Some(old) = self.0.iter_mut().find(|old| old.declared_id() == section.declared_id()) {
+            *old = section;
+        } else {
+            self.0.push(section);
+        }
+    }
+
+    pub(crate) fn is_bound_to(&self, snapshot: &SnapshotDraft) -> bool {
+        let mut ids = std::collections::BTreeSet::new();
+        self.0.iter().all(|section| {
+            let header = section.header();
+            let origin = &header.provenance;
+            !header.id.is_empty()
+                && header.id == section.declared_id()
+                && ids.insert(&header.id)
+                && origin.engine == snapshot.server.engine
+                && origin.scan_id.as_deref() == Some(snapshot.id.as_str())
+                && origin.taken_at.as_str() == snapshot.taken_at
+                && origin.database == snapshot.identity
+                && (header.id != culprit_mssql::suspect_pages::SOURCE
+                    || snapshot.server.engine == crate::engine_ids::MSSQL)
+        })
+    }
+}
+
+// Declare each wire tag, payload cardinality and borrowing accessor together.
+// Collection payloads keep the order of the separately qualified originals.
+macro_rules! detail_accessor {
+    ($family:ident, $detail:ident, $kind:ident, $name:ident, Box, $body:ty) => {
+        pub fn $name(&self) -> Option<&$body> {
+            self.iter().find_map(|section| match section {
+                ReportSection::$family { detail: $detail::$kind(value), .. } => Some(value.as_ref()),
+                _ => None,
+            })
+        }
+    };
+    ($family:ident, $detail:ident, $kind:ident, $name:ident, Vec, $body:ty) => {
+        pub fn $name(&self) -> Option<&[$body]> {
+            self.iter().find_map(|section| match section {
+                ReportSection::$family { detail: $detail::$kind(values), .. } => Some(values.as_slice()),
+                _ => None,
+            })
+        }
+    };
+}
+
+macro_rules! details {
+    ($family:ident, $detail:ident { $( $name:ident => $kind:ident($container:ident<$body:ty>), )+ }) => {
+        #[derive(Clone, Debug, Serialize, Deserialize, TS, crate::EngineOwners)]
+        #[serde(tag = "kind", content = "body", rename_all = "kebab-case", deny_unknown_fields)]
+        #[ts(export)]
+        pub enum $detail {
+            $( $kind($container<$body>), )+
+        }
+
+        impl $detail {
+            /// Serialize the payload by itself for front doors with an existing field contract.
+            pub fn body(&self) -> impl Serialize + '_ {
+                struct Body<'a>(&'a $detail);
+                impl Serialize for Body<'_> {
+                    fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+                        match self.0 { $( $detail::$kind(value) => value.serialize(serializer), )+ }
+                    }
+                }
+                Body(self)
+            }
+
+            pub fn bind(self, origin: SectionProvenance) -> Result<ReportSection> {
+                let header = self.coverage()?.header(self.id(), origin);
+                Ok(ReportSection::$family { header: Box::new(header), detail: self })
+            }
+
+            pub fn id(&self) -> &'static str {
+                match self { $( Self::$kind(_) => stringify!($name), )+ }
+            }
+        }
+
+        impl SectionSet {
+            $( detail_accessor!($family, $detail, $kind, $name, $container, $body); )+
+        }
+    };
+}
+
+details! {
+    Shared, SharedDetail {
+        source_acquisitions => SourceAcquisitions(Vec<crate::HistoricalSourceOverhead>),
+        provider_acquisition => ProviderAcquisition(Box<crate::ProviderAcquisitionReport>),
+        wait_counters => WaitCounters(Box<crate::WaitCounterReport>),
+        counter_ratios => CounterRatios(Box<crate::CounterRatioReport>),
+        statement_work => StatementWork(Box<crate::StatementWorkReport>),
+        native_failures => NativeFailures(Box<crate::retained_failure_report::RetainedFailureReport>),
+        maintenance_progress => MaintenanceProgress(Box<crate::MaintenanceProgressReport>),
+        replication => Replication(Box<crate::ReplicationReport>),
+        connection_outcomes => ConnectionOutcomes(Box<crate::ConnectionOutcomeReport>),
+        configured_log_rates => ConfiguredLogRates(Box<crate::ConfiguredLogRateReport>),
+        cleanup => Cleanup(Box<crate::CleanupReport>),
+        job_history => JobHistory(Box<crate::JobsReport>),
+    }
+}
+
+details! {
+    Native, NativeDetail {
+        index_configuration => IndexConfiguration(Vec<crate::IndexConfigurationReport>),
+        indexed_views => IndexedViews(Vec<crate::IndexedViewsReport>),
+        numa_nodes => NumaNodes(Vec<crate::InstanceResourceReport>),
+        runtime_fragments => RuntimeFragments(Box<crate::query_runtime_report::QueryRuntimeFragmentReport>),
+        query_wait_fragments => QueryWaitFragments(Box<crate::query_wait_report::QueryWaitFragmentReport>),
+        table_full_text => TableFullText(Box<crate::TableFullTextReport>),
+        table_temporal => TableTemporal(Box<crate::TableTemporalReport>),
+        instance_resources => InstanceResources(Box<crate::InstanceResourceReport>),
+        storage => Storage(Box<crate::StorageReport>),
+        performance_counters => PerformanceCounters(Vec<crate::PerformanceCounterReport>),
+        memory_clerks => MemoryClerks(Box<crate::MemoryClerkReport>),
+        tempdb_metadata_memory => TempdbMetadataMemory(Box<crate::TempdbMetadataMemoryReport>),
+        table_memory => TableMemory(Vec<culprit_mssql::operations::table_memory::TableMemoryReport>),
+        group_replication => GroupReplication(Vec<crate::GroupReplicationReport>),
+        galera => Galera(Vec<crate::GaleraReport>),
+        full_text_populations => FullTextPopulations(Vec<culprit_mssql::operations::full_text_populations::FullTextPopulationReport>),
+        database_properties => DatabaseProperties(Box<culprit_mssql::catalog::database_properties::DatabasePropertiesReport>),
+        pool_settings => PoolSettings(Box<crate::PoolSettingsReport>),
+        managed_instance_resources => ManagedInstanceResources(Box<crate::ManagedInstanceResourceReport>),
+        completed_spills => CompletedSpills(Box<crate::CompletedSpillReport>),
+        page_server_reads => PageServerReads(Box<crate::page_server_read_report::PageServerReadReport>),
+        memory_failures => MemoryFailures(Box<crate::retained_failure_report::RetainedFailureReport>),
+        request_memory => RequestMemory(Box<crate::MemoryParticipantsReport>),
+        session_memory => SessionMemory(Box<crate::MemoryParticipantsReport>),
+        page_waits => PageWaits(Box<crate::PageWaitReport>),
+        task_space => TaskSpace(Box<crate::TaskSpaceReport>),
+        query_compilation => QueryCompilation(Box<crate::CompilationReport>),
+        compiler_admission => CompilerAdmission(Box<crate::CompilerAdmissionReport>),
+        hyperscale_log_components => HyperscaleLogComponents(Box<crate::HyperscaleLogComponentReport>),
+        cdc => Cdc(Vec<crate::reports::mssql::CdcReport>),
+        change_feed => ChangeFeed(Vec<crate::reports::mssql::ChangeFeedReport>),
+    }
+}

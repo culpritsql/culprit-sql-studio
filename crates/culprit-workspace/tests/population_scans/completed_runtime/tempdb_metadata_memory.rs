@@ -12,7 +12,7 @@ fn assert_original(report: &Report, source: &CollectionDescription) {
     let context = read.context().unwrap();
     assert!(matches!(&context.target, CollectionTarget::Shared(owner) if owner.kind==SharedResourceKind::Instance));
     assert!(matches!(&context.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) }));
-    let view = report.tempdb_metadata_memory.as_deref().unwrap();
+    let view = report.sections.tempdb_metadata_memory().unwrap();
     assert_eq!(view.context.native(), Some(&context));
     assert_eq!(view.native_rows, source.observation.snapshot().unwrap().sources[0].records);
     assert_eq!(view.observed_rows, view.native_rows);
@@ -48,7 +48,7 @@ async fn original_metadata_scope_survives_unknown_current_identity_save_and_offl
         let report = attach(&workspace, "shop", ScanAttachment::TEMPDB_METADATA_MEMORY, original).await.unwrap();
         assert_original(&report, &source);
         assert!(report.snapshot.identity.is_none());
-        assert_eq!(report.tempdb_metadata_memory.as_deref(), Some(expected.as_ref()));
+        assert_eq!(report.sections.tempdb_metadata_memory(), Some(expected.as_ref()));
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
         assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1);
         let id = report.snapshot.id.clone();

@@ -118,7 +118,7 @@ fn markdown_scan_includes_both_counter_populations_in_one_block() {
     let counters =
         vec![report(PerformanceCounterCase::Exact, false), database_report(DatabasePerformanceCounterCase::Exact)];
     crate::presentation::native::assert_markdown_scan_section(populations(&counters), "```", |scan| {
-        scan.performance_counters = counters;
+        scan.set_performance_counters(counters);
     });
 }
 

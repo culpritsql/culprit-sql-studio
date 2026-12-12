@@ -134,7 +134,7 @@ NothingToCheck.ts NumaNodeEntry.ts NumaNodeField.ts
 NumaNodeFieldAvailability.ts NumaNodePopulationReport.ts NumaNodeReport.ts ObjectDefinitionFact.ts
 ObjectDefinitionRecord.ts Observation.ts ObservationBody.ts ObservedProbeAttempt.ts
 ObservedScanAttempt.ts OpenTransaction.ts
-OperationalReports.ts OriginalObservationVerdict.ts
+NativeDetail.ts ReportSection.ts SectionSet.ts SharedDetail.ts OriginalObservationVerdict.ts
 OutboxEntry.ts OutboxProblem.ts OutboxStatus.ts OutputBlockingCase.ts
 OutputBlockingDependency.ts OutputBlockingEvidence.ts
 OutputBlockingReport.ts OutputGrantRetentionAnswer.ts OutputGrantRetentionReport.ts

@@ -49,10 +49,11 @@ fn comparison(snapshot: Snapshot, roster: &Roster) -> culprit_core::CompilationC
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
     culprit_core::analysis::analyze_admitted(snapshot, &[], roster, owner)
         .unwrap()
-        .operational
-        .query_compilation
+        .sections
+        .query_compilation()
         .unwrap()
         .comparison
+        .clone()
         .unwrap()
 }
 

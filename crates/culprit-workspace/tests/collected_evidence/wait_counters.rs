@@ -70,7 +70,7 @@ async fn authentic_wait_captures_and_saved_scans_share_exact_rows_counts_clocks_
         scan.pressure.get_or_insert_with(Default::default).native.wait_counters = Some(Box::new(scan_read));
         scan.format = culprit_core::SNAPSHOT_FORMAT;
         let saved = culprit_core::analysis::analyze_admitted(scan, &[], &roster, owner).unwrap();
-        let report = saved.wait_counters.as_ref().unwrap();
+        let report = saved.sections.wait_counters().unwrap();
         assert_eq!(
             serde_json::to_value(&report.entries).unwrap(),
             serde_json::to_value(&analysis.report.entries).unwrap()
@@ -147,7 +147,7 @@ async fn pool_current_originals_and_saved_reports_keep_scope_tier_visibility_and
         );
         snapshot.identity.as_mut().unwrap().database = "different-current-database".into();
         let saved = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
-        let expected = saved.wait_counters.as_ref().unwrap();
+        let expected = saved.sections.wait_counters().unwrap();
         assert_eq!(serde_json::to_value(expected).unwrap(), serde_json::to_value(&analysis.report).unwrap());
         assert!(expected.entries.iter().all(|entry| entry.observation.scope == culprit_core::MeasurementScope::Pool
             && entry.observation.reset == culprit_core::ResetMarker::Unknown));

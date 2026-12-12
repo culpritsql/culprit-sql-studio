@@ -154,13 +154,15 @@ fn report() -> Box<Report> {
         reason: None,
     });
     let snapshot = resolved(&report);
-    report.jobs = culprit_core::analysis::jobs::explain_snapshot(
-        snapshot.wire(),
-        culprit_core::EngineAccess::admitted(snapshot.engine()),
-        snapshot.roster(),
-    )
-    .unwrap()
-    .map(Box::new);
+    report.set_job_history(
+        culprit_core::analysis::jobs::explain_snapshot(
+            snapshot.wire(),
+            culprit_core::EngineAccess::admitted(snapshot.engine()),
+            snapshot.roster(),
+        )
+        .unwrap()
+        .map(Box::new),
+    );
     report
 }
 #[test]
@@ -196,18 +198,18 @@ fn stale_or_missing_derived_reports_never_replace_the_original_native_jobs() {
     let mut stale = culprit_core::analysis::jobs::published_section(resolved(&report)).unwrap().unwrap();
     stale.header.provenance.taken_at = culprit_core::UtcInstant::parse(&report.snapshot.taken_at).unwrap();
     stale.rows[0].entry.explanation = "STALE-PRIVATE-EXPLANATION".into();
-    report.job_section = Some(Box::new(stale));
-    report.jobs.as_mut().unwrap().title = "STALE-PRIVATE-TITLE".into();
-    report.jobs.as_mut().unwrap().summary = "STALE-PRIVATE-SUMMARY".into();
-    report.jobs.as_mut().unwrap().native_rows = 999;
-    report.jobs.as_mut().unwrap().entries[0]
+    report.set_jobs(Some(Box::new(stale)));
+    report.sections.job_history_mut().unwrap().title = "STALE-PRIVATE-TITLE".into();
+    report.sections.job_history_mut().unwrap().summary = "STALE-PRIVATE-SUMMARY".into();
+    report.sections.job_history_mut().unwrap().native_rows = 999;
+    report.sections.job_history_mut().unwrap().entries[0]
         .row
         .metrics
         .push(Metric::said_text("view.jobs.metric.total_runs", "STALE-PRIVATE-COUNT"));
     let mut actual = json!({});
     publish(&mut actual, &report).unwrap();
     assert_eq!(actual, expected);
-    report.jobs = None;
+    report.set_job_history(None);
     let mut actual = json!({});
     publish(&mut actual, &report).unwrap();
     assert_eq!(actual, expected);
@@ -243,7 +245,7 @@ fn valid_foreign_carriers_are_refused_even_when_a_cached_report_claims_matching_
         identity.engine = report.snapshot.server.engine.clone();
         identity.database.clone_from(&report.snapshot.server.database);
         assert!(report.snapshot.jobs_fact().unwrap().is_valid_jobs_read());
-        assert!(report.jobs.is_some(), "a stale cached view must not admit foreign facts");
+        assert!(report.sections.job_history().is_some(), "a stale cached view must not admit foreign facts");
         let mut output = json!({});
         let refusal = publish(&mut output, &report).unwrap_err();
         assert_eq!(refusal.code, culprit_core::ErrorCode::InvalidInput, "{changed}");
@@ -278,7 +280,7 @@ fn source_only_failure_remains_explicit_and_a_stale_cached_view_cannot_resurrect
         state: SourceState::Unavailable,
         reason: Some(culprit_core::LocalizedText::raw("Native permission denied.")),
     });
-    assert!(report.jobs.is_some());
+    assert!(report.sections.job_history().is_some());
     let mut output = json!({});
     publish(&mut output, &report).unwrap();
     let section = &output["job_section"];
@@ -408,7 +410,7 @@ fn agent_projection_identifies_original_jobs_and_steps_without_borrowing_current
     report.snapshot.set_jobs_fact(Some(culprit_core::facts::EngineFact::Mssql(
         culprit_core::facts::MssqlFact::AgentJobs { snapshot: Box::new(read), read_complete: true },
     )));
-    report.jobs.as_mut().unwrap().summary = "PRIVATE-AGENT-CACHED-PROSE".into();
+    report.sections.job_history_mut().unwrap().summary = "PRIVATE-AGENT-CACHED-PROSE".into();
     let mut output = json!({});
     publish(&mut output, &report).unwrap();
     assert_eq!(output["job_section"]["header"]["observed_rows"], 3);

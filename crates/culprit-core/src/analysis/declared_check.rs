@@ -2,7 +2,7 @@
 use crate::analysis::checks::KitCheck;
 use crate::{CheckEngines, CheckEvidence, CheckInfo, EngineAccess, Finding, ResolvedSnapshot, SnapshotDraft};
 use culprit_check_kit::{Check as Diagnosis, CheckDecl, Scan};
-use culprit_model::{SectionProvenance, UtcInstant};
+use culprit_model::SectionProvenance;
 
 type BindDiagnosis = for<'a> fn(SectionProvenance, &'a SnapshotDraft) -> Box<dyn Diagnosis + 'a>;
 
@@ -17,12 +17,7 @@ pub(crate) struct DeclaredScanCheck {
 
 impl DeclaredScanCheck {
     pub(crate) fn for_snapshot<'a>(&self, snapshot: &'a SnapshotDraft) -> crate::Result<Box<dyn Diagnosis + 'a>> {
-        let origin = SectionProvenance {
-            engine: snapshot.server.engine.clone(),
-            scan_id: Some(snapshot.id.clone()),
-            database: snapshot.identity.clone(),
-            taken_at: UtcInstant::parse(&snapshot.taken_at)?,
-        };
+        let origin = snapshot.section_origin()?;
         Ok((self.bind)(origin, snapshot))
     }
 }

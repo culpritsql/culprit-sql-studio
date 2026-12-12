@@ -57,9 +57,9 @@ fn saved_counter_populations_keep_distinct_original_counts_scope_and_clocks() {
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
-    assert_eq!(report.performance_counters.len(), 2);
-    let shared = &report.performance_counters[0];
-    let selected = &report.performance_counters[1];
+    assert_eq!(report.sections.performance_counters().unwrap_or_default().len(), 2);
+    let shared = &report.sections.performance_counters().unwrap_or_default()[0];
+    let selected = &report.sections.performance_counters().unwrap_or_default()[1];
     assert_eq!(shared.population, PerformanceCounterPopulation::SharedServer);
     assert_eq!(selected.population, PerformanceCounterPopulation::SelectedDatabase);
     assert_eq!(shared.observed_counter_rows, 2);
@@ -136,13 +136,16 @@ fn edited_original_scope_member_epoch_clock_body_and_receipt_withdraw_only_the_s
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
-        assert_eq!(report.performance_counters.len(), 2, "{cause}");
+        assert_eq!(report.sections.performance_counters().unwrap_or_default().len(), 2, "{cause}");
         assert_eq!(
             report.snapshot.sources.iter().find(|source| source.source == original_source.source),
             Some(&original_source)
         );
-        assert_eq!(report.performance_counters[0].source_state, Some(SourceState::Collected));
-        let unavailable = &report.performance_counters[1];
+        assert_eq!(
+            report.sections.performance_counters().unwrap_or_default()[0].source_state,
+            Some(SourceState::Collected)
+        );
+        let unavailable = &report.sections.performance_counters().unwrap_or_default()[1];
         assert_eq!(unavailable.population, PerformanceCounterPopulation::SelectedDatabase);
         assert_eq!(unavailable.source_state, Some(SourceState::Unavailable));
         assert_eq!(unavailable.native_observations, None);
@@ -198,8 +201,8 @@ fn sharing_withdraws_the_indivisible_original_with_a_typed_selected_gap_and_no_s
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
-    assert_eq!(report.performance_counters.len(), 2);
-    let selected = &report.performance_counters[1];
+    assert_eq!(report.sections.performance_counters().unwrap_or_default().len(), 2);
+    let selected = &report.sections.performance_counters().unwrap_or_default()[1];
     assert_eq!(selected.population, PerformanceCounterPopulation::SelectedDatabase);
     assert_eq!(selected.source_state, Some(SourceState::Unavailable));
     assert!(selected.context.is_none() && selected.database.is_none() && selected.native_database_id.is_none());
@@ -244,13 +247,22 @@ fn malformed_shared_counter_rows_cannot_withdraw_or_relabel_an_authenticated_sel
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
-    assert_eq!(report.performance_counters.len(), 2);
-    assert_eq!(report.performance_counters[0].population, PerformanceCounterPopulation::SharedServer);
-    assert_eq!(report.performance_counters[0].source_state, Some(SourceState::Unavailable));
-    assert!(report.performance_counters[0].entries.is_empty());
-    assert_eq!(report.performance_counters[1].population, PerformanceCounterPopulation::SelectedDatabase);
-    assert_eq!(report.performance_counters[1].source_state, Some(SourceState::Partial));
-    assert_eq!(report.performance_counters[1].entries.len(), 1);
+    assert_eq!(report.sections.performance_counters().unwrap_or_default().len(), 2);
+    assert_eq!(
+        report.sections.performance_counters().unwrap_or_default()[0].population,
+        PerformanceCounterPopulation::SharedServer
+    );
+    assert_eq!(
+        report.sections.performance_counters().unwrap_or_default()[0].source_state,
+        Some(SourceState::Unavailable)
+    );
+    assert!(report.sections.performance_counters().unwrap_or_default()[0].entries.is_empty());
+    assert_eq!(
+        report.sections.performance_counters().unwrap_or_default()[1].population,
+        PerformanceCounterPopulation::SelectedDatabase
+    );
+    assert_eq!(report.sections.performance_counters().unwrap_or_default()[1].source_state, Some(SourceState::Partial));
+    assert_eq!(report.sections.performance_counters().unwrap_or_default()[1].entries.len(), 1);
     assert!(matches!(
         crate::facts::mssql::database_performance_counters(&report.snapshot),
         Some(RecordedPerformanceCounters::Captured { .. })

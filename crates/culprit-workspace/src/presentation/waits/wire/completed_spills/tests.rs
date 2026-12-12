@@ -258,7 +258,7 @@ fn valid_native_input_is_explained_once_without_trusting_a_stale_precomputed_vie
     let mut stale = crate::explain_completed_spills(&data.snapshot).unwrap().unwrap();
     stale.summary = "stale-derived-summary-canary".into();
     stale.entries[0].metrics[0].text = Some("42".into());
-    data.completed_spills = Some(Box::new(stale));
+    data.set_completed_spills(Some(Box::new(stale)));
     let value = compact(&data);
     assert_eq!(value["completed_spills"]["entries"][0]["metrics"][0]["text"], EXACT_COUNT);
     assert!(!serde_json::to_string(&value).unwrap().contains("stale-derived-summary-canary"));

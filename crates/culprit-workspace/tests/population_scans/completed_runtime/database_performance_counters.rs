@@ -32,7 +32,13 @@ fn with_shared_counters() -> PopulationSnapshots {
     batch
 }
 fn selected(report: &Report) -> &PerformanceCounterReport {
-    report.performance_counters.iter().find(|report| report.population == Population::SelectedDatabase).unwrap()
+    report
+        .sections
+        .performance_counters()
+        .unwrap_or_default()
+        .iter()
+        .find(|report| report.population == Population::SelectedDatabase)
+        .unwrap()
 }
 fn original(report: &Report) -> &CapturedOperationalRead {
     let Some(RecordedPerformanceCounters::Captured { read }) =
@@ -112,13 +118,15 @@ async fn scoped_counter_populations_attach_once_after_shutdown_and_replay_after_
             }
         );
         assert!(database.ratios.is_none());
-        assert!(
-            reports.populations.iter().all(|report| culprit_core::facts::mssql::database_performance_counters(
-                &report.snapshot
-            )
-            .is_none()
-                && report.performance_counters.iter().all(|report| report.population != Population::SelectedDatabase))
-        );
+        assert!(reports.populations.iter().all(|report| {
+            culprit_core::facts::mssql::database_performance_counters(&report.snapshot).is_none()
+                && report
+                    .sections
+                    .performance_counters()
+                    .unwrap_or_default()
+                    .iter()
+                    .all(|report| report.population != Population::SelectedDatabase)
+        }));
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
         assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1);
         let id = reports.requested.snapshot.id.clone();
@@ -126,7 +134,10 @@ async fn scoped_counter_populations_attach_once_after_shutdown_and_replay_after_
         drop(captured);
         let restored = workspace.report_at("shop", &id).unwrap();
         assert_original(&restored, &source);
-        assert_eq!(serde_json::to_value(&restored.performance_counters).unwrap(), expected);
+        assert_eq!(
+            serde_json::to_value(&restored.sections.performance_counters().unwrap_or_default()).unwrap(),
+            expected
+        );
         assert_eq!(
             serde_json::to_value(culprit_workspace::reports::display(&restored)).unwrap()["performance_counters"],
             expected
@@ -356,17 +367,17 @@ async fn saved_common_inputs_replay_independently_of_selected_database_counters_
     let (_home, workspace, state) = captured.workspace(batch, SourceShutdown::Quiescent);
     let analysis = captured.read(ScanAttachment::DATABASE_PERFORMANCE_COUNTERS).await;
     let report = attach(&workspace, "shop", ScanAttachment::DATABASE_PERFORMANCE_COUNTERS, analysis).await.unwrap();
-    let shared = &report.performance_counters[0];
+    let shared = &report.sections.performance_counters().unwrap_or_default()[0];
     assert_eq!(shared.source_state, Some(SourceState::Partial));
     assert!(shared.context.is_none(), "scan points cannot borrow the selected capture's original clock or owner");
     assert!(
         shared.entries.iter().any(|entry| entry.field == "common_tempdb_free" && entry.raw_value == "9007199254740993")
     );
-    let expected = serde_json::to_value(&report.performance_counters).unwrap();
+    let expected = serde_json::to_value(&report.sections.performance_counters().unwrap_or_default()).unwrap();
     let id = report.snapshot.id.clone();
     drop(captured);
     let restored = workspace.report_at("shop", &id).unwrap();
-    assert_eq!(serde_json::to_value(&restored.performance_counters).unwrap(), expected);
+    assert_eq!(serde_json::to_value(&restored.sections.performance_counters().unwrap_or_default()).unwrap(), expected);
     assert_eq!(state.factories.load(Ordering::SeqCst), 1, "offline replay does not open a provider");
     let roster = workspace.roster();
     let owner = roster.require(&engine_ids::MSSQL).unwrap();

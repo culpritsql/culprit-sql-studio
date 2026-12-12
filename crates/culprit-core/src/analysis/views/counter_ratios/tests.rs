@@ -110,7 +110,7 @@ fn invalid_raw_carrier_is_withheld_with_a_visible_source_problem_by_the_shared_p
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
-    assert!(report.counter_ratios.is_none());
+    assert!(report.sections.counter_ratios().is_none());
     assert!(report.snapshot.source_problem(&[crate::source_id::PERFORMANCE_COUNTERS]).is_some());
 }
 

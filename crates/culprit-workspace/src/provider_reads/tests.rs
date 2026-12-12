@@ -1243,9 +1243,12 @@ async fn saved_scan_rereads_current_accounting_source_free_and_whole_input_shari
     let attempt = owner.finish_call(result);
     let expected = attempt.acquisition().unwrap().clone();
     let report = attempt.into_result().unwrap();
-    assert!(matches!(report.provider_acquisition.as_deref(), Some(ProviderAcquisitionReport::Available { .. })));
+    assert!(matches!(report.sections.provider_acquisition(), Some(ProviderAcquisitionReport::Available { .. })));
     let displayed = serde_json::to_value(crate::reports::display(&report)).unwrap();
-    assert_eq!(displayed["provider_acquisition"], serde_json::to_value(&report.provider_acquisition).unwrap());
+    assert_eq!(
+        displayed["provider_acquisition"],
+        serde_json::to_value(&report.sections.provider_acquisition()).unwrap()
+    );
     assert!(displayed.get("evidence").is_none(), "display keeps the curated report without replay bodies");
     let saved = ws.latest_report("pilot", None).unwrap().unwrap();
     let Some(culprit_core::RecordedProviderAcquisition::Available { summary }) = saved.snapshot.provider_acquisition()

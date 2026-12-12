@@ -49,7 +49,7 @@ async fn completed_full_text_original_attaches_only_after_scan_shutdown_and_repl
                 .populations
                 .iter()
                 .all(|report| culprit_core::facts::mssql::full_text_populations(&report.snapshot).is_empty()
-                    && report.full_text_populations.is_none())
+                    && report.sections.full_text_populations().is_none())
         );
         let expected = serde_json::to_value(&result.requested.full_text_populations).unwrap();
         let id = result.requested.snapshot.id.clone();

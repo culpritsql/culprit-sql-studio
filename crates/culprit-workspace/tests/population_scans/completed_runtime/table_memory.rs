@@ -14,7 +14,7 @@ async fn analyze(captured: &Captured) -> LocalSnapshotAnalysis {
     result
 }
 fn reports(report: &Report) -> &[TableMemoryReport] {
-    report.table_memory.as_deref().unwrap()
+    report.sections.table_memory().unwrap()
 }
 fn assert_original(report: &Report, source: &CollectionDescription) {
     let memories = culprit_core::facts::mssql::table_memory(&report.snapshot);
@@ -60,7 +60,7 @@ async fn selected_table_memory_attaches_after_native_shutdown_and_replays_withou
                 .populations
                 .iter()
                 .all(|report| culprit_core::facts::mssql::table_memory(&report.snapshot).is_empty()
-                    && report.table_memory.is_none())
+                    && report.sections.table_memory().is_none())
         );
         let expected = serde_json::to_value(&result.requested.table_memory).unwrap();
         let id = result.requested.snapshot.id.clone();

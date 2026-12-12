@@ -166,7 +166,7 @@ fn public_pipeline_preserves_the_captured_custom_sources_partial_qualification()
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
-    let memory = report.memory_failures.as_ref().expect("same pure view in the ordinary pipeline");
+    let memory = report.sections.memory_failures().expect("same pure view in the ordinary pipeline");
     assert_eq!(memory.source_state, Some(SourceState::Partial));
     assert_eq!(memory.source_reason.as_deref(), custom.reason_text());
     assert_eq!(memory.entries[0].position, 0);
@@ -190,7 +190,7 @@ fn malformed_native_capture_withholds_only_its_derived_view_and_retains_raw_evid
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
-    assert!(report.memory_failures.is_none());
+    assert!(report.sections.memory_failures().is_none());
     assert_eq!(crate::facts::mssql::memory_failures(&report.snapshot), Some(&captured));
     let custom =
         report.snapshot.sources.iter().find(|source| *source.source == *captured.source).expect("actual source");

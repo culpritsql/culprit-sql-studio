@@ -67,8 +67,8 @@ pub fn saved_waits_with_unavailable_jobs() -> crate::Report {
     let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
     let owner = roster.require(&snapshot.server.engine).unwrap();
     let report = crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
-    assert!(report.jobs.is_none());
-    assert_eq!(report.job_section.as_ref().unwrap().header.status, culprit_model::SectionStatus::Unavailable);
+    assert!(report.sections.job_history().is_none());
+    assert_eq!(report.sections.jobs().unwrap().header.status, culprit_model::SectionStatus::Unavailable);
     assert!(report.snapshot.waits.iter().any(|wait| wait.wait_ms.is_some_and(|ms| ms > 0.0)));
     report
 }

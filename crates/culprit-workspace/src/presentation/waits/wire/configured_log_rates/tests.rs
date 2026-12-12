@@ -37,14 +37,15 @@ fn report() -> Report {
                 instance_bytes_per_second: None,
             })),
         }));
-    report.configured_log_rates = crate::explain_configured_log_rates(&report.snapshot).unwrap().map(Box::new);
+    report.set_configured_log_rates(crate::explain_configured_log_rates(&report.snapshot).unwrap().map(Box::new));
     report
 }
 
 #[test]
 fn compact_native_summary_reanalyzes_raw_configuration_and_excludes_private_namespace_and_stale_reports() {
     let mut report = report();
-    report.configured_log_rates.as_mut().unwrap().entries[0].metric.text = Some("stale-derived-secret-canary".into());
+    report.sections.configured_log_rates_mut().unwrap().entries[0].metric.text =
+        Some("stale-derived-secret-canary".into());
     let mut response = json!({});
     attach(&mut response, &report);
     let body = serde_json::to_string(&response).unwrap();

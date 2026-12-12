@@ -186,8 +186,8 @@ fn shared_section_preserves_the_native_wording_and_source_without_inventing_a_ru
     let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MYSQL]).unwrap();
     let owner = roster.require(&crate::engine_ids::MYSQL).unwrap();
     let report = crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
-    let native = &report.jobs.as_ref().unwrap().entries[0].row;
-    let section = report.job_section.as_ref().unwrap();
+    let native = &report.sections.job_history().unwrap().entries[0].row;
+    let section = report.sections.jobs().unwrap();
     let [published] = section.rows.as_slice() else { panic!("expected the observed scheduled event") };
     assert_eq!(published.entry, native.entry);
     assert_eq!(published.entry.title.source(), Some(&crate::message!("view.mysql_events.event.title")));

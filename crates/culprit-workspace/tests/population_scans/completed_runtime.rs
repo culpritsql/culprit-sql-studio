@@ -320,7 +320,7 @@ fn assert_captured(report: &culprit_core::Report, original: &Captured) {
     assert!(matches!(read.origin, CachedRuntimeReadOrigin::Captured { .. }));
     assert_eq!(read.description, *original.source());
     assert_eq!(read.captured_references().unwrap(), Some(vec![original.reference()]));
-    let view = report.completed_spills.as_deref().unwrap();
+    let view = report.sections.completed_spills().unwrap();
     assert_eq!(view.entries[0].observation.captured(), Some(&original.reference()));
     assert_eq!(view.entries[0].state, CompletedSpillState::RecordedSpills);
     assert_eq!(view.entries[0].metrics[0].text.as_deref(), Some("9007199254740993"));
@@ -389,7 +389,7 @@ async fn the_population_api_attaches_a_partial_native_population_once_without_co
     assert_eq!(reports.populations.len(), 2);
     assert!(
         reports.populations.iter().all(|report| culprit_core::facts::mssql::cached_runtime(&report.snapshot).is_none()
-            && report.completed_spills.is_none())
+            && report.sections.completed_spills().is_none())
     );
     assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1);
 }
@@ -633,7 +633,7 @@ async fn ordinary_scans_do_not_read_or_attach_existing_local_captures() {
     .await
     .unwrap();
     assert!(culprit_core::facts::mssql::cached_runtime(&report.snapshot).is_none());
-    assert!(report.completed_spills.is_none());
+    assert!(report.sections.completed_spills().is_none());
     assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1);
 }
 

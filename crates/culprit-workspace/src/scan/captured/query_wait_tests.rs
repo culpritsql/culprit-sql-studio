@@ -57,7 +57,7 @@ async fn saved_wait_original_replays_with_original_database_interval_and_fragmen
     CapturedScanEvidence::query_wait_fragments(read).unwrap().attach(&mut snapshot).unwrap();
     let saved: Snapshot = serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap();
     let report = culprit_core::analysis::analyze_admitted(saved, &[], &roster, owner).unwrap();
-    let waits = report.query_wait_fragments.as_ref().unwrap();
+    let waits = report.sections.query_wait_fragments().unwrap();
     assert_eq!(waits.description.as_deref(), Some(&expected));
     assert_eq!(waits.entries.len(), 2);
     assert_eq!(

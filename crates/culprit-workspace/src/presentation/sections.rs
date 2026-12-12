@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use culprit_core::{OperationalReports, ResolvedReport, Result};
+use culprit_core::{ResolvedReport, Result, SectionSet};
 use culprit_model::{
     GenericSection, JobEntryRow, JobsSection,
     disclosure::SqlDisclosure,
@@ -13,40 +13,35 @@ use serde_json::{Value, json};
 use crate::presentation::mask::{IdentityMasker, project_generic_section, project_jobs_section};
 
 pub struct ReportSections<'a> {
-    generic: Option<Cow<'a, [GenericSection]>>,
+    generic: Vec<Cow<'a, GenericSection>>,
     jobs: Option<Cow<'a, JobsSection<JobEntryRow>>>,
 }
 
 impl<'a> ReportSections<'a> {
     /// Prepared scan output already carries the Jobs section qualified by the pipeline.
-    pub fn prepared(report: &'a OperationalReports) -> Self {
-        Self {
-            generic: report.sections.as_deref().map(Cow::Borrowed),
-            jobs: report.job_section.as_deref().map(Cow::Borrowed),
-        }
+    pub fn prepared(report: &'a SectionSet) -> Self {
+        Self { generic: report.generic().map(Cow::Borrowed).collect(), jobs: report.jobs().map(Cow::Borrowed) }
     }
 
     /// Retained reads re-establish Jobs from the admitted original rather than trusting cached rows.
     pub fn retained(report: &ResolvedReport<'a>) -> Result<Self> {
         Ok(Self {
-            generic: report.wire().sections.as_deref().map(Cow::Borrowed),
+            generic: report.wire().sections.generic().map(Cow::Borrowed).collect(),
             jobs: culprit_core::analysis::jobs::published_section(*report.snapshot())?.map(Cow::Owned),
         })
     }
 
     pub fn iter(&self) -> impl Iterator<Item = Section<'_>> {
         self.generic
-            .as_deref()
-            .into_iter()
-            .flatten()
-            .map(Section::Generic)
+            .iter()
+            .map(|section| Section::Generic(section.as_ref()))
             .chain(self.jobs.as_deref().map(Section::Jobs))
     }
 
     /// Human-facing CLI output carries all rows. MCP sets a bound and reports how many rows were shown.
     pub fn write_json(&self, output: &mut Value, job_limit: Option<usize>) {
-        if let Some(generic) = &self.generic {
-            output["sections"] = json!(generic.iter().map(public_generic).collect::<Vec<_>>());
+        if !self.generic.is_empty() {
+            output["sections"] = json!(self.generic.iter().map(|section| public_generic(section)).collect::<Vec<_>>());
         }
         if let Some(jobs) = &self.jobs {
             let mut section = public_jobs(jobs);
@@ -61,10 +56,8 @@ impl<'a> ReportSections<'a> {
 
     /// Apply disclosure once to admitted rows before choosing the display format.
     pub fn projected(mut self, policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> Self {
-        if let Some(generic) = &mut self.generic {
-            for section in generic.to_mut() {
-                project_generic_section(section, policy, masker);
-            }
+        for section in &mut self.generic {
+            project_generic_section(section.to_mut(), policy, masker);
         }
         if let Some(jobs) = &mut self.jobs {
             project_jobs_section(jobs.to_mut(), policy, masker);

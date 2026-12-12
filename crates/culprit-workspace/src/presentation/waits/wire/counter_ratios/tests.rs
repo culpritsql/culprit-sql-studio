@@ -7,7 +7,7 @@ fn report() -> Report {
         "/../../fixtures/mssql-demo.report.json"
     )))
     .unwrap();
-    report.counter_ratios = Some(Box::new(CounterRatioReport {
+    report.set_counter_ratios(Some(Box::new(CounterRatioReport {
         source_state: Some(SourceState::Partial),
         source_reason: Some("private-native-failure-transcript".into()),
         read_complete: false,
@@ -34,7 +34,7 @@ fn report() -> Report {
                 )],
             })
             .collect(),
-    }));
+    })));
     report.snapshot.pressure.get_or_insert_with(Default::default).native.resource_counters =
         Some(vec![NativeCounterSet {
             identity: NativeIdentity::new("private-source-body-identity"),

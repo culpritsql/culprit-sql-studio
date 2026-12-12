@@ -29,13 +29,13 @@ impl WaitDetail<'_> {
 }
 
 fn details<'a>(report: &ResolvedReport<'a>) -> impl Iterator<Item = WaitDetail<'a>> {
-    let report = &report.wire().operational;
+    let report = report.wire();
     [
-        report.query_compilation.as_ref().map(WaitDetail::Compilation),
-        report.compiler_admission.as_ref().map(WaitDetail::CompilerAdmission),
-        report.page_waits.as_ref().map(WaitDetail::PageWaits),
-        report.task_space.as_ref().map(WaitDetail::TaskSpace),
-        report.cleanup.as_ref().map(WaitDetail::Cleanup),
+        report.sections.query_compilation().map(WaitDetail::Compilation),
+        report.sections.compiler_admission().map(WaitDetail::CompilerAdmission),
+        report.sections.page_waits().map(WaitDetail::PageWaits),
+        report.sections.task_space().map(WaitDetail::TaskSpace),
+        report.sections.cleanup().map(WaitDetail::Cleanup),
     ]
     .into_iter()
     .flatten()
@@ -52,8 +52,8 @@ fn statement_work(report: &Report) -> Result<Option<StatementWork<'_>>, String> 
         return Ok(None);
     };
     let view = report
-        .statement_work
-        .as_deref()
+        .sections
+        .statement_work()
         .filter(|view| view.source == original.source && view.context == original.context)
         .ok_or_else(|| t!("view.statement_work.invalid"))?;
     Ok(Some(StatementWork { view, original }))
@@ -89,13 +89,13 @@ fn completed_spills_unavailable(report: &Report) -> Option<CompletedSpillsUnavai
     let sources: Vec<_> =
         report.snapshot.sources.iter().filter(|source| source.source == CACHED_RUNTIME_READ_SOURCE).cloned().collect();
     (facts::mssql::cached_runtime(&report.snapshot).is_some()
-        || report.completed_spills.is_some()
+        || report.sections.completed_spills().is_some()
         || !sources.is_empty())
     .then(|| CompletedSpillsUnavailable { reason: t!("view.completed_spills.invalid"), sources })
 }
 
 fn wait_counters(report: &Report) -> Result<Option<&WaitCounterReport>, String> {
-    if let Some(view) = &report.wait_counters {
+    if let Some(view) = report.sections.wait_counters() {
         Ok(Some(view))
     } else if report.snapshot.pressure.as_ref().is_some_and(|pressure| pressure.native.wait_counters.is_some())
         || report.snapshot.source_problem(&[source_id::WAITS]).is_some()
@@ -107,8 +107,8 @@ fn wait_counters(report: &Report) -> Result<Option<&WaitCounterReport>, String> 
 }
 
 fn performance_counters(report: &Report) -> Result<Option<&[PerformanceCounterReport]>, String> {
-    if !report.performance_counters.is_empty() {
-        Ok(Some(&report.performance_counters))
+    if let Some(reports) = report.sections.performance_counters().filter(|reports| !reports.is_empty()) {
+        Ok(Some(reports))
     } else if report.snapshot.sources.iter().any(|source| source.source == source_id::PERFORMANCE_COUNTERS) {
         Err(t!("view.performance_counters.invalid"))
     } else {
@@ -117,7 +117,7 @@ fn performance_counters(report: &Report) -> Result<Option<&[PerformanceCounterRe
 }
 
 fn instance_resources(report: &Report) -> Result<Option<&InstanceResourceReport>, String> {
-    if let Some(view) = &report.instance_resources {
+    if let Some(view) = report.sections.instance_resources() {
         Ok(Some(view))
     } else if !facts::mssql::process_cpu_originals(&report.snapshot).is_empty()
         || report.snapshot.pressure.as_ref().is_some_and(|pressure| pressure.native.instance_resources.is_some())

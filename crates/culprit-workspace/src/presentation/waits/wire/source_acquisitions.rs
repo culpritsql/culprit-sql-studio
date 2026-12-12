@@ -44,7 +44,7 @@ pub(super) fn attach(
     masker: &crate::presentation::mask::IdentityMasker<'_>,
 ) {
     let mut original = crate::source_overhead::explain_snapshot(&report.snapshot);
-    if original.is_empty() && !report.source_acquisitions.is_empty() {
+    if original.is_empty() && !report.sections.source_acquisitions().unwrap_or_default().is_empty() {
         original.push(HistoricalSourceOverhead::Unavailable {
             reason: culprit_core::t!("view.source_overhead.invalid_saved"),
         });

@@ -85,8 +85,8 @@ pub use engines::{ResolvedReport, ResolvedSnapshot};
 pub use error::{Error, ErrorCode, ErrorDetail, Result};
 pub use finding::{
     Actionability, Category, CategoryCount, CheckInfo, Confidence, Finding, Fix, ForeignKeyIndex, Impact, IndexNote,
-    LockedCheck, Metric, OperationalReports, PlanIndexUse, QueryRef, Report, RunsSaid, Severity, SeverityCount,
-    Subject, SubjectKind, Summary, Unit, VerificationBasis, canonical_index_key, snapshot_index_usage,
+    LockedCheck, Metric, PlanIndexUse, QueryRef, Report, RunsSaid, Severity, SeverityCount, Subject, SubjectKind,
+    Summary, Unit, VerificationBasis, canonical_index_key, snapshot_index_usage,
 };
 pub use io_accounting::{FileIoContext, IoAccounting};
 pub use measurement::{
@@ -178,6 +178,7 @@ pub mod query_temporary_work;
 mod recipe_qualification;
 pub mod refinement;
 pub mod reports;
+pub use reports::sections::{NativeDetail, ReportSection, SectionSet, SharedDetail};
 pub mod runtime_distribution;
 pub mod runtime_population;
 mod source_acquisition;

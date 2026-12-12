@@ -1,181 +1,223 @@
 //! Bind the owner's section preparation to the concrete retained report.
 
 use crate::analysis::pipeline::operational_reports::ReportPreparation;
+use crate::{NativeDetail, SharedDetail};
 
 impl culprit_mssql::operational_sections::OperationalSections for ReportPreparation<'_> {
     fn suspect_pages(&mut self) {
         if self.engine == crate::engine_ids::MSSQL {
             let result = crate::analysis::suspect_pages::explain_snapshot(self.snapshot);
-            self.reports.sections = super::super::admit_explanation(
+            if let Some(section) = super::super::admit_explanation(
                 self.snapshot,
                 culprit_mssql::suspect_pages::SOURCE.into(),
                 crate::message!("view.suspect_pages.invalid"),
                 result,
             )
             .flatten()
-            .map(|section| vec![section]);
+            {
+                self.generic(section);
+            }
         }
     }
 
     fn memory_failures(&mut self) {
         self.project(
-            |reports| &mut reports.memory_failures,
+            |reports, origin| reports.map(|value| NativeDetail::MemoryFailures(Box::new(value)).bind(origin)),
             |snapshot, _access| super::explained_memory_failures(snapshot),
         );
     }
 
     fn request_memory(&mut self) {
-        self.project(|reports| &mut reports.request_memory, explained_request_memory);
+        self.project(
+            |reports, origin| reports.map(|value| NativeDetail::RequestMemory(Box::new(value)).bind(origin)),
+            explained_request_memory,
+        );
     }
 
     fn page_waits(&mut self) {
-        self.project(|reports| &mut reports.page_waits, super::explained_page_waits);
+        self.project(
+            |reports, origin| reports.map(|value| NativeDetail::PageWaits(Box::new(value)).bind(origin)),
+            super::explained_page_waits,
+        );
     }
 
     fn task_space(&mut self) {
-        self.project(|reports| &mut reports.task_space, super::explained_task_space);
+        self.project(
+            |reports, origin| reports.map(|value| NativeDetail::TaskSpace(Box::new(value)).bind(origin)),
+            super::explained_task_space,
+        );
     }
 
     fn query_compilation(&mut self) {
-        self.project(|reports| &mut reports.query_compilation, super::compilation::explain);
+        self.project(
+            |reports, origin| reports.map(|value| NativeDetail::QueryCompilation(Box::new(value)).bind(origin)),
+            super::compilation::explain,
+        );
     }
 
     fn compiler_admission(&mut self) {
         self.project(
-            |reports| &mut reports.compiler_admission,
+            |reports, origin| reports.map(|value| NativeDetail::CompilerAdmission(Box::new(value)).bind(origin)),
             |snapshot, _access| super::compiler_admission::explain(snapshot),
         );
     }
 
     fn performance_counters(&mut self) {
-        self.project(|reports| &mut reports.performance_counters, super::performance_counters::explain);
+        self.project(
+            |values, origin| (!values.is_empty()).then(|| NativeDetail::PerformanceCounters(values).bind(origin)),
+            super::performance_counters::explain,
+        );
     }
 
     fn hyperscale_log_components(&mut self) {
         self.project(
-            |reports| &mut reports.hyperscale_log_components,
+            |reports, origin| reports.map(|value| NativeDetail::HyperscaleLogComponents(value).bind(origin)),
             |snapshot, _access| super::hyperscale_log_components::explain(snapshot),
         );
     }
 
     fn memory_clerks(&mut self) {
-        self.project(|reports| &mut reports.memory_clerks, |snapshot, _access| super::memory_clerks::explain(snapshot));
+        self.project(
+            |reports, origin| reports.map(|value| NativeDetail::MemoryClerks(value).bind(origin)),
+            |snapshot, _access| super::memory_clerks::explain(snapshot),
+        );
     }
 
     fn tempdb_metadata_memory(&mut self) {
         self.project(
-            |reports| &mut reports.tempdb_metadata_memory,
+            |reports, origin| reports.map(|value| NativeDetail::TempdbMetadataMemory(value).bind(origin)),
             |snapshot, _access| super::tempdb_metadata_memory::explain(snapshot),
         );
     }
 
     fn managed_instance_resources(&mut self) {
         self.project(
-            |reports| &mut reports.managed_instance_resources,
+            |reports, origin| reports.map(|value| NativeDetail::ManagedInstanceResources(value).bind(origin)),
             |snapshot, _access| super::managed_instance_resources::explain(snapshot),
         );
     }
 
     fn table_memory(&mut self) {
-        self.project(|reports| &mut reports.table_memory, |snapshot, _access| super::table_memory::explain(snapshot));
+        self.project(
+            |reports, origin| reports.map(|value| NativeDetail::TableMemory(value).bind(origin)),
+            |snapshot, _access| super::table_memory::explain(snapshot),
+        );
     }
 
     fn full_text_populations(&mut self) {
         self.project(
-            |reports| &mut reports.full_text_populations,
+            |reports, origin| reports.map(|value| NativeDetail::FullTextPopulations(value).bind(origin)),
             |snapshot, _access| super::full_text_populations::explain(snapshot),
         );
     }
 
     fn change_capture(&mut self) {
         self.project(
-            |reports| &mut reports.change_capture.cdc,
+            |reports, origin| reports.map(|value| NativeDetail::Cdc(value).bind(origin)),
             |snapshot, _access| super::change_capture::explain_cdc(snapshot),
         );
         self.project(
-            |reports| &mut reports.change_capture.change_feed,
+            |reports, origin| reports.map(|value| NativeDetail::ChangeFeed(value).bind(origin)),
             |snapshot, _access| super::change_capture::explain_change_feed(snapshot),
         );
     }
 
     fn database_properties(&mut self) {
-        self.project(|reports| &mut reports.database_properties, super::database_properties::explain);
+        self.project(
+            |reports, origin| reports.map(|value| NativeDetail::DatabaseProperties(value).bind(origin)),
+            super::database_properties::explain,
+        );
     }
 
     fn pool_settings(&mut self) {
-        self.project(|reports| &mut reports.pool_settings, |snapshot, _access| super::pool_settings::explain(snapshot));
+        self.project(
+            |reports, origin| reports.map(|value| NativeDetail::PoolSettings(value).bind(origin)),
+            |snapshot, _access| super::pool_settings::explain(snapshot),
+        );
     }
 
     fn table_full_text(&mut self) {
         self.project(
-            |reports| &mut reports.table_full_text,
+            |reports, origin| reports.map(|value| NativeDetail::TableFullText(value).bind(origin)),
             |snapshot, _access| super::table_full_text::explain(snapshot),
         );
     }
 
     fn table_temporal(&mut self) {
         self.project(
-            |reports| &mut reports.table_temporal,
+            |reports, origin| reports.map(|value| NativeDetail::TableTemporal(value).bind(origin)),
             |snapshot, _access| super::table_temporal::explain(snapshot),
         );
     }
 
     fn index_configuration(&mut self) {
         self.project(
-            |reports| &mut reports.index_configuration,
+            |values, origin| (!values.is_empty()).then(|| NativeDetail::IndexConfiguration(values).bind(origin)),
             |snapshot, _access| super::index_configuration::explain(snapshot),
         );
     }
 
     fn indexed_views(&mut self) {
-        self.project(|reports| &mut reports.indexed_views, |snapshot, _access| super::indexed_views::explain(snapshot));
+        self.project(
+            |values, origin| (!values.is_empty()).then(|| NativeDetail::IndexedViews(values).bind(origin)),
+            |snapshot, _access| super::indexed_views::explain(snapshot),
+        );
     }
 
     fn storage(&mut self) {
-        self.project(|reports| &mut reports.storage, |snapshot, _access| super::storage::explain(snapshot));
+        self.project(
+            |reports, origin| reports.map(|value| NativeDetail::Storage(value).bind(origin)),
+            |snapshot, _access| super::storage::explain(snapshot),
+        );
     }
 
     fn instance_resources(&mut self) {
         self.project(
-            |reports| &mut reports.instance_resources,
+            |reports, origin| reports.map(|value| NativeDetail::InstanceResources(value).bind(origin)),
             |snapshot, _access| super::instance_resources::explain(snapshot),
         );
     }
 
     fn numa_nodes(&mut self) {
-        self.project(|reports| &mut reports.numa_nodes, |snapshot, _access| super::numa_nodes::explain(snapshot));
+        self.project(
+            |reports, origin| reports.map(|value| NativeDetail::NumaNodes(value).bind(origin)),
+            |snapshot, _access| super::numa_nodes::explain(snapshot),
+        );
     }
 
     fn page_server_reads(&mut self) {
         self.project(
-            |reports| &mut reports.page_server_reads,
+            |reports, origin| reports.map(|value| NativeDetail::PageServerReads(value).bind(origin)),
             |snapshot, _access| super::page_server_reads::explain(snapshot),
         );
     }
 
     fn query_wait_fragments(&mut self) {
         self.project(
-            |reports| &mut reports.query_wait_fragments,
+            |reports, origin| reports.map(|value| NativeDetail::QueryWaitFragments(value).bind(origin)),
             |snapshot, _access| super::query_wait_fragments::explain(snapshot),
         );
     }
 
     fn runtime_fragments(&mut self) {
         self.project(
-            |reports| &mut reports.runtime_fragments,
+            |reports, origin| reports.map(|value| NativeDetail::RuntimeFragments(value).bind(origin)),
             |snapshot, _access| super::query_runtime_fragments::explain(snapshot),
         );
     }
 
     fn completed_spills(&mut self) {
         self.project(
-            |reports| &mut reports.completed_spills,
+            |reports, origin| reports.map(|value| NativeDetail::CompletedSpills(value).bind(origin)),
             |snapshot, _access| super::completed_spills::explain(snapshot),
         );
     }
 
     fn cleanup(&mut self) {
-        self.project(|reports| &mut reports.cleanup, |snapshot, _access| super::cleanup::explain(snapshot));
+        self.project(
+            |reports, origin| reports.map(|value| SharedDetail::Cleanup(Box::new(value)).bind(origin)),
+            |snapshot, _access| super::cleanup::explain(snapshot),
+        );
     }
 }
 

@@ -2,7 +2,7 @@
 
 use super::reference;
 use culprit_core::{
-    OperationalReports, ResolvedReport, Result, message,
+    ResolvedReport, Result, SectionSet, message,
     query_runtime_report::QueryRuntimeFragmentReport,
     query_wait_report::QueryWaitFragmentReport,
     telemetry::{CapturedReadRef, DeliveryProblem},
@@ -24,8 +24,8 @@ fn fragments<'a>(
 }
 
 /// A fresh, prepared scan already carries explanations produced by the owner from the qualified originals.
-pub fn prepared(report: &OperationalReports) -> impl Iterator<Item = Fragment<'_>> {
-    fragments(report.runtime_fragments.as_deref(), report.query_wait_fragments.as_deref())
+pub fn prepared(report: &SectionSet) -> impl Iterator<Item = Fragment<'_>> {
+    fragments(report.runtime_fragments(), report.query_wait_fragments())
 }
 
 pub struct RetainedHistory {
@@ -41,12 +41,12 @@ impl RetainedHistory {
         Self {
             runtime: selected(
                 crate::query_runtime_fragments::explain_snapshot(original),
-                wire.runtime_fragments.is_some(),
+                wire.sections.runtime_fragments().is_some(),
                 || crate::query_runtime_fragments::unavailable(&message!("view.runtime_fragments.invalid")),
             ),
             waits: selected(
                 crate::query_wait_fragments::explain_snapshot(original),
-                wire.query_wait_fragments.is_some(),
+                wire.sections.query_wait_fragments().is_some(),
                 || crate::query_wait_fragments::unavailable(&message!("view.query_wait_fragments.invalid")),
             ),
         }

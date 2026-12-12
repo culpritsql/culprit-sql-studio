@@ -51,7 +51,7 @@ fn assert_original(report: &Report, source: &CollectionDescription) {
     assert!(matches!(&context.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) }));
     assert_eq!(context.observed_from, "2020-01-01T12:00:00.000000001Z");
     assert_ne!(context.observed_from, report.snapshot.taken_at);
-    let view = report.memory_clerks.as_deref().unwrap();
+    let view = report.sections.memory_clerks().unwrap();
     assert_eq!(view.native_rows, Some(2));
     assert_eq!(view.observed_rows, 2);
     assert_eq!(view.read_complete, Some(true));
@@ -97,7 +97,7 @@ async fn shared_clerk_originals_attach_after_shutdown_save_and_reanalyze_without
     assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1);
     assert!(
         reports.populations.iter().all(|report| culprit_core::facts::mssql::memory_clerks(&report.snapshot).is_none()
-            && report.memory_clerks.is_none())
+            && report.sections.memory_clerks().is_none())
     );
     let id = reports.requested.snapshot.id.clone();
     drop(captured);
@@ -118,7 +118,7 @@ async fn opaque_local_result_preserves_historical_shared_scope_when_current_data
     let original = captured.read(ScanAttachment::MEMORY_CLERKS).await;
     let report = attach(&workspace, "shop", ScanAttachment::MEMORY_CLERKS, original).await.unwrap();
     assert_original(&report, captured.source());
-    assert_eq!(report.memory_clerks.as_ref().unwrap().source_state, Some(SourceState::Partial));
+    assert_eq!(report.sections.memory_clerks().unwrap().source_state, Some(SourceState::Partial));
     assert!(report.snapshot.identity.is_none());
     assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1);
 }

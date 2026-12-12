@@ -123,7 +123,7 @@ fn captured_and_live_clerk_populations_conflict_instead_of_being_pooled_or_overw
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
-    assert!(report.memory_clerks.is_none());
+    assert!(report.sections.memory_clerks().is_none());
     assert!(
         report
             .snapshot

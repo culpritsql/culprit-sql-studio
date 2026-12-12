@@ -19,7 +19,7 @@ fn assert_original(report: &Report, source: &CollectionDescription) {
     let [RecordedOperationalRead::Captured { read }] = groups.as_slice() else { panic!() };
     assert!(read.is_valid());
     assert_eq!(&read.description, source);
-    let [group] = report.group_replication.as_deref().unwrap() else { panic!() };
+    let [group] = report.sections.group_replication().unwrap() else { panic!() };
     assert_eq!(group.original.as_ref().unwrap().context, read.context().unwrap());
     assert!(group.limitations.contains(&culprit_core::t!("view.group_replication.limit.history")));
     assert_eq!(
@@ -58,7 +58,7 @@ async fn native_group_original_attaches_only_after_scan_settlement_and_replays_w
                 .populations
                 .iter()
                 .all(|report| culprit_core::facts::mysql::group_replication(&report.snapshot).is_empty()
-                    && report.group_replication.is_none())
+                    && report.sections.group_replication().is_none())
         );
         let expected = serde_json::to_value(&result.requested.group_replication).unwrap();
         let id = result.requested.snapshot.id.clone();
@@ -94,7 +94,7 @@ async fn independently_scoped_groups_and_members_coexist_without_borrowing_curre
     let (_home, workspace, state) = second.workspace(batch, SourceShutdown::Quiescent);
     let original = second.read(ScanAttachment::GROUP_REPLICATION).await;
     let report = attach(&workspace, "shop", ScanAttachment::GROUP_REPLICATION, original).await.unwrap();
-    let reports = report.group_replication.as_deref().unwrap();
+    let reports = report.sections.group_replication().unwrap();
     assert_eq!(reports.len(), 2);
     assert_eq!(reports[0].original.as_ref().unwrap().context.partition, source.partition);
     assert_eq!(reports[1].original.as_ref().unwrap().context.partition, next.partition);

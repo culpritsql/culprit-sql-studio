@@ -124,7 +124,11 @@ fn published_report_json(
 }
 
 fn report_json<'a>(report: &'a Report, report_path: Option<&'a Path>) -> impl serde::Serialize + 'a {
-    ReportJson { schema_version: REPORT_JSON_VERSION, report_path, report: culprit_workspace::reports::display(report) }
+    ReportJson {
+        schema_version: REPORT_JSON_VERSION,
+        report_path,
+        report: culprit_workspace::reports::display(report).cli_v1(),
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -629,10 +633,10 @@ impl Out {
             report,
             &culprit_workspace::presentation::findings::select(report, None, Severity::Low).collect::<Vec<_>>(),
         );
-        for section in ReportSections::prepared(&report.operational).iter() {
+        for section in ReportSections::prepared(&report.sections).iter() {
             println!("\n{}", section.text());
         }
-        for text in culprit_workspace::presentation::native::scan_text(&report.operational, full) {
+        for text in culprit_workspace::presentation::native::scan_text(&report.sections, full) {
             println!("\n{text}");
         }
         if !s.notes.is_empty() {
@@ -1012,8 +1016,8 @@ fn markdown_report_with(report: &Report, findings: &[&Finding]) -> String {
         out.push_str(&format!("\n## {}\n\n", t!("cli.findings.history", count = stopped.len().to_string())));
         table(&mut out, &stopped, active.len());
     }
-    out.push_str(&culprit_workspace::presentation::native::scan_markdown(&report.operational));
-    for section in ReportSections::prepared(&report.operational).iter() {
+    out.push_str(&culprit_workspace::presentation::native::scan_markdown(&report.sections));
+    for section in ReportSections::prepared(&report.sections).iter() {
         out.push('\n');
         out.push_str(&section.markdown());
     }

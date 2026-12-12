@@ -38,7 +38,7 @@ async fn selected_original_mi_history_settles_once_and_survives_source_free_save
                 &report.snapshot
             )
             .is_none()
-                && report.managed_instance_resources.is_none())
+                && report.sections.managed_instance_resources().is_none())
         );
         let expected = serde_json::to_value(&result.requested.managed_instance_resources).unwrap();
         let id = result.requested.snapshot.id.clone();
