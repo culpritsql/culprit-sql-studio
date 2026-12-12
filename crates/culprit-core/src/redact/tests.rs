@@ -8,6 +8,7 @@ use crate::SnapshotDraft;
 
 mod adversarial;
 mod jobs;
+mod namespaces;
 mod native_context;
 mod parameter_context;
 mod policy;

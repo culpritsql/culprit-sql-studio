@@ -17,6 +17,7 @@ pub(in crate::redact) use culprit_model::redact::{
 use culprit_model::{RedactionStamps, SensitiveKind, StampLookup};
 pub(in crate::redact) use culprit_protocol::redact::{redact_partition, redact_read_context, redact_target};
 
+mod catalog;
 mod connection_outcomes;
 pub(crate) mod mssql;
 pub(crate) mod mysql;
@@ -622,6 +623,7 @@ fn redact_snapshot_with<E>(
             );
         }
     }
+    catalog::redact_namespaces(&mut s, grammar, &lookup);
     s.server.redact_banner(profile);
     s.server.database = lookup.mask(SensitiveKind::DatabaseName, &s.server.database);
     s.redaction_stamps = Some(RedactionStamps::shared());

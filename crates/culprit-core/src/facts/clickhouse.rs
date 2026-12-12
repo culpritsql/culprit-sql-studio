@@ -237,6 +237,21 @@ pub fn observations_mut(snapshot: &mut Snapshot) -> impl Iterator<Item = &mut Cl
     })
 }
 
+pub(super) fn withdraw_for_sharing(
+    fact: &mut ClickhouseFact,
+    lookup: &culprit_model::StampLookup<'_>,
+) -> crate::redact::FactShareDisposition {
+    use crate::redact::FactShareDisposition;
+    match fact.redact_snapshot_observation(lookup) {
+        Ok(()) => FactShareDisposition::Keep,
+        Err(_) => FactShareDisposition::DropAndRecordUnavailable {
+            order: 0,
+            source: culprit_clickhouse_knowledge::evidence::SCAN_OBSERVATION_SOURCE,
+            message: crate::message!("collection.invalid_source"),
+        },
+    }
+}
+
 pub fn scan_observation(point: ClickHouseObservation) -> Observation {
     Observation::server(
         culprit_clickhouse_knowledge::evidence::SCAN_OBSERVATION_SOURCE,
