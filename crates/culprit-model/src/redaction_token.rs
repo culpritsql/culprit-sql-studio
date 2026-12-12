@@ -190,7 +190,7 @@ impl SensitiveKind {
 }
 
 /// A canonical token spelling. Parsing a token establishes its shape only.
-#[derive(Clone, Debug, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS, crate::EngineOwners)]
+#[derive(Clone, Debug, Eq, PartialOrd, Ord, Serialize, Deserialize, TS, crate::EngineOwners)]
 #[serde(try_from = "String")]
 #[ts(type = "string")]
 #[engine_owners(api = crate)]
@@ -220,6 +220,12 @@ impl RedactionToken {
         } else {
             Err(crate::invalid_source())
         }
+    }
+}
+
+impl std::hash::Hash for RedactionToken {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.0.hash(state);
     }
 }
 

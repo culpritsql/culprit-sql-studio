@@ -65,6 +65,12 @@ impl ConnectionDisplay {
     };
 }
 
+pub type ValidateSessionGeneration = fn(&str, &str, Option<(&str, &str)>, bool) -> bool;
+
+pub type AllowsRedirectTarget = fn(&str, &str, u16, &[(&str, &str)]) -> bool;
+
+pub type BlockingLockKind = fn(Option<&str>, Option<&str>, Option<&str>) -> Option<(u8, u8, Option<String>)>;
+
 pub struct ConnectionProfile {
     pub display: ConnectionDisplay,
     /// Additional names accepted when a person explicitly selects this engine.
@@ -84,7 +90,7 @@ pub struct ConnectionProfile {
     pub validate_session_id: fn(&str) -> crate::Result<()>,
     /// Validates `(session_id, session_generation, request, has_transaction)` when native session details are absent.
     /// `None` refuses generation authority when native details are absent.
-    pub validate_session_generation: Option<fn(&str, &str, Option<(&str, &str)>, bool) -> bool>,
+    pub validate_session_generation: Option<ValidateSessionGeneration>,
     pub waiting_state: &'static str,
     pub validates_statements_on_server: bool,
     pub server_read_statements: &'static [&'static str],
@@ -103,7 +109,7 @@ pub struct ConnectionProfile {
     pub entra_allowed_host_suffixes: &'static [&'static str],
     /// Whether this engine admits a server-directed redirect `(origin_host, target_host, target_port, options)`.
     /// `None` refuses every redirect away from the configured destination.
-    pub allows_redirect_target: Option<fn(&str, &str, u16, &[(&str, &str)]) -> bool>,
+    pub allows_redirect_target: Option<AllowsRedirectTarget>,
     pub azure_database_label: &'static str,
     pub azure_resource_type: Option<&'static str>,
     pub read_safety: &'static ReadSafetyProfile,
@@ -465,7 +471,7 @@ pub struct ReportingProfile {
     pub idle_in_transaction_prevention_advice: TextSpec,
     pub reader_lock_rcsi_advice: Option<TextSpec>,
     pub blocking_head_kind: fn(&str, bool) -> u8,
-    pub blocking_lock_kind: fn(Option<&str>, Option<&str>, Option<&str>) -> Option<(u8, u8, Option<String>)>,
+    pub blocking_lock_kind: BlockingLockKind,
     pub is_lock_wait_type: fn(&str) -> bool,
     pub is_reader_lock_wait: fn(&str) -> bool,
     pub wait_log_category_meaning: TextSpec,

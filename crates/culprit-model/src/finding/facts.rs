@@ -620,13 +620,13 @@ mod tests {
         let mut metric_texts = BTreeMap::new();
         metric_texts.insert(0, MessageValue::Text("orders".into()));
         metric_texts.insert(3, MessageValue::EngineError("1205 lock wait timeout".into()));
-        let mut base = FindingFacts::default();
-        base.messages = FindingMessages {
+        let messages = FindingMessages {
             title: Some(Message::Text { text: "An update of orders fails".into() }),
             summary: Some(Message::Text { text: "summary".into() }),
             metric_texts,
             ..Default::default()
         };
+        let base = FindingFacts { messages, ..Default::default() };
         let wrapped = FlattenedFindingFacts { base, extra: Some("tag".into()) };
 
         let json = serde_json::to_string(&wrapped).expect("serialize flattened FindingFacts");
@@ -1348,8 +1348,7 @@ mod tests {
             assert_eq!(decoded, msgs, "direct JSON mismatch on case {case_idx} (len={size})");
 
             // 2. Flattened JSON round-trip.
-            let mut base = FindingFacts::default();
-            base.messages = msgs.clone();
+            let base = FindingFacts { messages: msgs.clone(), ..Default::default() };
             let wrapped = FlattenedFindingFacts { base, extra: Some(format!("c{case_idx}")) };
             let flat_json = serde_json::to_string(&wrapped).expect("valid flattened map must serialize");
             let flat_decoded: FlattenedFindingFacts =
@@ -1382,8 +1381,7 @@ mod tests {
                 serde_json::to_string(&msgs).is_err(),
                 "serializing FindingMessages with {over_size} entries must fail"
             );
-            let mut base = FindingFacts::default();
-            base.messages = msgs.clone();
+            let base = FindingFacts { messages: msgs.clone(), ..Default::default() };
             let wrapped = FlattenedFindingFacts { base, extra: None };
             assert!(
                 serde_json::to_string(&wrapped).is_err(),

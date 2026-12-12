@@ -51,7 +51,7 @@ fn days_in_month(year: u16, month: u16) -> u16 {
         1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
         4 | 6 | 9 | 11 => 30,
         2 => {
-            if (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0) {
+            if (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400) {
                 29
             } else {
                 28
@@ -108,10 +108,12 @@ pub fn is_valid_timestamp(raw: &str) -> bool {
     if rest.is_empty() || rest == b"Z" {
         return true;
     }
-    if rest.len() == 6 && matches!(rest[0], b'+' | b'-') && rest[3] == b':' {
-        if let (Some(tz_hour), Some(tz_minute)) = (parse_ascii_u16(&rest[1..3]), parse_ascii_u16(&rest[4..6])) {
-            return tz_hour <= 23 && tz_minute <= 59;
-        }
+    if rest.len() == 6
+        && matches!(rest[0], b'+' | b'-')
+        && rest[3] == b':'
+        && let (Some(tz_hour), Some(tz_minute)) = (parse_ascii_u16(&rest[1..3]), parse_ascii_u16(&rest[4..6]))
+    {
+        return tz_hour <= 23 && tz_minute <= 59;
     }
     false
 }

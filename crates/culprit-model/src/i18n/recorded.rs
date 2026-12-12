@@ -529,7 +529,7 @@ mod tests {
 
         root.visit_leaves_mut(&mut |leaf| match leaf {
             MessageLeafMut::Text(text) => *text = format!("masked:{text}"),
-            MessageLeafMut::Argument(name, MessageValue::Text(text)) if name == "node" => *text = "masked-node".into(),
+            MessageLeafMut::Argument("node", MessageValue::Text(text)) => *text = "masked-node".into(),
             MessageLeafMut::Argument(_, MessageValue::EngineError(text)) => *text = "[redacted]".into(),
             MessageLeafMut::Argument(_, _) => {}
         });
