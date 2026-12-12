@@ -453,7 +453,7 @@ mod disclosure_snapshot;
 mod leak {
     use super::config;
     use super::disclosure_probe::*;
-    use super::disclosure_snapshot::{engines, marked_snapshot, markup_probe};
+    use super::disclosure_snapshot::{engines, marked_snapshot, marked_snapshot_with_sql, markup_probe};
     use culprit_core::engine_ids;
     use culprit_core::export::ExportOptions;
     use culprit_core::{
@@ -470,7 +470,10 @@ mod leak {
 
     const UUID: &str = "deadbeef-1234-5678-9abc-def012345678";
     const CANARY_DB: &str = "canary_secret_db";
-    const CLIP_LENGTHS: [usize; 15] = [59, 89, 99, 100, 140, 159, 160, 200, 240, 300, 512, 1024, 1500, 2048, 4000];
+    // Include the token budget before a trailing ellipsis as well as the complete preview budget.
+    // The upper bounds include MCP query/plan text (400, 2000) and the audit log (2048).
+    const CLIP_LENGTHS: &[usize] =
+        &[59, 60, 89, 90, 99, 100, 120, 128, 140, 159, 160, 200, 240, 256, 300, 400, 512, 1024, 1500, 2000, 2048, 4000];
 
     fn opposite(statement: &str, other: &str) -> Deadlock {
         let process = |id: &str, session: &str, sql: &str| DeadlockProcess {
@@ -570,9 +573,22 @@ mod leak {
             }
         }
 
-        fn finish(self) {
-            let cases = engines().len();
-            assert!(!self.accepted.is_empty());
+        fn finish(self, cases: usize) {
+            for surface in [
+                "snapshot-wire",
+                "query-progress",
+                "changes",
+                "index-advice",
+                "verification-json",
+                "verification-markdown",
+                "report-markdown",
+                "report-html",
+                "share-json",
+                #[cfg(feature = "notify")]
+                "alert",
+            ] {
+                assert!(self.accepted.contains_key(surface), "missing disclosure surface {surface}");
+            }
             for (surface, accepted) in self.accepted {
                 assert!(accepted * 2 >= cases, "{surface}: only {accepted}/{cases} engines admitted");
             }
@@ -580,10 +596,9 @@ mod leak {
         }
     }
 
-    fn plant(engine: &EngineId) -> SnapshotDraft {
-        let mut snapshot = marked_snapshot(engine);
-        let sql = planted_sql();
-        let mut deadlocks = vec![opposite(&sql, &format!("UPDATE {TABLE} SET {COLUMN} = '{VALUE}'"))];
+    fn plant(engine: &EngineId, sql: &str) -> SnapshotDraft {
+        let mut snapshot = marked_snapshot_with_sql(engine, sql.to_owned());
+        let mut deadlocks = vec![opposite(sql, &format!("UPDATE {TABLE} SET {COLUMN} = '{VALUE}'"))];
         for (_, statement) in corpus_sql() {
             deadlocks.push(opposite(&statement, "SELECT 1"));
         }
@@ -740,66 +755,73 @@ mod leak {
         first
     }
 
-    #[test]
-    fn private_values_never_leave_an_output() {
+    fn publish_all(hits: &mut Hits, engine: &EngineId, sql: &str) {
         let roster = crate::fixture_admission::fixture_roster();
         let options = ExportOptions { redact: true, ..Default::default() };
-        let mut hits = Hits::default();
-        for engine in engines() {
-            let label = engine.as_str();
-            let snapshot = plant(&engine);
-            let sql = planted_sql();
-            hits.project("snapshot-wire", label, snapshot.clone(), |snapshot| {
-                let admitted = culprit_core::ResolvedSnapshot::resolve(&snapshot, roster)?;
-                culprit_core::redact::redact_snapshot_in(&admitted)
-            });
-            disclosure_outputs(&mut hits, &engine, &sql, roster);
+        let label = engine.as_str();
+        let snapshot = plant(engine, sql);
+        hits.project("snapshot-wire", label, snapshot.clone(), |snapshot| {
+            let admitted = culprit_core::ResolvedSnapshot::resolve(&snapshot, roster)?;
+            culprit_core::redact::redact_snapshot_in(&admitted)
+        });
+        disclosure_outputs(hits, engine, sql, roster);
 
-            let verification = culprit_core::Verification {
-                connection: "shop".into(),
-                before_report_id: None,
-                after_report_id: None,
-                before_taken_at: "2026-01-01T00:00:00Z".into(),
-                after_taken_at: "2026-01-02T00:00:00Z".into(),
-                summary: format!("checked {VALUE}"),
-                findings: vec![culprit_core::VerifiedFinding {
-                    id: format!("check:{TABLE}"),
-                    title: format!("{TABLE} holds {VALUE}"),
-                    status: culprit_core::VerifyStatus::StillPresent,
-                    before: Some(VALUE.into()),
-                    after: None,
-                    note: Some(markup_probe()),
-                }],
-                new_findings: vec![],
-            };
-            hits.output("verification-markdown", label, &verification_markdown(&verification, &options));
+        let verification = culprit_core::Verification {
+            connection: "shop".into(),
+            before_report_id: None,
+            after_report_id: None,
+            before_taken_at: "2026-01-01T00:00:00Z".into(),
+            after_taken_at: "2026-01-02T00:00:00Z".into(),
+            summary: format!("checked {VALUE}"),
+            findings: vec![culprit_core::VerifiedFinding {
+                id: format!("check:{TABLE}"),
+                title: format!("{TABLE} holds {VALUE}"),
+                status: culprit_core::VerifyStatus::StillPresent,
+                before: Some(VALUE.into()),
+                after: None,
+                note: Some(markup_probe()),
+            }],
+            new_findings: vec![],
+        };
+        hits.output("verification-markdown", label, &verification_markdown(&verification, &options));
+        hits.project("verification-json", label, verification, |mut verification| {
+            disclosure::redact_verification(&mut verification, None, &IdentityMasker::unstamped());
+            Ok(verification)
+        });
 
-            match culprit_core::analysis::analyze_admitted(snapshot, &[], roster, roster.require(&engine).unwrap()) {
-                Ok(report) => {
-                    let admitted = culprit_core::ResolvedReport::resolve(&report, roster).unwrap();
-                    hits.document("report-markdown", label, report_markdown_in(&admitted, &options));
-                    hits.document("report-html", label, report_html_in(&admitted, &options));
-                    hits.project("share-json", label, report, |report| {
-                        let admitted = culprit_core::ResolvedReport::resolve(&report, roster)?;
-                        disclosure::report(&admitted)
-                    });
-                }
-                Err(error) => {
-                    for surface in ["report-markdown", "report-html", "share-json"] {
-                        hits.refusal(surface, label, &error);
-                    }
+        match culprit_core::analysis::analyze_admitted(snapshot, &[], roster, roster.require(engine).unwrap()) {
+            Ok(report) => {
+                let admitted = culprit_core::ResolvedReport::resolve(&report, roster).unwrap();
+                hits.document("report-markdown", label, report_markdown_in(&admitted, &options));
+                hits.document("report-html", label, report_html_in(&admitted, &options));
+                hits.project("share-json", label, report, |report| {
+                    let admitted = culprit_core::ResolvedReport::resolve(&report, roster)?;
+                    disclosure::report(&admitted)
+                });
+            }
+            Err(error) => {
+                for surface in ["report-markdown", "report-html", "share-json"] {
+                    hits.refusal(surface, label, &error);
                 }
             }
-
-            #[cfg(feature = "notify")]
-            hits.output("alert", label, &alert_json(&engine, &sql, roster));
         }
-        hits.finish();
+
+        #[cfg(feature = "notify")]
+        hits.output("alert", label, &alert_json(engine, sql, roster));
+    }
+
+    #[test]
+    fn private_values_never_leave_an_output() {
+        let mut hits = Hits::default();
+        for engine in engines() {
+            publish_all(&mut hits, &engine, &planted_sql());
+        }
+        hits.finish(engines().len());
     }
 
     #[test]
     fn refusing_a_mismatched_engine_carries_no_private_input() {
-        let mut mismatched = plant(&engine_ids::POSTGRES);
+        let mut mismatched = marked_snapshot(&engine_ids::POSTGRES);
         mismatched.identity = Some(DatabaseIdentity::server(engine_ids::MYSQL, DATABASE, HOST, 1, None));
         let roster = crate::fixture_admission::fixture_roster();
         match culprit_core::ResolvedSnapshot::resolve(&mismatched, roster) {
@@ -848,7 +870,7 @@ mod leak {
         for engine in engines() {
             let owner = crate::fixture_admission::fixture_engine(&engine);
             let grammar = owner.grammar();
-            for clip in CLIP_LENGTHS {
+            for &clip in CLIP_LENGTHS {
                 for offset in 1..VALUE.len() {
                     let sql = straddling(clip, offset);
                     let redacted = culprit_core::redact::redact_sql_for_grammar(&sql, grammar);
@@ -856,6 +878,8 @@ mod leak {
                     assert_eq!(culprit_core::redact::redact_sql_for_grammar(&redacted, grammar), redacted);
                     let clipped = culprit_core::format::text_excerpt(&redacted, clip);
                     assert_eq!(violation(&clipped), None);
+                    let preview = statement::bounded_template(&redacted, SqlDisclosure::redacted(owner), clip);
+                    assert_eq!(violation(&preview), None);
                     let payload = DefinitionPayload::sql_with_grammar(&sql, grammar);
                     assert_eq!(violation(&statement::sql(Some(&payload))), None);
                     let json = statement::public_json_with(&payload, SqlDisclosure::redacted(owner));
@@ -925,6 +949,51 @@ mod leak {
         valid
     }
 
+    // Exercise each syntax independently. An earlier unclosed or unsupported token in the
+    // mixed statement must not conceal a bug later in the same statement.
+    fn marked_expressions(grammar: &culprit_model::dialect::GrammarProfile) -> Vec<String> {
+        use culprit_model::dialect::{DollarQuote, HashLineComment};
+        let mut expressions = vec![
+            format!("'{VALUE}'"),
+            format!("N'{VALUE}'"),
+            format!("E'{VALUE}'"),
+            format!("'é{VALUE}'"),
+            format!("0x{HEX}"),
+            format!("X'{HEX}'"),
+            format!("'{VALUE}"),
+            format!("1 /* {VALUE} */"),
+            format!("1 -- {VALUE}\n"),
+            format!("1 /*+ {VALUE} */"),
+        ];
+        if !matches!(grammar.dollar_quote, DollarQuote::Disabled) {
+            expressions.push(format!("${TAG}${VALUE}${TAG}$"));
+            expressions.push(format!("$${VALUE}$$"));
+        }
+        if !matches!(grammar.hash_line_comment, HashLineComment::Disabled) {
+            expressions.push(format!("1 # {VALUE}\n"));
+        }
+        if grammar.unicode_quotes.is_some() {
+            expressions.push(format!("U&'{VALUE}'"));
+        }
+        expressions
+    }
+
+    #[test]
+    fn each_literal_and_comment_is_checked_before_another_can_hide_it() {
+        for engine in engines() {
+            let owner = crate::fixture_admission::fixture_engine(&engine);
+            let grammar = owner.grammar();
+            for expression in marked_expressions(grammar) {
+                let sql = format!("SELECT {COLUMN} FROM {TABLE} WHERE {COLUMN} = {expression}");
+                assert!(violation(&sql).is_some());
+                let safe = culprit_core::redact::redact_sql_for_grammar(&sql, grammar);
+                assert_eq!(violation(&safe), None, "{} {expression}", engine.as_str());
+                assert!(valid_name_tokens(&safe, grammar));
+                assert_eq!(culprit_core::redact::redact_sql_for_grammar(&safe, grammar), safe);
+            }
+        }
+    }
+
     fn leak_config() -> ProptestConfig {
         use proptest::test_runner::FileFailurePersistence;
         let mut options = config(16);
@@ -934,6 +1003,21 @@ mod leak {
 
     proptest! {
         #![proptest_config(leak_config())]
+
+        #[test]
+        fn generated_statements_reach_all_public_projections(
+            engine in prop::sample::select(engines().to_vec()),
+            offset in 0..2048usize,
+            syntax in 0..16usize,
+        ) {
+            let owner = crate::fixture_admission::fixture_engine(&engine);
+            let expressions = marked_expressions(owner.grammar());
+            let expression = &expressions[syntax % expressions.len()];
+            let sql = format!("SELECT {COLUMN} FROM {TABLE} WHERE {COLUMN} = {}{expression}", " ".repeat(offset));
+            let mut hits = Hits::default();
+            publish_all(&mut hits, &engine, &sql);
+            hits.finish(1);
+        }
 
         #[test]
         fn hostile_identifiers_do_not_split_a_kept_name_or_leak_a_value(
