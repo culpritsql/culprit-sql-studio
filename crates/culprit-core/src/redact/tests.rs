@@ -245,6 +245,9 @@ fn scoped_finding_redaction_matches_saved_for_each_engine() {
         query.plan_history.as_mut().unwrap().captured_plan = Some(plan);
         let checked = crate::ResolvedSnapshot::open(&snapshot, &roster, engine).unwrap();
         let scoped = redact_finding_in(&finding, &checked).unwrap();
+        if std::env::var_os("CULPRIT_DEBUG_PLAN_VIEW").is_some() {
+            std::eprintln!("SCOPED_FINDING_WIRE {}", serde_json::to_string(&scoped).unwrap());
+        }
         assert_eq!(
             crate::telemetry::digest(serde_json::to_string(&scoped).unwrap().as_bytes()),
             expected.next().unwrap()
