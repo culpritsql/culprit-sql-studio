@@ -1,6 +1,53 @@
 use super::*;
 use culprit_model::presentation::section::Section;
 
+#[path = "../../../../tests/support/disclosure.rs"]
+mod disclosure_probe;
+#[path = "../../../../tests/support/disclosure_scan.rs"]
+mod disclosure_scan;
+#[path = "../../../../tests/support/disclosure_snapshot.rs"]
+mod disclosure_snapshot;
+
+#[test]
+fn marked_scan_json_publishes_only_redacted_reports_from_every_engine() {
+    let roster = culprit_portable_roster::builtin_roster();
+    for engine in disclosure_snapshot::engines() {
+        let snapshot = disclosure_snapshot::marked_snapshot(&engine);
+        let owner = roster.require(&engine).unwrap();
+        let report = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
+        let admitted = culprit_workspace::resolve_report(&report, &roster).unwrap();
+        let disclosed = disclosure::report(&admitted).unwrap();
+        for path in [None, Some(Path::new("fixture.json"))] {
+            let published = published_report_json(&admitted, &disclosed, path).unwrap();
+            assert_eq!(published.get("report_path").is_some(), path.is_some());
+            assert_eq!(disclosure_probe::violation(&published.to_string()), None, "{}", engine.as_str());
+        }
+    }
+}
+
+#[tokio::test]
+async fn provisioned_scan_and_verify_publish_the_real_file_query_log_without_literals() {
+    use culprit_workspace::{Workspace, secrets::Memory};
+    use std::sync::Arc;
+    let root = tempfile::tempdir().unwrap();
+    let roster = Arc::new(culprit_portable_roster::builtin_roster());
+    let workspace = Workspace::create_in(root.path().join("workspace"), roster, Arc::new(Memory::default())).unwrap();
+    disclosure_scan::install_scan(&workspace, root.path());
+    let owner = workspace.begin_provider_read(culprit_core::ProviderReadKind::Scan).unwrap();
+    let result = workspace.scan("local", &Default::default(), owner.operation().unwrap()).await;
+    let report = owner.finish_call(result).into_result().unwrap();
+    let admitted = culprit_workspace::resolve_report(&report, workspace.roster()).unwrap();
+    let disclosed = disclosure::report(&admitted).unwrap();
+    let published = published_report_json(&admitted, &disclosed, None).unwrap();
+    let queries = published["snapshot"]["workload"]["queries"].as_array().unwrap();
+    assert_eq!(queries.len(), 1);
+    assert_eq!(disclosure_probe::violation(&published.to_string()), None);
+    let verification = workspace.verify("local", &[]).await.unwrap();
+    let args = crate::share_cmd::VerifyArgs { connection: "local".into(), ids: vec![], no_redact: false };
+    let body = crate::share_cmd::verification_json_body(&verification, &args);
+    assert_eq!(disclosure_probe::violation(&serde_json::to_string(&body).unwrap()), None);
+}
+
 fn report() -> Report {
     let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.report.json"))
         .expect("fixture");
