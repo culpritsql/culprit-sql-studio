@@ -87,6 +87,8 @@ NOTIFICATIONS = {
     "culprit-notify-github",
 }
 WAREHOUSE_FORBIDDEN_ADAPTERS = STORES | RECOVERY | AUTHENTICATION | NOTIFICATIONS
+# Replay receives the registered projection from its caller. It must not run a separate check registry.
+SYNTHESIS_FORBIDDEN_CHECKS = {"culprit-checks", "culprit-check-kit"}
 COLLECTION_HOSTS = {"culprit-collector", "culprit-collector-host"}
 FLEET = STORES | RECOVERY | COLLECTION_HOSTS
 LOCAL_DATABASE_FILES = {"tempfile", "rusqlite"}
@@ -234,7 +236,7 @@ def default_rules():
         "culprit-pgwire": SOURCES | FLEET | CLOUD | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis,
         "culprit-pgwire-host": SOURCES | FLEET | CLOUD | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis,
         "culprit-synthesis": (
-            FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES |
+            SYNTHESIS_FORBIDDEN_CHECKS | FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES |
             DATABASE_DRIVERS | {"reqwest", "hyper", "object_store", "azure_core", "aws-config", "aws-sdk-s3",
                                 "ssh2", "openssh", "libssh2-sys", "keyring", "culprit-process", "process-wrap", "ureq",
                                 "culprit-auth", "culprit-warehouse", "culprit-workspace"}
@@ -381,16 +383,23 @@ PROCESS_FORBIDDEN_PACKAGES = {
 } | AUTHENTICATION
 
 
+def final_forbidden_dependencies(package):
+    forbidden = {"culprit-core"}
+    if package == "culprit-warehouse":
+        forbidden |= WAREHOUSE_FORBIDDEN_ADAPTERS
+    if package == "culprit-synthesis":
+        forbidden |= SYNTHESIS_FORBIDDEN_CHECKS
+    if package in PROCESS_FORBIDDEN_PACKAGES:
+        forbidden |= {"culprit-process", "process-wrap"}
+    return forbidden
+
+
 def verify_final_manifest_graphs(workspace, roots, knowledge_rules):
     verify_direct_owner_dependencies(workspace, knowledge_rules)
     for package in sorted(roots | {package for _, package, _, _ in knowledge_rules}):
         if package not in workspace.packages:
             raise RuntimeError(f"missing final package: {package}")
-        forbidden = {"culprit-core"}
-        if package == "culprit-warehouse":
-            forbidden |= WAREHOUSE_FORBIDDEN_ADAPTERS
-        if package in PROCESS_FORBIDDEN_PACKAGES:
-            forbidden |= {"culprit-process", "process-wrap"}
+        forbidden = final_forbidden_dependencies(package)
         for features in ((), ("default",), workspace.all_features(package)):
             workspace.reject_dependencies(package, features, forbidden)
 
@@ -441,8 +450,8 @@ def verify_final_graphs(root=ROOT):
         verify(PGWIRE_HOST, features, set(), target=target, allowed_workspace=transport | PGWIRE_HOST_TEST_OWNERS,
                edges="normal,build,dev")
     for package in sorted(FINAL_ROOTS):
+        forbidden = final_forbidden_dependencies(package)
         for features, target in FINAL_SELECTIONS:
-            forbidden = {"culprit-core"} | (WAREHOUSE_FORBIDDEN_ADAPTERS if package == "culprit-warehouse" else set())
             verify(package, features, forbidden, target=target)
             if package == "culprit-warehouse":
                 verify_read_features(package, features, target=target)
@@ -5327,7 +5336,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     # 4. Zero Engine:: / <Engine>Fact leaks outside <engine>/ directories in culprit-checks, execution, catalog selection, and UI.
     for zero_engine_file in (
         "crates/culprit-workspace/src/execution.rs",
-        "crates/culprit-synthesis/src/collected_evidence/catalogs/selection.rs",
+        "crates/culprit-core/src/retained_synthesis/collected_evidence/catalogs/selection.rs",
     ):
         target = root / zero_engine_file
         if target.is_file():
