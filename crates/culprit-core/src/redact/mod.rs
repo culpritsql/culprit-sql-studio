@@ -51,14 +51,10 @@ pub(crate) fn redact_activity_context_for_sharing(
     observation: &mut crate::telemetry::ActivityObservation,
     lookup: &StampLookup<'_>,
 ) {
-    if let Some(database) = &mut observation.database {
-        *database = lookup.mask(SensitiveKind::DatabaseName, database);
-    }
+    culprit_model::redact::redact_database_name(&mut observation.database, lookup);
     observation.client = None;
-    if let Some(crate::telemetry::SessionNativeContext::Mssql(native)) =
-        observation.session_context.as_deref_mut().and_then(|context| context.native.as_deref_mut())
-    {
-        native.idle_connection = None;
+    if let Some(session) = observation.session_context.as_deref_mut() {
+        session.redact_for_sharing(|native| native.redact_for_sharing(lookup));
     }
 }
 

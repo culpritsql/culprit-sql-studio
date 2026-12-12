@@ -17,6 +17,14 @@ pub struct PostgresSessionContext {
     pub backend_type: Option<String>,
 }
 impl PostgresSessionContext {
+    pub(super) fn visit_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str)) {
+        culprit_model::redact::visit_database_name(self.database_name.as_deref(), visit);
+    }
+
+    pub(super) fn redact_for_sharing(&mut self, lookup: &culprit_model::StampLookup<'_>) {
+        culprit_model::redact::redact_database_name(&mut self.database_name, lookup);
+    }
+
     fn validate_admission_context(
         &self,
         visitor: &mut crate::OwnerVisitor<'_, crate::EngineId>,

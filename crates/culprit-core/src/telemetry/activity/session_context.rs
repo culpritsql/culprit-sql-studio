@@ -23,6 +23,22 @@ pub enum SessionNativeContext {
 }
 
 impl SessionNativeContext {
+    pub(crate) fn visit_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str)) {
+        match self {
+            Self::Mssql(native) => native.visit_sensitive(visit),
+            Self::Postgres(native) => native.visit_sensitive(visit),
+            Self::Mysql(native) => native.visit_sensitive(visit),
+        }
+    }
+
+    pub(crate) fn redact_for_sharing(&mut self, lookup: &culprit_model::StampLookup<'_>) {
+        match self {
+            Self::Mssql(native) => native.redact_for_sharing(lookup),
+            Self::Postgres(native) => native.redact_for_sharing(lookup),
+            Self::Mysql(native) => native.redact_for_sharing(lookup),
+        }
+    }
+
     pub(crate) fn fits_engine(&self, engine: &crate::EngineId) -> bool {
         match self {
             Self::Mssql(_) => *engine == crate::engine_ids::MSSQL,

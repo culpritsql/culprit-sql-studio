@@ -332,6 +332,40 @@ fn explicit_activity_sharing_withdraws_idle_transport_without_rewriting_the_ordi
 }
 
 #[test]
+fn session_database_and_activity_share_one_stamp_while_client_claims_are_withdrawn() {
+    let mut original = crate::telemetry::activity_frame::tests::idle_connection();
+    let database = "private-session-database";
+    original.database = Some(database.into());
+    let session = original.session_context.as_deref_mut().unwrap();
+    session.client_library = Some("private-client-library".into());
+    session.client_process_id = Some("182731".into());
+    let Some(SessionNativeContext::Mssql(native)) = session.native.as_deref_mut() else { panic!() };
+    native.session_database_id = Some("7".into());
+    native.session_database_name = Some(database.into());
+    assert!(original.is_valid());
+
+    let stamps = crate::redact::visit::test_stamps::stamps_for(|visit| {
+        crate::redact::visit::visit_activity_context(&original, visit);
+    });
+    let mut shared = original.clone();
+    redact_activity_context_for_sharing(&mut shared, &stamps.lookup());
+    assert!(shared.is_valid());
+    let session = shared.session_context.as_deref().unwrap();
+    assert!(session.client_library.is_none() && session.client_process_id.is_none());
+    let Some(SessionNativeContext::Mssql(native)) = session.native.as_deref() else { panic!() };
+    assert_eq!(native.session_database_id.as_deref(), Some("7"));
+    assert_eq!(shared.database, native.session_database_name);
+    assert!(culprit_model::RedactionToken::parse(shared.database.as_deref().unwrap()).is_ok());
+    let wire = serde_json::to_string(&shared).unwrap();
+    assert!(!wire.contains("private-"));
+    assert_eq!(original.database.as_deref(), Some(database));
+    assert!(serde_json::to_string(&original).unwrap().contains("private-client-library"));
+    let mut reopened: ActivityObservation = serde_json::from_str(&wire).unwrap();
+    redact_activity_context_for_sharing(&mut reopened, &culprit_model::StampLookup::shared());
+    assert_eq!(reopened, shared);
+}
+
+#[test]
 fn report_admission_keeps_the_owner_of_a_genuine_statement_grant_reference() {
     let sqlite_only = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
     let mut report: crate::Report =

@@ -178,8 +178,9 @@ pub fn visit_snapshot_sensitive(snapshot: &Snapshot, visit: &mut dyn FnMut(Sensi
 }
 
 pub(crate) fn visit_activity_context(observation: &ActivityObservation, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    if let Some(database) = &observation.database {
-        visit(SensitiveKind::DatabaseName, database);
+    culprit_model::redact::visit_database_name(observation.database.as_deref(), visit);
+    if let Some(native) = observation.session_context.as_deref().and_then(|session| session.native.as_deref()) {
+        native.visit_sensitive(visit);
     }
 }
 

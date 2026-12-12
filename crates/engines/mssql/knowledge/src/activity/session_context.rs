@@ -50,6 +50,15 @@ pub struct MssqlSessionContext {
     pub idle_connection: Option<MssqlIdleSessionConnection>,
 }
 impl MssqlSessionContext {
+    pub fn visit_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str)) {
+        culprit_model::redact::visit_database_name(self.session_database_name.as_deref(), visit);
+    }
+
+    pub fn redact_for_sharing(&mut self, lookup: &culprit_model::StampLookup<'_>) {
+        culprit_model::redact::redact_database_name(&mut self.session_database_name, lookup);
+        self.idle_connection = None;
+    }
+
     fn validate_admission_context(
         &self,
         visitor: &mut culprit_model::engine_owners::OwnerVisitor<'_, culprit_model::EngineId>,
