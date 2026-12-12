@@ -194,7 +194,7 @@
   "cli.no": "no",
   "cli.no_language": "culprit: no language {code} (known: {known}); writing English",
   "cli.no_markdown": "This command has no Markdown output",
-  "cli.no_markdown_hint": "Markdown is available for scan, findings, show, dashboard, analyze, verify, export, plan export and lint-sql; use --format text or json here.",
+  "cli.no_markdown_hint": "Markdown is available for scan, findings, show, dashboard, waits, analyze, verify, export, plan export and lint-sql. Use --format text or json here.",
   "cli.no_sarif": "This command has no SARIF output",
   "cli.no_sarif_hint": "SARIF is available for lint-sql, drift, scan, findings and analyze; use --format text or json here.",
   "cli.note": "Note: {note}",

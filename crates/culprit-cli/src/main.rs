@@ -491,6 +491,7 @@ fn writes_markdown(command: &Command) -> bool {
     matches!(
         command,
         Command::Dashboard(_)
+            | Command::Waits(_)
             | Command::Scan(_)
             | Command::Findings(_)
             | Command::Show { .. }

@@ -256,10 +256,24 @@ fn query_preview(
 
     let query = snapshot.workload.as_ref()?.query(id)?;
     let sql = policy.sql(&query.text);
-    let mut preview: String =
-        sql.split_whitespace().flat_map(|word| word.chars().chain(std::iter::once(' '))).take(limit).collect();
-    preview.truncate(preview.trim_end().len());
-    Some(preview)
+    let template = crate::presentation::statement::bounded_template(&sql, policy, limit);
+    Some(template.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+/// Retain the complete CLI rows, using the same proven source statement as the bounded MCP rows.
+pub fn shared_waits(admitted: &culprit_core::ResolvedSnapshot<'_>, width: usize) -> Option<WaitsReport> {
+    let mut waits = crate::explain_waits_in(admitted)?;
+    let policy = SqlDisclosure::redacted(admitted.engine());
+    let snapshot = admitted.wire();
+    for query in waits.categories.iter_mut().flat_map(|category| &mut category.queries) {
+        query.text = query_preview(snapshot, &query.id, Some(&query.text), width, policy).unwrap_or_default();
+    }
+    if let Some(activity) = &mut waits.activity {
+        for query in activity.categories.iter_mut().flat_map(|category| &mut category.queries) {
+            query.text = query_preview(snapshot, &query.id, query.text.as_deref(), width, policy);
+        }
+    }
+    Some(waits)
 }
 
 #[cfg(test)]
@@ -373,7 +387,7 @@ pub fn report_in_with(
         })),
     });
     write_retained_with(&mut response, admitted, policy, masker)?;
-    ReportSections::retained(admitted)?.write_json_with(&mut response, Some(JOB_ENTRY_LIMIT), policy, masker);
+    ReportSections::retained(admitted)?.projected(policy, masker).write_json(&mut response, Some(JOB_ENTRY_LIMIT));
     if let Some(activity) = activity {
         response["activity"] = activity;
     }

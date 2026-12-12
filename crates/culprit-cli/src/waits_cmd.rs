@@ -1,6 +1,7 @@
 //! `culprit waits`: where database time goes, by wait category with the queries behind each, plus the server's pressure
 //! signals; `--now` samples what it waits on right now.
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use clap::Args;
@@ -9,6 +10,7 @@ use culprit_core::{
     SnapshotDraft as Snapshot, WaitSample, WaitsReport, format, t,
 };
 use culprit_model::disclosure::SqlDisclosure;
+use culprit_workspace::presentation::mask::IdentityMasker;
 use culprit_workspace::presentation::query_history::RetainedHistory;
 use culprit_workspace::presentation::waits::overview::RetainedOverview;
 use culprit_workspace::{Workspace, presentation::sections::ReportSections, presentation::waits::wire};
@@ -55,7 +57,7 @@ async fn sample_now(ws: &Workspace, args: WaitsArgs, out: &Out) -> Result<u8> {
     let publication = wire::LiveSample::new(&sample, engine)?;
     match out.format() {
         Format::Json => println!("{:#}", publication.local_json(&connection)),
-        _ => print_sample(&connection, &sample, &publication),
+        format => print_body(format, &sample_text(&connection, &sample, &publication)),
     }
     Ok(0)
 }
@@ -86,10 +88,18 @@ fn from_connection(ws: &Workspace, connection: &str, window: Option<u32>, out: &
 }
 
 fn print_snapshot(name: &str, admitted: &culprit_core::ResolvedReport<'_>, out: &Out) -> Result<()> {
-    let snapshot = admitted.snapshot().wire();
-    let waits = culprit_workspace::explain_waits_in(admitted.snapshot());
-    let sections = ReportSections::retained(admitted)?;
-    let overview = RetainedOverview::from_snapshot(admitted.snapshot());
+    const TEXT_WIDTH: usize = 70;
+    const JSON_WIDTH: usize = 160;
+    let original = admitted.snapshot();
+    let policy = SqlDisclosure::redacted(original.engine());
+    let masker = IdentityMasker::from_snapshot(original.wire());
+    let width = if out.format() == Format::Json { JSON_WIDTH } else { TEXT_WIDTH };
+    let waits = wire::shared_waits(original, width);
+    let sections = ReportSections::retained(admitted)?.projected(policy, &masker);
+    let shared = culprit_core::redact::redact_snapshot_in(original)?;
+    let display = culprit_core::ResolvedSnapshot::open(&shared, original.roster(), original.engine())?;
+    let snapshot = display.wire();
+    let overview = RetainedOverview::from_snapshot(&display);
     let history = RetainedHistory::from_report(admitted);
     match out.format() {
         Format::Json => {
@@ -99,17 +109,16 @@ fn print_snapshot(name: &str, admitted: &culprit_core::ResolvedReport<'_>, out: 
                 "pressure": snapshot.pressure.as_ref().map(|pressure| &pressure.base),
                 "operations": overview.operations(),
             });
-            let policy = SqlDisclosure::redacted(admitted.snapshot().engine());
-            wire::write_retained(&mut value, admitted, policy)?;
+            wire::write_retained_with(&mut value, admitted, policy, &masker)?;
             sections.write_json(&mut value, None);
             let notes = overview.notes().collect::<Vec<_>>();
             if !notes.is_empty() {
                 value["notes"] = json!(notes);
             }
-            println!("{}", serde_json::to_string_pretty(&value).unwrap_or_default());
+            out.value(&value);
         }
         format => {
-            print_report(name, snapshot, waits.as_ref(), &overview);
+            print_body(format, &report_text(name, snapshot, waits.as_ref(), &overview));
             for section in sections.iter() {
                 if format == Format::Md {
                     println!("\n{}", section.markdown());
@@ -130,12 +139,26 @@ fn print_snapshot(name: &str, admitted: &culprit_core::ResolvedReport<'_>, out: 
     Ok(())
 }
 
+fn print_body(format: Format, body: &str) {
+    if format == Format::Md {
+        print!("{}", culprit_model::presentation::section::markdown_text_block(body));
+    } else {
+        print!("{body}");
+    }
+}
+
 fn bar(share: f64) -> String {
     let filled = (share.clamp(0.0, 1.0) * 20.0).round() as usize;
     format!("{}{}", "█".repeat(filled), "·".repeat(20 - filled))
 }
 
-fn print_report(name: &str, snapshot: &Snapshot, waits: Option<&WaitsReport>, overview: &RetainedOverview<'_>) {
+fn report_text(
+    name: &str,
+    snapshot: &Snapshot,
+    waits: Option<&WaitsReport>,
+    overview: &RetainedOverview<'_>,
+) -> String {
+    let mut body = String::new();
     match waits {
         Some(w) => {
             let title = if w.activity.is_some() {
@@ -143,8 +166,8 @@ fn print_report(name: &str, snapshot: &Snapshot, waits: Option<&WaitsReport>, ov
             } else {
                 t!("cli.waits.title", name = name)
             };
-            println!("{title} · {}", w.source);
-            println!();
+            let _ = writeln!(body, "{title} · {}", w.source);
+            body.push('\n');
             if let Some(activity) = &w.activity {
                 let observations = t!(
                     "cli.waits.observations",
@@ -154,9 +177,10 @@ fn print_report(name: &str, snapshot: &Snapshot, waits: Option<&WaitsReport>, ov
                     weighted = format::count(activity.period.weighted_observations)
                 );
                 let partial = if activity.period.partial { t!("cli.waits.partial") } else { String::new() };
-                println!("{observations} {partial}");
+                let _ = writeln!(body, "{observations} {partial}");
                 for c in &activity.categories {
-                    println!(
+                    let _ = writeln!(
+                        body,
                         "{:>5}  {}  {:<22} {}",
                         format::percent(c.share),
                         bar(c.share),
@@ -165,7 +189,8 @@ fn print_report(name: &str, snapshot: &Snapshot, waits: Option<&WaitsReport>, ov
                     );
                     for e in c.events.iter().take(5) {
                         let node = e.node.clone().unwrap_or_else(|| t!("cli.unknown"));
-                        println!(
+                        let _ = writeln!(
+                            body,
                             "{:>29}{} · {} · {}{} · {}",
                             "",
                             e.component,
@@ -181,12 +206,13 @@ fn print_report(name: &str, snapshot: &Snapshot, waits: Option<&WaitsReport>, ov
                     for q in c.queries.iter().take(3) {
                         let share =
                             t!("cli.waits.share_of_weight", share = format::percent(q.share_of_category), id = &q.id);
-                        println!("{:>29}{share} {}", "", q.text.as_deref().map(|s| short(s, 70)).unwrap_or_default());
+                        let _ = writeln!(body, "{:>29}{share} {}", "", q.text.as_deref().unwrap_or_default());
                     }
                 }
             }
             for c in &w.categories {
-                println!(
+                let _ = writeln!(
+                    body,
                     "{:>5}  {}  {:<22} {:>9}   {}",
                     format::percent(c.share),
                     bar(c.share),
@@ -195,48 +221,51 @@ fn print_report(name: &str, snapshot: &Snapshot, waits: Option<&WaitsReport>, ov
                     c.top_wait.as_deref().unwrap_or("")
                 );
                 if let Some(detail) = &c.detail {
-                    println!("{:>29}{detail}", "");
+                    let _ = writeln!(body, "{:>29}{detail}", "");
                 }
                 for q in c.queries.iter().take(3) {
                     let recorded = t!("cli.waits.recorded", time = format::duration(q.wait_ms));
                     let query = t!("cli.waits.query", id = format!("{:<8}", q.id));
-                    println!("{:>29}{recorded}  {query} {}", "", short(&q.text, 70));
+                    let _ = writeln!(body, "{:>29}{recorded}  {query} {}", "", q.text);
                 }
             }
             for note in &w.notes {
-                println!();
-                println!("{}", t!("cli.note", note = note));
+                body.push('\n');
+                let _ = writeln!(body, "{}", t!("cli.note", note = note));
             }
         }
         None => {
-            println!("{}", t!("cli.waits.none", name = name));
+            let _ = writeln!(body, "{}", t!("cli.waits.none", name = name));
             if let Some(reason) = overview.activity_unavailable() {
-                println!("{}", t!("cli.waits.activity_unavailable", reason = reason));
+                let _ = writeln!(body, "{}", t!("cli.waits.activity_unavailable", reason = reason));
             }
-            println!("{}", t!("cli.waits.sample_now", command = format!("culprit waits {name} --now")));
+            let _ = writeln!(body, "{}", t!("cli.waits.sample_now", command = format!("culprit waits {name} --now")));
         }
     }
     if let Some(reason) = overview.sessions_unavailable() {
-        println!("\n{}", t!("cli.note", note = reason));
+        let _ = writeln!(body, "\n{}", t!("cli.note", note = reason));
     }
-    print!("{}", overview.termination_text());
+    body.push_str(&overview.termination_text());
     if let Some(p) = &snapshot.pressure {
-        print_signals(&t!("cli.waits.health"), p, &p.signals);
-        print_storage(&p.files);
-        print_replicas(&p.replicas);
+        write_signals(&mut body, &t!("cli.waits.health"), p, &p.signals);
+        write_storage(&mut body, &p.files);
+        write_replicas(&mut body, &p.replicas);
     }
-    print!("{}", overview.operations_text());
+    body.push_str(&overview.operations_text());
+    body
 }
 
-fn print_sample(name: &str, s: &WaitSample, publication: &wire::LiveSample<'_>) {
+fn sample_text(name: &str, s: &WaitSample, publication: &wire::LiveSample<'_>) -> String {
+    let mut body = String::new();
     let title = t!("cli.waits.now_title", name = name, seconds = s.seconds.round().to_string());
-    println!("{title} · {}", s.method);
-    println!();
+    let _ = writeln!(body, "{title} · {}", s.method);
+    body.push('\n');
     if s.categories.is_empty() {
-        println!("{}", t!("cli.waits.nothing_waited"));
+        let _ = writeln!(body, "{}", t!("cli.waits.nothing_waited"));
     }
     for category in publication.categories() {
-        println!(
+        let _ = writeln!(
+            body,
             "{:>5}  {:<20}  {:<22} {:>9}   {}",
             category.share.map(format::percent).unwrap_or_else(|| t!("cli.unknown")),
             category.share.map(bar).unwrap_or_default(),
@@ -246,28 +275,29 @@ fn print_sample(name: &str, s: &WaitSample, publication: &wire::LiveSample<'_>) 
         );
     }
     if let Some(a) = s.active_sessions {
-        println!();
-        println!("{}", t!("cli.waits.busy_sessions", count = format::count(a)));
+        body.push('\n');
+        let _ = writeln!(body, "{}", t!("cli.waits.busy_sessions", count = format::count(a)));
     }
     if !s.signals.is_empty() {
-        print_signals(&t!("cli.waits.during_sample"), &Pressure::default(), &s.signals);
+        write_signals(&mut body, &t!("cli.waits.during_sample"), &Pressure::default(), &s.signals);
     }
     for note in &s.notes {
-        println!("{}", t!("cli.note", note = note));
+        let _ = writeln!(body, "{}", t!("cli.note", note = note));
     }
+    body
 }
 
-fn print_signals(title: &str, p: &Pressure, signals: &[Signal]) {
+fn write_signals(body: &mut String, title: &str, p: &Pressure, signals: &[Signal]) {
     if signals.is_empty() {
         return;
     }
-    println!();
-    match p.uptime_hours.filter(|_| !signals.iter().any(|signal| signal.scope == SignalScope::Cumulative)) {
+    body.push('\n');
+    let _ = match p.uptime_hours.filter(|_| !signals.iter().any(|signal| signal.scope == SignalScope::Cumulative)) {
         Some(h) => {
-            println!("{}", t!("cli.waits.signals_since", title = title, span = format::duration(h * 3_600_000.0)))
+            writeln!(body, "{}", t!("cli.waits.signals_since", title = title, span = format::duration(h * 3_600_000.0)))
         }
-        None => println!("{title}"),
-    }
+        None => writeln!(body, "{title}"),
+    };
     for s in signals {
         let mark = match s.status {
             SignalStatus::Bad => "●",
@@ -286,7 +316,7 @@ fn print_signals(title: &str, p: &Pressure, signals: &[Signal]) {
         };
         let line =
             format!("  {mark} {:<36} {:>10}  {:<11} {}", s.label, value(s), scope, s.healthy.as_deref().unwrap_or(""));
-        println!("{}", line.trim_end());
+        let _ = writeln!(body, "{}", line.trim_end());
     }
 }
 
@@ -307,12 +337,12 @@ pub fn value(s: &Signal) -> String {
 }
 
 /// Latency per file, slowest first: what reads and writes took on average since startup.
-fn print_storage(files: &[FileIo]) {
+fn write_storage(body: &mut String, files: &[FileIo]) {
     if files.is_empty() {
         return;
     }
-    println!();
-    println!("{}", t!("cli.waits.storage"));
+    body.push('\n');
+    let _ = writeln!(body, "{}", t!("cli.waits.storage"));
     let avg = |valid: bool, ms: Option<f64>, n: f64| match ms {
         Some(ms) if valid && n.is_finite() && n > 0.0 && ms.is_finite() && ms >= 0.0 => {
             format!("{:>9} × {:<6}", format::storage_latency(ms / n), format::count(n))
@@ -326,7 +356,8 @@ fn print_storage(files: &[FileIo]) {
             Some(db) if !f.name.starts_with(db.as_str()) => format!("{db} · {}", f.name),
             _ => f.name.clone(),
         };
-        println!(
+        let _ = writeln!(
+            body,
             "  {:<34} {}  {}",
             short(&name, 34),
             t!("cli.waits.reads", reads = avg(valid, f.read_ms, f.reads)),
@@ -335,12 +366,12 @@ fn print_storage(files: &[FileIo]) {
     }
 }
 
-fn print_replicas(replicas: &[Replica]) {
+fn write_replicas(body: &mut String, replicas: &[Replica]) {
     if replicas.is_empty() {
         return;
     }
-    println!();
-    println!("{}", t!("cli.waits.replication"));
+    body.push('\n');
+    let _ = writeln!(body, "{}", t!("cli.waits.replication"));
     for r in replicas {
         let role = match r.role {
             ReplicaRole::Replica => t!("cli.waits.role.replica"),
@@ -361,7 +392,7 @@ fn print_replicas(replicas: &[Replica]) {
             });
         }
         parts.extend(r.error.clone());
-        println!("  {:<11} {:<28} {}", role, short(&r.name, 28), parts.join(" · "));
+        let _ = writeln!(body, "  {:<11} {:<28} {}", role, short(&r.name, 28), parts.join(" · "));
     }
 }
 

@@ -116,6 +116,9 @@ fn saved_report_commands_publish_redacted_json_for_every_engine() {
             assert!(!result.is_null(), "{} {args:?}", engine.as_str());
         }
         published(&h, &["--format", "md", "findings", "x", "--report", file]);
+        for format in ["text", "md"] {
+            published(&h, &["--format", format, "waits", "--file", file]);
+        }
     }
     assert!(shows * 2 >= engines().len(), "too few fixtures reached the single-finding publisher");
 }
