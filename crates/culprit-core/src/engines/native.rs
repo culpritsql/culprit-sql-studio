@@ -59,6 +59,12 @@ pub trait NativeEngineSpec: Send + Sync {
         None
     }
 
+    /// Only settings in a native, public measurement population may be shared.
+    /// An owner without a settings source admits no user-supplied setting names.
+    fn recognizes_public_setting(&self, _scope: &str, _name: &str) -> bool {
+        false
+    }
+
     /// Engine-specific configuration applicability prerequisite.
     fn configuration_applicability_problem(&self, _snapshot: &crate::SnapshotDraft) -> Option<String> {
         None

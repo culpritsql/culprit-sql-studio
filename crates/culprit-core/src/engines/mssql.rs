@@ -360,6 +360,10 @@ impl NativeEngineSpec for Mssql {
         )
     }
 
+    fn recognizes_public_setting(&self, scope: &str, name: &str) -> bool {
+        culprit_mssql::catalog::settings::recognizes_public_setting(scope, name)
+    }
+
     fn record_profile(&self) -> Option<&'static super::Profile> {
         Some(&culprit_mssql_portable::PROFILE)
     }

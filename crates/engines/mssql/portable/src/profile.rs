@@ -326,6 +326,11 @@ static CATALOG: CatalogProfile = CatalogProfile {
     unused_index_advice,
     change_setting,
     public_setting_states: &[
+        "readable-secondary",
+        "DISABLED",
+        "ALLOWED",
+        "FORCED",
+        "PARTIAL",
         "SIMPLE",
         "BULK_LOGGED",
         "FULL",

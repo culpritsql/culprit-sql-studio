@@ -297,6 +297,9 @@ static CATALOG: CatalogProfile = CatalogProfile {
     unused_index_advice,
     change_setting,
     public_setting_states: &[
+        "replica",
+        "YES",
+        "NO",
         "READ-UNCOMMITTED",
         "READ-COMMITTED",
         "REPEATABLE-READ",

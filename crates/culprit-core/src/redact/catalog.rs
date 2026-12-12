@@ -46,9 +46,13 @@ pub(super) fn redact_namespaces(snapshot: &mut Snapshot, grammar: &GrammarProfil
 /// Setting values can contain arbitrary operator input. Keep measurements and
 /// known states. An unsupported value is missing evidence, never a new state
 /// for a check to interpret on replay.
-pub(super) fn redact_settings(snapshot: &mut Snapshot, catalog: &culprit_model::profile::CatalogProfile) {
+pub(super) fn redact_settings(snapshot: &mut Snapshot, profile: &crate::Profile) {
+    if snapshot.settings.is_empty() {
+        return;
+    }
+    let native = crate::engines::native_spec_for_id(profile.id);
+    let catalog = profile.catalog;
     let public = |value: &str| {
-        let value = value.trim();
         value.is_empty()
             || value.eq_ignore_ascii_case("on")
             || value.eq_ignore_ascii_case("off")
@@ -56,6 +60,11 @@ pub(super) fn redact_settings(snapshot: &mut Snapshot, catalog: &culprit_model::
             || catalog.public_setting_states.iter().any(|state| value.eq_ignore_ascii_case(state))
     };
     snapshot.settings.retain_mut(|setting| {
+        let server_default =
+            setting.scope == "server" && catalog.default_setting_values.iter().any(|(name, _)| *name == setting.name);
+        if !server_default && !native.recognizes_public_setting(&setting.scope, &setting.name) {
+            return false;
+        }
         if setting.default_value.as_deref().is_some_and(|value| !public(value)) {
             setting.default_value = None;
         }

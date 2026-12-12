@@ -167,6 +167,10 @@ impl NativeEngineSpec for Mysql {
         Ok(Some(Box::new(culprit_mysql_knowledge::checks::ConfigDiagnosis)))
     }
 
+    fn recognizes_public_setting(&self, scope: &str, name: &str) -> bool {
+        culprit_mysql_knowledge::settings::recognizes_public_setting(scope, name)
+    }
+
     fn record_profile(&self) -> Option<&'static super::Profile> {
         Some(&culprit_mysql_portable::PROFILE)
     }

@@ -121,3 +121,59 @@ fn shared_configuration_retains_measurements_and_declared_states_without_private
     assert_eq!(shared(&projected).settings, expected);
     assert!(!serde_json::to_string(&projected).unwrap().contains("private_destination"));
 }
+
+#[test]
+fn shared_settings_require_a_native_name_and_scope_before_accepting_a_measurement() {
+    let fixtures = [
+        (include_str!("../../../../../fixtures/mysql-demo.json"), "server", "max_connections"),
+        (
+            include_str!("../../../../../fixtures/mssql-demo.json"),
+            "database",
+            "query_store_options.current_storage_size_mb",
+        ),
+        (include_str!("../../../../../fixtures/postgres-demo.json"), "server", "shared_buffers"),
+        (include_str!("../../../../../fixtures/yugabyte-demo.json"), "YSQL node", "yb_bnl_batch_size"),
+        (include_str!("../../../../../fixtures/sqlite-demo.json"), "file", "page_count"),
+        (include_str!("../../../../../fixtures/clickhouse-demo.json"), "server", ""),
+    ];
+    for (fixture, scope, name) in fixtures {
+        let mut input: SnapshotDraft = serde_json::from_str(fixture).unwrap();
+        let setting = |name: &str, scope: &str, value: &str| crate::Setting {
+            name: name.into(),
+            value: value.into(),
+            default_value: None,
+            scope: scope.into(),
+        };
+        let expected = (!name.is_empty()).then(|| setting(name, scope, "42")).into_iter().collect::<Vec<_>>();
+        input.settings = expected.clone();
+        input.settings.extend([
+            setting("private_setting_key", scope, "733181"),
+            setting(name, "private_scope", "42"),
+            setting("private_setting_key", scope, "on"),
+            setting("application_name", scope, "733181"),
+            setting("query_store_options.private_key", "database", "42"),
+        ]);
+        let projected = shared(&input);
+        assert_eq!(projected.settings, expected, "{name}");
+        assert_eq!(shared(&projected).settings, expected, "{name}");
+        assert_eq!(input.settings.len(), expected.len() + 5);
+    }
+}
+
+#[test]
+fn a_shared_snapshot_preserves_the_native_replica_marker() {
+    for (fixture, scope, role) in [
+        (include_str!("../../../../../fixtures/mysql-demo.json"), "server", "replica"),
+        (include_str!("../../../../../fixtures/mssql-demo.json"), "database", "readable-secondary"),
+        (include_str!("../../../../../fixtures/postgres-demo.json"), "server", "standby"),
+    ] {
+        let mut input: SnapshotDraft = serde_json::from_str(fixture).unwrap();
+        input.settings = vec![crate::Setting {
+            name: crate::REPLICA_SETTING.into(),
+            value: role.into(),
+            default_value: None,
+            scope: scope.into(),
+        }];
+        assert_eq!(shared(&input).settings, input.settings);
+    }
+}
