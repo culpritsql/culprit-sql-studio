@@ -15,6 +15,30 @@ pub(crate) fn fixture_engine(id: impl std::borrow::Borrow<EngineId>) -> Resolved
     fixture_roster().require(id.borrow()).unwrap()
 }
 
+/// Use the same owner-specific private presentation as the front doors when pinning fixture SQL.
+pub(crate) fn granted_advice(engine: &EngineId, sql: Option<&culprit_model::AdviceSql>) -> Option<String> {
+    let sql = sql?;
+    let owner = fixture_engine(engine);
+    Some(
+        culprit_model::present_advice(sql, culprit_model::AdviceDisclosure::Granted, owner.dialect(), owner.grammar())
+            .expect("fixture advice must render under its owner"),
+    )
+}
+
+pub(crate) fn granted_suggested(engine: &EngineId, sql: Option<&culprit_model::SuggestedSql>) -> Option<String> {
+    let sql = sql?;
+    let owner = fixture_engine(engine);
+    Some(
+        culprit_model::present_suggested(
+            sql,
+            culprit_model::AdviceDisclosure::Granted,
+            owner.dialect(),
+            owner.grammar(),
+        )
+        .expect("fixture SQL must render under its owner"),
+    )
+}
+
 pub(crate) fn admit_snapshot(snapshot: &Snapshot) -> ResolvedSnapshot<'_> {
     ResolvedSnapshot::resolve(snapshot, fixture_roster()).unwrap()
 }
