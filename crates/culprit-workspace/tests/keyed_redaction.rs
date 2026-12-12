@@ -536,6 +536,7 @@ async fn finding_exports_reuse_the_published_route_token_and_require_a_current_q
     let masked = ExportOptions::default();
     let denied = stats.export_finding(&public_id, ExportFormat::Markdown, &raw).unwrap_err();
     assert_eq!(denied.code, ErrorCode::NotFound);
+    assert!(stats.current_grant().unwrap().is_some(), "a denied original read cannot revoke the stats route");
     assert_eq!(mask_finding_id_for_redaction(finding, &IdentityMasker::for_report(&scan)), public_id);
     let (replay, selected) =
         ws.select_from_latest("shop", None, |view| Ok(view.finding_index_as_published(&public_id))).unwrap().unwrap();
