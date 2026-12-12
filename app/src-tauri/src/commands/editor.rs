@@ -153,8 +153,16 @@ pub(crate) async fn lint_sql(
     lang: AppLang<'_>,
     name: String,
     sql: String,
-) -> Result<Vec<culprit_core::Finding>> {
-    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.lint_sql_for_connection(&name, &sql)).await
+) -> Result<culprit_model::PresentedJson> {
+    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
+        let Some((owner, findings)) = ws.lint_sql_with_owner(&name, &sql)? else {
+            return super::presentation::granted(ws.roster(), &[] as &[culprit_core::Finding]);
+        };
+        ws.roster().admit_value(&findings)?;
+        culprit_model::present_json_for_engine(&findings, owner, ws.roster(), culprit_model::AdviceDisclosure::Granted)
+            .map(culprit_model::PresentedJson)
+    })
+    .await
 }
 #[tauri::command]
 pub(crate) async fn catalog(

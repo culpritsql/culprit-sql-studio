@@ -1,5 +1,6 @@
 //! Immediate desktop replies keep server text separate from the public error and attempt data.
-use culprit_core::{Error, ObservedProbeAttempt, ObservedScanAttempt, ProbeOutcome};
+use culprit_core::{Error, ObservedProbeAttempt, ObservedScanAttempt, ProbeOutcome, Roster};
+use culprit_model::PresentedJson;
 use serde::Serialize;
 
 pub(super) type DesktopResult<T> = Result<T, DesktopError>;
@@ -19,21 +20,22 @@ impl DesktopError {
 }
 
 #[derive(Serialize)]
-pub(crate) struct DesktopAttempt<T> {
+pub(crate) struct DesktopAttempt {
     #[serde(flatten)]
-    attempt: T,
+    attempt: PresentedJson,
     #[serde(skip_serializing_if = "Option::is_none")]
     native_detail: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     recovery_route: Option<culprit_workspace::ScanRecoveryRoute>,
 }
 
-impl DesktopAttempt<ObservedScanAttempt> {
+impl DesktopAttempt {
     pub(super) fn scan(
         attempt: ObservedScanAttempt,
         asked_for: Option<bool>,
         recovery_route: Option<culprit_workspace::ScanRecoveryRoute>,
-    ) -> Self {
+        roster: &Roster,
+    ) -> culprit_core::Result<Self> {
         let native_detail = match &attempt {
             ObservedScanAttempt::Complete { .. } => None,
             ObservedScanAttempt::Failed { error, .. }
@@ -42,19 +44,26 @@ impl DesktopAttempt<ObservedScanAttempt> {
         };
         let recovery_route =
             if matches!(attempt, ObservedScanAttempt::Complete { .. }) { None } else { recovery_route };
-        Self { attempt, native_detail, recovery_route }
+        let attempt = match &attempt {
+            ObservedScanAttempt::Complete { report } => super::presentation::for_report(roster, report, &attempt)?,
+            _ => super::presentation::granted(roster, &attempt)?,
+        };
+        Ok(Self { attempt, native_detail, recovery_route })
     }
-}
 
-impl DesktopAttempt<ObservedProbeAttempt> {
-    pub(super) fn probe(attempt: ObservedProbeAttempt, asked_for: Option<bool>) -> Self {
+    pub(super) fn probe(
+        attempt: ObservedProbeAttempt,
+        asked_for: Option<bool>,
+        roster: &Roster,
+    ) -> culprit_core::Result<Self> {
         let native_detail = match &attempt.outcome {
             ProbeOutcome::Connected { .. } => None,
             ProbeOutcome::Failed { error }
             | ProbeOutcome::NativeWorkUnconfirmed { error, .. }
             | ProbeOutcome::FinalizationFailed { error, .. } => operation_detail(error, asked_for),
         };
-        Self { attempt, native_detail, recovery_route: None }
+        let attempt = PresentedJson(culprit_workspace::present_probe_attempt(&attempt, roster)?);
+        Ok(Self { attempt, native_detail, recovery_route: None })
     }
 }
 

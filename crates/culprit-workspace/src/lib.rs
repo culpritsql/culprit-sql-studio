@@ -525,12 +525,21 @@ impl Workspace {
 
     /// Lint migration or DDL SQL offline against `name`'s latest saved snapshot, caching that snapshot per `Workspace`.
     pub fn lint_sql_for_connection(&self, name: &str, sql: &str) -> Result<Vec<culprit_core::Finding>> {
+        Ok(self.lint_sql_with_owner(name, sql)?.map(|(_, findings)| findings).unwrap_or_default())
+    }
+
+    /// Keep the admitted snapshot owner with lint results, including standalone reports with no saved connection.
+    pub fn lint_sql_with_owner(
+        &self,
+        name: &str,
+        sql: &str,
+    ) -> Result<Option<(culprit_core::ResolvedEngine, Vec<culprit_core::Finding>)>> {
         let connections = self.connection_service();
         let Some(route) = connections.optional_saved_route(name)? else {
             let reports = self.report_service();
             let directory = reports.standalone_reports_dir(name)?;
             let Some(summary) = self::reports::latest_summary(&directory, None) else {
-                return Ok(Vec::new());
+                return Ok(None);
             };
             let mut snapshot = self::reports::decode_snapshot_in(
                 &self::reports::report_path(&directory, &summary.id)?,
@@ -538,15 +547,16 @@ impl Workspace {
             )?;
             reporting::resolve_snapshot(&snapshot, self.roster())?;
             snapshot.render_recorded_messages();
-            let findings = lint_sql_in(&reporting::resolve_snapshot(&snapshot, self.roster())?, sql)?;
+            let admitted = reporting::resolve_snapshot(&snapshot, self.roster())?;
+            let findings = lint_sql_in(&admitted, sql)?;
             reports.standalone_reports_dir(name)?;
-            return Ok(findings);
+            return Ok(Some((admitted.engine(), findings)));
         };
         let directory = self.paths.reports_dir(&route.stored.id);
         connections.require_current_route(&route)?;
         let Some(summary) = self::reports::latest_summary(&directory, None) else {
             connections.require_current_route(&route)?;
-            return Ok(Vec::new());
+            return Ok(None);
         };
         #[cfg(test)]
         if let Some(after_selection) = AFTER_LINT_SELECTION.take() {
@@ -592,7 +602,7 @@ impl Workspace {
         let admitted = culprit_core::ResolvedSnapshot::open(&snapshot, self.roster(), engine)?;
         let findings = lint_sql_in(&admitted, sql)?;
         connections.require_current_route(&route)?;
-        Ok(findings)
+        Ok(Some((engine, findings)))
     }
 
     /// Immutable internal identifier for a saved connection.

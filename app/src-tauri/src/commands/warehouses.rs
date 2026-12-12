@@ -1,5 +1,6 @@
 //! Archive capability: typed metadata plus source-free evidence reads, one existing request owner per window.
 use super::localization::AppLang;
+use super::presentation::granted;
 use super::workspace::{Ws, blocking_workspace};
 use crate::requests;
 use culprit_core::*;
@@ -187,12 +188,7 @@ pub(crate) async fn warehouse_window(
                     None => ws.warehouse_window(&connection, &request, token).await,
                 }?;
                 culprit_workspace::admit_window_reply(ws.roster(), &report, &request.resource.database)?;
-                culprit_model::present_json_for_owners(
-                    &report,
-                    ws.roster(),
-                    culprit_model::AdviceDisclosure::Granted,
-                )
-                .map(culprit_model::PresentedJson)
+                granted(ws.roster(), &report)
             };
             language.run_async(fut).await
         })
@@ -207,7 +203,7 @@ pub(crate) async fn warehouse_artifacts(
     connection: WarehouseConnectionRef,
     request: WarehouseArtifactQuery,
     request_id: String,
-) -> Result<WarehouseArtifactReport> {
+) -> Result<culprit_model::PresentedJson> {
     let language = lang.current();
     let cancellation = ReadCancellation::default();
     let token = &cancellation.0;
@@ -233,7 +229,7 @@ pub(crate) async fn warehouse_artifacts(
                         ws.plan_view(plan)?;
                     }
                 }
-                Ok(report)
+                granted(ws.roster(), &report)
             };
             language.run_async(fut).await
         })

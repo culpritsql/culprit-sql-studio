@@ -51,7 +51,7 @@ pub(crate) async fn test_connection(
     input: NewConnection,
     request_id: String,
     asked_for: Option<bool>,
-) -> DesktopResult<DesktopAttempt<culprit_core::ObservedProbeAttempt>> {
+) -> DesktopResult<DesktopAttempt> {
     lang.current()
         .run_async(async {
             let reject = DesktopError::for_call(asked_for);
@@ -60,7 +60,7 @@ pub(crate) async fn test_connection(
             let result = tests.0.run(window.label(), &request_id, ws.test_connection_in(&input, operation)).await;
             let attempt = culprit_workspace::project_probe_attempt_in(observation.finish_call(result), ws.roster())
                 .map_err(reject)?;
-            Ok(DesktopAttempt::probe(attempt, asked_for))
+            DesktopAttempt::probe(attempt, asked_for, ws.roster()).map_err(reject)
         })
         .await
 }
@@ -90,7 +90,7 @@ pub(crate) async fn test_ssh(
     ssh: Option<SshConfig>,
     request_id: String,
     asked_for: Option<bool>,
-) -> DesktopResult<DesktopAttempt<culprit_core::ObservedProbeAttempt>> {
+) -> DesktopResult<DesktopAttempt> {
     lang.current()
         .run_async(async {
             let reject = DesktopError::for_call(asked_for);
@@ -99,7 +99,7 @@ pub(crate) async fn test_ssh(
             let result = tests.0.run(window.label(), &request_id, ws.test_ssh_in(&name, ssh, operation)).await;
             let attempt = culprit_workspace::project_probe_attempt_in(observation.finish_call(result), ws.roster())
                 .map_err(reject)?;
-            Ok(DesktopAttempt::probe(attempt, asked_for))
+            DesktopAttempt::probe(attempt, asked_for, ws.roster()).map_err(reject)
         })
         .await
 }
@@ -149,7 +149,7 @@ pub(crate) async fn test_connection_settings(
     settings: ConnectionSettings,
     request_id: String,
     asked_for: Option<bool>,
-) -> DesktopResult<DesktopAttempt<culprit_core::ObservedProbeAttempt>> {
+) -> DesktopResult<DesktopAttempt> {
     lang.current()
         .run_async(async {
             let reject = DesktopError::for_call(asked_for);
@@ -165,7 +165,7 @@ pub(crate) async fn test_connection_settings(
             };
             let attempt = culprit_workspace::project_probe_attempt_in(observation.finish_call(result), ws.roster())
                 .map_err(reject)?;
-            Ok(DesktopAttempt::probe(attempt, asked_for))
+            DesktopAttempt::probe(attempt, asked_for, ws.roster()).map_err(reject)
         })
         .await
 }

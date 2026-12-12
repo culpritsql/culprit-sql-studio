@@ -147,3 +147,36 @@ fn preview_text_uses_the_admitted_engines_quoting_and_limit() {
     assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
     assert_eq!(error.hint.as_deref(), Some("postgres"));
 }
+
+#[tokio::test]
+async fn offline_lint_uses_the_saved_snapshot_owner_to_render_copyable_sql() {
+    use tauri::Manager;
+
+    let home = Home(std::env::temp_dir().join(format!("culprit-desktop-offline-lint-{}", std::process::id())));
+    let workspace = Arc::new(Workspace::open_in(&home.0, Arc::new(culprit_portable_roster::builtin_roster())));
+    let app = tauri::test::mock_app();
+    assert!(app.manage(crate::commands::localization::AppLanguage::default()));
+    assert!(app.manage(workspace.clone()));
+    let lint = || {
+        lint_sql(
+            app.state(),
+            app.state(),
+            "offline".into(),
+            "CREATE INDEX idx_orders_created ON orders (created_at);".into(),
+        )
+    };
+    assert_eq!(lint().await.unwrap().0, serde_json::json!([]));
+
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/postgres-demo.json");
+    let report = culprit_workspace::reading::open_in(&path, workspace.roster()).unwrap();
+    culprit_workspace::reports::save(&workspace.connection_reports_dir("offline"), &report).unwrap();
+    let findings = lint().await.unwrap().0;
+    assert!(
+        findings
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|finding| finding["fix"]["sql"]
+                == "CREATE INDEX CONCURRENTLY idx_orders_created ON orders (created_at);")
+    );
+}
