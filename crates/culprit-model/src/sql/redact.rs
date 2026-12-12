@@ -3406,4 +3406,20 @@ mod tests {
         let masked = "SELECT ä'?' FROM orders";
         assert_eq!(redact_sql_for_grammar(masked, &grammar), masked);
     }
+
+    /// A `#` line on a grammar that does not declare hash comments is still a comment body, not a name.
+    #[test]
+    fn a_hash_line_on_a_grammar_without_hash_comments_does_not_keep_its_body() {
+        let grammar = dual_mode_grammar();
+        let sql = "SELECT c FROM t WHERE c = 1\n# ZzqVal9mX4qR\nAND d = 2";
+        let out = redact_sql_for_grammar(sql, &grammar);
+        assert!(!out.contains("ZzqVal"), "{out}");
+        assert!(out.contains("# …"), "{out}");
+        assert!(out.contains("AND d"), "{out}");
+        assert_eq!(redact_sql_for_grammar(&out, &grammar), out);
+        let xor = redact_sql_for_grammar("SELECT a # b FROM t", &grammar);
+        assert!(xor.contains(" b "), "{xor}");
+        let json_op = redact_sql_for_grammar("SELECT a #> b FROM t", &grammar);
+        assert!(json_op.contains(" b "), "{json_op}");
+    }
 }
