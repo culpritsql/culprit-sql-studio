@@ -4,6 +4,8 @@ use culprit_core::{
     telemetry::{DefinitionPayload, PayloadUnavailable},
 };
 
+use culprit_model::disclosure::SqlDisclosure;
+use culprit_model::sql::scanner::{ScanOptions, scan_spanned};
 use serde_json::{Value, json};
 
 const HUMAN_PREVIEW_CHARS: usize = 100;
@@ -11,7 +13,7 @@ const HUMAN_PREVIEW_CHARS: usize = 100;
 pub fn sql(payload: Option<&DefinitionPayload>) -> String {
     match payload {
         Some(DefinitionPayload::Available { text, .. }) => {
-            t!("evidence.cli.page_holders.sql", sql = preview(text))
+            t!("evidence.cli.page_holders.sql", sql = sql_excerpt(text))
         }
         Some(DefinitionPayload::Unavailable { reason }) => match reason {
             PayloadUnavailable::Missing => t!("evidence.cli.page_holders.sql_missing"),
@@ -30,39 +32,68 @@ pub fn preview(text: &str) -> String {
     culprit_core::format::escaped_preview(text, HUMAN_PREVIEW_CHARS).text
 }
 
+/// Native reports can retain a complete redacted statement without its grammar. Without span boundaries, any
+/// shortened version risks exposing part of a name or an escape. Keep the complete escaped template when it fits.
+pub(super) fn sql_excerpt(text: &str) -> String {
+    let excerpt = culprit_core::format::escaped_preview(text, HUMAN_PREVIEW_CHARS);
+    if excerpt.truncated { culprit_model::REDACTED_PLACEHOLDER.to_owned() } else { excerpt.text }
+}
+
 const PUBLIC_PREVIEW_CHARS: usize = 512;
 
 struct SqlPreview {
     text: String,
     truncated: bool,
 }
+
 impl SqlPreview {
-    fn new(text: &str) -> Self {
-        Self::bounded(text, PUBLIC_PREVIEW_CHARS)
-    }
     fn bounded(text: &str, limit: usize) -> Self {
         let mut characters = text.chars();
         let text = characters.by_ref().take(limit).collect();
         Self { text, truncated: characters.next().is_some() }
     }
-}
 
-pub fn public_json(payload: &DefinitionPayload) -> Value {
-    match payload {
-        DefinitionPayload::Available { text, .. } => {
-            let preview = SqlPreview::new(text);
-            json!({"availability":"available", "preview":preview.text, "preview_truncated":preview.truncated})
-        }
-        DefinitionPayload::Unavailable { reason } => json!({"availability":"unavailable", "reason":reason}),
+    fn redacted(raw: &str, policy: SqlDisclosure) -> Self {
+        let template = policy.sql(raw);
+        let Some((limit, _)) = template.char_indices().nth(PUBLIC_PREVIEW_CHARS) else {
+            return Self { text: template.into_owned(), truncated: false };
+        };
+        // Redact the complete statement first. Only the admitted scanner can tell whether a space inside a
+        // quoted identifier is a valid cut. JSON carries its own truncation flag, so no ellipsis is appended.
+        let mut cut = 0;
+        scan_spanned(&template, ScanOptions::for_editor(policy.grammar()), |_, end, _| {
+            if end > limit {
+                return false;
+            }
+            cut = end;
+            true
+        });
+        Self { text: template[..cut].trim_end().to_owned(), truncated: true }
     }
 }
 
-pub fn public_json_with(payload: &DefinitionPayload, policy: culprit_model::disclosure::SqlDisclosure) -> Value {
+pub fn public_json(payload: &DefinitionPayload) -> Value {
+    statement_json(payload, None)
+}
+
+pub fn public_json_with(payload: &DefinitionPayload, policy: SqlDisclosure) -> Value {
+    statement_json(payload, Some(policy))
+}
+
+fn statement_json(payload: &DefinitionPayload, policy: Option<SqlDisclosure>) -> Value {
     match payload {
         DefinitionPayload::Available { text, .. } => {
-            let text =
-                if policy.allows_original() { std::borrow::Cow::Borrowed(text.as_str()) } else { policy.sql(text) };
-            let preview = SqlPreview::new(&text);
+            let preview = match policy {
+                Some(policy) if policy.allows_original() => SqlPreview::bounded(text, PUBLIC_PREVIEW_CHARS),
+                Some(policy) => SqlPreview::redacted(text, policy),
+                None => {
+                    let mut preview = SqlPreview::bounded(text, PUBLIC_PREVIEW_CHARS);
+                    if preview.truncated {
+                        preview.text = culprit_model::REDACTED_PLACEHOLDER.to_owned();
+                    }
+                    preview
+                }
+            };
             json!({"availability":"available", "preview":preview.text, "preview_truncated":preview.truncated})
         }
         DefinitionPayload::Unavailable { reason } => json!({"availability":"unavailable", "reason":reason}),

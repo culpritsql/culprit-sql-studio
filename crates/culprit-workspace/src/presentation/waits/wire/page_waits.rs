@@ -5,19 +5,7 @@ use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
 use serde_json::{Value, json};
 
 use crate::presentation::mask::{IdentityMasker, mask_activity_key, mask_native_identity};
-
-fn statement_json(sql: &DefinitionPayload, policy: SqlDisclosure) -> Value {
-    if policy.allows_original() {
-        return crate::presentation::statement::public_json(sql);
-    }
-    match sql {
-        DefinitionPayload::Available { text, .. } => {
-            let redacted = DefinitionPayload::from_redacted_text(policy.sql(text).into_owned());
-            crate::presentation::statement::public_json(&redacted)
-        }
-        DefinitionPayload::Unavailable { .. } => crate::presentation::statement::public_json(sql),
-    }
-}
+use crate::presentation::statement::public_json_with as statement_json;
 
 pub(super) fn recorded_incident(
     incident: &PageWaitRecordedIncident,
