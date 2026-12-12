@@ -9,6 +9,8 @@ pub const SERVER: &str = "QqSrvQual3mT";
 pub const LOGIN: &str = "QqLogin4nBx8";
 pub const TENANT: &str = "QqTenant5cVy";
 pub const HOST: &str = "qqhost6dwz2.zzq";
+pub const SOURCE: &str = "QqSrxN4a7YpL";
+pub const COLLECTOR: &str = "QqCltr8mN6rP";
 pub const COLUMN: &str = "zzqcolaa91qw";
 pub const TABLE: &str = "zzqtblbb82er";
 pub const SCHEMA: &str = "zzqschcc73ty";
@@ -48,7 +50,7 @@ fn cut_name(output: &str, name: &str) -> Option<String> {
 
 pub fn violation(output: &str) -> Option<String> {
     let folded = output.to_ascii_lowercase();
-    for marker in [VALUE, HEX, DATABASE, LEAD, SERVER, LOGIN, TENANT, HOST, TAG] {
+    for marker in [VALUE, HEX, DATABASE, LEAD, SERVER, LOGIN, TENANT, HOST, TAG, SOURCE, COLLECTOR] {
         if let Some(part) = window(&folded, &marker.to_ascii_lowercase()) {
             return Some(format!("private marker {marker} at {part}"));
         }
