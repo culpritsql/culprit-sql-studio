@@ -1,9 +1,6 @@
 //! SQL Server snapshot observation withdrawal and sharing redaction.
 
-use super::super::{
-    FactShareDisposition, SourceLabels, redact_activity_context_for_sharing, redact_native_qualifiers,
-    redact_read_context,
-};
+use super::super::{SourceLabels, redact_activity_context_for_sharing, redact_native_qualifiers, redact_read_context};
 use crate::facts::{EngineFact, MssqlFact};
 use crate::telemetry::{
     CACHED_RUNTIME_READ_SOURCE, DATABASE_PROPERTIES_SOURCE, HYPERSCALE_LOG_COMPONENTS_SOURCE, MSSQL_AGENT_JOBS_SOURCE,
@@ -11,6 +8,7 @@ use crate::telemetry::{
     RecordedOperationalRead, RecordedPerformanceCounters, RecordedPoolSettingsRead, RecordedQueryHistoryRead,
 };
 use crate::{ObservationBody, SourceId, dialect::GrammarProfile, source_id};
+use culprit_protocol::redact::FactShareDisposition;
 
 pub(crate) fn withdraw_for_sharing(fact: &mut MssqlFact) -> FactShareDisposition {
     match fact {

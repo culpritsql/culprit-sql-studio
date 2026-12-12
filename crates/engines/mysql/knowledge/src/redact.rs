@@ -3,10 +3,61 @@
 use culprit_model::redact::{
     redact_native_identity, redact_resource_identity, visit_native_identity, visit_resource_identity,
 };
-use culprit_model::{SensitiveKind, StampLookup};
+use culprit_model::{SensitiveKind, StampLookup, message};
+use culprit_protocol::redact::{FactShareDisposition, WithholdRecordedRead};
 
+use crate::facts::MysqlFact;
+use crate::jobs::ScheduledEventRecord;
 use crate::native_failures::error_log::MysqlErrorLogSnapshot;
 use crate::session_memory::SessionMemorySnapshot;
+
+impl<Row, Receipt, Focus> MysqlFact<Row, Receipt, Focus> {
+    pub fn withdraw_for_sharing(&mut self) -> FactShareDisposition
+    where
+        Receipt: WithholdRecordedRead,
+    {
+        match self {
+            Self::GroupReplication(read) => {
+                read.withhold_for_sharing(message!("view.group_replication.sharing_withheld"))
+            }
+            Self::Galera(read) => read.withhold_for_sharing(message!("view.galera.sharing_withheld")),
+            _ => {}
+        }
+        FactShareDisposition::Keep
+    }
+
+    pub fn visit_sensitive(&self, visit: &mut dyn FnMut(SensitiveKind, &str)) {
+        match self {
+            Self::ErrorLog(evidence) => visit_error_log(evidence, visit),
+            Self::SessionMemorySnapshot(evidence) => visit_session_memory(evidence, visit),
+            _ => {}
+        }
+    }
+
+    pub fn redact_for_sharing(&mut self, lookup: &StampLookup<'_>) -> FactShareDisposition
+    where
+        Row: ScheduledEventRecord,
+    {
+        match self {
+            Self::ScheduledEvents { snapshot, read_complete } => {
+                let message = if snapshot.is_valid_read(*read_complete) {
+                    message!("view.mysql_events.sharing_withheld")
+                } else {
+                    message!("view.jobs.invalid")
+                };
+                return FactShareDisposition::DropAndRecordUnavailable {
+                    order: 2,
+                    source: crate::jobs::SOURCE,
+                    message,
+                };
+            }
+            Self::ErrorLog(evidence) => redact_error_log(evidence, lookup),
+            Self::SessionMemorySnapshot(evidence) => redact_session_memory(evidence, lookup),
+            _ => {}
+        }
+        FactShareDisposition::Keep
+    }
+}
 
 pub fn redact_session_memory(evidence: &mut SessionMemorySnapshot, lookup: &StampLookup<'_>) {
     redact_resource_identity(&mut evidence.resource, lookup);

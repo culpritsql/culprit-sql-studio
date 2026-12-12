@@ -18,6 +18,7 @@ use clickhouse::CaptureEnvelope;
 pub(crate) use clickhouse::ClickHouseInvestigationSelection;
 pub use clickhouse::ClickhouseFact;
 use culprit_protocol::CollectionStop;
+use culprit_protocol::redact::FactShareDisposition;
 pub use mssql::MssqlFact;
 use mssql::{MssqlCaptureFact, MssqlHostFact, MssqlReportFact};
 pub use mysql::MysqlFact;
@@ -868,17 +869,14 @@ impl EngineFact {
         }
     }
 
-    pub(crate) fn withdraw_for_sharing(
-        &mut self,
-        lookup: &culprit_model::StampLookup<'_>,
-    ) -> crate::redact::FactShareDisposition {
+    pub(crate) fn withdraw_for_sharing(&mut self, lookup: &culprit_model::StampLookup<'_>) -> FactShareDisposition {
         match self {
             Self::Mssql(fact) => fact.withdraw_for_sharing(),
             Self::Postgres(fact) => fact.withdraw_for_sharing(),
             Self::Mysql(fact) => fact.withdraw_for_sharing(),
-            Self::Yugabyte(_) => crate::redact::FactShareDisposition::Keep,
+            Self::Yugabyte(_) => FactShareDisposition::Keep,
             Self::Clickhouse(fact) => fact.withdraw_for_sharing(lookup),
-            Self::Sqlite(_) => crate::redact::FactShareDisposition::Keep,
+            Self::Sqlite(_) => FactShareDisposition::Keep,
         }
     }
 
@@ -888,16 +886,16 @@ impl EngineFact {
         obs_source: &mut crate::SourceId,
         sources: &mut crate::redact::SourceLabels<'_, '_>,
         lookup: &culprit_model::StampLookup<'_>,
-    ) -> crate::redact::FactShareDisposition {
+    ) -> FactShareDisposition {
         match self {
             Self::Mssql(fact) => fact.redact_for_sharing(grammar, obs_source, sources, lookup),
             Self::Postgres(fact) => fact.redact_for_sharing(obs_source, lookup),
             Self::Mysql(fact) => fact.redact_for_sharing(lookup),
             Self::Yugabyte(fact) => {
                 fact.redact_presentation(&|message| crate::redact::redact_scoped_message(message, lookup), lookup);
-                crate::redact::FactShareDisposition::Keep
+                FactShareDisposition::Keep
             }
-            Self::Clickhouse(_) => crate::redact::FactShareDisposition::Keep,
+            Self::Clickhouse(_) => FactShareDisposition::Keep,
             Self::Sqlite(fact) => crate::redact::redact_counter_reference(&mut fact.file_health_mut().before, lookup),
         }
     }

@@ -4,10 +4,10 @@ pub(crate) mod jobs;
 #[cfg(test)]
 mod retention;
 
-use super::FactShareDisposition;
 use crate::SourceId;
 use crate::facts::PostgresFact;
 use crate::telemetry::TIMESCALE_JOBS_SOURCE;
+use culprit_protocol::redact::FactShareDisposition;
 
 pub(crate) fn withdraw_for_sharing(fact: &mut PostgresFact) -> FactShareDisposition {
     match fact {

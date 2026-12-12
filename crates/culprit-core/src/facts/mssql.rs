@@ -209,14 +209,14 @@ pub(crate) trait MssqlHostFact {
     fn maintenance_progress(&self) -> Option<&MaintenanceProgressSnapshot>;
     fn maintenance_progress_mut(&mut self) -> Option<&mut MaintenanceProgressSnapshot>;
     fn singleton_envelope(&self) -> Option<(&str, crate::MeasurementScope)>;
-    fn withdraw_for_sharing(&mut self) -> crate::redact::FactShareDisposition;
+    fn withdraw_for_sharing(&mut self) -> culprit_protocol::redact::FactShareDisposition;
     fn redact_for_sharing(
         &mut self,
         grammar: &crate::dialect::GrammarProfile,
         obs_source: &mut crate::SourceId,
         sources: &mut crate::redact::SourceLabels<'_, '_>,
         lookup: &culprit_model::StampLookup<'_>,
-    ) -> crate::redact::FactShareDisposition;
+    ) -> culprit_protocol::redact::FactShareDisposition;
     fn is_withheld_replication_fact(&self) -> bool;
     fn redact_replication_for_sharing(&mut self, lookup: &culprit_model::StampLookup<'_>) -> crate::Result<()>;
     fn fits_current_request_work_source(&self, source: &CollectionDescription) -> bool;
@@ -557,7 +557,7 @@ impl MssqlHostFact for MssqlFact {
         }
     }
 
-    fn withdraw_for_sharing(&mut self) -> crate::redact::FactShareDisposition {
+    fn withdraw_for_sharing(&mut self) -> culprit_protocol::redact::FactShareDisposition {
         crate::redact::mssql::snapshot::withdraw_for_sharing(self)
     }
 
@@ -567,7 +567,7 @@ impl MssqlHostFact for MssqlFact {
         obs_source: &mut crate::SourceId,
         sources: &mut crate::redact::SourceLabels<'_, '_>,
         lookup: &culprit_model::StampLookup<'_>,
-    ) -> crate::redact::FactShareDisposition {
+    ) -> culprit_protocol::redact::FactShareDisposition {
         crate::redact::mssql::snapshot::redact_for_sharing(self, grammar, obs_source, sources, lookup)
     }
 

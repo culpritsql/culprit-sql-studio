@@ -106,7 +106,7 @@ pub(super) trait PostgresRecords {
         &mut self,
         obs_source: &mut crate::SourceId,
         lookup: &culprit_model::StampLookup<'_>,
-    ) -> crate::redact::FactShareDisposition;
+    ) -> culprit_protocol::redact::FactShareDisposition;
     fn redact_maintenance_statement(&mut self, redact_fn: &dyn Fn(&mut NativeIdentity));
     fn maintenance_statement(&self) -> Option<&NativeIdentity>;
     fn visit_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str));
@@ -126,7 +126,7 @@ pub(super) trait PostgresRecords {
     fn singleton_envelope(&self) -> Option<(&str, MeasurementScope)>;
     fn snapshot_collection(&self, snapshot: &StateSnapshotDescription) -> TelemetryCollection;
     fn snapshot_scope_covers_request(&self, snapshot: &StateSnapshotDescription) -> bool;
-    fn withdraw_for_sharing(&mut self) -> crate::redact::FactShareDisposition;
+    fn withdraw_for_sharing(&mut self) -> culprit_protocol::redact::FactShareDisposition;
 }
 
 impl PostgresRecords for PostgresFact {
@@ -453,7 +453,7 @@ impl PostgresRecords for PostgresFact {
         &mut self,
         obs_source: &mut crate::SourceId,
         lookup: &culprit_model::StampLookup<'_>,
-    ) -> crate::redact::FactShareDisposition {
+    ) -> culprit_protocol::redact::FactShareDisposition {
         crate::redact::postgres::redact_for_sharing(self, obs_source, lookup)
     }
 
@@ -583,7 +583,7 @@ impl PostgresRecords for PostgresFact {
         }
     }
 
-    fn withdraw_for_sharing(&mut self) -> crate::redact::FactShareDisposition {
+    fn withdraw_for_sharing(&mut self) -> culprit_protocol::redact::FactShareDisposition {
         crate::redact::postgres::withdraw_for_sharing(self)
     }
 }

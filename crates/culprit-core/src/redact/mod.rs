@@ -21,7 +21,6 @@ mod catalog;
 mod connection_outcomes;
 mod labels;
 pub(crate) mod mssql;
-pub(crate) mod mysql;
 mod page_server_reads;
 mod plan;
 pub(crate) mod postgres;
@@ -33,6 +32,7 @@ mod sources;
 mod statement_work;
 pub(crate) mod visit;
 mod wait_counters;
+mod withdrawal;
 
 use culprit_model::sql::{redact_expression_for_grammar, redact_sql_for_grammar};
 pub use plan::redact_plan_in;
@@ -41,10 +41,7 @@ pub(crate) use sources::SourceLabels;
 pub use visit::visit_snapshot_sensitive;
 pub use wait_counters::redact_wait_stat;
 
-pub(crate) enum FactShareDisposition {
-    Keep,
-    DropAndRecordUnavailable { order: u8, source: &'static str, message: crate::i18n::Message },
-}
+use culprit_protocol::redact::FactShareDisposition;
 
 #[cfg(test)]
 pub(crate) fn stamp_snapshot_for_test(snapshot: &mut Snapshot) {

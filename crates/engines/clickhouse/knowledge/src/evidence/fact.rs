@@ -107,6 +107,21 @@ impl ClickhouseFact {
         }
     }
 
+    pub fn withdraw_for_sharing(
+        &mut self,
+        lookup: &culprit_model::StampLookup<'_>,
+    ) -> culprit_protocol::redact::FactShareDisposition {
+        use culprit_protocol::redact::FactShareDisposition;
+        match self.redact_snapshot_observation(lookup) {
+            Ok(()) => FactShareDisposition::Keep,
+            Err(_) => FactShareDisposition::DropAndRecordUnavailable {
+                order: 0,
+                source: super::SCAN_OBSERVATION_SOURCE,
+                message: culprit_model::message!("collection.invalid_source"),
+            },
+        }
+    }
+
     pub fn redact_snapshot_observation(&mut self, lookup: &culprit_model::StampLookup<'_>) -> Result<()> {
         match self {
             Self::Observation(point) => point.redact_for_sharing(lookup)?,
