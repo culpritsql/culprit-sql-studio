@@ -142,3 +142,28 @@ impl ServerCertVerifier for IgnoreHostname {
         self.0.supported_verify_schemes()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bad_root_certificate_does_not_repeat_its_text() {
+        let dir = std::env::temp_dir().join(format!("culprit-ca-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("ca.pem");
+        let canary = "CANARY_CA_LINE_9f3a";
+        std::fs::write(&path, format!("-----BEGIN {canary}\n")).unwrap();
+        let detail = match roots(Some(path.to_str().unwrap())).unwrap_err() {
+            TlsFailure::InvalidCa { detail, .. } | TlsFailure::UnreadableCa { detail, .. } => detail,
+            TlsFailure::Setup(detail) => detail,
+        };
+        // `pem::Error` prints the rejected line as `Vec<u8>` debug, so the
+        // letters never appear; the decimal bytes are the same text.
+        let decimal = canary.bytes().map(|byte| byte.to_string()).collect::<Vec<_>>().join(", ");
+        assert!(!detail.contains(canary), "{detail}");
+        assert!(!detail.contains(&decimal), "{detail}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
