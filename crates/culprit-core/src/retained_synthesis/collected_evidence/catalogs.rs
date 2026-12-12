@@ -3,13 +3,13 @@ use super::{DeliveryProblem, OriginalProjection, Result, RetainedAccess, Roster,
 use crate::SnapshotDraft as Snapshot;
 use crate::evidence::NativeProjection;
 use crate::{ColumnInfo, ConstraintIssue, ForeignKey, IndexStat, Setting, StatisticsInfo, TableStat, telemetry::*};
+mod bindings;
 mod mssql;
-mod non_mssql;
 mod projection;
 use mssql::relational;
 pub(crate) use mssql::relational::Relations as SqlServerRelations;
 pub use projection::CatalogProjection;
-pub(crate) use projection::{PgFamilyCatalog, SettingsOnly, project_sqlite_catalog};
+pub(crate) use projection::{SettingsOnly, project_sqlite_catalog};
 pub mod selection;
 pub mod settings;
 

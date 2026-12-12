@@ -88,7 +88,7 @@ impl NativeEngineSpec for Yugabyte {
     }
 
     fn retained_catalog(&self) -> Box<dyn catalogs::CatalogProjection> {
-        Box::new(catalogs::PgFamilyCatalog::yugabyte())
+        Box::new(culprit_yugabyte_knowledge::catalog_scan::archive::Archive::default())
     }
 
     fn recognizes_public_setting(&self, scope: &str, name: &str) -> bool {

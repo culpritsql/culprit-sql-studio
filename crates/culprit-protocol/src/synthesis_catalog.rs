@@ -109,10 +109,19 @@ impl ProjectedCatalog {
         rows: impl IntoIterator<Item = Option<T>>,
         mut project: impl FnMut(T) -> Option<ProjectedCatalogRow>,
     ) -> Self {
+        Self::from_records(rows, |row| project(row).map(|value| [value]))
+    }
+
+    /// A valid source record may support more than one object, or no issue at all.
+    /// Only a refused record makes the dataset incomplete.
+    pub fn from_records<T, R: IntoIterator<Item = ProjectedCatalogRow>>(
+        rows: impl IntoIterator<Item = Option<T>>,
+        mut project: impl FnMut(T) -> Option<R>,
+    ) -> Self {
         let mut output = Self { rows: Vec::new(), complete: true };
         for (position, row) in rows.into_iter().enumerate() {
-            if let Some(value) = row.and_then(&mut project) {
-                output.rows.push((vec![position], value));
+            if let Some(values) = row.and_then(&mut project) {
+                output.rows.extend(values.into_iter().map(|value| (vec![position], value)));
             } else {
                 output.complete = false;
             }

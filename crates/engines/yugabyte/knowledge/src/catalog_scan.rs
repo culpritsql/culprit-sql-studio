@@ -1,4 +1,6 @@
 //! Scan catalog acquisition and native DocDB storage interpretation.
+pub mod archive;
+
 use std::collections::BTreeMap;
 
 use culprit_model::{

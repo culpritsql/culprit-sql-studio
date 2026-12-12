@@ -1,6 +1,6 @@
 use super::{
     CatalogContext, ObjectDefinitionFact, ObjectDefinitionRecord, OriginalProjection, Result, SnapshotDataset,
-    SourceState, StateSnapshotDescription, TelemetryRecord, complete, non_mssql, relational, settings,
+    SourceState, StateSnapshotDescription, TelemetryRecord, complete, relational, settings,
 };
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::collected_evidence::invalid;
@@ -52,63 +52,6 @@ impl CatalogProjection for relational::Relations {
 
     fn finish(self: Box<Self>, catalog: &mut CatalogContext) {
         catalog.finish_relational_projection(*self);
-    }
-}
-
-impl CatalogProjection for culprit_mysql_knowledge::catalog::TableEngines {
-    fn project(
-        &mut self,
-        catalog: &mut CatalogContext,
-        native: &StateSnapshotDescription,
-        input: u16,
-        original: &dyn OriginalProjection<NativeProjection>,
-    ) -> Result<()> {
-        catalog.project_mysql_dataset(self, native.dataset, input, original)
-    }
-}
-
-/// PostgreSQL and YugabyteDB share column-number joins and constraint coverage,
-/// and use different native index and table contracts.
-type PgDatasetProjector = fn(
-    &mut CatalogContext,
-    &mut non_mssql::PgRelations,
-    SnapshotDataset,
-    u16,
-    &dyn OriginalProjection<NativeProjection>,
-) -> Result<()>;
-
-pub(crate) struct PgFamilyCatalog {
-    relations: non_mssql::PgRelations,
-    project: PgDatasetProjector,
-}
-
-impl PgFamilyCatalog {
-    pub(crate) fn postgres() -> Self {
-        Self { relations: Default::default(), project: CatalogContext::project_postgres_dataset }
-    }
-
-    pub(crate) fn yugabyte() -> Self {
-        Self { relations: Default::default(), project: CatalogContext::project_yugabyte_dataset }
-    }
-}
-
-impl CatalogProjection for PgFamilyCatalog {
-    fn project(
-        &mut self,
-        catalog: &mut CatalogContext,
-        native: &StateSnapshotDescription,
-        input: u16,
-        original: &dyn OriginalProjection<NativeProjection>,
-    ) -> Result<()> {
-        (self.project)(catalog, &mut self.relations, native.dataset, input, original)
-    }
-
-    fn finish(self: Box<Self>, catalog: &mut CatalogContext) {
-        if catalog.projected_datasets.contains(&SnapshotDataset::ForeignKeys)
-            && catalog.projected_datasets.contains(&SnapshotDataset::CheckConstraints)
-        {
-            catalog.set_canonical_source(crate::source_id::CONSTRAINTS, catalog.constraints.is_empty(), false);
-        }
     }
 }
 
