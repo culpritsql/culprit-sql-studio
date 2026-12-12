@@ -718,9 +718,22 @@ async fn command_admits_failures_compilation_and_maintenance_before_presentation
                     &culprit_portable_roster::builtin_roster(),
                 )
                 .unwrap();
+                use culprit_model::disclosure::SqlDisclosure;
+                use culprit_workspace::presentation::waits::wire;
+
+                let owner = full.roster().require(&original_engine).unwrap();
+                let public = wire::compilation_value(&report.report, SqlDisclosure::redacted(owner)).unwrap();
+                let projected = wire::collected_section(&report.context, public);
+                assert_eq!(projected["context"]["range_id"], report.context.range_id);
+                for private in ["source", "capture", "capture_manifest_sha256", "recovery_manifest_sha256", "records"] {
+                    assert!(projected["context"].get(private).is_none());
+                }
+                let entry = &projected["report"]["entries"][0];
+                assert_eq!(entry["observation_key"], culprit_model::REDACTED_PLACEHOLDER);
+                assert_eq!(entry["identity"]["qualifiers"]["query_hash"], culprit_model::REDACTED_PLACEHOLDER);
                 saved
                     .for_source(full.roster(), original.source())
-                    .emit(&report, || native::collected_compilation(&report))
+                    .emit(&projected, || native::collected_compilation(&report))
                     .unwrap();
             }
             assert_eq!(output, expected);
