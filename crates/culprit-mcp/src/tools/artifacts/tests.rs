@@ -207,7 +207,7 @@ async fn chunk_admission_counts_actual_tool_envelope_and_second_json_escaping_an
         &request,
         WarehouseArtifactText::Chunk {
             sha256: sha,
-            redaction_version: 1,
+            redaction_version: culprit_model::plan::REDACTION_VERSION,
             from_character: 0,
             until_character: 2048,
             total_characters: 2048,

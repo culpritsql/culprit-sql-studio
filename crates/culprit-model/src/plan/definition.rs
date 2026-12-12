@@ -3,8 +3,22 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-pub const REDACTION_VERSION: u32 = 1;
 use crate::Digest;
+
+pub const REDACTION_VERSION: u32 = 2;
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[error("unsupported_redaction_version")]
+struct UnsupportedRedactionVersion;
+
+fn current_version(version: u32) -> Result<u32, UnsupportedRedactionVersion> {
+    (version == REDACTION_VERSION).then_some(version).ok_or(UnsupportedRedactionVersion)
+}
+
+fn deserialize_version<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
+    let version = u32::deserialize(deserializer)?;
+    current_version(version).map_err(serde::de::Error::custom)
+}
 
 pub fn digest(bytes: &[u8]) -> String {
     Digest::sha256(bytes).into_string()
@@ -24,7 +38,7 @@ pub enum PayloadUnavailable {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "state", rename_all = "kebab-case")]
+#[serde(tag = "state", rename_all = "kebab-case", deny_unknown_fields)]
 #[derive(crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub enum DefinitionPayload {
@@ -32,6 +46,7 @@ pub enum DefinitionPayload {
         #[engine_owners(ignore = "opaque retained text from the enclosing record's admitted source")]
         text: String,
         sha256: Digest,
+        #[serde(deserialize_with = "deserialize_version")]
         redaction_version: u32,
         /// Typed ingress fact derived from the original statement before option cut clauses run.
         /// `Some(bool)` on grammars that declare a statement recompile directive; `None` otherwise or for non-statements.
@@ -71,6 +86,10 @@ impl DefinitionPayload {
     /// Re-redact an existing SQL payload idempotently while preserving an already-derived ingress fact.
     pub fn redact_for_grammar(&mut self, grammar: &crate::GrammarProfile) {
         if let Self::Available { text, sha256, redaction_version, recompile_on_execution } = self {
+            if current_version(*redaction_version).is_err() {
+                *self = Self::Unavailable { reason: PayloadUnavailable::RedactionFailed };
+                return;
+            }
             // The fact is derived once, from the raw statement at ingress. Re-redaction never
             // reads `text`: an unknown fact stays unknown, and a grammar with no directive clears it.
             if grammar.compilation_recheck_directive.is_none() {
@@ -78,7 +97,6 @@ impl DefinitionPayload {
             }
             *text = crate::sql::redact_sql_with_grammar(text, grammar);
             *sha256 = Digest::sha256(text.as_bytes());
-            *redaction_version = REDACTION_VERSION;
         }
     }
 
@@ -112,7 +130,7 @@ impl DefinitionPayload {
     pub fn is_valid(&self) -> bool {
         match self {
             Self::Available { text, sha256, redaction_version, .. } => {
-                *redaction_version == REDACTION_VERSION && *sha256 == Digest::sha256(text.as_bytes())
+                current_version(*redaction_version).is_ok() && *sha256 == Digest::sha256(text.as_bytes())
             }
             Self::Unavailable { .. } => true,
         }
@@ -135,6 +153,7 @@ mod tests {
         assert_eq!(wire["redaction_version"], 2);
         assert_eq!(serde_json::from_value::<DefinitionPayload>(wire.clone()).unwrap(), payload);
         for version in [0, 1, 3, u32::MAX] {
+            assert_eq!(super::current_version(version), Err(super::UnsupportedRedactionVersion));
             wire["redaction_version"] = json!(version);
             let error = serde_json::from_value::<DefinitionPayload>(wire.clone()).unwrap_err();
             assert!(!error.to_string().contains("SELECT"));

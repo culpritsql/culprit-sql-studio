@@ -255,7 +255,7 @@ mod tests {
         let available_plan = DefinitionPayload::Available {
             text: "<ShowPlanXML/>".into(),
             sha256: culprit_model::Digest::parse(&"b".repeat(64)).unwrap(),
-            redaction_version: 1,
+            redaction_version: culprit_model::plan::REDACTION_VERSION,
             recompile_on_execution: None,
         };
         let not_collected = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };

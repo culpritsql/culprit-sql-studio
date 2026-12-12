@@ -614,6 +614,7 @@ fn redact_snapshot_with<E>(
             );
         }
     }
+    s.server.database = lookup.mask(SensitiveKind::DatabaseName, &s.server.database);
     s.redaction_stamps = Some(RedactionStamps::shared());
     Ok(s)
 }

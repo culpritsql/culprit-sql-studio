@@ -62,7 +62,7 @@ fn original_plan_text_read_accounting_and_redacted_evidence_are_identical_across
         };
         assert_eq!(text, expected);
         assert_eq!(sha256, expected_sha256);
-        assert_eq!(redaction_version, 1);
+        assert_eq!(redaction_version, culprit_model::plan::REDACTION_VERSION);
         assert!(!text.contains("statement-sample🦀"));
         assert!(!text.contains("compiled-sample🦀"));
     }

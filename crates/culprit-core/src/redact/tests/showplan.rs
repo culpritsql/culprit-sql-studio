@@ -128,7 +128,7 @@ fn plan_in_matches_native_showplan_redactor_and_digests_across_document_sizes() 
         };
         assert_eq!(text, expected);
         assert_eq!(sha256, expected_sha256);
-        assert_eq!(redaction_version, 1);
+        assert_eq!(redaction_version, culprit_model::plan::REDACTION_VERSION);
         assert!(!text.contains("statement-sample🦀"));
         assert!(!text.contains("compiled-sample🦀"));
     }
