@@ -162,6 +162,63 @@ fn the_browser_demos_finding_pages_are_the_pages_of_the_demo_reports() {
     }
 }
 
+#[test]
+fn export_notes_apply_the_same_disclosure_as_the_share_title_before_rendering() {
+    use crate::fixture_admission::{admit_report, fixture_diff_file, fixture_plan_file};
+    use culprit_core::export::ExportFormat;
+
+    const TITLE: &str = "Author heading 'QqNoteHeading197aXz'";
+    const DETAIL: &str = "Author detail \"QqNoteDetail47mZ\"";
+    const FIX: &str = "Author fix [QqNoteFix27mJ]";
+    const CAPTION: &str = "Plan caption 'QqCaption635nMd'";
+    const WHEN: &str = "2026-11-22 12:30 UTC";
+    let [a, b] = captured::samples().into_iter().next().unwrap().plans;
+    let report = report("mssql-demo.report.json");
+    let admitted = admit_report(&report);
+    let workload = report.snapshot.workload.as_ref().unwrap();
+    let finding = report
+        .findings
+        .iter()
+        .find(|f| {
+            f.queries
+                .first()
+                .and_then(|reference| workload.query(&reference.id))
+                .is_some_and(|query| query.plan.is_some())
+        })
+        .expect("demo finding linked to a plan");
+
+    for redact in [true, false] {
+        let options = ExportOptions {
+            redact,
+            notes: vec![ExportNote {
+                title: TITLE.into(),
+                detail: Some(DETAIL.into()),
+                fix: Some(FIX.into()),
+                node: Some(b.root.id),
+            }],
+        };
+        let check_notes = |document: &str| {
+            for label in ["Author heading", "Author detail", "Author fix"] {
+                assert!(document.contains(label), "missing {label}");
+            }
+            for private in ["QqNoteHeading197aXz", "QqNoteDetail47mZ", "QqNoteFix27mJ"] {
+                assert_eq!(document.contains(private), !redact, "disclosure of {private}");
+            }
+        };
+        for format in [ExportFormat::Markdown, ExportFormat::Html] {
+            let plan = fixture_plan_file(&b, CAPTION, format, &options, WHEN).unwrap();
+            let diff = fixture_diff_file((&a, "Before"), (&b, CAPTION), format, &options, WHEN).unwrap();
+            for document in [plan.contents, diff.contents] {
+                assert!(document.contains("Plan caption"));
+                assert_eq!(document.contains("QqCaption635nMd"), !redact);
+                check_notes(&document);
+            }
+        }
+        check_notes(&export::finding_markdown_in(&admitted, finding, &options).unwrap());
+        check_notes(&export::finding_html_in(&admitted, finding, &options).unwrap());
+    }
+}
+
 /// Every plan page of the captured samples, and the first sample as Markdown and HTML with its values and notes.
 #[test]
 fn plan_pages_say_what_they_said() {
