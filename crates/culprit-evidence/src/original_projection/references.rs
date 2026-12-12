@@ -1,8 +1,8 @@
 //! Receipt validation binds an exact historical position to its authenticated capture.
-use super::invalid;
+use super::{ExportProjection, OriginalProjection, OriginalProjectionRecord, invalid};
 use crate::analytical::evidence::{EvidenceCapture, EvidenceDomain, VerifiedEvidenceRecord};
-use culprit_model::{Result, locate_error, time::ObservationBounds, valid_digest};
-use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
+use culprit_model::{Result, error_detail::DeliveryProblem, locate_error, time::ObservationBounds, valid_digest};
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, ExportedRecord, RetainedRecord, TelemetryStream};
 
 pub fn validate_capture<D: EvidenceDomain>(capture: &EvidenceCapture<D>) -> Result<()> {
     if !valid_digest(capture.range_id())
@@ -63,4 +63,35 @@ pub fn selected_record<'a, D: EvidenceDomain>(
         }
     }
     Ok(None)
+}
+
+type SelectedRows<'a, Row> = Vec<&'a OriginalProjectionRecord<'a, ExportedRecord<Row>>>;
+
+/// Order one selected stream by the original zero-based ordinal. A gap can withhold positions,
+/// but cannot renumber them, supply another capture's row, or turn a missing stream into an empty one.
+pub fn ordered_stream<Row: RetainedRecord>(
+    original: &dyn OriginalProjection<ExportProjection<Row>>,
+    stream: TelemetryStream,
+) -> Result<SelectedRows<'_, Row>> {
+    if !original.selected_streams().any(|selected| selected == stream) {
+        return Err(DeliveryProblem::UnsupportedSchema.error());
+    }
+    let count = original.captured_rows(stream).ok_or_else(|| locate_error!(invalid()))?;
+    let mut selected = original.records().iter().filter(|row| row.row().record.stream() == stream).collect::<Vec<_>>();
+    selected.sort_unstable_by_key(|row| row.row_ordinal());
+    if (original.is_read_complete() && selected.len() != count as usize)
+        || selected.windows(2).any(|pair| pair[0].row_ordinal() == pair[1].row_ordinal())
+    {
+        return Err(locate_error!(invalid()));
+    }
+    for row in &selected {
+        let export = row.row();
+        if row.row_ordinal() >= count
+            || export.capture != *original.capture()
+            || export.payload_sha256()? != row.native_payload_sha256()
+        {
+            return Err(locate_error!(invalid()));
+        }
+    }
+    Ok(selected)
 }

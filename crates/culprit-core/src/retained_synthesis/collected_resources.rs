@@ -223,17 +223,7 @@ fn admit_selected(capture: &EvidenceCapture, roster: &crate::Roster) -> Result<(
     admit_captures_in(std::iter::once(capture), roster)
 }
 
-/// Admit the selected captures as one operation after selection, before presentation.
-pub fn admit_captures_in<'a>(
-    captures: impl IntoIterator<Item = &'a EvidenceCapture>,
-    roster: &crate::Roster,
-) -> Result<()> {
-    let mut owners = culprit_evidence::original_projection::OriginalOwners::default();
-    for capture in captures {
-        owners.include(capture.source(), capture.records().iter().map(|row| row.row()))?;
-    }
-    owners.admit(roster)
-}
+pub use culprit_evidence::original_projection::admit_captures_in;
 
 /// Project the selected operational original with the same registered meaning used by retained analysis.
 pub fn explain_operational_in(

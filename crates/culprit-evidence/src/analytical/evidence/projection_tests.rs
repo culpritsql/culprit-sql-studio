@@ -9,7 +9,7 @@ use crate::analytical::{
 use crate::original_projection::{
     OriginalProjection,
     context::{from_capture, verified_in},
-    references::{from_record, selected_record},
+    references::{from_record, ordered_stream, selected_record},
 };
 use culprit_model::{Roster, plan::digest};
 use culprit_protocol::TelemetryStream;
@@ -103,4 +103,51 @@ fn a_replaced_scope_manifest_or_row_cannot_answer_a_retained_reference() {
     assert!(verified_in(&capture, &roster).is_err());
     capture.records[0].native_payload_sha256 = digest(b"another row");
     assert!(selected_record(&capture, &reference).is_err());
+}
+
+#[test]
+fn stream_projection_keeps_original_ordinals_and_requires_an_explicit_read_gap() {
+    let mut capture = captured_point();
+    let stream = TelemetryStream::ResourceSamples;
+    let original = capture.verified_original().unwrap();
+    assert!(ordered_stream(&original, TelemetryStream::OperationalSamples).is_err());
+    assert_eq!(ordered_stream(&original, stream).unwrap()[0].row_ordinal(), 0);
+
+    capture.captured_rows[0].1 = 3;
+    capture.records[0].row_ordinal = 3;
+    let original = capture.verified_original().unwrap();
+    assert!(ordered_stream(&original, stream).is_err());
+    capture.gaps.push(EvidenceGap {
+        stream: Some(stream),
+        batch_id: None,
+        row_ordinal: None,
+        reason: EvidenceGapReason::MissingRows,
+    });
+    let mut first = capture.records[0].clone();
+    first.row_ordinal = 1;
+    capture.records.push(first);
+    let original = capture.verified_original().unwrap();
+    let selected = ordered_stream(&original, stream).unwrap();
+    assert_eq!(selected.iter().map(|row| row.row_ordinal()).collect::<Vec<_>>(), [0, 2]);
+    capture.records[1].row_ordinal = 3;
+    assert!(ordered_stream(&capture.verified_original().unwrap(), stream).is_err());
+    capture.records[1].row_ordinal = 4;
+    assert!(ordered_stream(&capture.verified_original().unwrap(), stream).is_err());
+}
+
+#[test]
+fn replay_rejects_replaced_receipts_before_materializing_rows() {
+    let mut capture = captured_point();
+    let stream = TelemetryStream::ResourceSamples;
+    let receipt = capture.records[0].clone();
+    capture.records[0].native_payload_sha256 = digest(b"unrelated payload");
+    let original = capture.verified_original().unwrap();
+    assert!(ordered_stream(&original, stream).is_err());
+    assert!(original.reference(0).is_err());
+    capture.records[0] = receipt.clone();
+    capture.records[0].batch_id = digest(b"unrelated batch");
+    assert!(capture.verified_original().is_err());
+    capture.records[0] = receipt;
+    capture.records[0].row.capture.observation_id = "another-observation".into();
+    assert!(capture.verified_original().is_err());
 }

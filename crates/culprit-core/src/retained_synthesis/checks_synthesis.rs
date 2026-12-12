@@ -135,11 +135,7 @@ impl ChecksSynthesizer {
         if matches!(primary.source().observation, SourceObservation::Diagnostics(_)) {
             incidents::validate_contributing_originals(primary, originals)?;
         }
-        let mut owners = culprit_evidence::original_projection::OriginalOwners::default();
-        for original in originals {
-            owners.include(original.source(), original.records().iter().map(|row| row.row()))?;
-        }
-        owners.admit(roster)?;
+        culprit_evidence::original_projection::admit_originals_in(originals, roster)?;
         let engine = RetainedAccess::resolve(roster, primary.source().target.engine())?;
         let builder = self.report_builder.as_deref().unwrap_or(self.pipeline.as_ref());
         let standalone_catalog = if catalog_findings::supports(primary) {
