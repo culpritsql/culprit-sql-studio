@@ -97,7 +97,10 @@ const PRESERVES_INDEX_NAME_CASE: bool = false;
 const REQUIRES_SHARDING_FOR_INDEX_CATALOG: bool = false;
 
 pub(crate) static CONNECTION: ConnectionProfile = ConnectionProfile {
-    display: culprit_model::profile::ConnectionDisplay::STANDARD,
+    display: culprit_model::profile::ConnectionDisplay {
+        compatibility_label: Some("PostgreSQL"),
+        ..culprit_model::profile::ConnectionDisplay::STANDARD
+    },
     selection_aliases: &[],
     connection_options: &[
         (TIMESCALE_FRESHNESS_OPTION, TIMESCALE_FRESHNESS_OPTION),

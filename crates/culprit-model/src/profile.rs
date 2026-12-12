@@ -43,6 +43,10 @@ pub struct ConnectionAuthentication {
 }
 
 pub struct ConnectionDisplay {
+    /// Exact native edition labels safe to share without publishing arbitrary server comments.
+    pub public_editions: &'static [&'static str],
+    /// Native name preceding a parenthesized compatibility version in a product label.
+    pub compatibility_label: Option<&'static str>,
     /// Label shared by checks that apply to every supported product of this engine.
     pub check_family: Option<&'static str>,
     /// Recognize a separately branded product in an already recorded server description.
@@ -52,7 +56,13 @@ pub struct ConnectionDisplay {
 }
 
 impl ConnectionDisplay {
-    pub const STANDARD: Self = Self { check_family: None, saved_product: None, external_history_hint: None };
+    pub const STANDARD: Self = Self {
+        public_editions: &[],
+        compatibility_label: None,
+        check_family: None,
+        saved_product: None,
+        external_history_hint: None,
+    };
 }
 
 pub struct ConnectionProfile {

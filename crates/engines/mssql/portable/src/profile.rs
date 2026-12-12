@@ -43,7 +43,24 @@ pub const PRIMARY_PRODUCT: ProductDescriptor = ProductDescriptor {
 static PRODUCTS: &[ProductDescriptor] = &[PRIMARY_PRODUCT];
 
 static CONNECTION: ConnectionProfile = ConnectionProfile {
-    display: culprit_model::profile::ConnectionDisplay::STANDARD,
+    display: culprit_model::profile::ConnectionDisplay {
+        public_editions: &[
+            "Developer",
+            "Developer Edition",
+            "Developer Edition (64-bit)",
+            "Enterprise",
+            "Enterprise Edition",
+            "Enterprise Edition (64-bit)",
+            "Enterprise Edition: Core-based Licensing (64-bit)",
+            "Standard",
+            "Standard Edition",
+            "Standard Edition (64-bit)",
+            "Express Edition (64-bit)",
+            "Web Edition (64-bit)",
+            "SQL Azure",
+        ],
+        ..culprit_model::profile::ConnectionDisplay::STANDARD
+    },
     selection_aliases: &[],
     connection_options: &[
         (crate::redirect::APPLICATION_INTENT_OPTION, crate::redirect::APPLICATION_INTENT_OPTION),

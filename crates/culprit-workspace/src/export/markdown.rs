@@ -139,7 +139,7 @@ fn finding_section(
     let finding = &*export.finding(finding)?;
     let _ = writeln!(out, "{level} {}\n", text(&finding.title));
     let impact = if finding.impact.label.is_empty() { String::new() } else { format!("**{}**", finding.impact.label) };
-    let _ = writeln!(out, "{}\n", finding_line(report, finding, impact));
+    let _ = writeln!(out, "{}\n", finding_line(export, finding, impact));
     let _ = writeln!(out, "{}\n", text(&finding.summary));
     if !finding.metrics.is_empty() {
         for m in &finding.metrics {
@@ -209,7 +209,7 @@ fn finding_section(
             let _ = writeln!(out, "{}. {step}", i + 1);
         }
         // Only where a re-scan can show it gone: not for statements that stopped, nor on running totals.
-        if culprit_core::analysis::gone_after_rescan(export.shared.as_ref().unwrap_or(report), finding) {
+        if culprit_core::analysis::gone_after_rescan(export.published_report(), finding) {
             let command = format!("`culprit verify <connection> {public_id}`");
             let _ = writeln!(
                 out,
@@ -250,7 +250,7 @@ fn report_document(export: ReportExport<'_>) -> culprit_core::Result<String> {
     let n = report.findings.len();
     let _ = writeln!(out, "## {}\n", t!("engine.export.md.report_title", n = n, count = n.to_string()));
     let _ =
-        writeln!(out, "{}\n", t!("engine.export.md.report_scanned", server = server_line(report), when = &s.taken_at));
+        writeln!(out, "{}\n", t!("engine.export.md.report_scanned", server = server_line(&export), when = &s.taken_at));
     redaction_note(&mut out, options);
     if report.findings.is_empty() {
         let _ = writeln!(out, "{}\n", t!("engine.export.nothing_stands_out"));

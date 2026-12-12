@@ -41,7 +41,97 @@ pub fn version_at_least(version: &str, wanted: [u32; 3]) -> bool {
     have >= wanted
 }
 
+/// A bounded numeric version token at the start of a native banner.
+pub fn typed_numeric_version(raw: &str) -> Option<&str> {
+    let token = raw.split_whitespace().next()?;
+    if token.len() > 32 {
+        return None;
+    }
+    let mut parts = 0usize;
+    let mut first_len = 0usize;
+    for part in token.split('.') {
+        parts += 1;
+        if parts > 4 || part.is_empty() || part.len() > 6 || !part.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        if parts == 1 {
+            first_len = part.len();
+        }
+    }
+    if parts == 1 && first_len > 4 {
+        return None;
+    }
+    Some(token)
+}
+
+fn is_pure_numeric_version(raw: &str) -> bool {
+    typed_numeric_version(raw) == Some(raw)
+}
+
+fn is_numbered_build(raw: &str) -> bool {
+    let Some((base, build)) = raw.split_once("-b") else { return false };
+    is_pure_numeric_version(base) && (1..=6).contains(&build.len()) && build.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn is_compatibility_version(raw: &str, profile: &crate::Profile) -> bool {
+    let Some(label) = profile.connection.display.compatibility_label else { return false };
+    let Some((release, compatible)) = raw.strip_suffix(')').and_then(|s| s.split_once(" (")) else {
+        return false;
+    };
+    let Some(version) = compatible.strip_prefix(label).and_then(|s| s.strip_prefix(' ')) else {
+        return false;
+    };
+    (is_pure_numeric_version(release) || is_numbered_build(release)) && is_pure_numeric_version(version)
+}
+
+/// Keep the version used by release-gated advice when the vendor appends a private build or package name.
+fn public_release(raw: &str) -> &str {
+    if is_numbered_build(raw) {
+        return raw;
+    }
+    let release = raw.split_once('-').map_or(raw, |(release, _)| release);
+    typed_numeric_version(release).unwrap_or(crate::REDACTED_PLACEHOLDER)
+}
+
+/// Publish an engine-declared product label with an optional, fully validated version.
+pub fn sanitize_product_label(product: &str, profile: &crate::Profile) -> String {
+    let trimmed = product.trim();
+    let products = profile.products();
+    let ordered = products
+        .iter()
+        .filter(|descriptor| descriptor.prefix.is_some())
+        .chain(products.iter().filter(|descriptor| descriptor.prefix.is_none()));
+    let mut matched_variant: Option<&'static str> = None;
+    for descriptor in ordered {
+        for candidate in descriptor.prefix.into_iter().chain(std::iter::once(descriptor.label)) {
+            if trimmed == candidate {
+                return descriptor.label.to_owned();
+            }
+            if let Some(rest) = trimmed.strip_prefix(candidate).and_then(|rest| rest.strip_prefix(' ')) {
+                if is_pure_numeric_version(rest) || is_compatibility_version(rest, profile) {
+                    return format!("{} {rest}", descriptor.label);
+                }
+                if descriptor.prefix.is_some() && matched_variant.is_none() {
+                    matched_variant = Some(descriptor.label);
+                }
+            }
+        }
+    }
+    matched_variant.unwrap_or_else(|| profile.label()).to_owned()
+}
+
 impl ServerInfo {
+    /// Publish only owner-declared labels and numeric versions. A native edition may be an arbitrary server comment.
+    pub fn redact_banner(&mut self, profile: &crate::Profile) {
+        self.set_platform_with_profile(self.platform, profile);
+        if self.cloud.as_ref() != Some(&self.product) {
+            self.product = sanitize_product_label(&self.product, profile);
+        }
+        self.version = public_release(&self.version).to_owned();
+        self.edition =
+            self.edition.take().filter(|label| profile.connection.display.public_editions.contains(&label.as_str()));
+    }
+
     pub fn has(&self, capability: Capability) -> bool {
         self.capabilities.contains(&capability)
     }

@@ -21,6 +21,7 @@ use culprit_model::catalog::{TableDdl, TableDdlItem};
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::finding::{ForeignKeyIndex, IndexNote, PlanIndexUse, RunsSaid, Summary};
 use culprit_model::plan::DefinitionPayload;
+use culprit_model::server::typed_numeric_version;
 use culprit_model::workload::{StatementActivity, StatementCost};
 use culprit_model::{NativeQueryIdentity, SensitiveKind};
 
@@ -676,28 +677,6 @@ pub fn sanitize_relation_identifier(
         .unwrap_or_else(|| culprit_model::REDACTED_PLACEHOLDER.to_owned())
 }
 
-fn typed_numeric_version(raw: &str) -> Option<&str> {
-    let token = raw.trim().split_whitespace().next()?;
-    if token.is_empty() || token.len() > 32 {
-        return None;
-    }
-    let mut parts = 0usize;
-    let mut first_len = 0usize;
-    for part in token.split('.') {
-        parts += 1;
-        if parts > 4 || part.is_empty() || part.len() > 6 || !part.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-        if parts == 1 {
-            first_len = part.len();
-        }
-    }
-    if parts == 1 && first_len > 4 {
-        return None;
-    }
-    Some(token)
-}
-
 /// Format `product` and `version` for a scan header, withholding any raw server banner beyond the engine's declared
 /// product label and typed numeric version when `!policy.allows_original()`.
 pub fn sanitized_server_header(
@@ -714,37 +693,10 @@ pub fn sanitized_server_header(
     format!("{safe_product} {safe_version}")
 }
 
-fn is_pure_numeric_version(raw: &str) -> bool {
-    let trimmed = raw.trim();
-    typed_numeric_version(trimmed) == Some(trimmed)
-}
-
 /// Sanitize a server-reported product banner to an engine-declared product label (plus optional pure numeric version),
 /// derived strictly from `engine.spec().products()`.
 pub fn sanitize_product_label(product: &str, engine: culprit_core::ResolvedEngine) -> String {
-    let trimmed = product.trim();
-    let products = engine.spec().products();
-    let ordered = products
-        .iter()
-        .filter(|descriptor| descriptor.prefix.is_some())
-        .chain(products.iter().filter(|descriptor| descriptor.prefix.is_none()));
-    let mut matched_variant: Option<&'static str> = None;
-    for descriptor in ordered {
-        for candidate in descriptor.prefix.into_iter().chain(std::iter::once(descriptor.label)) {
-            if trimmed == candidate {
-                return descriptor.label.to_owned();
-            }
-            if let Some(rest) = trimmed.strip_prefix(candidate).and_then(|rest| rest.strip_prefix(' ')) {
-                if is_pure_numeric_version(rest) {
-                    return format!("{} {rest}", descriptor.label);
-                }
-                if descriptor.prefix.is_some() && matched_variant.is_none() {
-                    matched_variant = Some(descriptor.label);
-                }
-            }
-        }
-    }
-    matched_variant.unwrap_or_else(|| engine.spec().label()).to_owned()
+    culprit_model::server::sanitize_product_label(product, engine.spec())
 }
 
 fn drift_summary_from_items(
@@ -1790,6 +1742,23 @@ mod tests {
         assert_eq!(mysql_drift.a.product, "MariaDB 11.4");
         assert_eq!(mysql_drift.b.product, "MySQL");
         assert!(!mysql_drift.b.product.contains("prod-mysql-01"));
+    }
+
+    #[test]
+    fn native_compatibility_labels_require_a_known_product_and_two_complete_versions() {
+        let roster = culprit_portable_roster::builtin_roster();
+        let pg = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
+        let yb = roster.require(&culprit_core::engine_ids::YUGABYTE).unwrap();
+        for (engine, product) in
+            [(pg, "TimescaleDB 2.31.0 (PostgreSQL 17.11)"), (yb, "YugabyteDB 2026.1.2.0-b0 (YSQL PostgreSQL 15.12)")]
+        {
+            assert_eq!(sanitize_product_label(product, engine), product);
+            let private = product.replace(')', " privatebanner)");
+            assert!(!sanitize_product_label(&private, engine).contains("privatebanner"));
+        }
+        let private = "YugabyteDB 2026.1.2.0-bprivatebanner (YSQL PostgreSQL 15.12)";
+        assert_eq!(sanitize_product_label(private, yb), "YugabyteDB");
+        assert_eq!(sanitize_product_label("YugabyteDB 1.2 (PostgreSQL 15.12)", yb), "YugabyteDB");
     }
 
     #[test]

@@ -49,6 +49,10 @@ impl<'a> ReportExport<'a> {
         Ok(Self { report, shared, identities, snapshot, options })
     }
 
+    fn published_report(&self) -> &Report {
+        self.shared.as_ref().unwrap_or(self.report)
+    }
+
     fn finding_id(&self, finding: &Finding) -> String {
         match &self.identities {
             Some(masker) => mask_finding_id_for_redaction(finding, masker),
@@ -160,7 +164,7 @@ fn confidence_id(confidence: Confidence) -> &'static str {
     }
 }
 
-pub(crate) fn finding_line(report: &Report, finding: &Finding, impact: String) -> String {
+fn finding_line(export: &ReportExport<'_>, finding: &Finding, impact: String) -> String {
     let has_impact = if impact.is_empty() { "no" } else { "yes" };
     t!(
         "engine.export.finding_line",
@@ -169,7 +173,7 @@ pub(crate) fn finding_line(report: &Report, finding: &Finding, impact: String) -
         actionability = finding.actionability.label(),
         severity = severity_id(finding.severity),
         confidence = confidence_id(finding.confidence),
-        server = server_line(report)
+        server = server_line(export)
     )
 }
 
@@ -202,8 +206,8 @@ pub(crate) fn exported_at() -> String {
     chrono::Utc::now().format("%Y-%m-%d %H:%M UTC").to_string()
 }
 
-pub(crate) fn server_line(report: &Report) -> String {
-    let s = &report.snapshot;
+fn server_line(export: &ReportExport<'_>) -> String {
+    let s = &export.published_report().snapshot;
     t!("engine.export.server_line", product = &s.server.product, environment = environment_id(s.environment))
 }
 
