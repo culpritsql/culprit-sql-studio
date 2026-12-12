@@ -24,6 +24,7 @@ pub fn text_in(report: &culprit_core::ResolvedReport<'_>) -> Result<String> {
     text_projecting(
         report.wire(),
         snapshot.policies(),
+        culprit_model::AdvicePresentation::granted_for(snapshot.engine()),
         |finding| crate::agent_brief_in(report, finding),
         |out, plan, query| {
             let view = culprit_core::engines::PlanView::resolve(plan, snapshot.roster())?;
@@ -33,8 +34,13 @@ pub fn text_in(report: &culprit_core::ResolvedReport<'_>) -> Result<String> {
                 culprit_core::analysis::plan_presentation::PlanInput::from_view(view).portable(),
                 runs.as_ref().map(culprit_core::analysis::plan_runs::WorkloadPlan::context),
             );
-            plan_section(out, plan, |index, _| projected.insights.get(index).and_then(|item| item.share), note);
-            Ok(())
+            plan_section(
+                out,
+                plan,
+                culprit_model::AdvicePresentation::granted_for(view.policy()),
+                |index, _| projected.insights.get(index).and_then(|item| item.share),
+                note,
+            )
         },
     )
 }
@@ -42,6 +48,7 @@ pub fn text_in(report: &culprit_core::ResolvedReport<'_>) -> Result<String> {
 fn text_projecting(
     report: &Report,
     policies: &culprit_core::AnalysisPolicies,
+    target: culprit_model::AdvicePresentation,
     brief: impl Fn(&Finding) -> Result<String>,
     render_plan: impl Fn(&mut String, &Plan, &culprit_core::QueryStat) -> Result<()>,
 ) -> Result<String> {
@@ -57,7 +64,7 @@ fn text_projecting(
     }
     let _ = writeln!(out, "findings: {}", report.findings.len());
     for f in &report.findings {
-        finding(&mut out, report, policies, f, &brief(f)?);
+        finding(&mut out, report, policies, target, f, &brief(f)?)?;
     }
     if let Some(w) = &s.workload {
         for q in &w.queries {
@@ -72,7 +79,14 @@ fn text_projecting(
     Ok(clean)
 }
 
-fn finding(out: &mut String, report: &Report, policies: &culprit_core::AnalysisPolicies, f: &Finding, brief: &str) {
+fn finding(
+    out: &mut String,
+    report: &Report,
+    policies: &culprit_core::AnalysisPolicies,
+    target: culprit_model::AdvicePresentation,
+    f: &Finding,
+    brief: &str,
+) -> Result<()> {
     let _ = writeln!(out, "\n=== finding {}", f.id);
     let _ = writeln!(
         out,
@@ -100,7 +114,7 @@ fn finding(out: &mut String, report: &Report, policies: &culprit_core::AnalysisP
     if let Some(fix) = &f.fix {
         line(out, "", "fix", &fix.summary);
         if let Some(sql) = &fix.sql {
-            block(out, "  ", "sql", sql);
+            block(out, "  ", "sql", &target.present_suggested(sql)?);
         }
         if let Some(cost) = &fix.cost {
             line(out, "  ", "cost", cost);
@@ -136,14 +150,16 @@ fn finding(out: &mut String, report: &Report, policies: &culprit_core::AnalysisP
         }
     }
     block(out, "", "brief", brief);
+    Ok(())
 }
 
 fn plan_section(
     out: &mut String,
     plan: &Plan,
+    target: culprit_model::AdvicePresentation,
     share: impl Fn(usize, &culprit_core::PlanInsight) -> Option<f64>,
     shares_note: Option<String>,
-) {
+) -> Result<()> {
     let insights = plan.insights.as_ref();
     let items = insights.map(|i| i.items.as_slice()).unwrap_or_default();
     if items.is_empty() {
@@ -166,7 +182,7 @@ fn plan_section(
         line(out, "  ", "detail", &i.detail);
         line(out, "  ", "fix", &i.fix);
         if let Some(sql) = &i.fix_sql {
-            block(out, "  ", "sql", sql);
+            block(out, "  ", "sql", &target.present_advice(sql)?);
         }
         line(out, "  ", "verify", &i.verify);
     }
@@ -176,6 +192,7 @@ fn plan_section(
     if let Some(note) = shares_note {
         line(out, "", "shares", &note);
     }
+    Ok(())
 }
 
 /// `label: text` on one line, or as a [`block`] when the text has several.

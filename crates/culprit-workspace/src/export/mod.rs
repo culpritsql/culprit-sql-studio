@@ -66,6 +66,16 @@ impl<'a> ReportExport<'a> {
         })
     }
 
+    fn fix_sql(&self, sql: &culprit_model::SuggestedSql) -> Result<String> {
+        let engine = self.snapshot.engine();
+        let target = if self.options.redact {
+            culprit_model::AdvicePresentation::redacted_for(engine)
+        } else {
+            culprit_model::AdvicePresentation::granted_for(engine)
+        };
+        target.present_suggested(sql)
+    }
+
     fn sql_text(&self, sql: &str) -> String {
         culprit_plans::export::sql_text_for_grammar(sql, self.snapshot.engine().grammar(), self.options)
     }

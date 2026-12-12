@@ -349,7 +349,7 @@ fn project_summary(
     finding_ids: &BTreeMap<String, String>,
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
-) {
+) -> Result<()> {
     let Summary {
         opportunities: _,
         by_category: _,
@@ -412,13 +412,14 @@ fn project_summary(
         *schema = masker.mask_if(policy, SensitiveKind::NativeIdentity, schema);
         *table = masker.mask_if(policy, SensitiveKind::NativeIdentity, table);
         for TableDdlItem { sql, note } in items {
-            *sql = sql.as_ref().and_then(|raw| policy.redact_suggested(raw).ok());
+            *sql = sql.as_ref().map(|raw| policy.redact_suggested(raw)).transpose()?;
             *note = None;
         }
     }
     for PlanIndexUse { key, query_id: _, ops: _ } in index_usage {
         *key = masker.mask_if(policy, SensitiveKind::NativeIdentity, key);
     }
+    Ok(())
 }
 
 fn project_operational(operational: &mut OperationalReports, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
@@ -633,7 +634,7 @@ pub fn report(source: &ResolvedReport<'_>) -> Result<Report> {
     // `locked` holds only static check IDs and missing capability enums (no database text).
     for LockedCheck { check: _, missing: _ } in locked.iter() {}
 
-    project_summary(summary, &finding_ids, policy, &masker);
+    project_summary(summary, &finding_ids, policy, &masker)?;
 
     for CheckAssessment { check: _, title: _, status: _, reason, assessed_queries: _ } in assessments {
         mask_opt_string(reason, policy);
@@ -939,7 +940,7 @@ pub fn index_advice(
     let engine =
         advice.engine.as_ref().ok_or_else(|| culprit_core::telemetry::DeliveryProblem::InvalidContract.error())?;
     let owner = roster.require(engine)?;
-    let policy = policy.for_owner(&owner.id(), owner.grammar());
+    let policy = policy.for_owner(owner);
     if policy.allows_original() {
         return Ok(());
     }
@@ -989,7 +990,7 @@ pub fn index_advice(
         }
         sanitize_opt_ident(widens);
         mask_string(reason, policy);
-        *sql = sql.as_deref().map(|text| policy.sql(text).into_owned());
+        *sql = sql.as_ref().map(|text| policy.redact_suggested(text)).transpose()?;
         *filter = filter.as_deref().map(|text| policy.sql(text).into_owned());
         mask_opt_string(write_cost, policy);
         for query in queries {
@@ -1041,7 +1042,7 @@ pub fn index_advice(
             sanitize_ident(key);
         }
         mask_string(reason, policy);
-        *sql = sql.as_deref().map(|text| policy.sql(text).into_owned());
+        *sql = sql.as_ref().map(|text| policy.redact_suggested(text)).transpose()?;
         mask_strings(caveats, policy);
         if let Some(finding_id) = finding_id {
             *finding_id = mask_finding_id_str(finding_id, policy, masker, known_findings);
@@ -1066,7 +1067,7 @@ pub fn index_advice(
         sanitize_ident(schema);
         sanitize_ident(table);
         mask_string(reason, policy);
-        *sql = sql.as_deref().map(|text| policy.sql(text).into_owned());
+        *sql = sql.as_ref().map(|text| policy.redact_suggested(text)).transpose()?;
         for query in queries {
             let culprit_core::AdviceQuery { id: _, text, share: _, runs_per_day: _ } = query;
             *text = policy.sql(text).into_owned();
@@ -1203,7 +1204,7 @@ pub fn changes(
     roster: &culprit_core::Roster,
 ) -> Result<()> {
     let owner = roster.require(&changes.engine)?;
-    let policy = policy.for_owner(&owner.id(), owner.grammar());
+    let policy = policy.for_owner(owner);
     if policy.allows_original() {
         return Ok(());
     }
@@ -1291,7 +1292,7 @@ pub fn query_progress(
     roster: &culprit_core::Roster,
 ) -> Result<()> {
     let owner = roster.require(&progress.engine)?;
-    let policy = policy.for_owner(&owner.id(), owner.grammar());
+    let policy = policy.for_owner(owner);
     if policy.allows_original() {
         return Ok(());
     }
@@ -1343,7 +1344,7 @@ pub fn query_progress(
     }
     if let Some(plan) = plan {
         let plan_owner = roster.require(plan.engine_id())?;
-        let plan_policy = policy.for_owner(&plan_owner.id(), plan_owner.grammar());
+        let plan_policy = policy.for_owner(plan_owner);
         *plan = culprit_model::disclosure::publish_plan(plan, plan_policy)?;
     }
     mask_opt_string(note, policy);

@@ -76,7 +76,11 @@ pub(super) async fn read(
                         qualification: String::new(),
                     };
                     complete &= row_complete;
-                    findings.push(WindowPublishedFinding { finding: (**finding).clone(), placement });
+                    findings.push(WindowPublishedFinding {
+                        engine: capture.source().target.engine(),
+                        finding: (**finding).clone(),
+                        placement,
+                    });
                 }
                 TelemetryRecord::DerivedChange(change) => {
                     let rows_complete = authenticate_rows(assembly, &selected, change.referenced_evidence())?;

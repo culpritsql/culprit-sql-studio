@@ -138,11 +138,11 @@ impl SqlDisclosure {
     }
 
     pub fn present_advice(self, sql: &AdviceSql) -> crate::Result<String> {
-        crate::present_advice(sql, self.disclosure_level(), self.dialect, self.grammar)
+        self.advice_presentation().present_advice(sql)
     }
 
     pub fn present_suggested(self, sql: &SuggestedSql) -> crate::Result<String> {
-        crate::present_suggested(sql, self.disclosure_level(), self.dialect, self.grammar)
+        self.advice_presentation().present_suggested(sql)
     }
 
     pub fn redact_advice(self, sql: &AdviceSql) -> crate::Result<AdviceSql> {

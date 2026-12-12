@@ -133,7 +133,7 @@ fn finding_body(
             escape(&fix.summary)
         );
         if let Some(sql) = &fix.sql {
-            let _ = write!(out, "<pre>{}</pre>", escape(sql.trim()));
+            let _ = write!(out, "<pre>{}</pre>", escape(export.fix_sql(sql)?.trim()));
         }
         if let Some(c) = &fix.cost {
             let _ = write!(

@@ -65,8 +65,8 @@ pub(crate) async fn run(args: WindowArgs, out: &Out, roster: std::sync::Arc<culp
         page_rows: args.page_rows,
         after: args.cursor.as_ref(),
     };
-    let service =
-        culprit_workspace::evidence::builtin_runtime(roster).evidence(&EvidenceConfig::from_file(&args.config)?)?;
+    let service = culprit_workspace::evidence::builtin_runtime(roster.clone())
+        .evidence(&EvidenceConfig::from_file(&args.config)?)?;
     let cancellation = CollectionCancellation::default();
     if args.detail.is_some() && !args.full_payloads {
         return Err(DeliveryProblem::InvalidContract.error());
@@ -99,9 +99,11 @@ pub(crate) async fn run(args: WindowArgs, out: &Out, roster: std::sync::Arc<culp
     )
     .await?;
     let bytes = if out.format() == Format::Json {
-        bounded_output::json(&result, args.max_output_bytes)?
+        culprit_model::advice_sql::with_roster_presentation(&roster, culprit_model::AdviceDisclosure::Redacted, || {
+            bounded_output::json(&result, args.max_output_bytes)
+        })?
     } else {
-        let text = native::window(&result)?;
+        let text = native::window(&result, &roster)?;
         if text.len() > args.max_output_bytes {
             return Err(DeliveryProblem::Capacity.error());
         }

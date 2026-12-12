@@ -4,7 +4,7 @@ const TEXT_CHARS: usize = 2048;
 fn text(value: &str) -> String {
     format::escaped_preview(value, TEXT_CHARS).text
 }
-pub fn window(report: &WarehouseWindowReport) -> Result<String> {
+pub fn window(report: &WarehouseWindowReport, roster: &culprit_core::Roster) -> Result<String> {
     let mut paragraphs = vec![t!(
         "window.cli.scope",
         from = text(&report.request.window.from),
@@ -30,7 +30,8 @@ pub fn window(report: &WarehouseWindowReport) -> Result<String> {
             if let Some(fix) = &finding.fix {
                 paragraphs.push(t!("window.cli.action", action = text(&fix.summary)));
                 if let Some(sql) = &fix.sql {
-                    paragraphs.push(text(sql));
+                    let policy = culprit_model::disclosure::SqlDisclosure::redacted(roster.require(row.engine())?);
+                    paragraphs.push(text(&policy.present_suggested(sql)?));
                 }
             }
             for verify in &finding.verify {

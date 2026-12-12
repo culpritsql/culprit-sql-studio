@@ -405,6 +405,14 @@ pub struct AdvicePresentation {
 }
 
 impl AdvicePresentation {
+    pub fn present_advice(self, sql: &AdviceSql) -> Result<String> {
+        present_advice(sql, self.disclosure, self.dialect, self.grammar)
+    }
+
+    pub fn present_suggested(self, sql: &SuggestedSql) -> Result<String> {
+        present_suggested(sql, self.disclosure, self.dialect, self.grammar)
+    }
+
     pub fn new(
         disclosure: AdviceDisclosure,
         dialect: &'static dyn Dialect,
@@ -1028,6 +1036,12 @@ pub fn presentation_map_for_roster(
     disclosure: AdviceDisclosure,
 ) -> Vec<(EngineId, AdvicePresentation)> {
     roster.engines().map(|engine| (engine.id(), AdvicePresentation::for_owner(disclosure, engine))).collect()
+}
+
+/// Run a bounded or streaming front-door serializer without guessing a default owner.
+/// Nested engine-tagged values select their admitted dialect through \`with_engine_presentation\`.
+pub fn with_roster_presentation<R>(roster: &crate::Roster, disclosure: AdviceDisclosure, f: impl FnOnce() -> R) -> R {
+    with_optional_presentation_map(disclosure, None, presentation_map_for_roster(roster, disclosure), f)
 }
 
 /// Serialize a front-door JSON value using `default_engine` as the default dialect/grammar and
@@ -1660,7 +1674,9 @@ impl Serialize for SuggestedSql {
         #[derive(Serialize)]
         #[serde(tag = "kind", rename_all = "kebab-case")]
         enum Wire<'a> {
-            Advice { parts: &'a [AdvicePart] },
+            Advice {
+                parts: &'a [AdvicePart],
+            },
             Statement {
                 text: &'a str,
                 source: StatementSqlSource,

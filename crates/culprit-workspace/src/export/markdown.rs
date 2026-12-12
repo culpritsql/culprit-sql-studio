@@ -196,7 +196,7 @@ fn finding_section(
     if let Some(fix) = &finding.fix {
         let _ = writeln!(out, "**{}** {}\n", t!("engine.export.md.fix"), text(&fix.summary));
         if let Some(sql) = &fix.sql {
-            fence(out, "sql", sql);
+            fence(out, "sql", &export.fix_sql(sql)?);
         }
         if let Some(cost) = &fix.cost {
             let _ = writeln!(out, "_{}_ {}\n", t!("engine.export.md.cost"), text(cost));

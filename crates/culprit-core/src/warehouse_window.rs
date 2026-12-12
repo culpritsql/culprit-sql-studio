@@ -97,12 +97,32 @@ pub struct WindowRowPlacement {
     /// Rendered by the same Core qualification owner; never an evidence or admission discriminator.
     pub qualification: String,
 }
-#[derive(Clone, Debug, Serialize, TS)]
+#[derive(Clone, Debug, TS, crate::EngineOwners)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
 pub struct WindowPublishedFinding {
+    /// Authenticated capture owner, independent of the database display name.
+    #[ts(skip)]
+    pub(crate) engine: crate::EngineId,
     pub finding: DerivedFinding,
     pub placement: WindowRowPlacement,
+}
+
+impl WindowPublishedFinding {
+    pub fn engine(&self) -> &crate::EngineId {
+        &self.engine
+    }
+}
+
+impl Serialize for WindowPublishedFinding {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        culprit_model::advice_sql::with_engine_presentation(&self.engine, || {
+            let mut row = serializer.serialize_struct("WindowPublishedFinding", 2)?;
+            row.serialize_field("finding", &self.finding)?;
+            row.serialize_field("placement", &self.placement)?;
+            row.end()
+        })
+    }
 }
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
