@@ -74,9 +74,7 @@ impl ObjectDefinitionFact {
             Self::NativeCatalog(catalog) => catalog.redact(grammar),
             Self::RetainedPlan(plan) => plan.redact(profile),
             Self::Statement(statement) => {
-                if let DefinitionPayload::Available { text, .. } = &statement.sql {
-                    statement.sql = DefinitionPayload::sql_with_grammar(text, grammar);
-                }
+                statement.sql.redact_for_grammar(grammar);
             }
             Self::Engine(fact) => fact.redact_definition(profile)?,
         }

@@ -97,6 +97,18 @@ async fn read_live(
         if row.statement.is_none() && row.state.as_deref().is_none_or(|s| s == "active") {
             notes.push(t!("provider.yugabyte.sessions.hidden"));
         }
+        let active = row.state.as_deref() == Some("active");
+        let maintenance = active
+            .then(|| {
+                row.statement.as_deref().and_then(|raw| {
+                    culprit_model::StatementMaintenance::classify_for_grammar(
+                        raw,
+                        culprit_yugabyte_portable::PROFILE.grammar(),
+                    )
+                    .maintenance_kind()
+                })
+            })
+            .flatten();
         sessions.push(Session {
             resource_usage: None,
             progress_eligible: None,
@@ -121,6 +133,7 @@ async fn read_live(
             transaction_ms: row.transaction_ms,
             cpu_ms: None,
             reads: None,
+            maintenance,
             sql: row.statement,
         });
     }

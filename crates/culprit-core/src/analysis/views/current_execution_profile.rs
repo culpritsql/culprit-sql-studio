@@ -1,4 +1,5 @@
 //! One pure explanation over the authenticated current-execution point. Uneven output is descriptive.
+use crate::i18n::{Message, MessageValue};
 use crate::telemetry::*;
 use culprit_model::{Result, format, locate_error, t};
 
@@ -6,6 +7,14 @@ pub fn explain(
     answer: &CurrentExecutionProfileAnswer,
     point: &MssqlCurrentExecutionProfilePoint,
 ) -> Result<CurrentExecutionProfileReport> {
+    Ok(explain_recorded(answer, point)?.0)
+}
+
+/// The report, plus the paragraph whose render is `summary` joined with `mechanisms`.
+pub fn explain_recorded(
+    answer: &CurrentExecutionProfileAnswer,
+    point: &MssqlCurrentExecutionProfilePoint,
+) -> Result<(CurrentExecutionProfileReport, Message)> {
     if !answer.is_valid()
         || !point.is_valid()
         || point.context != answer.result_context
@@ -18,25 +27,25 @@ pub fn explain(
     {
         return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }
-    let mut mechanisms = Vec::new();
+    let mut mechanism_messages = Vec::new();
     for node in &answer.evidence.nodes {
         if node.rows_returned.uneven()
             && let (Some(minimum), Some(maximum)) = (&node.rows_returned.minimum, &node.rows_returned.maximum)
         {
-            mechanisms.push(t!(
+            mechanism_messages.push(crate::message!(
                 "view.execution_profile.uneven",
-                node = format::digits(node.node_id.to_string()),
-                threads = format::digits(node.rows_returned.observed.to_string()),
-                minimum = format::digits(minimum.clone()),
-                maximum = format::digits(maximum.clone())
+                node = digits(node.node_id),
+                threads = digits(&node.rows_returned.observed),
+                minimum = digits(minimum),
+                maximum = digits(maximum)
             ));
         }
         if let Some(operator) = &node.operator
             && let Some(object) = &operator.object
         {
-            mechanisms.push(t!(
+            mechanism_messages.push(crate::message!(
                 "view.execution_profile.operator",
-                node = format::digits(node.node_id.to_string()),
+                node = digits(node.node_id),
                 operator = crate::format::escaped_preview(&operator.native_operator, 256).text,
                 object = crate::format::escaped_preview(object, 512).text
             ));
@@ -48,16 +57,16 @@ pub fn explain(
             .map(|wait| wait.native_type.as_str())
             .collect::<std::collections::BTreeSet<_>>();
         for wait in waits {
-            mechanisms.push(t!(
+            mechanism_messages.push(crate::message!(
                 "view.execution_profile.endpoint_wait",
-                node = format::digits(node.node_id.to_string()),
+                node = digits(node.node_id),
                 wait = crate::format::escaped_preview(wait, 60).text
             ));
         }
     }
-    mechanisms.extend(relational_inputs::mechanisms(&answer.evidence));
-    if mechanisms.is_empty() {
-        mechanisms.push(t!("view.execution_profile.no_pattern"));
+    mechanism_messages.extend(relational_inputs::mechanism_messages(&answer.evidence));
+    if mechanism_messages.is_empty() {
+        mechanism_messages.push(crate::message!("view.execution_profile.no_pattern"));
     }
     let mut limitations = limitations(answer);
     match &point.profiles {
@@ -71,13 +80,14 @@ pub fn explain(
             }
         }
     }
+    let summary_message = summary_message(answer);
     let mut report = CurrentExecutionProfileReport {
         context: point.context.clone(),
         source_state: answer.source_state,
         evidence: answer.evidence.clone(),
         parallel_context: ParallelOperatorContext::from_point(point)?,
-        summary: summary(answer),
-        mechanisms,
+        summary: summary_message.render(),
+        mechanisms: mechanism_messages.iter().map(Message::render).collect(),
         investigation: if relational_inputs::has_input(&answer.evidence) {
             t!("view.execution_profile.input.action")
         } else {
@@ -90,21 +100,26 @@ pub fn explain(
         },
         limitations,
     };
-    operator_context::append(&mut report);
-    Ok(report)
+    mechanism_messages.extend(operator_context::append(&mut report));
+    let paragraph = Message::paragraph(std::iter::once(summary_message).chain(mechanism_messages).collect());
+    Ok((report, paragraph))
 }
 pub fn summary(answer: &CurrentExecutionProfileAnswer) -> String {
+    summary_message(answer).render()
+}
+fn summary_message(answer: &CurrentExecutionProfileAnswer) -> Message {
     match answer.profiles {
-        ExecutionProfileAvailability::Unavailable { .. } => return t!("view.execution_profile.unavailable"),
-        ExecutionProfileAvailability::NotObserved => return t!("view.execution_profile.not_observed"),
-        _ => (),
+        ExecutionProfileAvailability::Unavailable { .. } => crate::message!("view.execution_profile.unavailable"),
+        ExecutionProfileAvailability::NotObserved => crate::message!("view.execution_profile.not_observed"),
+        _ => crate::message!(
+            "view.execution_profile.summary",
+            threads = digits(answer.evidence.profile_rows),
+            nodes = digits(answer.evidence.profile_nodes)
+        ),
     }
-
-    t!(
-        "view.execution_profile.summary",
-        threads = format::digits(answer.evidence.profile_rows.to_string()),
-        nodes = format::digits(answer.evidence.profile_nodes.to_string())
-    )
+}
+pub(super) fn digits(value: impl ToString) -> MessageValue {
+    MessageValue::Digits(value.to_string())
 }
 pub fn limitations(answer: &CurrentExecutionProfileAnswer) -> Vec<String> {
     let evidence = &answer.evidence;

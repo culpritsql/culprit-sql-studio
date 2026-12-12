@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import type { BlockNode } from "../gen/BlockNode";
 import type { Blocking } from "../gen/Blocking";
 import type { BlockingChain } from "../gen/BlockingChain";
+import type { MaintenanceKind } from "../gen/MaintenanceKind";
 import type { SessionAction } from "../gen/SessionAction";
 import type { SessionActionOutcome } from "../gen/SessionActionOutcome";
 import type { SessionActionRequest } from "../gen/SessionActionRequest";
@@ -121,6 +122,31 @@ function ChainCard({ chain, connection, route, actions, actionsNote, onInterrupt
   );
 }
 
+function maintenanceLabel(kind: MaintenanceKind): string {
+  switch (kind) {
+    case "index-create":
+      return t("view.maintenance.kind.index_create");
+    case "index-replace":
+      return t("view.maintenance.kind.index_replace");
+    case "index-rebuild":
+      return t("view.maintenance.kind.index_rebuild");
+    case "index-reorganize":
+      return t("view.maintenance.kind.index_reorganize");
+    case "index-reindex":
+      return t("view.maintenance.kind.index_reindex");
+    case "cluster":
+      return t("view.maintenance.kind.cluster");
+    case "vacuum":
+      return t("view.maintenance.kind.vacuum");
+    case "statistics":
+      return t("view.maintenance.kind.statistics");
+    case "table-optimize":
+      return t("view.maintenance.kind.table_optimize");
+    case "table-repair":
+      return t("view.maintenance.kind.table_repair");
+  }
+}
+
 function TreeRow({ node, depth, onLocate, isHead = false }: { node: BlockNode; depth: number; onLocate: (id: string) => void; isHead?: boolean }) {
   const s = node.context;
   const who = s ? [s.user && s.host ? `${s.user}@${s.host}` : (s.user ?? s.host), s.application].filter(Boolean).join(" · ") : t("ui.blocking_chains.not_visible");
@@ -150,6 +176,7 @@ function TreeRow({ node, depth, onLocate, isHead = false }: { node: BlockNode; d
         <span className="block-what">
           <span className="block-who">{who}</span>
           {node.waits_for && <span className="block-lock">{t("ui.blocking_chains.wants", { lock: node.waits_for })}</span>}
+          {s?.maintenance && <span className="pill">{maintenanceLabel(s.maintenance)}</span>}
           {s?.sql && <span className="block-sql mono">{oneLine(s.sql)}</span>}
         </span>
       </div>

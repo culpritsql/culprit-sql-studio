@@ -63,6 +63,7 @@ impl TelemetrySource for FailingSource {
                     text: PRIVATE_PREVIEW.into(),
                     sha256: culprit_model::Digest::sha256(PRIVATE_PREVIEW.as_bytes()),
                     redaction_version: REDACTION_VERSION,
+                    recompile_on_execution: None,
                 },
                 completed_tasks: 1,
                 failures: 1,

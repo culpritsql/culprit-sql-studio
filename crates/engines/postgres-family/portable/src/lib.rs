@@ -395,6 +395,113 @@ pub fn fk_type_affinity(_: &str) -> Option<&'static str> {
     None
 }
 
+pub const REDACT_TEMPLATE_LEADS: &[&str] =
+    &["SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "MERGE", "VALUES", "TABLE"];
+
+pub const REDACT_DDL_MODIFIERS: &[&str] = &["OR REPLACE", "TEMP", "TEMPORARY", "UNLOGGED", "GLOBAL", "LOCAL", "UNIQUE"];
+
+pub const REDACT_EXPLAIN_FORMS: &[&[&str]] = &[&["ANALYZE", "VERBOSE"], &["ANALYZE"], &["VERBOSE"], &[]];
+
+pub const REDACT_EXPLAIN_PAREN_OPTIONS: &[&str] = &[
+    "ANALYZE",
+    "VERBOSE",
+    "COSTS",
+    "SETTINGS",
+    "GENERIC_PLAN",
+    "BUFFERS",
+    "SERIALIZE",
+    "WAL",
+    "TIMING",
+    "SUMMARY",
+    "MEMORY",
+    "FORMAT",
+];
+
+pub const REDACT_KNOWN_NON_TEMPLATE_LEADS: &[&[&str]] = &[
+    &["ALTER", "SYSTEM"],
+    &["ALTER", "DATABASE"],
+    &["ALTER", "ROLE"],
+    &["ALTER", "USER"],
+    &["CREATE", "USER"],
+    &["CREATE", "ROLE"],
+    &["CREATE", "DATABASE"],
+    &["CREATE", "EXTENSION"],
+    &["CREATE", "FUNCTION"],
+    &["CREATE", "PROCEDURE"],
+    &["CREATE", "TRIGGER"],
+    &["CREATE", "SERVER"],
+    &["CREATE", "TABLESPACE"],
+    &["DROP", "USER"],
+    &["DROP", "ROLE"],
+    &["DROP", "DATABASE"],
+    &["DROP", "EXTENSION"],
+    &["DROP", "FUNCTION"],
+    &["DROP", "PROCEDURE"],
+    &["DROP", "TRIGGER"],
+    &["DROP", "SERVER"],
+    &["DROP", "TABLESPACE"],
+    &["CREATE"],
+    &["ALTER"],
+    &["DROP"],
+    &["EXPLAIN"],
+    &["SET"],
+    &["RESET"],
+    &["SHOW"],
+    &["COPY"],
+    &["CALL"],
+    &["DO"],
+    &["EXECUTE"],
+    &["PREPARE"],
+    &["DEALLOCATE"],
+    &["GRANT"],
+    &["REVOKE"],
+    &["VACUUM"],
+    &["ANALYZE"],
+    &["REINDEX"],
+    &["CLUSTER"],
+    &["TRUNCATE"],
+    &["BEGIN"],
+    &["START"],
+    &["COMMIT"],
+    &["ROLLBACK"],
+    &["SAVEPOINT"],
+    &["RELEASE"],
+    &["LOCK"],
+    &["LISTEN"],
+    &["NOTIFY"],
+    &["UNLISTEN"],
+    &["DISCARD"],
+    &["CHECKPOINT"],
+    &["COMMENT"],
+    &["REFRESH"],
+    &["SECURITY"],
+    &["IMPORT"],
+    &["FETCH"],
+    &["MOVE"],
+    &["CLOSE"],
+    &["DECLARE"],
+];
+
+pub const REDACT_CUT_CLAUSES: &[culprit_model::dialect::RedactCutClause] = &[
+    culprit_model::dialect::RedactCutClause::depth_zero(&["FROM", "STDIN"]),
+    culprit_model::dialect::RedactCutClause::depth_zero(&["FROM", "PROGRAM"]),
+    culprit_model::dialect::RedactCutClause::depth_zero(&["TO", "PROGRAM"]),
+    culprit_model::dialect::RedactCutClause::depth_zero(&["OWNER", "TO"]),
+    culprit_model::dialect::RedactCutClause::depth_zero(&["AUTHORIZATION"]),
+    culprit_model::dialect::RedactCutClause::any_depth(&["PASSWORD"]),
+    culprit_model::dialect::RedactCutClause::any_depth_paren(&["OPTIONS"]),
+    culprit_model::dialect::RedactCutClause::depth_zero(&["SERVER"]),
+    culprit_model::dialect::RedactCutClause::depth_zero(&["TABLESPACE"]),
+    culprit_model::dialect::RedactCutClause::depth_zero(&["AS", "EXECUTE"]),
+    culprit_model::dialect::RedactCutClause::depth_zero(&["EXECUTE", "AS"]),
+];
+
+pub const REDACT_EXTERNAL_RELATION_FUNCTIONS: &[&str] = &["dblink*"];
+
+pub const REDACT_PARAMETER_MARKERS: &[&str] = &["?", "$N"];
+
+pub const REDACT_PATTERN_OPERATORS: &[&str] = &["LIKE", "ILIKE", "~~", "~~*", "!~~", "!~~*"];
+
 #[cfg(feature = "native-profile")]
 pub fn scoped_signal_label(_: &str, _: culprit_model::SignalScope) -> Option<culprit_model::i18n::Message> {
     None

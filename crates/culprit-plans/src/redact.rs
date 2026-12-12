@@ -11,7 +11,7 @@ use culprit_model::plan::{
 use culprit_model::{PlanPolicy, PlanProfile, Properties, catalog_key, dialect::GrammarProfile};
 
 pub use culprit_model::plan::is_measurement;
-use culprit_model::sql::{redact_sql_for_grammar, strip_parts};
+use culprit_model::sql::{redact_expression_for_grammar, redact_sql_for_grammar};
 
 #[derive(Clone, Copy)]
 struct PlanRedaction {
@@ -198,7 +198,7 @@ fn redact_plan_text(text: &str, policy: PlanRedaction) -> String {
     if policy.preserve_subplan_references {
         redact_plan_expression(&stripped, policy)
     } else {
-        redact_sql_for_grammar(&stripped, policy.grammar)
+        redact_expression_for_grammar(&stripped, policy.grammar)
     }
 }
 
@@ -439,7 +439,7 @@ fn redact_parameter_context_for(context: &mut culprit_model::plan_facts::PlanPar
                 if let Some(redact_type) = policy.redact_parameter_type {
                     redact_type(data_type)
                 } else {
-                    Some(strip_parts(&redact_plan_text(data_type, policy), 1))
+                    Some(sanitize_sql_type_name(data_type, policy.grammar, true).unwrap_or_else(|| "…".into()))
                 }
             } else {
                 Some(redact_plan_text(data_type, policy))
@@ -580,20 +580,22 @@ mod tests {
         counter_update_last_insert_id: false,
         implicit_statement_boundary: None,
         maintenance: None,
-        redact_template_leads: &[],
-        redact_ddl_modifiers: &[],
+        redact_template_leads: &["SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "MERGE", "REPLACE", "VALUES", "TABLE"],
+        redact_ddl_modifiers: &["UNIQUE"],
         redact_parameter_header: false,
-        redact_explain_forms: &[],
+        redact_explain_forms: &[&[]],
         redact_explain_paren_options: &[],
-        redact_known_non_template_leads: &[],
+        redact_known_non_template_leads: &[&["EXPLAIN"], &["SET"]],
         redact_batch_terminator: None,
         redact_implicit_boundary_words: &[],
         redact_implicit_boundary_exceptions: &[],
         redact_cut_clauses: &[],
         redact_external_relation_functions: &[],
-        redact_parameter_markers: &[],
+        redact_parameter_markers: &["?", "$N", "@name"],
+        redact_pattern_operators: &["LIKE", "ILIKE"],
         two_part_relation_leads_with_database: false,
         redact_two_part_builtin_qualifiers: &[],
+        compilation_recheck_directive: None,
     };
 
     static TEST_PLAN_PROFILE: PlanProfile = PlanProfile {

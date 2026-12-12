@@ -594,6 +594,94 @@ fn scoped_report_summaries_use_the_masked_impact_beyond_the_detail_limits() {
 }
 
 #[test]
+fn shared_demo_exports_keep_is_not_null_and_recorded_product_quotes_a1_a2() {
+    culprit_core::i18n::scope("en", || {
+        let roster = culprit_portable_roster::builtin_roster();
+        let redacted = ExportOptions { redact: true, ..Default::default() };
+
+        // A1 & A2 (MSSQL): missing-index keeps `IS NOT NULL`; last-actual-plans keeps `pick "Last run"`.
+        let mssql: Report = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
+        let mssql_admitted = culprit_core::ResolvedReport::resolve(&mssql, &roster).unwrap();
+
+        let missing_index = mssql
+            .findings
+            .iter()
+            .find(|f| f.id == "missing-index:shop.order_items(order_id)")
+            .expect("mssql missing-index finding");
+        let missing_md = finding_markdown_in(&mssql_admitted, missing_index, &redacted).unwrap();
+        assert!(missing_md.contains("IS NOT NULL"), "A1: expected IS NOT NULL in:\n{missing_md}");
+        assert!(!missing_md.contains("IS NOT ?"), "A1: IS NOT NULL was over-masked in:\n{missing_md}");
+
+        let last_plans = mssql
+            .findings
+            .iter()
+            .find(|f| f.id == "last-actual-plans:last-query-plan-stats")
+            .expect("mssql last-actual-plans finding");
+        let last_plans_md = finding_markdown_in(&mssql_admitted, last_plans, &redacted).unwrap();
+        assert!(
+            last_plans_md.contains("pick \"Last run\""),
+            "A2: expected product quote pick \"Last run\" in:\n{last_plans_md}"
+        );
+        assert!(!last_plans_md.contains("pick \"?\""), "A2: product quote was masked in:\n{last_plans_md}");
+
+        // A2 (PostgreSQL): deadlocks:counter keeps `Find "deadlock detected"`.
+        let pg: Report = serde_json::from_str(include_str!("../../../../fixtures/pg-demo.report.json")).unwrap();
+        let pg_admitted = culprit_core::ResolvedReport::resolve(&pg, &roster).unwrap();
+        let deadlocks = pg.findings.iter().find(|f| f.id == "deadlocks:counter").expect("pg deadlocks:counter finding");
+        let deadlocks_md = finding_markdown_in(&pg_admitted, deadlocks, &redacted).unwrap();
+        assert!(
+            deadlocks_md.contains("Find \"deadlock detected\""),
+            "A2: expected product quote Find \"deadlock detected\" in:\n{deadlocks_md}"
+        );
+        assert!(!deadlocks_md.contains("Find \"?\""), "A2: product quote was masked in:\n{deadlocks_md}");
+    });
+}
+
+#[test]
+fn redacted_disclosure_uses_expression_entry_for_predicates_defaults_and_index_filters_r43b_h3() {
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
+    let owner = roster.require(&engine_ids::POSTGRES).unwrap();
+    let mut snapshot: culprit_core::SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
+    snapshot.columns[0].default = Some("coalesce(status, 'open')".into());
+    snapshot.indexes[0].filter = Some("status = 'open' AND total > 100".into());
+    let plan =
+        snapshot.workload.as_mut().unwrap().queries.iter_mut().find_map(|q| q.plan.as_mut()).expect("pg demo plan");
+    plan.edit_portable(|p| {
+        p.root.predicate = Some("status = 'open' AND amount > 100".into());
+        p.root.seek_predicate = Some("tenant_id = 42".into());
+        Ok(())
+    })
+    .unwrap();
+    let policy = culprit_model::disclosure::SqlDisclosure::redacted(owner.grammar());
+    let published = culprit_model::disclosure::publish_plan(plan, policy).unwrap();
+    assert_eq!(
+        published.portable().root.predicate.as_deref(),
+        Some("status = '?' AND amount > ?"),
+        "publish_plan must route node.predicate through expression redaction, not statement redaction"
+    );
+    assert_eq!(
+        published.portable().root.seek_predicate.as_deref(),
+        Some("tenant_id = ?"),
+        "publish_plan must route node.seek_predicate through expression redaction, not statement redaction"
+    );
+
+    let report = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
+    let admitted = culprit_core::ResolvedReport::resolve(&report, &roster).unwrap();
+    let disclosed = crate::presentation::disclosure::report(&admitted).unwrap();
+    assert_eq!(
+        disclosed.snapshot.columns[0].default.as_deref(),
+        Some("coalesce(status, '?')"),
+        "presentation::disclosure::report must route column.default through expression redaction"
+    );
+    assert_eq!(
+        disclosed.snapshot.indexes[0].filter.as_deref(),
+        Some("status = '?' AND total > ?"),
+        "presentation::disclosure::report must route index.filter through expression redaction"
+    );
+}
+
+#[test]
 fn verification_markdown_withholds_unredacted_fields_by_default_and_rebuilds_summary() {
     use culprit_core::{Verification, VerifiedFinding, VerifyStatus};
 

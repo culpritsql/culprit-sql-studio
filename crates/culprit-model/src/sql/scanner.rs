@@ -24,6 +24,8 @@ pub struct ScanOptions<'grammar> {
     archive_quotes: bool,
     /// Stop scanning at an exact contiguous run of N ASCII backticks (0 = disabled, used for Markdown code spans in prose).
     stop_at_backtick_run: usize,
+    /// Enable strict redaction v2 tokenization (S1–S4, S8); disabled for fingerprinting and editor scanning.
+    strict_redaction: bool,
 }
 
 impl<'grammar> ScanOptions<'grammar> {
@@ -36,6 +38,7 @@ impl<'grammar> ScanOptions<'grammar> {
             placeholders: true,
             archive_quotes: true,
             stop_at_backtick_run: 0,
+            strict_redaction: false,
         }
     }
 
@@ -52,6 +55,7 @@ impl<'grammar> ScanOptions<'grammar> {
             placeholders: false,
             archive_quotes: true,
             stop_at_backtick_run: 0,
+            strict_redaction: false,
         }
     }
 
@@ -64,6 +68,7 @@ impl<'grammar> ScanOptions<'grammar> {
             placeholders: false,
             archive_quotes: false,
             stop_at_backtick_run: 0,
+            strict_redaction: true,
         }
     }
 
@@ -247,6 +252,43 @@ impl<'a, 'grammar> Scanner<'a, 'grammar> {
             return Some((i, end, RawSpan::Whitespace(&text[i..end])));
         }
 
+        if options.strict_redaction
+            && !ch.is_ascii()
+            && let Some((kind, len, closed)) = grammar.unicode_quote(&text[i..])
+            && let Some(quotes) = grammar.unicode_quotes.as_ref()
+        {
+            let end = i + len;
+            self.prev_word_is_e = false;
+            self.i = end;
+            return Some((
+                i,
+                end,
+                match kind {
+                    DoubleQuote::String => {
+                        let (open, close) = quotes.string;
+                        let body_end = if closed { end - close.len_utf8() } else { end };
+                        RawSpan::StringLiteral {
+                            raw: &text[i..end],
+                            quote: open,
+                            body: &text[(i + open.len_utf8()).min(body_end)..body_end],
+                            closed,
+                        }
+                    }
+                    DoubleQuote::Identifier => {
+                        let (open, close) = quotes.identifier;
+                        let body_end = if closed { end - close.len_utf8() } else { end };
+                        RawSpan::QuotedIdentifier {
+                            raw: &text[i..end],
+                            open,
+                            close,
+                            body: &text[(i + open.len_utf8()).min(body_end)..body_end],
+                            closed,
+                        }
+                    }
+                },
+            ));
+        }
+
         let opaque_len = if !ch.is_ascii() {
             grammar.unicode_quote(&text[i..]).map(|(_, len, _)| len)
         } else {
@@ -278,6 +320,23 @@ impl<'a, 'grammar> Scanner<'a, 'grammar> {
             return Some((i, end, RawSpan::OpaqueText(clipped)));
         }
 
+        // A `#` at the start of a line is a comment body even when the grammar does not declare hash
+        // comments. Mid-line `#` stays an operator (`a # b`, `a #> b`).
+        if options.strict_redaction
+            && b == b'#'
+            && grammar.hash_line_comment == HashLineComment::Disabled
+            && hash_starts_a_line(text, i)
+            && !text[i..].starts_with("#>")
+        {
+            let len = grammar.line_comment_body_end(&text[i..]);
+            let raw = &text[i..i + len];
+            let clipped = clip_at_backtick_run(raw, options.stop_at_backtick_run);
+            let end = i + clipped.len();
+            self.prev_word_is_e = false;
+            self.i = end;
+            return Some((i, end, RawSpan::LineComment { raw: clipped, kind: LineCommentKind::Hash }));
+        }
+
         // Block comments (`/* ... */`).
         if b == b'/' && next == Some(b'*') {
             let (end, closed) = scan_block_comment_end(grammar, text, i, default_backslash, options.double_quote);
@@ -285,6 +344,57 @@ impl<'a, 'grammar> Scanner<'a, 'grammar> {
             self.prev_word_is_e = false;
             self.i = end;
             return Some((i, end, RawSpan::BlockComment { raw: &text[i..end], body: &text[i + 2..body_end], closed }));
+        }
+
+        // Prefixed / typed / charset / national / U& string literals in strict redaction mode (S2).
+        if options.strict_redaction
+            && !word_before(text, i)
+            && let Some((prefix_len, force_e_escape)) = strict_string_prefix(text, i, grammar)
+        {
+            let quote_start = i + prefix_len;
+            let (end, closed) = if force_e_escape {
+                escape_string_end(text, quote_start, grammar).map_or((text.len(), false), |end| (end, true))
+            } else {
+                skip_quoted_closed_bytes(text, quote_start, b'\'', default_backslash)
+            };
+            let body_end = if closed { end - 1 } else { end };
+            self.prev_word_is_e = false;
+            self.i = end;
+            return Some((
+                i,
+                end,
+                RawSpan::StringLiteral {
+                    raw: &text[i..end],
+                    quote: '\'',
+                    body: &text[(quote_start + 1).min(body_end)..body_end],
+                    closed,
+                },
+            ));
+        }
+
+        // A quote glued to an identifier is not a declared string prefix (those are consumed from the
+        // prefix). Opening a string there shifts the next literal's boundaries and emits its body as a name.
+        // The mask `'?'` and the four LIKE shapes stay: a dollar quote redacts to `ä'?'`, and a second pass
+        // must leave that mask in place.
+        if options.strict_redaction && b == b'\'' && word_before(text, i) {
+            let (end, closed) = skip_quoted_closed_bytes(text, i, b'\'', default_backslash);
+            let body_end = if closed { end - 1 } else { end };
+            let body = &text[(i + 1).min(body_end)..body_end];
+            let already_masked = closed && matches!(body, "?" | "%?" | "?%" | "%?%");
+            if !already_masked {
+                self.prev_word_is_e = false;
+                self.i = text.len();
+                return Some((
+                    i,
+                    text.len(),
+                    RawSpan::StringLiteral {
+                        raw: &text[i..],
+                        quote: '\'',
+                        body: text.get(i + 1..).unwrap_or(""),
+                        closed: false,
+                    },
+                ));
+            }
         }
 
         // Prefixed string literals when requested (`x'..'`, `b'..'`, `n'..'`, and on Postgres `e'..'`).
@@ -324,6 +434,11 @@ impl<'a, 'grammar> Scanner<'a, 'grammar> {
         }
 
         // Quoted identifiers (`"..."`, `` `...` ``, `[...]`).
+        if options.strict_redaction && b == b'`' && !grammar.accept_backtick_identifiers {
+            self.prev_word_is_e = false;
+            self.i = text.len();
+            return Some((i, text.len(), RawSpan::OpaqueText(&text[i..])));
+        }
         let ident_delim = match b {
             b'`' if options.stop_at_backtick_run != 1 && grammar.accept_backtick_identifiers => {
                 Some(('`', b'`', grammar.backtick_identifier_backslash_escapes))
@@ -349,13 +464,20 @@ impl<'a, 'grammar> Scanner<'a, 'grammar> {
 
         // Dollar-quoted string literals (`$$...$$` or `$tag$...$tag$`) on dialects that support them.
         if b == b'$' && grammar.dollar_quote != DollarQuote::Disabled {
-            if let Some((len, closed)) = archive_dollar_quote_end(grammar, &text[i..]) {
+            let dollar_span = if options.strict_redaction {
+                grammar.dollar_quote_tag(&bytes[i..]).map(|tag| {
+                    dollar_quoted_end(bytes, i, tag).map_or((text.len() - i, false), |end| (end - i, true))
+                })
+            } else {
+                archive_dollar_quote_end(grammar, &text[i..])
+            };
+            if let Some((len, closed)) = dollar_span {
                 let end = i + len;
                 self.prev_word_is_e = false;
                 self.i = end;
                 return Some((i, end, RawSpan::DollarString { raw: &text[i..end], closed }));
             }
-            if !options.placeholders {
+            if !options.placeholders && !options.strict_redaction {
                 let mut digit_end = i + 1;
                 while digit_end < bytes.len() && bytes[digit_end].is_ascii_digit() {
                     digit_end += 1;
@@ -396,7 +518,128 @@ impl<'a, 'grammar> Scanner<'a, 'grammar> {
             }
         }
 
-        // Placeholders in fingerprint mode vs preserved parameter/variable markers in redact mode.
+        // Strict S4 parameter markers and sigil masking (redaction mode only).
+        if options.strict_redaction {
+            // `::` and `:=` are punctuation and must be tokenized before single `:`.
+            if b == b':' && matches!(next, Some(b':' | b'=')) {
+                if next == Some(b'=') {
+                    self.prev_word_is_e = false;
+                }
+                self.i = i + 2;
+                return Some((i, i + 2, RawSpan::Punct(&text[i..i + 2])));
+            }
+            if b == b'?' {
+                self.prev_word_is_e = false;
+                if next.is_some_and(|n| n.is_ascii_digit()) {
+                    let end = sigil_value_run_end(bytes, i + 1);
+                    self.i = end;
+                    return Some((i, end, RawSpan::Number(&text[i..end])));
+                }
+                self.i = i + 1;
+                return Some((i, i + 1, RawSpan::Marker(&text[i..i + 1])));
+            }
+            if b == b'$' {
+                if looks_like_dollar_quote_opener(bytes, i) {
+                    self.prev_word_is_e = false;
+                    self.i = text.len();
+                    return Some((i, text.len(), RawSpan::OpaqueText(&text[i..])));
+                }
+                if next.is_some_and(|n| n.is_ascii_digit()) {
+                    let mut digit_end = i + 1;
+                    while digit_end < bytes.len() && bytes[digit_end].is_ascii_digit() {
+                        digit_end += 1;
+                    }
+                    let digits = &text[i + 1..digit_end];
+                    let is_decimal_money =
+                        bytes.get(digit_end) == Some(&b'.') && bytes.get(digit_end + 1).is_some_and(u8::is_ascii_digit);
+                    let is_comma_grouped_money = bytes.get(digit_end) == Some(&b',')
+                        && bytes
+                            .get(digit_end + 1..digit_end + 4)
+                            .is_some_and(|tri| tri.iter().all(u8::is_ascii_digit))
+                        && !bytes.get(digit_end + 4).is_some_and(u8::is_ascii_digit);
+                    let has_glued_word = bytes.get(digit_end).is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_');
+                    let declared = grammar.redact_parameter_markers.contains(&"$N");
+                    let is_valid_param = declared
+                        && !sigil_attached_to_prev(text, i)
+                        && !digits.starts_with('0')
+                        && digits.parse::<u32>().is_ok_and(|n| (1..=MAX_DOLLAR_PARAM_INDEX).contains(&n))
+                        && !is_decimal_money
+                        && !is_comma_grouped_money
+                        && !has_glued_word;
+                    self.prev_word_is_e = false;
+                    if is_valid_param {
+                        self.i = digit_end;
+                        return Some((i, digit_end, RawSpan::Marker(&text[i..digit_end])));
+                    }
+                    let end = sigil_value_run_end(bytes, i + 1);
+                    self.i = end;
+                    return Some((i, end, RawSpan::Number(&text[i..end])));
+                }
+                if next.is_some_and(|n| n.is_ascii_alphabetic() || n == b'_') {
+                    let end = sigil_value_run_end(bytes, i + 1);
+                    self.prev_word_is_e = false;
+                    self.i = end;
+                    return Some((i, end, RawSpan::Number(&text[i..end])));
+                }
+            }
+            if b == b'@' {
+                let mut prefix_len = 1usize;
+                while bytes.get(i + prefix_len) == Some(&b'@') {
+                    prefix_len += 1;
+                }
+                let after = bytes.get(i + prefix_len).copied();
+                if prefix_len >= 3 {
+                    let end = sigil_value_run_end(bytes, i + prefix_len);
+                    self.prev_word_is_e = false;
+                    self.i = end;
+                    return Some((i, end, RawSpan::Number(&text[i..end])));
+                }
+                if after.is_some_and(|c| c.is_ascii_alphabetic() || c == b'_') {
+                    self.prev_word_is_e = false;
+                    if grammar.redact_parameter_markers.contains(&"@name") && !sigil_attached_to_prev(text, i) {
+                        let mut end = i + prefix_len + 1;
+                        while end < bytes.len() && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_') {
+                            end += 1;
+                        }
+                        self.i = end;
+                        return Some((i, end, RawSpan::Marker(&text[i..end])));
+                    }
+                    let end = sigil_value_run_end(bytes, i + prefix_len);
+                    self.i = end;
+                    return Some((i, end, RawSpan::Number(&text[i..end])));
+                }
+                if after.is_some_and(|c| c.is_ascii_digit()) {
+                    let end = sigil_value_run_end(bytes, i + prefix_len);
+                    self.prev_word_is_e = false;
+                    self.i = end;
+                    return Some((i, end, RawSpan::Number(&text[i..end])));
+                }
+            }
+            if b == b':' {
+                if next.is_some_and(|c| c.is_ascii_alphabetic() || c == b'_') {
+                    self.prev_word_is_e = false;
+                    if grammar.redact_parameter_markers.contains(&":name") && !sigil_attached_to_prev(text, i) {
+                        let mut end = i + 2;
+                        while end < bytes.len() && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_') {
+                            end += 1;
+                        }
+                        self.i = end;
+                        return Some((i, end, RawSpan::Marker(&text[i..end])));
+                    }
+                    let end = sigil_value_run_end(bytes, i + 1);
+                    self.i = end;
+                    return Some((i, end, RawSpan::Number(&text[i..end])));
+                }
+                if next.is_some_and(|c| c.is_ascii_digit()) && !sigil_attached_to_prev(text, i) {
+                    let end = sigil_value_run_end(bytes, i + 1);
+                    self.prev_word_is_e = false;
+                    self.i = end;
+                    return Some((i, end, RawSpan::Number(&text[i..end])));
+                }
+            }
+        }
+
+        // Placeholders in fingerprint mode vs preserved parameter/variable markers in legacy redact mode.
         if options.placeholders {
             if b == b'?' {
                 let mut end = i + 1;
@@ -433,7 +676,8 @@ impl<'a, 'grammar> Scanner<'a, 'grammar> {
                 self.i = end;
                 return Some((i, end, RawSpan::Placeholder(&text[i..end])));
             }
-        } else if matches!(b, b'@' | b':')
+        } else if !options.strict_redaction
+            && matches!(b, b'@' | b':')
             && !(b == b':' && next == Some(b':'))
             && text
                 .get(i + 1..)
@@ -483,6 +727,8 @@ impl<'a, 'grammar> Scanner<'a, 'grammar> {
         let is_word = |c: char, first: bool| {
             if !options.placeholders && first {
                 c.is_alphabetic() || c == '_'
+            } else if options.strict_redaction {
+                c.is_alphanumeric() || matches!(c, '_' | '$') || (c == '#' && !grammar.hash_line_comment.ends_word())
             } else {
                 c.is_alphanumeric()
                     || matches!(c, '_' | '$' | '@')
@@ -523,6 +769,26 @@ impl<'a, 'grammar> Scanner<'a, 'grammar> {
             return Some((i, i + 3, RawSpan::Punct(&text[i..i + 3])));
         }
 
+        if options.strict_redaction {
+            if bytes.get(i..i + 4) == Some(b"!~~*") {
+                self.prev_word_is_e = false;
+                self.i = i + 4;
+                return Some((i, i + 4, RawSpan::Punct(&text[i..i + 4])));
+            }
+            if let Some(tri) = bytes.get(i..i + 3)
+                && matches!(tri, b"!~~" | b"~~*")
+            {
+                self.prev_word_is_e = false;
+                self.i = i + 3;
+                return Some((i, i + 3, RawSpan::Punct(&text[i..i + 3])));
+            }
+            if bytes.get(i..i + 2) == Some(b"~~") {
+                self.prev_word_is_e = false;
+                self.i = i + 2;
+                return Some((i, i + 2, RawSpan::Punct(&text[i..i + 2])));
+            }
+        }
+
         if let Some(pair) = bytes.get(i..i + 2)
             && matches!(pair, b"<=" | b">=" | b"<>" | b"!=" | b":=" | b"||" | b"&&" | b"<<" | b">>" | b"::")
         {
@@ -531,6 +797,12 @@ impl<'a, 'grammar> Scanner<'a, 'grammar> {
             }
             self.i = i + 2;
             return Some((i, i + 2, RawSpan::Punct(&text[i..i + 2])));
+        }
+
+        if options.strict_redaction && ((!ch.is_ascii() && ch != '…') || b < 0x20 || b == 0x7f) {
+            self.prev_word_is_e = false;
+            self.i = text.len();
+            return Some((i, text.len(), RawSpan::OpaqueText(&text[i..])));
         }
 
         let end = i + ch.len_utf8();
@@ -643,8 +915,161 @@ fn scan_block_comment_end(
     plain
 }
 
+fn hash_starts_a_line(text: &str, byte_idx: usize) -> bool {
+    let bytes = text.as_bytes();
+    let mut j = byte_idx;
+    while j > 0 && matches!(bytes[j - 1], b' ' | b'\t') {
+        j -= 1;
+    }
+    j == 0 || matches!(bytes[j - 1], b'\n' | b'\r')
+}
+
 fn word_before(text: &str, byte_idx: usize) -> bool {
     text[..byte_idx].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_')
+}
+
+fn sigil_attached_to_prev(text: &str, byte_idx: usize) -> bool {
+    text[..byte_idx].chars().next_back().is_some_and(|c| {
+        c.is_alphanumeric() || matches!(c, '_' | '@' | ')' | ']' | '\'' | '"' | '`' | '\u{2019}' | '\u{201d}')
+    })
+}
+
+/// Consume a contiguous `[A-Za-z0-9_.,]` value run after a sigil, stopping before any trailing `,` or `.`
+/// that is not immediately followed by an ASCII word/digit byte (so SQL list separators stay intact).
+fn sigil_value_run_end(bytes: &[u8], from: usize) -> usize {
+    let mut i = from;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b.is_ascii_alphanumeric() || b == b'_' {
+            i += 1;
+        } else if matches!(b, b'.' | b',') && bytes.get(i + 1).is_some_and(|n| n.is_ascii_alphanumeric() || *n == b'_')
+        {
+            i += 1;
+        } else {
+            break;
+        }
+    }
+    i
+}
+
+/// True when `bytes[i..]` begins with `$$` or `$<tag-bytes>$` (ASCII word chars or UTF-8 non-ASCII bytes),
+/// i.e. a dollar-quote opener on an engine that did not accept it as a dollar-quoted string literal.
+fn looks_like_dollar_quote_opener(bytes: &[u8], i: usize) -> bool {
+    if bytes.get(i) != Some(&b'$') {
+        return false;
+    }
+    let mut j = i + 1;
+    while j < bytes.len() && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_' || bytes[j] >= 0x80) {
+        j += 1;
+    }
+    bytes.get(j) == Some(&b'$')
+}
+
+/// Typed SQL string literal prefixes recognized directly adjacent to `'` in strict redaction mode (S2).
+const TYPED_STRING_PREFIXES: &[&str] = &[
+    "date",
+    "datetime",
+    "datetime2",
+    "datetimeoffset",
+    "smalldatetime",
+    "time",
+    "timetz",
+    "timestamp",
+    "timestamptz",
+    "interval",
+    "json",
+    "jsonb",
+    "uuid",
+    "uniqueidentifier",
+    "inet",
+    "cidr",
+    "macaddr",
+    "macaddr8",
+    "bytea",
+    "bit",
+    "varbit",
+    "text",
+    "citext",
+    "bpchar",
+    "varchar",
+    "char",
+    "nchar",
+    "nvarchar",
+    "binary",
+    "varbinary",
+    "numeric",
+    "decimal",
+    "money",
+    "smallmoney",
+    "bool",
+    "boolean",
+    "int",
+    "int2",
+    "int4",
+    "int8",
+    "integer",
+    "bigint",
+    "smallint",
+    "float",
+    "float4",
+    "float8",
+    "double",
+    "real",
+    "xml",
+    "hstore",
+    "ltree",
+    "tsvector",
+    "tsquery",
+    "regclass",
+    "regtype",
+    "daterange",
+    "tsrange",
+    "tstzrange",
+    "int4range",
+    "int8range",
+    "numrange",
+];
+
+/// Returns `(prefix_len_before_quote, force_e_escape)` when `text[i..]` starts with a prefixed, national,
+/// charset (`_utf8mb4'...'`), `U&'...'`, or typed (`DATE'...'`) single-quoted string literal.
+fn strict_string_prefix(text: &str, i: usize, grammar: &GrammarProfile) -> Option<(usize, bool)> {
+    let bytes = text.as_bytes();
+    let b = bytes[i];
+    if matches!(b, b'u' | b'U') && bytes.get(i + 1) == Some(&b'&') && bytes.get(i + 2) == Some(&b'\'') {
+        return Some((2, false));
+    }
+    if bytes.get(i + 1) == Some(&b'\'') {
+        if matches!(b, b'e' | b'E') {
+            return Some((1, grammar.e_prefixed_string_escapes));
+        }
+        if matches!(b, b'n' | b'N' | b'x' | b'X' | b'b' | b'B') {
+            return Some((1, false));
+        }
+        return None;
+    }
+    if b == b'_' {
+        let mut end = i + 1;
+        while end < bytes.len() && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_') {
+            end += 1;
+        }
+        if end > i + 1 && bytes.get(end) == Some(&b'\'') {
+            return Some((end - i, false));
+        }
+        return None;
+    }
+    if b.is_ascii_alphabetic() {
+        let mut end = i + 1;
+        while end < bytes.len() && bytes[end].is_ascii_alphanumeric() {
+            end += 1;
+        }
+        if bytes.get(end) == Some(&b'\'') {
+            let word = &text[i..end];
+            if TYPED_STRING_PREFIXES.iter().any(|p| p.eq_ignore_ascii_case(word)) {
+                return Some((end - i, false));
+            }
+        }
+    }
+    None
 }
 
 pub fn skip_quoted_closed_bytes(text: &str, start: usize, close: u8, backslash: bool) -> (usize, bool) {
@@ -848,96 +1273,6 @@ fn clip_at_backtick_run(raw: &str, count: usize) -> &str {
     raw
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ProseSpan<'a> {
-    Plain(&'a str),
-    CodeFence { fence: &'a str, content_start: usize },
-    OuterString { quote: char, is_e_quote: bool, quote_start: usize },
-    DollarString { closed: bool },
-    UnicodeQuote,
-    Guid,
-}
-
-fn is_prose_string_prefix(word: &str) -> bool {
-    (word.len() == 1 && matches!(word.as_bytes()[0].to_ascii_uppercase(), b'N' | b'E' | b'X' | b'B' | b'Q'))
-        || (word.starts_with('_')
-            && word.len() > 1
-            && word[1..].bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
-}
-
-/// Tokenize prose text through the canonical scanner so Markdown code fences (of any backtick length),
-/// outer SQL literals (single quotes, prefixed/charset quotes, string-mode double quotes, dollar quotes,
-/// Unicode quotes), and unquoted GUIDs are never parsed by ad-hoc loops outside `scanner.rs`.
-///
-/// The visitor returns `Some(next_byte_offset)` to continue scanning from that offset, or `None` to stop.
-pub(crate) fn scan_prose<'a>(
-    text: &'a str,
-    grammar: &GrammarProfile,
-    double_quote: DoubleQuote,
-    mut visit: impl FnMut(usize, usize, ProseSpan<'a>) -> Option<usize>,
-) {
-    let bytes = text.as_bytes();
-    let mut i = 0usize;
-    let mut plain_start = 0usize;
-    let mut prev_word_start: Option<usize> = None;
-
-    while i < bytes.len() {
-        let ch = text[i..].chars().next().unwrap_or('\0');
-        let special = if ch == '`' {
-            let run_end = backtick_run_end(bytes, i);
-            Some((i, run_end, ProseSpan::CodeFence { fence: &text[i..run_end], content_start: run_end }))
-        } else if !ch.is_ascii()
-            && let Some((_, len, _)) = grammar.unicode_quote(&text[i..])
-        {
-            Some((i, i + len, ProseSpan::UnicodeQuote))
-        } else if ch == '"' && double_quote == DoubleQuote::String {
-            Some((i, i + 1, ProseSpan::OuterString { quote: '"', is_e_quote: false, quote_start: i }))
-        } else if ch == '\'' {
-            let prev_word = prev_word_start.map(|start| &text[start..i]);
-            let is_sql_string = prev_word.is_none_or(is_prose_string_prefix);
-            if is_sql_string {
-                let is_e_quote =
-                    grammar.e_prefixed_string_escapes && prev_word.is_some_and(|w| w.eq_ignore_ascii_case("e"));
-                Some((i, i + 1, ProseSpan::OuterString { quote: '\'', is_e_quote, quote_start: i }))
-            } else {
-                None
-            }
-        } else if ch == '$'
-            && let Some((len, closed)) = archive_dollar_quote_end(grammar, &text[i..])
-        {
-            Some((i, i + len, ProseSpan::DollarString { closed }))
-        } else if prev_word_start.is_none() && is_guid(&text[i..]) {
-            Some((i, i + 36, ProseSpan::Guid))
-        } else {
-            None
-        };
-
-        if let Some((start, end, span)) = special {
-            if plain_start < start && visit(plain_start, start, ProseSpan::Plain(&text[plain_start..start])).is_none() {
-                return;
-            }
-            let Some(next_i) = visit(start, end, span) else {
-                return;
-            };
-            i = next_i;
-            plain_start = next_i;
-            prev_word_start = None;
-            continue;
-        }
-
-        if ch.is_alphanumeric() || ch == '_' {
-            prev_word_start.get_or_insert(i);
-        } else {
-            prev_word_start = None;
-        }
-        i += ch.len_utf8();
-    }
-
-    if plain_start < bytes.len() {
-        let _ = visit(plain_start, bytes.len(), ProseSpan::Plain(&text[plain_start..]));
-    }
-}
-
 /// `text` starts with an 8-4-4-4-12 hex UUID that isn't part of a longer word.
 pub(crate) fn is_guid(text: &str) -> bool {
     text.len() >= 36
@@ -1075,8 +1410,10 @@ mod tests {
             redact_cut_clauses: &[],
             redact_external_relation_functions: &[],
             redact_parameter_markers: &[],
+            redact_pattern_operators: &["LIKE", "ILIKE"],
             two_part_relation_leads_with_database: false,
             redact_two_part_builtin_qualifiers: &[],
+            compilation_recheck_directive: None,
         }
     }
 

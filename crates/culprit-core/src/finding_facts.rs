@@ -33,6 +33,12 @@ impl FindingFacts {
     }
 }
 
+impl culprit_model::finding::RecordedFindingMessages for FindingFacts {
+    fn finding_messages(&self) -> Option<&culprit_model::finding::FindingMessages> {
+        Some(&self.base.messages)
+    }
+}
+
 impl std::ops::Deref for FindingFacts {
     type Target = culprit_model::finding::FindingFacts;
 

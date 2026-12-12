@@ -391,9 +391,11 @@ impl Decision {
                 f.actionability = Actionability::History;
                 f.severity = Severity::Low;
                 f.fix = Some(Fix { summary: String::new(), sql: None, cost: None });
+                f.facts.portable_mut().messages.fix_summary = None;
             }
             Change::Creation { .. } => {
                 f.fix = Some(Fix { summary: String::new(), sql: None, cost: None });
+                f.facts.portable_mut().messages.fix_summary = None;
             }
             Change::IndexWork => {
                 if f.actionability != Actionability::History {
@@ -444,8 +446,8 @@ impl Decision {
                     t!("refine.lifecycle.ran_once", one = one, window = window)
                 };
                 f.caveats.insert(0, caveat);
-                f.verify.insert(0, t!("refine.lifecycle.ran_once_verify"));
                 f.facts.portable_mut().nothing_to_check = None;
+                super::prepend_verify_message(f_entry, culprit_model::message!("refine.lifecycle.ran_once_verify"));
             }
             Change::Quiet { seconds, last, one, by_first_scan } => {
                 let (span, when) = (format::duration(seconds * 1000.0), format::short_when(last));
@@ -478,27 +480,30 @@ impl Decision {
                 f.caveats.insert(0, with_successor(caveat, next, false));
             }
             Change::Gone => {
-                if let Some(fix) = f.fix.as_mut() {
-                    fix.summary =
-                        t!("refine.lifecycle.gone_fix", n = self.tables.len(), tables = format::list(&self.tables));
-                }
                 f.facts.portable_mut().advice.running_totals_explained = false;
-                f.verify = vec![t!("refine.lifecycle.gone_verify")];
                 f.facts.portable_mut().nothing_to_check = Some(NothingToCheck::Gone);
+                super::replace_fix_summary_text(
+                    f_entry,
+                    t!("refine.lifecycle.gone_fix", n = self.tables.len(), tables = format::list(&self.tables)),
+                );
+                super::replace_verify_text(f_entry, vec![t!("refine.lifecycle.gone_verify")]);
             }
             Change::Creation { one, successor: next } => {
-                if let Some(fix) = f.fix.as_mut() {
+                if f.fix.is_some() {
                     let nothing = t!("refine.lifecycle.nothing_to_create", one = if *one { "yes" } else { "no" });
-                    fix.summary = with_successor(nothing, next, true);
+                    let replacement = with_successor(nothing, next, true);
+                    super::replace_fix_summary_text(f_entry, replacement);
                 }
             }
             Change::IndexWork => {
-                if let Some(fix) = &mut f.fix {
-                    fix.summary = t!("refine.lifecycle.index_candidate", candidate = std::mem::take(&mut fix.summary));
-                }
                 f.facts.portable_mut().advice.running_totals_explained = false;
-                f.verify = vec![t!("refine.lifecycle.index_candidate_verify")];
                 f.facts.portable_mut().nothing_to_check = None;
+                super::wrap_fix_summary_parts(
+                    f_entry,
+                    |candidate| t!("refine.lifecycle.index_candidate", candidate = candidate),
+                    |candidate| culprit_model::message!("refine.lifecycle.index_candidate", candidate = candidate),
+                );
+                super::replace_verify_text(f_entry, vec![t!("refine.lifecycle.index_candidate_verify")]);
             }
             Change::Verification => {
                 if matches!(
@@ -509,7 +514,7 @@ impl Decision {
                 }
                 f.facts.portable_mut().nothing_to_check = Some(NothingToCheck::UntilItReturns);
                 f.facts.portable_mut().advice.running_totals_explained = false;
-                f.verify = vec![if f.queries.is_empty()
+                let line = if f.queries.is_empty()
                     && f.facts.portable().refine_role == Some(FindingRole::MissingIndex)
                 {
                     t!("refine.lifecycle.verify_if_asked_again")
@@ -517,7 +522,8 @@ impl Decision {
                     t!("refine.lifecycle.verify_if_it_runs_again")
                 } else {
                     t!("refine.lifecycle.verify_if_they_run_again")
-                }];
+                };
+                super::replace_verify_text(f_entry, vec![line]);
             }
         }
     }

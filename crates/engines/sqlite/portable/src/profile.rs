@@ -417,7 +417,6 @@ static REPORTING: ReportingProfile = ReportingProfile {
     wait_log_category_meaning: TextSpec { key: catalog_key!("core.waits.category.log.meaning.sqlite"), args: &[] },
     wait_log_category_gist: TextSpec { key: catalog_key!("core.waits.category.log.gist.sqlite"), args: &[] },
     explain_aggregate_run_variation: false,
-    compilation_recheck_directive: None,
     retains_statement_family_entries: false,
     monitoring_markers: &["sqlite_master", "sqlite_schema", "sqlite_temp_master", "pragma_", "sqlite_version("],
     monitoring_prefixes: &["pragma "],

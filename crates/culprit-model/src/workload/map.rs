@@ -67,6 +67,7 @@ impl<P, C, V, W, T> QueryStat<P, C, V, W, T> {
             },
         )?;
         Ok(QueryStat {
+            recompile_on_execution: None,
             native_identity: self.native_identity,
             native_plan_identity: self.native_plan_identity,
             requests: self.requests,

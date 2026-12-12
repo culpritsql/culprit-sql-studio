@@ -2,4 +2,9 @@
 import type { PayloadUnavailable } from "./PayloadUnavailable";
 import type { Sha256Digest } from "./Sha256Digest";
 
-export type DefinitionPayload = { "state": "available", text: string, sha256: Sha256Digest, redaction_version: number, } | { "state": "unavailable", reason: PayloadUnavailable, };
+export type DefinitionPayload = { "state": "available", text: string, sha256: Sha256Digest, redaction_version: number, 
+/**
+ * Typed ingress fact derived from the original statement before option cut clauses run.
+ * `Some(bool)` on grammars that declare a statement recompile directive; `None` otherwise or for non-statements.
+ */
+recompile_on_execution?: boolean, } | { "state": "unavailable", reason: PayloadUnavailable, };

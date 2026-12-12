@@ -182,10 +182,10 @@ fn evidence(
 
 fn original_focus(source: &CollectionDescription, name: &str, command: MaintenanceCommand) -> ActivityRequestFocus {
     let roster = culprit_portable_roster::builtin_roster();
-    let mut actor = activity_observation(DefinitionPayload::sql_with_grammar(
-        &format!("{} private_maintenance_table", command.as_native()),
-        roster.require(&crate::engine_ids::POSTGRES).unwrap().grammar(),
-    ));
+    let grammar = roster.require(&crate::engine_ids::POSTGRES).unwrap().grammar();
+    let sql = format!("{} private_maintenance_table", command.as_native());
+    let mut actor = activity_observation(DefinitionPayload::sql_with_grammar(&sql, grammar));
+    actor.statement_maintenance = Some(culprit_model::StatementMaintenance::classify_for_grammar(&sql, grammar));
     actor.key = ActivityKey {
         session: NativeActivityIdentity { id: "61".into(), generation: "2020-01-01T11:00:00.000000Z".into() },
         request: Some(NativeActivityIdentity { id: "statement".into(), generation: "2020-01-01T11:59:59Z".into() }),

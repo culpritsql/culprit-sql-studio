@@ -428,7 +428,8 @@ impl TelemetrySource for TestSource {
                 let payload = DefinitionPayload::Available {
                     text: raw.into(),
                     sha256: culprit_model::Digest::sha256(raw.as_bytes()),
-                    redaction_version: 1,
+                    redaction_version: culprit_model::plan::REDACTION_VERSION,
+                    recompile_on_execution: None,
                 };
                 match &mut record {
                     TelemetryRecord::QueryDefinition(row) => row.sql = payload,
@@ -1419,8 +1420,10 @@ fn activity_row() -> culprit_core::telemetry::ActivityObservation {
         statement: DefinitionPayload::Available {
             text: "SELECT N'activity-canary-secret'".into(),
             sha256: culprit_model::Digest::sha256(b"SELECT N'activity-canary-secret'"),
-            redaction_version: 1,
+            redaction_version: culprit_model::plan::REDACTION_VERSION,
+            recompile_on_execution: None,
         },
+        statement_maintenance: None,
     }
 }
 fn activity_rows(scenario: Scenario, step: usize) -> Vec<culprit_core::telemetry::ActivityObservation> {

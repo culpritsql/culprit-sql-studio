@@ -201,6 +201,7 @@ fn privacy_guard_excludes_only_focus_identity_and_still_catches_literal_content(
         text: sql.into(),
         sha256: culprit_model::Digest::sha256(sql.as_bytes()),
         redaction_version: REDACTION_VERSION,
+        recompile_on_execution: None,
     });
     assert!(writer_content(&report).contains("9264"), "an actual unredacted SQL literal must fail the guard");
 }

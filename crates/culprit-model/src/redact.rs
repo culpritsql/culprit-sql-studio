@@ -207,6 +207,9 @@ pub const MAX_VALID_DIGITS: usize = 39;
 
 /// True when `raw` is a canonical bounded ASCII signed integer or decimal (`^-?[0-9]+(\.[0-9]+)?$`, <= 39 digits).
 pub fn is_valid_digits(raw: &str) -> bool {
+    if raw.len() > MAX_VALID_DIGITS + 2 {
+        return false;
+    }
     let body = raw.strip_prefix('-').unwrap_or(raw);
     if body.is_empty() {
         return false;
@@ -264,7 +267,7 @@ pub fn is_valid_calendar_clock(year: u16, month: u16, day: u16, hour: u16, minut
 /// True when `raw` is a validated ISO-8601 / RFC-3339 or SQL offset-free timestamp (`YYYY-MM-DD[T ]HH:MM:SS[.f{1..=9}][Z|±HH:MM]`).
 pub fn is_valid_timestamp(raw: &str) -> bool {
     let bytes = raw.as_bytes();
-    if bytes.len() < 19 {
+    if !(19..=35).contains(&bytes.len()) {
         return false;
     }
     if !(bytes[4] == b'-'
@@ -331,33 +334,7 @@ pub fn redact_message_with(message: &mut Message, mask_arg: &mut dyn FnMut(&str,
                 *text = mask_arg(name, text);
             }
         }
-        MessageLeafMut::Argument(_, MessageValue::EngineError(text)) => {
-            *text = REDACTED_PLACEHOLDER.into();
-        }
-        MessageLeafMut::Argument(_, value @ MessageValue::Digits(_)) => {
-            if let MessageValue::Digits(raw) = value
-                && !is_valid_digits(raw)
-            {
-                *value = MessageValue::Text(REDACTED_PLACEHOLDER.into());
-            }
-        }
-        MessageLeafMut::Argument(_, value @ MessageValue::DateSpan { .. }) => {
-            if let MessageValue::DateSpan { from, to } = value
-                && !(is_valid_timestamp(from) && is_valid_timestamp(to))
-            {
-                *value = MessageValue::Text(REDACTED_PLACEHOLDER.into());
-            }
-        }
-        MessageLeafMut::Argument(
-            _,
-            MessageValue::Number(_)
-            | MessageValue::Count(_)
-            | MessageValue::Duration(_)
-            | MessageValue::Bytes(_)
-            | MessageValue::Percent(_)
-            | MessageValue::Keyword(_)
-            | MessageValue::Message(_),
-        ) => {}
+        MessageLeafMut::Argument(_, value) => redact_recorded_value(value, &|_| REDACTED_PLACEHOLDER.into()),
     });
 }
 
@@ -390,18 +367,26 @@ pub fn redact_recorded_value(value: &mut MessageValue, redact_text: &impl Fn(&st
     match value {
         MessageValue::EngineError(text) => *text = REDACTED_PLACEHOLDER.into(),
         MessageValue::Text(text) => *text = redact_text(text),
-        MessageValue::Keyword(kw) => kw.clamp_to_other(),
-        MessageValue::Message(nested) => redact_recorded_message(nested, redact_text),
-        MessageValue::Digits(raw) => {
-            if !is_valid_digits(raw) {
-                *value = MessageValue::Text(REDACTED_PLACEHOLDER.into());
+        MessageValue::Timestamp(text) => {
+            if !is_valid_timestamp(text) {
+                *text = REDACTED_PLACEHOLDER.into();
             }
         }
         MessageValue::DateSpan { from, to } => {
-            if !(is_valid_timestamp(from) && is_valid_timestamp(to)) {
-                *value = MessageValue::Text(REDACTED_PLACEHOLDER.into());
+            if !is_valid_timestamp(from) {
+                *from = REDACTED_PLACEHOLDER.into();
+            }
+            if !is_valid_timestamp(to) {
+                *to = REDACTED_PLACEHOLDER.into();
             }
         }
+        MessageValue::Digits(text) => {
+            if !is_valid_digits(text) {
+                *text = REDACTED_PLACEHOLDER.into();
+            }
+        }
+        MessageValue::Keyword(kw) => kw.clamp_to_other(),
+        MessageValue::Message(nested) => redact_recorded_message(nested, redact_text),
         MessageValue::Number(_)
         | MessageValue::Count(_)
         | MessageValue::Duration(_)
@@ -427,6 +412,7 @@ pub fn visit_scoped_message(message: &Message, visit: &mut dyn FnMut(SensitiveKi
             | MessageValue::Bytes(_)
             | MessageValue::Percent(_)
             | MessageValue::Digits(_)
+            | MessageValue::Timestamp(_)
             | MessageValue::DateSpan { .. }
             | MessageValue::Message(_) => {}
         },
@@ -1078,9 +1064,71 @@ mod tests {
         assert!(repl.is_valid());
     }
 
+    #[test]
+    fn redact_recorded_value_validates_timestamps_date_spans_and_digits() {
+        let mask_all = |_: &str| "…".to_owned();
+
+        let mut valid_ts = MessageValue::Timestamp("2020-01-01T10:00:00Z".into());
+        redact_recorded_value(&mut valid_ts, &mask_all);
+        assert_eq!(valid_ts, MessageValue::Timestamp("2020-01-01T10:00:00Z".into()));
+
+        let mut tampered_ts = MessageValue::Timestamp("CANARY_TS_999".into());
+        redact_recorded_value(&mut tampered_ts, &mask_all);
+        assert_eq!(tampered_ts, MessageValue::Timestamp(REDACTED_PLACEHOLDER.into()));
+
+        let mut tampered_span =
+            MessageValue::DateSpan { from: "2020-01-01T10:00:00Z".into(), to: "CANARY_SPAN_999".into() };
+        redact_recorded_value(&mut tampered_span, &mask_all);
+        assert_eq!(
+            tampered_span,
+            MessageValue::DateSpan { from: "2020-01-01T10:00:00Z".into(), to: REDACTED_PLACEHOLDER.into() }
+        );
+
+        let mut valid_digits = MessageValue::Digits("12.345".into());
+        redact_recorded_value(&mut valid_digits, &mask_all);
+        assert_eq!(valid_digits, MessageValue::Digits("12.345".into()));
+
+        let mut max_digits = MessageValue::Digits("9".repeat(39));
+        redact_recorded_value(&mut max_digits, &mask_all);
+        assert_eq!(max_digits, MessageValue::Digits("9".repeat(39)));
+
+        for bad in ["CANARY_DIGITS_999".to_owned(), "1".repeat(40), format!("{}.{}", "1".repeat(20), "2".repeat(20))] {
+            let mut tampered_digits = MessageValue::Digits(bad);
+            redact_recorded_value(&mut tampered_digits, &mask_all);
+            assert_eq!(tampered_digits, MessageValue::Digits(REDACTED_PLACEHOLDER.into()));
+        }
+    }
+
+    #[test]
+    fn redact_scoped_message_validates_timestamp_date_span_and_digits_r46a_h1() {
+        let mut msg = Message::catalog(
+            crate::catalog_key!("engine.query_log.statements"),
+            &[
+                ("ts_bad", MessageValue::Timestamp("CANARY_TS_999".into())),
+                ("ts_bad_date", MessageValue::Timestamp("2026-02-31T00:00:00Z".into())),
+                ("ts_ok", MessageValue::Timestamp("2020-01-01T10:00:00Z".into())),
+                (
+                    "span_bad",
+                    MessageValue::DateSpan { from: "2020-01-01T10:00:00Z".into(), to: "CANARY_SPAN_999".into() },
+                ),
+                ("digits_bad", MessageValue::Digits("CANARY_DIGITS_999".into())),
+                ("digits_long", MessageValue::Digits("1".repeat(40))),
+                ("digits_ok", MessageValue::Digits("12.345".into())),
+            ],
+        );
+        redact_scoped_message(&mut msg, &StampLookup::unstamped());
+        let wire = serde_json::to_string(&msg).unwrap();
+        for leak in ["CANARY_TS_999", "2026-02-31T00:00:00Z", "CANARY_SPAN_999", "CANARY_DIGITS_999", &"1".repeat(40)] {
+            assert!(!wire.contains(leak), "redact_scoped_message leaked {leak:?} in {wire}");
+        }
+        assert!(wire.contains("2020-01-01T10:00:00Z"), "valid timestamp must survive: {wire}");
+        assert!(wire.contains("12.345"), "valid digits must survive: {wire}");
+    }
+
     #[cfg(not(culprit_browser_catalog))]
     #[test]
-    fn redact_scoped_message_masks_every_text_argument_across_every_registered_catalog_key_and_keeps_closed_relation_keywords() {
+    fn redact_scoped_message_masks_every_text_argument_across_every_registered_catalog_key_and_keeps_closed_relation_keywords()
+     {
         const CANARY: &str = "CANARY_SCOPED_TEXT_SECRET_9876543";
         let english = crate::i18n::english();
         let stamps = stamps_for(|visit| {
@@ -1092,17 +1140,18 @@ mod tests {
         for key in english.keys() {
             let template = english.message(key).expect("english key has template");
             let arg_kinds = crate::i18n::argument_kinds(template).expect("english template parses");
-            let mut arguments: BTreeMap<String, MessageValue> = arg_kinds
-                .keys()
-                .map(|name| (name.clone(), MessageValue::Text(CANARY.to_owned())))
-                .collect();
+            let mut arguments: BTreeMap<String, MessageValue> =
+                arg_kinds.keys().map(|name| (name.clone(), MessageValue::Text(CANARY.to_owned()))).collect();
             arguments.insert("extra_undeclared".to_owned(), MessageValue::Text(CANARY.to_owned()));
             let mut msg = Message::Catalog { key: key.to_owned(), arguments };
             redact_scoped_message(&mut msg, &lookup);
             let wire = serde_json::to_string(&msg).unwrap();
             let rendered = msg.render();
             assert!(!wire.contains(CANARY), "redact_scoped_message leaked canary in wire JSON for {key}: {wire}");
-            assert!(!rendered.contains(CANARY), "redact_scoped_message leaked canary in rendered text for {key}: {rendered}");
+            assert!(
+                !rendered.contains(CANARY),
+                "redact_scoped_message leaked canary in rendered text for {key}: {rendered}"
+            );
         }
 
         // Closed static YSQL relation labels carried as MessageValue::Keyword survive redaction,
@@ -1119,7 +1168,10 @@ mod tests {
             );
             redact_scoped_message(&mut msg, &lookup);
             let rendered = msg.render();
-            assert!(rendered.contains(relation), "closed relation keyword `{relation}` must survive redaction: {rendered}");
+            assert!(
+                rendered.contains(relation),
+                "closed relation keyword `{relation}` must survive redaction: {rendered}"
+            );
             assert!(!rendered.contains(node), "node UUID leaked: {rendered}");
             assert!(rendered.contains("redacted-"), "node must be masked: {rendered}");
         }
@@ -1233,10 +1285,8 @@ mod tests {
         assert!(!raw_text.render().contains(CANARY));
         assert!(!serde_json::to_string(&raw_text).unwrap().contains(CANARY));
 
-        let mut raw_seq = Message::Sequence {
-            messages: vec![Message::Text { text: CANARY.to_owned() }],
-            separator: " ".to_owned(),
-        };
+        let mut raw_seq =
+            Message::Sequence { messages: vec![Message::Text { text: CANARY.to_owned() }], separator: " ".to_owned() };
         redact_scoped_message(&mut raw_seq, &lookup);
         assert!(!raw_seq.render().contains(CANARY));
         assert!(!serde_json::to_string(&raw_seq).unwrap().contains(CANARY));
@@ -1288,11 +1338,7 @@ mod tests {
         assert!(langs.len() >= 9, "expected all 9 shipped locales, got {}", langs.len());
         for lang in &langs {
             for key in ["view.tuning.failure_code", "view.tuning.option_reason_code"] {
-                assert!(
-                    lang.message(key).is_some(),
-                    "locale `{}` is missing catalog key `{key}`",
-                    lang.code
-                );
+                assert!(lang.message(key).is_some(), "locale `{}` is missing catalog key `{key}`", lang.code);
             }
         }
     }

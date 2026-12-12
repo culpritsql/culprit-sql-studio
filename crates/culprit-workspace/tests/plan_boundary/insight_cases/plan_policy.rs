@@ -411,6 +411,7 @@ fn native_eager_index_spool_preserves_its_advice_bytes() {
             )
             .into(),
             fix: "Create that index permanently, so the work happens once instead of on every run.".into(),
+            fix_message: None,
             fix_sql: Some(
                 concat!(
                     "CREATE NONCLUSTERED INDEX [IX_orders_customer_id]\n    ON [app].[orders] ([customer_id]);\n",

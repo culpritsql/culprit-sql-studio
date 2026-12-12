@@ -83,6 +83,7 @@ async fn archive(engine: EngineId, plan_text: Option<&str>) -> (EvidenceService,
                     text: text.into(),
                     sha256: culprit_model::Digest::sha256(text.as_bytes()),
                     redaction_version: REDACTION_VERSION,
+                    recompile_on_execution: None,
                 };
             }
         }

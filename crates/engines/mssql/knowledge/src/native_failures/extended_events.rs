@@ -59,11 +59,8 @@ impl ExtendedEventsFrame {
     }
 
     pub fn redact_statements(&mut self, grammar: &culprit_model::GrammarProfile) {
-        use culprit_model::plan::DefinitionPayload;
         for observation in &mut self.observations {
-            if let DefinitionPayload::Available { text, .. } = &observation.statement {
-                observation.statement = DefinitionPayload::sql_with_grammar(text, grammar);
-            }
+            observation.statement.redact_for_grammar(grammar);
         }
     }
 }

@@ -224,7 +224,9 @@ pub(super) fn scan_filter(cx: &Cx) -> Vec<Draft> {
             }
         }
         if let Some(input) = relational_input_kind(n) {
-            d.fix = statistics::relational_input_advice(input, &leaf);
+            let advice = statistics::relational_input_advice_message(input, &leaf);
+            d.fix = advice.render();
+            d.fix_message = Some(advice);
             d.fix_sql = None;
             d.verify = t!("insight.relational_input.verify");
         } else {

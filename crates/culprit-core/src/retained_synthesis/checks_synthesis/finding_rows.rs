@@ -57,14 +57,12 @@ impl<'a> FindingRows<'a> {
 }
 
 pub(super) fn redact_links(projected: &mut DerivedFinding, grammar: &crate::dialect::GrammarProfile) {
-    if let Some(query) = &mut projected.query
-        && let DefinitionPayload::Available { text, .. } = &query.sql
-    {
-        query.sql = DefinitionPayload::sql_with_grammar(text, grammar);
+    if let Some(query) = &mut projected.query {
+        query.sql.redact_for_grammar(grammar);
     }
     if let Some(cause) = &mut projected.cause {
         cause.summary =
-            crate::redact::redact_prose_for_grammar(&cause.summary, grammar, crate::redact::ProseSource::Product);
+            crate::redact::redact_prose_for_grammar(&cause.summary, grammar, crate::redact::ProseSource::Engine);
     }
 }
 

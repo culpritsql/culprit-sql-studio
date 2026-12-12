@@ -11,7 +11,7 @@ pub(crate) mod checks;
 mod declared_check;
 pub(crate) use declared_check::DeclaredScanCheck;
 pub mod evidence;
-mod partition_tail;
+pub(crate) mod partition_tail;
 pub mod pipeline;
 use culprit_checks as plugin_scan;
 mod portable;

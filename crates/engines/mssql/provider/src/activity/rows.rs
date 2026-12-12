@@ -121,6 +121,7 @@ pub(super) fn record_in(row: &Rec, engine: ResolvedEngine) -> Result<Option<Acti
             host: optional_text(row, "host_name")?,
         }),
         statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+        statement_maintenance: None,
     };
     super::blocking::output_context::attach(row, &mut observation)?;
     if !observation.is_valid() {

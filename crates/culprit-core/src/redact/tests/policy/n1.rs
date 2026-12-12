@@ -1,0 +1,93 @@
+//! Rule N1 failing-first corpus: dotted names of 3+ parts keep the last two behind one `…`; empty parts keep only last.
+
+use super::{assert_sql_clean, grammar_of};
+use crate::redact::redact_sql_for_grammar;
+
+#[test]
+fn n1_three_plus_part_names_keep_last_two_and_empty_parts_keep_only_last() {
+    let mssql = crate::engine_ids::MSSQL;
+    assert_eq!(
+        assert_sql_clean(&mssql, "SELECT * FROM prod_srv.prod_db.dbo.orders", &["prod_srv", "prod_db"]),
+        "SELECT * FROM ….dbo.orders"
+    );
+    assert_eq!(
+        assert_sql_clean(&mssql, "SELECT * FROM [prod_srv].[prod_db].[dbo].[orders]", &["prod_srv", "prod_db"]),
+        "SELECT * FROM ….[dbo].[orders]"
+    );
+    assert_eq!(
+        assert_sql_clean(&mssql, "SELECT * FROM prod_srv..dbo.orders", &["prod_srv", "dbo"]),
+        "SELECT * FROM ….orders"
+    );
+    assert_eq!(assert_sql_clean(&mssql, "SELECT * FROM db..t", &["db"]), "SELECT * FROM ….t");
+    // Second pass passes `…` through unchanged (idempotent).
+    assert_eq!(redact_sql_for_grammar("SELECT * FROM ….dbo.orders", grammar_of(&mssql)), "SELECT * FROM ….dbo.orders");
+
+    for engine in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE] {
+        assert_eq!(
+            assert_sql_clean(&engine, "SELECT * FROM prod_db.public.orders", &["prod_db"]),
+            "SELECT * FROM ….public.orders",
+            "{engine:?}"
+        );
+        assert_eq!(
+            assert_sql_clean(&engine, r#"SELECT * FROM "prod_db"."public"."orders""#, &["prod_db"]),
+            r#"SELECT * FROM …."public"."orders""#,
+            "{engine:?}"
+        );
+    }
+
+    assert_eq!(
+        assert_sql_clean(&crate::engine_ids::MYSQL, "SELECT `shop`.`orders`.`id` FROM orders", &["shop"]),
+        "SELECT ….`orders`.`id` FROM orders"
+    );
+
+    for engine in super::all_engines() {
+        assert_eq!(
+            assert_sql_clean(&engine, "SELECT prod_db.orders.* FROM orders", &["prod_db"]),
+            "SELECT ….orders.* FROM orders",
+            "{engine:?}"
+        );
+        // R42a-H2: empty parts before `*` (`secret_db...*`, `secret_db..*`, `secret_db....*`) keep only `*`.
+        for sql in [
+            "SELECT secret_db...* FROM orders",
+            "SELECT secret_db..* FROM orders",
+            "SELECT secret_db....* FROM orders",
+            "SELECT secret_srv.secret_db..* FROM orders",
+        ] {
+            assert_eq!(
+                assert_sql_clean(&engine, sql, &["secret_db", "secret_srv"]),
+                "SELECT ….* FROM orders",
+                "{engine:?} on {sql}"
+            );
+        }
+    }
+}
+
+#[test]
+fn columns_and_relation_targets_keep_their_own_qualifiers() {
+    for engine in super::all_engines() {
+        let grammar = grammar_of(&engine);
+        let (relation, column) = if grammar.two_part_relation_leads_with_database {
+            ("orders", "orders.id")
+        } else {
+            ("public.orders", "public.orders.id")
+        };
+        let sql = format!("SELECT {column}, canary_db.{column} FROM canary_db.{relation}");
+        let expected = format!("SELECT {column}, ….{column} FROM ….{relation}");
+        assert_eq!(assert_sql_clean(&engine, &sql, &["canary_db"]), expected, "{engine:?}");
+        let expression = format!("{column} = canary_db.{column}");
+        assert_eq!(super::assert_expr_clean(&engine, &expression, &["canary_db"]), format!("{column} = ….{column}"));
+    }
+}
+
+#[test]
+fn invalid_name_parts_are_withheld_without_losing_the_rest_of_the_statement() {
+    for engine in super::all_engines() {
+        let grammar = grammar_of(&engine);
+        for invalid in ["\u{202e}", "\u{200b}", "\u{7f}", "\u{2028}", &"a".repeat(129)] {
+            let quoted = grammar.quote_strict(&format!("orders{invalid}CANARY")).unwrap();
+            let sql = format!("SELECT {quoted} FROM t");
+            assert_eq!(assert_sql_clean(&engine, &sql, &["CANARY"]), "SELECT … FROM t", "{engine:?}");
+            assert!(culprit_model::sql::redact_identifier_chain_for_grammar(&quoted, grammar).is_none());
+        }
+    }
+}

@@ -97,6 +97,7 @@ impl<R: NativeRead> ActivityReader<R> {
             for candidate in &mut observation.candidates {
                 if let Some(request) = &mut candidate.request {
                     request.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized };
+                    request.statement_maintenance = None;
                 }
                 candidate.plan = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized };
             }
@@ -399,9 +400,12 @@ fn qualify_candidates(
         let Some((_, Some(plan_identity))) = first.check.identities(&last.check) else { continue };
         let Some((statement, xml)) = payloads.remove(&index) else { continue };
         let request = current.request.as_mut().ok_or_else(invalid_data)?;
-        request.statement = match &statement {
-            Payload::Text(raw) => DefinitionPayload::sql_with_grammar(raw, engine.grammar()),
-            Payload::Unavailable(reason) => DefinitionPayload::Unavailable { reason: *reason },
+        (request.statement, request.statement_maintenance) = match &statement {
+            Payload::Text(raw) => (
+                DefinitionPayload::sql_with_grammar(raw, engine.grammar()),
+                Some(culprit_model::StatementMaintenance::classify_for_grammar(raw, engine.grammar())),
+            ),
+            Payload::Unavailable(reason) => (DefinitionPayload::Unavailable { reason: *reason }, None),
         };
         current.plan = match &xml {
             Payload::Text(raw) => redact_showplan_payload_in(raw, engine.grammar()),

@@ -318,7 +318,6 @@ static REPORTING: ReportingProfile = ReportingProfile {
     wait_log_category_meaning: TextSpec { key: FIXTURE_KEY, args: &[] },
     wait_log_category_gist: TextSpec { key: FIXTURE_KEY, args: &[] },
     explain_aggregate_run_variation: false,
-    compilation_recheck_directive: None,
     retains_statement_family_entries: false,
     monitoring_markers: &[],
     monitoring_prefixes: &[],
@@ -402,8 +401,10 @@ const fn make_grammar(
         redact_cut_clauses: &[],
         redact_external_relation_functions: &[],
         redact_parameter_markers: &[],
+        redact_pattern_operators: &[],
         two_part_relation_leads_with_database: false,
         redact_two_part_builtin_qualifiers: &[],
+        compilation_recheck_directive: None,
     }
 }
 

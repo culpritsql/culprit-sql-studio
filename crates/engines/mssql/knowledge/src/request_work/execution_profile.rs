@@ -451,8 +451,8 @@ impl<Focus: ExecutionFocus> MssqlCurrentExecutionProfilePoint<Focus> {
         } = &mut self.profiles
         {
             for node in nodes {
-                redact_sql(&mut node.predicate);
-                redact_sql(&mut node.seek_predicate);
+                redact_expr(&mut node.predicate);
+                redact_expr(&mut node.seek_predicate);
             }
             if let Some(work) = &self.work
                 && let MssqlCurrentRequestPlan::Observed { plan: DefinitionPayload::Available { sha256, .. }, .. } =
@@ -470,8 +470,11 @@ fn native_address(value: &str) -> bool {
     value.len() == 16 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 fn redact_sql(payload: &mut DefinitionPayload) {
+    payload.redact_for_grammar(culprit_mssql_portable::PROFILE.grammar());
+}
+fn redact_expr(payload: &mut DefinitionPayload) {
     if let DefinitionPayload::Available { text, .. } = payload {
-        *payload = DefinitionPayload::sql_with_grammar(text, culprit_mssql_portable::PROFILE.grammar());
+        *payload = DefinitionPayload::expression_with_grammar(text, culprit_mssql_portable::PROFILE.grammar());
     }
 }
 fn payload_bounded(payload: &DefinitionPayload, limit: usize) -> bool {

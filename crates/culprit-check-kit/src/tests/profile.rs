@@ -371,7 +371,6 @@ const fn reporting(per_node_index_usage_resets: bool) -> ReportingProfile {
         wait_log_category_meaning: TextSpec { key: FIXTURE_KEY, args: &[] },
         wait_log_category_gist: TextSpec { key: FIXTURE_KEY, args: &[] },
         explain_aggregate_run_variation: false,
-        compilation_recheck_directive: None,
         retains_statement_family_entries: false,
         monitoring_markers: &[],
         monitoring_prefixes: &[],
@@ -441,8 +440,10 @@ static GRAMMAR: GrammarProfile = GrammarProfile {
     redact_cut_clauses: &[],
     redact_external_relation_functions: &[],
     redact_parameter_markers: &[],
+    redact_pattern_operators: &[],
     two_part_relation_leads_with_database: false,
     redact_two_part_builtin_qualifiers: &[],
+    compilation_recheck_directive: None,
 };
 
 static READ_SAFETY: ReadSafetyProfile = ReadSafetyProfile {

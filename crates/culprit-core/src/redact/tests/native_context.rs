@@ -54,6 +54,7 @@ fn original_grant() -> StatementGrantStatistics {
             sha256: culprit_model::Digest::sha256(text.as_bytes()),
             text,
             redaction_version: REDACTION_VERSION,
+            recompile_on_execution: None,
         },
         available_columns: vec!["execution_count".into(), "total_grant_kb".into(), "total_used_grant_kb".into()],
         executions: Some("40".into()),
@@ -369,6 +370,6 @@ fn f67_grant_and_current_plan_do_not_prove_the_owner_of_finding_text() {
         culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL, crate::engine_ids::POSTGRES]).unwrap();
     let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let shared = redact_finding_in(&finding, &checked).unwrap();
-    assert_eq!(shared.summary, "Observed `SELECT '?'` during sampling.");
+    assert_eq!(shared.summary, "Observed …");
     assert!(shared.facts.statement_grant.is_none());
 }

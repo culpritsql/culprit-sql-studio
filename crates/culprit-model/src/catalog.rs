@@ -291,6 +291,48 @@ pub struct ColumnHistogram {
     pub buckets: Option<f64>,
 }
 
+/// Pre-computed expiring partition-range facts retained before shared-copy literal redaction.
+/// Absent on ordinary collected tables and whenever no range partition expires within the check window.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct PartitionExpiryFacts {
+    pub parent: String,
+    pub parts: u32,
+    pub last_part: String,
+    /// Validated ISO-8601 date (`YYYY-MM-DD`) parsed from the expiring upper range bound before redaction.
+    pub ends_on: String,
+    pub days_remaining: f64,
+}
+
+const MAX_PARTITION_EXPIRY_NAME_BYTES: usize = 256;
+const MAX_PARTITION_EXPIRY_PARTS: u32 = 100_000;
+
+impl PartitionExpiryFacts {
+    pub fn is_valid(&self) -> bool {
+        !self.parent.is_empty()
+            && self.parent.len() <= MAX_PARTITION_EXPIRY_NAME_BYTES
+            && !self.parent.chars().any(char::is_control)
+            && (1..=MAX_PARTITION_EXPIRY_PARTS).contains(&self.parts)
+            && !self.last_part.is_empty()
+            && self.last_part.len() <= MAX_PARTITION_EXPIRY_NAME_BYTES
+            && !self.last_part.chars().any(char::is_control)
+            && is_iso_date(&self.ends_on)
+            && self.days_remaining.is_finite()
+            && (-7.0..=7.0).contains(&self.days_remaining)
+    }
+}
+
+fn is_iso_date(value: &str) -> bool {
+    let b = value.as_bytes();
+    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
+        return false;
+    }
+    if !b[0..4].iter().chain(&b[5..7]).chain(&b[8..10]).all(u8::is_ascii_digit) {
+        return false;
+    }
+    chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d").is_ok()
+}
+
 /// Normalized table storage and update statistics.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
@@ -313,6 +355,10 @@ pub struct TableStorage {
     /// The table's own storage parameters as set (`autovacuum_vacuum_scale_factor=0.01`, `fillfactor=70`): what
     /// overrides the server's autovacuum settings for it. Empty when it has none, or the scan predates them.
     pub options: Vec<String>,
+    /// Pre-computed expiring partition-range facts retained before shared-copy literal redaction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub partition_expiry: Option<PartitionExpiryFacts>,
 }
 
 impl TableStorage {

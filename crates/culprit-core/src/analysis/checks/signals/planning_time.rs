@@ -29,15 +29,12 @@ check!(
 pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> PlanningTimeDiagnosis {
     let snapshot = source.wire();
     let owner = source.engine();
-    let directive = owner.spec().compilation_recheck_directive();
     let inputs = crate::analysis::portable::application_query_positions(source)
         .into_iter()
         .map(|position| {
             let query = &snapshot.queries()[position];
             let memory = query.costs.as_ref().and_then(|costs| costs.compile_history.as_ref()?.memory);
-            let has_recompile_directive = directive.is_some_and(|directive| {
-                crate::sql::has_compilation_directive(&query.text, owner.grammar(), directive)
-            });
+            let has_recompile_directive = query.recompile_on_execution == Some(true);
             (position, QueryPlanningInput { has_recompile_directive, memory })
         })
         .collect();

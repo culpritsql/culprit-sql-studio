@@ -113,6 +113,11 @@ pub struct FindingMessages {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub summary: Option<crate::i18n::Message>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub fix_summary: Option<crate::i18n::Message>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub verify: Vec<crate::i18n::Message>,
     #[serde(
         default,
         skip_serializing_if = "std::collections::BTreeMap::is_empty",
@@ -229,7 +234,79 @@ fn decode_metric_texts<'de, D: serde::Deserializer<'de>>(
 
 impl FindingMessages {
     pub fn is_empty(&self) -> bool {
-        self.title.is_none() && self.summary.is_none() && self.metric_texts.is_empty()
+        self.title.is_none()
+            && self.summary.is_none()
+            && self.fix_summary.is_none()
+            && self.verify.is_empty()
+            && self.metric_texts.is_empty()
+    }
+
+    /// Every recorded message must correspond to a real finding field so an orphaned payload cannot survive redaction.
+    pub fn validate_counterparts(
+        &self,
+        has_fix: bool,
+        verify_len: usize,
+        metrics: &[crate::Metric],
+    ) -> std::result::Result<(), FindingMessageError> {
+        if !has_fix && self.fix_summary.is_some() {
+            return Err(FindingMessageError::OrphanedFixSummary);
+        }
+        if self.verify.len() > verify_len {
+            return Err(FindingMessageError::VerifyOutOfBounds { recorded: self.verify.len(), actual: verify_len });
+        }
+        for &index in self.metric_texts.keys() {
+            let Some(metric) = usize::try_from(index).ok().and_then(|i| metrics.get(i)) else {
+                return Err(FindingMessageError::OrphanedMetricText { index, metrics: metrics.len() });
+            };
+            if metric.text.is_none() {
+                return Err(FindingMessageError::OrphanedMetricText { index, metrics: metrics.len() });
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Typed wire invariant failure when a finding carries a recorded message without a matching finding field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FindingMessageError {
+    /// `facts.messages.fix_summary` is present when `finding.fix` is `None`.
+    OrphanedFixSummary,
+    /// `facts.messages.verify` has more entries than `finding.verify`.
+    VerifyOutOfBounds { recorded: usize, actual: usize },
+    /// `facts.messages.metric_texts` references an index without a corresponding text metric.
+    OrphanedMetricText { index: u32, metrics: usize },
+}
+
+impl std::fmt::Display for FindingMessageError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::OrphanedFixSummary => f.write_str("recorded fix_summary has no matching fix"),
+            Self::VerifyOutOfBounds { recorded, actual } => {
+                write!(f, "recorded verify message count ({recorded}) exceeds verify list length ({actual})")
+            }
+            Self::OrphanedMetricText { index, metrics } => {
+                write!(f, "recorded metric_texts entry at index {index} has no matching text metric (len {metrics})")
+            }
+        }
+    }
+}
+
+impl std::error::Error for FindingMessageError {}
+
+impl From<FindingMessageError> for crate::Error {
+    fn from(_: FindingMessageError) -> Self {
+        crate::invalid_source()
+    }
+}
+
+/// Expose portable recorded finding messages from a finding's `Facts` payload for wire-read validation.
+pub trait RecordedFindingMessages {
+    fn finding_messages(&self) -> Option<&FindingMessages>;
+}
+
+impl RecordedFindingMessages for FindingFacts {
+    fn finding_messages(&self) -> Option<&FindingMessages> {
+        Some(&self.messages)
     }
 }
 
@@ -588,15 +665,13 @@ mod tests {
         }
 
         let limit = crate::runtime_measurement::MAX_STATEMENT_METRICS;
-        let entries: Vec<String> =
-            (0..=limit).map(|i| format!(r#""{i}":{{"kind":"text","value":"v{i}"}}"#)).collect();
+        let entries: Vec<String> = (0..=limit).map(|i| format!(r#""{i}":{{"kind":"text","value":"v{i}"}}"#)).collect();
         let oversized = format!(r#"{{"metric_texts":{{{}}}}}"#, entries.join(","));
         assert!(
             serde_json::from_str::<FindingMessages>(&oversized).is_err(),
             "direct FindingMessages must refuse more than {limit} metric_texts entries"
         );
-        let oversized_flattened =
-            format!(r#"{{"histogram_columns":[],"index_keys":[],"messages":{oversized}}}"#);
+        let oversized_flattened = format!(r#"{{"histogram_columns":[],"index_keys":[],"messages":{oversized}}}"#);
         assert!(
             serde_json::from_str::<FlattenedFindingFacts>(&oversized_flattened).is_err(),
             "flattened FindingFacts must refuse more than {limit} metric_texts entries"
@@ -956,11 +1031,7 @@ mod tests {
             type SerializeStruct = StructState;
             type SerializeStructVariant = serde::ser::Impossible<Self::Ok, TestSerdeError>;
 
-            fn serialize_struct(
-                self,
-                _: &'static str,
-                _: usize,
-            ) -> std::result::Result<StructState, TestSerdeError> {
+            fn serialize_struct(self, _: &'static str, _: usize) -> std::result::Result<StructState, TestSerdeError> {
                 Ok(StructState { captured: Vec::new() })
             }
             fn serialize_bool(self, _: bool) -> std::result::Result<Self::Ok, TestSerdeError> {
@@ -1214,11 +1285,7 @@ mod tests {
             decode_metric_texts_non_json(&too_many, &stats_over).is_err(),
             "more than MAX_STATEMENT_METRICS entries must fail"
         );
-        assert_eq!(
-            stats_over.keys_read.get(),
-            limit,
-            "entry #65 must fail before reading key #65"
-        );
+        assert_eq!(stats_over.keys_read.get(), limit, "entry #65 must fail before reading key #65");
         assert!(!stats_over.requested_owned_string.get());
     }
 

@@ -100,17 +100,78 @@ pub struct GrammarProfile {
     /// Words that start a new statement at paren depth 0 inside an active template statement (S6).
     pub redact_implicit_boundary_words: &'static [&'static str],
     /// Closed clause-level exceptions to `redact_implicit_boundary_words` (S6).
-    pub redact_implicit_boundary_exceptions: &'static [&'static [&'static str]],
-    /// Cut clauses inside template statements at paren depth 0 as `(uppercase_words, requires_open_paren)` (S7).
-    pub redact_cut_clauses: &'static [(&'static [&'static str], bool)],
+    pub redact_implicit_boundary_exceptions: &'static [ImplicitBoundaryException],
+    /// Cut clauses inside template statements (S7): keyword sequence, `(` requirement, and paren-depth rule.
+    pub redact_cut_clauses: &'static [RedactCutClause],
     /// External relation functions matched as `name (` at any depth (lowercase ASCII; trailing `*` matches prefix) (S7).
     pub redact_external_relation_functions: &'static [&'static str],
     /// Declared parameter-marker forms kept by redaction (`"?"`, `"$N"`, `"@name"`, `":name"`) (S4).
     pub redact_parameter_markers: &'static [&'static str],
+    /// Declared pattern operators directly preceding a single-quoted literal whose `%` wildcard shape is kept (S2).
+    pub redact_pattern_operators: &'static [&'static str],
     /// Whether a two-part relation name leads with a database rather than a schema (N2).
     pub two_part_relation_leads_with_database: bool,
     /// Fixed built-in leading qualifiers always kept under N2 (lowercase ASCII).
     pub redact_two_part_builtin_qualifiers: &'static [&'static str],
+    /// Optional statement-level recompile directive extracted as a typed boolean at ingress before cut clauses run.
+    pub compilation_recheck_directive: Option<CompilationDirective>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RedactCutClause {
+    pub words: &'static [&'static str],
+    pub requires_open_paren: bool,
+    pub any_paren_depth: bool,
+}
+
+impl RedactCutClause {
+    pub const fn depth_zero(words: &'static [&'static str]) -> Self {
+        Self { words, requires_open_paren: false, any_paren_depth: false }
+    }
+
+    pub const fn depth_zero_paren(words: &'static [&'static str]) -> Self {
+        Self { words, requires_open_paren: true, any_paren_depth: false }
+    }
+
+    pub const fn any_depth(words: &'static [&'static str]) -> Self {
+        Self { words, requires_open_paren: false, any_paren_depth: true }
+    }
+
+    pub const fn any_depth_paren(words: &'static [&'static str]) -> Self {
+        Self { words, requires_open_paren: true, any_paren_depth: true }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImplicitBoundaryException {
+    /// `SET` inside `UPDATE` or `MERGE ... THEN UPDATE` (once per update clause).
+    SetAfterUpdate,
+    /// Single-use `ALTER TABLE` action keyword exempt only when followed by one of `next` (uppercase ASCII).
+    AlterTableActionBefore { word: &'static str, next: &'static [&'static str] },
+    /// Single-use `ALTER TABLE` action keyword exempt unless followed by one of `forbidden_next` (uppercase ASCII).
+    AlterTableActionUnlessNext { word: &'static str, forbidden_next: &'static [&'static str] },
+    /// `IF` immediately after `DROP <template-ddl-kind>`.
+    DropIf,
+    /// `END` or `ELSE` inside an open `CASE` expression at parenthesis depth 0.
+    CaseClause(&'static str),
+    /// `word` immediately following any of `prev` (uppercase ASCII), e.g. `FETCH` after `ROW`/`ROWS`.
+    AfterPreviousWord { word: &'static str, prev: &'static [&'static str] },
+    /// `word` immediately followed by `(`, e.g. `WITH (NOLOCK)`.
+    BeforeOpenParen(&'static str),
+    /// `word` immediately followed by any of `next` (uppercase ASCII), e.g. `WITH TIES`/`CHECK`/`GRANT`, `MERGE JOIN`.
+    BeforeNextWord { word: &'static str, next: &'static [&'static str] },
+    /// `SELECT` immediately after `UNION`/`EXCEPT`/`INTERSECT` (with optional `ALL`).
+    SelectAfterSetOp,
+    /// `word` as the main verb following a `WITH` CTE definition (`SELECT`/`INSERT`/`UPDATE`/`DELETE`/`MERGE`).
+    CteMainVerb(&'static str),
+    /// `SELECT` as the source query of `INSERT`.
+    InsertSourceSelect,
+    /// `SELECT` after `AS` in `CREATE VIEW`.
+    CreateViewAsSelect,
+    /// `word` after `THEN` in `MERGE` (`INSERT`/`UPDATE`/`DELETE`).
+    MergeThenAction(&'static str),
+    /// `word` after `ON` in `ALTER TABLE` (`DELETE`/`UPDATE`).
+    AlterTableOnAction(&'static str),
 }
 
 /// ASCII characters an engine admits at one position of a regular (unquoted) identifier.

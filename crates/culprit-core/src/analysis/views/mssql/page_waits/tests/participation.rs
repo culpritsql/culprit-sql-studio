@@ -356,6 +356,7 @@ fn recorded_sql_rejects_a_noncanonical_body_and_preserves_the_authenticated_reda
         text: text.into(),
         sha256: culprit_model::Digest::sha256(text.as_bytes()),
         redaction_version: REDACTION_VERSION,
+        recompile_on_execution: None,
     };
     original.rebind();
     let source = original.empty_focus(&page, PageWaitRequestState::Missing, PageWaitRelation::Unqualified);

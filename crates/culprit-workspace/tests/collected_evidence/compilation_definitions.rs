@@ -184,10 +184,31 @@ async fn short_unicode_previews_cannot_supply_policy_before_exact_native_definit
         &culprit_portable_roster::builtin_roster(),
     )
     .unwrap();
+    let TelemetryRecord::QueryDefinition(hydrated_def) = &hydrated.records()[0].row().record else { panic!() };
+    assert_eq!(hydrated_def.sql.recompile_on_execution(), Some(true));
+    let expected_preview = format!(
+        "SELECT [{}] AS a,[{}] AS b,[{}] AS c,[{}] AS d FROM dbo.orders …",
+        "界".repeat(100),
+        "界".repeat(100),
+        "界".repeat(100),
+        "界".repeat(100),
+    );
     let statement = result.report.entries[0].statement.as_ref().unwrap();
     assert_eq!(statement.binding, QueryStoreStatementBinding::Matched);
     assert!(!statement.preview_truncated);
-    assert!(statement.preview.as_ref().unwrap().contains("OPTION(RECOMPILE)"));
+    assert_eq!(statement.preview.as_deref(), Some(expected_preview.as_str()));
+    assert!(!statement.preview.as_ref().unwrap().contains("OPTION"));
+    assert!(
+        result.report.entries[0].metrics.iter().any(|metric| metric.is("view.compilation.metric.lifetime_duration"))
+    );
     assert_eq!(fixture.recovery_object_reads(), opens + 1);
     assert_eq!(hydrated.metrics().recovery_objects, 1);
+
+    // Non-constant check: plain SQL yields Some(false), unavailable yields None.
+    let roster = culprit_portable_roster::builtin_roster();
+    let mssql_grammar = roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar();
+    let plain = DefinitionPayload::sql_with_grammar("SELECT id FROM dbo.orders WHERE id = 42", mssql_grammar);
+    assert_eq!(plain.recompile_on_execution(), Some(false));
+    let unavailable = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+    assert_eq!(unavailable.recompile_on_execution(), None);
 }

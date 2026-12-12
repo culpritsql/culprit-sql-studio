@@ -86,7 +86,6 @@ impl QualifiedCompilation<'_> {
             cases,
             input.source,
             definitions.as_ref().map(definitions::Definitions::report),
-            input.engine.grammar(),
         )
     }
 }

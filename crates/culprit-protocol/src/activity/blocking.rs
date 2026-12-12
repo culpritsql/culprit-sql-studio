@@ -87,11 +87,16 @@ impl NativeBlockingOwnerContext {
             })
     }
     pub fn matches_row<Row: ActivityFrameEntry>(&self, row: &Row, index: &super::ActivityIndex<'_, Row>) -> bool {
-        self.is_valid()
-            && self.actor.as_ref() == Some(row.activity_key())
-            && self.statement.is_some()
-            && self.statement.as_ref() == row.current_statement_identity()
-            && index.has_session_generation_authority(&row.activity_key().session)
+        if !self.is_valid() || self.statement.is_none() {
+            return false;
+        }
+        let Some(indexed) = index.by_key().get(row.activity_key()).copied() else {
+            return false;
+        };
+        std::ptr::eq(indexed, row)
+            && self.actor.as_ref() == Some(indexed.activity_key())
+            && self.statement.as_ref() == indexed.current_statement_identity()
+            && index.has_session_generation_authority(&indexed.activity_key().session)
     }
     pub fn has_single_current_request(&self) -> bool {
         self.complete_request_population
@@ -221,6 +226,41 @@ mod tests {
 
         let empty_index = super::super::ActivityIndex::<StubRow>::new(std::iter::empty()).unwrap();
         assert!(!context.matches_row(&established, &empty_index));
+    }
+
+    #[test]
+    fn matches_row_refuses_cloned_forged_and_mutated_rows_not_in_index() {
+        let context = point();
+        let established = StubRow {
+            key: context.actor.clone().unwrap(),
+            statement: context.statement.clone(),
+            unscoped_authority: true,
+        };
+        let index = super::super::ActivityIndex::new([&established]).unwrap();
+        assert!(context.matches_row(&established, &index));
+
+        // Cloned row has identical fields and an authorized session key, but is not the indexed row.
+        let cloned = established.clone();
+        assert!(!context.matches_row(&cloned, &index));
+
+        // Forged row borrowing an authorized session key with an unindexed request id.
+        let mut forged_key = context.clone();
+        forged_key.actor.as_mut().unwrap().request.as_mut().unwrap().id = "99".into();
+        let forged_row = StubRow {
+            key: forged_key.actor.clone().unwrap(),
+            statement: forged_key.statement.clone(),
+            unscoped_authority: true,
+        };
+        assert!(!forged_key.matches_row(&forged_row, &index));
+
+        // Indexed row has a different statement; a forged clone bearing context.statement must not match.
+        let different_stmt = StubRow {
+            key: context.actor.clone().unwrap(),
+            statement: Some(NativeIdentity::new("other-statement")),
+            unscoped_authority: true,
+        };
+        let different_index = super::super::ActivityIndex::new([&different_stmt]).unwrap();
+        assert!(!context.matches_row(&established, &different_index));
     }
 }
 

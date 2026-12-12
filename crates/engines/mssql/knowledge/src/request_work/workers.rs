@@ -432,6 +432,7 @@ mod tests {
                 statement_identity: Some(NativeIdentity::new("stmt-1")),
                 client: None,
                 statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+                statement_maintenance: None,
             },
             before_check: Some(check.clone()),
             after_check: Some(check),

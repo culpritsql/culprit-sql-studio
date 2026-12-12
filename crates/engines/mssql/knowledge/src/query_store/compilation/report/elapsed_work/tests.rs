@@ -101,7 +101,7 @@ fn compare(
             binding: None,
         })
         .collect();
-    compare_cases(context, cases, source, previous, culprit_mssql_portable::PROFILE.grammar())
+    compare_cases(context, cases, source, previous)
 }
 
 fn endpoints() -> (CompilationBaseline, Row, NativeReadContext) {

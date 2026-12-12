@@ -132,6 +132,7 @@ fn public_summary_retains_an_opaque_original_proof_receipt_and_no_private_identi
                 text: text.into(),
                 sha256: culprit_model::Digest::sha256(text.as_bytes()),
                 redaction_version: REDACTION_VERSION,
+                recompile_on_execution: None,
             },
             completed_tasks: 1,
             failures: 0,

@@ -39,6 +39,7 @@ pub fn explain(
         slru_changes: presentation.slru_changes,
         observed_xmin_sources: presentation.observed_xmin_sources,
         limitations: presentation.limitations,
+        limitation_messages: presentation.limitation_messages,
     })
 }
 

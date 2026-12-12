@@ -26,7 +26,39 @@ pub struct DerivedIncident {
     pub developer_action: String,
     pub verification: String,
     pub caller: Option<DerivedCaller>,
+    /// Catalog messages whose render is the prose above. Absent on older rows; skipped when empty.
+    #[serde(default, skip_serializing_if = "DerivedIncidentMessages::is_empty")]
+    pub messages: DerivedIncidentMessages,
 }
+
+/// Recorded catalog messages for incident prose. Redaction masks arguments by kind, then the prose is re-rendered.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+#[derive(crate::EngineOwners)]
+pub struct DerivedIncidentMessages {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub victim_summary: Option<crate::i18n::Message>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub mechanism: Option<crate::i18n::Message>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub developer_action: Option<crate::i18n::Message>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reasons: Vec<crate::i18n::Message>,
+}
+
+impl DerivedIncidentMessages {
+    pub fn is_empty(&self) -> bool {
+        self.victim_summary.is_none()
+            && self.mechanism.is_none()
+            && self.developer_action.is_none()
+            && self.reasons.is_empty()
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]

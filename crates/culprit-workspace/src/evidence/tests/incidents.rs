@@ -136,6 +136,7 @@ pub(super) async fn scenario() -> Scenario {
             developer_action: entry.next_step.clone(),
             verification: entry.next_step.clone(),
             caller: None,
+            messages: culprit_core::DerivedIncidentMessages::default(),
         })
         .collect::<Vec<_>>();
     let derived = DerivedDiagnosis { description: description.clone(), incidents, findings: vec![], changes: vec![] };

@@ -626,6 +626,7 @@ fn finish(
                 && request.statement.is_available()
             {
                 request.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
+                request.statement_maintenance = None;
             }
             Ok(NativePageWait {
                 source: crate::sources::PAGE_WAIT_TARGETS.name.into(),

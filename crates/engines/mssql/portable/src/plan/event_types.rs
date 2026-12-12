@@ -110,9 +110,7 @@ impl MssqlExtendedEventObservation {
             }
     }
     pub fn redact(&mut self) {
-        if let DefinitionPayload::Available { text, .. } = &self.statement {
-            self.statement = DefinitionPayload::sql_with_grammar(text, &crate::GRAMMAR);
-        }
+        self.statement.redact_for_grammar(&crate::GRAMMAR);
     }
 }
 

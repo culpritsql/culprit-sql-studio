@@ -146,7 +146,9 @@ impl<R: NativeRead> ActivityReader<R> {
             && first.facts.key == last.key
             && first.facts.statement_identity == last.statement_identity
         {
-            last.statement = first.clone().into_redacted_point().statement;
+            let redacted = first.clone().into_redacted_point();
+            last.statement = redacted.statement;
+            last.statement_maintenance = redacted.statement_maintenance;
         }
         provisional.observed_from = context.observed_from.clone();
         provisional.observed_until = context.observed_until.clone();

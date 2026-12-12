@@ -38,6 +38,7 @@ pub(super) fn activity(id: &str) -> ActivityObservation {
         statement_identity: None,
         client: None,
         statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+        statement_maintenance: None,
         blocking_status: ActivityBlockingStatus::Known,
         waiting_on_lock: None,
     }

@@ -17,9 +17,16 @@ fn definition() -> Definition {
 fn qualified_complete_definition_is_redacted_bounded_and_bound_by_full_native_incarnation() {
     let definition = definition();
     let statement = CompilationStatement::from_definition(&definition).unwrap();
-    let DefinitionPayload::Available { text, .. } = &statement.statement else { panic!() };
+    let DefinitionPayload::Available { text, recompile_on_execution, .. } = &statement.statement else { panic!() };
+    assert_eq!(*recompile_on_execution, Some(true));
+    assert_eq!(text, "SELECT id FROM dbo.orders WHERE id=? …");
     assert!(!text.contains("987654321"));
-    assert!(text.contains("OPTION (RECOMPILE)"));
+    assert!(!text.contains("OPTION"));
+
+    let mut plain_def = definition.clone();
+    plain_def.payload = Payload::Text("SELECT id FROM dbo.orders WHERE id=987654321".into());
+    let plain_stmt = CompilationStatement::from_definition(&plain_def).unwrap();
+    assert_eq!(plain_stmt.statement.recompile_on_execution(), Some(false));
     let mut native = Compilation::decode(&crate::query_store::tests::compilation_row()).unwrap();
     assert!(bind_statement(&mut native, [Some(&statement), Some(&statement)]));
     assert_eq!(native.observation().statement, statement.statement);
@@ -55,10 +62,12 @@ fn oversized_or_unavailable_definitions_keep_their_explicit_unknown_policy() {
         Payload::Text(format!("SELECT {} OPTION (RECOMPILE)", "x".repeat(MAX_RETAINED_STATEMENT_BYTES)));
     let statement = CompilationStatement::from_definition(&definition).unwrap();
     assert_eq!(statement.statement, DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized });
+    assert_eq!(statement.statement.recompile_on_execution(), None);
     for reason in [PayloadUnavailable::Missing, PayloadUnavailable::Restricted, PayloadUnavailable::Encrypted] {
         definition.payload = Payload::Unavailable(reason);
         let statement = CompilationStatement::from_definition(&definition).unwrap();
         assert_eq!(statement.statement, DefinitionPayload::Unavailable { reason });
+        assert_eq!(statement.statement.recompile_on_execution(), None);
     }
     definition.query.as_mut().unwrap().query_id = "44".into();
     assert!(CompilationStatement::from_definition(&definition).is_none());

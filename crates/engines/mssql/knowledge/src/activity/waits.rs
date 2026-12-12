@@ -334,6 +334,7 @@ mod tests {
             cpu_ms: None,
             reads: None,
             sql: None,
+            maintenance: None,
             sql_context: None,
             activity_key: None,
             action_target: None,

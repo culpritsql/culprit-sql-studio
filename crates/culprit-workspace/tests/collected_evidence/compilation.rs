@@ -43,9 +43,46 @@ async fn scan_enriched_compilation_policy_requires_full_authenticated_statement_
     assert!(entry.investigation.contains("keep the hint if"));
     assert!(entry.metrics.iter().any(|metric| metric.is("view.compilation.metric.lifetime_duration")));
     assert!(analysis.report.limitations.contains(&culprit_core::t!("view.compilation.limit.policy")));
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlQueryCompilation(recorded),
+            )),
+        ..
+    }) = &analysis.context.records[0].row.record
+    else {
+        panic!("native query compilation")
+    };
+    assert_eq!(recorded.statement.recompile_on_execution(), Some(true));
     let raw = serde_json::to_string(&analysis.context.records).unwrap();
     assert!(!raw.contains("private-compilation-value"));
-    assert!(raw.contains("OPTION (RECOMPILE)"));
+    assert!(!raw.contains("OPTION (RECOMPILE)"));
+    assert!(raw.contains("\"recompile_on_execution\":true"));
+
+    // Verify the typed recompile fact is not a constant: plain SQL -> Some(false), unavailable -> None.
+    let roster = culprit_portable_roster::builtin_roster();
+    let mssql_grammar = roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar();
+    let (plain_source, mut plain_records) = query_compilation_policy_evidence();
+    native(&mut plain_records[0]).statement =
+        DefinitionPayload::sql_with_grammar("SELECT id FROM dbo.orders WHERE id = 42", mssql_grammar);
+    assert_eq!(native(&mut plain_records[0]).statement.recompile_on_execution(), Some(false));
+    let plain_fixture = Fixture::new(plain_source, plain_records).await;
+    let plain_capture = plain_fixture
+        .read_families_with_recovery(&[EvidenceFamily::OperationalSamples], Default::default())
+        .await;
+    let plain_analysis = collected_resources::compilation_in(&plain_capture, None, None, &roster).unwrap();
+    assert!(!plain_analysis.report.limitations.contains(&culprit_core::t!("view.compilation.limit.policy")));
+
+    let (unavail_source, mut unavail_records) = query_compilation_policy_evidence();
+    native(&mut unavail_records[0]).statement =
+        DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+    assert_eq!(native(&mut unavail_records[0]).statement.recompile_on_execution(), None);
+    let unavail_fixture = Fixture::new(unavail_source, unavail_records).await;
+    let unavail_capture = unavail_fixture
+        .read_families_with_recovery(&[EvidenceFamily::OperationalSamples], Default::default())
+        .await;
+    let unavail_analysis = collected_resources::compilation_in(&unavail_capture, None, None, &roster).unwrap();
+    assert!(!unavail_analysis.report.limitations.contains(&culprit_core::t!("view.compilation.limit.policy")));
 }
 
 async fn recorded() -> (CollectionDescription, Vec<TelemetryRecord>) {

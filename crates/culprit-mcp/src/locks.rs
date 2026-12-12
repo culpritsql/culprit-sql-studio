@@ -39,6 +39,7 @@ fn node(n: &BlockNode, policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> Va
         "elapsed_ms": s.and_then(|s| s.elapsed_ms).map(round),
         "transaction_ms": s.and_then(|s| s.transaction_ms).map(round),
         "sql": s.and_then(|s| s.sql.as_deref()).map(|sql| clip(&policy.sql(sql))),
+        "maintenance": s.and_then(|s| s.maintenance),
         "blocks": n.children.iter().map(|child| node(child, policy, masker)).collect::<Vec<_>>(),
     })
 }

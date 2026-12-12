@@ -196,11 +196,13 @@ fn malformed_and_oversized_auxiliary_metrics_do_not_expand_native_evidence_limit
         sha256: culprit_model::Digest::sha256(text.as_bytes()),
         text: text.clone(),
         redaction_version: crate::telemetry::REDACTION_VERSION,
+        recompile_on_execution: None,
     };
     paid.preparation.metrics.templates[0].statement = DefinitionPayload::Available {
         sha256: culprit_model::Digest::sha256(text.as_bytes()),
         text,
         redaction_version: crate::telemetry::REDACTION_VERSION,
+        recompile_on_execution: None,
     };
     let crate::telemetry::NativeSessionReadWork::Engine(crate::facts::EngineFact::Mssql(
         crate::facts::MssqlFact::MssqlSessionReadWork(work),

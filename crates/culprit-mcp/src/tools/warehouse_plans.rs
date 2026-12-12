@@ -343,7 +343,8 @@ mod tests {
         let payload = DefinitionPayload::Available {
             text: "<ShowPlanXML/>".into(),
             sha256: culprit_model::Digest::parse(&"a".repeat(64)).unwrap(),
-            redaction_version: 1,
+            redaction_version: culprit_model::plan::REDACTION_VERSION,
+            recompile_on_execution: None,
         };
         WarehouseArtifactReport {
             query: WarehouseArtifactQuery {

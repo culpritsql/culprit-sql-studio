@@ -111,6 +111,11 @@ impl Provider for ClickHouseBinding {
                 id: r.id,
                 user: Some(r.user),
                 database: Some(r.database),
+                maintenance: culprit_model::StatementMaintenance::classify_for_grammar(
+                    &r.sql,
+                    self.0.engine().grammar(),
+                )
+                .maintenance_kind(),
                 sql: Some(r.sql),
                 sql_context: Some(SessionStatementContext::CurrentRequest),
                 elapsed_ms: Some(r.elapsed_ms),

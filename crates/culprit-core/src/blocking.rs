@@ -207,6 +207,7 @@ mod tests {
             cpu_ms: None,
             reads: None,
             sql: None,
+            maintenance: None,
         }
     }
 

@@ -224,6 +224,7 @@ fn snapshot_sharing_sanitizes_task_client_and_sql_without_changing_collected_cou
         text: sql.into(),
         sha256: culprit_model::Digest::sha256(sql.as_bytes()),
         redaction_version: REDACTION_VERSION,
+        recompile_on_execution: None,
     };
     request.client = Some(ActivityClient {
         application: Some("task-private-app-canary".into()),

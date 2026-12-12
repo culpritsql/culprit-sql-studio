@@ -171,10 +171,10 @@ fn original_source(engine: EngineId) -> CollectionDescription {
 
 fn original_focus(source: &CollectionDescription) -> ActivityRequestFocus {
     let roster = culprit_portable_roster::builtin_roster();
-    let mut actor = activity_observation(DefinitionPayload::sql_with_grammar(
-        "CREATE INDEX CONCURRENTLY private_maintenance_index ON private_maintenance_table (id)",
-        roster.require(&source.target.engine()).unwrap().grammar(),
-    ));
+    let grammar = roster.require(&source.target.engine()).unwrap().grammar();
+    let sql = "CREATE INDEX CONCURRENTLY private_maintenance_index ON private_maintenance_table (id)";
+    let mut actor = activity_observation(DefinitionPayload::sql_with_grammar(sql, grammar));
+    actor.statement_maintenance = Some(culprit_model::StatementMaintenance::classify_for_grammar(sql, grammar));
     actor.scope = ActivityScopeBasis::SessionDatabase;
     actor.command = None;
     actor.state = "active".into();

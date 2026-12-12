@@ -57,6 +57,7 @@ async fn cached_grant_text_is_redacted_at_export_and_utf8_previews_cannot_masque
         sha256: culprit_model::Digest::sha256(text.as_bytes()),
         text,
         redaction_version: REDACTION_VERSION,
+        recompile_on_execution: None,
     };
     let recovery = test_support::Recovery::capture("fixture:test", catalog.digest(), source, records.clone(), 190_001);
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();

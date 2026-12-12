@@ -95,6 +95,7 @@ pub(super) fn shared_labels() -> (CollectionDescription, Vec<TelemetryRecord>) {
                 host: Some("127.0.0.1".into()),
             }),
             statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+            statement_maintenance: None,
         })
     })
     .collect::<Vec<_>>();

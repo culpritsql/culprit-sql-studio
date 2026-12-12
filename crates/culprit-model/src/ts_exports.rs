@@ -7,6 +7,7 @@ use crate::{
     Ability, Capability, CapabilityAction, CleanupEvidence, CloudProvider, Connect, ConnectionSecurityMode,
     ConnectionSecuritySpec, ConstraintValidation, EngineAbilities, EngineFacts, EvidencePresentation, FileKind, Fix,
     IndexState, MaintenanceKind, MeasurementScope, MissingCapability, PartitionTail, PlanningStep, Platform,
+    StatementMaintenance,
     ProductFacts, ReadUnit, Refusal, ServerInfo, SessionAction, SessionIdFormat, SignalScope, StatementMetrics,
     StatisticsFreshness, WaitSampling, WaitScope, WriteLog, WriteRows,
 };
@@ -127,6 +128,7 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::catalog::NativeCatalogDefinition::export(&config)?;
     crate::catalog::NativeCatalogCounters::export(&config)?;
     crate::catalog::CatalogExpression::export(&config)?;
+    crate::catalog::PartitionExpiryFacts::export(&config)?;
     crate::catalog::StatisticsInfo::export(&config)?;
     crate::catalog::ColumnInfo::export(&config)?;
     crate::catalog::ForeignKey::export(&config)?;
@@ -208,6 +210,7 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     SessionIdFormat::export(&config)?;
     IndexState::export(&config)?;
     MaintenanceKind::export(&config)?;
+    StatementMaintenance::export(&config)?;
     PartitionTail::export(&config)?;
     ConstraintValidation::export(&config)?;
     CleanupEvidence::export(&config)?;

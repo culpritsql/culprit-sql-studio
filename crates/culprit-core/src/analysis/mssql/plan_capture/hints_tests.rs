@@ -140,7 +140,7 @@ fn exported_redacted_definition_reuses_exact_original_proof_and_missing_or_tampe
     let definition = stored_definition(&source);
     assert!(definition.is_valid());
     let DefinitionPayload::Available { text, .. } = &definition.estimated_plan.payload else { panic!() };
-    assert!(text.contains("USE HINT(&apos;?&apos;)") || text.contains("USE HINT('?')"));
+    assert!(!text.contains("USE HINT") && text.contains("ON s.id=r.id …"));
     let [native_source] = source.observation.snapshot().unwrap().sources.as_slice() else {
         panic!("one original native definition source")
     };

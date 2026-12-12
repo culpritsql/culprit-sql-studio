@@ -78,4 +78,104 @@ impl<'a> WorkComparison<'a> {
             new_rate = format::digits(format!("{:.3}", self.new_rate))
         )
     }
+
+    pub fn describe_message(&self, measure: culprit_model::i18n::Message) -> culprit_model::i18n::Message {
+        use culprit_model::i18n::MessageValue;
+        culprit_model::message!(
+            "check.work_comparison.measured",
+            from = MessageValue::Timestamp(self.before.from.clone()),
+            until = MessageValue::Timestamp(self.before.until.clone()),
+            old_ms = MessageValue::Duration(self.before.mean_time_ms),
+            new_ms = MessageValue::Duration(self.after.mean_time_ms),
+            old_calls = MessageValue::Count(self.before.executions),
+            new_calls = MessageValue::Count(self.after.executions),
+            measure = measure,
+            old_rate = MessageValue::Digits(format!("{:.3}", self.old_rate)),
+            new_rate = MessageValue::Digits(format!("{:.3}", self.new_rate))
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::WorkComparison;
+    use culprit_model::Counter;
+    use culprit_model::workload::{QueryCosts, QueryStat, StatementTemporaryWork, StatementWorkBaseline};
+
+    #[test]
+    fn describe_message_preserves_valid_timestamps_through_redaction_r44b_l4() {
+        let baseline = StatementWorkBaseline {
+            from: "2020-01-01T10:00:00Z".into(),
+            until: "2020-01-01T11:00:00Z".into(),
+            executions: 30.0,
+            mean_time_ms: 10.0,
+            temporary_work: Some(StatementTemporaryWork::BlockIo {
+                source: "pg_stat_statements".into(),
+                read_blocks: None,
+                written_blocks: Some(Counter::new(30)),
+                bytes_per_block: Some(8192),
+                read_time_ms: None,
+                write_time_ms: None,
+            }),
+            parallel_workers: None,
+        };
+        let query = QueryStat {
+            recompile_on_execution: None,
+            native_identity: None,
+            native_plan_identity: None,
+            requests: None,
+            resolved_write_target: None,
+            id: "q1".into(),
+            query_hash: None,
+            text: "SELECT 1".into(),
+            parameters: None,
+            object_name: None,
+            executions: 20.0,
+            total_time_ms: 1600.0,
+            mean_time_ms: 80.0,
+            max_time_ms: None,
+            stddev_time_ms: None,
+            cpu_time_ms: None,
+            rows: None,
+            logical_reads: None,
+            physical_reads: None,
+            temporary_work: Some(StatementTemporaryWork::BlockIo {
+                source: "pg_stat_statements".into(),
+                read_blocks: None,
+                written_blocks: Some(Counter::new(400)),
+                bytes_per_block: Some(8192),
+                read_time_ms: None,
+                write_time_ms: None,
+            }),
+            first_seen: None,
+            last_seen: None,
+            plans: vec![],
+            variant_family: None,
+            plan: None,
+            waits: vec![],
+            waits_coverage: None,
+            trend: None,
+            spread: None,
+            costs: Some(QueryCosts { preceding_work: Some(Box::new(baseline)), ..Default::default() }),
+            rows_affected: None,
+            plan_id: None,
+            plan_history: None,
+        };
+        let cmp = WorkComparison::written_blocks(&query).expect("comparison");
+        let mut msg = cmp.describe_message(culprit_model::message!("check.work_comparison.blocks"));
+        culprit_model::redact::redact_recorded_message(&mut msg, &|_| "…".into());
+        let rendered = msg.render();
+        assert!(
+            rendered.contains("2020-01-01T10:00:00Z") && rendered.contains("2020-01-01T11:00:00Z"),
+            "valid comparison timestamps must survive redaction: {rendered}"
+        );
+        assert!(
+            rendered.contains("30 calls averaged 10 ms") && rendered.contains("20 calls averaged 80 ms"),
+            "measured counts and durations must survive redaction: {rendered}"
+        );
+        assert!(
+            rendered.contains("Temporary blocks written per call") && !rendered.contains("[redacted]"),
+            "registered work-comparison measure key must render cleanly: {rendered}"
+        );
+    }
 }

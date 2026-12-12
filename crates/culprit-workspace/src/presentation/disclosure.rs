@@ -96,8 +96,10 @@ fn mask_strings(values: &mut [String], policy: SqlDisclosure) {
 
 fn project_definition(payload: &mut DefinitionPayload, policy: SqlDisclosure) {
     match payload {
-        DefinitionPayload::Available { text, sha256: _, redaction_version: _ } => {
-            *payload = DefinitionPayload::from_redacted_text(policy.sql(text).into_owned());
+        DefinitionPayload::Available { text, sha256, redaction_version, recompile_on_execution: _ } => {
+            *text = policy.sql(text).into_owned();
+            *sha256 = culprit_model::Digest::sha256(text.as_bytes());
+            *redaction_version = culprit_core::telemetry::REDACTION_VERSION;
         }
         DefinitionPayload::Unavailable { reason: _ } => {}
     }
@@ -619,10 +621,10 @@ pub fn report(source: &ResolvedReport<'_>) -> Result<Report> {
         }
     }
     for column in &mut snapshot.columns {
-        column.default = column.default.as_deref().map(|sql| policy.sql(sql).into_owned());
+        column.default = column.default.as_deref().map(|sql| policy.expression(sql).into_owned());
     }
     for index in &mut snapshot.indexes {
-        index.filter = index.filter.as_deref().map(|sql| policy.sql(sql).into_owned());
+        index.filter = index.filter.as_deref().map(|sql| policy.expression(sql).into_owned());
     }
 
     let mut finding_ids = BTreeMap::new();

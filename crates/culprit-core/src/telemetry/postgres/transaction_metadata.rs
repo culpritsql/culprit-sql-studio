@@ -98,6 +98,9 @@ pub struct TransactionMetadataReport {
     pub slru_changes: Vec<PostgresSlruChange>,
     pub observed_xmin_sources: Vec<RetentionObservation>,
     pub limitations: Vec<String>,
+    /// Catalog messages whose render is `limitations`. Absent on older rows.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub limitation_messages: Vec<crate::i18n::Message>,
 }
 
 #[cfg(test)]

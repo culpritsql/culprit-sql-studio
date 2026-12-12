@@ -26,7 +26,7 @@ impl ArtifactTextRead {
                 Ok(Some(WarehouseArtifactText::Complete { payload: payload.clone() }))
             }
             WarehouseArtifactTextRead::Inventory { chunk_chars } => {
-                let DefinitionPayload::Available { text, sha256, redaction_version } = payload else {
+                let DefinitionPayload::Available { text, sha256, redaction_version, .. } = payload else {
                     return Ok(Some(WarehouseArtifactText::Complete { payload: payload.clone() }));
                 };
                 let characters = u32::try_from(text.chars().count()).map_err(|_| capacity())?;
@@ -55,7 +55,7 @@ impl ArtifactTextRead {
                 }
                 self.matched = true;
                 cursor.validate()?;
-                let DefinitionPayload::Available { text, sha256, redaction_version } = payload else {
+                let DefinitionPayload::Available { text, sha256, redaction_version, .. } = payload else {
                     return Err(DeliveryProblem::InvalidContract.error());
                 };
                 if sha256 != &cursor.payload_sha256

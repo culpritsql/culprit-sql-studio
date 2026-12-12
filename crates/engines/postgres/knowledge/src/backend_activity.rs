@@ -121,6 +121,9 @@ where
             record.sql = detail.text().map(str::to_owned);
             if facts.key.request.is_some() {
                 facts.statement = detail.payload(grammar);
+                facts.statement_maintenance = detail
+                    .text()
+                    .map(|raw| culprit_model::StatementMaintenance::classify_for_grammar(raw, grammar));
             }
         }
     }
@@ -171,6 +174,14 @@ pub fn project(record: &ActivityRecord<impl NativeRow>, leading_keyword: fn(&str
         cpu_ms: None,
         reads: None,
         sql: record.sql.clone(),
+        maintenance: if active {
+            record
+                .facts
+                .as_ref()
+                .and_then(|facts| facts.statement_maintenance.and_then(culprit_model::StatementMaintenance::maintenance_kind))
+        } else {
+            None
+        },
         state: text("state").unwrap_or_default().into(),
     }
 }
@@ -290,6 +301,7 @@ mod tests {
             cpu_ms: None,
             reads: None,
             sql: None,
+            maintenance: None,
             sql_context: None,
             activity_key: None,
             action_target: None,

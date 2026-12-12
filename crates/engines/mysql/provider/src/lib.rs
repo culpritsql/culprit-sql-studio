@@ -480,6 +480,17 @@ impl MysqlProvider {
                         .text("info")
                         .filter(|s| !s.is_empty())
                         .or_else(|| in_transaction.then(|| last_statements.get(&id).cloned()).flatten()),
+                    maintenance: if active {
+                        r.text("info").filter(|s| !s.is_empty()).and_then(|raw| {
+                            culprit_model::StatementMaintenance::classify_for_grammar(
+                                &raw,
+                                culprit_mysql_portable::PROFILE.grammar(),
+                            )
+                            .maintenance_kind()
+                        })
+                    } else {
+                        None
+                    },
                     state,
                     id,
                 }

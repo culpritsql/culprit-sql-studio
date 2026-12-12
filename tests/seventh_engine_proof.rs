@@ -184,6 +184,7 @@ fn fixture_insights(
             title: "Fixture access measured".into(),
             detail: format!("{} examined", facts.examined),
             fix: String::new(),
+            fix_message: None,
             fix_sql: None,
             verify: String::new(),
             index_hint: None,
@@ -397,6 +398,7 @@ mod evidence {
             total_executions: 140.0,
             query_count: 1.0,
             queries: vec![QueryStat {
+                recompile_on_execution: None,
                 native_identity: None,
                 native_plan_identity: None,
                 requests: Some(RequestEvidence {

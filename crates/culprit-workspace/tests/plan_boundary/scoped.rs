@@ -65,6 +65,7 @@ fn unrelated_insight(node_id: u32) -> PlanInsight {
         title: String::new(),
         detail: String::new(),
         fix: String::new(),
+        fix_message: None,
         fix_sql: None,
         verify: String::new(),
         index_hint: None,

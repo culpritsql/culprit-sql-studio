@@ -969,6 +969,11 @@ pub struct QueryStat<P = PortablePlan, C = QueryCosts, V = PlanVariant, W = Wait
     pub id: String,
     pub query_hash: Option<String>,
     pub text: String,
+    /// Statement-level recompile recorded from the original text at ingress. Absent stays unknown;
+    /// redaction never derives this from `text`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub recompile_on_execution: Option<bool>,
     /// Parameter declarations sent with the statement, e.g. `@P1 nvarchar(4000)`; they explain implicit conversions.
     pub parameters: Option<String>,
     pub object_name: Option<String>,

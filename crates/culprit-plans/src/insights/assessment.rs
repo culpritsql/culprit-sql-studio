@@ -256,6 +256,7 @@ mod tests {
             title: String::new(),
             detail: String::new(),
             fix: String::new(),
+            fix_message: None,
             fix_sql: Some("CREATE INDEX example ON orders (id);".into()),
             verify: String::new(),
             index_hint: None,

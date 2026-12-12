@@ -219,6 +219,7 @@ fn from_history(
         developer_action: "Inspect the recorded evidence before choosing a change".into(),
         verification: "Compare a new qualified original observation".into(),
         caller: None,
+        messages: crate::DerivedIncidentMessages::default(),
     };
     let check = crate::CheckId::parse("controlled").unwrap();
     let finding = Finding {

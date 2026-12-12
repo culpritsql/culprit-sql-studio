@@ -256,4 +256,8 @@ pub struct RetainedFailureExplanation {
     pub explanation: String,
     pub investigation: String,
     pub verify: String,
+    /// Catalog message whose render is `title`. Absent on older rows and on titles with no recorded arguments.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub title_message: Option<crate::i18n::Message>,
 }
