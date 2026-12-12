@@ -748,6 +748,43 @@ fn referenced_query_object<'a>(finding: &Finding, snapshot: &'a Snapshot) -> Opt
     matches.next().is_none().then_some(name)
 }
 
+/// A label that happens to look like a file token is no evidence of its origin. Bind it
+/// to the current subject, the storage reading and this snapshot's file-path stamp.
+fn subject_file_token<'a>(finding: &Finding, snapshot: &'a Snapshot) -> Option<&'a culprit_model::RedactionToken> {
+    let subject = &finding.subject.name;
+    let stamps = snapshot.redaction_stamps.as_ref()?;
+    let (raw, token) = snapshot.spaces().find_map(|space| {
+        let token = space.name_token.as_ref()?;
+        (subject == &space.name || subject == token.as_str()).then_some((&space.name, token))
+    })?;
+    (stamps.lookup().mask(SensitiveKind::FilePath, raw) == token.as_str()).then_some(token)
+}
+
+fn finding_prose_labels(
+    finding: &Finding,
+    snapshot: &Snapshot,
+    profile: &culprit_model::Profile,
+) -> culprit_model::sql::FindingProseLabels {
+    let mut labels = culprit_model::sql::FindingProseLabels::default();
+    if let Some(name) = referenced_query_object(finding, snapshot) {
+        labels.include_query_object(name, profile.grammar());
+    }
+    let objects = culprit_checks::deadlocks::deadlock_tables(&finding.base);
+    if !objects.is_empty()
+        && snapshot.deadlocks.as_ref().is_some_and(|report| {
+            report.has_database_scope() && report.deadlocks.iter().any(|graph| graph.objects == objects)
+        })
+    {
+        for name in objects {
+            labels.include_deadlock_object(&name, profile);
+        }
+    }
+    if let Some(token) = subject_file_token(finding, snapshot) {
+        labels.include_file(token);
+    }
+    labels
+}
+
 fn redact_finding_with_grammars(
     finding: &Finding,
     grammars: &[&GrammarProfile],
@@ -760,7 +797,7 @@ fn redact_finding_with_grammars(
     f.facts.statement_grant = None;
     let evidence = snapshot.map(|snapshot| culprit_checks::finding_names::CatalogNameEvidence {
         database: &snapshot.server.database,
-        query_object: referenced_query_object(finding, snapshot),
+        prose_labels: profile.map(|owner| finding_prose_labels(finding, snapshot, owner)).unwrap_or_default(),
         query_ids: snapshot.queries().iter().map(|q| q.id.as_str()).collect(),
         tables: snapshot.tables.iter().map(|t| (t.schema.as_str(), t.name.as_str())).collect(),
         columns: snapshot.columns.iter().map(|c| (c.schema.as_str(), c.table.as_str(), c.name.as_str())).collect(),

@@ -1384,6 +1384,30 @@ fn finding_prose_keeps_only_the_linked_projected_object_as_a_complete_name() {
 }
 
 #[test]
+fn finding_prose_keeps_only_the_scoped_deadlock_objects_and_no_adjacent_values() {
+    let (mut snapshot, mut finding) = finding_with_current_plan();
+    let report = snapshot.deadlocks.as_mut().unwrap();
+    report.scope = Some(crate::MeasurementScope::Database);
+    report.deadlocks[0].objects = vec!["shop73.items42".into(), "shop73.orders82".into()];
+    finding.id = crate::FindingId::parse("deadlocks:key-lookup:shop73.items42+shop73.orders82").unwrap();
+    finding.queries.clear();
+    finding.facts.base.signal_slot = Some(crate::DashboardSignalSlot::Deadlocks);
+    finding.facts.messages = Default::default();
+    finding.title = "5 conflicts on shop73.items42 and shop73.orders82".into();
+    finding.verify = vec!["Check shop73.items42 and shop73.orders82.".into()];
+    let roster = culprit_portable_roster::builtin_roster();
+    let admitted = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+    let shared = redact_finding_in(&finding, &admitted).unwrap();
+    assert_eq!(shared.title, "? conflicts on shop73.items42 and shop73.orders82");
+    assert_eq!(shared.verify, finding.verify);
+
+    finding.id = crate::FindingId::parse("deadlocks:key-lookup:shop73.items42").unwrap();
+    let unverified = redact_finding_in(&finding, &admitted).unwrap();
+    assert!(!unverified.title.contains("shop73"));
+    assert!(!unverified.verify[0].contains("items42"));
+}
+
+#[test]
 fn f67_explicit_plan_references_resolve_independently() {
     let (snapshot, mut original) = finding_with_current_plan();
     let roster = culprit_portable_roster::builtin_roster();
