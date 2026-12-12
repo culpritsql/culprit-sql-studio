@@ -200,3 +200,64 @@ fn pressure_requires_material_native_work_and_preserves_the_exact_execution_and_
         assert_ne!(next.identity(), point.identity());
     }
 }
+
+#[test]
+fn shared_execution_examples_and_views_do_not_expose_database_qualifiers() {
+    use culprit_model::{REDACTED_PLACEHOLDER, StampLookup};
+    let mut failure = failed_insert();
+    failure.database = "private.events_db".into();
+    failure.exception_name = "PRIVATE_ENGINE_DETAIL".into();
+    let mut examples = ClickHouseQueryResources {
+        examples: vec![ClickHouseExecution {
+            focus: failure.request(),
+            tables: vec!["private.events_db.events".into(), "unrelated_db.checkout".into()],
+            endpoint: Some("private_endpoint".into()),
+            family: failure.family.clone(),
+            outcome: "QueryFinish".into(),
+            exception_code: 0,
+            query_duration_ms: 500,
+            read_rows: 13,
+            read_bytes: 4096,
+            written_rows: 0,
+            written_bytes: 0,
+            memory_usage: 512,
+            profile: Default::default(),
+        }],
+        ..Default::default()
+    };
+    let mut view = ClickHouseObservation::ViewEvent(ClickHouseViewEvent {
+        node: failure.node.clone(),
+        database: failure.database.clone(),
+        view_name: "private.events_db.sales".into(),
+        view_target: "unrelated_db.totals".into(),
+        initial_query_id: failure.query_id.clone(),
+        ended_us: failure.ended_us,
+        view_duration_ms: CLICKHOUSE_SLOW_VIEW_MS,
+        outcome: "QueryFinish".into(),
+        exception_code: 0,
+        read_rows: 100,
+        written_rows: 8,
+    });
+    let mut failure = ClickHouseObservation::Failure(failure);
+    assert!(view.is_valid());
+    assert!(examples.examples[0].is_valid());
+    for lookup in [StampLookup::unstamped(), StampLookup::shared()] {
+        examples.redact_examples(&lookup);
+        let example = &examples.examples[0];
+        assert!(example.is_valid());
+        assert_eq!(example.focus.database, REDACTED_PLACEHOLDER);
+        assert_eq!(example.tables, [format!("{REDACTED_PLACEHOLDER}.events"), "….checkout".to_owned()]);
+        assert_eq!(example.read_rows, 13);
+        assert!(example.endpoint.is_none());
+        view.redact_for_sharing(&lookup);
+        assert!(view.is_valid());
+        let ClickHouseObservation::ViewEvent(row) = &view else { unreachable!() };
+        assert_eq!(row.database, REDACTED_PLACEHOLDER);
+        assert_eq!(row.view_name, format!("{REDACTED_PLACEHOLDER}.sales"));
+        assert_eq!(row.view_target, "….totals");
+        assert_eq!(row.written_rows, 8);
+        failure.redact_for_sharing(&lookup);
+        let ClickHouseObservation::Failure(row) = &failure else { unreachable!() };
+        assert_eq!(row.exception_name, REDACTED_PLACEHOLDER);
+    }
+}

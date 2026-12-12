@@ -1,0 +1,98 @@
+use super::{SnapshotDraft, redact_snapshot_in, stamp_snapshot_for_test};
+use crate::facts::clickhouse;
+use crate::telemetry::ClickHouseObservation;
+
+fn shared(input: &SnapshotDraft) -> SnapshotDraft {
+    let roster = culprit_portable_roster::builtin_roster();
+    redact_snapshot_in(&crate::test_support::snapshot(&roster, input)).unwrap()
+}
+
+#[test]
+fn catalog_database_qualifiers_use_one_owner_across_keys_and_histograms() {
+    let mut input: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../../fixtures/mysql-demo.json")).unwrap();
+    let database = &input.server.database;
+    assert_eq!(&input.foreign_keys[0].schema, database);
+    assert_eq!(&input.foreign_keys[0].ref_schema, database);
+    let column = &input.columns[0];
+    input.histograms = Some(vec![crate::signals::ColumnHistogram {
+        schema: database.clone(),
+        table: column.table.clone(),
+        column: column.name.clone(),
+        kind: None,
+        buckets: Some(12.0),
+    }]);
+    input.foreign_keys[1].ref_schema = "other_private_database".into();
+    for stamped in [false, true] {
+        if stamped {
+            stamp_snapshot_for_test(&mut input);
+        }
+        let first = shared(&input);
+        let replay = shared(&first);
+        for projection in [&first, &replay] {
+            let owner = &projection.server.database;
+            assert_ne!(owner, &input.server.database);
+            assert_eq!(owner.starts_with("redacted-"), stamped);
+            assert!(projection.tables.iter().all(|row| row.schema == *owner));
+            assert!(projection.columns.iter().all(|row| row.schema == *owner));
+            assert!(projection.indexes.iter().all(|row| row.schema == *owner));
+            assert_eq!(&projection.foreign_keys[0].schema, owner);
+            assert_eq!(&projection.foreign_keys[0].ref_schema, owner);
+            assert_ne!(projection.foreign_keys[1].ref_schema, "other_private_database");
+            let histogram = &projection.histograms.as_ref().unwrap()[0];
+            assert_eq!(&histogram.schema, owner);
+            assert_eq!(histogram.table, input.columns[0].table);
+            assert_eq!(histogram.buckets, Some(12.0));
+        }
+    }
+}
+
+#[test]
+fn native_schemas_and_builtin_namespaces_remain_public() {
+    for (fixture, label, public) in [
+        (include_str!("../../../../../fixtures/postgres-demo.json"), "sales", true),
+        (include_str!("../../../../../fixtures/sqlite-demo.json"), "main", true),
+        (include_str!("../../../../../fixtures/sqlite-demo.json"), "TEMP", true),
+        (include_str!("../../../../../fixtures/sqlite-demo.json"), "attached_private_database", false),
+    ] {
+        let mut input: SnapshotDraft = serde_json::from_str(fixture).unwrap();
+        input.tables[0].schema = label.into();
+        let projection = shared(&input);
+        assert_eq!(projection.tables[0].schema, if public { label } else { culprit_model::REDACTED_PLACEHOLDER });
+        assert_eq!(input.tables[0].schema, label);
+    }
+}
+
+#[test]
+fn clickhouse_snapshot_preserves_failure_table_joins_without_raw_database_names() {
+    let mut input: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../../fixtures/clickhouse-demo.json")).unwrap();
+    let database = "private_clickhouse_database";
+    for point in clickhouse::observations_mut(&mut input) {
+        if let ClickHouseObservation::Failure(row) = point {
+            row.database = database.into();
+            row.tables = vec![format!("{database}.events"), "other_private_database.orders".into()];
+            row.total_tables = 2;
+        }
+    }
+    stamp_snapshot_for_test(&mut input);
+    let first = shared(&input);
+    let replay = shared(&first);
+    for projection in [&first, &replay] {
+        let text = serde_json::to_string(projection).unwrap();
+        assert!(!text.contains(database));
+        assert!(!text.contains("other_private_database"));
+        let row = clickhouse::observations(projection)
+            .find_map(|point| match point {
+                ClickHouseObservation::Failure(row) => Some(row),
+                _ => None,
+            })
+            .unwrap();
+        assert!(row.database.starts_with("redacted-"));
+        assert_eq!(row.tables[0], format!("{}.events", row.database));
+        assert_eq!(row.tables[1], "….orders");
+        assert!(row.exception_code > 0);
+        assert_eq!(row.total_tables, 2);
+    }
+    assert!(serde_json::to_string(&input).unwrap().contains(database));
+}

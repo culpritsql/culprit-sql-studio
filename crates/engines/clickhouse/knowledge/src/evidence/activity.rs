@@ -283,6 +283,7 @@ impl CurrentRequestWork {
         )?;
         let statement_identity =
             clickhouse_running_statement(&actor).ok_or_else(|| CollectionStop::InvalidPage.error())?;
+        self.database = lookup.mask(culprit_model::SensitiveKind::DatabaseName, &self.database);
         self.actor = actor;
         self.statement_identity = statement_identity;
         self.redact_statement();
