@@ -824,7 +824,6 @@ pub trait Dialect: Send + Sync {
     }
 }
 
-#[cfg(feature = "native-profile")]
 pub fn strip_asc_desc(column: &str) -> (&str, bool) {
     let trimmed = column.trim_end();
     if let Some(prefix) = trimmed.strip_suffix(" DESC").or_else(|| trimmed.strip_suffix(" desc")).or_else(|| {
