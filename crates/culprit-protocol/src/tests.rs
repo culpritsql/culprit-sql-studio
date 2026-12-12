@@ -222,6 +222,76 @@ fn selections_use_native_tags_and_omit_the_absent_target() {
 }
 
 #[test]
+fn configured_connections_only_bind_attempts_and_never_waive_the_budget() {
+    let subject = CollectionSubject::ConfiguredConnection {
+        connection: culprit_model::identity::ConfiguredConnectionIdentity {
+            id: culprit_model::Digest::sha256(b"route"),
+            route_revision: culprit_model::Digest::sha256(b"revision"),
+            name: "primary".into(),
+            engine: FIRST,
+        },
+    };
+    let budget = CollectionBudget::default();
+    assert!(RequestBinding::ConnectionAttempt.validate(&subject, &budget).is_ok());
+    assert!(RequestBinding::ConnectionAttempt.validate(&CollectionSubject::Database, &budget).is_err());
+    let mut request: CollectionRequest<First> = CollectionRequestFields {
+        subject,
+        selection: SelectionFields::ResourceHistory {
+            from: instant("2026-01-01T10:00:00Z"),
+            until: instant("2026-01-02T10:00:00Z"),
+        },
+        budget,
+    };
+    assert!(request.validate().is_err());
+    request.budget.page_rows = 0;
+    assert!(RequestBinding::ConnectionAttempt.validate(&request.subject, &request.budget).is_err());
+    request.subject = CollectionSubject::Database;
+    assert!(request.validate().is_err());
+    request.budget = CollectionBudget::default();
+    assert!(request.validate().is_ok());
+}
+
+#[test]
+fn raw_and_typed_windows_share_an_exact_duration_limit() {
+    let from = "2026-01-01T11:00:00+01:00";
+    for (until, valid) in
+        [("2026-01-01T10:00:00Z", false), ("2026-01-02T10:00:00Z", true), ("2026-01-02T10:00:00.000000001Z", false)]
+    {
+        let selection: Selection<First> =
+            SelectionFields::DeadlockHistory { from: instant(from), until: instant(until) };
+        assert_eq!(history_bounds(from, until).is_ok(), valid);
+        assert_eq!(selection.bounds().is_ok(), valid);
+    }
+    assert!(history_bounds(from, "2026-01-02T10:00:00.0000000001Z").is_err());
+}
+
+#[test]
+fn logical_source_names_survive_restarts_without_collapsing_record_identity() {
+    use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+    let frame = description(FIRST, (), 1);
+    let member = SharedResourceIdentity {
+        engine: FIRST,
+        kind: SharedResourceKind::Instance,
+        namespace: NativeIdentity::new("cluster"),
+        native: NativeIdentity::new("member"),
+    };
+    let partition =
+        |epoch: &str| SourcePartition::InstanceLocal { member: Some(member.clone()), epoch: Some(epoch.into()) };
+    let original = partition("first");
+    let restarted = partition("second");
+    let name = "inventory";
+    let logical = original.logical_source_id(&frame.target, name).unwrap();
+    assert_eq!(logical, restarted.logical_source_id(&frame.target, name).unwrap());
+    assert_ne!(logical, restarted.logical_source_id(&frame.target, "another-read").unwrap());
+    assert_ne!(logical, SourcePartition::Target.logical_source_id(&frame.target, name).unwrap());
+    assert_ne!(
+        original.scoped_id("records", &frame.target, name, &()).unwrap(),
+        restarted.scoped_id("records", &frame.target, name, &()).unwrap()
+    );
+    assert!(original.logical_source_id(&description(SECOND, (), 1).target, name).is_err());
+}
+
+#[test]
 fn page_shape_enforces_the_requested_count_and_cursor_limit() {
     let limits = CollectionBudget { page_rows: 1, ..CollectionBudget::default() };
     let mut page = CollectionReadFields::Page { records: vec![1], next_cursor: Some("cursor".into()) };
@@ -307,6 +377,23 @@ fn export_protocol_declarations() {
     CollectionDescriptionFields::<()>::export(&config).unwrap();
     Sample::<()>::export(&config).unwrap();
     ObservationFrame::export(&config).unwrap();
+    DiagnosticLifecycle::export(&config).unwrap();
+    DiagnosticAnalysisStatus::export(&config).unwrap();
+    DiagnosticCaptureDescription::<()>::export(&config).unwrap();
+    DiagnosticCheckpoint::<()>::export(&config).unwrap();
+    DiagnosticCheckpointPart::<()>::export(&config).unwrap();
+    SampleHistoryHeader::export(&config).unwrap();
+    ActivityCaptureHeader::<()>::export(&config).unwrap();
+    FocusedSnapshotHeader::<(), ()>::export(&config).unwrap();
+    PagedCaptureHeader::<()>::export(&config).unwrap();
+    SnapshotCaptureHeader::<(), (), ()>::export(&config).unwrap();
+    SourceReadHeader::export(&config).unwrap();
+    PagedSnapshotDescription::<()>::export(&config).unwrap();
+    StateSnapshotDescription::<()>::export(&config).unwrap();
+    TelemetryCollection::<()>::export(&config).unwrap();
+    QueryHistoryDescription::export(&config).unwrap();
+    QueryHistoryPopulationBinding::export(&config).unwrap();
+    QueryHistoryPopulationBindingEntry::export(&config).unwrap();
     SampleHistoryDescription::export(&config).unwrap();
     crate::runtime_population::NativeRuntimePopulation::export(&config).unwrap();
     crate::runtime_population::NativeRuntimePopulationCatalog::export(&config).unwrap();
@@ -438,4 +525,39 @@ fn export_protocol_declarations() {
     derived_diagnosis::DerivedQuery::export(&config).unwrap();
     derived_diagnosis::DerivedCause::export(&config).unwrap();
     blocking::HeadKind::export(&config).unwrap();
+}
+
+#[test]
+fn acquisition_headers_require_explicit_context_and_keep_its_owner() {
+    type Completed = SnapshotCaptureHeader<String, String, String>;
+    type Paged = PagedCaptureHeader<String>;
+    let frame = description(FIRST, (), 1);
+    let execution = Box::new(NativeReadContext {
+        target: frame.target,
+        partition: frame.partition,
+        observed_from: "2026-01-01T10:00:00Z".into(),
+        observed_until: "2026-01-01T10:00:01Z".into(),
+        database_writable: None,
+    });
+    for settings_context in [None, Some(String::from("captured"))] {
+        let paged = Paged::Acquisition { execution: execution.clone(), settings_context: settings_context.clone() };
+        let completed = Completed::Acquisition { execution: execution.clone(), settings_context };
+        let mut wire = serde_json::to_value(&completed).unwrap();
+        assert_eq!(wire["kind"], "acquisition");
+        assert_eq!(serde_json::from_value::<Completed>(wire.clone()).unwrap(), completed);
+        assert_eq!(serde_json::from_value::<Paged>(wire.clone()).unwrap(), paged);
+        wire["data"].as_object_mut().unwrap().remove("settings_context").unwrap();
+        assert!(serde_json::from_value::<Completed>(wire.clone()).is_err());
+        assert!(serde_json::from_value::<Paged>(wire).is_err());
+    }
+}
+
+#[test]
+fn focused_headers_distinguish_a_missing_profile_from_an_explicit_null() {
+    type Header = FocusedSnapshotHeader<String, String>;
+    let header = Header { profile: None, result: Box::new("observed".into()) };
+    let wire = json!({ "profile": null, "result": "observed" });
+    assert_eq!(serde_json::to_value(&header).unwrap(), wire);
+    assert_eq!(serde_json::from_value::<Header>(wire).unwrap(), header);
+    assert!(serde_json::from_value::<Header>(json!({ "result": "observed" })).is_err());
 }

@@ -9,20 +9,6 @@ pub type CollectionManifest = culprit_protocol::CollectionManifest<
     ReadWorkMetrics,
 >;
 
-impl culprit_protocol::ManifestInvestigation<CollectionRequest, CollectionDescription>
-    for DiagnosticInvestigationLineage
-{
-    type Intent = DiagnosticInvestigationIntent;
-
-    fn intent(&self, request: &CollectionRequest) -> Result<Self::Intent> {
-        self.intent_for_request(request)
-    }
-
-    fn validate_source(source: &CollectionDescription, request: &CollectionRequest) -> Result<()> {
-        source.matches_request(request)
-    }
-}
-
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -287,13 +273,19 @@ pub use postgres::{
     postgres_error_history_source, postgres_error_predecessor, transaction_metadata_fits_source,
 };
 pub(crate) use postgres::{oldest_retention_holders, redact_transaction_metadata};
-mod query_history_completion;
+#[cfg(test)]
+mod query_history_completion {
+    mod tests;
+}
 mod query_history_read;
 pub use query_history_read::{
     CapturedQueryHistoryRead, CapturedQueryHistoryRow, MAX_CAPTURED_QUERY_HISTORY_ROWS, QueryHistoryFragment,
     RecordedQueryHistoryRead,
 };
-mod query_populations;
+#[cfg(test)]
+mod query_populations {
+    mod tests;
+}
 mod read_metrics;
 mod readable_secondary_recovery;
 use readable_secondary_recovery::supports_readable_secondary_recovery;
@@ -407,6 +399,9 @@ pub use culprit_protocol::{
     MAX_READ_TEMPLATE_PREVIEW_BYTES, MAX_READ_TEMPLATE_TEXT_BYTES, MAX_READ_TEMPLATES, ReadQueryMetrics, ReadStopCount,
 };
 pub use culprit_protocol::{NativeReadContext, ObservationReadContext};
+pub use culprit_protocol::{
+    QueryExecutionPopulation, QueryHistoryPopulationBinding, QueryHistoryPopulationBindingEntry,
+};
 pub use culprit_read::ReadProgress;
 pub use culprit_read::{ReadMetricsRecorder, ReadTaskOutcome};
 pub use current_request_work::{
@@ -535,9 +530,6 @@ pub use outbox::{
     OutboxReplay, OutboxStatus, RecoveredQuarantine, SourceWorkState,
 };
 pub use payloads::DefinitionReference;
-pub use query_populations::{
-    QueryExecutionPopulation, QueryHistoryPopulationBinding, QueryHistoryPopulationBindingEntry,
-};
 pub use read_metrics::{
     MssqlQualificationReadWork, MssqlSessionReadInterval, MssqlSessionReadPoint, MssqlSessionReadWork,
     NativeReadOwnerBinding, NativeReadSettlement, NativeReadWorkIssue, NativeReadWorkState,
@@ -636,20 +628,15 @@ impl CollectionRequest {
             | CollectionSelection::DeadlockHistory { from, until } => (from, until),
             _ => return Err(Error::invalid(t!("collection.invalid_interval"))),
         };
-        history_bounds(from, until)
+        culprit_protocol::history_bounds(from, until)
     }
 
     pub fn validate(&self) -> Result<()> {
-        self.subject.validate()?;
-        self.budget.validate()?;
-        if matches!(self.subject, CollectionSubject::ConfiguredConnection { .. })
-            != matches!(self.selection, CollectionSelection::CollectorConnection { .. })
-        {
-            return Err(crate::locate_error!(
-                CollectionStop::InvalidPage.error(),
-                "telemetry.request.subject_selection"
-            ));
-        }
+        let binding = match self.selection {
+            CollectionSelection::CollectorConnection { .. } => culprit_protocol::RequestBinding::ConnectionAttempt,
+            _ => culprit_protocol::RequestBinding::Evidence,
+        };
+        binding.validate(&self.subject, &self.budget)?;
         match &self.selection {
             CollectionSelection::CollectorConnection { attempt } => {
                 if !attempt.is_valid() {
@@ -774,11 +761,6 @@ impl CollectionRequest {
     }
 }
 
-fn history_bounds(from: &str, until: &str) -> Result<(DateTime<Utc>, DateTime<Utc>)> {
-    culprit_protocol::collector_fleet::bounded_history_bounds(from, until, MAX_HISTORY_WINDOW_SECONDS, || {
-        Error::invalid(t!("collection.invalid_interval"))
-    })
-}
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "stream", content = "data", rename_all = "kebab-case")]
 #[ts(export)]
@@ -980,64 +962,9 @@ fn unscoped_operational_row_fits(row: &crate::Observation, source: &CollectionDe
     })
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum SnapshotCompletionHeader {
-    /// Ordinary bounded data retains its actual read owner separately from the data namespace.
-    Acquisition {
-        execution: Box<NativeReadContext>,
-        settings_context: Option<NativeSettingsContext>,
-    },
-    /// A local catalog closes through the same snapshot worker with its final native acquisition owner.
-    LocalResource {
-        execution: Box<NativeReadContext>,
-    },
-    SourceRead {
-        execution: Box<NativeReadContext>,
-    },
-}
-
-/// A completed native read verifies its advertised observation or closes its source-specific header.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum SourceCompletion {
-    Verified,
-    Changed,
-    QueryHistory(Box<QueryHistoryDescription>),
-    Snapshot { snapshot: StateSnapshotDescription, header: Option<SnapshotCompletionHeader> },
-}
-impl SourceCompletion {
-    pub fn plain_snapshot(snapshot: StateSnapshotDescription) -> Self {
-        Self::Snapshot { snapshot, header: None }
-    }
-
-    pub fn snapshot_acquisition(
-        snapshot: StateSnapshotDescription,
-        execution: impl Into<Box<NativeReadContext>>,
-        settings_context: Option<NativeSettingsContext>,
-    ) -> Self {
-        Self::Snapshot {
-            snapshot,
-            header: Some(SnapshotCompletionHeader::Acquisition { execution: execution.into(), settings_context }),
-        }
-    }
-
-    pub fn local_resource(snapshot: StateSnapshotDescription, execution: impl Into<Box<NativeReadContext>>) -> Self {
-        Self::Snapshot {
-            snapshot,
-            header: Some(SnapshotCompletionHeader::LocalResource { execution: execution.into() }),
-        }
-    }
-
-    pub fn source_read(snapshot: StateSnapshotDescription, execution: impl Into<Box<NativeReadContext>>) -> Self {
-        Self::Snapshot { snapshot, header: Some(SnapshotCompletionHeader::SourceRead { execution: execution.into() }) }
-    }
-
-    pub fn verified_if(unchanged: bool) -> Self {
-        if unchanged { Self::Verified } else { Self::Changed }
-    }
-    pub fn is_verified(&self) -> bool {
-        !matches!(self, Self::Changed)
-    }
-}
+pub type SnapshotCompletionHeader = culprit_protocol::SnapshotCompletionHeader<NativeSettingsContext>;
+pub type SourceCompletion =
+    SourceCompletionFields<QueryHistoryDescription, StateSnapshotDescription, SnapshotCompletionHeader>;
 
 /// A collector owns one source session. A dropped caller must cancel/disconnect native work; never return an
 /// uncertain session to a pool. Paged snapshots may deliver provisional batches from one owned statement; `finish`

@@ -118,7 +118,7 @@ impl CollectionDescription {
             scope: None,
         } = &self.observation
         {
-            return snapshot.local_resource_read().is_some_and(|read| match read {
+            return super::state::local_resource_read(snapshot).is_some_and(|read| match read {
                 super::state::LocalResourceRead::Catalog => {
                     culprit_mssql::read_sources::owns_local_catalog_partition(&self.target, &self.partition)
                 }

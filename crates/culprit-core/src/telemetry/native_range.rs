@@ -1,9 +1,7 @@
 //! Native source qualification for the protocol's range framework.
 use super::{
-    CollectionDescription, CollectionRequest, CollectionSubject, CollectionTarget, DeliveryProblem,
-    DiagnosticInvestigationLineage, ReadWorkMetrics, Result, TelemetryStream,
+    CollectionDescription, CollectionTarget, DiagnosticInvestigationLineage, ReadWorkMetrics, Result, TelemetryStream,
 };
-use culprit_model::locate_error;
 use culprit_protocol::StreamAdvance;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -43,32 +41,6 @@ impl culprit_protocol::RangeDomain for NativeRange {
     }
 
     fn validate_investigation(source: &CollectionDescription, owner: &DiagnosticInvestigationLineage) -> Result<()> {
-        let intent = owner.intent_for_source(source).map_err(|_| {
-            locate_error!(DeliveryProblem::Integrity.error(), "evidence.range_manifest.investigation_intent")
-        })?;
-        let request = CollectionRequest {
-            subject: match &source.target {
-                CollectionTarget::Database(_) => CollectionSubject::Database,
-                CollectionTarget::ConfiguredConnection(_) => {
-                    return Err(locate_error!(
-                        DeliveryProblem::UnsupportedSchema.error(),
-                        "evidence.range_manifest.investigation_target"
-                    ));
-                }
-                CollectionTarget::Shared(resource) => CollectionSubject::Shared { resource: resource.clone() },
-            },
-            selection: intent.selection()?,
-            budget: intent.budget.clone(),
-        };
-        let invalid_binding =
-            || locate_error!(DeliveryProblem::Integrity.error(), "evidence.range_manifest.investigation_binding");
-        if !owner.matches_request(&request) {
-            return Err(invalid_binding());
-        }
-        source.matches_request(&request).map_err(|mismatch| invalid_binding().with_diagnostic_from(&mismatch))?;
-        if !intent.matches_result_source(source) {
-            return Err(invalid_binding());
-        }
-        Ok(())
+        owner.validate_retained_result(source)
     }
 }

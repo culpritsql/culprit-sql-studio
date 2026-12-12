@@ -6,60 +6,17 @@ pub use culprit_protocol::TelemetryRange;
 use super::{
     ActivityBlockingFocusResult, ActivityFrameEvidence, ActivityRequestFocus, ActivitySnapshotDescription,
     ActivityWaitFocus, CaptureIdentity, CollectedFile, CollectionStop, CollectionTarget,
-    CollectorConnectionDescription, CurrentRequestWorkProfile, DIAGNOSTICS_SOURCE, DateTime,
-    DerivedDiagnosisDescription, Deserialize, DiagnosticCaptureRef, DiagnosticFocus, DiagnosticScope,
-    EventHistoryDescription, FileFeedRange, FocusedRecipeKind, FocusedRequestResult, MAX_DIAGNOSTIC_EPISODES,
-    MAX_NATIVE_QUALIFIERS, NativeMeasurementKey, NativeReadContext, NativeSettingsContext, ObservationBounds,
-    PagedSnapshotDescription, QueryHistoryPopulationBinding, QueryWaitSemantics, RecipeSelector, Result, Serialize,
-    SnapshotCompletionHeader, SnapshotDataset, SourceCompletion, SourceContinuity, SourcePartition,
-    SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, StateSnapshotDescription, StateSourceCoverage, TS,
-    TelemetryInterval, TelemetryStream, canonical_time, digest, same_time, valid_digest,
+    CollectorConnectionDescription, CurrentRequestWorkProfile, DIAGNOSTICS_SOURCE, DerivedDiagnosisDescription,
+    Deserialize, DiagnosticCaptureRef, DiagnosticFocus, DiagnosticScope, EventHistoryDescription, FileFeedRange,
+    FocusedRecipeKind, FocusedRequestResult, NativeMeasurementKey, NativeReadContext, NativeSettingsContext,
+    ObservationBounds, PagedSnapshotDescription, RecipeSelector, Result, Serialize, SnapshotCompletionHeader,
+    SnapshotDataset, SourceCompletion, SourceContinuity, SourcePartition, SourceReadExecutionScope, SourceReadFocus,
+    SourceReadQuestion, StateSnapshotDescription, StateSourceCoverage, TS, TelemetryStream, same_time, valid_digest,
 };
 
 mod request_match;
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum TelemetryCollection {
-    QueryHistory,
-    ResourceHistory,
-    DeadlockHistory,
-    Activity,
-    Diagnostics,
-    DerivedDiagnosis,
-    CollectorConnections,
-    Snapshot(SnapshotDataset),
-}
-impl TelemetryCollection {
-    /// Local synthesis is sealed through the canonical path, never enrolled or acquired by a native provider.
-    pub fn is_local_output(self) -> bool {
-        matches!(self, Self::Diagnostics | Self::DerivedDiagnosis | Self::CollectorConnections)
-    }
-    pub fn streams(self) -> &'static [TelemetryStream] {
-        match self {
-            Self::QueryHistory => &[
-                TelemetryStream::QueryRuntime,
-                TelemetryStream::QueryWaits,
-                TelemetryStream::QueryDefinitions,
-                TelemetryStream::PlanDefinitions,
-            ],
-            Self::ResourceHistory => &[TelemetryStream::ResourceSamples],
-            Self::DeadlockHistory => &[TelemetryStream::DeadlockEvents],
-            Self::Activity => &[TelemetryStream::ActivityObservations],
-            Self::CollectorConnections => &[TelemetryStream::CollectorConnections],
-            Self::Diagnostics => &[TelemetryStream::OperationalSamples, TelemetryStream::DiagnosticCheckpoints],
-            Self::DerivedDiagnosis => {
-                &[TelemetryStream::DerivedIncidents, TelemetryStream::DerivedFindings, TelemetryStream::DerivedChanges]
-            }
-            Self::Snapshot(dataset) => dataset.streams(),
-        }
-    }
-    pub fn source_streams(self) -> &'static [TelemetryStream] {
-        self.streams()
-    }
-}
+pub type TelemetryCollection = culprit_protocol::TelemetryCollection<SnapshotDataset>;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
@@ -282,223 +239,18 @@ impl CollectionSelection {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct QueryHistoryDescription {
-    pub interval: TelemetryInterval,
-    /// Actual native acquisition owner, independent of the data namespace and historical execution populations.
-    /// None means the source did not acquire this capability; it never authorizes member-local work.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub acquisition_owner: Option<Box<NativeReadContext>>,
-    /// Native execution groups available at capture time, independent of the connected physical compute member.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub population_catalog: Option<crate::NativeRuntimePopulationCatalog>,
-    /// Explicit source-owned membership, independent of opaque native qualifier names and comparison cohorts.
-    pub population_binding: QueryHistoryPopulationBinding,
-    /// Source-owned native wait meaning frozen with this capture. None establishes neither a vocabulary nor zero waits.
-    pub waits: Option<QueryWaitSemantics>,
-    /// Dimensions required on every native measurement, with the admissible values observed by the source.
-    pub dimensions: std::collections::BTreeMap<String, Vec<String>>,
-    /// Audit facts interpreted by the native adapter, never by common collection or delivery policy.
-    pub native_properties: std::collections::BTreeMap<String, String>,
-}
+pub use culprit_protocol::QueryHistoryDescription;
+pub use culprit_protocol::{SampleHistoryDescription, SampleHistoryHeader};
 
-use culprit_protocol::runtime_population::MAX_QUERY_HISTORY_DIMENSION_VALUES;
+pub type DiagnosticCaptureDescription = culprit_protocol::DiagnosticCaptureDescription<DiagnosticScope>;
 
-impl QueryHistoryDescription {
-    pub fn is_valid(&self) -> bool {
-        valid_key(&self.interval.native_id)
-            && self.acquisition_owner.as_ref().is_none_or(|owner| {
-                owner.has_qualified_local_owner()
-                    && owner.target.database().is_some()
-                    && owner.database_writable.is_some()
-            })
-            && self.population_binding.is_valid(self.population_catalog.as_ref(), &self.dimensions)
-            && self.population_catalog.as_ref().is_none_or(|catalog| {
-                catalog.membership.matches_window(Some(&self.interval.from), Some(&self.interval.until))
-            })
-            && self.waits.as_ref().is_none_or(QueryWaitSemantics::is_valid)
-            && self.dimensions.len() <= MAX_NATIVE_QUALIFIERS
-            && super::native_identity::native_properties_valid(&self.native_properties)
-            && self.dimensions.iter().all(|(name, values)| {
-                let unique = values.iter().collect::<std::collections::BTreeSet<_>>();
-                valid_key(name)
-                    && !values.is_empty()
-                    && values.len() <= MAX_QUERY_HISTORY_DIMENSION_VALUES
-                    && unique.len() == values.len()
-                    && values.iter().all(|value| valid_key(value))
-            })
-    }
-}
-
-pub use culprit_protocol::SampleHistoryDescription;
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct DiagnosticCaptureDescription {
-    pub controller_version: u32,
-    pub parent: DiagnosticCaptureRef,
-    pub step_id: String,
-    /// Analysis time on the collector; native observation clocks remain in referenced evidence.
-    pub analyzed_at: String,
-    pub records: u32,
-    pub checkpoint_records: u32,
-    /// Private recovery bindings for every native scope referenced by this update, including older epochs.
-    /// Warehouse projections expose only these keys; exact native identities remain authenticated here.
-    pub scope_bindings: std::collections::BTreeMap<String, DiagnosticScope>,
-}
-impl DiagnosticCaptureDescription {
-    pub fn accepts_scope(&self, scope: &DiagnosticScope) -> bool {
-        scope.key().is_ok_and(|key| self.scope_bindings.get(&key) == Some(scope))
-    }
-    pub fn is_valid(&self) -> bool {
-        self.controller_version > 0
-            && self.parent.is_valid()
-            && valid_digest(&self.step_id)
-            && canonical_time(&self.analyzed_at).is_ok()
-            && self.records <= MAX_DIAGNOSTIC_EPISODES as u32
-            && self.checkpoint_records > 0
-            && self.checkpoint_records <= MAX_DIAGNOSTIC_EPISODES as u32
-            && self.scope_bindings.len() <= MAX_DIAGNOSTIC_EPISODES
-            && self.scope_bindings.iter().all(|(key, scope)| scope.key().is_ok_and(|expected| &expected == key))
-    }
-    pub fn work_key(&self) -> Result<String> {
-        serde_json::to_vec(&(&self.parent, self.controller_version, &self.step_id))
-            .map(|bytes| digest(&bytes))
-            .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
-    }
-}
-
-/// The dataset keeps its logical namespace. Execution is the original source-owned native read owner,
-/// separate from query/compile population identities and from the private incident retained in lineage.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct SourceReadHeader {
-    pub focus_key: String,
-    pub execution: Box<NativeReadContext>,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct FocusedSnapshotHeader {
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub profile: Option<CurrentRequestWorkProfile>,
-    pub result: Box<FocusedRequestResult>,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum SnapshotCaptureHeader {
-    FileFeed(Box<FileFeedRange>),
-    /// Completed ordinary snapshot with its original read owner, independent of the data namespace.
-    Acquisition {
-        execution: Box<NativeReadContext>,
-        #[serde(deserialize_with = "super::settings::required_context")]
-        settings_context: Option<NativeSettingsContext>,
-    },
-    /// Existing held local readers retain their actual native role; identity/bounds stay in the source/snapshot.
-    LocalResource {
-        database_writable: bool,
-    },
-    SourceRead(SourceReadHeader),
-    FocusedRequest(FocusedSnapshotHeader),
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum PagedCaptureHeader {
-    /// Provisional ordinary snapshot. This actual read owner supplies no global data incarnation.
-    Acquisition {
-        execution: Box<NativeReadContext>,
-        #[serde(deserialize_with = "super::settings::required_context")]
-        settings_context: Option<NativeSettingsContext>,
-    },
-    SourceRead(SourceReadHeader),
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum ActivityCaptureHeader {
-    FocusedBlocking { result: Box<ActivityBlockingFocusResult> },
-    SourceRead(SourceReadHeader),
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum SampleHistoryHeader {
-    Retained(SampleHistoryDescription),
-    BoundedSource { from: String, until: String, observed_at: String, coverage: StateSourceCoverage },
-}
-
-impl SampleHistoryHeader {
-    pub fn from(&self) -> &str {
-        match self {
-            Self::Retained(history) => &history.from,
-            Self::BoundedSource { from, .. } => from,
-        }
-    }
-
-    pub fn until(&self) -> &str {
-        match self {
-            Self::Retained(history) => &history.until,
-            Self::BoundedSource { until, .. } => until,
-        }
-    }
-
-    pub fn observed_at(&self) -> &str {
-        match self {
-            Self::Retained(history) => &history.observed_at,
-            Self::BoundedSource { observed_at, .. } => observed_at,
-        }
-    }
-
-    pub fn retained(&self) -> Option<&SampleHistoryDescription> {
-        match self {
-            Self::Retained(history) => Some(history),
-            Self::BoundedSource { .. } => None,
-        }
-    }
-
-    pub fn expected_records(&self) -> u32 {
-        match self {
-            Self::Retained(history) => history.expected_samples,
-            Self::BoundedSource { coverage, .. } => coverage.records,
-        }
-    }
-
-    pub fn is_valid(&self) -> bool {
-        match self {
-            Self::Retained(history) => history.is_valid(),
-            Self::BoundedSource { from, until, observed_at, coverage } => {
-                let time = |value: &str| value.len() <= 64 && DateTime::parse_from_rfc3339(value).is_ok();
-                time(from)
-                    && time(until)
-                    && time(observed_at)
-                    && DateTime::parse_from_rfc3339(from).ok() < DateTime::parse_from_rfc3339(until).ok()
-                    && (same_time(until, observed_at)
-                        || DateTime::parse_from_rfc3339(until).ok() < DateTime::parse_from_rfc3339(observed_at).ok())
-                    && coverage.is_valid()
-            }
-        }
-    }
-}
+pub use culprit_protocol::SourceReadHeader;
+pub type FocusedSnapshotHeader =
+    culprit_protocol::FocusedSnapshotHeader<CurrentRequestWorkProfile, FocusedRequestResult>;
+pub type SnapshotCaptureHeader =
+    culprit_protocol::SnapshotCaptureHeader<NativeSettingsContext, CurrentRequestWorkProfile, FocusedRequestResult>;
+pub type PagedCaptureHeader = culprit_protocol::PagedCaptureHeader<NativeSettingsContext>;
+pub type ActivityCaptureHeader = culprit_protocol::ActivityCaptureHeader<ActivityBlockingFocusResult>;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
@@ -1028,42 +780,22 @@ impl SourceObservation {
         })
     }
 
-    pub fn accepts_sample(&self, at: &str) -> bool {
-        let (from, until) = match self {
-            Self::SampleHistory { header: SampleHistoryHeader::Retained(history), scope: None } => {
-                (history.from.as_str(), history.until.as_str())
-            }
-            Self::SampleHistory { header, scope: Some(scope) } if scope.is_valid_sample_header(header) => {
-                (header.from(), header.until())
-            }
-            _ => return false,
-        };
-        let parse = |value: &str| DateTime::parse_from_rfc3339(value).ok();
-        matches!((parse(from), parse(at), parse(until)), (Some(from), Some(at), Some(until)) if from <= at && at < until)
+    fn bound_sample_header(&self) -> Option<&SampleHistoryHeader> {
+        match self {
+            Self::SampleHistory { header: header @ SampleHistoryHeader::Retained(_), scope: None } => Some(header),
+            Self::SampleHistory { header, scope: Some(scope) } if scope.is_valid_sample_header(header) => Some(header),
+            _ => None,
+        }
     }
 
-    /// A valid original may contain only a bounded prefix. Retaining that original does not permit a
-    /// history scheduler to skip the unread suffix. This says nothing about native publication freshness.
+    pub fn accepts_sample(&self, at: &str) -> bool {
+        self.bound_sample_header().is_some_and(|header| header.accepts_sample(at))
+    }
+
+    /// Whether a scheduler can advance past this read, independent of native publication freshness.
     pub fn can_advance_history_window(&self) -> bool {
-        match self {
-            Self::SampleHistory { header: SampleHistoryHeader::Retained(history), scope: None } => {
-                history.covers_request()
-            }
-            Self::SampleHistory { header: header @ SampleHistoryHeader::Retained(history), scope: Some(scope) } => {
-                scope.is_valid_sample_header(header) && history.covers_request()
-            }
-            Self::SampleHistory {
-                header: header @ SampleHistoryHeader::BoundedSource { coverage, .. },
-                scope: Some(scope),
-            } => {
-                scope.is_valid_sample_header(header)
-                    && coverage.state == crate::SourceState::Collected
-                    && coverage.complete_scope
-                    && coverage.stopped.is_none()
-            }
-            Self::EventHistory { scope: None, .. } => true,
-            _ => false,
-        }
+        matches!(self, Self::EventHistory { scope: None, .. })
+            || self.bound_sample_header().is_some_and(SampleHistoryHeader::can_advance_history_window)
     }
 
     pub fn native_coverage_state(&self) -> Result<Option<crate::SourceState>> {
@@ -1090,7 +822,7 @@ impl SourceObservation {
                     && range.bytes_read().is_some_and(|bytes| u64::from(snapshot.records) <= bytes)
             }
             Self::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::LocalResource { .. }), scope: None } => {
-                snapshot.local_resource_read().is_some()
+                super::state::local_resource_read(snapshot).is_some()
             }
             Self::Snapshot {
                 snapshot,
@@ -1245,6 +977,32 @@ impl CollectionDescription {
         Some(self.target.engine())
     }
 
+    /// Bind an unadorned completed snapshot to its declared read. The capture name and
+    /// registered read key can differ, so the owner supplies the key together with its scope.
+    pub(crate) fn declared_snapshot<Scope>(
+        &self,
+        dataset: SnapshotDataset,
+        bind: impl FnOnce(Option<&crate::facts::EngineFact>) -> Result<(culprit_model::SourceId, Scope)>,
+    ) -> Result<culprit_protocol::CollectionDescriptionFields<Scope>> {
+        let SourceObservation::Snapshot { snapshot, header: None, scope } = &self.observation else {
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+        };
+        if snapshot.dataset != dataset || matches!(self.target, CollectionTarget::ConfiguredConnection(_)) {
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+        }
+        let (source, scope) = bind(scope.as_ref())?;
+        let description = culprit_protocol::CollectionDescriptionFields {
+            target: self.target.clone(),
+            partition: self.partition.clone(),
+            source,
+            observation: snapshot.observation_frame()?,
+            continuity: self.continuity.clone(),
+            scope,
+        };
+        description.validate()?;
+        Ok(description)
+    }
+
     /// Expected `TelemetryStream::ResourceSamples` row count for a completed resource-sample capture.
     pub fn resource_sample_records(&self) -> Option<u32> {
         let SourceObservation::SampleHistory { header, scope: Some(scope) } = &self.observation else {
@@ -1343,8 +1101,10 @@ impl CollectionDescription {
                 let Some(database_writable) = execution.database_writable else {
                     return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
                 };
-                if !matches!(snapshot.local_resource_read(), Some(super::state::LocalResourceRead::Catalog))
-                    || !culprit_mssql::read_sources::owns_local_catalog_partition(&self.target, &execution.partition)
+                if !matches!(
+                    super::state::local_resource_read(&snapshot),
+                    Some(super::state::LocalResourceRead::Catalog)
+                ) || !culprit_mssql::read_sources::owns_local_catalog_partition(&self.target, &execution.partition)
                     || self.target.database().is_none()
                     || !declared.accepts_completion(&snapshot)
                     || !execution.has_qualified_local_owner()

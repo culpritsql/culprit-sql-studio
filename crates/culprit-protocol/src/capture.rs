@@ -179,13 +179,9 @@ impl ObservationFrame {
         let (from, until) = self.bounds()?;
         let valid = match self {
             Self::Snapshot { records, sources, .. } => {
-                let mut names = BTreeSet::new();
                 from <= until
                     && *records <= CollectionBudget::upper_limits().max_snapshot_rows
-                    && !sources.is_empty()
-                    && sources.len() <= MAX_SNAPSHOT_SOURCES
-                    && sources.iter().all(|source| source.is_valid() && names.insert(source.source.as_str()))
-                    && sources.iter().map(|source| u64::from(source.records)).sum::<u64>() == u64::from(*records)
+                    && crate::snapshot::valid_coverage(*records, sources)
             }
             Self::History { interval } => from < until && valid_key(interval.native_id.as_str()),
         };
@@ -235,4 +231,17 @@ pub enum SourceCompletionFields<Q, S, H> {
     Changed,
     QueryHistory(Box<Q>),
     Snapshot { snapshot: S, header: Option<H> },
+}
+
+impl<Q, S, H> SourceCompletionFields<Q, S, H> {
+    pub fn plain_snapshot(snapshot: S) -> Self {
+        Self::Snapshot { snapshot, header: None }
+    }
+
+    pub fn verified_if(unchanged: bool) -> Self {
+        if unchanged { Self::Verified } else { Self::Changed }
+    }
+    pub fn is_verified(&self) -> bool {
+        !matches!(self, Self::Changed)
+    }
 }

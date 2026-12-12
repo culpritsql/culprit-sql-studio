@@ -6,10 +6,6 @@
 //! [`ObservationBody::Engine`] ([`crate::facts::EngineFact`]), which only `<engine>` modules may open.
 //! Samples produced by an owner-declared read retain their typed witness in [`ObservationBody::DeclaredSample`].
 
-use std::borrow::Borrow;
-use std::fmt;
-use std::ops::Deref;
-
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -18,122 +14,15 @@ use crate::operations::{IndexUsageScope, LoggedFailure, OperationalCounter, Sequ
 use crate::telemetry::{
     CollectionStop, DefinitionContentKind, DefinitionReference, DiagnosticRevision, NativeCatalogCounters,
     NativeCounterSample, NativeCounterSet, NativeIdentity, OperationalSpace, SnapshotDataset, StatementCounterSample,
-    StatementCounterSnapshot, StatementRuntimeDistribution, TelemetryStream, valid_key,
+    StatementCounterSnapshot, StatementRuntimeDistribution, TelemetryStream,
 };
 use crate::{
     FileScope, MeasurementScope, PostureSnapshot, RecordedProviderAcquisition, RecordedSourceAcquisition, Result,
     SourceOutcome,
 };
 
-// bridge(core-cut): removed by the Core re-export sweep
 pub use culprit_model::ObservationWindow;
-
-/// Provider-registered source identifier on an [`Observation`].
-#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[serde(transparent)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct SourceId(pub String);
-
-impl SourceId {
-    pub fn new(id: impl Into<String>) -> Self {
-        Self(id.into())
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-
-    pub fn into_string(self) -> String {
-        self.0
-    }
-}
-
-impl Deref for SourceId {
-    type Target = str;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl AsRef<str> for SourceId {
-    fn as_ref(&self) -> &str {
-        &self.0
-    }
-}
-
-impl Borrow<str> for SourceId {
-    fn borrow(&self) -> &str {
-        &self.0
-    }
-}
-
-impl From<&str> for SourceId {
-    fn from(value: &str) -> Self {
-        Self(value.to_owned())
-    }
-}
-
-impl From<&String> for SourceId {
-    fn from(value: &String) -> Self {
-        Self(value.clone())
-    }
-}
-
-impl From<String> for SourceId {
-    fn from(value: String) -> Self {
-        Self(value)
-    }
-}
-
-impl From<SourceId> for String {
-    fn from(value: SourceId) -> Self {
-        value.0
-    }
-}
-
-impl PartialEq<&str> for SourceId {
-    fn eq(&self, other: &&str) -> bool {
-        self.0 == *other
-    }
-}
-
-impl PartialEq<str> for SourceId {
-    fn eq(&self, other: &str) -> bool {
-        self.0 == other
-    }
-}
-
-impl PartialEq<String> for SourceId {
-    fn eq(&self, other: &String) -> bool {
-        self.0 == *other
-    }
-}
-
-impl PartialEq<&String> for SourceId {
-    fn eq(&self, other: &&String) -> bool {
-        self.0 == **other
-    }
-}
-
-impl PartialEq<SourceId> for String {
-    fn eq(&self, other: &SourceId) -> bool {
-        *self == other.0
-    }
-}
-
-impl PartialEq<SourceId> for &str {
-    fn eq(&self, other: &SourceId) -> bool {
-        *self == other.0
-    }
-}
-
-impl fmt::Display for SourceId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
+pub use culprit_protocol::ObservedSourceId as SourceId;
 
 fn default_observation_scope() -> MeasurementScope {
     MeasurementScope::Database
@@ -149,6 +38,7 @@ pub(crate) const PROVIDER_ACQUISITION: &str = "provider-acquisition";
 #[ts(export)]
 #[derive(crate::EngineOwners)]
 pub struct Observation {
+    #[ts(as = "culprit_model::SourceId")]
     pub source: SourceId,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub key: String,
@@ -269,14 +159,17 @@ impl Observation {
         self.is_valid_sample()
     }
 
+    pub(crate) fn observed_sample(&self) -> culprit_protocol::ObservedSample<'_> {
+        culprit_protocol::ObservedSample {
+            source: &self.source,
+            key: &self.key,
+            identity: self.identity.as_ref(),
+            window: self.window.as_ref(),
+        }
+    }
+
     pub fn is_valid_sample(&self) -> bool {
-        valid_key(&self.source)
-            && valid_key(&self.key)
-            && self.identity.as_ref().is_none_or(NativeIdentity::is_valid)
-            && self
-                .window
-                .as_ref()
-                .is_none_or(|w| crate::telemetry::ObservationBounds::new(&w.observed_from, &w.observed_until).is_some())
+        self.observed_sample().is_valid()
             && self.body.is_valid_sample()
             && match &self.body {
                 ObservationBody::DeclaredSample(sample) => {

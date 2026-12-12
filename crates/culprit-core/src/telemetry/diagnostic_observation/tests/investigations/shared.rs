@@ -379,6 +379,27 @@ fn shared_lineage_preserves_exact_selection_subject_budget_and_owner_without_an_
 }
 
 #[test]
+fn retained_ranges_require_the_original_intent_budget_and_execution_generation() {
+    use crate::telemetry::NativeRange;
+    use culprit_protocol::RangeDomain;
+
+    let shared = shared_scenario();
+    let intent = shared.intent();
+    let (source, _) = result(&shared, &intent);
+    let lineage = DiagnosticInvestigationLineage::from_intent(&intent).unwrap();
+    NativeRange::validate_investigation(&source, &lineage).unwrap();
+    let mut stale = lineage.clone();
+    stale.budget.page_rows = if stale.budget.page_rows == 1 { 2 } else { 1 };
+    stale.budget.validate().unwrap();
+    assert!(NativeRange::validate_investigation(&source, &stale).is_err());
+    let mut changed = source.clone();
+    let SourcePartition::InstanceLocal { epoch, .. } = &mut changed.partition else { unreachable!() };
+    *epoch = Some("another-generation".into());
+    assert!(NativeRange::validate_investigation(&changed, &lineage).is_err());
+    assert!(NativeRange::validate_investigation(&shared.owner_source, &lineage).is_err());
+}
+
+#[test]
 fn shared_result_cannot_change_the_database_incident_without_exact_admitted_intent_and_execution_generation() {
     let shared = shared_scenario();
     let intent = shared.intent();
