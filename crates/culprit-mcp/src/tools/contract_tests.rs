@@ -20,7 +20,7 @@ const PRIVATE: &str = "private-argument-canary-7461";
 fn valid_arguments(tool: &Tool, host: &Host) -> JsonObject {
     let reference = &report(&host.database()).incidents[0].affected_queries[0].evidence[0];
     let examples = json!({
-        "connection": PRIVATE, "a": PRIVATE, "b": PRIVATE, "text": PRIVATE, "session": "41",
+        "connection": PRIVATE, "a": PRIVATE, "b": PRIVATE, "text": PRIVATE, "session": "41", "by": "reads",
         "sql": format!("SELECT '{PRIVATE}'"), "with_indexes": [format!("CREATE INDEX ix ON shop.orders({PRIVATE})")],
         "id": PRIVATE, "finding_id": PRIVATE, "query_id": PRIVATE,
         "xml": "<events/>", "xel_base64": "YQ==", "analysis": "page_server_reads", "observation_id": "a".repeat(32),
@@ -573,7 +573,8 @@ async fn assert_replacement_is_never_opened(
         ws.replace_connection(NewConnection {
             name: "shop".into(),
             input: "Server=replacement.invalid;Database=culprit_demo".into(),
-            auth: Some(culprit_core::AuthKind::NONE),
+            // SQL Server does not admit a connection with no sign-in method.
+            auth: Some(culprit_core::AuthKind::PASSWORD),
             ..Default::default()
         })
         .unwrap();
