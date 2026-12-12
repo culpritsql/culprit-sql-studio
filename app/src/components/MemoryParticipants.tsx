@@ -14,7 +14,7 @@ import { observationRows } from "../lib/observation-rows";
 import { NativeProperties, NativeReference, NativeValue } from "./NativeObservationFields";
 import { ObservationList } from "./ObservationList";
 
-type ParticipantReport = SectionBody<"request-memory" | "session-memory">;
+type ParticipantReport = SectionBody<"request_memory" | "session_memory">;
 
 export function RequestMemoryParticipants({ evidence, report }: { evidence: NonNullable<Pressure["request_memory"]>; report: ParticipantReport }) {
   return <ParticipantList observations={evidence.observations} source={evidence.source} report={report}

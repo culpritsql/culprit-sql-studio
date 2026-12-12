@@ -33,7 +33,7 @@ async function inject(page: Page, reads: CleanupSnapshot[], retention: Retention
       scope: "database" as const,
       body: { kind: "engine" as const, data: { engine: "mssql" as const, fact: { kind: "cleanup" as const, data: read } } },
     }));
-    removeDetail(report, "memory-failures", "native-failures", "request-memory", "session-memory", "page-waits", "task-space", "query-compilation", "cleanup");
+    removeDetail(report, "memory_failures", "native_failures", "request_memory", "session_memory", "page_waits", "task_space", "query_compilation", "cleanup");
     if (view) setShared(report, { kind: "cleanup", body: view });
     setState({ report: { ...state.report, report } });
   }, { path: "/e2e/report-store.ts", reads, pressure: retention ? cleanupPressure(retention) : null, view, sources });

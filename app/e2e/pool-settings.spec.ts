@@ -11,7 +11,7 @@ test("native resource-pool settings disclose separate membership, unknown values
     const report = structuredClone(current.report);
     const pool = poolSettingsReport();
     pool.fields[1]!.explanation = "<img src=x onerror=alert(1)>🌿";
-    setNative(report, { kind: "pool-settings", body: pool });
+    setNative(report, { kind: "pool_settings", body: pool });
     setState({ report: { ...current, report } });
   }, { storePath: "/e2e/report-store.ts", fixturePath: "/src/test/pool-settings.ts" });
   await page.locator('[data-tile="health"]').click();
@@ -29,7 +29,7 @@ test("native resource-pool settings disclose separate membership, unknown values
     const { getState, setState, setNative } = await import(storePath) as typeof import("./report-store");
     const { databasePoolSettingsReport } = await import(fixturePath) as typeof import("../src/test/pool-settings");
     const current = getState().report; if (current.status !== "ready") throw new Error("owned demo report required");
-    const report = structuredClone(current.report); setNative(report, { kind: "pool-settings", body: databasePoolSettingsReport("unavailable") });
+    const report = structuredClone(current.report); setNative(report, { kind: "pool_settings", body: databasePoolSettingsReport("unavailable") });
     setState({ report: { ...current, report } });
   }, { storePath: "/e2e/report-store.ts", fixturePath: "/src/test/pool-settings.ts" });
   await expect(region.getByText(english["view.pool_settings.summary.membership_unavailable"], { exact: true })).toBeVisible();

@@ -90,6 +90,6 @@ export function connectionOutcomeHealthReport(view: ConnectionOutcomeReport | nu
   return healthReportFixture({
     snapshot: { id: "connection-outcome-presentation", server: { engine: "postgres" }, sources: [], resources: [],
       pressure: view ? null : { signals: [], files: [], replicas: [], connection_outcomes: unavailableConnectionOutcomeRead() } },
-    sections: view ? [sharedSection({ kind: "connection-outcomes", body: view })] : [],
+    sections: view ? [sharedSection({ kind: "connection_outcomes", body: view })] : [],
   });
 }

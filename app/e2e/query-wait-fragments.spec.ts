@@ -16,7 +16,7 @@ async function setWaitHistory(page: Page, unavailable: boolean) {
       history.summary = words["view.query_wait_fragments.unavailable"];
       history.source_reason = words["view.query_wait_fragments.sharing_withheld"];
     }
-    setNative(report, { kind: "query-wait-fragments", body: history });
+    setNative(report, { kind: "query_wait_fragments", body: history });
     setState({ report: { ...current, report } });
   }, { storePath: "/e2e/report-store.ts", fixturePath: "/src/test/query-wait-fragments.ts", unavailable, words: english });
 }

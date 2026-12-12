@@ -30,7 +30,7 @@ export function requireProbe({ attempt, nativeDetail }: DesktopAttempt<ObservedP
 export function requireScan({ attempt, nativeDetail }: DesktopAttempt<ObservedScanAttempt>, observe?: AcquisitionListener) {
   switch (attempt.kind) {
     case "complete": {
-      const acquisition = sectionBody(attempt.report, "shared", "provider-acquisition");
+      const acquisition = sectionBody(attempt.report, "shared", "provider_acquisition");
       if (acquisition) observe?.(acquisition);
       return attempt.report;
     }

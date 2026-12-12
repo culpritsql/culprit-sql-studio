@@ -87,8 +87,8 @@ async function injectMemory(page: Page, evidence: MemoryFailureSnapshot | null, 
     report.snapshot.resources = [];
     report.snapshot.observations = evidence ? [{ source: evidence.source, scope: "server", body: { kind: "engine", data: { engine: "mssql", fact: { kind: "memory-failures", data: evidence } } } }] : [];
     report.snapshot.sources = [source];
-    removeDetail(report, "memory-failures");
-    if (view) setNative(report, { kind: "memory-failures", body: view });
+    removeDetail(report, "memory_failures");
+    if (view) setNative(report, { kind: "memory_failures", body: view });
     setState({ report: { ...state.report, report } });
   }, { path: "/e2e/report-store.ts", evidence, view, source });
 }

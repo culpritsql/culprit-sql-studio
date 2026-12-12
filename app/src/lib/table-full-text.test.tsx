@@ -41,8 +41,8 @@ test("unavailable and no-index summaries retain honest empty fields instead of a
 test("the selected table cannot borrow another schema or a duplicate catalog explanation", () => {
   const report = fromRust<Report>(demo); const table = report.snapshot.tables[0]!;
   const catalog = details(); catalog.entries[0]!.schema = table.schema; catalog.entries[0]!.table = table.name;
-  removeDetail(report, "table-full-text");
-  report.sections.push(nativeSection({ kind: "table-full-text", body: catalog }));
+  removeDetail(report, "table_full_text");
+  report.sections.push(nativeSection({ kind: "table_full_text", body: catalog }));
   expect(renderToStaticMarkup(<Header report={report} table={table} findings={[]} />)).toContain(catalog.entries[0]!.summary);
   catalog.entries[0]!.schema = "unrelated_catalog_schema";
   expect(renderToStaticMarkup(<Header report={report} table={table} findings={[]} />)).not.toContain(catalog.entries[0]!.summary);

@@ -21,8 +21,8 @@ async function setHistory(page: Page, unavailable: boolean) {
       runtime.source_reason = words["view.runtime_fragments.sharing_withheld"];
       runtime.limitations = [runtime.source_reason];
     }
-    setNative(report, { kind: "runtime-fragments", body: runtime });
-    setNative(report, { kind: "query-wait-fragments", body: queryWaitFragmentReport(1) });
+    setNative(report, { kind: "runtime_fragments", body: runtime });
+    setNative(report, { kind: "query_wait_fragments", body: queryWaitFragmentReport(1) });
     setState({ report: { ...current, report } });
   }, {
     storePath: "/e2e/report-store.ts", runtimePath: "/src/test/runtime-fragments.ts",

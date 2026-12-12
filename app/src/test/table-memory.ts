@@ -28,7 +28,7 @@ export function tableMemoryReport(index = 0): TableMemoryReport {
   };
 }
 export function tableMemoryHealthReport(reports: TableMemoryReport[]): Report {
-  return healthReportFixture({ sections: [nativeSection({ kind: "table-memory", body: reports })],
+  return healthReportFixture({ sections: [nativeSection({ kind: "table_memory", body: reports })],
     snapshot: { id: "selected-table-presentation", server: { engine: "mssql" }, pressure: null, resources: [], sources: [] },
   });
 }

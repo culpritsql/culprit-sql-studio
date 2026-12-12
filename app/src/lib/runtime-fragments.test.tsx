@@ -26,8 +26,8 @@ test("Health renders runtime and wait historical disclosures together and retain
   waits.collected_from = "2026-11-15T12:00:00.123456Z";
   waits.collected_until = "2026-11-15T12:00:01.123456Z";
   saved.sections.push(
-    nativeSection({ kind: "runtime-fragments", body: view }),
-    nativeSection({ kind: "query-wait-fragments", body: waits }),
+    nativeSection({ kind: "runtime_fragments", body: view }),
+    nativeSection({ kind: "query_wait_fragments", body: waits }),
   );
   const html = renderToStaticMarkup(<HealthTab report={saved} pressure={null} resources={[]} engineLabel="PostgreSQL" />); expect(html).toContain(view.title); expect(html).toContain(t("view.query_wait_fragments.title")); expect(html).toContain(view.summary); expect(html).not.toContain(t("ui.health.empty"));
   expect(html).toContain("2026-11-15T12:00:01.123456Z");

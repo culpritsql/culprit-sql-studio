@@ -9,14 +9,14 @@ import { PerformanceCounters } from "./PerformanceCounters";
 
 export function instanceHealth({ report, pressure, hasResourceOriginals }: InstanceHealthProps): HealthEvidenceSection {
   const sources = report.snapshot.sources ?? [];
-  const performanceCounters = sectionBody(report, "native", "performance-counters") ?? [];
+  const performanceCounters = sectionBody(report, "native", "performance_counters") ?? [];
   const hasSharedPerformanceCounters = performanceCounters.some((counters) => counters.population === "shared-server");
   const performanceRecorded = sources.some((source) => source.source === SOURCE_IDS.PERFORMANCE_COUNTERS);
   const performanceIssue = observationReadIssue(SOURCE_IDS.PERFORMANCE_COUNTERS, sources, performanceRecorded);
-  const counterRatios = sectionBody(report, "shared", "counter-ratios");
+  const counterRatios = sectionBody(report, "shared", "counter_ratios");
   const counterRatioRead = pressure?.resource_counters?.some((sample) => sample.ratios.length > 0) ?? false;
   const counterRatioIssue = observationReadIssue(SOURCE_IDS.PERFORMANCE_COUNTERS, sources);
-  const instanceResources = sectionBody(report, "native", "instance-resources");
+  const instanceResources = sectionBody(report, "native", "instance_resources");
   const instanceResourceRead = pressure?.instance_resources;
   const instanceResourceRecorded = hasResourceOriginals
     || sources.some((source) => source.source === SOURCE_IDS.INSTANCE_RESOURCES || source.source === SOURCE_IDS.SCHEDULERS);

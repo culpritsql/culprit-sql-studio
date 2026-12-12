@@ -43,6 +43,6 @@ export function tempdbMetadataHealthReport(view: TempdbMetadataMemoryReport | nu
     snapshot: { id: "metadata-presentation", server: { engine: "mssql" }, pressure: null, resources: [],
       sources: [{ source: "tempdb metadata memory", state: view ? view.source_state : "unavailable",
         reason: view ? null : { text: t("view.tempdb_metadata_memory.source.denied") } }] },
-    sections: view ? [nativeSection({ kind: "tempdb-metadata-memory", body: view })] : [],
+    sections: view ? [nativeSection({ kind: "tempdb_metadata_memory", body: view })] : [],
   });
 }

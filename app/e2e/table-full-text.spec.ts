@@ -21,7 +21,7 @@ async function setCatalog(page: Page, enabled: boolean | null) {
         },
       },
     };
-    setNative(report, { kind: "table-full-text", body: {
+    setNative(report, { kind: "table_full_text", body: {
       title: words["view.table_full_text.title"], summary: "One owned catalog entry",
       source_state: "collected", source_reason: null,
       observed_from: null, observed_until: null, native_rows: null, observed_rows: 1,

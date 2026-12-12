@@ -18,7 +18,7 @@ test("historical acquisition metadata is folded and paged with exact client coun
   expect(html).not.toContain("original-capture-10"); expect(html).not.toContain("private-manifest-digest");
 });
 test("a failed historical attempt stays visible in Health independently from current scan data", () => {
-  const report = healthReportFixture({ sections: [sharedSection({ kind: "source-acquisitions", body: [historicalAcquisition()] })], snapshot: {
+  const report = healthReportFixture({ sections: [sharedSection({ kind: "source_acquisitions", body: [historicalAcquisition()] })], snapshot: {
     server: { engine: "postgres" }, sources: [], resources: [], pressure: null,
   } });
   const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="PostgreSQL" />);

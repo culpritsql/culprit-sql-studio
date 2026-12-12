@@ -11,7 +11,7 @@ async function inject(page: Page, unavailable = false) {
     if (state.report.status !== "ready") throw new Error("A settled report is required");
     const report = structuredClone(state.report.report);
     const fixture = unavailable ? configuredLogRateHealthReport(null) : configuredLogRateHealthReport();
-    copyDetail(report, fixture, "configured-log-rates");
+    copyDetail(report, fixture, "configured_log_rates");
     report.snapshot.sources = fixture.snapshot.sources;
     setState({ report: { ...state.report, report } });
   }, { storePath: "/e2e/report-store.ts", fixturePath: "/src/test/configured-log-rates.ts", unavailable });
