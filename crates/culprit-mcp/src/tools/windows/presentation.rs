@@ -9,8 +9,8 @@ use serde::Serialize;
 const ROWS: usize = 8;
 const REASONS: usize = 16;
 
-pub(super) fn value(report: &WarehouseWindowReport) -> Result<Value> {
-    let mut output = Presentation::new(report);
+pub(super) fn value(report: &WarehouseWindowReport, roster: &culprit_core::Roster) -> Result<Value> {
+    let mut output = Presentation::new(report, roster)?;
     while !super::super::response::admits(&output)? {
         if !output.trim() {
             return Err(super::super::response::presentation_error(DeliveryProblem::Capacity));
@@ -37,7 +37,7 @@ struct Presentation<'a> {
     archive_work: &'a culprit_core::collected_analysis::CollectedEvidenceMetrics,
 }
 impl<'a> Presentation<'a> {
-    fn new(report: &'a WarehouseWindowReport) -> Self {
+    fn new(report: &'a WarehouseWindowReport, roster: &culprit_core::Roster) -> Result<Self> {
         let sections = report.workload.analysis().map(|analysis| analysis.sections.as_slice()).unwrap_or_default();
         let mut output = Self {
             request: &report.request,
@@ -48,7 +48,12 @@ impl<'a> Presentation<'a> {
             incidents: Incidents::new(&report.incidents),
             analyses_available: report.published.len(),
             analyses_omitted: 0,
-            analyses: report.published.iter().take(ROWS).map(Analysis::new).collect(),
+            analyses: report
+                .published
+                .iter()
+                .take(ROWS)
+                .map(|analysis| Analysis::new(analysis, roster))
+                .collect::<Result<_>>()?,
             workload_requested: matches!(report.workload, WindowWorkload::Evaluated { .. }),
             native_sections_available: sections.len(),
             native_sections_omitted: 0,
@@ -57,7 +62,7 @@ impl<'a> Presentation<'a> {
             archive_work: &report.archive_work,
         };
         output.recount();
-        output
+        Ok(output)
     }
     fn recount(&mut self) {
         self.analyses_omitted = self.analyses_available - self.analyses.len();
@@ -108,7 +113,23 @@ struct Analysis<'a> {
     text_truncated: bool,
 }
 impl<'a> Analysis<'a> {
-    fn new(analysis: &'a WindowPublishedAnalysis) -> Self {
+    fn new(analysis: &'a WindowPublishedAnalysis, roster: &culprit_core::Roster) -> Result<Self> {
+        let mut findings = Vec::new();
+        let mut findings_complete = true;
+        for row in analysis.findings.iter().take(ROWS) {
+            let policy = culprit_model::disclosure::SqlDisclosure::redacted(roster.require(row.engine())?);
+            let statement = row
+                .finding
+                .finding
+                .fix
+                .as_ref()
+                .and_then(|fix| fix.sql.as_ref())
+                .map(|sql| policy.present_suggested(sql))
+                .transpose()?;
+            let complete = finding_complete(&row.finding, statement.as_deref());
+            findings_complete &= complete;
+            findings.push(finding(&row.finding, &row.placement, statement.as_deref(), complete));
+        }
         let mut output = Self {
             original: &analysis.context.capture,
             from: &analysis.context.description.observed_from,
@@ -119,16 +140,16 @@ impl<'a> Analysis<'a> {
             limitations_omitted: analysis.limitations.len().saturating_sub(REASONS),
             findings_available: analysis.findings.len(),
             findings_omitted: 0,
-            findings: analysis.findings.iter().take(ROWS).map(|row| finding(&row.finding, &row.placement)).collect(),
+            findings,
             changes_available: analysis.changes.len(),
             changes_omitted: 0,
             changes: analysis.changes.iter().take(ROWS).map(|row| change(&row.change, &row.placement)).collect(),
             text_truncated: analysis.limitations.iter().take(REASONS).any(|text| truncated(text))
-                || !analysis.findings.iter().take(ROWS).all(|row| finding_complete(&row.finding))
+                || !findings_complete
                 || !analysis.changes.iter().take(ROWS).all(|row| change_complete(&row.change)),
         };
         output.recount();
-        output
+        Ok(output)
     }
     fn recount(&mut self) {
         self.findings_omitted = self.findings_available - self.findings.len();
@@ -149,18 +170,18 @@ fn sql(payload: &DefinitionPayload) -> Option<String> {
         _ => None,
     }
 }
-fn finding(row: &DerivedFinding, placement: &WindowRowPlacement) -> Value {
+fn finding(row: &DerivedFinding, placement: &WindowRowPlacement, statement: Option<&str>, complete: bool) -> Value {
     let finding = &row.finding;
     json!({"id":finding.id,"check":finding.check,"severity":finding.severity,"confidence":finding.confidence,
         "title":preview(&finding.title),"summary":preview(&finding.summary),
-        "fix":finding.fix.as_ref().map(|fix| json!({"summary":preview(&fix.summary),"sql":fix.sql.as_deref().map(preview)})),
+        "fix":finding.fix.as_ref().map(|fix| json!({"summary":preview(&fix.summary),"sql":statement.map(preview)})),
         "verification":finding.verify.iter().take(REASONS).map(|text| preview(text)).collect::<Vec<_>>(),
         "verification_omitted":finding.verify.len().saturating_sub(REASONS),
         "query":row.query.as_ref().map(|query| json!({"identity":query.identity,"reference":query.reference,"sql":sql(&query.sql)})),
         "cause":row.cause.as_ref().map(|cause| preview(&cause.summary)),"guidance":row.guidance,
         "placement":placement,"inputs":row.inputs.iter().take(REASONS).collect::<Vec<_>>(),
         "inputs_omitted":row.inputs.len().saturating_sub(REASONS),
-        "presentation_complete":finding_complete(row)})
+        "presentation_complete":complete})
 }
 fn change(row: &DerivedChange, placement: &WindowRowPlacement) -> Value {
     let change = &row.change;
@@ -170,14 +191,14 @@ fn change(row: &DerivedChange, placement: &WindowRowPlacement) -> Value {
         "inputs_omitted":row.inputs.len().saturating_sub(REASONS),
         "presentation_complete":change_complete(row)})
 }
-fn finding_complete(row: &DerivedFinding) -> bool {
+fn finding_complete(row: &DerivedFinding, statement: Option<&str>) -> bool {
     let finding = &row.finding;
     row.inputs.len() <= REASONS
         && finding.verify.len() <= REASONS
         && !truncated(&finding.title)
         && !truncated(&finding.summary)
         && !finding.verify.iter().take(REASONS).any(|text| truncated(text))
-        && !finding.fix.as_ref().is_some_and(|fix| truncated(&fix.summary) || fix.sql.as_deref().is_some_and(truncated))
+        && !finding.fix.as_ref().is_some_and(|fix| truncated(&fix.summary) || statement.is_some_and(truncated))
         && !row.query.as_ref().is_some_and(|query| match &query.sql {
             DefinitionPayload::Available { text, .. } => truncated(text),
             _ => false,

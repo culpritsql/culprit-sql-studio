@@ -89,7 +89,7 @@ impl CulpritMcp {
             return Err(DeliveryProblem::DestinationChanged.error().into());
         }
         culprit_workspace::admit_window_reply(self.roster(), &report, &request.resource.database)?;
-        let value = presentation::value(&report)?;
+        let value = presentation::value(&report, self.roster())?;
         check(&cancellation)?;
         delegation.check()?;
         Ok(value)

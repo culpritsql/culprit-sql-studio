@@ -839,11 +839,11 @@ impl CulpritMcp {
                         .map_err(|error| saved_report_error(&a.connection, error))?;
                     report.map(|report| report.findings)
                 };
-                crate::disclosure::dashboard(&mut dashboard, engine, policy, &masker, findings.as_deref());
+                crate::disclosure::dashboard(&mut dashboard, engine, policy, &masker, findings.as_deref())?;
                 for tile in &mut dashboard.tiles {
                     tile.next = next_tool(tile, engine.spec()).map(|tool| tool.name().to_owned());
                 }
-                Ok(response::value(&dashboard)?)
+                Ok(culprit_model::with_presentation(policy.advice_presentation(), || response::value(&dashboard))?)
             }),
             Some(ToolId::QueryPlan) => tool_task(move || async move {
                 let a: QueryPlanArgs = input.decode()?;
@@ -1278,7 +1278,7 @@ impl CulpritMcp {
                     report.map(|report| report.findings)
                 };
                 crate::disclosure::index_advice(&mut advice, policy, &masker, findings.as_deref(), self.roster())?;
-                Ok(response::value(advice)?)
+                Ok(culprit_model::with_presentation(policy.advice_presentation(), || response::value(advice))?)
             }
             Some(ToolId::ExportFinding) => {
                 let a: ExportFindingArgs = input.decode()?;
@@ -1366,7 +1366,7 @@ impl CulpritMcp {
                     &right_masker,
                     self.roster(),
                 )?;
-                Ok(response::value(&drift)?)
+                Ok(culprit_model::with_presentation(left_policy.advice_presentation(), || response::value(&drift))?)
             }
             _ => Err(unknown_tool(tool).into()),
         }
@@ -1508,7 +1508,7 @@ impl CulpritMcp {
         };
         let findings = self.authorized_result(&source, name, findings)?;
         let masker = source.identity_masker();
-        Ok(view::lint_sql(report, &findings, publication_policy, &masker))
+        Ok(view::lint_sql(report, &findings, publication_policy, &masker)?)
     }
 
     fn publication_sql(

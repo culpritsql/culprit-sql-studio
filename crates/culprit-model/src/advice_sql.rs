@@ -1039,7 +1039,7 @@ pub fn presentation_map_for_roster(
 }
 
 /// Run a bounded or streaming front-door serializer without guessing a default owner.
-/// Nested engine-tagged values select their admitted dialect through \`with_engine_presentation\`.
+/// Nested engine-tagged values select their admitted dialect through `with_engine_presentation`.
 pub fn with_roster_presentation<R>(roster: &crate::Roster, disclosure: AdviceDisclosure, f: impl FnOnce() -> R) -> R {
     with_optional_presentation_map(disclosure, None, presentation_map_for_roster(roster, disclosure), f)
 }

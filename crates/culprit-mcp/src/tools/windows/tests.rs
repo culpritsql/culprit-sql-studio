@@ -247,7 +247,7 @@ fn bounded_window_presentation_retains_next_and_reports_omissions_and_escaped_te
     report.incidents.incidents[0].victim_summary = "native \u{1b} label ".repeat(50_000);
     report.incidents.incidents = vec![report.incidents.incidents[0].clone(); 20];
     report.qualifications = vec!["qualification ".repeat(10_000); 30];
-    let value = presentation::value(&report).unwrap();
+    let value = presentation::value(&report, &culprit_portable_roster::builtin_roster()).unwrap();
     assert!(serde_json::to_vec(&value).unwrap().len() <= super::super::response::MAX_OUTPUT_BYTES);
     assert_eq!(value["presentation_complete"], false);
     assert!(value["qualifications_omitted"].as_u64().unwrap() >= 14);

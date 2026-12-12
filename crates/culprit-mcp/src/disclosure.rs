@@ -29,8 +29,11 @@ pub(super) fn for_current_grant(engine: ResolvedEngine, current: &AgentConnectio
 }
 
 /// Withhold fixes that carry no evidence of the SQL grammar that produced them.
-pub(super) fn unproven_fix_sql(sql: Option<&str>, policy: SqlDisclosure) -> Option<&str> {
-    sql.filter(|_| policy.allows_original())
+pub(super) fn unproven_fix_sql(
+    sql: Option<&culprit_model::SuggestedSql>,
+    policy: SqlDisclosure,
+) -> Result<Option<String>> {
+    sql.filter(|_| policy.allows_original()).map(|value| policy.present_suggested(value)).transpose()
 }
 
 fn mask_optional_text(text: &mut Option<String>, policy: SqlDisclosure) {
@@ -45,9 +48,9 @@ pub(super) fn dashboard(
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
     findings: Option<&[Finding]>,
-) {
+) -> Result<()> {
     if policy.allows_original() {
-        return;
+        return Ok(());
     }
     let known: BTreeMap<String, String> = findings
         .into_iter()
@@ -67,9 +70,9 @@ pub(super) fn dashboard(
         mask_optional_text(&mut tile.detail, policy);
         // The statistics tile copies SQL from a finding or a capability action. Neither carries grammar proof.
         tile.fix_sql = if tile.key == TileKey::Statistics {
-            unproven_fix_sql(tile.fix_sql.as_deref(), policy).map(str::to_owned)
+            None
         } else {
-            tile.fix_sql.as_deref().map(|sql| policy.sql(sql).into_owned())
+            tile.fix_sql.as_ref().map(|sql| policy.redact_suggested(sql)).transpose()?
         };
         for item in &mut tile.items {
             item.label = policy.opaque(&item.label).into();
@@ -100,6 +103,7 @@ pub(super) fn dashboard(
             metric.text = policy.opaque(&metric.text).into();
         }
     }
+    Ok(())
 }
 
 pub(super) fn verification(
@@ -187,7 +191,7 @@ pub(super) fn finding_markdown(
     if let Some(fix) = &finding.fix {
         let _ = writeln!(out, "**{}** {}\n", t!("engine.export.md.fix"), text(&fix.summary));
         if let Some(sql) = &fix.sql {
-            fence(&mut out, "sql", sql);
+            fence(&mut out, "sql", &policy.present_suggested(sql)?);
         }
     }
     if !finding.verify.is_empty() {

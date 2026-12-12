@@ -115,7 +115,12 @@ pub fn findings(
     })
 }
 
-pub fn lint_sql(report: &Report, findings: &[Finding], policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> Value {
+pub fn lint_sql(
+    report: &Report,
+    findings: &[Finding],
+    policy: SqlDisclosure,
+    masker: &IdentityMasker<'_>,
+) -> Result<Value> {
     let shown: Vec<Value> = findings
         .iter()
         .enumerate()
@@ -123,8 +128,8 @@ pub fn lint_sql(report: &Report, findings: &[Finding], policy: SqlDisclosure, ma
             // Never sign caller-supplied SQL identifiers with the workspace masking key.
             let id =
                 if policy.allows_original() { f.id.to_string() } else { format!("lint:{}:{}", f.check, index + 1) };
-            let fix_sql = unproven_fix_sql(f.fix.as_ref().and_then(|fix| fix.sql.as_deref()), policy);
-            json!({
+            let fix_sql = unproven_fix_sql(f.fix.as_ref().and_then(|fix| fix.sql.as_ref()), policy)?;
+            Ok(json!({
                 "id": id,
                 "severity": f.severity,
                 "confidence": f.confidence,
@@ -139,16 +144,16 @@ pub fn lint_sql(report: &Report, findings: &[Finding], policy: SqlDisclosure, ma
                 })),
                 "fix_sql": fix_sql,
                 "verify": f.verify.iter().map(|text| policy.opaque(text)).collect::<Vec<_>>(),
-            })
+            }))
         })
-        .collect();
-    json!({
+        .collect::<Result<_>>()?;
+    Ok(json!({
         "connection": report.snapshot.connection,
         "engine": report.snapshot.server.engine,
         "database": masker.mask_if(policy, culprit_model::SensitiveKind::DatabaseName, &report.snapshot.server.database),
         "total": findings.len(),
         "findings": shown,
-    })
+    }))
 }
 
 pub fn finding_in(
@@ -169,7 +174,7 @@ pub fn finding_in(
         "confidence": f.confidence,
         "category": f.category,
         "query_ids": f.queries.iter().map(|q| q.id.as_str()).collect::<Vec<_>>(),
-        "fix_sql": unproven_fix_sql(f.fix.as_ref().and_then(|fix| fix.sql.as_deref()), policy),
+        "fix_sql": unproven_fix_sql(f.fix.as_ref().and_then(|fix| fix.sql.as_ref()), policy)?,
         "brief": brief,
     }))
 }
