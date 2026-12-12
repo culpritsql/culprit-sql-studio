@@ -273,9 +273,20 @@ mod tests {
         let columns = Columns::new();
         let history = runs(RunView::History, &columns, &from, &until, 1);
         let errors = runs(RunView::Errors, &columns, &from, &until, 1);
-        let schedules = states(&columns, None, 1);
+        const TIMESTAMPTZ_OID: u32 = 1184;
+        let clock_columns =
+            |names: &[&str]| -> Columns { names.iter().map(|name| (name.to_string(), TIMESTAMPTZ_OID)).collect() };
+        let jobs = clock_columns(&["initial_start", "next_start"]);
+        let stats = clock_columns(&["last_run_started_at", "last_successful_finish", "next_start"]);
+        let schedules = states(&jobs, Some(&stats), 1);
         let aggregates = continuous_aggregate_sql(false, 1);
         let projection = |expression, name| format!("{} AS {name}", crate::family::iso_micros(expression));
+        assert!(projection("stamp.at", "observed_at").contains("HH24:MI:SS.US"));
+        for field in
+            ["j.initial_start", "j.next_start", "s.last_run_started_at", "s.last_successful_finish", "s.next_start"]
+        {
+            assert!(schedules.contains(&crate::family::iso_micros(field)), "missing finite timestamp for {field}");
+        }
         for sql in [&schedules, &history, &errors, &aggregates] {
             assert!(sql.contains(&projection("stamp.at", "observed_at")));
         }
