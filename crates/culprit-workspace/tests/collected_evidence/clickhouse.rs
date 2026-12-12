@@ -94,9 +94,21 @@ async fn retained_failed_insert_yields_an_actionable_finding_from_its_native_row
         })
         .unwrap();
     let explanation = original_observation_in(&original, position, &roster).unwrap();
-    assert!(explanation.mechanism.unwrap().contains("TOO_MANY_PARTS"));
+    let mechanism = explanation.mechanism.as_ref().unwrap();
+    assert!(mechanism.contains("TOO_MANY_PARTS"));
+    let message = explanation.mechanism_message.as_ref().unwrap();
+    assert_eq!(&message.render(), mechanism);
+    let wire = serde_json::to_string(message).unwrap();
+    let verification = explanation.verify.as_ref().unwrap();
+    for marker in ["node-a", "failed-insert", "sales"] {
+        assert!(!mechanism.contains(marker), "{mechanism}");
+        assert!(!verification.contains(marker), "{verification}");
+        assert!(!wire.contains(marker), "{wire}");
+    }
     let [context] = explanation.context_evidence.as_slice() else { panic!("one family from the same capture") };
     assert_eq!(context.reference.as_ref(), Some(&query.reference));
+    assert!(!context.label.contains(&query.identity.query_id), "{}", context.label);
+    assert!(context.label.contains(withheld), "{}", context.label);
     assert_eq!(context.capture, original.reference(position).unwrap().capture_ref());
     let excluded = culprit_portable_roster::builtin_subset(&[]).unwrap();
     let refused = original_observation_in(&original, position, &excluded).err().unwrap();
@@ -233,7 +245,7 @@ async fn retained_clickhouse_explanation_caps_context_in_original_receipt_order(
             node: "node-a".into(),
             database: "sales".into(),
             table: if partition == 0 { "unrelated" } else { "orders" }.into(),
-            partition_id: partition.to_string(),
+            partition_id: format!("private-partition-{partition}"),
             active_parts: 1,
             total_rows: 1,
             bytes_on_disk: 1024,
@@ -274,7 +286,13 @@ async fn retained_clickhouse_explanation_caps_context_in_original_receipt_order(
     let references =
         explanation.context_evidence.iter().map(|context| context.reference.as_ref().unwrap()).collect::<Vec<_>>();
     assert_eq!(references, expected[..6].iter().collect::<Vec<_>>());
-    assert!(explanation.context_evidence.iter().all(|context| !context.label.contains("unrelated")));
+    for context in &explanation.context_evidence {
+        assert!(!context.label.contains("unrelated"));
+        assert!(!context.label.contains("private-partition"), "{}", context.label);
+        assert!(context.label.contains("orders"), "{}", context.label);
+        assert!(context.label.contains(culprit_model::REDACTED_PLACEHOLDER), "{}", context.label);
+        assert!(context.label.contains("1 active parts"), "{}", context.label);
+    }
 }
 
 fn synthesize(capture: &EvidenceCapture) -> culprit_core::DerivedDiagnosis {

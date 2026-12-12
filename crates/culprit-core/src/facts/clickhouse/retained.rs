@@ -101,7 +101,8 @@ impl OperationalProjection for Projection {
             .collect::<Result<_>>()?;
         Ok(Some(Explanation {
             victim_summary: Some(incident.words.title),
-            mechanism: Some(incident.words.mechanism),
+            mechanism: Some(incident.words.mechanism.render()),
+            mechanism_message: Some(incident.words.mechanism),
             action: Some(incident.words.action),
             verify: Some(incident.words.verify),
             context_evidence,
