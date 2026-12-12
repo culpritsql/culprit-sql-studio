@@ -2263,6 +2263,10 @@ fn cli_index_advice_json_redacts_sql_identifiers_prose_and_finding_ids() {
     assert_eq!(projected["candidates"][0]["schema"], culprit_model::REDACTED_PLACEHOLDER);
     assert_eq!(projected["candidates"][0]["table"], "orders");
     assert_eq!(projected["cleanups"][0]["size_bytes"], 4096.0);
+    assert_eq!(projected["candidates"][0]["reason"], culprit_core::t!("engine.reporting.index.optimizer"));
+    assert_eq!(projected["candidates"][0]["verify"][0], culprit_core::t!("view.advisor.plan_scan.verify_compare"));
+    assert_eq!(projected["cleanups"][0]["reason"], culprit_core::t!("engine.reporting.index.unused"));
+    assert_eq!(projected["tables"][0]["reason"], culprit_core::t!("engine.reporting.index.scan_heavy"));
 
     let mut missing_engine = advice;
     missing_engine.engine = None;
