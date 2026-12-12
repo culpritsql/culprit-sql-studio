@@ -3278,7 +3278,7 @@ ALLOWED_PROCESS_DISALLOW_PATHS = frozenset({
     "app/src-tauri/src/sign_in_page.rs",
 })
 DISALLOWED_PROCESS_ALLOW_ATTR = re.compile(r"\bclippy\s*::\s*disallowed_(?:types|methods)\b")
-CORE_CUT_BRIDGE_CEILING = 72
+CORE_CUT_BRIDGE_CEILING = 68
 CORE_CUT_BRIDGE = re.compile(r"\bbridge\s*\(\s*core-cut\s*\)")
 
 HTTP_AGENT_CONSTRUCTION = re.compile(
