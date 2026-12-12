@@ -1,13 +1,25 @@
 //! Desktop plans capability; native work remains with the existing Workspace owner.
 use super::localization::{AppLang, AppLanguage};
 use super::operation_error::{DesktopError, DesktopResult};
+use super::presentation::granted;
 use super::workspace::{Ws, blocking_workspace};
 use culprit_core::{ExplainMode, Plan, PlanPolicy, Result};
+use culprit_model::PresentedJson;
 use culprit_plans::PlanDiff;
 use culprit_plans::{PlanReadError, PlanReadStep, PlanScope, PlanSource};
 use culprit_workspace::export::{ExportFile, ExportFormat, ExportOptions};
 use culprit_workspace::plan_io::{self, AnyNativePlan, ExtendedEventsBatch, PLAN_REGISTRATIONS};
 use std::sync::Arc;
+
+/// Plans round-trip through the desktop with rendered SQL. Treat returned insights and views as display only.
+type ReturnedPlan = culprit_model::plan::PlanInputWire<AnyNativePlan>;
+
+fn rebuild_pair(roster: &culprit_core::Roster, a: ReturnedPlan, b: ReturnedPlan) -> Result<[Plan; 2]> {
+    let scope = plan_io::scope(roster);
+    let (a, b) = (a.into_plan(), b.into_plan());
+    scope.open_pair(&a, &b)?;
+    Ok([culprit_plans::finish_in(a, scope)?, culprit_plans::finish_in(b, scope)?])
+}
 
 #[tauri::command]
 pub(crate) async fn explain(
@@ -18,13 +30,13 @@ pub(crate) async fn explain(
     mode: ExplainMode,
     confirmed: bool,
     asked_for: Option<bool>,
-) -> DesktopResult<Plan> {
+) -> DesktopResult<PresentedJson> {
     lang.current()
         .run_async(async {
             let reject = DesktopError::for_call(asked_for);
             let plan = ws.explain(&name, &sql, mode, confirmed).await.map_err(reject)?;
             ws.plan_view(&plan).map_err(reject)?;
-            Ok(plan)
+            granted(ws.roster(), &plan).map_err(reject)
         })
         .await
 }
@@ -37,20 +49,14 @@ pub(crate) async fn query_plan(
     plan_id: Option<String>,
     report_id: Option<String>,
     asked_for: Option<bool>,
-) -> DesktopResult<Plan> {
+) -> DesktopResult<PresentedJson> {
     lang.current()
         .run_async(async {
-            let mut plan = ws
+            let plan = ws
                 .query_plan_at(&name, &query_id, plan_id.as_deref(), report_id.as_deref())
                 .await
                 .map_err(DesktopError::for_call(asked_for))?;
-            ws.plan_view(&plan).map_err(DesktopError::for_call(asked_for))?;
-            plan.edit_portable(|plan| {
-                plan.raw = None;
-                Ok(())
-            })
-            .map_err(DesktopError::for_call(asked_for))?;
-            Ok(plan)
+            present_query_plan(&ws, plan).map_err(DesktopError::for_call(asked_for))
         })
         .await
 }
@@ -64,23 +70,26 @@ pub(crate) async fn last_actual_plan(
     plan_id: Option<String>,
     report_id: Option<String>,
     asked_for: Option<bool>,
-) -> DesktopResult<Plan> {
+) -> DesktopResult<PresentedJson> {
     lang.current()
         .run_async(async {
-            let mut plan = ws
+            let plan = ws
                 .last_actual_plan_at(&name, &query_id, plan_id.as_deref(), report_id.as_deref())
                 .await
                 .map_err(DesktopError::for_call(asked_for))?;
-            ws.plan_view(&plan).map_err(DesktopError::for_call(asked_for))?;
-            plan.edit_portable(|plan| {
-                plan.raw = None;
-                Ok(())
-            })
-            .map_err(DesktopError::for_call(asked_for))?;
-            Ok(plan)
+            present_query_plan(&ws, plan).map_err(DesktopError::for_call(asked_for))
         })
         .await
 }
+fn present_query_plan(ws: &culprit_workspace::Workspace, mut plan: Plan) -> Result<PresentedJson> {
+    ws.plan_view(&plan)?;
+    plan.edit_portable(|fields| {
+        fields.raw = None;
+        Ok(())
+    })?;
+    granted(ws.roster(), &plan)
+}
+
 /// How far along a session's running statement is (polled about once a second while visible).
 #[tauri::command]
 pub(crate) async fn query_progress(
@@ -89,12 +98,17 @@ pub(crate) async fn query_progress(
     name: String,
     session: String,
     with_plan: bool,
-) -> Result<culprit_core::QueryProgress> {
-    lang.current().run_async(ws.query_progress(&name, &session, with_plan)).await
+) -> Result<PresentedJson> {
+    lang.current()
+        .run_async(async {
+            let progress = ws.query_progress(&name, &session, with_plan).await?;
+            granted(ws.roster(), &progress)
+        })
+        .await
 }
 /// A plan pasted or opened in the Plans view (.sqlplan, EXPLAIN JSON or text, MySQL JSON or tree).
 #[tauri::command]
-pub(crate) async fn parse_plan(ws: Ws<'_>, lang: AppLang<'_>, text: String) -> Result<Plan> {
+pub(crate) async fn parse_plan(ws: Ws<'_>, lang: AppLang<'_>, text: String) -> Result<PresentedJson> {
     parse_plan_in(ws.inner().clone(), lang.inner().clone(), text, PLAN_REGISTRATIONS, |_, _| {}).await
 }
 
@@ -104,17 +118,18 @@ async fn parse_plan_in(
     text: String,
     installed: &'static [culprit_model::plan::PlanRegistration<AnyNativePlan, ExtendedEventsBatch>],
     observe: impl FnMut(PlanReadStep, &'static PlanPolicy) + Send + 'static,
-) -> Result<Plan> {
+) -> Result<PresentedJson> {
     culprit_workspace::run_blocking(move || {
         lang.current().run(|| {
-            culprit_plans::read_plan_in(
+            let plan = culprit_plans::read_plan_in(
                 &text,
                 PlanSource::Detect,
                 true,
                 PlanScope { registrations: installed, admission: Some(ws.roster()) },
                 observe,
             )
-            .map_err(PlanReadError::into_error)
+            .map_err(PlanReadError::into_error)?;
+            granted(ws.roster(), &plan)
         })
     })
     .await
@@ -124,13 +139,14 @@ async fn parse_plan_in(
 pub(crate) async fn diff_plans(
     ws: Ws<'_>,
     lang: AppLang<'_>,
-    a: Plan,
-    b: Plan,
+    a: ReturnedPlan,
+    b: ReturnedPlan,
     name_a: String,
     name_b: String,
     sources: Option<[Option<culprit_workspace::PlanComparisonSource>; 2]>,
 ) -> Result<PlanDiff> {
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
+        let [a, b] = rebuild_pair(ws.roster(), a, b)?;
         let [a, b] = plan_io::open_pair(&a, &b, ws.roster())?;
         ws.diff_plans_in(
             a,
@@ -146,7 +162,7 @@ pub(crate) async fn diff_plans(
 pub(crate) async fn export_plan(
     ws: Ws<'_>,
     lang: AppLang<'_>,
-    plan: Plan,
+    plan: ReturnedPlan,
     title: String,
     format: ExportFormat,
     options: ExportOptions,
@@ -155,6 +171,7 @@ pub(crate) async fn export_plan(
     let lang = lang.inner().clone();
     culprit_workspace::run_blocking(move || {
         lang.current().run(|| {
+            let plan = culprit_plans::finish_in(plan.into_plan(), plan_io::scope(ws.roster()))?;
             let plan = ws.plan_view(&plan)?;
             ws.export_plan_in(plan, &title, format, &options)
         })
@@ -164,8 +181,8 @@ pub(crate) async fn export_plan(
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ExportDiffRequest {
-    a: Plan,
-    b: Plan,
+    a: ReturnedPlan,
+    b: ReturnedPlan,
     name_a: String,
     name_b: String,
     format: ExportFormat,
@@ -176,6 +193,7 @@ pub(crate) struct ExportDiffRequest {
 pub(crate) async fn export_diff(ws: Ws<'_>, lang: AppLang<'_>, request: ExportDiffRequest) -> Result<ExportFile> {
     let ExportDiffRequest { a, b, name_a, name_b, format, options, sources } = request;
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
+        let [a, b] = rebuild_pair(ws.roster(), a, b)?;
         let sources = sources.as_ref().map_or([None; 2], |c| c.each_ref().map(Option::as_ref));
         ws.export_diff_from_plans((&a, &name_a), (&b, &name_b), sources, format, &options)
     })
@@ -199,6 +217,12 @@ pub(crate) async fn export_query_plan(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+fn returned_plan(plan: &Plan) -> ReturnedPlan {
+    let presented = granted(&culprit_portable_roster::builtin_roster(), plan).unwrap();
+    serde_json::from_value(presented.0).unwrap()
+}
 
 #[cfg(test)]
 fn fixture_parse_plan(text: &str) -> std::result::Result<Plan, PlanReadError> {
@@ -279,13 +303,15 @@ mod admission_tests {
         let expected = ws().roster().require(&a.engine).err().unwrap();
 
         let diff =
-            diff_plans(ws(), lang(), a.clone(), b.clone(), "Before".into(), "After".into(), None).await.unwrap_err();
+            diff_plans(ws(), lang(), returned_plan(&a), returned_plan(&b), "Before".into(), "After".into(), None)
+                .await
+                .unwrap_err();
         let compare_export = export_diff(
             ws(),
             lang(),
             ExportDiffRequest {
-                a: a.clone(),
-                b,
+                a: returned_plan(&a),
+                b: returned_plan(&b),
                 name_a: "Before".into(),
                 name_b: "After".into(),
                 format: ExportFormat::Markdown,
@@ -302,15 +328,63 @@ mod admission_tests {
                 Ok(())
             })
             .unwrap();
-        let export =
-            export_plan(ws(), lang(), no_native, "Orders".into(), ExportFormat::Native, ExportOptions::default())
-                .await
-                .unwrap_err();
+        let export = export_plan(
+            ws(),
+            lang(),
+            returned_plan(&no_native),
+            "Orders".into(),
+            ExportFormat::Native,
+            ExportOptions::default(),
+        )
+        .await
+        .unwrap_err();
         for error in [diff, compare_export, export] {
             assert_eq!(error.code, expected.code);
             assert_eq!(error.message, expected.message);
             assert_eq!(error.hint, expected.hint);
         }
+    }
+
+    #[tokio::test]
+    async fn desktop_plan_round_trip_rebuilds_advice_and_view_from_the_admitted_facts() {
+        let app = tauri::test::mock_app();
+        assert!(app.manage(AppLanguage::default()));
+        assert!(app.manage(workspace(culprit_portable_roster::builtin_roster())));
+        let ws = || app.state::<Arc<Workspace>>();
+        let lang = || app.state::<AppLanguage>();
+        let text = r#"[{"Plan":{"Node Type":"Seq Scan","Schema":"public","Relation Name":"orders","Startup Cost":0.0,"Total Cost":420.5,"Plan Rows":500,"Plan Width":8,"Filter":"(status = 'open')","Rows Removed by Filter":20000,"Actual Rows":500,"Actual Loops":1,"Actual Total Time":12.5}}]"#;
+        let mut reply = parse_plan(ws(), lang(), text.into()).await.unwrap().0;
+        let original = reply.clone();
+        let scan = reply["insights"]["items"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|insight| insight["rule"] == "scan-filter")
+            .unwrap();
+        assert!(scan["fix_sql"].as_str().unwrap().contains("public.orders"));
+        assert!(serde_json::from_value::<Plan>(original.clone()).is_err());
+        scan["fix_sql"] = serde_json::json!("FORGED_SQL");
+        reply["view"] = serde_json::json!({"note": "FORGED_VIEW"});
+        let tampered: ReturnedPlan = serde_json::from_value(reply).unwrap();
+        let pristine: ReturnedPlan = serde_json::from_value(original.clone()).unwrap();
+        let [rebuilt, _] = rebuild_pair(ws().roster(), tampered.clone(), pristine.clone()).unwrap();
+        let checked = granted(ws().roster(), &rebuilt).unwrap().0;
+        assert_eq!(checked["insights"], original["insights"]);
+        assert_eq!(checked["view"], original["view"]);
+
+        let diff = diff_plans(ws(), lang(), pristine, tampered.clone(), "A".into(), "B".into(), None).await.unwrap();
+        assert!(diff.same_shape);
+        let exported = export_plan(
+            ws(),
+            lang(),
+            tampered,
+            "Orders".into(),
+            ExportFormat::Markdown,
+            ExportOptions { redact: false, ..Default::default() },
+        )
+        .await
+        .unwrap();
+        assert!(!exported.contents.contains("FORGED_"));
     }
 
     /// Keep format recognition available in tests with all native decoders disabled.

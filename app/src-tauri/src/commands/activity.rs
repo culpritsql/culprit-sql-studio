@@ -1,6 +1,7 @@
 //! Desktop activity capability; native work remains with the existing Workspace owner.
 use super::localization::AppLang;
 use super::operation_error::{DesktopError, DesktopResult};
+use super::presentation::granted;
 use super::reports::requested_window;
 use super::workspace::{Ws, blocking_workspace};
 use culprit_core::{LiveState, Result, SessionActionOutcome, SessionActionRequest};
@@ -29,7 +30,7 @@ pub(crate) async fn dashboard_live(
     name: String,
     report_id: String,
     binding: String,
-) -> Result<culprit_core::DashboardLive> {
+) -> Result<culprit_model::PresentedJson> {
     lang.current()
         .run_async(async {
             let reply = ws.dashboard_live(&name, &report_id, &binding).await?;
@@ -41,7 +42,7 @@ pub(crate) async fn dashboard_live(
 fn dashboard_live_reply(
     roster: &culprit_core::Roster,
     reply: culprit_core::DashboardLive,
-) -> Result<culprit_core::DashboardLive> {
+) -> Result<culprit_model::PresentedJson> {
     roster.admit_value(&reply)?;
     if let Some(live) = &reply.live {
         let expected = &reply.dashboard.engine;
@@ -53,7 +54,7 @@ fn dashboard_live_reply(
             return Err(culprit_core::Error::invalid(culprit_core::t!("collection.invalid_source")));
         }
     }
-    Ok(reply)
+    granted(roster, &reply)
 }
 /// Where the latest scan's database time went, by wait category with the queries behind each.
 #[tauri::command]
@@ -111,15 +112,7 @@ pub(crate) async fn deadlocks(
     lang.current()
         .run_async(async {
             let report = ws.deadlocks(&name, since_hours).await.map_err(reject)?;
-            let engine = ws.roster().require(&ws.connection(&name).map_err(reject)?.engine).map_err(reject)?;
-            culprit_model::present_json_for_engine(
-                &report,
-                engine,
-                ws.roster(),
-                culprit_model::AdviceDisclosure::Granted,
-            )
-            .map(culprit_model::PresentedJson)
-            .map_err(reject)
+            granted(ws.roster(), &report).map_err(reject)
         })
         .await
 }

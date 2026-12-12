@@ -1,12 +1,14 @@
 //! Desktop reports capability; native work remains with the existing Workspace owner.
 use super::localization::AppLang;
 use super::operation_error::{DesktopAttempt, DesktopError, DesktopResult};
+use super::presentation;
 use super::workspace::{Ws, blocking_workspace};
-use culprit_core::{Drift, Error, Report, Result, SnapshotOptions, Verification};
+use culprit_core::{Error, Report, Result, Roster, SnapshotOptions, Verification};
+use culprit_model::PresentedJson;
 use culprit_workspace::export::{ExportFile, ExportFormat, ExportOptions};
 
 /// The UI never shows raw plan XML/JSON, and on busy databases it is most of a report's size; keep it on disk only.
-fn for_ui(mut report: Report) -> Report {
+fn for_ui(mut report: Report) -> Result<Report> {
     // Workspace scan/read paths have already run the full analysis and plan presentation pipeline.
     // Replay evidence stays with the saved report; the UI only needs the prepared view and its provenance.
     report.evidence = None;
@@ -21,12 +23,17 @@ fn for_ui(mut report: Report) -> Report {
             plan.edit_portable(|plan| {
                 plan.raw = None;
                 Ok(())
-            })
-            .expect("clearing raw text preserves the plan shape");
+            })?;
         }
     }
-    report
+    Ok(report)
 }
+
+fn present_report(roster: &Roster, report: Report) -> Result<PresentedJson> {
+    let display = for_ui(report)?;
+    presentation::for_report(roster, &display, &display)
+}
+
 /// Provider messages are rendered by the backend catalog; the app renders their resulting native labels as text.
 fn population_labels_for_ui(catalog: &mut culprit_core::RuntimePopulationCatalog) {
     for population in &mut catalog.populations {
@@ -44,15 +51,20 @@ pub(crate) async fn latest_report(
     name: String,
     window_minutes: Option<u32>,
     population: Option<culprit_core::telemetry::NativeIdentity>,
-) -> Result<Option<Report>> {
+) -> Result<Option<PresentedJson>> {
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
-        Ok(ws.latest_population_report(&name, requested_window(window_minutes)?, population.as_ref())?.map(for_ui))
+        ws.latest_population_report(&name, requested_window(window_minutes)?, population.as_ref())?
+            .map(|report| present_report(ws.roster(), report))
+            .transpose()
     })
     .await
 }
 #[tauri::command]
-pub(crate) async fn report_at(ws: Ws<'_>, lang: AppLang<'_>, name: String, report_id: String) -> Result<Report> {
-    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.report_at(&name, &report_id).map(for_ui)).await
+pub(crate) async fn report_at(ws: Ws<'_>, lang: AppLang<'_>, name: String, report_id: String) -> Result<PresentedJson> {
+    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
+        present_report(ws.roster(), ws.report_at(&name, &report_id)?)
+    })
+    .await
 }
 #[tauri::command]
 pub(crate) async fn scan(
@@ -63,7 +75,7 @@ pub(crate) async fn scan(
     population: Option<culprit_core::telemetry::NativeIdentity>,
     asked_for: Option<bool>,
     retry: Option<culprit_workspace::ScanRecoveryRoute>,
-) -> DesktopResult<DesktopAttempt<culprit_core::ObservedScanAttempt>> {
+) -> DesktopResult<DesktopAttempt> {
     lang.current().run_async(scan_report(&ws, &name, window_minutes, population, asked_for, retry.as_ref())).await
 }
 
@@ -74,7 +86,7 @@ pub(super) async fn scan_report(
     population: Option<culprit_core::telemetry::NativeIdentity>,
     asked_for: Option<bool>,
     retry: Option<&culprit_workspace::ScanRecoveryRoute>,
-) -> DesktopResult<DesktopAttempt<culprit_core::ObservedScanAttempt>> {
+) -> DesktopResult<DesktopAttempt> {
     let defaults = SnapshotOptions::default();
     let window = requested_window(window_minutes)
         .map_err(DesktopError::for_call(asked_for))?
@@ -86,12 +98,12 @@ pub(super) async fn scan_report(
     let (attempt, route) =
         ws.observed_scan_with_recovery(name, &options, None, retry).await.map_err(DesktopError::for_call(asked_for))?;
     let attempt = match attempt {
-        culprit_core::ObservedScanAttempt::Complete { report } => {
-            culprit_core::ObservedScanAttempt::Complete { report: Box::new(for_ui(*report)) }
-        }
+        culprit_core::ObservedScanAttempt::Complete { report } => culprit_core::ObservedScanAttempt::Complete {
+            report: Box::new(for_ui(*report).map_err(DesktopError::for_call(asked_for))?),
+        },
         other => other,
     };
-    Ok(DesktopAttempt::scan(attempt, asked_for, route))
+    DesktopAttempt::scan(attempt, asked_for, route, ws.roster()).map_err(DesktopError::for_call(asked_for))
 }
 #[tauri::command]
 pub(crate) async fn scan_recovery_status(
@@ -161,8 +173,11 @@ pub(crate) async fn verify_findings(
     lang.current().run_async(ws.verify_at(&name, &report_id, &ids)).await.map_err(DesktopError::for_call(asked_for))
 }
 #[tauri::command]
-pub(crate) async fn drift(ws: Ws<'_>, lang: AppLang<'_>, a: String, b: String) -> Result<Drift> {
-    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.drift(&a, &b)).await
+pub(crate) async fn drift(ws: Ws<'_>, lang: AppLang<'_>, a: String, b: String) -> Result<PresentedJson> {
+    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
+        presentation::granted(ws.roster(), &ws.drift(&a, &b)?)
+    })
+    .await
 }
 /// The index advisor's plan for the displayed scan.
 #[tauri::command]
@@ -171,8 +186,11 @@ pub(crate) async fn index_advice(
     lang: AppLang<'_>,
     name: String,
     report_id: String,
-) -> Result<culprit_core::IndexAdvice> {
-    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.index_advice_at(&name, &report_id)).await
+) -> Result<PresentedJson> {
+    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
+        presentation::granted(ws.roster(), &ws.index_advice_at(&name, &report_id)?)
+    })
+    .await
 }
 /// The dashboard from the connection's latest report for the window; the app reads sessions itself, every few seconds.
 #[tauri::command]
@@ -182,9 +200,11 @@ pub(crate) async fn dashboard(
     name: String,
     window_minutes: Option<u32>,
     report_id: Option<String>,
-) -> Result<(culprit_core::Dashboard, Option<String>)> {
+) -> Result<(PresentedJson, Option<String>)> {
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
-        ws.select_dashboard(&name, requested_window(window_minutes)?, report_id.as_deref())
+        let (dashboard, binding) =
+            ws.select_dashboard(&name, requested_window(window_minutes)?, report_id.as_deref())?;
+        Ok((presentation::granted(ws.roster(), &dashboard)?, binding))
     })
     .await
 }
@@ -238,7 +258,7 @@ mod report_projection_tests {
         workload.population = Some(identity.clone());
         workload.population_catalog = Some(catalog);
         report.snapshot.options.as_mut().unwrap().workload_population = Some(identity.clone());
-        let ui = super::for_ui(report);
+        let ui = super::for_ui(report).unwrap();
         for catalog in [
             ui.snapshot.runtime_populations.as_ref().unwrap(),
             ui.snapshot.workload.as_ref().unwrap().population_catalog.as_ref().unwrap(),
@@ -249,6 +269,30 @@ mod report_projection_tests {
         }
         assert_eq!(ui.snapshot.workload.as_ref().unwrap().population.as_ref(), Some(&identity));
         assert_eq!(ui.snapshot.options.as_ref().unwrap().workload_population.as_ref(), Some(&identity));
+    }
+
+    #[test]
+    fn desktop_reports_render_the_admitted_owners_fix_sql_and_preserve_the_saved_representation() {
+        let roster = culprit_portable_roster::builtin_roster();
+        for fixture in ["mssql-demo.json", "postgres-demo.json"] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures").join(fixture);
+            let report = culprit_workspace::reading::open_in(&path, &roster).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            let (index, sql) = report
+                .findings
+                .iter()
+                .enumerate()
+                .find_map(|(index, finding)| finding.fix.as_ref()?.sql.as_ref().map(|sql| (index, sql)))
+                .expect("demo report has actionable SQL");
+            let expected = culprit_model::AdvicePresentation::granted_for(owner).present_suggested(sql).unwrap();
+            assert!(serde_json::to_value(sql).unwrap().is_object());
+
+            let denied = culprit_portable_roster::builtin_subset(&[]).unwrap();
+            assert!(present_report(&denied, report.clone()).is_err());
+            let displayed = present_report(&roster, report).unwrap().0;
+            assert_eq!(displayed["findings"][index]["fix"]["sql"], expected);
+            assert!(displayed.get("evidence").is_none());
+        }
     }
 
     #[test]
@@ -283,7 +327,7 @@ mod report_projection_tests {
         let started = std::time::Instant::now();
         let stored_bytes = serde_json::to_vec(&report).unwrap().len();
         let stored_serialization = started.elapsed();
-        let ui = super::for_ui(report);
+        let ui = super::for_ui(report).unwrap();
         assert!(ui.evidence.is_none());
         assert_eq!(serde_json::to_value(&ui.provenance).unwrap(), provenance);
         assert!(

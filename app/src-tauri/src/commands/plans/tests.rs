@@ -41,7 +41,7 @@ async fn desktop_progress_checks_native_plan_ownership_before_publication() {
                 let expected = serde_json::to_value(Error::from(EngineRefusal::InvalidSource)).unwrap();
                 assert_eq!(wire, expected);
             } else {
-                assert!(result.unwrap().plan.unwrap().view.is_some());
+                assert!(result.unwrap().0["plan"]["view"].is_object());
             }
             drop(app);
             std::fs::remove_dir_all(&directory).unwrap();
@@ -80,6 +80,7 @@ async fn queued_plan_commands_keep_their_language_boundaries() {
         blockers.push((release, worker));
     }
 
+    let plan = returned_plan(&plan);
     let mut parse = pin!(parse_plan(ws(), lang(), String::new()));
     let mut export =
         pin!(export_plan(ws(), lang(), plan.clone(), "Orders".into(), ExportFormat::Native, ExportOptions::default()));

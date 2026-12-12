@@ -187,16 +187,22 @@ fn desktop_projection_preserves_the_base_shape_without_a_native_failure() {
     assert_eq!(tauri::ipc::InvokeError::from(DesktopError::for_call(Some(true))(error)).0, expected);
 
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/postgres-demo.json");
-    let report = culprit_workspace::reading::open_in(&path, &culprit_portable_roster::builtin_roster()).unwrap();
+    let roster = culprit_portable_roster::builtin_roster();
+    let report = culprit_workspace::reading::open_in(&path, &roster).unwrap();
     let probe = ObservedProbeAttempt {
         outcome: ProbeOutcome::Connected { server: report.snapshot.server.clone() },
         acquisition: ProviderAcquisitionReport::Unavailable { reason: "sample".into() },
     };
-    let expected = serde_json::to_value(&probe).unwrap();
-    assert_eq!(serde_json::to_value(DesktopAttempt::probe(probe, Some(true))).unwrap(), expected);
+    let owner = roster.require(&report.snapshot.server.engine).unwrap();
+    let present = culprit_model::AdvicePresentation::granted_for(owner);
+    let expected = culprit_model::present_json_value(&probe, present).unwrap();
+    assert_eq!(serde_json::to_value(DesktopAttempt::probe(probe, Some(true), &roster).unwrap()).unwrap(), expected);
     let success = ObservedScanAttempt::Complete { report: Box::new(report) };
-    let expected = serde_json::to_value(&success).unwrap();
-    assert_eq!(serde_json::to_value(DesktopAttempt::scan(success, Some(true), None)).unwrap(), expected);
+    let expected = culprit_model::present_json_value(&success, present).unwrap();
+    assert_eq!(
+        serde_json::to_value(DesktopAttempt::scan(success, Some(true), None, &roster).unwrap()).unwrap(),
+        expected
+    );
 }
 
 #[test]
