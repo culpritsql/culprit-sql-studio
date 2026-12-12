@@ -148,7 +148,7 @@ fn final_mapping_uses_its_independent_native_timestamp_and_ids_even_when_earlier
 }
 
 #[test]
-fn long_sql_is_only_an_escaped_bounded_text_excerpt_while_json_retains_the_native_report() {
+fn long_sql_without_grammar_is_withheld_while_json_retains_the_native_report() {
     let mut report = report(PageTaskHolderCase::LongSql, true, true);
     let original_json = serde_json::to_string(&report).unwrap();
     let DefinitionPayload::Available { text: sql, .. } = report.entries[0].statement.as_ref().unwrap() else {
@@ -157,7 +157,8 @@ fn long_sql_is_only_an_escaped_bounded_text_excerpt_while_json_retains_the_nativ
     assert!(sql.len() > 1024);
     let text = page_task_holders(&report);
     assert!(!text.contains(sql));
-    assert!(text.contains(&sql_preview(sql)));
+    assert!(!text.contains(&sql_preview(sql)));
+    assert!(text.contains(&t!("evidence.cli.page_holders.sql", sql = culprit_model::REDACTED_PLACEHOLDER)));
     assert_eq!(original_json, serde_json::to_string(&report).unwrap());
 
     // Only the presentation payload changes here; no native relationship is reinterpreted by the renderer.

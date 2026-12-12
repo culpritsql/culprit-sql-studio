@@ -62,7 +62,7 @@ fn append(output: &mut String, line: String) {
 }
 fn query_text(query: &DerivedIncidentQuery) -> String {
     match &query.sql {
-        culprit_core::telemetry::DefinitionPayload::Available { text, .. } => preview(text),
+        culprit_core::telemetry::DefinitionPayload::Available { text, .. } => statement::sql_excerpt(text),
         culprit_core::telemetry::DefinitionPayload::Unavailable { .. } => statement::sql(Some(&query.sql)),
     }
 }

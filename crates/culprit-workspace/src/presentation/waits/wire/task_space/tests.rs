@@ -82,7 +82,7 @@ fn redacted_task_space_withholds_client_and_masks_identities_while_keeping_bound
     let current = &value["current_request"];
     assert!(current["client"].is_null());
     assert_eq!(current["request_check_bounds"], json!({"from":context.observed_from,"until":context.observed_until}));
-    assert_eq!(current["statement"]["preview"].as_str().unwrap().chars().count(), 512);
+    assert_eq!(current["statement"]["preview"], "SELECT");
     assert_eq!(current["statement"]["preview_truncated"], true);
     let encoded = value.to_string();
     for secret in [

@@ -205,7 +205,8 @@ fn sql_and_database_labels_are_escaped_bounded_excerpts_without_changing_the_rep
     let text = page_wait_writers(&report);
     assert!(!text.contains('\u{1b}') && !text.contains('\u{7}') && !text.contains('\r') && !text.contains('\t'));
     assert!(text.contains("\\u{1b}"));
-    assert!(text.contains(&statement::preview(&sql)));
+    assert!(!text.contains(&statement::preview(&sql)));
+    assert!(text.contains(&t!("evidence.cli.page_holders.sql", sql = culprit_model::REDACTED_PLACEHOLDER)));
     assert!(!text.contains(&sql));
     assert!(text.len() < 16 * 1024);
     assert_eq!(before, serde_json::to_string(&report).unwrap());

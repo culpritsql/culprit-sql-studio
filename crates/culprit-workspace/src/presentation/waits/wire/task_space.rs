@@ -1,19 +1,10 @@
 //! Present only canonical task-report context. This transport grants no SQL from the raw task population.
-use culprit_core::{TaskSpaceCurrentRequest, TaskSpaceExplanation, telemetry::DefinitionPayload};
+use culprit_core::{TaskSpaceCurrentRequest, TaskSpaceExplanation};
 use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
 use serde_json::{Value, json};
 
 use crate::presentation::mask::{IdentityMasker, mask_activity_key};
-
-fn statement_json(sql: &DefinitionPayload, policy: Option<SqlDisclosure>) -> Value {
-    match (sql, policy) {
-        (DefinitionPayload::Available { text, .. }, Some(policy)) if !policy.allows_original() => {
-            let redacted = DefinitionPayload::from_redacted_text(policy.sql(text).into_owned());
-            crate::presentation::statement::public_json(&redacted)
-        }
-        _ => crate::presentation::statement::public_json(sql),
-    }
-}
+use crate::presentation::statement;
 
 pub fn entry(entry: &TaskSpaceExplanation, policy: SqlDisclosure) -> Value {
     entry_in(entry, policy, &IdentityMasker::unstamped())
@@ -51,7 +42,7 @@ fn local_current_request(request: &TaskSpaceCurrentRequest) -> Value {
     json!({
         "request":request.request,
         "request_check_bounds":{"from":request.observed_from,"until":request.observed_until},
-        "statement":statement_json(&request.statement, None),
+        "statement":statement::public_json(&request.statement),
         "client":Value::Null,
         "qualification":culprit_core::t!("view.task_space.current_request.qualification"),
     })
@@ -61,7 +52,7 @@ fn current_request_in(request: &TaskSpaceCurrentRequest, policy: SqlDisclosure, 
     json!({
         "request":mask_activity_key(&request.request, policy, masker),
         "request_check_bounds":{"from":request.observed_from,"until":request.observed_until},
-        "statement":statement_json(&request.statement, Some(policy)),
+        "statement":statement::public_json_with(&request.statement, policy),
         "client":request.client.as_ref().filter(|_| policy.allows_original()),
         "qualification":culprit_core::t!("view.task_space.current_request.qualification"),
     })
