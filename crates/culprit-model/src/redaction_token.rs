@@ -321,6 +321,17 @@ impl RedactionStamps {
         Self { entries, already_shared: false }
     }
 
+    /// Add labels derived after snapshot analysis without restamping the original evidence.
+    /// A shared projection is final and cannot regain private entries.
+    pub fn extend_derived(&mut self, mut derived: BTreeMap<(SensitiveKind, String), RedactionToken>) {
+        if self.already_shared || derived.is_empty() {
+            return;
+        }
+        // Keep the original receipt if a derived label also occurred in the snapshot.
+        derived.extend(self.entries.drain(..).map(|entry| ((entry.kind, entry.raw), entry.token)));
+        *self = Self::from_entries(derived);
+    }
+
     pub fn shared() -> Self {
         Self { entries: Vec::new(), already_shared: true }
     }

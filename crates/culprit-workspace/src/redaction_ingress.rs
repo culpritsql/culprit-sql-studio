@@ -98,6 +98,18 @@ pub(crate) fn stamp_snapshot_with(snapshot: &mut SnapshotDraft, ingress: &Redact
     snapshot.redaction_stamps = Some(RedactionStamps::from_entries(entries));
 }
 
+/// Only checked findings may supply the subject of a public finding ID. A selector
+/// submitted by a caller must never enter this collection.
+pub(crate) fn stamp_finding_ids(report: &mut culprit_core::Report, ingress: &RedactionIngress) {
+    let Some(stamps) = report.snapshot.redaction_stamps.as_mut() else { return };
+    let mut derived = BTreeMap::new();
+    for (_, raw) in report.findings.iter().filter_map(crate::presentation::mask::finding_mask_input) {
+        let kind = SensitiveKind::NativeIdentity;
+        derived.entry((kind, raw.to_owned())).or_insert_with(|| ingress.stamp_kind(kind, raw));
+    }
+    stamps.extend_derived(derived);
+}
+
 /// Stamp every sensitive identity in `reference` using an already-scoped `RedactionIngress`.
 pub(crate) fn stamp_baseline_with(reference: &mut BaselineReference, ingress: &RedactionIngress) {
     if reference.redaction_stamps.as_ref().is_some_and(RedactionStamps::is_already_shared) {
