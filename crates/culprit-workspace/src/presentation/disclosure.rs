@@ -112,11 +112,21 @@ fn project_metrics(metrics: &mut [culprit_core::Metric], policy: SqlDisclosure) 
     }
 }
 
+/// A stored prefix can end inside a quoted value or an identifier. Only a complete
+/// statement carries enough context for the redactor.
+pub(super) fn query_store_preview(statement: &QueryStoreStatementExplanation, policy: SqlDisclosure) -> Option<String> {
+    if statement.preview_truncated && !policy.allows_original() {
+        return None;
+    }
+    statement.preview.as_deref().map(|sql| policy.sql(sql).into_owned())
+}
+
 fn project_query_store_statement(
     statement: &mut QueryStoreStatementExplanation,
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
 ) {
+    let published_preview = query_store_preview(statement, policy);
     let QueryStoreStatementExplanation {
         binding: _,
         definition,
@@ -130,7 +140,7 @@ fn project_query_store_statement(
     } = statement;
     *definition = None;
     *monitoring_template_id = masker.mask_opt(policy, SensitiveKind::NativeIdentity, monitoring_template_id.as_deref());
-    *preview = preview.as_deref().map(|sql| policy.sql(sql).into_owned());
+    *preview = published_preview;
     mask_opt_string(unavailable_explanation, policy);
     mask_string(explanation, policy);
 }
