@@ -22,7 +22,7 @@ test("explicit JSON and the copy fallback save plan evidence without serializing
   for (const raw of ["Native plan", null]) {
     const current = { ...item, plan: { ...plan, raw } };
     const file = raw ? exportable(current, "json") : exportable(current);
-    expect(file.name).toBe("One-plan.plan.json");
+    expect(file.name).toBe("One plan.plan.json");
     expect(file.native).toBe(false);
     const saved = JSON.parse(file.contents);
     expect(saved).toMatchObject({ raw, root: plan.root, engine: plan.engine, plan_version: 1, facts: plan.facts });
