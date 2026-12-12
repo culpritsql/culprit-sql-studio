@@ -61,11 +61,23 @@ impl LocalCaptureIdReader for OutboxLocalCaptureReader {
 
     fn analyze<'a>(&'a self, request: LocalCaptureByIdRequest<'a>) -> LocalCaptureIdTask<'a> {
         Box::pin(async move {
-            let lookup =
-                CompletedCaptureLookup { connection_id: request.connection_id, observation_id: request.observation_id };
-            let analysis =
-                self.0.read(lookup.into(), request.connection, request.analysis, request.operation, None).await?;
-            Ok(LocalCaptureById { saved_id: request.connection_id.into(), analysis })
+            // The journal and manifest verifier authorizes the same binding retained on the result.
+            let binding = culprit_collector_host::outbox::CaptureBinding {
+                id: request.connection_id.into(),
+                generation: request.generation.map(str::to_owned),
+            };
+            let lookup: CaptureLookup<'_> = match binding.generation.as_deref() {
+                Some(generation) => ScopedCaptureLookup {
+                    route: CaptureRoute { id: &binding.id, generation },
+                    observation_id: request.observation_id,
+                }
+                .into(),
+                None => {
+                    CompletedCaptureLookup { connection_id: &binding.id, observation_id: request.observation_id }.into()
+                }
+            };
+            let analysis = self.0.read(lookup, request.connection, request.analysis, request.operation, None).await?;
+            Ok(LocalCaptureById { binding, analysis })
         })
     }
 }

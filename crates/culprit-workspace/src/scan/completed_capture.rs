@@ -5,7 +5,7 @@ mod mysql;
 use super::CapturedScanEvidence;
 use crate::{PopulationReports, Workspace};
 use culprit_collector_host::outbox::{
-    CompletedCaptureBudget, CompletedResourceSamples, CompletedSnapshot, OutboxDelivery,
+    CaptureRoute, CompletedCaptureBudget, CompletedResourceSamples, CompletedSnapshot, OutboxDelivery,
 };
 use culprit_core::{
     LocalCaptureAnalysisKind, LocalCaptureReadPlan, Report, Result, SnapshotOptions,
@@ -66,7 +66,7 @@ pub struct CompletedCaptureScanInput<'a> {
 impl CompletedCaptureScanInput<'_> {
     async fn read(
         self,
-        connection: &str,
+        route: CaptureRoute<'_>,
         budget: CompletedCaptureBudget,
         deadline: Instant,
         owner: culprit_core::ResolvedEngine,
@@ -75,8 +75,8 @@ impl CompletedCaptureScanInput<'_> {
             Attachment::ResourceSamples(decode) => {
                 let capture = self
                     .delivery
-                    .completed_resource_samples_for_connection_until(
-                        connection,
+                    .completed_resource_samples_for_route_until(
+                        route,
                         self.attempt,
                         budget,
                         self.cancellation,
@@ -88,8 +88,8 @@ impl CompletedCaptureScanInput<'_> {
             Attachment::Snapshot { dataset, decode } => {
                 let capture = self
                     .delivery
-                    .completed_snapshot_for_connection_until(
-                        connection,
+                    .completed_snapshot_for_route_until(
+                        route,
                         self.attempt,
                         dataset,
                         budget,
@@ -267,7 +267,7 @@ impl Workspace {
             }
             let (budget, cutoff) = allowance.for_input(&input)?;
             connections.require_current_route(&route)?;
-            let original = input.read(&route.name, budget, cutoff, owner).await?;
+            let original = input.read(route.capture_route(), budget, cutoff, owner).await?;
             connections.require_current_route(&route)?;
             allowance.charge(&original)?;
             originals.push(original.evidence);

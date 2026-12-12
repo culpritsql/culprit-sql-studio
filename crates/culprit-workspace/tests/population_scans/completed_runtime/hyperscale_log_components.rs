@@ -2,7 +2,6 @@
 use super::*;
 use culprit_core::evidence::test_support::hyperscale_log_component_evidence_cases;
 use culprit_core::telemetry::MssqlDataset;
-use culprit_workspace::LocalHyperscaleLogComponents;
 
 async fn capture(case: usize) -> Captured {
     let (mut source, rows) = hyperscale_log_component_evidence_cases().remove(case);
@@ -21,19 +20,6 @@ fn input<'a>(
         )),
         ..captured.input(delivery, cancellation)
     }
-}
-async fn analyze(captured: &Captured) -> LocalHyperscaleLogComponents {
-    let result = captured
-        .analyze(LocalCaptureAnalysisKind::Mssql(
-            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::HyperscaleLogComponents,
-        ))
-        .await;
-    let LocalCapturedAnalysis::Mssql(culprit_workspace::MssqlCapturedAnalysis::HyperscaleLogComponents(result)) =
-        result
-    else {
-        panic!("component analysis")
-    };
-    result
 }
 fn assert_original(report: &culprit_core::Report, source: &CollectionDescription) {
     let read = culprit_core::facts::mssql::hyperscale_log_components(&report.snapshot).unwrap();
@@ -67,7 +53,7 @@ async fn one_completed_component_capture_attaches_once_after_shutdown_and_replay
     for case in [0, 2, 3, 4] {
         let captured = capture(case).await;
         let source = captured.source().clone();
-        let (_home, workspace, state) = workspace(captured.batch(), SourceShutdown::Quiescent);
+        let (_home, workspace, state) = captured.workspace(captured.batch(), SourceShutdown::Quiescent);
         let reports = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
             workspace
                 .scan_populations_with_completed_capture(
@@ -121,28 +107,12 @@ async fn opaque_component_result_allows_a_known_native_alias_but_not_a_foreign_c
         snapshot.server.database = "renamed".into();
     }
     batch.validate(&options()).unwrap();
-    let (_home, workspace, state) = workspace(batch, SourceShutdown::Quiescent);
-    let original = analyze(&captured).await;
-    let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
-        workspace
-            .scan_with_captured_evidence(
-                "shop",
-                &options(),
-                None,
-                culprit_workspace::CapturedEvidenceInput::HyperscaleLogComponents(original),
-                operation,
-            )
-            .await
-    })
-    .await
-    .unwrap();
+    let (_home, workspace, state) = captured.workspace(batch, SourceShutdown::Quiescent);
+    let original = captured.read(ScanAttachment::HYPERSCALE_LOG_COMPONENTS).await;
+    let report = attach(&workspace, "shop", ScanAttachment::HYPERSCALE_LOG_COMPONENTS, original).await.unwrap();
     assert_original(&report, captured.source());
-    let original = analyze(&captured).await;
-    assert_mssql_capture_cannot_move(
-        &workspace,
-        culprit_workspace::CapturedEvidenceInput::HyperscaleLogComponents(original),
-    )
-    .await;
+    let original = captured.read(ScanAttachment::HYPERSCALE_LOG_COMPONENTS).await;
+    assert_mssql_capture_cannot_move(&workspace, ScanAttachment::HYPERSCALE_LOG_COMPONENTS, original).await;
     assert_eq!(state.factories.load(Ordering::SeqCst), 1);
 }
 #[tokio::test]
@@ -158,7 +128,7 @@ async fn unproven_or_contradictory_current_database_cannot_receive_historical_co
             "identity-label" => batch.requested.identity.as_mut().unwrap().database = "wrong-database".into(),
             _ => unreachable!(),
         }
-        let (_home, workspace, state) = workspace(batch, SourceShutdown::Quiescent);
+        let (_home, workspace, state) = captured.workspace(batch, SourceShutdown::Quiescent);
         assert!(
             crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| workspace
                 .scan_with_completed_capture(
@@ -195,7 +165,7 @@ async fn an_existing_requested_component_population_is_never_overwritten() {
         .into_operational_read()
         .unwrap();
     culprit_core::facts::mssql::set_hyperscale_log_components(&mut batch.requested, Some(Box::new(read)));
-    let (_home, workspace, state) = workspace(batch, SourceShutdown::Quiescent);
+    let (_home, workspace, state) = captured.workspace(batch, SourceShutdown::Quiescent);
     let error = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
         workspace
             .scan_with_completed_capture(
@@ -216,7 +186,7 @@ async fn an_existing_requested_component_population_is_never_overwritten() {
 async fn component_capture_tamper_connection_cancel_and_local_bounds_refuse_before_native_work() {
     for failure in ["body", "manifest", "cancel", "bytes", "connection"] {
         let captured = capture(0).await;
-        let (_home, workspace, state) = workspace(captured.batch(), SourceShutdown::Quiescent);
+        let (_home, workspace, state) = captured.workspace(captured.batch(), SourceShutdown::Quiescent);
         let cancellation = CollectionCancellation::default();
         let delivery = captured.outbox.delivery();
         let mut request = input(&captured, &delivery, &cancellation);
@@ -248,7 +218,7 @@ async fn component_capture_tamper_connection_cancel_and_local_bounds_refuse_befo
 #[tokio::test]
 async fn unconfirmed_native_scan_cannot_publish_the_independent_component_original() {
     let captured = capture(0).await;
-    let (_home, workspace, state) = workspace(captured.batch(), SourceShutdown::Unconfirmed);
+    let (_home, workspace, state) = captured.workspace(captured.batch(), SourceShutdown::Unconfirmed);
     let error = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
         workspace
             .scan_with_completed_capture(

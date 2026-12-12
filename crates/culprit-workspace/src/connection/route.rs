@@ -27,13 +27,10 @@ impl SavedRoute {
         culprit_core::SessionActionRoute { connection: self.name.clone(), revision: self.revision.clone() }
     }
 
-    /// The journal binding this saved row is now. Callers compare it to the binding stored on a capture.
+    /// The exact saved route that must have authorized an attached original.
     #[cfg(feature = "collector")]
-    pub(crate) fn capture_binding(&self) -> culprit_collector_host::outbox::CaptureBinding {
-        culprit_collector_host::outbox::CaptureBinding {
-            id: self.stored.id.clone(),
-            generation: Some(self.stored.generation.clone()),
-        }
+    pub(crate) fn capture_route(&self) -> culprit_collector_host::outbox::CaptureRoute<'_> {
+        culprit_collector_host::outbox::CaptureRoute { id: &self.stored.id, generation: &self.stored.generation }
     }
 
     #[cfg(feature = "collector")]

@@ -16,7 +16,7 @@ async fn completed_full_text_original_attaches_only_after_scan_shutdown_and_repl
     for case in FullTextPopulationCase::ALL {
         let (source, rows) = full_text_population_evidence(case);
         let captured = Captured::from_source("shop", source.clone(), rows).await;
-        let (_home, workspace, state) = workspace(snapshots(), SourceShutdown::Quiescent);
+        let (_home, workspace, state) = captured.workspace(snapshots(), SourceShutdown::Quiescent);
         let result = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
             workspace
                 .scan_populations_with_completed_capture(
@@ -67,7 +67,7 @@ async fn completed_full_text_original_attaches_only_after_scan_shutdown_and_repl
 async fn imported_exact_repeats_and_late_same_identity_conflicts_follow_the_single_replay_policy() {
     let (source, rows) = full_text_population_evidence(FullTextPopulationCase::Processing);
     let captured = Captured::from_source("shop", source, rows).await;
-    let (_home, workspace, _) = workspace(snapshots(), SourceShutdown::Quiescent);
+    let (_home, workspace, _) = captured.workspace(snapshots(), SourceShutdown::Quiescent);
     let analysis = analyze_original(&captured).await;
     let first = analysis.original().read().clone();
     let original = RecordedOperationalRead::Captured { read: Box::new(first.clone()) };
@@ -117,36 +117,15 @@ async fn imported_exact_repeats_and_late_same_identity_conflicts_follow_the_sing
 async fn sharing_and_wrong_connection_keep_explicit_original_withdrawal_without_native_work() {
     let (source, rows) = full_text_population_evidence(FullTextPopulationCase::Processing);
     let captured = Captured::from_source("shop", source, rows).await;
-    let (_home, workspace, state) = workspace(snapshots(), SourceShutdown::Quiescent);
-    let original = analyze_original(&captured).await;
-    assert!(
-        crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| workspace
-            .scan_with_captured_evidence(
-                "other-connection",
-                &options(),
-                None,
-                culprit_workspace::CapturedEvidenceInput::FullTextPopulations(original),
-                operation
-            )
-            .await)
-        .await
-        .is_err()
-    );
+    let (_home, workspace, state) = captured.workspace(snapshots(), SourceShutdown::Quiescent);
+    workspace
+        .add_connection_in(crate::observed::fixture_reader("other-connection", &captured.source().target.engine()))
+        .unwrap();
+    let original = captured.read(ScanAttachment::FULL_TEXT_POPULATIONS).await;
+    assert!(attach(&workspace, "other-connection", ScanAttachment::FULL_TEXT_POPULATIONS, original).await.is_err());
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
-    let original = analyze_original(&captured).await;
-    let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
-        workspace
-            .scan_with_captured_evidence(
-                "shop",
-                &options(),
-                None,
-                culprit_workspace::CapturedEvidenceInput::FullTextPopulations(original),
-                operation,
-            )
-            .await
-    })
-    .await
-    .unwrap();
+    let original = captured.read(ScanAttachment::FULL_TEXT_POPULATIONS).await;
+    let report = attach(&workspace, "shop", ScanAttachment::FULL_TEXT_POPULATIONS, original).await.unwrap();
     let roster = workspace.roster();
     let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
     let shared = culprit_core::redact::redact_snapshot_in(
