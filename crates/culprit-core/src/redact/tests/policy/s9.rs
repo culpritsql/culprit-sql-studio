@@ -31,11 +31,8 @@ fn s9_expressions_mask_values_allow_parenthesized_subqueries_and_withhold_cut_cl
             "replace(code, '?', '?') = '?'",
             "{engine:?}"
         );
-        let expected_exists = if grammar.two_part_relation_leads_with_database {
-            "EXISTS (SELECT ? FROM other WHERE other.id = ….id AND other.tok = '?')"
-        } else {
-            "EXISTS (SELECT ? FROM other WHERE other.id = t.id AND other.tok = '?')"
-        };
+        // A two-part column keeps its table/alias even when a relation would drop its database.
+        let expected_exists = "EXISTS (SELECT ? FROM other WHERE other.id = t.id AND other.tok = '?')";
         assert_eq!(
             assert_expr_clean(
                 &engine,
@@ -67,8 +64,8 @@ fn s9_expressions_mask_values_allow_parenthesized_subqueries_and_withhold_cut_cl
     // MSSQL bracketed expression, implicit EXEC cut, and OPENQUERY external function cut.
     let mssql = crate::engine_ids::MSSQL;
     assert_eq!(
-        assert_expr_clean(&mssql, "[dbo].[orders].[status] = N'open'", &["open", "dbo"]),
-        "….[orders].[status] = '?'"
+        assert_expr_clean(&mssql, "[private_db].[dbo].[orders].[status] = N'open'", &["open", "private_db"]),
+        "….[dbo].[orders].[status] = '?'"
     );
     assert_expr_clean(&mssql, "x = 1 EXEC dbo.p SECRET", &["SECRET", "dbo.p"]);
     assert_eq!(assert_expr_clean(&mssql, "OPENQUERY(prod_srv, 'SELECT 1')", &["prod_srv"]), "…");

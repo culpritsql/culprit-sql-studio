@@ -193,7 +193,9 @@ fn property_expression_redactor_hides_canaries_is_idempotent_and_enforces_limits
             "uid = 550e8400-e29b-41d4-a716-446655440000".into(),
             format!("/* {canary} */ a = 1"),
             format!("/*+ INDEX({canary}) */ b = 2"),
-            format!("srv_{canary}.db_{canary}.dbo.orders = 1"),
+            format!("EXISTS (SELECT 1 FROM srv_{canary}.db_{canary}.dbo.orders)"),
+            format!("srv_{canary}.db_{canary}.dbo.orders.id = 1"),
+            format!("db_{canary}.dbo.orders.id = 1"),
             format!("EXISTS (SELECT 1 FROM t WHERE tok = '{canary}')"),
             format!("x = 1; SET app.k = {canary}"),
             format!("OPENQUERY('{canary}_srv', 'SELECT 1')"),
@@ -334,7 +336,10 @@ fn property_multibyte_utf8_never_panics_across_all_entry_points_and_engines() {
                     for source in [ProseSource::Product, ProseSource::User, ProseSource::Engine] {
                         let prose_once = redact_prose_for_grammar(&mutated, grammar, source);
                         let prose_twice = redact_prose_for_grammar(&prose_once, grammar, source);
-                        assert_eq!(prose_once, prose_twice, "{engine:?}/{source:?} prose UTF-8 idempotence for {mutated:?}");
+                        assert_eq!(
+                            prose_once, prose_twice,
+                            "{engine:?}/{source:?} prose UTF-8 idempotence for {mutated:?}"
+                        );
                     }
                 }
             }

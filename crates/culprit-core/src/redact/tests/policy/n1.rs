@@ -149,7 +149,14 @@ fn invalid_name_parts_are_withheld_without_losing_the_rest_of_the_statement() {
         for invalid in ["\u{202e}", "\u{200b}", "\u{7f}", "\u{2028}", &"a".repeat(129)] {
             let quoted = grammar.quote_strict(&format!("orders{invalid}CANARY")).unwrap();
             let sql = format!("SELECT {quoted} FROM t");
-            assert_eq!(assert_sql_clean(&engine, &sql, &["CANARY"]), "SELECT … FROM t", "{engine:?}");
+            let expected = if quoted.starts_with('"')
+                && grammar.modes.iter().any(|mode| mode.double_quote == culprit_model::dialect::DoubleQuote::String)
+            {
+                r#"SELECT "?" FROM t"#
+            } else {
+                "SELECT … FROM t"
+            };
+            assert_eq!(assert_sql_clean(&engine, &sql, &["CANARY"]), expected, "{engine:?}");
             assert!(culprit_model::sql::redact_identifier_chain_for_grammar(&quoted, grammar).is_none());
         }
     }
