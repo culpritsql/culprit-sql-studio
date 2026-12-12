@@ -337,7 +337,7 @@ fn plans_say_what_they_said() {
     pin("plans", &said.join("\n"));
 }
 
-const DEADLOCK: &str = "2026-10-11 13:48:28.887 UTC [539] ERROR:  deadlock detected
+pub(super) const DEADLOCK: &str = "2026-10-11 13:48:28.887 UTC [539] ERROR:  deadlock detected
 2026-10-11 13:48:28.887 UTC [539] DETAIL:  Process 539 waits for ShareLock on transaction 838; blocked by process 545.
 \tProcess 545 waits for ShareLock on transaction 837; blocked by process 539.
 \tProcess 539: UPDATE customers SET id = id WHERE id = 1

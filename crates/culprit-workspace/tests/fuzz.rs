@@ -428,12 +428,17 @@ fn a_number_past_a_double_is_refused_not_saved_unreadable() {
     }
 }
 
-/// Generated leak check (`leak-harness.md`). One run plants unique markers on each engine's demo snapshot and reads
-/// every output this crate can produce without a new dependency: the shared snapshot wire, the disclosure projections
-/// MCP and the CLI serialize, report Markdown and HTML, verification Markdown, and (with the `notify` feature) the
-/// sanitized alert event. The collector outbox stores that same redacted snapshot.
+#[path = "../../../tests/support/disclosure.rs"]
+mod disclosure_probe;
+#[path = "../../../tests/support/disclosure_snapshot.rs"]
+mod disclosure_snapshot;
+
+/// Also drive these probes through the binary in culprit-cli/tests/leak.rs, the registered tools in
+/// culprit-mcp/src/tools/contract_tests.rs and the sealed capture files in collector-host/src/outbox/tests.rs.
 mod leak {
     use super::config;
+    use super::disclosure_probe::*;
+    use super::disclosure_snapshot::{engines, marked_snapshot, markup_probe};
     use culprit_core::engine_ids;
     use culprit_core::export::ExportOptions;
     use culprit_core::{
@@ -446,161 +451,11 @@ mod leak {
     use culprit_workspace::presentation::disclosure::{self, index_advice, query_progress};
     use culprit_workspace::presentation::mask::IdentityMasker;
     use proptest::prelude::*;
+    use std::collections::BTreeMap;
 
-    const VALUE: &str = "ZzqVal9mX4qR";
-    const HEX: &str = "F00DCAFEBABE1234";
-    const DATABASE: &str = "QqDbName7kLp2";
-    const LEAD: &str = "QqLeadQual8n";
-    const SERVER: &str = "QqSrvQual3mT";
-    const LOGIN: &str = "QqLogin4nBx8";
-    const TENANT: &str = "QqTenant5cVy";
-    const HOST: &str = "qqhost6dwz2.zzq";
-    const COLUMN: &str = "zzqcolaa91qw";
-    const TABLE: &str = "zzqtblbb82er";
-    const SCHEMA: &str = "zzqschcc73ty";
     const UUID: &str = "deadbeef-1234-5678-9abc-def012345678";
-    const TAG: &str = "secret_tag";
     const CANARY_DB: &str = "canary_secret_db";
-
-    /// Clip lengths that cut a statement on an output path. A marker is planted so it straddles each one.
-    const CLIP_LENGTHS: [usize; 14] = [59, 89, 99, 100, 140, 159, 160, 200, 240, 300, 512, 1024, 2048, 4000];
-
-    fn engines() -> [EngineId; 6] {
-        [
-            engine_ids::MSSQL,
-            engine_ids::POSTGRES,
-            engine_ids::YUGABYTE,
-            engine_ids::MYSQL,
-            engine_ids::SQLITE,
-            engine_ids::CLICKHOUSE,
-        ]
-    }
-
-    fn demo(engine: &EngineId) -> &'static str {
-        if engine == &engine_ids::MSSQL {
-            include_str!("../../../fixtures/mssql-demo.json")
-        } else if engine == &engine_ids::POSTGRES {
-            include_str!("../../../fixtures/postgres-demo.json")
-        } else if engine == &engine_ids::YUGABYTE {
-            include_str!("../../../fixtures/yugabyte-demo.json")
-        } else if engine == &engine_ids::MYSQL {
-            include_str!("../../../fixtures/mysql-demo.json")
-        } else if engine == &engine_ids::SQLITE {
-            include_str!("../../../fixtures/sqlite-demo.json")
-        } else if engine == &engine_ids::CLICKHOUSE {
-            include_str!("../../../fixtures/clickhouse-demo.json")
-        } else {
-            panic!("no demo snapshot for {}", engine.as_str());
-        }
-    }
-
-    fn windows(marker: &str) -> Vec<String> {
-        let chars: Vec<char> = marker.chars().collect();
-        if chars.len() < 6 {
-            return vec![marker.to_string()];
-        }
-        chars.windows(6).map(|window| window.iter().collect()).collect()
-    }
-
-    fn ident(c: char) -> bool {
-        c.is_ascii_alphanumeric() || c == '_'
-    }
-
-    /// Value markers whose 6-character windows can overlap. A hit is the whole token, or a
-    /// window that no other marker contains, so `secret` inside `canary_secret_db` is not
-    /// also charged to `secret_tag`.
-    fn value_markers() -> [&'static str; 13] {
-        [
-            VALUE,
-            HEX,
-            DATABASE,
-            LEAD,
-            SERVER,
-            LOGIN,
-            TENANT,
-            HOST,
-            CANARY_DB,
-            UUID,
-            TAG,
-            "zzq<img9m",
-            "zzq](http://evil9m",
-        ]
-    }
-
-    fn excerpt(output: &str, needle: &str) -> String {
-        let Some(at) = output.find(needle) else {
-            return String::new();
-        };
-        let start = output[..at].char_indices().rev().nth(48).map(|(index, _)| index).unwrap_or(0);
-        let end = output[at + needle.len()..]
-            .char_indices()
-            .nth(48)
-            .map(|(index, _)| at + needle.len() + index)
-            .unwrap_or(output.len());
-        let mut text = output[start..end].replace(['\n', '\r'], " ");
-        if start > 0 {
-            text.insert(0, '…');
-        }
-        if end < output.len() {
-            text.push('…');
-        }
-        text
-    }
-
-    /// Name markers may survive only as a whole bare identifier or a strict quote of one.
-    /// Returns the surviving fragment when the name was cut.
-    fn name_cut(output: &str, name: &str) -> Option<String> {
-        let mut rest = output.to_string();
-        for form in [
-            format!("\\{name}"),
-            name.replace('_', "\\_"),
-            format!("\"{name}\""),
-            format!("[{name}]"),
-            format!("`{name}`"),
-        ] {
-            rest = rest.replace(&form, " ");
-        }
-        let chars: Vec<char> = rest.chars().collect();
-        let name_chars: Vec<char> = name.chars().collect();
-        let mut bare = String::new();
-        let mut i = 0;
-        while i < chars.len() {
-            if chars[i..].starts_with(&name_chars) {
-                let before = i == 0 || !ident(chars[i - 1]);
-                let after = i + name_chars.len();
-                let after_ok = after >= chars.len() || !ident(chars[after]);
-                if before && after_ok {
-                    bare.push(' ');
-                    i = after;
-                    continue;
-                }
-            }
-            bare.push(chars[i]);
-            i += 1;
-        }
-        windows(name).into_iter().find(|window| bare.contains(window))
-    }
-
-    fn value_hit(output: &str, marker: &str) -> Option<String> {
-        if output.contains(marker) {
-            return Some(marker.to_string());
-        }
-        windows(marker).into_iter().find(|window| {
-            output.contains(window) && !value_markers().iter().any(|other| *other != marker && other.contains(window))
-        })
-    }
-
-    fn planted_sql() -> String {
-        format!(
-            "SELECT {COLUMN} FROM {SERVER}.{LEAD}.{SCHEMA}.{TABLE} WHERE {COLUMN} = '{VALUE}' \
-             AND n = N'{VALUE}' AND e = E'{VALUE}' AND d = ${TAG}${VALUE}${TAG}$ \
-             AND h = 0x{HEX} /* {VALUE} */ -- {VALUE}\n# {VALUE}\nAND u = 'é{VALUE}' AND open = '{VALUE}"
-        )
-    }
-
-    fn markup_probe() -> String {
-        format!("note zzq<img9m and zzq](http://evil9m {VALUE}")
-    }
+    const CLIP_LENGTHS: [usize; 15] = [59, 89, 99, 100, 140, 159, 160, 200, 240, 300, 512, 1024, 1500, 2048, 4000];
 
     fn opposite(statement: &str, other: &str) -> Deadlock {
         let process = |id: &str, session: &str, sql: &str| DeadlockProcess {
@@ -646,64 +501,80 @@ mod leak {
         ]
     }
 
+    #[derive(Default)]
     struct Hits {
         rows: Vec<String>,
-        accepted: u32,
-        refused: u32,
+        // Refusing one surface must not be hidden by admitting another.
+        accepted: BTreeMap<&'static str, usize>,
+    }
+
+    fn assert_private(surface: &str, engine: &str, output: &str) {
+        assert_eq!(violation(output), None, "{surface} | {engine}");
+        // Fixed replay inputs include an overlapping window ("secret") and supplied markup.
+        for marker in [CANARY_DB, UUID, "secret_tag", "zzq<img9m", "zzq](http://evil9m"] {
+            assert_eq!(window(output, marker), None, "{surface} | {engine} | {marker}");
+        }
     }
 
     impl Hits {
-        fn leak(&mut self, surface: &str, engine: &str, field: &str, output: &str) {
-            for marker in value_markers() {
-                if let Some(window) = value_hit(output, marker) {
-                    let near = excerpt(output, &window);
-                    self.rows.push(format!("{surface} | {engine} | {field} | {marker} via {window} :: {near}"));
-                }
-            }
-            for name in [COLUMN, TABLE, SCHEMA] {
-                if let Some(window) = name_cut(output, name) {
-                    let near = excerpt(output, &window);
-                    self.rows.push(format!("{surface} | {engine} | {field} | {name} cut via {window} :: {near}"));
-                }
+        fn output(&mut self, surface: &'static str, engine: &str, text: &str) {
+            assert_private(surface, engine, text);
+            *self.accepted.entry(surface).or_default() += 1;
+        }
+
+        fn refusal(&mut self, surface: &'static str, engine: &str, error: &culprit_core::Error) {
+            self.accepted.entry(surface).or_default();
+            assert_private(surface, engine, &serde_json::to_string(error).unwrap());
+        }
+
+        fn document(&mut self, surface: &'static str, engine: &str, result: culprit_core::Result<String>) {
+            match result {
+                Ok(document) => self.output(surface, engine, &document),
+                Err(error) => self.refusal(surface, engine, &error),
             }
         }
 
-        fn output(&mut self, surface: &str, engine: &str, field: &str, output: &str) {
-            self.leak(surface, engine, field, output);
-            if surface.ends_with("json") {
-                if serde_json::from_str::<serde_json::Value>(output).is_err() {
-                    self.rows.push(format!("{surface} | {engine} | {field} | json does not parse"));
-                }
+        fn project<T: serde::Serialize>(
+            &mut self,
+            surface: &'static str,
+            engine: &str,
+            source: T,
+            redact: impl Fn(T) -> culprit_core::Result<T>,
+        ) {
+            let first = match redact(source) {
+                Ok(first) => first,
+                Err(error) => return self.refusal(surface, engine, &error),
+            };
+            let json = serde_json::to_string(&first).unwrap();
+            serde_json::from_str::<serde_json::Value>(&json).expect("well-formed public JSON");
+            self.output(surface, engine, &json);
+            let second =
+                redact(first).unwrap_or_else(|error| panic!("{surface} | {engine} | replay refused: {error:?}"));
+            if serde_json::to_string(&second).unwrap() != json {
+                self.rows.push(format!("{surface} | {engine} | second redaction changed the output"));
             }
         }
 
-        fn refusal(&mut self, surface: &str, engine: &str, shown: &str) {
-            self.refused += 1;
-            self.leak(surface, engine, "refusal", shown);
+        fn finish(self) {
+            let cases = engines().len();
+            assert!(!self.accepted.is_empty());
+            for (surface, accepted) in self.accepted {
+                assert!(accepted * 2 >= cases, "{surface}: only {accepted}/{cases} engines admitted");
+            }
+            assert!(self.rows.is_empty(), "{}", self.rows.join("\n"));
         }
     }
 
     fn plant(engine: &EngineId) -> SnapshotDraft {
-        let mut snapshot: SnapshotDraft = serde_json::from_str(demo(engine)).expect("demo snapshot");
+        let mut snapshot = marked_snapshot(engine);
         let sql = planted_sql();
-        snapshot.server.database = DATABASE.into();
-        snapshot.bind_identity(DatabaseIdentity::server(engine.clone(), DATABASE, HOST, 1, Some(TENANT.into())));
-        if let Some(workload) = snapshot.workload.as_mut()
-            && let Some(query) = workload.queries.first_mut()
-        {
-            query.text = sql.clone();
-        }
-        if let Some(family) = snapshot.query_families.first_mut() {
-            family.sample = sql.clone();
-        }
-        snapshot.notes.push(culprit_core::CollectorNote {
-            collector: "leak-harness".into(),
-            message: LocalizedText::raw(markup_probe()),
-            table: Some(format!("{SCHEMA}.{TABLE}")),
-        });
         let mut deadlocks = vec![opposite(&sql, &format!("UPDATE {TABLE} SET {COLUMN} = '{VALUE}'"))];
         for (_, statement) in corpus_sql() {
             deadlocks.push(opposite(&statement, "SELECT 1"));
+        }
+        let owner = crate::fixture_admission::fixture_engine(engine);
+        for deadlock in &mut deadlocks {
+            culprit_core::deadlock::classify_in(owner.spec(), deadlock);
         }
         snapshot.deadlocks = Some(DeadlockReport {
             scope: Some(MeasurementScope::Database),
@@ -715,22 +586,21 @@ mod leak {
         snapshot
     }
 
-    fn disclosure_outputs(engine: &EngineId, sql: &str, roster: &culprit_core::Roster) -> Vec<(&'static str, String)> {
+    fn disclosure_outputs(hits: &mut Hits, engine: &EngineId, sql: &str, roster: &culprit_core::Roster) {
         let grammar = crate::fixture_admission::fixture_engine(engine).grammar();
         let policy = SqlDisclosure::redacted(grammar);
         let masker = IdentityMasker::unstamped();
-        let mut out = Vec::new();
+        let label = engine.as_str();
 
         let mut progress = QueryProgress::unobserved(LOGIN, engine.clone(), "2026-01-01T00:00:00Z".into());
         progress.statement = Some(sql.into());
         progress.note = Some(format!("progress {VALUE}"));
-        if let Err(error) = query_progress(&mut progress, policy, &masker, roster) {
-            out.push(("query-progress", format!("refusal {}", error.message)));
-        } else {
-            out.push(("query-progress", serde_json::to_string(&progress).unwrap()));
-        }
+        hits.project("query-progress", label, progress, |mut progress| {
+            query_progress(&mut progress, policy, &masker, roster)?;
+            Ok(progress)
+        });
 
-        let mut changes = culprit_core::Changes {
+        let changes = culprit_core::Changes {
             connection: "shop".into(),
             engine: engine.clone(),
             source: TimelineSource::Scans,
@@ -783,19 +653,12 @@ mod leak {
                 job_execution: None,
             }],
         };
-        if let Err(error) = disclosure::changes(&mut changes, policy, &masker, roster) {
-            out.push(("changes", format!("refusal {}", error.message)));
-        } else {
-            let again = changes.clone();
-            let mut second = again;
-            disclosure::changes(&mut second, policy, &masker, roster).ok();
-            if second != changes {
-                out.push(("changes", "second redaction changed the value".into()));
-            }
-            out.push(("changes", serde_json::to_string(&changes).unwrap()));
-        }
+        hits.project("changes", label, changes, |mut changes| {
+            disclosure::changes(&mut changes, policy, &masker, roster)?;
+            Ok(changes)
+        });
 
-        let mut advice = culprit_core::IndexAdvice {
+        let advice = culprit_core::IndexAdvice {
             connection: "shop".into(),
             engine: Some(engine.clone()),
             taken_at: "2026-01-01T00:00:00Z".into(),
@@ -829,25 +692,23 @@ mod leak {
             }],
             ..Default::default()
         };
-        if let Err(error) = index_advice(&mut advice, policy, &masker, None, roster) {
-            out.push(("index-advice", format!("refusal {}", error.message)));
-        } else {
-            out.push(("index-advice", serde_json::to_string(&advice).unwrap()));
-        }
-        out
+        hits.project("index-advice", label, advice, |mut advice| {
+            index_advice(&mut advice, policy, &masker, None, roster)?;
+            Ok(advice)
+        });
     }
 
     #[cfg(feature = "notify")]
     fn alert_json(engine: &EngineId, sql: &str, roster: &culprit_core::Roster) -> String {
         let event = culprit_notify::RedactedAlertEvent {
-            dedup_key: "leak-harness".into(),
+            dedup_key: format!("leak-harness-{TENANT}"),
             category: culprit_notify::AlertCategory::HighFinding,
             transition: culprit_notify::AlertTransition::Triggered,
             severity: culprit_notify::AlertSeverity::High,
             engine: Some(engine.clone()),
-            resource_alias: "shop".into(),
+            resource_alias: LOGIN.into(),
             database_name: Some(DATABASE.into()),
-            environment: Some("production".into()),
+            environment: Some(TENANT.into()),
             headline: format!("headline {VALUE}"),
             summary: format!("summary {VALUE} {TABLE}"),
             culprit_query: Some(sql.into()),
@@ -856,58 +717,28 @@ mod leak {
             verification: Some(format!("verify {VALUE}")),
             proximity_marks: vec![format!("mark {VALUE}")],
             observed_at: "2026-01-01T00:00:00Z".into(),
-            deep_link: None,
+            deep_link: Some(format!("https://{HOST}/alerts/{DATABASE}")),
         };
-        serde_json::to_string(&event.sanitized_in(roster)).unwrap()
+        let first = serde_json::to_string(&event.sanitized_in(roster)).unwrap();
+        let replay: culprit_notify::RedactedAlertEvent = serde_json::from_str(&first).unwrap();
+        assert_eq!(first, serde_json::to_string(&replay.sanitized_in(roster)).unwrap());
+        first
     }
 
     #[test]
     fn private_values_never_leave_an_output() {
         let roster = crate::fixture_admission::fixture_roster();
         let options = ExportOptions { redact: true, ..Default::default() };
-        let mut hits = Hits { rows: Vec::new(), accepted: 0, refused: 0 };
+        let mut hits = Hits::default();
         for engine in engines() {
             let label = engine.as_str();
             let snapshot = plant(&engine);
             let sql = planted_sql();
-            match culprit_core::ResolvedSnapshot::resolve(&snapshot, roster) {
-                Ok(admitted) => {
-                    hits.accepted += 1;
-                    match culprit_core::redact::redact_snapshot_in(&admitted) {
-                        Ok(shared) => {
-                            let again = culprit_core::redact::redact_snapshot_in(
-                                &culprit_core::ResolvedSnapshot::resolve(&shared, roster)
-                                    .expect("redacted snapshot admits"),
-                            );
-                            let first = serde_json::to_string(&shared).unwrap();
-                            match again {
-                                Ok(second) => {
-                                    let second = serde_json::to_string(&second).unwrap();
-                                    if first != second {
-                                        hits.rows.push(format!(
-                                            "snapshot-wire | {label} | snapshot | second redaction changed it"
-                                        ));
-                                    }
-                                }
-                                Err(error) => hits.refusal("snapshot-wire", label, &format!("{error:?}")),
-                            }
-                            hits.output("snapshot-wire", label, "snapshot", &first);
-                        }
-                        Err(error) => hits.refusal("snapshot-wire", label, &error.message),
-                    }
-                }
-                Err(error) => hits.refusal("snapshot-wire", label, &format!("{error:?}")),
-            }
-
-            for (surface, text) in disclosure_outputs(&engine, &sql, roster) {
-                if let Some(message) = text.strip_prefix("refusal ") {
-                    hits.refusal(surface, label, message);
-                } else if text == "second redaction changed the value" {
-                    hits.rows.push(format!("{surface} | {label} | changes | second redaction changed it"));
-                } else {
-                    hits.output(surface, label, surface, &text);
-                }
-            }
+            hits.project("snapshot-wire", label, snapshot.clone(), |snapshot| {
+                let admitted = culprit_core::ResolvedSnapshot::resolve(&snapshot, roster)?;
+                culprit_core::redact::redact_snapshot_in(&admitted)
+            });
+            disclosure_outputs(&mut hits, &engine, &sql, roster);
 
             let verification = culprit_core::Verification {
                 connection: "shop".into(),
@@ -926,74 +757,142 @@ mod leak {
                 }],
                 new_findings: vec![],
             };
-            hits.output("verification-markdown", label, "summary", &verification_markdown(&verification, &options));
+            hits.output("verification-markdown", label, &verification_markdown(&verification, &options));
 
             match culprit_core::analysis::analyze_admitted(snapshot, &[], roster, roster.require(&engine).unwrap()) {
                 Ok(report) => {
                     let admitted = culprit_core::ResolvedReport::resolve(&report, roster).unwrap();
-                    match disclosure::report(&admitted) {
-                        Ok(shared) => {
-                            hits.output("share-json", label, "report", &serde_json::to_string(&shared).unwrap())
-                        }
-                        Err(error) => hits.refusal("share-json", label, &error.message),
-                    }
-                    match report_markdown_in(&admitted, &options) {
-                        Ok(markdown) => hits.output("report-markdown", label, "markdown", &markdown),
-                        Err(error) => hits.refusal("report-markdown", label, &error.message),
-                    }
-                    match report_html_in(&admitted, &options) {
-                        Ok(html) => hits.output("report-html", label, "html", &html),
-                        Err(error) => hits.refusal("report-html", label, &error.message),
+                    hits.document("report-markdown", label, report_markdown_in(&admitted, &options));
+                    hits.document("report-html", label, report_html_in(&admitted, &options));
+                    hits.project("share-json", label, report, |report| {
+                        let admitted = culprit_core::ResolvedReport::resolve(&report, roster)?;
+                        disclosure::report(&admitted)
+                    });
+                }
+                Err(error) => {
+                    for surface in ["report-markdown", "report-html", "share-json"] {
+                        hits.refusal(surface, label, &error);
                     }
                 }
-                Err(error) => hits.refusal("report", label, &error.message),
             }
 
             #[cfg(feature = "notify")]
-            hits.output("alert", label, "event", &alert_json(&engine, &sql, roster));
+            hits.output("alert", label, &alert_json(&engine, &sql, roster));
         }
-
-        let mut mismatched = plant(&engine_ids::POSTGRES);
-        mismatched.identity = Some(DatabaseIdentity::server(engine_ids::MYSQL, DATABASE, HOST, 1, None));
-        match culprit_core::ResolvedSnapshot::resolve(&mismatched, roster) {
-            Err(error) => hits.refusal("snapshot-wire", "postgres", &format!("{error:?}")),
-            Ok(_) => hits.rows.push("snapshot-wire | postgres | identity | a mismatched engine was accepted".into()),
-        }
-        let cases = hits.accepted + hits.refused;
-        assert!(
-            hits.accepted * 2 >= cases,
-            "refusing every input would hide a leak: {cases} cases, {} accepted",
-            hits.accepted
-        );
-        assert!(hits.rows.is_empty(), "private values left an output:\n{}", hits.rows.join("\n"));
+        hits.finish();
     }
 
-    fn straddling(clip: usize) -> String {
-        let marker_at = clip.saturating_sub(3);
-        format!("SELECT {COLUMN} FROM {SCHEMA}.{TABLE} WHERE {COLUMN} = '{}{VALUE}'", "a".repeat(marker_at))
+    #[test]
+    fn refusing_a_mismatched_engine_carries_no_private_input() {
+        let mut mismatched = plant(&engine_ids::POSTGRES);
+        mismatched.identity = Some(DatabaseIdentity::server(engine_ids::MYSQL, DATABASE, HOST, 1, None));
+        let roster = crate::fixture_admission::fixture_roster();
+        match culprit_core::ResolvedSnapshot::resolve(&mismatched, roster) {
+            Err(error) => assert_private("snapshot-wire", "postgres", &format!("{error:?}")),
+            Ok(_) => panic!("a mismatched engine was accepted"),
+        }
+    }
+
+    fn story_json(sql: &str, engine: &EngineId) -> String {
+        let owner = crate::fixture_admission::fixture_engine(engine);
+        let mut deadlock = opposite(sql, "SELECT 1");
+        // Construct the story before disclosure as a provider does. Its stored message arguments and its display
+        // text are both part of the output, including the 59-character preview of each participant's statement.
+        culprit_core::deadlock::classify_in(owner.spec(), &mut deadlock);
+        culprit_core::deadlock::redact_in(&mut deadlock, owner.spec());
+        let first = serde_json::to_string(&deadlock).unwrap();
+        culprit_core::deadlock::redact_in(&mut deadlock, owner.spec());
+        assert_eq!(serde_json::to_string(&deadlock).unwrap(), first);
+        first
+    }
+
+    #[test]
+    fn replay_each_deadlock_corpus_case_in_the_serialized_story() {
+        for engine in engines() {
+            for (name, sql) in corpus_sql() {
+                let story = story_json(&sql, &engine);
+                assert_private(name, engine.as_str(), &story);
+            }
+        }
+    }
+
+    fn straddling(clip: usize, offset: usize) -> String {
+        let prefix = "SELECT id FROM orders WHERE token = 'é";
+        let fill = clip - offset - prefix.chars().count();
+        let sql = format!("{prefix}{}{VALUE}'", "a".repeat(fill));
+        let (before, _) = sql.split_once(VALUE).unwrap();
+        assert_eq!(before.chars().count() + offset, clip);
+        sql
     }
 
     #[test]
     fn a_value_marker_that_straddles_a_clip_never_survives() {
-        let roster = crate::fixture_admission::fixture_roster();
+        use culprit_core::telemetry::DefinitionPayload;
+        use culprit_workspace::presentation::statement;
+
         for engine in engines() {
-            let profile = crate::fixture_admission::fixture_engine(&engine).spec();
+            let owner = crate::fixture_admission::fixture_engine(&engine);
+            let grammar = owner.grammar();
             for clip in CLIP_LENGTHS {
-                let sql = straddling(clip);
-                let redacted = culprit_core::redact::redact_sql_for_grammar(&sql, profile.grammar());
-                assert!(value_hit(&redacted, VALUE).is_none(), "{} clip {clip}: {redacted}", engine.as_str());
-                assert_eq!(culprit_core::redact::redact_sql_for_grammar(&redacted, profile.grammar()), redacted);
-                let mut deadlock = opposite(&sql, "SELECT 1");
-                culprit_core::deadlock::redact_in(&mut deadlock, profile);
-                let story = format!("{} {}", deadlock.headline, deadlock.explanation);
-                assert!(value_hit(&story, VALUE).is_none(), "{} deadlock clip {clip}: {story}", engine.as_str());
-                let _ = roster;
+                for offset in 1..VALUE.len() {
+                    let sql = straddling(clip, offset);
+                    let redacted = culprit_core::redact::redact_sql_for_grammar(&sql, grammar);
+                    assert_eq!(violation(&redacted), None, "{} clip {clip} offset {offset}", engine.as_str());
+                    assert_eq!(culprit_core::redact::redact_sql_for_grammar(&redacted, grammar), redacted);
+                    let clipped = culprit_core::format::text_excerpt(&redacted, clip);
+                    assert_eq!(violation(&clipped), None);
+                    let payload = DefinitionPayload::sql_with_grammar(&sql, grammar);
+                    assert_eq!(violation(&statement::sql(Some(&payload))), None);
+                    let json = statement::public_json_with(&payload, SqlDisclosure::redacted(grammar));
+                    assert_eq!(violation(&json.to_string()), None);
+                    assert_eq!(violation(&story_json(&sql, &engine)), None);
+                    #[cfg(feature = "notify")]
+                    assert_eq!(violation(&alert_json(&engine, &sql, crate::fixture_admission::fixture_roster())), None);
+                }
             }
         }
     }
 
+    #[test]
+    fn the_probe_detects_joined_names_partial_names_and_overlapping_private_windows() {
+        assert_eq!(violation(&format!("{SCHEMA}.{TABLE}.{COLUMN}")), None);
+        assert!(violation(&format!("x{TABLE}")).is_some());
+        assert!(violation(&format!("{TABLE} and {}", &TABLE[2..8])).is_some());
+        assert!(violation(&VALUE[3..9].to_ascii_lowercase()).is_some());
+        assert!(window("secret", "secret_tag").is_some());
+        assert!(window("secret", CANARY_DB).is_some());
+    }
+
+    // Use the scanner and the current grammar's identifier admission, never an independent list of quote modes.
+    fn valid_name_tokens(sql: &str, grammar: &culprit_model::dialect::GrammarProfile) -> bool {
+        use culprit_model::sql::scanner::{RawSpan, ScanOptions, scan_spanned};
+        let names = [COLUMN, TABLE, SCHEMA];
+        let mut valid = true;
+        scan_spanned(sql, ScanOptions::for_editor(grammar), |start, end, span| {
+            let token = &sql[start..end];
+            if names.iter().any(|name| token.contains(name)) {
+                valid = match span {
+                    RawSpan::Word(raw) => names.contains(&raw) && grammar.is_regular_identifier(raw),
+                    RawSpan::QuotedIdentifier { raw, closed: true, .. } => {
+                        grammar.is_valid_quoted_identifier_token(raw)
+                    }
+                    _ => false,
+                };
+            }
+            valid
+        });
+        valid
+    }
+
+    fn leak_config() -> ProptestConfig {
+        use proptest::test_runner::FileFailurePersistence;
+        let mut options = config(16);
+        options.failure_persistence = Some(Box::new(FileFailurePersistence::Direct("proptest-regressions/leak.txt")));
+        options
+    }
+
     proptest! {
-        #![proptest_config(config(8))]
+        #![proptest_config(leak_config())]
 
         #[test]
         fn hostile_identifiers_do_not_split_a_kept_name_or_leak_a_value(
@@ -1010,20 +909,22 @@ mod leak {
                 Just("*_".to_string()),
             ],
         ) {
-            let profile = crate::fixture_admission::fixture_engine(&engine).spec();
-            let sql = format!(
-                "SELECT {COLUMN} FROM {SCHEMA}.{TABLE}{piece} WHERE {COLUMN} = '{}{VALUE}'",
-                "b".repeat(offset)
-            );
-            let redacted = culprit_core::redact::redact_sql_for_grammar(&sql, profile.grammar());
-            prop_assert!(value_hit(&redacted, VALUE).is_none(), "{redacted}");
-            prop_assert!(name_cut(&redacted, COLUMN).is_none(), "{redacted}");
-            prop_assert!(name_cut(&redacted, TABLE).is_none(), "{redacted}");
-            prop_assert_eq!(culprit_core::redact::redact_sql_for_grammar(&redacted, profile.grammar()), redacted);
-            let mut deadlock = opposite(&sql, "SELECT 1");
-            culprit_core::deadlock::redact_in(&mut deadlock, profile);
-            let story = format!("{} {}", deadlock.headline, deadlock.explanation);
-            prop_assert!(value_hit(&story, VALUE).is_none(), "{story}");
+            let owner = crate::fixture_admission::fixture_engine(&engine);
+            let grammar = owner.grammar();
+            let table = format!("{TABLE}{piece}");
+            let quoted = grammar.quote_strict(&table).expect("nonempty fixture name");
+            for token in [table, quoted] {
+                let sql = format!(
+                    "SELECT {COLUMN} FROM {SCHEMA}.{token} WHERE {COLUMN} = '{}{VALUE}'",
+                    "b".repeat(offset)
+                );
+                let redacted = culprit_core::redact::redact_sql_for_grammar(&sql, grammar);
+                prop_assert_eq!(violation(&redacted), None, "{}", redacted);
+                prop_assert!(valid_name_tokens(&redacted, grammar), "{redacted}");
+                prop_assert_eq!(culprit_core::redact::redact_sql_for_grammar(&redacted, grammar), redacted);
+                let story = story_json(&sql, &engine);
+                prop_assert_eq!(violation(&story), None, "{}", story);
+            }
         }
     }
 }
