@@ -1,12 +1,13 @@
 //! Local activity-monitor configuration and coverage output; scheduling is owned by the controller.
-use super::{
-    ActivityPolicy, CaptureIdentity, CollectionBudget, CollectionStatus, Deserialize, Error, ErrorCode, Result,
-    Serialize, StateSourceCoverage, TS, t,
+use crate::{
+    CollectionBudget, CollectionStatus,
+    collector_fleet::{ActivityPolicy, MIN_ACTIVITY_POLL_SECONDS},
 };
+use culprit_model::{CaptureIdentity, Error, ErrorCode, Result, StateSourceCoverage, t};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
-use culprit_protocol::collector_fleet::MIN_ACTIVITY_POLL_SECONDS;
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
 pub struct ActivityMonitorOptions {
     pub poll_seconds: u32,
     pub max_polls: Option<u32>,
@@ -33,7 +34,6 @@ impl ActivityMonitorOptions {
     }
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
 pub struct ActivityMonitorEvent {
     pub attempt: u32,
     pub status: CollectionStatus,
@@ -46,7 +46,6 @@ pub struct ActivityMonitorEvent {
     pub source_queries: Option<u32>,
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default)]
-#[ts(export)]
 pub struct ActivityMonitorSummary {
     pub attempts: u32,
     pub complete: u32,

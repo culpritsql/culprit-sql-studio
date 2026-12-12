@@ -8,6 +8,7 @@ use super::{
 };
 use crate::locate_error;
 use crate::telemetry::RuntimeMeasurementExt;
+use crate::telemetry::WaitCounterBinding;
 
 impl TelemetryRecord {
     pub(super) fn for_export(&self, source: &CollectionDescription, profile: &crate::Profile) -> Result<Self> {

@@ -3,6 +3,7 @@ use super::{
     MssqlPoolScopeQualification, SharedResourceKind, SnapshotDataset,
 };
 use crate::telemetry::MssqlDataset;
+use crate::telemetry::WaitCounterBinding;
 use crate::telemetry::{CollectionRequest, SourceObservation, StateSnapshotDescription, WaitCounterObservation};
 use crate::telemetry::{CollectionSelection, WaitCounterSnapshot};
 use crate::{MeasurementScope, ResetMarker, SourceState};

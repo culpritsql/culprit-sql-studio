@@ -1,19 +1,19 @@
 //! Exact source wait counters remain independent from categories, sampled deltas and statement time.
-use crate::{Metric, SourceOutcome, telemetry::*};
+use crate::{ObservationReadContext, wait_semantics::WaitCounterObservation};
+use culprit_model::{Metric, SourceOutcome};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub enum WaitCounterIssue {
     SignalExceedsTotal,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct WaitCounterEntry {
     pub observation: WaitCounterObservation,
     /// Checked total minus signal; unavailable when original native values contradict that subtraction.
@@ -24,9 +24,8 @@ pub struct WaitCounterEntry {
     pub metrics: Vec<Metric>,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct WaitCounterReport {
     pub context: Option<ObservationReadContext>,
     pub sources: Vec<SourceOutcome>,

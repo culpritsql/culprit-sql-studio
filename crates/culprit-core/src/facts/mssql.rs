@@ -765,22 +765,6 @@ pub fn bind_catalog_change(change: culprit_mssql::catalog::changes::CatalogChang
     crate::ChangeEvent::from_catalog_change(change.into_event())
 }
 
-impl From<culprit_mssql::activity::WaitSample> for crate::telemetry::WaitCounterObservation {
-    fn from(sample: culprit_mssql::activity::WaitSample) -> Self {
-        Self {
-            mechanism: sample.mechanism(),
-            source: sample.source_id().into(),
-            reset: sample.reset_marker(),
-            wait_type: sample.name,
-            scope: sample.scope,
-            waiting_tasks_count: sample.waiting_tasks_count.get().to_string(),
-            wait_time_ms: sample.wait_time_ms.get().to_string(),
-            signal_wait_time_ms: sample.signal_wait_time_ms.get().to_string(),
-            max_wait_time_ms: sample.max_wait_time_ms.get().to_string(),
-        }
-    }
-}
-
 /// Bind an independently settled request point. Reader connection identity carries no cross-poll cache authority.
 pub fn bind_progress(
     read: culprit_mssql::request_work::progress::MssqlProgress,

@@ -2,6 +2,7 @@
 use super::{CollectionDescription, MssqlPoolCurrentAuthority, Result, SnapshotDataset, mssql_pool_current_authority};
 use crate::Error;
 use crate::telemetry::MssqlDataset;
+use crate::telemetry::WaitCounterBinding;
 use crate::telemetry::WaitCounterObservation;
 use culprit_model::StateSourceCoverage;
 use culprit_mssql::resources::pool::{is_mssql_pool_shared_target, requires_pool_wait_authority};

@@ -97,7 +97,6 @@ mod io;
 mod jobs;
 mod maintenance_progress;
 pub use culprit_mssql::resources::memory_clerks::{memory_clerk_candidate, memory_clerk_source_is_valid};
-mod monitor;
 mod monitoring;
 mod mssql;
 mod mysql;
@@ -387,8 +386,10 @@ pub use culprit_postgres_knowledge::request_work::{
 };
 pub use culprit_protocol::SourcePartition;
 pub use culprit_protocol::collector_fleet::MIN_ACTIVITY_POLL_SECONDS;
+pub use culprit_protocol::monitor::{ActivityMonitorEvent, ActivityMonitorOptions, ActivityMonitorSummary};
 pub use culprit_protocol::request_work::MAX_CURRENT_REQUEST_WORK_SQL_BYTES;
 pub use culprit_protocol::runtime_population::MAX_QUERY_HISTORY_DIMENSION_VALUES;
+pub use culprit_protocol::wait_semantics::WaitCounterObservation;
 pub use culprit_protocol::{CollectionSubject, CollectionTarget};
 pub use culprit_protocol::{
     DeliveryBacklog, DeliveryEntry, DeliveryPhase, FleetCollectionEvent, FleetGap, FleetGapReason, FleetSummary,
@@ -504,7 +505,6 @@ pub use maintenance_progress::{
 pub(crate) use maintenance_progress::{
     maintenance_fits_source, maintenance_matches_waiter, postgres_maintenance_matches, yugabyte_maintenance_matches,
 };
-pub use monitor::{ActivityMonitorEvent, ActivityMonitorOptions, ActivityMonitorSummary};
 pub use monitoring::{MonitoringPolicy, SourceProfileAdmission};
 pub use native_failures::{
     MSSQL_DATABASE_EVENTS_SOURCE, MSSQL_SYSTEM_HEALTH_EVENTS_SOURCE, MssqlExtendedEventKind,
@@ -578,7 +578,6 @@ pub use settings::{
 pub use state::{
     MssqlDataset, MysqlDataset, OperationalSpace, PagedSnapshotDescription, PostgresDataset, RetainedPointFamily,
     SnapshotDataset, SpaceAllocation, SpaceAllocationKind, StateSnapshotDescription, StateSourceCoverage,
-    WaitCounterObservation,
 };
 pub use statement_counters::{
     StatementCounter, StatementCounterEvidence, StatementCounterSample, StatementCounterSnapshot,
@@ -592,6 +591,7 @@ pub use task_space::{
 pub use temporary_work::{runtime_temporary_space, statement_temporary_work};
 pub use transactions::CLEANUP_ATTENTION_AGE_SECONDS;
 pub use tuning::{TuningFact, TuningObservation};
+pub(crate) use wait_semantics::WaitCounterBinding;
 pub use wait_semantics::{
     LogRateGovernanceReason, MAX_NATIVE_WAIT_CATEGORIES, MAX_NATIVE_WAIT_CATEGORY_BYTES, MAX_NATIVE_WAIT_NAME_BYTES,
     NativeWaitMeaning, QueryWaitSemantics, WaitCaptureCoverage, WaitCaptureState, WaitClass, WaitDisposition,

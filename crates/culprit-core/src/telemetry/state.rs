@@ -6,9 +6,8 @@ use super::{
 };
 use super::{
     CollectionDescription, CollectionRequest, CollectionStop, CollectionSubject, Deserialize, Result, Serialize,
-    SourceObservation, SourcePartition, TS, TelemetryStream, WaitMechanism, valid_counter, valid_reset,
+    SourceObservation, SourcePartition, TS, TelemetryStream,
 };
-use crate::telemetry::valid_key;
 mod mssql;
 #[cfg(test)]
 use crate::SourceState;
@@ -454,50 +453,6 @@ mod coverage_tests {
     }
 }
 pub use culprit_mssql::resources::space::{OperationalSpace, SpaceAllocation, SpaceAllocationKind};
-/// A native nonzero counter row. Absence does not establish an observed zero or an unchanged reset epoch.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct WaitCounterObservation {
-    pub mechanism: Option<WaitMechanism>,
-    pub source: String,
-    pub wait_type: String,
-    pub scope: crate::MeasurementScope,
-    pub reset: crate::ResetMarker,
-    pub waiting_tasks_count: String,
-    pub wait_time_ms: String,
-    pub signal_wait_time_ms: String,
-    pub max_wait_time_ms: String,
-}
-impl WaitCounterObservation {
-    /// Resource waiting is the checked difference of this original row's millisecond totals. A contradictory
-    /// native point remains inspectable; neither input is clamped or replaced with a synthetic zero.
-    pub fn resource_wait_time_ms(&self) -> Option<String> {
-        if !self.is_valid() {
-            return None;
-        }
-        self.wait_time_ms
-            .parse::<u64>()
-            .ok()?
-            .checked_sub(self.signal_wait_time_ms.parse::<u64>().ok()?)
-            .map(|value| value.to_string())
-    }
-
-    pub fn is_valid_for(&self, engine: crate::EngineId) -> bool {
-        self.is_valid()
-            && self.mechanism == crate::engines::native_spec_for_id(&engine).native_wait_mechanism(&self.wait_type)
-    }
-
-    pub fn is_valid(&self) -> bool {
-        valid_key(&self.source)
-            && valid_key(&self.wait_type)
-            && [&self.waiting_tasks_count, &self.wait_time_ms, &self.signal_wait_time_ms, &self.max_wait_time_ms]
-                .into_iter()
-                .all(|value| valid_counter(value))
-            && valid_reset(&self.reset)
-    }
-}
-
 impl SnapshotDataset {
     pub(in crate::telemetry) fn permits_plain_capture(self) -> bool {
         match self {

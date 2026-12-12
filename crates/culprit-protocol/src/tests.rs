@@ -497,6 +497,17 @@ fn export_protocol_declarations() {
         ActivityPolicy, FleetInventory, FleetSchedule, FleetTarget, IntervalDiscoveryPage, IntervalDiscoveryRequest,
         MonitoringPolicy, ScheduledCollection,
     };
+    monitor::ActivityMonitorEvent::export(&config).unwrap();
+    monitor::ActivityMonitorOptions::export(&config).unwrap();
+    monitor::ActivityMonitorSummary::export(&config).unwrap();
+    reports::incident_history_report::IncidentHistoryEntry::export(&config).unwrap();
+    reports::incident_history_report::IncidentHistoryEvidence::export(&config).unwrap();
+    reports::incident_history_report::IncidentHistoryProvenance::export(&config).unwrap();
+    reports::incident_history_report::IncidentHistoryReport::export(&config).unwrap();
+    reports::wait_counter_report::WaitCounterEntry::export(&config).unwrap();
+    reports::wait_counter_report::WaitCounterIssue::export(&config).unwrap();
+    reports::wait_counter_report::WaitCounterReport::export(&config).unwrap();
+    wait_semantics::WaitCounterObservation::export(&config).unwrap();
     ActivityPolicy::export(&config).unwrap();
     FleetInventory::<(), ()>::export(&config).unwrap();
     FleetSchedule::<()>::export(&config).unwrap();

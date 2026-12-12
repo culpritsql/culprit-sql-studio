@@ -129,6 +129,10 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     CollectionManifest
     FleetCollectionEvent FleetGap FleetGapPage FleetGapReason FleetSummary FleetWork
     MonitoringEnrollmentSummary MonitoringGap MonitoringGapReason MonitoringScheduleSummary
+    ActivityMonitorEvent ActivityMonitorOptions ActivityMonitorSummary
+    IncidentHistoryEntry IncidentHistoryEvidence IncidentHistoryProvenance IncidentHistoryReport
+    WaitCounterEntry WaitCounterIssue WaitCounterReport
+    WaitCounterObservation
     ActivityPolicy IntervalDiscoveryRequest MonitoringPolicy protocol/FleetInventoryFields protocol/FleetScheduleFields
     protocol/FleetTargetFields IntervalDiscoveryPage protocol/ScheduledCollectionFields
     ConnectionOutcomeReference ConnectionOutcomeMetric ConnectionOutcomeEntry ConnectionOutcomeReport
