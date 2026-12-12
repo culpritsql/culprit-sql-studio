@@ -140,11 +140,7 @@ fn render(nodes: &[Node], args: &[(&str, Arg)], lang: &Lang, count: Option<f64>,
 /// Return the declared branch keys for every argument used strictly in `{arg, select, ...}` blocks
 /// (never interpolated directly as `{arg}` or used in `{arg, plural, ...}`).
 pub fn select_only_branches(message: &str) -> Result<BTreeMap<String, BTreeSet<String>>, String> {
-    fn walk(
-        nodes: &[Node],
-        selects: &mut BTreeMap<String, BTreeSet<String>>,
-        non_select: &mut BTreeSet<String>,
-    ) {
+    fn walk(nodes: &[Node], selects: &mut BTreeMap<String, BTreeSet<String>>, non_select: &mut BTreeSet<String>) {
         for node in nodes {
             match node {
                 Node::Arg(name) => {

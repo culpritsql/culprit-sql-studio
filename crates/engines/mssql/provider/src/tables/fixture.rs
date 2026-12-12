@@ -1,6 +1,6 @@
 //! Native catalog rows shared with the host capture fixture.
-use crate::value::{Rec, Val};
 use crate::resources::test_support::replace;
+use crate::value::{Rec, Val};
 
 pub(crate) fn row() -> Rec {
     Rec::of(&[

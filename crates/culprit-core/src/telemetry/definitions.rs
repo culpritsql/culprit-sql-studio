@@ -210,7 +210,8 @@ mod grammar_payload_tests {
             (ambiguous, None),
             (ambiguous, None),
             (quoted, None),
-        ].into_iter();
+        ]
+        .into_iter();
         for owner in culprit_portable_roster::builtin_roster().engines() {
             let text = "SELECT 'sample', \"quoted\" FROM orders WHERE id = 42";
             let ((redacted, digest), recompile_on_execution) = expected.next().unwrap();

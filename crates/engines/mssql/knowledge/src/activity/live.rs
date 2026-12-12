@@ -91,15 +91,9 @@ impl LiveReading {
                     statement_identity: point.statement_identity.as_ref(),
                     has_session_generation_authority: point.has_session_generation_authority(),
                     sql: row.sql.clone(),
-                    maintenance: point
-                        .key
-                        .request
-                        .as_ref()
-                        .and_then(|_| {
-                            point
-                                .statement_maintenance
-                                .and_then(culprit_model::StatementMaintenance::maintenance_kind)
-                        }),
+                    maintenance: point.key.request.as_ref().and_then(|_| {
+                        point.statement_maintenance.and_then(culprit_model::StatementMaintenance::maintenance_kind)
+                    }),
                     frame_session_authoritative: index.has_session_generation_authority(&point.key.session),
                 }
             }),

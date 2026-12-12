@@ -4,9 +4,9 @@ use culprit_model::sql::{lexer::readings_for_grammar, without_parameter_list};
 
 #[cfg(test)]
 fn has_mssql_recompile_hint(text: &str) -> bool {
-    crate::PROFILE
-        .compilation_recheck_directive()
-        .is_some_and(|directive| culprit_model::sql::has_compilation_directive(text, crate::filter_grammar(), directive))
+    crate::PROFILE.compilation_recheck_directive().is_some_and(|directive| {
+        culprit_model::sql::has_compilation_directive(text, crate::filter_grammar(), directive)
+    })
 }
 
 pub fn mssql_statistics_target(sql: &str) -> Option<String> {

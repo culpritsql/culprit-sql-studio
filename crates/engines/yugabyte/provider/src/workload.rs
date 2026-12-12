@@ -313,7 +313,8 @@ pub async fn read(
                 "unknown"
             }),
             node = probe.node.as_deref().unwrap_or_default(),
-            limited = culprit_model::i18n::MessageValue::keyword(if probe.statement_role.is_some() { "yes" } else { "no" }),
+            limited =
+                culprit_model::i18n::MessageValue::keyword(if probe.statement_role.is_some() { "yes" } else { "no" }),
             role = probe.statement_role.map(|role| role.to_string()).unwrap_or_default()
         ))),
         counter_set: Some(counter_set),

@@ -17,9 +17,7 @@ fn clickhouse_uses_only_the_captured_definition_even_when_the_generic_catalog_ha
     assert!(captured.original);
     let profile = engine.profile();
     assert_eq!(
-        captured
-            .render_text(culprit_model::AdviceDisclosure::Granted, profile.dialect(), profile.grammar())
-            .unwrap(),
+        captured.render_text(culprit_model::AdviceDisclosure::Granted, profile.dialect(), profile.grammar()).unwrap(),
         "CREATE TABLE analytics.events (id UInt64) ENGINE = MergeTree ORDER BY id;"
     );
     assert_eq!(captured.items.len(), 1);

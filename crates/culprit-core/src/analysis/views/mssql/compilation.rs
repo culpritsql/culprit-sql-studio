@@ -82,11 +82,7 @@ impl<'a> BoundCompilationEvidence<'a> {
 impl QualifiedCompilation<'_> {
     pub fn explain(self) -> CompilationReport {
         let Self { input, definitions, cases } = self;
-        owner::explain_cases(
-            cases,
-            input.source,
-            definitions.as_ref().map(definitions::Definitions::report),
-        )
+        owner::explain_cases(cases, input.source, definitions.as_ref().map(definitions::Definitions::report))
     }
 }
 

@@ -67,9 +67,8 @@ async fn scan_enriched_compilation_policy_requires_full_authenticated_statement_
         DefinitionPayload::sql_with_grammar("SELECT id FROM dbo.orders WHERE id = 42", mssql_grammar);
     assert_eq!(native(&mut plain_records[0]).statement.recompile_on_execution(), Some(false));
     let plain_fixture = Fixture::new(plain_source, plain_records).await;
-    let plain_capture = plain_fixture
-        .read_families_with_recovery(&[EvidenceFamily::OperationalSamples], Default::default())
-        .await;
+    let plain_capture =
+        plain_fixture.read_families_with_recovery(&[EvidenceFamily::OperationalSamples], Default::default()).await;
     let plain_analysis = collected_resources::compilation_in(&plain_capture, None, None, &roster).unwrap();
     assert!(!plain_analysis.report.limitations.contains(&culprit_core::t!("view.compilation.limit.policy")));
 
@@ -78,9 +77,8 @@ async fn scan_enriched_compilation_policy_requires_full_authenticated_statement_
         DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
     assert_eq!(native(&mut unavail_records[0]).statement.recompile_on_execution(), None);
     let unavail_fixture = Fixture::new(unavail_source, unavail_records).await;
-    let unavail_capture = unavail_fixture
-        .read_families_with_recovery(&[EvidenceFamily::OperationalSamples], Default::default())
-        .await;
+    let unavail_capture =
+        unavail_fixture.read_families_with_recovery(&[EvidenceFamily::OperationalSamples], Default::default()).await;
     let unavail_analysis = collected_resources::compilation_in(&unavail_capture, None, None, &roster).unwrap();
     assert!(!unavail_analysis.report.limitations.contains(&culprit_core::t!("view.compilation.limit.policy")));
 }

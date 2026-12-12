@@ -118,7 +118,10 @@ fn s6_tsql_cut_statements_never_break_out_and_implicit_boundaries_respect_except
         assert_sql_clean(&mssql, sql, &[forbidden]);
     }
     // Valid single ALTER TABLE actions still survive.
-    assert_eq!(redact_sql_for_grammar("ALTER TABLE dbo.orders ADD col1 INT", grammar), "ALTER TABLE dbo.orders ADD col1 INT");
+    assert_eq!(
+        redact_sql_for_grammar("ALTER TABLE dbo.orders ADD col1 INT", grammar),
+        "ALTER TABLE dbo.orders ADD col1 INT"
+    );
     assert_eq!(
         redact_sql_for_grammar("ALTER TABLE dbo.orders DROP CONSTRAINT fk_orders", grammar),
         "ALTER TABLE dbo.orders DROP CONSTRAINT fk_orders"

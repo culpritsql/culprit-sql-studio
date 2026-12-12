@@ -1,9 +1,9 @@
+pub(crate) use super::fixture::row;
 use super::*;
 use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
-pub(crate) use super::fixture::row;
 #[test]
 fn catalog_dates_remain_native_local_facts_with_object_generation() {
     let object = MssqlCatalogObject::decode(&row()).unwrap();

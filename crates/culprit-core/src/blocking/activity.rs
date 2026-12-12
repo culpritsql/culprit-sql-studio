@@ -143,8 +143,8 @@ fn session(row: &ActivityObservation) -> Session {
             && row.key.request.is_some()
             && row.statement_identity.is_some()
             && row.statement.is_available())
-            .then(|| row.statement_maintenance.and_then(culprit_model::StatementMaintenance::maintenance_kind))
-            .flatten(),
+        .then(|| row.statement_maintenance.and_then(culprit_model::StatementMaintenance::maintenance_kind))
+        .flatten(),
         waiting_on_lock: row.waiting_on_lock,
     }
 }

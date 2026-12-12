@@ -435,10 +435,7 @@ pub static GRAMMAR: GrammarProfile = GrammarProfile {
             word: "DROP",
             next: &["COLUMN", "CONSTRAINT", "INDEX", "PERIOD", "EDGE"],
         },
-        culprit_model::dialect::ImplicitBoundaryException::AlterTableActionBefore {
-            word: "ALTER",
-            next: &["COLUMN"],
-        },
+        culprit_model::dialect::ImplicitBoundaryException::AlterTableActionBefore { word: "ALTER", next: &["COLUMN"] },
         culprit_model::dialect::ImplicitBoundaryException::AlterTableActionBefore {
             word: "ENABLE",
             next: &["TRIGGER", "CHANGE_TRACKING"],
@@ -454,10 +451,7 @@ pub static GRAMMAR: GrammarProfile = GrammarProfile {
         culprit_model::dialect::ImplicitBoundaryException::DropIf,
         culprit_model::dialect::ImplicitBoundaryException::CaseClause("END"),
         culprit_model::dialect::ImplicitBoundaryException::CaseClause("ELSE"),
-        culprit_model::dialect::ImplicitBoundaryException::AfterPreviousWord {
-            word: "FETCH",
-            prev: &["ROW", "ROWS"],
-        },
+        culprit_model::dialect::ImplicitBoundaryException::AfterPreviousWord { word: "FETCH", prev: &["ROW", "ROWS"] },
         culprit_model::dialect::ImplicitBoundaryException::BeforeOpenParen("WITH"),
         culprit_model::dialect::ImplicitBoundaryException::BeforeNextWord {
             word: "WITH",

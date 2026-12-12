@@ -70,27 +70,8 @@ fn p4_round43b_c1_any_inner_delimiter_or_backslash_withholds_from_opener() {
         ("$tag$", "$tag$", "$tag$"),
     ];
     let inner_delims: &[&str] = &[
-        "'",
-        "\"",
-        "`",
-        "[",
-        "]",
-        "\\",
-        "\u{2018}",
-        "\u{2019}",
-        "\u{201c}",
-        "\u{201d}",
-        "\u{00ab}",
-        "\u{00bb}",
-        "\u{2039}",
-        "\u{203a}",
-        "\u{201e}",
-        "\u{201a}",
-        "\u{ff07}",
-        "\u{ff02}",
-        "\u{ff3b}",
-        "\u{ff3d}",
-        "$$",
+        "'", "\"", "`", "[", "]", "\\", "\u{2018}", "\u{2019}", "\u{201c}", "\u{201d}", "\u{00ab}", "\u{00bb}",
+        "\u{2039}", "\u{203a}", "\u{201e}", "\u{201a}", "\u{ff07}", "\u{ff02}", "\u{ff3b}", "\u{ff3d}", "$$",
         "$other$",
     ];
 
@@ -113,7 +94,8 @@ fn p4_round43b_c1_any_inner_delimiter_or_backslash_withholds_from_opener() {
                 }
                 // For multi-backtick outer fences, a single inner backtick is still an inner delimiter of different length.
                 let input = format!("Prefix {open}before {inner} SECRET_CANARY{close} tail");
-                let out = assert_prose_clean(&engine, ProseSource::Product, &input, &["SECRET_CANARY", "before", "tail"]);
+                let out =
+                    assert_prose_clean(&engine, ProseSource::Product, &input, &["SECRET_CANARY", "before", "tail"]);
                 assert_eq!(
                     out, "Prefix …",
                     "{engine:?} outer ({open:?},{close:?}) with inner {inner:?} must withhold from opener: {input:?}"
@@ -155,11 +137,7 @@ fn unicode_quote_word_after_closer_and_nested_backtick_block_comments_r45a() {
         assert_eq!(out, "…", "{engine:?} R45a-L1 nested block comment inside backtick");
         let balanced_nested = "`/* /* */ */` ok.";
         let first = redact_prose_for_grammar(balanced_nested, grammar, ProseSource::Product);
-        assert_eq!(
-            first,
-            "`…` ok.",
-            "{engine:?} balanced nested block comment inside backtick"
-        );
+        assert_eq!(first, "`…` ok.", "{engine:?} balanced nested block comment inside backtick");
         assert_eq!(
             redact_prose_for_grammar(&first, grammar, ProseSource::Product),
             first,

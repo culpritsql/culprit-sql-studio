@@ -34,8 +34,8 @@ pub fn bind_live(read: LiveReading) -> Result<LiveState> {
                     && row.key.request.is_some()
                     && row.statement_identity.is_some()
                     && row.statement.is_available())
-                    .then(|| row.statement_maintenance.and_then(culprit_model::StatementMaintenance::maintenance_kind))
-                    .flatten(),
+                .then(|| row.statement_maintenance.and_then(culprit_model::StatementMaintenance::maintenance_kind))
+                .flatten(),
                 frame_session_authoritative: census.has_session_generation_authority(&row.key.session),
             }),
             read.action_context.as_ref(),

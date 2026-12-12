@@ -114,8 +114,7 @@ impl Diagnosis for TemporaryWorkDiagnosis {
         if let Some(comparison) = &case.comparison {
             summary.push(' ');
             summary.push_str(&comparison.describe(&t!("check.work_comparison.blocks")));
-            summary_messages
-                .push(comparison.describe_message(culprit_model::message!("check.work_comparison.blocks")));
+            summary_messages.push(comparison.describe_message(culprit_model::message!("check.work_comparison.blocks")));
         }
         let summary_message = if summary_messages.len() == 1 {
             summary_messages.pop()

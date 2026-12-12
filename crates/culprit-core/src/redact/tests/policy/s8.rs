@@ -65,11 +65,7 @@ fn s8_mode_disagreement_unterminated_spans_and_limits() {
         );
     }
     for engine in [crate::engine_ids::MYSQL, crate::engine_ids::MSSQL, crate::engine_ids::SQLITE] {
-        assert_eq!(
-            assert_sql_clean(&engine, "SELECT $$hello world$$", &["hello", "world"]),
-            "SELECT …",
-            "{engine:?}"
-        );
+        assert_eq!(assert_sql_clean(&engine, "SELECT $$hello world$$", &["hello", "world"]), "SELECT …", "{engine:?}");
         assert_eq!(
             assert_sql_clean(&engine, "SELECT $tag$hello world$tag$", &["hello", "world"]),
             "SELECT …",
