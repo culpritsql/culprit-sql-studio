@@ -10,6 +10,36 @@ fn available(payload: &DefinitionPayload) -> &str {
     text
 }
 #[test]
+fn showplan_routine_names_keep_only_admitted_schema_and_routine_components() {
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    let policy = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).plan_policy();
+    let oversized = "r".repeat(1025);
+    for (element, key, wrong_key) in [("UDF", "FunctionName", "ProcName"), ("StoredProc", "ProcName", "FunctionName")] {
+        for (input, expected) in [
+            ("Lookup", "Lookup"),
+            ("[shop].[part_no]", "[shop].[part_no]"),
+            ("[PRIVATE_DB].[shop].[part.no]", "[shop].[part.no]"),
+            ("[PRIVATE_SERVER].[PRIVATE_DB].[shop].[part_no]", "[shop].[part_no]"),
+            ("a.b.c.d.e", "…"),
+            ("[shop]..[part_no]", "…"),
+            ("[shop].[part_no] 'PRIVATE_LITERAL'", "…"),
+            ("[shop].[bad&#x202e;name]", "…"),
+            (oversized.as_str(), "…"),
+        ] {
+            let raw = format!(
+                r#"<ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan"><{element} {key}="{input}" {wrong_key}="Unlisted"/></ShowPlanXML>"#
+            );
+            let once = crate::telemetry::plan_in(&raw, policy);
+            let xml = available(&once);
+            assert_eq!(attribute(xml, element, key), expected, "{element}.{key} {input}");
+            assert_eq!(attribute(xml, element, wrong_key), "…");
+            assert!(!xml.contains("PRIVATE_"));
+            assert_eq!(once, crate::telemetry::plan_in(xml, policy));
+        }
+    }
+}
+
+#[test]
 fn showplan_attribute_whitespace_references_preserve_meaning_privacy_and_one_pass_canonical_bytes() {
     let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
     let mssql_plan_policy = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).plan_policy();
