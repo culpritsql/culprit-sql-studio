@@ -1,5 +1,5 @@
 //! Restore the exact configured periodic membership and bounded one-off working set without earning uncertain downtime.
-use super::checkpoint::{maximum_focus_delay, maximum_job_delay, valid_wall};
+use super::checkpoint::{maximum_focus_delay, maximum_job_delay};
 use super::*;
 use chrono::{DateTime, Utc};
 use culprit_model::locate_error;
@@ -50,7 +50,14 @@ impl Scheduler {
                 return Err(locate_error!(state_failed()));
             }
             let pending_native = matches!(&interrupted, Some(Work::Scheduled(job)) if job.key == pending.job.key);
-            saved.restore_deadlines(pending, &state.clock, now, wall, pending_native)?;
+            (pending.due, pending.protected_deadline) = saved.restore_deadlines(
+                &state.clock,
+                now,
+                wall,
+                pending_native,
+                maximum_job_delay(&pending.job),
+                catalog::grace(&pending.job.schedule),
+            )?;
             pending.attempts = saved.attempts;
             pending.failures = saved.failures;
             pending.turn = saved.turn;

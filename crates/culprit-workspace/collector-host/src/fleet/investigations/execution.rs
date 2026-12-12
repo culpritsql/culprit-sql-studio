@@ -36,7 +36,7 @@ impl Investigations {
     ) -> Result<WorkResult> {
         let intent =
             journal.focused_intent(&job.key).await?.ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
-        if !job.matches_intent(&intent) {
+        if !crate::fleet::scheduler::matches_intent(job, &intent) {
             return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
         let ready = match self.revalidate(backend, storage, job, &intent, cancellation).await? {

@@ -16,7 +16,7 @@ async fn sealed_original_and_cost_evidence_prepare_one_verified_candidate_withou
     assert_eq!(candidates.len(), 1);
     let candidate = &candidates[0];
     assert!(candidate.intent.is_valid());
-    assert!(candidate.job.matches_intent(&candidate.intent));
+    assert!(crate::fleet::scheduler::matches_intent(&candidate.job, &candidate.intent));
     assert_eq!(candidate.job.cooldown_seconds, 60);
     assert_eq!(candidate.route_revision, harness.backend.revision);
     assert_eq!(harness.backend.verified.load(Ordering::SeqCst), 1);

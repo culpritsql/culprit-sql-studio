@@ -215,7 +215,7 @@ async fn a_completed_mapping_dispatches_a_distinct_writer_question_with_original
     }
     let job = runtime.take_focus().await;
     assert_eq!(job.cooldown_seconds, 60);
-    assert!(job.matches_intent(&intent));
+    assert!(crate::fleet::scheduler::matches_intent(&job, &intent));
     let result = runtime.execute(&job).await;
     assert_eq!(result.event.status, CollectionStatus::Complete);
     let Outcome::FocusedComplete { result: capture } = &result.outcome else { panic!() };

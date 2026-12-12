@@ -2,84 +2,37 @@
 use super::*;
 use chrono::{DateTime, Utc};
 use culprit_model::locate_error;
-use serde::{Deserialize, Serialize};
-
-pub(in crate::fleet) const MAX_FOCUSED_JOBS: usize = 256;
-pub(in crate::fleet) const MAX_FOCUSED_FAMILIES: usize = 1024;
-pub(in crate::fleet) const MAX_FOCUS_COOLDOWN_SECONDS: u32 = 86_400;
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub(in crate::fleet) struct FocusedJob {
-    pub key: String,
-    pub episode_id: String,
-    pub episode_stage_key: String,
-    pub recipe_id: String,
-    pub recipe_version: u32,
-    pub target: String,
-    pub connection: String,
-    pub subject: CollectionSubject,
-    pub resource: String,
-    pub family: String,
-    pub budget: CollectionBudget,
-    pub cooldown_seconds: u32,
+pub(in crate::fleet) fn focused_job(
+    intent: &DiagnosticInvestigationIntent,
+    target: &FleetTarget,
+    cooldown_seconds: u32,
+) -> Result<FocusedJob> {
+    if !intent.is_valid() || target.subject != intent.subject() {
+        return Err(locate_error!(state_failed()));
+    }
+    let job = FocusedJob {
+        key: intent.key()?,
+        episode_id: intent.episode_id.clone(),
+        episode_stage_key: intent.episode_stage_key()?,
+        recipe_id: intent.recipe_id.clone(),
+        recipe_version: intent.recipe_version,
+        target: target.id.clone(),
+        connection: target.connection.clone(),
+        subject: target.subject.clone(),
+        resource: target.admission_group.clone(),
+        family: focus_family_key(&target.id, &intent.recipe_id)?,
+        budget: intent.budget.clone(),
+        cooldown_seconds,
+    };
+    if !job.is_valid() {
+        return Err(locate_error!(state_failed()));
+    }
+    Ok(job)
 }
-impl FocusedJob {
-    pub fn new(intent: &DiagnosticInvestigationIntent, target: &FleetTarget, cooldown_seconds: u32) -> Result<Self> {
-        if !intent.is_valid() || target.subject != intent.subject() {
-            return Err(locate_error!(state_failed()));
-        }
-        let job = Self {
-            key: intent.key()?,
-            episode_id: intent.episode_id.clone(),
-            episode_stage_key: intent.episode_stage_key()?,
-            recipe_id: intent.recipe_id.clone(),
-            recipe_version: intent.recipe_version,
-            target: target.id.clone(),
-            connection: target.connection.clone(),
-            subject: target.subject.clone(),
-            resource: target.admission_group.clone(),
-            family: focus_family_key(&target.id, &intent.recipe_id)?,
-            budget: intent.budget.clone(),
-            cooldown_seconds,
-        };
-        if !job.is_valid() {
-            return Err(locate_error!(state_failed()));
-        }
-        Ok(job)
-    }
-    pub fn is_valid(&self) -> bool {
-        valid_digest(&self.key)
-            && valid_digest(&self.episode_id)
-            && valid_digest(&self.episode_stage_key)
-            && identifier(&self.target)
-            && identifier(&self.connection)
-            && identifier(&self.resource)
-            && identifier(&self.recipe_id)
-            && self.recipe_version > 0
-            && self.subject.validate().is_ok()
-            && self.budget.validate().is_ok()
-            && valid_cooldown(self.cooldown_seconds)
-            && focus_family_key(&self.target, &self.recipe_id).is_ok_and(|key| key == self.family)
-    }
-    pub fn matches_intent(&self, intent: &DiagnosticInvestigationIntent) -> bool {
-        self.is_valid()
-            && intent.is_valid()
-            && intent.key().is_ok_and(|key| key == self.key)
-            && intent.episode_stage_key().is_ok_and(|key| key == self.episode_stage_key)
-            && self.episode_id == intent.episode_id
-            && self.recipe_id == intent.recipe_id
-            && self.recipe_version == intent.recipe_version
-            && self.budget == intent.budget
-            && self.subject == intent.subject()
-    }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-pub(in crate::fleet) enum WorkKey {
-    Scheduled { key: String },
-    Focused { key: String },
+pub(in crate::fleet) fn matches_intent(job: &FocusedJob, intent: &DiagnosticInvestigationIntent) -> bool {
+    use crate::fleet::journal::NativeSchedule;
+    use crate::fleet::journal::ScheduleDomain;
+    NativeSchedule::identity(intent).is_ok_and(|intent| job.matches(&intent))
 }
 
 #[derive(Clone)]
@@ -107,14 +60,6 @@ impl Work {
         };
         native_reservation(budget)
     }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-pub(in crate::fleet) enum FocusStatus {
-    Pending,
-    Admitted,
-    Completed { result: DiagnosticCaptureRef },
 }
 
 #[derive(Clone)]
@@ -220,7 +165,7 @@ impl Scheduler {
         update.clock.sequence = next_sequence;
         update.focused = Some(FocusMutation::Insert {
             key: pending.job.key.clone(),
-            state: FocusState::new(&pending, now, update.clock.wall)?,
+            state: checkpoint::focus_state(&pending, now, update.clock.wall)?,
         });
         self.sequence = next_sequence;
         self.focused_families.insert(pending.job.family.clone(), family);
@@ -347,8 +292,7 @@ impl Scheduler {
                 pending.source_work = SourceWorkState::Quiescent;
             }
             Outcome::FocusedRetry { attempt, source_work, .. }
-                if *source_work != SourceWorkState::Active
-                    && attempt.as_ref().is_none_or(checkpoint::valid_attempt) =>
+                if *source_work != SourceWorkState::Active && attempt.as_ref().is_none_or(valid_attempt) =>
             {
                 pending.status = FocusStatus::Pending;
                 pending.last_attempt = attempt.clone();
@@ -395,16 +339,4 @@ impl Scheduler {
     fn resource_for(&self, key: &str) -> Result<&ResourceAdmission> {
         self.resources.get(key).ok_or_else(|| locate_error!(state_failed()))
     }
-}
-
-pub(super) fn focus_family_key(target: &str, recipe: &str) -> Result<String> {
-    serde_json::to_vec(&("diagnostic-focus-family-v1", target, recipe))
-        .map(|bytes| digest(&bytes))
-        .map_err(|_| locate_error!(state_failed()))
-}
-pub(super) fn identifier(value: &str) -> bool {
-    !value.is_empty() && value.len() <= 256 && !value.chars().any(char::is_control)
-}
-pub(super) fn valid_cooldown(seconds: u32) -> bool {
-    (RESOURCE_GAP.as_secs() as u32..=MAX_FOCUS_COOLDOWN_SECONDS).contains(&seconds)
 }

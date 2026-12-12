@@ -423,7 +423,7 @@ impl EvidencePlanner<'_> {
         {
             return Ok(None);
         }
-        let job = FocusedJob::new(&intent, target, FOCUSED_COOLDOWN_SECONDS)?;
+        let job = crate::fleet::scheduler::focused_job(&intent, target, FOCUSED_COOLDOWN_SECONDS)?;
         Ok(Some(PreparedInvestigation { intent, job, route_revision: route.revision.clone() }))
     }
 }

@@ -1,8 +1,10 @@
 //! Destination-independent static fleet collection. The embedding backend retains authentication and native guards.
 mod admission;
+mod admission_state;
 mod history;
 mod investigations;
 mod journal;
+mod native_schedule;
 pub mod onboarding;
 mod scheduler;
 mod storage;

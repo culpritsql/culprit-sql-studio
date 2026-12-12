@@ -7,18 +7,15 @@ mod catalog;
 mod checkpoint;
 mod focus;
 mod restore;
+pub use super::admission_state::MIN_RESOURCE_GAP_SECONDS;
+pub(super) use super::admission_state::{
+    Delay, FocusFamilyMutation, FocusFamilyState, FocusMutation, FocusState, FocusStatus, FocusedJob, JobState,
+    MAX_FOCUSED_FAMILIES, MAX_FOCUSED_JOBS, MAX_SCHEDULE_FAMILIES, MAX_SCHEDULED_JOBS, ResourceState, ScheduleClock,
+    ScheduleState, ScheduleUpdate, WorkKey, focus_family_key, state_failed, valid_attempt, valid_wall,
+};
 use checkpoint::native_reservation;
-pub(super) use checkpoint::{
-    Delay, FocusFamilyMutation, FocusFamilyState, FocusMutation, FocusState, JobState, MAX_SCHEDULE_FAMILIES,
-    MAX_SCHEDULED_JOBS, ResourceState, ScheduleClock, ScheduleState, ScheduleUpdate,
-};
-pub(super) use focus::{
-    FocusEnrollment, FocusStatus, FocusedJob, MAX_FOCUSED_FAMILIES, MAX_FOCUSED_JOBS, Work, WorkKey,
-};
-use focus::{FocusFamilyAdmission, FocusedAdmission, focus_family_key, identifier, valid_cooldown};
-
-/// Existing resource cooldown used by both execution and standard enrollment feasibility.
-pub const MIN_RESOURCE_GAP_SECONDS: u32 = 60;
+pub(super) use focus::{FocusEnrollment, Work, focused_job, matches_intent};
+use focus::{FocusFamilyAdmission, FocusedAdmission};
 const RESOURCE_GAP: Duration = Duration::from_secs(MIN_RESOURCE_GAP_SECONDS as u64);
 /// Worst admitted native lifetime plus the existing resource cooldown. This is a scheduling bound, not cost proof.
 pub fn minimum_collection_slot(budget: &CollectionBudget) -> Duration {
@@ -402,10 +399,6 @@ fn failure_delay(period_seconds: u32, failures: u32) -> Duration {
     let multiplier = 1u32 << failures.saturating_sub(1).min(10);
     period.saturating_mul(multiplier).min(MAX_FAILURE_DELAY.max(period))
 }
-pub(super) fn state_failed() -> culprit_model::Error {
-    culprit_model::Error::internal(culprit_model::t!("fleet.state_failed"))
-}
-
 #[cfg(test)]
 mod focused_tests;
 #[cfg(test)]

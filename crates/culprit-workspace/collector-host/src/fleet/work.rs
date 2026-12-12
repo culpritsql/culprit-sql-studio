@@ -16,12 +16,12 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Checkpoint {
-    pub target: Option<CollectionTarget>,
-    pub last_until: Option<String>,
-    pub pending: Option<CollectionRequest>,
-    pub pending_gap: Option<TelemetryRange>,
-    pub history: Option<history::Scan>,
+pub struct Checkpoint {
+    pub(super) target: Option<CollectionTarget>,
+    pub(super) last_until: Option<String>,
+    pub(super) pending: Option<CollectionRequest>,
+    pub(super) pending_gap: Option<TelemetryRange>,
+    pub(super) history: Option<history::Scan>,
 }
 pub(super) struct WorkResult {
     pub event: FleetCollectionEvent,

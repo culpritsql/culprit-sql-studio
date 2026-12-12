@@ -1,5 +1,6 @@
 //! Persisted synthetic stages exercise journal ownership, never source permission or production cost qualification.
 use super::*;
+const MAX_FOCUSED_STAGES_PER_EPISODE: usize = NativeSchedule::MAX_FOCUSED_STAGES_PER_EPISODE;
 use culprit_model::MeasurementScope;
 
 fn paired_intents() -> (DiagnosticInvestigationIntent, DiagnosticInvestigationIntent) {
@@ -96,7 +97,7 @@ async fn enroll_at(
     at: u64,
 ) -> FocusedJob {
     let target = fixture.inventory.targets.iter().find(|target| target.subject == intent.subject()).unwrap();
-    let job = FocusedJob::new(intent, target, 60).unwrap();
+    let job = crate::fleet::scheduler::focused_job(intent, target, 60).unwrap();
     let update = enrollment(scheduler, job.clone(), at);
     scheduler.persisted(journal.enqueue_focused(intent.clone(), update).await.unwrap()).unwrap();
     job
@@ -180,7 +181,7 @@ async fn completed_database_and_shared_stages_survive_a_failed_retirement_restar
         let mut newer = (*original).clone();
         newer.episode_revision = "2".into();
         let target = fixture.inventory.targets.iter().find(|target| target.subject == newer.subject()).unwrap();
-        let update = enrollment(&mut scheduler, FocusedJob::new(&newer, target, 60).unwrap(), 180);
+        let update = enrollment(&mut scheduler, crate::fleet::scheduler::focused_job(&newer, target, 60).unwrap(), 180);
         assert!(journal.enqueue_focused(newer, update).await.is_err(), "each completed physical stage stays completed");
         assert_eq!(journal.scheduler().await.unwrap().unwrap().clock.revision, before.clock.revision);
         assert_eq!(journal.focused_receipt(&database_stage).await.unwrap(), Some(database_receipt.clone()));
@@ -223,30 +224,33 @@ async fn receipt_capacity_bounds_each_episode_distinct_episodes_and_total_stages
     );
     assert_eq!(MAX_RECEIPTS, 8192, "more sibling questions must not expand the global metadata quota");
     for stage in 0..MAX_FOCUSED_STAGES_PER_EPISODE {
-        assert!(require_receipt_capacity(&transaction, &first).is_ok());
+        assert!(require_receipt_capacity::<NativeSchedule>(&transaction, &first).is_ok());
         insert_receipt(&transaction, &synthetic_receipt(&first, stage));
     }
-    assert!(require_receipt_capacity(&transaction, &first).is_err());
+    assert!(require_receipt_capacity::<NativeSchedule>(&transaction, &first).is_err());
     for index in 1..MAX_DIAGNOSTIC_EPISODES {
         insert_receipt(&transaction, &synthetic_receipt(&digest(format!("episode:{index}").as_bytes()), 0));
     }
-    assert!(require_receipt_capacity(&transaction, &digest(b"one episode beyond the cap")).is_err());
+    assert!(require_receipt_capacity::<NativeSchedule>(&transaction, &digest(b"one episode beyond the cap")).is_err());
     let remaining = digest(b"episode:1");
-    assert!(require_receipt_capacity(&transaction, &remaining).is_ok(), "an existing episode retains sibling slots");
+    assert!(
+        require_receipt_capacity::<NativeSchedule>(&transaction, &remaining).is_ok(),
+        "an existing episode retains sibling slots"
+    );
     let remaining_slots = MAX_RECEIPTS - (MAX_DIAGNOSTIC_EPISODES - 1 + MAX_FOCUSED_STAGES_PER_EPISODE);
     assert!(remaining_slots < MAX_DIAGNOSTIC_EPISODES);
     for index in 1..=remaining_slots {
         let episode = digest(format!("episode:{index}").as_bytes());
-        assert!(require_receipt_capacity(&transaction, &episode).is_ok());
+        assert!(require_receipt_capacity::<NativeSchedule>(&transaction, &episode).is_ok());
         insert_receipt(&transaction, &synthetic_receipt(&episode, 1));
     }
-    assert_eq!(receipts(&transaction).unwrap().len(), MAX_RECEIPTS);
-    assert!(require_receipt_capacity(&transaction, &digest(b"over the total cap")).is_err());
+    assert_eq!(receipts::<NativeSchedule>(&transaction).unwrap().len(), MAX_RECEIPTS);
+    assert!(require_receipt_capacity::<NativeSchedule>(&transaction, &digest(b"over the total cap")).is_err());
     transaction.commit().unwrap();
     assert_eq!(journal.focused_receipt_episode_ids().await.unwrap().len(), MAX_DIAGNOSTIC_EPISODES);
     journal.prune_focused_receipts(&[first.clone()].into()).await.unwrap();
     assert_eq!(journal.focused_receipt_episode_ids().await.unwrap(), [first].into());
-    assert_eq!(receipts(&connection).unwrap().len(), MAX_FOCUSED_STAGES_PER_EPISODE);
+    assert_eq!(receipts::<NativeSchedule>(&connection).unwrap().len(), MAX_FOCUSED_STAGES_PER_EPISODE);
 }
 
 #[tokio::test]
@@ -265,7 +269,7 @@ async fn cancelled_stage_replacement_reuses_its_slot_without_erasing_the_other_c
     for other in &others {
         insert_receipt(&fixture.connection(), other);
     }
-    assert_eq!(receipts(&fixture.connection()).unwrap().len(), MAX_FOCUSED_STAGES_PER_EPISODE);
+    assert_eq!(receipts::<NativeSchedule>(&fixture.connection()).unwrap().len(), MAX_FOCUSED_STAGES_PER_EPISODE);
     let mut replacement = intent.clone();
     replacement.recipe_version += 1;
     replacement.qualification.measured_mut().unwrap().recipe_version = replacement.recipe_version;
@@ -290,7 +294,7 @@ async fn an_episode_stage_capacity_refusal_cannot_partially_enroll_or_advance_ad
         insert_receipt(&connection, &synthetic_receipt(&intent.episode_id, stage));
     }
     let before = journal.scheduler().await.unwrap().unwrap();
-    let receipts_before = receipts(&connection).unwrap();
+    let receipts_before = receipts::<NativeSchedule>(&connection).unwrap();
     let update = enrollment(&mut scheduler, fixture.focused_job(&intent), 0);
     let error = journal.enqueue_focused(intent, update).await.unwrap_err();
     assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Capacity)));
@@ -299,7 +303,7 @@ async fn an_episode_stage_capacity_refusal_cannot_partially_enroll_or_advance_ad
     assert!(after.focused.is_empty() && after.focused_families.is_empty());
     assert_eq!(serde_json::to_value(after.resources).unwrap(), serde_json::to_value(before.resources).unwrap());
     assert!(journal.focused_intents().await.unwrap().is_empty());
-    assert_eq!(receipts(&connection).unwrap(), receipts_before);
+    assert_eq!(receipts::<NativeSchedule>(&connection).unwrap(), receipts_before);
 }
 
 #[tokio::test]
@@ -320,7 +324,7 @@ async fn an_old_journal_version_is_rejected_without_rewriting_its_receipts_or_sc
         connection.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(),
         JOURNAL_VERSION - 1
     );
-    assert_eq!(receipts(&connection).unwrap(), vec![receipt]);
+    assert_eq!(receipts::<NativeSchedule>(&connection).unwrap(), vec![receipt]);
 }
 
 #[tokio::test]
@@ -392,7 +396,7 @@ async fn a_closed_source_question_keeps_its_stage_and_all_sibling_receipts_acros
     for sibling in 1..MAX_FOCUSED_STAGES_PER_EPISODE {
         insert_receipt(&fixture.connection(), &synthetic_receipt(&episode.id, sibling));
     }
-    let before = receipts(&fixture.connection()).unwrap();
+    let before = receipts::<NativeSchedule>(&fixture.connection()).unwrap();
     assert_eq!(before.len(), MAX_FOCUSED_STAGES_PER_EPISODE);
     drop(journal);
     let (journal, mut scheduler) = fixture.reopen(0).await;
@@ -403,6 +407,6 @@ async fn a_closed_source_question_keeps_its_stage_and_all_sibling_receipts_acros
     assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Conflict)));
     assert_eq!(journal.scheduler().await.unwrap().unwrap().clock.revision, before_state.clock.revision);
     assert!(journal.focused_intents().await.unwrap().is_empty());
-    assert_eq!(receipts(&fixture.connection()).unwrap(), before);
+    assert_eq!(receipts::<NativeSchedule>(&fixture.connection()).unwrap(), before);
     assert_eq!(journal.focused_receipt(&stage).await.unwrap(), Some(completed));
 }

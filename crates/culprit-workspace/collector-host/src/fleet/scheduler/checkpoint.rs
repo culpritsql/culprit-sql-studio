@@ -1,252 +1,57 @@
 //! Durable admission stores remaining monotonic delays, anchored to a bounded wall clock for restart only.
 use super::*;
-use chrono::{DateTime, Datelike, Utc};
+use chrono::{DateTime, Utc};
 use culprit_model::locate_error;
-use serde::{Deserialize, Serialize};
-
-pub(in crate::fleet) const MAX_SCHEDULED_JOBS: usize = MAX_FLEET_TARGETS * MAX_TARGET_SCHEDULES * 2;
-pub(in crate::fleet) const MAX_SCHEDULE_FAMILIES: usize = MAX_FLEET_TARGETS * MAX_TARGET_SCHEDULES;
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(in crate::fleet) struct ScheduleClock {
-    pub revision: u64,
-    pub sequence: u64,
-    pub wall: DateTime<Utc>,
-    /// An uncompleted backend call has no established native end, regardless of elapsed wall time.
-    pub pending_job: Option<WorkKey>,
+fn job_state(job: &ScheduledJob, now: Duration, wall: DateTime<Utc>) -> Result<JobState> {
+    Ok(JobState {
+        delay: Delay::new(job.due, now, wall)?,
+        protected_deadline: Delay::new(job.protected_deadline, now, wall)?,
+        attempts: job.attempts,
+        failures: job.failures,
+        turn: job.turn,
+    })
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(in crate::fleet) struct Delay {
-    observed_at: DateTime<Utc>,
-    remaining_ms: u64,
+fn resource_state(resource: &ResourceAdmission, now: Duration, wall: DateTime<Utc>) -> Result<ResourceState> {
+    Ok(ResourceState {
+        delay: Delay::new(resource.due, now, wall)?,
+        pressure_failures: resource.pressure_failures,
+        attempts: resource.attempts,
+        max_reservation_ms: resource
+            .max_reservation
+            .as_millis()
+            .try_into()
+            .map_err(|_| locate_error!(state_failed()))?,
+    })
 }
-impl Delay {
-    fn new(due: Duration, now: Duration, wall: DateTime<Utc>) -> Result<Self> {
-        let remaining = due.saturating_sub(now);
-        // Truncating a sub-millisecond delay would make the persisted admission earlier than the live one.
-        let millis = remaining.as_millis() + u128::from(!remaining.subsec_nanos().is_multiple_of(1_000_000));
-        Ok(Self { observed_at: wall, remaining_ms: millis.try_into().map_err(|_| locate_error!(state_failed()))? })
+pub(super) fn focus_state(focus: &FocusedAdmission, now: Duration, wall: DateTime<Utc>) -> Result<FocusState> {
+    let state = FocusState {
+        job: focus.job.clone(),
+        delay: Delay::new(focus.due, now, wall)?,
+        attempts: focus.attempts,
+        failures: focus.failures,
+        turn: focus.turn,
+        status: focus.status.clone(),
+        last_attempt: focus.last_attempt.clone(),
+        source_work: focus.source_work,
+    };
+    if !state.is_valid() {
+        return Err(locate_error!(state_failed()));
     }
-    pub(super) fn restore(
-        &self,
-        clock: &ScheduleClock,
-        now: Duration,
-        wall: DateTime<Utc>,
-        maximum: Duration,
-        pending: bool,
-    ) -> Result<Duration> {
-        if !valid_wall(self.observed_at)
-            || self.observed_at > clock.wall
-            || Duration::from_millis(self.remaining_ms) > maximum
-        {
-            return Err(locate_error!(state_failed()));
-        }
-        // A rollback cannot earn elapsed cooldown, even for a row written before the most recent admission.
-        let elapsed = if !pending && wall >= clock.wall {
-            (wall - self.observed_at).to_std().map_err(|_| locate_error!(state_failed()))?
-        } else {
-            Duration::ZERO
-        };
-        now.checked_add(Duration::from_millis(self.remaining_ms).saturating_sub(elapsed))
-            .ok_or_else(|| locate_error!(state_failed()))
-    }
+    Ok(state)
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(in crate::fleet) struct JobState {
-    pub(super) delay: Delay,
-    pub(super) protected_deadline: Delay,
-    pub(super) attempts: u32,
-    pub(super) failures: u32,
-    pub(super) turn: u64,
-}
-impl JobState {
-    fn new(job: &ScheduledJob, now: Duration, wall: DateTime<Utc>) -> Result<Self> {
-        Ok(Self {
-            delay: Delay::new(job.due, now, wall)?,
-            protected_deadline: Delay::new(job.protected_deadline, now, wall)?,
-            attempts: job.attempts,
-            failures: job.failures,
-            turn: job.turn,
-        })
+fn focus_family_state(family: &FocusFamilyAdmission, now: Duration, wall: DateTime<Utc>) -> Result<FocusFamilyState> {
+    let state = FocusFamilyState {
+        target: family.target.clone(),
+        recipe_id: family.recipe_id.clone(),
+        cooldown_seconds: family.cooldown_seconds,
+        delay: Delay::new(family.due, now, wall)?,
+    };
+    if !state.is_valid() {
+        return Err(locate_error!(state_failed()));
     }
-    pub(super) fn restore_deadlines(
-        &self,
-        job: &mut ScheduledJob,
-        clock: &ScheduleClock,
-        now: Duration,
-        wall: DateTime<Utc>,
-        pending: bool,
-    ) -> Result<()> {
-        let grace = catalog::grace(&job.job.schedule);
-        let due_remaining = Duration::from_millis(self.delay.remaining_ms);
-        let protected_remaining = Duration::from_millis(self.protected_deadline.remaining_ms);
-        if self.protected_deadline.observed_at != self.delay.observed_at
-            || protected_remaining < due_remaining
-            || protected_remaining - due_remaining > grace
-        {
-            return Err(locate_error!(state_failed()));
-        }
-        let maximum = maximum_job_delay(&job.job);
-        job.due = self.delay.restore(clock, now, wall, maximum, pending)?;
-        let protected = self.protected_deadline.restore(clock, now, wall, maximum + grace, pending)?;
-        // Uncertain wall-clock ordering cannot replenish a catalog's right to yield. Native/resource
-        // reservations keep their existing conservative rollback behavior independently.
-        job.protected_deadline = if wall < clock.wall { job.due } else { protected };
-        Ok(())
-    }
-}
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(in crate::fleet) struct ResourceState {
-    pub(super) delay: Delay,
-    pub(super) pressure_failures: u32,
-    pub(super) attempts: u64,
-    pub(super) max_reservation_ms: u64,
-}
-impl ResourceState {
-    fn new(resource: &ResourceAdmission, now: Duration, wall: DateTime<Utc>) -> Result<Self> {
-        Ok(Self {
-            delay: Delay::new(resource.due, now, wall)?,
-            pressure_failures: resource.pressure_failures,
-            attempts: resource.attempts,
-            max_reservation_ms: resource
-                .max_reservation
-                .as_millis()
-                .try_into()
-                .map_err(|_| locate_error!(state_failed()))?,
-        })
-    }
+    Ok(state)
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(in crate::fleet) struct FocusState {
-    pub job: FocusedJob,
-    pub delay: Delay,
-    pub attempts: u32,
-    pub failures: u32,
-    pub turn: u64,
-    pub status: FocusStatus,
-    pub last_attempt: Option<CaptureIdentity>,
-    pub source_work: SourceWorkState,
-}
-impl FocusState {
-    pub fn is_valid(&self) -> bool {
-        self.job.is_valid()
-            && self.failures <= self.attempts
-            && valid_wall(self.delay.observed_at)
-            && self.last_attempt.as_ref().is_none_or(valid_attempt)
-            && (self.attempts > 0
-                || (self.status == FocusStatus::Pending
-                    && self.last_attempt.is_none()
-                    && self.source_work == SourceWorkState::NotStarted))
-            && match &self.status {
-                FocusStatus::Pending => self.source_work != SourceWorkState::Active,
-                FocusStatus::Admitted => {
-                    self.attempts > 0 && self.failures > 0 && self.source_work == SourceWorkState::Active
-                }
-                FocusStatus::Completed { result } => {
-                    result.is_valid()
-                        && self.attempts > 0
-                        && self.failures == 0
-                        && self.last_attempt.as_ref() == Some(&result.capture)
-                        && self.source_work == SourceWorkState::Quiescent
-                }
-            }
-    }
-    pub(super) fn new(focus: &FocusedAdmission, now: Duration, wall: DateTime<Utc>) -> Result<Self> {
-        let state = Self {
-            job: focus.job.clone(),
-            delay: Delay::new(focus.due, now, wall)?,
-            attempts: focus.attempts,
-            failures: focus.failures,
-            turn: focus.turn,
-            status: focus.status.clone(),
-            last_attempt: focus.last_attempt.clone(),
-            source_work: focus.source_work,
-        };
-        if !state.is_valid() {
-            return Err(locate_error!(state_failed()));
-        }
-        Ok(state)
-    }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(in crate::fleet) struct FocusFamilyState {
-    pub target: String,
-    pub recipe_id: String,
-    pub cooldown_seconds: u32,
-    pub delay: Delay,
-}
-impl FocusFamilyState {
-    pub fn key(&self) -> Result<String> {
-        if !self.is_valid() {
-            return Err(locate_error!(state_failed()));
-        }
-        focus_family_key(&self.target, &self.recipe_id)
-    }
-    pub fn is_valid(&self) -> bool {
-        identifier(&self.target)
-            && identifier(&self.recipe_id)
-            && valid_cooldown(self.cooldown_seconds)
-            && valid_wall(self.delay.observed_at)
-    }
-    pub(super) fn new(family: &FocusFamilyAdmission, now: Duration, wall: DateTime<Utc>) -> Result<Self> {
-        let state = Self {
-            target: family.target.clone(),
-            recipe_id: family.recipe_id.clone(),
-            cooldown_seconds: family.cooldown_seconds,
-            delay: Delay::new(family.due, now, wall)?,
-        };
-        if !state.is_valid() {
-            return Err(locate_error!(state_failed()));
-        }
-        Ok(state)
-    }
-}
-
-pub(in crate::fleet) enum FocusMutation {
-    Insert { key: String, state: FocusState },
-    Update { key: String, state: FocusState },
-    Remove { key: String },
-}
-pub(in crate::fleet) enum FocusFamilyMutation {
-    Upsert { key: String, state: FocusFamilyState },
-    Remove { key: String },
-}
-
-#[derive(Clone)]
-pub(in crate::fleet) struct ScheduleState {
-    pub clock: ScheduleClock,
-    pub jobs: BTreeMap<String, JobState>,
-    pub resources: BTreeMap<String, ResourceState>,
-    pub families: BTreeMap<String, Delay>,
-    pub focused: BTreeMap<String, FocusState>,
-    pub focused_families: BTreeMap<String, FocusFamilyState>,
-}
-pub(in crate::fleet) struct ScheduleUpdate {
-    pub clock: ScheduleClock,
-    pub job: Option<(String, JobState)>,
-    pub resource: (String, ResourceState),
-    pub family: Option<(String, Delay)>,
-    pub focused: Option<FocusMutation>,
-    pub focused_family: Option<FocusFamilyMutation>,
-}
-
-pub(super) fn valid_attempt(capture: &CaptureIdentity) -> bool {
-    identifier(&capture.observation_id)
-        && capture.revision.as_ref().is_some_and(|revision| {
-            identifier(&revision.outbox_id)
-                && [&revision.owner_epoch, &revision.sequence]
-                    .into_iter()
-                    .all(|value| value.parse::<u64>().is_ok_and(|parsed| parsed > 0 && parsed.to_string() == *value))
-        })
-}
 impl Scheduler {
     pub fn initial_state(&mut self, now: Duration, wall: DateTime<Utc>) -> Result<ScheduleState> {
         if self.clock.is_some()
@@ -261,12 +66,12 @@ impl Scheduler {
             jobs: self
                 .jobs
                 .iter()
-                .map(|pending| Ok((pending.job.key.clone(), JobState::new(pending, now, clock.wall)?)))
+                .map(|pending| Ok((pending.job.key.clone(), job_state(pending, now, clock.wall)?)))
                 .collect::<Result<_>>()?,
             resources: self
                 .resources
                 .iter()
-                .map(|(key, resource)| Ok((key.clone(), ResourceState::new(resource, now, clock.wall)?)))
+                .map(|(key, resource)| Ok((key.clone(), resource_state(resource, now, clock.wall)?)))
                 .collect::<Result<_>>()?,
             families: self
                 .families
@@ -340,8 +145,8 @@ impl Scheduler {
         wall: DateTime<Utc>,
     ) -> Result<ScheduleUpdate> {
         let mut update = self.metadata_update(&pending.job.resource, now, wall)?;
-        update.job = Some((pending.job.key.clone(), JobState::new(pending, now, update.clock.wall)?));
-        update.resource.1 = ResourceState::new(resource, now, update.clock.wall)?;
+        update.job = Some((pending.job.key.clone(), job_state(pending, now, update.clock.wall)?));
+        update.resource.1 = resource_state(resource, now, update.clock.wall)?;
         let due = family_due
             .or_else(|| self.families.get(&pending.job.family).copied())
             .ok_or_else(|| locate_error!(state_failed()))?;
@@ -357,14 +162,14 @@ impl Scheduler {
         wall: DateTime<Utc>,
     ) -> Result<ScheduleUpdate> {
         let mut update = self.metadata_update(&pending.job.resource, now, wall)?;
-        update.resource.1 = ResourceState::new(resource, now, update.clock.wall)?;
+        update.resource.1 = resource_state(resource, now, update.clock.wall)?;
         update.focused = Some(FocusMutation::Update {
             key: pending.job.key.clone(),
-            state: FocusState::new(pending, now, update.clock.wall)?,
+            state: focus_state(pending, now, update.clock.wall)?,
         });
         update.focused_family = Some(FocusFamilyMutation::Upsert {
             key: pending.job.family.clone(),
-            state: FocusFamilyState::new(family, now, update.clock.wall)?,
+            state: focus_family_state(family, now, update.clock.wall)?,
         });
         Ok(update)
     }
@@ -376,7 +181,7 @@ impl Scheduler {
             job: None,
             resource: (
                 resource.into(),
-                ResourceState::new(
+                resource_state(
                     self.resources.get(resource).ok_or_else(|| locate_error!(state_failed()))?,
                     now,
                     clock.wall,
@@ -412,9 +217,6 @@ impl Scheduler {
         self.clock = Some(clock);
         Ok(())
     }
-}
-pub(super) fn valid_wall(wall: DateTime<Utc>) -> bool {
-    (1970..=9999).contains(&wall.year())
 }
 pub(super) fn native_reservation(budget: &CollectionBudget) -> Duration {
     ADMISSION_START_WINDOW

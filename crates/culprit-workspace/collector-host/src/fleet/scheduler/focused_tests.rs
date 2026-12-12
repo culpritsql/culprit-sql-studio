@@ -528,17 +528,17 @@ fn enrollment_is_durable_route_bound_and_deduplicates_an_episode_across_baseline
 fn compact_focus_binds_the_exact_validated_intent_without_copying_parent_or_cost_payloads() {
     let fixture = culprit_core::evidence::test_support::investigation_fixture();
     let inventory = single_target(180);
-    let job = FocusedJob::new(&fixture.intent, &inventory.targets[0], 60).unwrap();
-    assert!(job.matches_intent(&fixture.intent));
+    let job = crate::fleet::scheduler::focused_job(&fixture.intent, &inventory.targets[0], 60).unwrap();
+    assert!(matches_intent(&job, &fixture.intent));
     assert_eq!(job.key, fixture.intent.key().unwrap());
     assert_eq!(job.budget, fixture.intent.budget);
     assert!(serde_json::to_vec(&job).unwrap().len() < 4_096);
     let mut wrong = job.clone();
     wrong.budget.total_timeout_ms += 1;
-    assert!(!wrong.matches_intent(&fixture.intent));
+    assert!(!matches_intent(&wrong, &fixture.intent));
     let mut wrong = job;
     wrong.episode_stage_key = digest(b"another-stage");
-    assert!(!wrong.matches_intent(&fixture.intent));
+    assert!(!matches_intent(&wrong, &fixture.intent));
 }
 
 #[test]

@@ -155,7 +155,7 @@ impl Investigations {
             // A slow/missing artifact cannot monopolize every later metadata pass.
             self.maintenance.after = Some(key.clone());
             let state = owners.scheduler.focused_state(&key).ok_or_else(|| locate_error!(state_failed()))?;
-            if !state.job.matches_intent(&intent) {
+            if !crate::fleet::scheduler::matches_intent(&state.job, &intent) {
                 return Err(locate_error!(state_failed()));
             }
             if let FocusStatus::Completed { result } = &state.status {
