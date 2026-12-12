@@ -118,7 +118,7 @@ mod tests {
         assert!(fix.summary.starts_with("Make the read skip the lookup"));
         assert!(fix.summary.contains("Or let reads stop taking shared locks"));
         assert!(
-            fix.sql
+            crate::test_support::granted_fix(&snapshot, fix)
                 .as_deref()
                 .is_some_and(|s| s.contains("ALTER DATABASE [culprit_demo] SET READ_COMMITTED_SNAPSHOT ON"))
         );

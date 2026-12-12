@@ -157,7 +157,7 @@ fn orphaned_invalid_postgres_index_is_reported_and_redundant_invalid_index_is_du
         .find(|f| f.id == "unused-index:invalid:public.orders.orders_abandoned_ccnew")
         .expect("orphaned invalid index");
     assert!(f.summary.contains("indisvalid = false"), "{}", f.summary);
-    assert!(f.fix.as_ref().unwrap().sql.as_deref().unwrap().contains("DROP INDEX CONCURRENTLY"));
+    assert!(crate::test_support::granted_fix(&s, f.fix.as_ref().unwrap()).unwrap().contains("DROP INDEX CONCURRENTLY"));
 
     // When a valid index already covers the same keys, duplicate-index flags the leftover invalid index immediately.
     let valid_col =

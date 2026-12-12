@@ -139,14 +139,18 @@ fn exact_group_scope_preserves_measured_scan_and_targets_its_group_in_both_direc
     let scan = findings.iter().find(|finding| finding.id == "tuning-advice:forced-scan:9").unwrap();
     assert!(scan.impact.db_time_share.is_some());
     assert_eq!(scan.queries[0].id, "9");
-    assert!(scan.fix.as_ref().unwrap().sql.as_ref().unwrap().contains("@replica_group_id = 7"));
+    assert!(
+        crate::test_support::granted_fix(&snapshot, scan.fix.as_ref().unwrap())
+            .unwrap()
+            .contains("@replica_group_id = 7")
+    );
     assert!(
         scan.verify
             .iter()
             .any(|line| line.contains("sp_query_store_force_plan") && line.contains("@replica_group_id = 7"))
     );
     let recommendation = findings.iter().find(|finding| finding.id == "tuning-advice:force:9").unwrap();
-    let sql = recommendation.fix.as_ref().unwrap().sql.as_ref().unwrap();
+    let sql = crate::test_support::granted_fix(&snapshot, recommendation.fix.as_ref().unwrap()).unwrap();
     assert!(sql.contains("@replica_group_id = 7"));
     assert!(!sql.contains("native-unscoped-command"), "a source script cannot silently default to primary");
 }
@@ -200,7 +204,11 @@ fn explicit_hint_group_is_not_erased_by_unknown_plan_forcing_scope() {
     let findings = findings(&snapshot);
     assert_eq!(findings.len(), 1);
     assert_eq!(findings[0].id, "tuning-advice:hint-failing:9:replica:8");
-    assert!(findings[0].fix.as_ref().unwrap().sql.as_ref().unwrap().contains("@replica_group_id = 8"));
+    assert!(
+        crate::test_support::granted_fix(&snapshot, findings[0].fix.as_ref().unwrap())
+            .unwrap()
+            .contains("@replica_group_id = 8")
+    );
     assert!(findings[0].queries.is_empty());
 }
 
@@ -281,7 +289,11 @@ fn observed_window_group_keeps_positive_runtime_but_cannot_supply_plan_managemen
     select(&mut snapshot, "7");
     snapshot.tuning.as_mut().unwrap().plan_scope = QueryStoreScope::ReplicaGroup { id: "7".into() };
     let scan = findings(&snapshot).into_iter().find(|finding| finding.id == "tuning-advice:forced-scan:9").unwrap();
-    assert!(scan.fix.as_ref().unwrap().sql.as_deref().unwrap().contains("@replica_group_id = 7"));
+    assert!(
+        crate::test_support::granted_fix(&snapshot, scan.fix.as_ref().unwrap())
+            .unwrap()
+            .contains("@replica_group_id = 7")
+    );
     let workload = snapshot.workload.as_mut().unwrap();
     workload.population_catalog.as_mut().unwrap().membership = crate::RuntimePopulationMembership::ObservedWindow {
         from: culprit_model::UtcInstant::parse(&workload.window_start.clone().unwrap()).unwrap(),

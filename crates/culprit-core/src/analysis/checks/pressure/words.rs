@@ -12,7 +12,7 @@ use crate::{OpenTransaction, ResourceSample, Setting, Signal, WaitStat};
 use culprit_model::SignalScope;
 
 /// Every word a finding shows, a part a line, with what it concludes beside: what these tests pin.
-pub(crate) fn words(f: &Finding) -> String {
+pub(crate) fn words(snapshot: &Snapshot, f: &Finding) -> String {
     let mut out = vec![
         format!(
             "{} · {:?} · {:?} · {:?} · score {:.2}",
@@ -30,7 +30,7 @@ pub(crate) fn words(f: &Finding) -> String {
     }
     if let Some(fix) = &f.fix {
         out.push(format!("fix: {}", fix.summary));
-        if let Some(sql) = &fix.sql {
+        if let Some(sql) = crate::test_support::granted_fix(snapshot, fix) {
             out.push(format!("sql: {sql}"));
         }
         if let Some(cost) = &fix.cost {
@@ -42,9 +42,13 @@ pub(crate) fn words(f: &Finding) -> String {
     out.join("\n")
 }
 
-fn said_kit(findings: Vec<Finding>) -> String {
+fn said_kit(check: impl FnOnce(&Snapshot) -> Vec<Finding>, snapshot: &Snapshot) -> String {
+    said(snapshot, check(snapshot))
+}
+
+fn said(snapshot: &Snapshot, findings: Vec<Finding>) -> String {
     assert!(!findings.is_empty(), "expected a pressure finding");
-    findings.iter().map(words).collect::<Vec<_>>().join("\n--\n")
+    findings.iter().map(|finding| words(snapshot, finding)).collect::<Vec<_>>().join("\n--\n")
 }
 
 /// Each `(scenario, what it says)` against what it said before its words moved to the catalog.
@@ -132,9 +136,9 @@ fn checkpoint_pressure_words() {
         with_signals(crate::engine_ids::POSTGRES, vec![sig("checkpoints-requested", 45.0), sig("checkpoints", 200.0)]);
     pin(
         vec![
-            ("1gb", said_kit(checkpoint_pressure(&gb))),
-            ("5000mb", said_kit(checkpoint_pressure(&mb))),
-            ("unknown", said_kit(checkpoint_pressure(&none))),
+            ("1gb", said_kit(checkpoint_pressure, &gb)),
+            ("5000mb", said_kit(checkpoint_pressure, &mb)),
+            ("unknown", said_kit(checkpoint_pressure, &none)),
         ],
         CHECKPOINT_PRESSURE,
     );
@@ -161,9 +165,9 @@ fn compile_pressure_words() {
     };
     pin(
         vec![
-            ("days", said_kit(compile_pressure(&compiles(true)))),
-            ("hours", said_kit(compile_pressure(&uptime(compiles(false), 30.0)))),
-            ("minutes", said_kit(compile_pressure(&uptime(compiles(false), 1.2)))),
+            ("days", said_kit(compile_pressure, &compiles(true))),
+            ("hours", said_kit(compile_pressure, &uptime(compiles(false), 30.0))),
+            ("minutes", said_kit(compile_pressure, &uptime(compiles(false), 1.2))),
         ],
         COMPILE_PRESSURE,
     );
@@ -193,7 +197,7 @@ fn tier_limit_words() {
     let at = |dim: usize| {
         let mut s = snapshot_with(crate::engine_ids::MSSQL);
         s.resources = samples(|i| if i % 5 < 2 { 99.0 } else { 40.0 }, dim);
-        said_kit(tier_limit(&s))
+        said_kit(tier_limit, &s)
     };
     pin(vec![("cpu", at(0)), ("data-io", at(1)), ("log-write", at(2)), ("workers", at(3))], TIER_LIMIT);
 }
@@ -215,7 +219,7 @@ fn memory_grant_words() {
     let words = |snapshot: &Snapshot| {
         let finding = memory_grant(snapshot).remove(0);
         // Exact native identity and read isolation are asserted in scope_tests; these pins isolate user wording.
-        words(&finding).replacen(&*finding.id, "memory-grant:<native-entry>", 1)
+        words(snapshot, &finding).replacen(&*finding.id, "memory-grant:<native-entry>", 1)
     };
     pin(
         vec![("named", words(&named)), ("last-balanced", words(&last_balanced)), ("unknown-owner", words(&unknown))],
@@ -239,7 +243,7 @@ fn network_wait_words() {
             tasks: None,
         }];
         q.rows = rows.map(|r| q.executions * r);
-        said_kit(network_wait(&s))
+        said_kit(network_wait, &s)
     };
     pin(
         vec![
@@ -277,7 +281,7 @@ fn row_lock_waits_words() {
         ),
         1.2,
     );
-    pin(vec![("here", said_kit(row_lock_waits(&here))), ("server", said_kit(row_lock_waits(&server)))], ROW_LOCK_WAITS);
+    pin(vec![("here", said_kit(row_lock_waits, &here)), ("server", said_kit(row_lock_waits, &server))], ROW_LOCK_WAITS);
 }
 
 /// The demo's waits with `ms` of memory waits in place of its own.
@@ -318,12 +322,12 @@ fn memory_queue_words() {
     database.pressure.as_mut().unwrap().signals.clear();
     pin(
         vec![
-            ("one-pending", said_kit(memory_queue(&pending(1.0)))),
-            ("pending", said_kit(memory_queue(&pending(6.0)))),
-            ("grant-history", said_kit(memory_queue(&grants))),
-            ("windowed", said_kit(memory_queue(&windowed))),
-            ("shared", said_kit(memory_queue(&shared))),
-            ("database", said_kit(memory_queue(&database))),
+            ("one-pending", said_kit(memory_queue, &pending(1.0))),
+            ("pending", said_kit(memory_queue, &pending(6.0))),
+            ("grant-history", said_kit(memory_queue, &grants)),
+            ("windowed", said_kit(memory_queue, &windowed)),
+            ("shared", said_kit(memory_queue, &shared)),
+            ("database", said_kit(memory_queue, &database)),
         ],
         MEMORY_QUEUE,
     );
@@ -340,20 +344,20 @@ fn worker_pressure_words() {
     };
     pin(
         vec![
-            ("waiting", said_kit(worker_pressure(&threadpool(vec![sig("threadpool-waiting", 2.0)])))),
-            ("one-waiting", said_kit(worker_pressure(&threadpool(vec![sig("threadpool-waiting", 1.0)])))),
-            ("history", said_kit(worker_pressure(&azure(threadpool(vec![history()]))))),
+            ("waiting", said_kit(worker_pressure, &threadpool(vec![sig("threadpool-waiting", 2.0)]))),
+            ("one-waiting", said_kit(worker_pressure, &threadpool(vec![sig("threadpool-waiting", 1.0)]))),
+            ("history", said_kit(worker_pressure, &azure(threadpool(vec![history()])))),
             (
                 "history-and-queue",
-                said_kit(worker_pressure(&azure(threadpool(vec![history(), sig("threadpool-waiting", 6.0)])))),
+                said_kit(worker_pressure, &azure(threadpool(vec![history(), sig("threadpool-waiting", 6.0)]))),
             ),
             (
                 "postgres",
-                said_kit(worker_pressure(&with_signals(crate::engine_ids::POSTGRES, vec![sig("connections", 92.0)]))),
+                said_kit(worker_pressure, &with_signals(crate::engine_ids::POSTGRES, vec![sig("connections", 92.0)])),
             ),
-            ("mysql-now", said_kit(worker_pressure(&peak(90.0, 100.0, None)))),
-            ("lowered", said_kit(worker_pressure(&peak(20.0, 104.0, Some(9.0 * 86_400.0))))),
-            ("peak", said_kit(worker_pressure(&peak(20.0, 100.0, None)))),
+            ("mysql-now", said_kit(worker_pressure, &peak(90.0, 100.0, None))),
+            ("lowered", said_kit(worker_pressure, &peak(20.0, 104.0, Some(9.0 * 86_400.0)))),
+            ("peak", said_kit(worker_pressure, &peak(20.0, 100.0, None))),
         ],
         WORKER_PRESSURE,
     );
@@ -382,7 +386,8 @@ fn session(id: &str, seconds: f64) -> OpenTransaction {
 
 #[test]
 fn held_cleanup_words() {
-    let cleanup = |snapshot: &Snapshot| said_kit(crate::analysis::checks::test_kit_run(&HeldCleanupCheck, snapshot));
+    let cleanup =
+        |snapshot: &Snapshot| said(snapshot, crate::analysis::checks::test_kit_run(&HeldCleanupCheck, snapshot));
     let gb = 1024.0 * 1024.0 * 1024.0;
     let slot = |catalog_only: bool, activity: TransactionActivity| OpenTransaction {
         session: "standby_1".into(),
@@ -430,7 +435,7 @@ fn held_cleanup_words() {
             .into_iter()
             .map(|case| culprit_check_kit::word_decision(&diagnosis, &scan, case).unwrap().into())
             .collect();
-        said_kit(findings)
+        said(&sqlite, findings)
     };
     pin(
         vec![

@@ -89,7 +89,7 @@ fn mysql_errors_carry_the_code_not_the_message() {
     assert_eq!(f[0].severity, Severity::High);
     let fix = f[0].fix.as_ref().unwrap();
     assert!(fix.summary.contains("innodb_lock_wait_timeout"));
-    assert!(fix.sql.as_ref().unwrap().contains("DIGEST = 'abc123'"));
+    assert!(crate::test_support::granted_fix(&s, fix).unwrap().contains("DIGEST = 'abc123'"));
 }
 
 #[test]
@@ -155,7 +155,7 @@ fn jit_longer_than_the_query() {
     assert_eq!(f[0].title, "JIT compilation takes longer than running a read from orders");
     assert!(s.setting("jit_above_cost").is_none());
     assert!(f[0].summary.contains("Culprit did not read jit_above_cost."));
-    let sql = f[0].fix.as_ref().unwrap().sql.as_ref().unwrap();
+    let sql = crate::test_support::granted_fix(&s, f[0].fix.as_ref().unwrap()).unwrap();
     assert!(sql.contains("ALTER ROLE <app_role> SET jit = off;"), "{sql}");
     assert!(!sql.contains("ALTER SYSTEM"), "an unknown threshold must not be guessed: {sql}");
 }
@@ -196,7 +196,7 @@ fn log_volume_per_row_and_share() {
     let f = crate::analysis::checks::test_kit_run(&LogVolumeCheck, &s);
     assert!(f[0].summary.contains("Up to 78% of it is full-page images"), "{}", f[0].summary);
     assert_eq!(
-        f[0].fix.as_ref().unwrap().sql.as_deref(),
+        crate::test_support::granted_fix(&s, f[0].fix.as_ref().unwrap()).as_deref(),
         Some("ALTER SYSTEM SET wal_compression = 'on';\nSELECT pg_reload_conf();")
     );
     // Already compressed: the checkpoint interval is the lever, not the setting it already has.
@@ -450,7 +450,11 @@ fn churn_thresholds_differ_per_engine() {
     assert!(crate::analysis::checks::test_kit_run(&ConnectionChurnCheck, &mssql).is_empty());
     let mysql = with_pressure(crate::engine_ids::MYSQL, |p| p.signals = vec![signal(40.0)]);
     assert_eq!(
-        crate::analysis::checks::test_kit_run(&ConnectionChurnCheck, &mysql)[0].fix.as_ref().unwrap().sql.as_deref(),
+        crate::test_support::granted_fix(
+            &mysql,
+            crate::analysis::checks::test_kit_run(&ConnectionChurnCheck, &mysql)[0].fix.as_ref().unwrap()
+        )
+        .as_deref(),
         Some("SET PERSIST thread_cache_size = 64;")
     );
 }
@@ -587,7 +591,11 @@ fn lock_escalations_add_up_per_table_and_name_the_write_that_changes_the_most_ro
         (ESCALATIONS_METRIC, "Recorded lock escalations")
     );
     assert_eq!(f[0].metrics[0].value, 5.0);
-    assert!(f[0].fix.as_ref().unwrap().sql.as_ref().unwrap().contains("DELETE TOP (1000) FROM [dbo].[orders]"));
+    assert!(
+        crate::test_support::granted_fix(&s, f[0].fix.as_ref().unwrap())
+            .unwrap()
+            .contains("DELETE TOP (1000) FROM [dbo].[orders]")
+    );
 }
 
 // On a server, every index of a table a few dozen rows long can show an escalation attempt an hour that no
@@ -823,7 +831,11 @@ fn a_probe_restart_cannot_reinterpret_shrinking_native_escalation_totals_as_new(
 #[test]
 fn the_fix_starts_an_event_session_that_keeps_the_statement() {
     let s = escalations_on("orders", escalating(2.0, 0.0, 0.0), IndexContention::default());
-    let sql = crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s)[0].fix.clone().unwrap().sql.unwrap();
+    let sql = crate::test_support::granted_fix(
+        &s,
+        crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s)[0].fix.as_ref().unwrap(),
+    )
+    .unwrap();
     assert!(sql.contains("CREATE EVENT SESSION [culprit_lock_escalation] ON SERVER"), "{sql}");
     assert!(sql.contains("WHERE sqlserver.database_name = N'culprit_demo')"), "{sql}");
     assert!(sql.contains("FROM sys.dm_xe_session_targets t"), "{sql}");
@@ -851,8 +863,11 @@ fn the_fix_starts_an_event_session_that_keeps_the_statement() {
         "{sql}"
     );
     let other = escalations_on("customers", escalating(2.0, 0.0, 0.0), IndexContention::default());
-    let again =
-        crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &other)[0].fix.clone().unwrap().sql.unwrap();
+    let again = crate::test_support::granted_fix(
+        &other,
+        crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &other)[0].fix.as_ref().unwrap(),
+    )
+    .unwrap();
     let start = |sql: &str| sql[..sql.find("-- Then read").unwrap()].to_string();
     assert_eq!(start(&sql), start(&again), "one session, defined one way for every table");
     let mut azure = escalations_on("orders", escalating(2.0, 0.0, 0.0), IndexContention::default());
@@ -862,7 +877,11 @@ fn the_fix_starts_an_event_session_that_keeps_the_statement() {
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(Some(crate::Platform::AzureSqlDatabase), owner).unwrap()
     };
-    let sql = crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &azure)[0].fix.clone().unwrap().sql.unwrap();
+    let sql = crate::test_support::granted_fix(
+        &azure,
+        crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &azure)[0].fix.as_ref().unwrap(),
+    )
+    .unwrap();
     assert!(sql.contains("CREATE EVENT SESSION [culprit_lock_escalation] ON DATABASE"), "{sql}");
     assert!(sql.contains("FROM sys.dm_xe_database_session_targets t"), "{sql}");
     assert!(!sql.contains("STARTUP_STATE") && !sql.contains("database_name ="), "{sql}");
@@ -873,8 +892,11 @@ fn lock_escalations_fix_omits_event_session_for_control_char_or_batch_splitting_
     let mut quoted = escalations_on("orders", escalating(2.0, 0.0, 0.0), IndexContention::default());
     quoted.server.database = "o'brien".into();
     quoted.identity.as_mut().unwrap().database = quoted.server.database.clone();
-    let sql =
-        crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &quoted)[0].fix.clone().unwrap().sql.unwrap();
+    let sql = crate::test_support::granted_fix(
+        &quoted,
+        crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &quoted)[0].fix.as_ref().unwrap(),
+    )
+    .unwrap();
     assert!(sql.contains("WHERE sqlserver.database_name = N'o''brien')"), "{sql}");
 
     for bad in ["shop')\nGO\nDROP DATABASE master;--", "shop\r\nGO\r\nEXEC xp_cmdshell 'x'", "shop\0evil"] {
@@ -901,7 +923,7 @@ fn untrusted_constraints_group_per_table() {
     let f = crate::analysis::checks::test_kit_run(&UntrustedConstraintCheck, &s);
     assert_eq!(f[0].title, "SQL Server doesn't trust the foreign key FK_orders_customers on orders");
     assert_eq!(
-        f[0].fix.as_ref().unwrap().sql.as_deref(),
+        crate::test_support::granted_fix(&s, f[0].fix.as_ref().unwrap()).as_deref(),
         Some("ALTER TABLE [dbo].[orders] WITH CHECK CHECK CONSTRAINT [FK_orders_customers];")
     );
     s.constraints.push(c("CK_orders_total", ConstraintKind::Check, true));
@@ -912,7 +934,11 @@ fn untrusted_constraints_group_per_table() {
     pg.constraints =
         vec![ConstraintIssue { schema: "public".into(), ..c("orders_total_check", ConstraintKind::Check, false) }];
     assert_eq!(
-        crate::analysis::checks::test_kit_run(&UntrustedConstraintCheck, &pg)[0].fix.as_ref().unwrap().sql.as_deref(),
+        crate::test_support::granted_fix(
+            &pg,
+            crate::analysis::checks::test_kit_run(&UntrustedConstraintCheck, &pg)[0].fix.as_ref().unwrap()
+        )
+        .as_deref(),
         Some("ALTER TABLE public.orders VALIDATE CONSTRAINT orders_total_check;")
     );
 }
@@ -942,7 +968,10 @@ fn ysql_deferred_constraints_name_foreign_keys_without_postgres_planner_or_lock_
     assert!(f.summary.contains("YugabyteDB") && f.summary.contains("migration"));
     assert!(!f.summary.contains("skip the table") && !f.summary.contains("SET NOT NULL"));
     let fix = f.fix.as_ref().unwrap();
-    assert_eq!(fix.sql.as_deref(), Some("ALTER TABLE \"Sales\".\"Orders\" VALIDATE CONSTRAINT \"Customer FK\";"));
+    assert_eq!(
+        crate::test_support::granted_fix(&s, fix).as_deref(),
+        Some("ALTER TABLE \"Sales\".\"Orders\" VALIDATE CONSTRAINT \"Customer FK\";")
+    );
     assert!(fix.summary.contains("distributed scans"));
     assert!(!fix.summary.contains("SHARE UPDATE EXCLUSIVE") && !fix.summary.contains("reads and writes continue"));
     s.sources.push(crate::SourceOutcome {
@@ -999,7 +1028,11 @@ fn histograms_for_guessed_filter_columns() {
     let f: Vec<&Finding> = all.iter().filter(|f| f.subject.name.ends_with(&format!(".{}", table.name))).collect();
     assert_eq!(f.len(), 1, "{all:?}");
     assert_eq!(f[0].title, format!("MySQL guesses how many {} rows match flavor: no histogram", table.name));
-    assert!(f[0].fix.as_ref().unwrap().sql.as_ref().unwrap().contains("UPDATE HISTOGRAM ON `flavor`"));
+    assert!(
+        crate::test_support::granted_fix(&s, f[0].fix.as_ref().unwrap())
+            .unwrap()
+            .contains("UPDATE HISTOGRAM ON `flavor`")
+    );
     s.histograms = Some(vec![ColumnHistogram {
         schema: table.schema.clone(),
         table: table.name.clone(),
@@ -1026,7 +1059,11 @@ fn histograms_for_guessed_filter_columns() {
     let maria = crate::analysis::checks::test_kit_run(&MissingHistogramCheck, &s);
     let f = maria.iter().find(|f| f.title.contains("flavor")).unwrap();
     assert!(f.title.starts_with("MariaDB guesses"));
-    assert!(f.fix.as_ref().unwrap().sql.as_ref().unwrap().contains("PERSISTENT FOR COLUMNS (`flavor`) INDEXES ()"));
+    assert!(
+        crate::test_support::granted_fix(&s, f.fix.as_ref().unwrap())
+            .unwrap()
+            .contains("PERSISTENT FOR COLUMNS (`flavor`) INDEXES ()")
+    );
     // MySQL 5.7 has no histograms: no finding at all.
     s.histograms = None;
     assert!(crate::analysis::checks::test_kit_run(&MissingHistogramCheck, &s).is_empty());
@@ -1047,7 +1084,7 @@ fn hot_updates_say_why() {
     let name = t.name.clone();
     let f = crate::analysis::checks::test_kit_run(&HotUpdatesCheck, &s);
     assert_eq!(f[0].title, format!("Only 10% of updates to {name} are HOT: the rest rewrite every index"));
-    assert!(f[0].fix.as_ref().unwrap().sql.as_ref().unwrap().contains("fillfactor = 85"));
+    assert!(crate::test_support::granted_fix(&s, f[0].fix.as_ref().unwrap()).unwrap().contains("fillfactor = 85"));
     s.tables[0].storage.as_mut().unwrap().new_page_updates = Some(1_000.0);
     let f = crate::analysis::checks::test_kit_run(&HotUpdatesCheck, &s);
     assert!(f[0].fix.as_ref().unwrap().sql.is_none());
@@ -1446,7 +1483,11 @@ fn large_rows_flags_json_column_on_large_postgres_tables() {
         .find(|f| f.id.as_str() == format!("large-rows:json-column:{schema}.{table}.raw_event"))
         .expect("json column finding");
     assert!(f.title.contains("uses legacy json instead of jsonb"), "{}", f.title);
-    assert!(f.fix.as_ref().unwrap().sql.as_deref().unwrap().contains("TYPE jsonb USING raw_event::jsonb"));
+    assert!(
+        crate::test_support::granted_fix(&s, f.fix.as_ref().unwrap())
+            .unwrap()
+            .contains("TYPE jsonb USING raw_event::jsonb")
+    );
 }
 
 #[test]
@@ -1465,7 +1506,11 @@ fn dead_rows_and_heavy_query_surface_scale_factor_and_triggers() {
         .find(|f| f.id.as_str() == format!("dead-rows:scale-factor:{qual}"))
         .expect("autovacuum scale factor finding");
     assert!(sf.title.contains("waits for") && sf.title.contains("dead rows before autovacuum starts"), "{}", sf.title);
-    assert!(sf.fix.as_ref().unwrap().sql.as_deref().unwrap().contains("autovacuum_vacuum_scale_factor = 0.01"));
+    assert!(
+        crate::test_support::granted_fix(&s, sf.fix.as_ref().unwrap())
+            .unwrap()
+            .contains("autovacuum_vacuum_scale_factor = 0.01")
+    );
 
     // Heavy write query on a table with a matching trigger attributes the trigger in its summary.
     let q = first_query(&mut s);
@@ -1484,7 +1529,11 @@ fn dead_rows_and_heavy_query_surface_scale_factor_and_triggers() {
         .find(|f| f.id.as_str() == format!("dead-rows:autovacuum-disabled:{qual}"))
         .expect("autovacuum disabled finding");
     assert!(disabled.title.contains("Autovacuum is disabled"), "{}", disabled.title);
-    assert!(disabled.fix.as_ref().unwrap().sql.as_deref().unwrap().contains("RESET (autovacuum_enabled)"));
+    assert!(
+        crate::test_support::granted_fix(&s, disabled.fix.as_ref().unwrap())
+            .unwrap()
+            .contains("RESET (autovacuum_enabled)")
+    );
 }
 
 #[test]
@@ -1617,7 +1666,11 @@ fn large_btree_index_on_append_only_postgres_time_series_table_recommends_brin()
         .find(|f| f.id == "table-bloat:brin-candidate:public.audit_events.ix_audit_events_created_at")
         .expect("brin candidate finding");
     assert!(f.title.contains("BRIN index would take < 1%"), "{}", f.title);
-    assert!(f.fix.as_ref().unwrap().sql.as_deref().unwrap().contains("USING brin (created_at)"), "{:?}", f.fix);
+    assert!(
+        crate::test_support::granted_fix(&s, f.fix.as_ref().unwrap()).unwrap().contains("USING brin (created_at)"),
+        "{:?}",
+        f.fix
+    );
 }
 
 fn checksum_counter_snapshot(at: &str, count: f64, since: Option<&str>) -> Snapshot {

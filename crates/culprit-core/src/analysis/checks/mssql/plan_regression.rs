@@ -271,7 +271,7 @@ mod tests {
             assert!(finding.facts.focuses_plan_view);
             let fix = finding.fix.as_ref().unwrap();
             assert!(fix.summary.contains(&t!("check.tuning_advice.hand_forcing_note")));
-            assert!(!fix.sql.as_ref().unwrap().contains("raw_native_plan_script"));
+            assert!(!crate::test_support::granted_fix(&live.snapshot, fix).unwrap().contains("raw_native_plan_script"));
         }
         let regression = live.findings.iter().find(|finding| finding.id == "plan-regression:8").unwrap();
         assert_eq!(regression.facts.plan_baseline.as_ref().unwrap().mean_ms, 9.0);

@@ -103,7 +103,13 @@ fn local_or_unknown_usage_is_unassessed_and_cannot_authorize_advisor_disable_sql
         let unused = advice.cleanups.iter().filter(|cleanup| cleanup.kind == CleanupKind::Unused).collect::<Vec<_>>();
         assert_eq!(unused.len(), usize::from(qualified));
         if qualified {
-            assert!(unused[0].sql.as_deref().is_some_and(|sql| sql.contains("DISABLE")));
+            assert!(
+                crate::test_support::granted_suggested(
+                    crate::analysis::test_engine_access(&report.snapshot).profile(),
+                    unused[0].sql.as_ref()
+                )
+                .is_some_and(|sql| sql.contains("DISABLE"))
+            );
         } else {
             assert!(advice.cleanups.is_empty());
             assert!(assessment.reason.is_some());

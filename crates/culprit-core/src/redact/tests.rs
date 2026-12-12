@@ -30,7 +30,9 @@ fn recorded_messages_and_capability_actions_do_not_retain_private_collector_deta
     snapshot.server.missing.push(crate::MissingCapability::sql(
         crate::Capability::EstimatedPlans,
         crate::message!("engine.query_log.stopped", why = "private-collector-canary"),
-        "SELECT 'private-collector-canary'",
+        culprit_model::AdviceSql::from_parts(vec![culprit_model::AdvicePart::user_expression(
+            "SELECT 'private-collector-canary'",
+        )]),
     ));
     let mut shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     shared.render_recorded_messages();
@@ -270,7 +272,11 @@ fn core_review_finding_masks_literals_under_each_possible_owner() {
     let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
     finding.queries = vec![crate::QueryRef { id: query.id.clone(), plan_node: None, note: None }];
     finding.summary = format!("Observed `{sql}`");
-    finding.fix = Some(crate::Fix { summary: "Review the statement".into(), sql: Some(sql.into()), cost: None });
+    finding.fix = Some(crate::Fix {
+        summary: "Review the statement".into(),
+        sql: Some(culprit_model::SuggestedSql::user_statement(sql)),
+        cost: None,
+    });
     finding.facts.plan_baseline = None;
     query.plan = Some(plan);
     query.plan_history = None;
@@ -397,7 +403,9 @@ fn a_redacted_snapshot_keeps_no_planted_value() {
                         detail: "seen N'PLANTED-detail'".into(),
                         fix: "seen N'PLANTED-fix'".into(),
                         fix_message: None,
-                        fix_sql: Some("SELECT N'PLANTED-fix-sql'".into()),
+                        fix_sql: Some(culprit_model::AdviceSql::from_parts(vec![
+                            culprit_model::AdvicePart::user_expression("SELECT N'PLANTED-fix-sql'"),
+                        ])),
                         verify: "seen N'PLANTED-verify'".into(),
                         index_hint: None,
                         scan_context: Some(false),
@@ -1030,7 +1038,9 @@ fn plan_facts_and_plugin_fix_sql_share_the_same_redaction_boundary() {
     finding.title = "Value 'literal-value-canary'".into();
     finding.fix = Some(crate::Fix {
         summary: "Use the predicate".into(),
-        sql: Some("CREATE INDEX ix ON dbo.t (x) WHERE tenant = 'literal-value-canary'".into()),
+        sql: Some(culprit_model::SuggestedSql::user_statement(
+            "CREATE INDEX ix ON dbo.t (x) WHERE tenant = 'literal-value-canary'",
+        )),
         cost: None,
     });
     let shared = crate::redact::redact_finding_for_grammar(
@@ -1327,7 +1337,11 @@ fn f67_explicit_plan_references_resolve_independently() {
     let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let sql = "SELECT $body$foreign-finding-marker$body$";
     original.summary = format!("Observed `{sql}` during sampling.");
-    original.fix = Some(crate::Fix { summary: "Review the statement".into(), sql: Some(sql.into()), cost: None });
+    original.fix = Some(crate::Fix {
+        summary: "Review the statement".into(),
+        sql: Some(culprit_model::SuggestedSql::user_statement(sql)),
+        cost: None,
+    });
 
     let mut missing_previous = original.clone();
     missing_previous.facts.plan_change =
@@ -1353,7 +1367,10 @@ fn f67_explicit_plan_references_resolve_independently() {
     let redacted = redact_finding_in(&original, &checked).unwrap();
     assert_eq!(redacted.summary, "Observed …");
     assert!(!redacted.summary.contains("foreign-finding-marker"));
-    assert_eq!(redacted.fix.as_ref().unwrap().sql.as_deref(), Some("SELECT …"));
+    assert_eq!(
+        crate::test_support::granted_fix(&snapshot, redacted.fix.as_ref().unwrap()).as_deref(),
+        Some("SELECT …")
+    );
 }
 
 #[test]
@@ -1364,7 +1381,7 @@ fn f67_conflicting_masks_withhold_executable_sql() {
     finding.summary = format!("Observed `{sql}` before deployment.");
     finding.fix = Some(crate::Fix {
         summary: "Compare `SELECT $body$sample$body$` before deployment.".into(),
-        sql: Some(sql.into()),
+        sql: Some(culprit_model::SuggestedSql::user_statement(sql)),
         cost: None,
     });
     let roster = culprit_portable_roster::builtin_roster();
@@ -1407,7 +1424,11 @@ fn f67_missing_plan_provenance_enables_every_admitted_grammar() {
     let roster = culprit_portable_roster::builtin_roster();
     let sql = "SELECT $body$foreign-finding-marker$body$";
     finding.summary = format!("Observed `{sql}` during sampling.");
-    finding.fix = Some(crate::Fix { summary: "Review the statement".into(), sql: Some(sql.into()), cost: None });
+    finding.fix = Some(crate::Fix {
+        summary: "Review the statement".into(),
+        sql: Some(culprit_model::SuggestedSql::user_statement(sql)),
+        cost: None,
+    });
     let workload = snapshot.workload.as_mut().unwrap();
     let current = workload.queries.iter().find(|query| query.id == finding.queries[0].id).unwrap();
     let reused_node = current.plan.as_ref().unwrap().root.id;
@@ -1508,7 +1529,11 @@ fn f67_a_primary_plan_does_not_bind_a_disjoint_baseline_or_ambiguous_query() {
         culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL, crate::engine_ids::POSTGRES]).unwrap();
     let sql = "SELECT $body$foreign-finding-marker$body$";
     finding.summary = format!("Observed `{sql}` during sampling.");
-    finding.fix = Some(crate::Fix { summary: "Review the statement".into(), sql: Some(sql.into()), cost: None });
+    finding.fix = Some(crate::Fix {
+        summary: "Review the statement".into(),
+        sql: Some(culprit_model::SuggestedSql::user_statement(sql)),
+        cost: None,
+    });
     finding.facts.recommended_plan =
         Some(crate::FindingPlanRecommendation { plan: "current".into(), cpu_saved_share: None });
     finding.facts.runtime_variation = None;
@@ -1517,7 +1542,7 @@ fn f67_a_primary_plan_does_not_bind_a_disjoint_baseline_or_ambiguous_query() {
     let bound = redact_finding_in(&finding, &checked).unwrap();
     assert_eq!(bound.summary, "Observed …");
     assert!(!bound.summary.contains("foreign-finding-marker"));
-    assert_eq!(bound.fix.as_ref().unwrap().sql.as_deref(), Some("SELECT …"));
+    assert_eq!(crate::test_support::granted_fix(&snapshot, bound.fix.as_ref().unwrap()).as_deref(), Some("SELECT …"));
 
     let index = snapshot.queries().iter().position(|query| query.id == finding.queries[0].id).unwrap();
     let mut baseline = snapshot.queries()[index].clone();
@@ -1595,8 +1620,11 @@ fn f67_retained_body_is_only_evidence_for_an_exact_plan_id() {
     finding.facts.recommended_plan =
         Some(crate::FindingPlanRecommendation { plan: "retained".into(), cpu_saved_share: None });
     let mysql_literal = "SELECT a # third-grammar-sample";
-    finding.fix =
-        Some(crate::Fix { summary: "Review the statement".into(), sql: Some(mysql_literal.into()), cost: None });
+    finding.fix = Some(crate::Fix {
+        summary: "Review the statement".into(),
+        sql: Some(culprit_model::SuggestedSql::user_statement(mysql_literal)),
+        cost: None,
+    });
     assert_eq!(
         redact_sql_for_grammar(mysql_literal, roster.require(&crate::engine_ids::MYSQL).unwrap().grammar()),
         "SELECT a # …"
@@ -1604,7 +1632,10 @@ fn f67_retained_body_is_only_evidence_for_an_exact_plan_id() {
     let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let shared = redact_finding_in(&finding, &checked).unwrap();
     assert_eq!(shared.summary, "Observed …");
-    assert_eq!(shared.fix.as_ref().unwrap().sql.as_deref(), Some(mysql_literal));
+    assert_eq!(
+        crate::test_support::granted_fix(&snapshot, shared.fix.as_ref().unwrap()).as_deref(),
+        Some(mysql_literal)
+    );
     let restricted = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
     assert!(matches!(
         crate::ResolvedSnapshot::resolve(&snapshot, &restricted),

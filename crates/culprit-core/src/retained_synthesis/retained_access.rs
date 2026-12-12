@@ -140,7 +140,11 @@ mod tests {
         let disabled = live.iter().find(|finding| finding.id == "config:performance_schema").unwrap();
         assert_eq!(disabled.severity, crate::Severity::High);
         assert_eq!(disabled.facts.cause, Some(crate::FindingCause::StatisticsCapture));
-        assert!(disabled.fix.as_ref().unwrap().sql.as_ref().unwrap().contains("[mysqld]\nperformance_schema = ON"));
+        assert!(
+            crate::test_support::granted_fix(&snapshot, disabled.fix.as_ref().unwrap())
+                .unwrap()
+                .contains("[mysqld]\nperformance_schema = ON")
+        );
         assert!(!live.iter().any(|finding| finding.id == "config:slow_query_log"));
 
         let settings = snapshot.sources.iter_mut().find(|source| source.source == crate::source_id::SETTINGS).unwrap();

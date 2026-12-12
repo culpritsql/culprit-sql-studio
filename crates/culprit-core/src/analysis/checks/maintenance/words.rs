@@ -61,7 +61,11 @@ fn said_slot(id: &str, snapshot: &Snapshot) -> String {
     let check = crate::analysis::all().into_iter().find(|check| check.info_in(engines).id == id).unwrap();
     let findings = check.run_in(snapshot, access, engines.plans()).unwrap();
     assert!(!findings.is_empty(), "{id} found nothing");
-    findings.iter().map(crate::analysis::checks::pressure::words::words).collect::<Vec<_>>().join("\n--\n")
+    findings
+        .iter()
+        .map(|finding| crate::analysis::checks::pressure::words::words(snapshot, finding))
+        .collect::<Vec<_>>()
+        .join("\n--\n")
 }
 
 #[test]

@@ -382,7 +382,11 @@ mod tests {
             fix.summary
         );
         assert!(fix.summary.contains("with the process holding the lock"), "{}", fix.summary);
-        let sql = fix.sql.unwrap_or_default();
+        let sql = crate::test_support::granted_suggested(
+            crate::analysis::test_access(&crate::engine_ids::POSTGRES).profile(),
+            fix.sql.as_ref(),
+        )
+        .unwrap();
         assert!(sql.contains("ALTER SYSTEM SET log_lock_waits") && sql.contains("pg_reload_conf()"), "{sql}");
         // A managed server sets them in its own control.
         let fix = rare(Some(crate::Platform::AmazonRds));

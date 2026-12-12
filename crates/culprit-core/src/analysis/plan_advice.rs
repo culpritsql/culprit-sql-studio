@@ -620,8 +620,19 @@ mod tests {
             .iter()
             .find(|i| i.rule == culprit_mssql_portable::plan::MssqlPlanRule::MissingIndexHint.id())
             .unwrap();
-        assert!(i.fix_sql.as_deref().unwrap().contains("CREATE"), "unproven filtered coverage cannot suppress advice");
-        assert!(!i.fix_sql.as_deref().unwrap().contains("payload"));
+        assert!(
+            crate::test_support::granted_advice(crate::analysis::test_engine_access(&s).profile(), i.fix_sql.as_ref())
+                .as_deref()
+                .unwrap()
+                .contains("CREATE"),
+            "unproven filtered coverage cannot suppress advice"
+        );
+        assert!(
+            !crate::test_support::granted_advice(crate::analysis::test_engine_access(&s).profile(), i.fix_sql.as_ref())
+                .as_deref()
+                .unwrap()
+                .contains("payload")
+        );
     }
 
     #[test]
@@ -668,7 +679,16 @@ mod tests {
         );
         for i in hints {
             let key = &i.index_hint.as_ref().unwrap().equality[0];
-            assert!(i.fix_sql.as_deref().unwrap().contains(&format!("([{key}])")), "{i:?}");
+            assert!(
+                crate::test_support::granted_advice(
+                    crate::analysis::test_engine_access(&s).profile(),
+                    i.fix_sql.as_ref()
+                )
+                .as_deref()
+                .unwrap()
+                .contains(&format!("([{key}])")),
+                "{i:?}"
+            );
         }
     }
 
@@ -819,7 +839,15 @@ mod tests {
             lookup_advice(&s, q, &plan, &mut finding, Some(access), access.resolved().plan_policy());
             match expected {
                 Some(column) => {
-                    assert!(finding.fix_sql.as_deref().is_some_and(|sql| sql.contains(column)), "{finding:?}")
+                    assert!(
+                        crate::test_support::granted_advice(
+                            crate::analysis::test_engine_access(&s).profile(),
+                            finding.fix_sql.as_ref()
+                        )
+                        .as_deref()
+                        .is_some_and(|sql| sql.contains(column)),
+                        "{finding:?}"
+                    )
                 }
                 None => assert!(finding.fix_sql.is_none()),
             }
