@@ -18,6 +18,31 @@ struct StoredOutput {
     receipt: Option<String>,
 }
 
+fn enroll_output(
+    tx: &Transaction<'_>,
+    retry: Option<String>,
+    identity: &CaptureIdentity,
+    analysis_id: &str,
+    primary_id: &str,
+    output_digest: &str,
+) -> Result<()> {
+    if let Some(id) = retry {
+        let removed = tx
+            .execute("DELETE FROM synthesized_outputs WHERE observation_id=?1 AND result_json IS NULL", [id])
+            .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+        if removed != 1 {
+            return Err(locate_error!(integrity()));
+        }
+    }
+    tx.execute(
+        "INSERT INTO synthesized_outputs(analysis_id,primary_observation_id,observation_id,output_digest,result_json)
+         VALUES(?1,?2,?3,?4,NULL)",
+        params![analysis_id, primary_id, identity.observation_id, output_digest],
+    )
+    .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+    Ok(())
+}
+
 impl Files {
     pub(super) fn synthesis_output_started(&self, primary: &str) -> Result<bool> {
         self.journal.with_conn(|conn| {
@@ -61,7 +86,7 @@ impl Files {
             .optional()
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
         })?;
-        if let Some(stored) = stored {
+        let retry = if let Some(stored) = stored {
             if stored.output_digest != output_digest {
                 return Err(locate_error!(DeliveryProblem::Conflict.error()));
             }
@@ -76,12 +101,10 @@ impl Files {
             if matches!(capture.state, OutboxCaptureState::Ready | OutboxCaptureState::Capturing) {
                 return Err(locate_error!(problem(OutboxProblem::RecoveryRequired)));
             }
-            self.journal.with_conn(|conn| {
-                conn.execute("DELETE FROM synthesized_outputs WHERE analysis_id=?1", [&analysis_id])
-                    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-                Ok(())
-            })?;
-        }
+            Some(stored.observation_id)
+        } else {
+            None
+        };
         let request = CollectionRequest {
             subject: match &input.primary().source().target {
                 CollectionTarget::Database(_) => CollectionSubject::Database,
@@ -104,16 +127,12 @@ impl Files {
         let binding = self.inherited_binding(
             diagnosis.description.inputs.iter().map(|original| original.capture.capture.observation_id.clone()),
         )?;
-        let reservation = self.reserve_local_bound(input.primary().connection(), &request, binding.as_ref())?;
+        let primary_id = &input.primary().original().capture.observation_id;
+        let reservation =
+            self.reserve_local_bound(input.primary().connection(), &request, binding.as_ref(), |tx, identity| {
+                enroll_output(tx, retry, identity, &analysis_id, primary_id, &output_digest)
+            })?;
         let identity = reservation.entry.identity.clone();
-        self.journal.with_conn(|conn| {
-            conn.execute(
-                "INSERT INTO synthesized_outputs(analysis_id,primary_observation_id,observation_id,output_digest,result_json) VALUES(?1,?2,?3,?4,NULL)",
-                params![analysis_id, input.primary().original().capture.observation_id, identity.observation_id, output_digest],
-            )
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-            Ok(())
-        })?;
         let mut files = crate::record_verification::create_bound(
             self.capture_admission.clone(),
             &reservation.directory,

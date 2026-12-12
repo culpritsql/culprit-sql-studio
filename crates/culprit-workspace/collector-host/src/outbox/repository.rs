@@ -994,9 +994,14 @@ impl Journal {
     ) -> Result<T> {
         let outbox_id = self.id.clone();
         let limits = self.limits.clone();
+        let extension_metadata_bytes = self.extension_metadata_bytes;
         let (tx, space) = self.prepare_reservation(request)?;
         let capture_tx = CaptureTx(&tx);
         let value = f(&capture_tx, space, &outbox_id, &limits)?;
+        // Local replay associations are charged immediately, before any file can be created.
+        if request.collection().is_local_output() {
+            Self::check_commit_capacity(&tx, limits.max_bytes, extension_metadata_bytes)?;
+        }
         tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         Ok(value)
     }
