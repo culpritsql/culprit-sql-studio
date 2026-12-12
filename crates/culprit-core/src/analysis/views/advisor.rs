@@ -84,17 +84,17 @@ impl<'a> AdvisorScope<'a> {
         how_many_in(self.snapshot, total, days, noun, self.engine)
     }
 
-    fn create_index(&self, schema: &str, table: &str, keys: &[String]) -> Option<String> {
+    fn create_index(&self, schema: &str, table: &str, keys: &[String]) -> Option<culprit_model::SuggestedSql> {
         let online =
             if supports_online_index_in(self.snapshot, self.profile) { crate::Online::Yes } else { crate::Online::No };
-        self.catalog.target(schema, table).create_index(self.profile, online, keys, &[], None)
+        self.catalog.target(schema, table).create_index(self.profile, online, keys, &[], None).map(Into::into)
     }
 
     fn write_cost(&self, schema: &str, table: &str) -> Option<String> {
         crate::analysis::indexes::write_cost_in(self.snapshot, self.engine, schema, table)
     }
 
-    fn hide_index(&self, index: &crate::IndexStat) -> String {
+    fn hide_index(&self, index: &crate::IndexStat) -> Option<culprit_model::AdviceSql> {
         crate::analysis::index_health::hide_index_sql_in(self.snapshot, index, self.engine)
     }
 

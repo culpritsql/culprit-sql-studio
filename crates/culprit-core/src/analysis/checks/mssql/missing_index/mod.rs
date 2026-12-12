@@ -178,7 +178,11 @@ impl<'a> optimizer::Measurements<'a> for Measurements<'a> {
         optimizer_catalog::fix(self.snapshot, candidate, &self.native_queries(linked), self.access)
     }
 
-    fn remainder_sql(&self, index: &optimizer::FilteredIndex<'_>, remainder: &Remainder) -> Option<String> {
+    fn remainder_sql(
+        &self,
+        index: &optimizer::FilteredIndex<'_>,
+        remainder: &Remainder,
+    ) -> Option<culprit_model::SuggestedSql> {
         ParameterizedFilter {
             index: self.native_index(index.index)?,
             conditions: index.conditions.clone(),

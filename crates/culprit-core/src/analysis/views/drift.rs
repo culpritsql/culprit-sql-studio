@@ -163,7 +163,7 @@ fn map_output(output: DriftOutput) -> Drift {
 
 /// The statement that creates `index` (as defined on the other side) in `target`. Primary keys and clustered indexes
 /// reshape the table, so they are left to a person.
-fn create_sql(target: &Snapshot, index: &IndexStat, profile: &crate::Profile) -> Option<String> {
+fn create_sql(target: &Snapshot, index: &IndexStat, profile: &crate::Profile) -> Option<culprit_model::SuggestedSql> {
     if index.is_primary_key || index.is_clustered || index.columns.is_empty() {
         return None;
     }
@@ -174,7 +174,7 @@ fn create_sql(target: &Snapshot, index: &IndexStat, profile: &crate::Profile) ->
             .definition
             .as_ref()
             .filter(|_| index.docdb.is_some())
-            .map(|sql| format!("{};", sql.trim_end_matches(';')));
+            .map(|sql| culprit_model::SuggestedSql::engine_statement(format!("{};", sql.trim_end_matches(';'))));
     }
     let catalog = IndexCatalogRows::from_snapshot(target);
     let table = catalog.target(&index.schema, &index.table);
@@ -187,15 +187,17 @@ fn create_sql(target: &Snapshot, index: &IndexStat, profile: &crate::Profile) ->
     }
     let dialect = table.dialect(profile);
     let online = if supports_online_index_in(target, profile) { crate::Online::Yes } else { crate::Online::No };
-    dialect.create_index(&crate::NewIndex {
-        target: &table.qualified(profile),
-        unique: index.is_unique,
-        name: &index.name,
-        keys: &index.columns,
-        include: &index.include,
-        filter: index.filter.as_deref(),
-        online,
-    })
+    dialect
+        .create_index_advice(&culprit_model::NewIndexSpec {
+            target: culprit_model::AdviceRelation::Qualified { schema: table.schema, table: table.table },
+            unique: index.is_unique,
+            name: &index.name,
+            keys: culprit_model::AdviceIndexKeys::Catalog(&index.columns),
+            include: &index.include,
+            filter: index.filter.as_deref(),
+            online,
+        })
+        .map(Into::into)
 }
 
 #[cfg(test)]

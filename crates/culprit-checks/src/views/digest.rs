@@ -88,7 +88,7 @@ pub struct DigestIndexCreateOutput {
     pub source: String,
     pub reason: String,
     pub db_time_share: Option<f64>,
-    pub sql: Option<String>,
+    pub sql: Option<culprit_model::SuggestedSql>,
     pub finding: Option<String>,
 }
 
@@ -101,7 +101,7 @@ pub struct DigestIndexDropOutput {
     pub other: Option<String>,
     pub size_bytes: Option<f64>,
     pub reason: String,
-    pub sql: Option<String>,
+    pub sql: Option<culprit_model::SuggestedSql>,
     pub finding: Option<String>,
 }
 

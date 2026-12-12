@@ -1035,9 +1035,7 @@ fn dotted_relation_names_use_structured_plan_node_names_without_dot_splitting() 
     let qualified =
         culprit_plans::read_plan_in(schema_qualified, PlanSource::Hint(&postgres), true, scope, |_, _| {}).unwrap();
 
-    let grammar_for = |id: &str| {
-        PLAN_REGISTRATIONS.iter().find(|reg| reg.id.as_str() == id).unwrap().policy.grammar()
-    };
+    let grammar_for = |id: &str| PLAN_REGISTRATIONS.iter().find(|reg| reg.id.as_str() == id).unwrap().policy.grammar();
     let pg_grammar = grammar_for("postgres");
     let mysql_grammar = grammar_for("mysql");
     let mssql_grammar = grammar_for("mssql");
@@ -1056,7 +1054,17 @@ fn dotted_relation_names_use_structured_plan_node_names_without_dot_splitting() 
     assert!(dotted_scan.verify.contains("orders.old"), "{}", dotted_scan.verify);
     assert!(dotted_scan.fix_sql.is_none(), "schemaless table must not invent a schema: {:?}", dotted_scan.fix_sql);
     assert!(
-        qualified_scan.fix_sql.as_deref().is_some_and(|sql| sql.contains("orders.old")),
+        qualified_scan
+            .fix_sql
+            .as_ref()
+            .unwrap()
+            .render(
+                culprit_model::AdviceDisclosure::Granted,
+                PLAN_REGISTRATIONS.iter().find(|reg| reg.id.as_str() == "postgres").unwrap().policy.dialect(),
+                pg_grammar
+            )
+            .unwrap()
+            .contains("orders.old"),
         "{:?}",
         qualified_scan.fix_sql
     );

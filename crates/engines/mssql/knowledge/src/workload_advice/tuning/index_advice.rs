@@ -30,7 +30,7 @@ pub struct CreateIndex<'s> {
     /// The included columns left out for their large values, and the indexes area's sentence saying so.
     large: Vec<String>,
     large_note: Option<LargeIncludes>,
-    create_sql: Option<String>,
+    create_sql: Option<culprit_model::SuggestedSql>,
     widen: bool,
     /// A heavy statement on exactly these keys, reading for nothing: evidence of its own that the index would pay.
     heavy: Option<HeavyReader<'s>>,
@@ -590,7 +590,7 @@ pub struct DropIndex<'s> {
     r: &'s TuningRecommendation,
     ix: &'s RecommendedIndex,
     existing: &'s IndexStat,
-    disable_sql: Option<String>,
+    disable_sql: Option<culprit_model::SuggestedSql>,
 }
 
 pub(super) fn drop_index_advice<'s>(
@@ -733,7 +733,7 @@ fn create_sql(
     recommendation: &TuningRecommendation,
     index: &RecommendedIndex,
     include: &[String],
-) -> Option<String> {
+) -> Option<culprit_model::SuggestedSql> {
     let name = index.name.clone().unwrap_or_else(|| format!("ix_{}_{}", index.table, index.columns.join("_")));
     let name = SqlIdent::new(name).ok()?;
     let schema = SqlIdent::new(&index.schema).ok()?;
@@ -751,7 +751,11 @@ fn create_sql(
     assess_query_store_command(server, recommendation.state.as_deref(), request).ok()??.sql()
 }
 
-fn disable_sql(server: ResolvedServer<'_>, recommendation: &TuningRecommendation, index: &IndexStat) -> Option<String> {
+fn disable_sql(
+    server: ResolvedServer<'_>,
+    recommendation: &TuningRecommendation,
+    index: &IndexStat,
+) -> Option<culprit_model::SuggestedSql> {
     let schema = SqlIdent::new(&index.schema).ok()?;
     let table = SqlIdent::new(&index.table).ok()?;
     let name = SqlIdent::new(&index.name).ok()?;

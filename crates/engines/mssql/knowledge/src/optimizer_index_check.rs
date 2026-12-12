@@ -58,7 +58,7 @@ pub trait Measurements<'a>: Send + Sync {
     fn serving(&self, candidate: &Candidate) -> Option<(&'a IndexStat, Vec<String>)>;
     fn large_includes(&self, schema: &str, table: &str, include: &mut Vec<String>) -> Option<LargeIncludes>;
     fn candidate_fix(&self, candidate: &Candidate, linked: &[&QueryStat]) -> CandidateFix;
-    fn remainder_sql(&self, index: &FilteredIndex<'_>, remainder: &Remainder) -> Option<String>;
+    fn remainder_sql(&self, index: &FilteredIndex<'_>, remainder: &Remainder) -> Option<culprit_model::SuggestedSql>;
     fn new_index_cost(&self, candidate: &Candidate) -> Option<String>;
     fn since(&self) -> String;
     fn describe_writes(&self, total: f64, days: f64) -> String;
@@ -738,7 +738,7 @@ fn literal_filter<'s>(
 fn literal_words(
     l: &LiteralFilter<'_>,
     context: &RequestWords<'_, '_>,
-    sql: Option<String>,
+    sql: Option<culprit_model::SuggestedSql>,
     cost: Option<String>,
 ) -> Words {
     let (c, linked, miss) = (&l.c, &l.linked, &l.miss);

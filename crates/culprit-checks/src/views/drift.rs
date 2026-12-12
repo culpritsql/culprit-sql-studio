@@ -50,7 +50,7 @@ pub struct DriftItemOutput {
     pub title: String,
     pub a: Option<String>,
     pub b: Option<String>,
-    pub sql: Option<String>,
+    pub sql: Option<culprit_model::SuggestedSql>,
     pub sql_for: Option<String>,
 }
 
@@ -166,7 +166,7 @@ pub struct DriftInput<'a> {
     /// Engine-native sharding comparison for two indexes (`(a_index_pos, b_index_pos)`).
     pub compare_sharding: &'a dyn Fn(usize, usize) -> IndexDefinitionMatch,
     /// Synthesize `CREATE INDEX` SQL on the target side lacking the index from `(source_side, source_index_pos)`.
-    pub create_index_sql: &'a dyn Fn(DriftSideId, usize) -> Option<String>,
+    pub create_index_sql: &'a dyn Fn(DriftSideId, usize) -> Option<culprit_model::SuggestedSql>,
 }
 
 /// Product and version without repeating a version string already contained in `product`.
@@ -552,7 +552,7 @@ fn missing_index(
     index: &DriftIndex<'_>,
     has: &str,
     lacks: &str,
-    sql: Option<String>,
+    sql: Option<culprit_model::SuggestedSql>,
     presence: DriftPresenceOutput,
 ) -> DriftItemOutput {
     let (table, keys) = (index.qualified_table(), index.key_names.join(", "));

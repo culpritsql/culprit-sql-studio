@@ -48,7 +48,7 @@ pub struct IndexCandidateOutput {
     pub include: Vec<String>,
     pub source: CandidateSourceOutput,
     pub reason: String,
-    pub sql: Option<String>,
+    pub sql: Option<culprit_model::SuggestedSql>,
     pub filter: Option<String>,
     pub widens: Option<String>,
     pub queries: Vec<AdviceQueryOutput>,
@@ -84,7 +84,7 @@ pub struct IndexCleanupOutput {
     pub reads: Option<f64>,
     pub writes: Option<f64>,
     pub reason: String,
-    pub sql: Option<String>,
+    pub sql: Option<culprit_model::SuggestedSql>,
     pub caveats: Vec<String>,
     pub finding_id: Option<String>,
 }
@@ -108,7 +108,7 @@ pub struct TableAdviceOutput {
     pub full_scans_per_day: Option<f64>,
     pub rows_scanned_per_day: Option<f64>,
     pub forwarded_per_day: Option<f64>,
-    pub sql: Option<String>,
+    pub sql: Option<culprit_model::SuggestedSql>,
     pub queries: Vec<AdviceQueryOutput>,
     pub finding_id: Option<String>,
 }
@@ -212,7 +212,7 @@ pub struct PlanScanCandidateInput {
     pub keys: Vec<String>,
     pub predicate: String,
     pub row_basis: String,
-    pub sql: Option<String>,
+    pub sql: Option<culprit_model::SuggestedSql>,
     pub filter: Option<String>,
     pub widens: Option<String>,
     pub queries: Vec<AdviceQueryOutput>,
@@ -283,7 +283,7 @@ pub struct EngineBuiltCandidateInput {
     pub keys: Vec<String>,
     pub queries: Vec<AdviceQueryOutput>,
     pub db_time_share: Option<f64>,
-    pub sql: Option<String>,
+    pub sql: Option<culprit_model::SuggestedSql>,
     pub table_rows: Option<f64>,
     pub writes_per_day: Option<f64>,
     pub write_cost: Option<String>,
@@ -361,7 +361,7 @@ pub struct ForeignKeyCandidateInput {
     pub slowed: Vec<AdviceQueryOutput>,
     pub through_key: Vec<AdviceQueryOutput>,
     pub parent_never_deletes_note: Option<String>,
-    pub sql: Option<String>,
+    pub sql: Option<culprit_model::SuggestedSql>,
     pub writes_per_day: Option<f64>,
     pub write_cost: Option<String>,
     pub finding_id: Option<String>,
@@ -525,8 +525,8 @@ pub struct RedundantCleanupInput {
     pub writes: Option<f64>,
     pub exact_same_keys: bool,
     pub both_unused: bool,
-    pub hide_sql: String,
-    pub drop_sql: String,
+    pub hide_sql: Option<culprit_model::AdviceSql>,
+    pub drop_sql: Option<culprit_model::AdviceSql>,
     pub finding_id: Option<String>,
 }
 
@@ -542,7 +542,7 @@ pub struct OverlapCleanupInput {
     pub size_bytes: Option<f64>,
     pub reads: Option<f64>,
     pub writes: Option<f64>,
-    pub hide_sql: String,
+    pub hide_sql: Option<culprit_model::AdviceSql>,
     pub finding_id: Option<String>,
 }
 
@@ -554,7 +554,7 @@ pub struct UnusedCleanupInput {
     pub size_bytes: Option<f64>,
     pub reads: Option<f64>,
     pub writes: Option<f64>,
-    pub hide_sql: String,
+    pub hide_sql: Option<culprit_model::AdviceSql>,
     pub backing_fk_name: Option<String>,
     pub finding_id: Option<String>,
 }
@@ -568,7 +568,7 @@ pub struct InvalidCleanupInput {
     pub reads: Option<f64>,
     pub writes: Option<f64>,
     pub maintained_not_false: bool,
-    pub drop_sql: String,
+    pub drop_sql: Option<culprit_model::AdviceSql>,
     pub finding_id: Option<String>,
 }
 
@@ -601,7 +601,7 @@ pub fn assemble_cleanups(
                 reads: r.reads,
                 writes: r.writes,
                 reason,
-                sql: Some(r.hide_sql),
+                sql: r.hide_sql.map(Into::into),
                 caveats: Vec::new(),
                 finding_id: r.finding_id,
             });
@@ -629,7 +629,7 @@ pub fn assemble_cleanups(
             reads: r.reads,
             writes: r.writes,
             reason,
-            sql: Some(r.drop_sql),
+            sql: r.drop_sql.map(Into::into),
             caveats,
             finding_id: r.finding_id,
         });
@@ -655,7 +655,7 @@ pub fn assemble_cleanups(
             reads: o.reads,
             writes: o.writes,
             reason,
-            sql: Some(o.hide_sql),
+            sql: o.hide_sql.map(Into::into),
             caveats,
             finding_id: o.finding_id,
         });
@@ -688,7 +688,7 @@ pub fn assemble_cleanups(
             reads: u.reads,
             writes: u.writes,
             reason,
-            sql: Some(u.hide_sql),
+            sql: u.hide_sql.map(Into::into),
             caveats: u
                 .backing_fk_name
                 .map(|fk| vec![t!("view.advisor.cleanup.foreign_key_caveat", key = fk)])
@@ -723,7 +723,7 @@ pub fn assemble_cleanups(
             reads: inv.reads,
             writes: inv.writes,
             reason,
-            sql: Some(inv.drop_sql),
+            sql: inv.drop_sql.map(Into::into),
             caveats: Vec::new(),
             finding_id: inv.finding_id,
         });

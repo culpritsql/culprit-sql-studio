@@ -4,6 +4,12 @@ use culprit_model::{AdviceFragmentSet, AdviceSyntax, TableDdlSyntax};
 
 culprit_model::declare_advice_fragments! {
     pub const ENGINE_FRAGMENTS: &[AdviceFragment] = {
+        REBUILD => " REBUILD;",
+        REBUILD_ONLINE => " REBUILD WITH (ONLINE = ON);",
+        REPLACE_INDEX => "\n    WITH (DROP_EXISTING = ON);",
+        REPLACE_INDEX_ONLINE => "\n    WITH (DROP_EXISTING = ON, ONLINE = ON);",
+        INCLUDE_INLINE => " INCLUDE (",
+        ONLINE_INLINE => " WITH (ONLINE = ON);",
         ALTER_INDEX => "ALTER INDEX ",
         DISABLE_INDEX => " DISABLE;",
         FULLSCAN => " WITH FULLSCAN;",

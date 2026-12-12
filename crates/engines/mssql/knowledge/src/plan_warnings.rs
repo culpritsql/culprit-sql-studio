@@ -159,7 +159,7 @@ impl NativeWarning for MissingStatistics {
                             );
                         }
                     }
-                    Fix { summary: i.fix.clone(), sql: i.fix_sql.clone(), cost: None }
+                    Fix { summary: i.fix.clone(), sql: i.fix_sql.clone().map(Into::into), cost: None }
                 }
                 None => Fix { summary: t!("check.plan_warnings.fix.statistics"), sql: None, cost: None },
             });

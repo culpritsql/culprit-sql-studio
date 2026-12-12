@@ -2,7 +2,8 @@
 
 use culprit_model::{EngineRefusal, Fix, ResolvedServer, SqlIdent, format, t};
 
-use culprit_mssql_portable::{ID, PROFILE};
+use culprit_model::{AdviceFragment, AdviceIdentifierQuote::Engine, AdviceSql, AdviceSqlBuilder, SuggestedSql};
+use culprit_mssql_portable::{ID, PROFILE, advice_fragments as sql};
 
 #[derive(Clone, Copy)]
 pub struct IndexTarget<'a> {
@@ -12,13 +13,53 @@ pub struct IndexTarget<'a> {
 }
 
 impl IndexTarget<'_> {
-    fn table_sql(self) -> String {
-        PROFILE.dialect().qualified(&[self.schema.as_str(), self.table.as_str()]).unwrap_or_else(|_| "…".to_owned())
+    fn start(self, action: AdviceFragment, on: AdviceFragment) -> AdviceSqlBuilder {
+        let mut builder = AdviceSql::builder();
+        builder.fragment(action).schema_object(self.name.as_str(), Engine).fragment(on).qualified_object(
+            &[self.schema.as_str(), self.table.as_str()],
+            &sql::ADVICE_SYNTAX,
+            Engine,
+        );
+        builder
     }
 
-    fn index_sql(self) -> String {
-        quote(self.name)
+    fn alter(self, action: AdviceFragment) -> SuggestedSql {
+        let mut builder = self.start(sql::ALTER_INDEX, sql::ON_INLINE);
+        builder.fragment(action);
+        builder.build().into()
     }
+
+    fn create(self, unique: bool, on: AdviceFragment) -> AdviceSqlBuilder {
+        let mut builder = AdviceSql::builder();
+        builder.fragment(sql::CREATE_KW);
+        if unique {
+            builder.fragment(sql::UNIQUE_KW);
+        }
+        builder.push_advice(self.start(sql::NONCLUSTERED_INDEX, on).build());
+        builder
+    }
+}
+
+fn column_group<'a>(
+    builder: &mut AdviceSqlBuilder,
+    open: AdviceFragment,
+    columns: impl IntoIterator<Item = (&'a SqlIdent, bool)>,
+) {
+    let mut columns = columns.into_iter().peekable();
+    if columns.peek().is_none() {
+        return;
+    }
+    builder.fragment(open);
+    for (index, (name, descending)) in columns.enumerate() {
+        if index > 0 {
+            builder.fragment(sql::COMMA_SPACE);
+        }
+        builder.schema_object(name.as_str(), Engine);
+        if descending {
+            builder.fragment(sql::DESC);
+        }
+    }
+    builder.fragment(sql::CLOSE_PAREN);
 }
 
 pub struct IndexKey {
@@ -96,12 +137,7 @@ impl WideningAssessment<'_> {
             }
             return Fix {
                 summary,
-                sql: Some(format!(
-                    "ALTER INDEX {} ON {} REBUILD{};",
-                    index.target.index_sql(),
-                    index.target.table_sql(),
-                    if self.online { " WITH (ONLINE = ON)" } else { "" }
-                )),
+                sql: Some(index.target.alter(if self.online { sql::REBUILD_ONLINE } else { sql::REBUILD })),
                 cost: None,
             };
         };
@@ -122,29 +158,20 @@ impl WideningAssessment<'_> {
         }
     }
 
-    fn widen_sql(&self, predicate: Option<&str>) -> String {
+    fn widen_sql(&self, predicate: Option<&str>) -> SuggestedSql {
         let index = self.index;
-        let keys = index
-            .keys
-            .iter()
-            .map(|key| {
-                let column = quote(&key.column);
-                if key.descending { format!("{column} DESC") } else { column }
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
-        let includes = quoted_columns(index.includes.iter().chain(self.added_columns()));
-        let predicate = predicate.map(|text| format!("\n    WHERE {text}")).unwrap_or_default();
-        format!(
-            "CREATE {}NONCLUSTERED INDEX {}
-    ON {} ({keys})
-    INCLUDE ({includes}){predicate}
-    WITH (DROP_EXISTING = ON{});",
-            if index.unique { "UNIQUE " } else { "" },
-            index.target.index_sql(),
-            index.target.table_sql(),
-            if self.online { ", ONLINE = ON" } else { "" }
-        )
+        let mut builder = index.target.create(index.unique, sql::ON_NEWLINE);
+        column_group(&mut builder, sql::SPACE_OPEN_PAREN, index.keys.iter().map(|key| (&key.column, key.descending)));
+        column_group(
+            &mut builder,
+            sql::INCLUDE_OPEN,
+            index.includes.iter().chain(self.added_columns()).map(|name| (name, false)),
+        );
+        if let Some(predicate) = predicate {
+            builder.fragment(sql::WHERE_NEWLINE).expression(predicate);
+        }
+        builder.fragment(if self.online { sql::REPLACE_INDEX_ONLINE } else { sql::REPLACE_INDEX });
+        builder.build().into()
     }
 }
 
@@ -309,48 +336,32 @@ impl QueryStoreCommand<'_> {
         Fix { summary, sql: self.sql(), cost: None }
     }
 
-    pub(crate) fn sql(&self) -> Option<String> {
+    pub(crate) fn sql(&self) -> Option<SuggestedSql> {
         match &self.0 {
             IndexCommand::Create(create) => Some(create.sql()),
-            IndexCommand::Disable(target) => {
-                Some(format!("ALTER INDEX {} ON {} DISABLE;", target.index_sql(), target.table_sql()))
-            }
+            IndexCommand::Disable(target) => Some(target.alter(sql::DISABLE_INDEX)),
             IndexCommand::ReviewReadMembers => None,
         }
     }
 }
 
 impl RecommendedCreate<'_> {
-    fn sql(&self) -> String {
+    fn sql(&self) -> SuggestedSql {
         if self.includes == self.original_includes
             && let Some(sql) = self.original_script
         {
-            return sql.to_owned();
+            return SuggestedSql::engine_statement(sql);
         }
-        let keys = quoted_columns(self.keys.iter());
-        let includes = if self.includes.is_empty() {
-            String::new()
-        } else {
-            format!(" INCLUDE ({})", quoted_columns(self.includes.iter()))
-        };
-        format!(
-            "CREATE NONCLUSTERED INDEX {} ON {} ({keys}){includes} WITH (ONLINE = ON);",
-            self.target.index_sql(),
-            self.target.table_sql(),
-        )
+        let mut builder = self.target.create(false, sql::ON_INLINE);
+        column_group(&mut builder, sql::SPACE_OPEN_PAREN, self.keys.iter().map(|name| (name, false)));
+        column_group(&mut builder, sql::INCLUDE_INLINE, self.includes.iter().map(|name| (name, false)));
+        builder.fragment(sql::ONLINE_INLINE);
+        builder.build().into()
     }
 }
 
 fn require_owner(server: ResolvedServer<'_>) -> Result<(), EngineRefusal> {
     if server.engine().id() == ID { Ok(()) } else { Err(EngineRefusal::InvalidSource) }
-}
-
-fn quote(column: &SqlIdent) -> String {
-    PROFILE.dialect().quote(column.as_str()).unwrap_or_else(|_| "…".to_owned())
-}
-
-fn quoted_columns<'a>(columns: impl Iterator<Item = &'a SqlIdent>) -> String {
-    columns.map(quote).collect::<Vec<_>>().join(", ")
 }
 
 fn column_list<'a>(columns: impl Iterator<Item = &'a SqlIdent>) -> String {
@@ -361,6 +372,12 @@ fn column_list<'a>(columns: impl Iterator<Item = &'a SqlIdent>) -> String {
 mod tests {
     use super::*;
     use culprit_model::{Roster, ServerInfo};
+
+    fn granted(fix: &Fix) -> Option<String> {
+        fix.sql.as_ref().map(|sql| {
+            sql.render(culprit_model::AdviceDisclosure::Granted, PROFILE.dialect(), PROFILE.grammar()).unwrap()
+        })
+    }
 
     fn server() -> ServerInfo {
         ServerInfo {
@@ -410,7 +427,7 @@ mod tests {
         assert_eq!(change.action(), WideningAction::Widen { predicate: Some("([status]='open')") });
         assert_eq!(change.added_columns().map(SqlIdent::as_str).collect::<Vec<_>>(), ["total"]);
         assert_eq!(
-            change.word().sql.as_deref(),
+            granted(&change.word()).as_deref(),
             Some(
                 "CREATE UNIQUE NONCLUSTERED INDEX [ix_orders]
     ON [sales].[orders] ([code] DESC)
@@ -431,7 +448,7 @@ mod tests {
         };
         assert_eq!(change.action(), WideningAction::Restore);
         assert_eq!(change.added_columns().count(), 0);
-        assert_eq!(change.word().sql.as_deref(), Some("ALTER INDEX [ix_orders] ON [sales].[orders] REBUILD;"));
+        assert_eq!(granted(&change.word()).as_deref(), Some("ALTER INDEX [ix_orders] ON [sales].[orders] REBUILD;"));
     }
 
     #[test]
@@ -456,7 +473,7 @@ mod tests {
         assert!(assess_query_store_command(server, Some("Expired"), create(candidate)).unwrap().is_none());
         let approved = assess_query_store_command(server, Some("Pending"), create(candidate)).unwrap().unwrap();
         assert_eq!(approved.action(), QueryStoreAction::Create(CreateAdvice::Manual));
-        assert_eq!(approved.word().sql.as_deref(), Some(original_script));
+        assert_eq!(granted(&approved.word()).as_deref(), Some(original_script));
 
         let pruned = assess_query_store_command(
             server,
@@ -466,7 +483,7 @@ mod tests {
         .unwrap()
         .unwrap();
         assert_eq!(
-            pruned.word().sql.as_deref(),
+            granted(&pruned.word()).as_deref(),
             Some("CREATE NONCLUSTERED INDEX [ix_orders] ON [sales].[orders] ([code]) WITH (ONLINE = ON);"),
         );
 
@@ -477,6 +494,6 @@ mod tests {
         assert_eq!(incomplete.word().sql, None);
         let complete =
             assess_query_store_command(server, None, disable(ReadMemberCoverage::Complete)).unwrap().unwrap();
-        assert_eq!(complete.word().sql.as_deref(), Some("ALTER INDEX [ix_orders] ON [sales].[orders] DISABLE;"));
+        assert_eq!(granted(&complete.word()).as_deref(), Some("ALTER INDEX [ix_orders] ON [sales].[orders] DISABLE;"));
     }
 }

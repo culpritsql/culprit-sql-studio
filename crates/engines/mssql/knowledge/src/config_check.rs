@@ -250,16 +250,17 @@ fn words(case: &Case<'_>, server: &ServerInfo, workload: Option<&Workload>, prof
         }
         Case::CompatibilityLevel { level, latest, cloud } => {
             let level = level.to_string();
+            let latest_text = latest.to_string();
             let mut words = setting_words(
                 t!("check.config.compatibility_level.title", level = &level),
                 match cloud {
                     Some(cloud) => t!(
                         "check.config.compatibility_level.summary_service",
                         service = cloud,
-                        latest = &latest,
+                        latest = &latest_text,
                         level = &level
                     ),
-                    None => t!("check.config.compatibility_level.summary", latest = &latest, level = &level),
+                    None => t!("check.config.compatibility_level.summary", latest = &latest_text, level = &level),
                 },
                 Fix {
                     summary: t!("check.config.compatibility_level.fix"),

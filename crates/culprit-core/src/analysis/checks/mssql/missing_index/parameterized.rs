@@ -44,7 +44,7 @@ impl ParameterizedFilter<'_> {
         snapshot: &Snapshot,
         remainder: &Remainder,
         access: EngineAccess,
-    ) -> Option<(String, Option<String>)> {
+    ) -> Option<(culprit_model::SuggestedSql, Option<String>)> {
         self.remainder_sql_for(snapshot, remainder, access, access.profile())
     }
 
@@ -54,7 +54,7 @@ impl ParameterizedFilter<'_> {
         remainder: &Remainder,
         access: EngineAccess,
         profile: &crate::Profile,
-    ) -> Option<(String, Option<String>)> {
+    ) -> Option<(culprit_model::SuggestedSql, Option<String>)> {
         let index = self.index;
         match remainder {
             Remainder::Nothing => None,
@@ -70,7 +70,8 @@ impl ParameterizedFilter<'_> {
                     include,
                     index.filter.as_deref()?,
                     profile,
-                )?,
+                )?
+                .into(),
                 None,
             )),
         }
