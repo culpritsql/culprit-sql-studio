@@ -76,9 +76,10 @@ impl NativePlanFacts for MssqlPlanFacts {
         Ok(())
     }
 
-    fn redact(&mut self, _plan: &PortablePlan, _policy: &PlanPolicy) -> Result<()> {
+    fn redact(&mut self, _plan: &PortablePlan, policy: &PlanPolicy) -> Result<()> {
         self.page_server_io.retain(|_, io| io.is_valid());
-        self.current_type_schema = self.current_type_schema.take().filter(|schema| schema.is_valid());
+        self.current_type_schema =
+            self.current_type_schema.take().filter(|schema| schema.may_publish(policy.grammar()));
         Ok(())
     }
 }

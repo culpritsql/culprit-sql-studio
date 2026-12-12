@@ -130,6 +130,29 @@ impl MssqlCurrentTypeSchema {
         Self { observed_at, status, module: None, parameters: Vec::new(), types: Vec::new() }
     }
 
+    /// These names arrive already split by catalog column. Parameters are SQL markers,
+    /// collations are bare names and index kinds are native enums, never free text.
+    pub(super) fn may_publish(&self, grammar: &culprit_model::GrammarProfile) -> bool {
+        use culprit_model::plan::{is_scanner_identifier, is_valid_decoded_plan_ident as decoded};
+        self.is_valid()
+            && self.module.as_ref().is_none_or(|module| decoded(&module.schema) && decoded(&module.name))
+            && self.parameters.iter().all(|parameter| {
+                culprit_model::plan::facts::parameter_name_is_valid(&parameter.name)
+                    && is_scanner_identifier(&parameter.name, grammar, 1, true)
+            })
+            && self.types.iter().all(|data_type| {
+                decoded(&data_type.schema)
+                    && decoded(&data_type.name)
+                    && data_type.columns.iter().all(|column| {
+                        decoded(&column.name)
+                            && decoded(&column.type_schema)
+                            && decoded(&column.type_name)
+                            && column.collation.as_deref().is_none_or(|value| grammar.is_regular_identifier(value))
+                    })
+                    && data_type.indexes.iter().all(|index| decoded(&index.name) && index.has_known_kind())
+            })
+    }
+
     pub fn is_valid(&self) -> bool {
         if !valid_utc_instant(&self.observed_at) || json_size(self, MAX_MSSQL_CURRENT_TYPE_SCHEMA_BYTES).is_err() {
             return false;
@@ -241,6 +264,17 @@ impl MssqlCurrentTypeColumn {
 }
 
 impl MssqlCurrentTypeIndex {
+    fn has_known_kind(&self) -> bool {
+        matches!(
+            (self.type_code, self.native_type.as_str()),
+            (1, "CLUSTERED")
+                | (2, "NONCLUSTERED")
+                | (5, "CLUSTERED COLUMNSTORE")
+                | (6, "NONCLUSTERED COLUMNSTORE")
+                | (7, "NONCLUSTERED HASH")
+        )
+    }
+
     fn is_valid(&self, columns: &[MssqlCurrentTypeColumn]) -> bool {
         if self.index_id == 0
             || self.type_code == 0

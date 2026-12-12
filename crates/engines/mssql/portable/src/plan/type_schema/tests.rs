@@ -84,6 +84,27 @@ fn current_schema_preserves_native_units_names_generations_and_hash_index_ordina
 }
 
 #[test]
+fn only_schema_fields_that_satisfy_their_public_role_survive_redaction() {
+    let grammar = crate::PROFILE.grammar();
+    let original = schema();
+    assert!(original.may_publish(grammar), "the catalog splits the Unicode name München");
+    let edits: [fn(&mut MssqlCurrentTypeSchema); 6] = [
+        |s| s.parameters[0].name = "@p host=prod.internal".into(),
+        |s| s.types[0].columns[0].type_name = "nvarchar\u{202e}private".into(),
+        |s| s.types[0].columns[0].collation = Some("host=prod.internal".into()),
+        |s| s.types[0].indexes[0].native_type = "NONCLUSTERED HASH private".into(),
+        |s| s.types[0].indexes[0].type_code = 2,
+        |s| s.module.as_mut().unwrap().name = "private\u{200b}".into(),
+    ];
+    for edit in edits {
+        let mut candidate = original.clone();
+        edit(&mut candidate);
+        assert!(candidate.is_valid(), "native receipt validation is independent of projection");
+        assert!(!candidate.may_publish(grammar));
+    }
+}
+
+#[test]
 fn unavailable_metadata_never_carries_a_successful_empty_or_partial_schema() {
     for status in [
         MssqlCurrentTypeSchemaStatus::Restricted,
