@@ -96,3 +96,28 @@ fn clickhouse_snapshot_preserves_failure_table_joins_without_raw_database_names(
     }
     assert!(serde_json::to_string(&input).unwrap().contains(database));
 }
+
+#[test]
+fn shared_configuration_retains_measurements_and_declared_states_without_private_values() {
+    let mut snapshot: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../../fixtures/mysql-demo.json")).unwrap();
+    let setting = |name: &str, value: &str, default: &str| crate::Setting {
+        name: name.into(),
+        value: value.into(),
+        default_value: Some(default.into()),
+        scope: "server".into(),
+    };
+    snapshot.settings = vec![
+        setting("log_output", "TABLE,FILE", "private_destination"),
+        setting("sort_buffer_size", "4MB", "2MB"),
+        setting("slow_query_log", "off", "on"),
+        setting("log_error", "/private_destination/error.log", ""),
+        setting("log_output", "TABLE,private_destination", "FILE"),
+    ];
+    let projected = shared(&snapshot);
+    let mut expected = snapshot.settings[..3].to_vec();
+    expected[0].default_value = None;
+    assert_eq!(projected.settings, expected);
+    assert_eq!(shared(&projected).settings, expected);
+    assert!(!serde_json::to_string(&projected).unwrap().contains("private_destination"));
+}

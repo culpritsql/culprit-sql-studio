@@ -393,6 +393,8 @@ pub struct CatalogProfile {
     pub unused_index_advice: fn(ServerPolicyInput<'_>, Option<&str>) -> String,
     pub change_setting: fn(ServerPolicyInput<'_>, &str, &crate::SettingValue<'_>) -> SettingChange,
     pub default_setting_values: &'static [(&'static str, &'static str)],
+    /// Finite, public state names that a shared configuration snapshot may retain.
+    pub public_setting_states: &'static [&'static str],
     pub database_setting: fn(ServerPolicyInput<'_>, &str, &crate::SettingValue<'_>) -> Option<SettingChange>,
     pub supports_online_rebuild: fn(ServerPolicyInput<'_>) -> bool,
     pub refresh_statistics: fn(&dyn Dialect, crate::AdviceRelation<'_>) -> Fix,

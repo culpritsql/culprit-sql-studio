@@ -394,6 +394,7 @@ static CATALOG: CatalogProfile = CatalogProfile {
     hide_index: |_, _, _, _| None,
     unused_index_advice,
     change_setting,
+    public_setting_states: &[],
     default_setting_values: &[],
     database_setting: |_, _, _| None,
     supports_online_rebuild: |_| false,

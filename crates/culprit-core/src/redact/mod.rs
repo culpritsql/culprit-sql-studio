@@ -624,6 +624,7 @@ fn redact_snapshot_with<E>(
         }
     }
     catalog::redact_namespaces(&mut s, grammar, &lookup);
+    catalog::redact_settings(&mut s, profile.catalog);
     s.server.redact_banner(profile);
     s.server.database = lookup.mask(SensitiveKind::DatabaseName, &s.server.database);
     s.redaction_stamps = Some(RedactionStamps::shared());
