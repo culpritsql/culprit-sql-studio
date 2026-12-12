@@ -166,7 +166,10 @@ fn every_analytical_stream_has_one_complete_bounded_schema_and_checkpoints_stay_
 fn native_activity_keeps_owner_generations_separate_counters_and_bounded_utf8_sql_references() {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
     let mut activity = culprit_core::evidence::test_support::activity_observation(DefinitionPayload::sql_with_grammar(
-        &format!("SELECT {} FROM dbo.orders WHERE token='private-activity-value';", "字段".repeat(1000)),
+        &format!(
+            "{} WHERE token='private-activity-value';",
+            culprit_core::evidence::test_support::short_unicode_select()
+        ),
         roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
     ));
     activity
@@ -250,12 +253,16 @@ fn catalog_expressions_and_tuning_bodies_are_references_with_their_native_metada
     let details: Value = serde_json::from_str(projected["Details"].as_str().unwrap()).unwrap();
     assert_eq!(details["default"]["payload"]["reason"], "oversized");
     assert_eq!(details["max_length"], 80);
+    // A long hint body made of individually admissible names, so its retained payload still exceeds the preview.
+    let columns = format!("{}, ", "x".repeat(98)).repeat(1_999);
+    let hint_sql = format!("{columns}{}", "y".repeat(100));
+    assert_eq!(hint_sql.len(), 200_000);
     let hint = NativeQueryHint {
         hint_id: "1".into(),
         query_id: "7".into(),
         scope: culprit_core::QueryStoreScope::Local,
         hint: DefinitionPayload::sql_with_grammar(
-            &"x".repeat(200_000),
+            &hint_sql,
             roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
         ),
         failures: "9007199254740993".into(),
