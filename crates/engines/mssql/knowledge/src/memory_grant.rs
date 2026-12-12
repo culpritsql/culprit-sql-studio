@@ -314,7 +314,12 @@ pub fn grant_words(row: &GrantCounters, statement: &DefinitionPayload, usage: Gr
     }
     let title = match statement {
         DefinitionPayload::Available { text, .. } => {
-            let statement = culprit_model::format::text_excerpt(text, STATEMENT_TITLE_CHARACTERS);
+            let prefix = culprit_model::sql::scanner::template_prefix(
+                text,
+                culprit_mssql_portable::PROFILE.grammar(),
+                STATEMENT_TITLE_CHARACTERS,
+            );
+            let statement = if prefix.len() < text.len() { format!("{prefix}…") } else { prefix.to_owned() };
             message!("view.statement_grants.entry.named", statement = statement)
         }
         DefinitionPayload::Unavailable { .. } => message!("view.statement_grants.entry.unknown"),

@@ -164,21 +164,25 @@ fn inconsistent_or_conflicting_original_reads_are_rejected_before_derived_claims
 
 #[test]
 fn statement_titles_are_bounded_without_changing_the_original_complete_payload() {
-    let mut read = read();
-    let text = "SELECT ".to_string() + &"é".repeat(500);
-    read.observations[0].context.source_text_bytes = Some((text.encode_utf16().count() * 2).to_string());
-    read.observations[0].statement = {
-        let engine_id = crate::engine_ids::MSSQL;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-        let owner = roster.require(&engine_id).unwrap();
-        crate::telemetry::DefinitionPayload::sql_with_grammar(&text, owner.grammar())
-    };
-    let report = explain(std::slice::from_ref(&read), &[]).unwrap();
-    let Message::Catalog { arguments, .. } = &report.entries[0].title else { panic!() };
-    let MessageValue::Text(display) = &arguments["statement"] else { panic!() };
-    let DefinitionPayload::Available { text: original, .. } = &read.observations[0].statement else { panic!() };
-    assert_eq!(original, &text);
-    assert_eq!(display, &(original.chars().take(160).collect::<String>() + "…"));
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    let grammar = roster.require(&crate::engine_ids::MSSQL).unwrap().grammar();
+    let first = format!("SELECT [{}],", "é".repeat(80));
+    let exact = format!("{first} [{}]", "é".repeat(67));
+    assert_eq!(exact.chars().count(), 160);
+    for (text, expected) in [
+        (format!("{exact}, [next_column] FROM dbo.orders"), format!("{exact}…")),
+        (format!("{first} [name_{}] FROM dbo.orders", "é".repeat(90)), format!("{first}…")),
+    ] {
+        let mut read = read();
+        read.observations[0].context.source_text_bytes = Some((text.encode_utf16().count() * 2).to_string());
+        read.observations[0].statement = DefinitionPayload::sql_with_grammar(&text, grammar);
+        let report = explain(std::slice::from_ref(&read), &[]).unwrap();
+        let Message::Catalog { arguments, .. } = &report.entries[0].title else { panic!() };
+        let MessageValue::Text(display) = &arguments["statement"] else { panic!() };
+        let DefinitionPayload::Available { text: original, .. } = &read.observations[0].statement else { panic!() };
+        assert_eq!(original, &text);
+        assert_eq!(display, &expected);
+    }
 }
 
 #[test]

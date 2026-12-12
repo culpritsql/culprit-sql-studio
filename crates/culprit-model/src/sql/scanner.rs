@@ -7,6 +7,32 @@ use crate::dialect::{
 };
 use crate::dialect::{DashCommentRule, DollarQuote, GrammarProfile, HashLineComment, LineCommentKind};
 
+/// A redacted template can only be shortened between tokens of its admitted grammar.
+pub fn template_prefix<'a>(template: &'a str, grammar: &GrammarProfile, max_chars: usize) -> &'a str {
+    let Some((limit, _)) = template.char_indices().nth(max_chars) else { return template };
+    let mut cut = 0;
+    scan_spanned(template, ScanOptions::for_editor(grammar), |_, end, _| {
+        if end > limit {
+            return false;
+        }
+        cut = end;
+        true
+    });
+    template[..cut].trim_end()
+}
+
+/// Shorten a projected statement only between complete SQL tokens. The marker counts toward the limit.
+pub fn bounded_template(template: &str, policy: crate::disclosure::SqlDisclosure, max_chars: usize) -> String {
+    if max_chars == 0 {
+        return String::new();
+    }
+    if template.chars().nth(max_chars).is_none() {
+        return template.to_owned();
+    }
+    let complete = template_prefix(template, policy.grammar(), max_chars - 1);
+    format!("{complete}…")
+}
+
 /// Maximum 1-based `$N` positional parameter index preserved verbatim in redact mode; larger values are treated as numbers.
 const MAX_DOLLAR_PARAM_INDEX: u32 = 65_535;
 
@@ -465,9 +491,9 @@ impl<'a, 'grammar> Scanner<'a, 'grammar> {
         // Dollar-quoted string literals (`$$...$$` or `$tag$...$tag$`) on dialects that support them.
         if b == b'$' && grammar.dollar_quote != DollarQuote::Disabled {
             let dollar_span = if options.strict_redaction {
-                grammar.dollar_quote_tag(&bytes[i..]).map(|tag| {
-                    dollar_quoted_end(bytes, i, tag).map_or((text.len() - i, false), |end| (end - i, true))
-                })
+                grammar
+                    .dollar_quote_tag(&bytes[i..])
+                    .map(|tag| dollar_quoted_end(bytes, i, tag).map_or((text.len() - i, false), |end| (end - i, true)))
             } else {
                 archive_dollar_quote_end(grammar, &text[i..])
             };
