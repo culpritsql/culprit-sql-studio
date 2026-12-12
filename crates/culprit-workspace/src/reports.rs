@@ -1371,7 +1371,8 @@ mod tests {
         snapshot.workload = None;
         snapshot.server.capabilities.retain(|c| !c.is_workload_source());
         snapshot.server.missing.retain(|m| !m.capability.is_workload_source());
-        let sql = "CREATE EXTENSION pg_stat_statements;";
+        let fragment = culprit_postgres_portable::advice_fragments::CREATE_STATEMENTS_EXTENSION;
+        let sql = fragment.as_str();
         scope("fr", || {
             snapshot.server.missing.push(
                 culprit_core::MissingCapability::new(
@@ -1379,7 +1380,10 @@ mod tests {
                     culprit_core::message!("provider.postgres.capability.statements.not_installed"),
                 )
                 .with_fix(culprit_core::message!("provider.postgres.capability.statements.create", sql = sql))
-                .with_action(sql, Some(culprit_core::message!("provider.postgres.capability.statements.preloaded"))),
+                .with_action(
+                    culprit_model::AdviceSql::from_fragment(fragment),
+                    Some(culprit_core::message!("provider.postgres.capability.statements.preloaded")),
+                ),
             );
             save(&dir, &culprit_core::analysis::analyze_admitted(snapshot.clone(), &[], &roster, engine).unwrap())
                 .unwrap();
@@ -1399,7 +1403,7 @@ mod tests {
                     Some(culprit_core::t!("provider.postgres.capability.statements.create", sql = sql).as_str())
                 );
                 let action = missing.action.as_ref().unwrap();
-                assert_eq!(action.sql, sql);
+                assert_eq!(action.sql, culprit_model::AdviceSql::from_fragment(fragment));
                 assert_eq!(
                     action.detail.as_ref().map(culprit_core::LocalizedText::text),
                     Some(culprit_core::t!("provider.postgres.capability.statements.preloaded").as_str())

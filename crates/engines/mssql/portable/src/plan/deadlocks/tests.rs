@@ -3,6 +3,47 @@ use crate::plan::test_support::deadlocks::{KEY_LOOKUP_XDL, event};
 use culprit_model::deadlock::DeadlockPattern;
 
 #[test]
+fn deadlock_sql_keeps_qualifier_context_through_the_old_statement_clip() {
+    // At the old cut the database looks like a lone, publishable identifier.
+    let prefix = "SELECT ";
+    let database = "PRIVATE_DB";
+    let padding = " ".repeat(4000 - prefix.len() - database.len());
+    let sql = format!("{prefix}{padding}{database}.dbo.orders.id WHERE a = 'PRIVATE_LITERAL'");
+    for statement in
+        [format!("<executionStack><frame>{sql}</frame></executionStack>"), format!("<inputbuf>{sql}</inputbuf>")]
+    {
+        let xml = format!(r#"<deadlock><process-list><process id="p">{statement}</process></process-list></deadlock>"#);
+        let mut graph = parse_deadlock_xml(&xml, "pasted").unwrap().remove(0);
+        assert_eq!(graph.processes[0].statement.as_deref(), Some(sql.as_str()));
+        redact(&mut graph);
+        let rendered = graph.processes[0].statement.as_deref().unwrap();
+        assert!(!rendered.contains("PRIVATE_"));
+        assert!(rendered.contains("orders.id"));
+        let once = graph.clone();
+        redact(&mut graph);
+        assert_eq!(graph, once);
+    }
+}
+
+#[test]
+fn deadlock_object_and_procedure_names_obey_sql_server_identifier_boundaries() {
+    let xml = r#"<deadlock>
+        <process-list><process id="p">
+            <executionStack><frame procname="[PRIVATE_DB].[shop].[find.item]">SELECT 1</frame></executionStack>
+        </process></process-list>
+        <resource-list>
+            <keylock objectname="[PRIVATE_DB].[shop].[order.lines]"/>
+            <keylock objectname="PRIVATE_DB..orders"/>
+        </resource-list>
+    </deadlock>"#;
+    let mut graph = parse_deadlock_xml(xml, "pasted").unwrap().remove(0);
+    redact(&mut graph);
+    assert_eq!(graph.processes[0].procedure.as_deref(), Some("[shop].[find.item]"));
+    assert_eq!(graph.resources[0].object.as_deref(), Some("[shop].[order.lines]"));
+    assert_eq!(graph.resources[1].object, None);
+}
+
+#[test]
 fn a_saved_xdl_is_parsed_and_explained() {
     let found = parse_deadlock_xml(KEY_LOOKUP_XDL, "pasted").unwrap();
     assert_eq!(found.len(), 1);
