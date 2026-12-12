@@ -2,7 +2,7 @@
 //! closed decision made by the advisor. Its detailed prose can quote private
 //! evidence, so only the decision supplies the public explanation.
 
-use super::{advice_query_previews, project_advice_relation, sanitize_relation_identifier};
+use super::{advice_query_previews, project_advice_relation, sanitize_relation_identifier, withhold_invalid_instant};
 use crate::presentation::mask::{IdentityMasker, mask_finding_id_str};
 use culprit_core::{CandidateSource, CleanupKind, Result, TableAdviceKind, t};
 use culprit_model::disclosure::SqlDisclosure;
