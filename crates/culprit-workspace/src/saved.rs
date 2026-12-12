@@ -206,6 +206,19 @@ mod tests {
         assert!(saved.delete("Late").is_err());
         let _ = fs::remove_dir_all(dir);
     }
+
+    #[test]
+    fn a_broken_queries_file_does_not_repeat_its_text_or_path() {
+        let dir = std::env::temp_dir().join(format!("culprit-saved-broken-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let canary = "CANARY_SAVED_SQL_9f3a";
+        fs::write(dir.join("queries.toml"), format!("{canary} = [[[\n")).unwrap();
+        let error = SavedQueries::new(&dir).list().unwrap_err();
+        assert!(!error.message.contains(canary), "{error}");
+        assert!(!error.message.contains(&dir.display().to_string()), "{error}");
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
 
 #[cfg(test)]
