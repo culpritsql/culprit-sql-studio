@@ -45,8 +45,11 @@ const REQUIRES_SHARDING_FOR_INDEX_CATALOG: bool = true;
 
 pub(crate) static CONNECTION: ConnectionProfile = ConnectionProfile {
     display: culprit_model::profile::ConnectionDisplay {
+        public_editions: &[],
         compatibility_label: Some("YSQL PostgreSQL"),
-        ..culprit_model::profile::ConnectionDisplay::STANDARD
+        check_family: None,
+        saved_product: None,
+        external_history_hint: None,
     },
     selection_aliases: crate::ALIASES,
     connection_options: &[],

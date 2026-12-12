@@ -59,7 +59,10 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
             "Web Edition (64-bit)",
             "SQL Azure",
         ],
-        ..culprit_model::profile::ConnectionDisplay::STANDARD
+        compatibility_label: None,
+        check_family: None,
+        saved_product: None,
+        external_history_hint: None,
     },
     selection_aliases: &[],
     connection_options: &[

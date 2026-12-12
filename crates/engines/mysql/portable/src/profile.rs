@@ -63,10 +63,11 @@ pub static PRODUCTS: &[ProductDescriptor] = &[PRIMARY_PRODUCT, MARIADB_PRODUCT];
 
 static CONNECTION: ConnectionProfile = ConnectionProfile {
     display: culprit_model::profile::ConnectionDisplay {
+        public_editions: &["MySQL Community Server - GPL", "MySQL Enterprise Server - Commercial", "MariaDB Server"],
+        compatibility_label: None,
         check_family: Some("MySQL/MariaDB"),
         saved_product: Some(|recorded| recorded.contains(MARIADB_PRODUCT.label).then_some(MARIADB_PRODUCT.label)),
-        public_editions: &["MySQL Community Server - GPL", "MySQL Enterprise Server - Commercial", "MariaDB Server"],
-        ..culprit_model::profile::ConnectionDisplay::STANDARD
+        external_history_hint: None,
     },
     selection_aliases: &[],
     connection_options: &[],
