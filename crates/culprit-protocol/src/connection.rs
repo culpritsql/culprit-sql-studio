@@ -251,13 +251,19 @@ pub fn resolve_ca_option<'a>(
     security: &ConnectionSecuritySpec,
     spec: &'a ConnectionSpec,
 ) -> Result<Option<(&'a str, &'a str)>> {
+    // Equal paths can have different provenance (configured file vs bundled roots).
+    // Keep the profile's declared alias priority, independent of map order or casing.
     let mut selected: Option<(&'a str, &'a str)> = None;
+    let mut selected_rank = usize::MAX;
     for (key, value) in &spec.options {
-        if !key.eq_ignore_ascii_case(&security.ca_option)
-            && !security.ca_aliases.iter().any(|name| key.eq_ignore_ascii_case(name))
-        {
+        let Some(rank) = security
+            .ca_aliases
+            .iter()
+            .chain(std::iter::once(&security.ca_option))
+            .position(|name| key.eq_ignore_ascii_case(name))
+        else {
             continue;
-        }
+        };
         if value.trim().is_empty() {
             return Err(invalid_option_value(&security.ca_option));
         }
@@ -266,8 +272,10 @@ pub fn resolve_ca_option<'a>(
             if !same {
                 return Err(certificate_conflict(&security.ca_option));
             }
-        } else {
+        }
+        if rank < selected_rank {
             selected = Some((key.as_str(), value.as_str()));
+            selected_rank = rank;
         }
     }
     Ok(selected)
@@ -494,6 +502,18 @@ mod tests {
             "hostname_option": null
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn equivalent_ca_paths_keep_the_profiles_alias_order_for_provenance() {
+        let mut security = test_security_spec();
+        let spec = ConnectionSpec {
+            options: [("SSL_CA".into(), "root.pem".into()), ("ssl-ca".into(), "root.pem".into())].into_iter().collect(),
+            ..Default::default()
+        };
+        assert_eq!(resolve_ca_option(&security, &spec).unwrap(), Some(("ssl-ca", "root.pem")));
+        security.ca_aliases.reverse();
+        assert_eq!(resolve_ca_option(&security, &spec).unwrap(), Some(("SSL_CA", "root.pem")));
     }
 
     #[test]

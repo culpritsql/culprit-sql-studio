@@ -29,6 +29,7 @@ pub fn source(raw: &str) -> &'static str {
         "deadlock_history",
         "telemetry",
         "supplied-extended-events-xel",
+        "supplied-extended-events-xml",
         "pasted",
     ];
     if raw.is_empty() {
