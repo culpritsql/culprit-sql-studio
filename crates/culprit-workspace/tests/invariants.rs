@@ -111,6 +111,20 @@ fn removed_findings_have_a_trace_to_a_retained_cause() {
     assert!(removed >= 10, "exercise real cross-check removals, not an empty trace");
 }
 
+pub(crate) fn browser_value(
+    report: &culprit_core::ResolvedReport<'_>,
+    value: &impl serde::Serialize,
+) -> serde_json::Value {
+    let source = report.snapshot();
+    culprit_model::present_json_for_engine(
+        value,
+        source.engine(),
+        source.roster(),
+        culprit_model::AdviceDisclosure::Granted,
+    )
+    .expect("project the admitted browser view")
+}
+
 /// The browser loads these files directly; golden readings re-analyze them, which alone cannot catch stale UI data.
 #[test]
 fn browser_demo_outputs_match_current_analysis() {
@@ -144,33 +158,28 @@ fn browser_demo_outputs_match_current_analysis() {
             ]),
             &context,
         );
-        // CLI navigation commands are added by the CLI, while the desktop uses tile keys.
-        let mut dashboard = dashboards[connection].clone();
-        for tile in dashboard["tiles"].as_array_mut().unwrap() {
-            tile["next"] = serde_json::Value::Null;
-        }
         assert_browser_json(
-            &dashboard,
-            &serde_json::json!(culprit_workspace::dashboard_report_in(&admitted).unwrap()),
+            &dashboards[connection],
+            &browser_value(&admitted, &culprit_workspace::dashboard_report_in(&admitted).unwrap()),
             &context,
         );
         assert_browser_json(
             &advice[connection],
-            &serde_json::json!(culprit_workspace::index_advice_in(&admitted).unwrap()),
+            &browser_value(&admitted, &culprit_workspace::index_advice_in(&admitted).unwrap()),
             &context,
         );
         let by_query: serde_json::Map<String, serde_json::Value> = current
             .snapshot
             .queries()
             .iter()
-            .filter_map(|q| Some((q.id.clone(), serde_json::json!(q.plan.as_ref()?.insights))))
+            .filter_map(|q| Some((q.id.clone(), browser_value(&admitted, &q.plan.as_ref()?.insights))))
             .collect();
         assert_browser_json(&insights[connection], &serde_json::Value::Object(by_query), &context);
         if culprit_core::facts::yugabyte::activity_history(&current.snapshot).is_some() {
             activity_seen += 1;
             assert_browser_json(
                 &waits["reports"][connection],
-                &serde_json::json!(culprit_workspace::explain_waits_in(admitted.snapshot())),
+                &browser_value(&admitted, &culprit_workspace::explain_waits_in(admitted.snapshot())),
                 &context,
             );
         }
@@ -259,15 +268,22 @@ fn a_plan_note_never_uses_pages_alone_as_proof_of_a_row_misestimate() {
 }
 
 #[test]
-fn briefs_keep_lock_holders_as_the_fix_when_their_sql_only_logs_waits() {
+fn briefs_keep_lock_holders_as_the_fix_when_their_sql_only_diagnoses_waits() {
     let mut seen = 0;
     for (name, report) in demo_reports() {
         for f in report.findings.iter().filter(|f| !f.inactive && f.check == "lock-time") {
             seen += 1;
             let mut diagnostic = f.clone();
-            diagnostic.fix.as_mut().unwrap().sql = Some(culprit_model::SuggestedSql::user_statement(
-                "ALTER SYSTEM SET log_lock_waits = 'on';\nSELECT pg_reload_conf();",
-            ));
+            let engine = &report.snapshot.server.engine;
+            let sql = if engine == &engine_ids::MSSQL {
+                "SELECT request_mode FROM sys.dm_tran_locks;"
+            } else if engine == &engine_ids::MYSQL {
+                "SELECT LOCK_MODE FROM performance_schema.data_locks;"
+            } else {
+                assert!(engine == &engine_ids::POSTGRES || engine == &engine_ids::YUGABYTE);
+                "ALTER SYSTEM SET log_lock_waits = 'on';\nSELECT pg_reload_conf();"
+            };
+            diagnostic.fix.as_mut().unwrap().sql = Some(culprit_model::SuggestedSql::user_statement(sql));
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let admitted = resolve_report(&report, &roster).unwrap();
@@ -366,8 +382,14 @@ fn an_event_session_is_one_session_created_once_and_stopped() {
             for (at, _) in sql.match_indices("CREATE EVENT SESSION ") {
                 seen += 1;
                 let session = sql[at + "CREATE EVENT SESSION ".len()..].split_whitespace().next().unwrap_or_default();
+                let catalog_name = session
+                    .strip_prefix('[')
+                    .and_then(|name| name.strip_suffix(']'))
+                    .unwrap_or(session)
+                    .replace("]]", "]")
+                    .replace('\'', "''");
                 assert!(
-                    sql[..at].trim_end().ends_with(&format!("WHERE name = N'{session}')")),
+                    sql[..at].trim_end().ends_with(&format!("WHERE name = N'{catalog_name}')")),
                     "{name} {}: {session} is created only where it isn't defined yet:\n{sql}",
                     f.id
                 );

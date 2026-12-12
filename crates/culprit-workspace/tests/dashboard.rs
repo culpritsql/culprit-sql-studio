@@ -435,7 +435,7 @@ fn browser_live_views_are_the_shared_backend_assessment_for_each_recorded_state(
             );
             crate::invariants::assert_browser_json(
                 &sample,
-                &serde_json::to_value(current).unwrap(),
+                &crate::invariants::browser_value(&admitted, &current),
                 &format!("{name}/{key}: regenerate browser fixtures"),
             );
         }

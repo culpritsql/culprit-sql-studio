@@ -1232,7 +1232,7 @@ mod tests {
 
         let roster = culprit_portable_roster::builtin_roster();
         let source = culprit_workspace::plan_io::read(
-            r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders","Total Cost":12.5}}"#,
+            include_str!("../../culprit-workspace/tests/plans/mssql-scan.sqlplan"),
             &roster,
         )
         .unwrap();
@@ -1259,7 +1259,16 @@ mod tests {
             include: vec![],
             impact_pct: 50.0,
         };
-        plan.index_hints.push(hint.clone());
+        let foreign = culprit_workspace::plan_io::read(
+            r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders","Total Cost":12.5}}"#,
+            &roster,
+        )
+        .unwrap();
+        let mut mixed = foreign.portable().clone();
+        mixed.index_hints.push(hint.clone());
+        let mixed = Plan::new(mixed).unwrap();
+        assert!(PlanView::resolve(&mixed, &roster).is_err(), "Showplan hints require their native owner");
+        plan.index_hints = vec![hint.clone()];
         let fix_sql =
             scope.index_advice(&["CANARY_CATALOG", "shop", "orders"], &["customer_id".into()], &[], None).unwrap();
         let mut item =
@@ -1278,7 +1287,7 @@ mod tests {
         assert!(public.root.index.is_none());
         assert_eq!(public.root.names.partition_parent.as_ref().unwrap().schema.as_ref().unwrap().as_str(), "shop");
         let labels = node_label(&wire.root, stats);
-        assert!(labels.contains("shop.orders") && labels.contains("\"customer index\""), "{labels}");
+        assert!(labels.contains("shop.orders") && labels.contains("[customer index]"), "{labels}");
         assert!(!labels.contains("CANARY"));
         let summary = plan_value(view, insights, stats);
         assert!(!summary.to_string().contains("CANARY"), "{summary}");

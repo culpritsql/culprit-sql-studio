@@ -130,6 +130,12 @@ impl<'a> IdentityMasker<'a> {
         }
     }
 
+    pub(crate) fn mask_scan_id(&self, id: &mut String) {
+        if !is_timestamp_scan_id(id) {
+            *id = self.mask(SensitiveKind::ScanId, id);
+        }
+    }
+
     pub fn mask_if(&self, policy: SqlDisclosure, kind: SensitiveKind, raw: &str) -> String {
         if policy.allows_original() { raw.to_owned() } else { self.mask(kind, raw) }
     }
@@ -465,10 +471,8 @@ fn project_section_header(header: &mut SectionHeader, policy: SqlDisclosure, mas
     if policy.allows_original() {
         return;
     }
-    if let Some(id) = scan_id
-        && !is_timestamp_scan_id(id)
-    {
-        *id = masker.mask(SensitiveKind::ScanId, id);
+    if let Some(id) = scan_id {
+        masker.mask_scan_id(id);
     }
     mask_localized_text(title, policy, masker);
     for SectionReason { source: _, message } in unavailable_reasons {

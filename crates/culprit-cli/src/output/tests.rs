@@ -1112,15 +1112,16 @@ fn redacted_report_masks_generic_sections_finding_identities_facts_and_refinemen
         },
     ];
 
+    r.snapshot.id = "canary-non-timestamp-scan-id".into();
     r.sections = Some(vec![GenericSection {
         header: SectionHeader {
             id: "custom_section".into(),
             title: LocalizedText::raw("CANARY_UNCATALOGED_SECTION_TITLE"),
             provenance: SectionProvenance {
                 engine: r.snapshot.server.engine.clone(),
-                scan_id: Some("canary-non-timestamp-scan-id".into()),
+                scan_id: Some(r.snapshot.id.clone()),
                 database: r.snapshot.identity.clone(),
-                taken_at: UtcInstant::parse("2026-10-11T12:00:01Z").unwrap(),
+                taken_at: UtcInstant::parse(&r.snapshot.taken_at).unwrap(),
             },
             status: SectionStatus::Partial,
             sources: vec![SectionSource {
@@ -1176,8 +1177,11 @@ fn redacted_report_masks_generic_sections_finding_identities_facts_and_refinemen
 
     // Identity-free query finding ID stays unchanged.
     assert!(published.findings.iter().any(|f| f.id == query_finding_id.as_str()));
-    // Exact count survives in section body.
+    // The scan and its provenance have the same redacted identity.
     let sec = &published.sections.as_ref().unwrap()[0];
+    assert_ne!(published.snapshot.id, r.snapshot.id);
+    assert_eq!(sec.header.provenance.scan_id.as_deref(), Some(published.snapshot.id.as_str()));
+    // Exact count survives in section body.
     assert_eq!(sec.body.values[1].cell, SectionCell::Text { text: LocalizedText::raw("42") });
     assert_eq!(sec.body.values[1].label.text(), culprit_core::t!("view.suspect_pages.retained"));
 
@@ -1318,7 +1322,7 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
         false,
         vec![
             TableDdlItem::sql(culprit_model::SuggestedSql::engine_statement(
-                "CREATE TABLE canary_ddl_schema.canary_ddl_table (code TEXT DEFAULT 'CANARY_DDL_TEXT_SECRET')",
+                "CREATE TABLE canary_ddl_database.shop.orders (code TEXT DEFAULT 'CANARY_DDL_TEXT_SECRET')",
             )),
             TableDdlItem::sql(culprit_model::SuggestedSql::engine_statement(
                 "CREATE INDEX ix_secret ON t(c) WHERE c = 'CANARY_DDL_ITEM_SECRET'",
@@ -1626,6 +1630,7 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
         "fk_canary_secret_ref",
         "canary_ddl_schema",
         "canary_ddl_table",
+        "canary_ddl_database",
         "CANARY_DDL_TEXT_SECRET",
         "CANARY_DDL_ITEM_SECRET",
         "CANARY_DDL_ITEM_NOTE",

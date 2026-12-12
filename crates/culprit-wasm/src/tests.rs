@@ -171,10 +171,13 @@ fn portable_compare_and_export_keep_deep_wire_plans_while_import_stays_bounded()
         let leaf = r#"{"Node Type":"Seq Scan","Relation Name":"orders","Total Cost":12,"Plan Rows":100}"#;
         let end = "]}".repeat(depth - 1);
         let wire = format!(r#"[{{"Plan":{branch}{leaf}{end}}}]"#);
+        // The synthetic parent chain clones leaf costs. Prepare the expected
+        // comparison from its facts while passing the untouched wire to the ABI.
         let deep = saved_at_depth(depth);
         assert_eq!(deep.depth(), depth);
         let encoded = serde_json::to_string(&deep).unwrap();
         let compared = response(diff_plans(&encoded, "earlier", &other_json, "later", "{}"));
+        let deep = culprit_plans::finish_in(deep, plan_scope(PLAN_REGISTRATIONS)).unwrap();
         let expected = compare_fixture(&deep, "earlier", &other, "later");
         assert_eq!(compared["Ok"], serde_json::to_value(expected).unwrap(), "{depth} operators");
         let exported = response(export_plan(&encoded, "deep", "\"markdown\"", r#"{"redact":true}"#, clock));

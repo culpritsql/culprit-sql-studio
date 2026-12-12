@@ -407,8 +407,12 @@ fn everything_else_says_what_it_said() {
 }
 
 fn snapshot_with_sessions_issue(directory: &Path, also_docdb: bool) -> PathBuf {
-    let mut snapshot: culprit_core::SnapshotDraft =
-        serde_json::from_str(include_str!("../../../fixtures/postgres-demo.json")).unwrap();
+    let fixture = if also_docdb {
+        include_str!("../../../fixtures/yugabyte-demo.json")
+    } else {
+        include_str!("../../../fixtures/postgres-demo.json")
+    };
+    let mut snapshot: culprit_core::SnapshotDraft = serde_json::from_str(fixture).unwrap();
     snapshot.workload = None;
     snapshot.pressure = None;
     snapshot.observations.clear();
@@ -916,7 +920,7 @@ fn raw_add_refuses_a_ca_the_native_mode_ignores() {
     );
     assert!(legacy.status.success(), "{}", String::from_utf8_lossy(&legacy.stderr));
     let stored = std::fs::read_to_string(h.0.join("connections.toml")).unwrap();
-    assert!(stored.contains("sslmode = \"on\""));
+    assert!(stored.contains("ssl-mode = \"on\""));
     assert!(!stored.contains("ignored-ca"));
 }
 

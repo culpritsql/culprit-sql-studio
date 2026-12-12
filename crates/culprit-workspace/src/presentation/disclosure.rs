@@ -27,8 +27,8 @@ use culprit_model::{NativeQueryIdentity, SensitiveKind};
 
 use crate::presentation::findings::{self, FixSql};
 use crate::presentation::mask::{
-    IdentityMasker, is_timestamp_scan_id, mask_activity_key, mask_finding_id_str, mask_localized_text,
-    mask_native_identity, project_generic_section, project_jobs_section,
+    IdentityMasker, mask_activity_key, mask_finding_id_str, mask_localized_text, mask_native_identity,
+    project_generic_section, project_jobs_section,
 };
 
 fn mask_string(value: &mut String, policy: SqlDisclosure) {
@@ -619,6 +619,7 @@ pub fn report(source: &ResolvedReport<'_>) -> Result<Report> {
         &mut report;
 
     *snapshot = culprit_core::redact::redact_snapshot_in(source.snapshot())?;
+    masker.mask_scan_id(&mut snapshot.id);
     if let Some(workload) = &mut snapshot.workload {
         for query in &mut workload.queries {
             query.text = policy.sql(&query.text).into_owned();
@@ -1110,12 +1111,8 @@ pub fn redact_verification(
         findings,
         new_findings,
     } = verification;
-    for report_id in [before_report_id, after_report_id] {
-        if let Some(id) = report_id
-            && !is_timestamp_scan_id(id)
-        {
-            *id = masker.mask(SensitiveKind::ScanId, id);
-        }
+    for id in [before_report_id, after_report_id].into_iter().flatten() {
+        masker.mask_scan_id(id);
     }
     for taken_at in [before_taken_at, after_taken_at] {
         if culprit_model::parse_utc_instant(taken_at).is_err() {

@@ -1,6 +1,6 @@
-//! Item 4 (AdviceSql) failing-first pins and structural regression guards.
+//! Typed advice contracts across storage, disclosure and rendering.
 //!
-//! 1. Source guard ensuring product-generated SQL fields are never typed as `String` or `Option<String>`.
+//! 1. Compile-time contracts for product advice and fields that can also hold statements.
 //! 2. Saved/wire format refusal of legacy bare-string advice SQL.
 //! 3. Byte-identical granted SQL pins across all six engines before migrating producers.
 //! 4. Redacted-level preservation of product SQL/schema names and withholding of sensitive/value/expression canaries.
@@ -23,49 +23,78 @@ fn analyze(snapshot: Snapshot) -> Report {
     culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
 }
 
+fn mssql_with_rcsi_off(database: &str) -> Snapshot {
+    let mut snapshot = snapshot("mssql-demo.json");
+    snapshot.server.database = database.into();
+    snapshot.identity.as_mut().expect("native scan identity").database = database.into();
+    assert!(snapshot.identity_names_this_database());
+    set_setting(&mut snapshot, "is_read_committed_snapshot_on", "0");
+    snapshot
+}
+
+fn ddl_index(schema: &str, table: &str, name: &str, column: &str) -> culprit_core::IndexStat {
+    culprit_core::IndexStat {
+        schema: schema.into(),
+        table: table.into(),
+        name: name.into(),
+        kind: "btree".into(),
+        columns: vec![column.into()],
+        include: vec![],
+        filter: None,
+        is_primary_key: false,
+        is_unique: false,
+        is_clustered: false,
+        is_disabled: false,
+        state: None,
+        maintained: None,
+        has_statistics: None,
+        size_bytes: None,
+        reads: None,
+        writes: None,
+        seeks: None,
+        scans: None,
+        lookups: None,
+        last_read: None,
+        definition: None,
+        contention: None,
+        created_at_latest: None,
+        partition_of: None,
+        opclasses: None,
+        counters_since: None,
+        filter_facts: None,
+        docdb: None,
+        mssql: None,
+    }
+}
+
 fn set_setting(s: &mut Snapshot, name: &str, value: &str) {
     s.settings.retain(|x| !x.name.eq_ignore_ascii_case(name));
     s.settings.push(Setting { name: name.into(), value: value.into(), default_value: None, scope: "server".into() });
 }
 
-fn assert_field_not_string(relative_path: &str, struct_name: &str, field_name: &str) {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let path = root.join(relative_path);
-    let source = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
-    let struct_marker = format!("pub struct {struct_name}");
-    let start = source.find(&struct_marker).unwrap_or_else(|| panic!("missing `{struct_marker}` in {relative_path}"));
-    let rest = &source[start..];
-    let body_end = rest.find("\n}").unwrap_or(rest.len());
-    let body = &rest[..body_end];
-    let field_prefix = format!("pub {field_name}:");
-    let line = body
-        .lines()
-        .find(|line| line.trim().starts_with(&field_prefix))
-        .unwrap_or_else(|| panic!("missing `{field_prefix}` inside `{struct_marker}` in {relative_path}"));
-    let field_type = line.split_once(':').unwrap().1.trim().trim_end_matches(',').trim();
-    assert!(
-        field_type != "String" && field_type != "Option<String>",
-        "{relative_path}: `{struct_name}::{field_name}` must use typed AdviceSql / SuggestedSql, found `{field_type}`"
-    );
-}
-
 #[test]
 fn product_generated_sql_fields_are_never_typed_as_strings() {
-    for (path, struct_name, field_name) in [
-        ("crates/culprit-model/src/fix.rs", "Fix", "sql"),
-        ("crates/culprit-model/src/plan/portable.rs", "PlanInsight", "fix_sql"),
-        ("crates/culprit-model/src/catalog.rs", "TableDdlItem", "sql"),
-        ("crates/culprit-model/src/plan/deadlock.rs", "DeadlockFix", "sql"),
-        ("crates/culprit-model/src/capability.rs", "CapabilityAction", "sql"),
-        ("crates/culprit-model/src/policy_values.rs", "SettingChange", "sql"),
-        ("crates/culprit-core/src/dashboard.rs", "Tile", "fix_sql"),
-        ("crates/culprit-core/src/advice.rs", "IndexCandidate", "sql"),
-        ("crates/culprit-core/src/advice.rs", "IndexCleanup", "sql"),
-        ("crates/culprit-core/src/advice.rs", "TableAdvice", "sql"),
-        ("crates/culprit-core/src/drift.rs", "DriftItem", "sql"),
-    ] {
-        assert_field_not_string(path, struct_name, field_name);
-    }
+    use culprit_core::{
+        DigestIndexCreate, DigestIndexDrop, DriftItem, IndexCandidate, IndexCleanup, TableAdvice, Tile,
+    };
+    use culprit_model::catalog::TableDdlItem;
+    use culprit_model::plan::{DeadlockFix, PlanInsight};
+    use culprit_model::{AdviceSql, CapabilityAction, Fix, SettingChange, SuggestedSql};
+
+    // Type-check the public fields directly, including aliases and fully qualified types.
+    let _: fn(&Fix) -> &Option<SuggestedSql> = |f| &f.sql;
+    let _: fn(&PlanInsight) -> &Option<AdviceSql> = |f| &f.fix_sql;
+    let _: fn(&TableDdlItem) -> &Option<SuggestedSql> = |f| &f.sql;
+    let _: fn(&DeadlockFix) -> &Option<AdviceSql> = |f| &f.sql;
+    let _: fn(&CapabilityAction) -> &AdviceSql = |f| &f.sql;
+    let _: fn(&SettingChange) -> &Option<AdviceSql> = |f| &f.sql;
+    let _: fn(&Tile) -> &Option<SuggestedSql> = |f| &f.fix_sql;
+    let _: fn(&IndexCandidate) -> &Option<SuggestedSql> = |f| &f.sql;
+    let _: fn(&IndexCleanup) -> &Option<SuggestedSql> = |f| &f.sql;
+    let _: fn(&TableAdvice) -> &Option<SuggestedSql> = |f| &f.sql;
+    let _: fn(&DriftItem) -> &Option<SuggestedSql> = |f| &f.sql;
+    let _: fn(&DigestIndexCreate) -> &Option<SuggestedSql> = |f| &f.sql;
+    let _: fn(&DigestIndexDrop) -> &Option<SuggestedSql> = |f| &f.sql;
 }
 
 #[test]
@@ -336,9 +365,7 @@ fn granted_dialect_and_deadlock_sql_pins_across_all_six_engines() {
 fn redacted_advice_preserves_product_sql_and_withholds_database_and_value_canaries() {
     // 1. MSSQL config fix naming the database: redacted rendering must preserve product SQL and
     //    replace the database canary with [database].
-    let mut ms = snapshot("mssql-demo.json");
-    ms.server.database = "canary_mssql_db".into();
-    set_setting(&mut ms, "is_read_committed_snapshot_on", "0");
+    let ms = mssql_with_rcsi_off("canary_mssql_db");
     let ms_report = analyze(ms);
     let rcsi =
         ms_report.findings.iter().find(|f| f.id == "config:read-committed-snapshot").expect("mssql RCSI finding");
@@ -415,9 +442,7 @@ fn redacted_advice_preserves_product_sql_and_withholds_database_and_value_canari
 
 #[test]
 fn redacted_wire_report_contains_no_database_or_value_canaries_and_masks_two_part_database_qualifiers() {
-    let mut ms = snapshot("mssql-demo.json");
-    ms.server.database = "canary_mssql_wire_db".into();
-    set_setting(&mut ms, "is_read_committed_snapshot_on", "0");
+    let ms = mssql_with_rcsi_off("canary_mssql_wire_db");
     let ms_report = analyze(ms);
     let ms_roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     let ms_resolved = ResolvedReport::resolve(&ms_report, &ms_roster).unwrap();
@@ -493,6 +518,20 @@ fn fixtures_reports_are_typed_wire_and_demo_sidecars_match_presentation() {
         );
         let sidecar_text = std::fs::read_to_string(&sidecar_path).unwrap();
         let sidecar_value: serde_json::Value = serde_json::from_str(&sidecar_text).unwrap();
+        let roster = culprit_portable_roster::builtin_roster();
+        let report = culprit_model::with_roster_advice_fragments(&roster, None, || {
+            serde_json::from_str::<culprit_core::Report>(&wire_text)
+        })
+        .unwrap();
+        let admitted = ResolvedReport::resolve(&report, &roster).unwrap();
+        let expected = culprit_model::present_json_for_engine(
+            &report,
+            admitted.snapshot().engine(),
+            &roster,
+            culprit_model::AdviceDisclosure::Granted,
+        )
+        .unwrap();
+        assert!(sidecar_value == expected, "{}: stale browser projection", rel.display());
         // Presented browser sidecar renders SQL advice to plain strings.
         for finding in sidecar_value["findings"].as_array().into_iter().flatten() {
             if let Some(sql) = finding.pointer("/fix/sql")
@@ -868,27 +907,16 @@ fn every_engine_advice_builder_fragment_round_trips_through_wire_json() {
                 generated: false,
             },
         ]);
-        let pk_index: culprit_core::IndexStat = serde_json::from_value(serde_json::json!({
-            "schema": "app",
-            "table": "r42a_roundtrip",
-            "name": "pk_r42a",
-            "columns": ["id"],
-            "include": [],
-            "is_primary": true,
-            "is_unique": true
-        }))
-        .unwrap();
-        let ix_status: culprit_core::IndexStat = serde_json::from_value(serde_json::json!({
-            "schema": "app",
-            "table": "r42a_roundtrip",
-            "name": "ix_r42a_status",
-            "columns": ["status DESC"],
-            "include": ["total"],
-            "filter": "status = 'open'",
-            "is_primary": false,
-            "is_unique": false
-        }))
-        .unwrap();
+        let pk_index = culprit_core::IndexStat {
+            is_primary_key: true,
+            is_unique: true,
+            ..ddl_index("app", "r42a_roundtrip", "pk_r42a", "id")
+        };
+        let ix_status = culprit_core::IndexStat {
+            include: vec!["total".into()],
+            filter: Some("status = 'open'".into()),
+            ..ddl_index("app", "r42a_roundtrip", "ix_r42a_status", "status DESC")
+        };
         ddl_snap.indexes.extend([pk_index, ix_status]);
         ddl_snap.foreign_keys.push(culprit_core::ForeignKey {
             schema: "app".into(),
@@ -2051,6 +2079,7 @@ fn deadlock_redaction_does_not_classify_and_is_idempotent_across_every_fix_kind(
     assert_eq!(unclassified.resources[0].object.as_deref(), Some("….dbo.orders"));
 }
 
+#[cfg(feature = "evidence")]
 #[test]
 fn warehouse_deadlock_replay_routes_projected_deadlocks_through_redaction() {
     use culprit_core::{
@@ -2976,18 +3005,7 @@ fn real_engines_relation_advice_follows_one_chain_rule_with_collapsed_database_p
                 ref_columns: vec!["id".into()],
                 delete_rule: None,
             });
-            ddl_snap.indexes.push(
-                serde_json::from_value(serde_json::json!({
-                    "schema": two_part_lead,
-                    "table": "orders",
-                    "name": "ix_orders_parent",
-                    "columns": ["parent_id"],
-                    "include": [],
-                    "is_primary": false,
-                    "is_unique": false
-                }))
-                .unwrap(),
-            );
+            ddl_snap.indexes.push(ddl_index(two_part_lead, "orders", "ix_orders_parent", "parent_id"));
             let ddls =
                 culprit_core::dialect::snapshot_table_ddls_for(&ddl_snap, culprit_core::EngineAccess::admitted(engine));
             let advice_ddls: Vec<AdviceSql> = ddls
