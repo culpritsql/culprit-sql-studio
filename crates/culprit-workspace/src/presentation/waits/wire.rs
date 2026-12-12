@@ -256,8 +256,7 @@ fn query_preview(
 
     let query = snapshot.workload.as_ref()?.query(id)?;
     let sql = policy.sql(&query.text);
-    let template = crate::presentation::statement::bounded_template(&sql, policy, limit);
-    Some(template.split_whitespace().collect::<Vec<_>>().join(" "))
+    Some(culprit_model::sql::scanner::one_line_template(&sql, policy.grammar(), limit))
 }
 
 /// Retain the complete CLI rows, using the same proven source statement as the bounded MCP rows.

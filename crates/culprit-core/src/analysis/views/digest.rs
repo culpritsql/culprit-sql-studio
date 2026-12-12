@@ -117,7 +117,8 @@ fn build(
     });
     let top_queries_out = heaviest_queries(report, &active_inputs, top_queries, engine.profile());
     let index_advice_out = index_advice(report, advice, &active_core, top);
-    let deadlocks_out = deadlocks(report, previous_at.as_ref().map(culprit_model::UtcInstant::as_str), top);
+    let deadlocks_out =
+        deadlocks(report, previous_at.as_ref().map(culprit_model::UtcInstant::as_str), top, engine.profile());
 
     let output = portable::compose(DigestComposeInput {
         base: paired.base(),
@@ -277,7 +278,7 @@ fn index_advice(
     portable::compose_index_advice(create, drop, advice.counters, advice.notes, top)
 }
 
-fn deadlocks(report: &Report, previous_at: Option<&str>, top: usize) -> DigestDeadlocksOutput {
+fn deadlocks(report: &Report, previous_at: Option<&str>, top: usize, profile: &Profile) -> DigestDeadlocksOutput {
     let s = &report.snapshot;
     let missing_note = s.deadlocks.is_none().then(|| {
         s.source_problem(&[crate::source_id::DEADLOCKS]).or_else(|| {
@@ -287,7 +288,9 @@ fn deadlocks(report: &Report, previous_at: Option<&str>, top: usize) -> DigestDe
                 .map(|n| n.message.to_string())
         })
     });
-    portable::deadlocks(s.deadlocks.as_ref(), missing_note.flatten(), previous_at, top)
+    portable::deadlocks(s.deadlocks.as_ref(), missing_note.flatten(), previous_at, top, |statement| {
+        portable::one_line(statement, profile.grammar())
+    })
 }
 
 /// The original retained total, independent of whether its native population can be compared across captures.

@@ -374,6 +374,7 @@ pub fn deadlocks(
     missing_note: Option<String>,
     previous_at: Option<&str>,
     top: usize,
+    preview: impl Fn(&str) -> String,
 ) -> DigestDeadlocksOutput {
     let Some(d) = report else {
         return DigestDeadlocksOutput {
@@ -413,7 +414,7 @@ pub fn deadlocks(
         }
         let mut statements: Vec<String> = Vec::new();
         for p in &dl.processes {
-            if let Some(text) = p.statement.as_deref().map(one_line).filter(|t| !t.is_empty())
+            if let Some(text) = p.statement.as_deref().map(&preview).filter(|t| !t.is_empty())
                 && !statements.contains(&text)
                 && statements.len() < 2
             {
@@ -627,7 +628,7 @@ mod tests {
 
     #[test]
     fn deadlocks_missing_and_unscoped_preserve_notes() {
-        let missing = deadlocks(None, Some("Need permission.".into()), None, 5);
+        let missing = deadlocks(None, Some("Need permission.".into()), None, 5, |_| unreachable!());
         assert_eq!(missing.count, None);
         assert_eq!(missing.note.as_deref(), Some("Need permission."));
 
@@ -642,7 +643,7 @@ mod tests {
             lock_waits_logged: None,
             recent_only: false,
         };
-        let out = deadlocks(Some(&unscoped), None, None, 5);
+        let out = deadlocks(Some(&unscoped), None, None, 5, |_| unreachable!());
         assert_eq!(out.count, None);
         assert!(out.note.as_deref().unwrap().contains("Instance-wide."));
     }
