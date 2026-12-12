@@ -1234,6 +1234,11 @@ mod tests {
             try_redact_showplan("<ShowPlanXML/><![CDATA[SECRET_TOP_CDATA]]>", grammar),
             Err(ShowplanRedactionError::MalformedXml)
         );
+        assert_eq!(
+            try_redact_showplan("<!-- Culprit could not safely redact this XML plan. -->", grammar),
+            Err(ShowplanRedactionError::MalformedXml),
+            "a comment with no element is not a showplan, so the failure marker stays a refusal"
+        );
         let mut many_attrs = String::from("<ShowPlanXML");
         for i in 0..=MAX_XML_ATTRS_PER_ELEMENT {
             many_attrs.push_str(&format!(" a{i}=\"1\""));
