@@ -926,7 +926,7 @@ impl<'a> XmlScanner<'a> {
     }
 }
 
-fn lookup_ns<'a>(ns_stack: &[(Option<&'a str>, &'static str)], prefix: &str) -> Option<&'static str> {
+fn lookup_ns(ns_stack: &[(Option<&str>, &'static str)], prefix: &str) -> Option<&'static str> {
     ns_stack.iter().rev().find_map(|(bound, uri)| (*bound == Some(prefix)).then_some(*uri))
 }
 

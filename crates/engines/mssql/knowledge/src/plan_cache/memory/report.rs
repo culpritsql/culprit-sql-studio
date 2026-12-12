@@ -130,7 +130,7 @@ pub fn explain(
     })
 }
 
-pub(self) type Entry<'a> = (&'a str, &'a MssqlCacheEntryMemory);
+type Entry<'a> = (&'a str, &'a MssqlCacheEntryMemory);
 
 pub fn validate_header(context: &NativeReadContext, row_count: usize) -> Result<()> {
     if !context.is_valid()
@@ -144,7 +144,7 @@ pub fn validate_header(context: &NativeReadContext, row_count: usize) -> Result<
     Ok(())
 }
 
-pub(self) fn validate<'a>(
+fn validate<'a>(
     context: &NativeReadContext,
     rows: &[CacheEntryMemoryRow<'a>],
     source: Option<&SourceOutcome>,
@@ -205,7 +205,7 @@ fn render(observation_key: &str, entry: &MssqlCacheEntryMemory) -> CacheEntryMem
     }
 }
 
-pub(self) fn entry_words(entry: &MssqlCacheEntryMemory) -> (String, String) {
+fn entry_words(entry: &MssqlCacheEntryMemory) -> (String, String) {
     match (entry.cache_object_type.as_str(), entry.object_type.as_str()) {
         ("Compiled Plan Stub", _) => {
             (t!("view.cache_entry_memory.entry.stub"), t!("view.cache_entry_memory.investigate.stub"))
@@ -223,16 +223,12 @@ pub(self) fn entry_words(entry: &MssqlCacheEntryMemory) -> (String, String) {
     }
 }
 
-pub(self) fn known_keys(entry: &MssqlCacheEntryMemory) -> bool {
+fn known_keys(entry: &MssqlCacheEntryMemory) -> bool {
     !entry.cache_keys.is_empty()
         && entry.cache_keys.iter().all(|attribute| attribute.native_type.is_some() && attribute.value.is_some())
 }
 
-pub(self) fn same_cache_keys_except(
-    left: &MssqlCacheEntryMemory,
-    right: &MssqlCacheEntryMemory,
-    excluded: Option<&str>,
-) -> bool {
+fn same_cache_keys_except(left: &MssqlCacheEntryMemory, right: &MssqlCacheEntryMemory, excluded: Option<&str>) -> bool {
     known_keys(left)
         && known_keys(right)
         && left.cache_keys.len() == right.cache_keys.len()
@@ -283,12 +279,12 @@ fn differences(entries: &[Entry<'_>]) -> Vec<CacheEntryContextDifference> {
     differences
 }
 
-pub(self) fn same_native_statement(left: &MssqlCacheEntryMemory, right: &MssqlCacheEntryMemory) -> bool {
+fn same_native_statement(left: &MssqlCacheEntryMemory, right: &MssqlCacheEntryMemory) -> bool {
     left.sql_handle.eq_ignore_ascii_case(&right.sql_handle)
         && left.statements.iter().any(|left| right.statements.iter().any(|right| same_native_range(left, right)))
 }
 
-pub(self) fn same_native_range(left: &CacheEntryStatement, right: &CacheEntryStatement) -> bool {
+fn same_native_range(left: &CacheEntryStatement, right: &CacheEntryStatement) -> bool {
     left.context.database_id == right.context.database_id
         && left.context.identity.statement_start_bytes == right.context.identity.statement_start_bytes
         && left.context.identity.statement_end_bytes == right.context.identity.statement_end_bytes

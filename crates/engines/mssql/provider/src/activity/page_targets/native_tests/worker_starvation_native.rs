@@ -331,6 +331,14 @@ pub async fn run_worker_starvation_case(
     .await;
 }
 
+pub fn save_worker_starvation_receipt(value: &serde_json::Value) -> Result<()> {
+    crate::test_support::save_cost_receipt(
+        &crate::test_support::receipt_directory(),
+        "mssql-worker-starvation-native",
+        value,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -353,12 +361,4 @@ mod tests {
         settle_actors(&mut actors, true).await.unwrap();
         assert!(actors.is_empty());
     }
-}
-
-pub fn save_worker_starvation_receipt(value: &serde_json::Value) -> Result<()> {
-    crate::test_support::save_cost_receipt(
-        &crate::test_support::receipt_directory(),
-        "mssql-worker-starvation-native",
-        value,
-    )
 }

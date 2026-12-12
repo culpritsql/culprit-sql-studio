@@ -119,13 +119,13 @@ pub fn normalize_redirect_target_host(host: &str) -> Option<&str> {
         bracketed
     } else if host.contains(['[', ']']) {
         return None;
-    } else if host.parse::<IpAddr>().is_ok() {
-        host
-    } else if host.split('.').all(|label| {
-        !label.is_empty()
-            && !label.starts_with('-')
-            && label.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
-    }) {
+    } else if host.parse::<IpAddr>().is_ok()
+        || host.split('.').all(|label| {
+            !label.is_empty()
+                && !label.starts_with('-')
+                && label.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        })
+    {
         host
     } else {
         return None;
