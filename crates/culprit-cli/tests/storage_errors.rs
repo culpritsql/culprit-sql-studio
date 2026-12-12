@@ -122,11 +122,9 @@ async fn notification_failure_keeps_the_storage_path_out_of_the_webhook_and_its_
     }))
     .unwrap();
     let mut state = DeduplicationState::default();
-    let events =
-        AlertEvaluator::new_in(Default::default(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
-            .unwrap()
-            .evaluate(&input, &mut state)
-            .unwrap();
+    let evaluator =
+        AlertEvaluator::new_in(Default::default(), Arc::new(culprit_portable_roster::builtin_roster())).unwrap();
+    let events = evaluator.evaluate(&input, &mut state).unwrap();
     let notifier = culprit_workspace::notify::builtin_notifier();
     notifier.enqueue_events(&events, std::slice::from_ref(&route), stamp, &mut state).unwrap();
     let transport = RecordedTransport::with_replies([Err(error)]);
@@ -140,7 +138,7 @@ async fn notification_failure_keeps_the_storage_path_out_of_the_webhook_and_its_
     let payload = calls[0].body.as_ref().unwrap().expose_secret();
     let notification: Value = serde_json::from_slice(payload).unwrap();
     assert_eq!(notification["schema"], "culprit.alert.v1");
-    let journal = DurableFileDeduplicationStore::open(&home.0).unwrap();
+    let journal = DurableFileDeduplicationStore::open(&home.0, &evaluator).unwrap();
     journal.save(&state).unwrap();
     let retry: Value = serde_json::from_slice(&fs::read(home.0.join("notify-dedup.json")).unwrap()).unwrap();
     assert_eq!(retry["state"]["pending_deliveries"].as_array().unwrap().len(), 1);

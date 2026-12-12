@@ -5,6 +5,8 @@ use culprit_evidence::delivery::recovery::RecoveryRead as _;
 mod attempts;
 mod delivery_worker;
 mod discard;
+#[path = "../../../../../tests/support/disclosure.rs"]
+mod disclosure_probe;
 pub(super) mod eviction;
 mod informational;
 mod inspection;
@@ -170,6 +172,13 @@ pub(super) fn records(stream: TelemetryStream) -> Vec<TelemetryRecord> {
     }
 }
 async fn sealed(lease: &mut CaptureLease<'_>) -> CollectionManifest {
+    seal_records(lease, records).await
+}
+
+async fn seal_records(
+    lease: &mut CaptureLease<'_>,
+    page: impl Fn(TelemetryStream) -> Vec<TelemetryRecord>,
+) -> CollectionManifest {
     let mut files = crate::record_verification::create_bound(
         crate::capture::test_capture_admission(),
         lease.directory(),
@@ -183,7 +192,7 @@ async fn sealed(lease: &mut CaptureLease<'_>) -> CollectionManifest {
     files.describe(source()).unwrap();
     for (index, stream) in request().collection().streams().iter().copied().enumerate() {
         files.begin_page(index).unwrap();
-        assert!(files.write_page(index, &records(stream)).unwrap().is_none());
+        assert!(files.write_page(index, &page(stream)).unwrap().is_none());
         files.seal(index).unwrap();
     }
     files.confirm_source(culprit_core::telemetry::SourceCompletion::Verified).unwrap();
@@ -195,6 +204,72 @@ pub(crate) async fn complete(outbox: &mut Outbox) -> CollectionManifest {
     let manifest = sealed(&mut lease).await;
     lease.finish().await.unwrap();
     manifest
+}
+
+#[tokio::test]
+async fn the_sealed_outbox_payload_rechecks_source_sql_and_plans_before_delivery() {
+    use disclosure_probe::{TABLE, VALUE, planted_sql, violation};
+
+    for (statement, expect_table) in
+        [(format!("SELECT * FROM {TABLE} WHERE k = N'{VALUE}'"), true), (planted_sql(), false)]
+    {
+        let temp = tempfile::tempdir().unwrap();
+        let (path, mut outbox) = box_at(&temp);
+        let mut lease = outbox.reserve("fixture", &request()).await.unwrap();
+        let manifest = seal_records(&mut lease, |stream| {
+            let mut rows = records(stream);
+            // A digest authenticates bytes, not their disclosure. Exercise the export boundary with a producer
+            // that mistakenly stamped unredacted input, including a literal embedded in the native plan.
+            for record in &mut rows {
+                match record {
+                    TelemetryRecord::QueryDefinition(row) => {
+                        let raw = statement.clone();
+                        assert!(violation(&raw).is_some());
+                        row.sql = DefinitionPayload::from_redacted_text(raw);
+                    }
+                    TelemetryRecord::PlanDefinition(row) => {
+                        let raw =
+                            format!(r#"<ShowPlanXML><StmtSimple StatementText="SELECT '{VALUE}'" /></ShowPlanXML>"#);
+                        row.plan = DefinitionPayload::from_redacted_text(raw);
+                    }
+                    _ => {}
+                }
+            }
+            rows
+        })
+        .await;
+        lease.finish().await.unwrap();
+
+        let directory = path.join("captures").join(&manifest.capture.observation_id);
+        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+        let owner = roster.require(&engine_ids::MSSQL).unwrap();
+        let mut queries = 0;
+        let mut plans = 0;
+        for file in &manifest.files {
+            let payload = fs::read_to_string(directory.join(&file.file)).unwrap();
+            assert_eq!(violation(&payload), None, "{}", file.file);
+            for line in payload.lines() {
+                let exported: ExportedRecord = serde_json::from_str(line).unwrap();
+                match exported.record {
+                    TelemetryRecord::QueryDefinition(row) => {
+                        let DefinitionPayload::Available { ref text, .. } = row.sql else { panic!("query missing") };
+                        if expect_table {
+                            assert!(text.contains(TABLE), "the redacted template must reach the outbox");
+                        }
+                        assert_eq!(DefinitionPayload::sql_with_grammar(text, owner.grammar()), row.sql);
+                        queries += 1;
+                    }
+                    TelemetryRecord::PlanDefinition(row) => {
+                        let DefinitionPayload::Available { ref text, .. } = row.plan else { panic!("plan missing") };
+                        assert_eq!(culprit_core::telemetry::plan_in(text, owner.plan_policy()), row.plan);
+                        plans += 1;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        assert_eq!((queries, plans), (1, 1));
+    }
 }
 
 #[tokio::test]
@@ -1052,11 +1127,9 @@ async fn list_scoped_observation_ids_returns_empty_on_uninitialized_outbox_and_f
     }
     drop(outbox);
     let identity = read_identity(&bounded).unwrap();
-    let journal = repository::Journal::open_scoped(
-        &bounded.join(crate::journal_open::CAPTURE_JOURNAL_FILENAME),
-        &identity.id,
-    )
-    .unwrap();
+    let journal =
+        repository::Journal::open_scoped(&bounded.join(crate::journal_open::CAPTURE_JOURNAL_FILENAME), &identity.id)
+            .unwrap();
     let limited = journal.scoped_observation_ids_limited(route.id, route.generation, 2).unwrap();
     assert_eq!(limited.len(), 2, "scoped_observation_ids_limited must cap returned rows");
     assert_eq!(limited, vec![created_ids[2].clone(), created_ids[1].clone()]);

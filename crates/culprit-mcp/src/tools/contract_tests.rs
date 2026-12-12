@@ -6,6 +6,9 @@ use culprit_core::telemetry::DeliveryProblem;
 use culprit_workspace::{AuditOutcome, NewConnection};
 use rmcp::model::{CallToolResult, JsonObject};
 
+#[path = "../../../../tests/support/disclosure.rs"]
+mod disclosure_probe;
+
 pub(super) const BROKEN_TOOL: &str = "test_broken_statement";
 fn broken_definition() -> Tool {
     let mut broken = Tool::new(BROKEN_TOOL, "test", schema_for_type::<SqlArgs>())
@@ -69,15 +72,21 @@ async fn every_registered_tool_rejects_private_unknown_arguments_and_caps_public
         let name = tool.name.as_ref();
         assert_eq!(tool.input_schema.get("additionalProperties"), Some(&json!(false)), "{name}");
         let mut input = valid_arguments(&tool, &host);
+        if let Some(sql) = input.get_mut("sql") {
+            *sql = json!(disclosure_probe::planted_sql());
+        }
         let control = server.handle("contract", name, input.clone()).await;
+        assert_eq!(disclosure_probe::violation(&serde_json::to_string(&control).unwrap()), None, "{name}");
         assert!(serde_json::to_vec(&control).unwrap().len() <= response::MAX_OUTPUT_BYTES, "{name}");
         let control_row = server.ws.audit_log(1).unwrap().pop().unwrap();
         assert_eq!(control_row.connection.as_deref(), input.get("connection").and_then(Value::as_str), "{name}");
         assert!(control_row.sql.is_none() && control_row.with_indexes.is_none(), "unresolved engine for {name}");
         assert!(tool.input_schema.get("properties").is_none_or(|fields| fields.get(PRIVATE).is_none()));
         input.insert(PRIVATE.into(), json!(PRIVATE));
+        input.insert(disclosure_probe::LOGIN.into(), json!(disclosure_probe::planted_sql()));
         let rejected = server.handle("contract", name, input).await;
         assert_eq!(rejected.is_error, Some(true), "{name}");
+        assert_eq!(disclosure_probe::violation(&serde_json::to_string(&rejected).unwrap()), None, "{name}");
         assert!(serde_json::to_vec(&rejected).unwrap().len() <= response::MAX_OUTPUT_BYTES, "{name}");
         let error = &body(&rejected)["error"];
         assert_eq!(error["code"], "invalid_input", "{name}");
@@ -88,6 +97,7 @@ async fn every_registered_tool_rejects_private_unknown_arguments_and_caps_public
         assert_eq!(entry.outcome, AuditOutcome::Error, "{name}");
         assert!(entry.connection.is_none() && entry.sql.is_none() && entry.with_indexes.is_none(), "{name}");
         assert!(!serde_json::to_string(&entry).unwrap().contains(PRIVATE), "{name}");
+        assert_eq!(disclosure_probe::violation(&serde_json::to_string(&entry).unwrap()), None, "{name}");
 
         let minimal = valid_arguments(&tool, &host);
         for key in minimal.keys() {
@@ -471,7 +481,10 @@ async fn saved_tools_publish_the_same_evidence_after_query_access_is_removed() {
     let mut report: Report = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
     const CANARY: &str = "fixture_disclosure_value";
     let query = &mut report.snapshot.workload.as_mut().unwrap().queries[0];
-    query.text = format!("SELECT * FROM orders WHERE token = '{CANARY}' AND enabled = TRUE");
+    query.text = format!(
+        "SELECT * FROM orders WHERE token = '{CANARY}' AND enabled = TRUE AND tag = '{}'",
+        disclosure_probe::VALUE
+    );
     query.parameters = Some(CANARY.into());
     let query_id = query.id.clone();
     let finding_id = report.findings[0].id.clone();
@@ -500,6 +513,7 @@ async fn saved_tools_publish_the_same_evidence_after_query_access_is_removed() {
     for ((name, args), full) in tools.iter().zip(query_grant) {
         let reply = server.handle("contract", name, args.as_object().unwrap().clone()).await;
         assert_ne!(reply.is_error, Some(true), "{name}: {}", body(&reply));
+        assert_eq!(disclosure_probe::violation(&serde_json::to_string(&reply).unwrap()), None, "{name}");
         let limited = body(&reply);
         assert!(!limited.to_string().contains(CANARY), "{name}: {limited}");
         match *name {

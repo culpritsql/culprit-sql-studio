@@ -23,7 +23,7 @@ fn observe(state: &mut DeduplicationState, index: usize, lifecycle: &str) -> Vec
 #[test]
 fn colliding_incidents_trigger_and_resolve_independently_across_reload() {
     let dir = tempfile::tempdir().unwrap();
-    let store = DurableFileDeduplicationStore::open(dir.path()).unwrap();
+    let store = DurableFileDeduplicationStore::open(dir.path(), &super::fixture_evaluator()).unwrap();
     let mut state = DeduplicationState::default();
     for (index, (_, _, key)) in INCIDENTS.iter().enumerate() {
         let opened = observe(&mut state, index, "active");

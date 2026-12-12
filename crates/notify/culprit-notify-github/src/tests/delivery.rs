@@ -34,7 +34,8 @@ async fn assert_finds_and_closes_issue(body_size: usize) {
         let issues: Vec<_> = (1..=31)
             .map(|number| {
                 let body = if number == 31 {
-                    "<!-- culprit-alert:shop -->\r\nexisting".to_string()
+                    "<!-- culprit-alert:culprit:high-finding:0e90bc99b560bb6c8b28afde286a0658 -->\r\nexisting"
+                        .to_string()
                 } else {
                     format!("<!-- culprit-alert:other-{number} -->\n{}", "x".repeat(body_size))
                 };
@@ -223,7 +224,9 @@ async fn a_full_list_without_a_match_never_creates_or_acknowledges_absence() {
 #[tokio::test]
 async fn the_last_issue_in_a_full_response_is_still_discoverable() {
     let mut issues: Vec<_> = (1..100).map(|number| json!({"number":number,"body":null})).collect();
-    issues.push(json!({"number":100,"body":"<!-- culprit-alert:shop -->"}));
+    issues.push(
+        json!({"number":100,"body":"<!-- culprit-alert:culprit:high-finding:0e90bc99b560bb6c8b28afde286a0658 -->"}),
+    );
     let transport = RecordedTransport::with_replies([reply(200, json!(issues))]);
     let receipt = deliver(AlertTransition::Triggered, &transport).await.unwrap();
     assert_eq!(receipt.external_id.as_deref(), Some("100"));
@@ -245,7 +248,7 @@ async fn a_resolution_skips_a_pull_request_even_if_it_quotes_the_marker_on_its_f
     let transport = RecordedTransport::with_replies([reply(
         200,
         json!([{
-            "number":42, "body":"<!-- culprit-alert:shop -->", "pull_request":{}
+            "number":42, "body":"<!-- culprit-alert:culprit:high-finding:0e90bc99b560bb6c8b28afde286a0658 -->", "pull_request":{}
         }]),
     )]);
     let result = deliver(AlertTransition::Resolved, &transport).await.unwrap();
@@ -489,7 +492,10 @@ async fn a_rejected_issue_create_after_label_preflight_explains_the_failure_and_
         assert!(outcome.deliveries.is_empty());
         assert_eq!(outcome.failures.len(), 1);
         assert_eq!(state.pending_deliveries.len(), 1);
-        assert_eq!(state.pending_deliveries[0].event.dedup_key, "shop");
+        assert_eq!(
+            state.pending_deliveries[0].event.dedup_key,
+            "culprit:high-finding:0e90bc99b560bb6c8b28afde286a0658"
+        );
         let error = &outcome.failures[0].1;
         assert_eq!(
             error.message,

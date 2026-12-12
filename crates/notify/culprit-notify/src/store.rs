@@ -1,3 +1,4 @@
+use crate::{AlertEvaluator, evaluator::AlertDisclosure};
 use culprit_admission::durable_fs;
 use culprit_model::{Error, Result, format, t};
 use serde::{Deserialize, Serialize};
@@ -92,9 +93,9 @@ fn valid_resource_history<T>(history: &ResourceHistory<T>, valid_record: impl Fn
 // Only the private journal decoder instantiates these records with fields awaiting validation.
 mod journal {
     use super::{
-        DeduplicationState, EpisodeAlertStatus, IncidentIdentity, PendingRouteDelivery, ResourceHistory,
-        TrackedAvailability, TrackedEpisode, TrackedFinding, episodes, journal, unique, valid_history_key,
-        valid_resource_history,
+        AlertDisclosure, DeduplicationState, EpisodeAlertStatus, IncidentIdentity, PendingRouteDelivery,
+        ResourceHistory, TrackedAvailability, TrackedEpisode, TrackedFinding, episodes, journal, unique,
+        valid_history_key, valid_resource_history,
     };
     use culprit_model::{Error, Result, t};
     use serde::{Deserialize, Serialize};
@@ -161,10 +162,10 @@ mod journal {
         V4(State),
     }
 
-    pub(super) fn decode(bytes: &[u8]) -> Option<DeduplicationState> {
+    pub(super) fn decode(bytes: &[u8], disclosure: &AlertDisclosure) -> Option<DeduplicationState> {
         let Journal::V4(state): Journal<journal::State<crate::RedactedAlertEvent>> =
             serde_json::from_slice(bytes).ok()?;
-        // The private journal owns already-redacted SQL. Validate structural bounds without reinterpreting escaped text.
+        // Admit every pending event before returning any delivery to the notifier.
         let pending_deliveries = state
             .pending_deliveries
             .into_iter()
@@ -173,7 +174,11 @@ mod journal {
                     opening_ended: delivery.opening_ended,
                     route: delivery.route,
                     queued_at: delivery.queued_at,
-                    event: delivery.event.restore_from_journal(&JournalDecoder(()))?,
+                    event: delivery.event.restore_from_journal(
+                        &JournalDecoder(()),
+                        &disclosure.roster,
+                        disclosure.archive_origin.as_deref(),
+                    )?,
                 })
             })
             .collect::<Option<_>>()?;
@@ -243,10 +248,11 @@ impl DeduplicationStore for MemoryDeduplicationStore {
 pub struct DurableFileDeduplicationStore {
     state_path: PathBuf,
     _owner: durable_fs::ExclusiveFile,
+    disclosure: AlertDisclosure,
 }
 
 impl DurableFileDeduplicationStore {
-    pub fn open(directory: &Path) -> Result<Self> {
+    pub fn open(directory: &Path, evaluator: &AlertEvaluator) -> Result<Self> {
         if !directory.exists() {
             durable_fs::create_directory(directory).map_err(|_| Error::internal(t!("notify.store.failed")))?;
         }
@@ -260,16 +266,16 @@ impl DurableFileDeduplicationStore {
             durable_fs::OwnershipError::Contended => Error::invalid(t!("notify.store.contended")),
             _ => Error::internal(t!("notify.store.failed")),
         })?;
-        Ok(Self { state_path: directory.join(STATE_FILE), _owner: owner })
+        Ok(Self { state_path: directory.join(STATE_FILE), _owner: owner, disclosure: evaluator.disclosure.clone() })
     }
 
     /// Dry runs read an atomic snapshot without creating the directory, lock, or journal.
-    pub fn preview(directory: &Path) -> DeduplicationState {
-        Self::read_snapshot(directory).map(|loaded| loaded.state).unwrap_or_default()
+    pub fn preview(directory: &Path, evaluator: &AlertEvaluator) -> DeduplicationState {
+        Self::read_snapshot(directory, evaluator).map(|loaded| loaded.state).unwrap_or_default()
     }
 
-    pub fn read_snapshot(directory: &Path) -> Result<LoadedJournal> {
-        read_journal(&directory.join(STATE_FILE))
+    pub fn read_snapshot(directory: &Path, evaluator: &AlertEvaluator) -> Result<LoadedJournal> {
+        read_journal(&directory.join(STATE_FILE), &evaluator.disclosure)
     }
 
     /// Announce an accepted discard before writing. The observer chooses whether the result also carries the notice.
@@ -300,7 +306,7 @@ impl DurableFileDeduplicationStore {
 
 impl DeduplicationStore for DurableFileDeduplicationStore {
     fn load(&self) -> Result<LoadedJournal> {
-        read_journal(&self.state_path)
+        read_journal(&self.state_path, &self.disclosure)
     }
 
     fn save(&self, state: &DeduplicationState) -> Result<()> {
@@ -308,7 +314,7 @@ impl DeduplicationStore for DurableFileDeduplicationStore {
     }
 }
 
-fn read_journal(path: &Path) -> Result<LoadedJournal> {
+fn read_journal(path: &Path, disclosure: &AlertDisclosure) -> Result<LoadedJournal> {
     let file = match durable_fs::regular_file(path) {
         Ok(file) => file,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
@@ -320,7 +326,7 @@ fn read_journal(path: &Path) -> Result<LoadedJournal> {
     file.take((MAX_STATE_FILE_BYTES + 1) as u64)
         .read_to_end(&mut bytes)
         .map_err(|_| Error::internal(t!("notify.store.failed")))?;
-    let state = (bytes.len() <= MAX_STATE_FILE_BYTES).then(|| journal::decode(&bytes)).flatten();
+    let state = (bytes.len() <= MAX_STATE_FILE_BYTES).then(|| journal::decode(&bytes, disclosure)).flatten();
     Ok(LoadedJournal { requires_replacement: state.is_none(), state: state.unwrap_or_default() })
 }
 

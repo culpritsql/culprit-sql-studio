@@ -302,9 +302,13 @@ mod tests {
 
         let unsafe_key = "shop\n-->`item`";
         let triggered = event(unsafe_key, AlertTransition::Triggered, AlertSeverity::High);
-        assert_eq!(triggered.dedup_key, r"shop\n-->`item`");
+        assert_eq!(triggered.dedup_key, "culprit:high-finding:4d570c9376360a183685481206e61683");
         let marker = GitHubIssueSink::fingerprint_marker(&triggered.dedup_key);
-        assert_eq!(marker, "<!-- culprit-alert-hex:73686f705c6e2d2d3e606974656d60 -->");
+        assert_eq!(marker, "<!-- culprit-alert:culprit:high-finding:4d570c9376360a183685481206e61683 -->");
+        assert_eq!(
+            GitHubIssueSink::fingerprint_marker(r"shop\n-->`item`"),
+            "<!-- culprit-alert-hex:73686f705c6e2d2d3e606974656d60 -->"
+        );
         let transport = RecordedTransport::with_replies([
             Ok(OutboundHttpResponse { status: 200, body: b"[]".to_vec() }),
             Ok(OutboundHttpResponse { status: 200, body: br#"{"permissions":{"push":true}}"#.to_vec() }),
@@ -327,13 +331,25 @@ mod tests {
         let calls = transport.calls();
         let issue: Value = serde_json::from_slice(calls[3].body.as_ref().unwrap().expose_secret()).unwrap();
         assert_eq!(issue["labels"], json!(["database", "culprit"]));
-        assert_eq!(issue["title"], "[Culprit] orders-prod: `` Missing index on `orders` ``");
+        assert_eq!(issue["title"], "[Culprit] [redacted]: High-severity finding");
         let body = issue["body"].as_str().unwrap();
         assert_eq!(body.lines().next(), Some(marker.as_str()));
-        assert!(body.contains(r"- **Correlation key:** `` shop\n-->`item` ``"));
-        assert!(body.ends_with("[Inspect in Culprit](https://archive.example.org/item%29%20[link]%28else)"));
-        assert!(body.lines().any(|line| line
-            == r#"shop\\'s \\"orders\\" in \\\\staging \[link\]\(https\://example\.org\) \*bold\* \<\!channel\>"#));
+        assert!(body.contains(r"- **Correlation key:** `culprit:high-finding:4d570c9376360a183685481206e61683`"));
+        assert!(!body.contains("orders-prod") && !body.contains("archive.example.org"));
+        assert!(
+            body.lines()
+                .any(|line| line == r"Open the saved observation in Culprit to review the evidence and next steps\.")
+        );
+        assert_eq!(super::title_field("Missing index on `orders`"), "`` Missing index on `orders` ``");
+        assert_eq!(code_span(r"shop\n-->`item`"), r"`` shop\n-->`item` ``");
+        assert_eq!(
+            super::markdown_destination("https://archive.example.org/item) [link](else"),
+            "https://archive.example.org/item%29%20[link]%28else"
+        );
+        assert_eq!(
+            markdown_paragraph(r#"shop\'s \"orders\" in \\staging [link](https://example.org) *bold* <!channel>"#),
+            r#"shop\\'s \\"orders\\" in \\\\staging \[link\]\(https\://example\.org\) \*bold\* \<\!channel\>"#
+        );
         assert_eq!(created.external_id.as_deref(), Some("77"));
 
         let resolved = event(unsafe_key, AlertTransition::Resolved, AlertSeverity::Info);
@@ -352,15 +368,23 @@ mod tests {
         let cfg = config();
         let builtin = culprit_notify::deterministic_dedup_key(AlertCategory::Incident, &["shop"]);
         let safe_keys = ["shop%ops", "shop%25ops", &builtin, "a--b<c>d", "hex:73686f70"];
-        let existing: Vec<_> = safe_keys.iter().enumerate().map(|(index, key)| {
-            json!({ "number": index + 10, "body": format!("<!-- culprit-alert:{key} -->\nexisting") })
-        }).collect();
+        let existing: Vec<_> = safe_keys
+            .iter()
+            .enumerate()
+            .map(|(index, key)| {
+                let published = culprit_notify::deterministic_dedup_key(AlertCategory::HighFinding, &[key]);
+                json!({ "number": index + 10, "body": format!("<!-- culprit-alert:{published} -->\nexisting") })
+            })
+            .collect();
         for (index, key) in safe_keys.iter().enumerate() {
             let legacy_marker = format!("<!-- culprit-alert:{key} -->");
             assert_eq!(GitHubIssueSink::fingerprint_marker(key), legacy_marker);
+            let published = culprit_notify::deterministic_dedup_key(AlertCategory::HighFinding, &[key]);
+            let canonical_marker = format!("<!-- culprit-alert:{published} -->");
             let mut issues = vec![
-                json!({ "number": 1, "body": format!("<!-- culprit-alert:other -->\n{legacy_marker}") }),
-                json!({ "number": 2, "body": format!("{legacy_marker} extra") }),
+                json!({ "number": 1, "body": format!("<!-- culprit-alert:other -->\n{canonical_marker}") }),
+                json!({ "number": 2, "body": format!("{canonical_marker} extra") }),
+                json!({ "number": 3, "body": legacy_marker }),
             ];
             issues.extend_from_slice(&existing);
             let transport = RecordedTransport::with_replies([

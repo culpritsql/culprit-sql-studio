@@ -72,7 +72,7 @@ impl NotificationTransport for Repository {
 
 async fn assert_shift(transition: AlertTransition) {
     let mut subjects: Vec<_> = (1..=10).map(|number| json!({"number":number,"body":"other"})).collect();
-    subjects.push(json!({"number":11,"body":"<!-- culprit-alert:shop -->\r\nours"}));
+    subjects.push(json!({"number":11,"body":"<!-- culprit-alert:culprit:high-finding:0e90bc99b560bb6c8b28afde286a0658 -->\r\nours"}));
     let repo = Repository::new(subjects, Some(true));
     let result = GitHubIssueSink::new()
         .deliver(

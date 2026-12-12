@@ -1,5 +1,6 @@
 use crate::{
-    AlertCategory, AlertSeverity, AlertTransition, RedactedAlertEvent, SanitizedAlertEvent, deterministic_dedup_key,
+    AlertCategory, AlertSeverity, AlertTransition, SanitizedAlertEvent, deterministic_dedup_key,
+    event::AlertFacts,
     store::{
         DeduplicationState, EpisodeAlertStatus, IncidentIdentity, TrackedAvailability, TrackedEpisode, TrackedFinding,
         valid_history_key,
@@ -56,21 +57,6 @@ impl AlertEvaluationPolicy {
             return Err(culprit_model::Error::invalid(t!("notify.config.invalid_origin")));
         }
         Ok(())
-    }
-
-    fn deep_link(&self, resource_alias: &str) -> Option<String> {
-        let base = self.archive_viewer_origin.as_deref().and_then(culprit_auth::https_origin)?;
-        let encoded: String = resource_alias
-            .bytes()
-            .flat_map(|byte| {
-                if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.') {
-                    vec![byte as char]
-                } else {
-                    format!("%{byte:02X}").chars().collect()
-                }
-            })
-            .collect();
-        crate::validate_deep_link(&format!("{base}/?resource={encoded}"))
     }
 }
 
@@ -193,7 +179,14 @@ pub struct AlertBatchInput {
 /// Pure, deterministic alert evaluator (`(AlertBatchInput, &mut DeduplicationState) -> Vec<SanitizedAlertEvent>`).
 pub struct AlertEvaluator {
     policy: AlertEvaluationPolicy,
-    roster: Arc<Roster>,
+    pub(crate) disclosure: AlertDisclosure,
+}
+
+/// Journal replay uses exactly the roster and validated archive origin used for publication.
+#[derive(Clone)]
+pub(crate) struct AlertDisclosure {
+    pub roster: Arc<Roster>,
+    pub archive_origin: Option<String>,
 }
 
 /// An immutable borrow keeps the input's validated history keys intact until evaluation.
@@ -227,7 +220,12 @@ impl AlertEvaluator {
 
     pub fn new_in(policy: AlertEvaluationPolicy, roster: Arc<Roster>) -> Result<Self> {
         policy.validate()?;
-        Ok(Self { policy, roster })
+        let archive_origin = policy.archive_viewer_origin.as_deref().and_then(culprit_auth::https_origin);
+        Ok(Self { policy, disclosure: AlertDisclosure { roster, archive_origin } })
+    }
+
+    fn publish(&self, facts: AlertFacts<'_>) -> SanitizedAlertEvent {
+        facts.publish(&self.disclosure.roster, self.disclosure.archive_origin.as_deref())
     }
 
     pub fn evaluate(
@@ -277,7 +275,7 @@ impl AlertEvaluator {
         for owner in owners {
             match owner {
                 Some(owner) => {
-                    self.roster.require(owner)?;
+                    self.disclosure.roster.require(owner)?;
                 }
                 None => return Err(EngineRefusal::unknown("").into()),
             }
@@ -363,28 +361,21 @@ impl AlertEvaluator {
                                 headline: incident.title.clone(),
                             },
                         );
-                        emitted.push(
-                            RedactedAlertEvent {
-                                dedup_key,
-                                category: AlertCategory::Incident,
-                                transition: AlertTransition::Triggered,
-                                severity: AlertSeverity::Critical,
-                                engine: incident.engine.clone(),
-                                resource_alias: incident.connection_alias.clone(),
-                                database_name: incident.database_name.clone(),
-                                environment: incident.environment.clone(),
-                                headline: incident.title.clone(),
-                                summary: incident.victim_summary.clone(),
-                                culprit_query: incident.culprit_query.clone(),
-                                victim_summary: Some(incident.victim_summary.clone()),
-                                developer_action: Some(incident.developer_action.clone()),
-                                verification: Some(incident.verification.clone()),
-                                proximity_marks: Vec::new(),
-                                observed_at: incident.observed_until.clone(),
-                                deep_link: self.policy.deep_link(&incident.connection_alias),
-                            }
-                            .sanitized_in(&self.roster),
-                        );
+                        emitted.push(self.publish(AlertFacts {
+                            dedup_key,
+                            category: AlertCategory::Incident,
+                            transition: AlertTransition::Triggered,
+                            severity: AlertSeverity::Critical,
+                            engine: incident.engine.as_ref(),
+                            has_database: incident.database_name.is_some(),
+                            environment: incident.environment.as_deref(),
+                            culprit_query: incident.culprit_query.as_deref(),
+                            observed_at: if incident.observed_until.is_empty() {
+                                evaluated_at
+                            } else {
+                                &incident.observed_until
+                            },
+                        }));
                     }
                 },
                 "resolved" => {
@@ -394,32 +385,21 @@ impl AlertEvaluator {
                         tracked.status = EpisodeAlertStatus::Resolved;
                         tracked.delivered = false;
                         tracked.updated_at = incident.observed_until.clone();
-                        emitted.push(
-                            RedactedAlertEvent {
-                                dedup_key,
-                                category: AlertCategory::Incident,
-                                transition: AlertTransition::Resolved,
-                                severity: AlertSeverity::Info,
-                                engine: incident.engine.clone(),
-                                resource_alias: incident.connection_alias.clone(),
-                                database_name: incident.database_name.clone(),
-                                environment: incident.environment.clone(),
-                                headline: incident.title.clone(),
-                                summary: t!("notify.event.incident_resolved", alias = &incident.connection_alias),
-                                culprit_query: incident.culprit_query.clone(),
-                                victim_summary: None,
-                                developer_action: None,
-                                verification: Some(incident.verification.clone()),
-                                proximity_marks: Vec::new(),
-                                observed_at: if incident.observed_until.is_empty() {
-                                    evaluated_at.to_string()
-                                } else {
-                                    incident.observed_until.clone()
-                                },
-                                deep_link: self.policy.deep_link(&incident.connection_alias),
-                            }
-                            .sanitized_in(&self.roster),
-                        );
+                        emitted.push(self.publish(AlertFacts {
+                            dedup_key,
+                            category: AlertCategory::Incident,
+                            transition: AlertTransition::Resolved,
+                            severity: AlertSeverity::Info,
+                            engine: incident.engine.as_ref(),
+                            has_database: incident.database_name.is_some(),
+                            environment: incident.environment.as_deref(),
+                            culprit_query: incident.culprit_query.as_deref(),
+                            observed_at: if incident.observed_until.is_empty() {
+                                evaluated_at
+                            } else {
+                                &incident.observed_until
+                            },
+                        }));
                     }
                 }
                 _ => {}
@@ -469,28 +449,17 @@ impl AlertEvaluator {
             entry.headline = finding.title.clone();
             if !entry.alerted && entry.consecutive_windows >= self.policy.min_consecutive_windows {
                 entry.alerted = true;
-                emitted.push(
-                    RedactedAlertEvent {
-                        dedup_key: finding_dedup_key(&finding.resource_id, &finding.finding_id),
-                        category: AlertCategory::HighFinding,
-                        transition: AlertTransition::Triggered,
-                        severity: AlertSeverity::High,
-                        engine: finding.engine.clone(),
-                        resource_alias: finding.connection_alias.clone(),
-                        database_name: finding.database_name.clone(),
-                        environment: finding.environment.clone(),
-                        headline: finding.title.clone(),
-                        summary: finding.summary.clone(),
-                        culprit_query: finding.query_sql.clone(),
-                        victim_summary: None,
-                        developer_action: finding.developer_action.clone(),
-                        verification: finding.verification.clone(),
-                        proximity_marks: Vec::new(),
-                        observed_at: finding.observed_until.clone(),
-                        deep_link: self.policy.deep_link(&finding.connection_alias),
-                    }
-                    .sanitized_in(&self.roster),
-                );
+                emitted.push(self.publish(AlertFacts {
+                    dedup_key: finding_dedup_key(&finding.resource_id, &finding.finding_id),
+                    category: AlertCategory::HighFinding,
+                    transition: AlertTransition::Triggered,
+                    severity: AlertSeverity::High,
+                    engine: finding.engine.as_ref(),
+                    has_database: finding.database_name.is_some(),
+                    environment: finding.environment.as_deref(),
+                    culprit_query: finding.query_sql.as_deref(),
+                    observed_at: &finding.observed_until,
+                }));
             }
         }
 
@@ -502,7 +471,7 @@ impl AlertEvaluator {
                     return true;
                 }
                 if tracked.alerted {
-                    emitted.push(finding_resolution(&self.policy, resource, id, tracked, evaluated_at, &self.roster));
+                    emitted.push(finding_resolution(self, resource, id, tracked, evaluated_at));
                 }
                 false
             });
@@ -529,28 +498,17 @@ impl AlertEvaluator {
                 continue;
             }
             let dedup_key = regression_dedup_key(&regression.resource_id, &regression.regression_id);
-            emitted.push(
-                RedactedAlertEvent {
-                    dedup_key,
-                    category: AlertCategory::Regression,
-                    transition: AlertTransition::Triggered,
-                    severity: AlertSeverity::High,
-                    engine: regression.engine.clone(),
-                    resource_alias: regression.connection_alias.clone(),
-                    database_name: regression.database_name.clone(),
-                    environment: regression.environment.clone(),
-                    headline: regression.title.clone(),
-                    summary: regression.summary.clone(),
-                    culprit_query: regression.query_sql.clone(),
-                    victim_summary: None,
-                    developer_action: regression.developer_action.clone(),
-                    verification: regression.verification.clone(),
-                    proximity_marks: regression.proximity_marks.clone(),
-                    observed_at: regression.observed_until.clone(),
-                    deep_link: self.policy.deep_link(&regression.connection_alias),
-                }
-                .sanitized_in(&self.roster),
-            );
+            emitted.push(self.publish(AlertFacts {
+                dedup_key,
+                category: AlertCategory::Regression,
+                transition: AlertTransition::Triggered,
+                severity: AlertSeverity::High,
+                engine: regression.engine.as_ref(),
+                has_database: regression.database_name.is_some(),
+                environment: regression.environment.as_deref(),
+                culprit_query: regression.query_sql.as_deref(),
+                observed_at: &regression.observed_until,
+            }));
         }
         Ok(())
     }
@@ -571,13 +529,13 @@ impl AlertEvaluator {
                         tracked.degraded = true;
                         tracked.last_state = item.state.clone();
                         tracked.updated_at = item.observed_at.clone();
-                        emitted.push(availability_event(&self.policy, item, dedup_key, true, &self.roster));
+                        emitted.push(availability_event(self, item, dedup_key, true));
                     } else if healthy && tracked.degraded {
                         tracked.degraded = false;
                         tracked.delivered = false;
                         tracked.last_state = item.state.clone();
                         tracked.updated_at = item.observed_at.clone();
-                        emitted.push(availability_event(&self.policy, item, dedup_key, false, &self.roster));
+                        emitted.push(availability_event(self, item, dedup_key, false));
                     } else {
                         tracked.last_state = item.state.clone();
                         tracked.updated_at = item.observed_at.clone();
@@ -597,7 +555,7 @@ impl AlertEvaluator {
                         },
                     );
                     if !healthy {
-                        emitted.push(availability_event(&self.policy, item, dedup_key, true, &self.roster));
+                        emitted.push(availability_event(self, item, dedup_key, true));
                     }
                 }
             }
@@ -618,82 +576,47 @@ pub(crate) fn finding_dedup_key(resource_id: &str, finding_id: &str) -> String {
 }
 
 fn finding_resolution(
-    policy: &AlertEvaluationPolicy,
+    evaluator: &AlertEvaluator,
     resource_id: &str,
     finding_id: &str,
     tracked: &TrackedFinding,
     evaluated_at: &str,
-    roster: &Roster,
 ) -> SanitizedAlertEvent {
-    RedactedAlertEvent {
+    evaluator.publish(AlertFacts {
         dedup_key: finding_dedup_key(resource_id, finding_id),
         category: AlertCategory::HighFinding,
         transition: AlertTransition::Resolved,
         severity: AlertSeverity::Info,
-        engine: tracked.engine.clone(),
-        resource_alias: tracked.resource_alias.clone(),
-        database_name: tracked.database_name.clone(),
-        environment: tracked.environment.clone(),
-        headline: tracked.headline.clone(),
-        summary: t!("notify.event.finding_resolved", alias = &tracked.resource_alias),
+        engine: tracked.engine.as_ref(),
+        has_database: tracked.database_name.is_some(),
+        environment: tracked.environment.as_deref(),
         culprit_query: None,
-        victim_summary: None,
-        developer_action: None,
-        verification: None,
-        proximity_marks: Vec::new(),
-        observed_at: evaluated_at.to_string(),
-        deep_link: policy.deep_link(&tracked.resource_alias),
-    }
-    .sanitized_in(roster)
+        observed_at: evaluated_at,
+    })
 }
 
 fn availability_event(
-    policy: &AlertEvaluationPolicy,
+    evaluator: &AlertEvaluator,
     item: &AvailabilityAlertInput,
     dedup_key: String,
     degraded: bool,
-    roster: &Roster,
 ) -> SanitizedAlertEvent {
-    let (transition, severity, headline, summary) = if degraded {
-        let issues = if item.context_issues.is_empty() {
-            item.state.clone()
-        } else {
-            format!("{} ({})", item.state, item.context_issues.join(", "))
-        };
-        (
-            AlertTransition::AvailabilityDegraded,
-            AlertSeverity::Warning,
-            t!("notify.event.availability_degraded_title", alias = &item.connection_alias, state = &item.state),
-            t!("notify.event.availability_degraded_summary", alias = &item.connection_alias, detail = &issues),
-        )
+    let (transition, severity) = if degraded {
+        (AlertTransition::AvailabilityDegraded, AlertSeverity::Warning)
     } else {
-        (
-            AlertTransition::AvailabilityRecovered,
-            AlertSeverity::Info,
-            t!("notify.event.availability_recovered_title", alias = &item.connection_alias),
-            t!("notify.event.availability_recovered_summary", alias = &item.connection_alias),
-        )
+        (AlertTransition::AvailabilityRecovered, AlertSeverity::Info)
     };
-    RedactedAlertEvent {
+    evaluator.publish(AlertFacts {
         dedup_key,
         category: AlertCategory::EvidenceAvailability,
         transition,
         severity,
         engine: None,
-        resource_alias: item.connection_alias.clone(),
-        database_name: item.database_name.clone(),
-        environment: item.environment.clone(),
-        headline,
-        summary,
+        has_database: item.database_name.is_some(),
+        environment: item.environment.as_deref(),
         culprit_query: None,
-        victim_summary: None,
-        developer_action: None,
-        verification: None,
-        proximity_marks: Vec::new(),
-        observed_at: item.observed_at.clone(),
-        deep_link: policy.deep_link(&item.connection_alias),
-    }
-    .sanitized_in(roster)
+        observed_at: &item.observed_at,
+    })
 }
 
 pub(crate) fn parse_utc(value: &str) -> Result<DateTime<Utc>> {

@@ -6,6 +6,10 @@ use serde_json::json;
 mod capacity;
 mod http_responses;
 
+fn fixture_evaluator() -> AlertEvaluator {
+    AlertEvaluator::new_in(Default::default(), Arc::new(culprit_portable_roster::builtin_roster())).unwrap()
+}
+
 struct WebhookCredentials;
 
 impl CredentialResolver for WebhookCredentials {
@@ -77,7 +81,7 @@ async fn invalid_history_input_leaves_the_webhook_retry_queued_until_a_valid_run
     assert_eq!(failure.code, ErrorCode::QueryFailed);
     let path = dir.path().join("notify-dedup.json");
     let pending = std::fs::read(&path).unwrap();
-    assert_eq!(DurableFileDeduplicationStore::preview(dir.path()).pending_deliveries.len(), 1);
+    assert_eq!(DurableFileDeduplicationStore::preview(dir.path(), &fixture_evaluator()).pending_deliveries.len(), 1);
     let healthy_sink = RecordedTransport::default();
     let invalid = availability_batch("new\tresource", "observed");
     let error = evaluate(&invalid, &healthy_sink).await.unwrap_err();
@@ -90,7 +94,7 @@ async fn invalid_history_input_leaves_the_webhook_retry_queued_until_a_valid_run
     let mut oversized = valid.clone();
     oversized.availability[0].connection_alias = "x".repeat(8 * 1024 * 1024);
     let error = evaluate(&oversized, &healthy_sink).await.unwrap_err();
-    let mut candidate = DurableFileDeduplicationStore::preview(dir.path());
+    let mut candidate = DurableFileDeduplicationStore::preview(dir.path(), &fixture_evaluator());
     AlertEvaluator::new_in(cfg.policy.clone(), Arc::new(culprit_portable_roster::builtin_roster()))
         .unwrap()
         .evaluate(&oversized, &mut candidate)
@@ -105,7 +109,7 @@ async fn invalid_history_input_leaves_the_webhook_retry_queued_until_a_valid_run
     assert_eq!(retry.events_emitted, 0);
     assert_eq!(retry.deliveries.len(), 1);
     assert_eq!(retry.deliveries[0].status_code, 200);
-    let saved = DurableFileDeduplicationStore::preview(dir.path());
+    let saved = DurableFileDeduplicationStore::preview(dir.path(), &fixture_evaluator());
     assert!(saved.pending_deliveries.is_empty());
     assert!(!saved.availability["new-resource"].degraded);
     assert!(evaluate(&valid, &healthy_sink).await.unwrap().deliveries.is_empty());

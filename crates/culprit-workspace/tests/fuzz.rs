@@ -427,3 +427,504 @@ fn a_number_past_a_double_is_refused_not_saved_unreadable() {
         assert!(serde_json::from_str::<culprit_core::Plan>(&json).is_ok(), "{text}");
     }
 }
+
+#[path = "../../../tests/support/disclosure.rs"]
+mod disclosure_probe;
+#[path = "../../../tests/support/disclosure_snapshot.rs"]
+mod disclosure_snapshot;
+
+/// Also drive these probes through the binary in culprit-cli/tests/leak.rs, the registered tools in
+/// culprit-mcp/src/tools/contract_tests.rs and the sealed capture files in collector-host/src/outbox/tests.rs.
+mod leak {
+    use super::config;
+    use super::disclosure_probe::*;
+    use super::disclosure_snapshot::{engines, marked_snapshot, markup_probe};
+    use culprit_core::engine_ids;
+    use culprit_core::export::ExportOptions;
+    use culprit_core::{
+        ChangeEvent, ChangeStatus, DatabaseIdentity, Deadlock, DeadlockProcess, DeadlockReport, DeadlockResource,
+        EngineId, EventAction, EventKind, EventLink, EventSource, LocalizedText, MeasurementScope, QueryChange,
+        QueryProgress, SnapshotDraft, TimelineSource,
+    };
+    use culprit_model::disclosure::SqlDisclosure;
+    use culprit_workspace::export::{report_html_in, report_markdown_in, verification_markdown};
+    use culprit_workspace::presentation::disclosure::{self, index_advice, query_progress};
+    use culprit_workspace::presentation::mask::IdentityMasker;
+    use proptest::prelude::*;
+    use std::collections::BTreeMap;
+
+    const UUID: &str = "deadbeef-1234-5678-9abc-def012345678";
+    const CANARY_DB: &str = "canary_secret_db";
+    const CLIP_LENGTHS: [usize; 15] = [59, 89, 99, 100, 140, 159, 160, 200, 240, 300, 512, 1024, 1500, 2048, 4000];
+
+    fn opposite(statement: &str, other: &str) -> Deadlock {
+        let process = |id: &str, session: &str, sql: &str| DeadlockProcess {
+            id: id.into(),
+            session: Some(session.into()),
+            statement: Some(sql.into()),
+            login: Some(LOGIN.into()),
+            host: Some(HOST.into()),
+            database: Some(DATABASE.into()),
+            ..Default::default()
+        };
+        Deadlock::new(
+            "pasted",
+            None,
+            vec![process("p1", "11", statement), process("p2", "12", other)],
+            vec![
+                DeadlockResource {
+                    id: "r1".into(),
+                    kind: "keylock".into(),
+                    object: Some(format!("{SCHEMA}.{TABLE}")),
+                    ..Default::default()
+                },
+                DeadlockResource {
+                    id: "r2".into(),
+                    kind: "keylock".into(),
+                    object: Some(format!("{SCHEMA}.{COLUMN}")),
+                    ..Default::default()
+                },
+            ],
+        )
+    }
+
+    fn corpus_sql() -> Vec<(&'static str, String)> {
+        let uuid_at = format!("{}{UUID}", "x".repeat(53));
+        let tag_at = format!("{}$secret_tag$body$secret_tag$", "y".repeat(50));
+        vec![
+            (
+                "canary_secret_db",
+                format!("SELECT a, b, c, d, e, f, g, h, i, j, k FROM {CANARY_DB}.public.orders WHERE x = 1"),
+            ),
+            ("deadbeef", uuid_at),
+            ("secret_tag", tag_at),
+        ]
+    }
+
+    #[derive(Default)]
+    struct Hits {
+        rows: Vec<String>,
+        // Refusing one surface must not be hidden by admitting another.
+        accepted: BTreeMap<&'static str, usize>,
+    }
+
+    fn assert_private(surface: &str, engine: &str, output: &str) {
+        assert_eq!(violation(output), None, "{surface} | {engine}");
+        // Fixed replay inputs include an overlapping window ("secret") and supplied markup.
+        for marker in [CANARY_DB, UUID, "secret_tag", "zzq<img9m", "zzq](http://evil9m"] {
+            assert_eq!(window(output, marker), None, "{surface} | {engine} | {marker}");
+        }
+    }
+
+    impl Hits {
+        fn output(&mut self, surface: &'static str, engine: &str, text: &str) {
+            assert_private(surface, engine, text);
+            *self.accepted.entry(surface).or_default() += 1;
+        }
+
+        fn refusal(&mut self, surface: &'static str, engine: &str, error: &culprit_core::Error) {
+            self.accepted.entry(surface).or_default();
+            assert_private(surface, engine, &serde_json::to_string(error).unwrap());
+        }
+
+        fn document(&mut self, surface: &'static str, engine: &str, result: culprit_core::Result<String>) {
+            match result {
+                Ok(document) => self.output(surface, engine, &document),
+                Err(error) => self.refusal(surface, engine, &error),
+            }
+        }
+
+        fn project<T: serde::Serialize>(
+            &mut self,
+            surface: &'static str,
+            engine: &str,
+            source: T,
+            redact: impl Fn(T) -> culprit_core::Result<T>,
+        ) {
+            let first = match redact(source) {
+                Ok(first) => first,
+                Err(error) => return self.refusal(surface, engine, &error),
+            };
+            let json = serde_json::to_string(&first).unwrap();
+            serde_json::from_str::<serde_json::Value>(&json).expect("well-formed public JSON");
+            self.output(surface, engine, &json);
+            let second =
+                redact(first).unwrap_or_else(|error| panic!("{surface} | {engine} | replay refused: {error:?}"));
+            if serde_json::to_string(&second).unwrap() != json {
+                self.rows.push(format!("{surface} | {engine} | second redaction changed the output"));
+            }
+        }
+
+        fn finish(self) {
+            let cases = engines().len();
+            assert!(!self.accepted.is_empty());
+            for (surface, accepted) in self.accepted {
+                assert!(accepted * 2 >= cases, "{surface}: only {accepted}/{cases} engines admitted");
+            }
+            assert!(self.rows.is_empty(), "{}", self.rows.join("\n"));
+        }
+    }
+
+    fn plant(engine: &EngineId) -> SnapshotDraft {
+        let mut snapshot = marked_snapshot(engine);
+        let sql = planted_sql();
+        let mut deadlocks = vec![opposite(&sql, &format!("UPDATE {TABLE} SET {COLUMN} = '{VALUE}'"))];
+        for (_, statement) in corpus_sql() {
+            deadlocks.push(opposite(&statement, "SELECT 1"));
+        }
+        let owner = crate::fixture_admission::fixture_engine(engine);
+        for deadlock in &mut deadlocks {
+            culprit_core::deadlock::classify_in(owner.spec(), deadlock);
+        }
+        snapshot.deadlocks = Some(DeadlockReport {
+            scope: Some(MeasurementScope::Database),
+            deadlocks,
+            source: "leak-harness".into(),
+            since_hours: 1.0,
+            ..Default::default()
+        });
+        snapshot
+    }
+
+    fn disclosure_outputs(hits: &mut Hits, engine: &EngineId, sql: &str, roster: &culprit_core::Roster) {
+        let grammar = crate::fixture_admission::fixture_engine(engine).grammar();
+        let policy = SqlDisclosure::redacted(grammar);
+        let masker = IdentityMasker::unstamped();
+        let label = engine.as_str();
+
+        let mut progress = QueryProgress::unobserved(LOGIN, engine.clone(), "2026-01-01T00:00:00Z".into());
+        progress.statement = Some(sql.into());
+        progress.note = Some(format!("progress {VALUE}"));
+        hits.project("query-progress", label, progress, |mut progress| {
+            query_progress(&mut progress, policy, &masker, roster)?;
+            Ok(progress)
+        });
+
+        let changes = culprit_core::Changes {
+            connection: "shop".into(),
+            engine: engine.clone(),
+            source: TimelineSource::Scans,
+            population: None,
+            baseline: culprit_core::Period { start: "2026-01-01T00:00:00Z".into(), end: "2026-01-02T00:00:00Z".into() },
+            recent: culprit_core::Period { start: "2026-01-02T00:00:00Z".into(), end: "2026-01-03T00:00:00Z".into() },
+            baseline_total: Default::default(),
+            recent_total: Default::default(),
+            baseline_coverage: 1.0,
+            min_executions: 1.0,
+            threshold: 1.5,
+            summary: format!("summary {VALUE}"),
+            queries: vec![QueryChange {
+                query_id: "q".into(),
+                text: sql.into(),
+                object_name: Some(format!("{LEAD}.{SCHEMA}.{TABLE}")),
+                status: ChangeStatus::Regressed,
+                baseline: None,
+                recent: None,
+                ratio: None,
+                impact_ms: 1.0,
+                recent_share: 0.1,
+                plan_switch: None,
+                same_plan: false,
+                headline: format!("headline {VALUE}"),
+                reason: Some(format!("reason {VALUE}")),
+                context: vec![EventLink {
+                    event: "e1".into(),
+                    why: format!("reads {SCHEMA}.{TABLE} {VALUE}"),
+                    strong: true,
+                }],
+            }],
+            unchanged: 0,
+            notes: vec![format!("note {VALUE}")],
+            periods_from_scans: Some(format!("periods {VALUE}")),
+            events: vec![ChangeEvent {
+                id: "e1".into(),
+                kind: EventKind::Table,
+                source: EventSource::Database,
+                action: Some(EventAction::Changed),
+                at: "2026-01-02T00:00:00Z".into(),
+                after: None,
+                until: None,
+                title: LocalizedText::raw(format!("title {VALUE}")),
+                detail: Some(LocalizedText::raw(format!("detail {VALUE}"))),
+                table: Some(format!("{SCHEMA}.{TABLE}")),
+                object: Some(LOGIN.into()),
+                minor: false,
+                by: Some(LOGIN.into()),
+                job_execution: None,
+            }],
+        };
+        hits.project("changes", label, changes, |mut changes| {
+            disclosure::changes(&mut changes, policy, &masker, roster)?;
+            Ok(changes)
+        });
+
+        let advice = culprit_core::IndexAdvice {
+            connection: "shop".into(),
+            engine: Some(engine.clone()),
+            taken_at: "2026-01-01T00:00:00Z".into(),
+            counters: format!("counters {VALUE}"),
+            notes: vec![format!("note {VALUE}")],
+            candidates: vec![culprit_core::IndexCandidate {
+                schema: SCHEMA.into(),
+                table: TABLE.into(),
+                keys: vec![COLUMN.into()],
+                include: vec![],
+                source: culprit_core::CandidateSource::PlanScan,
+                reason: format!("because {VALUE}"),
+                sql: Some(sql.into()),
+                filter: Some(format!("{COLUMN} = '{VALUE}'")),
+                widens: None,
+                queries: vec![culprit_core::AdviceQuery {
+                    id: "q".into(),
+                    text: sql.into(),
+                    share: None,
+                    runs_per_day: None,
+                }],
+                requests: vec![],
+                db_time_share: None,
+                lookups: None,
+                estimated_improvement: None,
+                table_rows: None,
+                writes_per_day: None,
+                write_cost: None,
+                verify: vec![],
+                finding_id: None,
+            }],
+            ..Default::default()
+        };
+        hits.project("index-advice", label, advice, |mut advice| {
+            index_advice(&mut advice, policy, &masker, None, roster)?;
+            Ok(advice)
+        });
+    }
+
+    #[cfg(feature = "notify")]
+    fn alert_json(engine: &EngineId, sql: &str, roster: &culprit_core::Roster) -> String {
+        let event = culprit_notify::RedactedAlertEvent {
+            dedup_key: format!("leak-harness-{TENANT}"),
+            category: culprit_notify::AlertCategory::HighFinding,
+            transition: culprit_notify::AlertTransition::Triggered,
+            severity: culprit_notify::AlertSeverity::High,
+            engine: Some(engine.clone()),
+            resource_alias: LOGIN.into(),
+            database_name: Some(DATABASE.into()),
+            environment: Some(TENANT.into()),
+            headline: format!("headline {VALUE}"),
+            summary: format!("summary {VALUE} {TABLE}"),
+            culprit_query: Some(sql.into()),
+            victim_summary: Some(format!("victim {VALUE}")),
+            developer_action: Some(format!("action {VALUE}")),
+            verification: Some(format!("verify {VALUE}")),
+            proximity_marks: vec![format!("mark {VALUE}")],
+            observed_at: "2026-01-01T00:00:00Z".into(),
+            deep_link: Some(format!("https://{HOST}/alerts/{DATABASE}")),
+        };
+        let first = serde_json::to_string(&event.sanitized_in(roster)).unwrap();
+        let replay: culprit_notify::RedactedAlertEvent = serde_json::from_str(&first).unwrap();
+        assert_eq!(first, serde_json::to_string(&replay.sanitized_in(roster)).unwrap());
+        first
+    }
+
+    #[test]
+    fn private_values_never_leave_an_output() {
+        let roster = crate::fixture_admission::fixture_roster();
+        let options = ExportOptions { redact: true, ..Default::default() };
+        let mut hits = Hits::default();
+        for engine in engines() {
+            let label = engine.as_str();
+            let snapshot = plant(&engine);
+            let sql = planted_sql();
+            hits.project("snapshot-wire", label, snapshot.clone(), |snapshot| {
+                let admitted = culprit_core::ResolvedSnapshot::resolve(&snapshot, roster)?;
+                culprit_core::redact::redact_snapshot_in(&admitted)
+            });
+            disclosure_outputs(&mut hits, &engine, &sql, roster);
+
+            let verification = culprit_core::Verification {
+                connection: "shop".into(),
+                before_report_id: None,
+                after_report_id: None,
+                before_taken_at: "2026-01-01T00:00:00Z".into(),
+                after_taken_at: "2026-01-02T00:00:00Z".into(),
+                summary: format!("checked {VALUE}"),
+                findings: vec![culprit_core::VerifiedFinding {
+                    id: format!("check:{TABLE}"),
+                    title: format!("{TABLE} holds {VALUE}"),
+                    status: culprit_core::VerifyStatus::StillPresent,
+                    before: Some(VALUE.into()),
+                    after: None,
+                    note: Some(markup_probe()),
+                }],
+                new_findings: vec![],
+            };
+            hits.output("verification-markdown", label, &verification_markdown(&verification, &options));
+
+            match culprit_core::analysis::analyze_admitted(snapshot, &[], roster, roster.require(&engine).unwrap()) {
+                Ok(report) => {
+                    let admitted = culprit_core::ResolvedReport::resolve(&report, roster).unwrap();
+                    hits.document("report-markdown", label, report_markdown_in(&admitted, &options));
+                    hits.document("report-html", label, report_html_in(&admitted, &options));
+                    hits.project("share-json", label, report, |report| {
+                        let admitted = culprit_core::ResolvedReport::resolve(&report, roster)?;
+                        disclosure::report(&admitted)
+                    });
+                }
+                Err(error) => {
+                    for surface in ["report-markdown", "report-html", "share-json"] {
+                        hits.refusal(surface, label, &error);
+                    }
+                }
+            }
+
+            #[cfg(feature = "notify")]
+            hits.output("alert", label, &alert_json(&engine, &sql, roster));
+        }
+        hits.finish();
+    }
+
+    #[test]
+    fn refusing_a_mismatched_engine_carries_no_private_input() {
+        let mut mismatched = plant(&engine_ids::POSTGRES);
+        mismatched.identity = Some(DatabaseIdentity::server(engine_ids::MYSQL, DATABASE, HOST, 1, None));
+        let roster = crate::fixture_admission::fixture_roster();
+        match culprit_core::ResolvedSnapshot::resolve(&mismatched, roster) {
+            Err(error) => assert_private("snapshot-wire", "postgres", &format!("{error:?}")),
+            Ok(_) => panic!("a mismatched engine was accepted"),
+        }
+    }
+
+    fn story_json(sql: &str, engine: &EngineId) -> String {
+        let owner = crate::fixture_admission::fixture_engine(engine);
+        let mut deadlock = opposite(sql, "SELECT 1");
+        // Construct the story before disclosure as a provider does. Its stored message arguments and its display
+        // text are both part of the output, including the 59-character preview of each participant's statement.
+        culprit_core::deadlock::classify_in(owner.spec(), &mut deadlock);
+        culprit_core::deadlock::redact_in(&mut deadlock, owner.spec());
+        let first = serde_json::to_string(&deadlock).unwrap();
+        culprit_core::deadlock::redact_in(&mut deadlock, owner.spec());
+        assert_eq!(serde_json::to_string(&deadlock).unwrap(), first);
+        first
+    }
+
+    #[test]
+    fn replay_each_deadlock_corpus_case_in_the_serialized_story() {
+        for engine in engines() {
+            for (name, sql) in corpus_sql() {
+                let story = story_json(&sql, &engine);
+                assert_private(name, engine.as_str(), &story);
+            }
+        }
+    }
+
+    fn straddling(clip: usize, offset: usize) -> String {
+        let prefix = "SELECT id FROM orders WHERE token = 'é";
+        let fill = clip - offset - prefix.chars().count();
+        let sql = format!("{prefix}{}{VALUE}'", "a".repeat(fill));
+        let (before, _) = sql.split_once(VALUE).unwrap();
+        assert_eq!(before.chars().count() + offset, clip);
+        sql
+    }
+
+    #[test]
+    fn a_value_marker_that_straddles_a_clip_never_survives() {
+        use culprit_core::telemetry::DefinitionPayload;
+        use culprit_workspace::presentation::statement;
+
+        for engine in engines() {
+            let owner = crate::fixture_admission::fixture_engine(&engine);
+            let grammar = owner.grammar();
+            for clip in CLIP_LENGTHS {
+                for offset in 1..VALUE.len() {
+                    let sql = straddling(clip, offset);
+                    let redacted = culprit_core::redact::redact_sql_for_grammar(&sql, grammar);
+                    assert_eq!(violation(&redacted), None, "{} clip {clip} offset {offset}", engine.as_str());
+                    assert_eq!(culprit_core::redact::redact_sql_for_grammar(&redacted, grammar), redacted);
+                    let clipped = culprit_core::format::text_excerpt(&redacted, clip);
+                    assert_eq!(violation(&clipped), None);
+                    let payload = DefinitionPayload::sql_with_grammar(&sql, grammar);
+                    assert_eq!(violation(&statement::sql(Some(&payload))), None);
+                    let json = statement::public_json_with(&payload, SqlDisclosure::redacted(grammar));
+                    assert_eq!(violation(&json.to_string()), None);
+                    assert_eq!(violation(&story_json(&sql, &engine)), None);
+                    #[cfg(feature = "notify")]
+                    assert_eq!(violation(&alert_json(&engine, &sql, crate::fixture_admission::fixture_roster())), None);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_probe_detects_joined_names_partial_names_and_overlapping_private_windows() {
+        assert_eq!(violation(&format!("{SCHEMA}.{TABLE}.{COLUMN}")), None);
+        assert!(violation(&format!("x{TABLE}")).is_some());
+        assert!(violation(&format!("{TABLE} and {}", &TABLE[2..8])).is_some());
+        assert!(violation(&VALUE[3..9].to_ascii_lowercase()).is_some());
+        assert!(window("secret", "secret_tag").is_some());
+        assert!(window("secret", CANARY_DB).is_some());
+    }
+
+    // Use the scanner and the current grammar's identifier admission, never an independent list of quote modes.
+    fn valid_name_tokens(sql: &str, grammar: &culprit_model::dialect::GrammarProfile) -> bool {
+        use culprit_model::sql::scanner::{RawSpan, ScanOptions, scan_spanned};
+        let names = [COLUMN, TABLE, SCHEMA];
+        let mut valid = true;
+        scan_spanned(sql, ScanOptions::for_editor(grammar), |start, end, span| {
+            let token = &sql[start..end];
+            if names.iter().any(|name| token.contains(name)) {
+                valid = match span {
+                    RawSpan::Word(raw) => names.contains(&raw) && grammar.is_regular_identifier(raw),
+                    RawSpan::QuotedIdentifier { raw, closed: true, .. } => {
+                        grammar.is_valid_quoted_identifier_token(raw)
+                    }
+                    _ => false,
+                };
+            }
+            valid
+        });
+        valid
+    }
+
+    fn leak_config() -> ProptestConfig {
+        use proptest::test_runner::FileFailurePersistence;
+        let mut options = config(16);
+        options.failure_persistence = Some(Box::new(FileFailurePersistence::Direct("proptest-regressions/leak.txt")));
+        options
+    }
+
+    proptest! {
+        #![proptest_config(leak_config())]
+
+        #[test]
+        fn hostile_identifiers_do_not_split_a_kept_name_or_leak_a_value(
+            engine in prop::sample::select(engines().to_vec()),
+            offset in 0..400usize,
+            piece in prop_oneof![
+                Just("\"".to_string()),
+                Just("'".to_string()),
+                Just("]".to_string()),
+                Just("`".to_string()),
+                Just("\n".to_string()),
+                Just("<img>".to_string()),
+                Just("](http://x)".to_string()),
+                Just("*_".to_string()),
+            ],
+        ) {
+            let owner = crate::fixture_admission::fixture_engine(&engine);
+            let grammar = owner.grammar();
+            let table = format!("{TABLE}{piece}");
+            let quoted = grammar.quote_strict(&table).expect("nonempty fixture name");
+            for token in [table, quoted] {
+                let sql = format!(
+                    "SELECT {COLUMN} FROM {SCHEMA}.{token} WHERE {COLUMN} = '{}{VALUE}'",
+                    "b".repeat(offset)
+                );
+                let redacted = culprit_core::redact::redact_sql_for_grammar(&sql, grammar);
+                prop_assert_eq!(violation(&redacted), None, "{}", redacted);
+                prop_assert!(valid_name_tokens(&redacted, grammar), "{redacted}");
+                prop_assert_eq!(culprit_core::redact::redact_sql_for_grammar(&redacted, grammar), redacted);
+                let story = story_json(&sql, &engine);
+                prop_assert_eq!(violation(&story), None, "{}", story);
+            }
+        }
+    }
+}

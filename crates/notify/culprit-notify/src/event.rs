@@ -1,19 +1,12 @@
-use crate::{AlertCategory, AlertSeverity, AlertTransition, sanitize_text, validate_deep_link};
-use culprit_model::{
-    Roster,
-    sql::{ProseSource, redact_prose_for_grammar, redact_sql_for_grammar},
-};
+use crate::{AlertCategory, AlertSeverity, AlertTransition, deterministic_dedup_key, valid_queue_timestamp};
+use culprit_model::{Environment, REDACTED_PLACEHOLDER, Roster, i18n, sql::redact_sql_for_grammar, t};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-const MAX_NAME_CHARS: usize = 256;
-const MAX_ENVIRONMENT_CHARS: usize = 128;
-const MAX_MARKS: usize = 8;
-const MAX_TIMESTAMP_CHARS: usize = 64;
-const MAX_FIELD_CHARS: usize = 1024;
 const MAX_QUERY_CHARS: usize = 2048;
+const CORRELATION_DIGEST_HEX: usize = 32;
 
-/// Gold-projected fields for a new alert. SQL is redacted when the event is sanitized.
+/// Untrusted alert fields. Only a sanitized event may enter a delivery route.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RedactedAlertEvent {
@@ -48,97 +41,166 @@ impl RedactedAlertEvent {
         )
     }
 
-    /// Enforce redaction and text bounds. Withhold SQL and prose when the owner cannot be admitted.
-    pub fn sanitized_in(mut self, roster: &Roster) -> SanitizedAlertEvent {
-        self.dedup_key = sanitize_correlation_key(self.dedup_key);
-        self.proximity_marks.truncate(MAX_MARKS);
-        if let Some(engine) = self.engine.as_ref().and_then(|owner| roster.resolve(owner).ok()) {
-            let grammar = engine.grammar();
-            self.culprit_query = self.culprit_query.map(|sql| redact_sql_for_grammar(&sql, grammar));
-            self.headline = redact_prose_for_grammar(&self.headline, grammar, ProseSource::Product);
-            self.summary = redact_prose_for_grammar(&self.summary, grammar, ProseSource::Product);
-            self.victim_summary =
-                self.victim_summary.map(|text| redact_prose_for_grammar(&text, grammar, ProseSource::Product));
-            self.developer_action =
-                self.developer_action.map(|text| redact_prose_for_grammar(&text, grammar, ProseSource::Product));
-            self.verification =
-                self.verification.map(|text| redact_prose_for_grammar(&text, grammar, ProseSource::Product));
-            for mark in &mut self.proximity_marks {
-                *mark = redact_prose_for_grammar(mark, grammar, ProseSource::User);
+    /// A caller-provided event has no authority to choose the archive URL or provide product wording.
+    pub fn sanitized_in(self, roster: &Roster) -> SanitizedAlertEvent {
+        self.facts().publish(roster, None)
+    }
+
+    fn facts(&self) -> AlertFacts<'_> {
+        AlertFacts {
+            category: self.category,
+            transition: self.transition,
+            severity: self.severity,
+            dedup_key: self.dedup_key.clone(),
+            engine: self.engine.as_ref(),
+            has_database: self.database_name.is_some(),
+            environment: self.environment.as_deref(),
+            observed_at: &self.observed_at,
+            culprit_query: self.culprit_query.as_deref(),
+        }
+    }
+
+    // Only closed category/transition facts can select a frame. None of the free text on *AlertInput
+    // distinguishes a product sentence from untrusted engine text.
+    fn public_words(&self) -> (String, String) {
+        let alias = REDACTED_PLACEHOLDER;
+        let headline = match self.category {
+            AlertCategory::EvidenceAvailability => {
+                return if self.transition == AlertTransition::AvailabilityRecovered {
+                    (
+                        t!("notify.event.availability_recovered_title", alias = alias),
+                        t!("notify.event.availability_recovered_summary", alias = alias),
+                    )
+                } else {
+                    (
+                        t!("notify.event.availability_degraded_title", alias = alias, state = REDACTED_PLACEHOLDER),
+                        t!("notify.event.availability_degraded_summary", alias = alias, detail = REDACTED_PLACEHOLDER),
+                    )
+                };
             }
-        } else {
-            self.culprit_query = None;
-            self.headline.clear();
-            self.summary.clear();
-            self.victim_summary = None;
-            self.developer_action = None;
-            self.verification = None;
-            self.proximity_marks.clear();
-        }
-        self.deep_link = self.deep_link.as_deref().and_then(validate_deep_link);
-        for (text, limit) in self.bounded_fields() {
-            *text = sanitize_text(text, limit);
-        }
-        SanitizedAlertEvent(Arc::new(self))
+            _ if self.engine.is_none() => return (String::new(), String::new()),
+            AlertCategory::Incident => t!("notify.event.incident_title"),
+            AlertCategory::HighFinding => t!("notify.event.high_finding_title"),
+            AlertCategory::Deadlock => t!("notify.event.deadlock_title"),
+            AlertCategory::Regression => t!("notify.event.regression_title"),
+        };
+        let summary = match (self.category, self.transition) {
+            (AlertCategory::Incident, AlertTransition::Resolved) => t!("notify.event.incident_resolved", alias = alias),
+            (AlertCategory::HighFinding, AlertTransition::Resolved) => {
+                t!("notify.event.finding_resolved", alias = alias)
+            }
+            _ => t!("notify.event.review_summary"),
+        };
+        (headline, summary)
     }
 
     pub(crate) fn restore_from_journal(
-        mut self,
+        self,
         _decoder: &crate::store::JournalDecoder,
+        roster: &Roster,
+        archive_origin: Option<&str>,
     ) -> Option<SanitizedAlertEvent> {
-        let prose_withheld = self.culprit_query.is_none()
-            && self.headline.is_empty()
-            && self.summary.is_empty()
-            && self.victim_summary.is_none()
-            && self.developer_action.is_none()
-            && self.verification.is_none()
-            && self.proximity_marks.is_empty();
-        let valid = !self.dedup_key.contains(char::is_control)
-            && (prose_withheld || self.engine.is_some())
-            && self.proximity_marks.len() <= MAX_MARKS
-            && self.deep_link.as_deref().is_none_or(|link| validate_deep_link(link).as_deref() == Some(link))
-            && self.bounded_fields().all(|(text, limit)| is_bounded_text(text, limit));
-        valid.then(|| SanitizedAlertEvent(Arc::new(self)))
-    }
-
-    fn bounded_fields(&mut self) -> impl Iterator<Item = (&mut String, usize)> {
-        [
-            (Some(&mut self.resource_alias), MAX_NAME_CHARS),
-            (self.database_name.as_mut(), MAX_NAME_CHARS),
-            (self.environment.as_mut(), MAX_ENVIRONMENT_CHARS),
-            (Some(&mut self.headline), MAX_FIELD_CHARS),
-            (Some(&mut self.summary), MAX_FIELD_CHARS),
-            (self.culprit_query.as_mut(), MAX_QUERY_CHARS),
-            (self.victim_summary.as_mut(), MAX_FIELD_CHARS),
-            (self.developer_action.as_mut(), MAX_FIELD_CHARS),
-            (self.verification.as_mut(), MAX_FIELD_CHARS),
-            (Some(&mut self.observed_at), MAX_TIMESTAMP_CHARS),
-        ]
-        .into_iter()
-        .filter_map(|(field, limit)| field.map(|value| (value, limit)))
-        .chain(self.proximity_marks.iter_mut().map(|mark| (mark, MAX_NAME_CHARS)))
+        // Re-admit the engine and SQL before the first retry. A stale event cannot promote private
+        // text by deserializing it as an already-sanitized alert. Preserve the evaluated language.
+        if self.engine.is_none() && self.category != AlertCategory::EvidenceAvailability {
+            return None;
+        }
+        let matches_words = || {
+            let (headline, summary) = self.public_words();
+            self.headline == headline && self.summary == summary
+        };
+        if !matches_words() && !i18n::languages().iter().any(|lang| i18n::scope(&lang.code, matches_words)) {
+            return None;
+        }
+        let mut projected = self.facts().project(roster, archive_origin);
+        // Preserve the evaluated wording across a locale change.
+        projected.headline.clone_from(&self.headline);
+        projected.summary.clone_from(&self.summary);
+        (projected == self).then(|| SanitizedAlertEvent(Arc::new(self)))
     }
 }
 
-// A correlation key is an identity. Preserve every printable character, including quotes and backslashes.
-fn sanitize_correlation_key(key: String) -> String {
-    if !key.contains(char::is_control) {
-        return key;
+/// Only these inputs have a typed disclosure rule. Free text stays private.
+pub(crate) struct AlertFacts<'a> {
+    pub category: AlertCategory,
+    pub transition: AlertTransition,
+    pub severity: AlertSeverity,
+    pub dedup_key: String,
+    pub engine: Option<&'a culprit_model::EngineId>,
+    pub has_database: bool,
+    pub environment: Option<&'a str>,
+    pub observed_at: &'a str,
+    pub culprit_query: Option<&'a str>,
+}
+
+impl AlertFacts<'_> {
+    pub(crate) fn publish(self, roster: &Roster, archive_origin: Option<&str>) -> SanitizedAlertEvent {
+        let mut projected = self.project(roster, archive_origin);
+        (projected.headline, projected.summary) = projected.public_words();
+        SanitizedAlertEvent(Arc::new(projected))
     }
-    let mut sanitized = String::with_capacity(key.len());
-    for ch in key.chars() {
-        if ch.is_control() {
-            sanitized.extend(ch.escape_debug());
-        } else {
-            sanitized.push(ch);
+
+    fn project(self, roster: &Roster, archive_origin: Option<&str>) -> RedactedAlertEvent {
+        let admitted = self.engine.and_then(|id| roster.resolve(id).ok());
+        let culprit_query = self.culprit_query.and_then(|query| {
+            let grammar = admitted.as_ref()?.grammar();
+            if query == REDACTED_PLACEHOLDER {
+                return Some(query.to_owned());
+            }
+            let redacted = redact_sql_for_grammar(query, grammar);
+            // Withhold the whole template when a preview would split a name or an escape.
+            if redacted.chars().any(char::is_control) || redacted.chars().count() > MAX_QUERY_CHARS {
+                Some(REDACTED_PLACEHOLDER.to_owned())
+            } else {
+                Some(redacted)
+            }
+        });
+        RedactedAlertEvent {
+            category: self.category,
+            transition: self.transition,
+            severity: self.severity,
+            engine: admitted.and(self.engine.cloned()),
+            dedup_key: if is_correlation_key(self.category, &self.dedup_key) {
+                self.dedup_key
+            } else {
+                deterministic_dedup_key(self.category, &[&self.dedup_key])
+            },
+            observed_at: if valid_queue_timestamp(self.observed_at) {
+                self.observed_at.to_owned()
+            } else {
+                String::new()
+            },
+            resource_alias: REDACTED_PLACEHOLDER.to_owned(),
+            database_name: self.has_database.then(|| REDACTED_PLACEHOLDER.to_owned()),
+            environment: self
+                .environment
+                .filter(|value| {
+                    Environment::deserialize(serde::de::value::StrDeserializer::<serde::de::value::Error>::new(value))
+                        .is_ok()
+                })
+                .map(str::to_owned),
+            // Only a configured archive origin is public. A path or query could contain the resource alias.
+            deep_link: archive_origin.map(str::to_owned),
+            culprit_query,
+            headline: String::new(),
+            summary: String::new(),
+            victim_summary: None,
+            developer_action: None,
+            verification: None,
+            proximity_marks: Vec::new(),
         }
     }
-    sanitized
 }
 
-// A truncated preview has exactly one additional character, its ellipsis.
-fn is_bounded_text(value: &str, limit: usize) -> bool {
-    !value.chars().any(char::is_control) && value.strip_suffix('…').unwrap_or(value).chars().count() <= limit
+fn is_correlation_key(category: AlertCategory, value: &str) -> bool {
+    value
+        .strip_prefix("culprit:")
+        .and_then(|rest| rest.strip_prefix(category.slug()))
+        .and_then(|rest| rest.strip_prefix(':'))
+        .is_some_and(|digest| {
+            digest.len() == CORRELATION_DIGEST_HEX
+                && digest.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+        })
 }
 
 /// Immutable once-sanitized fields shared by the evaluator, outbox, and sinks.

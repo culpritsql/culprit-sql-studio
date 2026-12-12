@@ -29,7 +29,7 @@ fn alternating() -> DeduplicationState {
 
 fn rejects_on_write_and_read(bad: &DeduplicationState) {
     let dir = tempfile::tempdir().unwrap();
-    let store = DurableFileDeduplicationStore::open(dir.path()).unwrap();
+    let store = DurableFileDeduplicationStore::open(dir.path(), &super::fixture_evaluator()).unwrap();
     let path = dir.path().join("notify-dedup.json");
     store.save(&DeduplicationState::default()).unwrap();
     let previous = std::fs::read(&path).unwrap();
@@ -155,7 +155,7 @@ fn the_last_queued_trigger_may_have_ended_despite_open_history() {
     let mut state = alternating();
     state.pending_deliveries.last_mut().unwrap().opening_ended = true;
     let dir = tempfile::tempdir().unwrap();
-    let store = DurableFileDeduplicationStore::open(dir.path()).unwrap();
+    let store = DurableFileDeduplicationStore::open(dir.path(), &super::fixture_evaluator()).unwrap();
     store.save(&state).unwrap();
     let reloaded = store.load().unwrap();
     assert!(!reloaded.requires_replacement);
@@ -165,7 +165,7 @@ fn the_last_queued_trigger_may_have_ended_despite_open_history() {
 #[tokio::test]
 async fn alternating_openings_round_trip_with_partial_acknowledgements_and_route_changes() {
     let dir = tempfile::tempdir().unwrap();
-    let store = DurableFileDeduplicationStore::open(dir.path()).unwrap();
+    let store = DurableFileDeduplicationStore::open(dir.path(), &super::fixture_evaluator()).unwrap();
     let round_trip = |state: DeduplicationState| {
         store.save(&state).unwrap();
         let reloaded = store.load().unwrap();

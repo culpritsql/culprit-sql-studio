@@ -266,10 +266,11 @@ impl NotifierConfig {
         notifier.validate_routes(&self.routes, credentials)?;
         let evaluator = AlertEvaluator::new_in(self.policy.clone(), options.roster.clone())?;
         let validated = batch.validate_history_keys()?;
-        let store = (!options.dry_run).then(|| DurableFileDeduplicationStore::open(&self.state)).transpose()?;
+        let store =
+            (!options.dry_run).then(|| DurableFileDeduplicationStore::open(&self.state, &evaluator)).transpose()?;
         let loaded = match &store {
             Some(store) => store.load()?,
-            None => DurableFileDeduplicationStore::read_snapshot(&self.state)?,
+            None => DurableFileDeduplicationStore::read_snapshot(&self.state, &evaluator)?,
         };
         let preserve = |error: Error| {
             if loaded.requires_replacement { error.with_hint(t!("notify.store.preserved")) } else { error }

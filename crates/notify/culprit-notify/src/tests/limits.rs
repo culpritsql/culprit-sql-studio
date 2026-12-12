@@ -30,7 +30,7 @@ fn tracking(alerted: bool, stamp: &str) -> TrackedFinding {
 #[tokio::test]
 async fn history_pressure_preserves_a_failed_trigger_through_retry_and_resolution() {
     let dir = tempfile::tempdir().unwrap();
-    let store = DurableFileDeduplicationStore::open(dir.path()).unwrap();
+    let store = DurableFileDeduplicationStore::open(dir.path(), &super::fixture_evaluator()).unwrap();
     let mut state = DeduplicationState::default();
     let evaluator = AlertEvaluator::new(AlertEvaluationPolicy::default()).unwrap();
     let mut batch = AlertBatchInput {
@@ -180,7 +180,7 @@ fn open_incidents_and_degraded_resources_outlive_newer_closed_records() {
 #[test]
 fn both_stores_round_trip_more_than_4096_deliveries() {
     let dir = tempfile::tempdir().unwrap();
-    let durable = DurableFileDeduplicationStore::open(dir.path()).unwrap();
+    let durable = DurableFileDeduplicationStore::open(dir.path(), &super::fixture_evaluator()).unwrap();
     let memory = MemoryDeduplicationStore::new();
     let degraded = sample_availability(STAMP);
     let state = stage_routed_batch(AlertBatchInput {
@@ -201,7 +201,7 @@ fn both_stores_round_trip_more_than_4096_deliveries() {
 fn journal_byte_limit_includes_the_final_newline_on_read_and_write() {
     const LIMIT: usize = 8 * 1024 * 1024;
     let dir = tempfile::tempdir().unwrap();
-    let store = DurableFileDeduplicationStore::open(dir.path()).unwrap();
+    let store = DurableFileDeduplicationStore::open(dir.path(), &super::fixture_evaluator()).unwrap();
     let path = dir.path().join("notify-dedup.json");
     let mut state = DeduplicationState::default();
     let mut record = tracking(false, STAMP);
@@ -231,7 +231,7 @@ fn journal_byte_limit_includes_the_final_newline_on_read_and_write() {
 #[test]
 fn optional_source_times_round_trip_including_empty_and_printable_legacy_text() {
     let dir = tempfile::tempdir().unwrap();
-    let store = DurableFileDeduplicationStore::open(dir.path()).unwrap();
+    let store = DurableFileDeduplicationStore::open(dir.path(), &super::fixture_evaluator()).unwrap();
     let evaluator = AlertEvaluator::new(AlertEvaluationPolicy::default()).unwrap();
     for stamp in ["", "yesterday", STAMP] {
         let mut state = DeduplicationState::default();
@@ -253,7 +253,7 @@ fn optional_source_times_round_trip_including_empty_and_printable_legacy_text() 
 #[test]
 fn duplicate_object_keys_discard_the_whole_journal() {
     let dir = tempfile::tempdir().unwrap();
-    let store = DurableFileDeduplicationStore::open(dir.path()).unwrap();
+    let store = DurableFileDeduplicationStore::open(dir.path(), &super::fixture_evaluator()).unwrap();
     let path = dir.path().join("notify-dedup.json");
     let mut state = DeduplicationState::default();
     state.findings.insert("shop".into(), [("slow".into(), tracking(true, STAMP))].into());
@@ -269,7 +269,7 @@ fn duplicate_object_keys_discard_the_whole_journal() {
         let damaged = clean.replace(&member, &format!("{member},{member}"));
         assert_ne!(damaged, clean);
         std::fs::write(&path, damaged.as_bytes()).unwrap();
-        assert!(DurableFileDeduplicationStore::preview(dir.path()).findings.is_empty());
+        assert!(DurableFileDeduplicationStore::preview(dir.path(), &super::fixture_evaluator()).findings.is_empty());
         assert_eq!(std::fs::read(&path).unwrap(), damaged.as_bytes());
         assert!(store.load().unwrap().requires_replacement);
     }

@@ -17,7 +17,7 @@ fn config(directory: &Path) -> NotifierConfig {
 fn regression_batch(count: usize) -> AlertBatchInput {
     let regressions = (0..count)
         .map(|id| RegressionAlertInput {
-            engine: None,
+            engine: Some(culprit_core::engine_ids::POSTGRES),
             resource_id: "shop".into(),
             regression_id: id.to_string(),
             observed_until: STAMP.into(),
@@ -53,15 +53,15 @@ async fn run(
 }
 
 fn saved(dir: &Path) -> DeduplicationState {
-    DurableFileDeduplicationStore::preview(dir)
+    DurableFileDeduplicationStore::preview(dir, &fixture_evaluator())
 }
 
 fn save(dir: &Path, state: &DeduplicationState) {
-    DurableFileDeduplicationStore::open(dir).unwrap().save(state).unwrap();
+    DurableFileDeduplicationStore::open(dir, &fixture_evaluator()).unwrap().save(state).unwrap();
 }
 
 fn finding(id: String) -> FindingAlertInput {
-    serde_json::from_value(json!({"resource_id":"shop", "finding_id":id, "check_id":"slow", "severity":"high",
+    serde_json::from_value(json!({"engine": culprit_core::engine_ids::POSTGRES, "resource_id":"shop", "finding_id":id, "check_id":"slow", "severity":"high",
         "actionability":"needs-attention","inactive":false,"observed_from":STAMP,"observed_until":STAMP,
         "connection_alias":"shop","title":"","summary":""}))
     .unwrap()
@@ -84,7 +84,7 @@ fn open_findings(count: usize) -> DeduplicationState {
         consecutive_windows: 1,
         last_window_until: STAMP.into(),
         alerted: true,
-        engine: None,
+        engine: Some(culprit_core::engine_ids::POSTGRES),
         resource_alias: "shop".into(),
         database_name: None,
         environment: None,
@@ -187,7 +187,7 @@ async fn unrouted_degradations_are_evictable_while_a_routed_degradation_stays_re
     assert_eq!(transport.calls().len(), 1);
     let result = run(&cfg, &input, false, &transport).await.unwrap();
     assert_eq!(result.deliveries.len(), 1);
-    let saved = DurableFileDeduplicationStore::preview(dir.path());
+    let saved = DurableFileDeduplicationStore::preview(dir.path(), &fixture_evaluator());
     assert_eq!(saved.availability.len(), 16384);
     assert!(saved.availability["protected"].degraded);
     cfg.routes[0].categories.insert(culprit_notify::AlertCategory::EvidenceAvailability);

@@ -211,15 +211,19 @@ mod tests {
         let calls = transport.calls();
         assert_eq!(calls[0].url.expose_secret(), format!("{WORKFLOW_ORIGIN}{WORKFLOW_TARGET}"));
         let card: Value = serde_json::from_slice(calls[0].body.as_ref().unwrap().expose_secret()).unwrap();
+        let content = &card["attachments"][0]["content"];
         assert_eq!(
-            card["attachments"][0]["content"]["body"][1]["text"],
-            r#"shop\\'s \\"orders\\" in \\\\staging \[link\]\(https\://example\.org\) \*bold\* \<\!channel\>"#
+            content["body"][1]["text"],
+            r"Open the saved observation in Culprit to review the evidence and next steps\."
         );
-        assert_eq!(card["attachments"][0]["content"]["body"][2]["facts"][3]["value"], r"shop\[ops\]\(url\)");
-        assert_eq!(card["attachments"][0]["content"]["version"], "1.5");
+        assert_eq!(content["body"][2]["facts"][3]["value"], r"culprit\:regression\:bd5fbab3630cf1d0359410dcfbd6d1ce");
+        assert_eq!(content["version"], "1.5");
+        assert_eq!(content["actions"], json!([]));
+        assert!(!card.to_string().contains("shop-prod"));
+        assert_eq!(super::markdown_text("shop[ops](url)"), r"shop\[ops\]\(url\)");
         assert_eq!(
-            card["attachments"][0]["content"]["actions"][0]["url"],
-            "https://archives.example.com/?resource=shop-prod"
+            super::markdown_text(r#"shop\'s \"orders\" in \\staging [link](https://example.org) *bold* <!channel>"#),
+            r#"shop\\'s \\"orders\\" in \\\\staging \[link\]\(https\://example\.org\) \*bold\* \<\!channel\>"#
         );
     }
     async fn deliver_reply(response: ObservedHttpResponse) -> Result<SinkDeliveryReceipt> {

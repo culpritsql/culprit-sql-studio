@@ -57,7 +57,7 @@ fn assessing_org_shop_first_resolves_only_its_finding() {
 #[test]
 fn a_damaged_finding_record_cannot_resolve_another_resources_alert() {
     let dir = tempfile::tempdir().unwrap();
-    let store = DurableFileDeduplicationStore::open(dir.path()).unwrap();
+    let store = DurableFileDeduplicationStore::open(dir.path(), &super::fixture_evaluator()).unwrap();
     let mut state = DeduplicationState::default();
     let opened = evaluate(
         &mut state,
@@ -100,7 +100,7 @@ fn assert_independent_triggers(expected_keys: [&str; 2], batch: AlertBatchInput)
     assert_eq!(triggered, expected_keys.map(|key| (AlertTransition::Triggered, key)));
 
     let dir = tempfile::tempdir().unwrap();
-    let store = DurableFileDeduplicationStore::open(dir.path()).unwrap();
+    let store = DurableFileDeduplicationStore::open(dir.path(), &super::fixture_evaluator()).unwrap();
     store.save(&state).unwrap();
     let loaded = store.load().unwrap();
     assert!(!loaded.requires_replacement);

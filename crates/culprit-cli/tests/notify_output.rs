@@ -53,7 +53,7 @@ fn discard_uses_human_stderr_and_preserves_the_json_report_and_error_streams() {
         }
     }
     let stamp = "2026-11-25T12:00:00Z";
-    let input = json!({"evaluated_at":stamp,"regressions":[{"resource_id":"shop","regression_id":"slow",
+    let input = json!({"evaluated_at":stamp,"regressions":[{"engine":culprit_core::engine_ids::POSTGRES,"resource_id":"shop","regression_id":"slow",
         "connection_alias":"shop","observed_until":stamp,"title":"","summary":""}]});
     fs::write(&batch, serde_json::to_vec(&input).unwrap()).unwrap();
     for format in ["text", "json"] {
