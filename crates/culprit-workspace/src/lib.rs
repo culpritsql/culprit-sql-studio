@@ -533,7 +533,7 @@ impl Workspace {
                 return Ok(Vec::new());
             };
             let mut snapshot = self::reports::decode_snapshot_in(
-                &directory.join(format!("{}.json", summary.id)),
+                &self::reports::report_path(&directory, &summary.id)?,
                 Some(self.roster()),
             )?;
             reporting::resolve_snapshot(&snapshot, self.roster())?;
@@ -563,7 +563,7 @@ impl Workspace {
             Some(snapshot) => snapshot,
             None => {
                 let mut snapshot = self::reports::decode_snapshot_in(
-                    &directory.join(format!("{}.json", summary.id)),
+                    &self::reports::report_path(&directory, &summary.id)?,
                     Some(self.roster()),
                 )?;
                 #[cfg(test)]

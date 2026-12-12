@@ -44,7 +44,7 @@ fn date_new_indexes_for(
         .iter()
         .filter(|id| reports::id_epoch(id).is_some_and(|t| t < now))
         .take(MAX_BACKFILL)
-        .filter_map(|id| reports::load_snapshot_for_history(&dir.join(format!("{id}.json")), roster).ok())
+        .filter_map(|id| reports::load_snapshot_for_history(&reports::report_path(dir, id).ok()?, roster).ok())
         .find(|s| same_database(s, snapshot) && epoch(&s.taken_at).is_some_and(|t| t < now));
     let first_scan = first.as_ref().and_then(|s| epoch(&s.taken_at));
     if let Some(first) = first {
@@ -118,7 +118,7 @@ fn userstat_since(
         .filter(|id| reports::id_epoch(id).is_some_and(|t| t < now))
         .take(USERSTAT_SCANS)
     {
-        let Ok(s) = reports::load_snapshot(&dir.join(format!("{id}.json"))) else { continue };
+        let Ok(s) = reports::report_path(dir, id).and_then(|file| reports::load_snapshot(&file)) else { continue };
         if !same_database(&s, current) || epoch(&s.taken_at).is_none_or(|t| t >= now) {
             break;
         }
@@ -155,7 +155,7 @@ pub fn growth_baseline(dir: &Path, current: &Snapshot) -> Option<SizeBaseline> {
         .rev()
         .filter(|id| reports::id_epoch(id).is_some_and(|t| t <= cutoff))
         .take(GROWTH_CANDIDATES)
-        .filter_map(|id| reports::load_snapshot(&dir.join(format!("{id}.json"))).ok())
+        .filter_map(|id| reports::load_snapshot(&reports::report_path(dir, id).ok()?).ok())
         .filter(|p| epoch(&p.taken_at).is_some_and(|t| t <= cutoff))
         .find(|p| same_database(p, current) && !p.tables.is_empty())
         .and_then(|p| SizeBaseline::from_scan(&p))

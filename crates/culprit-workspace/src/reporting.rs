@@ -249,12 +249,12 @@ impl Reports<'_> {
         let Some(summary) = reports::latest_selected_summary(directory, window_minutes, population)? else {
             return Ok(None);
         };
-        let path = directory.join(format!("{}.json", summary.id));
+        let path = reports::report_path(directory, &summary.id)?;
         let retain_stamps = row.is_some()
             && secrets.is_some_and(|store| {
                 crate::redaction_ingress::RedactionIngress::load(&self.paths.config, store).is_ok()
             });
-        analyze_saved_file_in(&path, row.filter(|_| retain_stamps), self.roster, self.checks).map(Some)
+        analyze_saved_file_in(&path, row, retain_stamps, self.roster, self.checks).map(Some)
     }
 
     pub(crate) fn report_on(
@@ -335,7 +335,7 @@ impl Reports<'_> {
         let Some(summary) = reports::latest_selected_summary(&directory, window_minutes, None)? else {
             return Ok(None);
         };
-        self.select_from_saved_file(&directory.join(format!("{}.json", summary.id)), row.as_ref(), select).map(Some)
+        self.select_from_saved_file(&reports::report_path(&directory, &summary.id)?, row.as_ref(), select).map(Some)
     }
 
     pub(crate) fn select_from_file<T>(
@@ -355,8 +355,8 @@ impl Reports<'_> {
         select: impl FnOnce(ReportSelection<'_>) -> Result<T>,
     ) -> Result<(Report, T)> {
         let retain_stamps = row.is_some() && self.has_workspace_redaction_key();
-        let (mut input, owned) = reports::load_saved_selection_input(path, row.filter(|_| retain_stamps), self.roster)?;
-        if !owned {
+        let (mut input, owned) = reports::load_saved_selection_input(path, row, self.roster)?;
+        if !owned || !retain_stamps {
             input.detach_redaction_tokens();
         }
         self.select_from_input(path, input, select)
@@ -446,10 +446,11 @@ impl Reports<'_> {
 
     /// The newest saved snapshot for `name`, without re-parsing execution plans or re-running the check pipeline.
     pub(crate) fn latest_snapshot(&self, name: &str) -> Result<Option<culprit_core::SnapshotDraft>> {
-        let dir = self.try_reports_dir(name)?;
+        let (dir, row) = self.try_reports_target(name)?;
         let Some(summary) = reports::latest_summary(&dir, None) else { return Ok(None) };
-        let snapshot =
-            reports::load_snapshot_for_history(&dir.join(format!("{}.json", summary.id)), Some(self.roster))?;
+        let path = reports::report_path(&dir, &summary.id)?;
+        let snapshot = reports::load_snapshot_for_history(&path, Some(self.roster))?;
+        reports::require_saved_owner(&snapshot, row.as_ref())?;
         resolve_snapshot(&snapshot, self.roster)?;
         Ok(Some(snapshot))
     }
@@ -485,9 +486,10 @@ impl Reports<'_> {
         // A digest is posted where the database's data must not go: every report it reads is checked again from its
         // redacted snapshot, so titles, headlines and details can only quote SQL the lexer has already redacted.
         let recheck = |(input, engine)| analysis::shared_in(input, self.checks, self.roster, engine);
-        let directory = name.filter(|_| report.is_none()).map(|name| self.try_reports_dir(name)).transpose()?;
+        let target = name.filter(|_| report.is_none()).map(|name| self.try_reports_target(name)).transpose()?;
+        let directory = target.as_ref().map(|(dir, _)| dir.as_path());
+        let row = target.as_ref().and_then(|(_, row)| row.as_ref());
         let history: Vec<_> = directory
-            .as_deref()
             .map(reports::list)
             .transpose()?
             .unwrap_or_default()
@@ -498,27 +500,39 @@ impl Reports<'_> {
             (Some(path), _) => path.to_path_buf(),
             (None, Some(name)) => {
                 let latest = history.first().ok_or_else(|| no_saved_report(name))?;
-                directory.as_ref().expect("selected saved directory").join(format!("{}.json", latest.id))
+                reports::report_path(directory.expect("selected saved directory"), &latest.id)?
             }
             (None, None) => {
                 return Err(Error::invalid(t!("engine.reporting.digest_nothing"))
                     .with_hint(t!("engine.reporting.digest_nothing_hint")));
             }
         };
-        let current = reports::load_analysis_input(&current_path)?;
+        let current = reports::load_analysis_input_in(&current_path, Some(self.roster))?;
+        reports::require_saved_owner(&current.snapshot, row)?;
         // Decode the selected baseline before resolving either report. A scheduled job may keep a digest as its baseline.
         let previous_digest = since.map(read_digest).transpose()?.flatten();
         let previous_file = match (since, name, report) {
             (Some(path), _, _) if previous_digest.is_none() => Some(path.to_path_buf()),
             (None, Some(_), None) => {
                 let window = history.first().and_then(|r| r.window_minutes);
-                history.iter().skip(1).find(|r| r.window_minutes == window).map(|summary| {
-                    directory.as_ref().expect("selected saved directory").join(format!("{}.json", summary.id))
-                })
+                history
+                    .iter()
+                    .skip(1)
+                    .find(|r| r.window_minutes == window)
+                    .map(|summary| reports::report_path(directory.expect("selected saved directory"), &summary.id))
+                    .transpose()?
             }
             _ => None,
         };
-        let previous_input = previous_file.as_deref().map(reports::load_analysis_input).transpose()?;
+        let previous_input = previous_file
+            .as_deref()
+            .map(|path| reports::load_analysis_input_in(path, Some(self.roster)))
+            .transpose()?;
+        if since.is_none()
+            && let Some(previous) = &previous_input
+        {
+            reports::require_saved_owner(&previous.snapshot, row)?;
+        }
 
         current.validate_retained_baselines()?;
         ResolvedSnapshot::check_structure(&current.snapshot).map_err(admission_error)?;
@@ -631,7 +645,7 @@ impl Reports<'_> {
             && secrets.is_some_and(|store| {
                 crate::redaction_ingress::RedactionIngress::load(&self.paths.config, store).is_ok()
             });
-        analyze_saved_file_in(&path, row.as_ref().filter(|_| retain_stamps), self.roster, self.checks)
+        analyze_saved_file_in(&path, row.as_ref(), retain_stamps, self.roster, self.checks)
     }
 
     /// What differs between the latest scans of two connections: tables, columns, indexes, settings, version.
@@ -714,12 +728,13 @@ pub(crate) fn analyze_file_in(path: &std::path::Path, roster: &Roster, checks: &
 fn analyze_saved_file_in(
     path: &std::path::Path,
     row: Option<&crate::store::StoredConnection>,
+    retain_stamps: bool,
     roster: &Roster,
     checks: &[Arc<dyn Check>],
 ) -> Result<Report> {
     let (mut input, owned) = reports::load_saved_input_in(path, row, Some(roster))?;
     input.validate_retained_binding()?;
-    if !owned {
+    if !owned || !retain_stamps {
         input.detach_redaction_tokens();
     }
     let (input, engine) = rebase_input(path, input, roster)?;
@@ -744,10 +759,11 @@ pub(crate) fn no_saved_report_id(name: &str, id: &str) -> Error {
 }
 
 fn report_path_at(directory: &std::path::Path, name: &str, report_id: &str) -> Result<std::path::PathBuf> {
+    let path = reports::report_path(directory, report_id)?;
     if !reports::report_ids(directory).iter().any(|id| id == report_id) {
         return Err(no_saved_report_id(name, report_id));
     }
-    Ok(directory.join(format!("{report_id}.json")))
+    Ok(path)
 }
 
 fn rebase_input(

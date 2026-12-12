@@ -38,7 +38,9 @@ pub(super) fn apply_scoped(
         })
         .take(MAX_BASELINE_READS)
     {
-        let Ok(previous) = load_snapshot_for_history(&dir.join(format!("{}.json", summary.id)), roster) else {
+        let Ok(previous) =
+            super::report_path(dir, &summary.id).and_then(|file| load_snapshot_for_history(&file, roster))
+        else {
             continue;
         };
         if !eligible_snapshot(&previous, snapshot) {

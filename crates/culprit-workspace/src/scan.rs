@@ -382,9 +382,9 @@ impl CollectedScan {
         let checked = culprit_core::Snapshot::try_from(snapshot)?;
         let mut snapshot = checked.into_draft()?;
         let recorded_evidence = recorded.clone();
-        let previous = previous
-            .filter(|p| p.id != snapshot.id)
-            .and_then(|p| reports::load_snapshot(&dir.join(format!("{}.json", p.id))).ok());
+        let previous = previous.filter(|p| p.id != snapshot.id).and_then(|p| {
+            reports::load_snapshot_for_history(&reports::report_path(&dir, &p.id).ok()?, Some(&roster)).ok()
+        });
         // A replica's usage counters are its own reads: set them aside before anything compares or judges them.
         history::set_aside_replica_usage_in(&mut snapshot, engine);
         let same_database = previous.as_ref().filter(|p| history::same_database(p, &snapshot));

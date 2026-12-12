@@ -174,13 +174,13 @@ pub fn save(dir: &Path, report: &Report) -> Result<()> {
 }
 
 fn save_report(dir: &Path, report: &Report, route: Option<String>) -> Result<()> {
+    let path = report_path(dir, &report.snapshot.id)?;
     let summary = summary_of(report);
     let population = summary.workload_population.as_ref();
     let any_path = selected_summary_path(dir, None, population)?;
     let window_path =
         summary.window_minutes.map(|minutes| selected_summary_path(dir, Some(minutes), population)).transpose()?;
     private_fs::create_dir(dir).map_err(|e| crate::private_fs::io_error(dir, e))?;
-    let path = dir.join(format!("{}.json", report.snapshot.id));
     let json = storage::encode(report, route.as_deref()).map_err(|e| Error::internal(e.to_string()))?;
     let latest = dir.join("latest.json");
     let _lock = private_fs::lock(&latest).map_err(|error| private_fs::io_error(&latest, error))?;
@@ -189,10 +189,10 @@ fn save_report(dir: &Path, report: &Report, route: Option<String>) -> Result<()>
     crate::RequestOperation::record_result(write_atomic(&path, &json), crate::EffectReceipt::PartialReport)?;
     if let Some(counters) = Counters::of(report) {
         let json = serde_json::to_vec(&counters).map_err(|e| Error::internal(e.to_string()))?;
-        write_atomic(&counters_path(dir, &report.snapshot.id), &json)?;
+        write_atomic(&path.with_extension("counters.json"), &json)?;
     }
     let json = serde_json::to_vec_pretty(&summary.for_storage()).map_err(|e| Error::internal(e.to_string()))?;
-    write_atomic(&dir.join(format!("{}.summary.json", report.snapshot.id)), &json)?;
+    write_atomic(&path.with_extension("summary.json"), &json)?;
     if latest_selected_summary(dir, None, population)?.is_none_or(|old| may_replace_latest(&old, &summary)) {
         write_atomic(&any_path, &json)?;
     }
@@ -254,23 +254,38 @@ thread_local! {
     pub(crate) static FAIL_REPORT_WRITE: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
 }
 
-const COUNTERS_SUFFIX: &str = ".counters.json";
+/// Reserve space for the longest sidecar on filesystems with 255-byte components.
+const MAX_REPORT_ID_BYTES: usize = 255 - ".counters.json".len();
 
-fn counters_path(dir: &Path, id: &str) -> PathBuf {
-    dir.join(format!("{id}{COUNTERS_SUFFIX}"))
+fn valid_report_id(id: &str) -> bool {
+    if id.is_empty()
+        || id.len() > MAX_REPORT_ID_BYTES
+        || id.trim() != id
+        || id.starts_with('.')
+        || id.ends_with('.')
+        || id.contains("..")
+        || id.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
+        || id.chars().any(char::is_control)
+    {
+        return false;
+    }
+    // Pointers, caches and sidecars share this directory, including on case-insensitive volumes.
+    let key = id.to_ascii_lowercase();
+    !key.starts_with("latest")
+        && !matches!(key.as_str(), "marks" | "cloud")
+        && ![".counters", ".events", ".summary"].iter().any(|suffix| key.ends_with(suffix))
 }
 
-/// `<snapshot id>.json`. Latest pointers, marks, the cloud cache, and sidecars are not scans.
-/// A scan id is not required to be a timestamp.
+/// Derive every report and sidecar location from the same admitted identifier.
+pub(crate) fn report_path(dir: &Path, id: &str) -> Result<PathBuf> {
+    if !valid_report_id(id) {
+        return Err(EngineRefusal::InvalidSource.into());
+    }
+    Ok(dir.join(format!("{id}.json")))
+}
+
 fn is_report_file(path: &Path) -> bool {
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    name.ends_with(".json")
-        && !name.starts_with("latest")
-        && name != "marks.json"
-        && name != "cloud.json"
-        && !name.ends_with(COUNTERS_SUFFIX)
-        && !name.ends_with(crate::history::EVENTS_SUFFIX)
-        && !name.ends_with(".summary.json")
+    path.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".json")).is_some_and(valid_report_id)
 }
 
 /// Snapshot ids of every saved report, oldest first.
@@ -418,7 +433,7 @@ fn apply_counter_baselines_with(
         if immediate_id.as_deref() == Some(id.as_str()) {
             return None;
         }
-        let previous = load_counter_baseline_snapshot(&dir.join(format!("{id}.json"))).ok()?;
+        let previous = load_counter_baseline_snapshot(&report_path(dir, &id).ok()?).ok()?;
         admit_history(&previous, roster).ok()?;
         if !crate::history::same_database(&previous, current_ref)
             || trends::epoch(&previous.taken_at).zip(now).is_none_or(|(at, now)| at >= now)
@@ -555,7 +570,7 @@ fn evictions_baseline_scoped(
 }
 
 fn read_counters_scoped(dir: &Path, id: &str, roster: Option<&Roster>) -> Option<Counters> {
-    let bytes = read_file(&counters_path(dir, id)).ok()?;
+    let bytes = read_file(&report_path(dir, id).ok()?.with_extension("counters.json")).ok()?;
     let counters = serde_json::from_slice::<Counters>(&bytes).ok()?;
     admit_history(&counters, roster).ok()?;
     Some(counters)
@@ -589,7 +604,7 @@ pub(crate) fn latest_plan_summary(directory: &Path) -> Result<Option<ReportSumma
     };
     let summary: ReportSummary =
         serde_json::from_slice(&bytes).map_err(|error| malformed_report(&path, &bytes, &error))?;
-    if summary.format != culprit_core::SNAPSHOT_FORMAT {
+    if summary.format != culprit_core::SNAPSHOT_FORMAT || !valid_report_id(&summary.id) {
         return Err(culprit_core::EngineRefusal::InvalidSource.into());
     }
     Ok(Some(summary))
@@ -599,7 +614,7 @@ pub(crate) fn latest_plan_summary(directory: &Path) -> Result<Option<ReportSumma
 fn read_summary(path: &Path) -> Option<ReportSummary> {
     let bytes = read_file(path).ok()?;
     let mut summary: ReportSummary = serde_json::from_slice(&bytes).ok()?;
-    if summary.format != culprit_core::SNAPSHOT_FORMAT {
+    if summary.format != culprit_core::SNAPSHOT_FORMAT || !valid_report_id(&summary.id) {
         return None;
     }
     summary.render_messages();
@@ -611,7 +626,7 @@ pub fn latest(dir: &Path, window_minutes: Option<u32>) -> Result<Option<Report>>
     let Some(summary) = latest_summary(dir, window_minutes) else {
         return Ok(None);
     };
-    load(&dir.join(format!("{}.json", summary.id))).map(Some)
+    load(&report_path(dir, &summary.id)?).map(Some)
 }
 
 pub fn load(path: &Path) -> Result<Report> {
@@ -954,7 +969,18 @@ fn load_saved_input_for(
         _ => false,
     };
     let input = decode_analysis_input(path, value, roster, purpose)?;
+    require_saved_owner(&input.snapshot, row)?;
     Ok((input, owned))
+}
+
+pub(crate) fn require_saved_owner(
+    snapshot: &culprit_core::SnapshotDraft,
+    row: Option<&crate::store::StoredConnection>,
+) -> Result<()> {
+    if row.is_some_and(|row| row.engine != snapshot.server.engine) {
+        return Err(EngineRefusal::InvalidSource.into());
+    }
+    Ok(())
 }
 
 pub(crate) fn load_selection_input(path: &Path, roster: &Roster) -> Result<crate::analysis::Input> {
@@ -1076,7 +1102,7 @@ pub fn list(dir: &Path) -> Result<Vec<ReportSummary>> {
         .filter(|p| is_report_file(p))
         .filter_map(|p| {
             let id = p.file_stem()?.to_str()?;
-            read_summary(&p.with_file_name(format!("{id}.summary.json"))).filter(|s| s.id == id)
+            read_summary(&p.with_extension("summary.json")).filter(|s| s.id == id)
         })
         .collect();
     out.sort_by(|a, b| b.taken_at.cmp(&a.taken_at));
@@ -1523,6 +1549,75 @@ mod tests {
         fs::remove_file(dir.join(format!("{}.summary.json", report.snapshot.id))).unwrap();
         assert!(list(&dir).unwrap().is_empty());
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn report_and_sidecar_ids_cannot_select_another_path_or_a_workspace_pointer() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("saved");
+        fs::create_dir(&dir).unwrap();
+        let outside = home.path().join("outside");
+        let mut report = fixture_report("custom.scan-1", 60);
+        let mut pointer = summary_of(&report).for_storage();
+        let oversized = "r".repeat(512);
+        for id in [
+            "",
+            "../outside",
+            r"..\outside",
+            outside.to_str().unwrap(),
+            "bad\0id",
+            "bad\nid",
+            "scan..nested",
+            &oversized,
+            "latest",
+            "latest-1h",
+            "marks",
+            "cloud",
+            "s.summary",
+            "s.events",
+            "s.counters",
+        ] {
+            report.snapshot.id = id.to_owned();
+            pointer.id = id.to_owned();
+            assert!(save(&dir, &report).is_err(), "accepted report id {id:?}");
+            crate::history::keep_scan(&dir, &report.snapshot, None, &[]);
+            assert_eq!(fs::read_dir(&dir).unwrap().count(), 0, "wrote inside the report directory for {id:?}");
+            assert_eq!(fs::read_dir(home.path()).unwrap().count(), 1, "wrote outside for {id:?}");
+
+            let file = dir.join("latest.json");
+            fs::write(&file, serde_json::to_vec(&pointer).unwrap()).unwrap();
+            assert!(latest_summary(&dir, None).is_none());
+            assert!(latest_plan_summary(&dir).is_err());
+            fs::remove_file(file).unwrap();
+        }
+    }
+
+    #[test]
+    fn named_saved_readers_refuse_a_different_engine_even_without_redaction_stamps() {
+        let home = tempfile::tempdir().unwrap();
+        let workspace =
+            crate::Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
+        fs::write(
+            home.path().join("connections.toml"),
+            "[connections.sample]\nengine = 'postgres'\nhost = 'fixture.invalid'\nenvironment = 'local'\n",
+        )
+        .unwrap();
+        let service = workspace.report_service();
+        let report = fixture_report("20261021T100000.000Z", 60);
+        save(&service.try_reports_dir("sample").unwrap(), &report).unwrap();
+        assert!(service.latest_report_with_secrets("sample", None, None).is_err());
+        assert!(service.report_at_with_secrets("sample", &report.snapshot.id, None).is_err());
+        assert!(service.latest_snapshot("sample").is_err());
+        let reached = std::cell::Cell::new(false);
+        assert!(
+            service
+                .select_from_latest("sample", None, |_| {
+                    reached.set(true);
+                    Ok(())
+                })
+                .is_err()
+        );
+        assert!(!reached.get(), "invalid owners must fail before invoking the selector");
     }
 
     #[test]
