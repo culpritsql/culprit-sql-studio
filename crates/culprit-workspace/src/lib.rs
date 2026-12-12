@@ -240,6 +240,10 @@ impl Workspace {
         {
             redaction_ingress::RedactionIngress::initialize_new(&paths, secrets.as_ref())?;
         }
+        Self::open_existing(paths, secrets, roster)
+    }
+
+    fn open_existing(paths: Paths, secrets: Arc<dyn SecretStore>, roster: Arc<culprit_core::Roster>) -> Result<Self> {
         // Folders older versions created with the default permissions. Only Culprit's own: the reports folder, and the
         // data and config folders when they are the default `…/culprit` ones (never a CULPRIT_HOME someone pointed
         // at a folder of their own).

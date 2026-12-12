@@ -41,63 +41,61 @@ fn verify_regular_descriptor(file: &File) -> io::Result<fs::Metadata> {
 }
 
 #[cfg(unix)]
+fn effective_user() -> libc::uid_t {
+    // SAFETY: geteuid takes no arguments and accesses no caller-controlled memory.
+    unsafe { libc::geteuid() }
+}
+
+#[cfg(unix)]
 fn verify_private_metadata(metadata: &fs::Metadata) -> io::Result<()> {
     use std::os::unix::fs::MetadataExt;
-    // SAFETY: geteuid takes no arguments and performs no caller-controlled memory access.
-    let owner = unsafe { libc::geteuid() };
-    if metadata.uid() != owner || metadata.mode() & 0o077 != 0 {
+    if metadata.uid() != effective_user() || metadata.mode() & 0o077 != 0 {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
     Ok(())
 }
 
-/// Create `path` and any missing parents with mode `0o700` on Unix, hardening the leaf via `O_DIRECTORY | O_NOFOLLOW`.
-/// A pre-existing directory owned by another user is refused and left unchanged.
-pub fn create_private_dir(path: &Path) -> io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
-        fs::DirBuilder::new().recursive(true).mode(0o700).create(path)?;
-        let dir = OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
-            .open(path)?;
-        let meta = dir.metadata()?;
-        // SAFETY: geteuid takes no arguments and performs no caller-controlled memory access.
-        if meta.uid() != unsafe { libc::geteuid() } {
-            return Err(io::ErrorKind::PermissionDenied.into());
-        }
+#[cfg(unix)]
+fn private_directory(path: &Path) -> io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
+        .open(path)
+}
+
+#[cfg(unix)]
+fn restrict_owned_directory(dir: File, owner: libc::uid_t) -> io::Result<()> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let metadata = dir.metadata()?;
+    if metadata.uid() != owner {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    if metadata.mode() & 0o777 != 0o700 {
         dir.set_permissions(fs::Permissions::from_mode(0o700))?;
     }
-    #[cfg(not(unix))]
-    fs::create_dir_all(path)?;
     Ok(())
 }
 
-/// Harden an existing Culprit-owned directory to `0o700` via its opened `O_DIRECTORY | O_NOFOLLOW` descriptor.
-/// Missing directories return `Ok(())`; symlinks and foreign-owned directories return an error without modifying targets.
-pub fn tighten_private_dir(path: &Path) -> io::Result<()> {
+/// Create missing directories privately. Only change the leaf after verifying its owner on the open descriptor.
+pub fn create_private_dir(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
-        use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
-        let dir = match OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
-            .open(path)
-        {
-            Ok(dir) => dir,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-            Err(error) => return Err(error),
-        };
-        let meta = dir.metadata()?;
-        // SAFETY: geteuid takes no arguments and performs no caller-controlled memory access.
-        if meta.uid() != unsafe { libc::geteuid() } {
-            return Err(io::ErrorKind::PermissionDenied.into());
-        }
-        if meta.permissions().mode() & 0o077 != 0 {
-            dir.set_permissions(fs::Permissions::from_mode(0o700))?;
-        }
-        Ok(())
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new().recursive(true).mode(0o700).create(path)?;
+        restrict_owned_directory(private_directory(path)?, effective_user())
+    }
+    #[cfg(not(unix))]
+    fs::create_dir_all(path)
+}
+
+/// Tighten a pre-existing, owned directory without following a symlink or changing a missing path.
+pub fn tighten_private_dir(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    match private_directory(path) {
+        Ok(dir) => restrict_owned_directory(dir, effective_user()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
     }
     #[cfg(not(unix))]
     {
@@ -481,34 +479,19 @@ pub fn own_file(path: &Path) -> Result<ExclusiveFile, OwnershipError> {
     }
 }
 
-#[cfg(test)]
-mod tests {
+/// Exercise the same pipe and timeout on every caller of the bounded regular-file reader.
+#[cfg(all(unix, any(test, feature = "test-support")))]
+pub mod test_support {
     use super::*;
-    #[test]
-    fn ending_ownership_releases_the_lock_even_when_a_descriptor_was_duplicated() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("owner.lock");
-        create_file(&path).unwrap();
-        let owner = own_file(&path).ok().expect("owner");
-        let inherited = owner.file.try_clone().unwrap();
-        drop(owner);
-        let replacement = own_file(&path);
-        assert!(replacement.is_ok(), "a duplicated pre-exec descriptor must not extend ownership");
-        drop(inherited);
-        assert!(matches!(own_file(&path), Err(OwnershipError::Contended)));
-        drop(replacement);
-        assert!(own_file(&path).is_ok());
-    }
 
-    #[cfg(unix)]
-    fn make_fifo(path: &Path) {
+    pub fn make_fifo(path: &Path) {
         use std::os::unix::ffi::OsStrExt;
         let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        // SAFETY: c_path is a live NUL-terminated pathname for this test.
         assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0, "mkfifo: {}", io::Error::last_os_error());
     }
 
-    #[cfg(unix)]
-    fn call_nonblocking<T: Send + 'static>(fifo: &Path, f: impl FnOnce() -> T + Send + 'static) -> T {
+    pub fn call_nonblocking<T: Send + 'static>(fifo: &Path, f: impl FnOnce() -> T + Send + 'static) -> T {
         let (tx, rx) = std::sync::mpsc::channel();
         let handle = std::thread::spawn(move || {
             let _ = tx.send(f());
@@ -524,6 +507,28 @@ mod tests {
                 panic!("operation blocked on FIFO {}", fifo.display());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[cfg(unix)]
+    use super::test_support::{call_nonblocking, make_fifo};
+    use super::*;
+    #[test]
+    fn ending_ownership_releases_the_lock_even_when_a_descriptor_was_duplicated() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("owner.lock");
+        create_file(&path).unwrap();
+        let owner = own_file(&path).ok().expect("owner");
+        let inherited = owner.file.try_clone().unwrap();
+        drop(owner);
+        let replacement = own_file(&path);
+        assert!(replacement.is_ok(), "a duplicated pre-exec descriptor must not extend ownership");
+        drop(inherited);
+        assert!(matches!(own_file(&path), Err(OwnershipError::Contended)));
+        drop(replacement);
+        assert!(own_file(&path).is_ok());
     }
 
     #[cfg(unix)]
@@ -639,27 +644,10 @@ mod tests {
         assert_eq!(fs::read(directory.path().join("state.json")).unwrap(), b"{}");
     }
 
-    /// A pre-existing directory whose owner is not the effective user must stay untouched.
-    /// `geteuid` is interposed to 0 so the check is visible without being root: the kernel owner is still this user.
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     #[test]
     fn create_private_dir_refuses_a_foreign_owner() {
-        use std::os::unix::fs::PermissionsExt;
-        const TEST: &str = "durable_fs::tests::create_private_dir_refuses_a_foreign_owner";
-        if std::env::var_os("CULPRIT_M5_FOREIGN").is_some() {
-            let dir = std::path::PathBuf::from(std::env::var_os("CULPRIT_M5_DIR").expect("dir"));
-            // SAFETY: geteuid takes no arguments and performs no caller-controlled memory access.
-            let uid = unsafe { libc::geteuid() };
-            assert_eq!(uid, 0, "geteuid interpose did not apply");
-            let before = fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
-            let result = create_private_dir(&dir);
-            let after = fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
-            assert_eq!(after, before, "changed mode {before:o} -> {after:o}");
-            let error = result.expect_err("a directory owned by another uid must be refused");
-            assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
-            println!("CULPRIT_M5_OK");
-            return;
-        }
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
         let root = tempfile::tempdir().unwrap();
         let owned = root.path().join("owned");
@@ -671,41 +659,14 @@ mod tests {
         let foreign = root.path().join("foreign");
         fs::create_dir(&foreign).unwrap();
         fs::set_permissions(&foreign, fs::Permissions::from_mode(0o755)).unwrap();
-        let source = root.path().join("interpose.c");
-        let library = root.path().join("libgeteuid.dylib");
-        fs::write(
-            &source,
-            r#"
-#include <unistd.h>
-#define DYLD_INTERPOSE(_replacement, _replacee) \
-    __attribute__((used)) static struct { const void *replacement; const void *replacee; } \
-    _interpose_##_replacee __attribute__((section("__DATA,__interpose"))) = { \
-        (const void *)(unsigned long)&_replacement, (const void *)(unsigned long)&_replacee };
-static uid_t interposed_geteuid(void) { return 0; }
-DYLD_INTERPOSE(interposed_geteuid, geteuid)
-"#,
-        )
-        .unwrap();
-        let compiled = std::process::Command::new("cc")
-            .arg("-dynamiclib")
-            .arg("-o")
-            .arg(&library)
-            .arg(&source)
-            .output()
-            .expect("cc");
-        assert!(compiled.status.success(), "cc: {}", String::from_utf8_lossy(&compiled.stderr));
-
-        let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
-            .arg("--exact")
-            .arg(TEST)
-            .arg("--nocapture")
-            .env("CULPRIT_M5_FOREIGN", "1")
-            .env("CULPRIT_M5_DIR", &foreign)
-            .env("DYLD_INSERT_LIBRARIES", &library)
-            .output()
-            .expect("rerun");
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(output.status.success() && stdout.contains("CULPRIT_M5_OK"), "stdout:\n{stdout}\nstderr:\n{stderr}");
+        let directory = private_directory(&foreign).unwrap();
+        let before = directory.metadata().unwrap();
+        let other_user = before.uid().wrapping_add(1);
+        let error = restrict_owned_directory(directory, other_user)
+            .expect_err("a directory owned by another uid must be refused");
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        let after = fs::metadata(&foreign).unwrap();
+        assert_eq!(after.mode(), before.mode(), "an unowned directory must be left untouched");
+        assert_eq!(after.uid(), before.uid());
     }
 }

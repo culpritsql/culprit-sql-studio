@@ -605,43 +605,11 @@ fn assert_path_free(message: &str, path: &std::path::Path, canary: &str) {
     }
 }
 
-#[cfg(unix)]
-fn rerun_exact(test: &str, envs: &[(&str, &std::ffi::OsStr)]) -> std::process::Output {
-    let mut command = std::process::Command::new(std::env::current_exe().expect("test binary"));
-    command.arg("--exact").arg(test).arg("--nocapture");
-    for (key, value) in envs {
-        command.env(key, value);
-    }
-    command.output().expect("rerun test")
-}
-
-/// `CULPRIT_HOME=/tmp/CANARY_WS_PATH` with `<home>/reports` replaced by a symlink must not
-/// return that path, or the canary, in `Error.message`.
+/// A workspace with a symlinked reports directory must fail before changing the target.
 #[cfg(unix)]
 #[test]
 fn open_error_omits_the_workspace_path() {
     use std::os::unix::fs::PermissionsExt;
-    const TEST: &str = "tests::open_error_omits_the_workspace_path";
-    if std::env::var_os("CULPRIT_M3_OPEN").is_some() {
-        let home = std::path::PathBuf::from(std::env::var_os("CULPRIT_HOME").expect("home"));
-        let target = std::path::PathBuf::from(std::env::var_os("CULPRIT_M3_TARGET").expect("target"));
-        let before = std::fs::metadata(&target).unwrap().permissions().mode() & 0o777;
-        let opened = Workspace::open(std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
-        let error = match opened {
-            Err(error) => error,
-            Ok(_) => panic!("Workspace::open accepted a symlinked reports directory"),
-        };
-        let after = std::fs::metadata(&target).unwrap().permissions().mode() & 0o777;
-        assert_eq!(after, before, "opening must not change the directory a reports symlink points at");
-        assert_path_free(&error.message, &home, "CANARY_WS_PATH");
-        assert_path_free(&error.message, &target, "CANARY_WS_TARGET");
-        assert_eq!(error.message, OPEN_PATH_SENTENCE);
-        assert_eq!(error.code, ErrorCode::InvalidInput);
-        assert_eq!(error.hint, None);
-        println!("CULPRIT_M3_OPEN_OK");
-        return;
-    }
-
     let root = tempfile::tempdir().unwrap();
     let home = root.path().join("CANARY_WS_PATH");
     let target = root.path().join("CANARY_WS_TARGET");
@@ -649,19 +617,24 @@ fn open_error_omits_the_workspace_path() {
     std::fs::create_dir(&target).unwrap();
     std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).unwrap();
     std::os::unix::fs::symlink(&target, home.join("reports")).unwrap();
+    let before = std::fs::metadata(&target).unwrap().permissions().mode() & 0o777;
 
-    let output = rerun_exact(
-        TEST,
-        &[
-            ("CULPRIT_M3_OPEN", "1".as_ref()),
-            ("CULPRIT_KEYCHAIN", "off".as_ref()),
-            ("CULPRIT_HOME", home.as_os_str()),
-            ("CULPRIT_M3_TARGET", target.as_os_str()),
-        ],
+    let opened = Workspace::open_existing(
+        Paths { config: home.clone(), data: home.clone() },
+        Arc::new(secrets::Memory::default()),
+        Arc::new(culprit_portable_roster::builtin_roster()),
     );
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success() && stdout.contains("CULPRIT_M3_OPEN_OK"), "stdout:\n{stdout}\nstderr:\n{stderr}");
+    let error = match opened {
+        Err(error) => error,
+        Ok(_) => panic!("a symlinked reports directory was accepted"),
+    };
+    let after = std::fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+    assert_eq!(after, before, "opening must not change the directory a reports symlink points at");
+    assert_path_free(&error.message, &home, "CANARY_WS_PATH");
+    assert_path_free(&error.message, &target, "CANARY_WS_TARGET");
+    assert_eq!(error.message, OPEN_PATH_SENTENCE);
+    assert_eq!(error.code, ErrorCode::InvalidInput);
+    assert_eq!(error.hint, None);
 }
 
 /// A symlink, FIFO, foreign owner, or oversized `connections.generations.json` must not put its

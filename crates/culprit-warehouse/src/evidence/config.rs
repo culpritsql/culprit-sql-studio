@@ -63,8 +63,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn evidence_config_refuses_a_symlink_or_fifo_without_reading_it() {
+        use culprit_admission::durable_fs::test_support::{call_nonblocking, make_fifo};
         use std::os::unix::fs::{FileTypeExt, symlink};
-        use std::time::Duration;
 
         let dir = temp("unsafe");
         let regular = dir.join("regular.json");
@@ -80,25 +80,11 @@ mod tests {
         assert_eq!(std::fs::read(&secret).unwrap(), CONFIG.as_bytes());
 
         let fifo = dir.join("config.fifo");
-        assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
-        let fifo_for_call = fifo.clone();
-        let fifo_for_unblock = fifo.clone();
-        let (tx, rx) = std::sync::mpsc::channel();
-        let handle = std::thread::spawn(move || {
-            let _ = tx.send(EvidenceConfig::from_file(&fifo_for_call));
-        });
-        match rx.recv_timeout(Duration::from_secs(2)) {
-            Ok(Err(_)) => {
-                let _ = handle.join();
-                assert!(std::fs::symlink_metadata(&fifo).unwrap().file_type().is_fifo());
-            }
-            Ok(Ok(_)) => panic!("a FIFO must be refused"),
-            Err(_) => {
-                let _ = std::fs::OpenOptions::new().read(true).write(true).open(&fifo_for_unblock);
-                let _ = handle.join();
-                panic!("from_file blocked on a FIFO with no writer");
-            }
-        }
+        make_fifo(&fifo);
+        let config_path = fifo.clone();
+        let result = call_nonblocking(&fifo, move || EvidenceConfig::from_file(&config_path));
+        assert!(result.is_err(), "a FIFO must be refused");
+        assert!(std::fs::symlink_metadata(&fifo).unwrap().file_type().is_fifo());
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&outside);
     }
