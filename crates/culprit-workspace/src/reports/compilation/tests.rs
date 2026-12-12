@@ -88,7 +88,7 @@ fn history_uses_one_original_default_read_without_summing_runtime_population_cop
     )
     .unwrap();
     let mut current = snapshot(1);
-    apply(directory.path(), &mut current, Some(&selected));
+    apply(directory.path(), &mut current, Some(&selected), &roster);
     let before = current.compilations_before.as_ref().unwrap();
     assert_eq!(before.reference.as_ref().unwrap().id.as_deref(), Some(previous.id.as_str()));
     assert_eq!(before.points.len(), 1);
@@ -113,7 +113,7 @@ fn a_compact_scan_time_baseline_and_its_provenance_survive_report_pruning() {
     let directory = tempfile::tempdir().unwrap();
     let previous = snapshot(0);
     let mut current = snapshot(1);
-    apply(directory.path(), &mut current, Some(&previous));
+    apply(directory.path(), &mut current, Some(&previous), &roster);
     let expected = current.compilations_before.clone().unwrap();
     save(
         directory.path(),
@@ -128,7 +128,7 @@ fn a_compact_scan_time_baseline_and_its_provenance_survive_report_pruning() {
     .unwrap();
     let path = directory.path().join(format!("{}.json", current.id));
     let mut restored = load_snapshot(&path).unwrap();
-    apply(directory.path(), &mut restored, None);
+    apply(directory.path(), &mut restored, None, &roster);
     assert_eq!(restored.compilations_before, Some(expected));
     let report = comparison(restored, &roster);
     assert_eq!(report.baseline.as_ref().unwrap().id.as_deref(), Some(previous.id.as_str()));
@@ -147,7 +147,7 @@ fn original_namespace_changes_stay_explicit_and_do_not_fall_back_to_endpoint_or_
     previous.identity = Some(database.clone());
     culprit_core::facts::mssql::query_compilation_mut(&mut previous).unwrap().context = Some(context);
     let mut current = snapshot(1);
-    apply(directory.path(), &mut current, Some(&previous));
+    apply(directory.path(), &mut current, Some(&previous), &roster);
     let report = comparison(current, &roster);
     assert!(report.entries.is_empty());
     assert_eq!(report.issues, [CompilationComparisonIssue::DifferentSource]);
@@ -156,11 +156,12 @@ fn original_namespace_changes_stay_explicit_and_do_not_fall_back_to_endpoint_or_
 
 #[test]
 fn a_foreign_source_attached_to_another_snapshot_is_not_a_baseline_candidate() {
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     let directory = tempfile::tempdir().unwrap();
     let mut previous = snapshot(0);
     previous.identity.as_mut().unwrap().incarnation = Some("a-different-snapshot-database".into());
     let mut current = snapshot(1);
-    apply(directory.path(), &mut current, Some(&previous));
+    apply(directory.path(), &mut current, Some(&previous), &roster);
     assert!(current.compilations_before.is_none());
 }
 
@@ -172,7 +173,7 @@ fn scan_locator_order_preserves_subsecond_precision_without_supplying_native_cou
     let mut after = snapshot(1);
     before.taken_at = "2026-11-13T10:00:00.000000001Z".into();
     after.taken_at = "2026-11-13T10:00:00.000000002Z".into();
-    apply(directory.path(), &mut after, Some(&before));
+    apply(directory.path(), &mut after, Some(&before), &roster);
     let report = comparison(after, &roster);
     assert_eq!(report.entries[0].compilations, "1");
     assert_eq!(report.observed_from.as_deref(), Some("2020-01-01T12:00:00Z"));
