@@ -2643,6 +2643,22 @@ fn round43b_h6_h7_position_decides_digit_leading_plan_names_and_masks_numbers_in
 }
 
 #[test]
+fn json_query_text_uses_statement_rules_and_refuses_duplicate_members() {
+    let roster = culprit_portable_roster::builtin_roster();
+    for owner in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE, crate::engine_ids::MYSQL] {
+        let policy = roster.require(&owner).unwrap().plan_policy();
+        let original = r#"{"Query Text":"CREATE USER private_login IDENTIFIED BY 'private_password'","query":"private_request private_host","Plan":{"Filter":"customer_id = 31"}}"#;
+        let public = crate::redact::redact_native_in(original, policy);
+        let parsed = serde_json::from_str::<serde_json::Value>(&public).unwrap();
+        assert!(!public.contains("private_"));
+        assert_eq!(parsed["query"], "…");
+        assert_eq!(crate::redact::redact_native_in(&public, policy), public);
+        let duplicate = r#"{"query":"SELECT 1","qu\u0065ry":"SELECT 2"}"#;
+        assert_eq!(crate::redact::redact_native_in(duplicate, policy), "…");
+    }
+}
+
+#[test]
 fn metric_keys_use_only_their_native_value_grammar() {
     let roster = culprit_portable_roster::builtin_roster();
     let pg = roster.require(&crate::engine_ids::POSTGRES).unwrap().plan_policy();

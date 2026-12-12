@@ -92,7 +92,7 @@ pub const TEXT_MEASURES: &[(&str, u8)] = &[];
 
 pub const JSON_KEYS: &[(&str, u8)] = &[
     ("EXPLAIN", c::JSON_CONTAINER),
-    ("Query Text", c::JSON_EXPR),
+    ("Query Text", c::JSON_STATEMENT),
     ("actual_first_row_ms", c::METRIC_DURATION),
     ("actual_last_row_ms", c::METRIC_DURATION),
     ("actual_loops", c::METRIC_UINT),
@@ -136,7 +136,7 @@ pub const JSON_KEYS: &[(&str, u8)] = &[
     ("ordering_operation", c::JSON_CONTAINER),
     ("possible_keys", c::JSON_IDENT),
     ("prefix_cost", c::METRIC_DECIMAL),
-    ("query", c::JSON_EXPR),
+    ("query", c::JSON_STATEMENT),
     ("query_block", c::JSON_CONTAINER),
     ("query_cost", c::METRIC_DECIMAL),
     ("query_specifications", c::JSON_CONTAINER),

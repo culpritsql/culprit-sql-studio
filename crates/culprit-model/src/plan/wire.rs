@@ -18,7 +18,7 @@ use super::{
     MAX_PLAN_DEPTH, NativePlanFacts, NodeKind, PlanFacts, PlanIndexHint, PlanKind, PlanNode, PlanWarning, PortablePlan,
 };
 
-mod buffer;
+use super::buffer;
 
 pub const PLAN_WIRE_VERSION: u32 = 1;
 

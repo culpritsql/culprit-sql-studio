@@ -475,8 +475,10 @@ pub fn redact_native_for_profile(
     {
         return redact_xml(raw, grammar);
     }
-    culprit_model::plan::redact_json_plan_for_profile(raw, plan, grammar)
-        .unwrap_or_else(|| culprit_model::plan::redact_text_plan_for_profile(raw, plan, grammar))
+    if trimmed.starts_with(['{', '[']) {
+        return culprit_model::plan::redact_json_plan_for_profile(raw, plan, grammar).unwrap_or_else(|| "…".into());
+    }
+    culprit_model::plan::redact_text_plan_for_profile(raw, plan, grammar)
 }
 
 /// Redact a raw native plan document: XML plans delegate to the owner's XML handler, JSON and text plans use Model's
@@ -490,8 +492,10 @@ pub fn redact_native(
     if trimmed.starts_with('<') {
         return redact_xml(raw, grammar);
     }
-    culprit_model::plan::redact_json_plan(raw, grammar)
-        .unwrap_or_else(|| culprit_model::plan::redact_text_plan(raw, grammar))
+    if trimmed.starts_with(['{', '[']) {
+        return culprit_model::plan::redact_json_plan(raw, grammar).unwrap_or_else(|| "…".into());
+    }
+    culprit_model::plan::redact_text_plan(raw, grammar)
 }
 
 #[cfg(test)]
@@ -789,6 +793,22 @@ mod tests {
             panic!("text must not invoke XML callback")
         });
         assert!(!text.contains("SECRET-TEXT"));
+    }
+
+    #[test]
+    fn ambiguous_json_is_never_reinterpreted_as_a_text_plan() {
+        let over_depth = format!("{}{}", "[".repeat(129), "]".repeat(129));
+        for raw in [
+            r#"{"Plan":{"Filter":"sensitive","F\u0069lter":"other"}}"#,
+            "{\nFilter: (sensitive = 42)",
+            "{\"Rows\": 3}\nFilter: (sensitive = 42)",
+            &over_depth,
+        ] {
+            assert_eq!(redact_native(raw, &TEST_GRAMMAR, |_, _| unreachable!()), "…");
+            assert_eq!(redact_native_for_profile(raw, &TEST_PLAN_PROFILE, &TEST_GRAMMAR, |_, _| unreachable!()), "…");
+        }
+        let admitted = format!("{}{}", "[".repeat(127), "]".repeat(127));
+        assert!(culprit_model::plan::redact_json_plan(&admitted, &TEST_GRAMMAR).is_some());
     }
 
     fn bare_plan() -> PortablePlan {
