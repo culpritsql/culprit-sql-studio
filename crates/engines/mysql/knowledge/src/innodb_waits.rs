@@ -156,23 +156,19 @@ impl InnodbWaitInterval {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct InnodbWaitReadings {
     readings: BTreeMap<InnodbWaitEpoch, InnodbWaitReading>,
 }
 
 impl InnodbWaitReadings {
-    pub fn from_observations(
-        points: impl IntoIterator<Item = (InnodbWaitEpoch, InnodbWaitReading)>,
-    ) -> culprit_model::Result<Self> {
-        let mut readings = BTreeMap::new();
-        for (owner, point) in points {
-            if readings.insert(owner, point).is_some() {
-                return Err(culprit_model::locate_error!(culprit_protocol::CollectionStop::InvalidPage.error()));
-            }
+    pub(crate) fn record(&mut self, owner: InnodbWaitEpoch, point: InnodbWaitReading) -> culprit_model::Result<()> {
+        if self.readings.insert(owner, point).is_some() {
+            return Err(culprit_model::locate_error!(crate::invalid()));
         }
-        Ok(Self { readings })
+        Ok(())
     }
+
     pub fn changes_since(&self, before: &Self) -> Vec<InnodbWaitInterval> {
         self.readings
             .iter()

@@ -61,6 +61,7 @@ mod tests;
 
 pub mod incident_history;
 pub mod incidents;
+pub mod innodb_history;
 pub mod innodb_purge;
 pub mod innodb_waits;
 

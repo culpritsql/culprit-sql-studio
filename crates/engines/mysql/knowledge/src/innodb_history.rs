@@ -1,0 +1,181 @@
+//! An original InnoDB metric proves its member, native clock and counter semantics in one read.
+//! The caller authenticates each record key and its source before lending the counter set.
+use crate::{
+    innodb_purge::{InnodbPurgeBacklog, InnodbPurgeReading},
+    innodb_waits::{InnodbWaitEpoch, InnodbWaitInterval, InnodbWaitReading, InnodbWaitReadings},
+    operations::{INNODB_HISTORY_LENGTH, INNODB_METRICS, INNODB_PURGE_LIMIT, complete_counter_source},
+};
+use culprit_model::{
+    Counter, MeasurementScope, ObservationBounds, ResetMarker, Result,
+    native_counters::{CounterNature, CounterUnit, MeasurementValue, NativeCounterSample, NativeCounterSet},
+};
+use culprit_protocol::{DiagnosticEvidenceRef, StateSnapshotDescription};
+
+struct InnodbMetric<'a> {
+    set: &'a NativeCounterSet,
+    observed_at: &'a str,
+}
+
+impl<'a> InnodbMetric<'a> {
+    fn from_capture<D>(header: &StateSnapshotDescription<D>, set: &'a NativeCounterSet) -> Option<Self> {
+        let observed_at = set.properties.get("counter_observed_at")?;
+        (set.scope == MeasurementScope::Server
+            && set.identity.qualifiers.is_empty()
+            && set.properties.get("enabled")? == "1"
+            && complete_counter_source(&header.sources, INNODB_METRICS)
+            && ObservationBounds::new(&header.observed_from, &header.observed_until)?.contains(observed_at))
+        .then_some(Self { set, observed_at })
+    }
+
+    fn count(&self, object: &str, name: &str, nature: CounterNature) -> Option<&NativeCounterSample> {
+        self.set
+            .sample(name, object, name, CounterUnit::Count, nature)
+            .filter(|sample| sample.native_instance.is_none() && sample.native_type.is_none())
+    }
+
+    fn gauge(&self, object: &str, name: &str) -> Option<&str> {
+        let sample = self.count(object, name, CounterNature::Gauge)?;
+        let MeasurementValue::Integer(value) = &sample.value else { return None };
+        (sample.reset == ResetMarker::Unknown).then_some(value)
+    }
+
+    fn wait(&self, reference: &DiagnosticEvidenceRef) -> Option<(InnodbWaitEpoch, InnodbWaitReading)> {
+        let sample = self.count(INNODB_METRICS, "count_reset", CounterNature::Cumulative)?;
+        let ResetMarker::At(reset) = &sample.reset else { return None };
+        let MeasurementValue::Integer(value) = &sample.value else { return None };
+        let epoch = InnodbWaitEpoch::from_metric(&self.set.identity.id, &self.set.properties, reset)?;
+        Counter::parse(value).ok()?;
+        Some((
+            epoch,
+            InnodbWaitReading {
+                observed_at: self.observed_at.into(),
+                value: value.clone(),
+                reference: reference.clone(),
+            },
+        ))
+    }
+
+    fn purge(&self, reference: &DiagnosticEvidenceRef) -> Option<InnodbPurgeReading> {
+        if self.set.identity.id != INNODB_HISTORY_LENGTH || self.set.properties.get("native_type")? != "value" {
+            return None;
+        }
+        let reading = InnodbPurgeReading {
+            member: self.set.properties.get("counter_member")?.clone(),
+            enabled_at: self.set.properties.get("time_enabled")?.clone(),
+            observed_at: self.observed_at.into(),
+            limit: self.gauge("global_variables", INNODB_PURGE_LIMIT)?.into(),
+            history_length: self.gauge(INNODB_METRICS, INNODB_HISTORY_LENGTH)?.into(),
+            reference: reference.clone(),
+        };
+        reading.is_valid().then_some(reading)
+    }
+}
+
+impl InnodbWaitInterval {
+    pub fn confirms_after<D>(&self, snapshot: &StateSnapshotDescription<D>, set: &NativeCounterSet) -> bool {
+        InnodbMetric::from_capture(snapshot, set)
+            .and_then(|metric| metric.wait(&self.after.reference))
+            .is_some_and(|(epoch, point)| self.matches_reading(&epoch, &point))
+    }
+}
+
+impl InnodbPurgeBacklog {
+    pub fn confirms_after<D>(&self, snapshot: &StateSnapshotDescription<D>, set: &NativeCounterSet) -> bool {
+        self.exceeded_limit()
+            && InnodbMetric::from_capture(snapshot, set).and_then(|metric| metric.purge(&self.after.reference)).as_ref()
+                == Some(&self.after)
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct InnodbHistory {
+    waits: InnodbWaitReadings,
+    purge: Option<Box<InnodbPurgeReading>>,
+}
+
+impl InnodbHistory {
+    pub fn from_capture<'a, D>(
+        snapshot: &StateSnapshotDescription<D>,
+        rows: impl IntoIterator<Item = (&'a NativeCounterSet, &'a DiagnosticEvidenceRef)>,
+    ) -> Result<Self> {
+        let mut history = Self::default();
+        for (set, reference) in rows {
+            let Some(metric) = InnodbMetric::from_capture(snapshot, set) else { continue };
+            if let Some((epoch, reading)) = metric.wait(reference) {
+                history.waits.record(epoch, reading)?;
+            } else if let Some(purge) = metric.purge(reference)
+                && history.purge.replace(Box::new(purge)).is_some()
+            {
+                return Err(culprit_model::locate_error!(crate::invalid()));
+            }
+        }
+        Ok(history)
+    }
+
+    pub fn waits(&self) -> &InnodbWaitReadings {
+        &self.waits
+    }
+
+    pub fn purge_change(&self, before: &Self) -> Option<InnodbPurgeBacklog> {
+        InnodbPurgeBacklog::between(before.purge.as_deref()?, self.purge.as_deref()?)
+    }
+
+    pub fn contains_purge(&self, change: &InnodbPurgeBacklog) -> bool {
+        self.purge.as_deref() == Some(&change.after) && change.exceeded_limit()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{INNODB_HISTORY_LENGTH, INNODB_METRICS, InnodbMetric};
+    use culprit_model::{
+        MeasurementScope, NativeIdentity, StateSourceCoverage,
+        native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
+    };
+    use culprit_protocol::StateSnapshotDescription;
+
+    #[test]
+    fn only_a_complete_bracketed_read_can_bind_an_uninstanced_history_gauge() {
+        let mut header = StateSnapshotDescription {
+            dataset: (),
+            observed_from: "2020-01-02T03:04:05Z".into(),
+            observed_until: "2020-01-02T03:04:06Z".into(),
+            records: 1,
+            sources: vec![StateSourceCoverage::collected(INNODB_METRICS.into(), 1)],
+        };
+        let scope = MeasurementScope::Server;
+        let mut set = NativeCounterSet {
+            identity: NativeIdentity::new(INNODB_HISTORY_LENGTH),
+            scope,
+            counters: vec![NativeCounterSample::gauge(
+                INNODB_HISTORY_LENGTH,
+                u64::MAX,
+                CounterUnit::Count,
+                scope,
+                INNODB_METRICS,
+                INNODB_HISTORY_LENGTH,
+            )],
+            ratios: vec![],
+            ratio_gaps: vec![],
+            properties: [
+                ("enabled".into(), "1".into()),
+                ("counter_member".into(), "a".repeat(64)),
+                ("time_enabled".into(), "2020-01-02T02:00:00Z".into()),
+                ("counter_observed_at".into(), header.observed_until.clone()),
+            ]
+            .into(),
+        };
+        let gauge = |header: &StateSnapshotDescription<()>, set: &NativeCounterSet| {
+            InnodbMetric::from_capture(header, set)?.gauge(INNODB_METRICS, INNODB_HISTORY_LENGTH).map(str::to_owned)
+        };
+        assert_eq!(gauge(&header, &set), Some(u64::MAX.to_string()));
+        set.counters[0].native_instance = Some("other".into());
+        assert!(gauge(&header, &set).is_none());
+        set.counters[0].native_instance = None;
+        header.sources[0] = StateSourceCoverage::observed(INNODB_METRICS.into(), 1, false);
+        assert!(gauge(&header, &set).is_none());
+        header.sources[0] = StateSourceCoverage::collected(INNODB_METRICS.into(), 1);
+        header.observed_until.clone_from(&header.observed_from);
+        assert!(gauge(&header, &set).is_none());
+    }
+}

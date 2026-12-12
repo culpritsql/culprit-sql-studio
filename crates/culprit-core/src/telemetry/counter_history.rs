@@ -7,16 +7,12 @@ use super::{
 };
 use crate::telemetry::replication_trends::ReplicationMemberReceipt;
 mod history;
-mod innodb;
-mod innodb_metric;
-mod innodb_purge;
 mod mysql;
 use culprit_mysql_knowledge::admission_history::MysqlConnectionRefusalInterval;
 pub use culprit_mysql_knowledge::digest_history::MysqlDigestFrame;
 use culprit_mysql_knowledge::digest_history::MysqlDigestRegression;
-use culprit_mysql_knowledge::innodb_purge::{InnodbPurgeBacklog, InnodbPurgeReading};
-use culprit_mysql_knowledge::innodb_waits::{InnodbWaitInterval, InnodbWaitReading};
-use culprit_mysql_knowledge::operations::{INNODB_HISTORY_LENGTH, INNODB_METRICS, INNODB_PURGE_LIMIT};
+use culprit_mysql_knowledge::innodb_purge::InnodbPurgeBacklog;
+use culprit_mysql_knowledge::innodb_waits::InnodbWaitInterval;
 pub use history::{counter_history_predecessor, counter_history_predecessors};
 pub use mysql::MysqlOperationalFrame;
 
@@ -217,16 +213,9 @@ impl<'a> CounterIncidentInterval<'a> {
         match self {
             Self::ReplicationMember(i) => i.matches_after(source, row),
             Self::Postgres(i) => PostgresErrorFrame::matches_after(i, source, row),
-            Self::Innodb(i) => innodb::matches_after(i, source, row),
-            Self::ConnectionRefusals(i) => source
-                .observation
-                .snapshot()
-                .zip(
-                    row.operational()
-                        .and_then(|op| op.plain_counter_sample(culprit_mysql_knowledge::admission_history::SOURCE)),
-                )
-                .is_some_and(|(header, set)| i.confirms_after(header, set)),
-            Self::PurgeBacklog(i) => innodb_purge::matches_after(i, source, row),
+            Self::Innodb(_) | Self::ConnectionRefusals(_) | Self::PurgeBacklog(_) => {
+                MysqlOperationalFrame::matches_after(self, source, row)
+            }
             Self::MysqlDigest(i) => source
                 .observation
                 .snapshot_acquisition_context()
