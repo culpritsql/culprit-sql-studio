@@ -165,11 +165,30 @@ def named_owner_exports(text, crate):
                 yield names[2] or names[1], modules, names[1], line
 
 
-def sql_constant_exports(text, namespace, catalog):
-    for exported, modules, original, _ in named_owner_exports(text, "culprit_mssql"):
-        reference = f"culprit_core::{namespace}::{exported}"
-        if reference in catalog:
-            yield reference, "::".join(["culprit_mssql", *modules, original])
+def model_source_constants(root):
+    model = mask_tokens((root / MODEL_COVERAGE).read_text(encoding="utf-8"))
+    parent = {f"super::{key}": value for key, value in string_constants(model).items()}
+    sources = string_constants(item_body(model, r"\bmod\s+sources\s*\{"))
+    return {key: parent.get(value, value) for key, value in sources.items()}
+
+
+def catalog_imports(root, text, namespace, catalog):
+    """Resolve named imports used by ALL, including module-private aliases in source_id."""
+    model_sources = None
+    for statement in USE.finditer(module_surface(mask_tokens(text, literals=True))):
+        if namespace != "source_id" and not statement[1]:
+            continue
+        end = text.index(";", statement.end())
+        for path, binding in import_paths(text[statement.end():end]):
+            reference = f"culprit_core::{namespace}::{binding}"
+            if reference not in catalog:
+                continue
+            if path[:-1] == ("culprit_model", "coverage", "sources"):
+                if model_sources is None:
+                    model_sources = model_source_constants(root)
+                yield reference, literal_id(path[-1], model_sources)
+            elif path[0] == "culprit_mssql":
+                yield reference, "::".join(path)
 
 
 def sql_source_exports(text, owner):
@@ -183,14 +202,14 @@ def sql_source_exports(text, owner):
 def shared_source_values(root, core_coverage, core_ids, descriptors):
     source_ids = item_body(core_coverage, r"\bmod\s+source_id\s*\{")
     constants = {core_path(f"source_id::{name}"): value for name, value in string_constants(source_ids).items()}
-    constants.update(sql_constant_exports(source_ids, "source_id", core_ids))
+    constants.update(catalog_imports(root, source_ids, "source_id", core_ids))
     telemetry = root / "crates/culprit-core/src/telemetry"
     for path in telemetry.rglob("*.rs"):
         if path.stem == "tests" or "tests" in path.relative_to(telemetry).parts:
             continue
         text = mask_tokens(path.read_text(encoding="utf-8"))
         constants.update({core_path(f"telemetry::{name}"): value for name, value in string_constants(text).items()})
-        constants.update(sql_constant_exports(text, "telemetry", core_ids))
+        constants.update(catalog_imports(root, text, "telemetry", core_ids))
     constants.update({f"culprit_model::Source::{name}.name": descriptor_id(value, {})
                       for name, value in descriptors.items()})
     values = set()

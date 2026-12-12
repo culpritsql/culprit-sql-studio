@@ -92,6 +92,31 @@ const TABLES: Source = Source { name: crate::collector::ID, reads: "tables", del
         self.write(SOURCES, "pub const ALL: &[Source] = &[];")
         return list(CHECK.check_sources(self.root))
 
+    def test_only_listed_imports_from_their_declaring_module_enter_the_catalog(self):
+        self.write(CHECK.MODEL_COVERAGE, """
+pub const DATA_SOURCE: &str = "tables";
+pub mod sources {
+    pub const DATA: &str = super::DATA_SOURCE;
+    pub const UNLISTED: &str = "unlisted";
+}
+pub mod elsewhere { pub const DATA: &str = "wrong module"; }
+""")
+        self.write(Path("crates/engines/mssql/knowledge/src/catalog/capture.rs"),
+                   'pub const OPERATIONS: &str = "index operations";')
+        coverage = """
+pub mod source_id {
+    pub use culprit_model::coverage::sources::{DATA as TABLES, UNLISTED};
+    use culprit_mssql::catalog::capture::OPERATIONS as NATIVE;
+    pub const ALL: &[&str] = &[TABLES, NATIVE];
+}
+"""
+        registered = CHECK.core_catalog(coverage)
+        self.assertEqual(CHECK.shared_source_values(self.root, coverage, registered, {}),
+                         {'"tables"', '"index operations"'})
+        self.write(CHECK.MODEL_COVERAGE, 'pub mod sources { pub const UNLISTED: &str = "tables"; }')
+        with self.assertRaisesRegex(ValueError, "cannot resolve source ID DATA"):
+            CHECK.shared_source_values(self.root, coverage, registered, {})
+
     def test_shared_id_follows_the_registered_constant_to_its_owner(self):
         for crate in ("model", "protocol"):
             with self.subTest(crate=crate):
