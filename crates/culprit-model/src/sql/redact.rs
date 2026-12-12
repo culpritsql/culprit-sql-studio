@@ -2,14 +2,12 @@
 //!
 //! Policy v2 (S1–S9, N1–N3, P1–P5): fail closed by construction. Every keep decision depends only on a token's
 //! lexical class across all modeled modes in `grammar.modes`, the statement class, and data declared by the grammar
-//! (plus N2's single-statement corroboration check, which can only keep an identifier already emitted elsewhere in
-//! the same statement).
+//! and the position of names in the SQL token stream.
 
-use std::collections::{HashSet, VecDeque};
+use super::qualifiers::{Position, Tok, TokKind, apply_qualifier_edits, qualifier_edits, relation_parts};
+use std::collections::VecDeque;
 
-use super::scanner::{
-    RawSpan, ScanOptions, Scanner, has_apparent_inner_block_opener, is_guid,
-};
+use super::scanner::{RawSpan, ScanOptions, Scanner, has_apparent_inner_block_opener, is_guid};
 use crate::dialect::{Backslash, DoubleQuote, GrammarProfile, ImplicitBoundaryException, LineCommentKind, SqlMode};
 
 /// Maximum byte length accepted by statement, expression, and prose redaction before failing closed.
@@ -101,8 +99,7 @@ pub fn redact_prose_in_mode_for_grammar(
 
 /// Keep existing clean labels. Any quoted literal span or source-disallowed token makes the whole label unfit to share.
 pub fn redact_finding_label_for_grammar(text: &str, _grammar: &GrammarProfile, source: ProseSource) -> String {
-    redact_prose_checked_inner(text, source, true)
-        .unwrap_or_else(|_| "…".to_owned())
+    redact_prose_checked_inner(text, source, true).unwrap_or_else(|_| "…".to_owned())
 }
 
 // ---------------------------------------------------------------------------
@@ -428,10 +425,6 @@ enum StmtItem<'a> {
 }
 
 impl<'a> StmtItem<'a> {
-    fn is_chain_part(self) -> bool {
-        matches!(self, Self::Word(_) | Self::QuotedIdent(_) | Self::Ellipsis | Self::AmbiguousDq)
-    }
-
     fn text(self) -> &'a str {
         match self {
             Self::Trivia(s) | Self::Raw(s) | Self::Dot(s) | Self::Word(s) | Self::QuotedIdent(s) => s,
@@ -441,214 +434,47 @@ impl<'a> StmtItem<'a> {
     }
 }
 
-#[derive(Clone, Copy)]
-enum ChainPart {
-    Item(usize),
-    Empty,
-    Wildcard,
-}
-
-enum Segment {
-    Single(usize),
-    Chain { start: usize, end: usize, parts: Vec<ChainPart> },
+/// Use the positions of tokens admitted by the multimode scanner. In particular, text inside
+/// strings, comments and quoted names can never change the relation or cast state.
+fn render_items(items: &[StmtItem<'_>], grammar: &GrammarProfile, position: Position) -> Option<String> {
+    let mut text = String::new();
+    let mut tokens = Vec::with_capacity(items.len());
+    for &item in items {
+        let start = text.len();
+        text.push_str(item.text());
+        let end = text.len();
+        let kind = match item {
+            StmtItem::Trivia(_) => continue,
+            StmtItem::Word(w) if !crate::dialect::is_valid_quoted_identifier_content(w) => TokKind::InvalidQuotedIdent,
+            StmtItem::Word(w) => TokKind::Word(w),
+            StmtItem::QuotedIdent(raw) if !grammar.is_valid_quoted_identifier_token(raw) => TokKind::InvalidQuotedIdent,
+            StmtItem::QuotedIdent(_) | StmtItem::AmbiguousDq | StmtItem::Raw("?") => TokKind::ChainPart,
+            StmtItem::Ellipsis => TokKind::EllipsisPart,
+            StmtItem::Dot(dots) => {
+                for offset in 0..dots.len() {
+                    tokens.push(Tok { start: start + offset, end: start + offset + 1, kind: TokKind::Dot });
+                }
+                continue;
+            }
+            StmtItem::Raw("::") => TokKind::DoubleColon,
+            StmtItem::Raw("(") => TokKind::LParen,
+            StmtItem::Raw(")") => TokKind::RParen,
+            StmtItem::Raw(",") => TokKind::Comma,
+            StmtItem::Raw("*") => TokKind::Star,
+            StmtItem::Raw(";") => TokKind::Semicolon,
+            StmtItem::Raw(_) => TokKind::Other,
+        };
+        tokens.push(Tok { start, end, kind });
+    }
+    let edits = qualifier_edits(&text, &tokens, grammar, relation_parts(grammar), position)?;
+    if edits.is_empty() { Some(text) } else { apply_qualifier_edits(&text, &edits) }
 }
 
 fn flush_statement(items: &[StmtItem<'_>], grammar: &GrammarProfile, out: &mut String) {
-    if items.is_empty() {
-        return;
-    }
-
-    // Group items into singletons and dotted chains (skipping trivia around dots so `a . b . c` cannot evade N1/N2).
-    let mut segments: Vec<Segment> = Vec::with_capacity(items.len());
-    let mut i = 0usize;
-    while i < items.len() {
-        if !items[i].is_chain_part() {
-            segments.push(Segment::Single(i));
-            i += 1;
-            continue;
-        }
-
-        let start = i;
-        let mut end = i;
-        let mut parts = vec![ChainPart::Item(i)];
-        let mut cursor = i + 1;
-
-        loop {
-            let mut k = cursor;
-            while k < items.len() && matches!(items[k], StmtItem::Trivia(_)) {
-                k += 1;
-            }
-            let Some(StmtItem::Dot(dot_str)) = items.get(k).copied() else {
-                break;
-            };
-            let is_triple_dot = dot_str.len() > 1;
-            let mut m = k + 1;
-            while m < items.len() && matches!(items[m], StmtItem::Trivia(_)) {
-                m += 1;
-            }
-            match items.get(m).copied() {
-                Some(item) if item.is_chain_part() => {
-                    if is_triple_dot {
-                        parts.push(ChainPart::Empty);
-                        parts.push(ChainPart::Empty);
-                    }
-                    parts.push(ChainPart::Item(m));
-                    end = m;
-                    cursor = m + 1;
-                }
-                Some(StmtItem::Dot(_)) => {
-                    if is_triple_dot {
-                        parts.push(ChainPart::Empty);
-                        parts.push(ChainPart::Empty);
-                    }
-                    parts.push(ChainPart::Empty);
-                    end = k;
-                    cursor = k + 1;
-                }
-                Some(StmtItem::Raw("*")) => {
-                    if is_triple_dot {
-                        parts.push(ChainPart::Empty);
-                        parts.push(ChainPart::Empty);
-                    }
-                    parts.push(ChainPart::Wildcard);
-                    end = m;
-                    break;
-                }
-                _ => break,
-            }
-        }
-
-        if parts.len() >= 2 {
-            segments.push(Segment::Chain { start, end, parts });
-            i = end + 1;
-        } else {
-            segments.push(Segment::Single(start));
-            i = start + 1;
-        }
-    }
-
-    // Pass 1 (N2 only): collect every identifier emitted as a 1-part name or as the last part of a dotted chain.
-    let mut corroborated: HashSet<String> = HashSet::new();
-    if grammar.two_part_relation_leads_with_database {
-        for seg in &segments {
-            match seg {
-                Segment::Single(idx) => {
-                    if let Some(norm) = item_n2_key(items[*idx], grammar) {
-                        corroborated.insert(norm);
-                    }
-                }
-                Segment::Chain { parts, .. } => {
-                    if let Some(ChainPart::Item(last_idx)) = parts.last().copied()
-                        && let Some(norm) = item_n2_key(items[last_idx], grammar)
-                    {
-                        corroborated.insert(norm);
-                    }
-                }
-            }
-        }
-    }
-
-    // Pass 2: emit segments applying N1, N2, and N3.
-    for seg in segments {
-        match seg {
-            Segment::Single(idx) => out.push_str(items[idx].text()),
-            Segment::Chain { start, end, parts } => {
-                let has_empty = parts.iter().any(|p| matches!(p, ChainPart::Empty));
-                if has_empty {
-                    // N1: empty part in chain (`db..t`, `srv..dbo.orders`, `srv...orders`) keeps only the last part.
-                    match parts.last().copied() {
-                        Some(ChainPart::Item(last_idx)) => {
-                            out.push_str("….");
-                            out.push_str(items[last_idx].text());
-                        }
-                        Some(ChainPart::Wildcard) => {
-                            out.push_str("….*");
-                        }
-                        _ => {
-                            out.push('…');
-                        }
-                    }
-                } else if parts.len() >= 3 {
-                    // N1: 3+ parts keeps last two parts behind a single `…` (idempotent when part 0 is `…`).
-                    let second_last = match parts[parts.len() - 2] {
-                        ChainPart::Item(idx) => items[idx].text(),
-                        ChainPart::Empty | ChainPart::Wildcard => unreachable!(),
-                    };
-                    let last = match parts[parts.len() - 1] {
-                        ChainPart::Item(idx) => items[idx].text(),
-                        ChainPart::Wildcard => "*",
-                        ChainPart::Empty => unreachable!(),
-                    };
-                    out.push_str("….");
-                    out.push_str(second_last);
-                    out.push('.');
-                    out.push_str(last);
-                } else {
-                    // Exactly 2 parts: `[p0, p1]`.
-                    let ChainPart::Item(p0_idx) = parts[0] else {
-                        out.push('…');
-                        continue;
-                    };
-                    let p0 = items[p0_idx];
-                    let p1_text = match parts[1] {
-                        ChainPart::Item(idx) => items[idx].text(),
-                        ChainPart::Wildcard => "*",
-                        ChainPart::Empty => unreachable!(),
-                    };
-                    match p0 {
-                        StmtItem::Ellipsis => {
-                            out.push_str("….");
-                            out.push_str(p1_text);
-                        }
-                        StmtItem::AmbiguousDq => {
-                            out.push_str("\"?\".");
-                            out.push_str(p1_text);
-                        }
-                        _ if !grammar.two_part_relation_leads_with_database => {
-                            // N3: schema-leading 2-part names are kept verbatim.
-                            for item in &items[start..=end] {
-                                out.push_str(item.text());
-                            }
-                        }
-                        _ => {
-                            // N2: database-leading 2-part names keep leading part only if built-in or corroborated.
-                            let keep = item_n2_key(p0, grammar).is_some_and(|key| {
-                                grammar
-                                    .redact_two_part_builtin_qualifiers
-                                    .iter()
-                                    .any(|builtin| builtin.eq_ignore_ascii_case(&key))
-                                    || corroborated.contains(&key)
-                            });
-                            if keep {
-                                for item in &items[start..=end] {
-                                    out.push_str(item.text());
-                                }
-                            } else {
-                                out.push_str("….");
-                                out.push_str(p1_text);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    out.push_str(render_items(items, grammar, Position::Statement).as_deref().unwrap_or("…"));
 }
 
-fn item_n2_key(item: StmtItem<'_>, grammar: &GrammarProfile) -> Option<String> {
-    let raw = match item {
-        StmtItem::Word(w) => w.to_owned(),
-        StmtItem::QuotedIdent(q) => unquote_ident_for_n2(q, grammar),
-        _ => return None,
-    };
-    if grammar.catalog_identifier_case_may_be_ambiguous || grammar.lowercase_bare_catalog_identifiers {
-        Some(raw.to_ascii_lowercase())
-    } else {
-        Some(raw)
-    }
-}
-
-fn unquote_ident_for_n2(raw: &str, grammar: &GrammarProfile) -> String {
+fn unquote_identifier(raw: &str, grammar: &GrammarProfile) -> String {
     if let Some(inner) = raw.strip_prefix('`').and_then(|s| s.strip_suffix('`')) {
         return unescape_delimited(inner, '`', grammar.backtick_identifier_backslash_escapes);
     }
@@ -1664,12 +1490,7 @@ fn intern_clause_word(word: &str) -> Option<&'static str> {
     CLAUSE_WORDS.iter().copied().find(|kw| kw.eq_ignore_ascii_case(word))
 }
 
-fn push_value_token<'a>(
-    kind: TokenKind<'a>,
-    allow_null: bool,
-    allow_wildcard: bool,
-    items: &mut Vec<StmtItem<'a>>,
-) {
+fn push_value_token<'a>(kind: TokenKind<'a>, allow_null: bool, allow_wildcard: bool, items: &mut Vec<StmtItem<'a>>) {
     match kind {
         TokenKind::Whitespace(_) | TokenKind::LineComment(_) | TokenKind::BlockComment => {
             if let Some(t) = kind.trivia_text() {
@@ -1701,7 +1522,7 @@ fn is_external_relation_call_head(kind: TokenKind<'_>, grammar: &GrammarProfile)
     match kind {
         TokenKind::Word(w) => matches_external_relation_function(grammar, w),
         TokenKind::QuotedIdentifier(raw) => {
-            let unquoted = unquote_ident_for_n2(raw, grammar);
+            let unquoted = unquote_identifier(raw, grammar);
             matches_external_relation_function(grammar, &unquoted)
         }
         _ => false,
@@ -1819,7 +1640,10 @@ fn starts_implicit_statement(
             }
             ImplicitBoundaryException::BeforeOpenParen(kw) => {
                 word.eq_ignore_ascii_case(kw)
-                    && matches!(next_non_trivia, PeekNonTrivia::Token { tok: Token { kind: TokenKind::Punct("(") }, .. })
+                    && matches!(
+                        next_non_trivia,
+                        PeekNonTrivia::Token { tok: Token { kind: TokenKind::Punct("(") }, .. }
+                    )
             }
             ImplicitBoundaryException::BeforeNextWord { word: kw, next } => {
                 word.eq_ignore_ascii_case(kw)
@@ -1829,9 +1653,7 @@ fn starts_implicit_statement(
                             if next.iter().any(|allowed| allowed.eq_ignore_ascii_case(nw))
                     )
             }
-            ImplicitBoundaryException::SelectAfterSetOp => {
-                word.eq_ignore_ascii_case("SELECT") && state.prev_was_set_op
-            }
+            ImplicitBoundaryException::SelectAfterSetOp => word.eq_ignore_ascii_case("SELECT") && state.prev_was_set_op,
             ImplicitBoundaryException::CteMainVerb(kw) => {
                 if state.cte_awaits_main && word.eq_ignore_ascii_case(kw) {
                     state.cte_awaits_main = false;
@@ -2083,9 +1905,7 @@ fn redact_expression_checked_inner(text: &str, grammar: &GrammarProfile) -> Resu
     if withheld && !matches!(items.last(), Some(StmtItem::Ellipsis)) {
         items.push(StmtItem::Ellipsis);
     }
-    let mut out = String::with_capacity(text.len().min(64 * 1024));
-    flush_statement(&items, grammar, &mut out);
-    Ok(out)
+    Ok(render_items(&items, grammar, Position::Expression).unwrap_or_else(|| "…".into()))
 }
 
 /// `SETTINGS name =` — a relation named `settings` is not this clause. The value is still a secret
@@ -2253,33 +2073,6 @@ pub fn redact_partition_bound_for_grammar(bound: &str, grammar: &GrammarProfile)
     redact_expression_for_grammar(bound, grammar)
 }
 
-fn is_forbidden_identifier_char(ch: char) -> bool {
-    ch.is_control()
-        || matches!(
-            ch,
-            '\u{00AD}'
-                | '\u{0600}'..='\u{0605}'
-                | '\u{061C}'
-                | '\u{06DD}'
-                | '\u{070F}'
-                | '\u{0890}'..='\u{0891}'
-                | '\u{08E2}'
-                | '\u{180E}'
-                | '\u{200B}'..='\u{200F}'
-                | '\u{2028}'..='\u{202E}'
-                | '\u{2060}'..='\u{206F}'
-                | '\u{FEFF}'
-                | '\u{FFF9}'..='\u{FFFB}'
-                | '\u{110BD}'
-                | '\u{110CD}'
-                | '\u{13430}'..='\u{1343F}'
-                | '\u{1BCA0}'..='\u{1BCA3}'
-                | '\u{1D173}'..='\u{1D17A}'
-                | '\u{E0001}'
-                | '\u{E0020}'..='\u{E007F}'
-        )
-}
-
 /// Validate and redact a standalone single dotted relation identifier chain (1..=4 parts, e.g. `dbo.orders` or
 /// `secret_db.dbo.orders`) through the canonical multi-mode scanner.
 /// Keeps at most the grammar's trailing relation parts (`1` when two-part names lead with a database unless the
@@ -2287,7 +2080,10 @@ fn is_forbidden_identifier_char(ch: char) -> bool {
 /// Returns `None` if the input contains whitespace, comments, literals, quotes that can be strings in any modeled
 /// mode, control or Unicode format/BiDi characters, extra punctuation, or anything other than an unambiguous chain.
 pub fn redact_identifier_chain_for_grammar(name: &str, grammar: &GrammarProfile) -> Option<String> {
-    if name.is_empty() || name.len() > 256 || name.chars().any(is_forbidden_identifier_char) || grammar.modes.is_empty()
+    if name.is_empty()
+        || name.len() > 256
+        || name.chars().any(crate::dialect::is_forbidden_identifier_char)
+        || grammar.modes.is_empty()
     {
         return None;
     }
@@ -2302,8 +2098,12 @@ pub fn redact_identifier_chain_for_grammar(name: &str, grammar: &GrammarProfile)
             RawStep::Token(tok) => {
                 if expect_part {
                     match tok.kind {
-                        TokenKind::Word(w) => parts.push(StmtItem::Word(w)),
-                        TokenKind::QuotedIdentifier(raw) => parts.push(StmtItem::QuotedIdent(raw)),
+                        TokenKind::Word(w) if crate::dialect::is_valid_quoted_identifier_content(w) => {
+                            parts.push(StmtItem::Word(w))
+                        }
+                        TokenKind::QuotedIdentifier(raw) if grammar.is_valid_quoted_identifier_token(raw) => {
+                            parts.push(StmtItem::QuotedIdent(raw))
+                        }
                         TokenKind::Punct("…") if parts.is_empty() => parts.push(StmtItem::Ellipsis),
                         _ => return None,
                     }
@@ -2324,37 +2124,17 @@ pub fn redact_identifier_chain_for_grammar(name: &str, grammar: &GrammarProfile)
     if expect_part {
         return None;
     }
-    let has_leading_ellipsis = matches!(parts.first(), Some(StmtItem::Ellipsis));
-    let ident_parts = if has_leading_ellipsis { &parts[1..] } else { &parts[..] };
-    if ident_parts.is_empty() {
+    if matches!(parts.as_slice(), [StmtItem::Ellipsis]) {
         return None;
     }
-    let ident_keep_parts: usize = if grammar.two_part_relation_leads_with_database { 1 } else { 2 };
-    let is_declared_builtin_two_part = !has_leading_ellipsis
-        && grammar.two_part_relation_leads_with_database
-        && ident_parts.len() == 2
-        && item_n2_key(ident_parts[0], grammar).is_some_and(|key| {
-            grammar.redact_two_part_builtin_qualifiers.iter().any(|builtin| builtin.eq_ignore_ascii_case(&key))
-        });
-    let (prefix_ellipsis, kept) = if is_declared_builtin_two_part {
-        (false, ident_parts)
-    } else if has_leading_ellipsis || ident_parts.len() > ident_keep_parts {
-        let keep = ident_parts.len().min(ident_keep_parts);
-        (true, &ident_parts[ident_parts.len() - keep..])
-    } else {
-        (false, ident_parts)
-    };
-    let mut out = String::with_capacity(name.len());
-    if prefix_ellipsis {
-        out.push_str("….");
-    }
-    for (idx, part) in kept.iter().enumerate() {
-        if idx > 0 {
-            out.push('.');
+    let mut items = Vec::with_capacity(parts.len() * 2);
+    for part in parts {
+        if !items.is_empty() {
+            items.push(StmtItem::Dot("."));
         }
-        out.push_str(part.text());
+        items.push(part);
     }
-    (!out.is_empty() && out.len() <= 256).then_some(out)
+    render_items(&items, grammar, Position::Relation).filter(|out| !out.is_empty() && out.len() <= 256)
 }
 
 /// Redact literals, comments, and markers in an identifier or fragment without statement classification or N2 stripping.
@@ -2440,11 +2220,7 @@ pub(crate) fn redact_backslash_modes(grammar: &GrammarProfile) -> [Option<Backsl
 // Prose Redactor v2 (P1–P5 + ProseSource; 10:37 Amendment)
 // ---------------------------------------------------------------------------
 
-fn redact_prose_checked_inner(
-    text: &str,
-    source: ProseSource,
-    withhold_on_span: bool,
-) -> Result<String, RedactLimit> {
+fn redact_prose_checked_inner(text: &str, source: ProseSource, withhold_on_span: bool) -> Result<String, RedactLimit> {
     if text.len() > MAX_REDACT_INPUT_BYTES {
         return Err(RedactLimit::InputTooLarge);
     }
@@ -2462,18 +2238,15 @@ fn redact_prose_checked_inner(
     // from that opener rather than from the stray closer (R46b-M3).
     let mut ambiguous_closer_opener_out_len: Option<usize> = None;
 
-    let withhold_from = |plain_start: usize,
-                         cut_at: usize,
-                         out: &mut String,
-                         tokens_seen: &mut usize|
-     -> Result<String, RedactLimit> {
-        if withhold_on_span {
-            return Ok("…".to_owned());
-        }
-        emit_plain_prose(&text[plain_start..cut_at], source, out, tokens_seen)?;
-        push_withhold_ellipsis(out);
-        Ok(std::mem::take(out))
-    };
+    let withhold_from =
+        |plain_start: usize, cut_at: usize, out: &mut String, tokens_seen: &mut usize| -> Result<String, RedactLimit> {
+            if withhold_on_span {
+                return Ok("…".to_owned());
+            }
+            emit_plain_prose(&text[plain_start..cut_at], source, out, tokens_seen)?;
+            push_withhold_ellipsis(out);
+            Ok(std::mem::take(out))
+        };
 
     let withhold_stray_closer = |plain_start: usize,
                                  cut_at: usize,
@@ -2608,13 +2381,7 @@ fn redact_prose_checked_inner(
             continue;
         }
         if ch == ']' {
-            return withhold_stray_closer(
-                plain_start,
-                i,
-                ambiguous_closer_opener_out_len,
-                &mut out,
-                &mut tokens_seen,
-            );
+            return withhold_stray_closer(plain_start, i, ambiguous_closer_opener_out_len, &mut out, &mut tokens_seen);
         }
 
         // Unicode quote pairs and fullwidth forms (P2/P4).
@@ -2637,13 +2404,7 @@ fn redact_prose_checked_inner(
             continue;
         }
         if is_unmatched_unicode_closer(ch) {
-            return withhold_stray_closer(
-                plain_start,
-                i,
-                ambiguous_closer_opener_out_len,
-                &mut out,
-                &mut tokens_seen,
-            );
+            return withhold_stray_closer(plain_start, i, ambiguous_closer_opener_out_len, &mut out, &mut tokens_seen);
         }
 
         // Dollar-quoted spans (`$$...$$` or `$tag$...$tag$`) on EVERY grammar (P2/P4).
@@ -2732,10 +2493,8 @@ fn prose_quote_prefix_start(text: &str, plain_start: usize, quote_pos: usize) ->
         let before_amp = &before[..before.len() - 1];
         if before_amp.ends_with(['u', 'U']) {
             let candidate = quote_pos - 2;
-            let preceded_by_word = text[plain_start..candidate]
-                .chars()
-                .next_back()
-                .is_some_and(|c| c.is_alphanumeric() || c == '_');
+            let preceded_by_word =
+                text[plain_start..candidate].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_');
             if !preceded_by_word {
                 return candidate;
             }
@@ -3267,11 +3026,8 @@ fn followed_by_p5_unit(tail: &str) -> bool {
     for &unit in P5_UNITS {
         if let Some(after) = rest.strip_prefix(unit) {
             let ends_alpha = unit.chars().next_back().is_some_and(char::is_alphabetic);
-            let boundary_ok = if ends_alpha {
-                !after.chars().next().is_some_and(|c| c.is_alphanumeric() || c == '_')
-            } else {
-                true
-            };
+            let boundary_ok =
+                if ends_alpha { !after.chars().next().is_some_and(|c| c.is_alphanumeric() || c == '_') } else { true };
             if boundary_ok {
                 return true;
             }

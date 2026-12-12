@@ -1083,6 +1083,22 @@ fn fuzz_redact_sql_and_prose_are_idempotent_and_never_leak_planted_literals() {
     }
     for fixture_owner in roster.engines() {
         let engine = fixture_owner.id();
+        let grammar = fixture_owner.grammar();
+        for name in ["PLANTED_NAME_CANARY\u{202e}".into(), format!("PLANTED_NAME_CANARY{}", "x".repeat(129))] {
+            let quoted = grammar.quote_strict(&name).unwrap();
+            for chain in ["PLANTED_DB.orders.id", "PLANTED_SERVER.PLANTED_DB.orders.id"] {
+                let relation = chain.strip_suffix(".id").unwrap();
+                let relation = if grammar.two_part_relation_leads_with_database {
+                    relation.to_owned()
+                } else {
+                    relation.replace(".orders", ".public.orders")
+                };
+                let sql = format!("SELECT {quoted} FROM {relation} WHERE id = 'PLANTED_OPEN");
+                let masked = redact_sql_for_grammar(&sql, grammar);
+                assert!(!masked.contains("PLANTED_"), "{engine:?}: {masked}");
+                assert_eq!(redact_sql_for_grammar(&masked, grammar), masked);
+            }
+        }
         let cr = crate::redact::redact_sql_for_grammar(
             "SELECT a FROM orders -- PLANTED_COMMENT_CANARY\rWHERE secret = 'PLANTED_AFTER_CR'",
             fixture_owner.grammar(),

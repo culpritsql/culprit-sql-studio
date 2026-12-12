@@ -1413,6 +1413,7 @@ mod relocated_predicate_tests {
         }
 
         static SCOPED_GRAMMAR: GrammarProfile = GrammarProfile {
+            regular_identifier: culprit_model::dialect::RegularIdentifier::ASCII_WORD,
             editor_batch_word: None,
             editor_configuration_section: None,
             strict_identifier_quote: IdentifierQuote::DoubleQuoteDoubling,

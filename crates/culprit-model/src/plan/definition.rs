@@ -60,6 +60,7 @@ pub enum DefinitionPayload {
 }
 
 impl DefinitionPayload {
+    #[cfg(not(culprit_browser_catalog))]
     pub fn detect_recompile_on_execution(raw: &str, grammar: &crate::GrammarProfile) -> Option<bool> {
         let directive = grammar.compilation_recheck_directive.as_ref()?;
         Some(
@@ -73,7 +74,10 @@ impl DefinitionPayload {
     }
     /// Redact an observed statement using the admitted grammar of its capture.
     pub fn sql_with_grammar(raw: &str, grammar: &crate::GrammarProfile) -> Self {
+        #[cfg(not(culprit_browser_catalog))]
         let recompile_on_execution = Self::detect_recompile_on_execution(raw, grammar);
+        #[cfg(culprit_browser_catalog)]
+        let recompile_on_execution = None;
         let text = crate::sql::redact_sql_with_grammar(raw, grammar);
         Self::Available {
             sha256: Digest::sha256(text.as_bytes()),

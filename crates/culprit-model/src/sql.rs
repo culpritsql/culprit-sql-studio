@@ -11,6 +11,7 @@ pub mod fingerprint;
 mod inspect;
 pub mod lexer;
 mod pagination;
+pub(crate) mod qualifiers;
 pub(crate) mod redact;
 #[cfg(not(culprit_browser_catalog))]
 mod safety;
