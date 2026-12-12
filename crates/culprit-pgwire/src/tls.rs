@@ -51,13 +51,28 @@ pub fn roots(configured_pem: Option<&str>) -> Result<RootCertStore, TlsFailure> 
         .map_err(|error| TlsFailure::UnreadableCa { path: path.into(), detail: error.to_string() })?;
     let invalid = |detail| TlsFailure::InvalidCa { path: path.into(), detail };
     for cert in certs {
-        let cert = cert.map_err(|e| invalid(e.to_string()))?;
+        let cert = cert.map_err(|error| invalid(pem_reason(&error)))?;
         store.add(cert).map_err(|e| invalid(e.to_string()))?;
     }
     if store.is_empty() {
         return Err(invalid("no certificates found".into()));
     }
     Ok(store)
+}
+
+/// Category only. The section line, the end marker, and a rejected base64 byte
+/// stay out of the detail the host attaches.
+fn pem_reason(error: &rustls_pki_types::pem::Error) -> String {
+    use rustls_pki_types::pem::Error;
+    match error {
+        Error::IllegalSectionStart { .. } => "illegal section start".into(),
+        Error::MissingSectionEnd { .. } => "missing section end marker".into(),
+        Error::Base64Decode(_) => "base64 decode error".into(),
+        Error::Io(error) => format!("I/O error: {error}"),
+        Error::NoItemsFound => "no items found".into(),
+        Error::SectionTooLarge => "PEM section exceeds maximum allowed size of 256 MB".into(),
+        _ => "invalid PEM".into(),
+    }
 }
 
 /// libpq's `prefer` / `require`: encrypt the connection without authenticating the server.
