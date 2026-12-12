@@ -396,6 +396,11 @@ impl Coverage {
 
     /// Record that reading `source` failed with `error` (see [`Coverage::read`]), for a source read in parts.
     pub fn source_failed(&mut self, source: &Source, error: &Error) {
+        self.source_failed_with_action(source, error, None);
+    }
+
+    /// Preserve a permission repair as structured SQL throughout the source failure path.
+    pub fn source_failed_with_action(&mut self, source: &Source, error: &Error, action: Option<crate::AdviceSql>) {
         self.recorded_message(source, SourceState::Unavailable, error.message_source());
         self.note(source.name, error.message_source());
         let reason = if error.code == ErrorCode::PermissionDenied {
@@ -412,7 +417,9 @@ impl Coverage {
         };
         for capability in source.delivers {
             let mut missing = MissingCapability::new(*capability, reason.clone());
-            if let Some(hint) = error.hint_source() {
+            if let Some(grant) = action.as_ref().filter(|_| error.code == ErrorCode::PermissionDenied) {
+                missing = missing.with_action(grant.clone(), None);
+            } else if let Some(hint) = error.hint_source() {
                 missing = missing.with_fix(hint);
             }
             self.lost_capability(missing);

@@ -11,6 +11,7 @@ doctest = false
 
 [dependencies]
 culprit-check-kit.workspace = true
+culprit-postgres-family-portable = { path = "../portable", default-features = false }
 serde_json.workspace = true
 culprit-model = { path = "../../../culprit-model", default-features = false }
 culprit-protocol = { path = "../../../culprit-protocol" }

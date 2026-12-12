@@ -127,7 +127,7 @@ pub(crate) fn query_store_account(outcome: &mut Outcome, probe: &Probe) {
         }
         QueryStoreProbe::Failed(error) => {
             if error.code == culprit_model::ErrorCode::PermissionDenied {
-                outcome.source_failed(&sources::QUERY_STORE, &error.clone().with_hint(probe.grant_hint()));
+                outcome.source_failed_with_action(&sources::QUERY_STORE, error, Some(probe.monitoring_action()));
             } else {
                 outcome.source_failed(&sources::QUERY_STORE, error);
             }
@@ -141,7 +141,7 @@ pub(crate) fn query_store_account(outcome: &mut Outcome, probe: &Probe) {
             outcome.missing_capability(MissingCapability::sql(
                 Capability::IntervalHistory,
                 qs.limited_history_message(),
-                "ALTER DATABASE CURRENT SET QUERY_STORE = ON (OPERATION_MODE = READ_WRITE);",
+                culprit_model::AdviceSql::from_fragment(culprit_mssql_portable::advice_fragments::ENABLE_QUERY_STORE),
             ));
         }
         QueryStoreProbe::Present(_) => {}

@@ -366,6 +366,7 @@ function FindingRow({ finding, selected, dismissed, firstScan }: { finding: Find
 }
 
 function Locked({ report }: { report: Report }) {
+  const [missing] = report.snapshot.server.missing;
   return (
     <div className="notice" style={{ margin: "12px 4px 4px" }}>
       <div>
@@ -375,7 +376,7 @@ function Locked({ report }: { report: Report }) {
           checks: report.locked.map((l) => l.check.title).join(", "),
           missing: [...new Set(report.locked.flatMap((l) => l.missing))].join(", "),
         })}{" "}
-        {report.snapshot.server.missing[0]?.fix && <span className="muted">{report.snapshot.server.missing[0].reason.text}</span>}
+        {(missing?.fix || missing?.action) && <span className="muted">{missing.reason.text}</span>}
       </div>
     </div>
   );

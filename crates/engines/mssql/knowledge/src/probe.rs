@@ -7,10 +7,18 @@ use culprit_model::{
 };
 use culprit_protocol::CollectionStop;
 
-/// A principal name as a bracketed T-SQL identifier. Names come from the server and end up in fixes an administrator runs.
-fn bracket(name: &str) -> String {
-    format!("[{}]", name.replace(']', "]]"))
+use culprit_model::{AdviceDisclosure, AdviceIdentifierQuote, AdviceSql, SensitiveKind};
+use culprit_mssql_portable::{PROFILE, advice_fragments as advice};
+
+fn grant(permission: culprit_model::AdviceFragment, principal: &str) -> AdviceSql {
+    let mut statement = AdviceSql::builder();
+    statement
+        .fragment(permission)
+        .sensitive(SensitiveKind::LoginName, principal, AdviceIdentifierQuote::Strict)
+        .fragment(advice::SEMICOLON);
+    statement.build()
 }
+
 #[derive(Clone, Debug, Default)]
 pub struct QueryStoreState {
     pub actual: String,
@@ -150,7 +158,7 @@ impl Probe {
         if !self.can_read_dmvs() && (self.can_view_database_state.is_none() || self.can_view_server_state.is_none()) {
             MissingCapability::new(capability, permission_unknown("VIEW DATABASE STATE / VIEW SERVER STATE"))
         } else {
-            MissingCapability::sql(capability, denial, self.grant_hint())
+            MissingCapability::sql(capability, denial, self.monitoring_action())
         }
     }
 
@@ -165,6 +173,10 @@ impl Probe {
         monitoring_grant(self.engine_edition, self.major, &self.login, &self.user)
     }
 
+    pub fn monitoring_action(&self) -> AdviceSql {
+        monitoring_action(self.engine_edition, self.major, &self.login, &self.user)
+    }
+
     pub fn query_store_readable(&self) -> bool {
         matches!(&self.query_store, QueryStoreProbe::Present(qs) if qs.readable())
     }
@@ -175,20 +187,22 @@ pub fn permission_unknown(permission: &'static str) -> Message {
 }
 
 pub fn monitoring_grant(edition: i64, major: u32, login: &str, user: &str) -> String {
+    monitoring_action(edition, major, login, user)
+        .render(AdviceDisclosure::Granted, PROFILE.dialect(), PROFILE.grammar())
+        .unwrap_or_else(|_| "…".into())
+}
+
+fn monitoring_action(edition: i64, major: u32, login: &str, user: &str) -> AdviceSql {
     if edition == ENGINE_EDITION_AZURE_SQL_DATABASE {
-        return format!("GRANT VIEW DATABASE STATE TO {};", bracket(user));
+        return grant(advice::GRANT_VIEW_DATABASE, user);
     }
-    if major >= 16 {
-        return format!("GRANT VIEW SERVER PERFORMANCE STATE TO {};", bracket(login));
-    }
-    format!("GRANT VIEW SERVER STATE TO {};", bracket(login))
+    grant(if major >= 16 { advice::GRANT_VIEW_PERFORMANCE } else { advice::GRANT_VIEW_SERVER }, login)
 }
 
 /// What a login can be expected to read, before collecting anything.
 pub fn expected_capabilities(p: &Probe) -> (Vec<Capability>, Vec<MissingCapability>) {
     let mut have = Vec::new();
     let mut missing = Vec::new();
-    let grant = p.grant_hint();
     let dmv = p.can_read_dmvs();
 
     match &p.query_store {
@@ -200,7 +214,7 @@ pub fn expected_capabilities(p: &Probe) -> (Vec<Capability>, Vec<MissingCapabili
         QueryStoreProbe::Present(qs) => missing.push(MissingCapability::sql(
             Capability::IntervalHistory,
             qs.unavailable_message(),
-            "ALTER DATABASE CURRENT SET QUERY_STORE = ON (OPERATION_MODE = READ_WRITE);",
+            AdviceSql::from_fragment(advice::ENABLE_QUERY_STORE),
         )),
         QueryStoreProbe::UnsupportedVersion => missing.push(MissingCapability::new(
             Capability::IntervalHistory,
@@ -208,7 +222,7 @@ pub fn expected_capabilities(p: &Probe) -> (Vec<Capability>, Vec<MissingCapabili
         )),
         QueryStoreProbe::Failed(error) => {
             missing.push(if error.code == ErrorCode::PermissionDenied {
-                MissingCapability::sql(Capability::IntervalHistory, error.message_source(), grant.clone())
+                MissingCapability::sql(Capability::IntervalHistory, error.message_source(), p.monitoring_action())
             } else {
                 MissingCapability::new(Capability::IntervalHistory, error.message_source())
             });
@@ -244,7 +258,7 @@ pub fn expected_capabilities(p: &Probe) -> (Vec<Capability>, Vec<MissingCapabili
         Some(false) => missing.push(MissingCapability::sql(
             Capability::EstimatedPlans,
             message!("provider.mssql.capability.no_showplan"),
-            format!("GRANT SHOWPLAN TO {};", bracket(&p.user)),
+            grant(advice::GRANT_SHOWPLAN, &p.user),
         )),
         None => missing.push(MissingCapability::new(Capability::EstimatedPlans, permission_unknown("SHOWPLAN"))),
     }
@@ -278,7 +292,12 @@ mod tests {
     use super::*;
     #[test]
     fn principal_names_cannot_break_out_of_the_grant() {
-        assert_eq!(bracket("app]; DROP LOGIN sa; --"), "[app]]; DROP LOGIN sa; --]");
-        assert_eq!(format!("GRANT SHOWPLAN TO {};", bracket("reader")), "GRANT SHOWPLAN TO [reader];");
+        let sql = grant(advice::GRANT_SHOWPLAN, "app]; DROP LOGIN sa; --");
+        let render = |access| sql.render(access, PROFILE.dialect(), PROFILE.grammar()).unwrap();
+        assert_eq!(render(AdviceDisclosure::Granted), "GRANT SHOWPLAN TO [app]]; DROP LOGIN sa; --];");
+        assert_eq!(
+            render(AdviceDisclosure::Redacted),
+            format!("GRANT SHOWPLAN TO {};", SensitiveKind::LoginName.sql_placeholder())
+        );
     }
 }

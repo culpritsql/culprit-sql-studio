@@ -25,7 +25,7 @@ pub struct TileFindingRef<'a> {
     pub title: &'a str,
     pub severity: Severity,
     pub actionable: bool,
-    pub fix_sql: Option<&'a str>,
+    pub fix_sql: Option<&'a culprit_model::SuggestedSql>,
 }
 
 /// What a file is waited on for: reads of data, writes or flushes of the log.
@@ -528,7 +528,9 @@ pub fn statistics<P, C, V, W, T>(input: StatisticsTileInput<'_, P, C, V, W, T>) 
             } else {
                 t!("view.dashboard.statistics.no_history_detail")
             });
-            t.fix_sql = turn_on.and_then(|m| m.action.as_ref()).map(|action| action.sql.clone());
+            t.fix_sql = turn_on
+                .and_then(|m| m.action.as_ref())
+                .map(|action| culprit_model::SuggestedSql::advice(action.sql.clone()));
             t.items = input
                 .server
                 .missing
@@ -627,7 +629,7 @@ pub fn statistics<P, C, V, W, T>(input: StatisticsTileInput<'_, P, C, V, W, T>) 
                     item
                 })
                 .collect();
-            t.fix_sql = input.stats_findings.first().and_then(|f| f.fix_sql).map(ToString::to_string);
+            t.fix_sql = input.stats_findings.first().and_then(|f| f.fix_sql).cloned();
             t
         }
     };
