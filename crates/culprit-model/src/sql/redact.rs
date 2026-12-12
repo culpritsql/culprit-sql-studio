@@ -1068,7 +1068,7 @@ fn classify_explain<'a>(
 
     // Check unparenthesized closed option forms (longest first).
     let mut forms: Vec<&[&str]> = grammar.redact_explain_forms.to_vec();
-    forms.sort_by(|a, b| b.len().cmp(&a.len()));
+    forms.sort_by_key(|form| std::cmp::Reverse(form.len()));
     for form in forms {
         if let Some(after_idx) = match_token_sequence(scanner, 1, form)?
             && next_is_template_start(scanner, grammar, after_idx)?
@@ -1127,13 +1127,9 @@ fn validate_explain_paren_options(
                     return Ok(None);
                 }
             }
-            RawStep::Token(Token { kind: TokenKind::Marker("?") }) => {
-                if !expecting_name && !saw_value {
-                    saw_value = true;
-                    idx += 1;
-                } else {
-                    return Ok(None);
-                }
+            RawStep::Token(Token { kind: TokenKind::Marker("?") }) if !expecting_name && !saw_value => {
+                saw_value = true;
+                idx += 1;
             }
             _ => return Ok(None),
         }
@@ -1224,10 +1220,8 @@ fn classify_ddl<'a>(
         Some((DefinitionKind::Index, after))
     } else if let Some(after) = match_token_sequence(scanner, cur, &["VIEW"])? {
         Some((DefinitionKind::View, after))
-    } else if let Some(after) = match_token_sequence(scanner, cur, &["SEQUENCE"])? {
-        Some((DefinitionKind::Sequence, after))
     } else {
-        None
+        match_token_sequence(scanner, cur, &["SEQUENCE"])?.map(|after| (DefinitionKind::Sequence, after))
     };
 
     if let Some((kind, after_kind)) = kind_match {
@@ -2501,16 +2495,10 @@ fn scan_prose_backtick(text: &str, open_pos: usize, run_len: usize) -> Option<us
 fn prose_quote_prefix_start(text: &str, plain_start: usize, quote_pos: usize) -> usize {
     let before = &text[plain_start..quote_pos];
     // Handle `U&'...'` / `u&'...'` Unicode literal prefix directly adjacent to `'`.
-    if before.ends_with('&') {
-        let before_amp = &before[..before.len() - 1];
-        if before_amp.ends_with(['u', 'U']) {
-            let candidate = quote_pos - 2;
-            let preceded_by_word =
-                text[plain_start..candidate].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_');
-            if !preceded_by_word {
-                return candidate;
-            }
-        }
+    if let Some(prefix) = before.strip_suffix('&').and_then(|s| s.strip_suffix(['u', 'U']))
+        && !prefix.chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_')
+    {
+        return plain_start + prefix.len();
     }
     let mut start = quote_pos;
     for (rel, ch) in before.char_indices().rev() {
@@ -2958,7 +2946,7 @@ fn match_ipv6(tail: &str) -> Option<usize> {
     }
     let colons = cand.bytes().filter(|&b| b == b':').count();
     let has_double = cand.contains("::");
-    if colons < 2 || colons > 7 || (!has_double && colons != 7) {
+    if !(2..=7).contains(&colons) || (!has_double && colons != 7) {
         return None;
     }
     if cand.contains(":::") || cand.matches("::").count() > 1 {

@@ -392,7 +392,7 @@ fn scan_subplan_refs(text: &str, grammar: &GrammarProfile, mode: SqlMode) -> Vec
     let mut pending_word: Option<(usize, usize)> = None;
     scan_spanned(text, ScanOptions::for_redact_mode(grammar, mode), |start, end, span| {
         match span {
-            RawSpan::Word(word) if word == "SubPlan" => {
+            RawSpan::Word("SubPlan") => {
                 pending_word = Some((start, end));
             }
             RawSpan::Whitespace(ws) if ws == " " && pending_word.is_some() => {}
@@ -504,10 +504,8 @@ pub fn sanitize_sql_type_name(text: &str, grammar: &GrammarProfile, strip_schema
             return None;
         }
     }
-    if strip_schema {
-        if let Some(dot) = first.last_dot_outside_parens {
-            return Some(trimmed[dot + 1..].trim().to_owned());
-        }
+    if strip_schema && let Some(dot) = first.last_dot_outside_parens {
+        return Some(trimmed[dot + 1..].trim().to_owned());
     }
     Some(trimmed.to_owned())
 }
