@@ -955,6 +955,18 @@ mod identity_tests {
         );
         assert_eq!(fs::read_to_string(&store.file).unwrap(), original);
     }
+
+    #[test]
+    fn a_broken_connections_file_does_not_repeat_its_text() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store { file: directory.path().join("connections.toml") };
+        let canary = "CANARY_CONN_SQL_9f3a";
+        fs::write(&store.file, format!("{canary} = [[[\n")).unwrap();
+        let error = store.list().unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidInput, "{error}");
+        assert!(!error.message.contains(canary), "{error}");
+        assert_eq!(fs::read_to_string(&store.file).unwrap(), format!("{canary} = [[[\n"));
+    }
 }
 
 #[cfg(test)]
