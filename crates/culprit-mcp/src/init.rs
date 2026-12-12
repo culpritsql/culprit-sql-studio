@@ -38,7 +38,7 @@ pub fn init(options: &InitOptions) -> Result<InitReport> {
             && name.len() <= 64
             && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
         if !ok {
-            return Err(Error::invalid(format!("'{name}' is not a connection name")));
+            return Err(Error::invalid(culprit_core::t!("mcp.error.connection_name")));
         }
     }
     if !options.dir.is_dir() {
@@ -316,6 +316,7 @@ mod tests {
         let dir = temp("conn-name");
         let error =
             init(&InitOptions { dir: dir.clone(), connections: vec![format!("{canary}`;")], mcp: false }).unwrap_err();
+        assert_eq!(error.message, "That is not a connection name.");
         assert!(!error.message.contains(canary), "{error}");
         assert!(!dir.join("AGENTS.md").exists());
         let _ = fs::remove_dir_all(&dir);
