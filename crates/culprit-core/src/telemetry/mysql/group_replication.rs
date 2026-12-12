@@ -1,8 +1,8 @@
 //! Original MySQL Group Replication points. A group view is not a counter-reset epoch.
 use crate::Result;
 use crate::telemetry::MysqlDataset;
-use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription};
-use culprit_model::SourceContinuity;
+use crate::telemetry::{CollectionDescription, SnapshotDataset, StateSnapshotDescription};
+use culprit_mysql_knowledge::replication_trends::ReplicationCaptureScope;
 use culprit_protocol::{CollectionStop, NativeReadContext};
 
 pub use culprit_mysql_knowledge::group_replication::{
@@ -11,15 +11,9 @@ pub use culprit_mysql_knowledge::group_replication::{
 };
 
 pub fn group_point_fits_source(point: &MysqlGroupReplicationPoint, source: &CollectionDescription) -> bool {
-    let Ok(context) = group_replication_context(source) else { return false };
-    let SourceObservation::Snapshot {
-        scope: Some(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::GroupReplicationScope { metadata })),
-        ..
-    } = &source.observation
-    else {
-        return false;
-    };
-    point.fits_capture(metadata, &context.observed_from, &context.observed_until)
+    let Some(original) = source.replication_original() else { return false };
+    let ReplicationCaptureScope::Group(metadata) = original.scope else { return false };
+    point.fits_capture(metadata, &original.context.observed_from, &original.context.observed_until)
 }
 
 pub fn group_replication_header_is_valid(snapshot: &StateSnapshotDescription) -> bool {
@@ -28,32 +22,11 @@ pub fn group_replication_header_is_valid(snapshot: &StateSnapshotDescription) ->
         && culprit_mysql_knowledge::group_replication::describes_population(snapshot.records, &snapshot.sources)
 }
 pub fn group_replication_context(source: &CollectionDescription) -> Result<NativeReadContext> {
-    let SourceObservation::Snapshot {
-        snapshot,
-        header: None,
-        scope: Some(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::GroupReplicationScope { metadata })),
-    } = &source.observation
-    else {
-        return Err(crate::locate_error!(invalid()));
-    };
-    let context = NativeReadContext {
-        target: source.target.clone(),
-        partition: source.partition.clone(),
-        observed_from: snapshot.observed_from.clone(),
-        observed_until: snapshot.observed_until.clone(),
-        database_writable: None,
-    };
-    if source.source != MYSQL_GROUP_REPLICATION_SOURCE
-        || source.continuity != SourceContinuity::Unverified
-        || !group_replication_header_is_valid(snapshot)
-        || !metadata.admits_context(&context, &snapshot.sources)
-    {
-        return Err(crate::locate_error!(invalid()));
-    }
-    Ok(context)
-}
-fn invalid() -> crate::Error {
-    CollectionStop::InvalidPage.error()
+    source
+        .replication_original()
+        .filter(|original| matches!(original.scope, ReplicationCaptureScope::Group(..)))
+        .map(|original| original.context)
+        .ok_or_else(|| crate::locate_error!(CollectionStop::InvalidPage.error()))
 }
 #[cfg(test)]
 mod tests;

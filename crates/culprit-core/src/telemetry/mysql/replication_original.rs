@@ -1,6 +1,5 @@
 //! Bind the owning native replication reader to a checked snapshot and its recorded row.
-use super::{galera_context, group_replication_context};
-use crate::telemetry::{CollectionDescription, SourceObservation};
+use crate::telemetry::{CollectionDescription, MysqlDataset, SnapshotDataset, SourceObservation};
 use crate::{
     Observation, ObservationBody,
     facts::{EngineFact, MysqlFact},
@@ -20,15 +19,17 @@ impl CollectionDescription {
         else {
             return None;
         };
-        let (context, scope) = match fact {
-            MysqlFact::GroupReplicationScope { metadata } => {
-                (group_replication_context(self).ok()?, ReplicationCaptureScope::Group(metadata))
+        let SnapshotDataset::Mysql(dataset) = snapshot.dataset else { return None };
+        let scope = match (dataset, fact) {
+            (MysqlDataset::GroupReplication, MysqlFact::GroupReplicationScope { metadata }) => {
+                ReplicationCaptureScope::Group(metadata)
             }
-            MysqlFact::GaleraScope { metadata } => {
-                (galera_context(self).ok()?, ReplicationCaptureScope::Galera(metadata, snapshot.sources.first()?))
+            (MysqlDataset::Galera, MysqlFact::GaleraScope { metadata }) => {
+                ReplicationCaptureScope::Galera(metadata, snapshot.sources.first()?)
             }
             _ => return None,
         };
+        let context = scope.bind(&self.target, &self.partition, &self.source, &self.continuity, snapshot)?;
         Some(ReplicationOriginal { context, scope })
     }
 }

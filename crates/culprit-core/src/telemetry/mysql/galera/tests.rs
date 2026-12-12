@@ -1,13 +1,14 @@
 use super::{
     CollectionDescription, MARIADB_GALERA_FIELDS, MariadbGaleraMetadata, MariadbGaleraPoint, SnapshotDataset,
-    SourceContinuity, SourceObservation, StateSnapshotDescription, galera_context, galera_point_fits_source,
+    StateSnapshotDescription, galera_context, galera_point_fits_source,
 };
 use crate::telemetry::MARIADB_GALERA_SOURCE;
-use crate::telemetry::MysqlDataset;
 use crate::telemetry::{
     CollectionRequest, CollectionSelection, DiagnosticOriginalCondition, ExportedRecord, ProviderIncident,
     TelemetryRecord,
 };
+use crate::telemetry::{MysqlDataset, SourceObservation};
+use culprit_model::SourceContinuity;
 use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, StateSourceCoverage};
 use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, SourcePartition};
 fn point() -> MariadbGaleraPoint {
@@ -106,6 +107,17 @@ fn native_point_preserves_wide_totals_current_queues_nulls_and_required_availabi
         assert!(!invalid.is_valid(), "{value}");
     }
 }
+#[test]
+fn the_shared_binding_checks_the_dataset_and_capture_scope_as_a_pair() {
+    let mut capture = source();
+    assert!(galera_context(&capture).is_ok());
+    assert!(crate::telemetry::group_replication_context(&capture).is_err());
+    let SourceObservation::Snapshot { snapshot, .. } = &mut capture.observation else { panic!() };
+    snapshot.dataset = SnapshotDataset::Mysql(MysqlDataset::GroupReplication);
+    assert!(capture.replication_original().is_none());
+    assert!(!galera_point_fits_source(&point(), &capture));
+}
+
 #[test]
 fn raw_original_refuses_foreign_owner_epoch_clock_configuration_dataset_and_source() {
     let roster =

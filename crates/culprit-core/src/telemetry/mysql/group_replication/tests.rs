@@ -1,15 +1,16 @@
 use super::{
     CollectionDescription, MysqlGroupMember, MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint,
-    MysqlGroupStatistics, SnapshotDataset, SourceContinuity, SourceObservation, StateSnapshotDescription,
-    group_point_fits_source, group_replication_context,
+    MysqlGroupStatistics, SnapshotDataset, StateSnapshotDescription, group_point_fits_source,
+    group_replication_context,
 };
-use crate::telemetry::MysqlDataset;
 use crate::telemetry::ReplicationGaugeSample;
 use crate::telemetry::{
     CollectionRequest, CollectionSelection, DiagnosticOriginalCondition, ExportedRecord, RecordedOperationalRead,
     ReplicationGauge, TelemetryRecord,
 };
 use crate::telemetry::{MYSQL_GROUP_MEMBERS_SOURCE, MYSQL_GROUP_REPLICATION_SOURCE, MYSQL_GROUP_STATISTICS_SOURCE};
+use crate::telemetry::{MysqlDataset, SourceObservation};
+use culprit_model::SourceContinuity;
 use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceKind, StateSourceCoverage};
 use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, SourcePartition};
 fn point() -> MysqlGroupReplicationPoint {
