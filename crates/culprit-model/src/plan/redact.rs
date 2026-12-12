@@ -1486,11 +1486,11 @@ fn collect_multiline_span_ranges(raw: &str, lines: &[(usize, usize)], grammar: &
 
 /// Parenthesis depth of `expr` when every backslash mode agrees. `None` when a mode
 /// disagrees, a quote or block comment stays open, or a `)` has no match.
-fn open_paren_depth(expr: &str, grammar: &GrammarProfile) -> Option<usize> {
+fn open_paren_depth(expr: &str, initial: usize, grammar: &GrammarProfile) -> Option<usize> {
     let double_quote = crate::sql::redact::double_quote_for(grammar, false);
     let modes = crate::sql::redact::redact_backslash_modes(grammar);
-    let depth_in = |backslash| -> Option<isize> {
-        let mut depth = 0isize;
+    let depth_in = |backslash| -> Option<usize> {
+        let mut depth = initial;
         let mut valid = true;
         scan_spanned(
             expr,
@@ -1506,11 +1506,11 @@ fn open_paren_depth(expr: &str, grammar: &GrammarProfile) -> Option<usize> {
                     }
                     RawSpan::Punct("(") => depth += 1,
                     RawSpan::Punct(")") => {
-                        depth -= 1;
-                        if depth < 0 {
+                        if depth == 0 {
                             valid = false;
                             return false;
                         }
+                        depth -= 1;
                     }
                     _ => {}
                 }
@@ -1525,35 +1525,54 @@ fn open_paren_depth(expr: &str, grammar: &GrammarProfile) -> Option<usize> {
     {
         return None;
     }
-    usize::try_from(first).ok()
+    Some(first)
 }
 
-/// Last line of a known expression label whose value is still inside an open parenthesis.
-/// A balanced first line returns `None` so the single-line redactor keeps it.
-fn unbalanced_expression_end(
-    raw: &str,
-    lines: &[(usize, usize)],
+/// One physical line, extended through every overlapping multiline quote or comment.
+/// Keeping these ranges intact lets the SQL scanner resume at a known token boundary.
+struct PlanTextBlock {
     start: usize,
+    first_line_end: usize,
+    end: usize,
+    spans_lines_or_unclosed: bool,
+}
+
+fn plan_text_blocks<'a>(
+    lines: &'a [(usize, usize)],
+    ranges: &'a [(usize, usize)],
+) -> impl Iterator<Item = PlanTextBlock> + 'a {
+    let mut next = 0;
+    let mut spans = ranges.iter().copied().peekable();
+    std::iter::from_fn(move || {
+        let (start, first_line_end) = *lines.get(next)?;
+        let span = spans.next_if(|&(first, _)| first == next);
+        let last = span.map_or(next, |(_, end)| end);
+        next = last + 1;
+        Some(PlanTextBlock { start, first_line_end, end: lines[last].1, spans_lines_or_unclosed: span.is_some() })
+    })
+}
+
+/// Consume whole blocks while the label's expression has an open parenthesis.
+/// Each byte contributes to the depth once per grammar mode, even across many line comments.
+fn extend_open_expression(
+    raw: &str,
+    block: &mut PlanTextBlock,
+    blocks: &mut impl Iterator<Item = PlanTextBlock>,
     grammar: &GrammarProfile,
     vocab: &PlanVocab<'_>,
-) -> Option<usize> {
-    let line = &raw[lines[start].0..lines[start].1];
-    let body = line.trim_start();
-    let (key, _) = body.split_once(": ")?;
+) {
+    let line = &raw[block.start..block.first_line_end];
+    let Some((key, value)) = line.trim_start().split_once(": ") else { return };
     if !is_known_text_label(key.trim(), vocab) {
-        return None;
+        return;
     }
-    let value_start = lines[start].0 + (line.len() - body.len()) + key.len() + 2;
-    let mut end = start;
-    loop {
-        let depth = open_paren_depth(&raw[value_start..lines[end].1], grammar)?;
-        if depth == 0 {
-            return (end > start).then_some(end);
-        }
-        if end + 1 >= lines.len() {
-            return Some(end);
-        }
-        end += 1;
+    let mut start = block.first_line_end - value.len();
+    let mut depth = 0;
+    while let Some(open @ 1..) = open_paren_depth(&raw[start..block.end], depth, grammar) {
+        let Some(next) = blocks.next() else { break };
+        depth = open;
+        start = next.start;
+        block.end = next.end;
     }
 }
 
@@ -1567,19 +1586,15 @@ fn redact_text_plan_with(raw: &str, grammar: &GrammarProfile, vocab: &PlanVocab<
     }
     let ranges = collect_multiline_span_ranges(raw, &lines, grammar);
     let mut out = Vec::with_capacity(lines.len());
-    let mut i = 0usize;
-    let mut range_idx = 0usize;
+    let mut blocks = plan_text_blocks(&lines, &ranges);
     let mut in_known_label = false;
-
-    while i < lines.len() {
-        if let Some(&(span_start, span_end)) = ranges.get(range_idx)
-            && i == span_start
-        {
-            range_idx += 1;
-            let block_start = lines[span_start].0;
-            let block_end = lines[span_end].1;
-            let block = &raw[block_start..block_end];
-            let first_line = &raw[lines[span_start].0..lines[span_start].1];
+    while let Some(mut region) = blocks.next() {
+        let initial_end = region.end;
+        extend_open_expression(raw, &mut region, &mut blocks, grammar, vocab);
+        let continued = region.end != initial_end;
+        let first_line = &raw[region.start..region.first_line_end];
+        if region.spans_lines_or_unclosed || continued {
+            let block = &raw[region.start..region.end];
             let first_body = first_line.trim_start();
             let indent = &first_line[..first_line.len() - first_body.len()];
             let redacted = if block.as_bytes().contains(&b'\0') {
@@ -1606,36 +1621,13 @@ fn redact_text_plan_with(raw: &str, grammar: &GrammarProfile, vocab: &PlanVocab<
                 format!("{indent}…")
             };
             out.push(redacted);
-            in_known_label = false;
-            i = span_end + 1;
+            in_known_label = continued;
             continue;
         }
 
-        // A line comment ends at the newline, so the rest of an open expression is on the
-        // following plan lines. Cut that whole value once; splitting it would keep a database
-        // qualifier that only the later lines show is a qualifier.
-        if let Some(end) = unbalanced_expression_end(raw, &lines, i, grammar, vocab) {
-            let first = &raw[lines[i].0..lines[i].1];
-            let body = first.trim_start();
-            let indent = &first[..first.len() - body.len()];
-            let key = body.split_once(": ").map(|(key, _)| key).unwrap_or("");
-            let value_start = lines[i].0 + indent.len() + key.len() + 2;
-            let value = &raw[value_start..lines[end].1];
-            let rendered = match redact_text_plan_expression(value, grammar, vocab) {
-                Some(redacted) => format!("{indent}{key}: {redacted}"),
-                None => format!("{indent}…"),
-            };
-            out.push(rendered);
-            in_known_label = true;
-            i = end + 1;
-            continue;
-        }
-
-        let line = &raw[lines[i].0..lines[i].1];
-        let (rendered, opens_label) = redact_single_text_line(line, grammar, vocab, in_known_label);
+        let (rendered, opens_label) = redact_single_text_line(first_line, grammar, vocab, in_known_label);
         out.push(rendered);
         in_known_label = opens_label;
-        i += 1;
     }
 
     out.join("\n")
