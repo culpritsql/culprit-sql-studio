@@ -820,6 +820,26 @@ mod tests {
     }
 
     #[test]
+    fn history_preflight_refuses_invalid_envelopes_and_foreign_companions_without_an_owner_lookup() {
+        let roster = culprit_portable_roster::builtin_roster();
+        for malformed in [r#"{"snapshot":{"server":false}}"#, r#"{"id":false}"#] {
+            assert!(preflight_history_plans(malformed.as_bytes(), &roster, None).is_err());
+        }
+
+        let mut snapshot: Value = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
+        preflight_plans(&snapshot, None).unwrap();
+        let plan = snapshot["workload"]["queries"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find_map(|query| query.get_mut("plan").filter(|plan| plan.is_object()))
+            .unwrap();
+        plan["native"] = serde_json::json!({"engine": "postgres", "facts": {}});
+        assert!(preflight_plans(&snapshot, None).is_err());
+        assert!(preflight_plans(&snapshot, Some(&roster)).is_err());
+    }
+
+    #[test]
     fn report_reader_refuses_duplicate_native_node_keys_before_replay() {
         let bytes = br#"{"snapshot":{"workload":{"queries":[{"plan":{"plan_version":1,
             "engine":"mssql","native":{"engine":"mssql","facts":{"page_server_io":{"2":{},"2":{}}}}}}]}}}"#;
