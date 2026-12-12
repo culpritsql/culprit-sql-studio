@@ -4,7 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use culprit_model::{
     Counter, EngineOwners, MeasurementScope, Result, UtcInstant,
-    native_counters::NativeCounterSet,
+    measurement::CounterUnit as MeasurementUnit,
+    native_counters::{CounterNature as MeasurementNature, NativeCounterSet},
     resources::{
         ConnectionOutcomeAvailability, ConnectionOutcomeMetricKind, ConnectionOutcomeMetricSpec,
         ConnectionOutcomeProfile,
@@ -16,6 +17,8 @@ use ts_rs::TS;
 use crate::{invalid, label, reads::Flavor};
 
 pub const GLOBAL_STATUS: &str = "global-status";
+pub const REFUSALS: &str = "Connection_errors_max_connections";
+pub const FLUSH_AGE: &str = "Uptime_since_flush_status";
 pub const INNODB_METRICS: &str = "information_schema.innodb_metrics";
 pub const TABLE_IO: &str = "performance_schema.table_io_waits_summary_by_table";
 pub const WAITS: &str = "performance_schema.events_waits_summary_global_by_event_name";
@@ -127,22 +130,22 @@ pub struct Status {
     pub connection_outcome: Option<ConnectionOutcomeMetricKind>,
 }
 macro_rules! status {
-    ($name:literal, $unit:ident, $nature:ident) => {
+    ($name:expr, $unit:ident, $nature:ident) => {
         Status { name: $name, unit: CounterUnit::$unit, nature: CounterNature::$nature, connection_outcome: None }
     };
-    ($name:literal, $unit:ident, $nature:ident, $kind:ident) => {
+    ($name:expr, $unit:ident, $nature:ident, $kind:ident) => {
         Status { connection_outcome: Some(ConnectionOutcomeMetricKind::$kind), ..status!($name, $unit, $nature) }
     };
 }
 pub const STATUS: &[Status] = &[
     status!("Uptime", Seconds, Gauge),
-    status!("Uptime_since_flush_status", Seconds, Gauge),
+    status!(FLUSH_AGE, Seconds, Gauge),
     status!("Connections", Count, Cumulative, ConnectionAttempts),
     status!("Aborted_connects", Count, Cumulative, FailedConnectionAttempts),
     status!("Aborted_clients", Count, Cumulative, AbortedClientConnections),
     status!("Connection_errors_accept", Count, Cumulative, ConnectionErrorsAccept),
     status!("Connection_errors_internal", Count, Cumulative, ConnectionErrorsInternal),
-    status!("Connection_errors_max_connections", Count, Cumulative, ConnectionErrorsMaxConnections),
+    status!(REFUSALS, Count, Cumulative, ConnectionErrorsMaxConnections),
     status!("Connection_errors_peer_address", Count, Cumulative, ConnectionErrorsPeerAddress),
     status!("Connection_errors_select", Count, Cumulative, ConnectionErrorsSelect),
     status!("Connection_errors_tcpwrap", Count, Cumulative, ConnectionErrorsTcpwrap),
@@ -173,7 +176,35 @@ pub const STATUS: &[Status] = &[
     status!("Innodb_deadlocks", Count, Cumulative),
     status!("Innodb_history_list_length", Count, Gauge),
 ];
-fn status_spec(name: &str) -> Option<&'static Status> {
+impl Status {
+    pub(crate) fn measurement(&self) -> (MeasurementUnit, MeasurementNature) {
+        let unit = match self.unit {
+            CounterUnit::Seconds => MeasurementUnit::Seconds,
+            CounterUnit::Milliseconds => MeasurementUnit::Milliseconds,
+            CounterUnit::Picoseconds => MeasurementUnit::Picoseconds,
+            CounterUnit::Bytes => MeasurementUnit::Bytes,
+            CounterUnit::Count => MeasurementUnit::Count,
+        };
+        let nature = match self.nature {
+            CounterNature::Gauge => MeasurementNature::Gauge,
+            CounterNature::Cumulative => MeasurementNature::Cumulative,
+        };
+        (unit, nature)
+    }
+}
+
+/// A history endpoint must be part of a complete read of the declared native source.
+pub(crate) fn complete_counter_source(sources: &[culprit_model::StateSourceCoverage], source: &str) -> bool {
+    sources.iter().any(|coverage| {
+        coverage.source == source
+            && coverage.state == culprit_model::SourceState::Collected
+            && coverage.complete_scope
+            && coverage.error_code.is_none()
+            && coverage.stopped.is_none()
+    })
+}
+
+pub(crate) fn status_spec(name: &str) -> Option<&'static Status> {
     STATUS.iter().find(|spec| spec.name.eq_ignore_ascii_case(name))
 }
 
@@ -259,25 +290,11 @@ pub fn status_counter_set(
     row: &impl crate::reads::NativeEvidenceRow,
     member: Option<&culprit_model::SharedResourceIdentity>,
 ) -> Result<culprit_model::native_counters::NativeCounterSet> {
-    use culprit_model::{
-        NativeIdentity,
-        measurement::CounterUnit as MeasurementUnit,
-        native_counters::{CounterNature as MeasurementNature, NativeCounterSample},
-    };
+    use culprit_model::{NativeIdentity, native_counters::NativeCounterSample};
 
     let (name, spec, value) = decode_status(row)?;
     let scope = MeasurementScope::Server;
-    let unit = match spec.unit {
-        CounterUnit::Seconds => MeasurementUnit::Seconds,
-        CounterUnit::Milliseconds => MeasurementUnit::Milliseconds,
-        CounterUnit::Picoseconds => MeasurementUnit::Picoseconds,
-        CounterUnit::Bytes => MeasurementUnit::Bytes,
-        CounterUnit::Count => MeasurementUnit::Count,
-    };
-    let nature = match spec.nature {
-        CounterNature::Gauge => MeasurementNature::Gauge,
-        CounterNature::Cumulative => MeasurementNature::Cumulative,
-    };
+    let (unit, nature) = spec.measurement();
     let counters = value
         .into_iter()
         .map(|value| NativeCounterSample {
@@ -286,9 +303,7 @@ pub fn status_counter_set(
         })
         .collect();
     let mut properties = BTreeMap::new();
-    if let Some(member) =
-        member.filter(|_| matches!(spec.name, crate::admission_history::REFUSALS | crate::admission_history::FLUSH_AGE))
-    {
+    if let Some(member) = member.filter(|_| matches!(spec.name, REFUSALS | FLUSH_AGE)) {
         properties.insert("counter_member".into(), member.telemetry_id()?);
     }
     let set = NativeCounterSet {

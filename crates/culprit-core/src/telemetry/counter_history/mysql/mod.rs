@@ -1,16 +1,17 @@
 //! Independent measurements in the same operational capture retain their own continuity requirements.
 use super::{
-    CollectionDescription, CounterIncidentInterval, DiagnosticOriginalRow, InnodbPurgeBacklog, InnodbPurgeReading,
-    ProviderIncident, Result, counter_history_predecessor, innodb, innodb_purge,
+    CollectionDescription, CollectionStop, CounterIncidentInterval, DiagnosticOriginalRow, InnodbPurgeBacklog,
+    InnodbPurgeReading, ProviderIncident, Result, counter_history_predecessor, innodb, innodb_purge,
 };
 use culprit_mysql_knowledge::innodb_waits::InnodbWaitReadings;
 
-mod mysql_admission;
 mod mysql_digest;
 
 pub(super) use mysql_digest::digest_frame;
 
-use culprit_mysql_knowledge::admission_history::{MysqlAdmissionFrame, MysqlConnectionRefusalInterval};
+use culprit_mysql_knowledge::admission_history::{
+    MysqlAdmissionFrame, MysqlConnectionRefusalInterval, SOURCE as GLOBAL_STATUS,
+};
 
 #[derive(Clone, Debug)]
 pub struct MysqlOperationalFrame {
@@ -25,11 +26,17 @@ impl MysqlOperationalFrame {
         source: &CollectionDescription,
         rows: &[DiagnosticOriginalRow<'_>],
     ) -> Result<Self> {
+        let snapshot =
+            source.observation.snapshot().ok_or_else(|| crate::locate_error!(CollectionStop::InvalidPage.error()))?;
+        let statuses = rows.iter().filter_map(|row| {
+            let set = row.record.operational()?.plain_counter_sample(GLOBAL_STATUS)?;
+            Some((set, row.reference))
+        });
         Ok(Self {
             source: source.clone(),
             innodb: innodb::from_verified(source, rows)?,
             purge: innodb_purge::in_capture(source, rows)?.map(Box::new),
-            admission: mysql_admission::read_admission_frame(source, rows)?.map(Box::new),
+            admission: MysqlAdmissionFrame::from_capture(snapshot, statuses)?.map(Box::new),
         })
     }
 

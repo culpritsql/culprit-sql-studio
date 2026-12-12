@@ -218,15 +218,14 @@ impl<'a> CounterIncidentInterval<'a> {
             Self::ReplicationMember(i) => i.matches_after(source, row),
             Self::Postgres(i) => PostgresErrorFrame::matches_after(i, source, row),
             Self::Innodb(i) => innodb::matches_after(i, source, row),
-            Self::ConnectionRefusals(i) => source.observation.snapshot().is_some_and(|header| {
-                i.confirms_after(
-                    &header.sources,
-                    &header.observed_until,
-                    row.recorded_admission_status(
-                        culprit_mysql_knowledge::admission_history::AdmissionStatus::Refusals,
-                    ),
+            Self::ConnectionRefusals(i) => source
+                .observation
+                .snapshot()
+                .zip(
+                    row.operational()
+                        .and_then(|op| op.plain_counter_sample(culprit_mysql_knowledge::admission_history::SOURCE)),
                 )
-            }),
+                .is_some_and(|(header, set)| i.confirms_after(header, set)),
             Self::PurgeBacklog(i) => innodb_purge::matches_after(i, source, row),
             Self::MysqlDigest(i) => source
                 .observation
