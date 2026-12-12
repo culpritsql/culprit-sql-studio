@@ -55,10 +55,10 @@ impl<'a> IdentityMasker<'a> {
         }
         self.finding_aliases.clear();
         let mut groups = BTreeMap::<String, Vec<&str>>::new();
-        let mut seen = BTreeSet::new();
+        let mut original_ids = BTreeSet::new();
         let mut reserved = BTreeSet::new();
         for finding in findings {
-            if !seen.insert(finding.id.as_str()) {
+            if !original_ids.insert(finding.id.as_str()) {
                 continue;
             }
             let projected = mask_finding_id_for_redaction(finding, &self);
@@ -68,7 +68,8 @@ impl<'a> IdentityMasker<'a> {
             }
         }
         for (placeholder, originals) in groups {
-            if originals.len() < 2 {
+            // Never make a real subject a valid selector for a redacted identity.
+            if originals.len() == 1 && !original_ids.contains(placeholder.as_str()) {
                 continue;
             }
             let mut ordinal = 0;
@@ -76,7 +77,7 @@ impl<'a> IdentityMasker<'a> {
                 loop {
                     ordinal += 1;
                     let public = format!("{placeholder}-{ordinal}");
-                    if reserved.insert(public.clone()) {
+                    if !original_ids.contains(public.as_str()) && reserved.insert(public.clone()) {
                         self.finding_aliases.insert(original.to_owned(), public);
                         break;
                     }
