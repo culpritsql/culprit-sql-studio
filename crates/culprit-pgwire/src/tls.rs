@@ -166,4 +166,35 @@ mod tests {
         assert!(!detail.contains(&decimal), "{detail}");
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn a_missing_section_end_does_not_repeat_its_text() {
+        let detail = detail_of(&format!("-----BEGIN {CANARY}-----\n"));
+        let decimal = CANARY.bytes().map(|byte| byte.to_string()).collect::<Vec<_>>().join(", ");
+        assert!(!detail.contains(CANARY), "{detail}");
+        assert!(!detail.contains(&decimal), "{detail}");
+    }
+
+    #[test]
+    fn a_bad_certificate_encoding_does_not_repeat_its_byte() {
+        let detail = detail_of(&format!("-----BEGIN CERTIFICATE-----\n{CANARY}\n-----END CERTIFICATE-----\n"));
+        assert!(!detail.contains(CANARY), "{detail}");
+        assert!(!detail.contains("InvalidCharacter"), "{detail}");
+    }
+
+    const CANARY: &str = "CANARY_CA_LINE_9f3a";
+
+    fn detail_of(pem: &str) -> String {
+        let dir = std::env::temp_dir().join(format!("culprit-ca-{}-{}", std::process::id(), pem.len()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("ca.pem");
+        std::fs::write(&path, pem).unwrap();
+        let detail = match roots(Some(path.to_str().unwrap())).unwrap_err() {
+            TlsFailure::InvalidCa { detail, .. } | TlsFailure::UnreadableCa { detail, .. } => detail,
+            TlsFailure::Setup(detail) => detail,
+        };
+        let _ = std::fs::remove_dir_all(&dir);
+        detail
+    }
 }
