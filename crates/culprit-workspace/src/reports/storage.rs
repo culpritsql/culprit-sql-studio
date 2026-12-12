@@ -237,6 +237,7 @@ fn check_snapshot_format(snapshot: &Value) -> ReadResult<()> {
 /// History reads skip retained differences and the rest of the report. Borrow just the prepared
 /// plan JSON so preflight sees the original bytes, including any repeated keys.
 pub(super) fn preflight_history_plans(
+    path: &std::path::Path,
     bytes: &[u8],
     roster: &culprit_core::Roster,
     comparison: Option<(&crate::PlanComparisonSource, Option<&culprit_core::EngineId>)>,
@@ -286,14 +287,9 @@ pub(super) fn preflight_history_plans(
         snapshot: Snapshot<'a>,
     }
 
-    // The usual reader supplies the existing file/format error if the envelope cannot be read.
-    let snapshot = match serde_json::from_slice::<Report<'_>>(bytes) {
-        Ok(report) => report.snapshot,
-        Err(_) => match serde_json::from_slice::<Snapshot<'_>>(bytes) {
-            Ok(snapshot) => snapshot,
-            Err(_) => return Ok(()),
-        },
-    };
+    // Use the reader's envelope selection and format errors. A malformed wrapper is
+    // never retried as a bare snapshot or mistaken for a history with no plans.
+    let snapshot = super::read_history_json(path, bytes, |report: Report<'_>| report.snapshot, serde_json::from_slice)?;
     if snapshot.format != Some(culprit_core::SNAPSHOT_FORMAT) {
         return Ok(());
     }
@@ -338,9 +334,8 @@ fn preflight_plans(snapshot: &Value, roster: Option<&culprit_core::Roster>) -> R
     for query in snapshot["workload"]["queries"].as_array().into_iter().flatten() {
         for plan in QUERY_PLANS.into_iter().filter_map(|path| query.pointer(path)).filter(|plan| !plan.is_null()) {
             let bytes = serde_json::to_vec(plan).map_err(|_| message!("engine.reports.bad_evidence"))?;
-            let wire = WireShape::structure(&bytes, WireDepth::Saved, false).map_err(SavedInputError::wire_shape)?;
+            let wire = WireShape::new(&bytes, WireDepth::Saved).map_err(SavedInputError::wire_shape)?;
             if let Some(roster) = roster {
-                wire.check_companion().map_err(SavedInputError::Plan)?;
                 roster.require(wire.engine_id()).map_err(SavedInputError::Plan)?;
             }
         }
@@ -504,11 +499,11 @@ pub(super) fn read_snapshot(
     roster: Option<&culprit_core::Roster>,
 ) -> Result<Box<culprit_core::SnapshotDraft>, SavedInputError> {
     check_snapshot_format(&snapshot)?;
+    if roster.is_some() && !acquisition_header(&snapshot)?.acquisition().identity_matches() {
+        return Err(SavedInputError::Plan(culprit_core::EngineRefusal::InvalidSource.into()));
+    }
+    preflight_plans(&snapshot, roster)?;
     if let Some(roster) = roster {
-        if !acquisition_header(&snapshot)?.acquisition().identity_matches() {
-            return Err(SavedInputError::Plan(culprit_core::EngineRefusal::InvalidSource.into()));
-        }
-        preflight_plans(&snapshot, Some(roster))?;
         return culprit_model::with_roster_advice_fragments(roster, None, || decode_snapshot(&snapshot));
     }
     decode_snapshot(&snapshot)
@@ -642,9 +637,9 @@ pub(super) fn replay_input(
             if rejected_binding {
                 evidence["collected"] = Value::Null;
             }
-            preflight_plans(&evidence["input"], Some(roster))?;
-            preflight_plans(&evidence["collected"], Some(roster))?;
         }
+        preflight_plans(&evidence["input"], roster)?;
+        preflight_plans(&evidence["collected"], roster)?;
         let retained = match culprit_core::ReportEvidence::deserialize(&evidence) {
             Ok(retained) => retained,
             Err(error) => {
@@ -823,7 +818,10 @@ mod tests {
     fn history_preflight_refuses_invalid_envelopes_and_foreign_companions_without_an_owner_lookup() {
         let roster = culprit_portable_roster::builtin_roster();
         for malformed in [r#"{"snapshot":{"server":false}}"#, r#"{"id":false}"#] {
-            assert!(preflight_history_plans(malformed.as_bytes(), &roster, None).is_err());
+            assert!(
+                preflight_history_plans(std::path::Path::new("history.json"), malformed.as_bytes(), &roster, None)
+                    .is_err()
+            );
         }
 
         let mut snapshot: Value = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();

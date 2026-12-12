@@ -777,7 +777,7 @@ fn read_saved_snapshot(
 ) -> Result<culprit_core::SnapshotDraft> {
     let bytes = read_report_bytes(path)?;
     if let Some(roster) = roster {
-        storage::preflight_history_plans(&bytes, roster, comparison)?;
+        storage::preflight_history_plans(path, &bytes, roster, comparison)?;
     }
     decode_snapshot_bytes(path, &bytes)
 }
@@ -827,11 +827,11 @@ fn present_snapshot<'de, D: serde::Deserializer<'de>>(
     Option::<SnapshotHeader>::deserialize(deserializer).map(Some)
 }
 
-fn read_history_json<W: serde::de::DeserializeOwned, T>(
+fn read_history_json<'de, W: Deserialize<'de>, T>(
     path: &Path,
-    bytes: &[u8],
+    bytes: &'de [u8],
     unwrap: impl FnOnce(W) -> T,
-    read_bare: impl FnOnce(&[u8]) -> serde_json::Result<T>,
+    read_bare: impl FnOnce(&'de [u8]) -> serde_json::Result<T>,
 ) -> Result<T> {
     let mut error = match serde_json::from_slice(bytes) {
         Ok(wrapped) => return Ok(unwrap(wrapped)),
