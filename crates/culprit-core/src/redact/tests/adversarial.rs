@@ -2957,6 +2957,25 @@ fn round44a_h3_h4_qualifier_cutting_matrix_across_all_positions_quotes_comments_
 }
 
 #[test]
+fn text_plan_qualifiers_survive_mixed_multiline_boundaries_only_after_disclosure() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let policy = roster.require(&crate::engine_ids::POSTGRES).unwrap().plan_policy();
+    for separator in [
+        " -- PRIVATE_COMMENT\n /* across\n two lines */ ",
+        " /* PRIVATE_COMMENT\n two lines */\n ",
+        &" \n".repeat(16_384),
+    ] {
+        let input =
+            format!("Filter: (PRIVATE_DB{separator}.public.orders.k = 'PRIVATE_LITERAL')\nIndex Cond: (id = 'a\nb')");
+        let once = crate::redact::redact_native_in(&input, policy);
+        assert!(!once.contains("PRIVATE_"));
+        assert!(once.contains("public.orders.k"));
+        assert!(once.ends_with("\nIndex Cond: (id = '?')"));
+        assert_eq!(crate::redact::redact_native_in(&once, policy), once);
+    }
+}
+
+#[test]
 fn round44a_h3_h4_report_repros_object_labels_and_backstop() {
     let roster = culprit_portable_roster::builtin_roster();
 
