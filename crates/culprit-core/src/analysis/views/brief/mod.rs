@@ -408,6 +408,23 @@ mod tests {
             "non-owner IF NOT EXISTS guard unwrapper must not unwrap SQL for PostgreSQL: {pg_brief}"
         );
 
+        let sqlite = all_roster.require(&crate::engine_ids::SQLITE).unwrap();
+        let sqlite_rules = crate::engines::builtin_analysis_policies().brief_rules_for(sqlite);
+        assert!(
+            (sqlite_rules.classify_fix_statement)(&["PRAGMA".into(), "OPTIMIZE".into()])
+                .is_some_and(|class| class.upkeep)
+        );
+        pg_finding.fix = Some(Fix {
+            summary: "Foreign maintenance advice.".into(),
+            sql: Some(culprit_model::SuggestedSql::user_statement("PRAGMA optimize;")),
+            cost: None,
+        });
+        let pg_brief = agent_brief_in(&pg_admitted, &pg_finding).unwrap();
+        assert!(
+            !pg_brief.contains("upkeep of the database"),
+            "SQLite maintenance syntax must not classify a PostgreSQL fix, even with both engines registered: {pg_brief}"
+        );
+
         let ch_snapshot: Snapshot =
             serde_json::from_str(include_str!("../../../../../../fixtures/clickhouse-demo.json")).unwrap();
         let ch_roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::CLICKHOUSE]).unwrap();

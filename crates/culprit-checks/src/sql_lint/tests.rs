@@ -767,6 +767,43 @@ fn confirmed_spans_compare_span_kind_with_double_quote_tolerance_only_when_decla
 }
 
 #[test]
+fn an_opaque_name_anywhere_withholds_all_script_edits() {
+    static UNICODE_GRAMMAR: GrammarProfile = GrammarProfile {
+        unicode_quotes: Some(culprit_model::dialect::UnicodeQuotes {
+            string: ('‘', '’'), identifier: ('“', '”')
+        }),
+        ..make_grammar(
+            &[SqlMode { backslash: Backslash::Literal, double_quote: DoubleQuote::Identifier }],
+            false,
+            false,
+            DollarQuote::Disabled,
+            HashLineComment::Disabled,
+        )
+    };
+    let profile = Profile { grammar: &UNICODE_GRAMMAR, ..PROFILE };
+    let check_id = CheckId::parse("sql-lint").unwrap();
+    let server = sample_server();
+    let tables = [large_orders_table()];
+    let catalog = SqlLintCatalog { server: &server, tables: &tables, indexes: &[], columns: &[] };
+    let editable =
+        "ALTER TABLE public.orders ADD CONSTRAINT fk_cust FOREIGN KEY (customer_id) REFERENCES public.customers(id);";
+    let opaque = "SELECT “customer_id” FROM public.orders;";
+    assert!(matches!(super::try_tokenize(opaque, &UNICODE_GRAMMAR), Err(super::TokenizeError::OpaqueIdentifier)));
+    let apply = |script: &str| {
+        try_apply_sql_fixes_with(&check_id, &catalog, script, &profile, &FIXTURE_CONTRIBUTION, &NoWorkload).unwrap()
+    };
+    assert_eq!(apply(editable).1, 1);
+    for script in [format!("{editable}\n{opaque}"), format!("{opaque}\n{editable}")] {
+        let outcome =
+            try_lint_sql_with(&check_id, &catalog, &script, &profile, &FIXTURE_CONTRIBUTION, &NoWorkload).unwrap();
+        assert_eq!(outcome.limitations, [SqlLintLimitation::OpaqueIdentifier]);
+        assert!(outcome.findings.iter().any(|f| f.id.as_str() == "sql-lint:unindexed-fk:public.orders.customer_id"));
+        assert!(outcome.findings.iter().all(|f| f.fix.as_ref().and_then(|fix| fix.sql.as_ref()).is_none()));
+        assert_eq!(apply(&script), (script, 0));
+    }
+}
+
+#[test]
 fn script_limitation_keeps_findings_but_withholds_all_edits() {
     let check_id = CheckId::parse("sql-lint").unwrap();
     let server = sample_server();
