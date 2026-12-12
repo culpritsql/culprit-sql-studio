@@ -331,7 +331,7 @@ async fn github_documents_acknowledgement_for_each_issue_operation() {
 
     let listed_issue = reply(
         200,
-        br#"[{"number":7,"body":"<!-- culprit-alert:culprit:incident:96ff45369bf338db693bc88fa333e875 -->"}]"#,
+        br#"[{"number":7,"body":"<!-- culprit-alert:culprit:incident:195f08b325e8e6514ff8b536f4ae6b55 -->"}]"#,
     );
     let (outcome, state) = github_issue_dispatch("triggered", [listed_issue.clone()]).await;
     assert_delivered(outcome, state, 200);

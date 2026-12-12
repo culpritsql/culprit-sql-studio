@@ -282,7 +282,7 @@ mod tests {
         assert_eq!(sent["blocks"][2]["fields"][0]["text"], "*Resource:*\n`[redacted]`");
         let key = &sent["blocks"][2]["fields"][3];
         assert_eq!(key["type"], "mrkdwn");
-        assert_eq!(key["text"], "*Correlation:*\n`culprit:incident:5a3968845f791bbf9c57f0fdbbec4fa4`");
+        assert_eq!(key["text"], "*Correlation:*\n`culprit:incident:f966422965c1d0737410fd318566f105`");
         let hostile = super::labelled_text("Correlation", "shop`<!channel>", "`", super::FIELD_LIMIT);
         assert_eq!(hostile["type"], "plain_text");
         assert_eq!(hostile["text"], "Correlation:\nshop`&lt;!channel&gt;");

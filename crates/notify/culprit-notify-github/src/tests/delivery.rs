@@ -34,7 +34,7 @@ async fn assert_finds_and_closes_issue(body_size: usize) {
         let issues: Vec<_> = (1..=31)
             .map(|number| {
                 let body = if number == 31 {
-                    "<!-- culprit-alert:culprit:high-finding:0e90bc99b560bb6c8b28afde286a0658 -->\r\nexisting"
+                    "<!-- culprit-alert:culprit:high-finding:f7f9a17950b4a7749f73b7ee6e861dba -->\r\nexisting"
                         .to_string()
                 } else {
                     format!("<!-- culprit-alert:other-{number} -->\n{}", "x".repeat(body_size))
@@ -225,7 +225,7 @@ async fn a_full_list_without_a_match_never_creates_or_acknowledges_absence() {
 async fn the_last_issue_in_a_full_response_is_still_discoverable() {
     let mut issues: Vec<_> = (1..100).map(|number| json!({"number":number,"body":null})).collect();
     issues.push(
-        json!({"number":100,"body":"<!-- culprit-alert:culprit:high-finding:0e90bc99b560bb6c8b28afde286a0658 -->"}),
+        json!({"number":100,"body":"<!-- culprit-alert:culprit:high-finding:f7f9a17950b4a7749f73b7ee6e861dba -->"}),
     );
     let transport = RecordedTransport::with_replies([reply(200, json!(issues))]);
     let receipt = deliver(AlertTransition::Triggered, &transport).await.unwrap();
@@ -248,7 +248,7 @@ async fn a_resolution_skips_a_pull_request_even_if_it_quotes_the_marker_on_its_f
     let transport = RecordedTransport::with_replies([reply(
         200,
         json!([{
-            "number":42, "body":"<!-- culprit-alert:culprit:high-finding:0e90bc99b560bb6c8b28afde286a0658 -->", "pull_request":{}
+            "number":42, "body":"<!-- culprit-alert:culprit:high-finding:f7f9a17950b4a7749f73b7ee6e861dba -->", "pull_request":{}
         }]),
     )]);
     let result = deliver(AlertTransition::Resolved, &transport).await.unwrap();
@@ -494,7 +494,7 @@ async fn a_rejected_issue_create_after_label_preflight_explains_the_failure_and_
         assert_eq!(state.pending_deliveries.len(), 1);
         assert_eq!(
             state.pending_deliveries[0].event.dedup_key,
-            "culprit:high-finding:0e90bc99b560bb6c8b28afde286a0658"
+            "culprit:high-finding:f7f9a17950b4a7749f73b7ee6e861dba"
         );
         let error = &outcome.failures[0].1;
         assert_eq!(

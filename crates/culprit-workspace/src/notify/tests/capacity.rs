@@ -126,20 +126,30 @@ async fn degradation_recovery_and_second_degradation_arrive_in_order() {
     cfg.routes[0].categories.insert(culprit_notify::AlertCategory::EvidenceAvailability);
     cfg.routes[0].min_severity = culprit_notify::AlertSeverity::Warning;
     let mut batch = regression_batch(0);
-    for (state, alias) in [("stale", "first"), ("observed", "clear"), ("stale", "second")] {
+    let first = "2026-11-25T11:58:00Z";
+    let clear = "2026-11-25T11:59:00Z";
+    for (state, alias, observed_at) in
+        [("stale", "first", first), ("observed", "clear", clear), ("stale", "second", STAMP)]
+    {
         let mut input = availability_batch("shop", state);
         input.availability[0].connection_alias = alias.into();
+        input.availability[0].observed_at = observed_at.into();
         batch.availability.extend(input.availability);
     }
     let transport = RecordedTransport::default();
     let result = run(&cfg, &batch, false, &transport).await.unwrap();
     assert_eq!(result.events_emitted, 3);
     let sent = sent_events(&transport);
+    let key = culprit_notify::deterministic_dedup_key(culprit_notify::AlertCategory::EvidenceAvailability, &["shop"]);
+    for event in &sent {
+        assert_eq!(event["resource_alias"], culprit_model::REDACTED_PLACEHOLDER);
+        assert_eq!(event["dedup_key"], key);
+    }
     let sequence: Vec<_> =
-        sent.iter().map(|e| (e["transition"].as_str().unwrap(), e["resource_alias"].as_str().unwrap())).collect();
+        sent.iter().map(|e| (e["transition"].as_str().unwrap(), e["observed_at"].as_str().unwrap())).collect();
     assert_eq!(
         sequence,
-        [("availability-degraded", "first"), ("availability-recovered", "clear"), ("availability-degraded", "second")]
+        [("availability-degraded", first), ("availability-recovered", clear), ("availability-degraded", STAMP)]
     );
     assert!(saved(dir.path()).availability["shop"].delivered);
 }
