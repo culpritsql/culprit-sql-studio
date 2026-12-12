@@ -4321,6 +4321,7 @@
   "engine.credentials.command_failure": "{message} ({status})",
   "engine.credentials.command_terminated": "process terminated",
   "engine.credentials.invalid_profile": "The credential profile is missing, invalid or incompatible with this operation.",
+  "engine.credentials.invalid_sign_out_count": "The number of sign-ins that authentication providers reported removing is too large to count.",
   "engine.credentials.rds_ca_unavailable": "The bundled Amazon RDS certificate authorities are unavailable in this build. Supply an explicit certificate authority file.",
   "engine.deadlocks.none_found": "No deadlock found in that text",
   "engine.deadlocks.none_found_hint": "Paste a SQL Server deadlock graph (.xdl XML), the LATEST DETECTED DEADLOCK section of SHOW ENGINE INNODB STATUS, or the PostgreSQL log lines from \"deadlock detected\" to STATEMENT.",

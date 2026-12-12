@@ -50,6 +50,7 @@
   "engine.connstr.unclosed_ipv6": "Unclosed IPv6 address",
   "engine.credentials.auth_unavailable": "No authentication provider is registered for this sign-in method.",
   "engine.credentials.invalid_profile": "The credential profile is missing, invalid or incompatible with this operation.",
+  "engine.credentials.invalid_sign_out_count": "The number of sign-ins that authentication providers reported removing is too large to count.",
   "engine.credentials.rds_ca_unavailable": "The bundled Amazon RDS certificate authorities are unavailable in this build. Supply an explicit certificate authority file.",
   "engine.discovery.preview_changed": "This cloud selection no longer matches the preview. Search again and review the connection before saving it.",
   "engine.events.cloud_unavailable": "Cloud metrics unavailable: {error}.",

@@ -729,32 +729,33 @@ async fn mutating_auth_kind_after_registration_cannot_receive_another_providers_
     assert!(evil_scope.get("refresh").unwrap().is_none());
 }
 
+struct SignOutProvider {
+    kind: AuthKind,
+    calls: Arc<AtomicUsize>,
+    failure: Option<&'static str>,
+    count: usize,
+}
+
+#[async_trait::async_trait]
+impl DatabaseAuthentication for SignOutProvider {
+    fn auth_kind(&self) -> AuthKind {
+        self.kind.clone()
+    }
+    async fn credential(&self, _: AuthenticationInput<'_>, _: &dyn SecretStore) -> Result<DatabaseCredential> {
+        unreachable!()
+    }
+    fn sign_out(&self, _: &[AuthenticationOptions<'_>], secrets: &dyn SecretStore) -> Result<usize> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        if let Some(message) = self.failure {
+            return Err(Error::internal(message));
+        }
+        secrets.delete("refresh")?;
+        Ok(self.count)
+    }
+}
+
 #[test]
 fn sign_out_attempts_every_provider_and_returns_first_error() {
-    struct StepProvider {
-        kind: AuthKind,
-        calls: Arc<AtomicUsize>,
-        failure: Option<&'static str>,
-    }
-
-    #[async_trait::async_trait]
-    impl DatabaseAuthentication for StepProvider {
-        fn auth_kind(&self) -> AuthKind {
-            self.kind.clone()
-        }
-        async fn credential(&self, _: AuthenticationInput<'_>, _: &dyn SecretStore) -> Result<DatabaseCredential> {
-            unreachable!()
-        }
-        fn sign_out(&self, _: &[AuthenticationOptions<'_>], secrets: &dyn SecretStore) -> Result<usize> {
-            self.calls.fetch_add(1, Ordering::SeqCst);
-            if let Some(message) = self.failure {
-                return Err(Error::internal(message));
-            }
-            secrets.delete("refresh")?;
-            Ok(1)
-        }
-    }
-
     let dir = tempfile::tempdir().unwrap();
     let secrets = Arc::new(culprit_auth::Memory::default());
     let b_scope = ScopedSecretStore::new(CredentialProfileKind::parse("step-b").unwrap(), secrets.as_ref());
@@ -767,19 +768,22 @@ fn sign_out_attempts_every_provider_and_returns_first_error() {
     let ws = Workspace::open_empty_in(dir.path(), Arc::new(culprit_portable_roster::builtin_roster()))
         .with_secrets(secrets.clone())
         .unwrap()
-        .with_authentication_provider(Arc::new(StepProvider {
+        .with_authentication_provider(Arc::new(SignOutProvider {
+            count: 1,
             kind: AuthKind::parse("step-a").unwrap(),
             calls: a_calls.clone(),
             failure: Some("first-sign-out-failure"),
         }))
         .unwrap()
-        .with_authentication_provider(Arc::new(StepProvider {
+        .with_authentication_provider(Arc::new(SignOutProvider {
+            count: 1,
             kind: AuthKind::parse("step-b").unwrap(),
             calls: b_calls.clone(),
             failure: None,
         }))
         .unwrap()
-        .with_authentication_provider(Arc::new(StepProvider {
+        .with_authentication_provider(Arc::new(SignOutProvider {
+            count: 1,
             kind: AuthKind::parse("step-c").unwrap(),
             calls: c_calls.clone(),
             failure: Some("second-sign-out-failure"),
@@ -800,4 +804,28 @@ fn sign_out_attempts_every_provider_and_returns_first_error() {
     assert_eq!(b_calls.load(Ordering::SeqCst), 2);
     assert_eq!(c_calls.load(Ordering::SeqCst), 2);
     assert!(b_scope.get("refresh").unwrap().is_none());
+}
+
+#[test]
+fn an_invalid_sign_out_total_still_clears_the_remaining_providers() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let secrets = culprit_auth::Memory::default();
+    let mut registry = AuthenticationRegistry::default();
+    for (name, count) in [("count-a", usize::MAX), ("count-b", 1), ("count-c", 1)] {
+        registry
+            .register(Arc::new(SignOutProvider {
+                kind: AuthKind::parse(name).unwrap(),
+                calls: calls.clone(),
+                failure: None,
+                count,
+            }))
+            .unwrap();
+    }
+    let last = ScopedSecretStore::new(CredentialProfileKind::parse("count-c").unwrap(), &secrets);
+    last.set("refresh", &Secret::from("last-secret")).unwrap();
+
+    let error = registry.sign_out(&[], &secrets).unwrap_err();
+    assert_eq!(error.code, ErrorCode::Internal);
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    assert!(last.get("refresh").unwrap().is_none());
 }
