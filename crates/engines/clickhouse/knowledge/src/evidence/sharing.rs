@@ -47,7 +47,11 @@ impl ClickHouseObservation {
                 for table in &mut row.tables {
                     project_relation(table, &row.database, lookup);
                 }
-                if ClickHouseIncident::from_exception_name(&row.exception_name).is_none() {
+                // An unknown exception maps to the catch-all incident. Cancellation is a
+                // recognized, non-incident outcome and must remain so after replay.
+                if ClickHouseIncident::from_exception_name(&row.exception_name)
+                    == Some(ClickHouseIncident::RejectedQuery)
+                {
                     row.exception_name = culprit_model::REDACTED_PLACEHOLDER.into();
                 }
                 mask(&mut row.query_id, SensitiveKind::QueryId, lookup);

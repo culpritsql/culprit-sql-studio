@@ -56,9 +56,14 @@ fn typed_native_error_families_and_user_cancellation_have_distinct_outcomes() {
         ("UNKNOWN_TABLE", Some(RejectedQuery)),
         ("QUERY_WAS_CANCELLED", None),
     ] {
-        let point =
+        let mut point =
             ClickHouseObservation::Failure(ClickHouseFailure { exception_name: error.into(), ..original.clone() });
         assert_eq!(point.incident(), expected, "{error}");
+        point.redact_for_sharing(&culprit_model::StampLookup::unstamped());
+        assert_eq!(point.incident(), expected, "{error}");
+        let ClickHouseObservation::Failure(row) = point else { unreachable!() };
+        let visible = if expected == Some(RejectedQuery) { culprit_model::REDACTED_PLACEHOLDER } else { error };
+        assert_eq!(row.exception_name, visible);
     }
 }
 
