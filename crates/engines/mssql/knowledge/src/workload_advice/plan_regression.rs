@@ -276,7 +276,11 @@ fn words(regression: &Regression<'_>) -> Words {
     }
     f.fix = Some(Fix {
         summary: fix.join(" "),
-        sql: regression.manage.as_ref().and_then(|scope| scope.force_command(PlanCommand::Force, q, best.id)),
+        sql: regression
+            .manage
+            .as_ref()
+            .and_then(|scope| scope.force_command(PlanCommand::Force, q, best.id))
+            .map(culprit_model::SuggestedSql::advice),
         cost: None,
     });
     f.verify = vec![t!("check.plan_regression.verify.force")];

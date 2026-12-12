@@ -650,7 +650,7 @@ fn no_metadata_only_type_widening(_: &str, _: TypeParameters, _: &str, _: TypePa
     false
 }
 
-fn no_force_plan_sql(_: &str, _: &str) -> Option<String> {
+fn no_force_plan_sql(_: &str, _: &str) -> Option<culprit_model::AdviceSql> {
     None
 }
 

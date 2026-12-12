@@ -512,6 +512,7 @@ fn check_foreign_key_addition(
                         &fk.keys,
                         spec,
                     )
+                    .map(culprit_model::SuggestedSql::user_statement)
                 }),
                 cost: None,
             });

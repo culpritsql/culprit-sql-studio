@@ -16,7 +16,7 @@ pub fn create_index_words(name: &str, table: &str, size: &str, sql: &str, edit: 
         summary: t!("view.sql_lint.create_index.mysql.summary", sql = sql, table = table, size = size),
         fix: Some(Fix {
             summary: t!("view.sql_lint.create_index.mysql.fix"),
-            sql: edit,
+            sql: edit.map(culprit_model::SuggestedSql::user_statement),
             cost: Some(t!("view.sql_lint.create_index.mysql.cost")),
         }),
         impact_label: size.to_owned(),
@@ -29,7 +29,11 @@ pub fn drop_index_words(index: &str, name: &str, table: &str, size: &str, sql: &
     Words {
         title: t!("view.sql_lint.drop_index.mysql.title", index = index, table = name, size = size),
         summary: t!("view.sql_lint.drop_index.mysql.summary", sql = sql, index = index, table = table, size = size),
-        fix: Some(Fix { summary: t!("view.sql_lint.drop_index.mysql.fix"), sql: edit, cost: None }),
+        fix: Some(Fix {
+            summary: t!("view.sql_lint.drop_index.mysql.fix"),
+            sql: edit.map(culprit_model::SuggestedSql::user_statement),
+            cost: None,
+        }),
         verify: vec![t!("view.sql_lint.drop_index.mysql.verify")],
         ..Words::default()
     }
@@ -39,7 +43,11 @@ pub fn alter_table_words(name: &str, table: &str, size: &str, sql: &str, edit: O
     Words {
         title: t!("view.sql_lint.mysql_online_ddl.title", table = name, size = size),
         summary: t!("view.sql_lint.mysql_online_ddl.summary", sql = sql, table = table, size = size),
-        fix: Some(Fix { summary: t!("view.sql_lint.mysql_online_ddl.fix"), sql: edit, cost: None }),
+        fix: Some(Fix {
+            summary: t!("view.sql_lint.mysql_online_ddl.fix"),
+            sql: edit.map(culprit_model::SuggestedSql::user_statement),
+            cost: None,
+        }),
         verify: vec![t!("view.sql_lint.mysql_online_ddl.verify")],
         ..Words::default()
     }

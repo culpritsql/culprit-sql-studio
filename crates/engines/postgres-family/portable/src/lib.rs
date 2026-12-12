@@ -388,7 +388,7 @@ pub fn supports_online_rebuild(_: ServerPolicyInput<'_>) -> bool {
     false
 }
 
-pub fn force_plan_sql(_: &str, _: &str) -> Option<String> {
+pub fn force_plan_sql(_: &str, _: &str) -> Option<culprit_model::AdviceSql> {
     None
 }
 

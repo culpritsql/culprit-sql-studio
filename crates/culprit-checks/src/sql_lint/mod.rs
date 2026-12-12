@@ -514,6 +514,14 @@ pub fn apply_sql_fixes_with(
         .unwrap_or_else(|_| (sql.to_string(), 0))
 }
 
+/// Only an edit derived from this user statement may be spliced into the document.
+fn user_edit(fix: &culprit_model::Fix) -> Option<&str> {
+    match fix.sql.as_ref()? {
+        culprit_model::SuggestedSql::Statement { source: culprit_model::StatementSqlSource::User, text } => Some(text),
+        _ => None,
+    }
+}
+
 pub fn try_apply_sql_fixes_with(
     check_id: &CheckId,
     catalog: &SqlLintCatalog<'_>,
@@ -576,7 +584,7 @@ pub fn try_apply_sql_fixes_with(
         for f in &stmt_findings {
             if f.facts.cause == Some(FindingCause::ForeignKeyIndex)
                 && !(in_transaction && contribution.forbids_online_index_in_transaction)
-                && let Some(fix_sql) = f.fix.as_ref().and_then(|fix| fix.sql.as_deref())
+                && let Some(fix_sql) = f.fix.as_ref().and_then(user_edit)
             {
                 let trimmed = fix_sql.trim();
                 if !emitted_fk_fixes.iter().any(|prev| prev == trimmed) {
@@ -599,7 +607,7 @@ pub fn try_apply_sql_fixes_with(
         let replacements: Vec<&str> = stmt_findings
             .iter()
             .filter(|f| f.facts.cause != Some(FindingCause::ForeignKeyIndex))
-            .filter_map(|f| f.fix.as_ref().and_then(|fix| fix.sql.as_deref()))
+            .filter_map(|f| f.fix.as_ref().and_then(user_edit))
             .collect();
 
         if let [rep_sql] = replacements.as_slice() {
