@@ -179,6 +179,7 @@ fn analyze(
 
 enum DecodedObservations {
     Mssql(Vec<culprit_core::telemetry::MssqlExtendedEventObservation>),
+    #[cfg(feature = "postgres")]
     Postgres(Vec<culprit_core::telemetry::PostgresLogFailureObservation>),
 }
 
@@ -186,6 +187,7 @@ impl DecodedObservations {
     fn is_empty(&self) -> bool {
         match self {
             Self::Mssql(rows) => rows.is_empty(),
+            #[cfg(feature = "postgres")]
             Self::Postgres(rows) => rows.is_empty(),
         }
     }
@@ -198,6 +200,7 @@ impl DecodedObservations {
     ) -> culprit_core::facts::EngineFact {
         match self {
             Self::Mssql(rows) => mssql::into_fact(rows, source, observed_from, observed_until),
+            #[cfg(feature = "postgres")]
             Self::Postgres(rows) => postgres::into_fact(rows, source, observed_from, observed_until),
         }
     }

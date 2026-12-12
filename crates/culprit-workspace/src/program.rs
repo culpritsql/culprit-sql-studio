@@ -33,6 +33,7 @@ impl Cli {
     }
 }
 
+#[cfg(any(feature = "auth-azure", feature = "auth-aws"))]
 pub(crate) fn command(cli: Cli) -> Result<Command> {
     build_for_host(cli, false)
 }
