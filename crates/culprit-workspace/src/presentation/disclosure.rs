@@ -1452,6 +1452,42 @@ mod tests {
     }
 
     #[test]
+    fn advisor_projects_the_entire_query_before_clipping_qualified_names() {
+        let roster = culprit_portable_roster::builtin_roster();
+        let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
+        let (engine, plans) = crate::reporting::scope(owner, &roster);
+        let mut report: Report =
+            serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
+        let statement = format!(
+            "SELECT 'private-value' AS note, {}x FROM [private_server_instance].[private_customer_database].[shop].[orders] WHERE id = 9731",
+            "x, ".repeat(55)
+        );
+        // A character cut inside the second qualifier leaves the first looking like a schema.
+        assert!(statement[..240].contains("[private_server_instance].[private_"));
+        assert!(!statement[..240].contains("[private_customer_database]"));
+        let query = report.snapshot.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == "9").unwrap();
+        query.text = statement.clone();
+        let advice = culprit_core::analysis::index_advice_in(&report, engine, plans).unwrap();
+        let query_text = |advice: &culprit_core::IndexAdvice| {
+            advice.candidates.iter().flat_map(|c| &c.queries).find(|q| q.id == "9").unwrap().text.clone()
+        };
+        assert_eq!(query_text(&advice), statement);
+        let project = |policy| {
+            let mut projected = advice.clone();
+            index_advice(&mut projected, policy, &IdentityMasker::unstamped(), None, &roster).unwrap();
+            query_text(&projected)
+        };
+        let redacted = project(SqlDisclosure::redacted(owner));
+        assert!(redacted.contains("[shop].[orders]"), "{redacted}");
+        assert!(!redacted.contains("private") && !redacted.contains("9731"), "{redacted}");
+        let granted = project(mssql_original_grant(&roster));
+        assert!(granted.contains("'private-value'") && granted.contains("[private_server_instance]"), "{granted}");
+        assert_eq!(granted.matches("[private_").count(), 1, "{granted}");
+        assert!(granted.ends_with('…'), "{granted}");
+        assert!(redacted.chars().count() <= 240 && granted.chars().count() <= 240);
+    }
+
+    #[test]
     fn index_advice_binds_the_advice_owner_before_keeping_original_sql() {
         let roster = culprit_portable_roster::builtin_roster();
         let postgres = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
