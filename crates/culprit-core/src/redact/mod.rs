@@ -23,7 +23,6 @@ mod labels;
 pub(crate) mod mssql;
 mod page_server_reads;
 mod plan;
-pub(crate) mod postgres;
 mod pressure;
 mod replication;
 mod resource_counters;

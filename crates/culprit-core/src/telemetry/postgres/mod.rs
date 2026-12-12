@@ -23,7 +23,6 @@ pub use postgres_error_interval::{
     PostgresErrorFrame, PostgresErrorInterval, PostgresErrorReading, PostgresReplicationError,
     PostgresSubscriptionConflict, postgres_error_history_source, postgres_error_predecessor,
 };
-pub(crate) use transaction_metadata::redact_transaction_metadata;
 pub use transaction_metadata::{
     MAX_TRANSACTION_METADATA_BACKENDS, MAX_TRANSACTION_METADATA_RETAINERS, POSTGRES_TRANSACTION_METADATA_SOURCE,
     PostgresSlruChange, PostgresSlruChangeGap, PostgresSlruCounterChange, PostgresSlruCounters, PostgresSlruKind,

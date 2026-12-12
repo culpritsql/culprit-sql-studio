@@ -234,7 +234,10 @@ impl EngineFact {
     pub(crate) fn redact_sample(&mut self, profile: &crate::Profile) {
         match self {
             Self::Mssql(fact) => fact.redact_sample(profile),
-            Self::Postgres(fact) => fact.redact_sample(profile.grammar()),
+            Self::Postgres(fact) => fact.redact_sample(
+                |actor| actor.redact_for_grammar(profile.grammar()),
+                |request| request.original.redact_for_grammar(profile.grammar()),
+            ),
             Self::Mysql(fact) => fact.redact_sample(),
             Self::Yugabyte(_) => {}
             Self::Clickhouse(fact) => fact.redact_sample(),

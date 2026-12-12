@@ -257,6 +257,7 @@ pub use performance_counters::{
     resource_governor_fits_source, resource_governor_requested_rows, validate_database_performance_identity,
 };
 mod postgres;
+pub(crate) use postgres::oldest_retention_holders;
 #[cfg(test)]
 pub(in crate::telemetry) use postgres::transaction_metadata;
 pub use postgres::{
@@ -272,7 +273,6 @@ pub use postgres::{
     RetentionSourceCoverage, RetentionTransactionContext, TransactionMetadataReport, TransactionMetadataWait,
     postgres_error_history_source, postgres_error_predecessor, transaction_metadata_fits_source,
 };
-pub(crate) use postgres::{oldest_retention_holders, redact_transaction_metadata};
 #[cfg(test)]
 mod query_history_completion {
     mod tests;
@@ -296,9 +296,7 @@ pub use readable_secondary_recovery::{
     RecoveryConflictDeltaGap, RecoveryReaderEvidence, RecoveryReaderRole, postgres_recovery_fits_source,
     postgres_recovery_key, postgres_recovery_source_read,
 };
-pub(crate) use readable_secondary_recovery::{
-    postgres_recovery_matches_answer, postgres_recovery_readers, redact_postgres_recovery,
-};
+pub(crate) use readable_secondary_recovery::{postgres_recovery_matches_answer, postgres_recovery_readers};
 mod recipe_safety;
 pub use recipe_safety::{BuiltinRecipeSafety, RecipeExecutionAdmission, declared_read_fingerprint};
 mod recipes;

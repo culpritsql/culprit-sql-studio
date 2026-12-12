@@ -87,10 +87,3 @@ pub fn postgres_recovery_source_read(
         crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::ReadableSecondaryRecovery(Box::new(point))),
     )
 }
-
-pub(crate) fn redact_postgres_recovery(
-    point: &mut PostgresReadableSecondaryRecoveryPoint,
-    grammar: &crate::dialect::GrammarProfile,
-) {
-    point.focus.original.redact_for_grammar(grammar);
-}

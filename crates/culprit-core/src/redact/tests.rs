@@ -16,6 +16,7 @@ mod namespaces;
 mod native_context;
 mod parameter_context;
 mod policy;
+mod postgres_retention;
 mod replication;
 mod resources;
 mod showplan;

@@ -31,16 +31,20 @@ impl CollectionDescription {
 }
 
 fn timescale_row_point(row: &crate::Observation) -> Option<TimescaleJobPoint<'_>> {
-    use crate::facts::{EngineFact, PostgresFact};
     if !row.is_valid() {
         return None;
     }
-    let crate::ObservationBody::Engine(EngineFact::Postgres(fact)) = &row.body else { return None };
-    match fact {
-        PostgresFact::TimescaleJobState(point) => Some(TimescaleJobPoint::State(point)),
-        PostgresFact::TimescaleJobRun(point) => Some(TimescaleJobPoint::Run(point)),
-        PostgresFact::TimescaleContinuousAggregate(point) => Some(TimescaleJobPoint::Aggregate(point)),
-        _ => None,
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(fact)) = &row.body else { return None };
+    fact.as_scheduler_point()
+}
+
+impl culprit_postgres_knowledge::redact::SharedSchedulerRow for crate::Observation {
+    fn redact_scheduler_row(&mut self, lookup: &culprit_model::StampLookup<'_>) -> Result<()> {
+        let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(fact)) = &mut self.body else {
+            return Err(culprit_model::error_detail::CollectionStop::InvalidPage.error());
+        };
+        self.key = fact.redact_scheduler_point(lookup)?;
+        Ok(())
     }
 }
 

@@ -76,15 +76,6 @@ pub fn transaction_metadata_fits_source(point: &PostgresTransactionMetadata, sou
         })
 }
 
-pub(crate) fn redact_transaction_metadata(
-    point: &mut PostgresTransactionMetadata,
-    grammar: &crate::dialect::GrammarProfile,
-) {
-    for row in &mut point.caches {
-        row.actor.redact_for_grammar(grammar);
-    }
-}
-
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
