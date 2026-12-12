@@ -460,7 +460,7 @@ async fn dashboard_capability_action_sql_is_query_only() {
     let args = json!({"connection": "shop", "live": false}).as_object().unwrap().clone();
 
     for (access, expected) in
-        [(AgentAccess::Query, json!("ALTER DATABASE CURRENT SET QUERY_STORE = ON;")), (AgentAccess::Stats, Value::Null)]
+        [(AgentAccess::Query, json!("ALTER DATABASE CURRENT SET QUERY_STORE = ON (OPERATION_MODE = READ_WRITE);")), (AgentAccess::Stats, Value::Null)]
     {
         server.ws.set_agent_access("shop", access).unwrap();
         let reply = server.handle("contract", "dashboard", args.clone()).await;
