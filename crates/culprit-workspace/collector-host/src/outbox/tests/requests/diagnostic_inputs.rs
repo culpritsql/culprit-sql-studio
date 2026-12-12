@@ -218,20 +218,15 @@ async fn interrupted_retirement_keeps_every_long_metadata_byte_and_retry_release
     let mut cold = fixture.cold("cold", OutboxLimits::default().max_bytes);
     cold.cache_diagnostic_evidence(input).unwrap();
     assert_eq!(cold.status(1, None).unwrap().charged_bytes, expected);
-    let generation = retirement::generation(cold.journal.test_conn()).unwrap();
+    let generation = cold.journal.with_conn(retirement::generation).unwrap();
     cold.journal.test_conn().execute_batch("CREATE TRIGGER stop_retirement BEFORE DELETE ON diagnostic_inputs BEGIN SELECT RAISE(ABORT,'test-stop'); END").unwrap();
-    {
-        let tx = cold.journal.test_conn_mut().transaction().unwrap();
-        assert!(retirement::compact(&tx).is_err());
-    }
+    assert!(cold.journal.with_accounted_tx(retirement::compact).is_err());
     assert_eq!(cold.status(1, None).unwrap().charged_bytes, expected);
-    assert_eq!(retirement::generation(cold.journal.test_conn()).unwrap(), generation);
+    assert_eq!(cold.journal.with_conn(retirement::generation).unwrap(), generation);
     cold.journal.test_conn().execute_batch("DROP TRIGGER stop_retirement").unwrap();
     for _ in 0..2 {
-        let tx = cold.journal.test_conn_mut().transaction().unwrap();
-        retirement::compact(&tx).unwrap();
-        tx.commit().unwrap();
+        cold.journal.with_accounted_tx(retirement::compact).unwrap();
         assert_eq!(cold.status(1, None).unwrap().charged_bytes, 0);
-        assert_eq!(retirement::generation(cold.journal.test_conn()).unwrap(), generation + 1);
+        assert_eq!(cold.journal.with_conn(retirement::generation).unwrap(), generation + 1);
     }
 }

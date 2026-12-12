@@ -17,7 +17,7 @@ pub(crate) use steps::*;
 
 /// Live commits and cold recovery must atomically replace both copies of the active episode set.
 pub(crate) fn replace_checkpoint<E: CheckpointEpisode + serde::Serialize>(
-    tx: &Transaction<'_>,
+    tx: &CaptureTx<'_>,
     scope: &str,
     checkpoint: &DiagnosticCheckpoint<E>,
     revision: fn(&E) -> &str,
@@ -26,32 +26,35 @@ pub(crate) fn replace_checkpoint<E: CheckpointEpisode + serde::Serialize>(
     if checkpoint.key()? != scope {
         return Err(locate_error!(integrity()));
     }
-    tx.execute(
+    tx.db().execute(
         "INSERT INTO diagnostic_heads VALUES(?1,?2,?3,?4,?5)
          ON CONFLICT(controller_key) DO UPDATE SET controller_version=excluded.controller_version,
            observation_id=excluded.observation_id,checkpoint_json=excluded.checkpoint_json,capture_json=excluded.capture_json",
         params![scope, checkpoint.controller_version, receipt.capture.observation_id, encode(checkpoint)?, encode(receipt)?],
     )
     .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
-    tx.execute("DELETE FROM diagnostic_episodes WHERE controller_key=?1", [scope])
+    tx.db()
+        .execute("DELETE FROM diagnostic_episodes WHERE controller_key=?1", [scope])
         .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
     for episode in &checkpoint.episodes {
-        tx.execute(
-            "INSERT INTO diagnostic_episodes VALUES(?1,?2,?3,?4)",
-            params![
-                scope,
-                episode.checkpoint_identity().ok_or_else(|| locate_error!(integrity()))?.0,
-                revision(episode),
-                encode(episode)?
-            ],
-        )
-        .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+        tx.db()
+            .execute(
+                "INSERT INTO diagnostic_episodes VALUES(?1,?2,?3,?4)",
+                params![
+                    scope,
+                    episode.checkpoint_identity().ok_or_else(|| locate_error!(integrity()))?.0,
+                    revision(episode),
+                    encode(episode)?
+                ],
+            )
+            .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
     }
     Ok(())
 }
 
-pub(crate) fn episodes(conn: &Connection, scope: &str) -> Result<Vec<(String, String)>> {
+pub(crate) fn episodes(conn: &JournalRead<'_>, scope: &str) -> Result<Vec<(String, String)>> {
     let mut query = conn
+        .db()
         .prepare("SELECT episode_id,episode_json FROM diagnostic_episodes WHERE controller_key=?1 LIMIT ?2")
         .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     let rows = query
@@ -63,8 +66,9 @@ pub(crate) fn episodes(conn: &Connection, scope: &str) -> Result<Vec<(String, St
 }
 /// Request and file bytes belong to the capture. These independent controller payloads can
 /// survive eviction of those files. SQLite measures their UTF-8 bytes without loading each body.
-pub(crate) fn charged_bytes(conn: &Connection) -> Result<u64> {
+pub(crate) fn charged_bytes(conn: &JournalRead<'_>) -> Result<u64> {
     let payloads: i64 = conn
+        .db()
         .query_row(
             "SELECT
            (SELECT coalesce(sum(octet_length(checkpoint_json)+octet_length(capture_json)),0) FROM diagnostic_heads)
@@ -80,8 +84,8 @@ pub(crate) fn charged_bytes(conn: &Connection) -> Result<u64> {
         .ok_or_else(|| locate_error!(problem(OutboxProblem::Capacity)))
 }
 
-pub(crate) fn input_bytes(conn: &Connection) -> Result<u64> {
-    let value: i64 = conn
+pub(crate) fn input_bytes(conn: &JournalRead<'_>) -> Result<u64> {
+    let value: i64 = conn.db()
         .query_row("SELECT (SELECT coalesce(sum(charged_bytes),0) FROM diagnostic_inputs)+(SELECT coalesce(sum(charged_bytes),0) FROM diagnostic_original_groups)", [], |row| row.get(0))
         .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     capture_journal::bytes_from_sql(value)

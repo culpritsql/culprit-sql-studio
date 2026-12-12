@@ -211,7 +211,7 @@ fn incomplete_and_interrupted_focuses_retain_their_request_charge_without_native
         assert_eq!(
             status.charged_bytes,
             status.entries.iter().map(|entry| entry.charged_bytes).sum::<u64>()
-                + crate::diagnostics::store::journal::charged_bytes(files.journal.test_conn()).unwrap()
+                + files.journal.with_conn(crate::diagnostics::store::journal::charged_bytes).unwrap()
         );
     }
 }

@@ -2,7 +2,7 @@
 use super::*;
 use culprit_model::locate_error;
 
-pub(super) fn select(conn: &Connection, anchor: &Anchor) -> Result<PointSelection> {
+pub(super) fn select(conn: &JournalRead<'_>, anchor: &Anchor) -> Result<PointSelection> {
     let Some(database_scope) = scope(&anchor.context)? else {
         return Ok(PointSelection { hints: vec![], issues: vec![SynthesisContextIssue::UnqualifiedPointScope] });
     };

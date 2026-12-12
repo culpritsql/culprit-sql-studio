@@ -1,14 +1,14 @@
 //! Dependency-inversion hooks so higher-layer domain stores participate in capture store transactions without cycles.
 use super::{CaptureStore, artifacts::ValidatedCapture, qualification_types::QualificationLeases, repository::Capture};
+use crate::outbox::repository::{CaptureTx, JournalRead};
 use culprit_core::telemetry::{CollectionRequest, OutboxLimits};
 use culprit_model::Result;
-use rusqlite::{Connection, Transaction};
 
 pub(crate) trait OutboxExtensions: Send {
-    fn check_host_ready(&self, conn: &Connection, request: &CollectionRequest) -> Result<()>;
+    fn check_host_ready(&self, conn: &JournalRead<'_>, request: &CollectionRequest) -> Result<()>;
     fn reserve_allowance(
         &self,
-        tx: &Transaction<'_>,
+        tx: &CaptureTx<'_>,
         request: &CollectionRequest,
         count: u32,
         used: u64,
@@ -18,12 +18,11 @@ pub(crate) trait OutboxExtensions: Send {
     fn verify_reservation_prerequisites(&mut self, store: &mut CaptureStore, request: &CollectionRequest)
     -> Result<()>;
     fn verify_before_commit(&mut self, store: &mut CaptureStore, validated: &ValidatedCapture) -> Result<()>;
-    fn on_capture_committed(&self, tx: &Transaction<'_>, capture: &Capture, validated: &ValidatedCapture)
-    -> Result<()>;
-    fn on_capture_archived(&self, tx: &Transaction<'_>, capture: &Capture) -> Result<()>;
-    fn on_capture_evicting(&self, tx: &Transaction<'_>, observation_id: &str) -> Result<()>;
-    fn on_before_remove(&self, tx: &Transaction<'_>, observation_id: &str) -> Result<()>;
-    fn on_after_remove(&self, tx: &Transaction<'_>) -> Result<()>;
+    fn on_capture_committed(&self, tx: &CaptureTx<'_>, capture: &Capture, validated: &ValidatedCapture) -> Result<()>;
+    fn on_capture_archived(&self, tx: &CaptureTx<'_>, capture: &Capture) -> Result<()>;
+    fn on_capture_evicting(&self, tx: &CaptureTx<'_>, observation_id: &str) -> Result<()>;
+    fn on_before_remove(&self, tx: &CaptureTx<'_>, observation_id: &str) -> Result<()>;
+    fn on_after_remove(&self, tx: &CaptureTx<'_>) -> Result<()>;
     fn qualification_leases_mut(&mut self) -> Option<&mut QualificationLeases>;
     fn synthesis_registered(&self) -> bool;
     fn set_synthesis_registered(&mut self, registered: bool);
@@ -34,12 +33,12 @@ pub(super) struct NoopExtensions;
 
 #[cfg(test)]
 impl OutboxExtensions for NoopExtensions {
-    fn check_host_ready(&self, _conn: &Connection, _request: &CollectionRequest) -> Result<()> {
+    fn check_host_ready(&self, _conn: &JournalRead<'_>, _request: &CollectionRequest) -> Result<()> {
         Ok(())
     }
     fn reserve_allowance(
         &self,
-        _tx: &Transaction<'_>,
+        _tx: &CaptureTx<'_>,
         _request: &CollectionRequest,
         _count: u32,
         _used: u64,
@@ -60,22 +59,22 @@ impl OutboxExtensions for NoopExtensions {
     }
     fn on_capture_committed(
         &self,
-        _tx: &Transaction<'_>,
+        _tx: &CaptureTx<'_>,
         _capture: &Capture,
         _validated: &ValidatedCapture,
     ) -> Result<()> {
         Ok(())
     }
-    fn on_capture_archived(&self, _tx: &Transaction<'_>, _capture: &Capture) -> Result<()> {
+    fn on_capture_archived(&self, _tx: &CaptureTx<'_>, _capture: &Capture) -> Result<()> {
         Ok(())
     }
-    fn on_capture_evicting(&self, _tx: &Transaction<'_>, _observation_id: &str) -> Result<()> {
+    fn on_capture_evicting(&self, _tx: &CaptureTx<'_>, _observation_id: &str) -> Result<()> {
         Ok(())
     }
-    fn on_before_remove(&self, _tx: &Transaction<'_>, _observation_id: &str) -> Result<()> {
+    fn on_before_remove(&self, _tx: &CaptureTx<'_>, _observation_id: &str) -> Result<()> {
         Ok(())
     }
-    fn on_after_remove(&self, _tx: &Transaction<'_>) -> Result<()> {
+    fn on_after_remove(&self, _tx: &CaptureTx<'_>) -> Result<()> {
         Ok(())
     }
     fn qualification_leases_mut(&mut self) -> Option<&mut QualificationLeases> {

@@ -5,9 +5,9 @@ pub(super) use crate::outbox::records::queue::{
 };
 pub(crate) use crate::outbox::records::queue::{before_remove, pending, reserve_allowance};
 use crate::outbox::records::queue::{eligible, enroll};
-use rusqlite::Transaction;
+use crate::outbox::repository::CaptureTx;
 pub(crate) fn committed(
-    tx: &Transaction<'_>,
+    tx: &CaptureTx<'_>,
     capture: &capture_journal::Capture,
     validated: &crate::outbox::artifacts::ValidatedCapture,
 ) -> Result<()> {
@@ -39,7 +39,7 @@ pub(crate) fn committed(
     enforce_metadata_bound(tx)
 }
 
-pub(super) fn retain_verified(tx: &Transaction<'_>, capture: &SynthesisCapture) -> Result<()> {
+pub(super) fn retain_verified(tx: &CaptureTx<'_>, capture: &SynthesisCapture) -> Result<()> {
     catalog::retain(tx, capture.original(), capture.source(), capture.collected_from(), capture.collected_until())?;
     points::retain(tx, capture.original(), capture.source(), capture.collected_from(), capture.collected_until())?;
     enforce_metadata_bound(tx)

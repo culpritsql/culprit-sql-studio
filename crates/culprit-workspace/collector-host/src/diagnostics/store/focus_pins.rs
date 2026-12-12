@@ -15,7 +15,7 @@ fn owner(key: &str) -> Result<String> {
 /// Keep the one completed control input until Fleet durably acknowledges this exact intent. The existing
 /// investigation owner releases both prerequisites and the result, including after a lost completion ack.
 pub(super) fn pin_source_read_result(
-    tx: &Transaction<'_>,
+    tx: &CaptureTx<'_>,
     intent: &DiagnosticInvestigationIntent,
     result: &CaptureIdentity,
 ) -> Result<()> {
@@ -46,7 +46,7 @@ impl CaptureStore {
             .checked_add(1)
             .and_then(|limit| u32::try_from(limit).ok())
             .ok_or_else(|| locate_error!(integrity()))?;
-        self.journal.with_tx(|transaction| {
+        self.journal.with_accounted_tx(|transaction| {
             let parents = pins::targets(transaction, &owner, None, query_limit)?.into_iter().collect::<BTreeSet<_>>();
             if !parents.is_empty() {
                 if parents == expected {
@@ -85,6 +85,6 @@ impl CaptureStore {
 
     pub(super) fn release_investigation_parent(&mut self, key: &str) -> Result<()> {
         let owner = owner(key)?;
-        self.journal.with_tx(|tx| capture_journal::unpin_owner(tx, &owner))
+        self.journal.with_accounted_tx(|tx| capture_journal::unpin_owner(tx, &owner))
     }
 }

@@ -206,7 +206,7 @@ fn ready_input_and_derived_revision_acknowledgement_are_durable_and_idempotent()
     let path = root.path().join("outbox");
     let mut files = Files::create(crate::capture::test_capture_admission(), &path, OutboxLimits::default()).unwrap();
     let native = baseline(&mut files, vec![activity("42")], true, 0);
-    assert!(super::journal::is_pinned(files.journal.test_conn(), &native.observation_id).unwrap());
+    assert!(files.journal.with_conn(|conn| super::journal::is_pinned(conn, &native.observation_id)).unwrap());
     let input = files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
     let update = start(&input);
     let expected = update.checkpoint.clone();
@@ -315,7 +315,7 @@ fn rejected_diagnostic_enrollment_keeps_the_input_pinned_without_allocating_a_re
     assert_eq!(after.captures, before.captures);
     assert_eq!(after.charged_bytes, before.charged_bytes);
     assert_eq!((after.unfinished, after.source_debts), (0, 0));
-    assert!(super::journal::is_pinned(files.journal.test_conn(), &native.observation_id).unwrap());
+    assert!(files.journal.with_conn(|conn| super::journal::is_pinned(conn, &native.observation_id)).unwrap());
     let pending = files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
     assert_eq!(pending.parent, input.parent);
 
@@ -361,7 +361,7 @@ fn quota_backpressure_keeps_the_native_input_pending_and_pinned() {
     assert!(files.commit_diagnostics(input.clone(), start(&input)).is_err());
     assert!(files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().is_some());
     assert_eq!(files.journal.debts().unwrap(), 0);
-    assert!(super::journal::is_pinned(files.journal.test_conn(), &native.observation_id).unwrap());
+    assert!(files.journal.with_conn(|conn| super::journal::is_pinned(conn, &native.observation_id)).unwrap());
 }
 #[tokio::test]
 async fn publication_before_analysis_survives_volume_loss_and_preserves_the_full_pending_working_set() {

@@ -13,7 +13,8 @@ use culprit_model::{
     error_detail::{DeliveryProblem, OutboxProblem},
     locate_error,
 };
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use repository::{CaptureTx, JournalRead};
+use rusqlite::{OptionalExtension, params};
 
 fn integrity() -> culprit_model::Error {
     problem(OutboxProblem::Integrity)
@@ -27,7 +28,7 @@ fn capacity() -> culprit_model::Error {
 /// accounts for all durable participants regardless of the native adapter installed.
 pub(super) const SCHEMAS: &[&str] = &[diagnostics::SCHEMA, qualifications::SCHEMA, outputs::SCHEMA, queue::SCHEMA];
 
-pub(super) fn charged_bytes(conn: &Connection) -> Result<u64> {
+pub(super) fn charged_bytes(conn: &JournalRead<'_>) -> Result<u64> {
     [
         diagnostics::charged_bytes(conn)?,
         qualifications::charged_bytes(conn)?,

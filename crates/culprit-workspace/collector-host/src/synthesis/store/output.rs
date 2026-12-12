@@ -1,5 +1,6 @@
 //! A diagnosis uses the same local capture, canonical files and Ready transaction as every other delivered range.
 use crate::outbox::records::outputs;
+use crate::outbox::repository::CaptureTx;
 use crate::outbox::{Files, artifacts::ValidatedCapture, problem, repository as capture_journal};
 use crate::synthesis::SynthesisInput;
 use culprit_core::telemetry::*;
@@ -7,7 +8,6 @@ use culprit_model::ComponentVersion;
 use culprit_model::Result;
 use culprit_model::locate_error;
 use culprit_model::plan::{JsonSizeError, json_size};
-use rusqlite::Transaction;
 
 const OUTPUT_PAGE_BYTES: u32 = 512 * 1024;
 const OUTPUT_BYTES: u32 = MAX_DERIVED_OUTPUT_BYTES as u32;
@@ -173,7 +173,7 @@ fn output_size_error(error: JsonSizeError) -> culprit_model::Error {
     }
 }
 
-pub(crate) fn complete_output(tx: &Transaction<'_>, validated: &ValidatedCapture) -> Result<()> {
+pub(crate) fn complete_output(tx: &CaptureTx<'_>, validated: &ValidatedCapture) -> Result<()> {
     let source = validated.manifest.description.as_ref().ok_or_else(|| locate_error!(integrity()))?;
     let SourceObservation::DerivedDiagnosis(description) = &source.observation else { return Ok(()) };
     let receipt = DiagnosticCaptureRef {

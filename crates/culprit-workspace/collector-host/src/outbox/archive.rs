@@ -40,7 +40,7 @@ impl Files {
             &manifest.range_id,
             committed.manifest_digest(),
             |tx| {
-                extensions.on_capture_archived(tx.raw(), &capture)?;
+                extensions.on_capture_archived(tx, &capture)?;
                 connection_control::archived(tx, manifest, committed.manifest_digest(), empty_candidate.as_deref())
             },
         )?;

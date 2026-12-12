@@ -115,7 +115,7 @@ async fn replay_checkpoint_and_episode_copies_are_counted_until_their_own_retire
         let status = files.status(10, None).unwrap();
         status.charged_bytes
             - status.entries.iter().map(|entry| entry.charged_bytes).sum::<u64>()
-            - super::super::journal::input_bytes(files.journal.test_conn()).unwrap()
+            - files.journal.with_conn(super::super::journal::input_bytes).unwrap()
     };
     assert_eq!(retained(&fixture.files), checkpoint + replay + receipt_bytes);
     fixture.files.mark_archived(&committed).unwrap();
@@ -243,11 +243,11 @@ async fn a_stale_pending_proof_cannot_install_work_after_metadata_retirement() {
     let (first, native) = fixture.native(vec![], 0).await;
     fixture.derive(first.clone(), update(&first, vec![], vec![], "first"), true).await;
     assert!(fixture.files.evict(&native).unwrap());
-    let stale_generation = super::super::retirement::generation(fixture.files.journal.test_conn()).unwrap();
+    let stale_generation = fixture.files.journal.with_conn(super::super::retirement::generation).unwrap();
     let (second, native_second) = fixture.native(vec![], 1).await;
     fixture.derive(second.clone(), update(&second, vec![], vec![], "second"), true).await;
     assert!(fixture.files.evict(&native_second).unwrap());
-    assert!(super::super::retirement::generation(fixture.files.journal.test_conn()).unwrap() > stale_generation);
+    assert!(fixture.files.journal.with_conn(super::super::retirement::generation).unwrap() > stale_generation);
     let recovered = load_diagnostic_input(&fixture.store, &native.manifest().range_id).await.unwrap();
     let (range, rows) = recovered.into_parts();
     let restored = RestoredInput {
@@ -306,16 +306,12 @@ async fn acknowledged_evidence_cache_reclaims_its_charge_once_without_becoming_p
     assert!(cold.diagnostic_reference(&original).is_ok());
     assert!(cold.status(1, None).unwrap().charged_bytes > 0);
     assert!(cold.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().is_none());
-    let tx = cold.journal.test_conn_mut().transaction().unwrap();
-    super::super::retirement::compact(&tx).unwrap();
-    tx.commit().unwrap();
+    cold.journal.with_accounted_tx(super::super::retirement::compact).unwrap();
     assert_eq!(cold.status(1, None).unwrap().charged_bytes, 0);
-    let generation = super::super::retirement::generation(cold.journal.test_conn()).unwrap();
-    let tx = cold.journal.test_conn_mut().transaction().unwrap();
-    super::super::retirement::compact(&tx).unwrap();
-    tx.commit().unwrap();
+    let generation = cold.journal.with_conn(super::super::retirement::generation).unwrap();
+    cold.journal.with_accounted_tx(super::super::retirement::compact).unwrap();
     assert_eq!(cold.status(1, None).unwrap().charged_bytes, 0);
-    assert_eq!(super::super::retirement::generation(cold.journal.test_conn()).unwrap(), generation);
+    assert_eq!(cold.journal.with_conn(super::super::retirement::generation).unwrap(), generation);
     assert!(
         fixture.store.diagnostic_input_pending(&first.parent, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap(),
         "cache retirement cannot acknowledge a genuine remote obligation"
@@ -382,7 +378,7 @@ async fn resolved_but_deferred_work_keeps_original_metadata_until_its_terminal_r
     fixture.files.mark_archived(&terminal).unwrap();
     assert_eq!(fixture.metadata_charge(&input.parent.capture.observation_id), None);
     assert_eq!(fixture.metadata_charge(&empty.parent.capture.observation_id), Some(current_charge));
-    assert_eq!(super::super::journal::input_bytes(fixture.files.journal.test_conn()).unwrap(), current_charge);
+    assert_eq!(fixture.files.journal.with_conn(super::super::journal::input_bytes).unwrap(), current_charge);
     assert!(
         fixture.files.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 1).unwrap().checkpoints[0]
             .episodes
@@ -417,14 +413,14 @@ async fn interruption_of_archive_retirement_rolls_back_acknowledgement_and_retri
     let before = fixture.files.status(1, None).unwrap().charged_bytes;
     let retired_charge = fixture.metadata_charge(&first.parent.capture.observation_id).unwrap();
     let retained_charge = fixture.metadata_charge(&next.parent.capture.observation_id).unwrap();
-    let metadata_before = super::super::journal::input_bytes(fixture.files.journal.test_conn()).unwrap();
+    let metadata_before = fixture.files.journal.with_conn(super::super::journal::input_bytes).unwrap();
     assert_eq!(metadata_before, retired_charge + retained_charge);
-    let generation = super::super::retirement::generation(fixture.files.journal.test_conn()).unwrap();
+    let generation = fixture.files.journal.with_conn(super::super::retirement::generation).unwrap();
     fixture.files.journal.test_conn().execute_batch("CREATE TRIGGER stop_retirement BEFORE DELETE ON diagnostic_inputs BEGIN SELECT RAISE(ABORT,'test-stop'); END").unwrap();
     assert!(fixture.files.mark_archived(&derived).is_err());
     assert_eq!(fixture.files.archive_range(&derived.manifest().capture.observation_id).unwrap(), None);
     assert_eq!(fixture.files.status(1, None).unwrap().charged_bytes, before);
-    assert_eq!(super::super::retirement::generation(fixture.files.journal.test_conn()).unwrap(), generation);
+    assert_eq!(fixture.files.journal.with_conn(super::super::retirement::generation).unwrap(), generation);
     fixture.files.journal.test_conn().execute_batch("DROP TRIGGER stop_retirement").unwrap();
     fixture = fixture.restarted().await;
     fixture.files.mark_archived(&derived).unwrap();
@@ -433,7 +429,7 @@ async fn interruption_of_archive_retirement_rolls_back_acknowledgement_and_retri
     assert_eq!(fixture.metadata_charge(&first.parent.capture.observation_id), None);
     assert_eq!(fixture.metadata_charge(&next.parent.capture.observation_id), Some(retained_charge));
     assert_eq!(
-        super::super::journal::input_bytes(fixture.files.journal.test_conn()).unwrap(),
+        fixture.files.journal.with_conn(super::super::journal::input_bytes).unwrap(),
         metadata_before - retired_charge
     );
 }
@@ -474,7 +470,7 @@ async fn restored_input_and_pin_roll_back_together_when_the_transaction_exceeds_
     let error = cold.restore_diagnostic_input(input.clone()).unwrap_err();
     assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::Capacity)));
     assert_eq!(cold.status(1, None).unwrap().charged_bytes, 0);
-    assert!(!capture_journal::is_pinned(cold.journal.test_conn(), id).unwrap());
+    assert!(!cold.journal.with_conn(|conn| capture_journal::is_pinned(conn, id)).unwrap());
     assert!(cold.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().is_none());
     cold.journal.test_conn().execute_batch("DROP TRIGGER excess_charge").unwrap();
     drop(cold);
@@ -486,7 +482,7 @@ async fn restored_input_and_pin_roll_back_together_when_the_transaction_exceeds_
     assert!(charged > 0);
     cold.restore_diagnostic_input(input).unwrap();
     assert_eq!(cold.status(1, None).unwrap().charged_bytes, charged);
-    assert!(capture_journal::pins::owns_pin(cold.journal.test_conn(), &format!("input:{id}"), id).unwrap());
+    assert!(cold.journal.with_conn(|conn| capture_journal::pins::owns_pin(conn, &format!("input:{id}"), id)).unwrap());
     assert_eq!(cold.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap().parent, first.parent);
 }
 

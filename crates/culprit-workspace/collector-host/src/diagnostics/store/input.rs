@@ -598,7 +598,7 @@ impl CaptureStore {
     }
 }
 
-fn pin_restored_input(tx: &Transaction<'_>, input: &RestoredInput, installation: InputInstallation) -> Result<()> {
+fn pin_restored_input(tx: &CaptureTx<'_>, input: &RestoredInput, installation: InputInstallation) -> Result<()> {
     let id = &input.parent.capture.observation_id;
     let acknowledged = stored::acknowledged(tx, id, DIAGNOSTIC_CONTROLLER_VERSION)?;
     if acknowledged {

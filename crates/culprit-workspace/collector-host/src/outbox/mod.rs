@@ -24,6 +24,7 @@ pub(crate) mod extensions;
 mod metadata;
 pub(crate) mod qualification_types;
 pub use metadata::InspectedCaptureManifest;
+mod domain;
 mod eviction;
 mod file_feeds;
 pub(crate) mod records;
@@ -265,26 +266,26 @@ fn reserve_capture(
     request: &CollectionRequest,
     lifecycle: &mut StoreLifecycle,
     links: ReservationLinks<'_>,
-    enroll: impl FnOnce(&rusqlite::Transaction<'_>, &CaptureIdentity) -> Result<()>,
+    enroll: impl FnOnce(&repository::CaptureTx<'_>, &CaptureIdentity) -> Result<()>,
 ) -> Result<repository::Capture> {
     let ReservationLinks { control, binding } = links;
     let (capture, epoch) = journal.commit_reservation(request, |tx, space, outbox_id, limits| {
-        extensions.reserve_allowance(tx.raw(), request, space.count, space.used, space.charge, limits)?;
+        extensions.reserve_allowance(tx, request, space.count, space.used, space.charge, limits)?;
         connection_control::reserve_allowance(tx, request, control, space.count, space.used, space.charge, limits)?;
         let (capture, epoch) =
-            repository::Journal::allocate(tx.raw(), outbox_id, connection, request, lifecycle.epoch(), space, binding)?;
+            repository::Journal::allocate(tx, outbox_id, connection, request, lifecycle.epoch(), space, binding)?;
         let identity = &capture.identity;
         if let Some(control) = control {
             repository::Journal::set_connection_enrollment(
-                tx.raw(),
+                tx,
                 &identity.observation_id,
                 &connection_control::enrolled(control)?,
             )?;
             connection_control::pin(tx, &identity.observation_id)?;
         }
         connection_control::allocated_output(tx, request, identity)?;
-        repository::pin_focus(tx.raw(), &identity.observation_id, saved_binding::prerequisites(&request.selection))?;
-        enroll(tx.raw(), identity)?;
+        repository::pin_focus(tx, &identity.observation_id, saved_binding::prerequisites(&request.selection))?;
+        enroll(tx, identity)?;
         Ok((capture, epoch))
     })?;
     lifecycle.record_reservation(epoch, request.collection().is_local_output());
@@ -407,9 +408,10 @@ impl Files {
         let identity = read_identity(path)?;
         repository::Journal::open(&path.join(crate::journal_open::CAPTURE_JOURNAL_FILENAME), &identity.id, false)?
             .status(limit, cursor)
+            .map(domain::status)
     }
     pub fn status(&self, limit: u32, cursor: Option<&str>) -> Result<OutboxStatus> {
-        self.journal.status(limit, cursor)
+        self.journal.status(limit, cursor).map(domain::status)
     }
 
     pub fn recover(&mut self) -> Result<OutboxRecovery> {
@@ -673,7 +675,7 @@ impl Files {
         connection: &str,
         request: &CollectionRequest,
         binding: Option<&completed_capture::CaptureBinding>,
-        enroll: impl FnOnce(&rusqlite::Transaction<'_>, &CaptureIdentity) -> Result<()>,
+        enroll: impl FnOnce(&repository::CaptureTx<'_>, &CaptureIdentity) -> Result<()>,
     ) -> Result<Reservation> {
         if !request.collection().is_local_output() {
             return Err(locate_error!(problem(OutboxProblem::Integrity)));
@@ -696,7 +698,7 @@ impl Files {
         connection: &str,
         request: &CollectionRequest,
         links: ReservationLinks<'_>,
-        enroll: impl FnOnce(&rusqlite::Transaction<'_>, &CaptureIdentity) -> Result<()>,
+        enroll: impl FnOnce(&repository::CaptureTx<'_>, &CaptureIdentity) -> Result<()>,
     ) -> Result<Reservation> {
         let ReservationLinks { control, binding } = links;
         if !self.lifecycle.allows_reservation(&self.authority, request.collection().is_local_output()) {
@@ -809,8 +811,8 @@ impl Files {
     ) -> Result<repository::PreparedCommit<'a>> {
         let extensions = self.extensions.as_ref();
         self.store.journal.prepare_capture_commit(capture, validated, |tx, current| {
-            extensions.on_capture_committed(tx.raw(), capture, validated)?;
-            repository::Journal::accept_file_feed(tx, &validated.manifest)?;
+            extensions.on_capture_committed(tx, capture, validated)?;
+            domain::accept_file_feed(tx, &validated.manifest)?;
             connection_control::seal(
                 tx,
                 current,

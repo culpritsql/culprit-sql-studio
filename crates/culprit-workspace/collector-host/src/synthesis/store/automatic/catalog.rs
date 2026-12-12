@@ -1,8 +1,8 @@
 //! Bounded retained catalog heads are acquisition-time context, never proof of a historical executor or DDL continuity.
 use super::*;
+use crate::outbox::repository::{CaptureTx, JournalRead};
 use crate::synthesis::MAX_SYNTHESIS_RETAINED_VERSIONS;
 use culprit_model::locate_error;
-use rusqlite::{Connection, Transaction};
 
 fn dataset(source: &CollectionDescription) -> Option<SnapshotDataset> {
     let dataset = source.observation.snapshot()?.dataset;
@@ -38,7 +38,7 @@ fn scope(source: &CollectionDescription) -> Result<Option<String>> {
 }
 
 pub(super) fn retain(
-    tx: &Transaction<'_>,
+    tx: &CaptureTx<'_>,
     original: &DiagnosticCaptureRef,
     source: &CollectionDescription,
     from: &str,
@@ -55,7 +55,7 @@ pub(super) fn retain(
 
 /// Results are metadata hints only. The caller reopens every selected body through the same canonical reader,
 /// then checks these exact native scope and acquisition bounds before providing it to the pure analyzer.
-pub(super) fn select(conn: &Connection, primary: &SynthesisCapture) -> Result<CatalogSelection> {
+pub(super) fn select(conn: &JournalRead<'_>, primary: &SynthesisCapture) -> Result<CatalogSelection> {
     let Some(scope_key) = scope(primary.source())? else { return Ok(CatalogSelection::UnknownScope) };
     let as_of = canonical_time(primary.collected_from()).map_err(|_| locate_error!(integrity()))?;
     let as_of = chrono::DateTime::parse_from_rfc3339(&as_of).map_err(|_| locate_error!(integrity()))?;

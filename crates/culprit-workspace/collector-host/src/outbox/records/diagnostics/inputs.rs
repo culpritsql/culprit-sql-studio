@@ -48,8 +48,8 @@ pub(crate) struct DiagnosticInputContents {
     pub original_history: Option<String>,
 }
 
-pub(crate) fn acknowledgement(conn: &Connection, id: &str) -> Result<Option<StoredDiagnosticAcknowledgement>> {
-    conn.query_row(
+pub(crate) fn acknowledgement(conn: &JournalRead<'_>, id: &str) -> Result<Option<StoredDiagnosticAcknowledgement>> {
+    conn.db().query_row(
                 "SELECT parent_json,source_json,controller_version,acknowledged,evidence_only,lineage_json FROM diagnostic_inputs WHERE observation_id=?1",
                 [id],
                 |row| Ok(StoredDiagnosticAcknowledgement {
@@ -61,8 +61,8 @@ pub(crate) fn acknowledgement(conn: &Connection, id: &str) -> Result<Option<Stor
             .optional()
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
 }
-pub(crate) fn next_input(conn: &Connection, controller_version: u32) -> Result<Option<String>> {
-    conn.query_row(
+pub(crate) fn next_input(conn: &JournalRead<'_>, controller_version: u32) -> Result<Option<String>> {
+    conn.db().query_row(
                 "SELECT observation_id FROM diagnostic_inputs WHERE acknowledged=0 AND controller_version=?1 ORDER BY rowid LIMIT 1",
                 [controller_version],
                 |row| row.get(0),
@@ -70,8 +70,8 @@ pub(crate) fn next_input(conn: &Connection, controller_version: u32) -> Result<O
             .optional()
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
 }
-pub(crate) fn contents(conn: &Connection, id: &str) -> Result<Option<DiagnosticInputContents>> {
-    conn.query_row(
+pub(crate) fn contents(conn: &JournalRead<'_>, id: &str) -> Result<Option<DiagnosticInputContents>> {
+    conn.db().query_row(
                     "SELECT parent_json,source_json,connection,controller_version,restored_json,restored_sha,lineage_json,original_history_json FROM diagnostic_inputs WHERE observation_id=?1",
                     [id],
                     |row| Ok(DiagnosticInputContents {
@@ -82,24 +82,26 @@ pub(crate) fn contents(conn: &Connection, id: &str) -> Result<Option<DiagnosticI
                 .optional()
                 .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
 }
-pub(crate) fn active_checkpoint(conn: &Connection, key: &str) -> Result<Option<(String, String)>> {
-    conn.query_row(
-        "SELECT observation_id,checkpoint_json FROM diagnostic_heads WHERE controller_key=?1",
-        [key],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )
-    .optional()
-    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+pub(crate) fn active_checkpoint(conn: &JournalRead<'_>, key: &str) -> Result<Option<(String, String)>> {
+    conn.db()
+        .query_row(
+            "SELECT observation_id,checkpoint_json FROM diagnostic_heads WHERE controller_key=?1",
+            [key],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
 }
-pub(crate) fn saved_checkpoint(conn: &Connection, key: &str) -> Result<Option<(String, String)>> {
-    conn.query_row("SELECT capture_json,checkpoint_json FROM diagnostic_heads WHERE controller_key=?1", [key], |row| {
-        Ok((row.get(0)?, row.get(1)?))
-    })
-    .optional()
-    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+pub(crate) fn saved_checkpoint(conn: &JournalRead<'_>, key: &str) -> Result<Option<(String, String)>> {
+    conn.db()
+        .query_row("SELECT capture_json,checkpoint_json FROM diagnostic_heads WHERE controller_key=?1", [key], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .optional()
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
 }
-pub(crate) fn retained_input(conn: &Connection, id: &str) -> Result<Option<StoredDiagnosticInput>> {
-    conn.query_row(
+pub(crate) fn retained_input(conn: &JournalRead<'_>, id: &str) -> Result<Option<StoredDiagnosticInput>> {
+    conn.db().query_row(
         "SELECT parent_json,source_json,restored_json,restored_sha,evidence_only,lineage_json,charged_bytes,connection,
                         coalesce(length(CAST(original_history_json AS BLOB)),0)
                  FROM diagnostic_inputs WHERE observation_id=?1",
@@ -129,16 +131,16 @@ pub(crate) struct RestoredBody<'a> {
     pub augment: bool,
     pub charge: u64,
 }
-pub(crate) fn restore_input(tx: &Transaction<'_>, body: RestoredBody<'_>) -> Result<()> {
+pub(crate) fn restore_input(tx: &CaptureTx<'_>, body: RestoredBody<'_>) -> Result<()> {
     let RestoredBody { metadata, encoded, checksum, evidence_only, augment, charge } = body;
     if augment {
-        tx.execute(
+        tx.db().execute(
             "UPDATE diagnostic_inputs SET restored_json=?1,charged_bytes=?2,restored_sha=?4 WHERE observation_id=?3",
             params![encoded, capture_journal::bytes_to_sql(charge)?, metadata.observation_id, checksum],
         )
         .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     } else {
-        tx.execute(
+        tx.db().execute(
                     "INSERT INTO diagnostic_inputs(observation_id,controller_version,parent_json,source_json,connection,acknowledged,restored_json,charged_bytes,restored_sha,evidence_only,lineage_json) VALUES(?1,?2,?3,?4,?5,?9,?6,?7,?8,?9,?10)",
                     params![
                         metadata.observation_id,
@@ -160,12 +162,13 @@ pub(crate) fn restore_input(tx: &Transaction<'_>, body: RestoredBody<'_>) -> Res
     }
     Ok(())
 }
-pub(crate) fn admit_pending_input(tx: &Transaction<'_>, id: &str) -> Result<()> {
-    tx.execute(
-        "UPDATE diagnostic_inputs SET acknowledged=0,evidence_only=0 WHERE observation_id=?1 AND evidence_only=1",
-        [id],
-    )
-    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+pub(crate) fn admit_pending_input(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
+    tx.db()
+        .execute(
+            "UPDATE diagnostic_inputs SET acknowledged=0,evidence_only=0 WHERE observation_id=?1 AND evidence_only=1",
+            [id],
+        )
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     Ok(())
 }
 pub(crate) struct CheckpointPage<E> {
@@ -173,7 +176,7 @@ pub(crate) struct CheckpointPage<E> {
     pub next_cursor: Option<String>,
 }
 pub(crate) fn checkpoint_page<E: CheckpointEpisode + serde::de::DeserializeOwned>(
-    conn: &Connection,
+    conn: &JournalRead<'_>,
     version: u32,
     cursor: Option<&str>,
     limit: u32,
@@ -187,7 +190,7 @@ pub(crate) fn checkpoint_page<E: CheckpointEpisode + serde::de::DeserializeOwned
         _ => return Err(locate_error!(integrity())),
     };
 
-    let mut query = conn
+    let mut query = conn.db()
                 .prepare(
                     "SELECT controller_key,checkpoint_json FROM diagnostic_heads WHERE controller_key>?1 AND controller_version=?3 ORDER BY controller_key LIMIT ?2",
                 )

@@ -344,7 +344,7 @@ fn reservation_authenticates_the_original_page_and_entire_native_roster_before_a
             _ => unreachable!(),
         }
         assert!(focus.is_valid(), "{field} must reach the authenticated original-input boundary");
-        let before = fixture.files.journal.status(20, None).unwrap().captures;
+        let before = fixture.files.status(20, None).unwrap().captures;
         assert!(
             fixture
                 .files
@@ -352,7 +352,7 @@ fn reservation_authenticates_the_original_page_and_entire_native_roster_before_a
                 .is_err(),
             "{field}"
         );
-        assert_eq!(fixture.files.journal.status(20, None).unwrap().captures, before);
+        assert_eq!(fixture.files.status(20, None).unwrap().captures, before);
         assert_eq!(fixture.files.journal.debts().unwrap(), 0);
     }
     let native = fixture.native();
@@ -457,9 +457,9 @@ fn missing_original_frame_or_page_cannot_allocate_a_writer_capture_or_new_source
         let mut fixture = WriterInvestigation::new();
         let missing = if missing_page { &fixture.page } else { &fixture.original };
         std::fs::remove_dir_all(fixture.files.directory(&missing.observation_id).unwrap()).unwrap();
-        let before = fixture.files.journal.status(20, None).unwrap().captures;
+        let before = fixture.files.status(20, None).unwrap().captures;
         assert!(fixture.files.reserve("fixture", &request(fixture.intent.selection().unwrap())).is_err());
-        assert_eq!(fixture.files.journal.status(20, None).unwrap().captures, before);
+        assert_eq!(fixture.files.status(20, None).unwrap().captures, before);
         assert_eq!(fixture.files.journal.debts().unwrap(), 0);
         assert!(fixture.files.investigation_parent_keys().unwrap().is_empty());
     }
@@ -548,7 +548,7 @@ async fn cold_recovery_caches_the_focused_page_and_original_roster_without_resur
     files.begin_remote_epoch(owner.fence(), 0).unwrap();
     let mut fixture = WriterInvestigation::from_files(root, files);
     let writer = fixture.native();
-    let mut entries = fixture.files.journal.status(20, None).unwrap().entries;
+    let mut entries = fixture.files.status(20, None).unwrap().entries;
     entries.sort_by_key(|entry| entry.capture.revision.as_ref().unwrap().sequence.parse::<u64>().unwrap());
     for entry in entries {
         let prepared = fixture.files.prepare_delivery(&entry.capture.observation_id, contract.clone(), vec![]).unwrap();

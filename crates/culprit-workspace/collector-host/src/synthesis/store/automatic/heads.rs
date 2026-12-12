@@ -1,9 +1,9 @@
 //! One bounded retained-context metadata and pin owner. A hint never replaces canonical EOF verification.
 use super::*;
 use crate::outbox::records::heads as stored;
+use crate::outbox::repository::{CaptureTx, JournalRead};
 use crate::synthesis::MAX_SYNTHESIS_RETAINED_VERSIONS;
 use culprit_model::locate_error;
-use rusqlite::{Connection, Transaction};
 
 pub(super) struct Hint {
     pub capture: DiagnosticCaptureRef,
@@ -21,7 +21,7 @@ impl Hint {
     }
 }
 pub(super) fn retain(
-    tx: &Transaction<'_>,
+    tx: &CaptureTx<'_>,
     original: &DiagnosticCaptureRef,
     source: &CollectionDescription,
     scope: &str,
@@ -58,7 +58,7 @@ pub(super) fn retain(
     )
 }
 
-pub(super) fn select(conn: &Connection, scope: &str) -> Result<Vec<Hint>> {
+pub(super) fn select(conn: &JournalRead<'_>, scope: &str) -> Result<Vec<Hint>> {
     stored::select(conn, scope)?
         .into_iter()
         .map(|stored::ContextHead { capture, source, from, until, family }| {

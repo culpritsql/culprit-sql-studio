@@ -1,4 +1,5 @@
 //! Crate-root wiring that composes the capture store with diagnostics, qualifications and synthesis state.
+use crate::outbox::repository::{CaptureTx, JournalRead};
 use crate::{
     capture::CaptureAdmission,
     diagnostics,
@@ -12,7 +13,6 @@ use culprit_core::telemetry::{
     BuiltinCaptureFiles, CollectionRequest, CollectionSelection, OutboxLimits, OutboxStatus,
 };
 use culprit_model::Result;
-use rusqlite::{Connection, Transaction};
 use std::{path::Path, sync::Arc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,7 +36,7 @@ impl CollectorExtensions {
 }
 
 impl OutboxExtensions for CollectorExtensions {
-    fn check_host_ready(&self, conn: &Connection, request: &CollectionRequest) -> Result<()> {
+    fn check_host_ready(&self, conn: &JournalRead<'_>, request: &CollectionRequest) -> Result<()> {
         synthesis::store::automatic::check_host_ready(
             conn,
             self.synthesis_policy == SynthesisPolicyState::Registered,
@@ -46,7 +46,7 @@ impl OutboxExtensions for CollectorExtensions {
 
     fn reserve_allowance(
         &self,
-        tx: &Transaction<'_>,
+        tx: &CaptureTx<'_>,
         request: &CollectionRequest,
         count: u32,
         used: u64,
@@ -81,12 +81,7 @@ impl OutboxExtensions for CollectorExtensions {
         Ok(())
     }
 
-    fn on_capture_committed(
-        &self,
-        tx: &Transaction<'_>,
-        capture: &Capture,
-        validated: &ValidatedCapture,
-    ) -> Result<()> {
+    fn on_capture_committed(&self, tx: &CaptureTx<'_>, capture: &Capture, validated: &ValidatedCapture) -> Result<()> {
         synthesis::store::pin_diagnostic_history_for_commit(tx, capture, validated)?;
         diagnostics::store::journal::prepare_commit(tx, capture, validated)?;
         synthesis::store::output::complete_output(tx, validated)?;
@@ -94,21 +89,21 @@ impl OutboxExtensions for CollectorExtensions {
         Ok(())
     }
 
-    fn on_capture_archived(&self, tx: &Transaction<'_>, capture: &Capture) -> Result<()> {
+    fn on_capture_archived(&self, tx: &CaptureTx<'_>, capture: &Capture) -> Result<()> {
         diagnostics::store::retirement::archived_capture(tx, capture)?;
         synthesis::store::archived(tx, &capture.identity.observation_id)?;
         Ok(())
     }
 
-    fn on_capture_evicting(&self, tx: &Transaction<'_>, observation_id: &str) -> Result<()> {
+    fn on_capture_evicting(&self, tx: &CaptureTx<'_>, observation_id: &str) -> Result<()> {
         diagnostics::store::retirement::archived(tx, observation_id)
     }
 
-    fn on_before_remove(&self, tx: &Transaction<'_>, observation_id: &str) -> Result<()> {
+    fn on_before_remove(&self, tx: &CaptureTx<'_>, observation_id: &str) -> Result<()> {
         synthesis::store::before_remove(tx, observation_id)
     }
 
-    fn on_after_remove(&self, tx: &Transaction<'_>) -> Result<()> {
+    fn on_after_remove(&self, tx: &CaptureTx<'_>) -> Result<()> {
         diagnostics::store::retirement::compact(tx)
     }
 

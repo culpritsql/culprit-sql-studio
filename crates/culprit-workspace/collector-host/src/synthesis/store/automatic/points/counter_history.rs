@@ -3,7 +3,7 @@ use super::*;
 use culprit_model::locate_error;
 
 pub(super) fn pin_and_retain(
-    tx: &Transaction<'_>,
+    tx: &CaptureTx<'_>,
     parent: &DiagnosticCaptureRef,
     source: &CollectionDescription,
     from: &str,

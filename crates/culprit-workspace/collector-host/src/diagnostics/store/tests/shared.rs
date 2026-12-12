@@ -314,7 +314,13 @@ fn one_investigation_pin_owner_protects_both_authenticated_parents_and_rejects_s
     for capture in
         [&fixture.original, &fixture.owner, &fixture.intent.qualification.measured().unwrap().evidence.capture]
     {
-        assert!(super::super::journal::is_pinned(fixture.files.journal.test_conn(), &capture.observation_id).unwrap());
+        assert!(
+            fixture
+                .files
+                .journal
+                .with_conn(|conn| super::super::journal::is_pinned(conn, &capture.observation_id))
+                .unwrap()
+        );
     }
     fixture.files.release_investigation_parent(&key).unwrap();
     assert!(fixture.files.investigation_parent_keys().unwrap().is_empty());
@@ -512,7 +518,7 @@ async fn cold_shared_inputs_authenticate_and_cache_both_originals_without_revivi
     let ownership = store.acquire().await.unwrap();
     let mut fixture = SharedInvestigation::with_recovery(root, &store, ownership.fence());
     let focused = fixture.focused(true, false);
-    let mut entries = fixture.files.journal.status(10, None).unwrap().entries;
+    let mut entries = fixture.files.status(10, None).unwrap().entries;
     entries.sort_by_key(|entry| entry.capture.revision.as_ref().unwrap().sequence.parse::<u64>().unwrap());
     for entry in entries {
         let prepared = fixture.files.prepare_delivery(&entry.capture.observation_id, contract.clone(), vec![]).unwrap();

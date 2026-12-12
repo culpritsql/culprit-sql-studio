@@ -52,7 +52,10 @@ impl OutboxDelivery {
         let control = control(operation, CompletedCaptureBudget::default())?;
         self.with_read_operation(control, worker_guard, |files, control| {
             let max_captures = files.journal.limits.max_captures;
-            files.journal.with_tx(|tx| journal::backlog(tx, max_captures, &|| control.check())).map(CaptureWork::Read)
+            files
+                .journal
+                .with_snapshot(|tx| journal::backlog(tx, max_captures, &|| control.check()))
+                .map(CaptureWork::Read)
         })
         .await
     }
@@ -83,7 +86,7 @@ impl OutboxDelivery {
                 return Ok(CaptureWork::Read(SynthesisTurn::Deferred { reason: SynthesisDeferral::PolicyMismatch }));
             }
             let selected = files.journal.with_accounted_tx(|tx| {
-                journal::backfill(tx, &registration, &|| control.check())?;
+                journal::backfill::<SnapshotDataset>(tx, &registration, &|| control.check())?;
                 let job = journal::next(tx, &registration, decode_plan)?;
                 control.check()?;
                 Ok(job)
@@ -170,7 +173,7 @@ fn control(operation: OperationHandle, budget: CompletedCaptureBudget) -> Result
 }
 
 pub(crate) fn check_host_ready(
-    conn: &rusqlite::Connection,
+    conn: &crate::outbox::repository::JournalRead<'_>,
     synthesis_registered: bool,
     request: &CollectionRequest,
 ) -> Result<()> {

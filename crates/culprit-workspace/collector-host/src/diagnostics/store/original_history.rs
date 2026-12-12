@@ -216,7 +216,7 @@ pub(crate) fn original_keys(
 }
 
 pub(super) fn record_original_groups(
-    tx: &Transaction<'_>,
+    tx: &CaptureTx<'_>,
     capture: &CaptureIdentity,
     revisions: &[DiagnosticRevision],
 ) -> Result<()> {

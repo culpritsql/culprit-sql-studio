@@ -130,9 +130,9 @@ async fn revoke_fences_an_already_verified_restore_before_publication_and_releas
         .files
         .run(|| {
             move |files| {
-                let tx = files.journal.test_conn_mut().transaction().map_err(|_| storage())?;
-                crate::outbox::repository::pin(&tx, "independent-investigation", &pinned)?;
-                tx.commit().map_err(|_| storage())
+                files
+                    .journal
+                    .with_accounted_tx(|tx| crate::outbox::repository::pin(tx, "independent-investigation", &pinned))
             }
         })
         .await

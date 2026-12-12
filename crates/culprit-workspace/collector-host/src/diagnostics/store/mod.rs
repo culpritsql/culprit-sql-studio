@@ -17,6 +17,7 @@ pub(crate) use crate::outbox::diagnostic_types::{
     DiagnosticCheckpointPage, DiagnosticInput, DiagnosticInputRow, DiagnosticInputState, DiagnosticUpdate,
     RestoredInput, controller_target,
 };
+use crate::outbox::repository::CaptureTx;
 use crate::outbox::{
     CaptureStore, Files, RevisionAuthority, artifacts::ValidatedCapture, problem, records::diagnostics as stored,
     repository as capture_journal,
@@ -28,7 +29,6 @@ use culprit_core::telemetry::diagnostic_custody::{eligible_source, investigation
 use culprit_core::telemetry::*;
 use culprit_model::Result;
 use culprit_model::locate_error;
-use rusqlite::Transaction;
 #[cfg(test)]
 use rusqlite::{OptionalExtension, params};
 use std::collections::{BTreeMap, BTreeSet};

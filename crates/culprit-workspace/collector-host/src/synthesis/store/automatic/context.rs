@@ -1,9 +1,9 @@
 //! Exact native ancestry and bounded catalog hints share the original EOF verifier and cumulative read allowance.
 use super::*;
+use crate::outbox::repository::JournalRead;
 use culprit_core::DiagnosticAncestryTarget;
 use culprit_model::locate_error;
 use culprit_model::{ResolvedEngine, Roster};
-use rusqlite::Connection;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -62,7 +62,7 @@ enum Availability {
     Missing,
     Unavailable,
 }
-fn availability(conn: &Connection, original: &DiagnosticCaptureRef) -> Result<Availability> {
+fn availability(conn: &JournalRead<'_>, original: &DiagnosticCaptureRef) -> Result<Availability> {
     let Some(current) = capture_journal::capture_receipt_columns(conn, &original.capture.observation_id)? else {
         return Ok(Availability::Missing);
     };

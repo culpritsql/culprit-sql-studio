@@ -3,7 +3,7 @@ use super::*;
 use culprit_model::locate_error;
 
 pub(super) fn select(
-    conn: &Connection,
+    conn: &JournalRead<'_>,
     source: &CollectionDescription,
     capture: &DiagnosticCaptureRef,
     context: &NativeReadContext,

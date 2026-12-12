@@ -287,7 +287,10 @@ fn queued_investigation_parent_is_authenticated_idempotent_and_preserved_across_
     files.release_investigation_parent(&key).unwrap();
     assert!(files.investigation_parent_keys().unwrap().is_empty());
     assert!(
-        super::super::journal::is_pinned(files.journal.test_conn(), &first.parent.capture.observation_id).unwrap(),
+        files
+            .journal
+            .with_conn(|conn| super::super::journal::is_pinned(conn, &first.parent.capture.observation_id))
+            .unwrap(),
         "releasing a queued owner preserves the baseline's independent pending-input owner"
     );
 }

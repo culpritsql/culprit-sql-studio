@@ -3,15 +3,15 @@ pub(crate) mod automatic;
 pub(crate) mod capture;
 pub(crate) mod output;
 
+use crate::outbox::repository::CaptureTx;
 use crate::outbox::{artifacts::ValidatedCapture, records::outputs, repository::Capture};
 use culprit_core::telemetry::{
     DiagnosticCaptureRef, OutboxProblem, counter_history_barrier, diagnostic_custody::eligible_manifest,
 };
 use culprit_model::{Result, locate_error};
-use rusqlite::Transaction;
 
 pub(crate) fn pin_diagnostic_history_for_commit(
-    tx: &Transaction<'_>,
+    tx: &CaptureTx<'_>,
     capture: &Capture,
     validated: &ValidatedCapture,
 ) -> Result<()> {
@@ -32,12 +32,12 @@ pub(crate) fn pin_diagnostic_history_for_commit(
     Ok(())
 }
 
-pub(crate) fn before_remove(tx: &Transaction<'_>, id: &str) -> Result<()> {
+pub(crate) fn before_remove(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
     automatic::before_remove(tx, id)?;
     outputs::retire_primary(tx, id)
 }
 
-pub(crate) fn archived(tx: &Transaction<'_>, id: &str) -> Result<()> {
+pub(crate) fn archived(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
     if let Some(primary) = outputs::primary_for_output(tx, id)?
         && !crate::outbox::repository::selection::contains(tx, &primary)?
         && !automatic::pending(tx, &primary)?

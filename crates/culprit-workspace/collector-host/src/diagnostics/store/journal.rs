@@ -10,7 +10,7 @@ pub(super) use stored::input_bytes;
 pub(crate) use stored::charged_bytes;
 
 pub(crate) fn prepare_commit(
-    tx: &Transaction<'_>,
+    tx: &CaptureTx<'_>,
     capture: &capture_journal::Capture,
     validated: &ValidatedCapture,
 ) -> Result<()> {
@@ -58,7 +58,7 @@ pub(crate) fn prepare_commit(
     Ok(())
 }
 
-fn complete_step(tx: &Transaction<'_>, capture: &capture_journal::Capture, validated: &ValidatedCapture) -> Result<()> {
+fn complete_step(tx: &CaptureTx<'_>, capture: &capture_journal::Capture, validated: &ValidatedCapture) -> Result<()> {
     let stored::PendingStep { input_id, scope, expected, update, update_digest } =
         stored::pending_step(tx, &capture.identity.observation_id)?;
     let update: DiagnosticUpdate = decode(&update)?;
@@ -115,7 +115,7 @@ fn complete_step(tx: &Transaction<'_>, capture: &capture_journal::Capture, valid
 }
 
 pub(super) fn replace_checkpoint(
-    tx: &Transaction<'_>,
+    tx: &CaptureTx<'_>,
     scope: &str,
     checkpoint: &DiagnosticCheckpoint,
     receipt: &DiagnosticCaptureRef,
@@ -123,7 +123,11 @@ pub(super) fn replace_checkpoint(
     stored::replace_checkpoint(tx, scope, checkpoint, |episode| &episode.revision, receipt)
 }
 
-pub(super) fn validate_transition(tx: &rusqlite::Connection, scope: &str, update: &DiagnosticUpdate) -> Result<()> {
+pub(super) fn validate_transition(
+    tx: &crate::outbox::repository::JournalRead<'_>,
+    scope: &str,
+    update: &DiagnosticUpdate,
+) -> Result<()> {
     if !update.checkpoint.is_valid()
         || update.revisions.len() > MAX_DIAGNOSTIC_EPISODES
         || encode(&update.checkpoint)?.len() > MAX_CHECKPOINT_BYTES

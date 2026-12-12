@@ -1,7 +1,7 @@
 //! Nearby native point context is selected by original identity and UTC, never by display name or current lookup.
 use super::*;
+use crate::outbox::repository::{CaptureTx, JournalRead};
 use culprit_model::locate_error;
-use rusqlite::{Connection, Transaction};
 use std::collections::BTreeMap;
 mod counter_history;
 mod replication;
@@ -69,7 +69,7 @@ fn scope(context: &NativeReadContext) -> Result<Option<String>> {
     .map(Some)
 }
 pub(super) fn retain(
-    tx: &Transaction<'_>,
+    tx: &CaptureTx<'_>,
     original: &DiagnosticCaptureRef,
     source: &CollectionDescription,
     from: &str,
@@ -303,7 +303,7 @@ fn activity_anchor(capture: &SynthesisCapture, purpose: Purpose) -> Result<Ancho
 
 /// Freeze predecessors before a later collection or retention pass can change the candidate roster.
 pub(crate) fn pin_diagnostic_history(
-    tx: &Transaction<'_>,
+    tx: &CaptureTx<'_>,
     capture: &DiagnosticCaptureRef,
     source: &CollectionDescription,
     from: &str,
@@ -335,7 +335,7 @@ pub(super) struct FrozenPointSelection {
 }
 
 pub(super) fn select(
-    conn: &Connection,
+    conn: &JournalRead<'_>,
     capture: &SynthesisCapture,
     owner: culprit_model::ResolvedEngine,
 ) -> Result<FrozenPointSelection> {

@@ -259,9 +259,7 @@ mod tests {
             panic!("expected a file snapshot");
         };
         *header = None;
-        let tx = files.journal.test_conn_mut().transaction().unwrap();
-        assert!(repository::accept_file_feed_in(&tx, &detached).is_err());
-        tx.rollback().unwrap();
+        assert!(files.journal.with_accounted_tx(|tx| crate::outbox::domain::accept_file_feed(tx, &detached)).is_err());
         assert!(files.journal.file_feed_position(&range.feed_id).unwrap().is_none());
         drop(files);
         let mut files = Files::open(crate::capture::test_capture_admission(), &path).unwrap();

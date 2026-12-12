@@ -3,19 +3,19 @@ use super::*;
 
 pub(crate) use capture_journal::retention::diagnostic_generation as generation;
 
-pub(crate) fn archived_capture(tx: &Transaction<'_>, capture: &capture_journal::Capture) -> Result<()> {
+pub(crate) fn archived_capture(tx: &CaptureTx<'_>, capture: &capture_journal::Capture) -> Result<()> {
     if capture.request.collection() == TelemetryCollection::Diagnostics {
         stored::release_archived_heads(tx, &capture.identity.observation_id)?;
     }
     archived(tx, &capture.identity.observation_id)
 }
 
-pub(crate) fn archived(tx: &Transaction<'_>, observation_id: &str) -> Result<()> {
+pub(crate) fn archived(tx: &CaptureTx<'_>, observation_id: &str) -> Result<()> {
     stored::archived(tx, observation_id)?;
     compact(tx)
 }
 
-pub(crate) fn compact(tx: &Transaction<'_>) -> Result<()> {
+pub(crate) fn compact(tx: &CaptureTx<'_>) -> Result<()> {
     stored::compact(tx, protect_checkpoint)
 }
 
