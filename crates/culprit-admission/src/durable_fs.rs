@@ -185,10 +185,18 @@ pub fn open_private_lock(path: &Path) -> io::Result<File> {
 /// Read a regular file (refusing symlinks and FIFOs) up to `max_bytes`.
 pub fn read_regular_bounded(path: &Path, max_bytes: u64) -> io::Result<Vec<u8>> {
     let file = open_regular(path)?;
+    if file.metadata()?.len() > max_bytes {
+        return Err(io::ErrorKind::FileTooLarge.into());
+    }
+    read_bounded(file, max_bytes)
+}
+
+/// Read at most one byte past the budget to detect both oversized streams and growing files.
+pub fn read_bounded(reader: impl Read, max_bytes: u64) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    file.take(max_bytes.saturating_add(1)).read_to_end(&mut bytes)?;
+    reader.take(max_bytes.saturating_add(1)).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > max_bytes {
-        return Err(io::ErrorKind::InvalidData.into());
+        return Err(io::ErrorKind::FileTooLarge.into());
     }
     Ok(bytes)
 }
@@ -515,6 +523,19 @@ mod tests {
     #[cfg(unix)]
     use super::test_support::{call_nonblocking, make_fifo};
     use super::*;
+    #[test]
+    fn bounded_intake_refuses_a_long_stream_after_one_byte_of_lookahead() {
+        let mut bytes = b"abcdef".as_slice();
+        assert_eq!(read_bounded(&mut bytes, 3).unwrap_err().kind(), io::ErrorKind::FileTooLarge);
+        assert_eq!(bytes, b"ef");
+        assert_eq!(read_bounded(bytes, 2).unwrap(), b"ef");
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("input");
+        fs::write(&file, b"abc").unwrap();
+        assert_eq!(read_regular_bounded(&file, 2).unwrap_err().kind(), io::ErrorKind::FileTooLarge);
+        assert_eq!(read_regular_bounded(&file, 3).unwrap(), b"abc");
+    }
+
     #[test]
     fn ending_ownership_releases_the_lock_even_when_a_descriptor_was_duplicated() {
         let directory = tempfile::tempdir().unwrap();

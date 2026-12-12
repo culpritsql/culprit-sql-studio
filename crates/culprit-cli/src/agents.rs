@@ -235,7 +235,8 @@ pub async fn agent(ws: &Workspace, command: AgentCommand, out: &Out) -> Result<u
     match command {
         AgentCommand::Init(args) => {
             check_saved_names(ws, &args.connections)?;
-            let dir = args.dir.canonicalize().map_err(|e| Error::not_found(format!("{}: {e}", args.dir.display())))?;
+            let dir =
+                args.dir.canonicalize().map_err(|e| Error::file(culprit_core::ErrorCode::NotFound, &args.dir, &e))?;
             let report =
                 culprit_mcp::init(&culprit_mcp::InitOptions { dir, connections: args.connections, mcp: !args.no_mcp })?;
             if out.format() == Format::Json {

@@ -132,16 +132,7 @@ fn native_json<T: serde::de::DeserializeOwned>(
     max_bytes: u64,
     invalid: impl Fn() -> culprit_core::Error,
 ) -> Result<T> {
-    use std::io::Read;
-    let mut bytes = Vec::new();
-    std::fs::File::open(path)
-        .map_err(|_| invalid())?
-        .take(max_bytes + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| invalid())?;
-    if bytes.len() as u64 > max_bytes {
-        return Err(invalid());
-    }
+    let bytes = culprit_admission::durable_fs::read_regular_bounded(path, max_bytes).map_err(|_| invalid())?;
     serde_json::from_slice(&bytes).map_err(|_| invalid())
 }
 

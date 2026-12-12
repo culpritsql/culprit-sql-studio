@@ -20,10 +20,7 @@ use culprit_workspace::{
     },
 };
 use serde::Serialize;
-use std::{
-    io::Read,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 const MAX_DISCOVERY_JSON_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -188,15 +185,8 @@ pub(crate) async fn run(
 }
 
 fn read_discovery_json(path: &Path) -> Result<DiscoveryResult> {
-    let mut bytes = Vec::new();
-    std::fs::File::open(path)
-        .map_err(|_| Error::invalid(t!("onboarding.invalid_discovered_json")))?
-        .take(MAX_DISCOVERY_JSON_BYTES + 1)
-        .read_to_end(&mut bytes)
+    let bytes = culprit_admission::durable_fs::read_regular_bounded(path, MAX_DISCOVERY_JSON_BYTES)
         .map_err(|_| Error::invalid(t!("onboarding.invalid_discovered_json")))?;
-    if bytes.len() as u64 > MAX_DISCOVERY_JSON_BYTES {
-        return Err(Error::invalid(t!("onboarding.invalid_discovered_json")));
-    }
     serde_json::from_slice(&bytes).map_err(|_| Error::invalid(t!("onboarding.invalid_discovered_json")))
 }
 

@@ -826,7 +826,7 @@ fn with_details_in(
 
 /// `path` as a digest (`culprit digest` output), or `None` when it is a report or snapshot instead.
 fn read_digest(path: &std::path::Path) -> Result<Option<culprit_core::Digest>> {
-    let bytes = std::fs::read(path).map_err(|e| Error::not_found(format!("{}: {e}", path.display())))?;
+    let bytes = reports::read_report_bytes(path)?;
     let value: serde_json::Value =
         serde_json::from_slice(&bytes).map_err(|e| reports::malformed_report(path, &bytes, &e))?;
     if value.get("snapshot").is_some() || value.get("counts").is_none() || value.get("findings").is_none() {

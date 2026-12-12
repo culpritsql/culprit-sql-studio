@@ -1,5 +1,6 @@
 //! Saved connections: metadata in `connections.toml`. Secrets live in a `secrets::SecretStore` (the OS keychain).
 
+use crate::private_fs::io_error;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -9,6 +10,8 @@ use culprit_core::{AuthKind, ConnectionSpec, EngineId, Environment, Error, Resul
 use serde::{Deserialize, Serialize};
 
 use crate::private_fs;
+
+const MAX_CONNECTIONS_BYTES: u64 = 4 * 1024 * 1024;
 
 mod generations;
 use generations::Generations;
@@ -250,7 +253,6 @@ impl Store {
     }
 
     fn read_declaration(&self) -> Result<(ConnectionsFile, String)> {
-        const MAX_CONNECTIONS_BYTES: u64 = 4 * 1024 * 1024;
         let text = match private_fs::read_regular_string_bounded(&self.file, MAX_CONNECTIONS_BYTES) {
             Ok(text) => text,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -297,7 +299,11 @@ impl Store {
         if let Some(dir) = self.file.parent() {
             private_fs::create_dir(dir).map_err(|e| io_error(dir, e))?;
         }
-        let text = toml::to_string_pretty(file).map_err(|e| Error::internal(e.to_string()))?;
+        let text =
+            toml::to_string_pretty(file).map_err(|_| io_error(&self.file, std::io::ErrorKind::InvalidData.into()))?;
+        if text.len() as u64 > MAX_CONNECTIONS_BYTES {
+            return Err(io_error(&self.file, std::io::ErrorKind::FileTooLarge.into()));
+        }
         let digest = culprit_core::telemetry::digest(text.as_bytes());
         Generations::beside(&self.file).reconcile(&mut file.connections, &digest, &written)?;
         #[cfg(test)]
@@ -309,7 +315,7 @@ impl Store {
         let result = match &file.observed {
             None => private_fs::write_new(&self.file, text.as_bytes()),
             Some(expected) => private_fs::write_checked(&self.file, text.as_bytes(), || {
-                let current = private_fs::read_regular_bounded(&self.file, 4 * 1024 * 1024)?;
+                let current = private_fs::read_regular_bounded(&self.file, MAX_CONNECTIONS_BYTES)?;
                 if culprit_core::telemetry::digest(&current) != *expected {
                     return Err(std::io::ErrorKind::AlreadyExists.into());
                 }
@@ -724,10 +730,6 @@ impl Store {
         self.save(&mut file, BTreeSet::new())?;
         Ok(removed)
     }
-}
-
-fn io_error(path: &Path, error: std::io::Error) -> Error {
-    Error::internal(format!("{}: {error}", path.display()))
 }
 
 /// The parser reason, with each double-quoted value replaced by `?`. Field names stay in backticks.

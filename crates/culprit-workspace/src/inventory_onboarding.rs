@@ -168,7 +168,7 @@ fn plan_inventory_targets<'a>(
 }
 
 pub fn write_rendered_artifacts(output_dir: &Path, artifacts: &[RenderedArtifact]) -> Result<Vec<PathBuf>> {
-    private_fs::create_dir(output_dir).map_err(|e| Error::internal(format!("{}: {e}", output_dir.display())))?;
+    private_fs::create_dir(output_dir).map_err(|e| crate::private_fs::io_error(output_dir, e))?;
     let mut written = Vec::with_capacity(artifacts.len());
     for artifact in artifacts {
         if artifact.relative_path.is_absolute()
@@ -178,10 +178,10 @@ pub fn write_rendered_artifacts(output_dir: &Path, artifacts: &[RenderedArtifact
         }
         let full = output_dir.join(&artifact.relative_path);
         if let Some(parent) = full.parent() {
-            private_fs::create_dir(parent).map_err(|e| Error::internal(format!("{}: {e}", parent.display())))?;
+            private_fs::create_dir(parent).map_err(|e| crate::private_fs::io_error(parent, e))?;
         }
         private_fs::write_atomic(&full, artifact.contents.as_bytes())
-            .map_err(|e| Error::internal(format!("{}: {e}", full.display())))?;
+            .map_err(|e| crate::private_fs::io_error(&full, e))?;
         written.push(full);
     }
     Ok(written)

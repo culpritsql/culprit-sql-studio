@@ -3,7 +3,7 @@
 use crate::{LiveArgs, output::Out};
 use culprit_core::{Error, LiveState, Result, SessionAction, SessionActionRequest, SessionActionTarget, t};
 use culprit_workspace::Workspace;
-use std::{io::Read, path::Path};
+use std::path::Path;
 
 const MAX_OBSERVATION_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -53,16 +53,8 @@ fn action_request(
 
 fn read_observation(path: &Path) -> Result<LiveState> {
     let unreadable = || Error::invalid(t!("cli.live.observation_unreadable"));
-    let file = std::fs::File::open(path).map_err(|_| unreadable())?;
-    let metadata = file.metadata().map_err(|_| unreadable())?;
-    if !metadata.is_file() || metadata.len() > MAX_OBSERVATION_BYTES {
-        return Err(unreadable());
-    }
-    let mut bytes = Vec::new();
-    file.take(MAX_OBSERVATION_BYTES + 1).read_to_end(&mut bytes).map_err(|_| unreadable())?;
-    if bytes.len() as u64 > MAX_OBSERVATION_BYTES {
-        return Err(unreadable());
-    }
+    let bytes =
+        culprit_admission::durable_fs::read_regular_bounded(path, MAX_OBSERVATION_BYTES).map_err(|_| unreadable())?;
     serde_json::from_slice(&bytes).map_err(|_| unreadable())
 }
 

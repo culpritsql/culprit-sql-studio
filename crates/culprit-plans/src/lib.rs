@@ -28,6 +28,9 @@ pub use plan_diff::{
 };
 
 pub use culprit_model::plan::MAX_PLAN_BYTES;
+
+/// A UTF-16 plan can use two bytes per source character.
+pub const MAX_ENCODED_PLAN_BYTES: usize = MAX_PLAN_BYTES * 2;
 /// Plan text from a file, with the provenance needed to report source positions.
 #[derive(Debug)]
 pub struct DecodedPlan {
@@ -53,7 +56,7 @@ impl DecodedPlan {
 /// Decode a plan file: UTF-8 (with or without a byte-order mark) or UTF-16 with a byte-order mark, which is how SSMS
 /// saves .sqlplan files. A UTF-16 file's XML declaration is rewritten to say UTF-8, which the text now is.
 pub fn decode(bytes: &[u8]) -> Result<DecodedPlan> {
-    if bytes.len() > MAX_PLAN_BYTES * 2 {
+    if bytes.len() > MAX_ENCODED_PLAN_BYTES {
         return Err(too_large(bytes.len()));
     }
     let utf16 = |units: Vec<u16>| {

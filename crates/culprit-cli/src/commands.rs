@@ -111,8 +111,7 @@ pub(super) async fn saved(ws: &Workspace, command: SavedCommand, out: &Out) -> R
         SavedCommand::Add { name, sql, file, connection, description } => {
             let sql = match (sql, file) {
                 (Some(sql), _) => sql,
-                (None, Some(path)) => std::fs::read_to_string(&path)
-                    .map_err(|e| culprit_core::Error::invalid(format!("{}: {e}", path.display())))?,
+                (None, Some(path)) => crate::input::sql(&path)?,
                 (None, None) => return Err(culprit_core::Error::invalid(t!("cli.saved.pass_sql"))),
             };
             let query = culprit_workspace::saved::SaveQuery { name, sql, connection, description, previous_name: None };
@@ -205,7 +204,7 @@ fn explain_sql(ws: &Workspace, args: &ExplainArgs) -> Result<String> {
         return Ok(sql.clone());
     }
     if let Some(file) = &args.file {
-        return std::fs::read_to_string(file).map_err(|e| Error::invalid(format!("{}: {e}", file.display())));
+        return crate::input::sql(file);
     }
     if let Some(id) = &args.query_id {
         let report = load(ws, &args.connection, None)?;

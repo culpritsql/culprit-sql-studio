@@ -322,9 +322,7 @@ pub async fn run(ws: &Workspace, args: TriageWarehouseArgs, out: &Out) -> Result
     let cancellation = CollectionCancellation::default();
 
     let proposed_text = match &args.proposed_sql {
-        Some(path) => {
-            Some(std::fs::read_to_string(path).map_err(|_| Error::invalid(t!("agent.triage.invalid_sql_file")))?)
-        }
+        Some(path) => Some(crate::input::sql(path).map_err(|_| Error::invalid(t!("agent.triage.invalid_sql_file")))?),
         None => None,
     };
 

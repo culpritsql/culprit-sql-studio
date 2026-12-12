@@ -33,7 +33,7 @@ pub fn import_file(path: &Path, operation: &OperationHandle) -> Result<IncidentH
         return Err(DeliveryProblem::Capacity.error());
     }
     check(operation)?;
-    let file = std::fs::File::open(path).map_err(|_| unreadable())?;
+    let file = crate::private_fs::open_regular(path).map_err(|_| unreadable())?;
     let metadata = file.metadata().map_err(|_| unreadable())?;
     if !metadata.is_file() || metadata.len() > MAX_HISTORY_FILE_BYTES {
         return Err(DeliveryProblem::Capacity.error());

@@ -48,15 +48,13 @@ pub(crate) fn run(ws: &Workspace, args: LintSqlArgs, out: &Out) -> culprit_core:
         let snapshot = culprit_workspace::resolve_snapshot(&base_report.snapshot, ws.roster())?;
         for path in resolved {
             let uri = path.to_string_lossy().into_owned();
-            const MAX_SQL_FILE_BYTES: u64 = 16 * 1024 * 1024;
-            let raw = culprit_admission::durable_fs::read_regular_string_bounded(&path, MAX_SQL_FILE_BYTES)
-                .map_err(|e| Error::invalid(format!("{}: {e}", path.display())))?;
+            let raw = crate::input::sql(&path)?;
             let sql_text = if write {
                 let (rewritten, applied) = culprit_workspace::apply_sql_fixes_in(&snapshot, &raw)?;
                 if applied > 0 && rewritten != raw {
                     culprit_admission::durable_fs::replace_user_file(&path, rewritten.as_bytes(), false)
                         .and_then(|replaced| replaced.sync_parent())
-                        .map_err(|e| Error::invalid(format!("{}: {e}", path.display())))?;
+                        .map_err(|e| crate::input::invalid_file(&path, e))?;
                 }
                 rewritten
             } else {
@@ -163,7 +161,7 @@ fn collect_sql_dir(
     if depth > 16 {
         return Ok(());
     }
-    let entries = std::fs::read_dir(dir).map_err(|e| Error::invalid(format!("{}: {e}", dir.display())))?;
+    let entries = std::fs::read_dir(dir).map_err(|e| crate::input::invalid_file(dir, e))?;
     let mut items: Vec<(PathBuf, std::fs::FileType)> = entries
         .filter_map(|e| {
             let e = e.ok()?;

@@ -179,10 +179,11 @@ fn save_report(dir: &Path, report: &Report, route: Option<String>) -> Result<()>
     let any_path = selected_summary_path(dir, None, population)?;
     let window_path =
         summary.window_minutes.map(|minutes| selected_summary_path(dir, Some(minutes), population)).transpose()?;
-    private_fs::create_dir(dir).map_err(|e| Error::internal(format!("{}: {e}", dir.display())))?;
+    private_fs::create_dir(dir).map_err(|e| crate::private_fs::io_error(dir, e))?;
     let path = dir.join(format!("{}.json", report.snapshot.id));
     let json = storage::encode(report, route.as_deref()).map_err(|e| Error::internal(e.to_string()))?;
-    let _lock = private_fs::lock(&dir.join("latest.json")).map_err(|e| Error::internal(e.to_string()))?;
+    let latest = dir.join("latest.json");
+    let _lock = private_fs::lock(&latest).map_err(|error| private_fs::io_error(&latest, error))?;
     crate::RequestOperation::begin_commit()?;
     // The report and its private route provenance commit in the same rename.
     crate::RequestOperation::record_result(write_atomic(&path, &json), crate::EffectReceipt::PartialReport)?;
@@ -219,12 +220,33 @@ fn may_replace_latest(old: &ReportSummary, new: &ReportSummary) -> bool {
     time(old).zip(time(new)).is_none_or(|(old, new)| old <= new)
 }
 
+// A report can contain a full acquired snapshot, plans and its derived findings. Apply the
+// same envelope to explicit reads, saved replay, and writes so a saved report can be re-opened.
+const MAX_REPORT_BYTES: u64 = 256 * 1024 * 1024;
+
+fn read_file(path: &Path) -> std::io::Result<Vec<u8>> {
+    private_fs::read_regular_bounded(path, MAX_REPORT_BYTES)
+}
+
+pub(crate) fn read_report_bytes(path: &Path) -> Result<Vec<u8>> {
+    read_file(path).map_err(|error| {
+        let code = match error.kind() {
+            std::io::ErrorKind::NotFound => culprit_core::ErrorCode::NotFound,
+            _ => culprit_core::ErrorCode::InvalidInput,
+        };
+        Error::file(code, path, &error)
+    })
+}
+
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    if bytes.len() as u64 > MAX_REPORT_BYTES {
+        return Err(private_fs::io_error(path, std::io::ErrorKind::FileTooLarge.into()));
+    }
     #[cfg(test)]
     if FAIL_REPORT_WRITE.with(|failure| failure.borrow().as_deref() == Some(path)) {
         return Err(Error::internal("fixture report write failed"));
     }
-    private_fs::write_atomic(path, bytes).map_err(|e| Error::internal(format!("{}: {e}", path.display())))
+    private_fs::write_atomic(path, bytes).map_err(|e| crate::private_fs::io_error(path, e))
 }
 
 #[cfg(test)]
@@ -281,9 +303,7 @@ pub fn counters_history(dir: &Path, now: &str) -> Vec<Counters> {
         if id_epoch(&id).is_some_and(|t| t < oldest) {
             continue;
         }
-        if let Some(c) =
-            fs::read(counters_path(dir, &id)).ok().and_then(|b| serde_json::from_slice::<Counters>(&b).ok())
-        {
+        if let Some(c) = read_counters_scoped(dir, &id, None) {
             out.push(c);
         }
     }
@@ -535,7 +555,7 @@ fn evictions_baseline_scoped(
 }
 
 fn read_counters_scoped(dir: &Path, id: &str, roster: Option<&Roster>) -> Option<Counters> {
-    let bytes = fs::read(counters_path(dir, id)).ok()?;
+    let bytes = read_file(&counters_path(dir, id)).ok()?;
     let counters = serde_json::from_slice::<Counters>(&bytes).ok()?;
     admit_history(&counters, roster).ok()?;
     Some(counters)
@@ -562,10 +582,10 @@ pub(crate) fn latest_selected_summary(
 /// The comparison command explicitly selected the newest report. A bad selection is an error.
 pub(crate) fn latest_plan_summary(directory: &Path) -> Result<Option<ReportSummary>> {
     let path = summary_path(directory, None);
-    let bytes = match fs::read(&path) {
+    let bytes = match read_file(&path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(Error::invalid(format!("{}: {error}", path.display()))),
+        Err(error) => return Err(Error::file(culprit_core::ErrorCode::InvalidInput, &path, &error)),
     };
     let summary: ReportSummary =
         serde_json::from_slice(&bytes).map_err(|error| malformed_report(&path, &bytes, &error))?;
@@ -577,7 +597,7 @@ pub(crate) fn latest_plan_summary(directory: &Path) -> Result<Option<ReportSumma
 
 /// A summary this version wrote, of a report it reads; `None` for one another version left behind.
 fn read_summary(path: &Path) -> Option<ReportSummary> {
-    let bytes = fs::read(path).ok()?;
+    let bytes = read_file(path).ok()?;
     let mut summary: ReportSummary = serde_json::from_slice(&bytes).ok()?;
     if summary.format != culprit_core::SNAPSHOT_FORMAT {
         return None;
@@ -595,7 +615,7 @@ pub fn latest(dir: &Path, window_minutes: Option<u32>) -> Result<Option<Report>>
 }
 
 pub fn load(path: &Path) -> Result<Report> {
-    let bytes = fs::read(path).map_err(|e| Error::not_found(format!("{}: {e}", path.display())))?;
+    let bytes = read_report_bytes(path)?;
     storage::decode(&bytes).map_err(|e| {
         // `latest.json` is the one-line summary of the newest scan, not the scan itself.
         if serde_json::from_slice::<ReportSummary>(&bytes).is_ok() {
@@ -684,7 +704,7 @@ struct WrappedCounterBaselineSnapshot {
 /// Lightweight reader for `apply_counter_baselines`: deserializes only database identity, index contention/escalation
 /// counters, and operational counters, skipping workloads, execution plans, catalog tables, findings, and `_culprit_store`.
 fn load_counter_baseline_snapshot(path: &Path) -> Result<culprit_core::SnapshotDraft> {
-    let bytes = fs::read(path).map_err(|e| Error::not_found(format!("{}: {e}", path.display())))?;
+    let bytes = read_report_bytes(path)?;
     let snapshot = read_history_json(
         path,
         &bytes,
@@ -740,7 +760,7 @@ fn read_saved_snapshot(
     roster: Option<&Roster>,
     comparison: Option<(&crate::PlanComparisonSource, Option<&EngineId>)>,
 ) -> Result<culprit_core::SnapshotDraft> {
-    let bytes = fs::read(path).map_err(|e| Error::not_found(format!("{}: {e}", path.display())))?;
+    let bytes = read_report_bytes(path)?;
     if let Some(roster) = roster {
         storage::preflight_history_plans(&bytes, roster, comparison)?;
     }
@@ -854,7 +874,7 @@ pub(crate) fn malformed_report(path: &Path, bytes: &[u8], error: &serde_json::Er
 fn load_snapshot_and_recorded_changes(
     path: &Path,
 ) -> Result<(culprit_core::SnapshotDraft, Vec<culprit_core::ChangeEvent>)> {
-    let bytes = fs::read(path).map_err(|e| Error::not_found(format!("{}: {e}", path.display())))?;
+    let bytes = read_report_bytes(path)?;
     decode_snapshot_and_recorded_changes(path, &bytes)
 }
 
@@ -883,7 +903,7 @@ pub(crate) fn load_timeline_scan(
     path: &Path,
     roster: Option<&Roster>,
 ) -> Result<(culprit_core::SnapshotDraft, crate::analysis::Input, Vec<culprit_core::ChangeEvent>)> {
-    let bytes = fs::read(path).map_err(|e| Error::not_found(format!("{}: {e}", path.display())))?;
+    let bytes = read_report_bytes(path)?;
     let scan = decode_snapshot_bytes(path, &bytes)?;
     #[cfg(test)]
     HISTORY_FULL_DECODES.with(|count| count.set(count.get() + 1));
@@ -927,7 +947,7 @@ fn load_saved_input_for(
     roster: Option<&Roster>,
     purpose: storage::ReplayPurpose,
 ) -> Result<(crate::analysis::Input, bool)> {
-    let bytes = fs::read(path).map_err(|e| Error::not_found(format!("{}: {e}", path.display())))?;
+    let bytes = read_report_bytes(path)?;
     let value = analysis_json(path, &bytes)?;
     let owned = match (row, value.get(storage::OWNER_KEY).and_then(serde_json::Value::as_str)) {
         (Some(row), Some(owner)) if culprit_core::telemetry::valid_digest(owner) => owner == report_route(row)?,
@@ -946,7 +966,7 @@ fn read_analysis_input(
     roster: Option<&Roster>,
     purpose: storage::ReplayPurpose,
 ) -> Result<crate::analysis::Input> {
-    let bytes = fs::read(path).map_err(|e| Error::not_found(format!("{}: {e}", path.display())))?;
+    let bytes = read_report_bytes(path)?;
     decode_analysis_input(path, analysis_json(path, &bytes)?, roster, purpose)
 }
 
@@ -959,15 +979,7 @@ pub(crate) fn load_route_input(
     roster: &Roster,
     purpose: ReplayPurpose,
 ) -> Result<(crate::analysis::Input, Option<DeferredCollection>, bool)> {
-    use std::io::Read;
-    let read = |file: &Path| {
-        private_fs::open_regular(file).and_then(|mut file| {
-            let mut bytes = Vec::new();
-            file.read_to_end(&mut bytes)?;
-            Ok(bytes)
-        })
-    };
-    let bytes = read(path).map_err(|error| Error::not_found(format!("{}: {error}", path.display())))?;
+    let bytes = read_report_bytes(path)?;
     let mut value = analysis_json(path, &bytes)?;
     let owner = value.as_object_mut().and_then(|object| object.remove(storage::OWNER_KEY));
     if purpose == ReplayPurpose::SelectRoute {
@@ -1073,6 +1085,23 @@ pub fn list(dir: &Path) -> Result<Vec<ReportSummary>> {
 
 #[cfg(test)]
 mod tests {
+
+    #[cfg(unix)]
+    #[test]
+    fn shared_and_saved_report_reads_refuse_untrusted_files_before_decoding() {
+        use super::*;
+        let home = tempfile::tempdir().unwrap();
+        let report = home.path().join("CANARY_REPORT_3a5e");
+        let target = home.path().join("target");
+        fs::write(&target, b"{}").unwrap();
+        std::os::unix::fs::symlink(&target, &report).unwrap();
+        assert!(read_report_bytes(&report).is_err());
+        fs::remove_file(&report).unwrap();
+        fs::File::create(&report).unwrap().set_len(MAX_REPORT_BYTES + 1).unwrap();
+        let error = read_report_bytes(&report).unwrap_err();
+        assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+        assert!(!serde_json::to_string(&error).unwrap().contains("CANARY_REPORT_3a5e"));
+    }
 
     #[test]
     fn report_and_snapshot_readers_discard_wrong_typed_values_in_saved_plans() {

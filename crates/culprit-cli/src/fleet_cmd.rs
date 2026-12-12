@@ -13,7 +13,6 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
 };
-use tokio::io::AsyncReadExt;
 
 const MAX_INVENTORY_BYTES: u64 = 16 * 1024 * 1024;
 #[derive(Args)]
@@ -50,12 +49,11 @@ pub(crate) async fn run(ws: &Workspace, args: FleetArgs, out: &Out) -> Result<u8
     Ok(if summary.incomplete > 0 { 2 } else { 0 })
 }
 async fn read_inventory(path: &Path) -> Result<FleetInventory> {
-    let file = tokio::fs::File::open(path).await.map_err(|_| invalid_inventory())?;
-    let mut bytes = Vec::new();
-    file.take(MAX_INVENTORY_BYTES + 1).read_to_end(&mut bytes).await.map_err(|_| invalid_inventory())?;
-    if bytes.len() as u64 > MAX_INVENTORY_BYTES {
-        return Err(invalid_inventory());
-    }
+    let path = path.to_path_buf();
+    let bytes = culprit_workspace::run_blocking(move || {
+        culprit_admission::durable_fs::read_regular_bounded(&path, MAX_INVENTORY_BYTES).map_err(|_| invalid_inventory())
+    })
+    .await?;
     serde_json::from_slice(&bytes).map_err(|_| invalid_inventory())
 }
 fn invalid_inventory() -> Error {

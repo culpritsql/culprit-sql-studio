@@ -1,6 +1,5 @@
 //! `culprit blocking` and `culprit deadlocks`: who blocks whom right now, and recent deadlocks explained.
 
-use std::io::Read;
 use std::path::PathBuf;
 
 use clap::Args;
@@ -113,15 +112,11 @@ fn blocking_json(live: &LiveState) -> Value {
 pub async fn deadlocks(ws: &Workspace, args: DeadlocksArgs, out: &Out) -> Result<u8> {
     let report = match (&args.file, &args.connection) {
         (Some(path), _) => {
-            let text = if path.as_os_str() == "-" {
-                let mut buf = String::new();
-                std::io::stdin().read_to_string(&mut buf).map_err(|e| Error::invalid(e.to_string()))?;
-                buf
-            } else {
-                std::fs::read_to_string(path).map_err(|e| Error::invalid(format!("{}: {e}", path.display())))?
-            };
+            let bytes = crate::input::bytes_or_stdin(path, culprit_plans::MAX_PLAN_BYTES as u64)?;
+            let text = std::str::from_utf8(&bytes)
+                .map_err(|_| crate::input::invalid_file(path, std::io::ErrorKind::InvalidData.into()))?;
             DeadlockReport {
-                deadlocks: culprit_workspace::plan_io::deadlocks(&text, ws.roster())?,
+                deadlocks: culprit_workspace::plan_io::deadlocks(text, ws.roster())?,
                 source: t!("cli.deadlocks.from_file"),
                 ..Default::default()
             }

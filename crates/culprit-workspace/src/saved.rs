@@ -1,6 +1,7 @@
 //! Saved queries: named statements kept in `queries.toml` next to `connections.toml`, rerun from the editor, the command
 //! palette or the CLI. They hold SQL only, never results or secrets.
 
+#[cfg(test)]
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -11,6 +12,7 @@ use ts_rs::TS;
 use crate::private_fs;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct SavedQuery {
     /// The alias it is found and run by, unique ignoring case.
     pub name: String,
@@ -28,6 +30,7 @@ pub struct SavedQuery {
 
 /// What the UI and CLI send to save a query. `previous_name` renames an existing one.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default)]
+#[serde(deny_unknown_fields)]
 pub struct SaveQuery {
     pub name: String,
     pub sql: String,
@@ -40,6 +43,7 @@ pub struct SaveQuery {
 }
 
 #[derive(Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 struct QueriesFile {
     #[serde(default, rename = "query")]
     queries: Vec<SavedQuery>,
@@ -50,6 +54,7 @@ pub struct SavedQueries {
 }
 
 const MAX_NAME: usize = 80;
+const MAX_SAVED_QUERIES_BYTES: u64 = 4 * 1024 * 1024;
 
 fn now() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
@@ -69,7 +74,6 @@ impl SavedQueries {
     }
 
     fn load(&self) -> Result<QueriesFile> {
-        const MAX_SAVED_QUERIES_BYTES: u64 = 4 * 1024 * 1024;
         let text = match private_fs::read_regular_string_bounded(&self.file, MAX_SAVED_QUERIES_BYTES) {
             Ok(text) => text,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(QueriesFile::default()),
@@ -82,7 +86,11 @@ impl SavedQueries {
         if let Some(dir) = self.file.parent() {
             private_fs::create_dir(dir).map_err(|e| io_error(dir, e))?;
         }
-        let text = toml::to_string_pretty(file).map_err(|e| Error::internal(e.to_string()))?;
+        let text =
+            toml::to_string_pretty(file).map_err(|_| Error::internal(culprit_core::t!("engine.saved.file_invalid")))?;
+        if text.len() as u64 > MAX_SAVED_QUERIES_BYTES {
+            return Err(private_fs::io_error(&self.file, std::io::ErrorKind::FileTooLarge.into()));
+        }
         private_fs::write_atomic(&self.file, text.as_bytes()).map_err(|e| io_error(&self.file, e))
     }
 
@@ -177,6 +185,22 @@ mod tests {
 
     fn input(name: &str, sql: &str) -> SaveQuery {
         SaveQuery { name: name.into(), sql: sql.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn refusing_a_query_file_preserves_the_original() {
+        let home = tempfile::tempdir().unwrap();
+        let saved = SavedQueries::new(home.path());
+        let before = b"unexpected = 42\n";
+        fs::write(&saved.file, before).unwrap();
+        assert!(saved.put(input("Orders", "SELECT 1")).is_err());
+        assert_eq!(fs::read(&saved.file).unwrap(), before);
+        assert!(
+            serde_json::from_value::<SaveQuery>(serde_json::json!({
+                "name": "Orders", "sql": "SELECT 1", "unknown": 42
+            }))
+            .is_err()
+        );
     }
 
     #[test]

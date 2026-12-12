@@ -10,6 +10,7 @@ mod dashboard_cmd;
 mod evidence_cmd;
 mod fleet_cmd;
 mod incident_cmd;
+mod input;
 mod lint_cmd;
 mod live_cmd;
 mod locks;
