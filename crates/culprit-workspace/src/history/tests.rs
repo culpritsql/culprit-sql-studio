@@ -70,7 +70,7 @@ fn warm_jobless_history_keeps_the_timeline_and_index_ages_without_full_decodes()
     assert_eq!(HISTORY_FULL_DECODES.with(std::cell::Cell::get), 0);
 
     for id in reports::report_ids(dir.path()) {
-        std::fs::remove_file(path(dir.path(), &id)).unwrap();
+        std::fs::remove_file(path(dir.path(), &id).unwrap()).unwrap();
     }
     let _ = events(dir.path(), start, end, crate::fixture_admission::fixture_roster());
     assert_eq!(HISTORY_FULL_DECODES.with(std::cell::Cell::get), MAX_BACKFILL);
