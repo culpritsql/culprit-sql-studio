@@ -12,7 +12,10 @@ fn missing_prerequisites_withhold_current_and_retained_plan_sql_after_native_ann
     let native = serde_json::to_value(&plan.root).unwrap();
     let insight =
         plan.insights.as_ref().unwrap().items.iter().find(|insight| insight.rule.as_str() == "heap-fetches").unwrap();
-    assert!(insight.fix_sql.as_deref().is_some_and(|sql| sql.starts_with("VACUUM")));
+    assert!(
+        crate::fixture_admission::granted_advice(plan.engine_id(), insight.fix_sql.as_ref())
+            .is_some_and(|sql| sql.starts_with("VACUUM"))
+    );
     let original_fix = insight.fix.clone();
     let original_verify = insight.verify.clone();
     let scan: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();

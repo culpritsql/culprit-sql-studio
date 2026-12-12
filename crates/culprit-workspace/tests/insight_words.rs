@@ -39,7 +39,7 @@ fn words(dir: &str) -> String {
             let _ = writeln!(out, "[{}] {}", i.rule, i.title);
             let _ = writeln!(out, "  detail: {}", i.detail);
             let _ = writeln!(out, "  fix: {}", i.fix);
-            if let Some(sql) = &i.fix_sql {
+            if let Some(sql) = crate::fixture_admission::granted_advice(plan.engine_id(), i.fix_sql.as_ref()) {
                 let _ = writeln!(out, "  sql: {}", sql.replace('\n', "\n       "));
             }
             let _ = writeln!(out, "  verify: {}", i.verify);

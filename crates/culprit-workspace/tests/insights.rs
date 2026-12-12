@@ -137,7 +137,11 @@ fn sql_server_shapes() {
     let maxdop = find("mssql-maxdop1.sqlplan", "parallelism-blocked");
     assert!(maxdop.title.contains("MAXDOP") && maxdop.severity == Severity::Low, "{maxdop:?}");
     let hint = find("mssql-missing.sqlplan", "missing-index-hint");
-    assert!(hint.fix_sql.as_deref().unwrap().starts_with("CREATE NONCLUSTERED INDEX"));
+    assert!(
+        crate::fixture_admission::granted_advice(&engine_ids::MSSQL, hint.fix_sql.as_ref())
+            .unwrap()
+            .starts_with("CREATE NONCLUSTERED INDEX")
+    );
     assert!(find("mssql-sort-spill.sqlplan", "spill").title.contains("tempdb"));
     assert!(find("mssql-grant.sqlplan", "memory-grant").title.starts_with("Reserves 41.5 MB"));
     let spill = load("mssql-sort-spill.sqlplan");
@@ -228,14 +232,24 @@ fn postgres_shapes() {
     let mis = find("pg-misestimate.json", "misestimate");
     assert!(mis.title.starts_with("Expected 438 rows from customers"), "{}", mis.title);
     // The filter is on `id % 4`, an expression: multi-column statistics on plain columns wouldn't help.
-    assert!(!mis.fix_sql.as_deref().unwrap().contains("CREATE STATISTICS"), "{:?}", mis.fix_sql);
+    assert!(
+        !crate::fixture_admission::granted_advice(&engine_ids::POSTGRES, mis.fix_sql.as_ref())
+            .unwrap()
+            .contains("CREATE STATISTICS"),
+        "{:?}",
+        mis.fix_sql
+    );
     assert!(mis.fix.contains("expression"), "{}", mis.fix);
     // 400K one-row index lookups on an outer side estimated at 501K: the optimizer weighed a hash join against this loop
     // with the right numbers and chose the loop.
     assert!(!rules("pg-loops.json").contains(&"nested-loops".into()));
     // 8K heap fetches in a 2.7 ms run: said, but Low.
     let fetches = find("pg-heap-fetches.json", "heap-fetches");
-    assert!(fetches.fix_sql.as_deref().unwrap().starts_with("VACUUM"));
+    assert!(
+        crate::fixture_admission::granted_advice(&engine_ids::POSTGRES, fetches.fix_sql.as_ref())
+            .unwrap()
+            .starts_with("VACUUM")
+    );
     assert_eq!(fetches.severity, Severity::Low);
     assert!(find("pg-cross.json", "no-join-predicate").title.contains("customers and products"));
     assert!(!rules("pg-cross.json").contains(&"nested-loops".into()), "a cross join isn't also a loop problem");

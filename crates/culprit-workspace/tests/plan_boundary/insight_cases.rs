@@ -1,3 +1,4 @@
+use crate::fixture_admission::granted_advice;
 use culprit_core::analysis::plan_catalog::CatalogColumn;
 use culprit_plans::insights::CHANGED_SINCE_CAPTURE;
 mod compilation;
@@ -169,7 +170,7 @@ fn trigram_advice_respects_managed_storage_and_native_engine_support() {
             advice.fix,
             "A trigram index answers '%…%' searches: enable pg_trgm and index message with gin_trgm_ops. If you only need prefixes, drop the leading %."
         );
-        assert_eq!(advice.fix_sql, index_clause.map(|clause| format!(
+        assert_eq!(granted_advice(p.engine_id(),advice.fix_sql.as_ref()), index_clause.map(|clause| format!(
             "CREATE EXTENSION IF NOT EXISTS pg_trgm;\n{clause} ix_events_message_trgm\n    ON public.events USING gin (message gin_trgm_ops);"
         )), "{kind:?}, {table}, {parent:?}");
     }
@@ -197,7 +198,7 @@ fn misestimate_remedies_use_the_admitted_owners_and_qualified_targets() {
         });
         let item =
             insight_items(&plan).into_iter().find(|item| item.rule == PortablePlanRule::Misestimate.id()).unwrap();
-        (item.fix, item.fix_sql)
+        (item.fix, granted_advice(plan.engine_id(), item.fix_sql.as_ref()))
     };
 
     let filters = "customer_id = 1 AND status = 2";
@@ -348,7 +349,9 @@ fn compilation_warning_context_uses_typed_statistics_columns() {
     let scoped = statistics_note(insight_items(view.wire()));
     assert!(scoped.title.contains("tenant_id"));
     assert!(scoped.detail.contains("ix_orders_tenant"));
-    assert!(scoped.fix_sql.as_deref().is_some_and(|sql| sql.contains("sys.databases")));
+    assert!(
+        granted_advice(native.engine_id(), scoped.fix_sql.as_ref()).is_some_and(|sql| sql.contains("sys.databases"))
+    );
 
     let assert_foreign_rejected = |p: &Plan| {
         let mut foreign = p.portable().clone();
@@ -769,7 +772,7 @@ fn spills_and_misestimates_explain_each_other() {
     assert!(mis.title.starts_with("Expected 248 rows from customers, got 50K"), "{}", mis.title);
     assert!(mis.detail.contains("observations alone do not establish"));
     assert!(
-        mis.fix_sql.as_deref().unwrap().contains("CREATE STATISTICS"),
+        granted_advice(p.engine_id(), mis.fix_sql.as_ref()).unwrap().contains("CREATE STATISTICS"),
         "two filtered columns → extended statistics"
     );
 }
@@ -960,7 +963,11 @@ fn misestimate_advice_fits_the_table_and_the_server() {
     assert_eq!(tv.fix_sql, None);
     assert!(tv.fix.contains("native input kind"), "{}", tv.fix);
     assert_eq!(fix(&scan("#work")).fix_sql, None, "a temporary table's statistics belong to its session");
-    assert!(fix(&scan("dbo.orders")).fix_sql.unwrap().starts_with("UPDATE STATISTICS [dbo].[orders]"));
+    assert!(
+        granted_advice(&ids::MSSQL, fix(&scan("dbo.orders")).fix_sql.as_ref())
+            .unwrap()
+            .starts_with("UPDATE STATISTICS [dbo].[orders]")
+    );
     // A mismatch without an ancestor spill must not acquire spill context.
     assert!(!fix(&scan("dbo.orders")).detail.contains("also recorded a spill"));
 
@@ -977,7 +984,7 @@ fn misestimate_advice_fits_the_table_and_the_server() {
         if let Some(v) = version {
             p.facts_mut().server_version = Some(v.into());
         }
-        fix(&p).fix_sql.unwrap()
+        granted_advice(p.engine_id(), fix(&p).fix_sql.as_ref()).unwrap()
     };
     assert!(mysql(None, Some("8.0.36")).contains("UPDATE HISTOGRAM ON `status`"));
     assert_eq!(mysql(None, Some("5.7.44")), "ANALYZE TABLE `shop`.`orders`;", "no histograms before 8.0");
@@ -1068,7 +1075,9 @@ fn sqlite_says_when_it_builds_an_index_itself() {
         insight_items(&p).into_iter().filter(|i| i.rule == PlanRuleId::from_static("automatic-index")).collect();
     assert_eq!(found.len(), 1, "{:?}", rules(&p));
     assert!(
-        found[0].fix_sql.as_deref().unwrap_or("").starts_with("CREATE INDEX IF NOT EXISTS \"ix_visits_event_id\""),
+        granted_advice(p.engine_id(), found[0].fix_sql.as_ref())
+            .unwrap_or_default()
+            .starts_with("CREATE INDEX IF NOT EXISTS \"ix_visits_event_id\""),
         "{:?}",
         found[0].fix_sql
     );
@@ -1588,10 +1597,18 @@ fn smaller_rules_hold_for_this_plan() {
     };
     let most = jit(300.0, 400.0);
     assert_eq!(most.severity, Severity::Medium);
-    assert!(most.fix_sql.as_deref().unwrap().starts_with("-- In your session"), "{:?}", most.fix_sql);
+    assert!(
+        granted_advice(&ids::POSTGRES, most.fix_sql.as_ref()).unwrap().starts_with("-- In your session"),
+        "{:?}",
+        most.fix_sql
+    );
     let some = jit(100.0, 400.0);
     assert_eq!(some.severity, Severity::Low);
-    assert!(!some.fix_sql.as_deref().unwrap().contains("ALTER ROLE"), "{:?}", some.fix_sql);
+    assert!(
+        !granted_advice(&ids::POSTGRES, some.fix_sql.as_ref()).unwrap().contains("ALTER ROLE"),
+        "{:?}",
+        some.fix_sql
+    );
 
     // PostgreSQL's planning on Culprit's fresh connection includes loading table metadata.
     let mut p = actual(ids::POSTGRES, node(0, "Seq Scan", NodeKind::Scan), 3.0);
@@ -1672,7 +1689,11 @@ fn smaller_rules_hold_for_this_plan() {
         .into_iter()
         .find(|i| i.rule == MssqlPlanRule::MissingStatistics.id())
         .unwrap();
-    assert!(stats.fix_sql.unwrap().starts_with("SELECT name, is_auto_create_stats_on"));
+    assert!(
+        granted_advice(&ids::MSSQL, stats.fix_sql.as_ref())
+            .unwrap()
+            .starts_with("SELECT name, is_auto_create_stats_on")
+    );
 
     // MySQL's join buffer where possible keys exist: no claim that there is no index.
     let mut buffered = node(0, "Table scan", NodeKind::Scan);
@@ -1686,7 +1707,7 @@ fn smaller_rules_hold_for_this_plan() {
         .find(|i| i.rule == PlanRuleId::from_static("join-buffer"))
         .unwrap();
     assert!(!i.title.contains("without an index") && i.detail.contains("ix_items_price"), "{}", i.title);
-    assert!(i.fix_sql.as_deref().unwrap().starts_with("ANALYZE TABLE"), "{:?}", i.fix_sql);
+    assert!(granted_advice(&ids::MYSQL, i.fix_sql.as_ref()).unwrap().starts_with("ANALYZE TABLE"), "{:?}", i.fix_sql);
 }
 
 #[test]
@@ -1880,19 +1901,17 @@ fn a_saved_statistics_warning_does_not_prescribe_a_refresh_from_a_seek() {
     assert!(warning.title.starts_with("The captured plan reported"), "{}", warning.title);
     assert!(warning.detail.contains("histogram describes only the first key"), "{}", warning.detail);
     assert!(!warning.title.contains("out of date"));
-    assert!(!warning.fix_sql.as_deref().unwrap_or_default().contains("UPDATE STATISTICS"));
+    assert!(!granted_advice(p.engine_id(), warning.fix_sql.as_ref()).unwrap_or_default().contains("UPDATE STATISTICS"));
     assert!(warning.verify.contains("original saved XML"), "{}", warning.verify);
     let context = stale_index_statistics_in(crate::plan_boundary::portable_input(&p)).unwrap();
     let detail =
         stale_index_statistics_detail(&context, Some("The statistics were updated today with no changes since"));
     assert!(detail.contains("Current catalog: The statistics were updated today"), "{detail}");
     seek.facts_mut().columns_without_statistics = vec!["kind".into()];
-    let warning = insight_items(&plan(ids::MSSQL, seek))
-        .into_iter()
-        .find(|i| i.rule == MssqlPlanRule::MissingStatistics.id())
-        .unwrap();
+    let p = plan(ids::MSSQL, seek);
+    let warning = insight_items(&p).into_iter().find(|i| i.rule == MssqlPlanRule::MissingStatistics.id()).unwrap();
     assert!(warning.title.contains("captured plan"));
-    assert!(!warning.fix_sql.unwrap().contains("ALTER DATABASE"));
+    assert!(!granted_advice(p.engine_id(), warning.fix_sql.as_ref()).unwrap().contains("ALTER DATABASE"));
 }
 
 // The rows a sort expects from a scan planned on PostgreSQL's default guess (a parameter compared by range in a generic
@@ -2067,15 +2086,20 @@ fn scan_filter_advice_says_what_the_catalog_has() {
          another index you add on order_items leads with it: then that one index serves this query too."
     );
     // MS-8: the note says the order the SQL has, never one it doesn't.
-    assert!(none.fix_sql.as_deref().unwrap().contains("CREATE INDEX"), "{:?}", none.fix_sql);
-    assert!(none.fix_sql.as_deref().unwrap().contains("(quantity, product_id)"), "{:?}", none.fix_sql);
+    let index = granted_advice(&ids::POSTGRES, none.fix_sql.as_ref()).unwrap();
+    assert!(index.contains("CREATE INDEX"), "{index}");
+    assert!(index.contains("(quantity, product_id)"), "{index}");
     let has = scan("(order_items.product_id = $1)", Some("order_items_pkey=id\nix_items_product=product_id,quantity"));
     assert!(
         has.fix.starts_with("ix_items_product already starts with product_id, yet this plan reads order_items"),
         "{}",
         has.fix
     );
-    assert!(!has.fix_sql.as_deref().unwrap().contains("CREATE INDEX"), "{:?}", has.fix_sql);
+    assert!(
+        !granted_advice(&ids::POSTGRES, has.fix_sql.as_ref()).unwrap().contains("CREATE INDEX"),
+        "{:?}",
+        has.fix_sql
+    );
     let unknown = scan("(order_items.product_id = $1)", None);
     assert!(unknown.fix.contains("if one already exists, the optimizer didn't use it"), "{}", unknown.fix);
     assert!(!unknown.fix.contains("any order"), "{}", unknown.fix);
@@ -2261,7 +2285,7 @@ fn broad_index_seek_with_residual_filter_advises_composite_index() {
     let p = plan(ids::POSTGRES, seek.clone());
     let found = insight_items(&p);
     assert_eq!(found.iter().map(|i| i.rule.as_str()).collect::<Vec<_>>(), vec!["scan-filter"]);
-    let sql = found[0].fix_sql.as_deref().unwrap_or("");
+    let sql = granted_advice(p.engine_id(), found[0].fix_sql.as_ref()).unwrap_or_default();
     assert!(sql.contains("(tenant_id, status)"), "{sql}");
 
     // When the residual filter on a broad seek is blocked by a function or leading wildcard, non-sargable /
@@ -2689,7 +2713,7 @@ fn rarely_said_words() -> String {
             let _ = writeln!(out, "[{}] {}", i.rule, i.title);
             let _ = writeln!(out, "  detail: {}", i.detail);
             let _ = writeln!(out, "  fix: {}", i.fix);
-            if let Some(sql) = &i.fix_sql {
+            if let Some(sql) = granted_advice(p.engine_id(), i.fix_sql.as_ref()) {
                 let _ = writeln!(out, "  sql: {}", sql.replace('\n', "\n       "));
             }
             let _ = writeln!(out, "  verify: {}", i.verify);
@@ -3228,7 +3252,7 @@ fn scan_advice_sql(owner: EngineId, target: &str, predicate: &str) -> Option<Str
     insight_items(&source)
         .into_iter()
         .find(|item| item.rule == PortablePlanRule::ScanFilter.id())
-        .and_then(|item| item.fix_sql)
+        .and_then(|item| granted_advice(source.engine_id(), item.fix_sql.as_ref()))
 }
 
 fn registered_insights(plan: &Plan) -> culprit_core::PlanInsights {

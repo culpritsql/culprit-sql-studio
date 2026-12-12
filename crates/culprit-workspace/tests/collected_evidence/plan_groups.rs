@@ -420,7 +420,10 @@ async fn real_native_heap_fetch_advice_keeps_its_evidence_but_no_executable_sql_
         .iter()
         .find(|insight| insight.rule.as_str() == "heap-fetches")
         .unwrap();
-    assert!(direct.fix_sql.as_deref().is_some_and(|sql| sql.starts_with("VACUUM")));
+    assert!(
+        crate::fixture_admission::granted_advice(&postgres_payload_owner.id(), direct.fix_sql.as_ref())
+            .is_some_and(|sql| sql.starts_with("VACUUM"))
+    );
 
     let (source, mut records) = culprit_core::evidence::test_support::object_definition_evidence_cases().remove(2);
     for record in &mut records {

@@ -55,7 +55,9 @@ fn replay_rebuilds_chunk_ownership_from_saved_native_plans() {
         .unwrap()
         .items
     }) {
-        if let Some(sql) = insight.fix_sql {
+        if let Some(sql) =
+            crate::fixture_admission::granted_advice(&report.snapshot.server.engine, insight.fix_sql.as_ref())
+        {
             assert!(!sql.contains("ON _timescaledb_"), "{sql}");
             if sql.contains("sensor_readings") {
                 assert!(!sql.contains("CONCURRENTLY"), "{sql}");
