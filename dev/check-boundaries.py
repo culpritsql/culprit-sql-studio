@@ -130,7 +130,7 @@ MSSQL_KNOWLEDGE_SCOPE = "engines/mssql/knowledge"
 KNOWLEDGE_IO = DATABASE_DRIVERS | NATIVE_IO | LOCAL_DATABASE_FILES | {"dirs", "same-file", "ureq", "walkdir", "culprit-process", "process-wrap"}
 ALL_FEATURES = object()
 
-FINAL_SERVICES = {"culprit-collector", "culprit-evidence", "culprit-checks", "culprit-synthesis", "culprit-warehouse"}
+FINAL_SERVICES = COLLECTION_HOSTS | {"culprit-evidence", "culprit-checks", "culprit-synthesis", "culprit-warehouse"}
 FINAL_LOWER = {"culprit-http", "culprit-process", "culprit-read", "culprit-admission", "culprit-auth", "culprit-check-kit", "culprit-protocol"} | AUTHENTICATION
 FINAL_ROOTS = FINAL_SERVICES | FINAL_LOWER
 ISOLATED_PROVIDERS = {
@@ -265,7 +265,12 @@ def default_rules():
         DATABASE_DRIVERS | {"roxmltree", "ureq", "culprit-http", "culprit-evidence", "culprit-checks", "culprit-read", "culprit-core"}
         | lower_than_synthesis
     )
-    rules["culprit-collector"] = STORES | RECOVERY | CLOUD | SOURCES | PGWIRE_SHARED | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis | {"culprit-collector-host", "culprit-process", "process-wrap"}
+    collector_forbidden = (
+        STORES | RECOVERY | CLOUD | SOURCES | PGWIRE_SHARED | AUTHENTICATION | NOTIFICATIONS
+        | lower_than_synthesis | {"culprit-core", "culprit-portable-roster", "culprit-process", "process-wrap"}
+    )
+    rules["culprit-collector"] = collector_forbidden | {"culprit-collector-host"}
+    rules["culprit-collector-host"] = collector_forbidden
     rules["culprit-cloud"] = FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis
     rules["culprit-evidence"] = FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES | {"culprit-auth", "culprit-http", "culprit-process", "process-wrap"} | lower_than_synthesis
     notify_forbidden = (FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | LOCAL_DATABASE_FILES | DATABASE_DRIVERS |
@@ -377,8 +382,8 @@ def verify_direct_owner_dependencies(workspace, knowledge_rules):
 
 PROCESS_FORBIDDEN_PACKAGES = {
     "culprit-warehouse", "culprit-auth", "culprit-http", "culprit-evidence",
-    "culprit-synthesis", "culprit-collector", "culprit-read", "culprit-checks",
-} | AUTHENTICATION
+    "culprit-synthesis", "culprit-read", "culprit-checks",
+} | AUTHENTICATION | COLLECTION_HOSTS
 
 
 def verify_final_manifest_graphs(workspace, roots, knowledge_rules):
@@ -389,6 +394,8 @@ def verify_final_manifest_graphs(workspace, roots, knowledge_rules):
         forbidden = {"culprit-core"}
         if package == "culprit-warehouse":
             forbidden |= WAREHOUSE_FORBIDDEN_ADAPTERS
+        if package in COLLECTION_HOSTS:
+            forbidden |= {"culprit-portable-roster", "culprit-workspace"}
         if package in PROCESS_FORBIDDEN_PACKAGES:
             forbidden |= {"culprit-process", "process-wrap"}
         for features in ((), ("default",), workspace.all_features(package)):
@@ -3260,7 +3267,8 @@ CORE_PUBLIC_GLOB_CEILING = 0
 CORE_PARENT_GLOB_CEILING = 0
 ADAPTER_GLOB_AREAS = ("authentication", "telemetry", "recovery", "notify")
 ADAPTER_GLOB_CEILING = 0
-COLLECTOR_HOST_CYCLE_MODULES = (
+COLLECTOR_HOST_CYCLE_MODULES = ("file_store", "fleet", "outbox")
+COLLECTOR_BINDING_CYCLE_MODULES = (
     "analytical",
     "capture",
     "collection_files",
@@ -4007,10 +4015,8 @@ def _unit_test_only_ranges(body):
     return excluded
 
 
-def _load_collector_host_modules(crate):
-    """Load every non-#[cfg(test)] module reachable from collector-host/src/lib.rs, including #[cfg(feature = "test-support")]
-    and #[path = "..."] targets outside src/."""
-    lib = crate / "src/lib.rs"
+def _load_collector_host_modules(lib):
+    """Load every non-unit-test Host or binding module, including feature-gated and #[path] targets."""
     if not lib.is_file():
         return []
     loaded = []
@@ -4052,27 +4058,28 @@ def _load_collector_host_modules(crate):
     return loaded
 
 
-def collector_host_module_edges(root, rust, loaded=None):
-    crate = root / "crates/culprit-workspace/collector-host"
-    src = crate / "src"
-    if not src.is_dir():
-        if rust.strict:
-            raise RuntimeError("missing ceiling input crates/culprit-workspace/collector-host/src")
-        return {}
+def _collector_root(root, bindings):
+    workspace = root / "crates/culprit-workspace"
+    return workspace / ("src/collector/mod.rs" if bindings else "collector-host/src/lib.rs")
+
+
+def collector_host_module_edges(root, rust, loaded=None, *, workspace_bindings=False):
+    lib = _collector_root(root, workspace_bindings)
     if loaded is None:
-        loaded = _load_collector_host_modules(crate)
+        loaded = _load_collector_host_modules(lib)
     if not loaded:
         if rust.strict:
-            raise RuntimeError("missing ceiling input crates/culprit-workspace/collector-host/src/lib.rs")
+            raise RuntimeError(f"missing ceiling input {lib.relative_to(root)}")
         return {}
 
     module_names = {mod.name for _, _, mod in loaded}
     discovered = {mod.name[0] for _, _, mod in loaded if mod.name}
-    if rust.strict and (missing := sorted(set(COLLECTOR_HOST_CYCLE_MODULES) - discovered)):
+    required = COLLECTOR_BINDING_CYCLE_MODULES if workspace_bindings else COLLECTOR_HOST_CYCLE_MODULES
+    if rust.strict and (missing := sorted(set(required) - discovered)):
         raise RuntimeError(
-            f"culprit-collector-host: missing tracked production module(s) for cycle check: {', '.join(missing)}"
+            f"{lib.relative_to(root)}: missing tracked production module(s) for cycle check: {', '.join(missing)}"
         )
-    tracked = discovered | (set(COLLECTOR_HOST_CYCLE_MODULES) if rust.strict else set())
+    tracked = discovered
 
     def normalize_crate_path(module_name, parts):
         if not parts:
@@ -4080,6 +4087,10 @@ def collector_host_module_edges(root, rust, loaded=None):
         if parts[0] == "crate":
             cur = []
             rest = parts[1:]
+            if workspace_bindings:
+                if not rest or rest[0] != "collector":
+                    return None
+                rest = rest[1:]
         elif parts[0] in ("self", "super"):
             cur = list(module_name)
             rest = parts
@@ -4258,11 +4269,11 @@ def _collector_sql_literals(code):
             yield token.start(), rust_ascii_string(spelling)
 
 
-def collector_host_capture_table_sites(root, loaded):
+def collector_host_capture_table_sites(root, loaded, *, workspace_bindings=False):
     """Only outbox::repository and its children issue SQL against the shared capture tables."""
     for path, code, module in loaded:
         # The file body already contains inline modules. Unit-test-only fault injection was stripped by the loader.
-        if module.offset or module.name[:2] == ("outbox", "repository"):
+        if module.offset or (not workspace_bindings and module.name[:2] == ("outbox", "repository")):
             continue
         for offset, sql in _collector_sql_literals(without_doc_attributes(code)):
             sql = sql.replace(r'\n', '\n').replace(r'\r', '\r').replace(r'\t', '\t').replace(r'\"', '"')
@@ -4279,8 +4290,16 @@ def collector_host_capture_table_sites(root, loaded):
 
 
 def collector_host_ceilings(root, rust):
-    loaded = _load_collector_host_modules(root / "crates/culprit-workspace/collector-host")
-    edges = collector_host_module_edges(root, rust, loaded)
+    for scope, bindings in (("culprit-collector-host", False), ("culprit-workspace::collector", True)):
+        loaded = _load_collector_host_modules(_collector_root(root, bindings))
+        edges = collector_host_module_edges(root, rust, loaded, workspace_bindings=bindings)
+        yield "module cycle", scope, COLLECTOR_HOST_MODULE_CYCLE_CEILING, _collector_cycle_sites(edges)
+        yield "capture table outside repository", scope, 0, list(
+            collector_host_capture_table_sites(root, loaded, workspace_bindings=bindings)
+        )
+
+
+def _collector_cycle_sites(edges):
     sites = []
     for component in strongly_connected_cycles(edges):
         members = set(component)
@@ -4291,8 +4310,7 @@ def collector_host_ceilings(root, rust):
             if target in members
         ]
         sites.append(f"{' <-> '.join(component)} ({'; '.join(witnesses)})")
-    yield "module cycle", "culprit-collector-host", COLLECTOR_HOST_MODULE_CYCLE_CEILING, sites
-    yield "capture table outside repository", "culprit-collector-host", 0, list(collector_host_capture_table_sites(root, loaded))
+    return sites
 
 
 def adapter_glob_ceilings(root):

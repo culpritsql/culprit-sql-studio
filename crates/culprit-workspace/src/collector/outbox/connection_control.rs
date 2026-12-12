@@ -1,5 +1,5 @@
 //! One bounded collector observation per real baseline attempt; no driver, retry loop or native availability claim.
-use super::repository::{CaptureTx, Journal};
+use super::repository::{CaptureTx, Journal, JournalRead};
 use super::*;
 use culprit_model::locate_error;
 use serde::{Deserialize, Serialize};
@@ -105,7 +105,7 @@ fn decode_pending(id: &str, encoded: Option<String>) -> Result<Option<Pending>> 
 fn read_pending(journal: &Journal, id: &str) -> Result<Option<Pending>> {
     decode_pending(id, journal.pending_connection_control(id)?)
 }
-fn read_pending_tx(tx: &CaptureTx<'_>, id: &str) -> Result<Option<Pending>> {
+fn read_pending_tx(tx: &JournalRead<'_>, id: &str) -> Result<Option<Pending>> {
     decode_pending(id, Journal::pending_connection_control_tx(tx, id)?)
 }
 fn save_pending(journal: &Journal, id: &str, pending: &Pending) -> Result<()> {
@@ -189,7 +189,7 @@ pub(super) fn seal(
 }
 
 pub(super) fn reserve_allowance(
-    tx: &CaptureTx<'_>,
+    tx: &JournalRead<'_>,
     request: &CollectionRequest,
     registration: Option<&Registration>,
     count: u32,

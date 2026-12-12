@@ -122,25 +122,37 @@ fn reserve_capture(
     enroll: impl FnOnce(&repository::CaptureTx<'_>, &CaptureIdentity) -> Result<()>,
 ) -> Result<repository::Capture> {
     let ReservationLinks { control, binding } = links;
-    let (capture, epoch) = journal.commit_reservation(request, |tx, space, outbox_id, limits| {
-        extensions.reserve_allowance(tx, request, space.count, space.used, space.charge, limits)?;
-        connection_control::reserve_allowance(tx, request, control, space.count, space.used, space.charge, limits)?;
-        let (capture, epoch) =
-            repository::Journal::allocate(tx, outbox_id, connection, request, lifecycle.epoch(), space, binding)?;
-        let identity = &capture.identity;
-        if let Some(control) = control {
-            repository::Journal::set_connection_enrollment(
-                tx,
-                &identity.observation_id,
-                &connection_control::enrolled(control)?,
-            )?;
-            connection_control::pin(tx, &identity.observation_id)?;
-        }
-        connection_control::allocated_output(tx, request, identity)?;
-        repository::pin_focus(tx, &identity.observation_id, saved_binding::prerequisites(&request.selection))?;
-        enroll(tx, identity)?;
-        Ok((capture, epoch))
-    })?;
+    let (capture, epoch) = journal.commit_reservation(
+        connection,
+        request,
+        lifecycle.epoch(),
+        binding,
+        |journal, space, limits| {
+            extensions.reserve_allowance(journal, request, space.count, space.used, space.charge, limits)?;
+            connection_control::reserve_allowance(
+                journal,
+                request,
+                control,
+                space.count,
+                space.used,
+                space.charge,
+                limits,
+            )
+        },
+        |tx, identity| {
+            if let Some(control) = control {
+                repository::Journal::set_connection_enrollment(
+                    tx,
+                    &identity.observation_id,
+                    &connection_control::enrolled(control)?,
+                )?;
+                connection_control::pin(tx, &identity.observation_id)?;
+            }
+            connection_control::allocated_output(tx, request, identity)?;
+            repository::pin_focus(tx, &identity.observation_id, saved_binding::prerequisites(&request.selection))?;
+            enroll(tx, identity)
+        },
+    )?;
     lifecycle.record_reservation(epoch, request.collection().is_local_output());
     Ok(capture)
 }

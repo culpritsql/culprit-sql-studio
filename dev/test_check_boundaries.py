@@ -948,6 +948,20 @@ class FinalArchitectureTests(unittest.TestCase):
             (root / "Cargo.toml").write_text('[workspace.dependencies]\nculprit-core = "1"\n')
             return self.guard["Workspace"](root)
 
+    def test_collector_journals_stay_independent_of_native_owners_under_all_features(self):
+        for package in ("culprit-collector", "culprit-collector-host"):
+            self.assertIn(package, BOUNDARIES.FINAL_SERVICES)
+            for forbidden in ("culprit-core", "culprit-portable-roster", "culprit-workspace"):
+                with self.subTest(package=package, forbidden=forbidden):
+                    self.assertIn(forbidden, BOUNDARIES.default_rules()[package])
+                    workspace = self.fixture()
+                    workspace.packages[package] = {
+                        "dependencies": {"extra": {"package": forbidden, "optional": True}},
+                        "features": {"restore": ["dep:extra"]},
+                    }
+                    with self.assertRaisesRegex(RuntimeError, rf"{package} .*forbidden manifest dependencies {forbidden}"):
+                        BOUNDARIES.verify_final_manifest_graphs(workspace, {package}, [])
+
     def test_collector_journal_driver_does_not_exempt_target_engine_names(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -1070,7 +1084,7 @@ class FinalArchitectureTests(unittest.TestCase):
         self.assertTrue({"culprit-core", "culprit-workspace", "culprit-http"} <= rules["culprit-process"])
         for isolated in (
             "culprit-warehouse", "culprit-auth", "culprit-http", "culprit-evidence",
-            "culprit-synthesis", "culprit-collector", "culprit-read", "culprit-checks",
+            "culprit-synthesis", "culprit-collector", "culprit-collector-host", "culprit-read", "culprit-checks",
         ):
             self.assertTrue({"culprit-process", "process-wrap"} <= rules[isolated], isolated)
             for dep in ("culprit-process", "process-wrap"):
@@ -1487,14 +1501,15 @@ class ArchitectureCeilingTests(unittest.TestCase):
                 integration.unlink()
 
     def test_collector_host_module_cycles_fail_closed(self):
+        modules = (*BOUNDARIES.COLLECTOR_BINDING_CYCLE_MODULES, "file_store")
         base = "crates/culprit-workspace/collector-host"
         self.write(f"{base}/Cargo.toml", '[package]\nname = "culprit-collector-host"\n')
         lib = self.write(
             f"{base}/src/lib.rs",
-            "".join(f"pub mod {name};\n" for name in BOUNDARIES.COLLECTOR_HOST_CYCLE_MODULES),
+            "".join(f"pub mod {name};\n" for name in modules),
         )
         files = {}
-        for name in BOUNDARIES.COLLECTOR_HOST_CYCLE_MODULES:
+        for name in modules:
             files[name] = self.write(f"{base}/src/{name}.rs", f"pub struct Mod_{name};\n")
 
         # Unit-test-only #[cfg(test)] edges remain excluded, while production DAG edges pass.
@@ -1555,7 +1570,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
         files["delivery"].write_text("pub struct Worker;\n")
 
         # 5. Re-export cycles through crate root (named alias, module alias, glob re-export).
-        base_lib = "".join(f"pub mod {name};\n" for name in BOUNDARIES.COLLECTOR_HOST_CYCLE_MODULES)
+        base_lib = "".join(f"pub mod {name};\n" for name in modules)
         for root_reexport, capture_body in (
             ("pub use crate::outbox::Store as RootStore;\n", "use crate::RootStore;\npub struct Token;\n"),
             ("pub use outbox as ob;\n", "pub fn f() { let _ = crate::ob::Store; }\npub struct Token;\n"),
@@ -1591,12 +1606,33 @@ class ArchitectureCeilingTests(unittest.TestCase):
         lib.write_text(
             "".join(
                 f"pub mod {name};\n"
-                for name in BOUNDARIES.COLLECTOR_HOST_CYCLE_MODULES
-                if name != "synthesis"
+                for name in modules
+                if name != "file_store"
             )
         )
-        with self.assertRaisesRegex(RuntimeError, r"missing tracked production module\(s\) for cycle check: synthesis"):
+        with self.assertRaisesRegex(RuntimeError, r"missing tracked production module\(s\) for cycle check: file_store"):
             BOUNDARIES.collector_host_module_edges(self.root, BOUNDARIES.RustSources(self.root, strict=True))
+
+    def test_collector_bindings_do_not_recreate_cycles_or_the_host_repository(self):
+        scope = "culprit-workspace::collector"
+        base = "crates/culprit-workspace/src/collector"
+        modules = BOUNDARIES.COLLECTOR_BINDING_CYCLE_MODULES
+        lib = self.write(f"{base}/mod.rs", "".join(f"pub mod {name};\n" for name in modules))
+        files = {name: self.write(f"{base}/{name}.rs", "") for name in modules}
+        files["capture"].write_text("use crate::collector::{outbox::Journal};\npub struct Token;\n")
+        files["outbox"].write_text("mod repository; pub use repository::Journal;\n")
+        alias = self.write(f"{base}/outbox/repository.rs", 'pub use culprit_collector_host::outbox::Journal;\n'
+                          '#[cfg(test)] mod tests { const FIXTURE: &str = "DELETE FROM captures"; }\n')
+        self.assertEqual(self.measured(scope, "module cycle"), [])
+        self.assertEqual(self.measured(scope, "capture table outside repository"), [])
+        alias.write_text('use crate::collector::capture::Token;\nconst SQL: &str = "SELECT * FROM captures";\n')
+        self.assertRegex(self.measured(scope, "module cycle")[0], "capture <-> outbox")
+        self.assertRegex(self.measured(scope, "capture table outside repository")[0], "captures belongs to")
+        lib.write_text("".join(f"pub mod {name};\n" for name in modules if name != "synthesis"))
+        with self.assertRaisesRegex(RuntimeError, r"missing tracked production module\(s\) for cycle check: synthesis"):
+            BOUNDARIES.collector_host_module_edges(
+                self.root, BOUNDARIES.RustSources(self.root, strict=True), workspace_bindings=True
+            )
 
     def test_collector_host_capture_tables_are_owned_by_the_repository(self):
         base = "crates/culprit-workspace/collector-host"

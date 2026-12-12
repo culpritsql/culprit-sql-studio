@@ -6,7 +6,7 @@ use rows::referenced_rows;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum InputInstallation {
-    Pending,
+    Pending { generation: i64 },
     EvidenceOnly,
 }
 
@@ -488,18 +488,17 @@ impl CaptureStore {
             positive.then(|| (row.reference, source.clone(), row.row))
         }))
     }
+    #[cfg(test)]
     pub(crate) fn restore_diagnostic_input(&mut self, input: RestoredInput) -> Result<()> {
-        self.install_diagnostic_input(input, InputInstallation::Pending)
+        let generation = self.journal.with_conn(super::retirement::generation)?;
+        self.restore_diagnostic_input_at_generation(input, generation)
     }
     pub(crate) fn restore_diagnostic_input_at_generation(
         &mut self,
         input: RestoredInput,
         generation: i64,
     ) -> Result<()> {
-        if self.journal.with_conn(super::retirement::generation)? != generation {
-            return Err(locate_error!(DeliveryProblem::Conflict.error()));
-        }
-        self.restore_diagnostic_input(input)
+        self.install_diagnostic_input(input, InputInstallation::Pending { generation })
     }
     pub(crate) fn cache_diagnostic_evidence(&mut self, input: RestoredInput) -> Result<()> {
         self.install_diagnostic_input(input, InputInstallation::EvidenceOnly)
@@ -517,7 +516,7 @@ impl CaptureStore {
         }
         let investigation = encode_investigation(input.investigation.as_ref())?;
         let accepted = match installation {
-            InputInstallation::Pending => eligible_source(&input.source, input.investigation.as_ref())?,
+            InputInstallation::Pending { .. } => eligible_source(&input.source, input.investigation.as_ref())?,
             InputInstallation::EvidenceOnly => evidence_cache_source(&input.source, input.investigation.as_ref())?,
         };
         if !accepted {
@@ -539,44 +538,18 @@ impl CaptureStore {
         if encoded.len() > MAX_RESTORED_INPUT_BYTES {
             return Err(locate_error!(problem(OutboxProblem::Capacity)));
         }
-        let existing =
-            self.journal.with_conn(|conn| stored::retained_input(conn, &input.parent.capture.observation_id))?;
-        if let Some(stored) = &existing {
-            if decode::<DiagnosticCaptureRef>(&stored.parent)? != input.parent
-                || decode::<CollectionDescription>(&stored.source)? != input.source
-                || stored.investigation != investigation
-            {
-                return Err(locate_error!(integrity()));
-            }
-            if let Some(existing_rows) = &stored.restored {
-                if existing_rows != &encoded || stored.checksum.as_deref() != Some(checksum.as_str()) {
-                    return Err(locate_error!(integrity()));
-                }
-                if installation == InputInstallation::Pending && stored.evidence_only {
-                    self.journal.with_accounted_tx(|tx| {
-                        stored::admit_pending_input(tx, &input.parent.capture.observation_id)?;
-                        pin_restored_input(tx, &input, installation)
-                    })?;
-                }
-                return Ok(());
-            }
-        } else if self.lifecycle.has_epoch() && installation == InputInstallation::Pending {
-            return Err(locate_error!(DeliveryProblem::Conflict.error()));
-        }
         let parent_json = encode(&input.parent)?;
         let source_json = encode(&input.source)?;
-        let metadata_charge = match &existing {
-            Some(stored) => stored.metadata_charge()?,
-            None => {
-                stored::input_metadata_charge(&parent_json, &source_json, &input.connection, investigation.as_deref())?
-            }
-        };
-        let charge = metadata_charge
-            .checked_add(encoded.len() as u64)
-            .ok_or_else(|| locate_error!(problem(OutboxProblem::Capacity)))?;
+        let lifecycle = self.lifecycle;
         self.journal.with_accounted_tx(|tx| {
+            if let InputInstallation::Pending { generation } = installation
+                && super::retirement::generation(tx)? != generation
+            {
+                return Err(locate_error!(DeliveryProblem::Conflict.error()));
+            }
             stored::restore_input(
                 tx,
+                lifecycle,
                 stored::RestoredBody {
                     metadata: stored::NewInput {
                         observation_id: &input.parent.capture.observation_id,
@@ -588,9 +561,15 @@ impl CaptureStore {
                     },
                     encoded: &encoded,
                     checksum: &checksum,
-                    charge,
-                    augment: existing.is_some(),
                     evidence_only: installation == InputInstallation::EvidenceOnly,
+                },
+                |parent, source| {
+                    if decode::<DiagnosticCaptureRef>(parent)? != input.parent
+                        || decode::<CollectionDescription>(source)? != input.source
+                    {
+                        return Err(locate_error!(integrity()));
+                    }
+                    Ok(())
                 },
             )?;
             pin_restored_input(tx, &input, installation)
@@ -605,7 +584,7 @@ fn pin_restored_input(tx: &CaptureTx<'_>, input: &RestoredInput, installation: I
         return Ok(());
     }
     capture_journal::pin(tx, &format!("input:{id}"), id)?;
-    if installation != InputInstallation::Pending {
+    if installation == InputInstallation::EvidenceOnly {
         return Ok(());
     }
 
@@ -649,36 +628,38 @@ impl CaptureStore {
             return Err(locate_error!(integrity()));
         }
         let key = checkpoint.key()?;
-        let existing: Option<(String, String)> = self.journal.with_conn(|conn| stored::saved_checkpoint(conn, &key))?;
-        if let Some((receipt, json)) = existing {
-            let before: DiagnosticCaptureRef = decode(&receipt)?;
-            let previous: DiagnosticCheckpoint = decode(&json)?;
-            if !before.is_valid() || !previous.is_valid() || previous.key()? != key {
-                return Err(locate_error!(integrity()));
-            }
-            let prior = before.capture.revision.as_ref().ok_or_else(|| locate_error!(integrity()))?;
-            let current = reference.capture.revision.as_ref().ok_or_else(|| locate_error!(integrity()))?;
-            if prior.outbox_id != current.outbox_id {
-                return Err(locate_error!(DeliveryProblem::Conflict.error()));
-            }
-            let rank = |revision: &CaptureRevision| -> Result<(u64, u64)> {
-                Ok((
-                    revision.owner_epoch.parse().map_err(|_| locate_error!(integrity()))?,
-                    revision.sequence.parse().map_err(|_| locate_error!(integrity()))?,
-                ))
-            };
-            match rank(current)?.cmp(&rank(prior)?) {
-                std::cmp::Ordering::Less => return Ok(()),
-                std::cmp::Ordering::Equal => {
-                    if before != reference || previous != checkpoint {
-                        return Err(locate_error!(integrity()));
-                    }
-                    return Ok(());
+        self.journal.with_accounted_tx(|tx| {
+            let existing = stored::saved_checkpoint(tx, &key)?;
+            if let Some((receipt, json)) = existing {
+                let before: DiagnosticCaptureRef = decode(&receipt)?;
+                let previous: DiagnosticCheckpoint = decode(&json)?;
+                if !before.is_valid() || !previous.is_valid() || previous.key()? != key {
+                    return Err(locate_error!(integrity()));
                 }
-                std::cmp::Ordering::Greater => {}
+                let prior = before.capture.revision.as_ref().ok_or_else(|| locate_error!(integrity()))?;
+                let current = reference.capture.revision.as_ref().ok_or_else(|| locate_error!(integrity()))?;
+                if prior.outbox_id != current.outbox_id {
+                    return Err(locate_error!(DeliveryProblem::Conflict.error()));
+                }
+                let rank = |revision: &CaptureRevision| -> Result<(u64, u64)> {
+                    Ok((
+                        revision.owner_epoch.parse().map_err(|_| locate_error!(integrity()))?,
+                        revision.sequence.parse().map_err(|_| locate_error!(integrity()))?,
+                    ))
+                };
+                match rank(current)?.cmp(&rank(prior)?) {
+                    std::cmp::Ordering::Less => return Ok(()),
+                    std::cmp::Ordering::Equal => {
+                        if before != reference || previous != checkpoint {
+                            return Err(locate_error!(integrity()));
+                        }
+                        return Ok(());
+                    }
+                    std::cmp::Ordering::Greater => {}
+                }
             }
-        }
-        self.journal.with_accounted_tx(|tx| super::journal::replace_checkpoint(tx, &key, &checkpoint, &reference))
+            super::journal::replace_checkpoint(tx, &key, &checkpoint, &reference)
+        })
     }
 }
 

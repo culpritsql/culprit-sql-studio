@@ -46,7 +46,7 @@ impl OutboxExtensions for CollectorExtensions {
 
     fn reserve_allowance(
         &self,
-        tx: &CaptureTx<'_>,
+        tx: &JournalRead<'_>,
         request: &CollectionRequest,
         count: u32,
         used: u64,

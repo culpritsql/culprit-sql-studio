@@ -8,7 +8,7 @@ pub(crate) trait OutboxExtensions: Send {
     fn check_host_ready(&self, conn: &JournalRead<'_>, request: &CollectionRequest) -> Result<()>;
     fn reserve_allowance(
         &self,
-        tx: &CaptureTx<'_>,
+        tx: &JournalRead<'_>,
         request: &CollectionRequest,
         count: u32,
         used: u64,
@@ -38,7 +38,7 @@ impl OutboxExtensions for NoopExtensions {
     }
     fn reserve_allowance(
         &self,
-        _tx: &CaptureTx<'_>,
+        _tx: &JournalRead<'_>,
         _request: &CollectionRequest,
         _count: u32,
         _used: u64,

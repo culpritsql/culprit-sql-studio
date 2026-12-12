@@ -371,7 +371,7 @@ impl<D: CaptureDomain> CaptureJournal<D> {
         Ok((tx, ReservationSpace { request_json, request_bytes, charge, count, used }))
     }
 
-    pub fn allocate(
+    fn allocate(
         tx: &CaptureTx<'_>,
         outbox_id: &str,
         connection: &str,
@@ -1009,22 +1009,28 @@ fn metadata_bytes(conn: &Connection) -> Result<u64> {
 }
 
 impl<D: CaptureDomain> CaptureJournal<D> {
-    pub fn commit_reservation<T>(
+    /// One request and one journal own both the quoted allowance and its allocated revision.
+    /// Preflight only sees the read view. Enrollment failure rolls back every participant.
+    pub fn commit_reservation(
         &mut self,
+        connection: &str,
         request: &D::Request,
-        f: impl FnOnce(&CaptureTx<'_>, ReservationSpace, &str, &OutboxLimits) -> Result<T>,
-    ) -> Result<T> {
+        owner_epoch: Option<i64>,
+        binding: Option<&CaptureBinding>,
+        check_allowance: impl FnOnce(&JournalRead<'_>, &ReservationSpace, &OutboxLimits) -> Result<()>,
+        enroll: impl FnOnce(&CaptureTx<'_>, &CaptureIdentity) -> Result<()>,
+    ) -> Result<(CaptureRecord<D>, i64)> {
         let outbox_id = self.id.clone();
         let limits = self.limits.clone();
         let (tx, space) = self.prepare_reservation(request)?;
         let capture_tx = CaptureTx::new(&tx);
-        let value = f(&capture_tx, space, &outbox_id, &limits)?;
-        // Local replay associations are charged immediately, before any file can be created.
-        if D::collection(request).is_local_output() {
-            Self::check_commit_capacity(&tx, limits.max_bytes)?;
-        }
+        check_allowance(&capture_tx, &space, &limits)?;
+        let (capture, epoch) =
+            Self::allocate(&capture_tx, &outbox_id, connection, request, owner_epoch, space, binding)?;
+        enroll(&capture_tx, &capture.identity)?;
+        Self::check_commit_capacity(&tx, limits.max_bytes)?;
         tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        Ok(value)
+        Ok((capture, epoch))
     }
 
     pub fn prepare_capture_commit<'a>(
@@ -1271,7 +1277,7 @@ impl<D: CaptureDomain> CaptureJournal<D> {
         Self::pending_connection_control_in(&self.conn, id)
     }
 
-    pub fn pending_connection_control_tx(tx: &CaptureTx<'_>, id: &str) -> Result<Option<String>> {
+    pub fn pending_connection_control_tx(tx: &JournalRead<'_>, id: &str) -> Result<Option<String>> {
         Self::pending_connection_control_in(tx.db(), id)
     }
 
@@ -1309,7 +1315,7 @@ impl<D: CaptureDomain> CaptureJournal<D> {
         Ok(())
     }
 
-    pub fn pending_connection_controls(tx: &CaptureTx<'_>) -> Result<u32> {
+    pub fn pending_connection_controls(tx: &JournalRead<'_>) -> Result<u32> {
         tx.db()
             .query_row("SELECT count(*) FROM captures WHERE connection_pending_json IS NOT NULL", [], |row| row.get(0))
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
