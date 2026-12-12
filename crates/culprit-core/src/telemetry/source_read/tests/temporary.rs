@@ -222,15 +222,7 @@ fn result(
 fn answer(fixture: &Fixture, tasks: Vec<TaskSpaceObservation>, state: crate::SourceState) -> TemporaryResourceAnswer {
     let (source, capture, rows) = result(fixture, tasks, state);
     let rows = rows.iter().map(|(reference, row)| (reference, row)).collect::<Vec<_>>();
-    TemporaryResourceAnswer::from_originals(
-        &fixture.focus,
-        &fixture.source,
-        &fixture.original,
-        &source,
-        &capture,
-        &rows,
-    )
-    .unwrap()
+    fixture.focus.temporary_resource_answer(&fixture.source, &fixture.original, &source, &capture, &rows).unwrap()
 }
 fn contribution(
     answer: &TemporaryResourceAnswer,
@@ -426,15 +418,10 @@ fn full_roster_validation_rejects_wrong_receipts_missing_rows_and_native_clock_o
         }
         let rows = rows.iter().map(|(reference, row)| (reference, row)).collect::<Vec<_>>();
         assert!(
-            TemporaryResourceAnswer::from_originals(
-                &original.focus,
-                &original.source,
-                &original.original,
-                &source,
-                &capture,
-                &rows
-            )
-            .is_err(),
+            original
+                .focus
+                .temporary_resource_answer(&original.source, &original.original, &source, &capture, &rows)
+                .is_err(),
             "{defect}"
         );
     }
@@ -453,6 +440,38 @@ fn bounded_answer_keeps_full_native_population_counts_and_explicit_receipt_prefi
         serde_json::from_value::<TemporaryResourceAnswer>(serde_json::to_value(&answer).unwrap()).unwrap(),
         answer
     );
+}
+
+#[test]
+fn recorded_task_receipts_must_belong_to_the_observed_sql_server_population() {
+    let original = fixture(true);
+    let valid = answer(&original, vec![task(0), task(1)], crate::SourceState::Collected);
+    assert!(valid.is_valid());
+    let mut unobserved = valid.clone();
+    unobserved.checked_task_contexts[0].row_ordinal = valid.observed_tasks;
+    assert!(!unobserved.is_valid());
+
+    let mut mismatched = valid.clone();
+    let allocation = mismatched
+        .contributions
+        .iter_mut()
+        .find(|value| value.mechanism() == TemporaryResourceMechanism::UserAllocations)
+        .unwrap();
+    let TemporaryResourceContribution::Observed { evidence, .. } = allocation else { unreachable!() };
+    evidence[0].row_ordinal = valid.observed_tasks;
+    assert!(!mismatched.is_valid());
+
+    let mut foreign = valid;
+    for context in [&mut foreign.basis_context, &mut foreign.result_context] {
+        let crate::telemetry::CollectionTarget::Database(target) = &mut context.target else { unreachable!() };
+        target.engine = crate::engine_ids::POSTGRES;
+        let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut context.partition else {
+            unreachable!()
+        };
+        member.engine = crate::engine_ids::POSTGRES;
+    }
+    assert!(foreign.result_context.has_qualified_local_owner());
+    assert!(!foreign.is_valid());
 }
 
 fn observed_boundary(

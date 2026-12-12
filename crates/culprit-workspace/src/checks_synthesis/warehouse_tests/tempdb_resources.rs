@@ -197,15 +197,15 @@ async fn synthesize_tempdb_followup(case: TaskFollowupCase, seq: u64) -> Derived
     let res_orig = result_cap.verified_original().unwrap();
     let res_refs = (0..res_orig.records().len()).map(|i| res_orig.reference(i).unwrap()).collect::<Vec<_>>();
     let selected = res_refs.iter().zip(res_orig.records()).map(|(r, row)| (r, row.row())).collect::<Vec<_>>();
-    let answer = TemporaryResourceAnswer::from_originals(
-        &focus,
-        basis_orig.source(),
-        basis_orig.records()[0].row(),
-        res_orig.source(),
-        res_orig.original(),
-        &selected,
-    )
-    .unwrap();
+    let answer = focus
+        .temporary_resource_answer(
+            basis_orig.source(),
+            basis_orig.records()[0].row(),
+            res_orig.source(),
+            res_orig.original(),
+            &selected,
+        )
+        .unwrap();
     let answered = episode
         .enroll_source_read(focus.clone())
         .unwrap()
