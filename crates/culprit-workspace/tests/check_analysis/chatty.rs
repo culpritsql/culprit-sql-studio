@@ -372,7 +372,11 @@ fn said(
     (q.rows, q.rows_affected, q.plan) = (Some(rows), changed, None);
     tweak(q);
     workload.total_executions = workload.queries.iter().map(|q| q.executions).sum();
-    let found = crate::check_analysis::run("chatty-query", &s);
+    let found = if s.server.engine == culprit_core::engine_ids::SQLITE {
+        super::run_with_additional_support("chatty-query", &s, |support| &mut support.chatty_query)
+    } else {
+        super::run("chatty-query", &s)
+    };
     crate::check_analysis::words(
         &s.server.engine,
         found.iter().find(|f| f.id.as_str() == format!("chatty-query:{id}")).expect("a chatty statement"),

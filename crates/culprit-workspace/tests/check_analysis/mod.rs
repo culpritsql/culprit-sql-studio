@@ -148,6 +148,32 @@ pub fn run(id: &str, s: &culprit_core::SnapshotDraft) -> Vec<culprit_core::Findi
     run_with_roster(id, s, &roster)
 }
 
+/// Pin a built-in collector's refusal and the wording available to a collector
+/// which explicitly supplies the missing family of evidence.
+fn run_with_additional_support(
+    id: &str,
+    snapshot: &culprit_core::SnapshotDraft,
+    support: fn(&mut culprit_model::CheckSupport) -> &mut bool,
+) -> Vec<culprit_core::Finding> {
+    use culprit_model::{CapabilityProfile, EvidenceValues, Profile, RefusalKeys, Roster};
+    let owner = crate::fixture_admission::fixture_engine(&snapshot.server.engine);
+    let profile = owner.spec();
+    let mut check_support = profile.check_support();
+    assert!(!*support(&mut check_support), "the built-in profile already declares {id}");
+    assert!(run(id, snapshot).is_empty(), "the built-in profile must decline {id}");
+    *support(&mut check_support) = true;
+    let base = profile.capabilities;
+    let capabilities = Box::leak(Box::new(CapabilityProfile {
+        check_support,
+        evidence_presentation: EvidenceValues { ..base.evidence_presentation },
+        refusal_fallback: RefusalKeys { ..base.refusal_fallback },
+        ..*base
+    }));
+    let collector: &'static Profile = Box::leak(Box::new(Profile { capabilities, ..*profile }));
+    let roster = Roster::new([collector], &[profile.id]).unwrap();
+    run_with_roster(id, snapshot, &roster)
+}
+
 fn run_with_roster(
     id: &str,
     s: &culprit_core::SnapshotDraft,
