@@ -23,13 +23,18 @@ pub fn template_prefix<'a>(template: &'a str, grammar: &GrammarProfile, max_char
 
 /// Shorten a projected statement only between complete SQL tokens. The marker counts toward the limit.
 pub fn bounded_template(template: &str, policy: crate::disclosure::SqlDisclosure, max_chars: usize) -> String {
+    bounded_template_for_grammar(template, policy.grammar(), max_chars)
+}
+
+/// Bound an already redacted statement using its owning grammar. Include the cut marker in the character budget.
+pub fn bounded_template_for_grammar(template: &str, grammar: &GrammarProfile, max_chars: usize) -> String {
     if max_chars == 0 {
         return String::new();
     }
     if template.chars().nth(max_chars).is_none() {
         return template.to_owned();
     }
-    let complete = template_prefix(template, policy.grammar(), max_chars - 1);
+    let complete = template_prefix(template, grammar, max_chars - 1);
     format!("{complete}…")
 }
 
