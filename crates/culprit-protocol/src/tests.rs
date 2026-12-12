@@ -307,6 +307,7 @@ fn export_protocol_declarations() {
     CollectionDescriptionFields::<()>::export(&config).unwrap();
     Sample::<()>::export(&config).unwrap();
     ObservationFrame::export(&config).unwrap();
+    SampleHistoryHeader::export(&config).unwrap();
     ActivityCaptureHeader::<()>::export(&config).unwrap();
     FocusedSnapshotHeader::<(), ()>::export(&config).unwrap();
     PagedCaptureHeader::<()>::export(&config).unwrap();

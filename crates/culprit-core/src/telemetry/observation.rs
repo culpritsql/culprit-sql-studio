@@ -6,13 +6,13 @@ pub use culprit_protocol::TelemetryRange;
 use super::{
     ActivityBlockingFocusResult, ActivityFrameEvidence, ActivityRequestFocus, ActivitySnapshotDescription,
     ActivityWaitFocus, CaptureIdentity, CollectedFile, CollectionStop, CollectionTarget,
-    CollectorConnectionDescription, CurrentRequestWorkProfile, DIAGNOSTICS_SOURCE, DateTime,
-    DerivedDiagnosisDescription, Deserialize, DiagnosticCaptureRef, DiagnosticFocus, DiagnosticScope,
-    EventHistoryDescription, FileFeedRange, FocusedRecipeKind, FocusedRequestResult, MAX_DIAGNOSTIC_EPISODES,
-    NativeMeasurementKey, NativeReadContext, NativeSettingsContext, ObservationBounds, PagedSnapshotDescription,
-    RecipeSelector, Result, Serialize, SnapshotCompletionHeader, SnapshotDataset, SourceCompletion, SourceContinuity,
-    SourcePartition, SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, StateSnapshotDescription,
-    StateSourceCoverage, TS, TelemetryStream, canonical_time, digest, same_time, valid_digest,
+    CollectorConnectionDescription, CurrentRequestWorkProfile, DIAGNOSTICS_SOURCE, DerivedDiagnosisDescription,
+    Deserialize, DiagnosticCaptureRef, DiagnosticFocus, DiagnosticScope, EventHistoryDescription, FileFeedRange,
+    FocusedRecipeKind, FocusedRequestResult, MAX_DIAGNOSTIC_EPISODES, NativeMeasurementKey, NativeReadContext,
+    NativeSettingsContext, ObservationBounds, PagedSnapshotDescription, RecipeSelector, Result, Serialize,
+    SnapshotCompletionHeader, SnapshotDataset, SourceCompletion, SourceContinuity, SourcePartition,
+    SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, StateSnapshotDescription, StateSourceCoverage, TS,
+    TelemetryStream, canonical_time, digest, same_time, valid_digest,
 };
 
 mod request_match;
@@ -241,7 +241,7 @@ impl CollectionSelection {
 }
 
 pub use culprit_protocol::QueryHistoryDescription;
-pub use culprit_protocol::SampleHistoryDescription;
+pub use culprit_protocol::{SampleHistoryDescription, SampleHistoryHeader};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -288,68 +288,6 @@ pub type SnapshotCaptureHeader =
     culprit_protocol::SnapshotCaptureHeader<NativeSettingsContext, CurrentRequestWorkProfile, FocusedRequestResult>;
 pub type PagedCaptureHeader = culprit_protocol::PagedCaptureHeader<NativeSettingsContext>;
 pub type ActivityCaptureHeader = culprit_protocol::ActivityCaptureHeader<ActivityBlockingFocusResult>;
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum SampleHistoryHeader {
-    Retained(SampleHistoryDescription),
-    BoundedSource { from: String, until: String, observed_at: String, coverage: StateSourceCoverage },
-}
-
-impl SampleHistoryHeader {
-    pub fn from(&self) -> &str {
-        match self {
-            Self::Retained(history) => &history.from,
-            Self::BoundedSource { from, .. } => from,
-        }
-    }
-
-    pub fn until(&self) -> &str {
-        match self {
-            Self::Retained(history) => &history.until,
-            Self::BoundedSource { until, .. } => until,
-        }
-    }
-
-    pub fn observed_at(&self) -> &str {
-        match self {
-            Self::Retained(history) => &history.observed_at,
-            Self::BoundedSource { observed_at, .. } => observed_at,
-        }
-    }
-
-    pub fn retained(&self) -> Option<&SampleHistoryDescription> {
-        match self {
-            Self::Retained(history) => Some(history),
-            Self::BoundedSource { .. } => None,
-        }
-    }
-
-    pub fn expected_records(&self) -> u32 {
-        match self {
-            Self::Retained(history) => history.expected_samples,
-            Self::BoundedSource { coverage, .. } => coverage.records,
-        }
-    }
-
-    pub fn is_valid(&self) -> bool {
-        match self {
-            Self::Retained(history) => history.is_valid(),
-            Self::BoundedSource { from, until, observed_at, coverage } => {
-                let time = |value: &str| value.len() <= 64 && DateTime::parse_from_rfc3339(value).is_ok();
-                time(from)
-                    && time(until)
-                    && time(observed_at)
-                    && DateTime::parse_from_rfc3339(from).ok() < DateTime::parse_from_rfc3339(until).ok()
-                    && (same_time(until, observed_at)
-                        || DateTime::parse_from_rfc3339(until).ok() < DateTime::parse_from_rfc3339(observed_at).ok())
-                    && coverage.is_valid()
-            }
-        }
-    }
-}
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
@@ -879,42 +817,22 @@ impl SourceObservation {
         })
     }
 
-    pub fn accepts_sample(&self, at: &str) -> bool {
-        let (from, until) = match self {
-            Self::SampleHistory { header: SampleHistoryHeader::Retained(history), scope: None } => {
-                (history.from.as_str(), history.until.as_str())
-            }
-            Self::SampleHistory { header, scope: Some(scope) } if scope.is_valid_sample_header(header) => {
-                (header.from(), header.until())
-            }
-            _ => return false,
-        };
-        let parse = |value: &str| DateTime::parse_from_rfc3339(value).ok();
-        matches!((parse(from), parse(at), parse(until)), (Some(from), Some(at), Some(until)) if from <= at && at < until)
+    fn bound_sample_header(&self) -> Option<&SampleHistoryHeader> {
+        match self {
+            Self::SampleHistory { header: header @ SampleHistoryHeader::Retained(_), scope: None } => Some(header),
+            Self::SampleHistory { header, scope: Some(scope) } if scope.is_valid_sample_header(header) => Some(header),
+            _ => None,
+        }
     }
 
-    /// A valid original may contain only a bounded prefix. Retaining that original does not permit a
-    /// history scheduler to skip the unread suffix. This says nothing about native publication freshness.
+    pub fn accepts_sample(&self, at: &str) -> bool {
+        self.bound_sample_header().is_some_and(|header| header.accepts_sample(at))
+    }
+
+    /// Whether a scheduler can advance past this read, independent of native publication freshness.
     pub fn can_advance_history_window(&self) -> bool {
-        match self {
-            Self::SampleHistory { header: SampleHistoryHeader::Retained(history), scope: None } => {
-                history.covers_request()
-            }
-            Self::SampleHistory { header: header @ SampleHistoryHeader::Retained(history), scope: Some(scope) } => {
-                scope.is_valid_sample_header(header) && history.covers_request()
-            }
-            Self::SampleHistory {
-                header: header @ SampleHistoryHeader::BoundedSource { coverage, .. },
-                scope: Some(scope),
-            } => {
-                scope.is_valid_sample_header(header)
-                    && coverage.state == crate::SourceState::Collected
-                    && coverage.complete_scope
-                    && coverage.stopped.is_none()
-            }
-            Self::EventHistory { scope: None, .. } => true,
-            _ => false,
-        }
+        matches!(self, Self::EventHistory { scope: None, .. })
+            || self.bound_sample_header().is_some_and(SampleHistoryHeader::can_advance_history_window)
     }
 
     pub fn native_coverage_state(&self) -> Result<Option<crate::SourceState>> {
