@@ -63,7 +63,7 @@ impl<'a> IdentityMasker<'a> {
             }
             let projected = mask_finding_id_for_redaction(finding, &self);
             reserved.insert(projected.clone());
-            if finding_id_embeds_identity(finding) {
+            if finding_mask_input(finding).is_some() {
                 groups.entry(projected).or_default().push(finding.id.as_str());
             }
         }
@@ -242,18 +242,32 @@ pub fn mask_finding_id(finding: &Finding, policy: SqlDisclosure, masker: &Identi
     FindingId::parse(&public).unwrap_or_else(|_| FindingId::from_static("finding:[redacted]"))
 }
 
+/// The prefix is public only when it names a registered check. Typed query and
+/// setting subjects may also use their plug-in's own check ID. An unrecognized
+/// identity-bearing ID is private in its entirety, including the prefix.
+fn finding_mask_input(finding: &Finding) -> Option<(&str, &str)> {
+    let raw = finding.id.as_str();
+    if let Some((check, subject)) = raw.split_once(':') {
+        let registered = culprit_core::analysis::is_builtin_check_id(check);
+        if !finding_id_embeds_identity(finding) && (registered || finding.check == check) {
+            return None;
+        }
+        if registered {
+            return Some((check, subject));
+        }
+    }
+    Some(("finding", raw))
+}
+
 /// Mask the typed subject using the published identifier for this report.
 pub fn mask_finding_id_for_redaction(finding: &Finding, masker: &IdentityMasker<'_>) -> String {
-    if !finding_id_embeds_identity(finding) {
+    let Some((check, private)) = finding_mask_input(finding) else {
         return finding.id.as_str().to_owned();
-    }
+    };
     if let Some(alias) = masker.finding_aliases.get(finding.id.as_str()) {
         return alias.clone();
     }
-    let Some((check, suffix)) = finding.id.as_str().split_once(':') else {
-        return "finding:[redacted]".to_owned();
-    };
-    let token = masker.mask(SensitiveKind::NativeIdentity, suffix);
+    let token = masker.mask(SensitiveKind::NativeIdentity, private);
     format!("{check}:{token}")
 }
 
@@ -290,45 +304,30 @@ pub fn matches_finding_id(
     allows_original: bool,
     masker: &IdentityMasker<'_>,
 ) -> bool {
-    let embeds_identity = finding_id_embeds_identity(finding);
-    if allows_original {
-        if finding.id == requested {
-            return true;
-        }
-    } else if !embeds_identity {
+    if allows_original && finding.id == requested {
+        return true;
+    }
+    let Some((check, private)) = finding_mask_input(finding) else {
         return finding.id == requested;
-    }
-    if !masker.is_keyed() {
-        if !embeds_identity || finding.id == requested {
-            return false;
-        }
-        let published = mask_finding_id_for_redaction(finding, masker);
-        return match (published.split_once(':'), requested.split_once(':')) {
-            (Some((check, suffix)), Some((candidate, supplied))) if check == candidate => {
-                match RedactionToken::parse(suffix) {
-                    Ok(expected) => RedactionToken::parse(supplied).is_ok_and(|value| expected.ct_eq(&value)),
-                    Err(_) => supplied == suffix,
-                }
-            }
-            _ => false,
-        };
-    }
-    if !embeds_identity {
-        return false;
-    }
-    let Some((orig_check, orig_suffix)) = finding.id.as_str().split_once(':') else {
+    };
+    let Some((candidate, supplied)) = requested.split_once(':') else {
         return false;
     };
-    let Some((req_check, req_suffix)) = requested.split_once(':') else {
-        return false;
-    };
-    if orig_check != req_check {
+    if check != candidate {
         return false;
     }
-    let Ok(req_token) = RedactionToken::parse(req_suffix) else {
+    if let Some(expected) = masker.stamp(SensitiveKind::NativeIdentity, private) {
+        return RedactionToken::parse(supplied).is_ok_and(|value| expected.ct_eq(&value));
+    }
+    if finding.id == requested {
         return false;
-    };
-    masker.stamp(SensitiveKind::NativeIdentity, orig_suffix).is_some_and(|expected| expected.ct_eq(&req_token))
+    }
+    let public = mask_finding_id_for_redaction(finding, masker);
+    let Some((_, suffix)) = public.split_once(':') else { return false };
+    match RedactionToken::parse(suffix) {
+        Ok(expected) => RedactionToken::parse(supplied).is_ok_and(|value| expected.ct_eq(&value)),
+        Err(_) => supplied == suffix,
+    }
 }
 
 /// A match is useful only when it names one original. Verification can see the same ID in
