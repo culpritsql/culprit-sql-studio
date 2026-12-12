@@ -3,14 +3,14 @@
 use std::collections::BTreeMap;
 
 use culprit_model::{
-    Ability, Error, Profile, ServerInfo, Severity,
+    Ability, Error, Profile, ServerInfo, Severity, catalog_key,
     deadlock::{Deadlock, DeadlockPattern, DeadlockReport},
     format, t,
 };
 
 use super::{
-    ItemKindOutput, TileItemOutput, TileKeyOutput, TileMetricOutput, TileOutput, TileStatusOutput, family_in, last,
-    severity_status,
+    ItemKindOutput, MetricFormat, TileItemOutput, TileKeyOutput, TileMetricOutput, TileOutput, TileStatusOutput,
+    family_in, last, severity_status,
 };
 
 pub struct DeadlocksTileInput<'a> {
@@ -71,11 +71,11 @@ pub fn deadlocks(input: DeadlocksTileInput<'_>) -> TileOutput {
         let mut tile =
             TileOutput::new(TileKeyOutput::Deadlocks, TileStatusOutput::Info, t!("view.dashboard.deadlocks.undated"));
         tile.detail = d.note.clone().or_else(|| Some(t!("view.dashboard.deadlocks.read_from", source = &d.source)));
-        tile.metrics = vec![TileMetricOutput::new(
+        tile.metrics = vec![TileMetricOutput::measured(
             "count",
-            &t!("view.dashboard.deadlocks.metric.undated"),
+            catalog_key!("view.dashboard.deadlocks.metric.undated"),
             Some(here.len() as f64),
-            here.len().to_string(),
+            MetricFormat::Integer,
         )];
         return tile;
     }
@@ -121,11 +121,11 @@ pub fn deadlocks(input: DeadlocksTileInput<'_>) -> TileOutput {
         let status = input.max_actionable_severity.map(severity_status).unwrap_or(TileStatusOutput::Info);
         let mut tile = TileOutput::new(TileKeyOutput::Deadlocks, status, takeaway);
         tile.detail = d.note.clone().or_else(|| Some(t!("view.dashboard.deadlocks.read_from", source = &d.source)));
-        tile.metrics = vec![TileMetricOutput::new(
+        tile.metrics = vec![TileMetricOutput::measured(
             "count",
-            &t!("view.dashboard.deadlocks.metric.count"),
+            catalog_key!("view.dashboard.deadlocks.metric.count"),
             Some(n as f64),
-            n.to_string(),
+            MetricFormat::Integer,
         )];
         tile.items = groups
             .iter()
@@ -175,11 +175,11 @@ pub fn deadlocks(input: DeadlocksTileInput<'_>) -> TileOutput {
             )
         };
         tile.detail = d.note.clone();
-        tile.metrics = vec![TileMetricOutput::new(
+        tile.metrics = vec![TileMetricOutput::measured(
             "counted",
-            &t!("view.dashboard.deadlocks.metric.counted"),
+            catalog_key!("view.dashboard.deadlocks.metric.counted"),
             Some(counted),
-            count,
+            MetricFormat::Count,
         )];
         return tile;
     }
@@ -189,6 +189,11 @@ pub fn deadlocks(input: DeadlocksTileInput<'_>) -> TileOutput {
         t!("view.dashboard.deadlocks.none", when = last(d.since_hours)),
     );
     tile.detail = d.note.clone();
-    tile.metrics = vec![TileMetricOutput::new("count", &t!("view.dashboard.deadlocks.metric.count"), Some(0.0), "0")];
+    tile.metrics = vec![TileMetricOutput::measured(
+        "count",
+        catalog_key!("view.dashboard.deadlocks.metric.count"),
+        Some(0.0),
+        MetricFormat::Integer,
+    )];
     tile
 }

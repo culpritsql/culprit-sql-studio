@@ -3,7 +3,7 @@
 #[cfg(test)]
 use culprit_checks::views::dashboard::signal_tiles::coherent_latency;
 use culprit_checks::views::dashboard::{
-    is_off,
+    MetricFormat, TileMetricOutput, is_off,
     signal_tiles::{
         self as portable, ConnectionsTileInput, FailuresTileInput, LockedCheckSummary, ReplicationTileInput,
         StatisticsTileInput, StorageTileInput, TileFindingRef,
@@ -15,8 +15,8 @@ use culprit_model::{Capability, Profile, format, t};
 #[cfg(test)]
 use super::severity_status;
 use super::{
-    ItemKind, Report, Snapshot, Tile, TileItem, TileKey, TileMetric, TileStatus, app_queries_with_profile,
-    check_query_plan, family_in, map_tile, setting, status_to_output,
+    ItemKind, Report, Snapshot, Tile, TileItem, TileKey, TileStatus, app_queries_with_profile, check_query_plan,
+    family_in, map_tile, setting, status_to_output,
 };
 use crate::Finding;
 #[cfg(test)]
@@ -134,7 +134,7 @@ pub(super) fn replication(report: &Report, empty_status: TileStatus, empty_messa
 pub(super) fn failures(report: &Report, profile: &Profile) -> Tile {
     let s = &report.snapshot;
     if let Some(history) = s.termination_history() {
-        use culprit_yugabyte_knowledge::dashboard::{Terminations, visible_terminations};
+        use culprit_yugabyte_knowledge::dashboard::{RETAINED_RECORDS, Terminations, visible_terminations};
         let count = history.events.len();
         let view = Terminations {
             source: &history.source,
@@ -147,7 +147,9 @@ pub(super) fn failures(report: &Report, profile: &Profile) -> Tile {
         let mut tile = Tile::new(TileKey::Failures, TileStatus::Info, view.headline);
         tile.title = view.title;
         tile.detail = Some(view.detail);
-        tile.metrics.push(TileMetric::new("records", &view.counter_label, Some(count as f64), count.to_string()));
+        tile.metrics.push(
+            TileMetricOutput::measured("records", RETAINED_RECORDS, Some(count as f64), MetricFormat::Integer).into(),
+        );
         tile.items = visible_terminations(&history.events)
             .enumerate()
             .map(|(i, event)| {

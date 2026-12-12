@@ -12,6 +12,8 @@ pub mod deadlocks;
 pub mod findings;
 pub mod health;
 pub mod indexes;
+mod metric;
+pub use metric::{MetricDefinition, MetricFormat, TileMetricOutput};
 pub mod plans;
 pub mod right_now;
 pub mod signal_tiles;
@@ -82,20 +84,6 @@ pub enum ItemKindOutput {
     Rule,
     PlanChange,
     Capability,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct TileMetricOutput {
-    pub key: String,
-    pub label: String,
-    pub value: Option<f64>,
-    pub text: String,
-}
-
-impl TileMetricOutput {
-    pub fn new(key: &str, label: &str, value: Option<f64>, text: impl Into<String>) -> Self {
-        Self { key: key.into(), label: label.into(), value, text: text.into() }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

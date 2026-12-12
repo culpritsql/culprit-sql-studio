@@ -1,13 +1,16 @@
 //! Portable waits dashboard tile.
 
 use culprit_model::{
-    Profile, ServerInfo, WaitScope, format, t,
+    Profile, ServerInfo, WaitScope, catalog_key, format, t,
     wait_categories::category_gist_in,
     waits::{WaitClass, WaitsReport},
     workload::RATE_MIN_HOURS,
 };
 
-use super::{ItemKindOutput, TileItemOutput, TileKeyOutput, TileMetricOutput, TileOutput, TileStatusOutput, family_in};
+use super::{
+    ItemKindOutput, MetricFormat, TileItemOutput, TileKeyOutput, TileMetricOutput, TileOutput, TileStatusOutput,
+    family_in,
+};
 
 /// Waiting of `ms` is a real amount over the stretch the report covers: about a minute a day, over at least an hour of
 /// it. A sample taken just now needs a second of waiting in it.
@@ -57,17 +60,17 @@ pub fn waits(input: WaitsTileInput<'_>) -> Option<TileOutput> {
         detail.push(t!("view.dashboard.waits.activity_scope"));
         tile.detail = Some(detail.join(" "));
         tile.metrics = vec![
-            TileMetricOutput::new(
+            TileMetricOutput::measured(
                 "observations",
-                &t!("view.dashboard.waits.metric.observations"),
+                catalog_key!("view.dashboard.waits.metric.observations"),
                 Some(p.observations),
-                format::count(p.observations),
+                MetricFormat::Count,
             ),
-            TileMetricOutput::new(
+            TileMetricOutput::measured(
                 "sample-weight",
-                &t!("view.dashboard.waits.metric.sample_weight"),
+                catalog_key!("view.dashboard.waits.metric.sample_weight"),
                 Some(p.weighted_observations),
-                format::count(p.weighted_observations),
+                MetricFormat::Count,
             ),
         ];
         tile.items = activity
@@ -92,14 +95,13 @@ pub fn waits(input: WaitsTileInput<'_>) -> Option<TileOutput> {
     if r.scope == WaitScope::Statements
         && let Some(takeaway) = input.slow_log_lock_takeaway
     {
-        let total_ms = r.total_ms.unwrap_or(0.0);
         let mut tile = TileOutput::new(TileKeyOutput::Waits, TileStatusOutput::Info, takeaway);
         tile.detail = top.detail.clone();
-        tile.metrics = vec![TileMetricOutput::new(
+        tile.metrics = vec![TileMetricOutput::measured(
             "total",
-            &t!("view.dashboard.waits.metric.lock_time"),
+            catalog_key!("view.dashboard.waits.metric.lock_time"),
             r.total_ms,
-            format::duration(total_ms),
+            MetricFormat::Duration,
         )];
         tile.items = r
             .categories
@@ -158,16 +160,11 @@ pub fn waits(input: WaitsTileInput<'_>) -> Option<TileOutput> {
         lead.detail.clone().or_else(|| Some(category_gist_in(lead.key, input.profile)))
     };
     let label = if since_start {
-        t!("view.dashboard.waits.metric.since_start")
+        catalog_key!("view.dashboard.waits.metric.since_start")
     } else {
-        t!("view.dashboard.waits.metric.waiting")
+        catalog_key!("view.dashboard.waits.metric.waiting")
     };
-    tile.metrics = vec![TileMetricOutput::new(
-        "total",
-        &label,
-        r.total_ms,
-        r.total_ms.map(format::duration).unwrap_or_else(|| t!("view.dashboard.unavailable")),
-    )];
+    tile.metrics = vec![TileMetricOutput::measured("total", label, r.total_ms, MetricFormat::Duration)];
     tile.items = r
         .categories
         .iter()

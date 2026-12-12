@@ -112,7 +112,7 @@ fn dashboard_with(
         attention: Vec::new(),
         tiles,
     };
-    summarize(&mut d);
+    d.summarize();
     d
 }
 
@@ -164,7 +164,7 @@ pub fn with_now(d: &mut Dashboard, live: &LiveState) {
         Some(slot) => *slot = tile,
         None => d.tiles.push(tile),
     }
-    summarize(d);
+    d.summarize();
 }
 
 /// Sessions couldn't be read: the tile says why and the rest of the dashboard stands.
@@ -174,7 +174,7 @@ pub fn without_now(d: &mut Dashboard, reason: &str) {
         Some(slot) => *slot = tile,
         None => d.tiles.push(tile),
     }
-    summarize(d);
+    d.summarize();
 }
 
 /// One shared projection for desktop polling, CLI reads and offline/demo consumers.
@@ -192,11 +192,14 @@ pub fn refresh(mut dashboard: Dashboard, result: crate::Result<LiveState>) -> cr
     crate::DashboardLive { dashboard, live, error }
 }
 
-fn summarize(d: &mut Dashboard) {
-    let portable_tiles: Vec<TileOutput> = d.tiles.iter().map(tile_to_output).collect();
-    let (attention, headline) = portable::summarize_tiles(&portable_tiles);
-    d.attention = attention.into_iter().map(map_key).collect();
-    d.headline = headline;
+impl Dashboard {
+    /// Rank the current tiles after a live refresh or a change to the publishable takeaways.
+    pub fn summarize(&mut self) {
+        let tiles: Vec<TileOutput> = self.tiles.iter().map(tile_to_output).collect();
+        let (attention, headline) = portable::summarize_tiles(&tiles);
+        self.attention = attention.into_iter().map(map_key).collect();
+        self.headline = headline;
+    }
 }
 
 fn db_time_tile(s: &Snapshot, profile: &Profile) -> Tile {
@@ -428,11 +431,7 @@ pub(super) fn map_tile(t: TileOutput) -> Tile {
         status: map_status(t.status),
         takeaway: t.takeaway,
         detail: t.detail,
-        metrics: t
-            .metrics
-            .into_iter()
-            .map(|m: TileMetricOutput| TileMetric { key: m.key, label: m.label, value: m.value, text: m.text })
-            .collect(),
+        metrics: t.metrics.into_iter().map(TileMetric::from).collect(),
         items: t
             .items
             .into_iter()
@@ -468,6 +467,7 @@ pub(super) fn tile_to_output(t: &Tile) -> TileOutput {
                 label: m.label.clone(),
                 value: m.value,
                 text: m.text.clone(),
+                definition: m.definition,
             })
             .collect(),
         items: t

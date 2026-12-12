@@ -104,6 +104,33 @@ fn an_offline_file_digest_cannot_take_a_saved_connections_identity() {
 }
 
 #[test]
+fn dashboard_text_and_markdown_show_the_same_public_measurements_as_json() {
+    let h = home("dashboard-publication");
+    let path = h.0.join("scan.json");
+    let snapshot = marked_snapshot(&culprit_core::engine_ids::POSTGRES);
+    fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+    let file = path.to_str().unwrap();
+    let dashboard = json(&h, &["dashboard", file]);
+    let tile = |key| dashboard["tiles"].as_array().unwrap().iter().find(|tile| tile["key"] == key).unwrap();
+    let findings = tile("findings");
+    let high = findings["metrics"].as_array().unwrap().iter().find(|metric| metric["key"] == "high").unwrap();
+    assert_eq!(high["label"], culprit_core::t!("view.dashboard.findings.metric.high"));
+    assert_eq!(high["text"], high["value"].as_f64().unwrap().to_string());
+    let total = tile("db-time")["metrics"].as_array().unwrap().iter().find(|m| m["key"] == "total").unwrap();
+    assert_eq!(total["text"], culprit_core::format::duration(snapshot.workload.unwrap().total_time_ms));
+    let headline = dashboard["headline"].as_str().unwrap();
+    assert!(!headline.is_empty() && headline != "…");
+    for format in ["text", "md"] {
+        let rendered = published(&h, &["--format", format, "dashboard", file]);
+        assert!(rendered.contains(headline));
+        for metric in [high, total] {
+            let pair = format!("{} {}", metric["label"].as_str().unwrap(), metric["text"].as_str().unwrap());
+            assert!(rendered.contains(&pair), "{format} omitted {pair}");
+        }
+    }
+}
+
+#[test]
 fn saved_report_commands_publish_redacted_json_for_every_engine() {
     let h = home("disclosure-reports");
     let path = h.0.join("snapshot.json");

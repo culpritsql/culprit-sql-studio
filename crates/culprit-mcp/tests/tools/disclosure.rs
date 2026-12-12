@@ -290,6 +290,16 @@ async fn dashboard_statistics_withholds_the_same_finding_fix_on_stats() {
     let full = success(&server, "dashboard", args.clone()).await;
     f.ws.set_agent_access(FIX_CONNECTION, AgentAccess::Stats).unwrap();
     let stats = success(&server, "dashboard", args).await;
+    let findings = |reply: &Value| {
+        reply["tiles"].as_array().unwrap().iter().find(|tile| tile["key"] == "findings").unwrap().clone()
+    };
+    let public = findings(&stats);
+    assert_eq!(public["metrics"], findings(&full)["metrics"]);
+    let high = public["metrics"].as_array().unwrap().iter().find(|metric| metric["key"] == "high").unwrap();
+    assert_eq!(high["label"], culprit_core::t!("view.dashboard.findings.metric.high"));
+    assert_eq!(high["text"], high["value"].as_f64().unwrap().to_string());
+    let pair = format!("{} {}", high["label"].as_str().unwrap(), high["text"].as_str().unwrap());
+    assert!(public["takeaway"].as_str().unwrap().contains(&pair));
     let tile = |reply: &Value| {
         reply["tiles"].as_array().unwrap().iter().find(|tile| tile["key"] == "statistics").unwrap().clone()
     };

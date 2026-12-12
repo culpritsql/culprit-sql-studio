@@ -2,12 +2,13 @@
 
 use culprit_check_kit::statement_handle::query_handle;
 use culprit_model::{
-    format, t,
+    catalog_key, format, t,
     workload::{QueryStat, ScanSpan, Workload},
 };
 
 use super::{
-    ItemKindOutput, TileItemOutput, TileKeyOutput, TileMetricOutput, TileOutput, TileStatusOutput, no_workload,
+    ItemKindOutput, MetricFormat, TileItemOutput, TileKeyOutput, TileMetricOutput, TileOutput, TileStatusOutput,
+    no_workload,
 };
 
 pub struct TopQueryCandidate<'a, P, C, V, W, T> {
@@ -81,23 +82,23 @@ pub fn top_queries<P, C, V, W, T>(
     }
     tile.detail = Some(detail.join(" "));
     tile.metrics = vec![
-        TileMetricOutput::new(
+        TileMetricOutput::measured(
             "top-share",
-            &t!("view.dashboard.top_queries.metric.top"),
+            catalog_key!("view.dashboard.top_queries.metric.top"),
             Some(first),
-            format::percent(first),
+            MetricFormat::Percent,
         ),
-        TileMetricOutput::new(
+        TileMetricOutput::measured(
             "top5-share",
-            &t!("view.dashboard.top_queries.metric.top_five"),
+            catalog_key!("view.dashboard.top_queries.metric.top_five"),
             Some(five.min(1.0)),
-            format::percent(five.min(1.0)),
+            MetricFormat::Percent,
         ),
-        TileMetricOutput::new(
+        TileMetricOutput::measured(
             "queries",
-            &t!("view.dashboard.metric.queries"),
+            catalog_key!("view.dashboard.metric.queries"),
             Some(w.query_count),
-            format::count(w.query_count),
+            MetricFormat::Count,
         ),
     ];
     tile.items = top

@@ -1,9 +1,10 @@
 //! Portable findings dashboard tile.
 
-use culprit_model::{Severity, finding::Finding, format, t};
+use culprit_model::{Severity, catalog_key, finding::Finding, format, t};
 
 use super::{
-    ItemKindOutput, TileItemOutput, TileKeyOutput, TileMetricOutput, TileOutput, TileStatusOutput, severity_status,
+    ItemKindOutput, MetricFormat, TileItemOutput, TileKeyOutput, TileMetricOutput, TileOutput, TileStatusOutput,
+    severity_status,
 };
 use crate::summary::Stopped;
 
@@ -57,29 +58,39 @@ pub fn findings<F>(input: FindingsTileInput<'_, F>) -> TileOutput {
     };
     let mut tile = TileOutput::new(TileKeyOutput::Findings, status, takeaway);
     tile.metrics = vec![
-        TileMetricOutput::new("high", &t!("view.dashboard.findings.metric.high"), Some(high as f64), high.to_string()),
-        TileMetricOutput::new(
-            "medium",
-            &t!("view.dashboard.findings.metric.medium"),
-            Some(medium as f64),
-            medium.to_string(),
+        TileMetricOutput::measured(
+            "high",
+            catalog_key!("view.dashboard.findings.metric.high"),
+            Some(high as f64),
+            MetricFormat::Integer,
         ),
-        TileMetricOutput::new("low", &t!("view.dashboard.findings.metric.low"), Some(low as f64), low.to_string()),
+        TileMetricOutput::measured(
+            "medium",
+            catalog_key!("view.dashboard.findings.metric.medium"),
+            Some(medium as f64),
+            MetricFormat::Integer,
+        ),
+        TileMetricOutput::measured(
+            "low",
+            catalog_key!("view.dashboard.findings.metric.low"),
+            Some(low as f64),
+            MetricFormat::Integer,
+        ),
     ];
     if context > 0 {
-        tile.metrics.push(TileMetricOutput::new(
+        tile.metrics.push(TileMetricOutput::measured(
             "context",
-            &t!("view.dashboard.findings.metric.context"),
+            catalog_key!("view.dashboard.findings.metric.context"),
             Some(context as f64),
-            context.to_string(),
+            MetricFormat::Integer,
         ));
     }
     if stopped > 0 {
-        tile.metrics.push(TileMetricOutput::new(
+        tile.metrics.push(TileMetricOutput::measured(
             "stopped",
-            &t!("view.dashboard.findings.metric.stopped"),
+            catalog_key!("view.dashboard.findings.metric.stopped"),
             Some(stopped as f64),
-            stopped.to_string(),
+            MetricFormat::Integer,
         ));
         let behind = Stopped::of(input.findings.iter().copied());
         let one = behind.statements + behind.unnamed == 1;

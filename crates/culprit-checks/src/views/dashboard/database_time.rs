@@ -2,13 +2,13 @@
 
 use culprit_check_kit::statement_handle::{query_handle, query_handle_of};
 use culprit_model::{
-    format, t,
+    catalog_key, format, t,
     workload::{QueryStat, Workload},
 };
 
 use super::{
-    ItemKindOutput, PER_DAY_MIN_HOURS, TileItemOutput, TileKeyOutput, TileMetricOutput, TileOutput, TileStatusOutput,
-    last, no_workload, span,
+    ItemKindOutput, MetricFormat, PER_DAY_MIN_HOURS, TileItemOutput, TileKeyOutput, TileMetricOutput, TileOutput,
+    TileStatusOutput, last, no_workload, span,
 };
 
 /// Rate of database time in a recent stretch against the stretch before it.
@@ -146,47 +146,47 @@ pub fn db_time<'a, P: 'a, C: 'a, V: 'a, W: 'a, T: 'a>(
     let mut metrics = Vec::new();
     if per_day {
         let day = w.per_day(w.total_time_ms).expect("a measured positive window");
-        metrics.push(TileMetricOutput::new(
+        metrics.push(TileMetricOutput::measured(
             "per-day",
-            &t!("view.dashboard.db_time.metric.per_day"),
+            catalog_key!("view.dashboard.db_time.metric.per_day"),
             Some(day),
-            format::duration(day),
+            MetricFormat::Duration,
         ));
         let runs = w.per_day(w.total_executions).expect("a measured positive window");
-        metrics.push(TileMetricOutput::new(
+        metrics.push(TileMetricOutput::measured(
             "runs-per-day",
-            &t!("common.metric.runs_per_day"),
+            catalog_key!("common.metric.runs_per_day"),
             Some(runs),
-            format::count(runs),
+            MetricFormat::Count,
         ));
     } else {
-        metrics.push(TileMetricOutput::new(
+        metrics.push(TileMetricOutput::measured(
             "total",
-            &t!("view.dashboard.db_time.metric.total"),
+            catalog_key!("view.dashboard.db_time.metric.total"),
             Some(w.total_time_ms),
-            format::duration(w.total_time_ms),
+            MetricFormat::Duration,
         ));
-        metrics.push(TileMetricOutput::new(
+        metrics.push(TileMetricOutput::measured(
             "runs",
-            &t!("common.metric.runs"),
+            catalog_key!("common.metric.runs"),
             Some(w.total_executions),
-            format::count(w.total_executions),
+            MetricFormat::Count,
         ));
     }
     if let Some(cpu) = w.total_cpu_ms.filter(|_| w.total_time_ms > 0.0) {
         let share = (cpu / w.total_time_ms).min(1.0);
-        metrics.push(TileMetricOutput::new(
+        metrics.push(TileMetricOutput::measured(
             "cpu-share",
-            &t!("view.dashboard.db_time.metric.cpu_share"),
+            catalog_key!("view.dashboard.db_time.metric.cpu_share"),
             Some(share),
-            format::percent(share),
+            MetricFormat::Percent,
         ));
     }
-    metrics.push(TileMetricOutput::new(
+    metrics.push(TileMetricOutput::measured(
         "window-hours",
-        &t!("view.dashboard.metric.covers"),
+        catalog_key!("view.dashboard.metric.covers"),
         w.measurement_hours(),
-        span(w.measurement_hours().unwrap_or_default()),
+        MetricFormat::Hours,
     ));
 
     let changes = plan_changes(w, active_app_queries, variant_info);

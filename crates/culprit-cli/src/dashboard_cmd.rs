@@ -166,12 +166,20 @@ fn status_word(status: TileStatus) -> String {
     }
 }
 
+/// Coverage prose includes the name of the source. Use the same public period measurement
+/// as the dashboard's statistics tile for the human-readable headings.
+fn coverage(d: &Dashboard) -> Option<&str> {
+    let metric = d.tile(culprit_core::TileKey::Statistics)?.metric("window-hours")?;
+    metric.value?;
+    Some(metric.text.as_str())
+}
+
 const PAD: usize = 18;
 
 fn print_text(d: &Dashboard, out: &Out, policy: culprit_model::disclosure::SqlDisclosure) -> Result<()> {
     println!("{}", out.bold(&format!("{} · {} · {}", d.connection, d.product, d.database)));
     let scanned = age(&d.taken_at).map(|a| culprit_core::t!("cli.dashboard.scanned", age = a)).unwrap_or_default();
-    let under = [d.coverage.clone().unwrap_or_default(), crate::output::environment_word(d.environment), scanned]
+    let under = [coverage(d).unwrap_or_default().to_owned(), crate::output::environment_word(d.environment), scanned]
         .into_iter()
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
@@ -187,23 +195,10 @@ fn print_text(d: &Dashboard, out: &Out, policy: culprit_model::disclosure::SqlDi
     for tile in &d.tiles {
         println!();
         println!("{} {}{}", mark(out, tile.status), out.bold(&format!("{:<PAD$}", tile.title)), tile.takeaway);
-        if let Some(detail) = &tile.detail {
-            println!("{indent}{}", out.dim(detail));
-        }
-        if !tile.metrics.is_empty() && tile.status != TileStatus::Unavailable {
-            let line = tile.metrics.iter().map(|m| format!("{} {}", m.label, m.text)).collect::<Vec<_>>().join(" · ");
-            println!("{indent}{}", out.dim(&line));
-        }
-        for item in tile.items.iter().take(3) {
-            let value = item.value.as_deref().map(|v| format!("  {}", out.dim(v))).unwrap_or_default();
-            let dot = item.status.map(|s| format!("{} ", mark(out, s))).unwrap_or_else(|| "· ".into());
-            // Two reads of the same table look alike; the id tells them apart and opens with `culprit query`.
-            let id = item
-                .query_id
-                .as_deref()
-                .map(|id| format!("  {}", out.dim(&culprit_core::t!("cli.dashboard.id", id = id))))
-                .unwrap_or_default();
-            println!("{indent}{dot}{}{value}{id}", item.label);
+        // A public takeaway already contains the numbers. Keep the existing query handles
+        // for drill-down without printing a row of placeholders for the withheld subjects.
+        for id in tile.items.iter().take(3).filter_map(|item| item.query_id.as_deref()) {
+            println!("{indent}· {}", out.dim(&culprit_core::t!("cli.dashboard.id", id = id)));
         }
         if let Some(sql) = &tile.fix_sql {
             let sql = policy.present_suggested(sql)?;
@@ -222,7 +217,7 @@ fn print_text(d: &Dashboard, out: &Out, policy: culprit_model::disclosure::SqlDi
 fn print_markdown(d: &Dashboard, policy: culprit_model::disclosure::SqlDisclosure) -> Result<()> {
     println!("## {} · {}", d.connection, d.product);
     println!();
-    if let Some(coverage) = &d.coverage {
+    if let Some(coverage) = coverage(d) {
         let when = culprit_core::changes::dated_time(&d.taken_at);
         println!("_{}_", culprit_core::t!("cli.dashboard.coverage", coverage = coverage, when = when));
         println!();
@@ -234,13 +229,10 @@ fn print_markdown(d: &Dashboard, policy: culprit_model::disclosure::SqlDisclosur
     }
     println!();
     for tile in &d.tiles {
-        println!("- **{}** ({}): {}", tile.title, status_word(tile.status), tile.takeaway);
-        if let Some(detail) = &tile.detail {
-            println!("  {detail}");
-        }
-        for item in tile.items.iter().take(3) {
-            let value = item.value.as_deref().map(|v| format!(" — {v}")).unwrap_or_default();
-            println!("  - {}{value}", item.label);
+        if tile.metrics.is_empty() {
+            println!("- **{}** — {}", tile.title, tile.takeaway);
+        } else {
+            println!("- **{}** ({}) — {}", tile.title, status_word(tile.status), tile.takeaway);
         }
         if let Some(sql) = &tile.fix_sql {
             let sql = policy.present_suggested(sql)?;

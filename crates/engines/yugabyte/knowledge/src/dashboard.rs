@@ -1,6 +1,15 @@
 //! Native dashboard observations keep their own resource populations and window.
 
-use culprit_model::{LocalizedText, t};
+use culprit_model::{
+    LocalizedText, catalog_key,
+    i18n::{self, CatalogKey},
+    t,
+};
+
+pub const AVAILABLE_NODES: CatalogKey<'static> = catalog_key!("view.dashboard.health.metric.nodes_available");
+pub const EXPECTED_NODES: CatalogKey<'static> = catalog_key!("view.dashboard.health.metric.nodes_expected");
+pub const UNKNOWN_COUNT: CatalogKey<'static> = catalog_key!("view.dashboard.unknown");
+pub const RETAINED_RECORDS: CatalogKey<'static> = catalog_key!("view.dashboard.failures.metric.retained");
 
 pub struct NodeHealth {
     pub available: usize,
@@ -34,9 +43,9 @@ pub fn nodes(
         available,
         headline,
         detail: detail.join(" "),
-        available_label: t!("view.dashboard.health.metric.nodes_available"),
-        expected_label: t!("view.dashboard.health.metric.nodes_expected"),
-        expected_display: expected.map_or_else(|| t!("view.dashboard.unknown"), |count| count.to_string()),
+        available_label: i18n::t(AVAILABLE_NODES, &[]),
+        expected_label: i18n::t(EXPECTED_NODES, &[]),
+        expected_display: expected.map_or_else(|| i18n::t(UNKNOWN_COUNT, &[]), |count| count.to_string()),
     }
 }
 
@@ -77,7 +86,7 @@ impl Terminations<'_> {
             title: t!("view.dashboard.failures.terminations_title"),
             headline,
             detail: detail.join(" "),
-            counter_label: t!("view.dashboard.failures.metric.retained"),
+            counter_label: i18n::t(RETAINED_RECORDS, &[]),
         }
     }
 }

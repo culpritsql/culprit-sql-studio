@@ -11,8 +11,8 @@ use culprit_model::{
 };
 
 use super::{
-    ItemKindOutput, TileItemOutput, TileKeyOutput, TileMetricOutput, TileOutput, TileStatusOutput, no_workload,
-    severity_status,
+    ItemKindOutput, MetricFormat, TileItemOutput, TileKeyOutput, TileMetricOutput, TileOutput, TileStatusOutput,
+    no_workload, severity_status,
 };
 
 /// Short inline/initial labels for the engine-independent [`PortablePlanRule`] set.
@@ -75,12 +75,17 @@ pub fn plans(input: PlansTileInput<'_>) -> TileOutput {
                 t!("view.dashboard.plans.all_history", count = total.to_string()),
             );
             tile.metrics = vec![
-                TileMetricOutput::new("captured", &t!("view.dashboard.plans.metric.current"), Some(0.0), "0"),
-                TileMetricOutput::new(
+                TileMetricOutput::measured(
+                    "captured",
+                    catalog_key!("view.dashboard.plans.metric.current"),
+                    Some(0.0),
+                    MetricFormat::Integer,
+                ),
+                TileMetricOutput::measured(
                     "all",
-                    &t!("view.dashboard.metric.with_plans"),
+                    catalog_key!("view.dashboard.metric.with_plans"),
                     Some(total as f64),
-                    total.to_string(),
+                    MetricFormat::Integer,
                 ),
             ];
             tile.detail = Some(t!("view.dashboard.plans.history_detail"));
@@ -191,17 +196,17 @@ pub fn plans(input: PlansTileInput<'_>) -> TileOutput {
     }
     tile.detail = Some(coverage);
     tile.metrics = vec![
-        TileMetricOutput::new(
+        TileMetricOutput::measured(
             "captured",
-            &t!("view.dashboard.plans.metric.current"),
+            catalog_key!("view.dashboard.plans.metric.current"),
             Some(captured as f64),
-            captured.to_string(),
+            MetricFormat::Integer,
         ),
-        TileMetricOutput::new(
+        TileMetricOutput::measured(
             "flagged",
-            &t!("view.dashboard.plans.metric.flagged"),
+            catalog_key!("view.dashboard.plans.metric.flagged"),
             Some(flagged as f64),
-            flagged.to_string(),
+            MetricFormat::Integer,
         ),
     ];
     tile.items = ranked
