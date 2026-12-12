@@ -31,6 +31,60 @@ fn json(home: &Home, args: &[&str]) -> Value {
 }
 
 #[test]
+fn digest_publishes_advice_as_sql_and_never_replays_baseline_text() {
+    let h = home("digest-publication");
+    let snapshot = h.0.join("scan.json");
+    let previous = h.0.join("previous.json");
+    fs::write(&snapshot, include_bytes!("../../../fixtures/postgres-demo.json")).unwrap();
+    let file = snapshot.to_str().unwrap();
+    let since = previous.to_str().unwrap();
+    let current = json(&h, &["digest", "--report", file, "--top", "100"]);
+    let statements = |rows: &Value, path: &str| {
+        let mut count = 0;
+        for row in rows.as_array().unwrap() {
+            if let Some(sql) = row.pointer(path).filter(|v| !v.is_null()) {
+                assert!(sql.as_str().is_some_and(|s| !s.trim().is_empty()), "expected published SQL at {path}");
+                count += 1;
+            }
+        }
+        count
+    };
+    assert!(statements(&current["top"], "/detail/fix/sql") > 0);
+    let advice = &current["index_advice"];
+    assert!(statements(&advice["create"], "/sql") + statements(&advice["drop"], "/sql") > 0);
+    let compare = |prior: &Value| {
+        fs::write(&previous, serde_json::to_vec(prior).unwrap()).unwrap();
+        json(&h, &["digest", "--report", file, "--since", since, "--top", "100"])
+    };
+    let replay = compare(&current);
+    assert_eq!(replay["since"]["taken_at"], current["taken_at"]);
+    assert_eq!(replay["top"], current["top"]);
+    assert_eq!(replay["index_advice"], current["index_advice"]);
+    assert_eq!(replay["since"]["fixed"], serde_json::json!([]));
+
+    // Previously emitted wire advice and public SQL are display payloads. Neither supplies evidence.
+    let mut prior = current.clone();
+    prior["top"][0]["detail"]["fix"] = serde_json::json!({
+        "summary": VALUE, "sql": {"kind":"advice","parts":[{"kind":"product","text": VALUE}]}
+    });
+    prior["index_advice"] = serde_json::json!({"create":[{"sql": VALUE}]});
+    prior["connection"] = VALUE.into();
+    prior["server"] = VALUE.into();
+    for row in prior["findings"].as_array_mut().unwrap() {
+        row["id"] = format!("{}:{VALUE}:{}", row["check"].as_str().unwrap(), row["id"].as_str().unwrap()).into();
+        row["title"] = VALUE.into();
+        row["impact"] = VALUE.into();
+        row["also"] = serde_json::json!([VALUE]);
+        row["detail"] = serde_json::json!({"summary": VALUE, "fix":{"sql": VALUE}});
+    }
+    let compared = compare(&prior);
+    let fixed = compared["since"]["fixed"].as_array().unwrap();
+    assert!(!fixed.is_empty(), "a current assessment must support a recovered baseline item");
+    assert!(fixed.iter().any(|row| row["title"].as_str().is_some_and(|s| !s.is_empty() && s != "[redacted]")));
+    assert!(!compared.to_string().contains(VALUE));
+}
+
+#[test]
 fn saved_report_commands_publish_redacted_json_for_every_engine() {
     let h = home("disclosure-reports");
     let path = h.0.join("snapshot.json");
