@@ -105,6 +105,11 @@ fn public_evidence_issue(source: &str, message: Option<&crate::i18n::Message>) -
                 | (crate::telemetry::MSSQL_AGENT_JOBS_SOURCE, "view.jobs.invalid")
                 | (crate::telemetry::MSSQL_AGENT_JOBS_SOURCE, "view.mssql_agent_jobs.sharing_withheld")
                 | (crate::telemetry::CACHED_RUNTIME_READ_SOURCE, "view.completed_spills.invalid")
+                | (crate::source_id::COMPILATION_GATEWAYS, "view.compiler_admission.invalid")
+                | (crate::source_id::QUERY_COMPILATION, "view.compilation.invalid")
+                | (crate::source_id::PAGE_WAIT_TARGETS, "view.page_waits.invalid_capture")
+                | (crate::source_id::TASK_SPACE, "view.task_space.invalid_capture")
+                | (crate::source_id::CURRENT_REQUEST_MEMORY, "view.request_memory.invalid_capture")
                 | (crate::source_id::QUERY_STORE, "view.page_server_reads.invalid")
         )
 }
@@ -268,7 +273,13 @@ fn redact_snapshot_with<E>(
     let mut observations = std::mem::take(&mut s.observations);
     observations.retain_mut(|obs| match &mut obs.body {
         crate::ObservationBody::Engine(fact) => {
-            match fact.redact_for_sharing(grammar, &mut obs.source, &mut source_labels, &lookup) {
+            match fact.redact_for_sharing(
+                grammar,
+                &snapshot.server.database,
+                &mut obs.source,
+                &mut source_labels,
+                &lookup,
+            ) {
                 FactShareDisposition::Keep => true,
                 FactShareDisposition::DropAndRecordUnavailable { order, source, message } => {
                     withheld_after_scrub.push((order, source, message));
@@ -556,16 +567,29 @@ fn redact_snapshot_with<E>(
             }
         }
     }
-    if let Some(p) = &mut s.pressure {
-        if let Some(grants) = &mut p.native.request_memory {
-            redact_read_context(&mut grants.context, &lookup);
-            for grant in &mut grants.observations {
-                if let Some(request) = &mut grant.request {
+    if let Some(mut grants) = s.pressure.as_mut().and_then(|pressure| pressure.native.request_memory.take()) {
+        let result = source_labels.project_database_read(
+            &mut grants,
+            &snapshot.server.database,
+            |read, database| read.is_valid_for_database(database),
+            |read, labels| {
+                read.redact_for_sharing(labels, &lookup, |request| {
                     request.redact_for_grammar(grammar);
                     redact_activity_context_for_sharing(request, &lookup);
-                }
-            }
+                });
+            },
+        );
+        let redacted = admit_shared_evidence(
+            &mut s,
+            crate::source_id::CURRENT_REQUEST_MEMORY,
+            crate::message!("view.request_memory.invalid_capture"),
+            result.map(|()| grants),
+        );
+        if let Some(pressure) = &mut s.pressure {
+            pressure.native.request_memory = redacted;
         }
+    }
+    if let Some(p) = &mut s.pressure {
         for read in &mut p.native.grants {
             redact_target(&mut read.description.target, &lookup);
             redact_partition(&mut read.description.partition, &lookup);

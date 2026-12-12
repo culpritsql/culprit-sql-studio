@@ -14,6 +14,7 @@ pub(in crate::facts) trait SharedSnapshot {
     fn redact_for_sharing(
         &mut self,
         grammar: &GrammarProfile,
+        database: &str,
         source: &mut SourceId,
         labels: &mut SourceLabels<'_, '_>,
         lookup: &StampLookup<'_>,
@@ -71,6 +72,7 @@ impl SharedSnapshot for MssqlFact {
     fn redact_for_sharing(
         &mut self,
         grammar: &GrammarProfile,
+        database: &str,
         source: &mut SourceId,
         labels: &mut SourceLabels<'_, '_>,
         lookup: &StampLookup<'_>,
@@ -92,23 +94,61 @@ impl SharedSnapshot for MssqlFact {
             MssqlFact::AgentJobs { snapshot, read_complete } => {
                 return snapshot::agent_jobs_disposition(snapshot.is_valid_read(*read_complete));
             }
-            MssqlFact::CompilerAdmission(read) => snapshot::redact_compilation(
-                &mut read.source,
-                read.context.as_mut(),
-                &mut read.observations,
-                labels,
-                lookup,
-                compiler_row,
-            ),
-            MssqlFact::QueryCompilation(read) => snapshot::redact_compilation(
-                &mut read.source,
-                read.context.as_mut(),
-                &mut read.observations,
-                labels,
-                lookup,
-                compiler_row,
-            ),
-            _ => self.redact_native_for_sharing(labels, lookup, request),
+            MssqlFact::CompilerAdmission(read) => {
+                let result = labels.project_database_read(
+                    read.as_mut(),
+                    database,
+                    |read, database| read.is_valid() && read.fits_database(database),
+                    |read, labels| {
+                        snapshot::redact_compilation(
+                            &mut read.source,
+                            read.context.as_mut(),
+                            &mut read.observations,
+                            labels,
+                            lookup,
+                            compiler_row,
+                        )
+                    },
+                );
+                return snapshot::RequestRead::CompilerAdmission.disposition(result);
+            }
+            MssqlFact::QueryCompilation(read) => {
+                let result = labels.project_database_read(
+                    read.as_mut(),
+                    database,
+                    |read, _| read.is_valid(),
+                    |read, labels| {
+                        snapshot::redact_compilation(
+                            &mut read.source,
+                            read.context.as_mut(),
+                            &mut read.observations,
+                            labels,
+                            lookup,
+                            compiler_row,
+                        )
+                    },
+                );
+                return snapshot::RequestRead::QueryCompilation.disposition(result);
+            }
+            MssqlFact::PageWaits(read) => {
+                let result = labels.project_database_read(
+                    read.as_mut(),
+                    database,
+                    |read, database| read.is_valid_for_database(database),
+                    |read, labels| read.redact_for_sharing(labels, lookup, request),
+                );
+                return snapshot::RequestRead::PageWaits.disposition(result);
+            }
+            MssqlFact::TaskSpaceRead(read) => {
+                let result = labels.project_database_read(
+                    read.as_mut(),
+                    database,
+                    |read, database| read.is_valid_for_database(database),
+                    |read, labels| read.redact_for_sharing(labels, request),
+                );
+                return snapshot::RequestRead::TaskSpace.disposition(result);
+            }
+            _ => self.redact_native_for_sharing(lookup),
         }
         FactShareDisposition::Keep
     }

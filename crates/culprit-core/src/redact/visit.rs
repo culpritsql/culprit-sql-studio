@@ -61,12 +61,7 @@ pub fn visit_snapshot_sensitive(snapshot: &Snapshot, visit: &mut dyn FnMut(Sensi
             visit_connection_outcomes(connections, visit);
         }
         if let Some(grants) = &pressure.native.request_memory {
-            visit_read_context(&grants.context, visit);
-            for row in &grants.observations {
-                if let Some(request) = &row.request {
-                    visit_activity_context(request, visit);
-                }
-            }
+            grants.visit_sensitive(visit, visit_activity_context);
         }
         for read in &pressure.native.grants {
             visit_target(&read.description.target, visit);

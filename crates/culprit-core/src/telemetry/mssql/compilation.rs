@@ -299,6 +299,43 @@ mod tests {
     }
 
     #[test]
+    fn publication_withdraws_foreign_compilation_samples_before_projecting_any_source_names() {
+        use crate::facts::mssql::{
+            compiler_admission, query_compilation, set_compiler_admission, set_query_compilation,
+        };
+        let roster = culprit_portable_roster::builtin_roster();
+        let mut original: crate::SnapshotDraft =
+            serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
+                .unwrap();
+        let mut read = captured();
+        read.source = "private-compilation-foreign-source".into();
+        assert!(!read.is_valid());
+        let admission = crate::telemetry::CompilerAdmissionSnapshot {
+            source: read.observations[0].source.as_str().into(),
+            context: None,
+            observations: read.observations.clone(),
+        };
+        assert!(!admission.is_valid());
+        set_query_compilation(&mut original, Some(read));
+        set_compiler_admission(&mut original, Some(admission));
+        let share = |input| crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, input)).unwrap();
+        let shared = share(&original);
+        assert!(query_compilation(&shared).is_none());
+        assert!(compiler_admission(&shared).is_none());
+        assert!(!serde_json::to_string(&shared).unwrap().contains("private-compilation-foreign-source"));
+        for (source, reason) in [
+            (crate::source_id::QUERY_COMPILATION, crate::t!("view.compilation.invalid")),
+            (crate::source_id::COMPILATION_GATEWAYS, crate::t!("view.compiler_admission.invalid")),
+        ] {
+            let gap = shared.sources.iter().find(|outcome| outcome.source == source).unwrap();
+            assert_eq!(gap.state, crate::SourceState::Unavailable);
+            assert_eq!(gap.reason_text(), Some(reason.as_str()));
+            assert_eq!(shared.notes.iter().filter(|note| note.collector == source).count(), 1);
+        }
+        assert_eq!(serde_json::to_value(&shared).unwrap(), serde_json::to_value(share(&shared)).unwrap());
+    }
+
+    #[test]
     fn retained_compilation_lifetime_stays_independent_of_the_snapshot_read_bounds() {
         let value = captured();
         assert!(value.is_valid(), "retained compilation clocks precede the acquisition interval");

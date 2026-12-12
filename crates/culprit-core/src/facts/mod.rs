@@ -889,12 +889,13 @@ impl EngineFact {
     pub(crate) fn redact_for_sharing(
         &mut self,
         grammar: &crate::dialect::GrammarProfile,
+        database: &str,
         obs_source: &mut crate::SourceId,
         sources: &mut crate::redact::SourceLabels<'_, '_>,
         lookup: &culprit_model::StampLookup<'_>,
     ) -> FactShareDisposition {
         match self {
-            Self::Mssql(fact) => fact.redact_for_sharing(grammar, obs_source, sources, lookup),
+            Self::Mssql(fact) => fact.redact_for_sharing(grammar, database, obs_source, sources, lookup),
             Self::Postgres(fact) => fact.redact_for_sharing(obs_source, lookup),
             Self::Mysql(fact) => fact.redact_for_sharing(lookup),
             Self::Yugabyte(fact) => {

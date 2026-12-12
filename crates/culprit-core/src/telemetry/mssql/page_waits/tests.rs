@@ -468,6 +468,7 @@ fn snapshot_sharing_strips_page_wait_clients_and_physical_metadata_without_chang
         row.source.clone_from(&evidence.source);
     }
     let row = &mut evidence.observations[0];
+    row.request.database = Some(original.server.database.clone());
     let sql = "SELECT * FROM orders WHERE name=N'page-query-canary'";
     row.request.statement = DefinitionPayload::Available {
         text: sql.into(),
@@ -480,6 +481,7 @@ fn snapshot_sharing_strips_page_wait_clients_and_physical_metadata_without_chang
         user: Some("page-user-canary".into()),
         host: Some("page-host-canary".into()),
     });
+    assert!(evidence.is_valid_for_database(&original.server.database));
     crate::facts::mssql::set_page_waits(&mut original, Some(evidence.clone()));
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     let serialized = serde_json::to_string(&shared).unwrap();

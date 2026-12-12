@@ -242,6 +242,11 @@ pub struct TaskSpaceSnapshot<Request> {
 }
 
 impl<Request: RequestObservation> TaskSpaceSnapshot<Request> {
+    /// Check the original request's database claim before publication can collapse detached labels.
+    pub fn is_valid_for_database(&self, database: &str) -> bool {
+        self.is_valid() && self.observations.iter().all(|row| row.fits_database_capture(database))
+    }
+
     pub fn is_valid(&self) -> bool {
         let Some(bounds) = ObservationBounds::new(&self.observed_from, &self.observed_until) else { return false };
         let mut keys = BTreeSet::new();

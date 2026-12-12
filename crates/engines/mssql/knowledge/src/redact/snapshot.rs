@@ -11,6 +11,7 @@ use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, Sour
 
 use crate::plan_cache::runtime::CachedStatementRuntime;
 use crate::plan_capture::cache::CACHED_RUNTIME_READ_SOURCE;
+use crate::request_work::memory::RequestMemorySnapshot;
 use crate::request_work::page_waits::{
     PageIndexOperationRelation, PageIndexOperations, PageWaitResolution, PageWaitSnapshot,
 };
@@ -49,6 +50,32 @@ pub fn cached_runtime_disposition(source: &mut SourceId, result: Result<()>) -> 
             source: CACHED_RUNTIME_READ_SOURCE,
             message: message!("view.completed_spills.invalid"),
         },
+    }
+}
+
+/// Use only the registered source when an invalid read has no trustworthy source label.
+pub enum RequestRead {
+    CompilerAdmission,
+    QueryCompilation,
+    PageWaits,
+    TaskSpace,
+}
+
+impl RequestRead {
+    pub fn disposition(self, result: Result<()>) -> FactShareDisposition {
+        use crate::read_sources::{activity, query_store};
+        if result.is_ok() {
+            return FactShareDisposition::Keep;
+        }
+        let (order, source, message) = match self {
+            Self::CompilerAdmission => {
+                (4, query_store::COMPILATION_GATEWAYS.id, message!("view.compiler_admission.invalid"))
+            }
+            Self::QueryCompilation => (5, query_store::QUERY_COMPILATION.id, message!("view.compilation.invalid")),
+            Self::PageWaits => (6, activity::PAGE_WAIT_TARGETS.id, message!("view.page_waits.invalid_capture")),
+            Self::TaskSpace => (7, activity::TASK_SPACE.id, message!("view.task_space.invalid_capture")),
+        };
+        FactShareDisposition::DropAndRecordUnavailable { order, source, message }
     }
 }
 
@@ -209,6 +236,39 @@ impl<Request> TaskSpaceSnapshot<Request> {
 
     pub fn redact_for_sharing(&mut self, labels: &mut impl SourceLabels, mut redact_request: impl FnMut(&mut Request)) {
         project_source(&mut self.source, labels);
+        for row in &mut self.observations {
+            project_source(&mut row.source, labels);
+            if let Some(request) = &mut row.request {
+                redact_request(request);
+            }
+        }
+    }
+}
+
+impl<Request> RequestMemorySnapshot<Request> {
+    pub fn visit_sensitive(
+        &self,
+        visit: &mut dyn FnMut(SensitiveKind, &str),
+        visit_request: impl Fn(&Request, &mut dyn FnMut(SensitiveKind, &str)),
+    ) {
+        visit(SensitiveKind::SourceName, &self.source);
+        visit_read_context(&self.context, visit);
+        for row in &self.observations {
+            visit(SensitiveKind::SourceName, &row.source);
+            if let Some(request) = &row.request {
+                visit_request(request, visit);
+            }
+        }
+    }
+
+    pub fn redact_for_sharing(
+        &mut self,
+        labels: &mut impl SourceLabels,
+        lookup: &StampLookup<'_>,
+        mut redact_request: impl FnMut(&mut Request),
+    ) {
+        project_source(&mut self.source, labels);
+        redact_read_context(&mut self.context, lookup);
         for row in &mut self.observations {
             project_source(&mut row.source, labels);
             if let Some(request) = &mut row.request {

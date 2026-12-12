@@ -26,6 +26,28 @@ impl<'a, 's> SourceLabels<'a, 's> {
         result
     }
 
+    /// A detached publication can use the same placeholder for distinct databases.
+    /// Check the original request first and roll back all reserved labels if either shape fails.
+    pub(crate) fn project_database_read<T>(
+        &mut self,
+        read: &mut T,
+        database: &str,
+        valid: impl Fn(&T, &str) -> bool,
+        project: impl FnOnce(&mut T, &mut Self),
+    ) -> crate::Result<()> {
+        self.try_read(|labels| {
+            if !valid(read, database) {
+                return Err(culprit_protocol::CollectionStop::InvalidPage.error());
+            }
+            project(read, labels);
+            let projected_database = labels.lookup.mask(SensitiveKind::DatabaseName, database);
+            if !valid(read, &projected_database) {
+                return Err(culprit_protocol::CollectionStop::InvalidPage.error());
+            }
+            Ok(())
+        })
+    }
+
     pub(super) fn owner(&self) -> &EngineId {
         self.owner
     }

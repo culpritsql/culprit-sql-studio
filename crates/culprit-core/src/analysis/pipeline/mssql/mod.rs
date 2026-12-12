@@ -57,9 +57,7 @@ pub(super) fn explained_page_waits(
 ) -> Option<crate::PageWaitReport> {
     let captured = crate::facts::mssql::page_waits(snapshot)?;
     let source = snapshot.sources.iter().find(|source| *source.source == *captured.source);
-    let result = if captured.is_valid()
-        && captured.observations.iter().all(|row| row.fits_database_capture(&snapshot.server.database))
-    {
+    let result = if captured.is_valid_for_database(&snapshot.server.database) {
         let rows: Vec<_> = captured.observations.iter().collect();
         crate::analysis::page_waits::explain(&rows, source, None, access)
     } else {
@@ -75,9 +73,7 @@ pub(super) fn explained_task_space(
 ) -> Option<crate::TaskSpaceReport> {
     let captured = crate::facts::mssql::task_space(snapshot)?;
     let source = snapshot.sources.iter().find(|source| *source.source == *captured.source);
-    let result = if captured.is_valid()
-        && captured.observations.iter().all(|row| row.fits_database_capture(&snapshot.server.database))
-    {
+    let result = if captured.is_valid_for_database(&snapshot.server.database) {
         let rows: Vec<_> = captured.observations.iter().collect();
         crate::analysis::task_space::explain(&rows, source, access)
     } else {

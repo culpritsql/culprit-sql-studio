@@ -575,17 +575,10 @@ impl<
         }
     }
 
-    pub fn redact_native_for_sharing(
-        &mut self,
-        labels: &mut impl crate::redact::snapshot::SourceLabels,
-        lookup: &culprit_model::StampLookup<'_>,
-        redact_request: impl FnMut(&mut Request),
-    ) {
+    pub fn redact_native_for_sharing(&mut self, lookup: &culprit_model::StampLookup<'_>) {
         match self {
             Self::MemoryFailures(evidence) => crate::redact::redact_memory_failures(evidence, lookup),
             Self::ExtendedEvents(evidence) => crate::redact::redact_extended_events(evidence, lookup),
-            Self::PageWaits(read) => read.redact_for_sharing(labels, lookup, redact_request),
-            Self::TaskSpaceRead(read) => read.redact_for_sharing(labels, redact_request),
             _ => {}
         }
     }
