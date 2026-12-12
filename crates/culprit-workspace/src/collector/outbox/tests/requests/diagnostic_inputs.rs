@@ -209,6 +209,57 @@ async fn cold_restoration_charges_all_retained_copies_before_insertion_at_the_ex
 }
 
 #[tokio::test]
+async fn cached_replay_requires_its_original_controller_and_full_retained_charge_before_promotion() {
+    let mut fixture = ArchivedFocus::new().await;
+    let capture = fixture.capture.clone();
+    let native = fixture.archive(&capture).await;
+    let input = fixture.restored(&native, "cached-alias").await;
+    let expected = restored_charge(&input);
+    let mut cold = fixture.cold("promote", OutboxLimits::default().max_bytes);
+    cold.cache_diagnostic_evidence(input.clone()).unwrap();
+    let owner = format!("input:{}", capture.observation_id);
+    let pinned = |files: &Files| {
+        files.journal.with_conn(|conn| repository::pins::owns_pin(conn, &owner, &capture.observation_id)).unwrap()
+    };
+    assert!(!pinned(&cold));
+    for (version, charge) in
+        [(DIAGNOSTIC_CONTROLLER_VERSION + 1, expected), (DIAGNOSTIC_CONTROLLER_VERSION, expected - 1)]
+    {
+        cold.journal
+            .test_conn()
+            .execute(
+                "UPDATE diagnostic_inputs SET controller_version=?1, charged_bytes=?2",
+                rusqlite::params![version, charge],
+            )
+            .unwrap();
+        for rejected in [cold.cache_diagnostic_evidence(input.clone()), cold.restore_diagnostic_input(input.clone())] {
+            assert_eq!(kind(&rejected.unwrap_err()), OutboxProblem::Integrity);
+            assert!(!pinned(&cold));
+            let (cached, acknowledged): (bool, bool) = cold
+                .journal
+                .test_conn()
+                .query_row("SELECT evidence_only, acknowledged FROM diagnostic_inputs", [], |row| {
+                    Ok((row.get(0)?, row.get(1)?))
+                })
+                .unwrap();
+            assert!(cached && acknowledged);
+        }
+    }
+    cold.journal.test_conn().execute("UPDATE diagnostic_inputs SET charged_bytes=?1", [expected]).unwrap();
+    cold.restore_diagnostic_input(input.clone()).unwrap();
+    cold.restore_diagnostic_input(input).unwrap();
+    assert!(pinned(&cold));
+    assert_eq!(cold.status(1, None).unwrap().charged_bytes, expected);
+    let id = cold
+        .journal
+        .with_conn(|conn| records::diagnostics::next_input(conn, DIAGNOSTIC_CONTROLLER_VERSION))
+        .unwrap()
+        .unwrap();
+    let pending = cold.diagnostic_input(&id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
+    assert_eq!(pending.parent.capture, capture);
+}
+
+#[tokio::test]
 async fn interrupted_retirement_keeps_every_long_metadata_byte_and_retry_releases_it_exactly_once() {
     let mut fixture = ArchivedFocus::new().await;
     let capture = fixture.capture.clone();

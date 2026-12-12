@@ -91,7 +91,7 @@ pub fn input_bytes(conn: &JournalRead<'_>) -> Result<u64> {
     capture_journal::bytes_from_sql(value)
 }
 
-pub fn input_metadata_charge(parent: &str, source: &str, connection: &str, investigation: Option<&str>) -> Result<u64> {
+fn input_metadata_charge(parent: &str, source: &str, connection: &str, investigation: Option<&str>) -> Result<u64> {
     [parent.len(), source.len(), connection.len(), investigation.map_or(0, str::len)]
         .into_iter()
         .try_fold(CAPTURE_ACCOUNTING, |bytes, length| {
