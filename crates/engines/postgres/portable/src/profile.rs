@@ -367,6 +367,7 @@ pub(crate) static CATALOG: CatalogProfile = CatalogProfile {
     unused_index_advice,
     change_setting,
     public_setting_states: &[
+        "standby",
         "auto",
         "all",
         "top",

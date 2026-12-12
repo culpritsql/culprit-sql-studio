@@ -91,6 +91,11 @@ impl NativeEngineSpec for Yugabyte {
         Box::new(catalogs::PgFamilyCatalog::yugabyte())
     }
 
+    fn recognizes_public_setting(&self, scope: &str, name: &str) -> bool {
+        matches!(scope, "node" | "YSQL node" | "session")
+            && culprit_yugabyte_knowledge::settings::READ.names().any(|key| key == name)
+    }
+
     fn record_profile(&self) -> Option<&'static super::Profile> {
         Some(&culprit_yugabyte_portable::PROFILE)
     }

@@ -122,6 +122,82 @@ pub fn application(
     })
 }
 
+/// A database-scoped read can return new settings on a newer server. Publish
+/// only declared measurement keys, never a server-supplied key or endpoint.
+pub fn recognizes_public_setting(scope: &str, name: &str) -> bool {
+    if scope != "database" {
+        return false;
+    }
+    if let Some(field) = name.strip_prefix("query_store_options.") {
+        return crate::query_store::options::fields().any(|(key, _)| key == field);
+    }
+    name == culprit_model::catalog::REPLICA_SETTING || DATABASE_FIELDS.contains(&name) || SCOPED_FIELDS.contains(&name)
+}
+
+const DATABASE_FIELDS: &[&str] = &[
+    "compatibility_level",
+    "is_read_committed_snapshot_on",
+    "snapshot_isolation_state_desc",
+    "is_auto_shrink_on",
+    "is_broker_enabled",
+    "is_in_standby",
+    "delayed_durability_desc",
+    "containment_desc",
+    "is_encrypted",
+    "is_ledger_on",
+    "is_change_feed_enabled",
+    "is_published",
+    "is_subscribed",
+    "is_merge_published",
+    "is_distributor",
+    "is_accelerated_database_recovery_on",
+    "is_auto_create_stats_on",
+    "is_auto_update_stats_on",
+    "is_auto_update_stats_async_on",
+    "is_parameterization_forced",
+    "is_query_store_on",
+    "page_verify_option_desc",
+    "recovery_model_desc",
+    "target_recovery_time_in_seconds",
+];
+
+const SCOPED_FIELDS: &[&str] = &[
+    "MAXDOP",
+    "LEGACY_CARDINALITY_ESTIMATION",
+    "PARAMETER_SNIFFING",
+    "QUERY_OPTIMIZER_HOTFIXES",
+    "IDENTITY_CACHE",
+    "INTERLEAVED_EXECUTION_TVF",
+    "BATCH_MODE_MEMORY_GRANT_FEEDBACK",
+    "BATCH_MODE_ADAPTIVE_JOINS",
+    "TSQL_SCALAR_UDF_INLINING",
+    "ELEVATE_ONLINE",
+    "ELEVATE_RESUMABLE",
+    "OPTIMIZE_FOR_AD_HOC_WORKLOADS",
+    "XTP_PROCEDURE_EXECUTION_STATISTICS",
+    "XTP_QUERY_EXECUTION_STATISTICS",
+    "ROW_MODE_MEMORY_GRANT_FEEDBACK",
+    "ISOLATE_SECURITY_POLICY_CARDINALITY",
+    "BATCH_MODE_ON_ROWSTORE",
+    "DEFERRED_COMPILATION_TV",
+    "ACCELERATED_PLAN_FORCING",
+    "GLOBAL_TEMPORARY_TABLE_AUTO_DROP",
+    "LIGHTWEIGHT_QUERY_PROFILING",
+    "VERBOSE_TRUNCATION_WARNINGS",
+    "LAST_QUERY_PLAN_STATS",
+    "PAUSED_RESUMABLE_INDEX_ABORT_DURATION_MINUTES",
+    "DW_COMPATIBILITY_LEVEL",
+    "EXEC_QUERY_STATS_FOR_SCALAR_FUNCTIONS",
+    "PARAMETER_SENSITIVE_PLAN_OPTIMIZATION",
+    "ASYNC_STATS_UPDATE_WAIT_AT_LOW_PRIORITY",
+    "CE_FEEDBACK",
+    "MEMORY_GRANT_FEEDBACK_PERSISTENCE",
+    "MEMORY_GRANT_FEEDBACK_PERCENTILE_GRANT",
+    "OPTIMIZED_PLAN_FORCING",
+    "DOP_FEEDBACK",
+    "FORCE_SHOWPLAN_RUNTIME_PARAMETER_COLLECTION",
+];
+
 pub const SETTINGS_CAPTURE_SOURCE: &str = "settings-state";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

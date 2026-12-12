@@ -213,6 +213,19 @@ impl NativeEngineSpec for Postgres {
             .collect()
     }
 
+    fn recognizes_public_setting(&self, scope: &str, name: &str) -> bool {
+        match scope {
+            "server" if name == crate::REPLICA_SETTING => true,
+            "server" | "session" => {
+                name != "application_name"
+                    && culprit_postgres_knowledge::settings::SELECTED.names().any(|key| key == name)
+            }
+            "database" => name == "datfrozenxid_age",
+            "status" => name == "pg_stat_statements.dealloc",
+            _ => false,
+        }
+    }
+
     fn record_profile(&self) -> Option<&'static super::Profile> {
         Some(&culprit_postgres_portable::PROFILE)
     }

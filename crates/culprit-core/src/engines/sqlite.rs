@@ -124,6 +124,11 @@ impl NativeEngineSpec for Sqlite {
         Ok(Some(Box::new(culprit_sqlite_knowledge::checks::ConfigDiagnosis)))
     }
 
+    fn recognizes_public_setting(&self, scope: &str, name: &str) -> bool {
+        matches!(scope, "file" | "database")
+            && culprit_sqlite_knowledge::file::FilePragma::ALL.iter().any(|pragma| pragma.name() == name)
+    }
+
     fn record_profile(&self) -> Option<&'static super::Profile> {
         Some(&culprit_sqlite_portable::PROFILE)
     }
