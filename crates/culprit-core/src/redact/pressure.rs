@@ -41,11 +41,21 @@ pub(super) fn visit(p: &Pressure, visit: &mut dyn FnMut(SensitiveKind, &str)) {
 
 /// Apply the same projection to live samples and saved pressure signals. A translated
 /// label is rendered from the sanitized message, never from its cached display string.
-pub fn redact_pressure_signal(signal: &mut Signal, lookup: &StampLookup<'_>) {
+pub fn redact_pressure_signal(signal: &mut Signal, profile: &Profile, lookup: &StampLookup<'_>) {
     if !signal_id::is_declared(&signal.key) {
         signal.key = lookup.mask(SensitiveKind::MetricName, &signal.key);
     }
-    culprit_model::redact::redact_message_with(&mut signal.label_message, &mut |_, _| REDACTED_PLACEHOLDER.to_owned());
+    // Older reports stored the scope selector as free text. Only the admitted
+    // profile may rebuild it from the measurement, including server vs instance.
+    if signal.measurement_scope == Some(culprit_model::MeasurementScope::Server)
+        && let Some(message) = profile.scoped_signal_label(&signal.key, signal.scope)
+    {
+        signal.label_message = message;
+    } else {
+        culprit_model::redact::redact_message_with(&mut signal.label_message, &mut |_, _| {
+            REDACTED_PLACEHOLDER.to_owned()
+        });
+    }
     if signal.label_message.is_translatable() {
         signal.label = signal.label_message.render();
     } else {
@@ -57,7 +67,12 @@ pub fn redact_pressure_signal(signal: &mut Signal, lookup: &StampLookup<'_>) {
     if let Some(healthy) = &mut signal.healthy
         && !healthy.is_empty()
     {
-        *healthy = "…".into();
+        let explanation = crate::engines::native_spec_for_id(profile.id)
+            .signal_rules()
+            .iter()
+            .find(|rule| rule.key == signal.key)
+            .and_then(|rule| rule.explain);
+        *healthy = explanation.map_or_else(|| "…".into(), |key| culprit_model::i18n::t(key, &[]));
     }
 }
 
@@ -134,7 +149,7 @@ pub(super) fn redact<'a, 's>(
         transaction_state(&mut transaction.state, profile);
     }
     for signal in &mut p.signals {
-        redact_pressure_signal(signal, lookup);
+        redact_pressure_signal(signal, profile, lookup);
     }
     for file in &mut p.files {
         labels.file(file);
@@ -153,6 +168,30 @@ mod tests {
     use crate::{FileIo, FileIoContext, FileKind, FileScope, OpenTransaction, SignalScope, SignalUnit};
     use culprit_model::resources::{Pressure, Replica, ReplicaRole, Signal, signal_id};
     use culprit_model::{REDACTED_PLACEHOLDER, SensitiveKind, StampLookup};
+
+    #[test]
+    fn published_signal_scope_and_explanation_are_derived_from_the_owner() {
+        let marker = "private-scope-argument";
+        let profile = &culprit_mssql_portable::PROFILE;
+        for (scope, whole) in [(SignalScope::Sampled, "instance"), (SignalScope::SinceStartup, "server")] {
+            let mut signal = Signal::new(
+                signal_id::COMPILES_PER_BATCH,
+                crate::message!("provider.mssql.signal.plans_compiled", whole = marker),
+                4.0,
+                SignalUnit::Percent,
+                scope,
+            );
+            signal.measurement_scope = Some(culprit_model::MeasurementScope::Server);
+            signal.healthy = Some(marker.into());
+            super::redact_pressure_signal(&mut signal, profile, &StampLookup::unstamped());
+            assert_eq!(signal.label, crate::t!("provider.mssql.signal.plans_compiled", whole = whole));
+            assert_eq!(signal.healthy, Some(crate::t!("health.explain.compiles_per_batch")));
+            assert!(!serde_json::to_string(&signal).unwrap().contains(marker));
+            let once = signal.clone();
+            super::redact_pressure_signal(&mut signal, profile, &StampLookup::shared());
+            assert_eq!(signal, once);
+        }
+    }
 
     #[test]
     fn published_replica_states_require_the_native_owner_and_role() {

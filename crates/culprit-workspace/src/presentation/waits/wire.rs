@@ -796,7 +796,7 @@ impl<'a> LiveSample<'a> {
         }
         let lookup = culprit_model::StampLookup::unstamped();
         for signal in &mut sample.signals {
-            culprit_core::redact::redact_pressure_signal(signal, &lookup);
+            culprit_core::redact::redact_pressure_signal(signal, owner.spec(), &lookup);
         }
         sample
     }
