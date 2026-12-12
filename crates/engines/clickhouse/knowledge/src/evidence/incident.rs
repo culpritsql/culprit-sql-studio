@@ -1,6 +1,7 @@
 //! A positive native verdict may produce a finding and an archived incident. Queue size alone is context.
 use super::*;
 use crate::reads::source_id;
+use culprit_model::i18n::{Message, MessageValue};
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -58,6 +59,25 @@ pub const CLICKHOUSE_INCIDENT_SOURCES: &[&str] = &[
     source_id::CLICKHOUSE_ASYNC_INSERTS,
 ];
 const REPLICA_DELAY_SECONDS: u64 = 300;
+impl ClickHouseFailure {
+    pub(crate) fn summary_message(&self) -> Message {
+        // Only a code recognized by this owner's incident vocabulary can outlive the private row.
+        let error = match ClickHouseIncident::from_exception_name(&self.exception_name) {
+            None | Some(ClickHouseIncident::RejectedQuery) => MessageValue::private_engine_text(&self.exception_name),
+            Some(_) => MessageValue::Text(self.exception_name.clone()),
+        };
+        culprit_model::message!(
+            "provider.clickhouse.query_summary",
+            node = MessageValue::private_engine_text(&self.node),
+            database = MessageValue::private_engine_text(&self.database),
+            error = error,
+            request = MessageValue::private_engine_text(&self.query_id),
+            duration = MessageValue::Duration(self.query_duration_ms as f64),
+            rows = MessageValue::Count(self.read_rows as f64)
+        )
+    }
+}
+
 impl ClickHouseObservation {
     pub fn execution_lookup(&self, target: &DatabaseIdentity) -> Option<ClickHouseInvestigation> {
         let (request, table, earlier_request) = match self {
@@ -162,15 +182,7 @@ impl ClickHouseObservation {
             return row.summary();
         }
         if let Self::Failure(row) = self {
-            return culprit_model::t!(
-                "provider.clickhouse.query_summary",
-                node = &row.node,
-                database = &row.database,
-                error = &row.exception_name,
-                request = &row.query_id,
-                duration = culprit_model::format::duration(row.query_duration_ms as f64),
-                rows = culprit_model::format::count(row.read_rows as f64)
-            );
+            return row.summary_message().render();
         }
         if let Self::ExecutionPressure(row) = self {
             return row.summary();

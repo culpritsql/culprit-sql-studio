@@ -9,7 +9,7 @@ use culprit_check_kit::{
 use culprit_model::{
     CheckId, EngineId, Fix, Result, SectionProvenance, Severity,
     finding::{Actionability, Category, Confidence, DashboardSignalSlot, QueryRef, Subject, SubjectKind},
-    format, t,
+    i18n::MessageValue,
     workload::Workload,
 };
 
@@ -200,25 +200,35 @@ pub(crate) fn decision(case: Case) -> Decision<Case> {
 }
 
 pub(crate) fn words(case: &Case) -> Words {
-    let native = super::original::words(&case.point, case.incident);
+    let example = match &case.point {
+        ClickHouseObservation::Failure(row) => row.summary_message(),
+        other => other.summary().into(),
+    };
+    let summary = if case.observations > 1 {
+        culprit_model::message!(
+            "provider.clickhouse.repeated",
+            example = example,
+            observations = MessageValue::Count(case.observations as f64)
+        )
+    } else {
+        example
+    };
+    let verify = super::original::verification(&case.point);
     let mut caveats: Vec<_> = case.context.iter().map(IncidentContext::summary).collect();
     if let Some(points) = &case.resource_points {
         caveats.extend(points.iter().filter_map(|point| case.point.resource_context(point)));
     }
     Words {
-        title: native.title,
-        summary: if case.observations > 1 {
-            t!(
-                "provider.clickhouse.repeated",
-                example = native.mechanism,
-                observations = format::count(case.observations as f64)
-            )
-        } else {
-            native.mechanism
-        },
+        title: case.incident.title(),
+        summary: summary.render(),
         caveats,
-        fix: Some(Fix { summary: native.action, sql: None, cost: None }),
-        verify: vec![native.verify],
+        fix: Some(Fix { summary: case.incident.followup(), sql: None, cost: None }),
+        verify: vec![verify.render()],
+        messages: culprit_model::finding::FindingMessages {
+            summary: summary.is_translatable().then_some(summary),
+            verify: vec![verify],
+            ..Default::default()
+        },
         ..Default::default()
     }
 }

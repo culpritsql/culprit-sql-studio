@@ -133,15 +133,22 @@ pub fn repeated_insert_context<'a>(
         .then(|| ClickHouseInsertFailures::from_capture(points))
 }
 
-/// Render one incident for scan findings and the original's archived explanation.
-pub(super) fn words(point: &ClickHouseObservation, incident: ClickHouseIncident) -> IncidentWords {
+pub(super) fn verification(point: &ClickHouseObservation) -> culprit_model::i18n::Message {
     let identity = point.identity();
     let node = identity.qualifiers.get("node").map(String::as_str).unwrap_or_default();
+    culprit_model::message!(
+        "provider.clickhouse.verify",
+        node = culprit_model::i18n::MessageValue::private_engine_text(node)
+    )
+}
+
+/// Render one incident for the original's archived explanation.
+fn words(point: &ClickHouseObservation, incident: ClickHouseIncident) -> IncidentWords {
     IncidentWords {
         title: incident.title(),
         mechanism: point.summary(),
         action: incident.followup(),
-        verify: t!("provider.clickhouse.verify", node = node),
+        verify: verification(point).render(),
     }
 }
 
