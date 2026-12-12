@@ -9,13 +9,7 @@ use super::{
     MssqlAgentJobsMetadata, MssqlAgentMetadataRecheck, MssqlAgentObject, MssqlAgentStep, MssqlAgentVisibility,
 };
 
-#[derive(Clone, Copy)]
-pub enum AgentRowRef<'a> {
-    Job(&'a MssqlAgentJob),
-    Step(&'a MssqlAgentStep),
-    History(&'a MssqlAgentHistory),
-    Context(&'a MssqlAgentContext),
-}
+pub use super::AgentRowRef;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AgentEntryKind {

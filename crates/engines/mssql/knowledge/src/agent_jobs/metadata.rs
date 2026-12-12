@@ -160,6 +160,7 @@ impl MssqlAgentJobsMetadata {
             && records <= MAX_ROWS
             && sources.len() == SOURCES.len()
             && sources.iter().all(StateSourceCoverage::is_valid)
+            && sources.iter().map(|source| u64::from(source.records)).sum::<u64>() == u64::from(records)
             && sources.iter().map(|source| source.source.as_str()).collect::<BTreeSet<_>>()
                 == SOURCES.into_iter().collect()
             && match self.availability {

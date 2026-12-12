@@ -4,7 +4,7 @@ use super::{
     MssqlAgentJobsSnapshot, Result, outcome,
 };
 use culprit_model::locate_error;
-use culprit_mssql::agent_jobs::report::{self as owner, AgentEntryKind, AgentRowRef};
+use culprit_mssql::agent_jobs::report::{self as owner, AgentEntryKind};
 
 pub(crate) fn explain(
     read: &MssqlAgentJobsSnapshot,
@@ -17,8 +17,8 @@ pub(crate) fn explain(
     }
     let mut rows = read.observations.iter().collect::<Vec<_>>();
     rows.sort_by(|left, right| {
-        (owner::priority(agent_row(&left.body)), &left.source, &left.key).cmp(&(
-            owner::priority(agent_row(&right.body)),
+        (owner::priority(left.body.mssql_agent_row()), &left.source, &left.key).cmp(&(
+            owner::priority(right.body.mssql_agent_row()),
             &right.source,
             &right.key,
         ))
@@ -51,26 +51,8 @@ pub(crate) fn explain(
     })
 }
 
-fn agent_row(fact: &crate::ObservationBody) -> Option<AgentRowRef<'_>> {
-    match fact {
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlAgentJob(
-            point,
-        ))) => Some(AgentRowRef::Job(point)),
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlAgentStep(
-            point,
-        ))) => Some(AgentRowRef::Step(point)),
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-            crate::facts::MssqlFact::MssqlAgentHistory(point),
-        )) => Some(AgentRowRef::History(point)),
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-            crate::facts::MssqlFact::MssqlAgentContext(point),
-        )) => Some(AgentRowRef::Context(point)),
-        _ => None,
-    }
-}
-
 fn entry(row: &crate::Observation) -> Result<JobEntry> {
-    let presented = owner::present_entry(agent_row(&row.body).ok_or_else(|| locate_error!(owner::invalid()))?);
+    let presented = owner::present_entry(row.body.mssql_agent_row().ok_or_else(|| locate_error!(owner::invalid()))?);
     let kind = match presented.kind {
         AgentEntryKind::State => JobEntryKind::State,
         AgentEntryKind::RetainedRun => JobEntryKind::RetainedRun,

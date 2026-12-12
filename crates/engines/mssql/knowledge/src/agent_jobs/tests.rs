@@ -192,6 +192,34 @@ fn duplicate_native_key_foreign_owner_and_foreign_session_cannot_contribute_rows
 }
 
 #[test]
+fn archived_agent_rows_share_live_clock_and_source_coverage_guards() {
+    let (context, scope) = instance();
+    let witness = AgentWitness::bind(context.clone(), scope.clone(), ReadRoute::OptInScan, None).unwrap();
+    let read = capture(&context, scope);
+
+    let mut partial = read.clone();
+    partial.rows.pop();
+    assert!(witness.rows(&partial).is_err());
+    partial.read_complete = false;
+    let retained = witness.rows(&partial).unwrap();
+    assert_eq!(retained.sources.len(), SOURCES.len());
+    assert_eq!(retained.jobs.len(), 1);
+    assert!(retained.context.is_empty());
+
+    let mut overcount = read.clone();
+    let ObservationFrame::Snapshot { sources, .. } = &mut overcount.description.observation else { unreachable!() };
+    sources[0].records += 1;
+    assert!(witness.rows(&overcount).is_err());
+
+    let mut foreign_clock = read;
+    let sample = &mut foreign_clock.rows[0];
+    let AgentRow::Job(job) = &mut sample.row else { unreachable!() };
+    job.observed_at = point(8);
+    sample.observed_at = job.observed_at.clone();
+    assert!(witness.rows(&foreign_clock).is_err());
+}
+
+#[test]
 fn same_member_with_another_epoch_or_azure_incarnation_is_refused() {
     let (context, scope) = instance();
     let witness = AgentWitness::bind(context.clone(), scope.clone(), ReadRoute::OptInScan, None).unwrap();
