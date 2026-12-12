@@ -65,6 +65,51 @@ impl PlanAdmission for Admission {
     }
 }
 
+fn caller_input_with(field: &str, body: &str) -> String {
+    let mut json = serde_json::to_string(&TestPlan::new(fixture(1)).unwrap()).unwrap();
+    assert_eq!(json.pop(), Some('}'));
+    json.push_str(&format!(r#","{field}":"#));
+    json.push_str(body);
+    json.push('}');
+    json
+}
+
+#[test]
+fn returned_plan_skips_display_fields_and_refuses_undeclared_and_duplicate_fields() {
+    type Input = PlanInputWire<NoNativePlanFacts>;
+    for field in ["insights", "view"] {
+        let json = caller_input_with(field, r#"{"fix_sql":"UNTRUSTED_LABEL"}"#);
+        let plan = serde_json::from_str::<Input>(&json).unwrap().into_plan();
+        assert_eq!(plan.engine, OWNER);
+        assert!(plan.insights.is_none() && plan.view.is_none());
+        assert!(!serde_json::to_string(&plan).unwrap().contains("UNTRUSTED_LABEL"));
+    }
+    for field in ["UNTRUSTED_FIELD", "plan_version"] {
+        let json = caller_input_with(field, "1");
+        let failure = serde_json::from_str::<Input>(&json).unwrap_err();
+        assert!(!failure.to_string().contains("UNTRUSTED_FIELD"));
+    }
+}
+
+#[test]
+fn returned_plan_limits_also_apply_to_discarded_fields_and_direct_serde_inputs() {
+    type Input = PlanInputWire<NoNativePlanFacts>;
+    let nested = format!("{}null{}", "[".repeat(512), "]".repeat(512));
+    for field in ["view", "insights"] {
+        let json = caller_input_with(field, &nested);
+        assert!(serde_json::from_str::<Input>(&json).is_err());
+        assert!(WireShape::structure(json.as_bytes(), WireDepth::Saved, false).is_err());
+    }
+    let mut oversized = caller_input_with("view", r#""""#);
+    oversized.truncate(oversized.len() - 2);
+    oversized.extend(std::iter::repeat_n('x', crate::plan::MAX_PLAN_BYTES - oversized.len() - 1));
+    oversized.push_str(r#""}"#);
+    assert_eq!(oversized.len(), crate::plan::MAX_PLAN_BYTES + 1);
+    let error = serde_json::from_str::<Input>(&oversized).unwrap_err();
+    assert!(error.is_data());
+    assert_eq!(error.to_string(), check_wire_size(oversized.len()).unwrap_err().to_string());
+}
+
 #[test]
 fn saved_preflight_and_decode_allow_an_operator_past_the_import_budget() {
     let admission = Admission(Cell::new(0));
@@ -84,6 +129,8 @@ fn saved_preflight_has_exactly_the_remaining_nominal_operator_budget() {
         let plan = TestPlan::new(fixture(depth)).unwrap();
         let bytes = with_plan_decode_stack(|| serde_json::to_vec(&plan)).unwrap();
         assert_eq!(WireShape::new(&bytes, WireDepth::Saved).is_ok(), accepted, "depth {depth}");
+        let input = serde_json::from_slice::<PlanInputWire<NoNativePlanFacts>>(&bytes);
+        assert_eq!(input.is_ok(), accepted, "direct input depth {depth}");
     }
 }
 

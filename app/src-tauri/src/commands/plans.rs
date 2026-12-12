@@ -5,18 +5,29 @@ use super::presentation::granted;
 use super::workspace::{Ws, blocking_workspace};
 use culprit_core::{ExplainMode, Plan, PlanPolicy, Result};
 use culprit_model::PresentedJson;
+use culprit_model::plan::{WireDepth, WireShape};
 use culprit_plans::PlanDiff;
 use culprit_plans::{PlanReadError, PlanReadStep, PlanScope, PlanSource};
 use culprit_workspace::export::{ExportFile, ExportFormat, ExportOptions};
 use culprit_workspace::plan_io::{self, AnyNativePlan, ExtendedEventsBatch, PLAN_REGISTRATIONS};
+use serde_json::value::RawValue;
 use std::sync::Arc;
 
 /// Plans round-trip through the desktop with rendered SQL. Treat returned insights and views as display only.
-type ReturnedPlan = culprit_model::plan::PlanInputWire<AnyNativePlan>;
+type ReturnedPlan = Box<RawValue>;
+
+fn returned_shape(plan: &RawValue) -> Result<WireShape<'_>> {
+    WireShape::structure(plan.get().as_bytes(), WireDepth::Saved, false)
+}
 
 fn rebuild_pair(roster: &culprit_core::Roster, a: ReturnedPlan, b: ReturnedPlan) -> Result<[Plan; 2]> {
+    let a = returned_shape(&a)?;
+    let b = returned_shape(&b)?;
+    a.check_companion()?;
+    b.check_companion()?;
     let scope = plan_io::scope(roster);
-    let (a, b) = (a.into_plan(), b.into_plan());
+    let a = a.decode_input_in(&scope, None)?;
+    let b = b.decode_input_in(&scope, None)?;
     scope.open_pair(&a, &b)?;
     Ok([culprit_plans::finish_in(a, scope)?, culprit_plans::finish_in(b, scope)?])
 }
@@ -171,7 +182,8 @@ pub(crate) async fn export_plan(
     let lang = lang.inner().clone();
     culprit_workspace::run_blocking(move || {
         lang.current().run(|| {
-            let plan = culprit_plans::finish_in(plan.into_plan(), plan_io::scope(ws.roster()))?;
+            let scope = plan_io::scope(ws.roster());
+            let plan = culprit_plans::finish_in(returned_shape(&plan)?.decode_input_in(&scope, None)?, scope)?;
             let plan = ws.plan_view(&plan)?;
             ws.export_plan_in(plan, &title, format, &options)
         })
@@ -343,6 +355,25 @@ mod admission_tests {
             assert_eq!(error.message, expected.message);
             assert_eq!(error.hint, expected.hint);
         }
+    }
+
+    #[test]
+    fn both_plan_operands_are_bounded_before_owner_lookup() {
+        let roster = culprit_portable_roster::builtin_subset(&[]).unwrap();
+        let first = returned_plan(&fixture_parse_plan(VALID).unwrap());
+        let mut malformed = first.get().to_owned();
+        assert_eq!(malformed.pop(), Some('}'));
+        malformed.push_str(r#","view":"#);
+        malformed.push_str(&"[".repeat(512));
+        malformed.push_str("null");
+        malformed.push_str(&"]".repeat(512));
+        malformed.push('}');
+        let expected = WireShape::structure(malformed.as_bytes(), WireDepth::Saved, false).err().unwrap();
+        let second = serde_json::value::RawValue::from_string(malformed).unwrap();
+        let actual = rebuild_pair(&roster, first, second).unwrap_err();
+        assert_eq!(actual.code, expected.code);
+        assert_eq!(actual.message, expected.message);
+        assert_eq!(actual.hint, expected.hint);
     }
 
     #[tokio::test]
