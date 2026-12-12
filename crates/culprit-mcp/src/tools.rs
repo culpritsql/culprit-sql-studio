@@ -202,7 +202,9 @@ fn window_minutes(window: Option<&str>, window_days: Option<u32>) -> ToolResult<
             WindowResolutionError::Conflict => {
                 ToolFailure::InvalidArguments(Error::invalid(culprit_core::t!("mcp.error.window_conflict")))
             }
-            WindowResolutionError::Invalid(message) => ToolFailure::InvalidArguments(Error::invalid(message)),
+            WindowResolutionError::Invalid(_) => {
+                ToolFailure::InvalidArguments(Error::invalid(culprit_core::t!("mcp.error.invalid_arguments")))
+            }
         })
 }
 
@@ -1323,25 +1325,13 @@ impl CulpritMcp {
                 let a: SqlArgs = input.decode()?;
                 let source = self.start_agent_read(&connections, &a.connection)?;
                 let report = self.report_for(&source, &a.connection, None, None)?;
-                let snapshot = culprit_workspace::resolve_snapshot(&report.snapshot, self.roster())?;
-                let initial_policy = self.publication_sql(&source, &a.connection)?;
-                let lint_for =
-                    |policy: culprit_model::disclosure::SqlDisclosure| -> Result<Vec<culprit_core::Finding>> {
-                        if policy.allows_original() {
-                            culprit_workspace::lint_sql_in(&snapshot, &a.sql)
-                        } else {
-                            let redacted = culprit_core::redact::redact_snapshot_in(&snapshot)?;
-                            let redacted = culprit_workspace::resolve_snapshot(&redacted, self.roster())?;
-                            culprit_workspace::lint_sql_in(&redacted, &a.sql)
-                        }
-                    };
-                let findings = lint_for(initial_policy);
+                let policy = self.publication_sql(&source, &a.connection)?;
+                let findings = self.lint_report(&report, &a.sql, policy);
                 #[cfg(test)]
                 if let Some(probe) = &self.saved_report_probe {
                     probe();
                 }
-                // A grant change fences the captured route. The publication read admits the row that exists now.
-                Ok(self.publish_lint_sql(&a.connection, &report, initial_policy, findings, lint_for)?)
+                Ok(self.publish_lint_sql(&source, &a, &report, findings)?)
             }
             Some(ToolId::Drift) => {
                 let a = input.checked(|a: DriftArgs| {
@@ -1489,26 +1479,49 @@ impl CulpritMcp {
             .ok_or_else(|| hidden_connection(requested_name))
     }
 
-    /// Admit the saved row again after the captured route was fenced, and recompute when disclosure changed.
+    fn lint_report(
+        &self,
+        report: &Report,
+        sql: &str,
+        policy: culprit_model::disclosure::SqlDisclosure,
+    ) -> Result<Vec<culprit_core::Finding>> {
+        let snapshot = culprit_workspace::resolve_snapshot(&report.snapshot, self.roster())?;
+        if policy.allows_original() {
+            return culprit_workspace::lint_sql_in(&snapshot, sql);
+        }
+        let redacted = culprit_core::redact::redact_snapshot_in(&snapshot)?;
+        let redacted = culprit_workspace::resolve_snapshot(&redacted, self.roster())?;
+        culprit_workspace::lint_sql_in(&redacted, sql)
+    }
+
     fn publish_lint_sql(
         &self,
-        name: &str,
+        original: &AgentRead<'_>,
+        args: &SqlArgs,
         report: &Report,
-        initial_policy: culprit_model::disclosure::SqlDisclosure,
         findings: Result<Vec<culprit_core::Finding>>,
-        lint_for: impl Fn(culprit_model::disclosure::SqlDisclosure) -> Result<Vec<culprit_core::Finding>>,
     ) -> Result<Value> {
+        let name = &args.connection;
+        if let Some(current) = original
+            .checked_current_grant_if(|alias, access| self.grant_visible(alias, access))
+            .map_err(|error| self.agent_route_error(error, name))?
+        {
+            let engine = self.roster().require(&original.engine())?;
+            let policy = crate::disclosure::for_current_grant(engine, &current);
+            return view::lint_sql(report, &findings?, policy, &original.identity_masker());
+        }
+
+        // A permission change invalidates both the computation and its source.
+        // Retry once from the newly admitted row, and fence that read before publication too.
         let current = self.ws.agent_connection_snapshot().map_err(|_| self.store_unavailable())?;
         let source = self.start_agent_read(&current, name)?;
-        let publication_policy = self.publication_sql(&source, name)?;
-        let findings = if initial_policy.allows_original() != publication_policy.allows_original() {
-            lint_for(publication_policy)
-        } else {
-            findings
-        };
-        let findings = self.authorized_result(&source, name, findings)?;
-        let masker = source.identity_masker();
-        Ok(view::lint_sql(report, &findings, publication_policy, &masker)?)
+        if !source.is_grant_change_from(original) {
+            return Err(hidden_connection(name));
+        }
+        let report = self.report_for(&source, name, None, None)?;
+        let policy = self.publication_sql(&source, name)?;
+        let findings = self.authorized_result(&source, name, self.lint_report(&report, &args.sql, policy))?;
+        view::lint_sql(&report, &findings, policy, &source.identity_masker())
     }
 
     fn publication_sql(

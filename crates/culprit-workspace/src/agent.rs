@@ -440,6 +440,20 @@ impl AgentRead<'_> {
         self.workspace.identity_masker()
     }
 
+    /// A grant edit fences the old read. An offline operation may start again on
+    /// the same saved connection, but may never carry its old report across the fence.
+    pub fn is_grant_change_from(&self, original: &AgentRead<'_>) -> bool {
+        let before = original.admission.route();
+        let now = self.admission.route();
+        if self.access() == original.access() || before.name != now.name {
+            return false;
+        }
+        let mut expected = before.stored.clone();
+        expected.agent = now.stored.agent;
+        expected.generation.clone_from(&now.stored.generation);
+        expected == now.stored
+    }
+
     pub fn local_capture_route(&self) -> crate::LocalCaptureRoute<'_> {
         let route = self.admission.route();
         crate::LocalCaptureRoute { id: &route.stored.id, generation: &route.stored.generation }

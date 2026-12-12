@@ -139,8 +139,10 @@ async fn every_registered_tool_rejects_private_unknown_arguments_and_caps_public
     let row = server.ws.audit_log(1).unwrap().pop().unwrap();
     assert_eq!(
         (row.outcome, row.connection.as_deref(), row.sql.as_deref()),
-        (AuditOutcome::Denied, Some("shop"), Some(sql.as_str()))
+        (AuditOutcome::Denied, Some("shop"), Some("SELECT '?'"))
     );
+    assert_eq!(row.sql_len, Some(sql.len()));
+    assert!(!serde_json::to_string(&row).unwrap().contains(PRIVATE));
 }
 
 #[tokio::test]
@@ -1972,6 +1974,44 @@ async fn live_waits_rejects_out_of_range_seconds_without_clamping_or_opening_pro
                 .await;
             }
         }
+    }
+}
+
+#[tokio::test]
+async fn lint_sql_rejects_replaced_retargeted_or_revoked_rows_before_publication() {
+    use culprit_workspace::{reports, store::Store};
+    for change in ["replacement", "retarget", "revocation", "rewrite"] {
+        let host = Host::new();
+        let mut server = host.standard_server_with_warehouse();
+        add_shop(&server);
+        server.ws.set_agent_access("shop", AgentAccess::Query).unwrap();
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/mssql-demo.report.json");
+        let report = server.ws.analyze_file(&fixture).unwrap();
+        reports::save_for_connection(&server.ws, "shop", &report).unwrap();
+        let ws = server.ws.clone();
+        let mut row = Store::new(ws.paths()).get("shop").unwrap();
+        match change {
+            "replacement" => row.id = "different-shop".into(),
+            "retarget" => {
+                row.host = "other.example".into();
+                row.agent = None;
+            }
+            "revocation" => row.agent = Some(AgentAccess::Off),
+            "rewrite" => {}
+            _ => unreachable!(),
+        }
+        let changed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = changed.clone();
+        server.saved_report_probe = Some(std::sync::Arc::new(move || {
+            Store::new(ws.paths()).put("shop", row.clone()).unwrap();
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        }));
+        let args = json!({"connection":"shop","sql":"ALTER TABLE shop.orders DROP COLUMN customer_id;"});
+        let reply = server.handle("contract", "lint_sql", args.as_object().unwrap().clone()).await;
+        assert!(changed.load(std::sync::atomic::Ordering::SeqCst), "{change}");
+        assert_eq!(body(&reply)["error"], json!(hidden_connection("shop")), "{change}");
+        assert!(body(&reply).get("findings").is_none());
+        host.assert_source_free();
     }
 }
 

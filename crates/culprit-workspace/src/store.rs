@@ -18,7 +18,7 @@ use generations::Generations;
 mod password_accounts;
 use password_accounts::PasswordAccounts;
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct StoredConnection {
     /// Connection identity for report directories and saved-route checks. Declarative rows can omit it to use the alias.
