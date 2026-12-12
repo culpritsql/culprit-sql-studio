@@ -46,7 +46,7 @@ fn bind_frame(frame: ColumnstoreFrame, request: &CollectionRequest) -> Result<Fr
             },
             crate::facts::MssqlFact::ColumnstoreRowgroupsScope {
                 target: Box::new(target),
-                index_type: index_type,
+                index_type,
                 database_writable: context.database_writable.ok_or_else(invalid_data)?,
             },
         ),

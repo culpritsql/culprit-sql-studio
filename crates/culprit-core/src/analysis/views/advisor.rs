@@ -487,7 +487,6 @@ fn collect_foreign_key_inputs(
 ) -> Vec<ForeignKeyCandidateInput> {
     let s = scope.snapshot;
     crate::analysis::indexes::enforced_foreign_keys(s)
-        .into_iter()
         .filter_map(|fk| {
             let rows = scope.catalog.rows(&fk.schema, &fk.table).unwrap_or(0.0);
             if rows < crate::analysis::indexes::FK_OWN_FINDING_ROWS || crate::analysis::indexes::fk_is_indexed(s, fk) {

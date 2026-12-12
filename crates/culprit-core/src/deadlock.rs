@@ -810,7 +810,8 @@ Both took a shared lock to read, then asked for an exclusive lock to write. A sh
         fn shows_part_of_the_name(clip: &str) -> bool {
             shows_q_or_z(clip) && !clip.contains("qz zq qz")
         }
-        let markers: [(&str, Vec<crate::EngineId>, fn(&str) -> bool); 8] = [
+        type ClipMarker = (&'static str, Vec<crate::EngineId>, fn(&str) -> bool);
+        let markers: [ClipMarker; 8] = [
             ("'qzqzqzqzqzqzqzqzqzqz'", engines.to_vec(), shows_q_or_z),
             ("deadbeef-1234-5678-9abc-def012345678", engines.to_vec(), shows_hex),
             ("98765432109876543210", engines.to_vec(), shows_digit),

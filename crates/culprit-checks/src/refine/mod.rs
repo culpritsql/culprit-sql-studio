@@ -162,39 +162,6 @@ pub(crate) fn replace_summary_text<F: RefinableFinding>(f: &mut F, replacement: 
     finding.facts.portable_mut().messages.summary = None;
 }
 
-/// Strip a quoted database qualifier prefix across display prose and recorded messages together.
-pub(crate) fn replace_prefix_parts(
-    title: &mut String,
-    summary: &mut String,
-    verify: &mut [String],
-    caveats: &mut [String],
-    fix_summary: Option<&mut String>,
-    messages: &mut culprit_model::finding::FindingMessages,
-    prefix: &str,
-    replacement: &str,
-) {
-    *title = title.replace(prefix, replacement);
-    *summary = summary.replace(prefix, replacement);
-    for line in verify.iter_mut().chain(caveats.iter_mut()) {
-        *line = line.replace(prefix, replacement);
-    }
-    if let Some(fix) = fix_summary {
-        *fix = fix.replace(prefix, replacement);
-    }
-    if let Some(recorded) = &mut messages.title {
-        recorded.replace_text(prefix, replacement);
-    }
-    if let Some(recorded) = &mut messages.summary {
-        recorded.replace_text(prefix, replacement);
-    }
-    if let Some(recorded) = &mut messages.fix_summary {
-        recorded.replace_text(prefix, replacement);
-    }
-    for recorded in &mut messages.verify {
-        recorded.replace_text(prefix, replacement);
-    }
-}
-
 /// Replace a finding's fix summary with plain text, clearing any stale recorded `fix_summary`.
 pub(crate) fn replace_fix_summary_text<F: RefinableFinding>(f: &mut F, replacement: String) {
     let finding = f.finding_mut();
@@ -610,6 +577,10 @@ impl<'a, P: RefinePlan, C, V, W, T, Tb: RefineTable> RefineSnapshot<'a, P, C, V,
     }
 }
 
+pub type RebuildPlanInsights<'a, F> = dyn Fn(&[String], &FindingId) -> Option<F> + 'a;
+pub type TitleWithCost<'a> =
+    dyn Fn(&str, f64, &culprit_model::i18n::Message) -> Option<culprit_model::i18n::Message> + 'a;
+
 /// Optional host hooks keeping engine-owned thresholds and callbacks outside the portable check crate.
 pub struct RefineHost<'a, F> {
     /// Minimum dead-row share relative to bloat share for dead rows to explain bloat.
@@ -619,10 +590,9 @@ pub struct RefineHost<'a, F> {
     /// Build a short human statement handle from statement text.
     pub statement_handle: fn(&str) -> Handle,
     /// Re-run plan insights on a subset of query IDs when an automatic-index finding splits.
-    pub rebuild_plan_insights: Option<&'a dyn Fn(&[String], &FindingId) -> Option<F>>,
+    pub rebuild_plan_insights: Option<&'a RebuildPlanInsights<'a, F>>,
     /// Restate a heavy-query title with absolute cost in place of its time share.
-    pub title_with_cost:
-        Option<&'a dyn Fn(&str, f64, &culprit_model::i18n::Message) -> Option<culprit_model::i18n::Message>>,
+    pub title_with_cost: Option<&'a TitleWithCost<'a>>,
     /// Engine-declared predicate recognizing engine-native maintenance fixes that already refresh statistics.
     pub fix_refreshes_statistics: Option<fn(&str, &GrammarProfile) -> bool>,
 }
@@ -947,13 +917,16 @@ impl TableCatalogIndex {
     }
 }
 
+type WriteCandidates<'a, Key, Query> = HashMap<Key, Vec<(usize, &'a Query)>>;
+pub type SuccessorResult<'a, Query> = std::result::Result<Option<&'a Query>, RefineLimitation>;
+
 /// Pre-indexed active write queries grouped by `(verb, table)` so successor lookup is linear in workload size.
-pub(crate) struct WriteSuccessorIndex<'a, P, C, V, W, T> {
-    by_qualified: HashMap<(&'static str, String, String), Vec<(usize, &'a QueryStat<P, C, V, W, T>)>>,
-    by_leaf: HashMap<(&'static str, String), Vec<(usize, &'a QueryStat<P, C, V, W, T>)>>,
+pub(crate) struct WriteSuccessorIndex<'a, Query> {
+    by_qualified: WriteCandidates<'a, (&'static str, String, String), Query>,
+    by_leaf: WriteCandidates<'a, (&'static str, String), Query>,
 }
 
-impl<'a, P: RefinePlan, C, V, W, T> WriteSuccessorIndex<'a, P, C, V, W, T> {
+impl<'a, P: RefinePlan, C, V, W, T> WriteSuccessorIndex<'a, QueryStat<P, C, V, W, T>> {
     pub(crate) fn build<Tb: RefineTable>(
         snapshot: &RefineSnapshot<'a, P, C, V, W, T, Tb>,
         profile: &Profile,
@@ -961,19 +934,15 @@ impl<'a, P: RefinePlan, C, V, W, T> WriteSuccessorIndex<'a, P, C, V, W, T> {
         is_monitoring_text: fn(&str) -> bool,
     ) -> Self {
         let grammar = profile.grammar();
-        let mut by_qualified: HashMap<(&'static str, String, String), Vec<(usize, &'a QueryStat<P, C, V, W, T>)>> =
-            HashMap::new();
-        let mut by_leaf: HashMap<(&'static str, String), Vec<(usize, &'a QueryStat<P, C, V, W, T>)>> = HashMap::new();
+        let mut index = Self { by_qualified: HashMap::new(), by_leaf: HashMap::new() };
         let monitoring_policy = (profile.unqualified_monitoring_relations(), grammar);
         for (idx, o) in snapshot.queries().iter().enumerate() {
             if o.executions <= 0.0
                 || o.text.len() > MAX_REFINE_SQL_BYTES
                 || query_is_history(snapshot.workload, snapshot.workload_absence_problem, o)
-                || culprit_check_kit::statement_handle::is_monitoring_with(
-                    &o.text,
-                    |text| is_monitoring_text(text),
-                    || monitoring_policy,
-                )
+                || culprit_check_kit::statement_handle::is_monitoring_with(&o.text, is_monitoring_text, || {
+                    monitoring_policy
+                })
             {
                 continue;
             }
@@ -998,20 +967,20 @@ impl<'a, P: RefinePlan, C, V, W, T> WriteSuccessorIndex<'a, P, C, V, W, T> {
                             normalized_refine_ident(name, *nq, grammar),
                         );
                         if seen_qual.insert(key.clone()) {
-                            by_qualified.entry((verb, key.0, key.1)).or_default().push((idx, o));
+                            index.by_qualified.entry((verb, key.0, key.1)).or_default().push((idx, o));
                         }
                     }
                     [(name, nq)] => {
                         let key = normalized_refine_ident(name, *nq, grammar);
                         if seen_leaf.insert(key.clone()) {
-                            by_leaf.entry((verb, key)).or_default().push((idx, o));
+                            index.by_leaf.entry((verb, key)).or_default().push((idx, o));
                         }
                     }
                     [] => {}
                 }
             }
         }
-        Self { by_qualified, by_leaf }
+        index
     }
 
     pub(crate) fn find_for<Tb: RefineTable>(
@@ -1021,7 +990,7 @@ impl<'a, P: RefinePlan, C, V, W, T> WriteSuccessorIndex<'a, P, C, V, W, T> {
         q: &QueryStat<P, C, V, W, T>,
         grammar: &GrammarProfile,
         plans: Option<CheckPlans<'_>>,
-    ) -> std::result::Result<Option<&'a QueryStat<P, C, V, W, T>>, RefineLimitation> {
+    ) -> SuccessorResult<'a, QueryStat<P, C, V, W, T>> {
         if q.text.len() > MAX_REFINE_SQL_BYTES {
             return Err(RefineLimitation::SqlTooLarge { bytes: q.text.len(), max_bytes: MAX_REFINE_SQL_BYTES });
         }
@@ -1075,7 +1044,7 @@ pub fn try_query_successor_in<'a, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
     profile: &Profile,
     plans: Option<CheckPlans<'_>>,
     is_monitoring_text: fn(&str) -> bool,
-) -> std::result::Result<Option<&'a QueryStat<P, C, V, W, T>>, RefineLimitation> {
+) -> SuccessorResult<'a, QueryStat<P, C, V, W, T>> {
     if q.text.len() > MAX_REFINE_SQL_BYTES {
         return Err(RefineLimitation::SqlTooLarge { bytes: q.text.len(), max_bytes: MAX_REFINE_SQL_BYTES });
     }

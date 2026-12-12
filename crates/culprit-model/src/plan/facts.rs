@@ -19,6 +19,16 @@ pub use relational_input::{RelationalInput, RelationalInputKind, RelationalInput
 mod scan_completion;
 pub use scan_completion::{MAX_PLAN_SCAN_THREADS, PlanScanCompletion, PlanScanThread};
 
+/// Execution choices fixed by explicit hints in the selected native statement.
+/// Literal values and the original hint text never enter these facts.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, Default, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+#[serde(deny_unknown_fields)]
+pub struct PlanStatementHints {
+    pub maxdop_one: bool,
+    pub forced_loop_join: bool,
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 #[serde(deny_unknown_fields)]
@@ -100,6 +110,10 @@ pub struct PlanFacts {
     #[serde(default, skip_serializing_if = "Option::is_none", with = "count_number")]
     #[ts(as = "Option<u32>")]
     pub database_maxdop: Option<u32>,
+    /// Recorded before a redaction cut removes the option list from this statement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub statement_hints: Option<PlanStatementHints>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "nonnegative_number")]
     #[ts(as = "Option<f64>")]
     pub jit_time_ms: Option<f64>,

@@ -130,9 +130,6 @@ pub(crate) fn inserted_unique_key<'a>(
         .min_by_key(|i| !i.is_primary_key)
 }
 
-/// What changed from the command line, the way a finding says it: findings are shared and exported without their
-/// connection's name, so it is a placeholder there (the agent brief, read where Culprit runs, names the connection).
-
 /// Text lowercased with names unquoted, whitespace collapsed and no space before an opening parenthesis, so `COUNT ( * )`
 /// (MySQL's digest text) and `[dbo].[f] (x)` read like `count(*)` and `dbo.f(x)`.
 pub(crate) use culprit_checks::heavy_query::squeeze;

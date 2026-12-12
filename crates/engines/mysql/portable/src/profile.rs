@@ -1122,6 +1122,7 @@ fn leading_wildcard_wording(_: &str, _: &str) -> String {
 }
 
 static QUERY_WORK: culprit_model::PlanQueryWork = culprit_model::PlanQueryWork {
+    inspect_hints: None,
     not_in: Some(culprit_model::PlanNotInWork {
         kind: culprit_model::NotInWorkKind::DependentPredicate,
         repeated_nodes: not_in_subquery,

@@ -15,6 +15,7 @@ pub fn claim_portable_plan(plan: &PortablePlan, visitor: &mut OwnerVisitor<'_, E
         || facts.cost_threshold_for_parallelism.is_some()
         || facts.server_maxdop.is_some()
         || facts.database_maxdop.is_some()
+        || facts.statement_hints.is_some()
         || facts.parallelism_blocker.is_some()
         || facts.optimization_early_abort.is_some()
         || facts.statistics_maintenance.is_some()
@@ -23,6 +24,11 @@ pub fn claim_portable_plan(plan: &PortablePlan, visitor: &mut OwnerVisitor<'_, E
         || facts.query_hash.is_some()
     {
         visitor.claim(&crate::ID)?;
+    }
+    if let Some(recorded) = facts.statement_hints
+        && (recorded == Default::default() || super::sql::statement_hints(plan) != Some(recorded))
+    {
+        return Err(culprit_model::OwnerWalkError::InvalidContext);
     }
     for node in plan.nodes() {
         let facts = node.facts();

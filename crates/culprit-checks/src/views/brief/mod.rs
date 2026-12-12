@@ -19,6 +19,8 @@ pub mod plan_share;
 pub use codebase::{FixSql, gone_after_rescan, word_codebase_for_finding};
 pub use plan_share::{finding_step_share, finding_step_with};
 
+pub type NoShareReason<'a, Query> = dyn Fn(PlanInput<'a>, &'a Query, &'a PlanNode) -> Option<String> + 'a;
+
 /// Borrowed inputs needed to render one agent brief without binding to Core's concrete report type.
 pub struct BriefInput<'a, P, C, V, W, T> {
     pub connection: &'a str,
@@ -33,7 +35,7 @@ pub struct BriefInput<'a, P, C, V, W, T> {
     pub owner_rules: &'a BriefRules,
     pub all_rules: &'a [&'a BriefRules],
     pub plan_for_query: &'a dyn Fn(&'a QueryStat<P, C, V, W, T>) -> Option<PlanInput<'a>>,
-    pub no_share_reason: &'a dyn Fn(PlanInput<'a>, &'a QueryStat<P, C, V, W, T>, &'a PlanNode) -> Option<String>,
+    pub no_share_reason: &'a NoShareReason<'a, QueryStat<P, C, V, W, T>>,
     pub idle_kind: &'a dyn Fn(&'a QueryStat<P, C, V, W, T>) -> Option<IdleKind>,
 }
 
@@ -184,7 +186,7 @@ impl<'a> PlanStep<'a> {
         reference: &QueryRef,
         query: &'a QueryStat<P, C, V, W, T>,
         input: PlanInput<'a>,
-        no_share_reason: &dyn Fn(PlanInput<'a>, &'a QueryStat<P, C, V, W, T>, &'a PlanNode) -> Option<String>,
+        no_share_reason: &NoShareReason<'a, QueryStat<P, C, V, W, T>>,
     ) -> Option<Self> {
         let node = plan_share::finding_step_with(finding, reference, input)?;
         let no_share_reason =

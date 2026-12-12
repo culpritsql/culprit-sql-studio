@@ -42,7 +42,7 @@ pub(super) fn mechanism_messages(evidence: &CurrentExecutionProfileEvidence) -> 
             lines.push(crate::message!(
                 "view.execution_profile.input.spill",
                 node = digits(node.node_id),
-                threads = digits(&node.spill_write_pages.interpreted),
+                threads = digits(node.spill_write_pages.interpreted),
                 minimum = digits(node.spill_write_pages.minimum.clone().unwrap()),
                 maximum = digits(node.spill_write_pages.maximum.clone().unwrap())
             ));

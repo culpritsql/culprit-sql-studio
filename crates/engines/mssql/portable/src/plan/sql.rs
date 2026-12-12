@@ -15,6 +15,8 @@ pub fn mssql_declared_table_variable(text: &str) -> Option<String> {
     candidates.iter().all(|candidate| candidate == first).then(|| first.clone())
 }
 
+pub(crate) use references::statement_hints;
+
 mod references;
 pub use references::{
     MssqlRelationName, MssqlRelationReference, mssql_redacted_relational_references, mssql_relational_references,

@@ -331,6 +331,12 @@ fn redact_plan_for(plan: &Plan, policy: PlanRedaction) -> Plan {
         ..plan.clone()
     };
     {
+        let inspect = |plan: &Plan| policy.plan.query_work.statement_hints(plan);
+        portable.facts.statement_hints = inspect(plan).filter(|hints| hints.maxdop_one || hints.forced_loop_join);
+        // A collapsed or incomplete statement may have lost the context of a native hint.
+        if portable.facts.statement_hints.is_some() && inspect(&portable) != portable.facts.statement_hints {
+            portable.facts.statement_hints = None;
+        }
         let f = &mut portable.facts;
         f.flavor = f.flavor.as_deref().and_then(|v| policy.plan.declared_fact("flavor", v));
         f.server_version = f

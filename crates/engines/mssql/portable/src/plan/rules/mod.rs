@@ -184,10 +184,6 @@ impl<'a> Cx<'a> {
         })
         .take(self.nodes.len())
     }
-
-    fn statement(&self) -> String {
-        self.plan.statement.as_deref().unwrap_or_default().to_ascii_lowercase()
-    }
 }
 
 fn on_system_objects(cx: &Cx<'_>, draft: &Draft) -> bool {

@@ -117,7 +117,7 @@ mod tests {
     #[test]
     fn validate_source_outcomes_rejects_duplicates_and_oversized_lists() {
         let ok = SourceOutcome { source: SourceId::parse("cleanup").unwrap(), state: SourceState::Empty, reason: None };
-        assert!(validate_source_outcomes(&[ok.clone()]).is_ok());
+        assert!(validate_source_outcomes(std::slice::from_ref(&ok)).is_ok());
         assert!(validate_source_outcomes(&[ok.clone(), ok]).is_err());
         let too_many: Vec<SourceOutcome> = (0..=MAX_CLEANUP_SOURCE_OUTCOMES)
             .map(|i| SourceOutcome {

@@ -7,7 +7,7 @@ use culprit_mssql::{
 
 pub fn cache_input_origin(source: &CollectionDescription) -> Option<PlanInputOrigin<'_>> {
     source_supports_relational_inputs(source)
-        .then(|| PlanInputOrigin::OriginalCapture { target: &source.target, partition: &source.partition })
+        .then_some(PlanInputOrigin::OriginalCapture { target: &source.target, partition: &source.partition })
 }
 
 pub fn bind_cached_definition(

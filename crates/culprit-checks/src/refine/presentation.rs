@@ -9,7 +9,7 @@ use culprit_model::refinement::{PresentationAspect, RefinementDecision, Refineme
 
 use super::{
     PortableFacts, RefinableFinding, RefineContext, RefinePlan, RefineTable, append_summary_parts, database_prefix,
-    prepend_summary_parts, replace_prefix_parts, replace_title_parts,
+    prepend_summary_parts, replace_title_parts,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,6 +48,23 @@ struct Prose<'a> {
 }
 
 impl<'a> Prose<'a> {
+    /// Keep a display name and its recorded message arguments in sync.
+    fn replace_prefix(self, prefix: &str, replacement: &str) {
+        for line in
+            [self.title, self.summary].into_iter().chain(self.verify).chain(self.caveats).chain(self.fix_summary)
+        {
+            *line = line.replace(prefix, replacement);
+        }
+        let messages = self.messages;
+        for recorded in [&mut messages.title, &mut messages.summary, &mut messages.fix_summary]
+            .into_iter()
+            .flatten()
+            .chain(&mut messages.verify)
+        {
+            recorded.replace_text(prefix, replacement);
+        }
+    }
+
     fn from_finding<F: RefinableFinding>(f: &'a mut F) -> Self {
         let f = f.finding_mut();
         Self {
@@ -112,18 +129,7 @@ impl Change {
                 ]);
                 append_summary_parts(prose.summary, prose.messages, activity);
             }
-            Self::Names { prefix, replacement } => {
-                replace_prefix_parts(
-                    prose.title,
-                    prose.summary,
-                    prose.verify,
-                    prose.caveats,
-                    prose.fix_summary,
-                    prose.messages,
-                    prefix,
-                    replacement,
-                );
-            }
+            Self::Names { prefix, replacement } => prose.replace_prefix(prefix, replacement),
             Self::Caveats { replacement } => *prose.caveats = replacement.clone(),
         }
     }

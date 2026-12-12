@@ -1982,6 +1982,41 @@ fn a_plan_that_builds_an_index_gets_no_advice() {
     assert!(changes_schema(&p));
 }
 
+#[test]
+fn option_hints_are_captured_before_redaction_and_unknown_when_cut_without_evidence() {
+    let mut root = node(0, "Nested Loops", NodeKind::Join);
+    root.self_cost = 542.0;
+    let mut source = plan(ids::MSSQL, root);
+    crate::plan_boundary::fixture::edit(&mut source, |plan| {
+        plan.statement = Some("SELECT * FROM a JOIN b ON a.id=b.id OPTION (LOOP JOIN, MAXDOP 1)".into());
+        plan.facts.parallelism_blocker = Some("MaxDOPSetToOne".into());
+        plan.facts.database_maxdop = Some(0);
+        plan.facts.server_maxdop = Some(0);
+    });
+    let redact = |plan: &Plan| super::redact_fixture(crate::fixture_admission::admit_plan(plan));
+    let blocked = |plan: &Plan| {
+        insight_items(plan).into_iter().find(|item| item.rule == MssqlPlanRule::ParallelismBlocked.id()).unwrap()
+    };
+    let shared = redact(&source);
+    let text = shared.statement.as_deref().unwrap();
+    assert!(text.ends_with('…') && !text.contains("OPTION"), "{text}");
+    let recorded = shared.facts().statement_hints.unwrap();
+    assert!(recorded.maxdop_one && recorded.forced_loop_join);
+    assert_eq!(blocked(&source).title, "This plan runs on one CPU because its statement says OPTION (MAXDOP 1)");
+    for replay in [&shared, &redact(&shared)] {
+        assert_eq!(blocked(replay).title, blocked(&source).title);
+        assert_eq!(blocked(replay).fix, blocked(&source).fix);
+    }
+    let mut legacy = shared;
+    legacy.facts_mut().statement_hints = None;
+    let unknown = blocked(&legacy);
+    assert_eq!(
+        unknown.title,
+        "This plan runs on one CPU because MAXDOP is 1 (a query hint, or the database or server setting)"
+    );
+    assert!(unknown.fix.starts_with("Remove OPTION (MAXDOP 1) if the query has it"));
+}
+
 // MS-12: with the server's settings stamped from the snapshot, parallelism-blocked says which MAXDOP is 1 and the
 // threshold the plan passes, rather than every place it could be.
 #[test]
@@ -2608,6 +2643,7 @@ fn rarely_said() -> Vec<(&'static str, Plan)> {
         root.self_cost = 60.0;
         let mut p = plan(ids::MSSQL, root);
         p.facts_mut().parallelism_blocker = Some("MaxDOPSetToOne".into());
+        crate::plan_boundary::fixture::edit(&mut p, |p| p.statement = Some("SELECT * FROM shop.orders".into()));
         p.facts_mut().server_maxdop = Some(1);
         p.facts_mut().database_maxdop = database;
         out.push((what, p));
@@ -2951,7 +2987,7 @@ const RARELY_SAID: &str = r##"== automatic index, no columns
 == maxdop set elsewhere, server at 1
 [parallelism-blocked] This plan runs on one CPU because MAXDOP is 1, though neither its statement nor the database's or server's setting says so now (a Query Store hint, a Resource Governor workload group, or a setting changed since it was compiled)
   detail: Its estimated cost is 60. SQL Server considers a parallel plan above the server's cost threshold for parallelism (5 by default, often raised to 50), which this plan passes either way; the whole run happens on a single core instead.
-  fix: Raise the server's max degree of parallelism, or set the database's MAXDOP (ALTER DATABASE SCOPED CONFIGURATION SET MAXDOP), which overrides it for this database.
+  fix: Look for what sets it: a Query Store hint on this query (sys.query_store_query_hints), or the workload group its session runs in (MAX_DOP).
   verify: Explain again: no NonParallelPlanReason, and Parallelism operators appear.
 == remote query
 [remote-query] Pulls 5.0K rows from a linked server

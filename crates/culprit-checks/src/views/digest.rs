@@ -464,13 +464,11 @@ pub fn deadlocks(
 /// The `top` most important findings, one per query, table or index: a query that is both chatty and waiting on locks
 /// is one thing to look at, with the other finding's title in `also`.
 fn grouped<B: Clone>(active: &[&DigestFindingInput<'_, B>], top: usize) -> Vec<DigestFindingOutput<B>> {
-    let key = |f: &DigestFindingInput<'_, B>| {
-        matches!(f.subject_kind, SubjectKind::Query | SubjectKind::Table | SubjectKind::Index)
-            .then(|| (f.subject_kind, f.subject_name.to_string()))
-    };
-    let mut out: Vec<(Option<(SubjectKind, String)>, DigestFindingOutput<B>)> = Vec::new();
+    type Group<'a, B> = (Option<(SubjectKind, &'a str)>, DigestFindingOutput<B>);
+    let mut out: Vec<Group<'_, B>> = Vec::new();
     for f in active {
-        let k = key(f);
+        let k = matches!(f.subject_kind, SubjectKind::Query | SubjectKind::Table | SubjectKind::Index)
+            .then_some((f.subject_kind, f.subject_name));
         if let Some(group) = out.iter_mut().find(|(other, _)| k.is_some() && *other == k) {
             group.1.also.push(f.title.to_string());
         } else if out.len() < top {

@@ -507,15 +507,13 @@ fn activity_observation_is_not_an_unscoped_activity_frame_participant() {
     // Non-participant baseline proves the autoref probe returns false when the trait is absent.
     assert!(!(&Probe::<()>(std::marker::PhantomData)).is_unscoped_participant());
     // Single-engine native points carry their own engine's generation authority contract.
+    assert!(Probe::<culprit_mssql::activity::MssqlActivityPoint>(std::marker::PhantomData).is_unscoped_participant());
     assert!(
-        (&Probe::<culprit_mssql::activity::MssqlActivityPoint>(std::marker::PhantomData)).is_unscoped_participant()
-    );
-    assert!(
-        (&Probe::<culprit_postgres_knowledge::backend_activity::BackendPoint>(std::marker::PhantomData))
+        Probe::<culprit_postgres_knowledge::backend_activity::BackendPoint>(std::marker::PhantomData)
             .is_unscoped_participant()
     );
     assert!(
-        (&Probe::<culprit_mysql_knowledge::activity::MysqlActivityPoint>(std::marker::PhantomData))
+        Probe::<culprit_mysql_knowledge::activity::MysqlActivityPoint>(std::marker::PhantomData)
             .is_unscoped_participant()
     );
     // Core's cross-engine ActivityObservation must not implement ActivityFrameParticipant, so

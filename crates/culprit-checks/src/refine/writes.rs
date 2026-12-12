@@ -342,9 +342,11 @@ fn per_row<P, C, V, W, T>(q: &QueryStat<P, C, V, W, T>, bytes: f64) -> Option<f6
 }
 
 /// The log the writes of a large-rows table made, said once for all of them.
+type LogWriters<'a, Query> = [(&'a Query, &'static str, f64)];
+
 fn log_of_writers_message<F, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
     cx: &RefineContext<'_, F, P, C, V, W, T, Tb>,
-    writers: &[(&QueryStat<P, C, V, W, T>, &'static str, f64)],
+    writers: &LogWriters<'_, QueryStat<P, C, V, W, T>>,
 ) -> Option<culprit_model::i18n::Message> {
     use culprit_model::i18n::{Message, MessageValue};
     let log = log_name_message(cx.profile);

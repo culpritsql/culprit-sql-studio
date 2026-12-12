@@ -267,13 +267,8 @@ pub(super) fn parallelism_blocked(cx: &Cx) -> Vec<Draft> {
         return Vec::new();
     }
     // Which MAXDOP is 1: the statement's own hint, or the database's or the server's setting as the snapshot read them.
-    let statement = cx.statement();
-    let hinted = statement.match_indices("maxdop").any(|(at, _)| {
-        statement[at + 6..]
-            .trim_start()
-            .strip_prefix('1')
-            .is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_digit()))
-    });
+    let hints = cx.policy.query_work().statement_hints(cx.plan);
+    let hinted = hints.is_some_and(|hints| hints.maxdop_one);
     let (database, server) = (facts.database_maxdop, facts.server_maxdop);
     // Which setting keeps MAXDOP at 1, as far as the plan and the snapshot say.
     let maxdop = if hinted {
@@ -282,7 +277,7 @@ pub(super) fn parallelism_blocked(cx: &Cx) -> Vec<Draft> {
         Maxdop::Database
     } else if database.is_none_or(|d| d == 0) && server == Some(1) {
         Maxdop::Server
-    } else if database.is_some() && server.is_some() {
+    } else if database.is_some() && server.is_some() && hints.is_some() {
         Maxdop::Elsewhere
     } else {
         Maxdop::Unknown
@@ -335,13 +330,13 @@ pub(super) fn parallelism_blocked(cx: &Cx) -> Vec<Draft> {
         .join(" "),
     };
     d.fix = match reason {
-        "MaxDOPSetToOne" if hinted => t!("insight.parallelism_blocked.fix.maxdop_hint"),
-        "MaxDOPSetToOne" if database == Some(1) => t!("insight.parallelism_blocked.fix.maxdop_database"),
-        "MaxDOPSetToOne" if server == Some(1) => t!("insight.parallelism_blocked.fix.maxdop_server"),
-        "MaxDOPSetToOne" if database.is_some() && server.is_some() => {
-            t!("insight.parallelism_blocked.fix.maxdop_elsewhere")
-        }
-        "MaxDOPSetToOne" => t!("insight.parallelism_blocked.fix.maxdop_unknown"),
+        "MaxDOPSetToOne" => match maxdop {
+            Maxdop::Hint => t!("insight.parallelism_blocked.fix.maxdop_hint"),
+            Maxdop::Database => t!("insight.parallelism_blocked.fix.maxdop_database"),
+            Maxdop::Server => t!("insight.parallelism_blocked.fix.maxdop_server"),
+            Maxdop::Elsewhere => t!("insight.parallelism_blocked.fix.maxdop_elsewhere"),
+            Maxdop::Unknown => t!("insight.parallelism_blocked.fix.maxdop_unknown"),
+        },
         _ => t!("insight.parallelism_blocked.fix.other"),
     };
     d.verify = t!("insight.parallelism_blocked.verify");
