@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     CleanupHolder, DeadlockReport, MeasurementScope, OpenTransaction, PlanCacheUse, Pressure, Report,
-    TransactionActivity, WaitStat, locate_error, operations::SpaceUsage, telemetry::*,
+    TransactionActivity, WaitStat, locate_error, telemetry::*,
 };
 use std::collections::BTreeMap;
 
@@ -186,45 +186,9 @@ fn populate_operational(original: &dyn OriginalProjection<NativeProjection>, sna
         .is_some_and(|header| header.sources.iter().any(|entry| StorageRead::recognizes(&entry.source)))
     {
         let storage = StorageRead::from_source(&read.description, read.observations.clone(), read.read_complete)?;
-        let mut spaces = Vec::new();
-        for row in &storage.observations {
-            let crate::ObservationBody::OperationalSpace(native) = &row.body else { continue };
-            let (Some(total), Some(used)) = (
-                native.total_bytes.as_deref().and_then(|v| v.parse::<u64>().ok()),
-                native.used_bytes.as_deref().and_then(|v| v.parse::<u64>().ok()),
-            ) else {
-                continue;
-            };
-            let limit_bytes = native
-                .limit_bytes
-                .as_deref()
-                .map(str::parse::<u64>)
-                .transpose()
-                .map_err(|_| locate_error!(invalid()))?
-                .map(|v| v as f64);
-            let name = match native.kind {
-                crate::FileKind::Log => "Transaction log".into(),
-                crate::FileKind::Temp => "Tempdb".into(),
-                _ => native.database.clone().unwrap_or_else(|| "Data files".into()),
-            };
-            spaces.push(SpaceUsage {
-                origin: Some(StoragePointRef { source: row.source.to_string(), key: row.key.clone() }),
-                name,
-                name_token: None,
-                kind: native.kind,
-                scope: native.scope,
-                total_bytes: total as f64,
-                used_bytes: used as f64,
-                parts: Vec::new(),
-                growth_enabled: native.growth_enabled,
-                limit_bytes,
-                reuse_wait: native.reuse_wait.clone(),
-            });
-        }
         for coverage in &storage.sources {
             set_source_state(snapshot, &coverage.source, coverage.state, original.is_read_complete());
         }
-        snapshot.set_spaces(spaces);
         storage.install_retained_storage(snapshot);
     }
     read.apply_retained_posture(original, snapshot);

@@ -54,17 +54,7 @@ pub struct StorageReport {
     pub entries: Vec<StorageEntry>,
 }
 
-#[derive(Clone, Copy)]
-pub enum StorageRow<'a> {
-    DatabaseFile(&'a MssqlDatabaseFile),
-    OperationalSpace(&'a OperationalSpace),
-}
-
-pub struct StorageObservationRow<'a> {
-    pub source: &'a str,
-    pub key: &'a str,
-    pub row: StorageRow<'a>,
-}
+pub use super::read::{StorageObservationRow, StorageRow};
 
 pub fn render(
     target: CollectionTarget,

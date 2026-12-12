@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 pub mod allocations;
+pub mod read;
 pub mod report;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,11 +86,19 @@ impl OperationalSpace {
     }
 
     pub fn matches_sample_source(&self, source: &str) -> bool {
-        if self.population == StoragePopulation::SharedTempdbTransactionLog {
-            source == crate::pressure_checks::allocation::LOG_CAPACITY_SOURCE
-        } else {
-            self.is_valid()
-        }
+        use crate::pressure_checks::allocation::{FILE_CAPACITY_SOURCE, LOG_CAPACITY_SOURCE, TEMP_CAPACITY_SOURCE};
+        // Embedders may issue their own allocation source. A built-in id always denotes
+        // its original population, and the instance log needs the declared log source.
+        let expected = match self.population {
+            StoragePopulation::DatabaseTransactionLog | StoragePopulation::SharedTempdbTransactionLog => {
+                LOG_CAPACITY_SOURCE
+            }
+            StoragePopulation::WritableOnlineDataFilegroups => FILE_CAPACITY_SOURCE,
+            StoragePopulation::SharedTempdbDataFiles => TEMP_CAPACITY_SOURCE,
+        };
+        self.is_valid()
+            && (source == expected
+                || self.population != StoragePopulation::SharedTempdbTransactionLog && !read::recognizes(source))
     }
 
     pub fn has_shared_tempdb_log_owner(&self, context: Option<&NativeReadContext>) -> bool {
@@ -200,17 +209,23 @@ impl SpaceReading {
     /// Project a SQL Server space reading into display-named byte totals, omitting rows without required byte totals
     /// or a filegroup name.
     pub fn project(self, database: &str) -> Option<ProjectedSpace> {
-        let fact = self.space;
-        let name = match fact.kind {
+        self.space.project(self.key, database)
+    }
+}
+
+impl OperationalSpace {
+    /// Retained and live rows share the native naming, display units, missing values and allocation parts.
+    pub fn project(&self, key: String, database: &str) -> Option<ProjectedSpace> {
+        let name = match self.kind {
             FileKind::Log => log_name(database),
             FileKind::Temp => tempdb_name(),
-            _ => filegroup_name(database, fact.native_name.as_deref()?),
+            _ => filegroup_name(database, self.native_name.as_deref()?),
         };
-        let total_bytes = fact.total_bytes.as_deref()?.parse::<u64>().ok()? as f64;
-        let used_bytes = fact.used_bytes.as_deref()?.parse::<u64>().ok()? as f64;
+        let total_bytes = self.total_bytes.as_deref()?.parse::<u64>().ok()? as f64;
+        let used_bytes = self.used_bytes.as_deref()?.parse::<u64>().ok()? as f64;
         let limit_bytes =
-            fact.limit_bytes.as_deref().and_then(|value| value.parse::<u64>().ok()).map(|value| value as f64);
-        let parts = fact
+            self.limit_bytes.as_deref().and_then(|value| value.parse::<u64>().ok()).map(|value| value as f64);
+        let parts = self
             .parts
             .iter()
             .filter_map(|part| {
@@ -221,16 +236,16 @@ impl SpaceReading {
             })
             .collect();
         Some(ProjectedSpace {
-            key: self.key,
+            key,
             name,
-            kind: fact.kind,
-            scope: fact.scope,
+            kind: self.kind,
+            scope: self.scope,
             total_bytes,
             used_bytes,
             parts,
-            growth_enabled: fact.growth_enabled,
+            growth_enabled: self.growth_enabled,
             limit_bytes,
-            reuse_wait: fact.reuse_wait,
+            reuse_wait: self.reuse_wait.clone(),
         })
     }
 }
