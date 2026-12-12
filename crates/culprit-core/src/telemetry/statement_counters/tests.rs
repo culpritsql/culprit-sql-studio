@@ -156,10 +156,9 @@ fn typed_node_membership_survives_opaque_sharing_without_reparsing_private_nativ
     point.identity.qualifiers.insert("node".into(), member.native.id.clone());
     let mut input = snapshot(point);
     let context = input.context.as_mut().unwrap();
-    // Existing sharing policy preserves logical database labels; opaque native qualifiers remain private.
     context.target = DatabaseIdentity::server(
         crate::engine_ids::YUGABYTE,
-        "public-database",
+        "private-database-canary",
         "private-route-canary.invalid",
         5433,
         None,
@@ -173,18 +172,29 @@ fn typed_node_membership_survives_opaque_sharing_without_reparsing_private_nativ
             .unwrap();
     data.set_statement_work(Some(Box::new(input)));
     crate::redact::stamp_snapshot_for_test(&mut data);
+    let database_token = data
+        .redaction_stamps
+        .as_ref()
+        .unwrap()
+        .lookup()
+        .mask(culprit_model::SensitiveKind::DatabaseName, "private-database-canary");
+    assert!(culprit_model::RedactionToken::parse(&database_token).is_ok());
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &data)).unwrap();
     let retained = shared.statement_work().unwrap();
     assert!(retained.is_valid());
     let crate::ObservationBody::StatementCounters(point) = &retained.observations[0].body else { panic!() };
-    assert_eq!(retained.context.as_ref().unwrap().target.database().unwrap().database, "public-database");
+    assert_eq!(retained.context.as_ref().unwrap().target.database().unwrap().database, database_token);
     assert!(point.identity.qualifiers["schema"].starts_with("redacted-"));
     assert_eq!(point.outcomes().unwrap().errors.as_deref(), Some("9007199254740993"));
     assert_eq!(point.reset, ResetMarker::Unknown);
     let json = serde_json::to_string(retained).unwrap();
-    for private in
-        ["private-schema-canary", "private-route-canary", "private-process-canary", "0123456789abcdef0123456789abcdef"]
-    {
+    for private in [
+        "private-database-canary",
+        "private-schema-canary",
+        "private-route-canary",
+        "private-process-canary",
+        "0123456789abcdef0123456789abcdef",
+    ] {
         assert!(!json.contains(private));
     }
     assert_eq!(
