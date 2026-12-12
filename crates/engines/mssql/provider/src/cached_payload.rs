@@ -11,8 +11,8 @@ use culprit_model::{
 use culprit_mssql_knowledge::plan_cache::definitions::MssqlCachedPayload;
 pub(crate) fn columns(expression: &str, bytes_alias: &str, value_alias: &str, limit: &str) -> String {
     let dialect = crate::conn::standalone_owner().spec().dialect();
-    let bytes_alias = dialect.quote(bytes_alias);
-    let value_alias = dialect.quote(value_alias);
+    let bytes_alias = dialect.quote(bytes_alias).unwrap_or_else(|_| "…".to_owned());
+    let value_alias = dialect.quote(value_alias).unwrap_or_else(|_| "…".to_owned());
     format!(
         "CAST(DATALENGTH({expression}) AS bigint) AS {bytes_alias},CASE WHEN DATALENGTH({expression})<={limit} THEN {expression} END AS {value_alias}"
     )

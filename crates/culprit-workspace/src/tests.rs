@@ -387,7 +387,6 @@ async fn what_cannot_be_done_with_a_connection_says_why_in_english() {
     assert_eq!(said(ws.set_query_log("file", Some(&home))).0, format!("{} isn't a file", folder.display()));
 
     let candidate = ImportCandidate {
-        notice: None,
         candidate_id: None,
         alias: "shop".into(),
         source: ImportSource::Ads,
@@ -401,6 +400,8 @@ async fn what_cannot_be_done_with_a_connection_says_why_in_english() {
         user: Some("app".into()),
         auth: AuthKind::PASSWORD,
         options: Default::default(),
+        options_not_imported: Vec::new(),
+        unnamed_options_not_imported: 0,
         note: None,
         saved_as: None,
         review: None,
@@ -588,4 +589,135 @@ fn scoped_connection_settings_keep_the_same_reply_and_do_not_write_for_an_exclud
     assert_eq!(error.message, "Can't tell which database engine this is");
     assert_eq!(error.hint.as_deref(), Some("postgres"));
     assert_eq!(ws.connection("shop").unwrap().environment, Environment::Development);
+}
+
+#[cfg(unix)]
+const OPEN_PATH_SENTENCE: &str = "This workspace could not be prepared.";
+#[cfg(unix)]
+const GENERATION_PATH_SENTENCE: &str = "The connection generation record could not be read.";
+
+#[cfg(unix)]
+fn assert_path_free(message: &str, path: &std::path::Path, canary: &str) {
+    assert!(!message.contains(canary), "{message}");
+    assert!(!message.contains(&path.display().to_string()), "{message}");
+    if let Ok(canonical) = path.canonicalize() {
+        assert!(!message.contains(&canonical.display().to_string()), "{message}");
+    }
+}
+
+/// A workspace with a symlinked reports directory must fail before changing the target.
+#[cfg(unix)]
+#[test]
+fn open_error_omits_the_workspace_path() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("CANARY_WS_PATH");
+    let target = root.path().join("CANARY_WS_TARGET");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir(&target).unwrap();
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::os::unix::fs::symlink(&target, home.join("reports")).unwrap();
+    let before = std::fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+
+    let opened = Workspace::open_existing(
+        Paths { config: home.clone(), data: home.clone() },
+        Arc::new(secrets::Memory::default()),
+        Arc::new(culprit_portable_roster::builtin_roster()),
+    );
+    let error = match opened {
+        Err(error) => error,
+        Ok(_) => panic!("a symlinked reports directory was accepted"),
+    };
+    let after = std::fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+    assert_eq!(after, before, "opening must not change the directory a reports symlink points at");
+    assert_path_free(&error.message, &home, "CANARY_WS_PATH");
+    assert_path_free(&error.message, &target, "CANARY_WS_TARGET");
+    assert_eq!(error.message, OPEN_PATH_SENTENCE);
+    assert_eq!(error.code, ErrorCode::InvalidInput);
+    assert_eq!(error.hint, None);
+}
+
+/// A symlink, FIFO, foreign owner, or oversized `connections.generations.json` must not put its
+/// canonical path into `Error.message`.
+#[cfg(unix)]
+#[test]
+fn generation_error_omits_the_record_path() {
+    let root = tempfile::tempdir().unwrap();
+    let mut cases = vec!["symlink", "fifo", "oversized"];
+    if foreign_owner_is_possible() {
+        cases.push("foreign");
+    }
+    for case in cases {
+        let home = root.path().join(format!("CANARY_WS_PATH-{case}"));
+        std::fs::create_dir(&home).unwrap();
+        let records = home.join("connections.generations.json");
+        match case {
+            "symlink" => {
+                let elsewhere = root.path().join(format!("elsewhere-{case}"));
+                std::fs::write(&elsewhere, b"{}").unwrap();
+                std::os::unix::fs::symlink(&elsewhere, &records).unwrap();
+            }
+            "fifo" => make_fifo(&records),
+            "oversized" => {
+                let file = std::fs::File::create(&records).unwrap();
+                file.set_len(4 * 1024 * 1024 + 1).unwrap();
+            }
+            "foreign" => {
+                use std::os::unix::ffi::OsStrExt;
+                std::fs::write(&records, b"{}").unwrap();
+                let c_path = std::ffi::CString::new(records.as_os_str().as_bytes()).unwrap();
+                // SAFETY: the path is a NUL-terminated file this test created. gid -1 leaves the group unchanged.
+                let rc = unsafe { libc::lchown(c_path.as_ptr(), 0, libc::gid_t::MAX) };
+                assert_eq!(rc, 0, "chown");
+            }
+            _ => unreachable!(),
+        }
+        let error = list_within(&home, &records, case);
+        assert_path_free(&error.message, &home, "CANARY_WS_PATH");
+        assert_path_free(&error.message, &records, "CANARY_WS_PATH");
+        assert_eq!(error.message, GENERATION_PATH_SENTENCE, "{case}");
+        assert_eq!(error.code, ErrorCode::InvalidInput, "{case}");
+        assert_eq!(error.hint, None, "{case}");
+    }
+}
+
+#[cfg(unix)]
+fn foreign_owner_is_possible() -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let probe = std::env::temp_dir().join(format!("culprit-owner-probe-{}", std::process::id()));
+    let created = std::fs::File::create(&probe).is_ok();
+    let changed = created && {
+        let c_path = std::ffi::CString::new(probe.as_os_str().as_bytes()).unwrap();
+        // SAFETY: the path is a NUL-terminated temp file this test created. gid -1 leaves the group unchanged.
+        let rc = unsafe { libc::lchown(c_path.as_ptr(), 0, libc::gid_t::MAX) };
+        rc == 0
+    };
+    let _ = std::fs::remove_file(&probe);
+    changed
+}
+
+#[cfg(unix)]
+fn make_fifo(path: &std::path::Path) {
+    use std::os::unix::ffi::OsStrExt;
+    let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+    // SAFETY: the path is a NUL-terminated path inside this test's temp directory.
+    assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0, "mkfifo: {}", std::io::Error::last_os_error());
+}
+
+#[cfg(unix)]
+fn list_within(home: &std::path::Path, records: &std::path::Path, case: &str) -> culprit_core::Error {
+    let home = home.to_path_buf();
+    let records = records.to_path_buf();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
+        let _ = tx.send(ws.store.list());
+    });
+    match rx.recv_timeout(std::time::Duration::from_secs(2)) {
+        Ok(result) => result.expect_err(case),
+        Err(_) => {
+            let _ = std::fs::OpenOptions::new().read(true).write(true).open(&records);
+            panic!("store.list blocked on {case}");
+        }
+    }
 }

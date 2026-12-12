@@ -27,9 +27,13 @@ pub fn append(
     if continuation_answer(originals, episode)?.is_some()
         && let Some(point) = point
     {
-        explanation
-            .limitations
-            .push(t!("view.transaction_metadata.continuation.original", at = point.observed_at.as_str()));
+        record_limitation(
+            explanation,
+            crate::message!(
+                "view.transaction_metadata.continuation.original",
+                at = culprit_model::i18n::MessageValue::Timestamp(point.observed_at.as_str().to_string())
+            ),
+        );
     }
     let report = culprit_core::analysis::transaction_metadata::explain(answer, point, &inputs)?;
     for change in &report.slru_changes {
@@ -48,10 +52,8 @@ pub fn append(
     explanation.mechanism = Some(report.summary);
     explanation.action = Some(report.investigation);
     explanation.verify = Some(report.verify);
-    for limitation in report.limitations {
-        if !explanation.limitations.contains(&limitation) {
-            explanation.limitations.push(limitation);
-        }
+    for message in report.limitation_messages {
+        record_limitation(explanation, message);
     }
     if let (Some(point), Some(reference)) = (point, &answer.observation) {
         for cache in &point.caches {
@@ -143,6 +145,13 @@ fn comparison_inputs<'a>(
         .filter(|input| initial.observation.as_ref() == Some(&input.reference) || second == &input.reference)
         .collect())
 }
+fn record_limitation(explanation: &mut Explanation, message: culprit_model::i18n::Message) {
+    let text = message.render();
+    if !explanation.limitations.contains(&text) {
+        explanation.limitations.push(text);
+        explanation.limitation_messages.push(message);
+    }
+}
 fn continuation_stage(episode: &DiagnosticEpisode) -> Option<&SourceReadStage> {
     let stage = episode.source_reads.latest(SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata))?;
     matches!(
@@ -172,29 +181,37 @@ fn append_continuation_context(
     let Some(later) = continuation_answer(originals, episode)? else {
         return Ok(());
     };
-    explanation.limitations.push(t!(
-        "view.transaction_metadata.continuation.recorded",
-        from = later.result_context.observed_from.as_str(),
-        until = later.result_context.observed_until.as_str(),
-        state = match later.source_state {
-            crate::SourceState::Collected => "collected",
-            crate::SourceState::Partial => "partial",
-            crate::SourceState::Empty => "empty",
-            crate::SourceState::Unavailable => "unavailable",
-            crate::SourceState::NotApplicable => "not-applicable",
-        }
-    ));
-    explanation.limitations.push(t!(
-        "view.transaction_metadata.continuation.request",
-        end = match later.request_end {
-            Some(BlockingRequestState::SameStatement) => "same",
-            Some(BlockingRequestState::Changed) => "changed",
-            Some(BlockingRequestState::Missing) => "missing",
-            _ => "unavailable",
-        }
-    ));
+    record_limitation(
+        explanation,
+        crate::message!(
+            "view.transaction_metadata.continuation.recorded",
+            from =
+                culprit_model::i18n::MessageValue::Timestamp(later.result_context.observed_from.as_str().to_string()),
+            until =
+                culprit_model::i18n::MessageValue::Timestamp(later.result_context.observed_until.as_str().to_string()),
+            state = match later.source_state {
+                crate::SourceState::Collected => "collected",
+                crate::SourceState::Partial => "partial",
+                crate::SourceState::Empty => "empty",
+                crate::SourceState::Unavailable => "unavailable",
+                crate::SourceState::NotApplicable => "not-applicable",
+            }
+        ),
+    );
+    record_limitation(
+        explanation,
+        crate::message!(
+            "view.transaction_metadata.continuation.request",
+            end = match later.request_end {
+                Some(BlockingRequestState::SameStatement) => "same",
+                Some(BlockingRequestState::Changed) => "changed",
+                Some(BlockingRequestState::Missing) => "missing",
+                _ => "unavailable",
+            }
+        ),
+    );
     if resolved_point(originals, later)?.is_none() {
-        explanation.limitations.push(t!("view.transaction_metadata.continuation.unavailable"));
+        record_limitation(explanation, crate::message!("view.transaction_metadata.continuation.unavailable"));
     }
     Ok(())
 }

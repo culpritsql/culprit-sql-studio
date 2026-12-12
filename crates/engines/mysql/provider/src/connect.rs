@@ -193,6 +193,7 @@ impl Connector {
             Error::invalid(t!("provider.mysql.connect.user_required"))
                 .with_hint(t!("provider.mysql.connect.user_required_hint"))
         })?;
+        culprit_protocol::connection::validate_declared_options(profile, spec)?;
         let security = profile.connection_security().expect("MySQL has network security settings");
         let (tls, mode) = configured_tls_mode(spec, &security)?;
         let root_cert = resolve_ca_option(&security, spec)?;
@@ -319,8 +320,9 @@ impl Connector {
                 result.map_err(map_error)?;
             }
         }
-        if let (Scope::Database, Some(db)) = (scope, &self.database) {
-            let quoted = self.owner.grammar().quote_strict(db);
+        if let (Scope::Database, Some(db)) = (scope, &self.database)
+            && let Ok(quoted) = self.owner.grammar().quote_strict(db)
+        {
             conn.query_drop(format!("USE {quoted} {TAG}")).await.map_err(map_error)?;
         }
         Ok(conn)
@@ -1238,5 +1240,13 @@ mod tests {
             assert_eq!(error.code, ErrorCode::InvalidInput, "{custom:?} with {mode}");
             assert_eq!(error.message, t!("core.connection_security.verified_required"), "{custom:?} with {mode}");
         }
+
+        let mut undeclared = spec();
+        undeclared.options.insert("useSSL".into(), "CANARY_MY_USESSL".into());
+        let error = Connector::new(&undeclared).err().expect("MySQL connector must refuse undeclared option useSSL");
+        assert_eq!(error.code, ErrorCode::InvalidInput);
+        let serialized = serde_json::to_string(&error).unwrap();
+        assert!(serialized.contains("useSSL"), "{serialized}");
+        assert!(!serialized.contains("CANARY_MY_USESSL"), "{serialized}");
     }
 }

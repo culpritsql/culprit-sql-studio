@@ -56,7 +56,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     EngineFacts ProductFacts ServerInfo EngineAbilities Ability Capability MissingCapability
     CapabilityAction Platform CloudProvider ConnectionSecurityMode ConnectionSecuritySpec
     BlockingRequestState FocusedRequestBinding FocusedRequestMembership
-    SessionAction SessionIdFormat SessionLifecycle IndexState MaintenanceKind PartitionTail ConstraintValidation
+    SessionAction SessionIdFormat SessionLifecycle IndexState MaintenanceKind StatementMaintenance PartitionTail ConstraintValidation
     CleanupEvidence StatisticsFreshness EvidencePresentation Refusal Connect WaitSampling PlanningStep
     WriteLog ReadUnit WriteRows StatementMetrics Fix MeasurementScope WaitScope SignalScope FileKind
     CollectorNote SourceOutcome SourceState StateSourceCoverage ActivityKey ActivityScopeBasis BaselinePurpose BaselineReference CounterReading
@@ -65,7 +65,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     CheckId ConnectionName FindingId MetricKey SourceId StoreKind Comparison ComparisonReason MeasurementContext
     MeasurementPeriod MeasurementSource ObservationWindow ResetMarker SourceContinuity TelemetryInterval WorkloadKind
     Counter AuthKind Environment ScanRequestSummary PopulationIntent RedactionToken SensitiveValue ComponentVersion
-    NativeCatalogCounters NativeCatalogDefinition CatalogExpression StatisticsInfo ColumnInfo ForeignKey MissingIndex Setting QueryFamily ConstraintIssue ColumnHistogram
+    NativeCatalogCounters NativeCatalogDefinition CatalogExpression PartitionExpiryFacts StatisticsInfo ColumnInfo ForeignKey MissingIndex Setting QueryFamily ConstraintIssue ColumnHistogram
     ConstraintKind RequestEvidence NodeProgress NodeState Timeline TimelineSource QueryTrend Spread
     StatementCost StatementActivity CounterSet CounterScope PlanHistoryKind PeriodStats
     CheckInfo LockedCheck DashboardSignalSlot IndexAdviceRole PortableFinding PortableFindingFacts FindingMessages
@@ -142,8 +142,8 @@ PROTOCOL = frozenset(name + ".ts" for name in """
 WORKSPACE = frozenset(name + ".ts" for name in """
     AgentAccess ApprovalOutcome ApprovalRequest AuditEntry AuditOutcome
     Catalog CatalogColumn CatalogTable ConnectionInfo ConnectionSaveWarning ConnectionSettings
-    DeviceCodePrompt EventLog EventsRequest ImportCandidate ImportNotice ImportSelection ImportSource
-    Mark NewConnection ParsedConnection PopulationReports ReportSummary SaveQuery SavedQuery SignInEvent
+    DeviceCodePrompt EventLog EventsRequest ImportCandidate ImportSelection ImportSkipReason ImportSource
+    Mark NewConnection ParsedConnection PopulationReports ReportSummary SaveQuery SavedQuery SignInEvent SkippedImport
 """.split())
 CLOUD = frozenset({"Cloud.ts", "DiscoveredDatabase.ts", "DiscoveryResult.ts", "discovery.json"})
 CORE_REPLIES = frozenset({

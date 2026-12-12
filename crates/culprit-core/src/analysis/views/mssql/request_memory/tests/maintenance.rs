@@ -15,6 +15,15 @@ fn native_context() -> NativeReadContext {
     native
 }
 
+fn set_mssql_statement(request: &mut ActivityObservation, raw: &str) {
+    let engine_id = crate::engine_ids::MSSQL;
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
+    let owner = roster.require(&engine_id).unwrap();
+    request.statement = crate::telemetry::DefinitionPayload::sql_with_grammar(raw, owner.grammar());
+    request.statement_maintenance =
+        Some(crate::maintenance::StatementMaintenance::classify_for_grammar(raw, owner.grammar()));
+}
+
 fn rows() -> Vec<ExecutionGrantObservation> {
     let mut waiter = observation("waiter", ExecutionGrantState::Waiting);
     associated(&mut waiter);
@@ -25,12 +34,7 @@ fn rows() -> Vec<ExecutionGrantObservation> {
     waiter.queue.next_candidate = Some(true);
     let mut rebuild = observation("rebuild", ExecutionGrantState::Granted);
     associated(&mut rebuild);
-    rebuild.request.as_mut().unwrap().statement = {
-        let engine_id = crate::engine_ids::MSSQL;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-        let owner = roster.require(&engine_id).unwrap();
-        crate::telemetry::DefinitionPayload::sql_with_grammar(REBUILD, owner.grammar())
-    };
+    set_mssql_statement(rebuild.request.as_mut().unwrap(), REBUILD);
     let mut rows = vec![waiter, rebuild];
     for row in &mut rows {
         row.resource = Some(NativeIdentity::new("2").qualified("resource_semaphore_id", "0"));
@@ -94,18 +98,8 @@ fn a_rebuild_reservation_is_original_same_resource_context_without_a_cause_or_al
 #[test]
 fn a_rebuild_waiting_for_memory_is_affected_and_never_supplies_a_reserved_peer() {
     let mut rows = rows();
-    rows[0].request.as_mut().unwrap().statement = {
-        let engine_id = crate::engine_ids::MSSQL;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-        let owner = roster.require(&engine_id).unwrap();
-        crate::telemetry::DefinitionPayload::sql_with_grammar(REBUILD, owner.grammar())
-    };
-    rows[1].request.as_mut().unwrap().statement = {
-        let engine_id = crate::engine_ids::MSSQL;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-        let owner = roster.require(&engine_id).unwrap();
-        crate::telemetry::DefinitionPayload::sql_with_grammar("SELECT 1", owner.grammar())
-    };
+    set_mssql_statement(rows[0].request.as_mut().unwrap(), REBUILD);
+    set_mssql_statement(rows[1].request.as_mut().unwrap(), "SELECT 1");
     let report = report(&rows, SourceState::Collected);
     assert!(entry(&report, &rows[0]).explanation.contains(&t!("view.request_memory.maintenance.waiting")));
     for entry in &report.entries {
@@ -208,8 +202,9 @@ fn unavailable_changed_or_command_only_statements_cannot_classify_a_reserved_reb
         let rebuild = &mut rows[1];
         match missing {
             "payload" => {
-                rebuild.request.as_mut().unwrap().statement =
-                    DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted }
+                let request = rebuild.request.as_mut().unwrap();
+                request.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted };
+                request.statement_maintenance = None;
             }
             "relationship" => rebuild.statement_relationship = GrantStatementRelationship::Unresolved,
             "statement" => rebuild.request.as_mut().unwrap().statement_identity = None,
@@ -222,34 +217,11 @@ fn unavailable_changed_or_command_only_statements_cannot_classify_a_reserved_reb
             "command" => {
                 let request = rebuild.request.as_mut().unwrap();
                 request.command = Some("ALTER INDEX".into());
-                request.statement = {
-                    let engine_id = crate::engine_ids::MSSQL;
-                    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-                    let owner = roster.require(&engine_id).unwrap();
-                    crate::telemetry::DefinitionPayload::sql_with_grammar("SELECT 1", owner.grammar())
-                };
+                set_mssql_statement(request, "SELECT 1");
             }
-            "multiple" => {
-                rebuild.request.as_mut().unwrap().statement = {
-                    let engine_id = crate::engine_ids::MSSQL;
-                    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-                    let owner = roster.require(&engine_id).unwrap();
-                    crate::telemetry::DefinitionPayload::sql_with_grammar(
-                        &format!("{REBUILD}; SELECT 1"),
-                        owner.grammar(),
-                    )
-                }
-            }
+            "multiple" => set_mssql_statement(rebuild.request.as_mut().unwrap(), &format!("{REBUILD}; SELECT 1")),
             "other-maintenance" => {
-                rebuild.request.as_mut().unwrap().statement = {
-                    let engine_id = crate::engine_ids::MSSQL;
-                    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-                    let owner = roster.require(&engine_id).unwrap();
-                    crate::telemetry::DefinitionPayload::sql_with_grammar(
-                        "UPDATE STATISTICS dbo.orders",
-                        owner.grammar(),
-                    )
-                }
+                set_mssql_statement(rebuild.request.as_mut().unwrap(), "UPDATE STATISTICS dbo.orders")
             }
             _ => unreachable!(),
         }

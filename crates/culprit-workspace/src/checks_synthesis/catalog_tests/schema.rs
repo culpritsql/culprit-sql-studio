@@ -74,7 +74,11 @@ async fn sealed_schema_relations_and_options_reach_existing_checks_without_modul
         snapshot.constraints.iter().any(|issue| issue.kind == culprit_core::ConstraintKind::Check && !issue.disabled)
     );
     assert!(options(&snapshot).iter().any(|option| option == "trigger=Audit:Documents:IU"));
-    assert!(options(&snapshot).iter().any(|option| option == "partition_bound=VALUES LESS THAN (N'2020-02-01'):p1"));
+    assert!(
+        options(&snapshot)
+            .iter()
+            .any(|option| { option == "partition_bound=VALUES LESS THAN ('?'):p1" && !option.contains("2020-02-01") })
+    );
     assert_eq!(state(&snapshot, source_id::CONSTRAINTS), SourceState::Collected);
     assert!(!snapshot.server.has(Capability::TableStats));
     let analyses = crate::collected_evidence::analyze_original_with_catalogs(

@@ -9,7 +9,7 @@ use std::fmt::Write;
 use culprit_model::plan::{NodeKind, PlanNode, PortablePlan as Plan};
 use culprit_model::{format, t};
 
-use super::{rows_out, table};
+use super::{rows_out, where_for_grammar};
 use crate::insights::PlanInput;
 
 const W: f64 = 200.0;
@@ -56,6 +56,40 @@ fn fit(text: &str, width: f64, glyph: f64) -> String {
     } else {
         chars[..max.saturating_sub(1)].iter().collect::<String>() + "…"
     }
+}
+
+fn fit_where_for_grammar(
+    node: &PlanNode,
+    grammar: &culprit_model::GrammarProfile,
+    width: f64,
+    glyph: f64,
+) -> String {
+    let max = (width / glyph).floor() as usize;
+    let full = where_for_grammar(node, grammar);
+    if full.chars().count() <= max {
+        return full;
+    }
+    let has_quoted_name = node
+        .names
+        .relation
+        .as_ref()
+        .is_some_and(|rel| !grammar.is_regular_identifier(rel.relation.as_str()))
+        || node
+            .names
+            .index
+            .as_ref()
+            .is_some_and(|idx| !grammar.is_regular_identifier(idx.as_str()));
+    if !has_quoted_name {
+        return fit(&full, width, glyph);
+    }
+    // Never cut a quoted Class-1 label inside its dialect quotes: keep the quoted table alone if it fits,
+    // otherwise drop the overflowing label rather than emitting an unclosed quote.
+    if let Some(table) = super::table_for_grammar(node, grammar)
+        && table.chars().count() <= max
+    {
+        return table;
+    }
+    String::new()
 }
 
 /// "1 row", "1.2K rows".
@@ -142,12 +176,13 @@ pub(super) fn diagram_for(
     policy: culprit_model::PlanPolicy,
 ) -> String {
     let shares = super::shares::PlanShares::new(PlanInput::for_policy(plan, policy));
-    diagram_with_shares(plan, &shares, marks, focus, label, id)
+    diagram_with_shares(plan, &shares, policy.grammar(), marks, focus, label, id)
 }
 
 pub(super) fn diagram_with_shares(
     plan: &Plan,
     shares: &super::shares::PlanShares<'_>,
+    grammar: &culprit_model::GrammarProfile,
     marks: &HashMap<u32, Mark>,
     focus: Option<u32>,
     label: &str,
@@ -295,17 +330,13 @@ pub(super) fn diagram_with_shares(
             y + 37.0,
             escape(&fit(&n.op, W - 24.0, SANS * 1.05))
         );
-        let object = match (table(n), n.index.as_deref()) {
-            (Some(t), Some(i)) => format!("{t} · {i}"),
-            (Some(t), None) => t,
-            (None, _) => n.detail.clone().unwrap_or_default(),
-        };
+        let object = fit_where_for_grammar(n, grammar, W - 24.0, MONO);
         let _ = write!(
             svg,
             r#"<text class="obj" x="{:.1}" y="{:.1}">{}</text>"#,
             x + 12.0,
             y + 53.0,
-            escape(&fit(&object, W - 24.0, MONO))
+            escape(&object)
         );
         let est = n.est_rows_total();
         let rows = if n.facts().estimated_rows_unavailable {

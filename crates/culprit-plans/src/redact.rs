@@ -3,21 +3,20 @@
 use culprit_model::i18n::{matches_catalog_phrase, matches_catalog_signed_ints};
 use culprit_model::plan::{
     MAX_PLAN_BYTES, PlanAutomaticIndex, PlanConversionIssue, PlanExecutionMode, PlanIndexColumns, PlanNode,
-    PlanParentRelationship, PortablePlan as Plan, is_hex_hash, is_iso_timestamp, is_scanner_identifier,
-    is_server_version, is_valid_subplan_name, plan_redaction_codes as codes, redact_json_prop_for_profile,
-    redact_plan_expression_for_grammar, sanitize_scanner_identifier, sanitize_scanner_identifier_keep,
-    sanitize_sql_type_name,
+    PlanParentRelationship, PortablePlan as Plan, is_hex_hash, is_iso_timestamp, is_server_version,
+    is_valid_decoded_plan_ident, is_valid_subplan_name, plan_redaction_codes as codes, redact_json_prop_for_profile,
+    redact_plan_expression_for_grammar, sanitize_plan_index_hint, sanitize_plan_relation_name,
+    sanitize_scanner_identifier_keep, sanitize_sql_type_name, strip_expression_db_qualifiers,
 };
-use culprit_model::{PlanPolicy, PlanProfile, PlanRelationName, Properties, catalog_key, dialect::GrammarProfile};
+use culprit_model::{PlanPolicy, PlanProfile, Properties, catalog_key, dialect::GrammarProfile};
 
 pub use culprit_model::plan::is_measurement;
-use culprit_model::sql::{redact_sql_for_grammar, strip_database, strip_parts};
+use culprit_model::sql::{redact_expression_for_grammar, redact_sql_for_grammar};
 
 #[derive(Clone, Copy)]
 struct PlanRedaction {
     grammar: &'static GrammarProfile,
     plan: &'static PlanProfile,
-    redact_database_qualifiers: bool,
     preserve_subplan_references: bool,
     redact_parameter_type_schema: bool,
     ident_keep_parts: usize,
@@ -29,7 +28,6 @@ impl PlanRedaction {
         Self {
             grammar: policy.grammar(),
             plan: policy.plan_profile(),
-            redact_database_qualifiers: policy.redact_database_qualifiers(),
             preserve_subplan_references: policy.preserve_subplan_references(),
             redact_parameter_type_schema: policy.redact_parameter_type_schema(),
             ident_keep_parts: policy.plan_ident_keep_parts(),
@@ -107,7 +105,7 @@ fn redact_prop_value(key: &str, value: &str, policy: PlanRedaction) -> String {
                 }
             }
             codes::PROP_IDENT => {
-                sanitize_scanner_identifier(value, policy.grammar, 4, policy.redact_database_qualifiers, true)
+                sanitize_scanner_identifier_keep(value, policy.grammar, 4, policy.ident_keep_parts, true)
                     .unwrap_or_else(|| "…".into())
             }
             codes::PROP_TIMESTAMP => {
@@ -194,30 +192,27 @@ fn redact_plan_text(text: &str, policy: PlanRedaction) -> String {
     if text.len() > MAX_PLAN_BYTES {
         return "…".into();
     }
-    let redacted = if policy.preserve_subplan_references {
-        redact_plan_expression(text, policy)
-    } else {
-        redact_sql_for_grammar(text, policy.grammar)
+    let Some(stripped) = strip_expression_db_qualifiers(text, policy.grammar, policy.ident_keep_parts) else {
+        return "…".into();
     };
-    if policy.redact_database_qualifiers { strip_database(&redacted) } else { redacted }
-}
-
-fn sanitize_relation_name(relation: &PlanRelationName, grammar: &GrammarProfile) -> Option<PlanRelationName> {
-    if !is_scanner_identifier(relation.relation.as_str(), grammar, 1, true) {
-        return None;
+    if policy.preserve_subplan_references {
+        redact_plan_expression(&stripped, policy)
+    } else {
+        redact_expression_for_grammar(&stripped, policy.grammar)
     }
-    let schema = relation.schema.as_ref().filter(|s| is_scanner_identifier(s.as_str(), grammar, 1, false)).cloned();
-    Some(PlanRelationName { catalog: None, schema, relation: relation.relation.clone() })
 }
 
 fn sanitize_index_columns(list: &[PlanIndexColumns], grammar: &GrammarProfile) -> Vec<PlanIndexColumns> {
     list.iter()
         .filter_map(|entry| {
-            let name = sanitize_scanner_identifier(&entry.name, grammar, 2, false, false)?;
-            let columns =
-                entry.columns.iter().filter_map(|c| sanitize_scanner_identifier(c, grammar, 1, false, false)).collect();
+            let name = sanitize_scanner_identifier_keep(&entry.name, grammar, 2, 2, false)?;
+            let columns = entry
+                .columns
+                .iter()
+                .filter_map(|c| sanitize_scanner_identifier_keep(c, grammar, 1, 1, false))
+                .collect();
             let hash_columns = entry.hash_columns.as_ref().map(|cols| {
-                cols.iter().filter_map(|c| sanitize_scanner_identifier(c, grammar, 1, false, false)).collect()
+                cols.iter().filter_map(|c| sanitize_scanner_identifier_keep(c, grammar, 1, 1, false)).collect()
             });
             Some(PlanIndexColumns { name, columns, hash_columns })
         })
@@ -257,14 +252,15 @@ fn redact_plan_for(plan: &Plan, policy: PlanRedaction) -> Plan {
                 .as_deref()
                 .and_then(|v| match_fact_enum(policy.plan, "join_buffer_join_type", v));
             f.table_alias =
-                f.table_alias.as_deref().and_then(|v| sanitize_scanner_identifier(v, policy.grammar, 1, false, false));
+                f.table_alias.as_deref().and_then(|v| sanitize_scanner_identifier_keep(v, policy.grammar, 1, 1, false));
             f.subplan_name =
                 f.subplan_name.as_deref().filter(|v| is_valid_subplan_name(v, policy.grammar)).map(str::to_owned);
             f.aggregate_strategy =
                 f.aggregate_strategy.as_deref().and_then(|v| match_fact_enum(policy.plan, "aggregate_strategy", v));
-            f.table_missing = f.table_missing.as_deref().and_then(|v| {
-                sanitize_scanner_identifier(v, policy.grammar, 4, policy.redact_database_qualifiers, true)
-            });
+            f.table_missing = f
+                .table_missing
+                .as_deref()
+                .and_then(|v| sanitize_scanner_identifier_keep(v, policy.grammar, 4, policy.ident_keep_parts, true));
             f.conditions = f.conditions.iter().map(|v| redact_plan_text(v, policy)).collect();
             f.columns_without_statistics =
                 f.columns_without_statistics.iter().map(|v| redact_plan_text(v, policy)).collect();
@@ -272,23 +268,18 @@ fn redact_plan_for(plan: &Plan, policy: PlanRedaction) -> Plan {
             f.possible_index_names = f
                 .possible_index_names
                 .iter()
-                .filter_map(|v| sanitize_scanner_identifier(v, policy.grammar, 2, false, false))
+                .filter_map(|v| sanitize_scanner_identifier_keep(v, policy.grammar, 2, 2, false))
                 .collect();
             f.possible_index_columns =
                 f.possible_index_columns.as_deref().map(|list| sanitize_index_columns(list, policy.grammar));
             f.table_indexes = f.table_indexes.as_deref().map(|list| sanitize_index_columns(list, policy.grammar));
             f.automatic_index = f.automatic_index.as_ref().and_then(|auto| {
-                let table = sanitize_scanner_identifier(
-                    &auto.table,
-                    policy.grammar,
-                    3,
-                    policy.redact_database_qualifiers,
-                    false,
-                )?;
+                let table =
+                    sanitize_scanner_identifier_keep(&auto.table, policy.grammar, 3, policy.ident_keep_parts, false)?;
                 let columns = auto
                     .columns
                     .iter()
-                    .filter_map(|c| sanitize_scanner_identifier(c, policy.grammar, 1, false, false))
+                    .filter_map(|c| sanitize_scanner_identifier_keep(c, policy.grammar, 1, 1, false))
                     .collect();
                 Some(PlanAutomaticIndex { table, columns })
             });
@@ -320,20 +311,18 @@ fn redact_plan_for(plan: &Plan, policy: PlanRedaction) -> Plan {
             f
         };
         let mut names = n.names.clone();
-        names.relation = names.relation.as_ref().and_then(|r| sanitize_relation_name(r, policy.grammar));
+        names.relation = names.relation.as_ref().and_then(|r| sanitize_plan_relation_name(r, policy.plan));
         names.partition_parent =
-            names.partition_parent.as_ref().and_then(|r| sanitize_relation_name(r, policy.grammar));
-        names.index =
-            names.index.as_ref().filter(|i| is_scanner_identifier(i.as_str(), policy.grammar, 1, false)).cloned();
-        names.alias =
-            names.alias.as_ref().filter(|a| is_scanner_identifier(a.as_str(), policy.grammar, 1, false)).cloned();
+            names.partition_parent.as_ref().and_then(|r| sanitize_plan_relation_name(r, policy.plan));
+        names.index = names.index.as_ref().filter(|i| is_valid_decoded_plan_ident(i.as_str())).cloned();
+        names.alias = names.alias.as_ref().filter(|a| is_valid_decoded_plan_ident(a.as_str())).cloned();
         let op = if is_known_operator(&n.op, policy.plan.plan_operators) { n.op.clone() } else { "…".into() };
         let object = n
             .object
             .as_deref()
-            .and_then(|v| sanitize_scanner_identifier(v, policy.grammar, 4, policy.redact_database_qualifiers, true));
+            .and_then(|v| sanitize_scanner_identifier_keep(v, policy.grammar, 4, policy.ident_keep_parts, true));
         let index = n.index.as_deref().and_then(|v| {
-            sanitize_scanner_identifier(v, policy.grammar, 2, false, false)
+            sanitize_scanner_identifier_keep(v, policy.grammar, 2, 2, false)
                 .or_else(|| match_fact_enum(policy.plan, "synthetic_index", v))
         });
         PlanNode {
@@ -383,13 +372,14 @@ fn redact_plan_for(plan: &Plan, policy: PlanRedaction) -> Plan {
             }
         }
         f.changed_columns.retain_mut(|col| {
-            if !is_scanner_identifier(col.table.as_str(), policy.grammar, 1, false)
-                || !is_scanner_identifier(col.column.as_str(), policy.grammar, 1, false)
-            {
+            if !is_valid_decoded_plan_ident(col.table.as_str()) || !is_valid_decoded_plan_ident(col.column.as_str()) {
                 return false;
             }
-            col.schema =
-                col.schema.as_ref().filter(|s| is_scanner_identifier(s.as_str(), policy.grammar, 1, false)).cloned();
+            col.schema = if policy.plan.plan_ident_keep_parts >= 2 {
+                col.schema.as_ref().filter(|s| is_valid_decoded_plan_ident(s.as_str())).cloned()
+            } else {
+                None
+            };
             col.data_type = sanitize_sql_type_name(&col.data_type, policy.grammar, policy.redact_parameter_type_schema)
                 .unwrap_or_else(|| "…".into());
             true
@@ -414,21 +404,19 @@ fn redact_plan_for(plan: &Plan, policy: PlanRedaction) -> Plan {
         f.virtual_indexes = f
             .virtual_indexes
             .iter()
-            .filter_map(|v| sanitize_scanner_identifier(v, policy.grammar, 2, false, false))
+            .filter_map(|v| sanitize_scanner_identifier_keep(v, policy.grammar, 2, 2, false))
             .collect();
         for trigger in &mut f.trigger_timings {
-            trigger.name = sanitize_scanner_identifier(&trigger.name, policy.grammar, 2, false, false)
+            trigger.name = sanitize_scanner_identifier_keep(&trigger.name, policy.grammar, 2, 2, false)
                 .unwrap_or_else(|| "…".into());
-            trigger.relation = trigger.relation.as_deref().and_then(|r| {
-                sanitize_scanner_identifier(r, policy.grammar, 3, policy.redact_database_qualifiers, false)
-            });
+            trigger.relation = trigger
+                .relation
+                .as_deref()
+                .and_then(|r| sanitize_scanner_identifier_keep(r, policy.grammar, 3, policy.ident_keep_parts, false));
         }
     }
     for hint in &mut portable.index_hints {
-        hint.target = hint.target.as_ref().and_then(|target| sanitize_relation_name(target, policy.grammar));
-        hint.equality.retain(|c| is_scanner_identifier(c.as_str(), policy.grammar, 1, false));
-        hint.inequality.retain(|c| is_scanner_identifier(c.as_str(), policy.grammar, 1, false));
-        hint.include.retain(|c| is_scanner_identifier(c.as_str(), policy.grammar, 1, false));
+        sanitize_plan_index_hint(hint, policy.plan);
     }
     portable.render_recorded_messages();
     portable
@@ -451,7 +439,7 @@ fn redact_parameter_context_for(context: &mut culprit_model::plan_facts::PlanPar
                 if let Some(redact_type) = policy.redact_parameter_type {
                     redact_type(data_type)
                 } else {
-                    Some(strip_parts(&redact_plan_text(data_type, policy), 1))
+                    Some(sanitize_sql_type_name(data_type, policy.grammar, true).unwrap_or_else(|| "…".into()))
                 }
             } else {
                 Some(redact_plan_text(data_type, policy))
@@ -469,7 +457,14 @@ pub fn redact_native_for_profile(
     redact_xml: impl FnOnce(&str, &GrammarProfile) -> String,
 ) -> String {
     let trimmed = raw.trim_start_matches('\u{feff}').trim_start();
-    if trimmed.starts_with('<') {
+    if trimmed.starts_with('<')
+        || (plan.redact_xml_plan
+            && (raw.contains("/>")
+                || raw.contains("</")
+                || raw.contains("<!--")
+                || raw.contains("<![CDATA[")
+                || raw.contains("<?xml")))
+    {
         return redact_xml(raw, grammar);
     }
     culprit_model::plan::redact_json_plan_for_profile(raw, plan, grammar)
@@ -489,6 +484,16 @@ pub fn redact_native(
     }
     culprit_model::plan::redact_json_plan(raw, grammar)
         .unwrap_or_else(|| culprit_model::plan::redact_text_plan(raw, grammar))
+}
+
+#[cfg(test)]
+pub(crate) fn test_double_quote_grammar() -> &'static culprit_model::GrammarProfile {
+    &tests::TEST_GRAMMAR
+}
+
+#[cfg(test)]
+pub(crate) fn test_plan_policy() -> PlanPolicy {
+    tests::test_policy()
 }
 
 #[cfg(test)]
@@ -512,7 +517,7 @@ mod tests {
     struct TestDialect;
 
     impl Dialect for TestDialect {
-        fn quote(&self, ident: &str) -> String {
+        fn quote(&self, ident: &str) -> Result<String, culprit_model::dialect::EmptyIdentifier> {
             TEST_GRAMMAR.quote_strict(ident)
         }
         fn drop_index(&self, _: &str, _: &str, _: &str) -> String {
@@ -526,7 +531,7 @@ mod tests {
         }
     }
 
-    static TEST_GRAMMAR: GrammarProfile = GrammarProfile {
+    pub(super) static TEST_GRAMMAR: GrammarProfile = GrammarProfile {
         editor_batch_word: None,
         editor_configuration_section: None,
         strict_identifier_quote: IdentifierQuote::DoubleQuoteDoubling,
@@ -549,6 +554,7 @@ mod tests {
         predicate_case: PredicateCase::FoldAll,
         bare_predicate_keywords: &[],
         reserved_identifiers: &[],
+        regular_identifier: culprit_model::dialect::RegularIdentifier::ASCII_WORD,
         dollar_quote: DollarQuote::Disabled,
         as_dollar_routine_bodies: false,
         unicode_quotes: None,
@@ -574,20 +580,22 @@ mod tests {
         counter_update_last_insert_id: false,
         implicit_statement_boundary: None,
         maintenance: None,
-        redact_template_leads: &[],
-        redact_ddl_modifiers: &[],
+        redact_template_leads: &["SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "MERGE", "REPLACE", "VALUES", "TABLE"],
+        redact_ddl_modifiers: &["UNIQUE"],
         redact_parameter_header: false,
-        redact_explain_forms: &[],
+        redact_explain_forms: &[&[]],
         redact_explain_paren_options: &[],
-        redact_known_non_template_leads: &[],
+        redact_known_non_template_leads: &[&["EXPLAIN"], &["SET"]],
         redact_batch_terminator: None,
         redact_implicit_boundary_words: &[],
         redact_implicit_boundary_exceptions: &[],
         redact_cut_clauses: &[],
         redact_external_relation_functions: &[],
-        redact_parameter_markers: &[],
+        redact_parameter_markers: &["?", "$N", "@name"],
+        redact_pattern_operators: &["LIKE", "ILIKE"],
         two_part_relation_leads_with_database: false,
         redact_two_part_builtin_qualifiers: &[],
+        compilation_recheck_directive: None,
     };
 
     static TEST_PLAN_PROFILE: PlanProfile = PlanProfile {
@@ -607,6 +615,7 @@ mod tests {
         unsupported_format: None,
         deadlock_retry_detail: None,
         deadlock_limitation: None,
+        keeps_deadlock_collection_sentence: |_| false,
         dialect: &TestDialect,
         parent_advice_kinds: &[],
         table_dialects: &[],
@@ -645,9 +654,13 @@ mod tests {
         plan_ident_keep_parts: 2,
         plan_text_syntax: culprit_model::plan::plan_redaction_codes::TEXT_SYNTAX_COSTED_TREE,
         plan_sensitive_operators: &[],
+        plan_synthetic_targets: &[],
+        plan_table_operators: &[],
+        plan_safe_descriptions: &[],
+        plan_object_labels: &[],
     };
 
-    fn test_policy() -> PlanPolicy {
+    pub(super) fn test_policy() -> PlanPolicy {
         PlanPolicy {
             id: &TEST_ENGINE,
             grammar: &TEST_GRAMMAR,
@@ -857,15 +870,15 @@ mod tests {
             names: PlanNodeNames {
                 relation: Some(PlanRelationName {
                     catalog: Some(SqlIdent::new("CANARY_CATALOG").unwrap()),
-                    schema: Some(SqlIdent::new("CANARY_SCHEMA'").unwrap()),
-                    relation: SqlIdent::new("orders WHERE x = 'CANARY_REL'").unwrap(),
+                    schema: Some(SqlIdent::new("CANARY_SCHEMA\u{202E}'").unwrap()),
+                    relation: SqlIdent::new("orders WHERE x = '\u{200B}CANARY_REL'").unwrap(),
                 }),
-                index: Some(SqlIdent::new("ix; CANARY_NAMES_IDX").unwrap()),
-                alias: Some(SqlIdent::new("a; CANARY_NAMES_ALIAS").unwrap()),
+                index: Some(SqlIdent::new("ix; \u{202E}CANARY_NAMES_IDX").unwrap()),
+                alias: Some(SqlIdent::new("a; \u{200B}CANARY_NAMES_ALIAS").unwrap()),
                 partition_parent: Some(PlanRelationName {
                     catalog: Some(SqlIdent::new("CANARY_PARENT_CAT").unwrap()),
                     schema: None,
-                    relation: SqlIdent::new("parent WHERE s = 'CANARY_PARENT'").unwrap(),
+                    relation: SqlIdent::new("parent WHERE s = '\u{202E}CANARY_PARENT'").unwrap(),
                 }),
             },
             op: "Custom CANARY_NODE_OP".into(),
@@ -938,11 +951,14 @@ mod tests {
                 target: Some(PlanRelationName {
                     catalog: Some(SqlIdent::new("CANARY_HINT_CAT").unwrap()),
                     schema: None,
-                    relation: SqlIdent::new("bad; CANARY_HINT_REL").unwrap(),
+                    relation: SqlIdent::new("bad; \u{202E}CANARY_HINT_REL").unwrap(),
                 }),
-                equality: vec![SqlIdent::new("good_eq").unwrap(), SqlIdent::new("bad; CANARY_HINT_EQ").unwrap()],
-                inequality: vec![SqlIdent::new("bad; CANARY_HINT_INEQ").unwrap()],
-                include: vec![SqlIdent::new("bad; CANARY_HINT_INC").unwrap()],
+                equality: vec![
+                    SqlIdent::new("good_eq").unwrap(),
+                    SqlIdent::new("bad; \u{200B}CANARY_HINT_EQ").unwrap(),
+                ],
+                inequality: vec![SqlIdent::new("bad; \u{202E}CANARY_HINT_INEQ").unwrap()],
+                include: vec![SqlIdent::new("bad; \u{200B}CANARY_HINT_INC").unwrap()],
                 impact_pct: 50.0,
             }],
             props: Properties::new(),
@@ -967,7 +983,7 @@ mod tests {
                     expression: "y = 'CANARY_PLAN_CONV_EXPR'".into(),
                 }],
                 changed_columns: vec![PlanChangedColumn {
-                    schema: Some(SqlIdent::new("bad; CANARY_CHG_SCH").unwrap()),
+                    schema: Some(SqlIdent::new("bad; \u{202E}CANARY_CHG_SCH").unwrap()),
                     table: SqlIdent::new("orders").unwrap(),
                     column: SqlIdent::new("email").unwrap(),
                     data_type: "varchar(200) /* CANARY_CHG_TYPE */".into(),
@@ -993,5 +1009,642 @@ mod tests {
         assert_eq!(redacted.index_hints[0].equality, vec![SqlIdent::new("good_eq").unwrap()]);
         let again = redact_portable_plan(&redacted, test_policy(), None);
         assert_eq!(serde_json::to_string(&again).unwrap(), wire);
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum RenderFormat {
+        Plain,
+        Markdown,
+        Html,
+    }
+
+    /// One helper for every text rendering of a plan:
+    /// 1. Positively assert every name in `required_present` appears in its strictly quoted and
+    ///    format-escaped form (so a rendering that drops a name cannot pass vacuously).
+    /// 2. Strip every valid quoted (and format-escaped) form of `hostile_names`, then assert no
+    ///    raw (or unquoted format-escaped) hostile name remains.
+    fn assert_never_unquoted(
+        rendered: &str,
+        grammar: &culprit_model::GrammarProfile,
+        hostile_names: &[&str],
+        required_present: &[&str],
+        format: RenderFormat,
+        context: &str,
+    ) {
+        for &req in required_present {
+            let q = grammar.quote_strict(req).unwrap();
+            let present = match format {
+                RenderFormat::Plain => rendered.contains(&q),
+                RenderFormat::Markdown => {
+                    rendered.contains(&crate::export::markdown::text(&q))
+                        || rendered.contains(&crate::export::markdown::code(&q))
+                        || hostile_names.iter().any(|&other| {
+                            let qo = grammar.quote_strict(other).unwrap();
+                            rendered.contains(&crate::export::markdown::code(&format!("{q}.{qo}")))
+                                || rendered.contains(&crate::export::markdown::code(&format!("{qo}.{q}")))
+                        })
+                }
+                RenderFormat::Html => rendered.contains(&crate::export::svg::escape(&q)),
+            };
+            assert!(
+                present,
+                "{context}: required hostile name {req:?} missing in quoted+escaped form ({q:?}):\n{rendered}"
+            );
+        }
+
+        let mut quoted_forms: Vec<String> = Vec::new();
+        for &name in hostile_names {
+            let q = grammar.quote_strict(name).unwrap();
+            match format {
+                RenderFormat::Plain => quoted_forms.push(q),
+                RenderFormat::Markdown => {
+                    quoted_forms.push(crate::export::markdown::text(&q));
+                    quoted_forms.push(crate::export::markdown::code(&q));
+                }
+                RenderFormat::Html => quoted_forms.push(crate::export::svg::escape(&q)),
+            }
+        }
+        if matches!(format, RenderFormat::Markdown) {
+            for &a in hostile_names {
+                let qa = grammar.quote_strict(a).unwrap();
+                for &b in hostile_names {
+                    let qb = grammar.quote_strict(b).unwrap();
+                    quoted_forms.push(crate::export::markdown::code(&format!("{qa}.{qb}")));
+                }
+            }
+        }
+        quoted_forms.sort_by_key(|s| std::cmp::Reverse(s.len()));
+        quoted_forms.dedup();
+
+        let mut stripped = rendered.to_owned();
+        for form in &quoted_forms {
+            stripped = stripped.replace(form, "");
+        }
+        for &name in hostile_names {
+            assert!(
+                !stripped.contains(name),
+                "{context}: raw hostile name {name:?} appeared unquoted or unescaped in:\n{rendered}"
+            );
+            match format {
+                RenderFormat::Markdown => {
+                    let esc = crate::export::markdown::text(name);
+                    assert!(
+                        !stripped.contains(&esc),
+                        "{context}: Markdown-escaped hostile name {name:?} appeared unquoted in:\n{rendered}"
+                    );
+                }
+                RenderFormat::Html => {
+                    let esc = crate::export::svg::escape(name);
+                    assert!(
+                        !stripped.contains(&esc),
+                        "{context}: HTML-escaped hostile name {name:?} appeared unquoted in:\n{rendered}"
+                    );
+                }
+                RenderFormat::Plain => {}
+            }
+        }
+    }
+
+    fn strip_balanced_markdown_code_spans(md: &str) -> std::result::Result<String, String> {
+        let bytes = md.as_bytes();
+        let mut out = String::with_capacity(md.len());
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'\\' && bytes.get(i + 1) == Some(&b'`') {
+                out.push_str("\\`");
+                i += 2;
+                continue;
+            }
+            if bytes[i] == b'`' {
+                let mut ticks = 0;
+                while bytes.get(i + ticks) == Some(&b'`') {
+                    ticks += 1;
+                }
+                let mut j = i + ticks;
+                let mut closed = None;
+                while j < bytes.len() {
+                    if bytes[j] == b'\n' && bytes.get(j + 1) == Some(&b'\n') {
+                        break;
+                    }
+                    if bytes[j] == b'`' {
+                        let mut run = 0;
+                        while bytes.get(j + run) == Some(&b'`') {
+                            run += 1;
+                        }
+                        if run == ticks {
+                            closed = Some(j + run);
+                            break;
+                        }
+                        j += run;
+                        continue;
+                    }
+                    j += 1;
+                }
+                let Some(end) = closed else {
+                    return Err(format!("unclosed {ticks}-backtick code span at byte {i} in:\n{md}"));
+                };
+                i = end;
+                continue;
+            }
+            let ch = md[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+        Ok(out)
+    }
+
+    fn count_unescaped_pipes(line: &str) -> usize {
+        let bytes = line.as_bytes();
+        let mut count = 0;
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                i += 2;
+                continue;
+            }
+            if bytes[i] == b'|' {
+                count += 1;
+            }
+            i += 1;
+        }
+        count
+    }
+
+    fn assert_markdown_escaping_intact(md: &str, context: &str) {
+        let outside = strip_balanced_markdown_code_spans(md)
+            .unwrap_or_else(|err| panic!("{context}: broken Markdown code span: {err}"));
+        assert!(!outside.contains("<img"), "{context}: unescaped HTML tag leaked in Markdown:\n{md}");
+        assert!(
+            !outside.replace("\\](", "").contains("]("),
+            "{context}: unescaped Markdown link syntax `](` leaked:\n{md}"
+        );
+        assert!(
+            !outside.replace("\\`", "").contains('`'),
+            "{context}: unescaped backtick leaked outside code span:\n{md}"
+        );
+        for (idx, _) in outside.match_indices('&') {
+            let tail = &outside[idx..];
+            assert!(
+                tail.starts_with("&lt;")
+                    || tail.starts_with("&gt;")
+                    || tail.starts_with("&amp;")
+                    || tail.starts_with("&quot;")
+                    || tail.starts_with("&#"),
+                "{context}: unescaped `&` leaked in Markdown at {tail:?}:\n{md}"
+            );
+        }
+        let mut expected_pipes: Option<usize> = None;
+        for line in md.lines() {
+            if line.starts_with('|') && line.ends_with('|') {
+                let pipes = count_unescaped_pipes(line);
+                match expected_pipes {
+                    None => expected_pipes = Some(pipes),
+                    Some(exp) => assert_eq!(
+                        pipes, exp,
+                        "{context}: unescaped pipe broke Markdown table row ({pipes} vs {exp}): {line}\n{md}"
+                    ),
+                }
+            } else {
+                expected_pipes = None;
+            }
+        }
+    }
+
+    fn assert_html_and_svg_escaping_intact(html: &str, context: &str) {
+        assert!(!html.contains("<img"), "{context}: raw `<img` tag leaked in HTML/SVG:\n{html}");
+        assert!(!html.contains("&`"), "{context}: raw unescaped `&` leaked in HTML/SVG:\n{html}");
+        // Verify SVG `<text class="obj">...</text>` never slices a quoted label mid-quote (R47a-L1).
+        let mut cursor = html;
+        while let Some(at) = cursor.find(r#"<text class="obj""#) {
+            let rest = &cursor[at..];
+            let Some(gt) = rest.find('>') else { break };
+            let after_gt = &rest[gt + 1..];
+            let Some(end) = after_gt.find("</text>") else { break };
+            let content = &after_gt[..end];
+            if content.starts_with("&quot;") || content.starts_with('`') || content.starts_with('[') {
+                assert!(
+                    !content.ends_with('…'),
+                    "{context}: SVG truncated a quoted Class-1 label inside its quotes: {content:?}"
+                );
+            }
+            cursor = &after_gt[end + "</text>".len()..];
+        }
+    }
+
+    #[test]
+    fn class1_typed_hostile_names_survive_single_component_and_render_strictly_quoted() {
+        use culprit_model::plan::{ExportNote, ExportOptions, PlanChangedColumn, PlanIndexHint, PlanWarning};
+
+        let schema_raw = "CANARY_SCHEMA'";
+        let rel_raw = "orders WHERE x = 'CANARY_REL'";
+        let idx_raw = "ix; CANARY_NAMES_IDX";
+        let alias_raw = "a; CANARY_NAMES_ALIAS";
+        let parent_raw = "parent WHERE s = 'CANARY_PARENT'";
+        let hint_rel_raw = "bad; CANARY_HINT_REL";
+        let hint_eq_raw = "bad; CANARY_HINT_EQ";
+        let hint_ineq_raw = "bad; CANARY_HINT_INEQ";
+        let hint_inc_raw = "bad; CANARY_HINT_INC";
+        let chg_sch_raw = "bad; CANARY_CHG_SCH";
+        let fmt_hostile = r#"bad|<img&`x](y"#;
+
+        let make_scan_node = |id: u32,
+                              kind: NodeKind,
+                              op: &str,
+                              schema: &str,
+                              rel: &str,
+                              idx: &str,
+                              predicate: Option<&str>,
+                              est_rows: f64,
+                              act_rows: Option<f64>,
+                              rows_read: Option<f64>| PlanNode {
+            id,
+            names: PlanNodeNames {
+                relation: Some(PlanRelationName {
+                    catalog: Some(SqlIdent::new("CANARY_CATALOG").unwrap()),
+                    schema: Some(SqlIdent::new(schema).unwrap()),
+                    relation: SqlIdent::new(rel).unwrap(),
+                }),
+                index: Some(SqlIdent::new(idx).unwrap()),
+                alias: Some(SqlIdent::new(alias_raw).unwrap()),
+                partition_parent: Some(PlanRelationName {
+                    catalog: Some(SqlIdent::new("CANARY_PARENT_CAT").unwrap()),
+                    schema: None,
+                    relation: SqlIdent::new(parent_raw).unwrap(),
+                }),
+            },
+            op: op.into(),
+            kind,
+            detail: None,
+            object: Some(rel.into()),
+            index: Some(idx.into()),
+            seek_predicate: (kind == NodeKind::Seek).then(|| "status = '?'".into()),
+            predicate: predicate.map(str::to_owned),
+            est_rows,
+            est_executions: 1.0,
+            act_rows,
+            act_executions: Some(1.0),
+            rows_read,
+            table_rows: Some(50_000.0),
+            subtree_cost: 50.0,
+            self_cost: 50.0,
+            act_time_ms: Some(200.0),
+            runtime: None,
+            warnings: vec![PlanWarning::MissingStatistics],
+            props: Properties::new(),
+            facts: PlanNodeFacts { columns_without_statistics: vec!["status".into()], ..Default::default() },
+            children: vec![],
+        };
+
+        let build_plan = |rel: &str, idx: &str, schema: &str| {
+            let child_scan = make_scan_node(
+                1,
+                NodeKind::Scan,
+                "Seq Scan",
+                schema,
+                rel,
+                idx,
+                Some("status = '?'"),
+                10.0,
+                Some(500.0),
+                Some(50_000.0),
+            );
+            let child_func = make_scan_node(
+                2,
+                NodeKind::Scan,
+                "Seq Scan",
+                schema,
+                rel,
+                idx,
+                Some("lower(status) = '?'"),
+                10.0,
+                Some(500.0),
+                Some(50_000.0),
+            );
+            let mut root = make_scan_node(
+                0,
+                NodeKind::Seek,
+                "Index Scan",
+                schema,
+                rel,
+                idx,
+                None,
+                10.0,
+                Some(500.0),
+                Some(50_000.0),
+            );
+            root.children = vec![child_scan, child_func];
+            PortablePlan {
+                engine: TEST_ENGINE.clone(),
+                kind: PlanKind::Actual,
+                statement: None,
+                total_cost: 200.0,
+                root,
+                warnings: vec![],
+                index_hints: vec![PlanIndexHint {
+                    target: Some(PlanRelationName {
+                        catalog: Some(SqlIdent::new("CANARY_HINT_CAT").unwrap()),
+                        schema: Some(SqlIdent::new(schema).unwrap()),
+                        relation: SqlIdent::new(hint_rel_raw).unwrap(),
+                    }),
+                    equality: vec![SqlIdent::new("good_eq").unwrap(), SqlIdent::new(hint_eq_raw).unwrap()],
+                    inequality: vec![SqlIdent::new(hint_ineq_raw).unwrap()],
+                    include: vec![SqlIdent::new(hint_inc_raw).unwrap()],
+                    impact_pct: 50.0,
+                }],
+                props: Properties::new(),
+                facts: PlanFacts {
+                    changed_columns: vec![PlanChangedColumn {
+                        schema: Some(SqlIdent::new(chg_sch_raw).unwrap()),
+                        table: SqlIdent::new("orders").unwrap(),
+                        column: SqlIdent::new("email").unwrap(),
+                        data_type: "varchar(200)".into(),
+                    }],
+                    ..Default::default()
+                },
+                raw: None,
+                insights: None,
+                view: None,
+            }
+        };
+
+        let policy = test_policy();
+        let grammar = policy.grammar();
+        let all_ten: &[&str] = &[
+            schema_raw,
+            rel_raw,
+            idx_raw,
+            alias_raw,
+            parent_raw,
+            hint_rel_raw,
+            hint_eq_raw,
+            hint_ineq_raw,
+            hint_inc_raw,
+            chg_sch_raw,
+            fmt_hostile,
+        ];
+
+        for (case_label, rel, idx, schema) in
+            [("original-10", rel_raw, idx_raw, schema_raw), ("format-breaking", fmt_hostile, fmt_hostile, fmt_hostile)]
+        {
+            let plan = build_plan(rel, idx, schema);
+            let redacted = redact_portable_plan(&plan, policy, None);
+            assert_eq!(redacted.root.object, None);
+            assert_eq!(redacted.root.index, None);
+            let r_rel = redacted.root.names.relation.as_ref().unwrap();
+            assert_eq!(r_rel.catalog, None);
+            assert_eq!(r_rel.schema.as_ref().map(SqlIdent::as_str), Some(schema));
+            assert_eq!(r_rel.relation.as_str(), rel);
+            assert_eq!(redacted.root.names.index.as_ref().map(SqlIdent::as_str), Some(idx));
+            assert_eq!(redacted.root.names.alias.as_ref().map(SqlIdent::as_str), Some(alias_raw));
+            assert_eq!(redacted.root.names.partition_parent.as_ref().unwrap().catalog, None);
+            assert_eq!(redacted.root.names.partition_parent.as_ref().unwrap().relation.as_str(), parent_raw);
+            assert_eq!(redacted.index_hints[0].target.as_ref().unwrap().catalog, None);
+            assert_eq!(redacted.index_hints[0].target.as_ref().unwrap().relation.as_str(), hint_rel_raw);
+            assert_eq!(redacted.index_hints[0].equality.len(), 2);
+            assert_eq!(redacted.index_hints[0].inequality[0].as_str(), hint_ineq_raw);
+            assert_eq!(redacted.index_hints[0].include[0].as_str(), hint_inc_raw);
+            assert_eq!(redacted.facts.changed_columns[0].schema.as_ref().map(SqlIdent::as_str), Some(chg_sch_raw));
+
+            let input = crate::insights::PlanInput::for_policy(&redacted, policy);
+            let notes = vec![ExportNote {
+                title: "Step note".into(),
+                detail: Some("Step detail".into()),
+                fix: Some("Step fix".into()),
+                node: Some(0),
+            }];
+            let opts = ExportOptions { redact: true, notes };
+
+            let q_rel = grammar.quote_strict(rel).unwrap();
+            let q_idx = grammar.quote_strict(idx).unwrap();
+            let q_schema = grammar.quote_strict(schema).unwrap();
+            let q_rel_full = format!("{q_schema}.{q_rel}");
+            let q_hint_rel_full = format!("{q_schema}.{}", grammar.quote_strict(hint_rel_raw).unwrap());
+
+            // 1. Tree (surfaces schema, relation, index; not alias, partition_parent, hints, or changed_columns).
+            let tree = crate::export::format_plan_tree_in(input);
+            assert!(tree.contains(&q_rel_full), "{case_label} tree: {tree}");
+            assert!(tree.contains(&q_idx), "{case_label} tree: {tree}");
+            assert_never_unquoted(
+                &tree,
+                grammar,
+                all_ten,
+                &[schema, rel, idx],
+                RenderFormat::Plain,
+                &format!("{case_label} tree"),
+            );
+
+            // 2. where_for_grammar (leaf relation + index) & node_label_for_grammar (leaf relation only).
+            let where_text = crate::export::where_for_grammar(&redacted.root, grammar);
+            assert_never_unquoted(
+                &where_text,
+                grammar,
+                all_ten,
+                &[rel, idx],
+                RenderFormat::Plain,
+                &format!("{case_label} where"),
+            );
+            let node_lbl = crate::export::node_label_for_grammar(&redacted.root, grammar);
+            assert_never_unquoted(
+                &node_lbl,
+                grammar,
+                all_ten,
+                &[rel],
+                RenderFormat::Plain,
+                &format!("{case_label} node_label"),
+            );
+
+            // 3. Markdown (with notes): surfaces schema, relation, index, and all 4 index_hint names.
+            //    Lookup-only fields (`alias`, `changed_columns`) and `partition_parent` (insights-only) are not rendered here.
+            let md = crate::export::plan_markdown_in(
+                crate::insights::PlanInput::for_policy(&plan, policy),
+                "Plan",
+                &opts,
+                "2026-12-07T00:00:00Z",
+            );
+            assert!(md.contains(&crate::export::markdown::text(&q_rel)), "{case_label} md cell rel: {md}");
+            assert!(md.contains(&crate::export::markdown::text(&q_idx)), "{case_label} md cell idx: {md}");
+            assert!(md.contains(&crate::export::markdown::code(&q_hint_rel_full)), "{case_label} md hint target: {md}");
+            assert_never_unquoted(
+                &md,
+                grammar,
+                all_ten,
+                &[schema, rel, idx, hint_rel_raw, hint_eq_raw, hint_ineq_raw, hint_inc_raw],
+                RenderFormat::Markdown,
+                &format!("{case_label} markdown"),
+            );
+            assert_markdown_escaping_intact(&md, &format!("{case_label} markdown"));
+
+            // 4. HTML (with notes): surfaces leaf relation and index (HTML plan export does not render schema,
+            //    alias, partition_parent, index_hints, or changed_columns).
+            let html = crate::export::plan_html_in(
+                crate::insights::PlanInput::for_policy(&plan, policy),
+                "Plan",
+                &opts,
+                "2026-12-07T00:00:00Z",
+            );
+            assert!(html.contains(&crate::export::svg::escape(&q_rel)), "{case_label} html rel: {html}");
+            assert!(html.contains(&crate::export::svg::escape(&q_idx)), "{case_label} html idx: {html}");
+            assert_never_unquoted(
+                &html,
+                grammar,
+                all_ten,
+                &[rel, idx],
+                RenderFormat::Html,
+                &format!("{case_label} html"),
+            );
+            assert_html_and_svg_escaping_intact(&html, &format!("{case_label} html"));
+
+            // 5. Standalone SVG: `fit_where_for_grammar` renders full `rel · idx` if <= 27 chars,
+            //    falls back to `rel` alone if <= 27 chars, or omits the overflowing quoted label cleanly (R47a-L1).
+            let svg = crate::export::svg::diagram_in(input, &std::collections::HashMap::new(), None, "Plan", "p");
+            let full_where = format!("{q_rel} · {q_idx}");
+            let svg_req: Vec<&str> = if full_where.chars().count() <= 27 {
+                vec![rel, idx]
+            } else if q_rel.chars().count() <= 27 {
+                vec![rel]
+            } else {
+                assert!(svg.contains("></text>"), "{case_label} long quoted SVG label must be omitted, not cut: {svg}");
+                vec![]
+            };
+            assert_never_unquoted(&svg, grammar, all_ten, &svg_req, RenderFormat::Html, &format!("{case_label} svg"));
+            assert_html_and_svg_escaping_intact(&svg, &format!("{case_label} svg"));
+
+            // 6. Plan diff & plan compare text + diff markdown & diff HTML (surface leaf relation and index).
+            let mut plan_b = redacted.clone();
+            plan_b.root.kind = NodeKind::Scan;
+            plan_b.root.names.index = None;
+            plan_b.root.index = None;
+            plan_b.total_cost = 2_000.0;
+            plan_b.root.subtree_cost = 2_000.0;
+            plan_b.root.self_cost = 2_000.0;
+            let diff = crate::plan_diff::diff_for_admitted_pair(
+                crate::insights::PlanInput::for_policy(&redacted, policy),
+                "Before",
+                crate::insights::PlanInput::for_policy(&plan_b, policy),
+                "After",
+                Default::default(),
+            );
+            let mut diff_text = diff.headlines.join("\n");
+            for c in &diff.changes {
+                diff_text.push('\n');
+                diff_text.push_str(&c.title);
+                if let Some(d) = &c.detail {
+                    diff_text.push('\n');
+                    diff_text.push_str(d);
+                }
+            }
+            for s in &diff.scenarios {
+                diff_text.push('\n');
+                diff_text.push_str(&s.title);
+                if let Some(d) = &s.detail {
+                    diff_text.push('\n');
+                    diff_text.push_str(d);
+                }
+            }
+            assert!(!diff.headlines.is_empty(), "{case_label} expected diff headlines");
+            assert_never_unquoted(
+                &diff_text,
+                grammar,
+                all_ten,
+                &[rel, idx],
+                RenderFormat::Plain,
+                &format!("{case_label} diff"),
+            );
+
+            let comparison = crate::export::DiffExport {
+                before: &plan,
+                after: &plan_b,
+                difference: &diff,
+                before_name: "Before",
+                after_name: "After",
+            };
+            let diff_md = crate::export::markdown::diff_markdown_for(
+                &comparison,
+                &opts,
+                "2026-12-07T00:00:00Z",
+                [policy, policy],
+            );
+            assert_never_unquoted(
+                &diff_md,
+                grammar,
+                all_ten,
+                &[rel, idx],
+                RenderFormat::Markdown,
+                &format!("{case_label} diff md"),
+            );
+            assert_markdown_escaping_intact(&diff_md, &format!("{case_label} diff md"));
+            let diff_html =
+                crate::export::html::diff_html_for(&comparison, &opts, "2026-12-07T00:00:00Z", [policy, policy]);
+            assert_never_unquoted(
+                &diff_html,
+                grammar,
+                all_ten,
+                &[rel, idx],
+                RenderFormat::Html,
+                &format!("{case_label} diff html"),
+            );
+            assert_html_and_svg_escaping_intact(&diff_html, &format!("{case_label} diff html"));
+
+            // 7. Insights text (portable insights on the redacted plan, plus `scan_filter` `has_index`
+            //    with catalog-attached `table_indexes` so index names are also surfaced on portable-test;
+            //    `stale_index_statistics_in` requires MSSQL-owned `columns_without_statistics` and is
+            //    tested end-to-end on the MSSQL owner in `adversarial.rs`).
+            let insights = crate::insights::insights_in(input);
+            assert!(!insights.is_empty(), "{case_label} expected insights to fire on hostile plan");
+            let mut insights_text = String::new();
+            for item in &insights {
+                insights_text.push_str(&item.title);
+                insights_text.push('\n');
+                insights_text.push_str(&item.detail);
+                insights_text.push('\n');
+                insights_text.push_str(&item.fix);
+                insights_text.push('\n');
+                insights_text.push_str(&item.verify);
+                insights_text.push('\n');
+            }
+            let mut with_catalog_idx = redacted.clone();
+            with_catalog_idx.root.children[0].facts.table_indexes = Some(vec![culprit_model::plan::PlanIndexColumns {
+                name: idx.into(),
+                columns: vec!["status".into()],
+                hash_columns: None,
+            }]);
+            for item in crate::insights::insights_in(crate::insights::PlanInput::for_policy(&with_catalog_idx, policy))
+            {
+                insights_text.push_str(&item.fix);
+                insights_text.push('\n');
+            }
+            assert_never_unquoted(
+                &insights_text,
+                grammar,
+                all_ten,
+                &[schema, rel, idx],
+                RenderFormat::Plain,
+                &format!("{case_label} insights"),
+            );
+        }
+
+        // R49a-L1: non-plain column names in `scan_filter` `has_index` (`keys[0]`) render strictly
+        // quoted via `format_plan_ident_for_grammar` (end-to-end MSSQL `stale_index_statistics_in`
+        // coverage runs in `culprit-core`'s all-engines adversarial suite).
+        let hostile_col = "bad col";
+        let mut scan_idx_plan = build_plan(rel_raw, idx_raw, schema_raw);
+        let scan_child = &mut scan_idx_plan.root.children[0];
+        scan_child.predicate = Some(format!(r#""{hostile_col}" = '?'"#));
+        scan_child.facts.table_indexes = Some(vec![culprit_model::plan::PlanIndexColumns {
+            name: idx_raw.into(),
+            columns: vec![hostile_col.into()],
+            hash_columns: None,
+        }]);
+        let scan_idx_input = crate::insights::PlanInput::for_policy(&scan_idx_plan, policy);
+        let scan_insights = crate::insights::insights_in(scan_idx_input);
+        let has_idx_fix = scan_insights.iter().map(|i| i.fix.as_str()).collect::<Vec<_>>().join("\n");
+        assert_never_unquoted(
+            &has_idx_fix,
+            grammar,
+            &[hostile_col, idx_raw],
+            &[hostile_col, idx_raw],
+            RenderFormat::Plain,
+            "R49a-L1 scan_filter has_index hostile leading key",
+        );
     }
 }

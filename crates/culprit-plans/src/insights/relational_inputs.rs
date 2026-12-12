@@ -95,14 +95,20 @@ impl AccessComparison {
     }
 
     pub(super) fn investigation(&self) -> String {
+        self.investigation_message().render()
+    }
+
+    pub(super) fn investigation_message(&self) -> culprit_model::i18n::Message {
         match self.difference {
             Some(AccessDifference::Volume) if self.completed_input => {
-                t!("insight.relational_input.investigate_completed_input")
+                culprit_model::message!("insight.relational_input.investigate_completed_input")
             }
-            Some(AccessDifference::Volume) => t!("insight.relational_input.investigate_volume"),
-            Some(AccessDifference::Selectivity) => t!("insight.relational_input.investigate_selectivity"),
+            Some(AccessDifference::Volume) => culprit_model::message!("insight.relational_input.investigate_volume"),
+            Some(AccessDifference::Selectivity) => {
+                culprit_model::message!("insight.relational_input.investigate_selectivity")
+            }
             Some(AccessDifference::Both | AccessDifference::Undetermined) | None => {
-                t!("insight.relational_input.investigate_both")
+                culprit_model::message!("insight.relational_input.investigate_both")
             }
         }
     }
@@ -258,7 +264,7 @@ fn access_concern(
     kind: culprit_model::plan::RelationalInputKind,
     access: &AccessComparison,
 ) -> Draft {
-    let input = what(cx.input.policy().plan, node);
+    let input = what_for_grammar(cx.input.policy(), node);
     let mut concern = Draft::new(
         PortablePlanRule::RelationalInputAccess.id(),
         InsightArea::Statistics,
@@ -276,8 +282,10 @@ fn access_concern(
     detail.extend(access.output_detail());
     detail.extend(access.root_output_detail(cx, node));
     concern.detail = detail.join(" ");
-    let leaf = node_table_leaf(cx.input.policy().plan, node).unwrap_or_else(|| table_leaf(&input));
-    concern.fix = format!("{} {}", access.investigation(), statistics::relational_input_advice(kind, &leaf));
+    let leaf = node_table_label(cx.input.policy(), node).unwrap_or_else(|| table_leaf(&input));
+    let advice = statistics::relational_input_advice_message(kind, &leaf);
+    concern.fix_message = Some(culprit_model::i18n::Message::paragraph(vec![access.investigation_message(), advice]));
+    concern.fix = concern.fix_message.as_ref().map(culprit_model::i18n::Message::render).unwrap_or_default();
     concern.verify = t!("insight.relational_input.verify");
     concern
 }

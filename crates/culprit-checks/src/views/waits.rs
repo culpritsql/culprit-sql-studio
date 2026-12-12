@@ -112,8 +112,9 @@ impl<'s> WaitInput<'s> {
             app_queries_with_profile(&workload.queries, profile, is_monitoring)
                 .any(|q| q.waits.iter().any(|wait| wait.measured_wait_ms().is_some_and(|ms| ms > 0.0)))
         });
+        let server = profile.server_policy(self.server).ok()?;
         let period = WaitPolicyPeriod {
-            server: profile.server_policy(self.server),
+            server,
             workload_hours: self.workload.and_then(Workload::measurement_hours),
             uptime_hours: self.pressure.and_then(|pressure| pressure.uptime_hours),
         };
@@ -125,10 +126,11 @@ pub fn explain<P, C, V, W: WaitReading, T, SW: WaitReading>(
     input: WaitsInput<'_, P, C, V, W, T, SW>,
 ) -> Option<WaitsReport> {
     let profile = input.profile;
+    let server = profile.server_policy(input.server).ok()?;
     let WaitTotals { categories: totals, measured, total } =
         wait_totals(input.waits.iter().map(|wait| (wait.measured_wait_ms(), wait.wait_class(), wait.wait_type())));
     let period = WaitPolicyPeriod {
-        server: profile.server_policy(input.server),
+        server,
         workload_hours: input.workload.and_then(Workload::measurement_hours),
         uptime_hours: input.uptime_hours,
     };
@@ -195,8 +197,7 @@ pub fn explain<P, C, V, W: WaitReading, T, SW: WaitReading>(
                 ))
             };
             if category.queries.is_empty() {
-                category.attribution =
-                    Some(profile.wait_not_per_statement(profile.server_policy(input.server), key.key()));
+                category.attribution = Some(profile.wait_not_per_statement(server, key.key()));
             }
             category
         })

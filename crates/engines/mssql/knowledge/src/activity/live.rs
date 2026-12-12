@@ -42,6 +42,7 @@ pub struct LiveSessionInput<'a, Lock> {
     pub statement_identity: Option<&'a NativeIdentity>,
     pub has_session_generation_authority: bool,
     pub sql: Option<String>,
+    pub maintenance: Option<culprit_model::MaintenanceKind>,
     pub frame_session_authoritative: bool,
 }
 
@@ -90,6 +91,15 @@ impl LiveReading {
                     statement_identity: point.statement_identity.as_ref(),
                     has_session_generation_authority: point.has_session_generation_authority(),
                     sql: row.sql.clone(),
+                    maintenance: point
+                        .key
+                        .request
+                        .as_ref()
+                        .and_then(|_| {
+                            point
+                                .statement_maintenance
+                                .and_then(culprit_model::StatementMaintenance::maintenance_kind)
+                        }),
                     frame_session_authoritative: index.has_session_generation_authority(&point.key.session),
                 }
             }),
@@ -168,6 +178,7 @@ fn project_session<Lock>(facts: &LiveSessionInput<'_, Lock>, context: Option<&Na
         cpu_ms: number(counters.cpu_ms.as_deref()),
         reads: number(counters.logical_reads.as_deref()),
         sql: facts.sql.clone(),
+        maintenance: facts.maintenance,
     }
 }
 
@@ -220,6 +231,7 @@ mod tests {
                 host: Some("app-host".into()),
             }),
             statement: DefinitionPayload::Unavailable { reason: culprit_model::plan::PayloadUnavailable::NotCollected },
+            statement_maintenance: None,
         }
     }
 

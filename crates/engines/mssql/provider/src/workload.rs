@@ -423,6 +423,7 @@ pub(crate) async fn read_query_store<R: crate::read::NativeRead>(
             Ok(None) => (None, HashMap::new()),
         };
 
+    let grammar = reader.engine().grammar();
     let mut plans_parsed = 0;
     let mut plan_errors = 0;
     let mut queries: Vec<QueryStat> = selected
@@ -444,7 +445,7 @@ pub(crate) async fn read_query_store<R: crate::read::NativeRead>(
             let text = texts.get(&q.query_id);
             let query_waits =
                 waits::fold(q.plans.iter().flat_map(|p| plan_waits.get(&p.plan_id).into_iter().flatten()));
-            let mut stat = to_query_stat(q, text, plan, query_waits.values);
+            let mut stat = to_query_stat(q, text, plan, query_waits.values, grammar);
             stat.waits_coverage = Some(waits::coverage(false));
             stat.plan_id = stat.plan.as_ref().and(current).map(|p| p.plan_id.clone());
             stat.trend = trends.remove(&q.query_id);
@@ -540,6 +541,7 @@ fn to_query_stat(
     text: Option<&crate::query_store::definitions::Definition>,
     plan: Option<mssql::MssqlPlan>,
     waits: Vec<WaitStat>,
+    grammar: &culprit_model::GrammarProfile,
 ) -> QueryStat {
     let executions = q.executions();
     let total_ms = q.total_ms();
@@ -567,7 +569,10 @@ fn to_query_stat(
         })
         .collect();
     variants.sort_by(|a, b| b.runtime.total_time_ms.total_cmp(&a.runtime.total_time_ms));
-    let (parameters, sql) = split_parameters(text.and_then(|definition| definition.payload.text()).unwrap_or_default());
+    let raw = text.and_then(|definition| definition.payload.text());
+    let (parameters, sql) = split_parameters(raw.unwrap_or_default());
+    let recompile_on_execution =
+        raw.and_then(|raw| culprit_model::plan::DefinitionPayload::detect_recompile_on_execution(raw, grammar));
     QueryStat {
         native_identity: q.identity.clone(),
         native_plan_identity: plan.as_ref().and_then(|_| q.current_plan()).and_then(|plan| plan.identity.clone()),
@@ -584,6 +589,7 @@ fn to_query_stat(
                 .map(|hash| format!("0x{hash}"))
         }),
         text: sql,
+        recompile_on_execution,
         parameters,
         object_name: text.and_then(|definition| definition.object_name.clone()),
         executions,
@@ -822,6 +828,7 @@ pub(crate) async fn from_plan_cache(
             culprit_model::message!("provider.mssql.plan_cache.partial_payloads"),
         );
     }
+    let grammar = client.engine().grammar();
     let mut plans_parsed = 0;
     let mut plan_errors = 0;
     let queries = selected
@@ -860,11 +867,14 @@ pub(crate) async fn from_plan_cache(
             } else {
                 None
             };
-            let mut stat = to_query_stat(q, None, plan, Vec::new());
-            let (parameters, sql) = split_parameters(detail.and_then(|d| d.statement.text()).unwrap_or_default());
+            let mut stat = to_query_stat(q, None, plan, Vec::new(), grammar);
+            let raw = detail.and_then(|d| d.statement.text());
+            let (parameters, sql) = split_parameters(raw.unwrap_or_default());
             stat.query_hash = Some(q.query_id.clone());
             stat.parameters = parameters;
             stat.text = sql;
+            stat.recompile_on_execution =
+                raw.and_then(|raw| culprit_model::plan::DefinitionPayload::detect_recompile_on_execution(raw, grammar));
             stat.object_name = detail.and_then(|d| d.object_name.clone());
             stat.stddev_time_ms = None;
             stat.temporary_work = None;
@@ -1002,7 +1012,7 @@ mod tests {
             ],
         };
         assert_eq!(unknown.current_plan().map(|p| p.plan_id.as_str()), Some("y"));
-        let stat = to_query_stat(&fixed, None, None, Vec::new());
+        let stat = to_query_stat(&fixed, None, None, Vec::new(), culprit_mssql_portable::PROFILE.grammar());
         assert_eq!(stat.plan_id, None, "no plan attached, no plan id");
     }
 

@@ -113,6 +113,7 @@ pub fn append(
     if let Some(action) = rendered.action {
         explanation.action = Some(action);
     }
+    explanation.action_message = rendered.action_message;
     if let Some(verify) = rendered.verify {
         explanation.verify = Some(verify);
     }

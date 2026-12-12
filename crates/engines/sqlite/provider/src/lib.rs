@@ -73,6 +73,7 @@ impl SqliteProvider {
         if engine.id() != ID || spec.engine.as_ref().is_some_and(|id| id != &ID) {
             return Err(culprit_model::EngineRefusal::InvalidSource.into());
         }
+        culprit_protocol::connection::validate_declared_options(engine.spec(), spec)?;
         if spec.ssh.is_some() || spec.transport.is_some() {
             return Err(Error::new(ErrorCode::Unsupported, t!("provider.sqlite.open.no_ssh")));
         }
@@ -635,16 +636,16 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         let dialect = roster.require(&ID).unwrap().spec().dialect();
         let attached = "audit.\"logs";
-        conn.execute_batch(&format!("ATTACH ':memory:' AS {};", dialect.quote(attached))).unwrap();
+        conn.execute_batch(&format!("ATTACH ':memory:' AS {};", dialect.quote(attached).unwrap())).unwrap();
         let table = "or.\"ders";
         let column = "customer.\"id";
         let keys = vec![format!("{column} DESC")];
-        let filter = format!("{} IS NOT NULL", dialect.quote(column));
+        let filter = format!("{} IS NOT NULL", dialect.quote(column).unwrap());
         for schema in ["main", attached] {
             conn.execute_batch(&format!(
                 "CREATE TABLE {} ({} INTEGER);",
-                dialect.qualified(&[schema, table]),
-                dialect.quote(column)
+                dialect.qualified(&[schema, table]).unwrap(),
+                dialect.quote(column).unwrap()
             ))
             .unwrap();
         }
@@ -653,7 +654,8 @@ mod tests {
         for (schema, qualified, name) in
             [("main", true, "ix.\"main"), (attached, true, "ix.\"attached"), ("main", false, "ix.\"unqualified")]
         {
-            let target = if qualified { dialect.qualified(&[schema, table]) } else { dialect.quote(table) };
+            let target =
+                if qualified { dialect.qualified(&[schema, table]).unwrap() } else { dialect.quote(table).unwrap() };
             let sql = dialect
                 .create_index(&NewIndex {
                     target: &target,
@@ -670,7 +672,7 @@ mod tests {
                 .query_row(
                     &format!(
                         "SELECT tbl_name, sql LIKE 'CREATE UNIQUE INDEX%WHERE%' FROM {}.sqlite_schema WHERE name = ?",
-                        dialect.quote(schema)
+                        dialect.quote(schema).unwrap()
                     ),
                     [name],
                     |row| Ok((row.get(0)?, row.get(1)?)),
@@ -679,12 +681,38 @@ mod tests {
             assert_eq!(found, (table.to_string(), true), "{sql}");
             let descending: bool = conn
                 .query_row(
-                    &format!("PRAGMA {}.index_xinfo({});", dialect.quote(schema), dialect.quote(name)),
+                    &format!(
+                        "PRAGMA {}.index_xinfo({});",
+                        dialect.quote(schema).unwrap(),
+                        dialect.quote(name).unwrap()
+                    ),
                     [],
                     |row| row.get(3),
                 )
                 .unwrap();
             assert!(descending, "{sql}");
+        }
+    }
+
+    #[test]
+    fn open_refuses_undeclared_options_without_echoing_values() {
+        for (key, canary) in
+            [("sslmode", "CANARY_SQLITE_SSL"), ("cipher", "CANARY_SQLITE_CIPHER"), ("key", "CANARY_SQLITE_SECRET_KEY")]
+        {
+            let mut spec = ConnectionSpec {
+                engine: Some(ID),
+                database: Some("/tmp/culprit-r43b-h10.sqlite3".into()),
+                auth: culprit_model::AuthKind::NONE,
+                ..Default::default()
+            };
+            spec.options.insert(key.into(), canary.into());
+            let err = SqliteProvider::new(&spec)
+                .err()
+                .unwrap_or_else(|| panic!("SqliteProvider::open must refuse undeclared `{key}`"));
+            assert_eq!(err.code, ErrorCode::InvalidInput, "{key}");
+            let serialized = serde_json::to_string(&err).unwrap();
+            assert!(serialized.contains(key), "{key}: must name key: {serialized}");
+            assert!(!serialized.contains(canary), "{key}: must not echo value: {serialized}");
         }
     }
 }

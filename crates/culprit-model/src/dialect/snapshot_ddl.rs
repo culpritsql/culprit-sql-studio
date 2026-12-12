@@ -4,7 +4,8 @@ pub use crate::catalog::{TableDdl, TableDdlItem};
 
 use super::grammar::strip_asc_desc;
 use crate::{
-    AdviceIdentifierQuote::Strict, AdviceSql, AdviceSqlBuilder, Profile, SuggestedSql,
+    AdviceIdentifierQuote::Strict,
+    AdviceSql, AdviceSqlBuilder, Profile, SuggestedSql,
     catalog::{ColumnInfo, ForeignKey},
     i18n::Message,
 };
@@ -36,12 +37,7 @@ pub trait TableDdlHooks {
         None
     }
 
-    fn primary_key_columns(
-        &self,
-        pk_index_position: usize,
-        syntax: &crate::AdviceSyntax,
-        out: &mut AdviceSqlBuilder,
-    );
+    fn primary_key_columns(&self, pk_index_position: usize, syntax: &crate::AdviceSyntax, out: &mut AdviceSqlBuilder);
 
     fn table_suffix(&self, _out: &mut AdviceSqlBuilder) {}
 
@@ -96,7 +92,7 @@ pub fn table_ddl_for(
     }
 
     let grammar = spec.grammar();
-    let q = |n: &str| grammar.quote_strict(n);
+    let q = |n: &str| grammar.quote_strict(n).unwrap_or_else(|_| "…".to_owned());
 
     let pk = indexes.iter().enumerate().find(|(_, i)| i.is_primary_key);
     if spec.requires_sharding_for_index_catalog()
@@ -118,7 +114,13 @@ pub fn table_ddl_for(
             };
             let mut b = AdviceSql::builder();
             b.fragment(ddl.create_table)
-                .qualified_relation(&[table.schema, table.name], syntax, grammar, spec.plan.plan_ident_keep_parts, Strict)
+                .qualified_relation(
+                    &[table.schema, table.name],
+                    syntax,
+                    grammar,
+                    spec.plan.plan_ident_keep_parts,
+                    Strict,
+                )
                 .fragment(ddl.open_body);
             let mut line_count = 0usize;
             for c in columns {
@@ -210,9 +212,7 @@ pub fn table_ddl_for(
             ))));
             continue;
         }
-        let (Some(syntax), Some(ddl)) =
-            (syntax.filter(|_| !spec.requires_native_index_definition()), ddl)
-        else {
+        let (Some(syntax), Some(ddl)) = (syntax.filter(|_| !spec.requires_native_index_definition()), ddl) else {
             items.push(TableDdlItem::note(crate::message!(
                 "ui.schema_model.index_definition_missing",
                 index = q(idx.name)

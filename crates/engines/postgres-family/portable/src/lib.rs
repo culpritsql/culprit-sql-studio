@@ -30,11 +30,17 @@ fn is_reserved(token: &str, reserved: &[&str]) -> bool {
     }
 }
 
-pub fn quote(name: &str, reserved: &[&str]) -> String {
-    let simple = !name.is_empty()
-        && name.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
+pub fn quote(name: &str, reserved: &[&str]) -> Result<String, culprit_model::dialect::EmptyIdentifier> {
+    if name.is_empty() {
+        return Err(culprit_model::dialect::EmptyIdentifier);
+    }
+    let simple = name.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
         && !name.starts_with(|c: char| c.is_ascii_digit());
-    if simple && !is_reserved(name, reserved) { name.to_owned() } else { format!("\"{}\"", name.replace('"', "\"\"")) }
+    if simple && !is_reserved(name, reserved) {
+        Ok(name.to_owned())
+    } else {
+        Ok(format!("\"{}\"", name.replace('"', "\"\"")))
+    }
 }
 
 pub fn session_reset_advice(command: &str) -> Option<String> {
@@ -146,14 +152,35 @@ pub const TLS: TlsValues = TlsValues {
     default_mode: "verify-full",
     local_default_mode: "prefer",
     mode_option: "sslmode",
-    mode_aliases: &["sslmode"],
+    mode_aliases: &["sslmode", "ssl-mode", "ssl_mode"],
     ca_option: "sslrootcert",
-    ca_aliases: &["sslrootcert"],
+    ca_aliases: &["sslrootcert", "sslca", "ssl-ca", "ssl_ca"],
     ca_is_exclusive: true,
     system_ca_selector: true,
     trust_certificate_option: None,
     hostname_option: None,
 };
+
+/// Well-known libpq / JDBC PostgreSQL non-security driver keys accepted in pasted strings without effect.
+pub const IGNORED_CONNECTION_OPTIONS: &[&str] = &[
+    "connect_timeout",
+    "connecttimeout",
+    "socketTimeout",
+    "loginTimeout",
+    "application_name",
+    "applicationName",
+    "fallback_application_name",
+    "keepalives",
+    "keepalives_idle",
+    "keepalives_interval",
+    "keepalives_count",
+    "tcp_user_timeout",
+    "tcpKeepAlive",
+    "client_encoding",
+    "binaryTransfer",
+    "prepareThreshold",
+    "defaultRowFetchSize",
+];
 
 pub const CAPABILITY_LABELS: &[(Capability, CatalogKey<'static>)] =
     &[(Capability::StatementStats, catalog_key!("core.model.capability.pg_stat_statements"))];
@@ -369,6 +396,113 @@ pub fn fk_type_affinity(_: &str) -> Option<&'static str> {
     None
 }
 
+pub const REDACT_TEMPLATE_LEADS: &[&str] =
+    &["SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "MERGE", "VALUES", "TABLE"];
+
+pub const REDACT_DDL_MODIFIERS: &[&str] = &["OR REPLACE", "TEMP", "TEMPORARY", "UNLOGGED", "GLOBAL", "LOCAL", "UNIQUE"];
+
+pub const REDACT_EXPLAIN_FORMS: &[&[&str]] = &[&["ANALYZE", "VERBOSE"], &["ANALYZE"], &["VERBOSE"], &[]];
+
+pub const REDACT_EXPLAIN_PAREN_OPTIONS: &[&str] = &[
+    "ANALYZE",
+    "VERBOSE",
+    "COSTS",
+    "SETTINGS",
+    "GENERIC_PLAN",
+    "BUFFERS",
+    "SERIALIZE",
+    "WAL",
+    "TIMING",
+    "SUMMARY",
+    "MEMORY",
+    "FORMAT",
+];
+
+pub const REDACT_KNOWN_NON_TEMPLATE_LEADS: &[&[&str]] = &[
+    &["ALTER", "SYSTEM"],
+    &["ALTER", "DATABASE"],
+    &["ALTER", "ROLE"],
+    &["ALTER", "USER"],
+    &["CREATE", "USER"],
+    &["CREATE", "ROLE"],
+    &["CREATE", "DATABASE"],
+    &["CREATE", "EXTENSION"],
+    &["CREATE", "FUNCTION"],
+    &["CREATE", "PROCEDURE"],
+    &["CREATE", "TRIGGER"],
+    &["CREATE", "SERVER"],
+    &["CREATE", "TABLESPACE"],
+    &["DROP", "USER"],
+    &["DROP", "ROLE"],
+    &["DROP", "DATABASE"],
+    &["DROP", "EXTENSION"],
+    &["DROP", "FUNCTION"],
+    &["DROP", "PROCEDURE"],
+    &["DROP", "TRIGGER"],
+    &["DROP", "SERVER"],
+    &["DROP", "TABLESPACE"],
+    &["CREATE"],
+    &["ALTER"],
+    &["DROP"],
+    &["EXPLAIN"],
+    &["SET"],
+    &["RESET"],
+    &["SHOW"],
+    &["COPY"],
+    &["CALL"],
+    &["DO"],
+    &["EXECUTE"],
+    &["PREPARE"],
+    &["DEALLOCATE"],
+    &["GRANT"],
+    &["REVOKE"],
+    &["VACUUM"],
+    &["ANALYZE"],
+    &["REINDEX"],
+    &["CLUSTER"],
+    &["TRUNCATE"],
+    &["BEGIN"],
+    &["START"],
+    &["COMMIT"],
+    &["ROLLBACK"],
+    &["SAVEPOINT"],
+    &["RELEASE"],
+    &["LOCK"],
+    &["LISTEN"],
+    &["NOTIFY"],
+    &["UNLISTEN"],
+    &["DISCARD"],
+    &["CHECKPOINT"],
+    &["COMMENT"],
+    &["REFRESH"],
+    &["SECURITY"],
+    &["IMPORT"],
+    &["FETCH"],
+    &["MOVE"],
+    &["CLOSE"],
+    &["DECLARE"],
+];
+
+pub const REDACT_CUT_CLAUSES: &[culprit_model::dialect::RedactCutClause] = &[
+    culprit_model::dialect::RedactCutClause::depth_zero(&["FROM", "STDIN"]),
+    culprit_model::dialect::RedactCutClause::depth_zero(&["FROM", "PROGRAM"]),
+    culprit_model::dialect::RedactCutClause::depth_zero(&["TO", "PROGRAM"]),
+    culprit_model::dialect::RedactCutClause::depth_zero(&["OWNER", "TO"]),
+    culprit_model::dialect::RedactCutClause::depth_zero(&["AUTHORIZATION"]),
+    culprit_model::dialect::RedactCutClause::any_depth(&["PASSWORD"]),
+    culprit_model::dialect::RedactCutClause::any_depth_paren(&["OPTIONS"]),
+    culprit_model::dialect::RedactCutClause::depth_zero(&["SERVER"]),
+    culprit_model::dialect::RedactCutClause::depth_zero(&["TABLESPACE"]),
+    culprit_model::dialect::RedactCutClause::depth_zero(&["AS", "EXECUTE"]),
+    culprit_model::dialect::RedactCutClause::depth_zero(&["EXECUTE", "AS"]),
+];
+
+pub const REDACT_EXTERNAL_RELATION_FUNCTIONS: &[&str] = &["dblink*"];
+
+pub const REDACT_PARAMETER_MARKERS: &[&str] = &["?", "$N"];
+
+pub const REDACT_PATTERN_OPERATORS: &[&str] = &["LIKE", "ILIKE", "~~", "~~*", "!~~", "!~~*"];
+
 #[cfg(feature = "native-profile")]
 pub fn scoped_signal_label(_: &str, _: culprit_model::SignalScope) -> Option<culprit_model::i18n::Message> {
     None
@@ -402,11 +536,11 @@ mod tests {
     }
 
     #[test]
-    fn quote_empty_identifier_returns_double_quoted_empty() {
-        assert_eq!(quote("", &[]), "\"\"");
-        assert_eq!(quote("public", &[]), "public");
-        assert_eq!(quote("select", &["select"]), "\"select\"");
-        assert_eq!(quote("a\"b", &[]), "\"a\"\"b\"");
+    fn quote_refuses_an_empty_identifier() {
+        assert_eq!(quote("", &[]), Err(culprit_model::dialect::EmptyIdentifier));
+        assert_eq!(quote("public", &[]).unwrap(), "public");
+        assert_eq!(quote("select", &["select"]).unwrap(), "\"select\"");
+        assert_eq!(quote("a\"b", &[]).unwrap(), "\"a\"\"b\"");
     }
 
     #[cfg(feature = "native-profile")]

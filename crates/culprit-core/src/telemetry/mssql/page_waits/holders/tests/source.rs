@@ -338,6 +338,7 @@ fn a_changed_pointer_wrong_fact_or_invalid_original_payload_fails_before_sharing
         text: "SELECT 'private-invalid-original'".into(),
         sha256: culprit_model::Digest::sha256(b"different"),
         redaction_version: REDACTION_VERSION,
+        recompile_on_execution: None,
     };
     assert!(export(&source, invalid).is_err());
     let mut wrong = source.clone();

@@ -63,6 +63,7 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     },
     selection_aliases: &[],
     connection_options: &[],
+    ignored_connection_options: &[],
     default_database: "main",
     system_databases: &[],
     default_port: None,
@@ -95,7 +96,12 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     }),
     #[cfg(not(feature = "native-profile"))]
     authentication: None,
+    connection_auth_selector: None,
+    connection_auth_selector_values: &[],
+    unsupported_auth_selector_values: &[],
+    application_intent_option: None,
     entra_allowed_host_suffixes: &[],
+    allows_redirect_target: None,
     azure_database_label: "SQLite",
     azure_resource_type: None,
     read_safety: &READ_SAFETY,
@@ -127,6 +133,7 @@ static PLAN: PlanProfile = PlanProfile {
         args: &[("code", "SQLITE_BUSY")],
     }),
     deadlock_limitation: None,
+    keeps_deadlock_collection_sentence: |_| false,
     dialect: &Sqlite,
     parent_advice_kinds: &[],
     table_dialects: &[],
@@ -162,6 +169,10 @@ static PLAN: PlanProfile = PlanProfile {
     plan_ident_keep_parts: 1,
     plan_text_syntax: culprit_model::plan::plan_redaction_codes::TEXT_SYNTAX_BAR_TREE,
     plan_sensitive_operators: &[],
+    plan_synthetic_targets: &[],
+    plan_table_operators: &[],
+    plan_safe_descriptions: &[],
+    plan_object_labels: &[],
 };
 
 static CATALOG: CatalogProfile = CatalogProfile {
@@ -406,7 +417,6 @@ static REPORTING: ReportingProfile = ReportingProfile {
     wait_log_category_meaning: TextSpec { key: catalog_key!("core.waits.category.log.meaning.sqlite"), args: &[] },
     wait_log_category_gist: TextSpec { key: catalog_key!("core.waits.category.log.gist.sqlite"), args: &[] },
     explain_aggregate_run_variation: false,
-    compilation_recheck_directive: None,
     retains_statement_family_entries: false,
     monitoring_markers: &["sqlite_master", "sqlite_schema", "sqlite_temp_master", "pragma_", "sqlite_version("],
     monitoring_prefixes: &["pragma "],

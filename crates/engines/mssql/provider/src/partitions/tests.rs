@@ -6,14 +6,15 @@ use crate::{
 };
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 #[test]
-fn native_layout_direction_fingerprints_and_dates_survive_export_but_tenant_values_do_not() {
+fn native_layout_direction_and_fingerprints_survive_export_while_dates_and_tenant_values_do_not() {
     let native = decode(&row(), MAX_CATALOG_EXPRESSION_BYTES).unwrap();
     assert!(native.definition.boundary_on_right);
     assert_eq!(native.definition.native_value_sha256, Some("a".repeat(64)));
     let DefinitionPayload::Available { text, .. } = &native.definition.display_value.as_ref().unwrap().payload else {
         panic!("date bound")
     };
-    assert!(text.contains("2026-11-10T00:00:00.1234567"));
+    assert!(!text.contains("2026-11-10T00:00:00.1234567"));
+    assert_eq!(text, "'?'");
     let raw = "N'tenant-secret'";
     let private = decode(
         &replace(

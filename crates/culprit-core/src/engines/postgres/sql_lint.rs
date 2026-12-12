@@ -64,7 +64,7 @@ pub(crate) static CONTRIBUTION: SqlLintContribution = SqlLintContribution {
 
 fn supports_concurrent_index(profile: &Profile, table: Option<&LintTable<'_>>) -> bool {
     let dialect = profile.table_dialect(table.and_then(|table| table.kind));
-    dialect.drop_index("", "t", "i").contains("CONCURRENTLY")
+    dialect.drop_index("s", "t", "i").contains("CONCURRENTLY")
 }
 
 fn check_concurrent_in_tx(ctx: &LintStatementContext<'_>, outcome: &mut SqlLintOutcome) {

@@ -109,8 +109,12 @@ pub fn normalize_pressure_signals(
             s.healthy = Some(i18n::t(explain_key, &[]));
             s.status = SignalStatus::Info;
         }
-        let measured_in =
-            s.measurement_scope.unwrap_or_else(|| profile.signal_scope(profile.server_policy(server), &s.key));
+        let Some(measured_in) = s
+            .measurement_scope
+            .or_else(|| profile.server_policy(server).ok().map(|policy| profile.signal_scope(policy, &s.key)))
+        else {
+            continue;
+        };
         if measured_in == MeasurementScope::Server {
             if s.measurement_scope != Some(measured_in) {
                 s.label_message = profile.scoped_signal_label(&s.key, s.scope).unwrap_or_else(|| {

@@ -1,7 +1,7 @@
 //! DDL for TimescaleDB-managed hypertables. Ordinary PostgreSQL tables keep the PostgreSQL dialect.
 
 use crate::dialect::Postgres;
-use culprit_model::dialect::{Dialect, IndexKeys, NewIndex, included, unique};
+use culprit_model::dialect::{Dialect, EmptyIdentifier, IndexKeys, NewIndex, included, unique};
 
 /// Table kind attached to plan nodes referencing a TimescaleDB managed chunk.
 pub const CHUNK_TABLE_KIND: &str = "timescale-chunk";
@@ -17,19 +17,15 @@ pub(crate) struct Timescale {
 }
 
 impl Dialect for Timescale {
-    fn quote(&self, ident: &str) -> String {
+    fn quote(&self, ident: &str) -> Result<String, EmptyIdentifier> {
         Postgres.quote(ident)
     }
 
     fn create_index_with_keys(&self, index: &NewIndex, key_source: IndexKeys<'_>) -> Option<String> {
-        let mut sql = format!(
-            "CREATE {}INDEX {}\n    ON {} ({})",
-            unique(index),
-            self.quote(index.name),
-            index.target,
-            key_source.render(self, index, false)
-        );
-        let include = included(self, index);
+        let name = self.quote(index.name).ok()?;
+        let keys = key_source.render(self, index, false).ok()?;
+        let mut sql = format!("CREATE {}INDEX {name}\n    ON {} ({keys})", unique(index), index.target);
+        let include = included(self, index).ok()?;
         if !include.is_empty() {
             sql.push_str(&format!("\n    INCLUDE ({})", include.join(", ")));
         }
@@ -45,7 +41,10 @@ impl Dialect for Timescale {
     }
 
     fn drop_index(&self, schema: &str, _table: &str, index: &str) -> String {
-        format!("DROP INDEX {};", self.qualified(&[schema, index]))
+        match self.qualified(&[schema, index]) {
+            Ok(name) => format!("DROP INDEX {name};"),
+            Err(_) => String::new(),
+        }
     }
 
     fn refresh_statistics(&self, target: &str) -> Option<String> {

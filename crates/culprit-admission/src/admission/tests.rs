@@ -299,6 +299,13 @@ async fn workspace_wide_lock_or_state_refuses_before_creating_a_route_journal() 
         create_directory(&root).unwrap();
         let artifact = root.join(name);
         fs::write(&artifact, bytes).unwrap();
+        // A planted lock has to be a private file. Culprit creates owner locks at 0600, and own_file refuses
+        // anything group- or world-readable. The bytes and the unsupported-layout refusal stay the same.
+        #[cfg(unix)]
+        if name == LOCK_FILE {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&artifact, fs::Permissions::from_mode(0o600)).unwrap();
+        }
         let _previous_owner = (name == LOCK_FILE).then(|| durable_fs::own_file(&artifact).ok().expect("old owner"));
 
         assert!(SourceAdmission::inspect_scope(root.clone(), saved()).await.is_err());

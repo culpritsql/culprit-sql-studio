@@ -515,7 +515,7 @@ async fn tvp_vs_local_table_variable_accurate_estimates_skew_and_large_to_small_
 
     // 2. Local table variable gives local-table-variable deferred-compilation advice, never TVP READONLY advice.
     let local_sql = "SELECT value FROM @Rows WHERE value = 9264";
-    let local_xml = r#"<ShowPlanXML Version="1.539" Build="16.0.1000.6" xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan"><BatchSequence><Batch><Statements><StmtSimple StatementId="1" StatementText="DECLARE @Rows TABLE (value int NOT NULL)" StatementType="DECLARE TABLE"/><StmtSimple StatementId="2" StatementText="__SQL__" QueryHash="0x0123456789ABCDEF" StatementType="SELECT" StatementSubTreeCost="15"><QueryPlan>
+    let local_xml = r#"<ShowPlanXML Version="1.539" Build="16.0.1000.6" xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan"><BatchSequence><Batch><Statements><StmtSimple StatementId="1" StatementText="DECLARE @Rows TABLE (value int NOT NULL)" StatementType="DECLARE"/><StmtSimple StatementId="2" StatementText="__SQL__" QueryHash="0x0123456789ABCDEF" StatementType="SELECT" StatementSubTreeCost="15"><QueryPlan>
 <RelOp NodeId="0" PhysicalOp="Sort" LogicalOp="Sort" Parallel="false" EstimateRows="1" EstimatedTotalSubtreeCost="15">
   <OutputList><ColumnReference Table="[@Rows]" Column="value"/></OutputList>
   <RunTimeInformation><RunTimeCountersPerThread Thread="0" ActualRows="5000" ActualExecutions="1"/></RunTimeInformation>

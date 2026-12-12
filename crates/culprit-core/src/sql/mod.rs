@@ -32,5 +32,3 @@ pub use culprit_model::sql::{
     single_statement_for_grammar, split_top_level_and, statement_spans, table_aliases_for_grammar,
     table_preview_sql_for_grammar, tables_in_for_grammar, without_parameter_list,
 };
-// bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_mssql_portable::has_mssql_recompile_hint;

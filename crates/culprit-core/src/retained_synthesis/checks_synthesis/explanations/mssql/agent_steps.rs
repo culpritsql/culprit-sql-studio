@@ -1,7 +1,5 @@
 //! Attach the retained failed step to its own job outcome and cite that exact history row.
-use super::super::{
-    Explanation, IncidentHistoryEvidence, OriginalProjection, Result, TelemetryRecord, append_paragraph, invalid,
-};
+use super::super::{Explanation, IncidentHistoryEvidence, OriginalProjection, Result, TelemetryRecord, invalid};
 use crate::evidence::NativeProjection;
 use crate::telemetry::{MssqlAgentMetadataRecheck, MssqlAgentObject, SourceObservation};
 use culprit_model::locate_error;
@@ -66,7 +64,7 @@ impl<'a> FailedSteps<'a> {
             return Err(locate_error!(invalid()));
         };
         let annotation = annotate_failed_step(history);
-        append_paragraph(&mut answer.mechanism, Some(annotation.detail));
+        answer.append_mechanism_message(annotation.detail_message);
         let reference = original.reference(step)?;
         answer.context_evidence.push(IncidentHistoryEvidence {
             label: annotation.evidence_label,

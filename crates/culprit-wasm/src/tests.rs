@@ -1035,8 +1035,18 @@ fn dotted_relation_names_use_structured_plan_node_names_without_dot_splitting() 
     let qualified =
         culprit_plans::read_plan_in(schema_qualified, PlanSource::Hint(&postgres), true, scope, |_, _| {}).unwrap();
 
-    assert_eq!(culprit_plans::export::table(&dotted.root).as_deref(), Some("orders.old"));
-    assert_eq!(culprit_plans::export::table(&qualified.root).as_deref(), Some("old"));
+    let grammar_for = |id: &str| {
+        PLAN_REGISTRATIONS.iter().find(|reg| reg.id.as_str() == id).unwrap().policy.grammar()
+    };
+    let pg_grammar = grammar_for("postgres");
+    let mysql_grammar = grammar_for("mysql");
+    let mssql_grammar = grammar_for("mssql");
+    assert_eq!(culprit_plans::export::table_for_grammar(&dotted.root, pg_grammar).as_deref(), Some("\"orders.old\""));
+    assert_eq!(culprit_plans::export::table_for_grammar(&dotted.root, mysql_grammar).as_deref(), Some("`orders.old`"));
+    assert_eq!(culprit_plans::export::table_for_grammar(&dotted.root, mssql_grammar).as_deref(), Some("[orders.old]"));
+    assert_eq!(culprit_plans::export::table_for_grammar(&qualified.root, pg_grammar).as_deref(), Some("old"));
+    assert_eq!(culprit_plans::export::table_for_grammar(&qualified.root, mysql_grammar).as_deref(), Some("old"));
+    assert_eq!(culprit_plans::export::table_for_grammar(&qualified.root, mssql_grammar).as_deref(), Some("old"));
 
     let context = culprit_model::plan::PlanViewContext { measurement: None, runs: None, insights: None };
     let dotted_insights = culprit_plans::insights_in(&dotted, &context, scope).unwrap();

@@ -184,6 +184,7 @@ fn fixture_insights(
             title: "Fixture access measured".into(),
             detail: format!("{} examined", facts.examined),
             fix: String::new(),
+            fix_message: None,
             fix_sql: None,
             verify: String::new(),
             index_hint: None,
@@ -202,7 +203,7 @@ fn fixture_view(_: ContributionInput<'_>, facts: Option<&FixtureSeventhPlanFacts
 fn roster_local_codec_and_companion_flow_through_insights_compare_and_exports() {
     let (seventh, other) = rosters();
     let engine = seventh.require(&OWNER).unwrap();
-    assert_eq!(engine.grammar().quote_strict("odd\"name"), "\"odd\"\"name\"");
+    assert_eq!(engine.grammar().quote_strict("odd\"name").unwrap(), "\"odd\"\"name\"");
     assert!(matches!(seventh.resolve(&OTHER), Err(EngineRefusal::UnknownEngine { .. })));
     assert!(matches!(other.resolve(&OWNER), Err(EngineRefusal::UnknownEngine { .. })));
 
@@ -397,6 +398,7 @@ mod evidence {
             total_executions: 140.0,
             query_count: 1.0,
             queries: vec![QueryStat {
+                recompile_on_execution: None,
                 native_identity: None,
                 native_plan_identity: None,
                 requests: Some(RequestEvidence {

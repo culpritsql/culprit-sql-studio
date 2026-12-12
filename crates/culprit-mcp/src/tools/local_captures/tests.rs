@@ -29,8 +29,14 @@ impl Host {
             std::process::id(),
             NEXT.fetch_add(1, Ordering::SeqCst)
         ));
-        let workspace =
-            Arc::new(Workspace::open_in(&directory, std::sync::Arc::new(culprit_portable_roster::builtin_roster())));
+        let workspace = Arc::new(
+            Workspace::create_in(
+                &directory,
+                std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+                std::sync::Arc::new(culprit_workspace::secrets::Memory::default()),
+            )
+            .unwrap(),
+        );
         let auth = if engine == culprit_core::engine_ids::SQLITE { AuthKind::NONE } else { AuthKind::PASSWORD };
         workspace
             .add_connection(NewConnection {
@@ -52,6 +58,10 @@ impl Drop for Host {
 fn arguments() -> Value {
     json!({"connection":"local-evidence", "observation_id":"a".repeat(32), "analysis":"page_server_reads"})
 }
+fn tokenized_arguments(ws: &Workspace) -> Value {
+    let token = ws.identity_masker().mask(culprit_model::SensitiveKind::ObservationId, &"a".repeat(32));
+    json!({"connection":"local-evidence", "observation_id":token, "analysis":"page_server_reads"})
+}
 fn body(result: &rmcp::model::CallToolResult) -> Value {
     serde_json::from_str(&result.content[0].as_text().unwrap().text).unwrap()
 }
@@ -68,6 +78,12 @@ impl LocalCaptureReader for RefusedReader {
     fn analyze<'a>(&'a self, _: LocalCaptureRequest<'a>) -> LocalCaptureTask<'a> {
         self.0.fetch_add(1, Ordering::SeqCst);
         Box::pin(async { Err(DeliveryProblem::Integrity.error()) })
+    }
+    fn list_scoped_observation_ids<'a>(
+        &'a self,
+        _: culprit_workspace::AuthorizedLocalCaptureScope,
+    ) -> culprit_workspace::LocalCaptureIdsTask<'a> {
+        Box::pin(async { Ok(vec!["a".repeat(32)]) })
     }
 }
 
@@ -127,9 +143,23 @@ async fn delegation_and_closed_arguments_are_checked_before_the_local_reader_is_
         assert_eq!(result.is_error, Some(true));
         assert_eq!(reader.0.load(Ordering::SeqCst), 0);
     }
-    let result = culprit_core::i18n::scope_async(
+    // On Stats, a raw observation_id is refused with NotFound without invoking LocalCaptureReader::analyze.
+    let raw_denied = culprit_core::i18n::scope_async(
         "fr",
         host.server.handle("fixture", "analyze_capture", arguments().as_object().unwrap().clone()),
+    )
+    .await;
+    assert_eq!(raw_denied.is_error, Some(true));
+    assert_eq!(body(&raw_denied)["error"]["code"], "not_found");
+    assert_eq!(reader.0.load(Ordering::SeqCst), 0);
+
+    let result = culprit_core::i18n::scope_async(
+        "fr",
+        host.server.handle(
+            "fixture",
+            "analyze_capture",
+            tokenized_arguments(&host.server.ws).as_object().unwrap().clone(),
+        ),
     )
     .await;
     assert_eq!(result.is_error, Some(true));
@@ -161,6 +191,12 @@ impl LocalCaptureReader for AwaitedReader {
             Err(CollectionStop::Cancelled.error())
         })
     }
+    fn list_scoped_observation_ids<'a>(
+        &'a self,
+        _: culprit_workspace::AuthorizedLocalCaptureScope,
+    ) -> culprit_workspace::LocalCaptureIdsTask<'a> {
+        Box::pin(async { Ok(vec!["a".repeat(32)]) })
+    }
 }
 
 #[tokio::test]
@@ -169,10 +205,11 @@ async fn rpc_cancellation_waits_for_the_started_owner_and_preserves_typed_cancel
     let reader =
         Arc::new(AwaitedReader { started: Notify::new(), release: Notify::new(), settled: AtomicUsize::new(0) });
     let server = host.server.clone().with_local_captures(reader.clone());
+    let args = tokenized_arguments(&host.server.ws).as_object().unwrap().clone();
     let (cancel, cancelled) = oneshot::channel();
     let running = tokio::spawn(async move {
         server
-            .handle_cancellable("fixture", "analyze_capture", arguments().as_object().unwrap().clone(), async {
+            .handle_cancellable("fixture", "analyze_capture", args, async {
                 let _ = cancelled.await;
             })
             .await
@@ -197,7 +234,8 @@ async fn dropping_a_started_capture_records_its_admitted_connection_once() {
     let reader =
         Arc::new(AwaitedReader { started: Notify::new(), release: Notify::new(), settled: AtomicUsize::new(0) });
     let server = host.server.clone().with_local_captures(reader.clone());
-    let mut work = Box::pin(server.handle("fixture", LOCAL_CAPTURE_TOOL, arguments().as_object().unwrap().clone()));
+    let args = tokenized_arguments(&host.server.ws).as_object().unwrap().clone();
+    let mut work = Box::pin(server.handle("fixture", LOCAL_CAPTURE_TOOL, args));
     tokio::select! { biased; _=&mut work=>panic!("reader finished before release"), _=reader.started.notified()=>{} }
     drop(work);
     let rows = server.ws.audit_log(10).unwrap();
@@ -279,17 +317,23 @@ async fn excluded_local_capture_routes_have_the_same_complete_reply_as_a_hidden_
             .unwrap(),
         ));
         let id = &fixture.manifest.capture.observation_id;
+        let masker = host.server.ws.identity_masker();
+        let token = masker.mask(culprit_model::SensitiveKind::ObservationId, id);
+        let missing_token = masker.mask(culprit_model::SensitiveKind::ObservationId, &"f".repeat(32));
         let arguments = |id: &str| {
             json!({"connection":ALIAS, "observation_id":id,"analysis":"source_overhead"}).as_object().unwrap().clone()
         };
         if condition != "unbound" {
-            let positive = host.server.handle("fixture", LOCAL_CAPTURE_TOOL, arguments(id)).await;
+            let raw_refused = host.server.handle("fixture", LOCAL_CAPTURE_TOOL, arguments(id)).await;
+            assert_eq!(raw_refused.is_error, Some(true));
+            assert_eq!(body(&raw_refused)["error"]["code"], "not_found");
+            let positive = host.server.handle("fixture", LOCAL_CAPTURE_TOOL, arguments(&token)).await;
             assert_ne!(positive.is_error, Some(true), "{}", body(&positive));
         }
         let answer = match condition {
             "deleted" => {
                 host.server.ws.remove_connection(ALIAS).unwrap().report_retirement.unwrap();
-                id.clone()
+                token.clone()
             }
             "replaced" => {
                 host.server
@@ -302,14 +346,14 @@ async fn excluded_local_capture_routes_have_the_same_complete_reply_as_a_hidden_
                         ..Default::default()
                     })
                     .unwrap();
-                id.clone()
+                token.clone()
             }
             "edited" => {
                 host.server.ws.set_environment(ALIAS, culprit_core::Environment::Production).unwrap();
-                id.clone()
+                token.clone()
             }
-            "missing" => "f".repeat(32),
-            _ => id.clone(),
+            "missing" => missing_token,
+            _ => token.clone(),
         };
         let refused = host.server.handle("fixture", LOCAL_CAPTURE_TOOL, arguments(&answer)).await;
         // Request the same observation through an explicit Off grant under the same alias.
@@ -374,4 +418,574 @@ async fn denied_scoped_capture_does_not_acquire_an_owned_outbox() {
         let hidden = host.server.handle("fixture", LOCAL_CAPTURE_TOOL, args(id)).await;
         assert_eq!(serde_json::to_value(refused).unwrap(), serde_json::to_value(hidden).unwrap());
     }
+}
+
+#[tokio::test]
+async fn analyze_capture_on_stats_redacts_blocking_sql_and_identities_and_refuses_unprojected_variants() {
+    use culprit_collector_host::{
+        analytical::test_support::LocalCaptureFixture,
+        outbox::{CaptureRoute, CompletedCaptureBudget},
+    };
+    use culprit_core::evidence::test_support::{
+        SessionCensusCase, blocking_evidence_with_backend_context, session_census_evidence,
+    };
+    use culprit_core::telemetry::{ActivityClient, DefinitionPayload, SourceShutdown, TelemetryRecord};
+    use culprit_workspace::OutboxCaptureReader;
+
+    // 1. Blocking capture carrying raw SQL, client PII, database, and actor keys MUST be masked on Stats.
+    let (mut source, mut rows) = blocking_evidence_with_backend_context();
+    // A request-database actor has to name the capture's database, so the canary retargets the source and the focus.
+    const BLOCKING_DB: &str = "canary_blocking_db";
+    if let culprit_core::telemetry::CollectionTarget::Database(identity) = &mut source.target {
+        identity.database = BLOCKING_DB.to_owned();
+    }
+    if let culprit_core::telemetry::SourceObservation::Activity {
+        header: Some(culprit_core::telemetry::ActivityCaptureHeader::FocusedBlocking { result }),
+        ..
+    } = &mut source.observation
+    {
+        if let culprit_core::telemetry::CollectionTarget::Database(identity) = &mut result.focus.target {
+            identity.database = BLOCKING_DB.to_owned();
+        }
+        result.focus.original.database = Some(BLOCKING_DB.to_owned());
+    }
+    for row in &mut rows {
+        let TelemetryRecord::Activity(obs) = row else { continue };
+        obs.client = Some(ActivityClient {
+            application: Some("canary-blocking-app".into()),
+            user: Some("canary-blocking-user".into()),
+            host: Some("canary-blocking-host.invalid".into()),
+        });
+        obs.database = Some(BLOCKING_DB.into());
+        if let Some(ctx) = obs.session_context.as_deref_mut()
+            && let Some(culprit_core::telemetry::SessionNativeContext::Postgres(pg)) = ctx.native.as_deref_mut()
+        {
+            pg.database_name = obs.database.clone();
+        }
+        obs.statement = DefinitionPayload::from_redacted_text(
+            "SELECT id FROM orders WHERE email = 'canary-blocking-secret'".into(),
+        );
+    }
+
+    let mut host = Host::with_saved_connection(culprit_core::engine_ids::POSTGRES, "postgres://reader@localhost/shop");
+    host.server.ws.set_agent_access("local-evidence", AgentAccess::Stats).unwrap();
+    let admitted = host.server.ws.agent_read("local-evidence").unwrap();
+    let saved = admitted.local_capture_route();
+    let route = CaptureRoute { id: saved.id, generation: saved.generation };
+    let blocking_fixture = LocalCaptureFixture::with_shutdown_on(source, rows, SourceShutdown::Quiescent, route).await;
+    assert_eq!(
+        blocking_fixture.manifest.status,
+        culprit_core::telemetry::CollectionStatus::Complete,
+        "planted blocking capture must be a finished original: {:?}",
+        blocking_fixture.manifest.status
+    );
+    drop(admitted);
+    host.server = host.server.clone().with_local_captures(Arc::new(
+        OutboxCaptureReader::delivery(
+            blocking_fixture.outbox.as_ref().unwrap().delivery(),
+            CompletedCaptureBudget::default(),
+            Arc::new(culprit_portable_roster::builtin_roster()),
+        )
+        .unwrap(),
+    ));
+    let blocking_token = host
+        .server
+        .ws
+        .identity_masker()
+        .mask(culprit_model::SensitiveKind::ObservationId, &blocking_fixture.manifest.capture.observation_id);
+    let raw_args = json!({
+        "connection": "local-evidence",
+        "observation_id": blocking_fixture.manifest.capture.observation_id,
+        "analysis": "blocking",
+    });
+    let raw_reply = host.server.handle("fixture", LOCAL_CAPTURE_TOOL, raw_args.as_object().unwrap().clone()).await;
+    assert_eq!(raw_reply.is_error, Some(true), "{}", body(&raw_reply));
+    assert_eq!(body(&raw_reply)["error"]["code"], "not_found");
+    let args = json!({
+        "connection": "local-evidence",
+        "observation_id": blocking_token,
+        "analysis": "blocking",
+    });
+    let stats_reply = host.server.handle("fixture", LOCAL_CAPTURE_TOOL, args.as_object().unwrap().clone()).await;
+    assert_ne!(stats_reply.is_error, Some(true), "{}", body(&stats_reply));
+    let raw = body(&stats_reply).to_string();
+    for canary in [
+        "canary-blocking-secret",
+        "canary-blocking-app",
+        "canary-blocking-user",
+        "canary-blocking-host.invalid",
+        "canary_blocking_db",
+        "2020-01-01T11:00:42.000000Z",
+    ] {
+        assert!(!raw.contains(canary), "analyze_capture(blocking) on Stats leaked `{canary}`: {raw}");
+    }
+
+    // 2. Unprojected variant (`session_census`) MUST be refused on Stats and allowed on Query.
+    let (census_source, census_rows) = session_census_evidence(SessionCensusCase::PostgresSharedLabels);
+    let admitted = host.server.ws.agent_read("local-evidence").unwrap();
+    let saved = admitted.local_capture_route();
+    let route = CaptureRoute { id: saved.id, generation: saved.generation };
+    let census_fixture =
+        LocalCaptureFixture::with_shutdown_on(census_source, census_rows, SourceShutdown::Quiescent, route).await;
+    drop(admitted);
+    host.server = host.server.clone().with_local_captures(Arc::new(
+        OutboxCaptureReader::delivery(
+            census_fixture.outbox.as_ref().unwrap().delivery(),
+            CompletedCaptureBudget::default(),
+            Arc::new(culprit_portable_roster::builtin_roster()),
+        )
+        .unwrap(),
+    ));
+    let census_args = json!({
+        "connection": "local-evidence",
+        "observation_id": census_fixture.manifest.capture.observation_id,
+        "analysis": "session_census",
+    });
+    let stats_census =
+        host.server.handle("fixture", LOCAL_CAPTURE_TOOL, census_args.as_object().unwrap().clone()).await;
+    assert_eq!(
+        stats_census.is_error,
+        Some(true),
+        "unprojected analyze_capture variant must be refused on Stats: {}",
+        body(&stats_census)
+    );
+    assert_eq!(body(&stats_census)["error"]["code"], "permission_denied");
+
+    host.server.ws.set_agent_access("local-evidence", AgentAccess::Query).unwrap();
+    // A grant change issues a new capture generation, so Query reads an original sealed on that generation.
+    let (census_source, census_rows) = session_census_evidence(SessionCensusCase::PostgresSharedLabels);
+    let admitted = host.server.ws.agent_read("local-evidence").unwrap();
+    let saved = admitted.local_capture_route();
+    let route = CaptureRoute { id: saved.id, generation: saved.generation };
+    let census_fixture =
+        LocalCaptureFixture::with_shutdown_on(census_source, census_rows, SourceShutdown::Quiescent, route).await;
+    drop(admitted);
+    host.server = host.server.clone().with_local_captures(Arc::new(
+        OutboxCaptureReader::delivery(
+            census_fixture.outbox.as_ref().unwrap().delivery(),
+            CompletedCaptureBudget::default(),
+            Arc::new(culprit_portable_roster::builtin_roster()),
+        )
+        .unwrap(),
+    ));
+    let query_args = json!({
+        "connection": "local-evidence",
+        "observation_id": census_fixture.manifest.capture.observation_id,
+        "analysis": "session_census",
+    });
+    let query_census =
+        host.server.handle("fixture", LOCAL_CAPTURE_TOOL, query_args.as_object().unwrap().clone()).await;
+    assert_ne!(query_census.is_error, Some(true), "{}", body(&query_census));
+}
+
+#[tokio::test]
+async fn analyze_capture_checks_grant_before_lookup_requires_token_on_stats_and_masks_blocking_prose_and_refs() {
+    use culprit_collector_host::{
+        analytical::test_support::LocalCaptureFixture,
+        outbox::{CaptureRoute, CompletedCaptureBudget},
+    };
+    use culprit_core::evidence::test_support::{JobsCase, MetadataQueueCase, jobs_evidence, metadata_queue_evidence};
+    use culprit_core::telemetry::SourceShutdown;
+    use culprit_workspace::OutboxCaptureReader;
+
+    struct CountingOutboxReader {
+        inner: OutboxCaptureReader,
+        analyze_calls: AtomicUsize,
+        list_calls: AtomicUsize,
+    }
+    impl LocalCaptureReader for CountingOutboxReader {
+        fn timeout(&self) -> Duration {
+            self.inner.timeout()
+        }
+        fn analyze<'a>(&'a self, request: LocalCaptureRequest<'a>) -> LocalCaptureTask<'a> {
+            self.analyze_calls.fetch_add(1, Ordering::SeqCst);
+            self.inner.analyze(request)
+        }
+        fn list_scoped_observation_ids<'a>(
+            &'a self,
+            scope: culprit_workspace::AuthorizedLocalCaptureScope,
+        ) -> culprit_workspace::LocalCaptureIdsTask<'a> {
+            self.list_calls.fetch_add(1, Ordering::SeqCst);
+            self.inner.list_scoped_observation_ids(scope)
+        }
+    }
+
+    // 1. Grant check runs BEFORE touching the reader/outbox: an absent observation_id with an unprojected
+    //    analysis (`session_census`) on Stats returns localized PermissionDenied with 0 reader invocations (no oracle).
+    let mut host = Host::new();
+    let counter_reader = Arc::new(RefusedReader(AtomicUsize::new(0)));
+    host.server = host.server.clone().with_local_captures(counter_reader.clone());
+    host.server.ws.set_agent_access("local-evidence", AgentAccess::Stats).unwrap();
+    let absent_unprojected = json!({
+        "connection": "local-evidence",
+        "observation_id": "f".repeat(32),
+        "analysis": "session_census",
+    });
+    let denied = culprit_core::i18n::scope_async(
+        "en",
+        host.server.handle("fixture", LOCAL_CAPTURE_TOOL, absent_unprojected.as_object().unwrap().clone()),
+    )
+    .await;
+    assert_eq!(denied.is_error, Some(true), "{}", body(&denied));
+    assert_eq!(body(&denied)["error"]["code"], "permission_denied", "{}", body(&denied));
+    let expected_en = culprit_core::i18n::scope("en", || culprit_core::t!("engine.agent.capture_requires_query"));
+    assert_eq!(body(&denied)["error"]["message"], expected_en);
+    let denied_fr = culprit_core::i18n::scope_async(
+        "fr",
+        host.server.handle("fixture", LOCAL_CAPTURE_TOOL, absent_unprojected.as_object().unwrap().clone()),
+    )
+    .await;
+    assert_eq!(denied_fr.is_error, Some(true), "{}", body(&denied_fr));
+    assert_eq!(body(&denied_fr)["error"]["code"], "permission_denied", "{}", body(&denied_fr));
+    let expected_fr = culprit_core::i18n::scope("fr", || culprit_core::t!("engine.agent.capture_requires_query"));
+    assert_ne!(expected_fr, expected_en);
+    // Tool handling establishes English before the handler runs, so a French caller scope does not change the reply.
+    assert_eq!(body(&denied_fr)["error"]["message"], expected_en);
+    assert_eq!(
+        counter_reader.0.load(Ordering::SeqCst),
+        0,
+        "unprojected analysis on Stats must be refused before invoking LocalCaptureReader"
+    );
+
+    // 2. On Stats, raw observation_id and malformed non-token input are refused with NotFound BEFORE any reader call
+    //    and match absent-token NotFound verbatim, while the keyed ObservationId token succeeds, masks blocking and
+    //    non-empty metadata_queue prose/explanations, and keys references.
+    let (source, rows) = metadata_queue_evidence(MetadataQueueCase::Observed);
+    let mut host = Host::with_saved_connection(culprit_core::engine_ids::POSTGRES, "postgres://reader@localhost/shop");
+    host.server.ws.set_agent_access("local-evidence", AgentAccess::Stats).unwrap();
+    let admitted = host.server.ws.agent_read("local-evidence").unwrap();
+    let saved = admitted.local_capture_route();
+    let route = CaptureRoute { id: saved.id, generation: saved.generation };
+    let masker = admitted.identity_masker();
+    let blocking_fixture = LocalCaptureFixture::with_shutdown_on(source, rows, SourceShutdown::Quiescent, route).await;
+    drop(admitted);
+    let counting_reader = Arc::new(CountingOutboxReader {
+        inner: OutboxCaptureReader::delivery(
+            blocking_fixture.outbox.as_ref().unwrap().delivery(),
+            CompletedCaptureBudget::default(),
+            Arc::new(culprit_portable_roster::builtin_roster()),
+        )
+        .unwrap(),
+        analyze_calls: AtomicUsize::new(0),
+        list_calls: AtomicUsize::new(0),
+    });
+    host.server = host.server.clone().with_local_captures(counting_reader.clone());
+    let raw_id = blocking_fixture.manifest.capture.observation_id.clone();
+    let valid_token = masker.mask(culprit_model::SensitiveKind::ObservationId, &raw_id);
+    let absent_token = masker.mask(culprit_model::SensitiveKind::ObservationId, "absent-capture-id");
+
+    let call_blocking = |id: &str| {
+        let server = host.server.clone();
+        let args = json!({
+            "connection": "local-evidence",
+            "observation_id": id,
+            "analysis": "blocking",
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        async move { server.handle("fixture", LOCAL_CAPTURE_TOOL, args).await }
+    };
+
+    let raw_reply = call_blocking(&raw_id).await;
+    assert_eq!(
+        (counting_reader.list_calls.load(Ordering::SeqCst), counting_reader.analyze_calls.load(Ordering::SeqCst)),
+        (0, 0),
+        "raw non-token observation_id must be refused before any LocalCaptureReader call"
+    );
+    let malformed_reply = call_blocking("not-a-valid-token").await;
+    assert_eq!(
+        (counting_reader.list_calls.load(Ordering::SeqCst), counting_reader.analyze_calls.load(Ordering::SeqCst)),
+        (0, 0),
+        "malformed non-token observation_id must be refused before any LocalCaptureReader call"
+    );
+    let absent_reply = call_blocking(&absent_token).await;
+    assert_eq!(
+        counting_reader.analyze_calls.load(Ordering::SeqCst),
+        0,
+        "absent observation token must not invoke LocalCaptureReader::analyze"
+    );
+    assert_eq!(raw_reply.is_error, Some(true), "raw observation_id must be refused on Stats: {}", body(&raw_reply));
+    assert_eq!(body(&raw_reply)["error"]["code"], "not_found", "{}", body(&raw_reply));
+    assert_eq!(
+        serde_json::to_value(&raw_reply).unwrap(),
+        serde_json::to_value(&malformed_reply).unwrap(),
+        "raw observation_id and malformed id must produce identical NotFound replies on Stats"
+    );
+    assert_eq!(
+        serde_json::to_value(&raw_reply).unwrap(),
+        serde_json::to_value(&absent_reply).unwrap(),
+        "raw observation_id and absent token must produce identical NotFound replies on Stats"
+    );
+
+    let token_reply = call_blocking(&valid_token).await;
+    assert_ne!(
+        token_reply.is_error,
+        Some(true),
+        "keyed observation token must succeed on Stats: {}",
+        body(&token_reply)
+    );
+    assert_eq!(counting_reader.analyze_calls.load(Ordering::SeqCst), 1);
+    let payload = body(&token_reply);
+    for field in ["title", "summary", "investigation", "verify"] {
+        let text = payload["blocking"][field].as_str().unwrap_or_default();
+        assert!(text.is_empty() || text == "…", "blocking.{field} was not masked on Stats: {text:?}");
+    }
+    for line in payload["blocking"]["limitations"].as_array().into_iter().flatten() {
+        let text = line.as_str().unwrap_or_default();
+        assert!(text.is_empty() || text == "…", "blocking.limitations entry not masked on Stats: {text:?}");
+    }
+    let mq = &payload["blocking"]["metadata_queue"];
+    let mq_summary = mq["summary"].as_str().unwrap_or_default();
+    assert!(mq_summary.is_empty() || mq_summary == "…", "metadata_queue.summary not masked: {mq_summary:?}");
+    for line in mq["limitations"].as_array().into_iter().flatten() {
+        let text = line.as_str().unwrap_or_default();
+        assert!(text.is_empty() || text == "…", "metadata_queue.limitations not masked: {text:?}");
+    }
+    let explanations = mq["explanations"].as_array().expect("metadata_queue.explanations array");
+    assert!(!explanations.is_empty(), "MetadataQueueCase::Observed must populate metadata_queue.explanations: {mq}");
+    for exp in explanations {
+        for field in ["victim_summary", "mechanism", "investigation", "verify"] {
+            let text = exp[field].as_str().unwrap_or_default();
+            assert!(text.is_empty() || text == "…", "metadata_queue.explanations[].{field} not masked: {text:?}");
+        }
+    }
+    // References under Stats must be keyed tokens (`redacted-...`), never bare unkeyed SHA-256 hex digests.
+    for ptr in ["/original/reference", "/followup/reference"] {
+        let reference = payload.pointer(ptr).and_then(Value::as_str).unwrap_or_default();
+        assert!(
+            reference.starts_with("redacted-"),
+            "{ptr} must use keyed IdentityMasker token on Stats, got `{reference}`"
+        );
+    }
+    let chains = payload["blocking"]["chains"].as_array().expect("blocking.chains array");
+    assert!(!chains.is_empty(), "MetadataQueueCase::Observed must populate blocking.chains");
+    for chain in chains {
+        let reference = chain["reference"].as_str().unwrap_or_default();
+        assert!(
+            reference.starts_with("redacted-"),
+            "blocking chain reference must use keyed IdentityMasker token on Stats, got `{reference}`"
+        );
+    }
+
+    // 3. Snapshot entry_reference uses keyed IdentityMasker tokens on Stats and unkeyed SHA-256 hex on Query.
+    let (jobs_source, jobs_rows) = jobs_evidence(JobsCase::Failed);
+    let jobs_admitted = host.server.ws.agent_read("local-evidence").unwrap();
+    let jobs_saved = jobs_admitted.local_capture_route();
+    let jobs_route = CaptureRoute { id: jobs_saved.id, generation: jobs_saved.generation };
+    let jobs_fixture =
+        LocalCaptureFixture::with_shutdown_on(jobs_source, jobs_rows, SourceShutdown::Quiescent, jobs_route).await;
+    drop(jobs_admitted);
+    host.server = host.server.clone().with_local_captures(Arc::new(
+        OutboxCaptureReader::delivery(
+            jobs_fixture.outbox.as_ref().unwrap().delivery(),
+            CompletedCaptureBudget::default(),
+            Arc::new(culprit_portable_roster::builtin_roster()),
+        )
+        .unwrap(),
+    ));
+    let jobs_raw_id = jobs_fixture.manifest.capture.observation_id.clone();
+    let jobs_token = masker.mask(culprit_model::SensitiveKind::ObservationId, &jobs_raw_id);
+    let jobs_stats_args = json!({
+        "connection": "local-evidence",
+        "observation_id": jobs_token,
+        "analysis": "jobs",
+    });
+    let jobs_stats =
+        host.server.handle("fixture", LOCAL_CAPTURE_TOOL, jobs_stats_args.as_object().unwrap().clone()).await;
+    assert_ne!(jobs_stats.is_error, Some(true), "jobs capture on Stats failed: {}", body(&jobs_stats));
+    let stats_entries = body(&jobs_stats)["jobs"]["entries"].as_array().expect("jobs.entries array").clone();
+    assert!(!stats_entries.is_empty(), "JobsCase::Failed must populate jobs.entries");
+    for entry in &stats_entries {
+        let reference = entry["reference"].as_str().unwrap_or_default();
+        assert!(
+            reference.starts_with("redacted-"),
+            "jobs entry_reference must use keyed IdentityMasker token on Stats, got `{reference}`"
+        );
+    }
+    host.server.ws.set_agent_access("local-evidence", AgentAccess::Query).unwrap();
+    // A grant change issues a new capture generation, so Query reads an original sealed on that generation.
+    let (jobs_source, jobs_rows) = jobs_evidence(JobsCase::Failed);
+    let jobs_admitted = host.server.ws.agent_read("local-evidence").unwrap();
+    let jobs_saved = jobs_admitted.local_capture_route();
+    let jobs_route = CaptureRoute { id: jobs_saved.id, generation: jobs_saved.generation };
+    let jobs_fixture =
+        LocalCaptureFixture::with_shutdown_on(jobs_source, jobs_rows, SourceShutdown::Quiescent, jobs_route).await;
+    drop(jobs_admitted);
+    host.server = host.server.clone().with_local_captures(Arc::new(
+        OutboxCaptureReader::delivery(
+            jobs_fixture.outbox.as_ref().unwrap().delivery(),
+            CompletedCaptureBudget::default(),
+            Arc::new(culprit_portable_roster::builtin_roster()),
+        )
+        .unwrap(),
+    ));
+    let jobs_query_args = json!({
+        "connection": "local-evidence",
+        "observation_id": jobs_fixture.manifest.capture.observation_id,
+        "analysis": "jobs",
+    });
+    let jobs_query =
+        host.server.handle("fixture", LOCAL_CAPTURE_TOOL, jobs_query_args.as_object().unwrap().clone()).await;
+    assert_ne!(jobs_query.is_error, Some(true), "jobs capture on Query failed: {}", body(&jobs_query));
+    let query_entries = body(&jobs_query)["jobs"]["entries"].as_array().expect("jobs.entries array").clone();
+    assert_eq!(query_entries.len(), stats_entries.len());
+    let query_ref = query_entries[0]["reference"].as_str().unwrap_or_default();
+    assert!(!query_ref.starts_with("redacted-"), "Query entry_reference should remain unmasked digest: {query_ref}");
+    assert_ne!(query_ref, stats_entries[0]["reference"].as_str().unwrap_or_default());
+}
+
+#[tokio::test]
+async fn analyze_capture_on_stats_with_uninitialized_outbox_returns_same_not_found_for_raw_and_absent_token() {
+    use culprit_collector_host::outbox::CompletedCaptureBudget;
+    use culprit_workspace::OutboxCaptureReader;
+
+    let mut host = Host::new();
+    let uninitialized_dir = host.directory.join("never-initialized-outbox");
+    host.server = host.server.clone().with_local_captures(Arc::new(
+        OutboxCaptureReader::directory(
+            uninitialized_dir,
+            CompletedCaptureBudget::default(),
+            Arc::new(culprit_portable_roster::builtin_roster()),
+        )
+        .unwrap(),
+    ));
+    host.server.ws.set_agent_access("local-evidence", AgentAccess::Stats).unwrap();
+
+    let raw_args = json!({
+        "connection": "local-evidence",
+        "observation_id": "missing",
+        "analysis": "jobs",
+    });
+    let absent_token_args = json!({
+        "connection": "local-evidence",
+        "observation_id": format!("redacted-{}", "0".repeat(64)),
+        "analysis": "jobs",
+    });
+    let raw_reply = host.server.handle("fixture", LOCAL_CAPTURE_TOOL, raw_args.as_object().unwrap().clone()).await;
+    let token_reply =
+        host.server.handle("fixture", LOCAL_CAPTURE_TOOL, absent_token_args.as_object().unwrap().clone()).await;
+    assert_eq!(raw_reply.is_error, Some(true), "{}", body(&raw_reply));
+    assert_eq!(token_reply.is_error, Some(true), "{}", body(&token_reply));
+    assert_eq!(body(&raw_reply)["error"]["code"], "not_found");
+    assert_eq!(
+        body(&token_reply),
+        body(&raw_reply),
+        "absent valid-shaped token on uninitialized outbox must match raw-id NotFound reply"
+    );
+}
+
+#[tokio::test]
+async fn analyze_capture_enforces_roster_admission_and_captured_engine_equality() {
+    use culprit_collector_host::analytical::test_support::{LocalCaptureFixture, SourceAcquisitionCase};
+    use culprit_collector_host::outbox::CompletedCaptureBudget;
+    use culprit_workspace::{LocalCaptureRoute, LocalCapturedAnalysis, OutboxCaptureReader};
+    use std::sync::Mutex;
+
+    // 1. Saved connection whose engine (MSSQL) is excluded from the host's roster must be refused
+    // before invoking the local capture reader.
+    let dir = std::env::temp_dir().join(format!(
+        "culprit-mcp-local-capture-roster-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+    ));
+    let ws_full = Workspace::open_in(&dir, Arc::new(culprit_portable_roster::builtin_roster()));
+    ws_full
+        .add_connection(NewConnection {
+            name: "mssql-conn".into(),
+            input: "Server=localhost,14333;Database=fixture".into(),
+            engine: Some(culprit_core::engine_ids::MSSQL),
+            auth: Some(AuthKind::PASSWORD),
+            ..Default::default()
+        })
+        .unwrap();
+    ws_full.set_agent_access("mssql-conn", AgentAccess::Query).unwrap();
+    drop(ws_full);
+
+    let pg_only = Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap());
+    let ws_pg = Arc::new(Workspace::open_in(&dir, pg_only));
+    let calls = Arc::new(AtomicUsize::new(0));
+    struct CountingReader(Arc<AtomicUsize>);
+    impl LocalCaptureReader for CountingReader {
+        fn timeout(&self) -> Duration {
+            Duration::from_secs(1)
+        }
+        fn analyze<'a>(&'a self, _: LocalCaptureRequest<'a>) -> LocalCaptureTask<'a> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async { Err(DeliveryProblem::Integrity.error()) })
+        }
+    }
+    let server_pg =
+        CulpritMcp::new(ws_pg, crate::Options::default()).with_local_captures(Arc::new(CountingReader(calls.clone())));
+    let args = json!({
+        "connection": "mssql-conn",
+        "observation_id": "a".repeat(32),
+        "analysis": "source_overhead",
+    });
+    let reply = server_pg.handle("fixture", LOCAL_CAPTURE_TOOL, args.as_object().unwrap().clone()).await;
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(
+        reply.is_error,
+        Some(true),
+        "analyze_capture must refuse connection whose engine is excluded from roster: {}",
+        body(&reply)
+    );
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        0,
+        "reader must not be invoked when saved connection engine is unadmitted"
+    );
+
+    // 2. Saved connection is POSTGRES (full roster), custom LocalCaptureReader returns an MSSQL
+    // capture -> analyze_capture must refuse engine mismatch.
+    let fixture = LocalCaptureFixture::source_acquisition(SourceAcquisitionCase::Complete).await;
+    let outbox_reader = OutboxCaptureReader::delivery(
+        fixture.outbox.as_ref().unwrap().delivery(),
+        CompletedCaptureBudget::default(),
+        Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
+    let guard = culprit_core::limits::OperationGuard::new(outbox_reader.timeout()).unwrap();
+    let mssql_analysis = outbox_reader
+        .analyze(LocalCaptureRequest {
+            route: Some(LocalCaptureRoute {
+                id: "local-evidence",
+                generation: culprit_collector_host::analytical::test_support::FIXTURE_ROUTE_GENERATION,
+            }),
+            connection: "local-evidence",
+            observation_id: &fixture.manifest.capture.observation_id,
+            analysis: LocalCaptureAnalysisKind::SourceOverhead,
+            operation: guard.handle(),
+        })
+        .await
+        .unwrap();
+
+    struct ForeignEngineReader(Mutex<Option<LocalCapturedAnalysis>>);
+    impl LocalCaptureReader for ForeignEngineReader {
+        fn timeout(&self) -> Duration {
+            Duration::from_secs(1)
+        }
+        fn analyze<'a>(&'a self, _: LocalCaptureRequest<'a>) -> LocalCaptureTask<'a> {
+            let value = self.0.lock().unwrap().take();
+            Box::pin(async move { value.ok_or_else(|| DeliveryProblem::Integrity.error()) })
+        }
+    }
+
+    let mut host =
+        Host::with_saved_connection(culprit_core::engine_ids::POSTGRES, "postgres://reader@localhost:5432/fixture");
+    host.server.ws.set_agent_access("local-evidence", AgentAccess::Query).unwrap();
+    host.server =
+        host.server.clone().with_local_captures(Arc::new(ForeignEngineReader(Mutex::new(Some(mssql_analysis)))));
+    let args = json!({
+        "connection": "local-evidence",
+        "observation_id": fixture.manifest.capture.observation_id,
+        "analysis": "source_overhead",
+    });
+    let reply = host.server.handle("fixture", LOCAL_CAPTURE_TOOL, args.as_object().unwrap().clone()).await;
+    assert_eq!(
+        reply.is_error,
+        Some(true),
+        "analyze_capture must refuse MSSQL capture returned for a POSTGRES connection: {}",
+        body(&reply)
+    );
 }

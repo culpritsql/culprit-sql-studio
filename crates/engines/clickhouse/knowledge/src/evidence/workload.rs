@@ -75,6 +75,7 @@ impl ClickHousePopulation {
 impl ClickHouseQueryFamily {
     pub fn statement(&self, text: String) -> QueryStat {
         QueryStat {
+            recompile_on_execution: None,
             id: self.family.clone(),
             query_hash: Some(self.family.clone()),
             text,
@@ -110,9 +111,7 @@ impl ClickHouseQueryFamily {
         }
     }
     pub fn redact_statement(&mut self) {
-        if let DefinitionPayload::Available { text, .. } = &self.sample {
-            self.sample = DefinitionPayload::sql_with_grammar(text, culprit_clickhouse_portable::PROFILE.grammar);
-        }
+        self.sample.redact_for_grammar(culprit_clickhouse_portable::PROFILE.grammar);
     }
 }
 

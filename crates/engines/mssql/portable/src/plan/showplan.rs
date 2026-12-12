@@ -7,7 +7,7 @@ use culprit_model::GrammarProfile;
 use culprit_model::plan::{
     MAX_PLAN_BYTES, is_iso_timestamp, is_scanner_identifier, sanitize_scanner_identifier, sanitize_sql_type_name,
 };
-use culprit_model::sql::{redact_sql_for_grammar, strip_database};
+use culprit_model::sql::{redact_expression_for_grammar, redact_sql_for_grammar};
 
 use super::parameter_types;
 use super::redaction;
@@ -40,6 +40,7 @@ pub enum ShowplanRedactionError {
 #[derive(Clone, Copy)]
 enum AttrClass {
     TextSql,
+    TextExpr,
     Database,
     Server,
     Boundary,
@@ -345,8 +346,8 @@ fn classify_showplan_attr(element: &str, attr: &str) -> AttrClass {
         ("Aggregate", "AggType") => AttrClass::Enum(AGG_TYPES),
         ("Aggregate", "Distinct") => AttrClass::Bool,
 
-        ("ScalarOperator", "ScalarString" | "ConstValue") => AttrClass::TextSql,
-        ("Const", "ConstValue") => AttrClass::TextSql,
+        ("ScalarOperator", "ScalarString" | "ConstValue") => AttrClass::TextExpr,
+        ("Const", "ConstValue") => AttrClass::TextExpr,
         ("Compare", "CompareOp") => AttrClass::Enum(COMPARE_OPS),
         ("Logical", "Operation") => AttrClass::Enum(LOGICAL_OPERATIONS),
         ("Convert", "DataType") => AttrClass::SqlType,
@@ -363,8 +364,13 @@ fn classify_showplan_attr(element: &str, attr: &str) -> AttrClass {
         (
             "RemoteQuery" | "RemoteScan" | "RemoteRange" | "RemoteModify" | "RemoteInsert" | "RemoteUpdate"
             | "RemoteDelete",
-            "RemoteQuery" | "RemoteObject",
+            "RemoteQuery",
         ) => AttrClass::TextSql,
+        (
+            "RemoteQuery" | "RemoteScan" | "RemoteRange" | "RemoteModify" | "RemoteInsert" | "RemoteUpdate"
+            | "RemoteDelete",
+            "RemoteObject",
+        ) => AttrClass::TextExpr,
 
         ("Object", "Database") => AttrClass::Database,
         ("Object", "Server") => AttrClass::Server,
@@ -380,13 +386,13 @@ fn classify_showplan_attr(element: &str, attr: &str) -> AttrClass {
         ("ColumnReference", "Schema" | "Table" | "Alias" | "Column") => AttrClass::SqlIdent,
         ("ColumnReference", "TableReferenceId") => AttrClass::SignedInt,
         ("ColumnReference", "ParameterDataType") => AttrClass::ParameterType,
-        ("ColumnReference", "ParameterCompiledValue" | "ParameterRuntimeValue") => AttrClass::TextSql,
+        ("ColumnReference", "ParameterCompiledValue" | "ParameterRuntimeValue") => AttrClass::TextExpr,
 
         ("ParameterSensitivePredicate", "LowBoundary" | "HighBoundary") => AttrClass::Boundary,
 
         ("Warnings", "NoJoinPredicate") => AttrClass::Bool,
         ("PlanAffectingConvert", "ConvertIssue") => AttrClass::Enum(&["Cardinality Estimate", "Seek Plan"]),
-        ("PlanAffectingConvert", "Expression") => AttrClass::TextSql,
+        ("PlanAffectingConvert", "Expression") => AttrClass::TextExpr,
         ("SpillToTempDb", "SpillLevel" | "SpilledThreadCount") => AttrClass::Number,
         (
             "SortSpillDetails" | "HashSpillDetails" | "ExchangeSpillDetails",
@@ -656,7 +662,7 @@ impl<'a> XmlScanner<'a> {
                 }
             }
             let replacement = if non_ws {
-                xml_escape(&strip_database(&redact_sql_for_grammar(&run.decoded, grammar)))
+                xml_escape(&redact_sql_for_grammar(&run.decoded, grammar))
             } else {
                 xml_escape(&run.decoded)
             };
@@ -702,7 +708,6 @@ impl<'a> XmlScanner<'a> {
                             pending_text = Some(PendingText { start: pos, end, decoded, has_cdata: true });
                         }
                     }
-                    self.saw_markup = true;
                     pos = end;
                     continue;
                 }
@@ -725,7 +730,6 @@ impl<'a> XmlScanner<'a> {
                         }
                         replacements.push((pos..end, "<!-- … -->".to_string()));
                     }
-                    self.saw_markup = true;
                     pos = end;
                 } else if rest.starts_with("<?xml") {
                     return Err(ShowplanRedactionError::InvalidXmlDecl);
@@ -936,9 +940,10 @@ fn redact_attr_value(element: &str, attr: &str, decoded: &str, grammar: &Grammar
         AttrClass::Server => Some(culprit_model::SensitiveKind::HostEndpoint.sql_placeholder().to_string()),
         AttrClass::Boundary => Some("?".to_string()),
         AttrClass::ParameterType => Some(xml_escape(&parameter_types::redact(decoded).unwrap_or_default())),
-        AttrClass::TextSql => Some(xml_escape(&strip_database(&redact_sql_for_grammar(decoded, grammar)))),
+        AttrClass::TextSql => Some(xml_escape(&redact_sql_for_grammar(decoded, grammar))),
+        AttrClass::TextExpr => Some(xml_escape(&redact_expression_for_grammar(decoded, grammar))),
         AttrClass::SqlIdent => {
-            if is_scanner_identifier(decoded, grammar, 2, true) {
+            if is_valid_showplan_ident(decoded, grammar) {
                 None
             } else {
                 Some("…".to_string())
@@ -967,6 +972,14 @@ fn redact_attr_value(element: &str, attr: &str, decoded: &str, grammar: &Grammar
         }
         AttrClass::Mask => Some("…".to_string()),
     }
+}
+
+fn is_valid_showplan_ident(decoded: &str, grammar: &GrammarProfile) -> bool {
+    // One quoted-identifier rule. A token this grammar accepts as a closed quote is already decided.
+    if grammar.is_valid_quoted_identifier_token(decoded) {
+        return true;
+    }
+    is_scanner_identifier(decoded, grammar, 2, true)
 }
 
 fn is_nonnegative_number(s: &str) -> bool {
@@ -1227,6 +1240,15 @@ mod tests {
             try_redact_showplan("<ShowPlanXML/><![CDATA[SECRET_TOP_CDATA]]>", grammar),
             Err(ShowplanRedactionError::MalformedXml)
         );
+        assert_eq!(
+            try_redact_showplan("<!-- Culprit could not safely redact this XML plan. -->", grammar),
+            Err(ShowplanRedactionError::NoMarkup),
+            "a comment with no element is not a showplan, so the failure marker stays a refusal"
+        );
+        assert_eq!(try_redact_showplan(&redaction_failed(), grammar), Err(ShowplanRedactionError::NoMarkup));
+        assert_eq!(redact_showplan(&redaction_failed(), grammar), redaction_failed());
+        assert_eq!(try_redact_showplan("<!-- SECRET_ONLY_COMMENT -->", grammar), Err(ShowplanRedactionError::NoMarkup));
+        assert_eq!(redact_showplan("<!-- SECRET_ONLY_COMMENT -->", grammar), redaction_failed());
         let mut many_attrs = String::from("<ShowPlanXML");
         for i in 0..=MAX_XML_ATTRS_PER_ELEMENT {
             many_attrs.push_str(&format!(" a{i}=\"1\""));

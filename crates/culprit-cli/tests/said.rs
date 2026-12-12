@@ -196,13 +196,36 @@ fn json_connection_warnings_stay_in_the_right_document() {
     let markdown = execute(&h, &["--format", "md", "conn", "add", "shop", "--no-test", "--url", url], None);
     assert_eq!(markdown.status.code(), Some(1));
     assert!(markdown.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&markdown.stderr).starts_with(&culprit_core::t!("cli.password_in_url_warning")));
+    let markdown_stderr = String::from_utf8_lossy(&markdown.stderr);
+    assert!(markdown_stderr.contains(&culprit_core::t!("cli.no_markdown")));
+    assert!(!markdown_stderr.contains(&culprit_core::t!("cli.password_in_url_warning")));
+    assert!(!markdown_stderr.contains("example-password"));
 
     let removed = execute(&h, &["--format", "json", "conn", "rm", "shop"], None);
     assert!(removed.status.success());
     assert!(removed.stderr.is_empty());
     let body: serde_json::Value = serde_json::from_slice(&removed.stdout).unwrap();
     assert_eq!(body, serde_json::json!({"ok": true, "message": culprit_core::t!("cli.removed", name = "shop")}));
+}
+
+#[test]
+fn unsupported_formats_refuse_conn_add_before_password_warning() {
+    let h = home("unsupported-format-conn-add");
+    let url = "postgres://reader:example-password@db.invalid/shop";
+    for (fmt, expected_msg) in
+        [("md", culprit_core::t!("cli.no_markdown")), ("sarif", culprit_core::t!("cli.no_sarif"))]
+    {
+        let output = execute(&h, &["--format", fmt, "conn", "add", "shop", "--no-test", "--url", url], None);
+        assert_eq!(output.status.code(), Some(1), "{fmt}");
+        assert!(output.stdout.is_empty(), "{fmt}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(&expected_msg), "{fmt}: stderr missing expected refusal: {stderr}");
+        assert!(
+            !stderr.contains(&culprit_core::t!("cli.password_in_url_warning")),
+            "{fmt}: unsupported format must not emit password warning before target establishment: {stderr}"
+        );
+        assert!(!stderr.contains("example-password"), "{fmt}: stderr leaked password: {stderr}");
+    }
 }
 
 #[test]

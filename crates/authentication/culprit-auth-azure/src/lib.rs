@@ -127,19 +127,77 @@ pub struct AzureCredential {
     endpoint: Arc<dyn IdentityEndpoint>,
     audiences: Mutex<BTreeMap<Audience, AudienceCache>>,
 }
+/// Exhaustive check (no wildcard arm): adding a secret-bearing variant forces a compile error here and enforces `0o077 == 0`.
+fn config_carries_secret(config: &IdentityConfig) -> bool {
+    match config {
+        IdentityConfig::WorkloadIdentity { .. } => false,
+        IdentityConfig::ManagedIdentity { .. } => false,
+    }
+}
+
+#[cfg(unix)]
+fn unix_config_mode_allowed(mode: u32, carries_secret: bool) -> bool {
+    if mode & 0o022 != 0 {
+        return false;
+    }
+    if carries_secret && mode & 0o077 != 0 {
+        return false;
+    }
+    true
+}
+
 impl AzureCredential {
     pub fn from_file(path: &std::path::Path) -> Result<Self> {
         use std::io::Read;
-        let file = std::fs::File::open(path).map_err(|_| configuration_error())?;
-        if !file.metadata().is_ok_and(|metadata| metadata.is_file()) {
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+            options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+        }
+        let file = options.open(path).map_err(|_| configuration_error())?;
+        let metadata = file.metadata().map_err(|_| configuration_error())?;
+        if !metadata.is_file() {
             return Err(configuration_error());
         }
-        let mut bytes = Vec::new();
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
+            if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                return Err(configuration_error());
+            }
+        }
+        #[cfg(unix)]
+        let file_mode = {
+            use std::os::unix::fs::{MetadataExt, PermissionsExt};
+            // SAFETY: geteuid takes no arguments and performs no caller-controlled memory access.
+            if metadata.uid() != unsafe { libc::geteuid() } {
+                return Err(configuration_error());
+            }
+            let mode = metadata.permissions().mode();
+            if !unix_config_mode_allowed(mode, false) {
+                return Err(configuration_error());
+            }
+            mode
+        };
+        let mut bytes = zeroize::Zeroizing::new(Vec::new());
         file.take(MAX_CONFIGURATION_BYTES + 1).read_to_end(&mut bytes).map_err(|_| configuration_error())?;
         if bytes.len() as u64 > MAX_CONFIGURATION_BYTES {
             return Err(configuration_error());
         }
-        let config = serde_json::from_slice(&bytes).map_err(|_| configuration_error())?;
+        let config: IdentityConfig = serde_json::from_slice(&bytes).map_err(|_| configuration_error())?;
+        #[cfg(unix)]
+        if !unix_config_mode_allowed(file_mode, config_carries_secret(&config)) {
+            return Err(configuration_error());
+        }
         Self::new(config)
     }
     pub fn new(config: IdentityConfig) -> Result<Self> {

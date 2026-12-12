@@ -60,6 +60,9 @@ pub struct ConnectionProfile {
     /// Additional names accepted when a person explicitly selects this engine.
     pub selection_aliases: &'static [&'static str],
     pub connection_options: &'static [(&'static str, &'static str)],
+    /// Well-known driver options accepted in pasted connection strings without effect and never stored.
+    /// Must never include transport security, certificate, host verification, channel binding, encryption, or auth keys.
+    pub ignored_connection_options: &'static [&'static str],
     pub default_database: &'static str,
     pub system_databases: &'static [&'static str],
     pub default_port: Option<u16>,
@@ -76,7 +79,21 @@ pub struct ConnectionProfile {
     pub validates_statements_on_server: bool,
     pub server_read_statements: &'static [&'static str],
     pub authentication: Option<&'static ConnectionAuthentication>,
+    /// Connection-string authentication selector option declared by this engine (for example, ADO.NET `Authentication`),
+    /// if this engine supports selecting authentication via a connection-string property.
+    pub connection_auth_selector: Option<&'static str>,
+    /// Supported connection-string authentication selector values declared by this engine as
+    /// `(accepted_spelling, canonical_mechanism_id, auth_kind_slug)` tuples.
+    pub connection_auth_selector_values: &'static [(&'static str, &'static str, &'static str)],
+    /// Recognised but unsupported connection-string authentication selector values declared by this engine
+    /// as `(accepted_spelling, closed_display_name)` tuples for safe import-skip notices.
+    pub unsupported_auth_selector_values: &'static [(&'static str, &'static str)],
+    /// Canonical connection option key for application read-intent routing, if this engine declares one.
+    pub application_intent_option: Option<&'static str>,
     pub entra_allowed_host_suffixes: &'static [&'static str],
+    /// Whether this engine admits a server-directed redirect `(origin_host, target_host, target_port, options)`.
+    /// `None` refuses every redirect away from the configured destination.
+    pub allows_redirect_target: Option<fn(&str, &str, u16, &[(&str, &str)]) -> bool>,
     pub azure_database_label: &'static str,
     pub azure_resource_type: Option<&'static str>,
     pub read_safety: &'static ReadSafetyProfile,
@@ -100,6 +117,8 @@ pub struct PlanProfile {
     pub unsupported_format: Option<fn(&str) -> Option<CatalogKey<'static>>>,
     pub deadlock_retry_detail: Option<TextSpec>,
     pub deadlock_limitation: Option<TextSpec>,
+    /// A leading collection sentence the engine itself wrote, kept when the rest of a note is withheld.
+    pub keeps_deadlock_collection_sentence: fn(&str) -> bool,
     pub dialect: &'static dyn Dialect,
     /// Native table kinds whose index and statistics advice must address the catalog parent.
     pub parent_advice_kinds: &'static [&'static str],
@@ -136,6 +155,16 @@ pub struct PlanProfile {
     pub plan_ident_keep_parts: u8,
     pub plan_text_syntax: u8,
     pub plan_sensitive_operators: &'static [&'static str],
+    /// Closed set of synthetic angle-bracket targets (`<temporary>`, `<derived#>`, etc.) allowed on operator lines.
+    /// `#` matches 1..=10 ASCII digits.
+    pub plan_synthetic_targets: &'static [&'static str],
+    /// Parenthesized-syntax operators whose `(...)` argument names a table identifier (stripped to `plan_ident_keep_parts`).
+    pub plan_table_operators: &'static [&'static str],
+    /// Closed set of static phase descriptions allowed verbatim inside parenthesized-syntax operators / JSON descriptions.
+    pub plan_safe_descriptions: &'static [&'static str],
+    /// Text-plan `Key: value` labels whose value is a comma-separated list of object names (capped at `plan_ident_keep_parts`)
+    /// rather than a SQL expression (e.g. `Relation`, `Trigger`, `Conflict Arbiter Indexes`).
+    pub plan_object_labels: &'static [&'static str],
 }
 
 /// Advice an owner can give for a leading wildcard on a filtered column.
@@ -176,6 +205,7 @@ pub type StatisticsAdviceFn = fn(StatisticsAdviceInput<'_>) -> (String, Option<S
 /// An actionable relation and plain predicate columns, already resolved by the plan rule.
 pub struct StatisticsAdviceInput<'a> {
     pub dialect: &'a dyn Dialect,
+    pub grammar: &'a GrammarProfile,
     pub table_leaf: &'a str,
     pub qualified_table: Option<&'a str>,
     pub columns: &'a [crate::SqlIdent],
@@ -185,12 +215,27 @@ pub struct StatisticsAdviceInput<'a> {
 }
 
 impl StatisticsAdviceInput<'_> {
+    pub fn table_label(&self) -> String {
+        crate::plan::format_plan_ident_for_grammar(self.table_leaf, self.grammar)
+    }
+
+    pub fn column_labels(&self) -> Vec<String> {
+        self.columns
+            .iter()
+            .map(|column| crate::plan::format_plan_ident_for_grammar(column.as_str(), self.grammar))
+            .collect()
+    }
+
     pub fn refresh(&self) -> Option<String> {
         self.dialect.refresh_statistics(self.qualified_table?)
     }
 
     pub fn quoted_columns(&self) -> String {
-        self.columns.iter().map(|column| self.dialect.quote(column.as_str())).collect::<Vec<_>>().join(", ")
+        self.columns
+            .iter()
+            .map(|column| self.dialect.quote(column.as_str()).unwrap_or_else(|_| "…".to_owned()))
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 
     pub fn statistic_name(&self, prefix: &str, suffix: &str) -> String {
@@ -201,7 +246,7 @@ impl StatisticsAdviceInput<'_> {
         {
             name
         } else {
-            self.dialect.quote(&name)
+            self.dialect.quote(&name).unwrap_or_else(|_| "…".to_owned())
         }
     }
 }
@@ -422,7 +467,6 @@ pub struct ReportingProfile {
     pub wait_log_category_meaning: TextSpec,
     pub wait_log_category_gist: TextSpec,
     pub explain_aggregate_run_variation: bool,
-    pub compilation_recheck_directive: Option<CompilationDirective>,
     pub retains_statement_family_entries: bool,
     pub monitoring_markers: &'static [&'static str],
     pub monitoring_prefixes: &'static [&'static str],
@@ -691,14 +735,29 @@ impl PlanProfile {
 
 impl Profile {
     /// Borrow the recorded server metadata using the profile selected for that server.
-    pub fn server_policy<'a>(&self, server: &'a ServerInfo) -> ServerPolicyInput<'a> {
-        ServerPolicyInput {
-            product: self.product(&server.product).expect("an engine profile has a primary product"),
+    /// A profile with no product has no policy. The roster refuses that profile where it is built.
+    pub fn server_policy<'a>(
+        &self,
+        server: &'a ServerInfo,
+    ) -> Result<ServerPolicyInput<'a>, crate::roster::EngineRefusal> {
+        let Some(product) = self.product(&server.product) else {
+            return Err(crate::roster::EngineRefusal::InvalidSource);
+        };
+        Ok(ServerPolicyInput {
+            product,
             version: &server.version,
             edition: server.edition.as_deref(),
             platform: server.platform,
             database: &server.database,
             capabilities: &server.capabilities,
+        })
+    }
+
+    /// Product label for wording. A profile with no product uses the generic label.
+    pub fn server_name(&self, server: &ServerInfo) -> &'static str {
+        match self.server_policy(server) {
+            Ok(policy) => policy.name(),
+            Err(_) => self.label(),
         }
     }
 
@@ -721,8 +780,74 @@ impl Profile {
         self.products.first().map_or("Database", |product| product.label)
     }
 
-    pub fn connection_option(&self, normalized: &str) -> Option<&'static str> {
-        lookup(self.connection.connection_options, normalized)
+    pub fn connection_option(&self, key: &str) -> Option<&'static str> {
+        self.connection
+            .connection_options
+            .iter()
+            .find(|(candidate, _)| candidate.eq_ignore_ascii_case(key))
+            .map(|(_, canonical)| *canonical)
+    }
+
+    pub fn connection_options(&self) -> &'static [(&'static str, &'static str)] {
+        self.connection.connection_options
+    }
+
+    pub fn ignored_connection_options(&self) -> &'static [&'static str] {
+        self.connection.ignored_connection_options
+    }
+
+    pub fn is_ignored_connection_option(&self, key: &str) -> bool {
+        self.connection.ignored_connection_options.iter().any(|candidate| candidate.eq_ignore_ascii_case(key))
+    }
+
+    /// Resolve an authentication option key declared by an authentication kind supported by this engine.
+    pub fn auth_option(&self, key: &str) -> Option<&'static str> {
+        let policy = self.connection.authentication?;
+        let check =
+            |kind: crate::AuthKind| kind.declared_options().iter().copied().find(|opt| key.eq_ignore_ascii_case(opt));
+        if policy.aws_iam_token_supported
+            && let Some(canonical) = check(crate::AuthKind::AWS_IAM)
+        {
+            return Some(canonical);
+        }
+        if policy.entra_resource.is_some()
+            && let Some(canonical) = check(crate::AuthKind::ENTRA)
+        {
+            return Some(canonical);
+        }
+        None
+    }
+
+    /// Whether this engine declares the given connection-string authentication selector option.
+    pub fn accepts_entra_selector(&self, key: &str) -> bool {
+        self.connection.connection_auth_selector.is_some_and(|opt| key.eq_ignore_ascii_case(opt))
+    }
+
+    /// Parse a connection-string authentication selector value declared by this engine into
+    /// `(canonical_mechanism_id, auth_kind_slug)`. Empty or unsupported values return `None`.
+    pub fn parse_connection_auth_selector(&self, value: &str) -> Option<(&'static str, &'static str)> {
+        let trimmed = value.trim();
+        self.connection
+            .connection_auth_selector_values
+            .iter()
+            .find(|(spelling, _, _)| spelling.eq_ignore_ascii_case(trimmed))
+            .map(|(_, canonical, kind)| (*canonical, *kind))
+    }
+
+    /// Look up a recognised-but-unsupported connection-string authentication selector value declared by
+    /// this engine. Returns the closed display name, or `None` for any unrecognised text.
+    pub fn unsupported_connection_auth_selector(&self, value: &str) -> Option<&'static str> {
+        let trimmed = value.trim();
+        self.connection
+            .unsupported_auth_selector_values
+            .iter()
+            .find(|(spelling, _)| spelling.eq_ignore_ascii_case(trimmed))
+            .map(|(_, name)| *name)
+    }
+
+    /// Canonical application-intent connection option declared by this engine, if any.
+    pub fn application_intent_option(&self) -> Option<&'static str> {
+        self.connection.application_intent_option
     }
 
     pub fn default_database(&self) -> &'static str {
@@ -805,6 +930,19 @@ impl Profile {
         self.connection.entra_allowed_host_suffixes
     }
 
+    /// Whether this engine admits a server-directed redirect from `origin_host` to `(target_host, target_port)`.
+    pub fn allows_redirect_target(
+        &self,
+        origin_host: &str,
+        target_host: &str,
+        target_port: u16,
+        options: &[(&str, &str)],
+    ) -> bool {
+        self.connection
+            .allows_redirect_target
+            .is_some_and(|validate| validate(origin_host, target_host, target_port, options))
+    }
+
     pub fn azure_database_label(&self) -> &'static str {
         self.connection.azure_database_label
     }
@@ -831,6 +969,10 @@ impl Profile {
 
     pub fn deadlock_limitation(&self) -> Option<String> {
         self.plan.deadlock_limitation.as_ref().map(TextSpec::render)
+    }
+
+    pub fn keeps_deadlock_collection_sentence(&self, line: &str) -> bool {
+        (self.plan.keeps_deadlock_collection_sentence)(line)
     }
 
     pub fn dialect(&self) -> &'static dyn Dialect {
@@ -1307,7 +1449,7 @@ impl Profile {
     }
 
     pub fn compilation_recheck_directive(&self) -> Option<&'static CompilationDirective> {
-        self.reporting.compilation_recheck_directive.as_ref()
+        self.grammar.compilation_recheck_directive.as_ref()
     }
 
     pub fn retains_statement_family_entries(&self) -> bool {

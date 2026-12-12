@@ -1,11 +1,15 @@
 use super::{
-    ActivityObservation, DefinitionPayload, MAX_MAINTENANCE_STATEMENT_BYTES, MaintenanceClassification,
-    MaintenanceClassificationIssue, classify_maintenance_for_grammar,
+    ActivityObservation, MAX_MAINTENANCE_STATEMENT_BYTES, MaintenanceClassification, MaintenanceClassificationIssue,
+    StatementMaintenance, classify_maintenance_for_grammar,
 };
 use crate::{maintenance::MaintenanceKind, telemetry::*};
 
 fn current(sql: &str) -> ActivityObservation {
     let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    current_for_grammar(sql, crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar())
+}
+
+fn current_for_grammar(sql: &str, grammar: &crate::dialect::GrammarProfile) -> ActivityObservation {
     ActivityObservation {
         session_context: None,
         key: ActivityKey {
@@ -15,7 +19,6 @@ fn current(sql: &str) -> ActivityObservation {
         },
         scope: ActivityScopeBasis::RequestDatabase,
         state: "running".into(),
-        idle: false,
         database: Some("db".into()),
         command: None,
         elapsed_ms: Some("1000".into()),
@@ -28,12 +31,11 @@ fn current(sql: &str) -> ActivityObservation {
         query_hash: None,
         statement_identity: Some(NativeIdentity::new("native-current-statement")),
         client: None,
-        statement: crate::telemetry::DefinitionPayload::sql_with_grammar(
-            sql,
-            crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar(),
-        ),
+        statement: crate::telemetry::DefinitionPayload::sql_with_grammar(sql, grammar),
+        statement_maintenance: Some(StatementMaintenance::classify_for_grammar(sql, grammar)),
         blocking_status: ActivityBlockingStatus::Known,
         waiting_on_lock: None,
+        idle: false,
     }
 }
 
@@ -48,7 +50,7 @@ fn scoped_maintenance_classification_matches_saved_for_each_engine() {
     let mut expected = [0, 1, 0, 2, 0, 0, 2, 0, 0, 3, 0, 0, 2, 0, 0, 0, 0, 0].into_iter().map(|index| answers[index]);
     for engine in culprit_portable_roster::builtin_roster().engines() {
         for sql in ["ANALYZE orders", "ALTER INDEX orders_ix ON dbo.orders REBUILD", "SELECT id FROM orders"] {
-            let observation = current(sql);
+            let observation = current_for_grammar(sql, engine.grammar());
             assert_eq!(
                 format!("{:?}", classify_maintenance_for_grammar(engine.grammar(), &observation)),
                 expected.next().unwrap()
@@ -131,5 +133,18 @@ fn invalid_or_oversized_native_payloads_are_unresolved_instead_of_known_non_main
     assert_eq!(
         crate::maintenance::classify_maintenance_for_grammar(mssql_grammar, &row),
         MaintenanceClassification::Unresolved { reason: MaintenanceClassificationIssue::InvalidObservation }
+    );
+}
+
+#[test]
+fn absent_typed_maintenance_fact_never_falls_back_to_sql_text() {
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    let mssql_grammar = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar();
+    let mut row = current("ALTER INDEX ix ON dbo.orders REBUILD");
+    row.statement = DefinitionPayload::from_redacted_text("ALTER INDEX ix ON dbo.orders REBUILD".into());
+    row.statement_maintenance = None;
+    assert_eq!(
+        crate::maintenance::classify_maintenance_for_grammar(mssql_grammar, &row),
+        MaintenanceClassification::Unresolved { reason: MaintenanceClassificationIssue::StatementUnavailable }
     );
 }

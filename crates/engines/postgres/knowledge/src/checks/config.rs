@@ -298,9 +298,12 @@ fn words<P, C, V, W, T>(
                         big.iter()
                             .take(5)
                             .map(|t| {
+                                let table = profile
+                                    .dialect()
+                                    .qualified(&[&t.schema, &t.name])
+                                    .unwrap_or_else(|_| "…".to_owned());
                                 format!(
-                                    "ALTER TABLE {} SET (autovacuum_vacuum_scale_factor = 0.01, autovacuum_analyze_scale_factor = 0.02);",
-                                    profile.dialect().qualified(&[&t.schema, &t.name])
+                                    "ALTER TABLE {table} SET (autovacuum_vacuum_scale_factor = 0.01, autovacuum_analyze_scale_factor = 0.02);"
                                 )
                             })
                             .collect::<Vec<_>>()

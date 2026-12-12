@@ -4,7 +4,7 @@ pub mod actual;
 pub mod advice_sql;
 #[cfg(not(culprit_browser_catalog))]
 pub mod analysis_provenance;
-mod auth_kind;
+pub mod auth_kind;
 pub mod authentication_endpoint;
 pub mod capability;
 pub mod catalog;

@@ -108,7 +108,9 @@ fn churn_case(
         (rate, hours, None)
     };
     let profile = engine.spec();
-    let policy = profile.server_policy(server);
+    let Ok(policy) = profile.server_policy(server) else {
+        return None;
+    };
     let spec = profile.connection_churn_spec(policy)?;
     let limit = spec.min_per_second;
     if rate < limit {

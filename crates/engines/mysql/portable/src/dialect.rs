@@ -1,27 +1,33 @@
-use culprit_model::dialect::{Dialect, IndexKeys, NewIndex, unique};
+use culprit_model::dialect::{Dialect, EmptyIdentifier, IndexKeys, NewIndex, unique};
 
 /// The pure MySQL and MariaDB SQL dialect.
 pub struct Mysql;
 
 impl Dialect for Mysql {
-    fn quote(&self, ident: &str) -> String {
-        format!("`{}`", ident.replace('`', "``"))
+    fn quote(&self, ident: &str) -> Result<String, EmptyIdentifier> {
+        if ident.is_empty() {
+            return Err(EmptyIdentifier);
+        }
+        Ok(format!("`{}`", ident.replace('`', "``")))
     }
 
     fn create_index_with_keys(&self, index: &NewIndex, key_source: IndexKeys<'_>) -> Option<String> {
         // InnoDB has no INCLUDE: secondary indexes already carry the primary key, so extra columns would have to become
         // keys. No partial indexes either.
+        let name = self.quote(index.name).ok()?;
+        let keys = key_source.render(self, index, false).ok()?;
         Some(format!(
-            "CREATE {}INDEX {}\n    ON {} ({})\n    ALGORITHM=INPLACE LOCK=NONE;",
+            "CREATE {}INDEX {name}\n    ON {} ({keys})\n    ALGORITHM=INPLACE LOCK=NONE;",
             unique(index),
-            self.quote(index.name),
-            index.target,
-            key_source.render(self, index, false)
+            index.target
         ))
     }
 
     fn drop_index(&self, schema: &str, table: &str, index: &str) -> String {
-        online_drop_index(&self.qualified(&[schema, table]), &self.quote(index))
+        match (self.qualified(&[schema, table]), self.quote(index)) {
+            (Ok(table), Ok(index)) => online_drop_index(&table, &index),
+            _ => String::new(),
+        }
     }
 
     fn drop_index_from_tokens(&self, table: &str, index: &str) -> Option<String> {

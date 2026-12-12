@@ -55,8 +55,8 @@ fn now() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }
 
-fn io_error(path: &Path, error: std::io::Error) -> Error {
-    Error::internal(format!("{}: {error}", path.display()))
+fn io_error(_path: &Path, _error: std::io::Error) -> Error {
+    Error::internal(culprit_core::t!("engine.saved.file_invalid"))
 }
 
 fn same(a: &str, b: &str) -> bool {
@@ -69,17 +69,13 @@ impl SavedQueries {
     }
 
     fn load(&self) -> Result<QueriesFile> {
-        if !self.file.exists() {
-            return Ok(QueriesFile::default());
-        }
-        let text = fs::read_to_string(&self.file).map_err(|e| io_error(&self.file, e))?;
-        toml::from_str(&text).map_err(|e| {
-            Error::invalid(culprit_core::t!(
-                "engine.saved.file_invalid",
-                file = self.file.display().to_string(),
-                why = e.to_string()
-            ))
-        })
+        const MAX_SAVED_QUERIES_BYTES: u64 = 4 * 1024 * 1024;
+        let text = match private_fs::read_regular_string_bounded(&self.file, MAX_SAVED_QUERIES_BYTES) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(QueriesFile::default()),
+            Err(e) => return Err(io_error(&self.file, e)),
+        };
+        toml::from_str(&text).map_err(|_| Error::invalid(culprit_core::t!("engine.saved.file_invalid")))
     }
 
     fn save(&self, file: &QueriesFile) -> Result<()> {
@@ -203,6 +199,19 @@ mod tests {
         assert!(saved.get("Late").is_err());
         assert!(saved.delete("Late").is_err());
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_broken_queries_file_does_not_repeat_its_text_or_path() {
+        let dir = std::env::temp_dir().join(format!("culprit-saved-broken-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let canary = "CANARY_SAVED_SQL_9f3a";
+        fs::write(dir.join("queries.toml"), format!("{canary} = [[[\n")).unwrap();
+        let error = SavedQueries::new(&dir).list().unwrap_err();
+        assert!(!error.message.contains(canary), "{error}");
+        assert!(!error.message.contains(&dir.display().to_string()), "{error}");
+        let _ = fs::remove_dir_all(&dir);
     }
 }
 

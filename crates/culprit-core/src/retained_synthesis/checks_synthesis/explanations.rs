@@ -26,6 +26,14 @@ pub struct Explanation {
     pub mechanism: Option<String>,
     pub action: Option<String>,
     pub verify: Option<String>,
+    /// Catalog message whose render is `victim_summary`, when that prose is product wording.
+    pub victim_message: Option<crate::i18n::Message>,
+    /// Catalog message whose render is `mechanism`.
+    pub mechanism_message: Option<crate::i18n::Message>,
+    /// Catalog message whose render is `action`.
+    pub action_message: Option<crate::i18n::Message>,
+    /// Catalog messages whose renders are entries of `limitations`, in the same order when both were recorded together.
+    pub limitation_messages: Vec<crate::i18n::Message>,
     pub affected: Vec<DerivedIncidentQuery>,
     pub candidates: Vec<DerivedIncidentQuery>,
     pub culprits: Vec<DerivedIncidentQuery>,
@@ -36,12 +44,23 @@ impl Explanation {
     fn merge_followup(&mut self, followup: Self) {
         append_paragraph(&mut self.victim_summary, followup.victim_summary);
         append_paragraph(&mut self.mechanism, followup.mechanism);
+        let previous_action = self.action.clone();
         append_paragraph(&mut self.action, followup.action);
         append_paragraph(&mut self.verify, followup.verify);
+        append_message(&mut self.victim_message, followup.victim_message);
+        append_message(&mut self.mechanism_message, followup.mechanism_message);
+        if self.action_message.is_none()
+            && followup.action_message.is_some()
+            && let Some(previous) = previous_action.filter(|text| !text.is_empty())
+        {
+            self.action_message = Some(crate::i18n::Message::Text { text: previous });
+        }
+        append_message(&mut self.action_message, followup.action_message);
         self.affected.extend(followup.affected);
         self.candidates.extend(followup.candidates);
         self.culprits.extend(followup.culprits);
         self.limitations.extend(followup.limitations);
+        self.limitation_messages.extend(followup.limitation_messages);
         self.context_evidence.extend(followup.context_evidence);
     }
 
@@ -60,12 +79,29 @@ impl Explanation {
             mechanism: Some(explanation.into()),
             action: Some(action.into()),
             verify: Some(verify.into()),
+            victim_message: None,
+            mechanism_message: None,
+            action_message: None,
+            limitation_messages: vec![],
             affected: vec![],
             candidates: vec![],
             culprits: vec![],
             limitations: vec![],
             context_evidence: vec![],
         }
+    }
+
+    /// Append a recorded mechanism sentence. The stored prose stays the render of the recorded message.
+    pub fn append_mechanism_message(&mut self, message: crate::i18n::Message) {
+        let text = message.render();
+        let previous = self.mechanism.clone();
+        append_paragraph(&mut self.mechanism, Some(text));
+        if self.mechanism_message.is_none()
+            && let Some(previous) = previous.filter(|text| !text.is_empty())
+        {
+            self.mechanism_message = Some(previous.into());
+        }
+        append_message(&mut self.mechanism_message, Some(message));
     }
 }
 
@@ -78,6 +114,14 @@ fn append_paragraph(existing: &mut Option<String>, additional: Option<String>) {
         }
         None => *existing = Some(additional),
     }
+}
+
+fn append_message(existing: &mut Option<crate::i18n::Message>, additional: Option<crate::i18n::Message>) {
+    let Some(additional) = additional else { return };
+    *existing = Some(match existing.take() {
+        Some(current) => crate::i18n::Message::sequence(vec![current, additional], "\n\n"),
+        None => additional,
+    });
 }
 pub mod commit_pipeline;
 pub(super) mod source_answers;
@@ -593,6 +637,7 @@ fn native_failure_observation(
     };
     let mut explanation = Explanation::words(&entry.explanation, &entry.investigation, &entry.verify);
     explanation.victim_summary = Some(entry.title.clone());
+    explanation.victim_message = entry.title_message.clone();
     explanation.limitations = report.limitations;
     if candidate_sql.is_available() || candidate_client.is_some() {
         let reference = original.reference(position)?;

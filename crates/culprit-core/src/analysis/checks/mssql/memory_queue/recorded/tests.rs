@@ -528,7 +528,7 @@ fn display_redaction_removes_private_literals_without_rewriting_original_native_
     let mut waiter = grant("41", ExecutionGrantState::Waiting);
     let raw = "SELECT raw_context_marker FROM dbo.orders WHERE private_value=N'private-native-literal-canary'";
     waiter.request.as_mut().unwrap().statement = serde_json::from_value(json!({
-        "state":"available", "text":raw, "sha256":digest(raw.as_bytes()), "redaction_version":1
+        "state":"available", "text":raw, "sha256":digest(raw.as_bytes()), "redaction_version":culprit_model::plan::REDACTION_VERSION
     }))
     .unwrap();
     assert!(waiter.is_valid());
@@ -746,7 +746,7 @@ fn partial_concurrent_reservations_preserve_positive_context_with_bounded_redact
         "列".repeat(1000)
     );
     first.request.as_mut().unwrap().statement = serde_json::from_value(json!({
-        "state":"available","text":raw,"sha256":digest(raw.as_bytes()),"redaction_version":1
+        "state":"available","text":raw,"sha256":digest(raw.as_bytes()),"redaction_version":culprit_model::plan::REDACTION_VERSION
     }))
     .unwrap();
     let mut later_sql = ordinary_reservation("43", Some("2048"));

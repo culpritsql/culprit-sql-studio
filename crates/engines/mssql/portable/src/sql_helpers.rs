@@ -1,13 +1,12 @@
 //! SQL Server statement inspection helpers built on the engine's own grammar profile.
 
-use culprit_model::sql::{has_compilation_directive, lexer::readings_for_grammar, without_parameter_list};
+use culprit_model::sql::{lexer::readings_for_grammar, without_parameter_list};
 
-/// Whether T-SQL explicitly asks to compile a statement on every run with `OPTION (RECOMPILE)`, including a list
-/// with other query hints. Literals, comments and quoted names cannot supply the hint; unreadable text is unknown.
-pub fn has_mssql_recompile_hint(text: &str) -> bool {
+#[cfg(test)]
+fn has_mssql_recompile_hint(text: &str) -> bool {
     crate::PROFILE
         .compilation_recheck_directive()
-        .is_some_and(|directive| has_compilation_directive(text, crate::filter_grammar(), directive))
+        .is_some_and(|directive| culprit_model::sql::has_compilation_directive(text, crate::filter_grammar(), directive))
 }
 
 pub fn mssql_statistics_target(sql: &str) -> Option<String> {

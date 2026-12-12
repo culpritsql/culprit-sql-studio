@@ -9,7 +9,7 @@ use ts_rs::TS;
 
 use crate::{
     insights::PlanInput,
-    plan_diff::{PlanDiff, ratio_with_floor, table},
+    plan_diff::{PlanDiff, ratio_with_floor},
 };
 use culprit_model::format;
 use culprit_model::plan::{NodeKind, PlanKind, PlanNode, PlanWarning, PortablePlan as Plan};
@@ -58,17 +58,8 @@ pub(crate) fn compare_native_pair_for(
     catalogs: ScenarioCatalogs<'_>,
     policies: [PlanPolicy; 2],
 ) -> PlanDiff {
-    let [policy_a, policy_b] = policies;
     let [source_a, source_b] = PlanInput::pair(pair.a, pair.b, policies);
-    let a = crate::redact::portable(source_a);
-    let b = crate::redact::portable(source_b);
-    let mut diff = crate::plan_diff::diff_for_admitted_pair(
-        PlanInput::for_policy(&a, policy_a),
-        name_a,
-        PlanInput::for_policy(&b, policy_b),
-        name_b,
-        catalogs,
-    );
+    let mut diff = crate::plan_diff::redacted_diff(source_a, name_a, source_b, name_b, catalogs);
     append_native_scenario(&mut diff, &pair, [source_a, source_b], name_a, name_b);
     diff
 }
@@ -261,6 +252,34 @@ pub(crate) struct ScenarioCatalogs<'a> {
     shared: Option<CatalogStatistics<'a>>,
 }
 
+/// Establish a conversion on the admitted plan. Its display copy can have a masked catalog
+/// qualifier, which is deliberately not a legal column reference. Only return display text.
+fn conversion_expression<'a>(source: PlanInput<'_>, display: &'a Plan) -> Option<&'a str> {
+    let plan = source.wire();
+    let policy = source.policy();
+    let current = |text: &str| {
+        !crate::insights::predicates::current_conversions_in(plan, policy.dialect(), policy.grammar(), text).is_empty()
+    };
+    for (fact, shown) in plan.facts().conversions.iter().zip(&display.facts().conversions) {
+        if current(&fact.expression) {
+            return Some(&shown.expression);
+        }
+    }
+    for (node, shown) in plan.nodes().into_iter().zip(display.nodes()) {
+        if node.id != shown.id || !node.warnings.contains(&PlanWarning::ImplicitConversion) {
+            continue;
+        }
+        for (predicate, rendered) in
+            [(&node.predicate, &shown.predicate), (&node.seek_predicate, &shown.seek_predicate)]
+        {
+            if predicate.as_deref().is_some_and(current) {
+                return rendered.as_deref();
+            }
+        }
+    }
+    None
+}
+
 pub(crate) fn scenarios(
     a: &Plan,
     b: &Plan,
@@ -268,8 +287,9 @@ pub(crate) fn scenarios(
     name_a: &PlanName<'_>,
     name_b: &PlanName<'_>,
     catalogs: ScenarioCatalogs<'_>,
-    policies: [PlanPolicy; 2],
+    sources: [PlanInput<'_>; 2],
 ) -> Vec<Scenario> {
+    let policies = sources.map(PlanInput::policy);
     let mut out = Vec::new();
     let nodes_a: HashMap<u32, &PlanNode> = a.nodes().into_iter().map(|n| (n.id, n)).collect();
     let nodes_b: HashMap<u32, &PlanNode> = b.nodes().into_iter().map(|n| (n.id, n)).collect();
@@ -350,11 +370,12 @@ pub(crate) fn scenarios(
         });
     }
 
-    estimate_scenarios(&mut out, &pairs, (a, name_a), (b, name_b), parameters_differ, catalogs);
+    let [ga, gb] = [policies[0].grammar(), policies[1].grammar()];
+    estimate_scenarios(&mut out, &pairs, (a, name_a, ga), (b, name_b, gb), parameters_differ, catalogs);
 
     // Per table, the indexes each plan reads it through (a seek plus a lookup uses two; a scan of the table uses one).
     let mut lines: Vec<(String, String)> = Vec::new();
-    for (table_name, (in_a, in_b)) in index_use(a, b) {
+    for (table_name, (in_a, in_b)) in index_use(a, b, ga, gb) {
         if in_a == in_b {
             continue;
         }
@@ -385,35 +406,12 @@ pub(crate) fn scenarios(
         });
     }
 
-    let converts = |p: &Plan, policy: PlanPolicy| {
-        let dialect = policy.dialect();
-        let grammar = policy.grammar();
-        p.facts()
-            .conversions
-            .iter()
-            .find(|c| {
-                !crate::insights::predicates::current_conversions_in(p, dialect, grammar, &c.expression).is_empty()
-            })
-            .map(|c| c.text())
-            .or_else(|| {
-                p.nodes()
-                    .into_iter()
-                    .filter(|n| n.warnings.contains(&PlanWarning::ImplicitConversion))
-                    .flat_map(|n| [n.predicate.as_ref(), n.seek_predicate.as_ref()])
-                    .flatten()
-                    .find(|text| {
-                        !crate::insights::predicates::current_conversions_in(p, dialect, grammar, text).is_empty()
-                    })
-                    .cloned()
-            })
-    };
-    let (ca, cb) = (converts(a, policies[0]), converts(b, policies[1]));
+    let ca = conversion_expression(sources[0], a);
+    let cb = conversion_expression(sources[1], b);
     if ca.is_some() != cb.is_some() {
         let (who, other, what) = if cb.is_some() { (name_b, name_a, cb) } else { (name_a, name_b, ca) };
         let mut detail = vec![t!("core.plan_compare.conversion.detail")];
-        if let Some(w) = what {
-            // SQL Server prefixes each issue with its effect ("Seek Plan: …", "Cardinality Estimate: …").
-            let expr = w.split_once(": ").filter(|(k, _)| k.len() < 30).map_or(w.as_str(), |(_, e)| e);
+        if let Some(expr) = what {
             detail.push(t!("core.plan_compare.conversion.here", expression = format::predicate(expr)));
         }
         detail.push(t!("core.plan_compare.conversion.cause"));
@@ -489,8 +487,8 @@ pub(crate) fn scenarios(
 fn estimate_scenarios(
     out: &mut Vec<Scenario>,
     pairs: &[(&PlanNode, &PlanNode)],
-    (a, name_a): (&Plan, &PlanName<'_>),
-    (b, name_b): (&Plan, &PlanName<'_>),
+    (a, name_a, ga): (&Plan, &PlanName<'_>, &culprit_model::GrammarProfile),
+    (b, name_b, gb): (&Plan, &PlanName<'_>, &culprit_model::GrammarProfile),
     parameters_differ: bool,
     catalogs: ScenarioCatalogs<'_>,
 ) {
@@ -512,7 +510,7 @@ fn estimate_scenarios(
         if ta.max(tb) < ESTIMATE_MIN_ROWS
             || ratio_with_floor(ta, tb, 1.0) < ESTIMATE_FACTOR
             || ratio_with_floor(ea, eb, 1.0) < ESTIMATE_FACTOR
-            || x.object.is_none()
+            || (x.names.relation.is_none() && x.object.is_none())
         {
             continue;
         }
@@ -527,7 +525,7 @@ fn estimate_scenarios(
                     if !ctx.covers(after) {
                         return None;
                     }
-                    stale(ctx, before)
+                    stale(ctx, before, ga)
                 })
                 .map(|s| [s, t!("core.plan_compare.estimates.compiled_around_update")].join(" "))
                 .or_else(|| Some(t!("core.plan_compare.estimates.detail")))
@@ -540,7 +538,7 @@ fn estimate_scenarios(
                 title: if repeats {
                     t!(
                         "core.plan_compare.estimates.title_per_execution",
-                        table = table(y),
+                        table = crate::plan_diff::table_for(y, gb),
                         plan = name_a,
                         rows = expected,
                         other = name_b,
@@ -549,7 +547,7 @@ fn estimate_scenarios(
                 } else {
                     t!(
                         "core.plan_compare.estimates.title",
-                        table = table(y),
+                        table = crate::plan_diff::table_for(y, gb),
                         plan = name_a,
                         rows = expected,
                         other = name_b,
@@ -565,24 +563,28 @@ fn estimate_scenarios(
     // Within an executed plan: estimated vs actual, by the rule behind the Misestimate warning
     // (`PlanNode::misestimates`): the estimate for the runs that happened, and an operator a Limit, a semi join or a
     // merge join stopped early isn't blamed for the rows it never had to read.
-    for (plan, name, side_a, context, relations) in
-        [(a, name_a, true, catalogs.before, &before_relations), (b, name_b, false, catalogs.after, &after_relations)]
-    {
+    for (plan, name, grammar, side_a, context, relations) in [
+        (a, name_a, ga, true, catalogs.before, &before_relations),
+        (b, name_b, gb, false, catalogs.after, &after_relations),
+    ] {
         let nodes: HashMap<u32, &PlanNode> = plan.nodes().into_iter().map(|n| (n.id, n)).collect();
         for (id, factor) in plan.root.misestimates() {
             let Some(node) = nodes.get(&id) else { continue };
             // Data access only: the operators above repeat the same misestimate.
-            let (Some(actual), Some(_)) = (node.act_rows, &node.object) else { continue };
+            let Some(actual) = node.act_rows else { continue };
+            if node.names.relation.is_none() && node.object.is_none() {
+                continue;
+            }
             let estimated = node.est_rows_for_runs();
             let title = t!(
                 "core.plan_compare.estimates.misestimate",
                 plan = name.initial,
                 rows = rows(estimated),
-                table = table(node),
+                table = crate::plan_diff::table_for(node, grammar),
                 actual = format::count(actual)
             );
             let detail = context
-                .and_then(|ctx| stale(ctx, relations.get(&node.id)?))
+                .and_then(|ctx| stale(ctx, relations.get(&node.id)?, grammar))
                 .or_else(|| Some(t!("core.plan_compare.estimates.misestimate_detail")));
             let (ia, ib) = if side_a { (Some(node.id), None) } else { (None, Some(node.id)) };
             found.push((factor.abs(), Scenario { kind: ScenarioKind::Estimates, title, detail, a: ia, b: ib }));
@@ -596,8 +598,13 @@ fn estimate_scenarios(
 type IndexUse = (String, (Vec<String>, Vec<String>));
 
 /// How each plan reads the tables both plans read.
-fn index_use(a: &Plan, b: &Plan) -> Vec<IndexUse> {
-    let collect = |p: &Plan| {
+fn index_use(
+    a: &Plan,
+    b: &Plan,
+    ga: &culprit_model::GrammarProfile,
+    gb: &culprit_model::GrammarProfile,
+) -> Vec<IndexUse> {
+    let collect = |p: &Plan, grammar: &culprit_model::GrammarProfile| {
         let mut map: Vec<(culprit_model::PlanRelationName, Vec<String>)> = Vec::new();
         for n in p.nodes() {
             let Some(name) = n.names.relation.as_ref() else { continue };
@@ -609,7 +616,7 @@ fn index_use(a: &Plan, b: &Plan) -> Vec<IndexUse> {
                 }
             };
             if let Some(index) = n.names.index.as_ref() {
-                let name = index.as_str().to_owned();
+                let name = culprit_model::plan::format_plan_ident_for_grammar(index.as_str(), grammar);
                 if !entry.iter().any(|e| e.eq_ignore_ascii_case(&name)) {
                     entry.push(name);
                 }
@@ -617,21 +624,26 @@ fn index_use(a: &Plan, b: &Plan) -> Vec<IndexUse> {
         }
         map
     };
-    let (ma, mb) = (collect(a), collect(b));
+    let (ma, mb) = (collect(a, ga), collect(b, gb));
     ma.into_iter()
         .filter_map(|(t, mut ia)| {
             let mut ib = mb.iter().find(|(other, _)| crate::plan_diff::same_object(other, &t))?.1.clone();
             ia.sort_by_key(|x| x.to_lowercase());
             ib.sort_by_key(|x| x.to_lowercase());
             let same = ia.len() == ib.len() && ia.iter().zip(&ib).all(|(x, y)| x.eq_ignore_ascii_case(y));
-            Some((t.relation.as_str().to_owned(), if same { (ia.clone(), ia) } else { (ia, ib) }))
+            let rendered_table = culprit_model::plan::format_plan_ident_for_grammar(t.relation.as_str(), ga);
+            Some((rendered_table, if same { (ia.clone(), ia) } else { (ia, ib) }))
         })
         .collect()
 }
 
 /// "Statistics on orders are stale: 23% of the table changed since they were updated, 6 days before the scan." for
 /// the node's table, when Culprit knows.
-fn stale(ctx: CatalogStatistics<'_>, target: &culprit_model::PlanRelationName) -> Option<String> {
+fn stale(
+    ctx: CatalogStatistics<'_>,
+    target: &culprit_model::PlanRelationName,
+    grammar: &culprit_model::GrammarProfile,
+) -> Option<String> {
     let name = target.relation.as_str();
     let schema = target.schema.as_ref().map(culprit_model::SqlIdent::as_str);
     if !ctx.covers(target) {
@@ -647,7 +659,7 @@ fn stale(ctx: CatalogStatistics<'_>, target: &culprit_model::PlanRelationName) -
         return None;
     }
     let age = worst.1.last_updated.as_deref().and_then(|updated| format::age_between(updated, ctx.taken_at));
-    let table = name;
+    let table = culprit_model::plan::format_plan_ident_for_grammar(name, grammar);
     let share = format::percent(worst.0.min(9.99));
     Some(match age {
         Some(age) => t!("core.plan_compare.stale_age", table = table, share = share, age = age),
@@ -655,13 +667,11 @@ fn stale(ctx: CatalogStatistics<'_>, target: &culprit_model::PlanRelationName) -
     })
 }
 
-/// The statement with literals replaced and whitespace and case folded, so the same query with other values compares
-/// equal.
+/// The statement fingerprinted under each plan's grammar, so the same query with other values compares equal.
 fn statement_shapes_differ(a: &str, b: &str, [pa, pb]: [PlanInput<'_>; 2]) -> bool {
-    let a = culprit_model::sql::redact_sql_for_grammar(a, pa.grammar());
-    let b = culprit_model::sql::redact_sql_for_grammar(b, pb.grammar());
-    let shape = |sql: &str| sql.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
-    shape(&a) != shape(&b)
+    let a = culprit_model::sql::fingerprint::fingerprint_for_grammar(a, pa.grammar()).key;
+    let b = culprit_model::sql::fingerprint::fingerprint_for_grammar(b, pb.grammar()).key;
+    a != b
 }
 
 /// Threads when the plan runs in parallel: SQL Server's DegreeOfParallelism, or parallelism operators (Gather).

@@ -28,7 +28,12 @@ pub fn words<P, C, V, W, T>(
     log_waits: CaptureWords,
 ) -> LockHolder {
     // What logs the next ones, by name: no settings are given for a statement that ran once or no longer runs.
-    let log = || culprit_model::i18n::t(profile.lock_history(profile.server_policy(server)).label, &[]);
+    let log = || {
+        let Ok(policy) = profile.server_policy(server) else {
+            return String::new();
+        };
+        culprit_model::i18n::t(profile.lock_history(policy).label, &[])
+    };
     match advice {
         LockAdvice::RanOnce => {
             let window = workload.map(|w| w.window_phrase()).unwrap_or_else(|| t!("support.lock_holder.the_window"));

@@ -488,14 +488,10 @@ impl<
             Self::MssqlCacheEntryMemory(entry) => entry.redact(grammar),
             Self::MssqlCurrentExecutionProfile(point) => point.redact(),
             Self::MssqlStatementGrants(grants) => {
-                if let DefinitionPayload::Available { text, .. } = &grants.statement {
-                    grants.statement = DefinitionPayload::sql_with_grammar(text, grammar);
-                }
+                grants.statement.redact_for_grammar(grammar);
             }
             Self::MssqlQueryCompilation(compilation) => {
-                if let DefinitionPayload::Available { text, .. } = &compilation.statement {
-                    compilation.statement = DefinitionPayload::sql_with_grammar(text, grammar);
-                }
+                compilation.statement.redact_for_grammar(grammar);
             }
             _ => {}
         }

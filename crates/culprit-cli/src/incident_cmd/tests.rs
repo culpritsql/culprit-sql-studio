@@ -75,6 +75,7 @@ pub(crate) fn incident_report() -> culprit_core::IncidentReadReport {
         developer_action: "bounded action".into(),
         verification: "verify the original native scope".into(),
         caller: None,
+        messages: culprit_core::DerivedIncidentMessages::default(),
     };
     IncidentReadReport {
         database: incident.database.clone().unwrap(),

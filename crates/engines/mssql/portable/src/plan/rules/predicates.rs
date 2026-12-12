@@ -538,7 +538,7 @@ fn native_column_parts(dialect: &dyn culprit_model::dialect::Dialect, expression
     let names: Vec<_> = parts.iter().map(String::as_str).collect();
     // Native SQL Server column references are delimited. Validate the complete physical or AS reference;
     // COLLATE, arithmetic and other opaque suffixes cannot be treated as part of a column name.
-    (parts.len() >= 2 && dialect.qualified(&names) == expression.trim()).then_some(parts)
+    (parts.len() >= 2 && dialect.qualified(&names).ok().as_deref() == Some(expression.trim())).then_some(parts)
 }
 
 fn unique_conversion_relation<'a>(nodes: &[&'a PlanNode], parts: &[String]) -> Option<&'a PlanNode> {

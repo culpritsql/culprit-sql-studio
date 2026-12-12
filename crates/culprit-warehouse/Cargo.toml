@@ -22,5 +22,6 @@ serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+culprit-admission = { workspace = true, features = ["test-support"] }
 async-trait.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

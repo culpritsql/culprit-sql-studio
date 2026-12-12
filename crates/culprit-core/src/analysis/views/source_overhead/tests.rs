@@ -123,6 +123,7 @@ fn authenticated_but_unredacted_preview_is_withheld_without_mutating_the_origina
         text: text.into(),
         sha256: culprit_model::Digest::sha256(text.as_bytes()),
         redaction_version: REDACTION_VERSION,
+        recompile_on_execution: None,
     };
     assert!(input.read_metrics.as_ref().unwrap().is_valid());
     let report = explain(&input).unwrap();
@@ -201,6 +202,7 @@ fn malformed_counters_clocks_duplicate_templates_and_nonfinite_time_are_rejected
                     text: "SELECT 1".into(),
                     sha256: culprit_model::Digest::sha256(b"other"),
                     redaction_version: REDACTION_VERSION,
+                    recompile_on_execution: None,
                 }
             }
             _ => unreachable!(),
@@ -223,6 +225,7 @@ fn valid_custom_source_credentials_and_paths_are_never_public_preview_authority(
             text: text.into(),
             sha256: culprit_model::Digest::sha256(text.as_bytes()),
             redaction_version: REDACTION_VERSION,
+            recompile_on_execution: None,
         };
         assert!(input.read_metrics.as_ref().unwrap().is_valid());
         let report = explain(&input).unwrap();

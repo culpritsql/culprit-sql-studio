@@ -135,6 +135,24 @@ impl CulpritMcp {
         self.ws.roster()
     }
 
+    /// Every tool name registered in the MCP dispatch table.
+    pub fn registered_tool_names() -> Vec<&'static str> {
+        tools::ToolId::ALL.iter().map(|id| id.name()).collect()
+    }
+
+    /// Every tool name advertised by this server configuration.
+    pub fn advertised_tool_names(&self) -> Vec<String> {
+        tools::definitions(
+            self.options.tool_mode,
+            self.local_captures.is_some(),
+            self.warehouse.is_some(),
+            self.roster(),
+        )
+        .into_iter()
+        .map(|tool| tool.name.into_owned())
+        .collect()
+    }
+
     /// Install one explicitly authorized local original-capture reader. No storage is discovered or opened here.
     pub fn with_local_captures(mut self, reader: Arc<dyn LocalCaptureReader>) -> Self {
         self.local_captures = Some(reader);
@@ -556,10 +574,58 @@ fn validate_stdio_allowlist(server: &CulpritMcp) -> culprit_core::Result<()> {
 pub async fn serve_stdio(mut server: CulpritMcp) -> culprit_core::Result<()> {
     server.warn_on_store_failure = true;
     culprit_core::i18n::scope("en", || validate_stdio_allowlist(&server))?;
-    let running = server
-        .serve(rmcp::transport::stdio())
-        .await
-        .map_err(|e| culprit_core::Error::internal(format!("MCP handshake failed: {e}")))?;
-    running.waiting().await.map_err(|e| culprit_core::Error::internal(e.to_string()))?;
-    Ok(())
+    let running = server.serve(rmcp::transport::stdio()).await.map_err(handshake_failed)?;
+    session_result(running.waiting().await)
+}
+
+// The transport's initialize error can contain the complete, unvalidated client message.
+fn handshake_failed(_: rmcp::service::ServerInitializeError) -> culprit_core::Error {
+    culprit_core::Error::internal(culprit_core::t!("mcp.error.handshake_failed"))
+}
+
+fn session_result(outcome: Result<rmcp::service::QuitReason, tokio::task::JoinError>) -> culprit_core::Result<()> {
+    use rmcp::service::QuitReason;
+    match outcome {
+        Ok(QuitReason::Closed | QuitReason::Cancelled) => Ok(()),
+        _ => Err(culprit_core::Error::internal(culprit_core::t!("mcp.error.session_failed"))),
+    }
+}
+
+#[cfg(test)]
+mod transport_tests {
+    use super::*;
+    use rmcp::service::{QuitReason, ServerInitializeError};
+
+    #[test]
+    fn handshake_error_withholds_unvalidated_client_input() {
+        let marker = "CANARY_MCP_HANDSHAKE_72ad";
+        let input = serde_json::json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": "live", "arguments": {"connection": marker}}
+        });
+        let message = serde_json::from_value(input).unwrap();
+        let cause = ServerInitializeError::ExpectedInitializeRequest(Some(message));
+        assert!(cause.to_string().contains(marker));
+        let error = handshake_failed(cause);
+        assert_eq!(error.code, culprit_core::ErrorCode::Internal);
+        assert_eq!(error.message, culprit_core::t!("mcp.error.handshake_failed"));
+        assert!(!serde_json::to_string(&error).unwrap().contains(marker));
+    }
+
+    #[tokio::test]
+    async fn a_worker_failure_is_reported_without_its_task_details() {
+        for reason in [QuitReason::Closed, QuitReason::Cancelled] {
+            session_result(Ok(reason)).unwrap();
+        }
+        for nested in [true, false] {
+            let worker = tokio::spawn(std::future::pending::<()>());
+            worker.abort();
+            let cause = worker.await.unwrap_err();
+            let outcome = if nested { Ok(QuitReason::JoinError(cause)) } else { Err(cause) };
+            let error = session_result(outcome).unwrap_err();
+            assert_eq!(error.code, culprit_core::ErrorCode::Internal);
+            assert_eq!(error.message, culprit_core::t!("mcp.error.session_failed"));
+            assert!(error.hint.is_none());
+        }
+    }
 }

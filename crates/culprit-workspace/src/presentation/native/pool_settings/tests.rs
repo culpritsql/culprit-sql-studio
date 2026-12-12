@@ -126,3 +126,43 @@ async fn cli_bounds_every_native_name_field_and_final_action_without_terminal_co
     assert_eq!(value["fields_limited"], true);
     assert_eq!(value["limitations"].as_array().unwrap().len(), 8);
 }
+
+#[tokio::test]
+async fn captured_pool_settings_keys_field_references_on_stats_and_keeps_digest_on_query() {
+    use crate::presentation::mask::IdentityMasker;
+    use crate::presentation::waits::wire::pool_settings::captured_with;
+    use crate::redaction_ingress::RedactionIngress;
+    use culprit_model::SensitiveKind;
+
+    let analysis = original(PoolSettingsCase::Exact).await;
+    let ingress = RedactionIngress::from_test_secret(&culprit_core::Secret::from("42".repeat(32))).unwrap();
+    let masker = IdentityMasker::keyed(ingress);
+
+    let on_query = captured_with(&analysis, Some(granted_policy()), &masker).unwrap();
+    let on_stats = captured_with(&analysis, Some(redacted_policy()), &masker).unwrap();
+
+    let query_fields = on_query["pool_settings"]["fields"].as_array().expect("query fields");
+    let stats_fields = on_stats["pool_settings"]["fields"].as_array().expect("stats fields");
+    assert!(!query_fields.is_empty(), "PoolSettingsCase::Exact must produce fields");
+    assert_eq!(query_fields.len(), stats_fields.len());
+
+    for (q_field, s_field) in query_fields.iter().zip(stats_fields.iter()) {
+        let name = q_field["key"].as_str().expect("field key");
+        let raw_ref = analysis.reference(name).unwrap().key().unwrap();
+        let expected_token = masker.mask(SensitiveKind::NativeIdentity, &raw_ref);
+
+        assert_eq!(q_field["reference"], raw_ref, "Query must preserve raw digest reference for {name}");
+        assert_eq!(
+            s_field["reference"], expected_token,
+            "Stats must key pool_settings fields[].reference via IdentityMasker for {name}"
+        );
+        assert!(
+            s_field["reference"].as_str().is_some_and(|r| r.starts_with("redacted-")),
+            "Stats reference must be a keyed redacted token: {s_field}"
+        );
+        assert!(
+            !on_stats.to_string().contains(&raw_ref),
+            "Stats pool_settings leaked raw evidence reference digest `{raw_ref}`"
+        );
+    }
+}

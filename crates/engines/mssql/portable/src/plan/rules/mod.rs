@@ -223,16 +223,45 @@ fn rows_read(n: &PlanNode) -> f64 {
     n.rows_read_total().unwrap_or_else(|| rows_out(n))
 }
 
-fn what(n: &PlanNode) -> String {
-    n.object.clone().unwrap_or_else(|| n.op.clone())
+fn relation_has_non_plain(relation: &culprit_model::PlanRelationName, grammar: &culprit_model::GrammarProfile) -> bool {
+    relation
+        .catalog
+        .iter()
+        .chain(&relation.schema)
+        .chain(std::iter::once(&relation.relation))
+        .any(|part| !grammar.is_regular_identifier(part.as_str()))
+}
+
+fn object_label(n: &PlanNode, grammar: &culprit_model::GrammarProfile) -> Option<String> {
+    if let Some(relation) = &n.names.relation
+        && (n.object.is_none() || relation_has_non_plain(relation, grammar))
+    {
+        return Some(culprit_model::plan::format_plan_relation_for_grammar(relation, grammar));
+    }
+    n.object.clone()
+}
+
+fn what_for(n: &PlanNode, grammar: &culprit_model::GrammarProfile) -> String {
+    object_label(n, grammar).unwrap_or_else(|| n.op.clone())
 }
 
 fn first_object(n: &PlanNode) -> Option<String> {
-    first_object_node(n).and_then(|node| node.object.clone())
+    first_object_node(n).and_then(|node| {
+        node.object.clone().or_else(|| node.names.relation.as_ref().map(|rel| rel.relation.as_str().to_owned()))
+    })
+}
+
+fn first_object_leaf_label(n: &PlanNode, grammar: &culprit_model::GrammarProfile) -> Option<String> {
+    let node = first_object_node(n)?;
+    node.names
+        .relation
+        .as_ref()
+        .map(|relation| culprit_model::plan::format_plan_ident_for_grammar(relation.relation.as_str(), grammar))
+        .or_else(|| node.object.as_deref().map(table_leaf))
 }
 
 fn first_object_node(n: &PlanNode) -> Option<&PlanNode> {
-    if n.object.is_some() {
+    if n.names.relation.is_some() || n.object.is_some() {
         return Some(n);
     }
     n.children.iter().find_map(first_object_node)
@@ -260,10 +289,10 @@ pub(super) fn qualified_relation(
 ) -> Option<String> {
     let schema = name.schema.as_ref()?.as_str();
     let relation = name.relation.as_str();
-    Some(match &name.catalog {
-        Some(catalog) => dialect.qualified(&[catalog.as_str(), schema, relation]),
-        None => dialect.qualified(&[schema, relation]),
-    })
+    match &name.catalog {
+        Some(catalog) => dialect.qualified(&[catalog.as_str(), schema, relation]).ok(),
+        None => dialect.qualified(&[schema, relation]).ok(),
+    }
 }
 
 fn table_leaf(table: &str) -> String {

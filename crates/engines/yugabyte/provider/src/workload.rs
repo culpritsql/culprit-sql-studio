@@ -305,15 +305,15 @@ pub async fn read(
         history_inputs: vec![],
         source_label: Some(culprit_model::LocalizedText::new(culprit_model::message!(
             "model.workload.source.ysql",
-            scope = if probe.cluster {
+            scope = culprit_model::i18n::MessageValue::keyword(if probe.cluster {
                 "cluster"
             } else if probe.node.is_some() {
                 "node"
             } else {
                 "unknown"
-            },
+            }),
             node = probe.node.as_deref().unwrap_or_default(),
-            limited = if probe.statement_role.is_some() { "yes" } else { "no" },
+            limited = culprit_model::i18n::MessageValue::keyword(if probe.statement_role.is_some() { "yes" } else { "no" }),
             role = probe.statement_role.map(|role| role.to_string()).unwrap_or_default()
         ))),
         counter_set: Some(counter_set),
@@ -340,6 +340,7 @@ fn decode_statement(row: &Row, instruments: Instruments) -> Result<Option<QueryS
     measurements.conflict_retries = counts.conflicts;
     measurements.read_restarts = counts.read_restarts;
     Ok(Some(QueryStat {
+        recompile_on_execution: None,
         id: columns.text("id")?.to_owned(),
         text: columns.value("text")?.unwrap_or_default().to_owned(),
         executions: calls,

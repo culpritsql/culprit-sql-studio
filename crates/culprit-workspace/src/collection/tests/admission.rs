@@ -425,7 +425,7 @@ async fn admitted_authentication_keeps_the_captured_route_and_never_opens_after_
             saved.user = Some("replacement-user".into());
             saved.auth = AuthKind::NONE;
             saved.environment = Environment::Development;
-            saved.options.insert("application_name".into(), "replacement".into());
+            saved.options.insert("region".into(), "replacement".into());
             saved.ssh = Some(SshConfig {
                 destination: "invalid ssh destination with spaces".into(),
                 port: Some(0),

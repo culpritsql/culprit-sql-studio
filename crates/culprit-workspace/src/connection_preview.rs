@@ -96,6 +96,14 @@ impl<T: Serialize> PendingPreview<T> {
         })
     }
 
+    pub(crate) fn is_active(&self) -> bool {
+        let Ok(mut current) = self.0.lock() else { return false };
+        if current.as_ref().is_some_and(|preview| Instant::now() >= preview.expires) {
+            *current = None;
+        }
+        current.is_some()
+    }
+
     #[cfg(test)]
     pub(crate) fn expire(&self) {
         self.0.lock().unwrap().as_mut().unwrap().expires = Instant::now();

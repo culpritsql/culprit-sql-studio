@@ -6,7 +6,7 @@ use culprit_model::{
         facts::{PlanParameterContext, PlanParameterIssue, redact_parameter_context},
         json_size,
     },
-    sql::{redact_sql_for_grammar, strip_database},
+    sql::redact_expression_for_grammar,
 };
 
 pub const MAX_MSSQL_PARAMETER_CONTEXT_BYTES: usize = 16 * 1024;
@@ -98,7 +98,7 @@ fn redact_context(context: &mut PlanParameterContext) {
     let grammar = culprit_mssql_portable::PROFILE.grammar();
     redact_parameter_context(
         context,
-        |name| strip_database(&redact_sql_for_grammar(name, grammar)),
+        |name| redact_expression_for_grammar(name, grammar),
         culprit_mssql_portable::plan::redact_parameter_type,
     );
 }

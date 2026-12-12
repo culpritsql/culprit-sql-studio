@@ -274,9 +274,7 @@ fn valid_statement(payload: &DefinitionPayload) -> bool {
         }
 }
 fn redact_statement(payload: &mut DefinitionPayload) {
-    if let DefinitionPayload::Available { text, .. } = payload {
-        *payload = DefinitionPayload::sql_with_grammar(text, PROFILE.grammar());
-    }
+    payload.redact_for_grammar(PROFILE.grammar());
 }
 
 /// Capture bounds qualify intake, not native event clocks or historical completeness.
@@ -570,6 +568,7 @@ mod tests {
             text: raw.into(),
             sha256: culprit_model::Digest::sha256(raw.as_bytes()),
             redaction_version: REDACTION_VERSION,
+            recompile_on_execution: None,
         };
         row.deadlock.as_mut().unwrap().processes[0].statement = Some(raw.into());
         assert!(row.is_valid());

@@ -152,6 +152,7 @@ pub(crate) async fn warehouse_incident(
         .run_settled(window.label(), &request_id, token, |permit| async move {
             let _permit = permit;
             let report = language.run_async(ws.warehouse_incident(&connection, &resource, &around, token)).await?;
+            ws.roster().admit_value(&report)?;
             Ok(language.run(|| WarehouseIncidentView::new(report)))
         })
         .await

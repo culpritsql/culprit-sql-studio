@@ -140,11 +140,13 @@ fn setting_words(off: SettingOff) -> Words {
                 sql: Some("ALTER DATABASE SCOPED CONFIGURATION SET LAST_QUERY_PLAN_STATS = ON;".into()),
                 cost: Some(t!("check.last_actual_plans.last_query_plan_stats.fix_cost")),
             });
-            f.verify = vec![t!(
+            let verify_msg = culprit_model::message!(
                 "check.last_actual_plans.last_query_plan_stats.verify",
-                queries = t!("ui.common.view.queries"),
-                last_run = t!("ui.common.last_run")
-            )];
+                queries = culprit_model::message!("ui.common.view.queries"),
+                last_run = culprit_model::message!("ui.common.last_run")
+            );
+            f.verify = vec![verify_msg.render()];
+            f.messages.verify = vec![verify_msg];
         }
         SettingOff::LightweightQueryProfiling => {
             f.title = t!("check.last_actual_plans.lightweight_query_profiling.title");
@@ -154,10 +156,12 @@ fn setting_words(off: SettingOff) -> Words {
                 sql: Some("ALTER DATABASE SCOPED CONFIGURATION SET LIGHTWEIGHT_QUERY_PROFILING = ON;".into()),
                 cost: Some(t!("check.last_actual_plans.lightweight_query_profiling.fix_cost")),
             });
-            f.verify = vec![t!(
+            let verify_msg = culprit_model::message!(
                 "check.last_actual_plans.lightweight_query_profiling.verify",
-                live = t!("ui.common.view.live")
-            )];
+                live = culprit_model::message!("ui.common.view.live")
+            );
+            f.verify = vec![verify_msg.render()];
+            f.messages.verify = vec![verify_msg];
         }
     }
     f

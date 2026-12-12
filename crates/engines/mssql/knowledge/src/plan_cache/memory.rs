@@ -231,9 +231,7 @@ impl MssqlCacheEntryMemory {
 
     pub fn redact(&mut self, grammar: &culprit_model::GrammarProfile) {
         for statement in &mut self.statements {
-            if let DefinitionPayload::Available { text, .. } = &statement.statement {
-                statement.statement = DefinitionPayload::sql_with_grammar(text, grammar);
-            }
+            statement.statement.redact_for_grammar(grammar);
         }
     }
 }

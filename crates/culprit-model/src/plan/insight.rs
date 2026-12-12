@@ -27,6 +27,7 @@ pub struct InsightDraft {
     pub title: String,
     pub detail: String,
     pub fix: String,
+    pub fix_message: Option<crate::i18n::Message>,
     pub fix_sql: Option<crate::AdviceSql>,
     pub verify: String,
 }
@@ -48,6 +49,7 @@ impl InsightDraft {
             title: String::new(),
             detail: String::new(),
             fix: String::new(),
+            fix_message: None,
             fix_sql: None,
             verify: String::new(),
         }
@@ -82,6 +84,7 @@ impl InsightDraft {
             title: self.title,
             detail: self.detail,
             fix: self.fix,
+            fix_message: self.fix_message,
             fix_sql: self.fix_sql,
             verify: self.verify,
         }

@@ -225,7 +225,7 @@ fn still_present_note(was: &Finding, now: &Finding, after: &Report) -> Option<St
     (b > 0.0 && a < b * 0.5).then(|| t!("model.verify.smaller", before = &was.impact.label, now = &now.impact.label))
 }
 
-fn summary(findings: &[VerifiedFinding], new: usize) -> String {
+pub fn summary(findings: &[VerifiedFinding], new: usize) -> String {
     let n = |s: VerifyStatus| findings.iter().filter(|f| f.status == s).count();
     let (fixed, still, unknown) = (n(VerifyStatus::Fixed), n(VerifyStatus::StillPresent), n(VerifyStatus::Unknown));
     let mut out = if findings.len() == 1 {

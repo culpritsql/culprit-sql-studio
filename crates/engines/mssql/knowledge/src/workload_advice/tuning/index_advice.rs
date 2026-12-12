@@ -625,14 +625,14 @@ pub(super) fn drop_index_words<'a>(d: &DropIndex<'a>, taken_at: &str, evidence: 
     let summary_message = culprit_model::message!(
         "check.tuning_advice.drop.summary",
         index = &existing.name,
-        reasoned = if reason.is_some() { "yes" } else { "no" },
+        reasoned = culprit_model::i18n::MessageValue::keyword(if reason.is_some() { "yes" } else { "no" }),
         reason = reason.map_or_else(
             || culprit_model::i18n::MessageValue::Text(String::new()),
             |s| culprit_model::i18n::MessageValue::EngineError(s.to_owned())
         ),
-        dated = if r.valid_since.is_some() { "yes" } else { "no" },
+        dated = culprit_model::i18n::MessageValue::keyword(if r.valid_since.is_some() { "yes" } else { "no" }),
         since = r.valid_since.as_deref().map(|s| format::friendly_date(s, taken_at)).unwrap_or_default(),
-        counted = if existing.reads.is_some() { "yes" } else { "no" },
+        counted = culprit_model::i18n::MessageValue::keyword(if existing.reads.is_some() { "yes" } else { "no" }),
         reads = existing
             .reads
             .map(culprit_model::i18n::MessageValue::Count)

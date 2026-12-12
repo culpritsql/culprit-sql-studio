@@ -23,10 +23,11 @@ pub(crate) fn measured_recompile() -> crate::Observation {
 fn expensive_explicit_statement_policy_uses_its_own_lifetime_and_keeps_cause_limits() {
     let mut row = measured_recompile();
     native(&mut row).seconds_since_first_compile = 90 * 24 * 60 * 60;
-    let case = repeated_recompile(native(&mut row), crate::analysis::test_access(&crate::engine_ids::MSSQL).grammar())
-        .unwrap();
+    assert_eq!(native(&mut row).statement.recompile_on_execution(), Some(true));
+    let case = repeated_recompile(native(&mut row)).unwrap();
     assert_eq!(case.total_milliseconds, 12_000.0);
-    assert!(case.statement.contains("OPTION (RECOMPILE)"));
+    assert_eq!(case.statement, "SELECT id FROM dbo.orders WHERE customer_id = ? …");
+    assert!(!case.statement.contains("OPTION"));
     assert!(!case.statement.contains("91234"));
     let source = SourceOutcome {
         source: culprit_model::SourceId::parse(row.source.as_ref()).unwrap(),
@@ -34,7 +35,14 @@ fn expensive_explicit_statement_policy_uses_its_own_lifetime_and_keeps_cause_lim
         reason: None,
     };
     let report = explain(&[&row], Some(&source)).unwrap();
-    assert!(report.entries[0].title.contains("OPTION (RECOMPILE)"));
+    assert_eq!(
+        report.entries[0].title,
+        crate::t!(
+            "view.compilation.entry.recompile_title",
+            statement = "SELECT id FROM dbo.orders WHERE customer_id = ? …"
+        )
+    );
+    assert!(!report.entries[0].title.contains("OPTION"));
     assert!(report.entries[0].explanation.contains(&crate::format::duration(12_000.0)));
     assert!(report.entries[0].investigation.contains("keep the hint if"));
     assert!(report.limitations.contains(&crate::t!("view.compilation.limit.policy")));
@@ -57,10 +65,7 @@ fn single_cheap_or_unbounded_measurements_do_not_become_expensive_repeated_polic
         let fact = native(&mut row);
         fact.compilations = count.into();
         fact.average_duration_us = mean;
-        assert!(
-            repeated_recompile(fact, crate::analysis::test_access(&crate::engine_ids::MSSQL).grammar()).is_none(),
-            "{count}/{mean}"
-        );
+        assert!(repeated_recompile(fact).is_none(), "{count}/{mean}");
     }
 }
 
@@ -80,11 +85,8 @@ fn comments_literals_another_statement_and_module_directives_cannot_supply_this_
             let owner = roster.require(&engine_id).unwrap();
             crate::telemetry::DefinitionPayload::sql_with_grammar(sql, owner.grammar())
         };
-        assert!(
-            repeated_recompile(native(&mut row), crate::analysis::test_access(&crate::engine_ids::MSSQL).grammar())
-                .is_none(),
-            "{sql}"
-        );
+        assert_eq!(native(&mut row).statement.recompile_on_execution(), Some(false), "{sql}");
+        assert!(repeated_recompile(native(&mut row)).is_none(), "{sql}");
     }
 }
 
@@ -99,10 +101,8 @@ fn missing_protected_or_non_application_sql_preserves_measurements_without_polic
     ] {
         let mut row = measured_recompile();
         native(&mut row).statement = DefinitionPayload::Unavailable { reason };
-        assert!(
-            repeated_recompile(native(&mut row), crate::analysis::test_access(&crate::engine_ids::MSSQL).grammar())
-                .is_none()
-        );
+        assert_eq!(native(&mut row).statement.recompile_on_execution(), None);
+        assert!(repeated_recompile(native(&mut row)).is_none());
         let report = explain(&[&row], None).unwrap();
         assert_eq!(report.entries[0].identity, native(&mut row).identity);
         assert!(report.entries[0].metrics.iter().any(|metric| metric.is("view.compilation.metric.count")));
@@ -115,9 +115,45 @@ fn missing_protected_or_non_application_sql_preserves_measurements_without_polic
     ] {
         let mut row = measured_recompile();
         native(&mut row).origin = origin;
-        assert!(
-            repeated_recompile(native(&mut row), crate::analysis::test_access(&crate::engine_ids::MSSQL).grammar())
-                .is_none()
-        );
+        assert!(repeated_recompile(native(&mut row)).is_none());
+    }
+}
+
+#[test]
+fn typed_recompile_fact_survives_re_redaction_and_is_absent_on_other_engines() {
+    let mut row = measured_recompile();
+    let engine_id = crate::engine_ids::MSSQL;
+    let roster = culprit_portable_roster::builtin_roster();
+    let mssql = roster.require(&engine_id).unwrap();
+    assert_eq!(native(&mut row).statement.recompile_on_execution(), Some(true));
+    native(&mut row).statement.redact_for_grammar(mssql.grammar());
+    assert_eq!(native(&mut row).statement.recompile_on_execution(), Some(true));
+    assert!(repeated_recompile(native(&mut row)).is_some());
+
+    let plain = DefinitionPayload::sql_with_grammar("SELECT id FROM dbo.orders WHERE id = 42", mssql.grammar());
+    assert_eq!(plain.recompile_on_execution(), Some(false));
+    let mut plain_again = plain.clone();
+    plain_again.redact_for_grammar(mssql.grammar());
+    assert_eq!(plain_again.recompile_on_execution(), Some(false));
+
+    let pg = roster.require(&crate::engine_ids::POSTGRES).unwrap();
+    let pg_payload = DefinitionPayload::sql_with_grammar("SELECT id FROM orders WHERE id = 42", pg.grammar());
+    assert_eq!(pg_payload.recompile_on_execution(), None);
+    assert!(serde_json::to_value(&pg_payload).unwrap().get("recompile_on_execution").is_none());
+}
+
+/// R49b-M7: the recompile fact is derived only at raw ingress. Re-redacting a payload whose fact is unknown
+/// never reads (possibly already redacted) text to invent `Some(false)` or `Some(true)`.
+#[test]
+fn re_redaction_keeps_an_unknown_recompile_fact_unknown_r49b_m7() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let mssql = roster.require(&crate::engine_ids::MSSQL).unwrap();
+    for text in ["SELECT id FROM dbo.orders WHERE id = ?", "SELECT id FROM dbo.orders OPTION (RECOMPILE)"] {
+        let mut unknown = DefinitionPayload::from_redacted_text(text.into());
+        assert_eq!(unknown.recompile_on_execution(), None, "{text}");
+        unknown.redact_for_grammar(mssql.grammar());
+        assert_eq!(unknown.recompile_on_execution(), None, "{text}");
+        let again = unknown.clone_redacted_for_grammar(mssql.grammar());
+        assert_eq!(again.recompile_on_execution(), None, "{text}");
     }
 }

@@ -124,7 +124,18 @@ fn known(yes: bool) -> &'static str {
 
 fn qualified_with(dialect: &dyn culprit_model::dialect::Dialect, table: &str) -> String {
     let parts: Vec<String> = table.split('.').map(clean_identifier).collect();
-    dialect.qualified(&parts.iter().map(String::as_str).collect::<Vec<_>>())
+    dialect.qualified(&parts.iter().map(String::as_str).collect::<Vec<_>>()).unwrap_or_else(|_| "…".to_owned())
+}
+
+fn table_leaf_label(node: &PlanNode, grammar: &culprit_model::GrammarProfile) -> String {
+    node.names.relation.as_ref().map_or_else(
+        || table_leaf(&what(node)),
+        |rel| culprit_model::plan::format_plan_ident_for_grammar(rel.relation.as_str(), grammar),
+    )
+}
+
+fn table_leaf_raw(node: &PlanNode) -> String {
+    node.names.relation.as_ref().map_or_else(|| table_leaf(&what(node)), |rel| rel.relation.as_str().to_owned())
 }
 
 fn table_leaf(table: &str) -> String {
@@ -182,7 +193,7 @@ fn join_buffer(cx: &Context<'_>) -> Vec<InsightDraft> {
             continue;
         }
         let cond = n.predicate.clone().unwrap_or_default();
-        let own = table_leaf(&table).to_ascii_lowercase();
+        let own = table_leaf_raw(n).to_ascii_lowercase();
         let alias = n.facts().table_alias.as_ref().map(|a| a.to_ascii_lowercase());
         // Columns of this table in the join condition: `t`.`col` where t is this table's name or alias.
         let cols: Vec<String> = cond
@@ -204,12 +215,19 @@ fn join_buffer(cx: &Context<'_>) -> Vec<InsightDraft> {
             .collect();
         let impact = cx.share(n).max(cx.subtree(n) * 0.5);
         let mut d = InsightDraft::new(MysqlPlanRule::JoinBuffer.id(), InsightArea::Index, impact, vec![n.id]);
-        let leaf = table_leaf(&table);
+        let leaf = table_leaf_label(n, policy.grammar());
         let (named, columns) = (known(!cols.is_empty()), format::list(&cols));
         let read = rows_read(n);
         // MySQL listed indexes it could use on this table, yet joins through the buffer: it judged a full read
         // cheaper, or those indexes serve another condition. Either way the plan doesn't show an index is missing.
-        match (!n.facts().possible_index_names.is_empty()).then(|| n.facts().possible_index_names.join(", ")) {
+        match (!n.facts().possible_index_names.is_empty()).then(|| {
+            n.facts()
+                .possible_index_names
+                .iter()
+                .map(|name| culprit_model::plan::format_plan_ident_for_grammar(name, policy.grammar()))
+                .collect::<Vec<_>>()
+                .join(", ")
+        }) {
             Some(keys) => {
                 d.title = t!("insight.join_buffer.title_possible", table = &leaf, how = &how);
                 d.detail = t!(
@@ -396,7 +414,13 @@ fn index_ignored(cx: &Context<'_>) -> Vec<InsightDraft> {
         let mut d =
             InsightDraft::new(MysqlPlanRule::IndexIgnored.id(), InsightArea::Statistics, cx.share(n), vec![n.id]);
         d.cap = Severity::Medium;
-        d.title = t!("insight.index_ignored.title", keys = keys.join(", "), table = table_leaf(&what(n)));
+        let keys_rendered = keys
+            .iter()
+            .map(|name| culprit_model::plan::format_plan_ident_for_grammar(name, cx.policy.grammar()))
+            .collect::<Vec<_>>()
+            .join(", ");
+        d.title =
+            t!("insight.index_ignored.title", keys = keys_rendered, table = table_leaf_label(n, cx.policy.grammar()));
         let (kept, rows, indexes) = (format::percent(kept), format::count(rows_read(n)), keys.len());
         d.detail = if n.act_rows.is_some() {
             t!("insight.index_ignored.detail_kept", kept = kept, rows = rows, indexes = indexes)

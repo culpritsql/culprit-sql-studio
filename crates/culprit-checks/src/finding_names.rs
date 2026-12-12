@@ -9,6 +9,262 @@ use culprit_model::sql::{
     redact_strings_for_grammar,
 };
 
+/// Closed positive allowlist of built-in checks whose `impact.label` is constructed solely from product words and
+/// measured numbers (rulings.md:59, R43b-H1). Explicitly excludes `log-reuse-blocked` (embeds SQL Server's raw
+/// `log_reuse_wait_desc`), unknown checks, future checks, and external plugins — all of which default to `User`.
+const PRODUCT_IMPACT_LABEL_CHECKS: &[&str] = &[
+    "audit-disabled",
+    "backup-retention-short",
+    "big-result",
+    "chatty-query",
+    "checkpoint-pressure",
+    "cluster-health",
+    "compilation-policy",
+    "compile-pressure",
+    "compile-queue",
+    "config",
+    "connection-churn",
+    "dead-rows",
+    "deadlocks",
+    "duplicate-index",
+    "failing-query",
+    "filtered-scan",
+    "heap-table",
+    "heavy-query",
+    "held-cleanup",
+    "hot-rows",
+    "hot-updates",
+    "integrity-check-overdue",
+    "internal-retries",
+    "jit-overhead",
+    "large-rows",
+    "last-actual-plans",
+    "last-page-insert",
+    "lock-escalations",
+    "lock-time",
+    "log-volume",
+    "logged-errors",
+    "memory-grant",
+    "memory-queue",
+    "missing-histogram",
+    "missing-index",
+    "multixact-age",
+    "network-wait",
+    "operational-errors",
+    "over-indexed",
+    "overlapping-index",
+    "parallel-worker-shortfall",
+    "parameter-sensitive",
+    "password-auth-enabled",
+    "plan-insights",
+    "plan-regression",
+    "plan-warnings",
+    "planning-time",
+    "public-endpoint",
+    "query-family",
+    "regression",
+    "repeated-request",
+    "replica-lag",
+    "row-lock-waits",
+    "scan-heavy",
+    "sequence-capacity",
+    "slow-storage",
+    "sql-lint",
+    "stale-stats",
+    "storage-capacity",
+    "sync-stats-refresh",
+    "table-bloat",
+    "temp-spill",
+    "tier-limit",
+    "tuning-advice",
+    "unencrypted-connections",
+    "unindexed-fk",
+    "unstable-query",
+    "untrusted-constraint",
+    "unused-index",
+    "worker-pressure",
+    "xid-age",
+];
+
+/// Closed positive allowlist of built-in checks whose keyed metrics (when `m.key` is also a registered catalog key and
+/// not `check.slow_storage.metric.native_file`) carry product metric labels.
+const PRODUCT_KEYED_METRIC_LABEL_CHECKS: &[&str] = &[
+    "audit-disabled",
+    "backup-retention-short",
+    "big-result",
+    "chatty-query",
+    "checkpoint-pressure",
+    "cluster-health",
+    "compilation-policy",
+    "compile-pressure",
+    "compile-queue",
+    "config",
+    "connection-churn",
+    "dead-rows",
+    "deadlocks",
+    "duplicate-index",
+    "failing-query",
+    "filtered-scan",
+    "heap-table",
+    "heavy-query",
+    "held-cleanup",
+    "hot-rows",
+    "hot-updates",
+    "integrity-check-overdue",
+    "internal-retries",
+    "jit-overhead",
+    "large-rows",
+    "last-actual-plans",
+    "last-page-insert",
+    "lock-escalations",
+    "lock-time",
+    "log-reuse-blocked",
+    "log-volume",
+    "logged-errors",
+    "memory-grant",
+    "memory-queue",
+    "missing-histogram",
+    "missing-index",
+    "multixact-age",
+    "network-wait",
+    "operational-errors",
+    "over-indexed",
+    "overlapping-index",
+    "parallel-worker-shortfall",
+    "parameter-sensitive",
+    "password-auth-enabled",
+    "plan-insights",
+    "plan-regression",
+    "plan-warnings",
+    "planning-time",
+    "public-endpoint",
+    "query-family",
+    "regression",
+    "repeated-request",
+    "replica-lag",
+    "row-lock-waits",
+    "scan-heavy",
+    "sequence-capacity",
+    "slow-storage",
+    "sql-lint",
+    "stale-stats",
+    "storage-capacity",
+    "sync-stats-refresh",
+    "table-bloat",
+    "temp-spill",
+    "tier-limit",
+    "tuning-advice",
+    "unencrypted-connections",
+    "unindexed-fk",
+    "unstable-query",
+    "untrusted-constraint",
+    "unused-index",
+    "worker-pressure",
+    "xid-age",
+];
+
+/// Closed positive allowlist of built-in checks whose unkeyed metrics (`m.key.is_empty()`) carry product labels only.
+/// Explicitly excludes `memory-queue`, `slow-storage`, `storage-capacity`, and all unknown/plugin/future checks.
+const PRODUCT_UNKEYED_METRIC_LABEL_CHECKS: &[&str] = &[
+    "audit-disabled",
+    "backup-retention-short",
+    "big-result",
+    "chatty-query",
+    "checkpoint-pressure",
+    "cluster-health",
+    "compilation-policy",
+    "compile-pressure",
+    "compile-queue",
+    "config",
+    "connection-churn",
+    "dead-rows",
+    "deadlocks",
+    "duplicate-index",
+    "failing-query",
+    "filtered-scan",
+    "heap-table",
+    "heavy-query",
+    "held-cleanup",
+    "hot-rows",
+    "hot-updates",
+    "integrity-check-overdue",
+    "internal-retries",
+    "jit-overhead",
+    "large-rows",
+    "last-actual-plans",
+    "last-page-insert",
+    "lock-escalations",
+    "lock-time",
+    "log-reuse-blocked",
+    "log-volume",
+    "logged-errors",
+    "memory-grant",
+    "missing-histogram",
+    "missing-index",
+    "multixact-age",
+    "network-wait",
+    "operational-errors",
+    "over-indexed",
+    "overlapping-index",
+    "parallel-worker-shortfall",
+    "parameter-sensitive",
+    "password-auth-enabled",
+    "plan-insights",
+    "plan-regression",
+    "plan-warnings",
+    "planning-time",
+    "public-endpoint",
+    "query-family",
+    "regression",
+    "repeated-request",
+    "replica-lag",
+    "row-lock-waits",
+    "scan-heavy",
+    "sequence-capacity",
+    "sql-lint",
+    "stale-stats",
+    "sync-stats-refresh",
+    "table-bloat",
+    "temp-spill",
+    "tier-limit",
+    "tuning-advice",
+    "unencrypted-connections",
+    "unindexed-fk",
+    "unstable-query",
+    "untrusted-constraint",
+    "unused-index",
+    "worker-pressure",
+    "xid-age",
+];
+
+fn impact_label_source(check_id: &str) -> ProseSource {
+    if PRODUCT_IMPACT_LABEL_CHECKS.binary_search(&check_id).is_ok() {
+        ProseSource::Product
+    } else {
+        ProseSource::User
+    }
+}
+
+fn metric_label_source(check_id: &str, metric_key: &str) -> ProseSource {
+    if metric_key == "check.slow_storage.metric.native_file" {
+        return ProseSource::Engine;
+    }
+    if metric_key.is_empty() {
+        return if PRODUCT_UNKEYED_METRIC_LABEL_CHECKS.binary_search(&check_id).is_ok() {
+            ProseSource::Product
+        } else {
+            ProseSource::User
+        };
+    }
+    if PRODUCT_KEYED_METRIC_LABEL_CHECKS.binary_search(&check_id).is_ok()
+        && culprit_model::i18n::english().message(metric_key).is_some()
+    {
+        ProseSource::Product
+    } else {
+        ProseSource::User
+    }
+}
+
 /// Borrowed catalog names from an admitted scan used to corroborate display names on a shared finding.
 pub struct CatalogNameEvidence<'a> {
     pub database: &'a str,
@@ -28,16 +284,17 @@ pub fn redact_finding_fields<F>(
     display_grammars: &[&GrammarProfile],
     evidence: Option<&CatalogNameEvidence<'_>>,
 ) {
-    let prose = |text: &str| {
-        mask_finding_text(text, grammars, |text, grammar| redact_prose_for_grammar(text, grammar, ProseSource::Product))
+    let user_prose = |text: &str| {
+        mask_finding_text(text, grammars, |text, grammar| redact_prose_for_grammar(text, grammar, ProseSource::User))
             .unwrap_or_else(|| "…".into())
     };
     let sql = |text: &str| mask_finding_text(text, grammars, redact_sql_for_grammar);
-    let redact_label = |text: &mut String| {
-        if display_grammars.iter().any(|grammar| redact_finding_label_for_grammar(text, grammar) != *text) {
+    let redact_label = |text: &mut String, source: ProseSource| {
+        if display_grammars.iter().any(|grammar| redact_finding_label_for_grammar(text, grammar, source) != *text) {
             *text = "…".into();
         }
     };
+    let check_id = finding.check.as_str();
     let facts = base_facts(&mut finding.facts);
     // Original editor locations authorize edits only in the original private document.
     facts.statement = None;
@@ -46,36 +303,58 @@ pub fn redact_finding_fields<F>(
             file.name_token.as_ref().map_or_else(|| REDACTED_PLACEHOLDER.to_owned(), |token| token.as_str().to_owned());
     }
     if let Some(title) = &mut facts.messages.title {
-        culprit_model::redact::redact_recorded_message(title, &prose);
+        culprit_model::redact::redact_recorded_message(title, &user_prose);
         finding.title = title.render();
     } else {
-        finding.title = prose(&finding.title);
+        finding.title = user_prose(&finding.title);
     }
     if let Some(summary) = &mut facts.messages.summary {
-        culprit_model::redact::redact_recorded_message(summary, &prose);
+        culprit_model::redact::redact_recorded_message(summary, &user_prose);
         finding.summary = summary.render();
     } else {
-        finding.summary = prose(&finding.summary);
+        finding.summary = user_prose(&finding.summary);
     }
-    finding.caveats = finding.caveats.iter().map(|c| prose(c)).collect();
-    finding.verify = finding.verify.iter().map(|v| prose(v)).collect();
-    redact_label(&mut finding.impact.label);
+    finding.caveats = finding.caveats.iter().map(|c| user_prose(c)).collect();
+    facts.messages.verify.truncate(finding.verify.len());
+    for (idx, v) in finding.verify.iter_mut().enumerate() {
+        if let Some(recorded) = facts.messages.verify.get_mut(idx) {
+            culprit_model::redact::redact_recorded_message(recorded, &user_prose);
+            *v = recorded.render();
+        } else {
+            *v = user_prose(v);
+        }
+    }
+    let impact_source = impact_label_source(check_id);
+    redact_label(&mut finding.impact.label, impact_source);
+    facts.messages.metric_texts.retain(|&idx, _| {
+        usize::try_from(idx).ok().and_then(|i| finding.metrics.get(i)).is_some_and(|m| m.text.is_some())
+    });
     for (idx, m) in finding.metrics.iter_mut().enumerate() {
-        redact_label(&mut m.label);
-        if let Some(recorded) = u32::try_from(idx).ok().and_then(|i| facts.messages.metric_texts.get_mut(&i)) {
-            culprit_model::redact::redact_recorded_value(recorded, &prose);
+        let metric_source = metric_label_source(check_id, &m.key);
+        redact_label(&mut m.label, metric_source);
+        if m.text.is_some()
+            && let Some(recorded) = u32::try_from(idx).ok().and_then(|i| facts.messages.metric_texts.get_mut(&i))
+        {
+            culprit_model::redact::redact_recorded_value(recorded, &user_prose);
             m.text = Some(recorded.render_text());
         } else {
-            m.text = m.text.as_deref().map(prose);
+            m.text = m.text.as_deref().map(user_prose);
         }
     }
     for q in &mut finding.queries {
-        q.note = q.note.as_deref().map(prose);
+        q.note = q.note.as_deref().map(user_prose);
     }
     if let Some(fix) = &mut finding.fix {
-        fix.summary = prose(&fix.summary);
-        fix.cost = fix.cost.as_deref().map(prose);
+        if let Some(recorded) = &mut facts.messages.fix_summary {
+            culprit_model::redact::redact_recorded_message(recorded, &user_prose);
+            fix.summary = recorded.render();
+        } else {
+            fix.summary = user_prose(&fix.summary);
+        }
+        fix.cost = fix.cost.as_deref().map(user_prose);
         fix.sql = fix.sql.as_deref().and_then(sql);
+    } else {
+        facts.messages.fix_summary = None;
     }
     redact_display_names(&mut finding.subject, facts, evidence, display_grammars);
 }
@@ -288,6 +567,7 @@ mod tests {
         predicate_case: PredicateCase::FoldAll,
         bare_predicate_keywords: &[],
         reserved_identifiers: &[],
+        regular_identifier: culprit_model::dialect::RegularIdentifier::ASCII_WORD,
         dollar_quote: DollarQuote::Disabled,
         as_dollar_routine_bodies: false,
         unicode_quotes: None,
@@ -325,8 +605,10 @@ mod tests {
         redact_cut_clauses: &[],
         redact_external_relation_functions: &[],
         redact_parameter_markers: &[],
+        redact_pattern_operators: &[],
         two_part_relation_leads_with_database: false,
         redact_two_part_builtin_qualifiers: &[],
+        compilation_recheck_directive: None,
     };
 
     #[test]
@@ -356,5 +638,139 @@ mod tests {
         redact_display_names(&mut verified_subject, &mut verified_facts, Some(&catalog), &[&TEST_GRAMMAR]);
         assert_eq!(verified_subject.name, "app.'real_table'");
         assert_eq!(verified_facts.table.as_deref(), Some("app.'real_table'"));
+    }
+
+    #[test]
+    fn unknown_and_plugin_check_labels_default_to_user_source_and_mask_numbers_r43b_h1() {
+        use culprit_model::finding::{Actionability, Category, Confidence, Impact, VerificationBasis};
+        use culprit_model::{CheckId, FindingId, Metric, Severity, Unit};
+        let mut finding = Finding {
+            id: FindingId::parse("custom-plugin-check:orders").unwrap(),
+            check: CheckId::parse("custom-plugin-check").unwrap(),
+            category: Category::Indexes,
+            severity: Severity::Medium,
+            actionability: Actionability::NeedsAttention,
+            confidence: Confidence::High,
+            title: "Plugin title".into(),
+            summary: "Plugin summary".into(),
+            subject: Subject { kind: SubjectKind::Table, name: "orders".into() },
+            impact: Impact { score: 1.0, label: "7 tables affected (42 ms)".into(), ..Default::default() },
+            metrics: vec![Metric::new("250 rows scanned", 250.0, Unit::Count)],
+            queries: vec![],
+            fix: None,
+            verify: vec![],
+            verification_basis: VerificationBasis::Rescan,
+            caveats: vec![],
+            last_seen: None,
+            inactive: false,
+            facts: FindingFacts::default(),
+        };
+        redact_finding_fields(&mut finding, |f| f, &[&TEST_GRAMMAR], &[&TEST_GRAMMAR], None);
+        assert_eq!(finding.impact.label, "…", "unknown/plugin check impact label must not get ProseSource::Product");
+        assert_eq!(
+            finding.metrics[0].label, "…",
+            "unknown/plugin check metric label must not get ProseSource::Product"
+        );
+        for list in [
+            PRODUCT_IMPACT_LABEL_CHECKS,
+            PRODUCT_KEYED_METRIC_LABEL_CHECKS,
+            PRODUCT_UNKEYED_METRIC_LABEL_CHECKS,
+        ] {
+            assert!(list.windows(2).all(|w| w[0] < w[1]), "producer allowlist must be strictly sorted");
+        }
+        assert_eq!(impact_label_source("log-reuse-blocked"), ProseSource::User);
+        assert_eq!(metric_label_source("slow-storage", "check.slow_storage.metric.native_file"), ProseSource::Engine);
+        assert_eq!(metric_label_source("storage-capacity", ""), ProseSource::User);
+        assert_eq!(metric_label_source("memory-queue", ""), ProseSource::User);
+        assert_eq!(metric_label_source("memory-queue", "request-context:1"), ProseSource::User);
+        assert_eq!(metric_label_source("heavy-query", "unregistered.fake.key"), ProseSource::User);
+        assert_eq!(impact_label_source("heavy-query"), ProseSource::Product);
+    }
+
+    #[test]
+    fn tampered_orphaned_recorded_messages_are_cleared_on_redaction_r44b_h9() {
+        use culprit_model::finding::{Actionability, Category, Confidence, Impact, VerificationBasis};
+        use culprit_model::i18n::{Message, MessageValue};
+        use culprit_model::{CheckId, FindingId, Fix, Metric, Severity, Unit};
+
+        let mut tampered = Finding {
+            id: FindingId::parse("deadlocks:counter").unwrap(),
+            check: CheckId::parse("deadlocks").unwrap(),
+            category: Category::Queries,
+            severity: Severity::Medium,
+            actionability: Actionability::NeedsAttention,
+            confidence: Confidence::High,
+            title: "Deadlocks recorded".into(),
+            summary: "Summary".into(),
+            subject: Subject { kind: SubjectKind::Database, name: "shop".into() },
+            impact: Impact::default(),
+            metrics: vec![Metric::new("Count", 3.0, Unit::Count)],
+            queries: vec![],
+            fix: None,
+            verify: vec![],
+            verification_basis: VerificationBasis::Rescan,
+            caveats: vec![],
+            last_seen: None,
+            inactive: false,
+            facts: FindingFacts::default(),
+        };
+        tampered.facts.messages.fix_summary = Some(Message::from("CANARY_FIX_999"));
+        tampered.facts.messages.verify = vec![Message::from("CANARY_VERIFY_999")];
+        tampered.facts.messages.metric_texts.insert(0, MessageValue::Text("CANARY_TEXTLESS_METRIC_999".into()));
+        tampered.facts.messages.metric_texts.insert(5, MessageValue::Text("CANARY_OOB_METRIC_999".into()));
+
+        redact_finding_fields(&mut tampered, |f| f, &[&TEST_GRAMMAR], &[&TEST_GRAMMAR], None);
+        let debug = format!("{tampered:?}");
+        assert!(!debug.contains("CANARY_FIX_999"), "orphaned fix_summary leaked: {debug}");
+        assert!(!debug.contains("CANARY_VERIFY_999"), "out-of-bounds verify message leaked: {debug}");
+        assert!(!debug.contains("CANARY_TEXTLESS_METRIC_999"), "orphaned metric_text leaked: {debug}");
+        assert!(!debug.contains("CANARY_OOB_METRIC_999"), "out-of-bounds metric_text leaked: {debug}");
+        assert!(tampered.facts.messages.fix_summary.is_none());
+        assert!(tampered.facts.messages.verify.is_empty());
+        assert!(tampered.facts.messages.metric_texts.is_empty());
+
+        // Partial out-of-bounds verify alongside real A2 catalog messages: real step survives, extra entry truncated.
+        let last_run_verify = culprit_model::message!(
+            "check.last_actual_plans.last_query_plan_stats.verify",
+            queries = culprit_model::message!("ui.common.view.queries"),
+            last_run = culprit_model::message!("ui.common.last_run")
+        );
+        let deadlock_verify = culprit_model::message!("check.deadlocks.counter.verify");
+        let deadlock_fix = culprit_model::message!("check.deadlocks.counter.fix");
+        let mut a2 = Finding {
+            id: FindingId::parse("deadlocks:counter").unwrap(),
+            check: CheckId::parse("deadlocks").unwrap(),
+            category: Category::Queries,
+            severity: Severity::Medium,
+            actionability: Actionability::NeedsAttention,
+            confidence: Confidence::High,
+            title: "Deadlocks".into(),
+            summary: "Summary".into(),
+            subject: Subject { kind: SubjectKind::Database, name: "shop".into() },
+            impact: Impact::default(),
+            metrics: vec![],
+            queries: vec![],
+            fix: Some(Fix { summary: deadlock_fix.render(), sql: None, cost: None }),
+            verify: vec![last_run_verify.render(), deadlock_verify.render()],
+            verification_basis: VerificationBasis::Rescan,
+            caveats: vec![],
+            last_seen: None,
+            inactive: false,
+            facts: FindingFacts::default(),
+        };
+        a2.facts.messages.fix_summary = Some(deadlock_fix);
+        a2.facts.messages.verify = vec![last_run_verify, deadlock_verify, Message::from("CANARY_TRAILING_VERIFY_999")];
+
+        redact_finding_fields(&mut a2, |f| f, &[&TEST_GRAMMAR], &[&TEST_GRAMMAR], None);
+        let debug_a2 = format!("{a2:?}");
+        assert!(!debug_a2.contains("CANARY_TRAILING_VERIFY_999"), "trailing verify leaked: {debug_a2}");
+        assert_eq!(a2.facts.messages.verify.len(), 2);
+        assert!(a2.verify[0].contains("pick \"Last run\""), "A2 Last run lost: {}", a2.verify[0]);
+        assert!(
+            a2.fix.as_ref().unwrap().summary.contains("Find \"deadlock detected\""),
+            "A2 deadlock detected lost: {}",
+            a2.fix.as_ref().unwrap().summary
+        );
+        assert_eq!(a2.verify[1], "Re-scan later: the counter stops growing.");
     }
 }

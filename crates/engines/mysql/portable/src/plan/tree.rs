@@ -188,14 +188,25 @@ fn tree_access(node: &mut PlanNode, on: &str, context: &Context) {
     if !tail.is_empty() && !tail.starts_with(char::is_whitespace) {
         return;
     }
-    let (index, condition) = tail
-        .trim_start()
-        .strip_prefix("using ")
-        .and_then(|using| {
-            let (name, condition) = identifier_prefix(using)?;
-            Some((Some(name), Some(condition.trim()).filter(|s| !s.is_empty())))
-        })
-        .unwrap_or_default();
+    let trimmed_tail = tail.trim_start();
+    let (index, condition) = if trimmed_tail.is_empty() {
+        (None, None)
+    } else if let Some(using) = trimmed_tail.strip_prefix("using ") {
+        let Some((name, rest)) = identifier_prefix(using) else { return };
+        if !rest.is_empty() && !rest.starts_with(char::is_whitespace) && !rest.starts_with('(') {
+            return;
+        }
+        let cond = rest.trim();
+        if !cond.is_empty() && !cond.starts_with('(') && !cond.starts_with("over ") {
+            return;
+        }
+        (Some(name), (!cond.is_empty()).then_some(cond))
+    } else if trimmed_tail.starts_with('(') {
+        (None, Some(trimmed_tail))
+    } else {
+        // Unexpected trailing tokens (such as unquoted SQL clauses) refuse to populate typed names.
+        return;
+    };
     if let Some(schema) = schema {
         node.object = Some(format!("{schema}.{table}"));
         node.names.relation = relation(Some(&schema), &table);

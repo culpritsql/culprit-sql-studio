@@ -6,7 +6,7 @@ use crate::{
     },
 };
 use chrono::{DateTime, Duration, Utc};
-use culprit_model::{Result, Roster, t};
+use culprit_model::{EngineRefusal, Result, Roster, t};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeSet, btree_map::Entry},
@@ -266,12 +266,32 @@ impl AlertEvaluator {
         Ok((events, state))
     }
 
+    /// A missing or unadmitted owner refuses the whole batch before any deduplication write.
+    fn admit_alert_owners(&self, batch: &AlertBatchInput) -> Result<()> {
+        let owners = batch
+            .incidents
+            .iter()
+            .map(|item| item.engine.as_ref())
+            .chain(batch.findings.iter().map(|item| item.engine.as_ref()))
+            .chain(batch.regressions.iter().map(|item| item.engine.as_ref()));
+        for owner in owners {
+            match owner {
+                Some(owner) => {
+                    self.roster.require(owner)?;
+                }
+                None => return Err(EngineRefusal::unknown("").into()),
+            }
+        }
+        Ok(())
+    }
+
     fn apply(
         &self,
         batch: ValidatedAlertBatch<'_>,
         state: &mut DeduplicationState,
     ) -> Result<Vec<SanitizedAlertEvent>> {
         let batch = batch.0;
+        self.admit_alert_owners(batch)?;
         let now = parse_utc(&batch.evaluated_at)?;
         let horizon_cutoff = now - Duration::seconds(self.policy.novelty_horizon_seconds as i64);
         let mut emitted = Vec::new();

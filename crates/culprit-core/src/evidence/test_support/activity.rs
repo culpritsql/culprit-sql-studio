@@ -60,16 +60,23 @@ pub fn activity_observation(statement: DefinitionPayload) -> ActivityObservation
             host: None,
         }),
         statement,
+        statement_maintenance: None,
     }
+}
+
+pub fn activity_observation_sql(sql: &str, grammar: &crate::dialect::GrammarProfile) -> ActivityObservation {
+    let mut row = activity_observation(DefinitionPayload::sql_with_grammar(sql, grammar));
+    row.statement_maintenance = Some(culprit_model::StatementMaintenance::classify_for_grammar(sql, grammar));
+    row
 }
 
 /// Complete metadata, incomplete native coverage and genuinely empty/unavailable sources stay distinct.
 pub fn activity_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
     let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-    let mut first = activity_observation(DefinitionPayload::sql_with_grammar(
+    let mut first = activity_observation_sql(
         "SELECT payload FROM dbo.orders WHERE tenant_id=9264 AND token='private-activity-canary'",
         roster.require(&crate::engine_ids::MSSQL).unwrap().grammar(),
-    ));
+    );
     first.request_counters.as_mut().unwrap().page_server_reads = Some("9007199254740993".into());
     first.waiting_on_lock = Some(true);
     let mut page = first.clone();

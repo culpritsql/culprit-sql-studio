@@ -37,8 +37,10 @@ async fn already_read_complete_native_definition_supplies_private_compilation_po
     let statement = &result.compilation_statements["3"];
     assert_eq!(statement.identity, result.query_identities["3"]);
     assert_eq!(statement.origin, StatementOrigin::Application);
-    let DefinitionPayload::Available { text, .. } = &statement.statement else { panic!() };
-    assert!(text.contains("OPTION (RECOMPILE)"));
+    let DefinitionPayload::Available { text, recompile_on_execution, .. } = &statement.statement else { panic!() };
+    assert_eq!(*recompile_on_execution, Some(true));
+    assert_eq!(text, "SELECT id FROM dbo.orders WHERE id=? …");
+    assert!(!text.contains("OPTION"));
     assert!(!text.contains("987654321"));
 }
 
@@ -200,8 +202,13 @@ fn cache_aggregates_cannot_acquire_a_query_store_identity_from_a_shape_or_repres
             ..Default::default()
         }],
     };
-    let stat =
-        to_query_stat(&query, None, Some(culprit_mssql_knowledge::plan_capture::parse(PLAN).unwrap()), Vec::new());
+    let stat = to_query_stat(
+        &query,
+        None,
+        Some(culprit_mssql_knowledge::plan_capture::parse(PLAN).unwrap()),
+        Vec::new(),
+        culprit_mssql_portable::PROFILE.grammar(),
+    );
     assert!(stat.native_identity.is_none());
     assert!(stat.native_plan_identity.is_none());
     assert!(stat.plans[0].runtime.native_identity.is_none());

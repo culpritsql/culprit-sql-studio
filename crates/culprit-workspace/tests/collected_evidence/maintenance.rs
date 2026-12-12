@@ -14,14 +14,22 @@ fn recorded() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut source, mut records) = activity_evidence_cases().remove(0);
     records.truncate(2);
     let TelemetryRecord::Activity(maintenance) = &mut records[0] else { unreachable!() };
-    maintenance.statement =
-        DefinitionPayload::sql_with_grammar("ALTER INDEX ix ON dbo.orders REBUILD", mssql_payload_owner.grammar());
+    let maintenance_raw = "ALTER INDEX ix ON dbo.orders REBUILD";
+    maintenance.statement = DefinitionPayload::sql_with_grammar(maintenance_raw, mssql_payload_owner.grammar());
+    maintenance.statement_maintenance = Some(culprit_core::maintenance::StatementMaintenance::classify_for_grammar(
+        maintenance_raw,
+        mssql_payload_owner.grammar(),
+    ));
     maintenance.wait = None;
     maintenance.waiting_on_lock = Some(false);
     let owner = maintenance.key.session.clone();
     let TelemetryRecord::Activity(waiter) = &mut records[1] else { unreachable!() };
-    waiter.statement =
-        DefinitionPayload::sql_with_grammar("SELECT payload FROM dbo.orders", mssql_payload_owner.grammar());
+    let waiter_raw = "SELECT payload FROM dbo.orders";
+    waiter.statement = DefinitionPayload::sql_with_grammar(waiter_raw, mssql_payload_owner.grammar());
+    waiter.statement_maintenance = Some(culprit_core::maintenance::StatementMaintenance::classify_for_grammar(
+        waiter_raw,
+        mssql_payload_owner.grammar(),
+    ));
     waiter.statement_identity = Some(NativeIdentity::new("waiter-current-statement"));
     waiter.blocking_status = ActivityBlockingStatus::Known;
     waiter.waiting_on_lock = Some(true);

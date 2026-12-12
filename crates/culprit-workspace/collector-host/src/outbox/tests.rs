@@ -1002,3 +1002,67 @@ fn store_lifecycle_enforces_epoch_and_recovery_transitions() {
     assert_eq!(state.epoch(), Some(7));
     assert!(state.native_reservation_started());
 }
+
+#[tokio::test]
+async fn list_scoped_observation_ids_returns_empty_on_uninitialized_outbox_and_fails_on_partial_damage() {
+    let base = std::env::temp_dir().join(format!(
+        "culprit-outbox-uninit-ids-{}",
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+    ));
+    let route = crate::analytical::test_support::fixture_capture_route("saved-conn");
+    let authority: CaptureReadAuthority = Arc::new(|| Ok(()));
+
+    // 1. Nonexistent outbox directory -> empty list, not Storage error.
+    let missing = base.join("never-created");
+    let guard = culprit_core::limits::OperationGuard::new(std::time::Duration::from_secs(5)).unwrap();
+    let ids = Outbox::list_scoped_observation_ids(&missing, route, authority.clone(), guard.handle())
+        .await
+        .expect("nonexistent outbox directory should yield empty id list");
+    assert!(ids.is_empty());
+
+    // 2. Empty existing outbox directory (no captures/, identity.json, or journal) -> empty list.
+    let empty = base.join("empty-dir");
+    std::fs::create_dir_all(&empty).unwrap();
+    let guard = culprit_core::limits::OperationGuard::new(std::time::Duration::from_secs(5)).unwrap();
+    let ids = Outbox::list_scoped_observation_ids(&empty, route, authority.clone(), guard.handle())
+        .await
+        .expect("empty uninitialized outbox directory should yield empty id list");
+    assert!(ids.is_empty());
+
+    // 3. Partially damaged outbox (captures/ exists without identity.json) -> fails closed.
+    let damaged = base.join("damaged");
+    std::fs::create_dir_all(damaged.join("captures")).unwrap();
+    let guard = culprit_core::limits::OperationGuard::new(std::time::Duration::from_secs(5)).unwrap();
+    assert!(
+        Outbox::list_scoped_observation_ids(&damaged, route, authority, guard.handle()).await.is_err(),
+        "partially damaged outbox must fail closed"
+    );
+
+    // 4. Scoped listing enforces an explicit row LIMIT (newest first).
+    let bounded = base.join("bounded");
+    let mut outbox =
+        Outbox::create(crate::capture::test_capture_admission(), &bounded, OutboxLimits::default()).unwrap();
+    outbox.recover().await.unwrap();
+    let mut created_ids = Vec::new();
+    for _ in 0..3 {
+        let mut active = outbox.reserve_saved("fixture", &request(), route).await.unwrap();
+        created_ids.push(active.identity().observation_id.clone());
+        sealed(&mut active).await;
+        active.finish().await.unwrap();
+    }
+    drop(outbox);
+    let identity = read_identity(&bounded).unwrap();
+    let journal = repository::Journal::open_scoped(
+        &bounded.join(crate::journal_open::CAPTURE_JOURNAL_FILENAME),
+        &identity.id,
+    )
+    .unwrap();
+    let limited = journal.scoped_observation_ids_limited(route.id, route.generation, 2).unwrap();
+    assert_eq!(limited.len(), 2, "scoped_observation_ids_limited must cap returned rows");
+    assert_eq!(limited, vec![created_ids[2].clone(), created_ids[1].clone()]);
+    let all = journal.scoped_observation_ids(route.id, route.generation).unwrap();
+    assert_eq!(all.len(), 3);
+    assert!(repository::Journal::MAX_SCOPED_OBSERVATION_IDS > 0);
+
+    let _ = std::fs::remove_dir_all(&base);
+}

@@ -4,7 +4,7 @@ use crate::{
     ID,
     dialect::{GRAMMAR, Mssql, READ_SAFETY},
 };
-use culprit_model::dialect::{CompilationDirective, Dialect};
+use culprit_model::dialect::Dialect;
 use culprit_model::profile::{
     CapabilityProfile, CatalogProfile, ConnectValues, ConnectionProfile, DateCastIndexUse, EvidenceValues,
     ParallelWorkerRows, ParallelWorkerUnit, PlanCostInput, PlanCoverageWording, PlanProfile, RefusalKeys,
@@ -45,7 +45,45 @@ static PRODUCTS: &[ProductDescriptor] = &[PRIMARY_PRODUCT];
 static CONNECTION: ConnectionProfile = ConnectionProfile {
     display: culprit_model::profile::ConnectionDisplay::STANDARD,
     selection_aliases: &[],
-    connection_options: &[],
+    connection_options: &[
+        (crate::redirect::APPLICATION_INTENT_OPTION, crate::redirect::APPLICATION_INTENT_OPTION),
+        ("application intent", crate::redirect::APPLICATION_INTENT_OPTION),
+        // AWS RDS SQL Server records the RDS region for CloudWatch/discovery metadata (not AWS IAM auth).
+        (culprit_model::auth_kind::AWS_REGION_OPTION, culprit_model::auth_kind::AWS_REGION_OPTION),
+    ],
+    ignored_connection_options: &[
+        "connect timeout",
+        "connecttimeout",
+        "connection timeout",
+        "connectiontimeout",
+        "timeout",
+        "loginTimeout",
+        "command timeout",
+        "commandtimeout",
+        "multipleactiveresultsets",
+        "persist security info",
+        "persistsecurityinfo",
+        "pooling",
+        "min pool size",
+        "minpoolsize",
+        "max pool size",
+        "maxpoolsize",
+        "connection lifetime",
+        "connectionlifetime",
+        "application name",
+        "applicationname",
+        "workstation id",
+        "workstationid",
+        "packet size",
+        "packetsize",
+        "multisubnetfailover",
+        "connectretrycount",
+        "connectretryinterval",
+        "keepalive",
+        "keepaliveinterval",
+        "language",
+        "current language",
+    ],
     default_database: "master",
     system_databases: &["master"],
     default_port: Some(1433),
@@ -138,17 +176,53 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     }),
     #[cfg(not(feature = "native-profile"))]
     authentication: None,
-    entra_allowed_host_suffixes: &[
-        ".database.windows.net",
-        ".database.usgovcloudapi.net",
-        ".database.chinacloudapi.cn",
-        ".sql.azuresynapse.net",
-        ".datawarehouse.fabric.microsoft.com",
+    connection_auth_selector: Some(culprit_model::auth_kind::ENTRA_CONNECTION_AUTH_OPTION),
+    connection_auth_selector_values: &[
+        ("SqlPassword", "sql_password", culprit_model::AuthKind::PASSWORD_ID),
+        ("Sql Password", "sql_password", culprit_model::AuthKind::PASSWORD_ID),
+        ("Password", "sql_password", culprit_model::AuthKind::PASSWORD_ID),
+        ("ActiveDirectoryDefault", "active_directory_default", culprit_model::AuthKind::ENTRA_ID),
+        ("Active Directory Default", "active_directory_default", culprit_model::AuthKind::ENTRA_ID),
+        ("ActiveDirectoryInteractive", "active_directory_interactive", culprit_model::AuthKind::ENTRA_ID),
+        ("Active Directory Interactive", "active_directory_interactive", culprit_model::AuthKind::ENTRA_ID),
+        ("ActiveDirectoryManagedIdentity", "active_directory_managed_identity", culprit_model::AuthKind::ENTRA_ID),
+        ("Active Directory Managed Identity", "active_directory_managed_identity", culprit_model::AuthKind::ENTRA_ID),
+        ("ActiveDirectoryMSI", "active_directory_managed_identity", culprit_model::AuthKind::ENTRA_ID),
+        ("Active Directory MSI", "active_directory_managed_identity", culprit_model::AuthKind::ENTRA_ID),
+        ("ActiveDirectoryWorkloadIdentity", "active_directory_workload_identity", culprit_model::AuthKind::ENTRA_ID),
+        ("Active Directory Workload Identity", "active_directory_workload_identity", culprit_model::AuthKind::ENTRA_ID),
+        ("ActiveDirectoryAzCli", "active_directory_azcli", culprit_model::AuthKind::ENTRA_ID),
+        ("Active Directory AzCli", "active_directory_azcli", culprit_model::AuthKind::ENTRA_ID),
+        ("ActiveDirectoryDeviceCodeFlow", "active_directory_device_code_flow", culprit_model::AuthKind::ENTRA_ID),
+        ("Active Directory Device Code Flow", "active_directory_device_code_flow", culprit_model::AuthKind::ENTRA_ID),
+        ("Entra", "entra", culprit_model::AuthKind::ENTRA_ID),
+        ("EntraId", "entra", culprit_model::AuthKind::ENTRA_ID),
+        ("Entra ID", "entra", culprit_model::AuthKind::ENTRA_ID),
     ],
+    unsupported_auth_selector_values: &[
+        ("ActiveDirectoryIntegrated", "ActiveDirectoryIntegrated"),
+        ("Active Directory Integrated", "ActiveDirectoryIntegrated"),
+        ("ActiveDirectoryPassword", "ActiveDirectoryPassword"),
+        ("Active Directory Password", "ActiveDirectoryPassword"),
+        ("ActiveDirectoryServicePrincipal", "ActiveDirectoryServicePrincipal"),
+        ("Active Directory Service Principal", "ActiveDirectoryServicePrincipal"),
+        ("Kerberos", "Kerberos"),
+        ("SqlServerIntegrated", "SqlServerIntegrated"),
+        ("Integrated", "Integrated"),
+    ],
+    application_intent_option: Some(crate::redirect::APPLICATION_INTENT_OPTION),
+    entra_allowed_host_suffixes: crate::redirect::CLOUD_HOST_SUFFIXES,
+    allows_redirect_target: Some(crate::redirect::allows_redirect_target),
     azure_database_label: "Azure SQL",
     azure_resource_type: Some("Microsoft.Sql/servers"),
     read_safety: &READ_SAFETY,
 };
+
+fn keeps_deadlock_collection_sentence(line: &str) -> bool {
+    line == t!("provider.mssql.deadlocks.configured_file_unavailable")
+        || line == t!("provider.mssql.deadlocks.configured_file_recent")
+        || line == t!("provider.mssql.deadlocks.database_session_recent")
+}
 
 pub(crate) static PLAN: PlanProfile = PlanProfile {
     system_relation: |catalog, schema, _| {
@@ -183,6 +257,7 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
         args: &[("error", "1205")],
     }),
     deadlock_limitation: None,
+    keeps_deadlock_collection_sentence,
     dialect: &Mssql,
     parent_advice_kinds: &[],
     table_dialects: &[],
@@ -218,6 +293,10 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
     plan_ident_keep_parts: 2,
     plan_text_syntax: culprit_model::plan::plan_redaction_codes::TEXT_SYNTAX_NONE,
     plan_sensitive_operators: &[],
+    plan_synthetic_targets: &[],
+    plan_table_operators: &[],
+    plan_safe_descriptions: &[],
+    plan_object_labels: &[],
 };
 
 static CATALOG: CatalogProfile = CatalogProfile {
@@ -401,7 +480,6 @@ static REPORTING: ReportingProfile = ReportingProfile {
     wait_log_category_meaning: TextSpec { key: catalog_key!("core.waits.category.log.meaning.mssql"), args: &[] },
     wait_log_category_gist: TextSpec { key: catalog_key!("core.waits.category.log.gist.mssql"), args: &[] },
     explain_aggregate_run_variation: false,
-    compilation_recheck_directive: Some(CompilationDirective { clause: "option", word: "recompile" }),
     retains_statement_family_entries: false,
     monitoring_markers: &["sys.dm_", "sys.query_store", "query_store_", "sys.objects", "sys.columns", " sys.", "(sys."],
     monitoring_prefixes: &[],
@@ -453,7 +531,9 @@ fn inactive_index_state(_: ServerPolicyInput<'_>) -> IndexState {
 }
 
 fn hide_index(_: ServerPolicyInput<'_>, schema: &str, table: &str, index: &str) -> Option<String> {
-    Some(format!("ALTER INDEX {} ON {} DISABLE;", Mssql.quote(index), Mssql.qualified(&[schema, table])))
+    let index = Mssql.quote(index).ok()?;
+    let table = Mssql.qualified(&[schema, table]).ok()?;
+    Some(format!("ALTER INDEX {index} ON {table} DISABLE;"))
 }
 
 fn unused_index_advice(_: ServerPolicyInput<'_>, _: Option<&str>) -> String {
@@ -619,16 +699,34 @@ fn signal_scope(server: ServerPolicyInput<'_>, key: &str) -> MeasurementScope {
 
 #[cfg(feature = "native-profile")]
 fn scoped_signal_label(key: &str, scope: SignalScope) -> Option<culprit_model::i18n::Message> {
+    use culprit_model::i18n::MessageValue;
     let whole = if scope == SignalScope::Sampled { "instance" } else { "server" };
     Some(match key {
-        "batch-requests" => culprit_model::message!("provider.mssql.signal.batch_requests", whole = "server"),
-        "compiles-per-batch" => culprit_model::message!("provider.mssql.signal.plans_compiled", whole = whole),
-        "recompiles-per-batch" => culprit_model::message!("provider.mssql.signal.plans_recompiled", whole = "server"),
-        "page-life" => culprit_model::message!("provider.mssql.signal.page_life", whole = "server"),
-        "new-connections" => culprit_model::message!("provider.mssql.signal.new_connections", whole = "server"),
-        "pooled-reuse" => culprit_model::message!("provider.mssql.signal.pooled_reuse", whole = "server"),
-        "threadpool-wait-ms" => culprit_model::message!("provider.mssql.signal.threadpool_wait_ms", whole = "instance"),
-        "grant-wait-ms" => culprit_model::message!("provider.mssql.signal.grant_wait_ms", whole = "instance"),
+        "batch-requests" => {
+            culprit_model::message!("provider.mssql.signal.batch_requests", whole = MessageValue::keyword("server"))
+        }
+        "compiles-per-batch" => {
+            culprit_model::message!("provider.mssql.signal.plans_compiled", whole = MessageValue::keyword(whole))
+        }
+        "recompiles-per-batch" => {
+            culprit_model::message!("provider.mssql.signal.plans_recompiled", whole = MessageValue::keyword("server"))
+        }
+        "page-life" => {
+            culprit_model::message!("provider.mssql.signal.page_life", whole = MessageValue::keyword("server"))
+        }
+        "new-connections" => {
+            culprit_model::message!("provider.mssql.signal.new_connections", whole = MessageValue::keyword("server"))
+        }
+        "pooled-reuse" => {
+            culprit_model::message!("provider.mssql.signal.pooled_reuse", whole = MessageValue::keyword("server"))
+        }
+        "threadpool-wait-ms" => culprit_model::message!(
+            "provider.mssql.signal.threadpool_wait_ms",
+            whole = MessageValue::keyword("instance")
+        ),
+        "grant-wait-ms" => {
+            culprit_model::message!("provider.mssql.signal.grant_wait_ms", whole = MessageValue::keyword("instance"))
+        }
         _ => return None,
     })
 }
@@ -768,12 +866,12 @@ fn non_sargable_advice(input: culprit_model::NonSargableAdviceInput<'_>) -> Stri
 }
 
 fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (String, Option<String>) {
-    let table = input.table_leaf;
+    let table = input.table_label();
     let combined = input.columns.len() >= 2;
     let fix = if combined {
-        culprit_model::t!("insight.misestimate.fix.mssql_columns", table = table)
+        culprit_model::t!("insight.misestimate.fix.mssql_columns", table = &table)
     } else {
-        culprit_model::t!("insight.misestimate.fix.mssql", table = table)
+        culprit_model::t!("insight.misestimate.fix.mssql", table = &table)
     };
     let sql = input.qualified_table.map(|target| {
         let mut sql = format!("UPDATE STATISTICS {target} WITH FULLSCAN;");

@@ -69,6 +69,29 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     },
     selection_aliases: &[],
     connection_options: &[],
+    ignored_connection_options: &[
+        "connectTimeout",
+        "connect_timeout",
+        "socketTimeout",
+        "netTimeoutForStreamingResults",
+        "charset",
+        "characterEncoding",
+        "useUnicode",
+        "collation",
+        "serverTimezone",
+        "connectionTimeZone",
+        "autoReconnect",
+        "tcpKeepAlive",
+        "tcpNoDelay",
+        "cachePrepStmts",
+        "prepStmtCacheSize",
+        "prepStmtCacheSqlLimit",
+        "useServerPrepStmts",
+        "useLocalSessionState",
+        "rewriteBatchedStatements",
+        "connectionAttributes",
+        "programName",
+    ],
     default_database: "",
     system_databases: &["information_schema", "mysql", "performance_schema", "sys"],
     default_port: Some(3306),
@@ -152,7 +175,7 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
         mode_option: "ssl-mode",
         mode_aliases: &["sslmode", "ssl-mode", "ssl_mode"],
         ca_option: "ssl-ca",
-        ca_aliases: &["sslrootcert", "ssl-ca", "ssl_ca"],
+        ca_aliases: &["sslrootcert", "ssl-ca", "ssl_ca", "sslca"],
         ca_is_exclusive: true,
         system_ca_selector: true,
         trust_certificate_option: None,
@@ -188,11 +211,16 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     }),
     #[cfg(not(feature = "native-profile"))]
     authentication: None,
+    connection_auth_selector: None,
+    connection_auth_selector_values: &[],
+    unsupported_auth_selector_values: &[],
+    application_intent_option: None,
     entra_allowed_host_suffixes: &[
         ".mysql.database.azure.com",
         ".mysql.database.usgovcloudapi.net",
         ".mysql.database.chinacloudapi.cn",
     ],
+    allows_redirect_target: None,
     azure_database_label: "Azure Database for MySQL",
     azure_resource_type: Some("Microsoft.DBforMySQL/flexibleServers"),
     read_safety: &READ_SAFETY,
@@ -218,6 +246,7 @@ static PLAN: PlanProfile = PlanProfile {
         args: &[("error", "1213")],
     }),
     deadlock_limitation: Some(TextSpec { key: catalog_key!("core.engines.mysql.deadlocks"), args: &[] }),
+    keeps_deadlock_collection_sentence: |_| false,
     dialect: &Mysql,
     parent_advice_kinds: &[],
     table_dialects: &[],
@@ -253,6 +282,10 @@ static PLAN: PlanProfile = PlanProfile {
     plan_ident_keep_parts: 1,
     plan_text_syntax: culprit_model::plan::plan_redaction_codes::TEXT_SYNTAX_ARROW_TREE,
     plan_sensitive_operators: &[],
+    plan_synthetic_targets: crate::plan::redaction::SYNTHETIC_TARGETS,
+    plan_table_operators: &[],
+    plan_safe_descriptions: &[],
+    plan_object_labels: &[],
 };
 
 static CATALOG: CatalogProfile = CatalogProfile {
@@ -446,7 +479,6 @@ static REPORTING: ReportingProfile = ReportingProfile {
     wait_log_category_meaning: TextSpec { key: catalog_key!("core.waits.category.log.meaning.mysql"), args: &[] },
     wait_log_category_gist: TextSpec { key: catalog_key!("core.waits.category.log.gist.mysql"), args: &[] },
     explain_aggregate_run_variation: false,
-    compilation_recheck_directive: None,
     retains_statement_family_entries: false,
     monitoring_markers: &["performance_schema.", " mysql.", "(mysql.", " sys.", "(sys."],
     monitoring_prefixes: &[],
@@ -575,7 +607,9 @@ fn hide_index(server: ServerPolicyInput<'_>, schema: &str, table: &str, index: &
         IndexVisibility::Ignored => "IGNORED",
         IndexVisibility::Invisible => "INVISIBLE",
     };
-    Some(format!("ALTER TABLE {} ALTER INDEX {} {state};", Mysql.qualified(&[schema, table]), Mysql.quote(index)))
+    let table = Mysql.qualified(&[schema, table]).ok()?;
+    let index = Mysql.quote(index).ok()?;
+    Some(format!("ALTER TABLE {table} ALTER INDEX {index} {state};"))
 }
 
 fn change_setting(server: ServerPolicyInput<'_>, name: &str, value: &str) -> SettingChange {
@@ -806,6 +840,11 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
     predicate_case: PredicateCase::FoldOnlyUnqualified,
     bare_predicate_keywords: &[],
     reserved_identifiers: &[],
+    // MySQL unquoted identifiers may start with a digit (an all-digits name still reads as a number) and admit `$`.
+    regular_identifier: culprit_model::dialect::RegularIdentifier {
+        start: culprit_model::dialect::IdentifierChars { letters: true, digits: true, extra: b"_" },
+        rest: culprit_model::dialect::IdentifierChars { letters: true, digits: true, extra: b"_$" },
+    },
     dollar_quote: culprit_model::dialect::DollarQuote::Disabled,
     as_dollar_routine_bodies: true,
     unicode_quotes: None,
@@ -845,20 +884,120 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
     }),
     #[cfg(not(feature = "native-profile"))]
     maintenance: None,
-    redact_template_leads: &[],
-    redact_ddl_modifiers: &[],
+    redact_template_leads: &["SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "REPLACE", "VALUES", "TABLE"],
+    redact_ddl_modifiers: &["OR REPLACE", "TEMPORARY", "UNIQUE", "FULLTEXT", "SPATIAL"],
     redact_parameter_header: false,
-    redact_explain_forms: &[],
+    redact_explain_forms: &[
+        &["FORMAT", "=", "JSON"],
+        &["FORMAT", "=", "TREE"],
+        &["FORMAT", "=", "TRADITIONAL"],
+        &["ANALYZE", "FORMAT", "=", "TREE"],
+        &["ANALYZE", "FORMAT", "=", "JSON"],
+        &["ANALYZE"],
+        &["EXTENDED"],
+        &["PARTITIONS"],
+        &[],
+    ],
     redact_explain_paren_options: &[],
-    redact_known_non_template_leads: &[],
+    redact_known_non_template_leads: &[
+        &["CREATE", "USER"],
+        &["CREATE", "ROLE"],
+        &["CREATE", "DATABASE"],
+        &["CREATE", "SCHEMA"],
+        &["CREATE", "PROCEDURE"],
+        &["CREATE", "FUNCTION"],
+        &["CREATE", "TRIGGER"],
+        &["CREATE", "EVENT"],
+        &["CREATE", "SERVER"],
+        &["CREATE", "TABLESPACE"],
+        &["ALTER", "USER"],
+        &["ALTER", "DATABASE"],
+        &["ALTER", "INSTANCE"],
+        &["ALTER", "EVENT"],
+        &["ALTER", "PROCEDURE"],
+        &["ALTER", "FUNCTION"],
+        &["ALTER", "SERVER"],
+        &["ALTER", "TABLESPACE"],
+        &["DROP", "USER"],
+        &["DROP", "ROLE"],
+        &["DROP", "DATABASE"],
+        &["DROP", "SCHEMA"],
+        &["DROP", "PROCEDURE"],
+        &["DROP", "FUNCTION"],
+        &["DROP", "TRIGGER"],
+        &["DROP", "EVENT"],
+        &["DROP", "SERVER"],
+        &["DROP", "TABLESPACE"],
+        &["CREATE"],
+        &["ALTER"],
+        &["DROP"],
+        &["EXPLAIN"],
+        &["DESCRIBE"],
+        &["DESC"],
+        &["SET"],
+        &["USE"],
+        &["SHOW"],
+        &["CALL"],
+        &["DO"],
+        &["PREPARE"],
+        &["EXECUTE"],
+        &["DEALLOCATE"],
+        &["GRANT"],
+        &["REVOKE"],
+        &["LOAD"],
+        &["HANDLER"],
+        &["ANALYZE"],
+        &["OPTIMIZE"],
+        &["REPAIR"],
+        &["CHECK"],
+        &["CHECKSUM"],
+        &["FLUSH"],
+        &["RESET"],
+        &["PURGE"],
+        &["KILL"],
+        &["SHUTDOWN"],
+        &["RESTART"],
+        &["CHANGE"],
+        &["START"],
+        &["STOP"],
+        &["BEGIN"],
+        &["COMMIT"],
+        &["ROLLBACK"],
+        &["SAVEPOINT"],
+        &["RELEASE"],
+        &["LOCK"],
+        &["UNLOCK"],
+        &["TRUNCATE"],
+        &["RENAME"],
+        &["INSTALL"],
+        &["UNINSTALL"],
+        &["BINLOG"],
+        &["CACHE"],
+        &["HELP"],
+    ],
     redact_batch_terminator: None,
     redact_implicit_boundary_words: &[],
     redact_implicit_boundary_exceptions: &[],
-    redact_cut_clauses: &[],
+    redact_cut_clauses: &[
+        culprit_model::dialect::RedactCutClause::depth_zero(&["DEFINER"]),
+        culprit_model::dialect::RedactCutClause::depth_zero(&["INTO", "OUTFILE"]),
+        culprit_model::dialect::RedactCutClause::depth_zero(&["INTO", "DUMPFILE"]),
+        culprit_model::dialect::RedactCutClause::depth_zero(&["IDENTIFIED"]),
+        culprit_model::dialect::RedactCutClause::any_depth(&["PASSWORD"]),
+        culprit_model::dialect::RedactCutClause::depth_zero(&["TABLESPACE"]),
+        culprit_model::dialect::RedactCutClause::depth_zero(&["ENGINE"]),
+        culprit_model::dialect::RedactCutClause::depth_zero(&["SERVER"]),
+        culprit_model::dialect::RedactCutClause::depth_zero(&["CONNECTION"]),
+        culprit_model::dialect::RedactCutClause::depth_zero(&["DATA", "DIRECTORY"]),
+        culprit_model::dialect::RedactCutClause::depth_zero(&["INDEX", "DIRECTORY"]),
+        culprit_model::dialect::RedactCutClause::depth_zero(&["ENCRYPTION"]),
+    ],
     redact_external_relation_functions: &[],
-    redact_parameter_markers: &[],
-    two_part_relation_leads_with_database: false,
+    redact_parameter_markers: &["?", "@name"],
+    redact_pattern_operators: &["LIKE"],
+    two_part_relation_leads_with_database: true,
     redact_two_part_builtin_qualifiers: &[],
+    compilation_recheck_directive: None,
 };
 
 static READ_SAFETY: ReadSafetyProfile = ReadSafetyProfile {
@@ -982,18 +1121,17 @@ fn not_in_subquery(node: &culprit_model::plan::PlanNode) -> Option<Vec<&culprit_
 }
 
 fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (String, Option<String>) {
-    let table = input.table_leaf;
+    let table = input.table_label();
     let mariadb = is_mariadb_plan(&MARIADB_PRODUCT, input.flavor, input.server_version);
     let histograms = input.server_version.is_none_or(|version| culprit_model::version_at_least(version, [8, 0, 0]));
     if input.columns.is_empty() || (!mariadb && !histograms) {
-        return (culprit_model::t!("insight.misestimate.fix.refresh", table = table), input.refresh());
+        return (culprit_model::t!("insight.misestimate.fix.refresh", table = &table), input.refresh());
     }
-    let columns =
-        culprit_model::format::list(&input.columns.iter().map(|column| column.as_str().to_owned()).collect::<Vec<_>>());
+    let columns = culprit_model::format::list(&input.column_labels());
     let fix = if mariadb {
-        culprit_model::t!("insight.misestimate.fix.mariadb_columns", table = table, columns = columns)
+        culprit_model::t!("insight.misestimate.fix.mariadb_columns", table = &table, columns = columns)
     } else {
-        culprit_model::t!("insight.misestimate.fix.mysql_columns", table = table, columns = columns)
+        culprit_model::t!("insight.misestimate.fix.mysql_columns", table = &table, columns = columns)
     };
     let sql = input.qualified_table.map(|target| {
         let columns = input.quoted_columns();

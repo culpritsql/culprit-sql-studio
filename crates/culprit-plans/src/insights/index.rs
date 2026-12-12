@@ -38,7 +38,7 @@ pub(super) fn index_sql_for_policy(
     let target = qualified_relation(dialect, table)?;
     // The catalog DDL path interprets trailing ASC/DESC as a sort direction. These are decoded
     // names, so quote complete components before invoking the dialect's statement-key path.
-    let quoted = keys.iter().map(|key| dialect.quote(key.as_str())).collect::<Vec<_>>();
+    let quoted = keys.iter().map(|key| dialect.quote(key.as_str())).collect::<Result<Vec<_>, _>>().ok()?;
     let tokens = quoted.iter().map(String::as_str).collect::<Vec<_>>();
     let include = include.iter().map(|key| key.as_str().to_owned()).collect::<Vec<_>>();
     let name: String = std::iter::once(format!("IX_{}", table.relation.as_str()))
@@ -78,13 +78,16 @@ pub(super) fn scan_filter(cx: &Cx) -> Vec<Draft> {
         .map(|name| name.relation.as_str().to_ascii_lowercase())
         .collect();
     let mut out = Vec::new();
+    let policy = cx.input.policy();
+    let grammar = policy.grammar();
     for n in cx.nodes.iter().filter(|n| index_could_pay(cx, n) || seek_filter_could_pay(cx, n)) {
-        let Some(table) = actionable_object(cx.input.policy().plan, n) else { continue };
-        let leaf = node_table_leaf(cx.input.policy().plan, n).unwrap_or_else(|| table_leaf(&table));
+        let Some(table) = actionable_object_for_grammar(policy, n) else { continue };
+        let raw_leaf = node_table_leaf_raw(policy.plan, n).unwrap_or_else(|| table_leaf(&table));
+        let leaf = node_table_label(policy, n).unwrap_or_else(|| table_leaf(&table));
         let Some(filter) = scan_filter_text(cx, n) else { continue };
         // SQL Server's own suggestion, a conversion, a function or a leading wildcard explain the scan better, and
         // MySQL's ignored index says why there's no seek: their rules say so.
-        if hinted.contains(&leaf.to_ascii_lowercase())
+        if hinted.contains(&raw_leaf.to_ascii_lowercase())
             || blocker(cx, n, &filter).is_some()
             || (n.kind == NodeKind::Scan && !possible_keys_for_filter(cx, n).is_empty())
         {
@@ -183,7 +186,9 @@ pub(super) fn scan_filter(cx: &Cx) -> Vec<Draft> {
         };
         match has {
             Some(Some((index, keys))) => {
-                d.fix = t!("insight.scan_filter.fix.has_index", index = &index, key = &keys[0], table = &leaf);
+                let index = culprit_model::plan::format_plan_ident_for_grammar(&index, grammar);
+                let key = culprit_model::plan::format_plan_ident_for_grammar(&keys[0], grammar);
+                d.fix = t!("insight.scan_filter.fix.has_index", index = &index, key = &key, table = &leaf);
                 d.fix_sql = n
                     .advice_relation(cx.input.policy().plan)
                     .and_then(|name| cx.input.qualified(name))
@@ -219,7 +224,9 @@ pub(super) fn scan_filter(cx: &Cx) -> Vec<Draft> {
             }
         }
         if let Some(input) = relational_input_kind(n) {
-            d.fix = statistics::relational_input_advice(input, &leaf);
+            let advice = statistics::relational_input_advice_message(input, &leaf);
+            d.fix = advice.render();
+            d.fix_message = Some(advice);
             d.fix_sql = None;
             d.verify = t!("insight.relational_input.verify");
         } else {

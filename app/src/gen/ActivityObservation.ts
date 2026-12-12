@@ -10,6 +10,7 @@ import type { DefinitionPayload } from "./DefinitionPayload";
 import type { NativeIdentity } from "./NativeIdentity";
 import type { NativeLockEvidence } from "./NativeLockEvidence";
 import type { SessionNativeContext } from "./SessionNativeContext";
+import type { StatementMaintenance } from "./StatementMaintenance";
 
 export type ActivityObservation = { session_context?: ActivitySessionContext<SessionNativeContext>, blocking_status: ActivityBlockingStatus, 
 /**
@@ -33,4 +34,9 @@ session_counters: ActivityCounters, request_counters: ActivityCounters | null, w
  * Source-owned current-statement identity, independent of query hash or SQL text. Native qualification and
  * observation bounds remain necessary before using it for a later, focused read.
  */
-statement_identity?: NativeIdentity, client: ActivityClient | null, statement: DefinitionPayload, };
+statement_identity?: NativeIdentity, client: ActivityClient | null, statement: DefinitionPayload, 
+/**
+ * Typed maintenance classification derived once at ingress from the original statement text
+ * before S5 cuts maintenance statements. Carries only a closed enum, never SQL text or relation names.
+ */
+statement_maintenance?: StatementMaintenance, };

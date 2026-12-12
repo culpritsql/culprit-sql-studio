@@ -4,7 +4,8 @@ use culprit_model::{Metric, NativeIdentity, ResetMarker, SourceOutcome};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
 pub struct RuntimeDistributionReport {
     pub sources: Vec<SourceOutcome>,
     pub title: String,
@@ -13,7 +14,8 @@ pub struct RuntimeDistributionReport {
     pub entries: Vec<RuntimeDistributionExplanation>,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
 pub struct RuntimeDistributionExplanation {
     pub observation_key: String,
     pub identity: NativeIdentity,
@@ -24,6 +26,14 @@ pub struct RuntimeDistributionExplanation {
     pub metrics: Vec<Metric>,
     pub investigation: String,
     pub verify: String,
+}
+
+#[cfg(test)]
+#[test]
+fn runtime_distribution_report_fixes_mysql_owner() {
+    use culprit_model::{EngineId, engine_owners::EngineOwners};
+    assert_eq!(<RuntimeDistributionReport as EngineOwners<EngineId>>::FIXED_OWNER, Some(crate::ID));
+    assert_eq!(<RuntimeDistributionExplanation as EngineOwners<EngineId>>::FIXED_OWNER, Some(crate::ID));
 }
 
 #[cfg(test)]

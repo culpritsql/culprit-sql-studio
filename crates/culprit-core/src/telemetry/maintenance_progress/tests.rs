@@ -429,6 +429,7 @@ fn snapshot_sharing_redacts_native_owner_and_original_sql_without_breaking_bindi
         text: "CREATE INDEX ix ON sample(value) WHERE value = 'private-canary'".into(),
         sha256: culprit_model::Digest::sha256(b"CREATE INDEX ix ON sample(value) WHERE value = 'private-canary'"),
         redaction_version: REDACTION_VERSION,
+        recompile_on_execution: None,
     };
     let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../fixtures/postgres-demo.json")).unwrap();

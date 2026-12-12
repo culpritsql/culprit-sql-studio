@@ -47,6 +47,7 @@ pub(crate) static CONNECTION: ConnectionProfile = ConnectionProfile {
     display: culprit_model::profile::ConnectionDisplay::STANDARD,
     selection_aliases: crate::ALIASES,
     connection_options: &[],
+    ignored_connection_options: family::IGNORED_CONNECTION_OPTIONS,
     default_database: "yugabyte",
     system_databases: SYSTEM_DATABASES,
     default_port: Some(5433),
@@ -79,7 +80,12 @@ pub(crate) static CONNECTION: ConnectionProfile = ConnectionProfile {
     }),
     #[cfg(not(feature = "native-profile"))]
     authentication: None,
+    connection_auth_selector: None,
+    connection_auth_selector_values: &[],
+    unsupported_auth_selector_values: &[],
+    application_intent_option: None,
     entra_allowed_host_suffixes: &[],
+    allows_redirect_target: None,
     azure_database_label: "YugabyteDB on Azure",
     azure_resource_type: None,
     read_safety: &READ_SAFETY,
@@ -111,6 +117,7 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
     unsupported_format: Some(family::unsupported_explain_format),
     deadlock_retry_detail: Some(family::DEADLOCK_RETRY_DETAIL),
     deadlock_limitation: Some(TextSpec { key: catalog_key!("core.engines.yugabyte.deadlocks"), args: &[] }),
+    keeps_deadlock_collection_sentence: |_| false,
     dialect: &Yugabyte,
     parent_advice_kinds: &[],
     table_dialects: &[],
@@ -146,6 +153,10 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
     plan_ident_keep_parts: 2,
     plan_text_syntax: culprit_model::plan::plan_redaction_codes::TEXT_SYNTAX_COSTED_TREE,
     plan_sensitive_operators: &[],
+    plan_synthetic_targets: &[],
+    plan_table_operators: &[],
+    plan_safe_descriptions: &[],
+    plan_object_labels: family::plan::redaction::OBJECT_LABELS,
 };
 
 pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
@@ -171,6 +182,11 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
     predicate_case: PredicateCase::FoldAll,
     bare_predicate_keywords: &[],
     reserved_identifiers: RESERVED_IDENTIFIERS,
+    // YugabyteDB keeps PostgreSQL's rule: a letter or `_`, then letters, digits, `_` or `$`.
+    regular_identifier: culprit_model::dialect::RegularIdentifier {
+        start: culprit_model::dialect::IdentifierChars { letters: true, digits: false, extra: b"_" },
+        rest: culprit_model::dialect::IdentifierChars { letters: true, digits: true, extra: b"_$" },
+    },
     dollar_quote: culprit_model::dialect::DollarQuote::IdentifierTag,
     as_dollar_routine_bodies: false,
     unicode_quotes: None,
@@ -210,20 +226,22 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
     }),
     #[cfg(not(feature = "native-profile"))]
     maintenance: None,
-    redact_template_leads: &[],
-    redact_ddl_modifiers: &[],
+    redact_template_leads: family::REDACT_TEMPLATE_LEADS,
+    redact_ddl_modifiers: family::REDACT_DDL_MODIFIERS,
     redact_parameter_header: false,
-    redact_explain_forms: &[],
-    redact_explain_paren_options: &[],
-    redact_known_non_template_leads: &[],
+    redact_explain_forms: family::REDACT_EXPLAIN_FORMS,
+    redact_explain_paren_options: family::REDACT_EXPLAIN_PAREN_OPTIONS,
+    redact_known_non_template_leads: family::REDACT_KNOWN_NON_TEMPLATE_LEADS,
     redact_batch_terminator: None,
     redact_implicit_boundary_words: &[],
     redact_implicit_boundary_exceptions: &[],
-    redact_cut_clauses: &[],
-    redact_external_relation_functions: &[],
-    redact_parameter_markers: &[],
+    redact_cut_clauses: family::REDACT_CUT_CLAUSES,
+    redact_external_relation_functions: family::REDACT_EXTERNAL_RELATION_FUNCTIONS,
+    redact_parameter_markers: family::REDACT_PARAMETER_MARKERS,
+    redact_pattern_operators: family::REDACT_PATTERN_OPERATORS,
     two_part_relation_leads_with_database: false,
     redact_two_part_builtin_qualifiers: &[],
+    compilation_recheck_directive: None,
 };
 
 pub(crate) static READ_SAFETY: ReadSafetyProfile = ReadSafetyProfile {
@@ -432,7 +450,6 @@ pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
     wait_log_category_meaning: TextSpec { key: catalog_key!("core.waits.category.log.meaning.yugabyte"), args: &[] },
     wait_log_category_gist: TextSpec { key: catalog_key!("core.waits.category.log.gist.yugabyte"), args: &[] },
     explain_aggregate_run_variation: true,
-    compilation_recheck_directive: None,
     retains_statement_family_entries: true,
     monitoring_markers: family::MONITORING_MARKERS,
     monitoring_prefixes: &[],
@@ -534,11 +551,10 @@ fn database_setting(server: ServerPolicyInput<'_>, name: &str, value: &str) -> O
     .find(|n| n.eq_ignore_ascii_case(name))?;
     Some(SettingChange {
         how: t!("core.engines.yugabyte.database_setting", name = name),
-        sql: Some(format!(
-            "ALTER DATABASE {} SET {name} = '{}';",
-            Yugabyte.quote(server.database),
-            value.replace('\'', "''")
-        )),
+        sql: Yugabyte
+            .quote(server.database)
+            .ok()
+            .map(|database| format!("ALTER DATABASE {database} SET {name} = '{}';", value.replace('\'', "''"))),
     })
 }
 
@@ -626,5 +642,5 @@ fn non_sargable_advice(input: culprit_model::NonSargableAdviceInput<'_>) -> Stri
 }
 
 fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (String, Option<String>) {
-    (culprit_model::t!("insight.misestimate.fix.yugabyte", table = input.table_leaf), input.refresh())
+    (culprit_model::t!("insight.misestimate.fix.yugabyte", table = input.table_label()), input.refresh())
 }

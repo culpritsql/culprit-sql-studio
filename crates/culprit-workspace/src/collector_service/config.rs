@@ -5,7 +5,6 @@ use culprit_core::{Result, telemetry::*};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
-    io::Read,
     path::{Path, PathBuf},
 };
 
@@ -49,15 +48,8 @@ pub struct CollectorConfig {
 }
 impl CollectorConfig {
     pub fn from_file(path: &Path) -> Result<Self> {
-        let mut bytes = Vec::new();
-        std::fs::File::open(path)
-            .map_err(|_| invalid())?
-            .take(MAX_CONFIG_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| invalid())?;
-        if bytes.len() as u64 > MAX_CONFIG_BYTES {
-            return Err(invalid());
-        }
+        let bytes =
+            culprit_admission::durable_fs::read_regular_bounded(path, MAX_CONFIG_BYTES).map_err(|_| invalid())?;
         let config: Self = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
         config.validate()?;
         Ok(config)

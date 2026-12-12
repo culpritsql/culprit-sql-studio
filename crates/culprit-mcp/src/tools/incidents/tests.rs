@@ -232,6 +232,7 @@ pub(in crate::tools) fn report(database: &culprit_core::DatabaseIdentity) -> Inc
             developer_action: "bounded original action".into(),
             verification: "verify original scope".into(),
             caller: None,
+            messages: culprit_core::DerivedIncidentMessages::default(),
         }],
         analyses: vec![],
         history,
@@ -302,12 +303,46 @@ impl WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies> for Rea
     }
 }
 fn reader(host: &Host) -> Arc<Reader> {
+    reader_with(host, report(&host.database()))
+}
+fn reader_with(host: &Host, incident: IncidentReadReport) -> Arc<Reader> {
     Arc::new(Reader {
         calls: AtomicUsize::new(0),
         resource_calls: AtomicUsize::new(0),
-        report: Mutex::new(Some(report(&host.database()))),
+        report: Mutex::new(Some(incident)),
         resources: Mutex::new(Some(resources(host))),
     })
+}
+/// The redacted statement text does not name an engine. This session context is the typed SQL Server owner the walk admits.
+fn sql_server_session(evidence: DiagnosticEvidenceRef) -> DerivedCaller {
+    DerivedCaller {
+        client: None,
+        session_context: Some(Box::new(ActivitySessionContext {
+            lifecycle: SessionLifecycle::Running,
+            login_age_ms: None,
+            last_request_end_age_ms: None,
+            client_library: None,
+            client_process_id: None,
+            native: Some(Box::new(SessionNativeContext::Mssql(MssqlSessionContext {
+                native_state: "running".into(),
+                login_established: true,
+                tds_protocol_version: None,
+                elapsed_ms: None,
+                session_database_id: None,
+                session_database_name: None,
+                request_database_id: None,
+                times: MssqlSessionTimeTokens {
+                    login_without_offset: "2020-01-01T12:00:00.0000000".into(),
+                    last_request_start_without_offset: None,
+                    last_request_end_without_offset: None,
+                },
+                has_current_request: true,
+                request_connection_id: None,
+                idle_connection: None,
+            }))),
+        })),
+        evidence,
+    }
 }
 fn unsupported_resources<'a>() -> WarehouseResourcesTask<'a> {
     Box::pin(async { Err(DeliveryProblem::UnsupportedSchema.error()) })
@@ -899,4 +934,31 @@ async fn completed_resource_success_is_withheld_after_cancellation_or_revocation
         }
         host.assert_source_free();
     }
+}
+
+#[tokio::test]
+async fn incident_tool_refuses_report_for_engine_excluded_from_roster() {
+    let host_full = Host::new();
+    let dir = std::env::temp_dir().join(format!(
+        "culprit-mcp-incident-roster-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+    ));
+    let pg_only = Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap());
+    let ws = Arc::new(Workspace::open_in(&dir, pg_only));
+    let mut incident = report(&host_full.database());
+    let evidence = incident.incidents[0].revision_reference.clone();
+    incident.incidents[0].caller = Some(sql_server_session(evidence));
+    let delegation = Arc::new(WarehouseDelegation::read_only(reader_with(&host_full, incident)));
+    let server = CulpritMcp::new(ws, crate::Options { tool_mode: ToolMode::EvidenceOnly, ..Default::default() })
+        .with_warehouse(delegation);
+    let result = server.handle("fixture", INCIDENT_TOOL, arguments(&host_full)).await;
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(
+        result.is_error,
+        Some(true),
+        "MCP incident tool must refuse report carrying unadmitted MSSQL engine: {}",
+        body(&result)
+    );
+    assert!(body(&result).get("incidents").is_none());
 }

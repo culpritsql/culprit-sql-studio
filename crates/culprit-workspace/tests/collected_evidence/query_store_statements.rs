@@ -166,11 +166,21 @@ async fn a_short_unicode_preview_requires_explicit_bounded_hydration_before_sql_
     let hydrated = fixture
         .read_families_with_recovery(DEFINITIONS, RecoveryPayloadBudget { max_objects: 1, max_bytes: batch.bytes })
         .await;
+    let TelemetryRecord::QueryDefinition(hydrated_def) = &hydrated.records()[0].row().record else { panic!() };
+    assert_eq!(hydrated_def.sql.recompile_on_execution(), Some(true));
+    let expected_preview = format!(
+        "SELECT [{}] AS a,[{}] AS b,[{}] AS c,[{}] AS d FROM dbo.orders …",
+        "界".repeat(100),
+        "界".repeat(100),
+        "界".repeat(100),
+        "界".repeat(100),
+    );
     let analysis = collected_resources::page_server_reads(&current, Some(&hydrated)).unwrap();
     let statement = analysis.report.entries[0].statement.as_ref().unwrap();
     assert_eq!(statement.binding, QueryStoreStatementBinding::Matched);
     assert!(!statement.preview_truncated);
-    assert!(statement.preview.as_ref().unwrap().contains("OPTION(RECOMPILE)"));
+    assert_eq!(statement.preview.as_deref(), Some(expected_preview.as_str()));
+    assert!(!statement.preview.as_ref().unwrap().contains("OPTION"));
     assert_eq!(hydrated.metrics().recovery_objects, 1);
     assert_eq!(fixture.recovery_object_reads(), opens + 1);
 }
@@ -217,12 +227,30 @@ async fn same_capture_binding_does_not_turn_a_unicode_warehouse_prefix_into_a_co
     let definitions = fixture
         .read_families_with_recovery(DEFINITIONS, RecoveryPayloadBudget { max_objects: 1, max_bytes: bytes })
         .await;
+    let TelemetryRecord::QueryDefinition(hydrated_def) = &definitions.records()[0].row().record else { panic!() };
+    assert_eq!(hydrated_def.sql.recompile_on_execution(), Some(true));
+    let expected_preview = format!(
+        "SELECT [{}] AS a,[{}] AS b,[{}] AS c,[{}] AS d FROM dbo.orders …",
+        "界".repeat(100),
+        "界".repeat(100),
+        "界".repeat(100),
+        "界".repeat(100),
+    );
     let analysis = collected_resources::page_server_reads(&runtime, Some(&definitions)).unwrap();
     let statement = analysis.report.entries[0].statement.as_ref().unwrap();
     assert_eq!(statement.binding, QueryStoreStatementBinding::Captured);
     assert!(statement.definition.is_some());
-    assert!(statement.preview.as_ref().unwrap().contains("OPTION(RECOMPILE)"));
+    assert_eq!(statement.preview.as_deref(), Some(expected_preview.as_str()));
+    assert!(!statement.preview.as_ref().unwrap().contains("OPTION"));
     assert!(!statement.preview_truncated);
     assert_eq!(definitions.metrics().recovery_objects, 1);
     assert_eq!(fixture.recovery_object_reads(), opens + 1);
+
+    // Non-constant check: plain SQL yields Some(false), unavailable yields None.
+    let roster = culprit_portable_roster::builtin_roster();
+    let mssql_grammar = roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar();
+    let plain = DefinitionPayload::sql_with_grammar("SELECT id FROM dbo.orders WHERE id = 42", mssql_grammar);
+    assert_eq!(plain.recompile_on_execution(), Some(false));
+    let unavailable = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+    assert_eq!(unavailable.recompile_on_execution(), None);
 }

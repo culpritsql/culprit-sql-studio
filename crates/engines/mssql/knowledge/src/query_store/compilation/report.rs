@@ -2,9 +2,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use culprit_model::{
-    Metric, Result, SourceOutcome, SourceState,
-    dialect::GrammarProfile,
-    format,
+    Metric, Result, SourceOutcome, SourceState, format,
     identity::{NativeQueryIdentity, ScanReference},
     key, locate_error,
     plan::{DefinitionPayload, PayloadUnavailable},
@@ -215,8 +213,10 @@ pub fn validate_bound_definition(
 ) -> Result<()> {
     if matches!(
         (&native.statement, sql),
-        (DefinitionPayload::Available { sha256: left, .. }, DefinitionPayload::Available { sha256: right, .. })
-            if left != right
+        (
+            DefinitionPayload::Available { sha256: left, recompile_on_execution: left_recompile, .. },
+            DefinitionPayload::Available { sha256: right, recompile_on_execution: right_recompile, .. },
+        ) if left != right || left_recompile != right_recompile
     ) || native.origin != StatementOrigin::Unknown && origin != StatementOrigin::Unknown && native.origin != origin
     {
         return Err(locate_error!(invalid()));
@@ -237,24 +237,15 @@ fn append_definition_limitations(read: &QueryStoreDefinitionRead, limitations: &
     }
 }
 
-fn interpret<'a>(case: BoundCompilationCase<'a>, grammar: &GrammarProfile) -> InterpretedCompilation<'a> {
+fn interpret<'a>(case: BoundCompilationCase<'a>) -> InterpretedCompilation<'a> {
     let BoundCompilationCase { observation_key, native, count, first_compile_at, binding } = case;
     let (statement, recompile) = match binding {
         Some(binding) => {
             let statement = interpret_statement(native, binding);
-            let recompile = repeated_recompile_with_statement(
-                native,
-                statement.payload,
-                statement.origin,
-                grammar,
-                culprit_mssql_portable::has_mssql_recompile_hint,
-            );
+            let recompile = repeated_recompile_with_statement(native, statement.payload, statement.origin);
             (statement, recompile)
         }
-        None => (
-            captured_statement(native),
-            repeated_recompile(native, grammar, culprit_mssql_portable::has_mssql_recompile_hint),
-        ),
+        None => (captured_statement(native), repeated_recompile(native)),
     };
     InterpretedCompilation { observation_key, native, count, first_compile_at, recompile, statement }
 }
@@ -263,10 +254,9 @@ pub fn explain_cases(
     cases: Vec<BoundCompilationCase<'_>>,
     source: Option<&SourceOutcome>,
     definition_read: Option<QueryStoreDefinitionRead>,
-    grammar: &GrammarProfile,
 ) -> CompilationReport {
     let count = cases.len();
-    let mut interpreted = cases.into_iter().map(|case| interpret(case, grammar)).collect::<Vec<_>>();
+    let mut interpreted = cases.into_iter().map(interpret).collect::<Vec<_>>();
     interpreted.sort_by(|left, right| left.observation_key.cmp(right.observation_key));
     let natives = interpreted.iter().map(|case| case.native).collect::<Vec<_>>();
     let mut limitations =
@@ -366,7 +356,6 @@ pub fn compare_cases(
     cases: Vec<BoundCompilationCase<'_>>,
     source: Option<&SourceOutcome>,
     previous: &CompilationBaseline,
-    grammar: &GrammarProfile,
 ) -> Result<CompilationComparisonReport> {
     if !previous.is_valid() {
         return Err(locate_error!(invalid()));
@@ -406,7 +395,7 @@ pub fn compare_cases(
     let current_keys: BTreeSet<_> = cases.iter().map(|case| case.observation_key).collect();
     report.missing_after = previous_points.keys().filter(|key| !current_keys.contains(**key)).count() as u32;
     let mut estimated_work = false;
-    for case in cases.into_iter().map(|case| interpret(case, grammar)) {
+    for case in cases.into_iter().map(interpret) {
         let Some(before_point) = previous_points.get(case.observation_key) else {
             report.missing_before += 1;
             continue;
@@ -431,7 +420,7 @@ pub fn compare_cases(
         }
         let work = elapsed_work::from_endpoints(before, after, before_point, case.native, delta);
         estimated_work |= work.is_some();
-        report.entries.push(render_change(case, before_point, delta, work, grammar));
+        report.entries.push(render_change(case, before_point, delta, work));
     }
     if estimated_work {
         report.limitations.push(t!("view.compilation.comparison.limit.estimated"));
@@ -583,7 +572,6 @@ fn render_change(
     previous: &CompilationCounterPoint,
     delta: u64,
     work: Option<elapsed_work::CompileWork>,
-    grammar: &GrammarProfile,
 ) -> CompilationChange {
     let count = format::digits(delta.to_string());
     let mut explanation = if delta == 0 {
@@ -591,15 +579,7 @@ fn render_change(
     } else {
         t!("view.compilation.comparison.entry.changed", count = count)
     };
-    let policy = delta > 0
-        && recompile_statement(
-            case.native,
-            case.statement.payload,
-            case.statement.origin,
-            grammar,
-            culprit_mssql_portable::has_mssql_recompile_hint,
-        )
-        .is_some();
+    let policy = delta > 0 && recompile_statement(case.native, case.statement.payload, case.statement.origin).is_some();
     if policy {
         explanation.push(' ');
         explanation.push_str(&t!("view.compilation.comparison.entry.policy"));
@@ -672,13 +652,12 @@ mod tests {
 
     #[test]
     fn renders_empty_and_multiple_compilation_entries() {
-        let grammar = culprit_mssql_portable::PROFILE.grammar();
         let source = SourceOutcome {
             source: SourceId::parse("query-store-compilation").unwrap(),
             state: SourceState::Collected,
             reason: None,
         };
-        let empty = explain_cases(vec![], Some(&source), None, grammar);
+        let empty = explain_cases(vec![], Some(&source), None);
         assert_eq!(empty.summary, t!("view.compilation.summary.empty"));
 
         let native = sample("5");
@@ -689,7 +668,7 @@ mod tests {
             first_compile_at: native.first_compile_at().unwrap(),
             binding: None,
         };
-        let report = explain_cases(vec![case], Some(&source), None, grammar);
+        let report = explain_cases(vec![case], Some(&source), None);
         assert_eq!(report.entries.len(), 1);
         assert!(report.entries[0].explanation.contains(&t!("view.compilation.entry.memory_unknown")));
         assert_eq!(report.entries[0].investigation, t!("view.compilation.investigate.multiple"));

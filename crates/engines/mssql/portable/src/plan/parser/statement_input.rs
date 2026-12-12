@@ -63,6 +63,16 @@ impl StatementInput<'_> {
         })
     }
 
+    /// Whether any table-valued parameter of the module could be `name`. Variable names compare by the server's
+    /// collation, which a stored plan does not carry, so any case-insensitive match counts (fails closed).
+    pub(super) fn may_name_table_parameter(&self, name: &str) -> bool {
+        let folded = |text: &str| text.chars().flat_map(char::to_lowercase).collect::<Vec<_>>();
+        self.table_parameters.is_some_and(|table_parameters| {
+            let name = folded(name);
+            table_parameters.keys().any(|parameter| folded(parameter) == name)
+        })
+    }
+
     pub(super) fn is_original(&self) -> bool {
         matches!(self.origin, StatementOrigin::Original { .. })
     }

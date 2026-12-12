@@ -7,7 +7,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CollectionBudget, CollectionStop, SourceShutdown,
-    connection::{ConnectionSpec, expand_home, option, resolve_raw_mode},
+    connection::{ConnectionSpec, expand_home, resolve_ca_option, resolve_raw_mode, validate_certificate_options},
 };
 use culprit_read::{ReadApproval, StatementObserver};
 use ring::rand::{SecureRandom, SystemRandom};
@@ -99,12 +99,16 @@ impl Client {
             return Err(invalid());
         }
         let host = authority(&spec.host).ok_or_else(invalid)?;
+        culprit_protocol::connection::validate_declared_options(engine.spec(), spec)?;
         let security = engine.spec().connection_security().ok_or_else(invalid)?;
-        let scheme = match resolve_raw_mode(&security, spec)?.value.as_str() {
+        let mode = resolve_raw_mode(&security, spec)?;
+        let scheme = match mode.value.as_str() {
             "verify-full" => "https",
             "disable" => "http",
             _ => return Err(invalid()),
         };
+        let ca = resolve_ca_option(&security, spec)?.map(|(_, path)| path);
+        validate_certificate_options(&security, Some(mode), ca, None, false)?;
         let user = spec.user.as_deref().unwrap_or("default");
         let password = spec.password.as_ref().map(Secret::expose_secret).unwrap_or("");
         if [user, password].iter().any(|v| ureq::http::HeaderValue::from_str(v).is_err()) {
@@ -113,9 +117,8 @@ impl Client {
         let port = spec.port.or_else(|| engine.spec().default_port()).ok_or_else(invalid)?;
         let mut options = culprit_http::HttpClientOptions::direct(limits::OBSERVE_TIMEOUT + Duration::from_secs(2))
             .https_only(scheme == "https");
-        let ca = option(spec, &security.ca_aliases.iter().map(String::as_str).collect::<Vec<_>>());
         if let Some(path) = ca {
-            let certs = load_ca_certificates(&expand_home(&path))?;
+            let certs = load_ca_certificates(&expand_home(path))?;
             options = options.root_certs(Arc::new(certs));
         }
         let agent = options.build();
@@ -338,7 +341,28 @@ pub(crate) fn invalid_response() -> Error {
 }
 
 fn load_ca_certificates(path: &std::path::Path) -> Result<Vec<ureq::tls::Certificate<'static>>> {
-    let pem = std::fs::read_to_string(path).map_err(|_| Error::invalid(message!("provider.clickhouse.endpoint")))?;
+    use std::io::Read;
+    const MAX_CA_BUNDLE_BYTES: u64 = 4 * 1024 * 1024;
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // System CA bundles are frequently symlinks (e.g. /etc/ssl/certs); allow symlinks while refusing FIFOs.
+        options.custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC);
+    }
+    let file = options.open(path).map_err(|_| Error::invalid(message!("provider.clickhouse.endpoint")))?;
+    if !file.metadata().is_ok_and(|meta| meta.is_file()) {
+        return Err(Error::invalid(message!("provider.clickhouse.endpoint")));
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_CA_BUNDLE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| Error::invalid(message!("provider.clickhouse.endpoint")))?;
+    if bytes.len() as u64 > MAX_CA_BUNDLE_BYTES {
+        return Err(Error::invalid(message!("provider.clickhouse.endpoint")));
+    }
+    let pem = String::from_utf8(bytes).map_err(|_| Error::invalid(message!("provider.clickhouse.endpoint")))?;
     let mut certs = Vec::new();
     const BEGIN: &str = "-----BEGIN CERTIFICATE-----";
     const END: &str = "-----END CERTIFICATE-----";
@@ -541,5 +565,95 @@ mod failure_tests {
             "ClickHouse returned HTTP 403. Database operation failed: Permission denied (code 497)"
         );
         assert!(culprit_model::error::local_operation_error_detail(&error).is_none());
+    }
+
+    #[test]
+    fn client_validates_ca_conflicts_disable_with_ca_and_mode_aliases() {
+        let base = || ConnectionSpec {
+            host: "db.example.test".into(),
+            engine: Some(culprit_clickhouse_portable::ID),
+            ..Default::default()
+        };
+
+        // Conflicting CA aliases must be refused.
+        let mut ca_conflict = base();
+        ca_conflict.options.insert("sslmode".into(), "verify-full".into());
+        ca_conflict.options.insert("sslrootcert".into(), "/test/a.pem".into());
+        ca_conflict.options.insert("sslca".into(), "/test/b.pem".into());
+        let err = Client::new(&ca_conflict, crate::test_owner(), None).err().expect("conflicting CAs must be refused");
+        assert_eq!(err.code, ErrorCode::InvalidInput);
+        assert_eq!(err.message, culprit_model::t!("core.connection_security.unsupported_certificate_options"));
+
+        // Plaintext mode with a CA file must be refused.
+        let mut disable_with_ca = base();
+        disable_with_ca.options.insert("sslmode".into(), "disable".into());
+        disable_with_ca.options.insert("sslrootcert".into(), "/test/a.pem".into());
+        let err = Client::new(&disable_with_ca, crate::test_owner(), None)
+            .err()
+            .expect("sslmode=disable with sslrootcert must be refused");
+        assert_eq!(err.code, ErrorCode::InvalidInput);
+        assert_eq!(err.message, culprit_model::t!("core.connection_security.unsupported_certificate_options"));
+
+        // Conflicting mode aliases (sslmode vs ssl-mode) must be refused.
+        let mut mode_conflict = base();
+        mode_conflict.options.insert("sslmode".into(), "verify-full".into());
+        mode_conflict.options.insert("ssl-mode".into(), "disable".into());
+        let err =
+            Client::new(&mode_conflict, crate::test_owner(), None).err().expect("conflicting modes must be refused");
+        assert_eq!(err.code, ErrorCode::InvalidInput);
+
+        // Agreeing mode aliases succeed.
+        let mut mode_agree = base();
+        mode_agree.options.insert("sslmode".into(), "verify-full".into());
+        mode_agree.options.insert("ssl-mode".into(), "VERIFY-FULL".into());
+        assert!(Client::new(&mode_agree, crate::test_owner(), None).is_ok());
+
+        // Undeclared option keys are refused naming the key and never the value.
+        let mut undeclared = base();
+        undeclared.options.insert("sslcert".into(), "/secret/CANARY_CH_CERT.pem".into());
+        let err = Client::new(&undeclared, crate::test_owner(), None)
+            .err()
+            .expect("ClickHouse client must refuse undeclared option sslcert");
+        assert_eq!(err.code, ErrorCode::InvalidInput);
+        let serialized = serde_json::to_string(&err).unwrap();
+        assert!(serialized.contains("sslcert"), "{serialized}");
+        assert!(!serialized.contains("CANARY_CH_CERT"), "{serialized}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn load_ca_certificates_refuses_fifo_without_blocking_and_caps_size() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let dir = std::env::temp_dir().join(format!("culprit-ch-ca-hardening-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let fifo = dir.join("ca.fifo");
+        let c_path = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+        let fifo_clone = fifo.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            let _ = tx.send(load_ca_certificates(&fifo_clone));
+        });
+        let outcome = match rx.recv_timeout(std::time::Duration::from_secs(2)) {
+            Ok(res) => {
+                let _ = handle.join();
+                res
+            }
+            Err(_) => {
+                let _ = std::fs::OpenOptions::new().read(true).write(true).open(&fifo);
+                let _ = handle.join();
+                let _ = std::fs::remove_dir_all(&dir);
+                panic!("load_ca_certificates blocked on FIFO");
+            }
+        };
+        assert!(outcome.is_err(), "load_ca_certificates must refuse FIFO");
+
+        let huge = dir.join("huge-ca.pem");
+        std::fs::write(&huge, vec![b'A'; 4 * 1024 * 1024 + 64]).unwrap();
+        assert!(load_ca_certificates(&huge).is_err(), "load_ca_certificates must refuse oversized PEM");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -21,12 +21,14 @@ impl SqlitePlanRule {
 }
 
 fn insights(input: ContributionInput<'_>, _: Option<&OwnerFacts>, out: &mut Vec<PlanInsight>) -> Result<()> {
+    let grammar = input.policy.grammar();
     for EngineBuiltIndex { node, table, keys } in engine_built_indexes(input.plan) {
-        let leaf = table_leaf(&table);
+        let raw_leaf = table_leaf(&table);
         // Temporary indexes on catalog relations do not imply an index the caller can create.
-        if leaf.to_ascii_lowercase().starts_with("sqlite_") {
+        if raw_leaf.to_ascii_lowercase().starts_with("sqlite_") {
             continue;
         }
+        let leaf = culprit_model::plan::format_plan_ident_for_grammar(&raw_leaf, grammar);
         let serves = if input.plan.statement.as_deref().is_some_and(|sql| sql.to_ascii_lowercase().contains("join")) {
             "join"
         } else {
@@ -35,7 +37,14 @@ fn insights(input: ContributionInput<'_>, _: Option<&OwnerFacts>, out: &mut Vec<
         let detail = if keys.is_empty() {
             t!("insight.automatic_index.detail", table = &leaf, serves = serves)
         } else {
-            t!("insight.automatic_index.detail_keys", table = &leaf, serves = serves, keys = format::list(&keys))
+            let formatted_keys: Vec<_> =
+                keys.iter().map(|key| culprit_model::plan::format_plan_ident_for_grammar(key, grammar)).collect();
+            t!(
+                "insight.automatic_index.detail_keys",
+                table = &leaf,
+                serves = serves,
+                keys = format::list(&formatted_keys)
+            )
         };
         let policy = input.policy;
         let mut draft = InsightDraft::new(SqlitePlanRule::AutomaticIndex.id(), InsightArea::Index, 1.0, vec![node]);
@@ -87,7 +96,13 @@ pub fn engine_built_indexes(plan: &PortablePlan) -> Vec<EngineBuiltIndex> {
         .filter_map(|n| {
             let facts = n.facts();
             let built = facts.automatic_index.as_ref()?;
-            let table = n.object.clone().unwrap_or_else(|| built.table.clone());
+            let table = n
+                .names
+                .relation
+                .as_ref()
+                .map(|relation| relation.relation.as_str().to_owned())
+                .or_else(|| n.object.clone())
+                .unwrap_or_else(|| built.table.clone());
             let leaf = table_leaf(&table).to_ascii_lowercase();
             if table.trim_start().starts_with('(') || transient.contains(&leaf) {
                 return None;
@@ -100,7 +115,7 @@ pub fn engine_built_indexes(plan: &PortablePlan) -> Vec<EngineBuiltIndex> {
 
 fn qualified_with(dialect: &dyn culprit_model::dialect::Dialect, table: &str) -> String {
     let parts: Vec<String> = table.split('.').map(clean_identifier).collect();
-    dialect.qualified(&parts.iter().map(String::as_str).collect::<Vec<_>>())
+    dialect.qualified(&parts.iter().map(String::as_str).collect::<Vec<_>>()).unwrap_or_else(|_| "…".to_owned())
 }
 
 fn table_leaf(table: &str) -> String {

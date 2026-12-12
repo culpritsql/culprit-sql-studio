@@ -584,8 +584,9 @@ fn collect_cleanups(scope: &AdvisorScope<'_>, candidates: &[IndexCandidateOutput
         })
         .collect();
     let profile = scope.profile;
-    let invalid: Vec<InvalidCleanupInput> = if profile.inactive_index_state(profile.server_policy(&s.server))
-        == crate::IndexState::Invalid
+    let invalid: Vec<InvalidCleanupInput> = if profile
+        .server_policy(&s.server)
+        .is_ok_and(|policy| profile.inactive_index_state(policy) == crate::IndexState::Invalid)
         && crate::analysis::indexes::watched_long_enough_in(s, scope.profile)
     {
         s.indexes
@@ -708,8 +709,12 @@ fn collect_advisor_notes(
     let s = scope.snapshot;
     let report = scope.report;
     let profile = scope.profile;
-    let source_notes: Vec<String> =
-        profile.index_advice_sources(profile.server_policy(&s.server), s.workload.is_some()).into_iter().collect();
+    let source_notes: Vec<String> = profile
+        .server_policy(&s.server)
+        .ok()
+        .and_then(|policy| profile.index_advice_sources(policy, s.workload.is_some()))
+        .into_iter()
+        .collect();
     let mut rewrite_query_ids = Vec::new();
     for q in app_queries_with_profile(s, scope.profile).filter(|q| !crate::analysis::query_is_history(s, q)) {
         let Some(input) = check_query_plan(q, plans) else { continue };

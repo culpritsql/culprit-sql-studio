@@ -1,10 +1,10 @@
 {
   "_meta": {
     "source_hashes": {
-      "model.observation.source.ysql": "62177e87517fb57c3728110a98bca6a3042a8fea42f0cd39f99776d946884baa",
+      "model.observation.source.ysql": "acab4e92475c2359267b045ba894b046760c5b6b7abf0167bd86f4462eb9e1fa",
       "model.workload.source.ysql": "f6b1e005e9bb24fdf5cdff95cd0e765192b351a00e36567999848b62e679f090"
     }
   },
-  "model.observation.source.ysql": "{relation}（{scope, select, cluster {構成済みクラスタービュー} node {ノード {node}} other {ノード識別情報不明}}）{limited, select, yes {、ロール {role} のみ} other {}}",
+  "model.observation.source.ysql": "{relation, select, yb_active_session_history {yb_active_session_history} yb_pg_stat_plans {yb_pg_stat_plans} yb_terminated_queries {yb_terminated_queries} other {[redacted]}}（{scope, select, cluster {構成済みクラスタービュー} node {ノード {node}} other {ノード識別情報不明}}）{limited, select, yes {、ロール {role} のみ} other {}}",
   "model.workload.source.ysql": "YSQL pg_stat_statements {scope, select, cluster {（クラスター）} node {（ノード {node}）} other {（ノード識別情報不明）}}{limited, select, yes {・ロール {role} のみ} other {}}"
 }

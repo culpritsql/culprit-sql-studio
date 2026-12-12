@@ -84,11 +84,11 @@ impl<'s> Wording<'s> {
     }
 
     pub fn quote_identifier(&self, name: &str) -> String {
-        self.engine.dialect().quote(name)
+        self.engine.dialect().quote(name).unwrap_or_else(|_| "…".to_owned())
     }
 
     pub fn qualified_name(&self, parts: &[&str]) -> String {
-        self.engine.dialect().qualified(parts)
+        self.engine.dialect().qualified(parts).unwrap_or_else(|_| "…".to_owned())
     }
 
     /// The first unquoted word after leading trivia, using the admitted SQL grammar.
@@ -116,7 +116,7 @@ impl<'s> Wording<'s> {
         let (table, dialect, target, key_source) = match target {
             IndexTarget::Catalog { schema, table, kind } => {
                 let dialect = profile.table_dialect(kind);
-                (table, dialect, Cow::Owned(dialect.qualified(&[schema, table])), IndexKeys::Catalog)
+                (table, dialect, Cow::Owned(dialect.qualified(&[schema, table]).ok()?), IndexKeys::Catalog)
             }
             IndexTarget::Statement { schema, table, kind, token, keys } => (
                 table,
@@ -127,15 +127,20 @@ impl<'s> Wording<'s> {
         };
         let name = index_name(table, keys);
         let name = if profile.preserves_generated_index_name_case() { name } else { name.to_ascii_lowercase() };
-        let online =
-            if profile.supports_online_rebuild(profile.server_policy(self.server)) { Online::Yes } else { Online::No };
+        let online = if profile.server_policy(self.server).is_ok_and(|policy| profile.supports_online_rebuild(policy)) {
+            Online::Yes
+        } else {
+            Online::No
+        };
         let index = NewIndex { target: &target, unique: false, name: &name, keys, include, filter, online };
         dialect.create_index_with_keys(&index, key_source)
     }
 
     pub fn setting_change(&self, name: &str, value: &str) -> SettingChange {
         let profile = self.engine.spec();
-        let policy = profile.server_policy(self.server);
+        let Ok(policy) = profile.server_policy(self.server) else {
+            return SettingChange { how: String::new(), sql: None };
+        };
         let Some(control) = self.server.platform().and_then(|platform| platform.settings_control()) else {
             return profile.change_setting(policy, name, value);
         };

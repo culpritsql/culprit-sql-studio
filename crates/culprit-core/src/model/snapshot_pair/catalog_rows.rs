@@ -114,6 +114,7 @@ fn portable_storage(row: crate::TableStorage) -> catalog::TableStorage {
         counter_hours: row.counter_hours,
         planner_rows: row.planner_rows,
         options: row.options,
+        partition_expiry: row.partition_expiry,
     }
 }
 
@@ -126,6 +127,7 @@ fn composed_storage(row: catalog::TableStorage, mut native: Option<&mut TableNat
         counter_hours: row.counter_hours,
         planner_rows: row.planner_rows,
         options: row.options,
+        partition_expiry: row.partition_expiry,
         hypertable: native.as_deref_mut().and_then(|facts| facts.hypertable.take()),
         docdb: native.and_then(|facts| facts.docdb.take()),
     }

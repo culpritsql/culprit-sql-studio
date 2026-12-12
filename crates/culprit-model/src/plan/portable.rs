@@ -655,6 +655,10 @@ pub struct PlanInsight {
     pub detail: String,
     /// What to change.
     pub fix: String,
+    /// Catalog form of `fix`, kept while a derived incident records the action. Not part of the saved plan.
+    #[serde(skip, default)]
+    #[ts(skip)]
+    pub fix_message: Option<crate::i18n::Message>,
     /// Copy-ready SQL for the fix, when there is a statement to run. Culprit never runs it.
     #[ts(as = "Option<String>")]
     pub fix_sql: Option<crate::AdviceSql>,

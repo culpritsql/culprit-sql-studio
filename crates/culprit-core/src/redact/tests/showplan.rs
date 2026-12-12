@@ -19,9 +19,9 @@ fn showplan_attribute_whitespace_references_preserve_meaning_privacy_and_one_pas
     let xml = available(&once);
     assert_eq!(
         attribute(xml, "StmtSimple", "StatementText"),
-        "SELECT\r\n\t[keep\tcolumn], \"?\" FROM dbo.rows WHERE secret=N'?' AND id=? option (PLAN PER VALUE(ObjectID=?, QueryVariantID=?))"
+        "SELECT\r\n\t[keep\tcolumn], \"?\" FROM dbo.rows WHERE secret='?' AND id=? …"
     );
-    assert_eq!(attribute(xml, "ScalarOperator", "ScalarString"), "[dbo].[rows].[id]\t=\n\r(?)");
+    assert_eq!(attribute(xml, "ScalarOperator", "ScalarString"), "….[rows].[id]\t=\n\r(?)");
     assert_eq!(attribute(xml, "QueryPlan", "QueryVariantID"), "2");
     assert_eq!(attribute(xml, "RelOp", "NodeId"), "7");
     assert_eq!(attribute(xml, "RelOp", "EstimateRows"), "3.5");
@@ -58,7 +58,7 @@ fn showplan_character_combinations_and_existing_entities_keep_their_decoded_valu
         let xml = available(&once);
         assert_eq!(
             attribute(xml, "ScalarOperator", "ScalarString"),
-            format!("keep{decoded}[kept&name] < ? AND value=N'?'")
+            format!("keep{decoded}[kept&name] < ? AND value='?'")
         );
         assert!(!xml.contains("PRIVATE_ENTITY") && !xml.contains("987654321"));
         assert_eq!(once, crate::telemetry::plan_in(xml, mssql_plan_policy));
@@ -123,12 +123,12 @@ fn plan_in_matches_native_showplan_redactor_and_digests_across_document_sizes() 
             r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT &apos;?&apos;"><QueryPlan><ParameterList><ColumnReference Column="@p" ParameterCompiledValue="&apos;?&apos;"/></ParameterList></QueryPlan></StmtSimple></Statements></Batch></BatchSequence>{}</ShowPlanXML>"#,
             " ".repeat(padding),
         );
-        let DefinitionPayload::Available { text, sha256, redaction_version } = archived else {
+        let DefinitionPayload::Available { text, sha256, redaction_version, .. } = archived else {
             panic!("expected redacted XML")
         };
         assert_eq!(text, expected);
         assert_eq!(sha256, expected_sha256);
-        assert_eq!(redaction_version, 1);
+        assert_eq!(redaction_version, culprit_model::plan::REDACTION_VERSION);
         assert!(!text.contains("statement-sample🦀"));
         assert!(!text.contains("compiled-sample🦀"));
     }

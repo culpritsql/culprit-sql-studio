@@ -12,7 +12,7 @@ pub use identifiers::{
     statement_identifier_prefix_for_grammar,
 };
 pub use lexical::{clean_identifier, identifier_parts, quoted_end, skip_quoted_bytes, unquote_identifier};
-pub use maintenance_kind::MaintenanceKind;
+pub use maintenance_kind::{MAX_MAINTENANCE_STATEMENT_BYTES, MaintenanceKind, StatementMaintenance};
 
 #[cfg(all(not(culprit_browser_catalog), feature = "native-profile"))]
 mod snapshot_ddl;

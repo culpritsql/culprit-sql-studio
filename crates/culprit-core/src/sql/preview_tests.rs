@@ -77,8 +77,10 @@ fn identifiers_are_quoted_and_limits_are_bounded() {
         options.order = Some(ColumnSort { column: "odd\"`]column".into(), direction: SortDirection::Desc });
         options.limit = usize::MAX;
         let sql = crate::sql::table_preview_sql_for_grammar(fixture_owner.grammar(), &options).unwrap();
-        assert!(sql.contains(&fixture_owner.spec().dialect().quote(&options.table)));
-        assert!(sql.contains(&format!("ORDER BY {} DESC", fixture_owner.spec().dialect().quote("odd\"`]column"))));
+        assert!(sql.contains(&fixture_owner.spec().dialect().quote(&options.table).unwrap()));
+        assert!(
+            sql.contains(&format!("ORDER BY {} DESC", fixture_owner.spec().dialect().quote("odd\"`]column").unwrap()))
+        );
         assert!(!sql.contains(&usize::MAX.to_string()));
     }
 }

@@ -1238,7 +1238,7 @@ fn grammar_facts_preserve_readings() {
     );
     assert_eq!(
         crate::redact::redact_sql_for_grammar("INSERT INTO orders FORMAT CSV\nprivate-value", clickhouse_grammar),
-        "INSERT INTO orders FORMAT …"
+        "INSERT INTO orders …"
     );
 }
 
@@ -1384,7 +1384,7 @@ fn slash_comments_follow_the_engine_grammar() {
             fixture_engine(&roster, &engine).grammar(),
             crate::redact::ProseSource::Product,
         ),
-        "Query `SELECT ? // …\n+ ?;\nSELECT ?` done",
+        "Query …",
     );
     assert!(read_only_statement_for_grammar("SELECT 'a // b'", fixture_engine(&roster, &engine)).is_ok());
 }
@@ -1442,7 +1442,7 @@ fn line_comment_end_follows_the_engine_grammar() {
                 fixture_engine(&roster, &engine).grammar(),
                 crate::redact::ProseSource::Product,
             ),
-            "Query `SELECT ? -- …\n+ ?;\nSELECT ?` done",
+            "Query …",
         );
     }
     assert_eq!(f60_statement_texts(sql, crate::engine_ids::POSTGRES), [Vec::<&str>::new(), Vec::new()]);
@@ -1493,7 +1493,7 @@ fn hash_comments_follow_the_engine_grammar() {
                 fixture_engine(&roster, &engine).grammar(),
                 crate::redact::ProseSource::Product,
             ),
-            "Query `SELECT sample# …\n+ ?;\nSELECT ?` done",
+            "Query …",
         );
         assert_eq!(
             crate::fingerprint::fingerprint_for_grammar(sql, fixture_engine(&roster, &engine).grammar()).key,
@@ -1524,7 +1524,7 @@ fn hash_comments_follow_the_engine_grammar() {
     assert_eq!(f60_statement_texts("SELECT 1 #", crate::engine_ids::MYSQL), vec![vec!["SELECT 1"]; 4]);
     assert_eq!(
         crate::redact::redact_sql_for_grammar("SELECT 1 #sample data\n+ 2", clickhouse.grammar()),
-        "SELECT ? …\n+ ?"
+        "SELECT ? …"
     );
     assert_eq!(
         crate::redact::redact_sql_for_grammar("SELECT @sample# note\n+ 2", mysql.grammar()),
@@ -1566,7 +1566,7 @@ fn block_comment_ends_at_the_first_close_on_sqlite() {
     );
     assert_eq!(
         crate::redact::redact_sql_for_grammar(first, fixture_engine(&roster, &engine).grammar()),
-        "SELECT ? /* … */ + ?"
+        "SELECT ? …"
     );
     assert_eq!(
         crate::redact::redact_prose_for_grammar(
@@ -1574,14 +1574,14 @@ fn block_comment_ends_at_the_first_close_on_sqlite() {
             fixture_engine(&roster, &engine).grammar(),
             crate::redact::ProseSource::Product,
         ),
-        "Query `SELECT ? /* … */ + ?` done"
+        "Query …"
     );
     assert_eq!(
         crate::redact::redact_sql_for_grammar(
             "SELECT /*+ note /* sample */ 1",
             fixture_engine(&roster, &engine).grammar()
         ),
-        "SELECT /* … */ ?"
+        "SELECT …"
     );
     assert_eq!(
         crate::fingerprint::fingerprint_for_grammar(first, fixture_engine(&roster, &engine).grammar()).key,
@@ -1639,20 +1639,20 @@ fn native_quote_boundaries_keep_archive_values_opaque() {
     let roster = culprit_portable_roster::builtin_roster();
     let clickhouse = fixture_engine(&roster, &crate::engine_ids::CLICKHOUSE);
     let single = "SELECT ‘a//sample’, $1$a# sample$1$, 2";
-    assert_eq!(crate::redact::redact_sql_for_grammar(single, clickhouse.grammar()), "SELECT …, '?', ?");
+    assert_eq!(crate::redact::redact_sql_for_grammar(single, clickhouse.grammar()), "SELECT '?', '?', ?");
     assert_eq!(
         crate::fingerprint::fingerprint_for_grammar(single, clickhouse.grammar()).key,
         crate::fingerprint::fingerprint_for_grammar("SELECT 'a', 'b', 2", clickhouse.grammar()).key,
     );
     let name = "SELECT 1 AS “a//sample”, 2";
-    assert_eq!(crate::redact::redact_sql_for_grammar(name, clickhouse.grammar()), "SELECT ? AS …, ?");
+    assert_eq!(crate::redact::redact_sql_for_grammar(name, clickhouse.grammar()), "SELECT ? AS “a//sample”, ?");
     assert_eq!(
         crate::redact::redact_prose_for_grammar(
             &format!("Query `{name}` done"),
             clickhouse.grammar(),
             crate::redact::ProseSource::Product,
         ),
-        "Query `SELECT ? AS …, ?` done",
+        "Query …",
     );
     assert_eq!(crate::dialect::statement_identifier_prefix_for_grammar(clickhouse.grammar(), "“sample”"), None);
     assert!(crate::dialect::catalog_identifier_parts_for_grammar(clickhouse.grammar(), "“sample”").is_none());
@@ -1669,7 +1669,7 @@ fn native_quote_boundaries_keep_archive_values_opaque() {
     let sqlite = crate::engine_ids::SQLITE;
     assert_eq!(
         crate::redact::redact_sql_for_grammar("SELECT #arg(--sample), 2", fixture_engine(&roster, &sqlite).grammar()),
-        "SELECT …, ?"
+        "SELECT …"
     );
 }
 
@@ -1681,7 +1681,7 @@ fn continued_escape_strings_keep_the_escape_mode() {
         assert_eq!(f60_statement_texts(sql, engine.clone()), [vec![sql], vec![sql]]);
         assert_eq!(
             crate::redact::redact_sql_for_grammar(sql, fixture_engine(&roster, &engine).grammar()),
-            "SELECT E'?', ?"
+            "SELECT '?', ?"
         );
         let glued = "SELECT 1#E'a' -- note\n'b\\' -- sample', 2";
         assert_eq!(f60_statement_texts(glued, engine.clone()), [vec![glued], vec![glued]]);
@@ -1853,11 +1853,12 @@ fn archive_quote_lookahead_keeps_ambiguous_literal_bytes_masked() {
         (crate::engine_ids::POSTGRES, "SELECT 'a\\' F60_SENTINEL -- rest' AS \"col'part\"\n, 'ok'"),
     ];
     assert_eq!(
-        cases.map(|(engine, sql)| crate::redact::redact_sql_for_grammar(
-            sql,
-            fixture_engine(&roster, &engine).grammar()
-        )),
-        ["SELECT '?' AS \"col'part\"\n, '?'", "SELECT '?' AS `col'part`\n, '?'", "SELECT '?' AS \"col'part\"\n, '?'"],
+        cases.each_ref().map(|(engine, sql)| {
+            let out = crate::redact::redact_sql_for_grammar(sql, fixture_engine(&roster, engine).grammar());
+            assert!(!out.contains("F60_SENTINEL"), "{engine:?}: {out}");
+            out
+        }),
+        ["SELECT …", "SELECT …", "SELECT …"],
     );
 }
 
@@ -1866,14 +1867,14 @@ fn overlapping_comment_openers_stay_masked() {
     let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
     let sqlite_grammar = fixture_engine(&roster, &crate::engine_ids::SQLITE).grammar();
     let sql = "SELECT 1 /*+ F60_SENTINEL /*/ + 2";
-    assert_eq!(crate::redact::redact_sql_for_grammar(sql, sqlite_grammar), "SELECT ? /* … */ + ?");
+    assert_eq!(crate::redact::redact_sql_for_grammar(sql, sqlite_grammar), "SELECT ? …");
     assert_eq!(
         crate::redact::redact_prose_for_grammar(
             &format!("Query `{sql}` done"),
             sqlite_grammar,
             crate::redact::ProseSource::Product,
         ),
-        "Query `SELECT ? /* … */ + ?` done",
+        "Query …",
     );
 }
 

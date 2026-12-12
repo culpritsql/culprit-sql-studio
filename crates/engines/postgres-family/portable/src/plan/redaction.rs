@@ -90,6 +90,8 @@ pub const TEXT_LABELS: &[&str] = &[
     "Trigger",
 ];
 
+pub const OBJECT_LABELS: &[&str] = &["Conflict Arbiter Indexes", "Relation", "Trigger"];
+
 pub const TEXT_MEASURES: &[(&str, u8)] = &[
     ("Batches", c::MEASURE_BATCHES),
     ("Buckets", c::MEASURE_BATCHES),

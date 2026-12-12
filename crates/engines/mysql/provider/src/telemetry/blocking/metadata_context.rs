@@ -76,6 +76,7 @@ pub(super) async fn observe<R: QueryRead>(
             && end.rows.iter().any(|last| same_actor(current, last))
         {
             row.statement = current.statement.clone();
+            row.statement_maintenance = current.statement_maintenance;
         }
     }
     for actor in &first.rows {

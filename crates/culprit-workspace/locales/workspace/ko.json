@@ -1,18 +1,34 @@
 {
   "_meta": {
     "source_hashes": {
+      "engine.agent.capture_requires_query": "9b117284f697045196f8b12c684aacd935ed225e7a35d3ed7969a51288a5865d",
       "engine.connection.password_cleanup_warning": "f3c3f50623d0c1186e05359c66b4291d87ca57302b1af49938860c0af2604169",
       "engine.connstr.bad_port": "64caac7ee0623f04531333bdeb6132078263e0dfbd80a7183d623f906395abfd",
-      "engine.import.entra_elsewhere": "d627e6943b2620c78a3ebbac2f5cccdc9f2f1f8dd57b89dd62edcdde1a66b822",
-      "engine.import.windows_auth": "cd1b11d6cc4a5104d0f7ca005cec73651f774fcd099fc909436e2cb14b7fae5d",
+      "engine.import.skipped.conflicting_auth_selector": "0df3f5977f9f1684b0abdb9fe99f30e2e2295251be9a22eb35b3ce36e51ff2fe",
+      "engine.import.skipped.conflicting_url_engine": "8e00651af07538e389fe43fc8f57d5be70825131c43b97108f3e919cc0b5e88b",
+      "engine.import.skipped.entra_host_not_allowed": "5439194d75f1f777ec42768c9249ce66c4c01707bffa1185c0c9b464baa0b11a",
+      "engine.import.skipped.unsupported_auth_provider": "cd6133f88f28af8c6cd819fa269dcda2187406297f5b78adf72fbc45a7ac1560",
+      "engine.import.skipped.unsupported_auth_provider_named": "6218a16849b33b0b0350cd1445f148d139a3eddb99e84c0b10447a2fc6d39e6a",
+      "engine.import.skipped.unsupported_auth_selector": "5b9d97b11d4bd7d5a19a424499cf3dffe404de82bb4ce8caf338f8fc057f37bd",
+      "engine.import.skipped.unsupported_auth_selector_named": "52b1be21d808a1e66bbfb8596a844951e85a3c95e09527c360119588c05f3807",
+      "engine.import.skipped.unsupported_engine_auth": "b359e79fefb0e083b913cde161b860f77f3a58cfac3aadaf9753c488c97a0989",
       "engine.registry.duplicate_provider": "5ff92422527cc3478acf528c160f453f6d41773a058b88e3d4e19b2e7cf1b259",
-      "engine.reports.snapshot_format": "57189a696d3a50ba34cd282f3eea93c919cb01148e7a18d3553a3a6b2124edb8"
+      "engine.reports.snapshot_format": "57189a696d3a50ba34cd282f3eea93c919cb01148e7a18d3553a3a6b2124edb8",
+      "engine.ssh.target_refused": "d8632867be928447a8f3c0a9cf2d29379d684fe81f74b21cf45079944c277ece"
     }
   },
+  "engine.agent.capture_requires_query": "이 캡처 분석에는 쿼리 수준 액세스가 필요합니다.",
   "engine.connection.password_cleanup_warning": "운영체제 키체인에 서비스 {service}, 계정 {account}의 비밀번호가 남아 있을 수 있습니다.",
   "engine.connstr.bad_port": "데이터베이스 포트는 0에서 65535 사이의 숫자여야 합니다.",
-  "engine.import.entra_elsewhere": "원본에서는 Microsoft Entra ID로 로그인하지만 이 호스트는 Azure 데이터베이스가 아니므로 Culprit에서는 비밀번호를 사용합니다.",
-  "engine.import.windows_auth": "원본에서는 Windows 인증을 사용하지만 Culprit에서는 SQL 로그인이 필요하므로 비밀번호를 요청합니다.",
+  "engine.import.skipped.conflicting_auth_selector": "'{name}' 건너뜀: 연결 문자열에 충돌하는 인증 설정이 있습니다.",
+  "engine.import.skipped.conflicting_url_engine": "'{name}' 건너뜀: 연결 URL 엔진 '{url_engine}'이(가) 이 프로필과 일치하지 않습니다.",
+  "engine.import.skipped.entra_host_not_allowed": "'{name}' 건너뜀: Microsoft Entra ID는 허용된 Azure 호스트에서만 지원됩니다.",
+  "engine.import.skipped.unsupported_auth_provider": "'{name}' 건너뜀: Culprit에서 해당 인증 공급자를 지원하지 않습니다.",
+  "engine.import.skipped.unsupported_auth_provider_named": "'{name}' 건너뜀: Culprit에서 '{provider}' 인증 공급자를 지원하지 않습니다.",
+  "engine.import.skipped.unsupported_auth_selector": "'{name}' 건너뜀: Culprit에서 해당 인증 선택기를 지원하지 않습니다.",
+  "engine.import.skipped.unsupported_auth_selector_named": "'{name}' 건너뜀: Culprit에서 '{flow}' 인증 흐름을 지원하지 않습니다.",
+  "engine.import.skipped.unsupported_engine_auth": "'{name}' 건너뜀: 이 엔진은 '{auth}' 인증을 지원하지 않습니다.",
   "engine.registry.duplicate_provider": "이 엔진에는 이미 공급자가 등록되어 있습니다.",
-  "engine.reports.snapshot_format": "이 스냅숏은 형식 {found}을 사용하며 이 버전의 Culprit은 형식 {expected}을 읽습니다"
+  "engine.reports.snapshot_format": "이 스냅숏은 형식 {found}을 사용하며 이 버전의 Culprit은 형식 {expected}을 읽습니다",
+  "engine.ssh.target_refused": "승인되지 않은 대상으로의 SSH 터널 전달을 거부했습니다"
 }

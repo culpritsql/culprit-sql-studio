@@ -29,6 +29,13 @@ use ts_rs::TS;
 use crate::Workspace;
 use crate::private_fs;
 
+/// Settled verification output plus typed masked finding IDs computed from each matched
+/// finding's `Subject` and facts (never a check-name heuristic).
+pub struct AgentVerification {
+    pub verification: culprit_core::Verification,
+    pub masked_finding_ids: BTreeMap<String, String>,
+}
+
 /// How long a person has to answer an approval request.
 pub const APPROVAL_TIMEOUT: Duration = Duration::from_secs(60);
 /// The desktop app counts as running when it looked at the approval queue this recently.
@@ -287,7 +294,8 @@ impl Queue {
     }
 
     fn read<T: for<'de> Deserialize<'de>>(&self, path: &Path) -> Option<T> {
-        serde_json::from_slice(&fs::read(path).ok()?).ok()
+        const MAX_APPROVAL_BYTES: u64 = 256 * 1024;
+        serde_json::from_slice(&private_fs::read_regular_bounded(path, MAX_APPROVAL_BYTES).ok()?).ok()
     }
 
     // A desktop decision that read the request must publish before withdrawal removes both files.
@@ -446,6 +454,22 @@ impl AgentRead<'_> {
         analysis: crate::LocalCaptureAnalysisKind,
         operation: culprit_core::limits::OperationHandle,
     ) -> crate::AuthorizedLocalCaptureRequest<'a> {
+        crate::AuthorizedLocalCaptureRequest {
+            authority: self.capture_read_authority(),
+            observation_id,
+            analysis,
+            operation,
+        }
+    }
+
+    pub fn local_capture_scope_request(
+        &self,
+        operation: culprit_core::limits::OperationHandle,
+    ) -> crate::AuthorizedLocalCaptureScope {
+        crate::AuthorizedLocalCaptureScope { authority: self.capture_read_authority(), operation }
+    }
+
+    fn capture_read_authority(&self) -> crate::local_captures::CaptureReadAuthority {
         let route = self.admission.route();
         let captured = route.clone();
         let store = crate::store::Store::new(&self.workspace.paths);
@@ -457,20 +481,13 @@ impl AgentRead<'_> {
                 Err(crate::local_captures::denied_capture_scope(&captured.name))
             }
         });
-        crate::AuthorizedLocalCaptureRequest {
-            authority: crate::local_captures::CaptureReadAuthority {
-                alias: route.name.clone(),
-                id: route.stored.id.clone(),
-                generation: route.stored.generation.clone(),
-                check,
-                #[cfg(feature = "collector")]
-                roster: self.workspace.roster.clone(),
-                #[cfg(feature = "collector")]
-                engine: route.stored.engine.clone(),
-            },
-            observation_id,
-            analysis,
-            operation,
+        crate::local_captures::CaptureReadAuthority {
+            alias: route.name.clone(),
+            id: route.stored.id.clone(),
+            generation: route.stored.generation.clone(),
+            check,
+            roster: self.workspace.roster.clone(),
+            engine: route.stored.engine.clone(),
         }
     }
 
@@ -593,9 +610,10 @@ impl AgentRead<'_> {
         id: &str,
         missing: Error,
     ) -> Result<Option<(Report, usize)>> {
-        let masker = self.workspace.identity_masker();
+        let masker = self.identity_masker();
+        let allows_original = self.access() == AgentAccess::Query;
         self.select_saved_report(window_minutes, report_id, |view| {
-            view.finding_index_with_masker(id, &masker).ok_or(missing)
+            view.finding_index_with_masker(id, allows_original, &masker).ok_or(missing)
         })
     }
 
@@ -655,10 +673,11 @@ impl AgentRead<'_> {
         options: &culprit_core::export::ExportOptions,
     ) -> Result<culprit_core::export::ExportFile> {
         let name = &self.admission.route().name;
-        let masker = self.workspace.identity_masker();
+        let masker = self.identity_masker();
+        let allows_original = self.access() == AgentAccess::Query;
         let (report, index) = self
             .select_saved_report(None, None, |report| {
-                report.finding_index_with_masker(id, &masker).ok_or_else(|| {
+                report.finding_index_with_masker(id, allows_original, &masker).ok_or_else(|| {
                     Error::not_found(t!("engine.share.no_finding", id = id, name = name))
                         .with_hint(t!("engine.share.no_finding_hint", name = name))
                 })
@@ -682,8 +701,9 @@ impl AgentRead<'_> {
     }
 
     /// Re-scan and compare the latest report. The settled outcome, including a failed rescan,
-    /// carries the exact grant that owned it after any query-log update.
-    pub async fn verify(&self, ids: &[String]) -> Result<(Result<culprit_core::Verification>, AgentRead<'_>)> {
+    /// carries the exact grant that owned it after any query-log update, plus typed masked finding
+    /// IDs computed from each matched finding's `Subject` for redacted publication.
+    pub async fn verify(&self, ids: &[String]) -> Result<(Result<AgentVerification>, AgentRead<'_>)> {
         self.require_visible_grant()?;
         let allows_original = self.access() == AgentAccess::Query;
         let (verification, route) = self.workspace.verify_on(self.admission.route(), ids, allows_original).await?;

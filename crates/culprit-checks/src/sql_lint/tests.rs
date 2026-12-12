@@ -13,8 +13,8 @@ use culprit_model::{
     StorageFileGrouping, StorageWaitComparison, TextSpec, UnstableQueryGuidance, WriteLog, catalog_key,
     dialect::{
         Backslash, DashCommentRule, DollarQuote, DoubleQuote, GrammarProfile, HashLineComment, IdentifierQuote,
-        LineCommentEnd, MaintenanceGrammar, PredicateCase, PreviewLimit, ReadSafetyProfile, SettingTextLiteral,
-        SqlMode,
+        IndexKeys, LineCommentEnd, MaintenanceGrammar, NewIndex, PredicateCase, PreviewLimit, ReadSafetyProfile,
+        SettingTextLiteral, SqlMode,
     },
     i18n::CatalogKey,
 };
@@ -34,12 +34,21 @@ const FIXTURE_KEY: CatalogKey<'static> = catalog_key!("core.engines.refusal.cant
 struct FixtureDialect;
 
 impl Dialect for FixtureDialect {
-    fn quote(&self, ident: &str) -> String {
+    fn quote(&self, ident: &str) -> Result<String, culprit_model::dialect::EmptyIdentifier> {
         GRAMMAR.quote_strict(ident)
     }
 
+    fn create_index_with_keys(&self, index: &NewIndex, key_source: IndexKeys<'_>) -> Option<String> {
+        let name = self.quote(index.name).ok()?;
+        let keys = key_source.render(self, index, false).ok()?;
+        Some(format!("CREATE INDEX {name}\n    ON {} ({keys});", index.target))
+    }
+
     fn drop_index(&self, schema: &str, _table: &str, index: &str) -> String {
-        format!("DROP INDEX {}.{};", self.quote(schema), self.quote(index))
+        match (self.quote(schema), self.quote(index)) {
+            (Ok(schema), Ok(index)) => format!("DROP INDEX {schema}.{index};"),
+            _ => String::new(),
+        }
     }
 
     fn refresh_statistics(&self, _: &str) -> Option<String> {
@@ -68,6 +77,7 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     display: culprit_model::profile::ConnectionDisplay::STANDARD,
     selection_aliases: &[],
     connection_options: &[],
+    ignored_connection_options: &[],
     default_database: "fixture",
     system_databases: &[],
     default_port: None,
@@ -82,7 +92,12 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     validates_statements_on_server: false,
     server_read_statements: &["SELECT"],
     authentication: None,
+    connection_auth_selector: None,
+    connection_auth_selector_values: &[],
+    unsupported_auth_selector_values: &[],
+    application_intent_option: None,
     entra_allowed_host_suffixes: &[],
+    allows_redirect_target: None,
     azure_database_label: "",
     azure_resource_type: None,
     read_safety: &READ_SAFETY,
@@ -108,6 +123,7 @@ static PLAN: PlanProfile = PlanProfile {
     unsupported_format: None,
     deadlock_retry_detail: None,
     deadlock_limitation: None,
+    keeps_deadlock_collection_sentence: |_| false,
     dialect: &FixtureDialect,
     parent_advice_kinds: &[],
     table_dialects: &[],
@@ -143,6 +159,10 @@ static PLAN: PlanProfile = PlanProfile {
     plan_ident_keep_parts: 2,
     plan_text_syntax: 0,
     plan_sensitive_operators: &[],
+    plan_synthetic_targets: &[],
+    plan_table_operators: &[],
+    plan_safe_descriptions: &[],
+    plan_object_labels: &[],
 };
 
 static CATALOG: CatalogProfile = CatalogProfile {
@@ -298,7 +318,6 @@ static REPORTING: ReportingProfile = ReportingProfile {
     wait_log_category_meaning: TextSpec { key: FIXTURE_KEY, args: &[] },
     wait_log_category_gist: TextSpec { key: FIXTURE_KEY, args: &[] },
     explain_aggregate_run_variation: false,
-    compilation_recheck_directive: None,
     retains_statement_family_entries: false,
     monitoring_markers: &[],
     monitoring_prefixes: &[],
@@ -344,6 +363,7 @@ const fn make_grammar(
         predicate_case: PredicateCase::FoldAll,
         bare_predicate_keywords: &[],
         reserved_identifiers: &[],
+        regular_identifier: culprit_model::dialect::RegularIdentifier::ASCII_WORD,
         dollar_quote,
         as_dollar_routine_bodies: false,
         unicode_quotes: None,
@@ -381,8 +401,10 @@ const fn make_grammar(
         redact_cut_clauses: &[],
         redact_external_relation_functions: &[],
         redact_parameter_markers: &[],
+        redact_pattern_operators: &[],
         two_part_relation_leads_with_database: false,
         redact_two_part_builtin_qualifiers: &[],
+        compilation_recheck_directive: None,
     }
 }
 
@@ -798,7 +820,9 @@ fn script_limitation_keeps_findings_but_withholds_all_edits() {
 
     // Any limitation recorded during statement linting (such as an oversized subject key) also
     // withholds all edits across the script while keeping valid findings.
-    let long_index = "x".repeat(200);
+    // The subject key is `{rule}:{name}` (`custom-index-in-tx` plus this name) and must exceed
+    // MAX_SUBJECT_KEY_BYTES (512), the same length the oversized-identifier test uses.
+    let long_index = "x".repeat(600);
     let script_with_subject_limitation =
         format!("BEGIN; CREATE INDEX {long_index} ON public.orders (id); COMMIT;\n{editable}");
     let subject_limited = try_lint_sql_with(

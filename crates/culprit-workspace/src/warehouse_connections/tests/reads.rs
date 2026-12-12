@@ -129,6 +129,13 @@ async fn configured_with_secrets(
     dir: &std::path::Path,
     secrets: Arc<dyn SecretStore>,
 ) -> (Workspace, WarehouseConnectionInfo, Arc<Store>, Arc<AtomicUsize>) {
+    configured_with_secrets_and_roster(dir, secrets, Arc::new(culprit_portable_roster::builtin_roster())).await
+}
+async fn configured_with_secrets_and_roster(
+    dir: &std::path::Path,
+    secrets: Arc<dyn SecretStore>,
+    workspace_roster: Arc<culprit_core::Roster>,
+) -> (Workspace, WarehouseConnectionInfo, Arc<Store>, Arc<AtomicUsize>) {
     let (source, rows) = test_support::informational_query_evidence();
     let artifact_source = source.clone();
     let artifact_record = rows
@@ -170,7 +177,7 @@ async fn configured_with_secrets(
     .unwrap()
     .with_recovery_provider(Arc::new(RecoveryProvider(fixture.transport())))
     .unwrap();
-    let ws = Workspace::open_in(dir, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
+    let ws = Workspace::open_in(dir, workspace_roster)
         .with_secrets(secrets)
         .unwrap()
         .with_warehouse_runtime(Arc::new(runtime));
@@ -353,4 +360,33 @@ async fn cancelled_or_removed_saved_route_cannot_publish_an_already_started_arti
         );
         assert!(ws.connections().unwrap().is_empty());
     }
+}
+
+#[tokio::test]
+async fn warehouse_incident_refuses_report_for_engine_excluded_from_workspace_roster() {
+    let dir_full = tempfile::tempdir().unwrap();
+    let (ws_full, saved_full, _, _) = configured(dir_full.path()).await;
+    let cancellation = CollectionCancellation::default();
+    let request = PublishedResourceRequest { as_of: "2026-11-22T12:00:00Z".into(), ..Default::default() };
+    let resources = ws_full.warehouse_resources(&saved_full.reference, &request, &cancellation).await.unwrap();
+    let resource = &resources.resources[0];
+    let other_engine = if resource.engine == culprit_core::engine_ids::POSTGRES {
+        culprit_core::engine_ids::MSSQL
+    } else {
+        culprit_core::engine_ids::POSTGRES
+    };
+
+    let dir_subset = tempfile::tempdir().unwrap();
+    let subset_roster =
+        Arc::new(culprit_portable_roster::builtin_subset(std::slice::from_ref(&other_engine)).unwrap());
+    let (ws_subset, saved_subset, _, _) =
+        configured_with_secrets_and_roster(dir_subset.path(), Arc::new(Memory::default()), subset_roster).await;
+    let err = ws_subset
+        .warehouse_incident(&saved_subset.reference, &resource.selector, &resource.collected_until, &cancellation)
+        .await;
+    assert!(
+        err.is_err(),
+        "warehouse_incident must refuse report for engine {} excluded from workspace roster",
+        resource.engine
+    );
 }

@@ -201,6 +201,7 @@ pub(crate) fn decode(row: &Rec, database: &str, instrumentation_enabled: bool) -
             host: row.native_text("host")?,
         }),
         statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+        statement_maintenance: None,
     };
     if !observation.is_valid() {
         return Err(invalid());

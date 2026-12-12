@@ -2205,6 +2205,7 @@ fn a_cheap_plan_states_no_share() {
         title: String::new(),
         detail: String::new(),
         fix: String::new(),
+        fix_message: None,
         fix_sql: None,
         verify: String::new(),
     };
@@ -3164,7 +3165,7 @@ static ALL: &[EngineId] = &[ids::MSSQL, ids::POSTGRES, ids::YUGABYTE, ids::MYSQL
 const MEMORY_GRANT_FEEDBACK_RULE: &str = "memory-grant-feedback";
 
 fn quote(owner: EngineId, name: &str) -> String {
-    crate::fixture_admission::fixture_engine(owner).plan_policy().dialect().quote(name)
+    crate::fixture_admission::fixture_engine(owner).plan_policy().dialect().quote(name).unwrap()
 }
 
 fn cross_join_nodes(plan: &Plan) -> Vec<u32> {

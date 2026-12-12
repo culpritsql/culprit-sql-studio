@@ -134,10 +134,7 @@ fn render(
         statement: original.statement_identity.clone(),
         request_state,
         relation,
-        sql: request.map(|request| match &request.statement {
-            DefinitionPayload::Available { text, .. } => DefinitionPayload::sql_with_grammar(text, engine.grammar()),
-            unavailable => unavailable.clone(),
-        }),
+        sql: request.map(|request| request.statement.clone_redacted_for_grammar(engine.grammar())),
         client: request.and_then(|request| request.client.clone()),
         plan_identity: request.and(current.plan_identity.as_ref()).cloned(),
         accesses: request.and(current.binding.as_ref()).map_or_else(Vec::new, |binding| binding.accesses.clone()),

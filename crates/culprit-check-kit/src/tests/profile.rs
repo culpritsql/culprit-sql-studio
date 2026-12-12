@@ -2,9 +2,10 @@
 
 use culprit_model::{
     CheckSupport, CleanupEvidence, ConstraintValidation, CounterResetBasis, Dialect, Engine, EngineAbilities, EngineId,
-    IndexState, IndexWriteAccounting, MeasurementScope, OnlineIndexDdlKind, PartitionTail, PlanningStep, Profile,
-    ReadUnit, ReferencedKeyLockKind, ReplicaLagKind, Roster, SessionIdFormat, StatisticsFreshness, StorageFileGrouping,
-    StorageWaitComparison, TextSpec, UnstableQueryGuidance, WriteLog, catalog_key,
+    IndexState, IndexWriteAccounting, MeasurementScope, OnlineIndexDdlKind, PartitionTail, PlanningStep,
+    ProductDescriptor, Profile, ReadUnit, ReferencedKeyLockKind, ReplicaLagKind, Roster, SessionIdFormat,
+    StatisticsFreshness, StorageFileGrouping, StorageWaitComparison, TextSpec, UnstableQueryGuidance, WriteLog,
+    catalog_key,
     dialect::{
         Backslash, DashCommentRule, DoubleQuote, GrammarProfile, IdentifierQuote, MaintenanceGrammar, PredicateCase,
         PreviewLimit, ReadSafetyProfile, SettingTextLiteral, SqlMode,
@@ -37,7 +38,7 @@ pub(crate) fn per_node_reset_engine() -> Engine {
 struct FixtureDialect;
 
 impl Dialect for FixtureDialect {
-    fn quote(&self, ident: &str) -> String {
+    fn quote(&self, ident: &str) -> Result<String, culprit_model::dialect::EmptyIdentifier> {
         GRAMMAR.quote_strict(ident)
     }
     fn drop_index(&self, _: &str, _: &str, _: &str) -> String {
@@ -51,10 +52,26 @@ impl Dialect for FixtureDialect {
     }
 }
 
+static PRODUCT: ProductDescriptor = ProductDescriptor {
+    id: "fixture",
+    label: "Database",
+    plan_format: KEY_TEXT,
+    prefix: None,
+    wait_history_override: None,
+    index_visibility: None,
+    allows_set_persist: false,
+    sequence_advice: None,
+    histogram: None,
+    slow_log_table_lock_time_counts_run: false,
+    has_userstat_index_counters: false,
+};
+
+static PRODUCTS: &[ProductDescriptor] = &[PRODUCT];
+
 static PROFILE: Profile = Profile {
     id: &ID,
     debug_name: "Fixture",
-    products: &[],
+    products: PRODUCTS,
     connection: &CONNECTION,
     plan: &PLAN,
     grammar: &GRAMMAR,
@@ -76,6 +93,7 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     display: culprit_model::profile::ConnectionDisplay::STANDARD,
     selection_aliases: &[],
     connection_options: &[],
+    ignored_connection_options: &[],
     default_database: "fixture",
     system_databases: &[],
     default_port: None,
@@ -110,7 +128,12 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
         entra_username_from_token: false,
         custom_auth_kinds: &[],
     }),
+    connection_auth_selector: None,
+    connection_auth_selector_values: &[],
+    unsupported_auth_selector_values: &[],
+    application_intent_option: None,
     entra_allowed_host_suffixes: &[],
+    allows_redirect_target: None,
     azure_database_label: "",
     azure_resource_type: None,
     read_safety: &READ_SAFETY,
@@ -136,6 +159,7 @@ static PLAN: PlanProfile = PlanProfile {
     unsupported_format: None,
     deadlock_retry_detail: None,
     deadlock_limitation: None,
+    keeps_deadlock_collection_sentence: |_| false,
     dialect: &FixtureDialect,
     parent_advice_kinds: &[],
     table_dialects: &[],
@@ -171,6 +195,10 @@ static PLAN: PlanProfile = PlanProfile {
     plan_ident_keep_parts: 2,
     plan_text_syntax: 0,
     plan_sensitive_operators: &[],
+    plan_synthetic_targets: &[],
+    plan_table_operators: &[],
+    plan_safe_descriptions: &[],
+    plan_object_labels: &[],
 };
 
 static CATALOG: CatalogProfile = CatalogProfile {
@@ -343,7 +371,6 @@ const fn reporting(per_node_index_usage_resets: bool) -> ReportingProfile {
         wait_log_category_meaning: TextSpec { key: FIXTURE_KEY, args: &[] },
         wait_log_category_gist: TextSpec { key: FIXTURE_KEY, args: &[] },
         explain_aggregate_run_variation: false,
-        compilation_recheck_directive: None,
         retains_statement_family_entries: false,
         monitoring_markers: &[],
         monitoring_prefixes: &[],
@@ -375,6 +402,7 @@ static GRAMMAR: GrammarProfile = GrammarProfile {
     predicate_case: PredicateCase::FoldAll,
     bare_predicate_keywords: &[],
     reserved_identifiers: &[],
+    regular_identifier: culprit_model::dialect::RegularIdentifier::ASCII_WORD,
     dollar_quote: culprit_model::dialect::DollarQuote::Disabled,
     as_dollar_routine_bodies: false,
     unicode_quotes: None,
@@ -412,8 +440,10 @@ static GRAMMAR: GrammarProfile = GrammarProfile {
     redact_cut_clauses: &[],
     redact_external_relation_functions: &[],
     redact_parameter_markers: &[],
+    redact_pattern_operators: &[],
     two_part_relation_leads_with_database: false,
     redact_two_part_builtin_qualifiers: &[],
+    compilation_recheck_directive: None,
 };
 
 static READ_SAFETY: ReadSafetyProfile = ReadSafetyProfile {

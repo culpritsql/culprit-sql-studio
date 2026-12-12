@@ -145,34 +145,217 @@ fn a_scope_speaks_its_language_and_restores_the_one_before() {
 
 #[cfg(not(culprit_browser_catalog))]
 fn strip_comment_lines(text: &str) -> String {
-    let mut out = Vec::new();
-    let mut block_depth = 0usize;
-    for line in text.lines() {
-        let trimmed = line.trim_start();
-        if block_depth == 0 {
-            if trimmed.starts_with("//") {
-                continue;
+    strip_comments(text, true)
+}
+
+/// Drops comments. Block comments nest only for Rust. Quotes, raw strings, and
+/// templates keep their text, so a marker inside one is not a comment, and a
+/// lifetime's `'` does not open a string.
+#[cfg(not(culprit_browser_catalog))]
+fn strip_comments(text: &str, nested_block_comments: bool) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if pair_at(&chars, i, '/', '/') {
+            i += 2;
+            while i < chars.len() && chars[i] != '\n' {
+                i += 1;
             }
-            if !trimmed.starts_with("/*") {
-                out.push(line);
-                continue;
+            continue;
+        }
+        if pair_at(&chars, i, '/', '*') {
+            i = skip_block(&chars, i, nested_block_comments, &mut out);
+            continue;
+        }
+        if let Some(end) = raw_string_end(&chars, i) {
+            out.extend(chars[i..end].iter().copied());
+            i = end;
+            continue;
+        }
+        if chars[i] == '"' || chars[i] == '`' {
+            let end = quoted_end(&chars, i, chars[i]);
+            out.extend(chars[i..end].iter().copied());
+            i = end;
+            continue;
+        }
+        if chars[i] == '\'' {
+            let end = single_quote_end(&chars, i);
+            out.extend(chars[i..end].iter().copied());
+            i = end;
+            continue;
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
+#[cfg(not(culprit_browser_catalog))]
+fn pair_at(chars: &[char], i: usize, a: char, b: char) -> bool {
+    chars.get(i) == Some(&a) && chars.get(i + 1) == Some(&b)
+}
+
+#[cfg(not(culprit_browser_catalog))]
+fn skip_block(chars: &[char], start: usize, nested: bool, out: &mut String) -> usize {
+    let mut i = start + 2;
+    let mut depth = 1usize;
+    while i < chars.len() && depth > 0 {
+        if nested && pair_at(chars, i, '/', '*') {
+            depth += 1;
+            i += 2;
+            continue;
+        }
+        if pair_at(chars, i, '*', '/') {
+            depth -= 1;
+            i += 2;
+            continue;
+        }
+        if chars[i] == '\n' {
+            out.push('\n');
+        }
+        i += 1;
+    }
+    i
+}
+
+#[cfg(not(culprit_browser_catalog))]
+fn is_ident_start(c: char) -> bool {
+    c == '_' || c.is_ascii_alphabetic()
+}
+
+#[cfg(not(culprit_browser_catalog))]
+fn is_ident_continue(c: char) -> bool {
+    c == '_' || c.is_ascii_alphanumeric()
+}
+
+/// End index of a Rust raw string (`r"`, `r#"..."#`, `br#`, `cr#`) starting at `i`.
+#[cfg(not(culprit_browser_catalog))]
+fn raw_string_end(chars: &[char], i: usize) -> Option<usize> {
+    if i > 0 && is_ident_continue(chars[i - 1]) {
+        return None;
+    }
+    let mut j = i;
+    match chars[j] {
+        'b' | 'c' => {
+            if chars.get(j + 1) != Some(&'r') {
+                return None;
+            }
+            j += 1;
+        }
+        'r' => {}
+        _ => return None,
+    }
+    j += 1;
+    let mut hashes = 0usize;
+    while chars.get(j) == Some(&'#') {
+        hashes += 1;
+        j += 1;
+    }
+    if chars.get(j) != Some(&'"') {
+        return None;
+    }
+    j += 1;
+    while j < chars.len() {
+        if chars[j] == '"' {
+            let tail = j + 1;
+            let closed = chars.len() - tail >= hashes && chars[tail..tail + hashes].iter().all(|c| *c == '#');
+            if closed {
+                return Some(tail + hashes);
             }
         }
-        let bytes = trimmed.as_bytes();
-        let mut index = 0;
-        while index + 1 < bytes.len() {
-            if bytes[index] == b'/' && bytes[index + 1] == b'*' {
-                block_depth += 1;
-                index += 2;
-            } else if block_depth > 0 && bytes[index] == b'*' && bytes[index + 1] == b'/' {
-                block_depth -= 1;
-                index += 2;
-            } else {
-                index += 1;
+        j += 1;
+    }
+    Some(chars.len())
+}
+
+/// End of a quote that stops at the matching closer. `'` and `"` also stop at a
+/// newline; a template (`` ` ``) may span lines. An escaped newline stays inside.
+#[cfg(not(culprit_browser_catalog))]
+fn quoted_end(chars: &[char], i: usize, quote: char) -> usize {
+    let mut j = i + 1;
+    while j < chars.len() {
+        if chars[j] == '\\' && j + 1 < chars.len() {
+            j += 2;
+            continue;
+        }
+        if chars[j] == '\n' && quote != '`' {
+            return j;
+        }
+        if chars[j] == quote {
+            return j + 1;
+        }
+        j += 1;
+    }
+    chars.len()
+}
+
+#[cfg(not(culprit_browser_catalog))]
+fn char_literal_end(chars: &[char], i: usize) -> Option<usize> {
+    if chars.get(i) != Some(&'\'') {
+        return None;
+    }
+    match chars.get(i + 1)? {
+        '\\' => match chars.get(i + 2)? {
+            'u' => {
+                if chars.get(i + 3) != Some(&'{') {
+                    return None;
+                }
+                let mut j = i + 4;
+                while j < chars.len() && chars[j] != '}' && chars[j] != '\n' && chars[j] != '\'' {
+                    if !chars[j].is_ascii_hexdigit() {
+                        return None;
+                    }
+                    j += 1;
+                }
+                if chars.get(j) == Some(&'}') && chars.get(j + 1) == Some(&'\'') { Some(j + 2) } else { None }
+            }
+            'x' => {
+                let hex = chars.get(i + 3).is_some_and(|c| c.is_ascii_hexdigit())
+                    && chars.get(i + 4).is_some_and(|c| c.is_ascii_hexdigit());
+                if hex && chars.get(i + 5) == Some(&'\'') { Some(i + 6) } else { None }
+            }
+            '\n' => None,
+            _ => chars.get(i + 3).filter(|c| **c == '\'').map(|_| i + 4),
+        },
+        '\n' | '\'' => None,
+        _ => chars.get(i + 2).filter(|c| **c == '\'').map(|_| i + 3),
+    }
+}
+
+/// A lifetime is `'ident` with no closing quote on the line. `'a'` is a character,
+/// and `'hello world'` is a string.
+#[cfg(not(culprit_browser_catalog))]
+fn single_quote_end(chars: &[char], i: usize) -> usize {
+    if let Some(end) = char_literal_end(chars, i) {
+        return end;
+    }
+    let Some(next) = chars.get(i + 1) else { return i + 1 };
+    if is_ident_start(*next) {
+        let mut j = i + 1;
+        while j < chars.len() && is_ident_continue(chars[j]) {
+            j += 1;
+        }
+        if chars.get(j) != Some(&'\'') {
+            let mut k = j;
+            let mut closed = false;
+            while k < chars.len() && chars[k] != '\n' {
+                if chars[k] == '\\' && k + 1 < chars.len() && chars[k + 1] != '\n' {
+                    k += 2;
+                    continue;
+                }
+                if chars[k] == '\'' {
+                    closed = true;
+                    break;
+                }
+                k += 1;
+            }
+            if !closed {
+                return i + 1;
             }
         }
     }
-    out.join("\n")
+    quoted_end(chars, i, '\'')
 }
 
 /// Every message key the code uses: `t!("..")` and `key!("..")` in Rust, and `t("..")`, `tx("..")` and `key("..")` in
@@ -195,7 +378,8 @@ fn keys_used() -> BTreeSet<String> {
             }
             let text = std::fs::read_to_string(&path).unwrap_or_default();
             // Examples in comments and docs aren't uses; a call may put its key on the next line.
-            let code = strip_comment_lines(&text);
+            // Rust nests block comments. TypeScript does not.
+            let code = strip_comments(&text, name.ends_with(".rs"));
             for marker in ["t!(", "message!(", "t(", "tx(", "key!(", "catalog_key!(", "key("] {
                 let mut from = 0;
                 while let Some(at) = code[from..].find(marker).map(|at| at + from) {
@@ -258,6 +442,67 @@ fn strip_comment_lines_preserves_deref_assignment_and_drops_comments() {
     assert!(!stripped.contains("no.such.doc.single_block"), "must drop single-line /* */ comments");
     assert!(!stripped.contains("no.such.doc.multiline_block"), "must drop multi-line /* */ comment body");
     assert!(!stripped.contains("no.such.doc.nested_block"), "must drop nested /* */ comment body");
+}
+
+#[cfg(not(culprit_browser_catalog))]
+#[test]
+fn typescript_block_comments_do_not_nest_and_strings_keep_comment_markers() {
+    let typescript = "/** files in `engines/*.rs` stay documented. */\nconst refused = t(\"ui.engines.refused\");\n";
+    let ts = strip_comments(typescript, false);
+    assert!(ts.contains("ui.engines.refused"), "a non-nested closer must end the comment: {ts:?}");
+
+    let ts_inner = "/* outer /* inner */ const kept = t(\"ui.beyond_time.constraints.untrusted\");\n";
+    let ts_inner = strip_comments(ts_inner, false);
+    assert!(
+        ts_inner.contains("ui.beyond_time.constraints.untrusted"),
+        "the first closer ends a TypeScript comment: {ts_inner:?}"
+    );
+
+    let rust_nested = "/* outer /* inner */ t!(\"no.such.rust.hidden\"); */ t!(\"no.such.rust.kept\");\n";
+    let rust_nested = strip_comments(rust_nested, true);
+    assert!(!rust_nested.contains("no.such.rust.hidden"), "rust still nests: {rust_nested:?}");
+    assert!(rust_nested.contains("no.such.rust.kept"), "code after the outer closer stays: {rust_nested:?}");
+
+    let mid = "let a = t!(\"no.such.mid.before\"); /* hide t!(\"no.such.mid.hidden\") */ let b = t!(\"no.such.mid.after\"); // t!(\"no.such.mid.line\")\n";
+    let mid = strip_comments(mid, true);
+    assert!(mid.contains("no.such.mid.before"), "{mid:?}");
+    assert!(mid.contains("no.such.mid.after"), "{mid:?}");
+    assert!(!mid.contains("no.such.mid.hidden"), "a mid-line block comment drops: {mid:?}");
+    assert!(!mid.contains("no.such.mid.line"), "a mid-line line comment drops: {mid:?}");
+
+    let quoted =
+        "/* c */ const s = \"/* t!(\\\"no.such.quoted.marker\\\") */\"; const k = t!(\"no.such.after.quote\");\n";
+    let quoted = strip_comments(quoted, false);
+    assert!(quoted.contains("no.such.quoted.marker"), "a string keeps comment markers: {quoted:?}");
+    assert!(quoted.contains("no.such.after.quote"), "code after the comment stays: {quoted:?}");
+
+    let raw = "let q = r#\"\n/* t!(\"no.such.raw.inside\") */\n\"#;\nlet after = t!(\"no.such.raw.after\");\n";
+    let raw = strip_comments(raw, true);
+    assert!(raw.contains("no.such.raw.inside"), "a raw string keeps its text: {raw:?}");
+    assert!(raw.contains("no.such.raw.after"), "{raw:?}");
+
+    let template =
+        "const q = `\n/* t(\"no.such.template.inside\") */\n`;\nconst after = t(\"no.such.template.after\");\n";
+    let template = strip_comments(template, false);
+    assert!(template.contains("no.such.template.inside"), "a template keeps its text: {template:?}");
+    assert!(template.contains("no.such.template.after"), "{template:?}");
+
+    let life = "fn f<'a>(/* t!(\"no.such.lifetime.hidden\") */ t!(\"no.such.lifetime.kept\")) {}\n";
+    let life = strip_comments(life, true);
+    assert!(!life.contains("no.such.lifetime.hidden"), "a lifetime is not a string: {life:?}");
+    assert!(life.contains("no.such.lifetime.kept"), "{life:?}");
+
+    let ch = "let star = '*'; let k = t!(\"no.such.char.after\"); // t!(\"no.such.char.line\")\n";
+    let ch = strip_comments(ch, true);
+    assert!(ch.contains("no.such.char.after"), "{ch:?}");
+    assert!(ch.contains("'*'"), "a char literal stays: {ch:?}");
+    assert!(!ch.contains("no.such.char.line"), "{ch:?}");
+
+    let unclosed =
+        "const q = \"unclosed\n// t(\"no.such.unclosed.hidden\")\nconst after = t(\"no.such.unclosed.after\");\n";
+    let unclosed = strip_comments(unclosed, false);
+    assert!(!unclosed.contains("no.such.unclosed.hidden"), "a quote ends at the newline: {unclosed:?}");
+    assert!(unclosed.contains("no.such.unclosed.after"), "{unclosed:?}");
 }
 
 #[cfg(not(culprit_browser_catalog))]

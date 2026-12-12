@@ -65,6 +65,19 @@ impl MssqlQualificationReadWork {
             queries,
         )
     }
+
+    /// True when both qualification phases are structurally valid, settled without issues, and the observer settled quiescent.
+    pub(super) fn phases_settled(&self) -> bool {
+        self.is_valid()
+            && settled(&self.preparation.metrics)
+            && settled(&self.preparation.session_setup)
+            && native(&self.preparation.metrics).is_none_or(|work| work.issue.is_none())
+            && settled(&self.observer.metrics)
+            && settled(&self.observer.session_setup)
+            && native(&self.observer.metrics).is_some_and(|work| {
+                work.settlement == crate::telemetry::NativeReadSettlement::Quiescent && work.issue.is_none()
+            })
+    }
 }
 fn accounting_view(metrics: &ReadWorkMetrics) -> AccountingView<'_> {
     let work = native(metrics);

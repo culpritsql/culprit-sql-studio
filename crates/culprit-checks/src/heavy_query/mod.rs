@@ -743,8 +743,7 @@ fn render(cx: &Context<'_>, case: &HeavyCase<'_>) -> Words {
             }
         }),
     }];
-    let waits =
-        WaitWords::new(cx.profile, cx.profile.server_policy(&snapshot.server).name(), cx.wait_source, workload, q);
+    let waits = WaitWords::new(cx.profile, cx.profile.server_name(&snapshot.server), cx.wait_source, workload, q);
     match &case.lead {
         Lead::Idle(idle) => summary.push(idle.evidence(&waits)),
         Lead::Step { plan, node, share } => {
@@ -753,7 +752,7 @@ fn render(cx: &Context<'_>, case: &HeavyCase<'_>) -> Words {
             let step = describe_node(plan.wire(), node, examined);
             summary.push(match share {
                 Some(s) => t!("check.heavy_query.summary.step_share", share = format::percent(*s), step = step),
-                None => uncosted_step(case.profile.server_policy(&snapshot.server).name(), *plan, &step),
+                None => uncosted_step(case.profile.server_name(&snapshot.server), *plan, &step),
             });
         }
         Lead::Lookups(lookups) => summary.push(lookups.evidence()),

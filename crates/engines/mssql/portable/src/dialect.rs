@@ -6,8 +6,8 @@ use culprit_model::dialect::{
     Backslash::Literal,
     DashCommentRule, Dialect,
     DoubleQuote::{Identifier, String as StringQuote},
-    GrammarProfile, IdentifierQuote, ImplicitStatementBoundary, IndexKeys, NewIndex, Online, PredicateCase,
-    PreviewLimit, ReadSafetyProfile, SettingTextLiteral, SqlMode, SqlToken as Token, included, unique,
+    EmptyIdentifier, GrammarProfile, IdentifierQuote, ImplicitStatementBoundary, IndexKeys, NewIndex, Online,
+    PredicateCase, PreviewLimit, ReadSafetyProfile, SettingTextLiteral, SqlMode, SqlToken as Token, included, unique,
 };
 #[cfg(feature = "native-profile")]
 use culprit_model::dialect::{
@@ -18,8 +18,11 @@ use culprit_model::dialect::{
 pub(super) struct Mssql;
 
 impl Dialect for Mssql {
-    fn quote(&self, ident: &str) -> String {
-        format!("[{}]", ident.replace(']', "]]"))
+    fn quote(&self, ident: &str) -> Result<String, EmptyIdentifier> {
+        if ident.is_empty() {
+            return Err(EmptyIdentifier);
+        }
+        Ok(format!("[{}]", ident.replace(']', "]]")))
     }
 
     fn quote_event_session(&self, ident: &str) -> culprit_model::Result<String> {
@@ -31,14 +34,10 @@ impl Dialect for Mssql {
     }
 
     fn create_index_with_keys(&self, index: &NewIndex, key_source: IndexKeys<'_>) -> Option<String> {
-        let mut sql = format!(
-            "CREATE {}NONCLUSTERED INDEX {}\n    ON {} ({})",
-            unique(index),
-            self.quote(index.name),
-            index.target,
-            key_source.render(self, index, false)
-        );
-        let include = included(self, index);
+        let name = self.quote(index.name).ok()?;
+        let keys = key_source.render(self, index, false).ok()?;
+        let mut sql = format!("CREATE {}NONCLUSTERED INDEX {name}\n    ON {} ({keys})", unique(index), index.target);
+        let include = included(self, index).ok()?;
         if !include.is_empty() {
             sql.push_str(&format!("\n    INCLUDE ({})", include.join(", ")));
         }
@@ -56,7 +55,10 @@ impl Dialect for Mssql {
     }
 
     fn drop_index(&self, schema: &str, table: &str, index: &str) -> String {
-        format!("DROP INDEX {} ON {};", self.quote(index), self.qualified(&[schema, table]))
+        match (self.quote(index), self.qualified(&[schema, table])) {
+            (Ok(index), Ok(table)) => format!("DROP INDEX {index} ON {table};"),
+            _ => String::new(),
+        }
     }
 
     fn refresh_statistics(&self, target: &str) -> Option<String> {
@@ -195,7 +197,7 @@ pub fn quote_event_session_identifier(name: &str) -> culprit_model::Result<Strin
     if name.is_empty() || name.chars().count() > MAX_SYSNAME_CHARS || name.chars().any(is_forbidden_tsql_ddl_char) {
         return Err(culprit_model::Error::invalid(culprit_model::t!("collection.invalid_source")));
     }
-    Ok(Mssql.quote(name))
+    Mssql.quote(name).map_err(|_| culprit_model::Error::invalid(culprit_model::t!("collection.invalid_source")))
 }
 
 fn mutating_function(_: &str) -> bool {
@@ -228,6 +230,11 @@ pub static GRAMMAR: GrammarProfile = GrammarProfile {
         "collate", "exists", "distinct", "from",
     ],
     reserved_identifiers: &[],
+    // T-SQL regular identifiers: a letter, `_`, `@` or `#`, then letters, digits, `@`, `#`, `$` or `_`.
+    regular_identifier: culprit_model::dialect::RegularIdentifier {
+        start: culprit_model::dialect::IdentifierChars { letters: true, digits: false, extra: b"_@#" },
+        rest: culprit_model::dialect::IdentifierChars { letters: true, digits: true, extra: b"_@#$" },
+    },
     dollar_quote: culprit_model::dialect::DollarQuote::Disabled,
     as_dollar_routine_bodies: false,
     unicode_quotes: None,
@@ -270,20 +277,225 @@ pub static GRAMMAR: GrammarProfile = GrammarProfile {
     }),
     #[cfg(not(feature = "native-profile"))]
     maintenance: None,
-    redact_template_leads: &[],
-    redact_ddl_modifiers: &[],
-    redact_parameter_header: false,
+    redact_template_leads: &["SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "MERGE", "VALUES"],
+    redact_ddl_modifiers: &["UNIQUE", "CLUSTERED", "NONCLUSTERED", "COLUMNSTORE", "SPATIAL", "XML", "PRIMARY"],
+    redact_parameter_header: true,
     redact_explain_forms: &[],
     redact_explain_paren_options: &[],
-    redact_known_non_template_leads: &[],
-    redact_batch_terminator: None,
-    redact_implicit_boundary_words: &[],
-    redact_implicit_boundary_exceptions: &[],
-    redact_cut_clauses: &[],
-    redact_external_relation_functions: &[],
-    redact_parameter_markers: &[],
+    redact_known_non_template_leads: &[
+        &["CREATE", "LOGIN"],
+        &["CREATE", "USER"],
+        &["CREATE", "ROLE"],
+        &["CREATE", "DATABASE"],
+        &["CREATE", "CREDENTIAL"],
+        &["CREATE", "PROCEDURE"],
+        &["CREATE", "PROC"],
+        &["CREATE", "FUNCTION"],
+        &["CREATE", "TRIGGER"],
+        &["CREATE", "ENDPOINT"],
+        &["CREATE", "EVENT"],
+        &["ALTER", "LOGIN"],
+        &["ALTER", "USER"],
+        &["ALTER", "ROLE"],
+        &["ALTER", "DATABASE"],
+        &["ALTER", "CREDENTIAL"],
+        &["ALTER", "PROCEDURE"],
+        &["ALTER", "PROC"],
+        &["ALTER", "FUNCTION"],
+        &["ALTER", "TRIGGER"],
+        &["ALTER", "SERVER"],
+        &["DROP", "LOGIN"],
+        &["DROP", "USER"],
+        &["DROP", "ROLE"],
+        &["DROP", "DATABASE"],
+        &["DROP", "CREDENTIAL"],
+        &["DROP", "PROCEDURE"],
+        &["DROP", "PROC"],
+        &["DROP", "FUNCTION"],
+        &["DROP", "TRIGGER"],
+        &["CREATE"],
+        &["ALTER"],
+        &["DROP"],
+        &["SET"],
+        &["USE"],
+        &["EXEC"],
+        &["EXECUTE"],
+        &["DECLARE"],
+        &["GRANT"],
+        &["REVOKE"],
+        &["DENY"],
+        &["BACKUP"],
+        &["RESTORE"],
+        &["BULK"],
+        &["DBCC"],
+        &["KILL"],
+        &["SHUTDOWN"],
+        &["RECONFIGURE"],
+        &["CHECKPOINT"],
+        &["BEGIN"],
+        &["COMMIT"],
+        &["ROLLBACK"],
+        &["SAVE"],
+        &["IF"],
+        &["ELSE"],
+        &["WHILE"],
+        &["RETURN"],
+        &["GOTO"],
+        &["PRINT"],
+        &["RAISERROR"],
+        &["THROW"],
+        &["WAITFOR"],
+        &["TRUNCATE"],
+        &["OPEN"],
+        &["CLOSE"],
+        &["DEALLOCATE"],
+        &["FETCH"],
+        &["SETUSER"],
+        &["REVERT"],
+        &["ENABLE"],
+        &["DISABLE"],
+        &["RECEIVE"],
+        &["SEND"],
+        &["MOVE"],
+        &["GET"],
+        &["UPDATETEXT"],
+        &["WRITETEXT"],
+        &["READTEXT"],
+        &["BREAK"],
+        &["CONTINUE"],
+        &["LINENO"],
+        &["END"],
+        &["ADD"],
+    ],
+    redact_batch_terminator: Some("GO"),
+    redact_implicit_boundary_words: &[
+        "EXEC",
+        "EXECUTE",
+        "COMMIT",
+        "ROLLBACK",
+        "BEGIN",
+        "SAVE",
+        "GRANT",
+        "REVOKE",
+        "DENY",
+        "DBCC",
+        "KILL",
+        "SHUTDOWN",
+        "BACKUP",
+        "RESTORE",
+        "USE",
+        "DECLARE",
+        "WAITFOR",
+        "RAISERROR",
+        "THROW",
+        "PRINT",
+        "CHECKPOINT",
+        "RECONFIGURE",
+        "DEALLOCATE",
+        "WHILE",
+        "RETURN",
+        "GOTO",
+        "TRUNCATE",
+        "CREATE",
+        "ALTER",
+        "DROP",
+        "IF",
+        "ELSE",
+        "SET",
+        "SELECT",
+        "INSERT",
+        "UPDATE",
+        "DELETE",
+        "MERGE",
+        "WITH",
+        "OPEN",
+        "CLOSE",
+        "BULK",
+        "SETUSER",
+        "REVERT",
+        "ENABLE",
+        "DISABLE",
+        "RECEIVE",
+        "SEND",
+        "MOVE",
+        "GET",
+        "UPDATETEXT",
+        "WRITETEXT",
+        "READTEXT",
+        "FETCH",
+        "BREAK",
+        "CONTINUE",
+        "LINENO",
+        "END",
+        "ADD",
+    ],
+    redact_implicit_boundary_exceptions: &[
+        culprit_model::dialect::ImplicitBoundaryException::SetAfterUpdate,
+        culprit_model::dialect::ImplicitBoundaryException::AlterTableActionBefore {
+            word: "DROP",
+            next: &["COLUMN", "CONSTRAINT", "INDEX", "PERIOD", "EDGE"],
+        },
+        culprit_model::dialect::ImplicitBoundaryException::AlterTableActionBefore {
+            word: "ALTER",
+            next: &["COLUMN"],
+        },
+        culprit_model::dialect::ImplicitBoundaryException::AlterTableActionBefore {
+            word: "ENABLE",
+            next: &["TRIGGER", "CHANGE_TRACKING"],
+        },
+        culprit_model::dialect::ImplicitBoundaryException::AlterTableActionBefore {
+            word: "DISABLE",
+            next: &["TRIGGER", "CHANGE_TRACKING"],
+        },
+        culprit_model::dialect::ImplicitBoundaryException::AlterTableActionUnlessNext {
+            word: "ADD",
+            forbidden_next: &["SIGNATURE", "COUNTER", "SENSITIVITY"],
+        },
+        culprit_model::dialect::ImplicitBoundaryException::DropIf,
+        culprit_model::dialect::ImplicitBoundaryException::CaseClause("END"),
+        culprit_model::dialect::ImplicitBoundaryException::CaseClause("ELSE"),
+        culprit_model::dialect::ImplicitBoundaryException::AfterPreviousWord {
+            word: "FETCH",
+            prev: &["ROW", "ROWS"],
+        },
+        culprit_model::dialect::ImplicitBoundaryException::BeforeOpenParen("WITH"),
+        culprit_model::dialect::ImplicitBoundaryException::BeforeNextWord {
+            word: "WITH",
+            next: &["TIES", "CHECK", "NOCHECK", "GRANT"],
+        },
+        culprit_model::dialect::ImplicitBoundaryException::BeforeNextWord { word: "MERGE", next: &["JOIN"] },
+        culprit_model::dialect::ImplicitBoundaryException::SelectAfterSetOp,
+        culprit_model::dialect::ImplicitBoundaryException::CteMainVerb("SELECT"),
+        culprit_model::dialect::ImplicitBoundaryException::CteMainVerb("INSERT"),
+        culprit_model::dialect::ImplicitBoundaryException::CteMainVerb("UPDATE"),
+        culprit_model::dialect::ImplicitBoundaryException::CteMainVerb("DELETE"),
+        culprit_model::dialect::ImplicitBoundaryException::CteMainVerb("MERGE"),
+        culprit_model::dialect::ImplicitBoundaryException::InsertSourceSelect,
+        culprit_model::dialect::ImplicitBoundaryException::CreateViewAsSelect,
+        culprit_model::dialect::ImplicitBoundaryException::MergeThenAction("INSERT"),
+        culprit_model::dialect::ImplicitBoundaryException::MergeThenAction("UPDATE"),
+        culprit_model::dialect::ImplicitBoundaryException::MergeThenAction("DELETE"),
+        culprit_model::dialect::ImplicitBoundaryException::AlterTableOnAction("DELETE"),
+        culprit_model::dialect::ImplicitBoundaryException::AlterTableOnAction("UPDATE"),
+    ],
+    redact_cut_clauses: &[
+        culprit_model::dialect::RedactCutClause::depth_zero_paren(&["OPTION"]),
+        culprit_model::dialect::RedactCutClause::depth_zero(&["EXECUTE", "AS"]),
+        culprit_model::dialect::RedactCutClause::depth_zero(&["AUTHORIZATION"]),
+        culprit_model::dialect::RedactCutClause::any_depth(&["DATA_SOURCE"]),
+        culprit_model::dialect::RedactCutClause::any_depth(&["CREDENTIAL"]),
+        culprit_model::dialect::RedactCutClause::any_depth(&["FILE_FORMAT"]),
+        culprit_model::dialect::RedactCutClause::any_depth(&["PASSWORD"]),
+    ],
+    redact_external_relation_functions: &["openquery", "openrowset", "opendatasource", "openxml"],
+    redact_parameter_markers: &["?", "@name"],
+    redact_pattern_operators: &["LIKE"],
     two_part_relation_leads_with_database: false,
     redact_two_part_builtin_qualifiers: &[],
+    compilation_recheck_directive: Some(culprit_model::dialect::CompilationDirective {
+        clause: "option",
+        word: "recompile",
+    }),
 };
 
 pub(super) static READ_SAFETY: ReadSafetyProfile = ReadSafetyProfile {

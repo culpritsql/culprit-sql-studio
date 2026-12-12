@@ -642,6 +642,7 @@ mod tests {
             statement_identity: None,
             client: Some(ActivityClient { application: Some("private-app-label".into()), user: None, host: None }),
             statement,
+            statement_maintenance: None,
         };
         let source = SourceOutcome {
             source: SourceId::parse("native page observations").expect("a valid source identifier"),

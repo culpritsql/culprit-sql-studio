@@ -2,7 +2,7 @@ use super::{
     ActivityBlockingFocusResult, ActivityCaptureHeader, ActivityFrameRow, ActivityObservation, ActivityPopulation,
     ActivityRequestFocus, ActivityScopeBasis, ActivitySnapshotDescription, ActivityWaitOwner,
     BlockingClosureDescription, BlockingClosureStatus, BlockingReport, BlockingRequestState, CaptureIdentity,
-    CaptureRevision, CollectionDescription, CollectionStop, DefinitionPayload, DiagnosticEvidenceRef, EngineAccess,
+    CaptureRevision, CollectionDescription, CollectionStop, DiagnosticEvidenceRef, EngineAccess,
     FocusedRequestBinding, FocusedRequestMembership, MAX_BLOCKING_DEPTH, MAX_BLOCKING_LOOKUPS,
     MAX_BLOCKING_PARTICIPANTS, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceObservation,
     SourcePartition, SourceState, StateSourceCoverage, TransactionWaitOwner, digest, explain_in, explain_in_roster,
@@ -13,22 +13,16 @@ use crate::analysis::views::maintenance::tests as native;
 use culprit_model::MeasurementScope;
 
 pub(crate) fn evidence(qualified_original: bool) -> (CollectionDescription, Vec<ActivityObservation>) {
-    let mut owner = native::current("43", "VACUUM orders");
+    let pg_id = crate::engine_ids::POSTGRES;
+    let pg_roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&pg_id)).unwrap();
+    let pg_grammar = pg_roster.require(&pg_id).unwrap().grammar();
+    let mut owner = native::current_for_grammar("43", "VACUUM orders", pg_grammar);
     owner.key.session.generation = "2020-01-01T11:00:43.000000Z".into();
-    let mut waiter = native::current("42", "SELECT id FROM orders");
+    let mut waiter = native::current_for_grammar("42", "SELECT id FROM orders", pg_grammar);
     waiter.key.session.generation = "2020-01-01T11:00:42.000000Z".into();
     let mut waiter = native::waiting(waiter, &owner);
     for row in [&mut waiter, &mut owner] {
         row.scope = ActivityScopeBasis::SessionDatabase;
-        row.statement = match &row.statement {
-            DefinitionPayload::Available { text, .. } => {
-                let engine_id = crate::engine_ids::POSTGRES;
-                let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-                let owner = roster.require(&engine_id).unwrap();
-                crate::telemetry::DefinitionPayload::sql_with_grammar(text, owner.grammar())
-            }
-            _ => unreachable!(),
-        };
     }
     let mut source = native::frame(1);
     source.target =
@@ -141,7 +135,15 @@ fn native_relationships_feed_the_existing_graph_and_maintenance_participation_wi
     assert!(value.relationships[0].owner_observed);
     let graph = value.blocking.as_ref().unwrap();
     assert_eq!(graph.chains[0].tree.session, "43");
-    assert_eq!(graph.chains[0].tree.context.as_ref().unwrap().sql.as_deref(), Some("VACUUM orders"));
+    assert_eq!(rows[0].statement_maintenance, Some(culprit_model::StatementMaintenance::OtherStatement));
+    assert_eq!(
+        rows[1].statement_maintenance,
+        Some(culprit_model::StatementMaintenance::Maintenance { kind: culprit_model::MaintenanceKind::Vacuum })
+    );
+    let head_context = graph.chains[0].tree.context.as_ref().unwrap();
+    assert_eq!(head_context.sql.as_deref(), Some("…"));
+    assert_eq!(head_context.maintenance, Some(culprit_model::MaintenanceKind::Vacuum));
+    assert!(graph.chains[0].headline.contains(&culprit_model::MaintenanceKind::Vacuum.label()));
     assert_eq!(value.maintenance.as_ref().unwrap().entries[0].direction, MaintenanceDirection::BlockingSession);
     assert_eq!(value.source_state, SourceState::Partial);
     assert!(value.limitations.contains(&t!("view.blocking.limit.session")));

@@ -118,6 +118,7 @@ pub(super) fn correlate(
         if let (Some(row), Some(_)) = (first.rows.iter().find(matches), end.rows.iter().find(matches)) {
             let mut row = row.clone();
             row.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+            row.statement_maintenance = None;
             if row.waiting_on_lock == Some(true) && status == BlockingClosureStatus::Observed {
                 status = BlockingClosureStatus::DepthLimit;
             }
@@ -133,6 +134,7 @@ pub(super) fn correlate(
     let mut waiter =
         first.rows.iter().find(|row| participants::same_request(row, focus)).cloned().unwrap_or(original.clone());
     waiter.statement = original.statement;
+    waiter.statement_maintenance = original.statement_maintenance;
     if !owners.is_empty() {
         waiter.waiting_on_lock = Some(true);
     }

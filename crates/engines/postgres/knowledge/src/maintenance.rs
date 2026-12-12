@@ -334,6 +334,7 @@ pub fn project_table_storage(native: HeapStorage) -> ((String, String), culprit_
             counter_hours: native.counter_hours,
             planner_rows: native.planner_rows,
             options,
+            partition_expiry: None,
         },
     )
 }

@@ -1,7 +1,7 @@
 //! A typed native participant before host-side lock and session evidence are attached.
 
 use culprit_model::{
-    ActivityKey, ActivityScopeBasis, NativeIdentity,
+    ActivityKey, ActivityScopeBasis, NativeIdentity, StatementMaintenance,
     identity::valid_activity_label,
     plan::{ActivityClient, DefinitionPayload},
 };
@@ -44,6 +44,7 @@ pub struct ActivityPoint<Session, Lock = std::convert::Infallible> {
     pub statement_identity: Option<NativeIdentity>,
     pub client: Option<ActivityClient>,
     pub statement: DefinitionPayload,
+    pub statement_maintenance: Option<StatementMaintenance>,
 }
 
 impl<Session, Lock> ActivityPoint<Session, Lock> {

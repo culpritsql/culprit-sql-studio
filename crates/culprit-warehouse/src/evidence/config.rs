@@ -2,7 +2,7 @@
 use super::*;
 use culprit_auth::{ConfiguredCredentials, CredentialProfile, CredentialProfileRegistry};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, io::Read, path::Path};
+use std::{collections::BTreeMap, path::Path};
 
 const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
 
@@ -26,15 +26,8 @@ pub struct EvidenceStoreConfig {
 
 impl EvidenceConfig {
     pub fn from_file(path: &Path) -> Result<Self> {
-        let mut bytes = Vec::new();
-        std::fs::File::open(path)
-            .map_err(|_| invalid())?
-            .take(MAX_CONFIG_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| invalid())?;
-        if bytes.len() as u64 > MAX_CONFIG_BYTES {
-            return Err(invalid());
-        }
+        let bytes =
+            culprit_admission::durable_fs::read_regular_bounded(path, MAX_CONFIG_BYTES).map_err(|_| invalid())?;
         serde_json::from_slice(&bytes).map_err(|_| invalid())
     }
 
@@ -45,5 +38,54 @@ impl EvidenceConfig {
             selected.insert(name.clone(), profile.clone());
         }
         ConfiguredCredentials::with_providers(&selected, providers)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CONFIG: &str = r#"{
+        "pipeline": "pipe",
+        "shard": "one",
+        "credentials": { "main": { "kind": "password-environment", "username": "reader", "variable": "CULPRIT_TEST_PASSWORD" } },
+        "recovery": { "provider": "local", "credential": "main" },
+        "warehouse": { "provider": "local", "options": {}, "credential": "main" }
+    }"#;
+
+    fn temp(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("culprit-evidence-config-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn evidence_config_refuses_a_symlink_or_fifo_without_reading_it() {
+        use culprit_admission::durable_fs::test_support::{call_nonblocking, make_fifo};
+        use std::os::unix::fs::{FileTypeExt, symlink};
+
+        let dir = temp("unsafe");
+        let regular = dir.join("regular.json");
+        std::fs::write(&regular, CONFIG).unwrap();
+        assert!(EvidenceConfig::from_file(&regular).is_ok(), "a regular config file still loads");
+
+        let outside = temp("outside");
+        let secret = outside.join("secret.json");
+        std::fs::write(&secret, CONFIG).unwrap();
+        let linked = dir.join("linked.json");
+        symlink(&secret, &linked).unwrap();
+        assert!(EvidenceConfig::from_file(&linked).is_err(), "a symlink must not be followed");
+        assert_eq!(std::fs::read(&secret).unwrap(), CONFIG.as_bytes());
+
+        let fifo = dir.join("config.fifo");
+        make_fifo(&fifo);
+        let config_path = fifo.clone();
+        let result = call_nonblocking(&fifo, move || EvidenceConfig::from_file(&config_path));
+        assert!(result.is_err(), "a FIFO must be refused");
+        assert!(std::fs::symlink_metadata(&fifo).unwrap().file_type().is_fifo());
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&outside);
     }
 }

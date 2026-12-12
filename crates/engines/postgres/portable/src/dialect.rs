@@ -112,19 +112,15 @@ pub const RESERVED_IDENTIFIERS: &[&str] = &[
 pub struct Postgres;
 
 impl Dialect for Postgres {
-    fn quote(&self, ident: &str) -> String {
+    fn quote(&self, ident: &str) -> Result<String, culprit_model::dialect::EmptyIdentifier> {
         family::quote(ident, RESERVED_IDENTIFIERS)
     }
 
     fn create_index_with_keys(&self, index: &NewIndex, key_source: IndexKeys<'_>) -> Option<String> {
-        let mut sql = format!(
-            "CREATE {}INDEX CONCURRENTLY {}\n    ON {} ({})",
-            unique(index),
-            self.quote(index.name),
-            index.target,
-            key_source.render(self, index, false)
-        );
-        let include = included(self, index);
+        let name = self.quote(index.name).ok()?;
+        let keys = key_source.render(self, index, false).ok()?;
+        let mut sql = format!("CREATE {}INDEX CONCURRENTLY {name}\n    ON {} ({keys})", unique(index), index.target);
+        let include = included(self, index).ok()?;
         if !include.is_empty() {
             sql.push_str(&format!("\n    INCLUDE ({})", include.join(", ")));
         }
@@ -136,7 +132,10 @@ impl Dialect for Postgres {
     }
 
     fn drop_index(&self, schema: &str, _table: &str, index: &str) -> String {
-        format!("DROP INDEX CONCURRENTLY {};", self.qualified(&[schema, index]))
+        match self.qualified(&[schema, index]) {
+            Ok(name) => format!("DROP INDEX CONCURRENTLY {name};"),
+            Err(_) => String::new(),
+        }
     }
 
     fn refresh_statistics(&self, target: &str) -> Option<String> {

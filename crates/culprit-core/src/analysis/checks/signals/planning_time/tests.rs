@@ -28,6 +28,8 @@ fn measured(engine: crate::EngineId, events: Option<f64>, text: &str) -> Snapsho
         .unwrap()
         .clone();
     query.text = text.into();
+    let grammar = culprit_portable_roster::builtin_roster().require(&engine).expect("built-in engine").grammar();
+    query.recompile_on_execution = culprit_model::plan::DefinitionPayload::detect_recompile_on_execution(text, grammar);
     query.executions = 100.0;
     query.total_time_ms = 2_000.0;
     query.mean_time_ms = 20.0;
@@ -149,4 +151,44 @@ fn compilation_directive_requires_compiling_history_and_visible_sql() {
     }
     let ysql = measured(crate::engine_ids::YUGABYTE, Some(10.0), text);
     assert!(crate::analysis::checks::test_kit_run(&PlanningTimeCheck, &ysql).is_empty());
+}
+
+/// R49b-L6: redacting the statement cuts `OPTION (RECOMPILE)`, and the investigation must still come from the fact
+/// recorded before that cut.
+#[test]
+fn a_redacted_statement_keeps_the_recompile_investigation() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let original = measured(
+        crate::engine_ids::MSSQL,
+        Some(10.0),
+        "SELECT id FROM dbo.orders WHERE status = @status OPTION (RECOMPILE)",
+    );
+    assert!(diagnose(&original).fix.as_ref().unwrap().summary.contains("keep the hint if"));
+
+    let redacted = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
+    let text = &redacted.workload.as_ref().unwrap().queries[0].text;
+    assert!(!text.contains("RECOMPILE"), "{text}");
+    let advice = diagnose(&redacted).fix.as_ref().unwrap().summary.clone();
+    assert!(advice.contains("keep the hint if"), "{advice}");
+}
+
+#[test]
+fn an_unrecorded_or_absent_directive_does_not_read_the_statement_text() {
+    let commented = measured(
+        crate::engine_ids::MSSQL,
+        Some(10.0),
+        "SELECT id FROM dbo.orders WHERE status = @status /* OPTION (RECOMPILE) */",
+    );
+    assert_eq!(commented.workload.as_ref().unwrap().queries[0].recompile_on_execution, Some(false));
+    assert!(!diagnose(&commented).fix.as_ref().unwrap().summary.contains("keep the hint if"));
+
+    let mut unnamed = measured(
+        crate::engine_ids::MSSQL,
+        Some(10.0),
+        "SELECT id FROM dbo.orders WHERE status = @status OPTION (RECOMPILE)",
+    );
+    unnamed.workload.as_mut().unwrap().queries[0].recompile_on_execution = None;
+    let advice = diagnose(&unnamed).fix.as_ref().unwrap().summary.clone();
+    assert!(!advice.contains("keep the hint if"), "{advice}");
+    assert!(advice.contains("schema or statistics changes"), "{advice}");
 }

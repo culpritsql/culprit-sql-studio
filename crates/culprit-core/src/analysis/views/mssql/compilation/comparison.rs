@@ -14,7 +14,7 @@ pub fn compare(input: CompilationEvidence<'_>, previous: &CompilationBaseline) -
     let definitions =
         input.definitions.map(|definitions| definitions::Definitions::new(input.context, definitions)).transpose()?;
     let cases = bind_cases(input.observations, input.source, definitions.as_ref())?;
-    owner::compare_cases(input.context, cases, input.source, previous, input.engine.grammar())
+    owner::compare_cases(input.context, cases, input.source, previous)
 }
 
 #[cfg(test)]

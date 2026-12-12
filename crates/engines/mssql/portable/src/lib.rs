@@ -8,6 +8,7 @@ mod brief_rules;
 mod dialect;
 pub mod plan;
 mod profile;
+pub mod redirect;
 #[cfg(feature = "native-profile")]
 mod signal_rules;
 #[cfg(not(target_arch = "wasm32"))]
@@ -25,7 +26,7 @@ pub use profile::{PLAN_POLICY, PRIMARY_PRODUCT, PROFILE};
 #[cfg(feature = "native-profile")]
 pub use signal_rules::SIGNAL_RULES;
 #[cfg(not(target_arch = "wasm32"))]
-pub use sql_helpers::{has_mssql_recompile_hint, mssql_statistics_target};
+pub use sql_helpers::mssql_statistics_target;
 
 pub const ID: EngineId = EngineId::from_static("mssql");
 

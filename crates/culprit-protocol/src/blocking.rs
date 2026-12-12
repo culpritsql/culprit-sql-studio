@@ -460,9 +460,12 @@ pub fn build_chain_in<Native: Clone, C: BlockingClassifier + ?Sized>(
             None => t!("core.blocking.headline.idle_in_transaction", head = head, behind = behind),
         },
         HeadKind::Running => {
-            let statement = match session.and_then(statement_verb) {
-                Some(verb) => t!("core.blocking.statement_verb", verb = verb),
-                None => t!("core.blocking.statement"),
+            let statement = match session.and_then(|s| s.maintenance) {
+                Some(kind) => kind.label(),
+                None => match session.and_then(statement_verb) {
+                    Some(verb) => t!("core.blocking.statement_verb", verb = verb),
+                    None => t!("core.blocking.statement"),
+                },
             };
             match head_ms {
                 Some(ms) => t!(
@@ -596,6 +599,7 @@ mod tests {
             cpu_ms: None,
             reads: None,
             sql: None,
+            maintenance: None,
         }
     }
 

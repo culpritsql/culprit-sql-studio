@@ -287,7 +287,7 @@ fn word_context(
 
 fn statement_preview(statement: Option<&DefinitionPayload>, grammar: &culprit_model::GrammarProfile) -> String {
     let safe = match statement {
-        Some(DefinitionPayload::Available { text, .. }) => DefinitionPayload::sql_with_grammar(text, grammar),
+        Some(payload @ DefinitionPayload::Available { .. }) => payload.clone_redacted_for_grammar(grammar),
         _ => return t!("check.memory_queue.recorded.statement_unavailable"),
     };
     let DefinitionPayload::Available { text, .. } = safe else {

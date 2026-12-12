@@ -103,10 +103,7 @@ fn recorded_request(
 ) -> Result<PageWaitRecordedRequest> {
     // The evidence owner selected this actual canonical row. Neither a focus copy nor a later requester lends SQL.
     let original = row.reference.ok_or_else(|| locate_error!(owner::invalid()))?.clone();
-    let sql = match &row.observation.statement {
-        DefinitionPayload::Available { text, .. } => DefinitionPayload::sql_with_grammar(text, grammar),
-        unavailable @ DefinitionPayload::Unavailable { .. } => unavailable.clone(),
-    };
+    let sql = row.observation.statement.clone_redacted_for_grammar(grammar);
     Ok(PageWaitRecordedRequest {
         original,
         observed_at: frame.native().at.clone(),

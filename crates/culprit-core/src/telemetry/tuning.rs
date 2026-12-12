@@ -75,6 +75,7 @@ mod tests {
                 sha256: culprit_model::Digest::sha256(text.as_bytes()),
                 text,
                 redaction_version: REDACTION_VERSION,
+                recompile_on_execution: None,
             },
             failures: "9007199254740993".into(),
             last_failure_reason: None,

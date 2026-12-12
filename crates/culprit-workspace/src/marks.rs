@@ -39,8 +39,11 @@ fn path(dir: &Path) -> PathBuf {
 }
 
 pub fn list(dir: &Path) -> Vec<Mark> {
-    let mut marks: Vec<Mark> =
-        std::fs::read(path(dir)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    const MAX_MARKS_BYTES: u64 = 4 * 1024 * 1024;
+    let mut marks: Vec<Mark> = private_fs::read_regular_bounded(&path(dir), MAX_MARKS_BYTES)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
     marks.sort_by(|a, b| a.at.cmp(&b.at));
     marks
 }

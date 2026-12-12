@@ -91,6 +91,7 @@ pub(crate) fn request(id: &str) -> ActivityObservation {
         statement_identity: None,
         client: None,
         statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+        statement_maintenance: None,
     }
 }
 fn idle(id: &str) -> ActivityObservation {

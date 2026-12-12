@@ -7,32 +7,18 @@ use std::path::Path;
 /// Create `path` and any missing parents, each readable by the current user only (not just the last one: a parent
 /// left at the default 0755 lets other local users list connection names).
 pub fn create_dir(path: &Path) -> io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-        fs::DirBuilder::new().recursive(true).mode(0o700).create(path)?;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
-    }
-    #[cfg(not(unix))]
-    fs::create_dir_all(path)?;
-    Ok(())
+    culprit_admission::durable_fs::create_private_dir(path)
 }
 
-/// Make an existing directory Culprit owns readable by the current user only (folders older versions created with
-/// the default permissions). Missing directories are left alone.
+/// Make an existing directory Culprit owns readable by the current user only, via its opened descriptor (never following
+/// symlinks). Missing directories are left alone; symlinks and non-directories return an error.
+pub fn tighten_checked(path: &Path) -> io::Result<()> {
+    culprit_admission::durable_fs::tighten_private_dir(path)
+}
+
+/// Best-effort wrapper around `tighten_checked` that still never follows symlinks.
 pub fn tighten(path: &Path) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if let Ok(meta) = fs::metadata(path)
-            && meta.is_dir()
-            && meta.permissions().mode() & 0o077 != 0
-        {
-            let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o700));
-        }
-    }
-    #[cfg(not(unix))]
-    let _ = path;
+    let _ = tighten_checked(path);
 }
 
 #[cfg(all(test, unix))]
@@ -53,46 +39,137 @@ mod tests {
         assert_eq!(std::fs::metadata(root.join("reports")).unwrap().permissions().mode() & 0o777, 0o700);
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    #[test]
+    fn tighten_never_follows_symlinks_and_lock_and_open_private_refuse_symlinks_and_permissive_files() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().unwrap();
+        let victim_dir = dir.path().join("victim-dir");
+        std::fs::create_dir(&victim_dir).unwrap();
+        std::fs::set_permissions(&victim_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let dir_link = dir.path().join("reports-link");
+        symlink(&victim_dir, &dir_link).unwrap();
+
+        super::tighten(&dir_link);
+        assert_eq!(
+            std::fs::metadata(&victim_dir).unwrap().permissions().mode() & 0o777,
+            0o755,
+            "tighten must NEVER chmod through a symlinked directory"
+        );
+
+        // open_private_regular must refuse a symlinked parent directory even if target is 0o700.
+        let real_parent = dir.path().join("real-parent");
+        super::create_dir(&real_parent).unwrap();
+        let secret = real_parent.join("secret.key");
+        super::write_atomic(&secret, b"01234567890123456789012345678901").unwrap();
+        let parent_link = dir.path().join("parent-link");
+        symlink(&real_parent, &parent_link).unwrap();
+        assert!(
+            super::open_private_regular(&parent_link.join("secret.key")).is_err(),
+            "open_private_regular must refuse symlinked parent directory"
+        );
+
+        // lock must refuse a symlinked .lock file and a 0o644 .lock file.
+        let base = real_parent.join("store");
+        let lock_file = real_parent.join("store.lock");
+        let lock_victim = dir.path().join("lock-victim");
+        std::fs::write(&lock_victim, b"CANARY_LOCK_VICTIM").unwrap();
+        symlink(&lock_victim, &lock_file).unwrap();
+        assert!(super::lock(&base).is_err(), "lock must refuse symlinked .lock file");
+        std::fs::remove_file(&lock_file).unwrap();
+
+        std::fs::write(&lock_file, b"").unwrap();
+        std::fs::set_permissions(&lock_file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(super::lock(&base).is_err(), "lock must refuse group/world-readable 0o644 .lock file");
+    }
+
+    /// A fresh process whose `filename.{pid}.{0..127}.tmp` names are already taken must still publish.
+    /// The old writer walks that exact sequence and then gives up, without syncing the parent.
+    #[tokio::test]
+    async fn atomic_write_ignores_pid_temp_names() {
+        const TEST: &str = "private_fs::tests::atomic_write_ignores_pid_temp_names";
+        if std::env::var_os("CULPRIT_M4_WRITER").is_some() {
+            let dir = std::path::PathBuf::from(std::env::var_os("CULPRIT_M4_DIR").expect("dir"));
+            let atomic = dir.join("state.json");
+            let created = dir.join("fresh.json");
+            let checked = dir.join("checked.json");
+            block_pid_temps(&atomic);
+            block_pid_temps(&created);
+            block_pid_temps(&checked);
+            super::write_atomic(&atomic, b"atomic")
+                .unwrap_or_else(|error| panic!("write_atomic used a predictable temp name: {error}"));
+            super::write_new(&created, b"created")
+                .unwrap_or_else(|error| panic!("write_new used a predictable temp name: {error}"));
+            super::write_checked(&checked, b"checked", || Ok(()))
+                .unwrap_or_else(|error| panic!("write_checked used a predictable temp name: {error}"));
+            assert_eq!(std::fs::read(&atomic).unwrap(), b"atomic");
+            assert_eq!(std::fs::read(&created).unwrap(), b"created");
+            assert_eq!(std::fs::read(&checked).unwrap(), b"checked");
+            let pid = std::process::id();
+            assert!(dir.join(format!("state.json.{pid}.0.tmp")).is_file());
+            assert!(dir.join(format!("fresh.json.{pid}.0.tmp")).is_file());
+            assert!(dir.join(format!("checked.json.{pid}.0.tmp")).is_file());
+            println!("CULPRIT_M4_OK");
+            return;
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut command = culprit_process::command(std::env::current_exe().expect("test binary"), &[]);
+        command
+            .arg("--exact")
+            .arg(TEST)
+            .arg("--nocapture")
+            .env("CULPRIT_M4_WRITER", "1")
+            .env("CULPRIT_M4_DIR", dir.path());
+        let output = culprit_process::run_output(command).await.expect("rerun writer");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success() && stdout.contains("CULPRIT_M4_OK"), "stdout:\n{stdout}\nstderr:\n{stderr}");
+    }
+
+    fn block_pid_temps(path: &std::path::Path) {
+        let pid = std::process::id();
+        let stem = path.file_name().expect("file name").to_os_string();
+        for n in 0..128 {
+            let mut name = stem.clone();
+            name.push(format!(".{pid}.{n}.tmp"));
+            std::fs::write(path.with_file_name(name), b"blocked").unwrap();
+        }
+    }
 }
 
-/// Write through a unique, exclusively created sibling. Concurrent writers cannot truncate a published inode.
+/// Write through the shared durable temp file and sync the parent. Concurrent writers cannot truncate a published inode.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    write_with(path, bytes, |source, target| fs::rename(source, target))
+    match culprit_admission::durable_fs::replace_file(path, bytes) {
+        Ok(replaced) => replaced.sync_parent(),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            Err(io::Error::new(io::ErrorKind::AlreadyExists, culprit_core::t!("engine.private_fs.no_unique_temp")))
+        }
+        Err(error) => Err(error),
+    }
 }
 
 pub(crate) fn write_checked(path: &Path, bytes: &[u8], validate: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
-    write_with(path, bytes, |source, target| {
-        validate()?;
-        fs::rename(source, target)
-    })
+    validate()?;
+    write_atomic(path, bytes)
 }
 
 pub(crate) fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    write_with(path, bytes, |source, target| match link_new(source, target) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Err(error),
-        // Some writable volumes return a permissions error for hard links. An exclusive open
-        // still checks the actual create permission and never replaces an existing entry.
-        Err(_) => write_exclusive(target, bytes),
-    })
+    // A permissions error from hard links falls back inside `create_new_file` to an exclusive create, which still
+    // refuses to replace an existing entry.
+    culprit_admission::durable_fs::create_new_file(path, bytes, hard_links_allowed())?.sync_parent()
 }
 
-fn link_new(source: &Path, target: &Path) -> io::Result<()> {
+fn hard_links_allowed() -> bool {
     #[cfg(test)]
-    if WITHOUT_HARD_LINKS.get() {
-        return Err(io::ErrorKind::Unsupported.into());
+    {
+        !WITHOUT_HARD_LINKS.get()
     }
-    fs::hard_link(source, target)
-}
-
-fn write_exclusive(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut file = private_options().write(true).create_new(true).open(path)?;
-    let result = io::Write::write_all(&mut file, bytes);
-    drop(file);
-    if result.is_err() {
-        let _ = fs::remove_file(path);
+    #[cfg(not(test))]
+    {
+        true
     }
-    result
 }
 
 #[cfg(test)]
@@ -100,98 +177,25 @@ thread_local! {
     pub(crate) static WITHOUT_HARD_LINKS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-fn write_with(path: &Path, bytes: &[u8], publish: impl FnOnce(&Path, &Path) -> io::Result<()>) -> io::Result<()> {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    for _ in 0..128 {
-        let mut name = path
-            .file_name()
-            .ok_or_else(|| io::Error::other(culprit_core::t!("engine.private_fs.no_file_name")))?
-            .to_os_string();
-        name.push(format!(".{}.{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-        let tmp = path.with_file_name(name);
-        let mut options = private_options();
-        let mut file = match options.write(true).create_new(true).open(&tmp) {
-            Ok(file) => file,
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e),
-        };
-        let result = (|| {
-            io::Write::write_all(&mut file, bytes)?;
-            drop(file);
-            publish(&tmp, path)
-        })();
-        let _ = fs::remove_file(&tmp);
-        return result;
-    }
-    Err(io::Error::new(io::ErrorKind::AlreadyExists, culprit_core::t!("engine.private_fs.no_unique_temp")))
-}
-
 pub(crate) fn create_empty_file(path: &Path) -> io::Result<()> {
-    private_options().write(true).create_new(true).open(path).map(drop)
+    culprit_admission::durable_fs::create_file(path).map(drop)
 }
 
 /// Refuse links, reparse points, pipes and other non-regular objects before reading them.
 pub(crate) fn open_regular(path: &Path) -> io::Result<fs::File> {
-    let mut options = fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x00200000;
-        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
-    }
-    let file = options.open(path)?;
-    let metadata = file.metadata()?;
-    if !metadata.is_file() {
-        return Err(io::ErrorKind::InvalidInput.into());
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return Err(io::ErrorKind::InvalidInput.into());
-        }
-    }
-    Ok(file)
+    culprit_admission::durable_fs::open_regular(path)
 }
 
 pub(crate) fn open_private_regular(path: &Path) -> io::Result<fs::File> {
-    let file = open_regular(path)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        // SAFETY: geteuid has no arguments or memory access supplied by the caller.
-        let owner = unsafe { libc::geteuid() };
-        let metadata = file.metadata()?;
-        if metadata.uid() != owner || metadata.mode() & 0o077 != 0 {
-            return Err(io::ErrorKind::PermissionDenied.into());
-        }
-        let directory = fs::metadata(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
-        if directory.uid() != owner || directory.mode() & 0o077 != 0 {
-            return Err(io::ErrorKind::PermissionDenied.into());
-        }
-    }
-    Ok(file)
+    culprit_admission::durable_fs::open_private_regular(path)
 }
 
-fn private_options() -> fs::OpenOptions {
-    #[cfg(unix)]
-    let mut options = fs::OpenOptions::new();
-    #[cfg(not(unix))]
-    let options = fs::OpenOptions::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    options
+pub(crate) fn read_regular_bounded(path: &Path, max_bytes: u64) -> io::Result<Vec<u8>> {
+    culprit_admission::durable_fs::read_regular_bounded(path, max_bytes)
+}
+
+pub(crate) fn read_regular_string_bounded(path: &Path, max_bytes: u64) -> io::Result<String> {
+    culprit_admission::durable_fs::read_regular_string_bounded(path, max_bytes)
 }
 
 #[cfg(test)]
@@ -240,7 +244,7 @@ fn open_lock(path: &Path) -> io::Result<fs::File> {
         .ok_or_else(|| io::Error::other(culprit_core::t!("engine.private_fs.no_file_name")))?
         .to_os_string();
     name.push(".lock");
-    private_options().read(true).write(true).create(true).truncate(false).open(path.with_file_name(name))
+    culprit_admission::durable_fs::open_private_lock(&path.with_file_name(name))
 }
 
 #[cfg(test)]

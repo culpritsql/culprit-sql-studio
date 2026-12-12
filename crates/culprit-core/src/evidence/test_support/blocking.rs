@@ -259,10 +259,9 @@ fn partition() -> SourcePartition {
 }
 fn participant(id: &str, sql: &str) -> ActivityObservation {
     let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
-    let mut row = activity_observation(DefinitionPayload::sql_with_grammar(
-        sql,
-        roster.require(&crate::engine_ids::POSTGRES).unwrap().grammar(),
-    ));
+    let grammar = roster.require(&crate::engine_ids::POSTGRES).unwrap().grammar();
+    let mut row = activity_observation(DefinitionPayload::sql_with_grammar(sql, grammar));
+    row.statement_maintenance = Some(culprit_model::StatementMaintenance::classify_for_grammar(sql, grammar));
     row.key = ActivityKey {
         session: NativeActivityIdentity { id: id.into(), generation: format!("2020-01-01T11:00:{id}.000000Z") },
         request: Some(NativeActivityIdentity { id: "statement".into(), generation: "2020-01-01T11:59:00Z".into() }),

@@ -81,6 +81,7 @@ async fn every_one_of_eight_statements_is_redacted_and_has_an_exact_indexed_payl
             sha256: culprit_model::Digest::sha256(text.as_bytes()),
             text,
             redaction_version: REDACTION_VERSION,
+            recompile_on_execution: None,
         };
     }
     let recovery = test_support::Recovery::capture("fixture:test", catalog.digest(), source, records.clone(), 270_001);

@@ -594,6 +594,7 @@ async fn round_four_saved_report_survives_latest_pointer_failure() {
 
 struct Metrics {
     calls: std::sync::atomic::AtomicUsize,
+    service: String,
     summary: String,
 }
 #[async_trait]
@@ -612,7 +613,7 @@ impl culprit_cloud::MetricsProvider for Metrics {
         let iso = |t: f64| chrono::DateTime::from_timestamp(t as i64, 0).unwrap().to_rfc3339();
         Ok(culprit_core::CloudSignals {
             provider: culprit_core::cloud::CloudProvider::Azure,
-            service: "fixture".into(),
+            service: self.service.clone(),
             resource: "fixture".into(),
             tier: None,
             start: iso(start),
@@ -630,8 +631,11 @@ impl culprit_cloud::MetricsProvider for Metrics {
 #[tokio::test]
 async fn round_four_cloud_cache_writes_hits_and_write_failures_are_distinct() {
     for (large, obstruct) in [(true, false), (false, false), (false, true)] {
-        let metrics =
-            Arc::new(Metrics { calls: 0.into(), summary: if large { "X".repeat(70000) } else { "sample".into() } });
+        let metrics = Arc::new(Metrics {
+            calls: 0.into(),
+            service: if large { "X".repeat(70_000) } else { "fixture".into() },
+            summary: "sample".into(),
+        });
         let f = fixture_configured(&format!("cloud-{large}-{obstruct}"), None, |ws| {
             ws.with_cloud_metrics_provider(metrics.clone())
         });
@@ -695,7 +699,7 @@ async fn round_four_oversized_saved_reports_record_success() {
 #[tokio::test]
 async fn round_four_timeline_and_comparison_record_the_cloud_cache_owner() {
     for name in ["events", "what_changed"] {
-        let metrics = Arc::new(Metrics { calls: 0.into(), summary: "sample".into() });
+        let metrics = Arc::new(Metrics { calls: 0.into(), service: "fixture".into(), summary: "sample".into() });
         let f =
             fixture_configured(&format!("cloud-{name}"), None, |ws| ws.with_cloud_metrics_provider(metrics.clone()));
         let server = server(&f, Options::default());

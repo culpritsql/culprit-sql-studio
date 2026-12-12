@@ -22,6 +22,9 @@ ureq.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
-culprit-portable-roster = { path = "../../culprit-portable-roster", default-features = false }
+culprit-portable-roster = { path = "../../culprit-portable-roster", default-features = false, features = ["native-profile"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

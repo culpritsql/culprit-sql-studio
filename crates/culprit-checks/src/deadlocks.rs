@@ -423,8 +423,12 @@ fn counted_words(c: &Counted<'_>, taken_at: &str) -> Words {
     };
     let mut words = Words { title, summary: c.note.unwrap_or_default().to_string(), ..Words::default() };
     words.impact_label = t!("check.deadlocks.impact", n = c.counted, count = &count);
-    words.fix = Some(Fix { summary: t!("check.deadlocks.counter.fix"), sql: None, cost: None });
-    words.verify = vec![t!("check.deadlocks.counter.verify")];
+    let fix_summary = culprit_model::message!("check.deadlocks.counter.fix");
+    let verify_step = culprit_model::message!("check.deadlocks.counter.verify");
+    words.fix = Some(Fix { summary: fix_summary.render(), sql: None, cost: None });
+    words.verify = vec![verify_step.render()];
+    words.messages.fix_summary = Some(fix_summary);
+    words.messages.verify = vec![verify_step];
     words
 }
 

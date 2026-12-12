@@ -185,8 +185,9 @@ pub(super) fn cases<'a>(
     let Some(days) = facts.rate_days else { return Vec::new() };
     let fields = base.fields();
     let accounting = profile.index_write_accounting();
-    let invalid =
-        profile.inactive_index_state(profile.server_policy(&fields.server)) == culprit_model::IndexState::Invalid;
+    let invalid = profile
+        .server_policy(&fields.server)
+        .is_ok_and(|policy| profile.inactive_index_state(policy) == culprit_model::IndexState::Invalid);
     let measured = facts.describe_rate;
     let mut cases = Vec::new();
     for table in fields.tables.iter().filter(|table| table.partition_of.is_none()) {

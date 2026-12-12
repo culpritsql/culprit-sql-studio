@@ -180,6 +180,7 @@ fn resource_ids_remain_native_and_export_payloads_and_redaction_use_the_existing
         text: raw.into(),
         sha256: culprit_model::Digest::sha256(raw.as_bytes()),
         redaction_version: REDACTION_VERSION,
+        recompile_on_execution: None,
     };
     value.request.as_mut().unwrap().client = Some(ActivityClient {
         application: Some("application-name".into()),
@@ -221,6 +222,7 @@ fn sharing_request_memory_removes_client_identity_and_literals_without_changing_
         text: raw.into(),
         sha256: culprit_model::Digest::sha256(raw.as_bytes()),
         redaction_version: REDACTION_VERSION,
+        recompile_on_execution: None,
     };
     request.client = Some(ActivityClient {
         application: Some("private-application-canary".into()),

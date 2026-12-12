@@ -98,6 +98,7 @@ impl ActivityRow {
             statement_identity,
             client: Some(ActivityClient { application: self.application_name, user: self.username, host: self.host }),
             statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+            statement_maintenance: None,
         };
         point.is_valid().then_some(point).ok_or_else(|| CollectionStop::InvalidPage.error())
     }

@@ -395,13 +395,16 @@ impl Workspace {
     /// finding the earlier scan had.
     pub async fn verify(&self, name: &str, ids: &[String]) -> Result<Verification> {
         let route = self.verification_route(name, None)?;
-        Box::pin(self.verify_on(&route, ids, true)).await?.0
+        Box::pin(self.verify_on(&route, ids, true)).await?.0.map(|verified| verified.verification)
     }
 
     /// Re-scan and compare the exact saved report's native population and window, without a default-report fallback.
     pub async fn verify_at(&self, name: &str, report_id: &str, ids: &[String]) -> Result<Verification> {
         let route = self.verification_route(name, Some(report_id))?;
-        Box::pin(self.verify_observation_on(&route, Some(report_id), ids, true)).await?.0
+        Box::pin(self.verify_observation_on(&route, Some(report_id), ids, true))
+            .await?
+            .0
+            .map(|verified| verified.verification)
     }
 
     fn verification_route(&self, name: &str, report_id: Option<&str>) -> Result<crate::connection::SavedRoute> {
@@ -419,7 +422,7 @@ impl Workspace {
         route: &crate::connection::SavedRoute,
         ids: &[String],
         allows_original: bool,
-    ) -> Result<(Result<Verification>, crate::connection::SavedRoute)> {
+    ) -> Result<(Result<crate::agent::AgentVerification>, crate::connection::SavedRoute)> {
         Box::pin(self.verify_observation_on(route, None, ids, allows_original)).await
     }
 
@@ -429,7 +432,7 @@ impl Workspace {
         report_id: Option<&str>,
         ids: &[String],
         allows_original: bool,
-    ) -> Result<(Result<Verification>, crate::connection::SavedRoute)> {
+    ) -> Result<(Result<crate::agent::AgentVerification>, crate::connection::SavedRoute)> {
         let connections = self.connection_service();
         connections.require_current_route(route)?;
         let name = route.name.as_str();
@@ -462,6 +465,17 @@ impl Workspace {
         let verification = match observation.finish_call(result).into_result() {
             Ok(after) => {
                 let masker = self.identity_masker();
+                let masked_finding_ids: std::collections::BTreeMap<String, String> = before
+                    .findings
+                    .iter()
+                    .chain(&after.requested.findings)
+                    .map(|finding| {
+                        (
+                            finding.id.to_string(),
+                            crate::presentation::mask::mask_finding_id_for_redaction(finding, &masker),
+                        )
+                    })
+                    .collect();
                 let resolved_ids: Vec<String> = ids
                     .iter()
                     .map(|requested| {
@@ -469,7 +483,14 @@ impl Workspace {
                             .findings
                             .iter()
                             .chain(&after.requested.findings)
-                            .find(|finding| crate::presentation::mask::matches_finding_id(finding, requested, &masker))
+                            .find(|finding| {
+                                crate::presentation::mask::matches_finding_id(
+                                    finding,
+                                    requested,
+                                    allows_original,
+                                    &masker,
+                                )
+                            })
                             .map(|finding| finding.id.to_string())
                             .unwrap_or_else(|| {
                                 if allows_original { requested.clone() } else { "[unknown]".to_owned() }
@@ -477,7 +498,10 @@ impl Workspace {
                     })
                     .collect();
                 crate::run_blocking(move || {
-                    Ok(compare_reports(before.as_ref(), after.requested.as_ref(), &resolved_ids))
+                    Ok(crate::agent::AgentVerification {
+                        verification: compare_reports(before.as_ref(), after.requested.as_ref(), &resolved_ids),
+                        masked_finding_ids,
+                    })
                 })
                 .await
             }
@@ -1096,8 +1120,8 @@ mod context_tests {
                 .with_comparison_catalogs([&before, &after], [Some(&left), Some(&right)], true, |[a, b], catalogs| {
                     assert!(a.wire().raw.is_none() && b.wire().raw.is_none());
                     for (format, parent_digest) in [
-                        (ExportFormat::Markdown, "91b8a1f1f29523d3d5097344b935f243c39f4f71e7ba8a2943f71d1e20bb19fb"),
-                        (ExportFormat::Html, "43b4fd71eac2fa314930e626750e442f3f0ea638631a0e49595e55c10fc6630a"),
+                        (ExportFormat::Markdown, "2fedbf661a1d98e62aef2b97be5409bf138a1d7d953d1ac4bb9717adee209092"),
+                        (ExportFormat::Html, "73c92305681cf77c314b48f929d165a77732eafd8c0ccdd6a49e0ed796553ecb"),
                     ] {
                         let file = culprit_plans::export::export_diff_in(
                             (a.wire(), "Before"),

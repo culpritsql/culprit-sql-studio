@@ -266,15 +266,15 @@ fn unavailable_plan_or_contemporary_maintenance_does_not_become_a_proven_writer(
     candidate.relation = PageWriterRelation::Unavailable;
     let request = candidate.request.as_mut().unwrap();
     request.command = Some("ALTER INDEX".into());
-    request.statement = {
+    {
         let engine_id = crate::engine_ids::MSSQL;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
-        crate::telemetry::DefinitionPayload::sql_with_grammar(
-            "ALTER INDEX ix_orders ON app.orders REBUILD",
-            owner.grammar(),
-        )
-    };
+        let raw = "ALTER INDEX ix_orders ON app.orders REBUILD";
+        request.statement = crate::telemetry::DefinitionPayload::sql_with_grammar(raw, owner.grammar());
+        request.statement_maintenance =
+            Some(crate::maintenance::StatementMaintenance::classify_for_grammar(raw, owner.grammar()));
+    }
     let report = explain_writers(
         &focus,
         &context,
@@ -525,6 +525,7 @@ fn guarded_sql_is_redacted_for_presentation_without_rewriting_its_native_proof()
         text: text.into(),
         sha256: culprit_model::Digest::sha256(text.as_bytes()),
         redaction_version: REDACTION_VERSION,
+        recompile_on_execution: None,
     };
     candidate.binding = Some(
         MssqlPageWritePlanProof::new(

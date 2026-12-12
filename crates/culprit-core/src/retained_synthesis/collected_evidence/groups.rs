@@ -336,6 +336,7 @@ fn query(
         .map(|definition| definition.identity.clone());
     let Some((executions, total_time_ms, mean_time_ms)) = known_runtime(&total.stats) else { return Ok(None) };
     Ok(Some(QueryStat {
+        recompile_on_execution: None,
         native_identity: Some(first.query.identity.clone()),
         native_plan_identity,
         id: id.into(),

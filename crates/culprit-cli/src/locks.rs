@@ -87,12 +87,13 @@ fn node_line(node: &BlockNode, out: &Out, depth: usize) -> String {
             format!("{user}{host}{app}")
         })
         .unwrap_or_default();
+    let maintenance = s.and_then(|s| s.maintenance).map(culprit_core::maintenance::MaintenanceKind::label).unwrap_or_default();
     let sql: String = s
         .and_then(|s| s.sql.as_deref())
         .map(|q| q.split_whitespace().collect::<Vec<_>>().join(" "))
         .unwrap_or_default();
     let sql = if sql.chars().count() > 90 { format!("{}…", sql.chars().take(89).collect::<String>()) } else { sql };
-    let detail = [state, lock, who].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" · ");
+    let detail = [state, lock, who, maintenance].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" · ");
     format!("{prefix}{}  {}  {}", out.bold(&node.session), detail, out.dim(&sql))
 }
 

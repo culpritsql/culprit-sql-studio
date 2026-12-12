@@ -54,12 +54,12 @@ mod local_captures;
 #[cfg(feature = "collector")]
 pub use local_capture_actions::{LocalCaptureScan, ScanAttachment};
 pub use local_captures::{
-    AuthorizedLocalCaptureRequest, LocalActivityRead, LocalBlockingAnalysis, LocalCaptureAnalysisKind,
-    LocalCaptureReader, LocalCaptureRequest, LocalCaptureRoute, LocalCaptureTask, LocalCapturedAnalysis,
-    LocalCatalogAnalysis, LocalHyperscaleLogComponents, LocalMemoryClerks, LocalOperationalCapture,
-    LocalPageServerReads, LocalPoolSettings, LocalQueryWaitFragments, LocalReplication, LocalRuntimeFragments,
-    LocalSessionCensus, LocalSnapshotAnalysis, LocalSnapshotReport, LocalSourceOverhead, LocalWaitCounters,
-    MssqlCapturedAnalysis, capture_scope_denied,
+    AuthorizedLocalCaptureRequest, AuthorizedLocalCaptureScope, LocalActivityRead, LocalBlockingAnalysis,
+    LocalCaptureAnalysisKind, LocalCaptureIdsTask, LocalCaptureReader, LocalCaptureRequest, LocalCaptureRoute,
+    LocalCaptureTask, LocalCapturedAnalysis, LocalCatalogAnalysis, LocalHyperscaleLogComponents, LocalMemoryClerks,
+    LocalOperationalCapture, LocalPageServerReads, LocalPoolSettings, LocalQueryWaitFragments, LocalReplication,
+    LocalRuntimeFragments, LocalSessionCensus, LocalSnapshotAnalysis, LocalSnapshotReport, LocalSourceOverhead,
+    LocalWaitCounters, MssqlCapturedAnalysis, capture_scope_denied,
 };
 #[cfg(feature = "collector")]
 pub use local_captures::{
@@ -136,7 +136,9 @@ pub use culprit_core::SshConfig;
 pub use culprit_core::analysis::{query_runtime_fragments, query_wait_fragments, source_overhead};
 
 pub use discover::{Cloud, DiscoveredDatabase, DiscoveryResult};
-pub use import::{ImportCandidate, ImportRequest, ImportSelection, ImportSource};
+pub use import::{
+    ImportCandidate, ImportRequest, ImportScan, ImportSelection, ImportSkipReason, ImportSource, SkippedImport,
+};
 pub use marks::Mark;
 pub use operation::run_blocking;
 mod request_operation;
@@ -177,6 +179,29 @@ struct LintSnapshot {
     snapshot: Arc<culprit_core::SnapshotDraft>,
 }
 
+pub(crate) struct RegisteredTokenProvider {
+    auth_kind: culprit_core::AuthKind,
+    provider: Arc<dyn culprit_auth::DatabaseTokenProvider>,
+}
+
+impl RegisteredTokenProvider {
+    fn new(provider: Arc<dyn culprit_auth::DatabaseTokenProvider>) -> Result<Self> {
+        let auth_kind = provider.auth_kind();
+        if !auth_kind.uses_token_provider() {
+            return Err(Error::invalid(culprit_core::t!("engine.credentials.invalid_profile")));
+        }
+        Ok(Self { auth_kind, provider })
+    }
+
+    pub(crate) fn auth_kind(&self) -> culprit_core::AuthKind {
+        self.auth_kind.clone()
+    }
+
+    pub(crate) fn provider(&self) -> &dyn culprit_auth::DatabaseTokenProvider {
+        self.provider.as_ref()
+    }
+}
+
 pub struct Workspace {
     roster: Arc<culprit_core::Roster>,
     #[cfg(feature = "evidence")]
@@ -190,8 +215,8 @@ pub struct Workspace {
     secrets_configured: bool,
     authentication: credentials::AuthenticationRegistry,
     cloud: culprit_cloud::CloudServices,
-    connection_tokens: std::collections::BTreeMap<String, Arc<dyn culprit_auth::DatabaseTokenProvider>>,
-    database_tokens: Option<Arc<dyn culprit_auth::DatabaseTokenProvider>>,
+    connection_tokens: std::collections::BTreeMap<String, RegisteredTokenProvider>,
+    database_tokens: Option<RegisteredTokenProvider>,
     extra_checks: Vec<Arc<dyn Check>>,
     providers: Vec<(EngineId, ProviderRegistration)>,
     provider_pool: std::sync::Mutex<std::collections::BTreeMap<String, connection::CachedProvider>>,
@@ -215,13 +240,19 @@ impl Workspace {
         {
             redaction_ingress::RedactionIngress::initialize_new(&paths, secrets.as_ref())?;
         }
+        Self::open_existing(paths, secrets, roster)
+    }
+
+    fn open_existing(paths: Paths, secrets: Arc<dyn SecretStore>, roster: Arc<culprit_core::Roster>) -> Result<Self> {
         // Folders older versions created with the default permissions. Only Culprit's own: the reports folder, and the
         // data and config folders when they are the default `…/culprit` ones (never a CULPRIT_HOME someone pointed
         // at a folder of their own).
-        private_fs::tighten(&paths.data.join("reports"));
+        let reports_dir = paths.data.join("reports");
+        let unreadable = || culprit_core::Error::invalid(culprit_core::t!("engine.workspace.unreadable"));
+        private_fs::tighten_checked(&reports_dir).map_err(|_| unreadable())?;
         for dir in [&paths.data, &paths.config] {
             if dir.file_name().is_some_and(|n| n == "culprit") {
-                private_fs::tighten(dir);
+                private_fs::tighten_checked(dir).map_err(|_| unreadable())?;
             }
         }
         Ok(Workspace::with_paths(paths, secrets, roster))
@@ -297,7 +328,7 @@ impl Workspace {
             authentication: &self.authentication,
             cloud: &self.cloud,
             connection_tokens: &self.connection_tokens,
-            database_tokens: self.database_tokens.as_deref(),
+            database_tokens: self.database_tokens.as_ref(),
             providers: &self.providers,
             provider_pool: &self.provider_pool,
             ssh: &self.ssh,
@@ -365,7 +396,8 @@ impl Workspace {
         Ok(self)
     }
     /// Bind an unattended credential owner to one connection. Other connections retain their own identities.
-    /// Set-once per connection: a second call for the same connection is refused.
+    /// Set-once per connection: a second call for the same connection is refused. Freezes `provider.auth_kind()`
+    /// at registration and refuses non-token kinds (`PASSWORD`, `NONE`).
     pub fn with_connection_tokens(
         mut self,
         connection: &str,
@@ -374,11 +406,12 @@ impl Workspace {
         if self.connection_tokens.contains_key(connection) {
             return Err(Error::invalid(culprit_core::t!("engine.credentials.invalid_profile")));
         }
-        self.connection_tokens.insert(connection.into(), provider);
+        let registered = RegisteredTokenProvider::new(provider)?;
+        self.connection_tokens.insert(connection.into(), registered);
         Ok(self)
     }
     #[cfg(feature = "collector")]
-    fn tokens_for(&self, connection: &str) -> Option<&Arc<dyn culprit_auth::DatabaseTokenProvider>> {
+    fn tokens_for(&self, connection: &str) -> Option<&RegisteredTokenProvider> {
         self.connection_tokens.get(connection).or(self.database_tokens.as_ref())
     }
 
@@ -395,7 +428,8 @@ impl Workspace {
         Ok(self)
     }
     /// Unattended database token authentication uses this explicit provider without interactive fallback.
-    /// Set-once: a second call is refused.
+    /// Set-once: a second call is refused. Freezes `credential.auth_kind()` at registration and refuses
+    /// non-token kinds (`PASSWORD`, `NONE`).
     pub fn with_database_tokens(
         mut self,
         credential: Arc<dyn culprit_auth::DatabaseTokenProvider>,
@@ -403,7 +437,8 @@ impl Workspace {
         if self.database_tokens.is_some() {
             return Err(Error::invalid(culprit_core::t!("engine.credentials.invalid_profile")));
         }
-        self.database_tokens = Some(credential);
+        let registered = RegisteredTokenProvider::new(credential)?;
+        self.database_tokens = Some(registered);
         Ok(self)
     }
 
@@ -704,7 +739,7 @@ impl Workspace {
 
     /// Issue selection identifiers for the desktop's current import preview.
     pub fn preview_import_candidates(&self, source: Option<ImportSource>) -> Result<Vec<ImportCandidate>> {
-        self.pending_imports.publish(self.connection_service().prepared_import_candidates(source)?)
+        self.pending_imports.publish_scan(self.connection_service().prepared_import_candidates(source)?)
     }
 
     /// Save only data issued in the desktop preview, with the user's alias and environment choices.
