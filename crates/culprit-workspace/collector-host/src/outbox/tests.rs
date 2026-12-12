@@ -7,6 +7,8 @@ mod delivery_worker;
 mod discard;
 #[path = "../../../../../tests/support/disclosure.rs"]
 mod disclosure_probe;
+#[path = "../../../../../tests/support/disclosure_snapshot.rs"]
+mod disclosure_snapshot;
 pub(super) mod eviction;
 mod informational;
 mod inspection;
@@ -179,6 +181,14 @@ async fn seal_records(
     lease: &mut CaptureLease<'_>,
     page: impl Fn(TelemetryStream) -> Vec<TelemetryRecord>,
 ) -> CollectionManifest {
+    seal_source_records(lease, source(), page).await
+}
+
+async fn seal_source_records(
+    lease: &mut CaptureLease<'_>,
+    description: CollectionDescription,
+    page: impl Fn(TelemetryStream) -> Vec<TelemetryRecord>,
+) -> CollectionManifest {
     let mut files = crate::record_verification::create_bound(
         crate::capture::test_capture_admission(),
         lease.directory(),
@@ -189,7 +199,7 @@ async fn seal_records(
     )
     .unwrap();
     lease.source_started().await.unwrap();
-    files.describe(source()).unwrap();
+    files.describe(description).unwrap();
     for (index, stream) in request().collection().streams().iter().copied().enumerate() {
         files.begin_page(index).unwrap();
         assert!(files.write_page(index, &page(stream)).unwrap().is_none());
@@ -204,6 +214,86 @@ pub(crate) async fn complete(outbox: &mut Outbox) -> CollectionManifest {
     let manifest = sealed(&mut lease).await;
     lease.finish().await.unwrap();
     manifest
+}
+
+// A plugin can supply a native query definition without any Query Store-specific metrics.
+// Generate the definition ID from the same database identity that owns the capture.
+fn marked_query_history(engine: &culprit_core::EngineId) -> (CollectionDescription, QueryDefinition) {
+    let snapshot = disclosure_snapshot::marked_snapshot(engine);
+    let query = &snapshot.workload.as_ref().unwrap().queries[0];
+    let (from, until) = request().bounds().unwrap();
+    let source = CollectionDescription {
+        partition: SourcePartition::Target,
+        target: snapshot.identity.unwrap().into(),
+        source: "fixture-statistics".into(),
+        observation: SourceObservation::QueryHistory(QueryHistoryDescription {
+            interval: TelemetryInterval {
+                native_id: "period".into(),
+                from: from.to_rfc3339(),
+                until: until.to_rfc3339(),
+            },
+            acquisition_owner: None,
+            population_catalog: None,
+            population_binding: QueryHistoryPopulationBinding::Unknown,
+            waits: None,
+            dimensions: Default::default(),
+            native_properties: Default::default(),
+        }),
+        continuity: SourceContinuity::Unverified,
+    };
+    let identity = NativeQueryIdentity { query_id: query.id.clone(), qualifiers: Default::default() };
+    let row = QueryDefinition {
+        id: identity.definition_id(&source).unwrap(),
+        identity,
+        origin: StatementOrigin::Application,
+        monitoring_template_id: None,
+        variant_family: None,
+        context: Default::default(),
+        context_available: false,
+        source_text_bytes: Some(query.text.len().to_string()),
+        sql: DefinitionPayload::from_redacted_text(query.text.clone()),
+    };
+    (source, row)
+}
+
+#[tokio::test]
+async fn every_engine_rechecks_marked_definitions_before_sealing_the_outbox_payload() {
+    let roster = culprit_portable_roster::builtin_roster();
+    for engine in disclosure_snapshot::engines() {
+        let temp = tempfile::tempdir().unwrap();
+        let (root, mut outbox) = box_at(&temp);
+        let mut lease = outbox.reserve("fixture", &request()).await.unwrap();
+        let (description, row) = marked_query_history(&engine);
+        assert_eq!(description.target.engine(), engine);
+        let id = row.id.clone();
+        let manifest = seal_source_records(&mut lease, description, |stream| {
+            if stream == TelemetryStream::QueryDefinitions {
+                vec![TelemetryRecord::QueryDefinition(row.clone())]
+            } else {
+                vec![]
+            }
+        })
+        .await;
+        lease.finish().await.unwrap();
+
+        let grammar = roster.require(&engine).unwrap().grammar();
+        let expected = culprit_model::sql::redact_sql_with_grammar(&disclosure_probe::planted_sql(), grammar);
+        let path = root.join("captures").join(&manifest.capture.observation_id);
+        let mut seen = 0;
+        for file in &manifest.files {
+            let payload = fs::read_to_string(path.join(&file.file)).unwrap();
+            assert_eq!(disclosure_probe::violation(&payload), None, "{} {}", engine.as_str(), file.file);
+            for line in payload.lines() {
+                let exported = ExportedRecord::decode_current(line.as_bytes()).unwrap();
+                let TelemetryRecord::QueryDefinition(definition) = exported.record else { panic!("unexpected row") };
+                assert_eq!(definition.id, id);
+                assert_eq!(definition.sql, DefinitionPayload::from_redacted_text(expected.clone()));
+                assert_eq!(definition.sql.clone_redacted_for_grammar(grammar), definition.sql);
+                seen += 1;
+            }
+        }
+        assert_eq!(seen, 1, "{}", engine.as_str());
+    }
 }
 
 #[tokio::test]
