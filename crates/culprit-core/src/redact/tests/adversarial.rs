@@ -1556,6 +1556,7 @@ fn round40_criticals_explain_operators_multiline_comments_and_user_functions_nev
             view: None,
         };
         let redacted = culprit_plans::redact::redact_portable_plan(&portable, policy, None);
+        assert_plan_fact_qualifier_limits(portable.clone(), policy);
         let funcs = &redacted.root.facts.user_functions;
         let wire = serde_json::to_string(funcs).unwrap();
         assert!(!wire.contains("prod_srv"), "{id:?} user_functions leaked server: {wire}");
@@ -1578,6 +1579,41 @@ fn round40_criticals_explain_operators_multiline_comments_and_user_functions_nev
             assert!(full.portable().root.facts.user_functions.iter().any(|f| f == "[dbo].[fn_y]"), "{full_wire}");
         }
     }
+}
+
+fn assert_plan_fact_qualifier_limits(mut plan: culprit_model::plan::PortablePlan, policy: culprit_model::PlanPolicy) {
+    use culprit_model::plan::{PlanIndexColumns, TriggerTiming};
+    use culprit_plans::redact::redact_portable_plan;
+
+    let qualified = "shop.ix_orders";
+    let index = PlanIndexColumns { name: qualified.into(), columns: vec!["order_id".into()], hash_columns: None };
+    plan.facts.virtual_indexes = vec![qualified.into()];
+    plan.facts.trigger_timings = vec![TriggerTiming {
+        name: "shop.audit_orders".into(),
+        relation: Some("shop.orders".into()),
+        time_ms: 1.0,
+        calls: Some(1.0),
+    }];
+    plan.root.facts.possible_index_names = vec![qualified.into()];
+    plan.root.facts.possible_index_columns = Some(vec![index.clone()]);
+    plan.root.facts.table_indexes = Some(vec![index]);
+
+    let once = redact_portable_plan(&plan, policy, None);
+    let prefix = if policy.plan_ident_keep_parts() == 1 { "" } else { "shop." };
+    let expected = format!("{prefix}ix_orders");
+    assert_eq!(once.facts.virtual_indexes, [expected.as_str()]);
+    assert_eq!(once.root.facts.possible_index_names, [expected.as_str()]);
+    for indexes in [&once.root.facts.table_indexes, &once.root.facts.possible_index_columns] {
+        let index = &indexes.as_ref().unwrap()[0];
+        assert_eq!(index.name, expected);
+        assert_eq!(index.columns, ["order_id"]);
+    }
+    let trigger = &once.facts.trigger_timings[0];
+    assert_eq!(trigger.name, format!("{prefix}audit_orders"));
+    assert_eq!(trigger.relation.as_ref().unwrap(), &format!("{prefix}orders"));
+    let twice = redact_portable_plan(&once, policy, None);
+    assert_eq!(once.facts, twice.facts);
+    assert_eq!(once.root.facts, twice.root.facts);
 }
 
 #[test]
