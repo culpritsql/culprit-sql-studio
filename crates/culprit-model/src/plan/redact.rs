@@ -33,17 +33,25 @@ pub mod plan_redaction_codes {
     pub const MEASURE_STORAGE_TIME: u8 = 15;
     pub const MEASURE_EMPTY: u8 = 16;
 
+    // JSON and display properties use the same value grammars. Codes are distinct from
+    // both tables' structural roles so a key cannot change type by changing its carrier.
+    pub const METRIC_UINT: u8 = 17;
+    pub const METRIC_DECIMAL: u8 = 18;
+    pub const METRIC_SIZE: u8 = 19;
+    pub const METRIC_PERCENT: u8 = 20;
+    pub const METRIC_DURATION: u8 = 21;
+
     // EXPLAIN JSON key roles.
     pub const JSON_CONTAINER: u8 = 1;
-    pub const JSON_METRIC: u8 = 2;
     pub const JSON_IDENT: u8 = 3;
     pub const JSON_PRODUCT_ID: u8 = 4;
     pub const JSON_EXPR: u8 = 5;
     pub const JSON_ENUM_OP: u8 = 6;
     pub const JSON_BOOL: u8 = 7;
+    pub const JSON_DESCRIPTION: u8 = 8;
+    pub const JSON_PRODUCT_IDS: u8 = 9;
 
     // Plan / PlanNode display property key roles.
-    pub const PROP_METRIC: u8 = 1;
     pub const PROP_IDENT: u8 = 2;
     pub const PROP_TIMESTAMP: u8 = 3;
     pub const PROP_EXPR: u8 = 4;
@@ -69,12 +77,6 @@ const MAX_JSON_PLAN_DEPTH: usize = 256;
 
 /// Maximum byte length of a full dotted identifier accepted by [`sanitize_scanner_identifier`].
 const MAX_IDENTIFIER_BYTES: usize = 1024;
-
-/// Units a plan writes after a measured number: sizes ("106M", "1G", "8kB", "4MB"),
-/// times ("0.5ms") and shares ("10%").
-const MEASUREMENT_UNITS: &[&str] = &[
-    "K", "M", "G", "T", "P", "E", "B", "KB", "kB", "MB", "GB", "TB", "KiB", "MiB", "GiB", "TiB", "ms", "us", "s", "%",
-];
 
 const SIZE_UNITS: &[&str] = &["B", "kB", "KB", "MB", "GB", "TB", "K", "M", "G", "T", "KiB", "MiB", "GiB", "TiB"];
 
@@ -203,7 +205,7 @@ const DEFAULT_TEXT_MEASURES: &[(&str, u8)] = &[
 ];
 
 const DEFAULT_JSON_KEYS: &[(&str, u8)] = &[
-    ("Cost", codes::JSON_METRIC),
+    ("Cost", codes::METRIC_DECIMAL),
     ("Filter", codes::JSON_EXPR),
     ("Hash Cond", codes::JSON_EXPR),
     ("Index Cond", codes::JSON_EXPR),
@@ -212,28 +214,41 @@ const DEFAULT_JSON_KEYS: &[(&str, u8)] = &[
     ("Node Type", codes::JSON_ENUM_OP),
     ("Output", codes::JSON_EXPR),
     ("Plan", codes::JSON_CONTAINER),
-    ("Plan Rows", codes::JSON_METRIC),
+    ("Plan Rows", codes::METRIC_UINT),
     ("Plans", codes::JSON_CONTAINER),
-    ("Rows", codes::JSON_METRIC),
-    ("Time", codes::JSON_METRIC),
+    ("Rows", codes::METRIC_UINT),
+    ("Time", codes::METRIC_DURATION),
 ];
 
-/// A value whose syntax is a measurement (finite number, number with a measurement unit, or boolean).
-/// Callers must check the field's declared role before calling this; an arbitrary field holding a
-/// number is not automatically a measurement.
+/// Recognition for existing consumers. An individual plan field must also match its role.
 pub fn is_measurement(value: &str) -> bool {
-    let v = value.trim();
-    if v.is_empty() {
-        return false;
+    [codes::METRIC_SIZE, codes::METRIC_PERCENT, codes::METRIC_DURATION]
+        .into_iter()
+        .any(|role| matches_plan_metric(role, value))
+}
+
+/// Apply the grammar declared by the producing engine to a plan display value.
+pub fn matches_plan_metric(role: u8, value: &str) -> bool {
+    match role {
+        codes::METRIC_UINT => is_unsigned_int(value) && value.parse::<u64>().is_ok(),
+        codes::METRIC_DECIMAL => is_plain_decimal(value),
+        codes::METRIC_SIZE => is_size_value(value),
+        codes::METRIC_PERCENT => {
+            let percent = value.strip_suffix('%').map_or(value, |n| n.strip_suffix(' ').unwrap_or(n));
+            is_plain_decimal(percent) && percent.parse::<f64>().is_ok_and(|n| n <= 100.0)
+        }
+        codes::METRIC_DURATION => is_decimal_with_unit(value, &["ms", "us", "s"]),
+        _ => false,
     }
-    let unit_at = v.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(v.len());
-    let (number, unit) = v.split_at(unit_at);
-    let plain_number = is_plain_decimal(v);
-    let with_unit = is_plain_decimal(number) && {
-        let rest = unit.trim_start_matches(' ');
-        !rest.is_empty() && unit.len() - rest.len() <= 1 && MEASUREMENT_UNITS.contains(&rest)
-    };
-    plain_number || with_unit || matches!(v.to_ascii_lowercase().as_str(), "true" | "false" | "yes" | "no")
+}
+
+fn matches_json_metric(role: u8, value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::Number(n) => matches_plan_metric(role, &n.to_string()),
+        serde_json::Value::String(s) => matches_plan_metric(role, s),
+        serde_json::Value::Null => true,
+        _ => false,
+    }
 }
 
 /// Mask literal text in a valid JSON plan using the engine's declared plan vocabulary.
@@ -1240,17 +1255,15 @@ pub fn is_server_version(s: &str, allowed_suffixes: &[&str]) -> bool {
     }
 }
 
-fn is_product_generated_id(s: &str) -> bool {
-    if is_signed_int(s) || is_hex_hash(s) {
+fn is_product_generated_id(value: &serde_json::Value, operators: &[&str]) -> bool {
+    if value.is_i64() {
         return true;
     }
-    if let Some((prefix, num)) = s.rsplit_once('_') {
-        return !prefix.is_empty()
-            && prefix.len() <= 64
-            && prefix.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-            && is_unsigned_int(num);
-    }
-    false
+    let Some(s) = value.as_str() else { return false };
+    is_signed_int(s)
+        || s.rsplit_once('_').is_some_and(|(op, index)| {
+            operators.contains(&op) && is_unsigned_int(index) && index.parse::<u64>().is_ok()
+        })
 }
 
 fn is_known_operator(op: &str, operators: &[&str]) -> bool {
@@ -1322,14 +1335,19 @@ fn redact_json_object(
     depth: usize,
 ) {
     if depth > MAX_JSON_PLAN_DEPTH {
-        for val in map.values_mut() {
-            *val = serde_json::Value::String("…".into());
-        }
+        map.clear();
         return;
     }
-    for (key, val) in map.iter_mut() {
+    let op = json_operator(map, vocab);
+    // Undeclared key names can carry the same private data as their values.
+    map.retain(|key, val| {
         if let Some((_, role)) = vocab.json_keys.iter().find(|(k, _)| *k == key.as_str()) {
-            redact_json_value_by_role(val, *role, grammar, vocab, depth + 1);
+            if *role == codes::JSON_DESCRIPTION {
+                let public = op.zip(val.as_str()).and_then(|(op, text)| operator_description(op, text, grammar, vocab));
+                *val = serde_json::Value::String(public.unwrap_or_else(|| "…".into()));
+            } else {
+                redact_json_value_by_role(val, *role, grammar, vocab, depth + 1);
+            }
         } else if let Some((_, allowed)) = vocab.json_enums.iter().find(|(k, _)| *k == key.as_str()) {
             match val {
                 serde_json::Value::String(s) if allowed.iter().any(|v| v.eq_ignore_ascii_case(s)) => {}
@@ -1337,9 +1355,21 @@ fn redact_json_object(
                 _ => *val = serde_json::Value::String("…".into()),
             }
         } else {
-            *val = serde_json::Value::String("…".into());
+            return false;
         }
+        true
+    });
+}
+
+// Only one declared, known operator can establish the meaning of its description.
+fn json_operator<'a>(map: &serde_json::Map<String, serde_json::Value>, vocab: &PlanVocab<'a>) -> Option<&'a str> {
+    let mut keys =
+        vocab.json_keys.iter().filter(|(_, role)| *role == codes::JSON_ENUM_OP).filter_map(|(key, _)| map.get(*key));
+    let name = keys.next()?.as_str()?;
+    if keys.next().is_some() {
+        return None;
     }
+    vocab.operators.iter().copied().find(|op| op.eq_ignore_ascii_case(name))
 }
 
 fn redact_json_value_by_role(
@@ -1364,12 +1394,15 @@ fn redact_json_value_by_role(
             serde_json::Value::Null => {}
             _ => *val = serde_json::Value::String("…".into()),
         },
-        codes::JSON_METRIC => match val {
-            serde_json::Value::Number(n) if n.as_f64().is_some_and(f64::is_finite) => {}
-            serde_json::Value::Bool(_) | serde_json::Value::Null => {}
-            serde_json::Value::String(s) if is_measurement(s) => {}
-            _ => *val = serde_json::Value::String("…".into()),
-        },
+        codes::METRIC_UINT
+        | codes::METRIC_DECIMAL
+        | codes::METRIC_SIZE
+        | codes::METRIC_PERCENT
+        | codes::METRIC_DURATION => {
+            if !matches_json_metric(role, val) {
+                *val = serde_json::Value::String("…".into());
+            }
+        }
         codes::JSON_BOOL => match val {
             serde_json::Value::Bool(_) | serde_json::Value::Null => {}
             serde_json::Value::String(s) if matches!(s.to_ascii_lowercase().as_str(), "true" | "false") => {}
@@ -1397,10 +1430,19 @@ fn redact_json_value_by_role(
             serde_json::Value::Null => {}
             _ => *val = serde_json::Value::String("…".into()),
         },
-        codes::JSON_PRODUCT_ID => match val {
-            serde_json::Value::Number(n) if n.is_i64() || n.is_u64() => {}
-            serde_json::Value::String(s) if is_product_generated_id(s) => {}
-            serde_json::Value::Null => {}
+        codes::JSON_PRODUCT_ID => {
+            if !val.is_null() && !is_product_generated_id(val, vocab.operators) {
+                *val = serde_json::Value::String("…".into());
+            }
+        }
+        codes::JSON_PRODUCT_IDS => match val {
+            serde_json::Value::Array(items) => {
+                for item in items {
+                    if !is_product_generated_id(item, vocab.operators) {
+                        *item = serde_json::Value::String("…".into());
+                    }
+                }
+            }
             _ => *val = serde_json::Value::String("…".into()),
         },
         codes::JSON_EXPR => match val {
@@ -2665,21 +2707,34 @@ fn redact_parenthesized_operator_line(line: &str, grammar: &GrammarProfile, voca
         return Some(format!("{indent}{op_text}"));
     }
     let inner = rest.strip_prefix('(')?.strip_suffix(')')?;
-    if vocab.sensitive_operators.iter().any(|op| op.eq_ignore_ascii_case(op_text)) {
-        return Some(format!("{indent}{op_text} (…)"));
+    let public = operator_description(op_text, inner, grammar, vocab).unwrap_or_else(|| "…".into());
+    Some(format!("{indent}{op_text} ({public})"))
+}
+
+/// Return the native operator's description projection when the plan profile declares it.
+/// Other profiles store SQL text in detail slots and use their normal expression rules.
+pub fn redact_operator_description(
+    op: &str,
+    text: &str,
+    grammar: &GrammarProfile,
+    profile: &PlanProfile,
+) -> Option<String> {
+    if !profile.plan_json_keys.iter().any(|(_, role)| *role == codes::JSON_DESCRIPTION) {
+        return None;
     }
-    if vocab.table_operators.iter().any(|op| op.eq_ignore_ascii_case(op_text)) {
-        if let Some(clean_ident) =
-            sanitize_scanner_identifier_keep(inner.trim(), grammar, 3, vocab.ident_keep_parts, false)
-        {
-            return Some(format!("{indent}{op_text} ({clean_ident})"));
-        }
-        return Some(format!("{indent}{op_text} (…)"));
+    Some(operator_description(op, text, grammar, &PlanVocab::from_profile(profile)).unwrap_or_else(|| "…".into()))
+}
+
+fn operator_description(op: &str, text: &str, grammar: &GrammarProfile, vocab: &PlanVocab<'_>) -> Option<String> {
+    if !vocab.operators.iter().any(|known| known.eq_ignore_ascii_case(op))
+        || vocab.sensitive_operators.iter().any(|sensitive| sensitive.eq_ignore_ascii_case(op))
+    {
+        return None;
     }
-    if vocab.safe_descriptions.iter().any(|desc| desc.eq_ignore_ascii_case(inner.trim())) {
-        return Some(format!("{indent}{op_text} ({})", inner.trim()));
+    if vocab.table_operators.iter().any(|table| table.eq_ignore_ascii_case(op)) {
+        return sanitize_scanner_identifier_keep(text.trim(), grammar, 3, vocab.ident_keep_parts, false);
     }
-    Some(format!("{indent}{op_text} (…)"))
+    vocab.safe_descriptions.iter().any(|desc| desc.eq_ignore_ascii_case(text.trim())).then(|| text.trim().to_owned())
 }
 
 fn strip_ascii_prefix<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
@@ -2956,13 +3011,17 @@ fn matches_measure_grammar(value: &str, code: u8) -> bool {
 }
 
 fn is_size_value(v: &str) -> bool {
+    is_decimal_with_unit(v, SIZE_UNITS)
+}
+
+fn is_decimal_with_unit(v: &str, units: &[&str]) -> bool {
     if is_plain_decimal(v) {
         return true;
     }
     let unit_at = v.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(v.len());
     let (number, unit) = v.split_at(unit_at);
     let rest = unit.trim_start_matches(' ');
-    is_plain_decimal(number) && unit.len() - rest.len() <= 1 && SIZE_UNITS.contains(&rest)
+    is_plain_decimal(number) && unit.len() - rest.len() <= 1 && units.contains(&rest)
 }
 
 fn is_key_uint_pairs(v: &str, allowed_keys: &[&str]) -> bool {

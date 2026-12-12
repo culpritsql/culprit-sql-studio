@@ -93,16 +93,10 @@ fn is_sample_sentence(value: &str) -> bool {
     .any(|key| matches_catalog_phrase(key, value))
 }
 
-fn redact_prop_value(key: &str, value: &str, policy: PlanRedaction) -> String {
+fn redact_prop_value(key: &str, value: &str, policy: PlanRedaction) -> Option<String> {
     if let Some((_, role)) = policy.plan.plan_prop_keys.iter().find(|(k, _)| *k == key) {
-        return match *role {
-            codes::PROP_METRIC => {
-                if is_measurement(value) {
-                    value.to_owned()
-                } else {
-                    "…".into()
-                }
-            }
+        return Some(match *role {
+            role if culprit_model::plan::matches_plan_metric(role, value) => value.to_owned(),
             codes::PROP_IDENT => {
                 sanitize_scanner_identifier_keep(value, policy.grammar, 4, policy.ident_keep_parts, true)
                     .unwrap_or_else(|| "…".into())
@@ -158,29 +152,26 @@ fn redact_prop_value(key: &str, value: &str, policy: PlanRedaction) -> String {
                 }
             }
             _ => "…".into(),
-        };
+        });
     }
     if let Some((_, allowed)) = policy.plan.plan_prop_enums.iter().find(|(k, _)| *k == key) {
-        return if allowed.iter().any(|candidate| candidate.eq_ignore_ascii_case(value.trim())) {
+        return Some(if allowed.iter().any(|candidate| candidate.eq_ignore_ascii_case(value.trim())) {
             value.to_owned()
         } else {
             "…".into()
-        };
+        });
     }
-    if let Some(matched) = match_fact_catalog(policy.plan, key, value) {
-        return matched;
+    if key == "Sample" {
+        return Some(if is_sample_sentence(value) { value.to_owned() } else { "…".into() });
     }
-    if key == "Sample" && is_sample_sentence(value) {
-        return value.to_owned();
+    if is_dynamic_pruning_prop_key(key, policy.plan) {
+        return Some(if is_pruning_ratio(value) { value.to_owned() } else { "…".into() });
     }
-    if is_dynamic_pruning_prop_key(key, policy.plan) && is_pruning_ratio(value) {
-        return value.to_owned();
-    }
-    "…".into()
+    match_fact_catalog(policy.plan, key, value)
 }
 
 fn redact_props(props: &Properties, policy: PlanRedaction) -> Properties {
-    props.iter().map(|(k, v)| (k.clone(), redact_prop_value(k, v, policy))).collect()
+    props.iter().filter_map(|(k, v)| redact_prop_value(k, v, policy).map(|value| (k.clone(), value))).collect()
 }
 
 fn redact_plan_expression(text: &str, policy: PlanRedaction) -> String {
@@ -308,7 +299,10 @@ fn redact_plan_for(plan: &Plan, policy: PlanRedaction) -> Plan {
         let mut projected = PlanNode {
             op,
             facts,
-            detail: n.detail.as_deref().map(|d| redact_plan_text(d, policy)),
+            detail: n.detail.as_deref().map(|text| {
+                culprit_model::plan::redact_operator_description(&n.op, text, policy.grammar, policy.plan)
+                    .unwrap_or_else(|| redact_plan_text(text, policy))
+            }),
             seek_predicate: n.seek_predicate.as_deref().map(|p| redact_plan_text(p, policy)),
             predicate: n.predicate.as_deref().map(|p| redact_plan_text(p, policy)),
             props: redact_props(&n.props, policy),
@@ -625,7 +619,7 @@ mod tests {
         plan_json_keys: &[],
         plan_json_enums: &[],
         plan_prop_keys: &[
-            ("Rows", culprit_model::plan::plan_redaction_codes::PROP_METRIC),
+            ("Rows", culprit_model::plan::plan_redaction_codes::METRIC_UINT),
             ("Filter", culprit_model::plan::plan_redaction_codes::PROP_EXPR),
         ],
         plan_prop_enums: &[],
@@ -815,11 +809,11 @@ mod tests {
         let redacted = redact_portable_plan(&plan, test_policy(), None);
         assert_eq!(redacted.root.props.get("Filter").map(String::as_str), Some("?"));
         assert_eq!(redacted.root.props.get("Rows").map(String::as_str), Some("1200"));
-        assert_eq!(redacted.root.props.get("UnknownMetric").map(String::as_str), Some("…"));
-        assert_eq!(redacted.root.props.get("SecretNumber").map(String::as_str), Some("…"));
+        assert_eq!(redacted.root.props.get("UnknownMetric"), None);
+        assert_eq!(redacted.root.props.get("SecretNumber"), None);
         assert_eq!(redacted.props.get("Filter").map(String::as_str), Some("?"));
         assert_eq!(redacted.props.get("Rows").map(String::as_str), Some("…"));
-        assert_eq!(redacted.props.get("UnknownPlanMetric").map(String::as_str), Some("…"));
+        assert_eq!(redacted.props.get("UnknownPlanMetric"), None);
     }
 
     #[test]

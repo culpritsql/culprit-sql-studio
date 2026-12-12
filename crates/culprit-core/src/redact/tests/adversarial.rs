@@ -1015,10 +1015,10 @@ fn plan_tree_props_and_facts_redact_by_owner_vocabulary_across_all_six_engines()
         assert!(!wire.contains("SubPlan 2"), "{id:?} leaked commented SubPlan 2: {wire}");
         assert_eq!(redacted.portable().root.props.get("Rows").map(String::as_str), Some("1200"), "{id:?}");
         assert_eq!(redacted.portable().root.props.get("Filter").map(String::as_str), Some("?"), "{id:?}");
-        assert_eq!(redacted.portable().root.props.get("SecretMetric").map(String::as_str), Some("…"), "{id:?}");
+        assert_eq!(redacted.portable().root.props.get("SecretMetric"), None, "{id:?}");
         assert_eq!(redacted.portable().props.get("ElapsedMs").map(String::as_str), Some("12.5"), "{id:?}");
         assert_eq!(redacted.portable().props.get("Rows").map(String::as_str), Some("…"), "{id:?}");
-        assert_eq!(redacted.portable().props.get("UnlistedProp").map(String::as_str), Some("…"), "{id:?}");
+        assert_eq!(redacted.portable().props.get("UnlistedProp"), None, "{id:?}");
         let again = crate::redact::redact_plan_in(crate::test_support::plan(&roster, &redacted));
         assert_eq!(serde_json::to_string(&again).unwrap(), wire, "{id:?} not idempotent");
     }
@@ -2640,6 +2640,86 @@ fn round43b_h6_h7_position_decides_digit_leading_plan_names_and_masks_numbers_in
         diff_json.contains("14_sensor_readings_pkey"),
         "TimescaleDB compare diff lost 14_sensor_readings_pkey: {diff_json}"
     );
+}
+
+#[test]
+fn metric_keys_use_only_their_native_value_grammar() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let pg = roster.require(&crate::engine_ids::POSTGRES).unwrap().plan_policy();
+    let original = serde_json::json!({"Plan":{
+        "Plan Rows": -987654321,
+        "Total Cost": "8kB",
+        "Actual Rows": true,
+        "Startup Cost": "yes",
+        "Plan Width": 4.5,
+        "Actual Loops": 9,
+        "Actual Startup Time": "2.5 ms",
+        "Peak Memory Usage": "8kB",
+        "Actual Total Time": "1GB",
+        "Plans": [{"Plan Rows":123,"Total Cost":1.25}]
+    }});
+    let public = crate::redact::redact_native_in(&original.to_string(), pg);
+    let parsed = serde_json::from_str::<serde_json::Value>(&public).unwrap();
+    let plan = &parsed["Plan"];
+    for field in ["Plan Rows", "Total Cost", "Actual Rows", "Startup Cost", "Plan Width", "Actual Total Time"] {
+        assert_eq!(plan[field], "…", "{field}");
+    }
+    assert_eq!(plan["Actual Loops"], 9);
+    assert_eq!(plan["Actual Startup Time"], "2.5 ms");
+    assert_eq!(plan["Peak Memory Usage"], "8kB");
+    assert_eq!(plan["Plans"][0]["Plan Rows"], 123);
+    assert_eq!(plan["Plans"][0]["Total Cost"], 1.25);
+    assert_eq!(crate::redact::redact_native_in(&public, pg), public);
+
+    let mysql = roster.require(&crate::engine_ids::MYSQL).unwrap().plan_policy();
+    let original = r#"{"filtered":"70%","r_filtered":"900%","data_read_per_join":"106M","read_cost":"100%"}"#;
+    let public = crate::redact::redact_native_in(original, mysql);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&public).unwrap(),
+        serde_json::json!({
+            "filtered":"70%","r_filtered":"…","data_read_per_join":"106M","read_cost":"…"
+        })
+    );
+}
+
+#[test]
+fn operator_descriptions_require_known_owners_and_product_ids_require_known_operators() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let policy = roster.require(&crate::engine_ids::CLICKHOUSE).unwrap().plan_policy();
+    let original = serde_json::json!({"Root":"SECRET_TENANT_ACME_1","Nodes":[
+        {"NodeType":"ReadFromRemote", "Description":"prod-shard.internal:9000, secret_db.events","NodeId":"ReadFromRemote_4"},
+        {"Node Type":"ReadFromS3", "Description":"s3://secret_host/path"},
+        {"NodeType":"ReadFromFile", "Description":"secret_file"},
+        {"NodeType":"ReadFromMergeTree", "Description":"secret_db.events"},
+        {"NodeType":"Expression", "Description":"Before ORDER BY"},
+        {"NodeType":"ReadFromRemote", "Node Type":"ReadFromMergeTree", "Description":"unproven_host"},
+        {"NodeType":"Sorting", "NodeId":"-7","Children":["ReadFromRemote_4","1","unknown_42"]}
+    ]});
+    let public = crate::redact::redact_native_in(&original.to_string(), policy);
+    let parsed = serde_json::from_str::<serde_json::Value>(&public).unwrap();
+    assert_eq!(parsed["Root"], "…");
+    for i in [0, 1, 2, 5] {
+        assert_eq!(parsed["Nodes"][i]["Description"], "…");
+    }
+    assert_eq!(parsed["Nodes"][0]["NodeId"], "ReadFromRemote_4");
+    assert_eq!(parsed["Nodes"][3]["Description"], "events");
+    assert_eq!(parsed["Nodes"][4]["Description"], "Before ORDER BY");
+    assert_eq!(parsed["Nodes"][6]["NodeId"], "-7");
+    assert_eq!(parsed["Nodes"][6]["Children"], serde_json::json!(["ReadFromRemote_4", "1", "…"]));
+    assert_eq!(crate::redact::redact_native_in(&public, policy), public);
+}
+
+#[test]
+fn undeclared_native_plan_keys_drop_at_every_depth() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let policy = roster.require(&crate::engine_ids::POSTGRES).unwrap().plan_policy();
+    let original = r#"[{"Plan":{"Node Type":"Seq Scan","app.secret_token":"x","prod-db.internal":1,"Plans":[{"Node Type":"Sort","host=private":false}]},"api-key":"secret"}]"#;
+    let public = crate::redact::redact_native_in(original, policy);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&public).unwrap(),
+        serde_json::json!([{"Plan":{"Node Type":"Seq Scan","Plans":[{"Node Type":"Sort"}]}}])
+    );
+    assert_eq!(crate::redact::redact_native_in(&public, policy), public);
 }
 
 #[test]
