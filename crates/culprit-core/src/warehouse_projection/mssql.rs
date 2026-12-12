@@ -1,11 +1,29 @@
 use crate::{
     WindowSchemaCatalog,
     facts::{EngineFact, MssqlFact},
-    telemetry::{
-        CatalogExpression, DefinitionPayload, MssqlIndexParentKind, MssqlIndexPresentation, ObjectDefinitionFact,
-        SnapshotDataset, TelemetryRecord,
-    },
+    telemetry::{CollectionDescription, ObjectDefinitionFact, SnapshotDataset, SourceObservation, TelemetryRecord},
 };
+use culprit_mssql::warehouse_replay::PrimaryObservation;
+
+impl CollectionDescription {
+    pub(super) fn mssql_companion_primary(&self) -> Option<culprit_protocol::WarehousePrimary> {
+        let activity = crate::PageWaitActivityEvidence::declared_parent(self);
+        let observation = match &self.observation {
+            SourceObservation::QueryHistory(history) => PrimaryObservation::History(history),
+            SourceObservation::Snapshot { snapshot, header, scope } => {
+                let SnapshotDataset::Mssql(dataset) = snapshot.dataset else { return None };
+                let cache_focus = match (header, scope) {
+                    (None, Some(EngineFact::Mssql(MssqlFact::CacheEntryMemoryScope { focus }))) => Some(focus.as_ref()),
+                    _ => None,
+                };
+                PrimaryObservation::Snapshot { dataset, cache_focus, activity: activity.as_ref() }
+            }
+            _ => return None,
+        };
+        observation.companion_primary(&self.target, &self.partition)
+    }
+}
+
 impl TelemetryRecord {
     pub(in crate::warehouse_projection) fn append_warehouse_schema(
         &self,
@@ -33,56 +51,20 @@ fn project_schema(catalog: &mut WindowSchemaCatalog, dataset: SnapshotDataset, f
                 catalog.tables.push(stat);
             }
         }
-        (SnapshotDataset::Indexes, MssqlFact::MssqlIndex(index))
-            if culprit_mssql::warehouse_replay::table_catalog_includes_index(
-                index.parent_kind == MssqlIndexParentKind::IndexedView,
-            ) =>
-        {
-            let presentation = MssqlIndexPresentation {
-                filter: expression_text(index.filter.as_ref()),
-                filter_facts: None,
-                last_read: None,
-            };
-            if let Some(stat) = crate::IndexStat::from_mssql_catalog(index.as_ref().clone(), presentation) {
-                catalog.indexes.push(stat);
+        (SnapshotDataset::Indexes, MssqlFact::MssqlIndex(index)) => {
+            if let Some(stat) = index.warehouse_index() {
+                catalog.indexes.push(stat.into());
             }
         }
-        (SnapshotDataset::Columns, MssqlFact::MssqlColumn(column)) => {
-            catalog.columns.push(column.as_ref().clone().into_column_info(expression_text(column.default.as_ref())))
-        }
+        (SnapshotDataset::Columns, MssqlFact::MssqlColumn(column)) => catalog.columns.push(column.warehouse_column()),
         (SnapshotDataset::ForeignKeys, MssqlFact::MssqlForeignKey(foreign_key)) => {
             catalog.foreign_keys.push(foreign_key.as_ref().clone().into_foreign_key())
         }
         _ => {}
     }
 }
-fn expression_text(expression: Option<&CatalogExpression>) -> Option<String> {
-    match &expression?.payload {
-        DefinitionPayload::Available { text, .. } => Some(text.clone()),
-        _ => None,
-    }
-}
 
 impl super::operational::WindowCapture<'_> {
-    pub(in crate::warehouse_projection) fn append_request_grants(
-        &self,
-        roster: &culprit_model::Roster,
-        telemetry: &mut crate::WindowTelemetry,
-    ) -> culprit_model::Result<()> {
-        use crate::retained_synthesis::collected_resources::request_memory_in;
-        let capture = self.capture;
-        if let Ok(analysis) = request_memory_in(capture, roster) {
-            telemetry.memory_grants.push(crate::WindowMemoryGrantPoint {
-                original: self.reference()?,
-                native_clock: self.native_clock.clone(),
-                read_complete: capture.is_read_complete(),
-                kind: crate::WindowMemoryGrantKind::RequestGrants,
-                report: analysis.report,
-            });
-        }
-        Ok(())
-    }
-
     pub(in crate::warehouse_projection) fn append_completed_spills(
         &self,
         captures: &[&crate::evidence::EvidenceCapture],

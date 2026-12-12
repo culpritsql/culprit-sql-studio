@@ -24,10 +24,27 @@ pub(super) fn append(
     projection: &BuiltinWarehouseProjection,
     telemetry: &mut WindowTelemetry,
 ) -> Result<()> {
-    let capture = WindowCapture { capture, native_clock };
-    match read {
-        OperationalWindowRead::RequestGrants => capture.append_request_grants(roster, telemetry),
-        OperationalWindowRead::CompletedSpills => capture.append_completed_spills(captures, projection, telemetry),
-        OperationalWindowRead::SessionMemory => capture.append_session_memory(telemetry),
+    use crate::{WindowMemoryGrantKind, WindowMemoryGrantPoint, retained_synthesis::collected_resources};
+    let original = WindowCapture { capture, native_clock };
+    let (kind, analysis) = match read {
+        OperationalWindowRead::RequestGrants => {
+            (WindowMemoryGrantKind::RequestGrants, collected_resources::request_memory_in(capture, roster))
+        }
+        OperationalWindowRead::SessionMemory => {
+            (WindowMemoryGrantKind::SessionMemory, collected_resources::session_memory_in(capture, roster))
+        }
+        OperationalWindowRead::CompletedSpills => {
+            return original.append_completed_spills(captures, projection, telemetry);
+        }
+    };
+    if let Ok(analysis) = analysis {
+        telemetry.memory_grants.push(WindowMemoryGrantPoint {
+            original: original.reference()?,
+            native_clock: native_clock.clone(),
+            read_complete: capture.is_read_complete(),
+            kind,
+            report: analysis.report,
+        });
     }
+    Ok(())
 }

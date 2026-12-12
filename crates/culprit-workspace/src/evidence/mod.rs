@@ -20,8 +20,7 @@ pub use culprit_warehouse::evidence::{
     Analysis, EvidenceConfig, EvidenceRecoveryProvider, EvidenceStoreConfig, EvidenceStoreProvider, recovery, stores,
 };
 
-mod mssql;
-pub use mssql::{RetainedBaseline, RetainedDefinition};
+pub use culprit_warehouse::evidence::{RetainedBaseline, RetainedDefinition};
 
 pub type EvidenceRuntime = culprit_warehouse::evidence::EvidenceRuntime<BuiltinWarehouseReplay>;
 

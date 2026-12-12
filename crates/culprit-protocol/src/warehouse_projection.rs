@@ -22,6 +22,17 @@ pub trait WarehouseIncidentReplies {
     type Collection;
 }
 
+/// The original observation that can qualify a companion read. Selection never authenticates the companion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WarehousePrimary {
+    PageWaits,
+    MaintenanceProgress,
+    QueryCompilation,
+    CacheEntryMemory,
+    QueryRuntime,
+    CachedStatements,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum OperationalWindowRead {
     RequestGrants,

@@ -53,6 +53,16 @@ impl ArchiveSource for CollectionDescription {
     fn native_clock(&self) -> WindowNativeClock {
         crate::window_native_clock(self)
     }
+    fn companion_primary(&self) -> Option<culprit_protocol::WarehousePrimary> {
+        if self
+            .observation
+            .maintenance_progress_result()
+            .is_some_and(|(header, _)| header.dataset == crate::telemetry::SnapshotDataset::MaintenanceProgress)
+        {
+            return Some(culprit_protocol::WarehousePrimary::MaintenanceProgress);
+        }
+        self.mssql_companion_primary()
+    }
     fn is_query_history(&self) -> bool {
         self.query_history().is_some()
     }

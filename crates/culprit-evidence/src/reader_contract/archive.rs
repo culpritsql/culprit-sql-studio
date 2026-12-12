@@ -24,6 +24,7 @@ pub trait ArchiveSource: PublishedSource {
     fn snapshot_or_activity_bounds(&self) -> Option<(&str, &str)>;
     fn coverage(&self) -> PublishedResourceCoverage;
     fn native_clock(&self) -> WindowNativeClock;
+    fn companion_primary(&self) -> Option<culprit_protocol::WarehousePrimary>;
     fn is_query_history(&self) -> bool;
     fn diagnosis(&self) -> Option<&DerivedDiagnosisDescription>;
 }

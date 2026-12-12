@@ -1,5 +1,6 @@
 //! Read existing committed captures without creating history, acquiring write ownership or opening a source database.
 mod artifacts;
+pub mod capture;
 pub use culprit_evidence::reader_contract::archive::WindowArtifactChoice;
 mod fleet;
 mod incidents;

@@ -1,8 +1,6 @@
 //! Native capture populations carried by the host's snapshot dataset tag.
 use culprit_model::{Result, SharedResourceKind};
-use culprit_protocol::{
-    CollectionStop, CollectionSubject, OperationalWindowRead, RetainedPointFamily, TelemetryStream,
-};
+use culprit_protocol::{CollectionStop, CollectionSubject, RetainedPointFamily, TelemetryStream};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -48,9 +46,5 @@ impl MysqlCaptureDataset {
 
     pub fn admits_incident_original(self) -> bool {
         matches!(self, Self::Galera | Self::GroupReplication)
-    }
-
-    pub fn warehouse_operational_read(self) -> Option<OperationalWindowRead> {
-        (self == Self::SessionMemory).then_some(crate::warehouse_replay::SESSION_MEMORY_READ)
     }
 }

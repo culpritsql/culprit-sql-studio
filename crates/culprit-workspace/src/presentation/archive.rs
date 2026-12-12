@@ -64,7 +64,7 @@ pub fn present_captures(
             | Analysis::DatabaseProperties
             | Analysis::PerformanceCounters,
         ) => {}
-        _ => resources::admit_captures_in(captures.iter(), service.roster())?,
+        _ => resources::admit_captures_in(captures.originals(), service.roster())?,
     }
     let ReadCaptures { capture, activity, baseline, blocking, definitions } = captures;
     match analysis {
