@@ -1,7 +1,7 @@
 //! A portable pressure reading may mix measurements, native status words and arbitrary
 //! labels. Only the admitted source's vocabulary can make a status word public.
-use culprit_model::resources::{CleanupHolder, FileIo, Pressure, Replica, ReplicaRole, Signal, signal_id};
-use culprit_model::{CleanupEvidence, Profile, REDACTED_PLACEHOLDER, ReplicaLagKind, SensitiveKind, StampLookup};
+use culprit_model::resources::{CleanupHolder, FileIo, Pressure, Replica, Signal, signal_id};
+use culprit_model::{Profile, REDACTED_PLACEHOLDER, SensitiveKind, StampLookup};
 use std::collections::BTreeMap;
 
 pub(super) fn holder_kind(holder: CleanupHolder) -> SensitiveKind {
@@ -69,54 +69,21 @@ pub fn redact_pressure_signal(signal: &mut Signal, lookup: &StampLookup<'_>) {
 }
 
 pub(super) fn transaction_state(state: &mut Option<String>, profile: &Profile) {
-    let keep = profile.cleanup_evidence() == CleanupEvidence::TransactionHorizons
-        && matches!(
-            state.as_deref(),
-            Some(
-                "active"
-                    | "idle"
-                    | "idle in transaction"
-                    | "idle in transaction (aborted)"
-                    | "fastpath function call"
-                    | "disabled"
-            )
-        );
-    if !keep {
-        *state = None;
+    let states = crate::engines::native_spec_for_id(profile.id).transaction_states();
+    keep_declared(state, states);
+}
+
+fn keep_declared(value: &mut Option<String>, names: &[&str]) {
+    if value.as_deref().is_some_and(|text| !names.contains(&text)) {
+        *value = None;
     }
 }
 
-fn replica_status(replica: &mut Replica, kind: ReplicaLagKind) {
-    let (states, modes): (&[&str], &[&str]) = match kind {
-        ReplicaLagKind::WalSlots if replica.role == ReplicaRole::Slot => (&[], &["logical", "physical"]),
-        ReplicaLagKind::WalSlots => (
-            &["startup", "catchup", "streaming", "backup", "stopping", "starting", "waiting", "restarting", "stopped"],
-            &["async", "potential", "sync", "quorum"],
-        ),
-        ReplicaLagKind::BinlogRelay => (&["No", "Connecting"], &[]),
-        ReplicaLagKind::TransactionLogRedo => (
-            &[
-                "NOT SYNCHRONIZING",
-                "SYNCHRONIZING",
-                "SYNCHRONIZED",
-                "REVERTING",
-                "INITIALIZING",
-                "PENDING",
-                "SEEDING",
-                "CATCH_UP",
-                "SUSPENDED",
-            ],
-            &["SYNCHRONOUS_COMMIT", "ASYNCHRONOUS_COMMIT", "CONFIGURATION_ONLY"],
-        ),
-        ReplicaLagKind::None => (&[], &[]),
-    };
-    replica.state = replica.state.take().filter(|s| states.contains(&s.as_str()));
-    replica.sync = replica.sync.take().filter(|s| modes.contains(&s.as_str()));
-    replica.wal_status = replica.wal_status.take().filter(|s| {
-        kind == ReplicaLagKind::WalSlots
-            && replica.role == ReplicaRole::Slot
-            && matches!(s.as_str(), "reserved" | "extended" | "unreserved" | "lost")
-    });
+fn replica_status(replica: &mut Replica, profile: &Profile) {
+    let names = crate::engines::native_spec_for_id(profile.id).replica_statuses(replica.role);
+    keep_declared(&mut replica.state, names.states);
+    keep_declared(&mut replica.sync, names.sync_modes);
+    keep_declared(&mut replica.wal_status, names.wal_states);
     if let Some(error) = &mut replica.error
         && !error.is_empty()
     {
@@ -127,14 +94,14 @@ fn replica_status(replica: &mut Replica, kind: ReplicaLagKind) {
 /// Keep foreign databases apart from the selected database and from one another.
 /// With no workspace key, report-local row numbers keep distinct log files from
 /// being combined. They are never custody keys or evidence of cross-scan equality.
-struct PressureLabels<'a, 's> {
+pub(super) struct PressureLabels<'a, 's> {
     selected: &'a str,
     lookup: &'a StampLookup<'s>,
     detached: BTreeMap<(SensitiveKind, String), usize>,
 }
 
 impl PressureLabels<'_, '_> {
-    fn distinct(&mut self, kind: SensitiveKind, label: &str) -> String {
+    pub(super) fn distinct(&mut self, kind: SensitiveKind, label: &str) -> String {
         let masked = self.lookup.mask(kind, label);
         if masked != REDACTED_PLACEHOLDER {
             return masked;
@@ -144,7 +111,7 @@ impl PressureLabels<'_, '_> {
         format!("{}#{ordinal}", kind.sql_placeholder())
     }
 
-    fn database(&mut self, label: &mut Option<String>) {
+    pub(super) fn database(&mut self, label: &mut Option<String>) {
         if let Some(name) = label {
             *name = if name.eq_ignore_ascii_case(self.selected) {
                 self.lookup.mask(SensitiveKind::DatabaseName, self.selected)
@@ -173,11 +140,16 @@ impl PressureLabels<'_, '_> {
     }
 }
 
-pub(super) fn redact(p: &mut Pressure, selected: &str, profile: &Profile, lookup: &StampLookup<'_>) {
+pub(super) fn redact<'a, 's>(
+    p: &mut Pressure,
+    selected: &'a str,
+    profile: &Profile,
+    lookup: &'a StampLookup<'s>,
+) -> PressureLabels<'a, 's> {
     let mut labels = PressureLabels { selected, lookup, detached: BTreeMap::new() };
     if let Some(transaction) = &mut p.oldest_transaction {
         transaction.program = None;
-        transaction.session = lookup.mask(holder_kind(transaction.holder), &transaction.session);
+        transaction.session = labels.distinct(holder_kind(transaction.holder), &transaction.session);
         labels.database(&mut transaction.database);
         transaction_state(&mut transaction.state, profile);
     }
@@ -188,10 +160,11 @@ pub(super) fn redact(p: &mut Pressure, selected: &str, profile: &Profile, lookup
         labels.file(file);
     }
     for replica in &mut p.replicas {
-        replica.name = lookup.mask(SensitiveKind::Replica, &replica.name);
+        replica.name = labels.distinct(SensitiveKind::Replica, &replica.name);
         labels.database(&mut replica.database);
-        replica_status(replica, profile.replica_lag_kind());
+        replica_status(replica, profile);
     }
+    labels
 }
 
 #[cfg(test)]
@@ -200,6 +173,27 @@ mod tests {
     use crate::{OpenTransaction, SignalScope, SignalUnit, SnapshotDraft};
     use culprit_model::resources::{Pressure, Replica, ReplicaRole, Signal, signal_id};
     use culprit_model::{REDACTED_PLACEHOLDER, SensitiveKind, StampLookup};
+
+    #[test]
+    fn published_replica_states_require_the_native_owner_and_role() {
+        let roster = culprit_portable_roster::builtin_roster();
+        for owner in roster.engines() {
+            for role in [ReplicaRole::Replica, ReplicaRole::ThisServer, ReplicaRole::Slot] {
+                let mut replica = Replica::new("secondary", role);
+                replica.state = Some("SYNCHRONIZED".into());
+                replica.sync = Some("SYNCHRONOUS_COMMIT".into());
+                replica.wal_status = Some("reserved".into());
+                super::replica_status(&mut replica, owner.spec());
+                let expected = owner.id() == crate::engine_ids::MSSQL && role == ReplicaRole::Replica;
+                assert_eq!(replica.state.is_some(), expected);
+                assert_eq!(replica.sync.is_some(), expected);
+                assert_eq!(
+                    replica.wal_status.is_some(),
+                    owner.id() == crate::engine_ids::POSTGRES && role == ReplicaRole::Slot
+                );
+            }
+        }
+    }
 
     #[test]
     fn pressure_masks_context_without_merging_log_sources_or_changing_known_categories() {

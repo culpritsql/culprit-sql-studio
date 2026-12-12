@@ -94,6 +94,42 @@ impl NativeEngineSpec for Postgres {
         Some(sql_lint::vacuum_refreshes_statistics)
     }
 
+    fn transaction_states(&self) -> &'static [&'static str] {
+        &[
+            "active",
+            "idle",
+            "idle in transaction",
+            "idle in transaction (aborted)",
+            "fastpath function call",
+            "disabled",
+        ]
+    }
+
+    fn replica_statuses(&self, role: crate::ReplicaRole) -> super::ReplicaStatuses {
+        match role {
+            crate::ReplicaRole::Slot => super::ReplicaStatuses {
+                states: &[],
+                sync_modes: &["logical", "physical"],
+                wal_states: &["reserved", "extended", "unreserved", "lost"],
+            },
+            crate::ReplicaRole::Replica | crate::ReplicaRole::ThisServer => super::ReplicaStatuses {
+                states: &[
+                    "startup",
+                    "catchup",
+                    "streaming",
+                    "backup",
+                    "stopping",
+                    "starting",
+                    "waiting",
+                    "restarting",
+                    "stopped",
+                ],
+                sync_modes: &["async", "potential", "sync", "quorum"],
+                wal_states: &[],
+            },
+        }
+    }
+
     fn signal_rules(&self) -> &'static [culprit_model::resources::SignalRule] {
         portable::SIGNAL_RULES
     }

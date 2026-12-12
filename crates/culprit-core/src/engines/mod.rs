@@ -51,7 +51,7 @@ pub use culprit_mysql_knowledge::activity::activity_statement_identity as mysql_
 pub(crate) use native::native_spec_for_id;
 pub use native::recorded_capability_label;
 pub(crate) use native::retained_settings_product_id;
-pub use native::{NativeEngineSpec, native_spec};
+pub use native::{NativeEngineSpec, ReplicaStatuses, native_spec};
 
 /// Resolve the closed static [`culprit_model::AdviceFragmentSet`] for `engine_tag` during deserialization.
 ///

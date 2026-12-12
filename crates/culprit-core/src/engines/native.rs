@@ -2,6 +2,14 @@ use super::EditorCatalogQueries;
 use super::{ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence, OperationalDashboard, SettingChange};
 use crate::Engine;
 
+/// Only native statuses explicitly declared for a replica role can be shared.
+#[derive(Clone, Copy, Default)]
+pub struct ReplicaStatuses {
+    pub states: &'static [&'static str],
+    pub sync_modes: &'static [&'static str],
+    pub wal_states: &'static [&'static str],
+}
+
 /// Source-owned evidence, catalogs, and native admission for one engine.
 pub trait NativeEngineSpec: Send + Sync {
     /// Engine-declared DDL lint syntax facts, type aliases, and single-engine rules.
@@ -12,6 +20,14 @@ pub trait NativeEngineSpec: Send + Sync {
     /// Engine-declared predicate recognizing engine-native maintenance fixes that already refresh statistics.
     fn fix_refreshes_statistics(&self) -> Option<fn(&str, &culprit_model::dialect::GrammarProfile) -> bool> {
         None
+    }
+
+    fn replica_statuses(&self, _role: crate::ReplicaRole) -> ReplicaStatuses {
+        ReplicaStatuses::default()
+    }
+
+    fn transaction_states(&self) -> &'static [&'static str] {
+        &[]
     }
 
     /// Engine-declared pressure signal normalization rules.

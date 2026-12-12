@@ -200,6 +200,27 @@ impl NativeEngineSpec for Mssql {
         &sql_lint::CONTRIBUTION
     }
 
+    fn replica_statuses(&self, role: crate::ReplicaRole) -> super::ReplicaStatuses {
+        if role != crate::ReplicaRole::Replica {
+            return super::ReplicaStatuses::default();
+        }
+        super::ReplicaStatuses {
+            states: &[
+                "NOT SYNCHRONIZING",
+                "SYNCHRONIZING",
+                "SYNCHRONIZED",
+                "REVERTING",
+                "INITIALIZING",
+                "PENDING",
+                "SEEDING",
+                "CATCH_UP",
+                "SUSPENDED",
+            ],
+            sync_modes: &["SYNCHRONOUS_COMMIT", "ASYNCHRONOUS_COMMIT", "CONFIGURATION_ONLY"],
+            wal_states: &[],
+        }
+    }
+
     fn signal_rules(&self) -> &'static [culprit_model::resources::SignalRule] {
         portable::SIGNAL_RULES
     }
