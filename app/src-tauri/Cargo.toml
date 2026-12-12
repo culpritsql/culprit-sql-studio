@@ -24,7 +24,7 @@ culprit-portable-roster = { path = "../../crates/culprit-portable-roster", defau
 culprit-workspace = { workspace = true, features = ["warehouse-adx", "warehouse-clickhouse", "evidence-azure", "evidence-s3"] }
 culprit-read.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 tauri = { version = "2.13.0", features = [] }
 # Releases use native v2 packages; legacy ZIP extraction is unnecessary.
 tauri-plugin-updater = { version = "=2.14.1", default-features = false, features = ["rustls-tls", "system-proxy"] }

@@ -377,10 +377,17 @@ impl<'a> WireShape<'a> {
         expected: Option<&EngineId>,
     ) -> Result<PlanWire<F>> {
         self.admit(admission, expected)?;
-        let input: PlanInputWire<F> = decode_json(self.bytes, self.depth, self.positioned)?;
-        let plan = input.into_plan();
+        let plan = self.decode_input()?;
         admit_owners(&plan, |id| if id == &self.engine { Ok(()) } else { admission.admit(id) })?;
         Ok(plan)
+    }
+
+    /// The caller input DTO may only be read after the byte, nesting and operator bounds.
+    fn decode_input<F: NativePlanFacts>(&self) -> Result<PlanWire<F>> {
+        with_plan_decode_stack(|| {
+            let wire: WirePlanInput = decode_json(self.bytes, self.depth, self.positioned)?;
+            wire.into_plan()
+        })
     }
 }
 
@@ -507,8 +514,12 @@ struct WirePlan {
     native: Option<NativeEnvelope<buffer::NativeFacts>>,
 }
 
+/// A flat reader lets Serde skip presentation fields directly in the stream. Flattening
+/// the portable fields would buffer the entire display tree before IgnoredAny can run.
 #[derive(Deserialize)]
-struct PortablePlanInput {
+#[serde(deny_unknown_fields)]
+struct WirePlanInput {
+    plan_version: u32,
     engine: EngineId,
     kind: PlanKind,
     statement: Option<String>,
@@ -519,17 +530,18 @@ struct PortablePlanInput {
     props: crate::Properties,
     facts: PlanFacts,
     raw: Option<std::sync::Arc<str>>,
-    #[serde(default)]
-    #[allow(dead_code, reason = "Caller-supplied advice text is discarded on plan input")]
-    insights: Option<IgnoredAny>,
-    #[serde(default)]
-    #[allow(dead_code, reason = "Caller-supplied presentation view is discarded on plan input")]
-    view: Option<IgnoredAny>,
+    #[serde(default, rename = "insights")]
+    _insights: Option<IgnoredAny>,
+    #[serde(default, rename = "view")]
+    _view: Option<IgnoredAny>,
+    #[serde(default, deserialize_with = "present")]
+    native: Option<NativeEnvelope<buffer::NativeFacts>>,
 }
 
-impl PortablePlanInput {
-    fn into_portable(self) -> PortablePlan {
-        PortablePlan {
+impl WirePlanInput {
+    fn into_plan<F: NativePlanFacts>(self) -> Result<PlanWire<F>> {
+        validate_header(self.plan_version, &self.engine, self.native.as_ref().map(|facts| &facts.engine))?;
+        let portable = PortablePlan {
             engine: self.engine,
             kind: self.kind,
             statement: self.statement,
@@ -542,38 +554,20 @@ impl PortablePlanInput {
             raw: self.raw,
             insights: None,
             view: None,
-        }
+        };
+        let native = self.native.map(NativeEnvelope::decode).transpose()?;
+        PlanWire::from_parts(portable, native)
     }
-}
-
-#[derive(Deserialize)]
-struct WirePlanInput {
-    plan_version: u32,
-    #[serde(flatten)]
-    portable: PortablePlanInput,
-    #[serde(default, deserialize_with = "present")]
-    native: Option<NativeEnvelope<buffer::NativeFacts>>,
 }
 
 impl<'de, F: NativePlanFacts> Deserialize<'de> for PlanInputWire<F> {
     fn deserialize<D: Deserializer<'de>>(input: D) -> std::result::Result<Self, D::Error> {
-        with_plan_decode_stack(|| {
-            let wire = WirePlanInput::deserialize(input)?;
-            let portable = wire.portable.into_portable();
-            validate_header(wire.plan_version, &portable.engine, wire.native.as_ref().map(|facts| &facts.engine))
-                .map_err(de::Error::custom)?;
-            if portable.depth() > WireDepth::Saved.limit() {
-                return Err(de::Error::custom(crate::Error::from(crate::EngineRefusal::DepthLimit)));
-            }
-            node_ids(&portable.root).map_err(de::Error::custom)?;
-            let native = wire.native.map(NativeEnvelope::decode).transpose().map_err(de::Error::custom)?;
-            PlanWire::from_parts(portable, native).map(Self).map_err(de::Error::custom)
-        })
+        let raw = Box::<serde_json::value::RawValue>::deserialize(input)?;
+        WireShape::new(raw.get().as_bytes(), WireDepth::Saved)
+            .and_then(|shape| shape.decode_input())
+            .map(Self)
+            .map_err(de::Error::custom)
     }
-}
-
-fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(input: D) -> std::result::Result<Option<T>, D::Error> {
-    T::deserialize(input).map(Some)
 }
 
 impl<'de, F: NativePlanFacts> Deserialize<'de> for PlanWire<F> {
