@@ -518,15 +518,7 @@ async fn scan_shared_resource_replay(engine: EngineId, evidence: SharedResourceE
     let workspace = Workspace::open_in(root.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
         .with_provider(engine.clone(), registration)
         .unwrap();
-    workspace
-        .add_connection(NewConnection {
-            name: "shop".into(),
-            input: format!("{}://reader@fixture.invalid/shop", culprit_core::wire_name(&engine)).into(),
-            auth: Some(AuthKind::NONE),
-            environment: Environment::Local,
-            ..Default::default()
-        })
-        .unwrap();
+    workspace.add_connection(crate::observed::fixture_reader("shop", &engine)).unwrap();
     let options = SnapshotOptions { collect_shared_resources: true, ..Default::default() };
     crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
         workspace.scan("shop", &options, operation).await

@@ -48,7 +48,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for CapturedRow
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        assert!(self.source.matches_request(request).is_ok());
+        self.source.matches_request(request).unwrap();
         Ok(Box::new(self.clone()))
     }
 }
@@ -106,14 +106,7 @@ impl Captured {
         let home = tempfile::tempdir().unwrap();
         let roster = Arc::new(culprit_portable_roster::builtin_roster());
         let authority = Workspace::open_in(home.path(), roster.clone());
-        authority
-            .add_connection_in(NewConnection {
-                name: connection.into(),
-                input: format!("{}://reader@fixture.invalid/shop", source.target.engine().as_str()).into(),
-                auth: Some(AuthKind::NONE),
-                ..Default::default()
-            })
-            .unwrap();
+        authority.add_connection_in(crate::observed::fixture_reader(connection, &source.target.engine())).unwrap();
         let route = culprit_workspace::store::Store::new(authority.paths()).get(connection).unwrap();
         let mut outbox = Outbox::create(roster.clone(), &home.path().join("outbox"), Default::default()).unwrap();
         let subject = match &source.target {

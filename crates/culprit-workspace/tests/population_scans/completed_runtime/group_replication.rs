@@ -85,7 +85,9 @@ async fn independently_scoped_groups_and_members_coexist_without_borrowing_curre
     );
     let (mut next, rows) = group_replication_evidence(GroupReplicationCase::StatisticsDenied);
     let SourcePartition::InstanceLocal { member: Some(member), epoch } = &mut next.partition else { panic!() };
-    member.native.id = "other-original-observer".into();
+    let other_server = "cccccccc-0000-4000-8000-000000000003";
+    member.native = NativeIdentity::new(other_server);
+    member.namespace = NativeIdentity::new("mysql-server").qualified("server_uuid", other_server);
     *epoch = Some("other-original-process".into());
     next.target = CollectionTarget::Shared(member.clone());
     let second = Captured::from_source("shop", next.clone(), rows).await;

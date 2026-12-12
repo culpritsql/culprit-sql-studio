@@ -3,13 +3,13 @@
 mod completed_runtime;
 use async_trait::async_trait;
 use culprit_core::{
-    AuthKind, Category, Check, CheckEvidence, CheckInfo, DatabaseIdentity, Error, ExplainMode, Finding, LiveState,
-    Plan, PopulationSnapshots, Provider, Result, RuntimePopulation, RuntimePopulationCatalog, ServerInfo,
+    Category, Check, CheckEvidence, CheckInfo, DatabaseIdentity, Error, ExplainMode, Finding, LiveState, Plan,
+    PopulationSnapshots, Provider, Result, RuntimePopulation, RuntimePopulationCatalog, ServerInfo,
     SnapshotDraft as Snapshot, SnapshotOptions,
     i18n::Message,
     telemetry::{CollectionStop, NativeIdentity, SourceShutdown},
 };
-use culprit_workspace::{NewConnection, ProviderRegistration, Workspace};
+use culprit_workspace::{ProviderRegistration, Workspace};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -239,14 +239,7 @@ fn workspace(
     )
     .unwrap()
     .with_check(Arc::new(OwnerCheck { state: state.clone(), roster }));
-    workspace
-        .add_connection_in(NewConnection {
-            name: "shop".into(),
-            input: format!("{}://reader@fixture.invalid/shop", id.as_str()).into(),
-            auth: Some(AuthKind::NONE),
-            ..Default::default()
-        })
-        .unwrap();
+    workspace.add_connection_in(crate::observed::fixture_reader("shop", &id)).unwrap();
     (home, workspace, state)
 }
 
