@@ -6,6 +6,25 @@ pub use culprit_model::deadlock::{
     DeadlockProcess, DeadlockReport, DeadlockResource, LockHolder, classify_for, classify_in, redact_in,
 };
 
+/// Retained event identity comes from its validated position and graph ordinal. A
+/// timestamp plus graph-local session labels would collapse simultaneous events.
+pub(crate) fn from_event(
+    source: &str,
+    event: &crate::telemetry::DeadlockEvent,
+    owner: culprit_model::ResolvedEngine,
+) -> crate::Result<Deadlock> {
+    if !event.is_valid() {
+        return Err(crate::Error::invalid(crate::t!("collection.invalid_source")));
+    }
+    let mut graph = Deadlock::new(source, Some(event.at.clone()), event.processes.clone(), event.resources.clone());
+    graph.id = culprit_model::plan::digest(
+        format!("retained-deadlock-v1:{}:{}", event.position, event.graph_ordinal).as_bytes(),
+    );
+    classify_in(owner.spec(), &mut graph);
+    redact_in(&mut graph, owner.spec());
+    Ok(graph)
+}
+
 /// Classify a deadlock decoded from the native Showplan format.
 pub fn classify_mssql(deadlock: &mut Deadlock) {
     classify_in(crate::engines::native_policy::mssql(), deadlock);
@@ -64,12 +83,9 @@ mod tests {
         assert!(d.headline.starts_with("Key-lookup deadlock on shop.customers: a read through ix_customers_email"));
         assert!(d.headline.contains("session 61's transaction was rolled back"));
         assert!(d.fixes.iter().any(|f| f.finding.as_deref() == Some("config:read-committed-snapshot")));
-        assert!(d.fixes.iter().any(|f| {
-            f.sql
-                .as_ref()
-                .and_then(|s| culprit_model::present_advice(s, culprit_model::AdviceDisclosure::Granted, spec.dialect(), spec.grammar()).ok())
-                .is_some_and(|s| s.contains("[shop]"))
-        }));
+        let owner = roster.require(&crate::engine_ids::MSSQL).unwrap();
+        let fixes = d.present_fixes(culprit_model::AdvicePresentation::granted_for(owner)).unwrap();
+        assert!(fixes.iter().any(|(_, sql)| sql.as_ref().is_some_and(|sql| sql.contains("[shop]"))));
     }
 
     #[test]
@@ -539,8 +555,11 @@ Both took a shared lock to read, then asked for an exclusive lock to write. A sh
             deadlocks: vec![graph.clone()],
             ..Default::default()
         };
-        let granted = culprit_model::present_json_value(&report, culprit_model::AdvicePresentation::granted_for(engine)).unwrap();
-        let public = culprit_model::present_json_value(&report, culprit_model::AdvicePresentation::redacted_for(engine)).unwrap();
+        let granted =
+            culprit_model::present_json_value(&report, culprit_model::AdvicePresentation::granted_for(engine)).unwrap();
+        let public =
+            culprit_model::present_json_value(&report, culprit_model::AdvicePresentation::redacted_for(engine))
+                .unwrap();
         assert_eq!(granted["deadlocks"][0]["processes"][0]["session"], "PRIVATE_session_0");
         assert_eq!(granted["deadlocks"][0]["resources"][0]["kind"], "PRIVATE_kind");
         assert_eq!(granted["note"], "PRIVATE_note");
@@ -581,6 +600,34 @@ Both took a shared lock to read, then asked for an exclusive lock to write. A sh
         let once = graph.clone();
         crate::deadlock::redact_in(&mut graph, engine.spec());
         assert_eq!(graph, once);
+    }
+
+    #[test]
+    fn retained_graph_identity_survives_aliasing_without_collapsing_simultaneous_events() {
+        let roster = culprit_portable_roster::builtin_roster();
+        let owner = roster.require(&crate::engine_ids::MSSQL).unwrap();
+        let graph = who_ran_what("SELECT 1", "SELECT 2");
+        let mut event = crate::telemetry::DeadlockEvent {
+            position: culprit_model::plan::digest(b"position"),
+            file_id: culprit_model::plan::digest(b"file"),
+            file_offset: "23".into(),
+            graph_ordinal: 0,
+            at: graph.at.unwrap(),
+            processes: graph.processes,
+            resources: graph.resources,
+            pattern: graph.pattern,
+        };
+        let project = |event: &crate::telemetry::DeadlockEvent| super::from_event("system_health", event, owner);
+        let first = project(&event).unwrap();
+        event.redact_in(owner.spec());
+        let again = project(&event).unwrap();
+        assert_eq!(again.id, first.id);
+        assert_eq!(again.processes, first.processes);
+        assert_eq!(again.resources, first.resources);
+        event.graph_ordinal += 1;
+        assert_ne!(project(&event).unwrap().id, first.id);
+        event.position = "PRIVATE_malformed".into();
+        assert!(project(&event).is_err());
     }
 
     /// The story's two statement arguments as the recorded explanation holds them.
@@ -633,7 +680,11 @@ Both took a shared lock to read, then asked for an exclusive lock to write. A sh
                     _ => assert_eq!(*clip, statement, "{id:?}: an unclipped story quotes the whole redacted statement"),
                 }
                 assert_eq!(clip.matches('\'').count() % 2, 0, "{id:?}: clip {clip:?} cuts a masked literal");
-                assert_eq!(clip.matches("/*").count(), clip.matches("*/").count(), "{id:?}: clip {clip:?} cuts a comment");
+                assert_eq!(
+                    clip.matches("/*").count(),
+                    clip.matches("*/").count(),
+                    "{id:?}: clip {clip:?} cuts a comment"
+                );
                 assert!(d.explanation.contains(clip.as_str()), "{id:?}: {clip:?} is not in {}", d.explanation);
             }
             let once = serde_json::to_vec(&d).unwrap();
