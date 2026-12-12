@@ -123,6 +123,21 @@ pub struct ReadConnectionAttempt {
     pub omitted_phases: u32,
 }
 impl ReadConnectionAttempt {
+    fn failed_fresh_acquisition(&self) -> bool {
+        self.connection_use == ReadConnectionUse::FreshConnection
+            && self.reader_generation.is_none()
+            && self.omitted_phases == 0
+            && self.phases.iter().all(|phase| match phase.stage {
+                ReadConnectionStage::Acquire | ReadConnectionStage::HandshakeAndLogin => {
+                    matches!(phase.outcome, ReadConnectionOutcome::Failed { .. })
+                }
+                ReadConnectionStage::RouteSelection | ReadConnectionStage::Transport => {
+                    matches!(phase.outcome, ReadConnectionOutcome::Completed | ReadConnectionOutcome::Failed { .. })
+                }
+                ReadConnectionStage::SessionSetup | ReadConnectionStage::FirstQuery => false,
+            })
+    }
+
     pub fn is_valid(&self) -> bool {
         self.ordinal > 0
             && self.phases.len() <= MAX_READ_CONNECTION_PHASES
@@ -222,6 +237,16 @@ impl ReadConnectionWork {
     pub fn has_unconfirmed_work(&self) -> bool {
         self.active_phases > 0 || self.unconfirmed_phases > 0
     }
+    /// Every attempted connection failed before a reader became available.
+    /// The caller still needs source quiescence and the absence of dispatched work.
+    pub fn proves_failed_acquisitions(&self) -> bool {
+        self.is_valid()
+            && self.has_complete_observation_roster()
+            && !self.has_unconfirmed_work()
+            && !self.attempts.is_empty()
+            && self.attempts.iter().all(ReadConnectionAttempt::failed_fresh_acquisition)
+    }
+
     pub fn has_complete_observation_roster(&self) -> bool {
         self.omitted_attempts == 0 && self.omitted_phases == 0 && self.active_phases == 0
     }
