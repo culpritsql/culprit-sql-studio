@@ -205,7 +205,7 @@ impl Diagnosis for DeadlocksDiagnosis {
     }
 
     fn word(&self, wording: &Wording<'_>, case: &DeadlockCase<'_>) -> Words {
-        words(case, wording.taken_at().as_str(), wording.profile())
+        words(case, wording.taken_at().as_str())
     }
 }
 
@@ -276,14 +276,14 @@ fn decision<'s>(case: DeadlockCase<'s>, database: &str) -> Decision<DeadlockCase
     }
 }
 
-fn words(case: &DeadlockCase<'_>, taken_at: &str, profile: &culprit_model::Profile) -> Words {
+fn words(case: &DeadlockCase<'_>, taken_at: &str) -> Words {
     match case {
-        DeadlockCase::Pattern(pattern) => pattern_words(pattern, profile),
+        DeadlockCase::Pattern(pattern) => pattern_words(pattern),
         DeadlockCase::Counted(counted) => counted_words(counted, taken_at),
     }
 }
 
-fn pattern_words(p: &Pattern<'_>, profile: &culprit_model::Profile) -> Words {
+fn pattern_words(p: &Pattern<'_>) -> Words {
     let Pattern { pattern, ref objects, latest, dated, undated, latest_only, .. } = *p;
     let all = dated + undated;
     let who = match p.who {
@@ -373,28 +373,12 @@ fn pattern_words(p: &Pattern<'_>, profile: &culprit_model::Profile) -> Words {
                     alternative = culprit_model::i18n::t(named, &[]),
                     alternative_detail = &alt.detail
                 ),
-                sql: alt.sql.as_ref().and_then(|sql| {
-                    culprit_model::present_advice(
-                        sql,
-                        culprit_model::AdviceDisclosure::Granted,
-                        profile.dialect(),
-                        profile.grammar(),
-                    )
-                    .ok()
-                }),
+                sql: alt.sql.clone().map(culprit_model::SuggestedSql::advice),
                 cost: None,
             },
             None => Fix {
                 summary: t!("check.deadlocks.fix", title = &primary.title, detail = &primary.detail),
-                sql: primary.sql.as_ref().and_then(|sql| {
-                    culprit_model::present_advice(
-                        sql,
-                        culprit_model::AdviceDisclosure::Granted,
-                        profile.dialect(),
-                        profile.grammar(),
-                    )
-                    .ok()
-                }),
+                sql: primary.sql.clone().map(culprit_model::SuggestedSql::advice),
                 cost: None,
             },
         });

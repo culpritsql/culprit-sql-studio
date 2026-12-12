@@ -279,8 +279,33 @@ fn decision(case: HeldCleanup) -> Decision<HeldCleanup> {
     }
 }
 
+/// A native retention sample identifies a generation, never a PID-only target.
+fn cleanup_sql(h: &HeldCleanup) -> Option<culprit_model::SuggestedSql> {
+    use culprit_model::{AdviceLiteralStyle, AdviceSql, SuggestedSql};
+    if h.retention.is_some() {
+        return None;
+    }
+    let dialect = h.engine.spec().dialect();
+    let syntax = dialect.advice_syntax()?;
+    let session = &h.held.session;
+    let sql = match h.held.holder {
+        CleanupHolder::ReplicationSlot => return None,
+        CleanupHolder::PreparedTransaction => {
+            let mut statement = AdviceSql::builder();
+            statement
+                .fragment(syntax.rollback_prepared?)
+                .value(session, AdviceLiteralStyle::String)
+                .fragment(syntax.semicolon);
+            statement.build()
+        }
+        CleanupHolder::Session => {
+            AdviceSql::from_fragment(syntax.end_session_note?).concat(dialect.end_session_advice(session)?)
+        }
+    };
+    Some(SuggestedSql::advice(sql))
+}
+
 fn words(h: &HeldCleanup, wording: Option<CleanupWords>) -> Words {
-    let engine = h.engine;
     let t = &h.held;
     let slot = t.holder == CleanupHolder::ReplicationSlot;
     let mut words = Words::default();
@@ -386,18 +411,12 @@ fn words(h: &HeldCleanup, wording: Option<CleanupWords>) -> Words {
         },
         CleanupHolder::PreparedTransaction => Fix {
             summary: t!("check.held_cleanup.fix.prepared"),
-            sql: h.retention.is_none().then(|| format!("ROLLBACK PREPARED '{}';", t.session.replace('\'', "''"))),
+            sql: cleanup_sql(h),
             cost: Some(t!("check.held_cleanup.fix_cost.prepared")),
         },
         CleanupHolder::Session => Fix {
             summary: t!("check.held_cleanup.fix.session"),
-            // Native retention observations name a generation, not a safe PID-only termination target.
-            sql: h
-                .retention
-                .is_none()
-                .then(|| engine.spec().dialect().end_session(&t.session))
-                .flatten()
-                .map(|end| format!("-- Ends the session and rolls back its open transaction\n{end}")),
+            sql: cleanup_sql(h),
             cost: Some(t!("check.held_cleanup.fix_cost.session")),
         },
     });

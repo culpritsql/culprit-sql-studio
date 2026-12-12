@@ -11,7 +11,7 @@ use crate::{evidence::LockAdvice, workload_finding::runs_of};
 
 pub struct LockHolder {
     pub lead: String,
-    pub sql: Option<String>,
+    pub sql: Option<culprit_model::AdviceSql>,
 }
 
 pub type CaptureWords = fn(&ServerInfo, &[Setting], Option<f64>, &Profile) -> LockHolder;

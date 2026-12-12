@@ -1141,12 +1141,12 @@ fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (String
         let syntax = &sql::ADVICE_SYNTAX;
         let keep = PLAN.plan_ident_keep_parts;
         b.fragment(sql::ANALYZE_TABLE).relation(target, syntax, &GRAMMAR, keep, Engine).fragment(if mariadb {
-            sql::PERSIST_COLUMNS
+            sql::PERSISTENT_COLUMNS
         } else {
             sql::UPDATE_HISTOGRAM
         });
         input.write_columns(&mut b, syntax);
-        b.fragment(if mariadb { sql::PERSIST_INDEXES } else { syntax.semicolon });
+        b.fragment(if mariadb { sql::PERSISTENT_INDEXES } else { syntax.semicolon });
         b.build()
     });
     (fix, sql)

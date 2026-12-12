@@ -4,6 +4,10 @@ use culprit_model::TableDdlSyntax;
 
 culprit_model::declare_advice_fragments! {
     pub const SHARED_FRAGMENTS: &[AdviceFragment] = {
+        CHECK_ALTER_TABLE => "ALTER TABLE ",
+        VALIDATE_CONSTRAINT => " VALIDATE CONSTRAINT ",
+        ROLLBACK_PREPARED => "ROLLBACK PREPARED ",
+        END_SESSION_NOTE => "-- Ends the session and rolls back its open transaction\n",
         INSPECT_SLOT => "SELECT slot_name,slot_type,active,active_pid,restart_lsn,confirmed_flush_lsn ,pg_catalog.to_jsonb(s)->>'wal_status' AS wal_status ,pg_catalog.to_jsonb(s)->>'invalidation_reason' AS invalidation_reason FROM pg_catalog.pg_replication_slots s WHERE slot_name=",
         DOT => ".",
         SPACE => " ",

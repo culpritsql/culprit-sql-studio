@@ -202,7 +202,7 @@ impl IdleKind {
             IdleKind::Latch => (t!("check.heavy_query.fix.idle.latch"), None),
             IdleKind::Unknown => (t!("check.heavy_query.fix.idle.unknown"), None),
         };
-        Fix { summary, sql, cost: None }
+        Fix { summary, sql: sql.map(culprit_model::SuggestedSql::advice), cost: None }
     }
 }
 

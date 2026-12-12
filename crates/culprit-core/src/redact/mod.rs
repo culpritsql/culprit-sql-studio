@@ -631,7 +631,7 @@ pub fn redact_finding_in(finding: &Finding, snapshot: &crate::ResolvedSnapshot<'
     let mut grammars = vec![snapshot.engine().grammar()];
     add_finding_evidence_grammars(finding, snapshot.wire(), snapshot.roster(), &mut grammars)?;
     let display_grammars: Vec<_> = snapshot.roster().engines().map(|owner| owner.grammar()).collect();
-    Ok(redact_finding_with_grammars(finding, &grammars, &display_grammars, Some(snapshot.wire())))
+    Ok(redact_finding_with_grammars(finding, &grammars, &display_grammars, Some(snapshot.wire()), Some(snapshot.engine().spec())))
 }
 
 fn add_finding_evidence_grammars(
@@ -720,7 +720,7 @@ fn add_finding_evidence_grammars(
 }
 
 pub(crate) fn redact_finding_for_grammar(finding: &Finding, grammar: &GrammarProfile) -> Finding {
-    redact_finding_with_grammars(finding, &[grammar], &[grammar], None)
+    redact_finding_with_grammars(finding, &[grammar], &[grammar], None, None)
 }
 
 fn redact_finding_with_grammars(
@@ -728,6 +728,7 @@ fn redact_finding_with_grammars(
     grammars: &[&GrammarProfile],
     display_grammars: &[&GrammarProfile],
     snapshot: Option<&Snapshot>,
+    profile: Option<&culprit_model::Profile>,
 ) -> Finding {
     let mut f = finding.clone();
     // A standalone finding has no shared snapshot against which to rebuild its private read/row reference.
@@ -747,6 +748,7 @@ fn redact_finding_with_grammars(
         grammars,
         display_grammars,
         evidence.as_ref(),
+        profile,
     );
     f
 }

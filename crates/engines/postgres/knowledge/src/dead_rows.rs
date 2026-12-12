@@ -1,5 +1,6 @@
 //! PostgreSQL autovacuum findings grounded in table measurements and qualified cleanup horizons.
 
+use crate::maintenance_advice::{alter_table, vacuum};
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan,
     ScoreBasis, Verdict, Wording, Words, evidence::Requirement, maintenance::cleanup_holders_phrase, severity_score,
@@ -10,6 +11,7 @@ use culprit_model::finding::{
 };
 use culprit_model::resources::OpenTransaction;
 use culprit_model::{Capability, CheckId, Fix, MetricKey, Result, Severity, SnapshotBase, Unit, format, key, t};
+use culprit_postgres_portable::advice_fragments as sql;
 
 const DEAD_MARGIN: f64 = 2.0;
 
@@ -47,8 +49,8 @@ impl Diagnosis for DeadRowsDiagnosis {
         verdict(case)
     }
 
-    fn word(&self, wording: &Wording<'_>, case: &DeadRows<'_>) -> Words {
-        words(case, |schema, table| wording.qualified_name(&[schema, table]))
+    fn word(&self, _: &Wording<'_>, case: &DeadRows<'_>) -> Words {
+        words(case)
     }
 }
 
@@ -127,7 +129,7 @@ pub struct Backlog<'s> {
     cause: Cause,
     last_vacuum: LastVacuum<'s>,
     /// The storage options the fix sets, when it vacuums: a smaller scale factor, autovacuum back on, or both.
-    options: Option<&'static str>,
+    options: Option<culprit_model::AdviceFragment>,
     severity: Severity,
 }
 
@@ -220,9 +222,9 @@ fn backlog<'s>(snapshot: &'s SnapshotBase, t: &'s TableStat, holders: &[OpenTran
     // Sooner, never later: a table already set below 0.02 keeps its own factor.
     let factor = autovacuum_setting(snapshot, t, "autovacuum_vacuum_scale_factor").unwrap_or(0.2);
     let options = match (factor > 0.02, trigger.is_none()) {
-        (true, true) => Some("autovacuum_vacuum_scale_factor = 0.02, autovacuum_enabled = true"),
-        (true, false) => Some("autovacuum_vacuum_scale_factor = 0.02"),
-        (false, true) => Some("autovacuum_enabled = true"),
+        (true, true) => Some(sql::ENABLE_VACUUM_SOONER),
+        (true, false) => Some(sql::VACUUM_SOONER),
+        (false, true) => Some(sql::ENABLE_VACUUM),
         (false, false) => None,
     };
     Some(Backlog {
@@ -401,15 +403,15 @@ fn evidence(case: DeadRows<'_>) -> Decision<DeadRows<'_>> {
     decision
 }
 
-fn words(case: &DeadRows<'_>, qualified: impl Fn(&str, &str) -> String) -> Words {
+fn words(case: &DeadRows<'_>) -> Words {
     match case {
-        DeadRows::Backlog(row) => backlog_words(row, qualified),
-        DeadRows::ScaleFactor(row) => scale_words(row, qualified),
-        DeadRows::Disabled(row) => disabled_words(row, qualified),
+        DeadRows::Backlog(row) => backlog_words(row),
+        DeadRows::ScaleFactor(row) => scale_words(row),
+        DeadRows::Disabled(row) => disabled_words(row),
     }
 }
 
-fn backlog_words(b: &Backlog<'_>, qualified: impl Fn(&str, &str) -> String) -> Words {
+fn backlog_words(b: &Backlog<'_>) -> Words {
     let t = b.table;
     let table_name = t.qualified();
     let mut words = Words {
@@ -449,16 +451,12 @@ fn backlog_words(b: &Backlog<'_>, qualified: impl Fn(&str, &str) -> String) -> W
     if b.trigger.is_some() {
         words.metric_labels.push(t!("check.dead_rows.metric.trigger"));
     }
-    let target = qualified(&t.schema, &t.name);
     words.fix = Some(match b.cause {
         Cause::Held(_) => Fix { summary: t!("check.dead_rows.fix.held"), sql: None, cost: None },
         Cause::RecentVacuum => Fix { summary: t!("check.dead_rows.fix.recent_vacuum"), sql: None, cost: None },
         Cause::Behind(_) | Cause::Off => Fix {
             summary: t!("check.dead_rows.fix.vacuum"),
-            sql: Some(match b.options {
-                Some(o) => format!("VACUUM (ANALYZE) {target};\nALTER TABLE {target} SET ({o});"),
-                None => format!("VACUUM (ANALYZE) {target};"),
-            }),
+            sql: Some(vacuum(t, b.options)),
             cost: Some(t!("check.dead_rows.fix_cost.vacuum")),
         },
     });
@@ -470,7 +468,7 @@ fn backlog_words(b: &Backlog<'_>, qualified: impl Fn(&str, &str) -> String) -> W
     words
 }
 
-fn scale_words(s: &ScaleFactor<'_>, qualified: impl Fn(&str, &str) -> String) -> Words {
+fn scale_words(s: &ScaleFactor<'_>) -> Words {
     let t = s.table;
     let table_name = t.qualified();
     let mut words = Words {
@@ -496,19 +494,16 @@ fn scale_words(s: &ScaleFactor<'_>, qualified: impl Fn(&str, &str) -> String) ->
         words.metric_labels.push(t!("check.dead_rows.metric.dead"));
     }
     words.metric_labels.push(t!("check.dead_rows.metric.trigger"));
-    let target = qualified(&t.schema, &t.name);
     words.fix = Some(Fix {
         summary: t!("check.dead_rows.scale_factor.fix", table = &table_name),
-        sql: Some(format!(
-            "ALTER TABLE {target} SET (autovacuum_vacuum_scale_factor = 0.01, autovacuum_analyze_scale_factor = 0.005);"
-        )),
+        sql: Some(alter_table(t, sql::BALANCE_SCALE_FACTORS)),
         cost: Some(t!("check.dead_rows.scale_factor.fix_cost")),
     });
     words.verify = vec![t!("check.dead_rows.scale_factor.verify", table = &table_name)];
     words
 }
 
-fn disabled_words(d: &Disabled<'_>, qualified: impl Fn(&str, &str) -> String) -> Words {
+fn disabled_words(d: &Disabled<'_>) -> Words {
     let t = d.table;
     let table_name = t.qualified();
     let param = if d.toast { "toast.autovacuum_enabled" } else { "autovacuum_enabled" };
@@ -525,10 +520,9 @@ fn disabled_words(d: &Disabled<'_>, qualified: impl Fn(&str, &str) -> String) ->
     if d.dead > 0.0 {
         words.metric_labels.push(t!("check.dead_rows.metric.dead"));
     }
-    let target = qualified(&t.schema, &t.name);
     words.fix = Some(Fix {
         summary: t!("check.dead_rows.disabled.fix", table = &table_name, param = param),
-        sql: Some(format!("ALTER TABLE {target} RESET ({param});")),
+        sql: Some(alter_table(t, if d.toast { sql::RESET_TOAST_VACUUM } else { sql::RESET_VACUUM })),
         cost: Some(t!("check.dead_rows.disabled.fix_cost")),
     });
     words.verify = vec![t!("check.dead_rows.disabled.verify", param = param, option = d.option, table = &table_name)];

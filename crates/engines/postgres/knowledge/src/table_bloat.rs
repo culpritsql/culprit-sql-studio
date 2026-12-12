@@ -50,8 +50,8 @@ impl Diagnosis for TableBloatDiagnosis {
         verdict(case)
     }
 
-    fn word(&self, wording: &Wording<'_>, case: &TableBloat<'_>) -> Words {
-        words(case, |schema, table| wording.qualified_name(&[schema, table]), |ident| wording.quote_identifier(ident))
+    fn word(&self, _: &Wording<'_>, case: &TableBloat<'_>) -> Words {
+        words(case)
     }
 }
 
@@ -227,16 +227,16 @@ fn evidence(case: TableBloat<'_>) -> Decision<TableBloat<'_>> {
     }
 }
 
-fn words(case: &TableBloat<'_>, qualified: impl Fn(&str, &str) -> String, quote: impl Fn(&str) -> String) -> Words {
+fn words(case: &TableBloat<'_>) -> Words {
     match case {
-        TableBloat::Bloated(row) => bloated_words(row, qualified),
+        TableBloat::Bloated(row) => bloated_words(row),
         TableBloat::DefaultPartition(row) => default_partition_words(row),
         TableBloat::Expiring(row) => culprit_check_kit::partition_tail::expiring_partition_words(row),
-        TableBloat::Brin(row) => brin_words(row, qualified, quote),
+        TableBloat::Brin(row) => brin_words(row),
     }
 }
 
-fn bloated_words(b: &Bloated<'_>, qualified: impl Fn(&str, &str) -> String) -> Words {
+fn bloated_words(b: &Bloated<'_>) -> Words {
     let Bloated { table: t, bloat, size, share, dead, .. } = *b;
     let mut words = Words {
         title: t!(
@@ -263,20 +263,16 @@ fn bloated_words(b: &Bloated<'_>, qualified: impl Fn(&str, &str) -> String) -> W
         t!("check.table_bloat.metric.size"),
         t!("check.table_bloat.metric.share"),
     ];
-    let target = qualified(&t.schema, &t.name);
     words.fix = Some(if dead.is_some() {
         Fix {
             summary: t!("check.table_bloat.fix.vacuum"),
-            sql: Some(format!("VACUUM (ANALYZE) {target};")),
+            sql: Some(crate::maintenance_advice::vacuum(t, None)),
             cost: Some(t!("check.table_bloat.fix.vacuum_cost")),
         }
     } else {
         Fix {
             summary: t!("check.table_bloat.fix.rewrite"),
-            sql: Some(format!(
-                "-- Exact numbers (needs the pgstattuple extension)\nSELECT * FROM pgstattuple('{}');\n-- Rewrite offline: blocks reads and writes until it finishes\n-- VACUUM (FULL, ANALYZE) {target};",
-                target.replace('\'', "''")
-            )),
+            sql: crate::maintenance_advice::measure_heap(t),
             cost: Some(t!("check.table_bloat.fix.rewrite_cost")),
         }
     });
@@ -441,11 +437,7 @@ fn brin_opportunities(snapshot: &SnapshotBaseFields) -> Vec<BrinCandidate<'_>> {
     out
 }
 
-fn brin_words(
-    b: &BrinCandidate<'_>,
-    qualified: impl Fn(&str, &str) -> String,
-    quote: impl Fn(&str) -> String,
-) -> Words {
+fn brin_words(b: &BrinCandidate<'_>) -> Words {
     let BrinCandidate { table: t, index: idx, column: col_name, rows, size, index_bytes, inserts, changes, .. } = *b;
     let mut words = Words::default();
     let index_size = format::bytes(index_bytes);
@@ -468,12 +460,10 @@ fn brin_words(
         t!("check.table_bloat.brin.metric.rows"),
         t!("check.table_bloat.brin.metric.inserts"),
     ];
-    let target = qualified(&t.schema, &t.name);
-    let brin_name = quote(&format!("ix_{}_{}_brin", t.name, col_name));
-    let quoted_col = quote(col_name);
+    let brin_name = format!("ix_{}_{}_brin", t.name, col_name);
     words.fix = Some(Fix {
         summary: t!("check.table_bloat.brin.fix", column = col_name, index = &idx.name),
-        sql: Some(format!("CREATE INDEX CONCURRENTLY {brin_name} ON {target} USING brin ({quoted_col});")),
+        sql: Some(crate::maintenance_advice::brin(t, &brin_name, col_name)),
         cost: Some(t!("check.table_bloat.brin.fix_cost")),
     });
     words.verify = vec![t!("check.table_bloat.brin.verify", brin = brin_name.trim_matches('"'), index = &idx.name)];
