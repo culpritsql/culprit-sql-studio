@@ -106,7 +106,9 @@ impl<'a> Diagnosis for CatalogCheck<'a> {
             return Ok(Vec::new());
         }
         let profile = scan.engine().spec();
-        let server = profile.server_policy(&fields.server);
+        let Ok(server) = profile.server_policy(&fields.server) else {
+            return Ok(Vec::new());
+        };
         let taken_at = scan.taken_at().as_str();
         let rows: Vec<_> = fields
             .indexes

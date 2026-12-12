@@ -91,13 +91,13 @@ mod tests {
         assert!(counters.contains("AS observed_at"));
         assert!(counters.contains("s.toplevel::text AS toplevel"));
         assert!(!counters.contains("s.query ") && !counters.contains("octet_length"));
-        assert!(counters.ends_with("pg_stat_statements(false) s WHERE s.dbid=23 LIMIT 21"));
+        assert!(counters.ends_with("\"catalog\".\"pg_stat_statements\"(false) s WHERE s.dbid=23 LIMIT 21"));
 
         let mut definitions = entry_columns(false, false);
         definitions.extend(DefinitionColumn::Sql.columns(40));
         let definitions = point_sql(&function, 23, Some(7), true, &definitions, 21);
         assert!(definitions.contains("octet_length(s.query)<=40 THEN s.query ELSE NULL END AS sql"));
-        assert!(definitions.ends_with("pg_stat_statements(true) s WHERE s.dbid=23 AND s.userid=7 LIMIT 21"));
+        assert!(definitions.ends_with("\"catalog\".\"pg_stat_statements\"(true) s WHERE s.dbid=23 AND s.userid=7 LIMIT 21"));
     }
 
     #[test]

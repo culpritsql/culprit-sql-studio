@@ -66,7 +66,9 @@ pub(crate) fn bind_unused<'a>(
     let profile = access.profile();
     let facts = catalog_contribution(source)?;
     let invalid = if profile.check_support().index_usage_or_filtered
-        && profile.inactive_index_state(profile.server_policy(&snapshot.server)) == crate::IndexState::Invalid
+        && profile
+            .server_policy(&snapshot.server)
+            .is_ok_and(|policy| profile.inactive_index_state(policy) == crate::IndexState::Invalid)
     {
         let ready = crate::analysis::evidence::index_catalog_in(snapshot, access).is_none();
         let usage = usage(snapshot, profile);

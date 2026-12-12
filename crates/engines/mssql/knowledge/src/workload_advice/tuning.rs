@@ -670,7 +670,7 @@ fn correction_decision(severity: Severity, extra_score: f64) -> Decision<()> {
 fn correction_not_running_words(plan: &AutomaticTuningOption, database: &str, authorized: bool) -> Words {
     use culprit_model::i18n::MessageValue;
 
-    let db = PROFILE.dialect().quote(database);
+    let db = PROFILE.dialect().quote(database).unwrap_or_else(|_| "…".to_owned());
     let mut f = Words { impact_label: t!("common.impact.setting"), ..Words::default() };
     f.title = t!("check.tuning_advice.correction_not_running.title");
     let reason_value = match plan.reason.as_deref() {
@@ -697,7 +697,7 @@ fn correction_not_running_words(plan: &AutomaticTuningOption, database: &str, au
 }
 
 fn correction_off_words(waiting: usize, database: &str, authorized: bool) -> Words {
-    let db = PROFILE.dialect().quote(database);
+    let db = PROFILE.dialect().quote(database).unwrap_or_else(|_| "…".to_owned());
     let mut f = Words { impact_label: t!("common.impact.setting"), ..Words::default() };
     f.title = t!("check.tuning_advice.correction_off.title");
     f.summary = t!("check.tuning_advice.correction_off.summary", n = waiting, count = waiting.to_string());

@@ -13,7 +13,7 @@ pub struct IndexTarget<'a> {
 
 impl IndexTarget<'_> {
     fn table_sql(self) -> String {
-        PROFILE.dialect().qualified(&[self.schema.as_str(), self.table.as_str()])
+        PROFILE.dialect().qualified(&[self.schema.as_str(), self.table.as_str()]).unwrap_or_else(|_| "…".to_owned())
     }
 
     fn index_sql(self) -> String {
@@ -207,7 +207,7 @@ pub fn assess_widening<'a>(
     Ok(WideningDecision::Applicable(WideningAssessment {
         index,
         missing,
-        online: !index.clustered && PROFILE.supports_online_rebuild(server.server_policy()),
+        online: !index.clustered && server.server_policy().is_ok_and(|policy| PROFILE.supports_online_rebuild(policy)),
         action,
     }))
 }
@@ -346,7 +346,7 @@ fn require_owner(server: ResolvedServer<'_>) -> Result<(), EngineRefusal> {
 }
 
 fn quote(column: &SqlIdent) -> String {
-    PROFILE.dialect().quote(column.as_str())
+    PROFILE.dialect().quote(column.as_str()).unwrap_or_else(|_| "…".to_owned())
 }
 
 fn quoted_columns<'a>(columns: impl Iterator<Item = &'a SqlIdent>) -> String {

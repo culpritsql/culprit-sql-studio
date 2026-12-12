@@ -92,7 +92,7 @@ pub fn table_ddl_for(
         return single(TableDdlItem::note(crate::message!("ui.schema_model.generated_missing")));
     }
 
-    let q = |n: &str| spec.grammar().quote_strict(n);
+    let q = |n: &str| spec.grammar().quote_strict(n).unwrap_or_else(|_| "…".to_owned());
     let qualified_table = format!("{}.{}", q(table.schema), q(table.name));
 
     let pk = indexes.iter().enumerate().find(|(_, i)| i.is_primary_key);

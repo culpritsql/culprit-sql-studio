@@ -44,6 +44,9 @@ impl std::fmt::Display for BuiltinSubsetError {
         match self {
             Self::UnknownEngine(refusal) => std::fmt::Display::fmt(&culprit_model::Error::from(refusal.clone()), f),
             Self::InvalidRoster(RosterBuildError::DuplicateId(id)) => write!(f, "duplicate engine id: {id}"),
+            Self::InvalidRoster(RosterBuildError::MissingProduct(id)) => {
+                write!(f, "engine profile has no product: {id}")
+            }
         }
     }
 }
@@ -128,6 +131,38 @@ mod tests {
         assert!(matches!(
             Roster::new([&*profile, &*profile], &[&ID]),
             Err(RosterBuildError::DuplicateId(id)) if id == ID
+        ));
+    }
+
+    #[test]
+    fn roster_refuses_a_profile_with_no_product() {
+        static ID: EngineId = EngineId::from_static("no-product");
+        let shipped = builtin_roster();
+        let base = shipped.engines().next().unwrap();
+        let profile = Box::leak(Box::new(culprit_model::Profile {
+            id: &ID,
+            debug_name: "NoProduct",
+            products: &[],
+            ..*base.spec()
+        }));
+        let server = culprit_model::ServerInfo {
+            engine: ID.clone(),
+            product: String::new(),
+            version: String::new(),
+            edition: None,
+            cloud: None,
+            platform: None,
+            database: String::new(),
+            database_size_bytes: None,
+            started_at: None,
+            read_only_session: false,
+            capabilities: Vec::new(),
+            missing: Vec::new(),
+        };
+        assert!(matches!(profile.server_policy(&server), Err(EngineRefusal::InvalidSource)));
+        assert!(matches!(
+            Roster::new([&*profile], &[&ID]),
+            Err(RosterBuildError::MissingProduct(id)) if id == ID
         ));
     }
 

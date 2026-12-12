@@ -49,7 +49,7 @@ fn output_misestimates(cx: &Cx) -> Vec<Draft> {
                 None
             };
             let subject_leaf = subject_node
-                .and_then(|node| node_table_leaf(cx.input.policy().plan, node))
+                .and_then(|node| node_table_label(cx.input.policy(), node))
                 .unwrap_or_else(|| n.op.clone());
             let mut above = 0.0;
             // An ancestor's spill is co-occurring evidence, not proof that this mismatch caused it.
@@ -128,6 +128,7 @@ fn output_misestimates(cx: &Cx) -> Vec<Draft> {
                     let facts = cx.plan.facts();
                     cx.input.policy().statistics_advice(culprit_model::StatisticsAdviceInput {
                         dialect: cx.input.dialect(),
+                        grammar: cx.input.policy().grammar(),
                         table_leaf: target.relation.as_str(),
                         qualified_table: qualified.as_deref(),
                         columns: &columns,
@@ -239,18 +240,21 @@ fn stale_index_statistics_for(input: PlanInput<'_>) -> Option<StaleIndexStatisti
 }
 
 fn keys_without_statistics(cx: &Cx, n: &PlanNode, columns: &[String]) -> Option<StaleIndexStatistics> {
-    let table = n.object.clone().or_else(|| n.names.relation.as_ref().map(relation_label))?;
-    let leaf = node_table_leaf(cx.input.policy().plan, n).unwrap_or_else(|| table_leaf(&table));
-    let columns: Vec<String> = columns.iter().map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect();
-    if columns.is_empty() {
+    let policy = cx.input.policy();
+    let table = actionable_object_for_grammar(policy, n)?;
+    let raw_leaf = node_table_leaf_raw(policy.plan, n).unwrap_or_else(|| table_leaf(&table));
+    let raw_columns: Vec<String> = columns.iter().map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect();
+    if raw_columns.is_empty() {
         return None;
     }
-    let mut indexes = columns.iter().map(|c| index_seeked_on(cx, &leaf, c)).collect::<Option<Vec<_>>>()?;
+    let mut indexes = raw_columns.iter().map(|c| index_seeked_on(cx, &raw_leaf, c)).collect::<Option<Vec<_>>>()?;
     indexes.dedup();
+    let columns: Vec<String> =
+        raw_columns.iter().map(|c| culprit_model::plan::format_plan_ident_for_grammar(c, policy.grammar())).collect();
     let table_rows = n.table_rows.or_else(|| {
         cx.nodes
             .iter()
-            .filter(|m| node_table_leaf(cx.input.policy().plan, m).is_some_and(|o| o.eq_ignore_ascii_case(&leaf)))
+            .filter(|m| node_table_leaf_raw(policy.plan, m).is_some_and(|o| o.eq_ignore_ascii_case(&raw_leaf)))
             .find_map(|m| m.table_rows)
     });
     Some(StaleIndexStatistics { table, columns, indexes, table_rows })
@@ -271,8 +275,9 @@ pub fn stale_index_statistics_detail(s: &StaleIndexStatistics, catalog: Option<&
 /// The index of `table` the plan seeks on `column`, which makes the column that index's key. SQL Server writes each of a
 /// seek's conditions key first: `[id] = [db].[app].[orders].[id]`.
 fn index_seeked_on(cx: &Cx, leaf: &str, column: &str) -> Option<String> {
+    let grammar = cx.input.policy().grammar();
     cx.nodes.iter().find_map(|n| {
-        let same_table = node_table_leaf(cx.input.policy().plan, n).is_some_and(|o| o.eq_ignore_ascii_case(leaf));
+        let same_table = node_table_leaf_raw(cx.input.policy().plan, n).is_some_and(|o| o.eq_ignore_ascii_case(leaf));
         let keyed = n.seek_predicate.as_deref().is_some_and(|seek| {
             top_level_and(seek)
                 .into_iter()
@@ -281,6 +286,10 @@ fn index_seeked_on(cx: &Cx, leaf: &str, column: &str) -> Option<String> {
         if !(same_table && keyed) {
             return None;
         }
-        n.names.index.as_ref().map(|index| index.as_str().to_owned()).or_else(|| n.index.as_deref().map(table_leaf))
+        n.names
+            .index
+            .as_ref()
+            .map(|index| culprit_model::plan::format_plan_ident_for_grammar(index.as_str(), grammar))
+            .or_else(|| n.index.as_deref().map(table_leaf))
     })
 }

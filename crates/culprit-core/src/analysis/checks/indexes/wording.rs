@@ -16,7 +16,8 @@ impl CounterPeriod {
         use crate::engines::CounterResetBasis;
         let profile = access.profile();
         let days = counter_days(snapshot);
-        let start = profile.unknown_counter_start_key(profile.server_policy(&snapshot.server));
+        let start =
+            profile.server_policy(&snapshot.server).ok().and_then(|policy| profile.unknown_counter_start_key(policy));
         if let Some(start) = start.filter(|key| days.is_none() || *key == key!("support.since.userstat")) {
             return Self { start, days: None };
         }

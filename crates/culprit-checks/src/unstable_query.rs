@@ -308,7 +308,7 @@ fn words(wording: &Wording<'_>, case: &UnstableQuery<'_>, guidance: &UnstableDia
     } else if let Some(local_waits) = guidance.local_waits.filter(|_| !profile.abilities().sessions) {
         local_waits()
     } else {
-        case.recorded.sentence(profile.server_policy(wording.server()).name(), case.excess, guidance.wait_source)
+        case.recorded.sentence(profile.server_name(wording.server()), case.excess, guidance.wait_source)
     };
     f.summary = [spread, why].join(" ");
     f.metric_labels = metric_labels(case);

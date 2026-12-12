@@ -244,15 +244,16 @@ fn sanitize_lock_mode(raw: &str, policy: SqlDisclosure) -> &str {
 }
 
 /// A static collection sentence stays readable. A parser appendix and any other prose do not.
-fn publish_deadlock_note<'a>(note: &'a str, policy: SqlDisclosure) -> &'a str {
+fn publish_deadlock_note<'a>(
+    note: &'a str,
+    policy: SqlDisclosure,
+    keeps_collection_sentence: fn(&str) -> bool,
+) -> &'a str {
     if policy.allows_original() {
         return note;
     }
     let recovery = note.lines().next().unwrap_or("");
-    if recovery == culprit_core::t!("provider.mssql.deadlocks.configured_file_unavailable")
-        || recovery == culprit_core::t!("provider.mssql.deadlocks.configured_file_recent")
-        || recovery == culprit_core::t!("provider.mssql.deadlocks.database_session_recent")
-    {
+    if keeps_collection_sentence(recovery) {
         return recovery;
     }
     policy.opaque(note)
@@ -291,7 +292,9 @@ pub fn deadlocks(
             "counted_since": report.counted_since,
         },
         "database_scope_note": (!database_scope).then(|| culprit_core::t!("evidence.deadlocks.database_scope")),
-        "note": report.note.as_deref().map(|note| publish_deadlock_note(note, policy)),
+        "note": report.note.as_deref().map(|note| {
+            publish_deadlock_note(note, policy, engine.spec().plan.keeps_deadlock_collection_sentence)
+        }),
         "deadlocks": report.deadlocks.iter().take(20).map(|d| json!({
             "id": masker.mask_if(policy, SensitiveKind::NativeIdentity, &d.id),
             "at": d.at,
@@ -405,9 +408,52 @@ mod tests {
             source: "system_health event files".into(),
             ..Default::default()
         };
-        let response = deadlocks(&report, test_engine(), test_policy(), &IdentityMasker::unstamped(), None);
+        let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+        let response = deadlocks(
+            &report,
+            engine.clone(),
+            SqlDisclosure::redacted(engine.grammar()),
+            &IdentityMasker::unstamped(),
+            None,
+        );
         assert_eq!(response["note"], sentence);
         assert!(!response.to_string().contains("marker-plan"));
+    }
+
+    #[test]
+    fn a_deadlock_collection_sentence_stays_only_for_the_engine_that_owns_it() {
+        let roster = culprit_portable_roster::builtin_roster();
+        let mssql = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
+        let postgres = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
+        for sentence in [
+            culprit_core::t!("provider.mssql.deadlocks.configured_file_unavailable"),
+            culprit_core::t!("provider.mssql.deadlocks.configured_file_recent"),
+            culprit_core::t!("provider.mssql.deadlocks.database_session_recent"),
+        ] {
+            let report = DeadlockReport {
+                note: Some(format!("{sentence}\n<marker-plan>")),
+                source: "system_health event files".into(),
+                ..Default::default()
+            };
+            let kept = deadlocks(
+                &report,
+                mssql.clone(),
+                SqlDisclosure::redacted(mssql.grammar()),
+                &IdentityMasker::unstamped(),
+                None,
+            );
+            let withheld = deadlocks(
+                &report,
+                postgres.clone(),
+                SqlDisclosure::redacted(postgres.grammar()),
+                &IdentityMasker::unstamped(),
+                None,
+            );
+            assert_eq!(kept["note"], sentence);
+            assert_eq!(withheld["note"], "…");
+            assert!(!kept.to_string().contains("marker-plan"));
+            assert!(!withheld.to_string().contains("marker-plan"));
+        }
     }
 
     #[test]

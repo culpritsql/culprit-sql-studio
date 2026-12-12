@@ -258,7 +258,7 @@ fn access_concern(
     kind: culprit_model::plan::RelationalInputKind,
     access: &AccessComparison,
 ) -> Draft {
-    let input = what(cx.input.policy().plan, node);
+    let input = what_for_grammar(cx.input.policy(), node);
     let mut concern = Draft::new(
         PortablePlanRule::RelationalInputAccess.id(),
         InsightArea::Statistics,
@@ -276,7 +276,7 @@ fn access_concern(
     detail.extend(access.output_detail());
     detail.extend(access.root_output_detail(cx, node));
     concern.detail = detail.join(" ");
-    let leaf = node_table_leaf(cx.input.policy().plan, node).unwrap_or_else(|| table_leaf(&input));
+    let leaf = node_table_label(cx.input.policy(), node).unwrap_or_else(|| table_leaf(&input));
     concern.fix = format!("{} {}", access.investigation(), statistics::relational_input_advice(kind, &leaf));
     concern.verify = t!("insight.relational_input.verify");
     concern

@@ -635,16 +635,16 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         let dialect = roster.require(&ID).unwrap().spec().dialect();
         let attached = "audit.\"logs";
-        conn.execute_batch(&format!("ATTACH ':memory:' AS {};", dialect.quote(attached))).unwrap();
+        conn.execute_batch(&format!("ATTACH ':memory:' AS {};", dialect.quote(attached).unwrap())).unwrap();
         let table = "or.\"ders";
         let column = "customer.\"id";
         let keys = vec![format!("{column} DESC")];
-        let filter = format!("{} IS NOT NULL", dialect.quote(column));
+        let filter = format!("{} IS NOT NULL", dialect.quote(column).unwrap());
         for schema in ["main", attached] {
             conn.execute_batch(&format!(
                 "CREATE TABLE {} ({} INTEGER);",
-                dialect.qualified(&[schema, table]),
-                dialect.quote(column)
+                dialect.qualified(&[schema, table]).unwrap(),
+                dialect.quote(column).unwrap()
             ))
             .unwrap();
         }
@@ -653,7 +653,8 @@ mod tests {
         for (schema, qualified, name) in
             [("main", true, "ix.\"main"), (attached, true, "ix.\"attached"), ("main", false, "ix.\"unqualified")]
         {
-            let target = if qualified { dialect.qualified(&[schema, table]) } else { dialect.quote(table) };
+            let target =
+                if qualified { dialect.qualified(&[schema, table]).unwrap() } else { dialect.quote(table).unwrap() };
             let sql = dialect
                 .create_index(&NewIndex {
                     target: &target,
@@ -670,7 +671,7 @@ mod tests {
                 .query_row(
                     &format!(
                         "SELECT tbl_name, sql LIKE 'CREATE UNIQUE INDEX%WHERE%' FROM {}.sqlite_schema WHERE name = ?",
-                        dialect.quote(schema)
+                        dialect.quote(schema).unwrap()
                     ),
                     [name],
                     |row| Ok((row.get(0)?, row.get(1)?)),
@@ -679,7 +680,11 @@ mod tests {
             assert_eq!(found, (table.to_string(), true), "{sql}");
             let descending: bool = conn
                 .query_row(
-                    &format!("PRAGMA {}.index_xinfo({});", dialect.quote(schema), dialect.quote(name)),
+                    &format!(
+                        "PRAGMA {}.index_xinfo({});",
+                        dialect.quote(schema).unwrap(),
+                        dialect.quote(name).unwrap()
+                    ),
                     [],
                     |row| row.get(3),
                 )

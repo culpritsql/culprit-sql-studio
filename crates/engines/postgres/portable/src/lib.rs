@@ -39,9 +39,9 @@ mod tests {
     #[test]
     fn postgres_identifier_vocabulary_is_sorted_and_has_its_own_keywords() {
         assert!(RESERVED_IDENTIFIERS.windows(2).all(|pair| pair[0] < pair[1]));
-        assert_eq!(Postgres.quote("system_user"), "\"system_user\"");
-        assert_eq!(Postgres.quote("nonconcurrently"), "nonconcurrently");
-        assert_eq!(Postgres.quote("Mixed\"Case"), "\"Mixed\"\"Case\"");
+        assert_eq!(Postgres.quote("system_user").unwrap(), "\"system_user\"");
+        assert_eq!(Postgres.quote("nonconcurrently").unwrap(), "nonconcurrently");
+        assert_eq!(Postgres.quote("Mixed\"Case").unwrap(), "\"Mixed\"\"Case\"");
     }
 
     #[test]

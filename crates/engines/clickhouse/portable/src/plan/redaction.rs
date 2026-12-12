@@ -13,6 +13,21 @@ pub const SENSITIVE_OPERATORS: &[&str] = &[
     "ReadFromURL",
 ];
 
+pub const TABLE_OPERATORS: &[&str] = &["ReadFromMemoryStorage", "ReadFromMergeTree", "ReadFromTable"];
+
+pub const SAFE_DESCRIPTIONS: &[&str] = &[
+    "After GROUP BY",
+    "Before GROUP BY",
+    "Before LIMIT BY",
+    "Before ORDER BY",
+    "Before WINDOW",
+    "Change column names to column identifiers",
+    "Having",
+    "Projection",
+    "Where",
+    "…",
+];
+
 pub const OPERATORS: &[&str] = &[
     "Aggregating",
     "ArrayJoin",
@@ -36,15 +51,18 @@ pub const OPERATORS: &[&str] = &[
     "MergingAggregated",
     "Offset",
     "PartialSorting",
+    "ReadFromFile",
     "ReadFromMemoryStorage",
     "ReadFromMergeTree",
     "ReadFromNull",
     "ReadFromPreparedSource",
     "ReadFromRemote",
     "ReadFromRemoteParallelReplicas",
+    "ReadFromS3",
     "ReadFromStorage",
     "ReadFromSystemNumbers",
     "ReadFromTable",
+    "ReadFromURL",
     "ReadNothing",
     "Rollup",
     "Sorting",

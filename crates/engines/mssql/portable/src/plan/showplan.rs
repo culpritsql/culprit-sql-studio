@@ -5,7 +5,8 @@ use std::ops::Range;
 
 use culprit_model::GrammarProfile;
 use culprit_model::plan::{
-    MAX_PLAN_BYTES, is_iso_timestamp, is_scanner_identifier, sanitize_scanner_identifier, sanitize_sql_type_name,
+    MAX_PLAN_BYTES, is_iso_timestamp, is_scanner_identifier, sanitize_scanner_identifier,
+    sanitize_sql_type_name,
 };
 use culprit_model::sql::{redact_sql_for_grammar, strip_database};
 
@@ -702,7 +703,6 @@ impl<'a> XmlScanner<'a> {
                             pending_text = Some(PendingText { start: pos, end, decoded, has_cdata: true });
                         }
                     }
-                    self.saw_markup = true;
                     pos = end;
                     continue;
                 }
@@ -725,7 +725,6 @@ impl<'a> XmlScanner<'a> {
                         }
                         replacements.push((pos..end, "<!-- … -->".to_string()));
                     }
-                    self.saw_markup = true;
                     pos = end;
                 } else if rest.starts_with("<?xml") {
                     return Err(ShowplanRedactionError::InvalidXmlDecl);
@@ -938,7 +937,7 @@ fn redact_attr_value(element: &str, attr: &str, decoded: &str, grammar: &Grammar
         AttrClass::ParameterType => Some(xml_escape(&parameter_types::redact(decoded).unwrap_or_default())),
         AttrClass::TextSql => Some(xml_escape(&strip_database(&redact_sql_for_grammar(decoded, grammar)))),
         AttrClass::SqlIdent => {
-            if is_scanner_identifier(decoded, grammar, 2, true) {
+            if is_valid_showplan_ident(decoded, grammar) {
                 None
             } else {
                 Some("…".to_string())
@@ -967,6 +966,14 @@ fn redact_attr_value(element: &str, attr: &str, decoded: &str, grammar: &Grammar
         }
         AttrClass::Mask => Some("…".to_string()),
     }
+}
+
+fn is_valid_showplan_ident(decoded: &str, grammar: &GrammarProfile) -> bool {
+    // One quoted-identifier rule. A token this grammar accepts as a closed quote is already decided.
+    if grammar.is_valid_quoted_identifier_token(decoded) {
+        return true;
+    }
+    is_scanner_identifier(decoded, grammar, 2, true)
 }
 
 fn is_nonnegative_number(s: &str) -> bool {
@@ -1227,6 +1234,10 @@ mod tests {
             try_redact_showplan("<ShowPlanXML/><![CDATA[SECRET_TOP_CDATA]]>", grammar),
             Err(ShowplanRedactionError::MalformedXml)
         );
+        assert_eq!(try_redact_showplan(&redaction_failed(), grammar), Err(ShowplanRedactionError::NoMarkup));
+        assert_eq!(redact_showplan(&redaction_failed(), grammar), redaction_failed());
+        assert_eq!(try_redact_showplan("<!-- SECRET_ONLY_COMMENT -->", grammar), Err(ShowplanRedactionError::NoMarkup));
+        assert_eq!(redact_showplan("<!-- SECRET_ONLY_COMMENT -->", grammar), redaction_failed());
         let mut many_attrs = String::from("<ShowPlanXML");
         for i in 0..=MAX_XML_ATTRS_PER_ELEMENT {
             many_attrs.push_str(&format!(" a{i}=\"1\""));

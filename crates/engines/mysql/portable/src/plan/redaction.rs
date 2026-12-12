@@ -4,6 +4,9 @@ use culprit_model::{catalog_key, i18n::CatalogKey, plan::plan_redaction_codes as
 
 pub const TRAILING_METRIC_KEYS: &[&str] = &["cost", "rows", "time", "loops"];
 
+pub const SYNTHETIC_TARGETS: &[&str] =
+    &["<temporary>", "<union temporary>", "<subquery#>", "<derived#>", "<materialized_subquery>"];
+
 pub const OPERATORS: &[&str] = &[
     "Aggregate",
     "Aggregate using temporary table",
@@ -149,7 +152,6 @@ pub const JSON_KEYS: &[(&str, u8)] = &[
     ("rows", c::JSON_METRIC),
     ("rows_examined_per_scan", c::JSON_METRIC),
     ("rows_produced_per_join", c::JSON_METRIC),
-    ("schema_name", c::JSON_IDENT),
     ("select_id", c::JSON_METRIC),
     ("select_list_subqueries", c::JSON_CONTAINER),
     ("sort_cost", c::JSON_METRIC),

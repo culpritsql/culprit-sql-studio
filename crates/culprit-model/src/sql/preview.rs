@@ -104,8 +104,9 @@ pub fn table_preview_sql_for_grammar(grammar: &GrammarProfile, options: &TablePr
     }
     let limit = options.limit.clamp(1, crate::limits::MAX_RESULT_ROWS);
     // Always quote catalog names, including lowercase reserved words. The advice dialect may omit simple quotes.
-    let quote = |name| grammar.quote_strict(name);
-    let name = format!("{}.{}", quote(&options.schema), quote(&options.table));
+    let quote =
+        |name: &str| grammar.quote_strict(name).map_err(|_| Error::invalid(t!("core.sql.preview.choose_table")));
+    let name = format!("{}.{}", quote(&options.schema)?, quote(&options.table)?);
     let mut sql = match grammar.preview_limit {
         PreviewLimit::Top => format!("SELECT TOP ({limit}) * FROM {name}"),
         PreviewLimit::TrailingLimit => format!("SELECT * FROM {name}"),
@@ -120,7 +121,7 @@ pub fn table_preview_sql_for_grammar(grammar: &GrammarProfile, options: &TablePr
             SortDirection::Asc => "ASC",
             SortDirection::Desc => "DESC",
         };
-        sql.push_str(&format!(" ORDER BY {} {direction}", quote(&order.column)));
+        sql.push_str(&format!(" ORDER BY {} {direction}", quote(&order.column)?));
     }
     if matches!(grammar.preview_limit, PreviewLimit::TrailingLimit) {
         sql.push_str(&format!(" LIMIT {limit}"));

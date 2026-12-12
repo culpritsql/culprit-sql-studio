@@ -137,7 +137,7 @@ impl PlanPolicy {
     pub fn statistics_advice(self, input: crate::StatisticsAdviceInput<'_>) -> (String, Option<String>) {
         match self.plan.statistics_advice {
             Some(advice) => advice(input),
-            None => (crate::t!("insight.misestimate.fix.refresh", table = input.table_leaf), input.refresh()),
+            None => (crate::t!("insight.misestimate.fix.refresh", table = input.table_label()), input.refresh()),
         }
     }
 

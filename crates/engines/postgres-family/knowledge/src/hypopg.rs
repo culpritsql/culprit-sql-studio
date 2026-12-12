@@ -16,7 +16,7 @@ impl Experiment {
             return Err(Error::new(ErrorCode::Unsupported, t!("provider.postgres.error.no_hypopg"))
                 .with_hint(t!("provider.postgres.error.no_hypopg_hint")));
         };
-        let schema = dialect.quote(namespace);
+        let schema = dialect.quote(namespace).map_err(|_| Error::invalid(t!("collection.invalid_source")))?;
         Ok(Self {
             reset_sql: format!("SELECT {schema}.hypopg_reset()"),
             create_sql: format!("SELECT * FROM {schema}.hypopg_create_index($1)"),

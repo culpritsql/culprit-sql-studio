@@ -202,7 +202,7 @@ fn fixture_view(_: ContributionInput<'_>, facts: Option<&FixtureSeventhPlanFacts
 fn roster_local_codec_and_companion_flow_through_insights_compare_and_exports() {
     let (seventh, other) = rosters();
     let engine = seventh.require(&OWNER).unwrap();
-    assert_eq!(engine.grammar().quote_strict("odd\"name"), "\"odd\"\"name\"");
+    assert_eq!(engine.grammar().quote_strict("odd\"name").unwrap(), "\"odd\"\"name\"");
     assert!(matches!(seventh.resolve(&OTHER), Err(EngineRefusal::UnknownEngine { .. })));
     assert!(matches!(other.resolve(&OWNER), Err(EngineRefusal::UnknownEngine { .. })));
 

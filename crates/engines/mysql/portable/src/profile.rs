@@ -218,6 +218,7 @@ static PLAN: PlanProfile = PlanProfile {
         args: &[("error", "1213")],
     }),
     deadlock_limitation: Some(TextSpec { key: catalog_key!("core.engines.mysql.deadlocks"), args: &[] }),
+    keeps_deadlock_collection_sentence: |_| false,
     dialect: &Mysql,
     parent_advice_kinds: &[],
     table_dialects: &[],
@@ -253,6 +254,10 @@ static PLAN: PlanProfile = PlanProfile {
     plan_ident_keep_parts: 1,
     plan_text_syntax: culprit_model::plan::plan_redaction_codes::TEXT_SYNTAX_ARROW_TREE,
     plan_sensitive_operators: &[],
+    plan_synthetic_targets: crate::plan::redaction::SYNTHETIC_TARGETS,
+    plan_table_operators: &[],
+    plan_safe_descriptions: &[],
+    plan_object_labels: &[],
 };
 
 static CATALOG: CatalogProfile = CatalogProfile {
@@ -575,7 +580,9 @@ fn hide_index(server: ServerPolicyInput<'_>, schema: &str, table: &str, index: &
         IndexVisibility::Ignored => "IGNORED",
         IndexVisibility::Invisible => "INVISIBLE",
     };
-    Some(format!("ALTER TABLE {} ALTER INDEX {} {state};", Mysql.qualified(&[schema, table]), Mysql.quote(index)))
+    let table = Mysql.qualified(&[schema, table]).ok()?;
+    let index = Mysql.quote(index).ok()?;
+    Some(format!("ALTER TABLE {table} ALTER INDEX {index} {state};"))
 }
 
 fn change_setting(server: ServerPolicyInput<'_>, name: &str, value: &str) -> SettingChange {
@@ -799,6 +806,11 @@ static GRAMMAR: GrammarProfile = GrammarProfile {
     predicate_case: PredicateCase::FoldOnlyUnqualified,
     bare_predicate_keywords: &[],
     reserved_identifiers: &[],
+    // MySQL unquoted identifiers may start with a digit (an all-digits name still reads as a number) and admit `$`.
+    regular_identifier: culprit_model::dialect::RegularIdentifier {
+        start: culprit_model::dialect::IdentifierChars { letters: true, digits: true, extra: b"_" },
+        rest: culprit_model::dialect::IdentifierChars { letters: true, digits: true, extra: b"_$" },
+    },
     dollar_quote: culprit_model::dialect::DollarQuote::Disabled,
     as_dollar_routine_bodies: true,
     unicode_quotes: None,
@@ -975,18 +987,17 @@ fn not_in_subquery(node: &culprit_model::plan::PlanNode) -> Option<Vec<&culprit_
 }
 
 fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (String, Option<String>) {
-    let table = input.table_leaf;
+    let table = input.table_label();
     let mariadb = is_mariadb_plan(&MARIADB_PRODUCT, input.flavor, input.server_version);
     let histograms = input.server_version.is_none_or(|version| culprit_model::version_at_least(version, [8, 0, 0]));
     if input.columns.is_empty() || (!mariadb && !histograms) {
-        return (culprit_model::t!("insight.misestimate.fix.refresh", table = table), input.refresh());
+        return (culprit_model::t!("insight.misestimate.fix.refresh", table = &table), input.refresh());
     }
-    let columns =
-        culprit_model::format::list(&input.columns.iter().map(|column| column.as_str().to_owned()).collect::<Vec<_>>());
+    let columns = culprit_model::format::list(&input.column_labels());
     let fix = if mariadb {
-        culprit_model::t!("insight.misestimate.fix.mariadb_columns", table = table, columns = columns)
+        culprit_model::t!("insight.misestimate.fix.mariadb_columns", table = &table, columns = columns)
     } else {
-        culprit_model::t!("insight.misestimate.fix.mysql_columns", table = table, columns = columns)
+        culprit_model::t!("insight.misestimate.fix.mysql_columns", table = &table, columns = columns)
     };
     let sql = input.qualified_table.map(|target| {
         let columns = input.quoted_columns();

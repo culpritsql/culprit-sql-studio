@@ -87,7 +87,10 @@ impl Probe {
             StatementsAccess::Failed(message) => missing.push(MissingCapability::sql(
                 Capability::StatementStats,
                 culprit_model::message!("provider.postgres.capability.statements.failed", error = message),
-                format!("GRANT pg_read_all_stats TO {};", quote_ident_for(self.owner.spec(), &self.user)),
+                format!(
+                    "GRANT pg_read_all_stats TO {};",
+                    quote_ident_for(self.owner.spec(), &self.user).unwrap_or_else(|_| "…".to_owned())
+                ),
             )),
         }
         if self.generic_plans() {
@@ -115,7 +118,10 @@ impl Probe {
             missing.push(MissingCapability::sql(
                 Capability::WaitStats,
                 culprit_model::message!("provider.postgres.capability.waits.hidden"),
-                format!("GRANT pg_monitor TO {};", quote_ident_for(self.owner.spec(), &self.user)),
+                format!(
+                    "GRANT pg_monitor TO {};",
+                    quote_ident_for(self.owner.spec(), &self.user).unwrap_or_else(|_| "…".to_owned())
+                ),
             ));
         }
         ServerInfo {

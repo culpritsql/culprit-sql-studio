@@ -252,19 +252,35 @@ fn node_name(name: &str, map: &mut Map<String, Value>) {
                 }
             }
             "Function Scan" | "Table Function Scan" => {
-                let (name, alias) = tokens(&target);
-                map.insert("Function Name".into(), json!(name));
-                if let Some(alias) = alias {
-                    map.insert("Alias".into(), json!(alias));
+                if let Some((qualified, alias)) = raw_tokens(&target)
+                    && let Some((schema, name)) = relation_parts(qualified)
+                    && alias.is_none_or(valid_component)
+                {
+                    if let Some(schema) = schema {
+                        map.insert("Schema".into(), json!(schema));
+                    }
+                    map.insert("Function Name".into(), json!(name));
+                    if let Some(alias) = alias {
+                        map.insert("Alias".into(), json!(unquote(alias)));
+                    }
                 }
             }
             "CTE Scan" | "WorkTable Scan" => {
-                let (name, alias) = tokens(&target);
-                map.insert("CTE Name".into(), json!(name));
-                map.insert("Alias".into(), json!(alias.unwrap_or(name)));
+                if let Some((name, alias)) = raw_tokens(&target)
+                    && valid_component(name)
+                    && alias.is_none_or(valid_component)
+                {
+                    let name = unquote(name);
+                    map.insert("CTE Name".into(), json!(name));
+                    map.insert("Alias".into(), json!(alias.map(unquote).unwrap_or(name)));
+                }
             }
             "Subquery Scan" | "Values Scan" | "Named Tuplestore Scan" => {
-                map.insert("Alias".into(), json!(tokens(&target).0));
+                if let Some((alias, None)) = raw_tokens(&target)
+                    && valid_component(alias)
+                {
+                    map.insert("Alias".into(), json!(unquote(alias)));
+                }
             }
             _ => relation(&target, map),
         }
@@ -274,15 +290,15 @@ fn node_name(name: &str, map: &mut Map<String, Value>) {
 
 /// `public.orders o` → Schema, Relation Name, Alias. Decode each quote-delimited component only after splitting.
 fn relation(target: &str, map: &mut Map<String, Value>) {
-    let (qualified, alias) = raw_tokens(target);
+    let Some((qualified, alias)) = raw_tokens(target) else { return };
     let Some((schema, table)) = relation_parts(qualified) else { return };
+    if alias.is_some_and(|name| !valid_component(name)) {
+        return;
+    }
     if let Some(schema) = schema {
         map.insert("Schema".into(), json!(schema));
     }
-    map.insert(
-        "Alias".into(),
-        json!(alias.filter(|name| valid_component(name)).map_or_else(|| table.clone(), unquote)),
-    );
+    map.insert("Alias".into(), json!(alias.map_or_else(|| table.clone(), unquote)));
     map.insert("Relation Name".into(), json!(table));
 }
 
@@ -302,28 +318,30 @@ fn relation_parts(name: &str) -> Option<(Option<String>, String)> {
 fn valid_component(token: &str) -> bool {
     if token.starts_with('"') {
         culprit_model::dialect::quoted_end(token.as_bytes(), 0, b'"', false).ok() == Some(token.len())
+            && culprit_model::plan::is_valid_decoded_plan_ident(&unquote(token))
     } else {
-        !token.is_empty() && !token.contains('"')
+        culprit_model::plan::is_scanner_identifier(token, &crate::profile::GRAMMAR, 1, false)
     }
 }
 
-/// First and second tokens, excluding whitespace inside a quoted identifier.
-fn raw_tokens(text: &str) -> (&str, Option<&str>) {
+/// First and optional second tokens, excluding whitespace inside a quoted identifier; rejects any
+/// unexpected trailing tokens so unquoted SQL clauses never smuggle into typed `SqlIdent` fields.
+fn raw_tokens(text: &str) -> Option<(&str, Option<&str>)> {
     let take = |text: &str| unquoted_position(text, |tail| tail.starts_with(char::is_whitespace)).unwrap_or(text.len());
     let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
     let (first, rest) = text.split_at(take(text));
     let rest = rest.trim_start();
-    (first, (!rest.is_empty()).then(|| &rest[..take(rest)]))
-}
-
-fn tokens(text: &str) -> (String, Option<String>) {
-    let (name, alias) = raw_tokens(text);
-    let name = match relation_parts(name) {
-        Some((Some(schema), name)) => format!("{schema}.{name}"),
-        Some((None, name)) => name,
-        None => name.to_owned(),
-    };
-    (name, alias.map(unquote))
+    if rest.is_empty() {
+        return Some((first, None));
+    }
+    let (second, tail) = rest.split_at(take(rest));
+    if !tail.trim().is_empty() {
+        return None;
+    }
+    Some((first, Some(second)))
 }
 
 fn split_unquoted<'a>(text: &'a str, delimiter: &str) -> Option<(&'a str, &'a str)> {
@@ -381,6 +399,9 @@ fn details(node: &mut Map<String, Value>, body: &str) {
             "Buckets" => {
                 insert_num(node, "Hash Buckets", value.split_whitespace().next().unwrap_or(value));
             }
+            // Header-only identifier keys belong strictly to the operator header line and may not be
+            // smuggled into typed `SqlIdent` fields via `Key: value` detail lines.
+            "Node Type" | "Relation Name" | "Schema" | "Alias" | "Index Name" | "Function Name" | "CTE Name" => {}
             _ => {
                 node.insert(key.to_string(), scalar(key, value));
             }

@@ -384,7 +384,7 @@ fn words(
     if regression.restarted {
         words.caveats.push(t!(
             "check.regression.caveat.restarted",
-            server = profile.server_policy(server).name(),
+            server = profile.server_name(server),
             when = server.started_at.as_deref().map(when_phrase).unwrap_or_default()
         ));
     }

@@ -10,7 +10,9 @@ use culprit_model::{
 
 pub fn setting_change(server: &ServerInfo, name: &str, value: &str, profile: &Profile) -> SettingChange {
     // A managed service changes server settings in its own control, not with SQL (`Platform::settings_control`).
-    let policy = profile.server_policy(server);
+    let Ok(policy) = profile.server_policy(server) else {
+        return SettingChange { how: String::new(), sql: None };
+    };
     if let Some(control) = server.platform().and_then(|p| p.settings_control()) {
         if let Some(mut database) = profile.database_setting(policy, name, value) {
             database.how.push(' ');
@@ -36,7 +38,9 @@ pub fn settings_change(server: &ServerInfo, changes: &[(&str, &str)], profile: &
     // On a managed service a setting kept per database is set with SQL, the others in the platform's control: one
     // sentence can't say both, so each says its own.
     let per_database = server.platform().is_some_and(|p| p.settings_control().is_some())
-        && changes.iter().any(|(n, v)| profile.database_setting(profile.server_policy(server), n, v).is_some());
+        && changes.iter().any(|(n, v)| {
+            profile.server_policy(server).ok().and_then(|policy| profile.database_setting(policy, n, v)).is_some()
+        });
     if per_database {
         let how: Vec<String> = each.into_iter().map(|c| c.how).collect();
         return SettingChange { how: how.join(" "), sql: (!sql.is_empty()).then(|| sql.join("\n")) };
@@ -90,7 +94,8 @@ impl CounterClock {
     ) -> Self {
         use culprit_model::CounterResetBasis;
         let days = counter_days(uptime_hours);
-        if let Some(key) = profile.unknown_counter_start_key(profile.server_policy(server))
+        if let Some(key) =
+            profile.server_policy(server).ok().and_then(|policy| profile.unknown_counter_start_key(policy))
             && (days.is_none() || key == culprit_model::key!("support.since.userstat"))
         {
             return Self::Owner(key);

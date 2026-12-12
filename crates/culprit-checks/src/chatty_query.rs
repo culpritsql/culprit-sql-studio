@@ -287,7 +287,7 @@ fn words(
 ) -> Words {
     let q = chatty.query;
     let profile = wording.profile();
-    let server_name = profile.server_policy(wording.server()).name();
+    let server_name = profile.server_name(wording.server());
     let workload = chatty.workload;
     let query = capitalize(&handle(q).words());
     let runs = runs_of(Some(workload), q);
@@ -551,7 +551,10 @@ pub fn counter_fix(server: &ServerInfo, isolated: bool, profile: &Profile) -> St
     if !isolated {
         return t!("check.chatty_query.fix.counter_compound");
     }
-    match profile.sequence_allocation_advice(profile.server_policy(server)) {
+    let Ok(policy) = profile.server_policy(server) else {
+        return String::new();
+    };
+    match profile.sequence_allocation_advice(policy) {
         SequenceAllocationAdvice::BatchInserts(batch) => batch,
         SequenceAllocationAdvice::CounterSequence(sequence) => {
             t!("check.chatty_query.fix.counter", sequence = sequence)

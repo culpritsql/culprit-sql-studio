@@ -144,7 +144,7 @@ pub async fn snapshot(
             &sources::STATEMENTS,
             culprit_model::message!(
                 "provider.postgres.coverage.statements_hidden",
-                user = quote_ident_for(probe.owner.spec(), &probe.user)
+                user = quote_ident_for(probe.owner.spec(), &probe.user).unwrap_or_else(|_| "…".to_owned())
             ),
         );
     }

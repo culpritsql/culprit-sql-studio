@@ -48,7 +48,10 @@ impl<'a> Diagnosis for InvalidIndexCheck<'a> {
         let facts = scan.contribution(&self.facts)?;
         let profile = scan.engine().spec();
         let fields = self.base.fields();
-        if profile.inactive_index_state(profile.server_policy(&fields.server)) != IndexState::Invalid {
+        let Ok(policy) = profile.server_policy(&fields.server) else {
+            return Err(EngineRefusal::InvalidSource.into());
+        };
+        if profile.inactive_index_state(policy) != IndexState::Invalid {
             return Err(EngineRefusal::InvalidSource.into());
         }
         if !facts.catalog_available || !facts.watched_a_week {

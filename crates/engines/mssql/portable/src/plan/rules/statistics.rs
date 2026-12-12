@@ -35,17 +35,22 @@ pub(super) fn missing_statistics(cx: &Cx) -> Vec<Draft> {
         .map(|(n, columns)| {
             let mut d = Draft::new(MssqlPlanRule::MissingStatistics.id(), InsightArea::Statistics, cx.subtree(n), vec![n.id]);
             d.cap = Severity::Low;
+            let grammar = cx.policy.grammar();
+            let formatted_columns: Vec<String> = columns
+                .iter()
+                .map(|c| culprit_model::plan::format_plan_ident_for_grammar(c, grammar))
+                .collect();
             d.title = t!(
                 "insight.missing_statistics.title",
-                named = known(!columns.is_empty()),
-                columns = columns.join(", ")
+                named = known(!formatted_columns.is_empty()),
+                columns = formatted_columns.join(", ")
             );
             d.detail = match keys_without_statistics(cx, n, columns) {
                 Some(context) => stale_index_statistics_detail(&context, None),
                 None => t!("insight.missing_statistics.detail"),
             };
             if let Some(kind) = relational_input_kind(n) {
-                d.fix = relational_input_advice(kind, &what(n));
+                d.fix = relational_input_advice(kind, &what_for(n, cx.policy.grammar()));
             } else {
                 d.fix = t!("insight.missing_statistics.fix");
                 d.fix_sql = Some("SELECT name, is_auto_create_stats_on, is_read_only\n  FROM sys.databases\n WHERE database_id = DB_ID();".into());
@@ -67,19 +72,30 @@ pub(super) fn relational_input_advice(kind: culprit_model::plan_facts::Relationa
     }
 }
 
+fn node_leaf_raw(n: &PlanNode) -> Option<String> {
+    n.names
+        .relation
+        .as_ref()
+        .map(|relation| relation.relation.as_str().to_owned())
+        .or_else(|| n.object.as_deref().map(table_leaf))
+}
+
 fn keys_without_statistics(cx: &Cx, n: &PlanNode, columns: &[String]) -> Option<StaleIndexStatistics> {
-    let table = n.object.clone()?;
-    let columns: Vec<String> = columns.iter().map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect();
-    if columns.is_empty() {
+    let grammar = cx.policy.grammar();
+    let table = object_label(n, grammar)?;
+    let leaf = node_leaf_raw(n).unwrap_or_else(|| table_leaf(&table));
+    let raw_columns: Vec<String> = columns.iter().map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect();
+    if raw_columns.is_empty() {
         return None;
     }
-    let mut indexes = columns.iter().map(|c| index_seeked_on(cx, &table, c)).collect::<Option<Vec<_>>>()?;
+    let mut indexes = raw_columns.iter().map(|c| index_seeked_on(cx, &leaf, c)).collect::<Option<Vec<_>>>()?;
     indexes.dedup();
-    let leaf = table_leaf(&table);
+    let columns: Vec<String> =
+        raw_columns.iter().map(|c| culprit_model::plan::format_plan_ident_for_grammar(c, grammar)).collect();
     let table_rows = n.table_rows.or_else(|| {
         cx.nodes
             .iter()
-            .filter(|m| m.object.as_deref().is_some_and(|o| table_leaf(o).eq_ignore_ascii_case(&leaf)))
+            .filter(|m| node_leaf_raw(m).is_some_and(|o| o.eq_ignore_ascii_case(&leaf)))
             .find_map(|m| m.table_rows)
     });
     Some(StaleIndexStatistics { table, columns, indexes, table_rows })
@@ -95,15 +111,22 @@ pub fn stale_index_statistics_detail(s: &StaleIndexStatistics, catalog: Option<&
     detail.join(" ")
 }
 
-fn index_seeked_on(cx: &Cx, table: &str, column: &str) -> Option<String> {
-    let leaf = table_leaf(table);
+fn index_seeked_on(cx: &Cx, leaf: &str, column: &str) -> Option<String> {
+    let grammar = cx.policy.grammar();
     cx.nodes.iter().find_map(|n| {
-        let same_table = n.object.as_deref().is_some_and(|o| table_leaf(o).eq_ignore_ascii_case(&leaf));
+        let same_table = node_leaf_raw(n).is_some_and(|o| o.eq_ignore_ascii_case(leaf));
         let keyed = n.seek_predicate.as_deref().is_some_and(|seek| {
             top_level_and(seek)
                 .into_iter()
                 .any(|part| identifiers(part).first().is_some_and(|k| k.eq_ignore_ascii_case(column)))
         });
-        n.index.as_deref().filter(|_| same_table && keyed).map(table_leaf)
+        if !(same_table && keyed) {
+            return None;
+        }
+        n.names
+            .index
+            .as_ref()
+            .map(|index| culprit_model::plan::format_plan_ident_for_grammar(index.as_str(), grammar))
+            .or_else(|| n.index.as_deref().map(table_leaf))
     })
 }

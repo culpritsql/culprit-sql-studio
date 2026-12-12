@@ -56,7 +56,7 @@ impl TimescaleContinuousAggregate {
 }
 
 fn relation(dialect: &dyn Dialect, label: &TimescaleRelationLabel) -> String {
-    dialect.qualified(&[&label.schema, &label.name])
+    dialect.qualified(&[&label.schema, &label.name]).unwrap_or_else(|_| "…".to_owned())
 }
 fn boolean(value: bool) -> String {
     t!("view.jobs.continuous_aggregates.boolean", value = value.to_string())

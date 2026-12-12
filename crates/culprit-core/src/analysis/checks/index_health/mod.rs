@@ -30,7 +30,8 @@ pub(crate) const CHECKS: &[super::BuiltinCheck] = &[&OverlappingIndexCheck, &Ove
 pub(crate) fn hide_index_sql_in(snapshot: &Snapshot, i: &IndexStat, access: crate::EngineAccess) -> String {
     let profile = access.profile();
     if !i.is_disabled
-        && let Some(sql) = profile.hide_index(profile.server_policy(&snapshot.server), &i.schema, &i.table, &i.name)
+        && let Some(policy) = profile.server_policy(&snapshot.server).ok()
+        && let Some(sql) = profile.hide_index(policy, &i.schema, &i.table, &i.name)
     {
         return sql;
     }

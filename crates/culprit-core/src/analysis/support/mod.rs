@@ -463,7 +463,10 @@ pub(crate) fn log_lock_waits(
     profile: &crate::Profile,
 ) -> LockHolder {
     use crate::engines::LockCapture;
-    match profile.lock_history(profile.server_policy(server)).capture {
+    let Ok(policy) = profile.server_policy(server) else {
+        return LockHolder { lead: String::new(), sql: None };
+    };
+    match profile.lock_history(policy).capture {
         LockCapture::Existing(message) => LockHolder { lead: crate::i18n::t(message, &[]), sql: None },
         LockCapture::LogLockWaits => {
             culprit_postgres_knowledge::lock_capture::log_next_waits(server, settings, slower_than, profile)

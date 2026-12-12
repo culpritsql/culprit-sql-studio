@@ -1,8 +1,11 @@
 //! Native finding/report pages reuse the pure escaped page/SVG primitives.
 use super::markdown::metric_text;
-use super::{ExportOptions, ReportExport, exported_at, finding_line, node_label, rows_phrase, server_line, stats_line};
+use super::{
+    ExportOptions, ReportExport, exported_at, finding_line, node_label_for_grammar, rows_phrase, server_line,
+    stats_line,
+};
 use culprit_core::{Finding, Report, Severity, Unit, format, t};
-use culprit_plans::export::html::{notes_html, page};
+use culprit_plans::export::html::{notes_html_for, page};
 use culprit_plans::export::svg::{diagram_in, escape};
 use std::collections::HashMap;
 use std::fmt::Write;
@@ -88,7 +91,7 @@ fn finding_body(
                 )
             );
             if let Some(node) = focus.and_then(|id| plan.nodes().into_iter().find(|n| n.id == id)) {
-                let step = format!("<b>{}</b>", escape(&node_label(node)));
+                let step = format!("<b>{}</b>", escape(&node_label_for_grammar(node, view.policy().grammar())));
                 let predicate = node
                     .predicate
                     .as_deref()
@@ -161,7 +164,9 @@ fn finding_body(
         out.push_str("</ul>");
     }
     if let Some(plan) = queries.first().and_then(|(_, q)| q.plan.as_ref()) {
-        out.push_str(&notes_html(&options.notes, plan));
+        let plan = export.prepare_plan(plan)?;
+        let view = export.plan_view(&plan)?;
+        out.push_str(&notes_html_for(&options.notes, &plan, view.policy().grammar()));
     }
     out.push_str("</section>");
     Ok(())

@@ -338,7 +338,7 @@ fn words(wording: &Wording<'_>, case: &WarningCase<'_>, handle: fn(&QueryStat) -
                     t!("check.plan_warnings.title.join_dropped", query = capitalize(&query), tense = tense),
                     t!(
                         "check.plan_warnings.summary.join_dropped",
-                        engine = wording.profile().server_policy(wording.server()).name()
+                        engine = wording.profile().server_name(wording.server())
                     ),
                     t!("check.plan_warnings.fix.join_dropped"),
                 ),

@@ -3,9 +3,9 @@
 #[cfg(feature = "native-profile")]
 use culprit_model::Result;
 use culprit_model::dialect::{
-    Backslash, DashCommentRule, Dialect, DoubleQuote, GrammarProfile, IdentifierQuote, IndexKeys, NewIndex,
-    PredicateCase, PreviewLimit, ReadSafetyProfile, SettingTextLiteral, SqlMode, identifier_token_end_for_grammar,
-    unique,
+    Backslash, DashCommentRule, Dialect, DoubleQuote, EmptyIdentifier, GrammarProfile, IdentifierQuote, IndexKeys,
+    NewIndex, PredicateCase, PreviewLimit, ReadSafetyProfile, SettingTextLiteral, SqlMode,
+    identifier_token_end_for_grammar, unique,
 };
 #[cfg(feature = "native-profile")]
 use culprit_model::dialect::{CreateIndexGrammar, MaintenanceGrammar, MaintenanceKind, SqlToken, maintenance::word};
@@ -13,8 +13,11 @@ use culprit_model::dialect::{CreateIndexGrammar, MaintenanceGrammar, Maintenance
 pub(super) struct Sqlite;
 
 impl Dialect for Sqlite {
-    fn quote(&self, ident: &str) -> String {
-        format!("\"{}\"", ident.replace('"', "\"\""))
+    fn quote(&self, ident: &str) -> Result<String, EmptyIdentifier> {
+        if ident.is_empty() {
+            return Err(EmptyIdentifier);
+        }
+        Ok(format!("\"{}\"", ident.replace('"', "\"\"")))
     }
 
     fn create_index_with_keys(&self, index: &NewIndex, key_source: IndexKeys<'_>) -> Option<String> {
@@ -24,24 +27,20 @@ impl Dialect for Sqlite {
             let leaf = index.target[at..].trim_start().strip_prefix('.')?.trim_start();
             Some((index.target[..at].trim_end(), leaf))
         });
+        let quoted_name = self.quote(index.name).ok()?;
+        let keys = key_source.render(self, index, false).ok()?;
         let (name, target) = match qualified {
-            Some((schema, leaf)) => (format!("{schema}.{}", self.quote(index.name)), leaf),
+            Some((schema, leaf)) => (format!("{schema}.{quoted_name}"), leaf),
             None => {
                 if let IndexKeys::Statement { table_schema, .. } = key_source
                     && !table_schema.eq_ignore_ascii_case("main")
                 {
                     return None;
                 }
-                (self.quote(index.name), index.target)
+                (quoted_name, index.target)
             }
         };
-        let mut sql = format!(
-            "CREATE {}INDEX IF NOT EXISTS {}\n    ON {} ({})",
-            unique(index),
-            name,
-            target,
-            key_source.render(self, index, false)
-        );
+        let mut sql = format!("CREATE {}INDEX IF NOT EXISTS {name}\n    ON {target} ({keys})", unique(index));
         if let Some(filter) = index.filter {
             sql.push_str(&format!("\n    WHERE {filter}"));
         }
@@ -50,7 +49,10 @@ impl Dialect for Sqlite {
     }
 
     fn drop_index(&self, schema: &str, _table: &str, index: &str) -> String {
-        format!("DROP INDEX IF EXISTS {};", self.qualified(&[schema, index]))
+        match self.qualified(&[schema, index]) {
+            Ok(name) => format!("DROP INDEX IF EXISTS {name};"),
+            Err(_) => String::new(),
+        }
     }
 
     fn refresh_statistics(&self, target: &str) -> Option<String> {
@@ -85,6 +87,11 @@ pub static GRAMMAR: GrammarProfile = GrammarProfile {
     predicate_case: PredicateCase::FoldAll,
     bare_predicate_keywords: &[],
     reserved_identifiers: &[],
+    // SQLite bare identifiers: a letter or `_`, then letters, digits, `_` or `$`.
+    regular_identifier: culprit_model::dialect::RegularIdentifier {
+        start: culprit_model::dialect::IdentifierChars { letters: true, digits: false, extra: b"_" },
+        rest: culprit_model::dialect::IdentifierChars { letters: true, digits: true, extra: b"_$" },
+    },
     dollar_quote: culprit_model::dialect::DollarQuote::Disabled,
     as_dollar_routine_bodies: false,
     unicode_quotes: None,
@@ -194,7 +201,7 @@ mod tests {
 
     #[test]
     fn read_admission_keeps_sqlite_quoting_and_side_effect_rules() {
-        assert_eq!(GRAMMAR.quote_strict("a\"b"), "\"a\"\"b\"");
+        assert_eq!(GRAMMAR.quote_strict("a\"b").unwrap(), "\"a\"\"b\"");
         assert!(!GRAMMAR.nested_block_comments);
         assert!(GRAMMAR.implicit_statement_boundary.is_none());
         assert_eq!(READ_SAFETY.read_starts, ["SELECT", "WITH", "VALUES", "EXPLAIN"]);

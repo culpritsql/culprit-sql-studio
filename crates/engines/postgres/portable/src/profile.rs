@@ -153,11 +153,11 @@ fn trigram_index_sql(input: culprit_model::LeadingWildcardIndexInput<'_>) -> Opt
     };
     let column = input.column.as_str();
     let index = format!("ix_{}_{}_trgm", input.table_leaf.to_ascii_lowercase(), column.to_ascii_lowercase());
+    let index = input.dialect.quote(&index).ok()?;
+    let column = input.dialect.quote(column).ok()?;
     Some(format!(
-        "CREATE EXTENSION IF NOT EXISTS pg_trgm;\nCREATE INDEX{concurrently} {}\n    ON {} USING gin ({} gin_trgm_ops);",
-        input.dialect.quote(&index),
-        input.qualified_table,
-        input.dialect.quote(column),
+        "CREATE EXTENSION IF NOT EXISTS pg_trgm;\nCREATE INDEX{concurrently} {index}\n    ON {} USING gin ({column} gin_trgm_ops);",
+        input.qualified_table
     ))
 }
 
@@ -197,6 +197,7 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
     unsupported_format: Some(family::unsupported_explain_format),
     deadlock_retry_detail: Some(family::DEADLOCK_RETRY_DETAIL),
     deadlock_limitation: Some(TextSpec { key: catalog_key!("core.engines.postgres.deadlocks"), args: &[] }),
+    keeps_deadlock_collection_sentence: |_| false,
     dialect: &Postgres,
     parent_advice_kinds: &["timescale-chunk"],
     table_dialects: &[
@@ -236,6 +237,10 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
     plan_ident_keep_parts: 2,
     plan_text_syntax: culprit_model::plan::plan_redaction_codes::TEXT_SYNTAX_COSTED_TREE,
     plan_sensitive_operators: &[],
+    plan_synthetic_targets: &[],
+    plan_table_operators: &[],
+    plan_safe_descriptions: &[],
+    plan_object_labels: family::plan::redaction::OBJECT_LABELS,
 };
 
 pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
@@ -261,6 +266,11 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
     predicate_case: PredicateCase::FoldAll,
     bare_predicate_keywords: &[],
     reserved_identifiers: RESERVED_IDENTIFIERS,
+    // PostgreSQL bare identifiers: a letter or `_`, then letters, digits, `_` or `$`.
+    regular_identifier: culprit_model::dialect::RegularIdentifier {
+        start: culprit_model::dialect::IdentifierChars { letters: true, digits: false, extra: b"_" },
+        rest: culprit_model::dialect::IdentifierChars { letters: true, digits: true, extra: b"_$" },
+    },
     dollar_quote: culprit_model::dialect::DollarQuote::IdentifierTag,
     as_dollar_routine_bodies: false,
     unicode_quotes: None,
@@ -614,9 +624,10 @@ fn database_setting(server: ServerPolicyInput<'_>, name: &str, value: &str) -> O
     }
     Some(SettingChange {
         how: t!("core.engines.postgres.database_setting", name = name, value = value),
-        sql: GRAMMAR
-            .setting_literal(value)
-            .map(|literal| format!("ALTER DATABASE {} SET {name} = {literal};", Postgres.quote(server.database))),
+        sql: GRAMMAR.setting_literal(value).and_then(|literal| {
+            let database = Postgres.quote(server.database).ok()?;
+            Some(format!("ALTER DATABASE {database} SET {name} = {literal};"))
+        }),
     })
 }
 
@@ -699,12 +710,12 @@ fn non_sargable_advice(input: culprit_model::NonSargableAdviceInput<'_>) -> Stri
 }
 
 fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (String, Option<String>) {
-    let table = input.table_leaf;
+    let table = input.table_label();
     if input.on_expression {
-        return (culprit_model::t!("insight.misestimate.fix.postgres_expression", table = table), input.refresh());
+        return (culprit_model::t!("insight.misestimate.fix.postgres_expression", table = &table), input.refresh());
     }
     if input.columns.len() < 2 {
-        return (culprit_model::t!("insight.misestimate.fix.postgres", table = table), input.refresh());
+        return (culprit_model::t!("insight.misestimate.fix.postgres", table = &table), input.refresh());
     }
     let sql = input.qualified_table.map(|target| {
         let statistic = input.statistic_name("", "_stats");
@@ -715,5 +726,5 @@ CREATE STATISTICS {statistic} (dependencies, mcv) ON {columns} FROM {target};
 ANALYZE {target};"
         )
     });
-    (culprit_model::t!("insight.misestimate.fix.postgres_columns", table = table), sql)
+    (culprit_model::t!("insight.misestimate.fix.postgres_columns", table = &table), sql)
 }
