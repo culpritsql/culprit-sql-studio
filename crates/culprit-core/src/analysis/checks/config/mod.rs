@@ -2,13 +2,11 @@
 //! SQL Server (`mssql`), PostgreSQL (`postgres`), MySQL and MariaDB (`mysql`), and SQLite (`sqlite`).
 
 use crate::analysis::evidence::Requirement as Evidence;
-pub(crate) use crate::analysis::support::{
-    Handle, app_queries_in, check_query_plan, counter_rate_per_day, days_between, qualified_in, query_handle,
-    setting_change_in, severity_for_time, severity_for_time_of, statement_handle_of,
-};
-pub(crate) use crate::{EngineAccess, Finding, SettingChange, SnapshotDraft as Snapshot};
-pub(crate) use culprit_model::finding::{Category, CheckInfo, Confidence};
-pub(crate) use culprit_model::{Severity, t};
+use crate::analysis::support::{Handle, check_query_plan, statement_handle_of};
+pub(crate) use crate::analysis::support::{app_queries_in, query_handle};
+use crate::{EngineAccess, Finding, SnapshotDraft as Snapshot};
+use culprit_model::finding::{Category, CheckInfo};
+use culprit_model::t;
 
 pub(crate) mod kit;
 pub(crate) mod query_store;

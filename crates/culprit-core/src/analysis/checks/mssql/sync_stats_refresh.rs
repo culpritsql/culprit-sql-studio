@@ -97,7 +97,9 @@ mod tests {
         assert_eq!(findings[0].severity, Severity::High);
         assert!(findings[0].summary.contains("AUTO_UPDATE_STATISTICS_ASYNC"));
         assert!(
-            findings[0].fix.as_ref().unwrap().sql.as_deref().unwrap().contains("SET AUTO_UPDATE_STATISTICS_ASYNC ON;")
+            crate::test_support::granted_fix(&snap, findings[0].fix.as_ref().unwrap())
+                .unwrap()
+                .contains("SET AUTO_UPDATE_STATISTICS_ASYNC ON;")
         );
     }
 
