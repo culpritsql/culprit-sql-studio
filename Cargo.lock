@@ -1822,7 +1822,6 @@ name = "culprit-synthesis"
 version = "0.6.5"
 dependencies = [
  "chrono",
- "culprit-check-kit",
  "culprit-evidence",
  "culprit-model",
  "culprit-protocol",
