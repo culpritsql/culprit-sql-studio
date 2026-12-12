@@ -1,9 +1,7 @@
 //! Parse saved SQL Server graphs and native event envelopes without I/O.
 use culprit_model::{
     Error, Result,
-    deadlock::{
-        Deadlock, DeadlockPolicy, DeadlockProcess, DeadlockResource, LockHolder, classify_for, redact_in,
-    },
+    deadlock::{Deadlock, DeadlockPolicy, DeadlockProcess, DeadlockResource, LockHolder, classify_for, redact_in},
     message, t,
 };
 
@@ -111,22 +109,21 @@ fn child<'a, 'i>(node: Node<'a, 'i>, name: &str) -> Option<Node<'a, 'i>> {
 fn text_of(node: Node) -> Option<String> {
     let text: String = node.descendants().filter(|n| n.is_text()).filter_map(|n| n.text()).collect();
     let text = text.trim();
-    (!text.is_empty() && !text.eq_ignore_ascii_case("unknown")).then(|| clip(text))
+    // XML admission bounds the whole graph. A premature cut here can turn a qualified
+    // database name into a bare identifier before the shared statement redactor sees it.
+    (!text.is_empty() && !text.eq_ignore_ascii_case("unknown")).then(|| text.to_owned())
 }
 
-fn clip(text: &str) -> String {
-    const MAX: usize = 4000;
-    if text.chars().count() <= MAX {
-        text.to_string()
-    } else {
-        format!("{}…", text.chars().take(MAX).collect::<String>())
-    }
-}
-
-/// `db.schema.table` → `schema.table`.
-fn object_of(name: &str) -> String {
-    let parts: Vec<&str> = name.split('.').collect();
-    if parts.len() >= 2 { parts[parts.len() - 2..].join(".") } else { name.to_string() }
+/// SQL Server reports up to four components here. A dot inside brackets belongs to the name.
+fn object_of(name: &str) -> Option<String> {
+    let owner = &crate::PROFILE;
+    culprit_model::plan::sanitize_scanner_identifier_keep(
+        name,
+        owner.grammar(),
+        4,
+        usize::from(owner.plan.plan_ident_keep_parts),
+        false,
+    )
 }
 
 fn attr(node: Node, name: &str) -> Option<String> {
@@ -153,7 +150,7 @@ pub fn parse_deadlock_node(node: Node, source: &str, at: Option<String>) -> Opti
                 .as_ref()
                 .and_then(|(f, _)| attr(*f, "procname"))
                 .filter(|n| !matches!(n.to_ascii_lowercase().as_str(), "adhoc" | "unknown"))
-                .map(|n| object_of(&n));
+                .and_then(|n| object_of(&n));
             DeadlockProcess {
                 victim: victims.contains(&id),
                 session: attr(p, "spid"),
@@ -192,7 +189,7 @@ pub fn parse_deadlock_node(node: Node, source: &str, at: Option<String>) -> Opti
                     DeadlockResource {
                         id: attr(r, "id").unwrap_or_else(|| format!("{}{i}", r.tag_name().name())),
                         kind: r.tag_name().name().to_string(),
-                        object: attr(r, "objectname").map(|o| object_of(&o)),
+                        object: attr(r, "objectname").and_then(|o| object_of(&o)),
                         index: attr(r, "indexname"),
                         holders: holders("owner-list", "owner"),
                         waiters: holders("waiter-list", "waiter"),
