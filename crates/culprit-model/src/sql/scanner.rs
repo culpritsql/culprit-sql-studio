@@ -355,6 +355,31 @@ impl<'a, 'grammar> Scanner<'a, 'grammar> {
             ));
         }
 
+        // A quote glued to an identifier is not a declared string prefix (those are consumed from the
+        // prefix). Opening a string there shifts the next literal's boundaries and emits its body as a name.
+        // The mask `'?'` and the four LIKE shapes stay: a dollar quote redacts to `ä'?'`, and a second pass
+        // must leave that mask in place.
+        if options.strict_redaction && b == b'\'' && word_before(text, i) {
+            let (end, closed) = skip_quoted_closed_bytes(text, i, b'\'', default_backslash);
+            let body_end = if closed { end - 1 } else { end };
+            let body = &text[(i + 1).min(body_end)..body_end];
+            let already_masked = closed && matches!(body, "?" | "%?" | "?%" | "%?%");
+            if !already_masked {
+                self.prev_word_is_e = false;
+                self.i = text.len();
+                return Some((
+                    i,
+                    text.len(),
+                    RawSpan::StringLiteral {
+                        raw: &text[i..],
+                        quote: '\'',
+                        body: text.get(i + 1..).unwrap_or(""),
+                        closed: false,
+                    },
+                ));
+            }
+        }
+
         // Prefixed string literals when requested (`x'..'`, `b'..'`, `n'..'`, and on Postgres `e'..'`).
         let prefixed = options.prefixed_strings
             && (matches!(b, b'x' | b'X' | b'b' | b'B' | b'n' | b'N')

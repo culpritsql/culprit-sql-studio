@@ -3403,5 +3403,7 @@ mod tests {
         let national = redact_sql_for_grammar("SELECT c FROM t WHERE c = N'ZzqVal9mX4qR'", &grammar);
         assert!(!national.contains("ZzqVal"), "{national}");
         assert_eq!(redact_sql_for_grammar(&leaked, &grammar), leaked);
+        let masked = "SELECT ä'?' FROM orders";
+        assert_eq!(redact_sql_for_grammar(masked, &grammar), masked);
     }
 }
