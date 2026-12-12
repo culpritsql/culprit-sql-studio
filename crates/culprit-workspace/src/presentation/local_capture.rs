@@ -11,7 +11,7 @@ use culprit_core::{
 use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
 use serde_json::{Value, json};
 
-use super::statement::{public_json as statement, public_json_with as statement_with};
+use super::statement::statement_json;
 mod blocking;
 mod context;
 mod incident_history;
@@ -212,7 +212,9 @@ fn participant_with_authority(
     policy: Option<SqlDisclosure>,
     masker: &IdentityMasker<'_>,
 ) -> Value {
-    let qualified_statement = qualified_statement.filter(|_| row.key.request.is_some() && session_authority);
+    let statement = qualified_statement
+        .filter(|_| row.key.request.is_some() && session_authority)
+        .map(|payload| statement_json(payload, policy));
     match policy.filter(|policy| !policy.allows_original()) {
         Some(policy) => json!({
             "actor": super::mask::mask_activity_key(&row.key, policy, masker),
@@ -224,13 +226,13 @@ fn participant_with_authority(
             "database": row.database.as_deref().map(|db| masker.mask(SensitiveKind::DatabaseName, db)),
             "idle": row.idle,
             "session_generation_disqualified": !session_authority,
-            "statement": qualified_statement.map(|payload| statement_with(payload, policy)),
+            "statement": statement,
         }),
         None => json!({
             "actor":row.key, "observed_at":observed_at, "scope":row.scope,
             "state":row.state, "command":row.command, "client":row.client,"database":row.database,
             "idle":row.idle,"session_generation_disqualified":!session_authority,
-            "statement":qualified_statement.map(statement),
+            "statement":statement,
         }),
     }
 }

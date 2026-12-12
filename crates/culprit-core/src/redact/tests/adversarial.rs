@@ -2675,16 +2675,19 @@ fn round43b_h4_h5_sqlite_opaque_text_and_strict_ascii_colon_params() {
         assert_eq!(text_out, "…", "SQLite redact_text_plan must withhold {filter_variant:?}, got {text_out:?}");
     }
 
-    // Valid SQLite parameters (`:ascii_ident`, `?`, `?N`, `@name`, `$name`) stay preserved.
+    // SQLite keeps only the declared S4 forms, including numbered dollar parameters.
     for good in [
         "|--SEARCH orders USING INDEX ix (k = :id)",
         "|--SEARCH orders USING INDEX ix (k = :_user_id_2)",
         "|--SEARCH orders USING INDEX ix (k = ?)",
         "|--SEARCH orders USING INDEX ix (k = @p1)",
-        "|--SEARCH orders USING INDEX ix (k = $p1)",
+        "|--SEARCH orders USING INDEX ix (k = $1)",
     ] {
         assert_eq!(crate::redact::redact_native_in(good, sqlite), good, "SQLite valid param must survive: {good}");
     }
+    let named = crate::redact::redact_native_in("|--SEARCH orders USING INDEX ix (k = $p1)", sqlite);
+    assert_eq!(named, "|--SEARCH orders USING INDEX ix (k = ?)");
+    assert_eq!(crate::redact::redact_native_in(&named, sqlite), named);
     let qnum = crate::redact::redact_native_in("|--SEARCH orders USING INDEX ix (k = ?1)", sqlite);
     assert!(qnum.starts_with("|--SEARCH orders USING INDEX ix (k = ?"), "SQLite ?1 must not withhold: {qnum:?}");
     assert_eq!(crate::redact::redact_native_in(&qnum, sqlite), qnum);

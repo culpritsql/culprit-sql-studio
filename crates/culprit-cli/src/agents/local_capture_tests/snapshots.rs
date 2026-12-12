@@ -115,15 +115,18 @@ async fn every_shared_operational_report_reaches_the_existing_english_mcp_operat
             )
             .await
             .unwrap();
-            let culprit_workspace::LocalCapturedAnalysis::Snapshot(original) = direct else {
-                panic!("expected the verified snapshot analysis");
-            };
-            assert_eq!(
-                report,
-                &culprit_workspace::presentation::local_capture::native_snapshot(&original).unwrap(),
-                "{}",
-                case.analysis,
-            );
+            use culprit_workspace::{LocalCapturedAnalysis, presentation::local_capture};
+            assert_eq!(direct.kind(), kind);
+            match direct {
+                LocalCapturedAnalysis::Snapshot(original) => {
+                    assert_eq!(report, &local_capture::native_snapshot(&original).unwrap(), "{}", case.analysis,)
+                }
+                LocalCapturedAnalysis::Mssql(_) => {
+                    let native = culprit_core::i18n::scope("en", || local_capture::public_json(direct)).unwrap();
+                    assert_eq!(value, native, "{}", case.analysis);
+                }
+                _ => panic!("expected a verified SQL Server report for {}", case.analysis),
+            }
         }
 
         assert_eq!(value["analysis"], json!(kind));

@@ -1,5 +1,5 @@
 //! Bounded historical report values and proven redacted statement previews, without private receipt internals.
-use crate::presentation::{mask::IdentityMasker, statement::public_json as statement_context};
+use crate::presentation::{mask::IdentityMasker, statement::statement_json};
 use crate::{LocalSnapshotAnalysis, LocalSnapshotReport};
 use culprit_core::{
     Result,
@@ -58,7 +58,7 @@ fn report_value(
         LocalSnapshotReport::Jobs { report, section } => jobs(analysis, report, section, policy, masker)?,
         LocalSnapshotReport::CurrentRequestWork(report) => {
             super::requires_query_grant(policy)?;
-            current_request_work(analysis, report)?
+            current_request_work(analysis, report, policy)?
         }
         LocalSnapshotReport::StatementWork(report) => {
             super::requires_query_grant(policy)?;
@@ -141,15 +141,8 @@ fn jobs(
         Some(policy) => report.limitations.iter().map(|line| policy.opaque(line).to_owned()).collect::<Vec<_>>(),
         None => report.limitations.clone(),
     };
-    let mut value = summary(
-        section.header.title.text(),
-        &summary_text,
-        None,
-        &None,
-        &limitations,
-        section.rows.len(),
-        entries,
-    );
+    let mut value =
+        summary(section.header.title.text(), &summary_text, None, &None, &limitations, section.rows.len(), entries);
     value["coverage"] = json!(section.header);
     value["entries_limited"] = json!(report.entries_limited || section.rows.len() > ENTRY_LIMIT);
     Ok(value)
@@ -158,6 +151,7 @@ fn jobs(
 fn current_request_work(
     analysis: &LocalSnapshotAnalysis,
     report: &culprit_core::CurrentRequestWorkReport,
+    policy: Option<SqlDisclosure>,
 ) -> Result<Value> {
     let entries = report.entries.iter().take(ENTRY_LIMIT).map(|entry| {
         let culprit_core::ObservationBody::Engine(fact) = single_source_fact(analysis, &entry.observation_key)? else {return Err(DeliveryProblem::Integrity.error());};
@@ -165,7 +159,7 @@ fn current_request_work(
         Ok(json!({
             "reference":reference(analysis,&entry.observation_key),"actor":entry.actor,"observed_at":entry.observed_at,"scope":entry.scope,
             "title":entry.title,"explanation":entry.explanation,"metrics":entry.metrics,
-            "statement":statement_context(statement),
+            "statement":statement_json(statement, policy),
             "investigation":entry.investigation,"verify":entry.verify,
         }))
     }).collect::<Result<Vec<_>>>()?;

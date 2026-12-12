@@ -69,7 +69,7 @@ pub fn public_json_with(payload: &DefinitionPayload, policy: SqlDisclosure) -> V
     statement_json(payload, Some(policy))
 }
 
-fn statement_json(payload: &DefinitionPayload, policy: Option<SqlDisclosure>) -> Value {
+pub(super) fn statement_json(payload: &DefinitionPayload, policy: Option<SqlDisclosure>) -> Value {
     match payload {
         DefinitionPayload::Available { text, .. } => {
             let preview = match policy {
