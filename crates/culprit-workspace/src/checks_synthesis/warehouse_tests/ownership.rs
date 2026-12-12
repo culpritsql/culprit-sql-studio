@@ -1,0 +1,301 @@
+//! The archive and the directly supplied proof path have identical ownership and receipt requirements.
+use super::{ChecksSynthesizer, EvidenceCapture, EvidenceFamily, settings_source, test_support};
+use culprit_core::retained_synthesis::collected_evidence::window_fixture::{
+    capture_selected, capture_selected_for_foreign_owner_refusal,
+};
+use culprit_core::telemetry::*;
+use culprit_evidence::original_projection::OriginalProjection;
+use culprit_model::Roster;
+use std::sync::Arc;
+
+fn analyzer(roster: Roster) -> ChecksSynthesizer {
+    ChecksSynthesizer::new_in(
+        Arc::new(culprit_core::analysis::Pipeline::builtin()),
+        "archive-redaction-parity",
+        Arc::new(roster),
+    )
+    .unwrap()
+}
+
+fn replay_with_both_policies(
+    primary: &EvidenceCapture,
+    context: &[&EvidenceCapture],
+) -> (DerivedDiagnosis, DerivedDiagnosis) {
+    let display = DerivedDisplayContext { connection_alias: "Orders".into(), environment: None, database_name: None };
+    let recorded_at = "2026-11-22T10:01:00Z";
+    let full = analyzer(culprit_portable_roster::builtin_roster())
+        .synthesize_captures(primary, context, recorded_at, &display)
+        .unwrap();
+    let proofs = std::iter::once(primary)
+        .chain(context.iter().copied())
+        .map(EvidenceCapture::verified_original)
+        .collect::<culprit_model::Result<Vec<_>>>()
+        .unwrap();
+    let originals = culprit_evidence::original_projection::borrow_originals(&proofs);
+    let roster = culprit_portable_roster::builtin_subset(&[primary.source().target.engine()]).unwrap();
+    let scoped = analyzer(roster).analyze_originals(&originals, recorded_at, &display, vec![]).unwrap();
+    assert_eq!(full.description.inputs, scoped.description.inputs);
+    assert_eq!(full.description.analysis_id, scoped.description.analysis_id);
+    (full, scoped)
+}
+
+#[tokio::test]
+async fn scoped_incident_redaction_preserves_the_serialized_incident() {
+    let (source, rows) = test_support::diagnostic_evidence_cases().remove(0);
+    let primary =
+        capture_selected(source, rows, 501, "2020-01-01T12:15:00Z", &[EvidenceFamily::OperationalSamples]).await;
+    let (full, scoped) = replay_with_both_policies(&primary, &[]);
+    assert_eq!(full.incidents.len(), 1);
+    assert_eq!(serde_json::to_vec(&full.incidents).unwrap(), serde_json::to_vec(&scoped.incidents).unwrap());
+}
+
+#[tokio::test]
+async fn scoped_job_redaction_preserves_the_serialized_change() {
+    let (source, rows) = test_support::job_execution_evidence(test_support::JobExecutionCase::TimescaleFailed);
+    let primary =
+        capture_selected(source, rows, 502, "2026-11-22T10:00:00Z", &[EvidenceFamily::OperationalSamples]).await;
+    let (full, scoped) = replay_with_both_policies(&primary, &[]);
+    assert!(full.changes.iter().any(|change| change.change.job_execution.is_some()));
+    assert_eq!(serde_json::to_vec(&full.changes).unwrap(), serde_json::to_vec(&scoped.changes).unwrap());
+}
+
+async fn rep_gauge_capture(minute: u8, queue: u64) -> EvidenceCapture {
+    use culprit_core::facts::{EngineFact, MysqlFact};
+    let (mut source, mut rows) = test_support::galera_evidence(test_support::GaleraCase::Queued);
+    let from = format!("2020-01-01T00:{minute:02}:00Z");
+    let until = format!("2020-01-01T00:{minute:02}:01Z");
+    let SourceObservation::Snapshot {
+        snapshot,
+        scope: Some(EngineFact::Mysql(MysqlFact::GaleraScope { metadata })),
+        ..
+    } = &mut source.observation
+    else {
+        panic!("expected Galera snapshot")
+    };
+    metadata.observed_at.clone_from(&from);
+    snapshot.observed_from.clone_from(&from);
+    snapshot.observed_until.clone_from(&until);
+    let [TelemetryRecord::Operational(row)] = rows.as_mut_slice() else { panic!("expected one point") };
+    let culprit_core::ObservationBody::Engine(EngineFact::Mysql(MysqlFact::MariadbGalera(point))) = &mut row.body
+    else {
+        panic!("expected a Galera reading");
+    };
+    point.observed_from.clone_from(&from);
+    point.observed_until = until;
+    point.receive_queue = Some(queue.to_string());
+    row.key = point.key().unwrap();
+    capture_selected(source, rows, 510 + u64::from(minute), &from, &[EvidenceFamily::OperationalSamples]).await
+}
+
+#[tokio::test]
+async fn scoped_replication_redaction_preserves_the_serialized_change() {
+    let earlier = rep_gauge_capture(1, 7).await;
+    let later = rep_gauge_capture(4, 107).await;
+    let (full, scoped) = replay_with_both_policies(&later, &[&earlier]);
+    assert_eq!(full.changes.len(), 1);
+    assert_eq!(full.changes[0].change.kind, culprit_core::EventKind::Replication);
+    assert_eq!(serde_json::to_vec(&full.changes).unwrap(), serde_json::to_vec(&scoped.changes).unwrap());
+}
+
+async fn changed_setting(primary: &CollectionDescription, at: &str, value: &str, sequence: u64) -> EvidenceCapture {
+    let (mut source, rows) = settings_source(primary, at, value);
+    source.source = "native-settings".into();
+    source.continuity = SourceContinuity::Unverified;
+    capture_selected(source, rows, sequence, at, &[EvidenceFamily::SettingObservations]).await
+}
+
+#[tokio::test]
+async fn scoped_setting_redaction_preserves_the_serialized_change() {
+    let fixture = test_support::query_compilation_followup_original();
+    let original = fixture.source.clone();
+    let primary = capture_selected(
+        fixture.source,
+        fixture.records,
+        520,
+        "2020-01-01T12:01:00Z",
+        &[
+            EvidenceFamily::QueryDefinitions,
+            EvidenceFamily::PlanDefinitions,
+            EvidenceFamily::QueryRuntime,
+            EvidenceFamily::QueryWaits,
+        ],
+    )
+    .await;
+    let before = changed_setting(&original, "2020-01-01T10:00:00Z", "0", 521).await;
+    let after = changed_setting(&original, "2020-01-01T11:00:00Z", "8", 522).await;
+    let (full, scoped) = replay_with_both_policies(&primary, &[&before, &after]);
+    assert_eq!(full.changes.len(), 1);
+    assert_eq!(full.changes[0].change.object.as_deref(), Some("MAXDOP"));
+    assert_eq!(serde_json::to_vec(&full.changes).unwrap(), serde_json::to_vec(&scoped.changes).unwrap());
+}
+
+#[tokio::test]
+async fn an_exact_foreign_activity_receipt_cannot_contribute_to_an_incident() {
+    let (source, rows) = test_support::blocking_evidence(test_support::BlockingCase::Matched);
+    assert_eq!(source.target.engine(), culprit_core::engine_ids::POSTGRES);
+    let activity =
+        capture_selected(source, rows, 580, "2020-01-01T12:00:01Z", &[EvidenceFamily::ActivityObservations]).await;
+    let original = activity.verified_original().unwrap();
+    let TelemetryRecord::Activity(actor) = &original.records()[0].row().record else { panic!() };
+    let reference = original.reference(0).unwrap();
+
+    let (mut source, mut rows) = test_support::diagnostic_evidence_cases().remove(0);
+    assert_eq!(source.target.engine(), culprit_core::engine_ids::MSSQL);
+    let TelemetryRecord::Operational(observation) = &mut rows[0] else { panic!() };
+    let culprit_core::ObservationBody::DiagnosticRevision(saved) = &mut observation.body else { panic!() };
+    let episode = DiagnosticEpisode::start(
+        saved.episode.scope.clone(),
+        DiagnosticSignal::Activity {
+            key: actor.key.clone(),
+            condition: ActivityCondition::LongRunning,
+            policy: ActivityPolicy::default(),
+        },
+        "2020-01-01T12:00:02Z".into(),
+        reference.clone(),
+    )
+    .unwrap();
+    let at = "2020-01-01T12:00:03Z";
+    **saved = DiagnosticRevision::between(None, episode, at).unwrap().unwrap();
+    let current = saved.episode.clone();
+    observation.key.clone_from(&saved.id);
+    let TelemetryRecord::DiagnosticCheckpoint(checkpoint) = &mut rows[1] else { panic!() };
+    checkpoint.episodes = vec![current];
+    checkpoint.input = reference.capture_ref();
+    checkpoint.id = checkpoint.expected_id().unwrap();
+    let SourceObservation::Diagnostics(header) = &mut source.observation else { panic!() };
+    header.parent = reference.capture_ref();
+    header.analyzed_at = at.into();
+
+    let primary = capture_selected(source, rows, 581, at, &[EvidenceFamily::OperationalSamples]).await;
+    let display = DerivedDisplayContext { connection_alias: "Orders".into(), environment: None, database_name: None };
+    for roster in [
+        culprit_portable_roster::builtin_roster(),
+        culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap(),
+    ] {
+        let error = analyzer(roster).synthesize_captures(&primary, &[&activity], at, &display).unwrap_err();
+        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    }
+}
+
+#[tokio::test]
+async fn incident_contributors_must_share_the_scope_and_the_rows_typed_owner() {
+    let (mut source, rows) = test_support::blocking_evidence(test_support::BlockingCase::Matched);
+    // A scheduled Activity read has no focused request binding. A focused export would reject
+    // the changed actor before the archive reader had an independently authenticated row to check.
+    source.observation = SourceObservation::plain_activity(source.observation.activity().unwrap().clone());
+    let mut scope = DiagnosticScope::from_source(&source).unwrap();
+    for (foreign_database, foreign_native) in [(true, false), (false, true), (false, false)] {
+        let mut rows = rows.clone();
+        for record in &mut rows {
+            let TelemetryRecord::Activity(actor) = record else { panic!("activity") };
+            let native = if foreign_native {
+                actor.key.session.generation = "1".into();
+                actor.key.request = Some(NativeActivityIdentity { id: "2".into(), generation: "3".into() });
+                SessionNativeContext::Mysql(MysqlSessionContext {
+                    default_database: Some("orders".into()),
+                    request_schema: None,
+                    thread_type: None,
+                    thread_name: None,
+                })
+            } else {
+                SessionNativeContext::Postgres(PostgresSessionContext {
+                    database_oid: Some("42".into()),
+                    database_name: Some("db".into()),
+                    backend_type: Some("client backend".into()),
+                })
+            };
+            actor.session_context = Some(Box::new(ActivitySessionContext {
+                lifecycle: SessionLifecycle::Running,
+                login_age_ms: None,
+                last_request_end_age_ms: None,
+                client_library: None,
+                client_process_id: None,
+                native: Some(Box::new(native)),
+            }));
+            assert!(actor.is_valid());
+        }
+        let at = "2020-01-01T12:00:01Z";
+        let families = &[EvidenceFamily::ActivityObservations];
+        let activity = if foreign_native {
+            capture_selected_for_foreign_owner_refusal(source.clone(), rows, 583, at, families).await
+        } else {
+            capture_selected(source.clone(), rows, 583, at, families).await
+        };
+        let original = activity.verified_original().unwrap();
+        let exported = original.records()[0].row();
+        let TelemetryRecord::Activity(actor) = &exported.record else { panic!("activity") };
+        let reference = if foreign_native {
+            assert!(original.reference(0).is_err());
+            DiagnosticEvidenceRef {
+                capture: exported.capture.clone(),
+                manifest_sha256: original.capture_manifest_sha256().into(),
+                source_scope_id: original.source().captured_range().unwrap().scope_id.clone(),
+                stream: exported.record.stream(),
+                native_key: exported.record.native_identity(),
+                batch_id: exported.batch_id.clone(),
+                record_id: exported.record_id.clone().unwrap(),
+                payload_sha256: exported.payload_sha256().unwrap(),
+                representation_version: exported.representation_version,
+                row_ordinal: 0,
+            }
+        } else {
+            original.reference(0).unwrap()
+        };
+        scope.target = source.target.clone();
+        if foreign_database {
+            let CollectionTarget::Database(target) = &mut scope.target else { panic!("database") };
+            target.database = "warehouse".into();
+        }
+
+        let (mut diagnosis, mut records) = test_support::diagnostic_evidence_cases().remove(0);
+        diagnosis.target = scope.target.clone();
+        let at = "2020-01-01T12:00:03Z";
+        let episode = DiagnosticEpisode::start(
+            scope.clone(),
+            DiagnosticSignal::Activity {
+                key: actor.key.clone(),
+                condition: ActivityCondition::LongRunning,
+                policy: ActivityPolicy::default(),
+            },
+            "2020-01-01T12:00:02Z".into(),
+            reference.clone(),
+        )
+        .unwrap();
+        let revision = DiagnosticRevision::between(None, episode, at).unwrap().unwrap();
+        let [TelemetryRecord::Operational(record), TelemetryRecord::DiagnosticCheckpoint(checkpoint)] =
+            records.as_mut_slice()
+        else {
+            panic!("diagnostic records")
+        };
+        checkpoint.target = diagnosis.target.clone();
+        checkpoint.episodes = vec![revision.episode.clone()];
+        checkpoint.input = reference.capture_ref();
+        checkpoint.id = checkpoint.expected_id().unwrap();
+        record.key.clone_from(&revision.id);
+        record.body = culprit_core::ObservationBody::DiagnosticRevision(Box::new(revision));
+        let SourceObservation::Diagnostics(header) = &mut diagnosis.observation else { panic!("diagnostics") };
+        header.parent = reference.capture_ref();
+        header.analyzed_at = at.into();
+        header.scope_bindings = [(scope.key().unwrap(), scope.clone())].into();
+        let primary = capture_selected(diagnosis, records, 584, at, &[EvidenceFamily::OperationalSamples]).await;
+        let display =
+            DerivedDisplayContext { connection_alias: "Orders".into(), environment: None, database_name: None };
+        for roster in [
+            culprit_portable_roster::builtin_roster(),
+            culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap(),
+        ] {
+            let reply = analyzer(roster).synthesize_captures(&primary, &[&activity], at, &display);
+            if foreign_database || foreign_native {
+                assert_eq!(
+                    serde_json::to_value(reply.unwrap_err()).unwrap(),
+                    serde_json::to_value(DeliveryProblem::Integrity.error()).unwrap(),
+                );
+            } else {
+                let result = reply.unwrap();
+                let query = &result.incidents[0].affected_queries[0];
+                let caller = query.caller.as_ref().unwrap().session_context.as_ref().unwrap();
+                assert!(matches!(caller.native.as_deref(), Some(SessionNativeContext::Postgres(_))));
+            }
+        }
+    }
+}

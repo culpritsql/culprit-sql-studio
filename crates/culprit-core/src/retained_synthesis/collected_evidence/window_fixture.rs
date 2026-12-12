@@ -85,6 +85,18 @@ fn rebind_key(source: &CollectionDescription, key: &mut NativeMeasurementKey) {
     }
 }
 
+pub async fn capture_selected_for_foreign_owner_refusal(
+    source: CollectionDescription,
+    rows: Vec<TelemetryRecord>,
+    sequence: u64,
+    at: &str,
+    families: &[EvidenceFamily],
+) -> EvidenceCapture {
+    let until = fixture_until(at);
+    let fixture = ReadOnlyFixture::capture_for_foreign_owner_refusal_at(source, rows, sequence, at, &until).await;
+    read_selected_fixture(fixture, families, EvidenceReadBudget::default()).await
+}
+
 pub async fn capture_selected(
     source: CollectionDescription,
     rows: Vec<TelemetryRecord>,
