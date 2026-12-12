@@ -198,7 +198,7 @@
   "engine.saved.bad_name": "A saved query needs a name of 1 to {max} characters",
   "engine.saved.exists": "A saved query named '{name}' already exists",
   "engine.saved.exists_hint": "Pick another name, or open that query and save over it.",
-  "engine.saved.file_invalid": "{file} is not valid: {why}",
+  "engine.saved.file_invalid": "The saved queries file could not be used.",
   "engine.saved.no_sql": "There is no SQL to save",
   "engine.saved.not_found": "No saved query named '{name}'",
   "engine.saved.not_found_hint": "List them with `culprit saved list`, save one with `culprit saved add`",

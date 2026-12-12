@@ -55,8 +55,8 @@ fn now() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }
 
-fn io_error(path: &Path, error: std::io::Error) -> Error {
-    Error::internal(format!("{}: {error}", path.display()))
+fn io_error(_path: &Path, _error: std::io::Error) -> Error {
+    Error::internal(culprit_core::t!("engine.saved.file_invalid"))
 }
 
 fn same(a: &str, b: &str) -> bool {
@@ -75,13 +75,7 @@ impl SavedQueries {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(QueriesFile::default()),
             Err(e) => return Err(io_error(&self.file, e)),
         };
-        toml::from_str(&text).map_err(|e| {
-            Error::invalid(culprit_core::t!(
-                "engine.saved.file_invalid",
-                file = self.file.display().to_string(),
-                why = e.to_string()
-            ))
-        })
+        toml::from_str(&text).map_err(|_| Error::invalid(culprit_core::t!("engine.saved.file_invalid")))
     }
 
     fn save(&self, file: &QueriesFile) -> Result<()> {
