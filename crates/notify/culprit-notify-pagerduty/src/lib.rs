@@ -186,7 +186,7 @@ mod tests {
         let r1 =
             sink.deliver(&triggered, &cfg, &creds(), &transport, &CollectionCancellation::default()).await.unwrap();
         assert_eq!(r1.status_code, 202);
-        assert_eq!(r1.external_id.as_deref(), Some("culprit:incident:d19dee9451fab41ef803dc1a7a1af9f6"));
+        assert_eq!(r1.external_id.as_deref(), Some("culprit:incident:d9632bd7613666f58ec3a9cee833a2c0"));
 
         let resolved = event(AlertTransition::Resolved, AlertSeverity::Info);
         let _ = sink.deliver(&resolved, &cfg, &creds(), &transport, &CollectionCancellation::default()).await.unwrap();
@@ -202,6 +202,7 @@ mod tests {
         assert!(!trigger_json["payload"]["custom_details"]["summary"].as_str().unwrap().contains("channel"));
         assert_eq!(trigger_json["event_action"], "trigger");
         assert_eq!(resolve_json["event_action"], "resolve");
+        assert_eq!(trigger_json["dedup_key"], triggered.dedup_key);
         assert_eq!(trigger_json["dedup_key"], resolve_json["dedup_key"]);
     }
     async fn deliver_reply(response: ObservedHttpResponse) -> Result<SinkDeliveryReceipt> {

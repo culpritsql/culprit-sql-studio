@@ -216,7 +216,7 @@ mod tests {
             content["body"][1]["text"],
             r"Open the saved observation in Culprit to review the evidence and next steps\."
         );
-        assert_eq!(content["body"][2]["facts"][3]["value"], r"culprit\:regression\:bd5fbab3630cf1d0359410dcfbd6d1ce");
+        assert_eq!(content["body"][2]["facts"][3]["value"], r"culprit\:regression\:4de806878f1ae576641968921a7241a3");
         assert_eq!(content["version"], "1.5");
         assert_eq!(content["actions"], json!([]));
         assert!(!card.to_string().contains("shop-prod"));

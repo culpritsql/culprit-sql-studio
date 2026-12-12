@@ -56,17 +56,24 @@ fn paths(home: &Path) -> Paths {
     Paths { config: home.join("config"), data: home.join("data") }
 }
 
+fn digest_secrets(paths: &Paths) -> Arc<dyn crate::secrets::SecretStore> {
+    let store = Arc::new(crate::secrets::Memory::default());
+    RedactionIngress::initialize_new(paths, store.as_ref()).unwrap();
+    store
+}
+
 #[test]
 fn default_digest_keeps_its_anchor_and_baseline_across_interleaved_selected_scans() {
     let home = tempfile::tempdir().unwrap();
     let paths = paths(home.path());
+    let secrets = digest_secrets(&paths);
     save(&paths, "2026-11-01T10:00:00Z", None);
     save(&paths, "2026-11-01T11:00:00Z", Some(NativeIdentity::new("7")));
     save(&paths, "2026-11-01T12:00:00Z", None);
     save(&paths, "2026-11-01T13:00:00Z", Some(NativeIdentity::new("18")));
     let store = crate::store::Store::new(&paths);
     let roster = Arc::new(culprit_portable_roster::builtin_roster());
-    let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[], secrets: None };
+    let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[], secrets: Some(&secrets) };
     let latest = service.latest_report("shop", None).unwrap().unwrap();
     let digest = service.digest(Some("shop"), None, None, 5, 5).unwrap();
     assert_eq!(latest.snapshot.taken_at, "2026-11-01T12:00:00Z");
@@ -79,18 +86,27 @@ fn default_digest_keeps_its_anchor_and_baseline_across_interleaved_selected_scan
 fn selected_reports_need_an_explicit_file_when_no_default_digest_exists() {
     let home = tempfile::tempdir().unwrap();
     let paths = paths(home.path());
-    let (path, report) = save(&paths, "2026-11-01T11:00:00Z", Some(NativeIdentity::new("7")));
+    let secrets = digest_secrets(&paths);
+    let (path, mut report) = save(&paths, "2026-11-01T11:00:00Z", Some(NativeIdentity::new("7")));
     let store = crate::store::Store::new(&paths);
     let roster = Arc::new(culprit_portable_roster::builtin_roster());
-    let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[], secrets: None };
+    let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[], secrets: Some(&secrets) };
     assert!(service.latest_report("shop", None).unwrap().is_none());
     let error = service.digest(Some("shop"), None, None, 5, 5).unwrap_err();
     assert_eq!(error.code, culprit_core::ErrorCode::NotFound);
     let explicit = service.digest(Some("shop"), Some(&path), None, 5, 5).unwrap();
     assert_eq!(explicit.taken_at, report.snapshot.taken_at);
+    // The test file carries a deliberately unrelated key. Derive the expected selector from this
+    // workspace and directory, independently of any identity metadata supplied by the file.
+    let ingress =
+        RedactionIngress::for_detached_digest(&paths.config, secrets.as_ref(), path.parent().unwrap()).unwrap();
+    crate::redaction_ingress::detach_snapshot(&mut report.snapshot);
+    crate::redaction_ingress::stamp_snapshot_with(&mut report.snapshot, &ingress);
     let checked = culprit_core::ResolvedSnapshot::resolve(&report.snapshot, &roster).unwrap();
     let shared = culprit_core::redact::redact_snapshot_in(&checked).unwrap();
-    assert_eq!(explicit.measurement.unwrap().population, shared.workload.unwrap().population);
+    let selected = explicit.measurement.unwrap().population;
+    assert_eq!(selected, shared.workload.unwrap().population);
+    assert!(culprit_model::RedactionToken::parse(&selected.unwrap().id).is_ok());
     assert!(explicit.since.is_none());
 }
 

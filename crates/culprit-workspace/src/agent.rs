@@ -572,6 +572,14 @@ impl AgentRead<'_> {
         visible: impl FnOnce(&str, AgentAccess) -> bool,
     ) -> Result<Option<AgentConnectionMetadata>, AgentRouteReadError> {
         let route = self.admission.route();
+        // An operation may need more access than a valid route grants. Filtering such a row out
+        // does not revoke the existing read. A missing row or a changed grant still fences it.
+        let mut filtered_current_grant = false;
+        let visible = |name: &str, access| {
+            let accepted = visible(name, access);
+            filtered_current_grant = !accepted && name == route.name && access == self.access();
+            accepted
+        };
         let current = match route.agent_requirement() {
             Some(required) => self
                 .workspace
@@ -586,7 +594,9 @@ impl AgentRead<'_> {
                 .filter(|(name, row)| visible(name, row.agent.unwrap_or_default())),
         };
         let Some((name, row)) = current else {
-            self.workspace.store.retire_generation(&route.stored.generation).map_err(AgentRouteReadError::Store)?;
+            if !filtered_current_grant {
+                self.workspace.store.retire_generation(&route.stored.generation).map_err(AgentRouteReadError::Store)?;
+            }
             return Ok(None);
         };
         if !route.matches_row(&name, &row) {

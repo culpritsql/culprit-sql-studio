@@ -302,9 +302,9 @@ mod tests {
 
         let unsafe_key = "shop\n-->`item`";
         let triggered = event(unsafe_key, AlertTransition::Triggered, AlertSeverity::High);
-        assert_eq!(triggered.dedup_key, "culprit:high-finding:4d570c9376360a183685481206e61683");
+        assert_eq!(triggered.dedup_key, "culprit:high-finding:480217663b13b00dde576b54983407d9");
         let marker = GitHubIssueSink::fingerprint_marker(&triggered.dedup_key);
-        assert_eq!(marker, "<!-- culprit-alert:culprit:high-finding:4d570c9376360a183685481206e61683 -->");
+        assert_eq!(marker, "<!-- culprit-alert:culprit:high-finding:480217663b13b00dde576b54983407d9 -->");
         assert_eq!(
             GitHubIssueSink::fingerprint_marker(r"shop\n-->`item`"),
             "<!-- culprit-alert-hex:73686f705c6e2d2d3e606974656d60 -->"
@@ -334,7 +334,7 @@ mod tests {
         assert_eq!(issue["title"], "[Culprit] [redacted]: High-severity finding");
         let body = issue["body"].as_str().unwrap();
         assert_eq!(body.lines().next(), Some(marker.as_str()));
-        assert!(body.contains(r"- **Correlation key:** `culprit:high-finding:4d570c9376360a183685481206e61683`"));
+        assert!(body.contains(r"- **Correlation key:** `culprit:high-finding:480217663b13b00dde576b54983407d9`"));
         assert!(!body.contains("orders-prod") && !body.contains("archive.example.org"));
         assert!(
             body.lines()
@@ -353,6 +353,7 @@ mod tests {
         assert_eq!(created.external_id.as_deref(), Some("77"));
 
         let resolved = event(unsafe_key, AlertTransition::Resolved, AlertSeverity::Info);
+        assert_eq!(resolved.dedup_key, triggered.dedup_key);
         let closed = sink
             .deliver(&resolved, &cfg, &user_credentials(), &transport, &CollectionCancellation::default())
             .await
