@@ -251,7 +251,8 @@ fn admitted_dashboard_and_digest_match_saved_entry_output() {
         crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
-    let access = crate::EngineAccess::admitted(roster.resolve(&crate::engine_ids::POSTGRES).unwrap());
+    let owner = roster.require(&crate::engine_ids::POSTGRES).unwrap();
+    let access = crate::EngineAccess::admitted(owner);
     let plans = crate::CheckEngines::Admitted(&roster).plans();
     let admitted = dashboard_in(&report, access, plans).unwrap();
     assert_eq!(
@@ -261,6 +262,13 @@ fn admitted_dashboard_and_digest_match_saved_entry_output() {
     let admitted = crate::analysis::digest_in(&report, None, 5, 5, access, plans).unwrap();
     assert_eq!(
         crate::telemetry::digest(&serde_json::to_vec(&admitted).unwrap()),
+        "2705e68daef2f129f286474c3837bdf39825e495bf3c39399ef5819db28d44b8"
+    );
+    // Rendering the typed index advice must reproduce the original public digest byte for byte.
+    let target = culprit_model::AdvicePresentation::granted_for(owner);
+    let presented = culprit_model::present_json_string(&admitted, target).unwrap();
+    assert_eq!(
+        crate::telemetry::digest(presented.as_bytes()),
         "990478de0ea56de8a5d9b93c9d6ae8c127e76fc3f5201b2da7b4feccf971d8d4"
     );
 }

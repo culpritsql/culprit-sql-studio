@@ -314,8 +314,8 @@ fn export_refusals_distinguish_payload_identity_and_normalized_row() {
     let fixture_roster = culprit_portable_roster::builtin_roster();
     let postgres = crate::test_support::engine(&fixture_roster, &crate::engine_ids::POSTGRES);
     let mut expected = [
-        "99b550d98e0af1c5dd44385c5d95023fb4b49c74aecd7107fc89f36b6607adf1",
-        "4f1c3049f6df85c2e5bbdb54bc973b4fb75e1059ca8ab04b1516353488b5672f",
+        "2ae611badc9117a86336f2c7a38437f90b97eb2d377e263362a547df21276f22",
+        "5b840cc003ccd4657e44f6970896fc7f8849672c8efd30ca21261d016af5281e",
     ]
     .into_iter();
     let identity = NativeQueryIdentity { query_id: "query".into(), qualifiers: Default::default() };
@@ -554,7 +554,7 @@ fn scoped_export_checks_the_dataset_and_record_owner_before_normalizing() {
     let capture = CaptureIdentity { observation_id: "capture".into(), revision: None };
     let matched = source(mssql, SnapshotDataset::CheckConstraints);
     let exported = ExportedRecord::new_in(&matched, &capture, native_row.clone(), mssql).unwrap();
-    assert_eq!(exported.payload_sha256().unwrap(), "9529708ca5e2cb299fd935388775016c322eeefd9934ae6409c0bd7178db1cb4");
+    assert_eq!(exported.payload_sha256().unwrap(), "87d80b2bd1ce2bd0436252113f7e3f31fe4ae3e6327c654b59e4502a1cd41459");
 
     for mut broken in [matched.clone(), source(pg, SnapshotDataset::CheckConstraints)] {
         broken.partition = SourcePartition::InstanceLocal { member: None, epoch: Some(String::new()) };

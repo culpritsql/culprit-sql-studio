@@ -121,6 +121,13 @@ fn admitted_replay_of_retained_input_matches_saved_serialization_with_all_engine
     analyzer.revision = None;
     assert_eq!(
         crate::telemetry::digest(&serde_json::to_vec(&admitted).unwrap()),
-        "dc150c2b72bc0b560004edc2c6e71f6497d8eb1533b46c20bdfdce4574110bae"
+        "8e5e247badbe731d750097c4f535d4e145d27605459fddb64d7c3cec65f7b5e6"
+    );
+    // Pin presentation independently from the storage layout of the advice parts.
+    let target = culprit_model::AdvicePresentation::granted_for(owner);
+    let presented = culprit_model::present_json_string(&admitted, target).unwrap();
+    assert_eq!(
+        crate::telemetry::digest(presented.as_bytes()),
+        "44c0aaa48092cad0c80fd32fb82c2f9c1cda52fc1528c470af168e0fe38e2cee"
     );
 }
