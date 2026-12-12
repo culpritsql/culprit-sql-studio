@@ -172,8 +172,10 @@ impl HttpClientOptions {
     }
 }
 
-const AMBIENT_PROXY_ENV: &[&str] =
-    &["ALL_PROXY", "all_proxy", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"];
+// Ambient proxy selection is for HTTPS requests. Validate even inactive variables so an
+// invalid environment never silently causes a direct connection.
+const HTTPS_PROXY_ENV: &[&str] = &["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"];
+const HTTP_ONLY_PROXY_ENV: &[&str] = &["HTTP_PROXY", "http_proxy"];
 const AMBIENT_NO_PROXY_ENV: &[&str] = &["NO_PROXY", "no_proxy"];
 
 fn is_valid_dns_host(host: &str) -> bool {
@@ -309,7 +311,7 @@ fn resolve_ambient_proxy(env: &impl Fn(&str) -> Option<OsString>) -> std::result
     }
 
     let mut chosen: Option<String> = None;
-    for &name in AMBIENT_PROXY_ENV {
+    for &name in HTTPS_PROXY_ENV.iter().chain(HTTP_ONLY_PROXY_ENV) {
         let Some(raw) = env(name) else {
             continue;
         };
@@ -318,7 +320,7 @@ fn resolve_ambient_proxy(env: &impl Fn(&str) -> Option<OsString>) -> std::result
             continue;
         }
         validate_proxy_url(text)?;
-        if chosen.is_none() {
+        if chosen.is_none() && HTTPS_PROXY_ENV.contains(&name) {
             chosen = Some(text.to_owned());
         }
     }
@@ -406,10 +408,32 @@ fn resolve_redirect_uri(base: &Uri, location: &str) -> std::result::Result<Uri, 
             .build()
             .map_err(|_| ureq::Error::RedirectFailed)?
     };
-    if resolved.scheme().is_none() || resolved.authority().is_none() {
+    if resolved.scheme().is_none()
+        || resolved.authority().is_none_or(|authority| authority.as_str().contains('@') || authority.host().is_empty())
+    {
         return Err(ureq::Error::RedirectFailed);
     }
     Ok(resolved)
+}
+
+fn redirect_method(method: &Method, status: u16) -> Result<Method, ureq::Error> {
+    match (status, method) {
+        (301..=303, &Method::HEAD) => Ok(Method::HEAD),
+        (301..=303, _) => Ok(Method::GET),
+        (307 | 308, &Method::GET | &Method::HEAD) => Ok(method.clone()),
+        _ => Err(ureq::Error::RedirectFailed),
+    }
+}
+
+fn cross_origin_headers(headers: &header::HeaderMap) -> header::HeaderMap {
+    // Custom authentication headers cannot be enumerated. Forward only content negotiation.
+    let mut public = header::HeaderMap::new();
+    for name in [header::ACCEPT, header::ACCEPT_ENCODING, header::ACCEPT_LANGUAGE] {
+        for value in headers.get_all(&name) {
+            public.append(name.clone(), value.clone());
+        }
+    }
+    public
 }
 
 impl Middleware for SafeRedirectMiddleware {
@@ -443,28 +467,14 @@ impl Middleware for SafeRedirectMiddleware {
             if self.https_only && !next_uri.scheme_str().is_some_and(|scheme| scheme.eq_ignore_ascii_case("https")) {
                 return Err(ureq::Error::RequireHttpsOnly(next_uri.to_string()));
             }
-            match status {
-                301 | 302 | 303 => {
-                    if current_method != Method::HEAD {
-                        current_method = Method::GET;
-                    }
-                    current_headers.remove(header::CONTENT_LENGTH);
-                    current_headers.remove(header::CONTENT_TYPE);
-                    current_headers.remove(header::TRANSFER_ENCODING);
-                }
-                307 | 308 => {
-                    if matches!(current_method, Method::POST | Method::PUT | Method::PATCH) {
-                        return Err(ureq::Error::RedirectFailed);
-                    }
-                }
-                _ => unreachable!(),
-            }
-            // Never forward Authorization across redirects, and strip Cookie and Proxy-Authorization on cross-origin hops.
+            current_method = redirect_method(&current_method, status)?;
+            current_headers.remove(header::CONTENT_LENGTH);
+            current_headers.remove(header::CONTENT_TYPE);
+            current_headers.remove(header::TRANSFER_ENCODING);
             current_headers.remove(header::AUTHORIZATION);
             current_headers.remove(header::HOST);
             if uri_origin(&current_uri) != uri_origin(&next_uri) {
-                current_headers.remove(header::COOKIE);
-                current_headers.remove(header::PROXY_AUTHORIZATION);
+                current_headers = cross_origin_headers(&current_headers);
             }
             drop(response);
 
@@ -474,7 +484,11 @@ impl Middleware for SafeRedirectMiddleware {
             }
             let next_request = next_builder.body(()).map_err(ureq::Error::Http)?;
             current_uri = next_uri;
-            response = self.inner.run(next_request)?;
+            let remaining = deadline.map(|limit| limit.saturating_duration_since(Instant::now()));
+            if remaining == Some(Duration::ZERO) {
+                return Err(ureq::Error::Timeout(ureq::Timeout::Global));
+            }
+            response = self.inner.run(self.inner.configure_request(next_request).timeout_global(remaining).build())?;
         }
         Err(ureq::Error::TooManyRedirects)
     }
@@ -704,6 +718,11 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgtbM+UC2rjjmIKEB+\n\
             .header("Authorization", "Bearer canary-auth-token")
             .header("Cookie", "session=canary-session-cookie")
             .header("Proxy-Authorization", "Basic canary-proxy-creds")
+            .header("X-Api-Key", "canary-custom-secret")
+            .header("X-Amz-Security-Token", "canary-custom-secret")
+            .header("Ocp-Apim-Subscription-Key", "canary-custom-secret")
+            .header("Referer", "https://example.test/canary-custom-secret")
+            .header("Accept", "application/octet-stream")
             .call()
             .unwrap();
         assert_eq!(response.status().as_u16(), 200);
@@ -719,9 +738,45 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgtbM+UC2rjjmIKEB+\n\
         assert!(!target_lower.contains("authorization:"), "target leaked Authorization: {target_request}");
         assert!(!target_lower.contains("cookie:"), "target leaked Cookie: {target_request}");
         assert!(!target_lower.contains("proxy-authorization:"), "target leaked Proxy-Authorization: {target_request}");
-        for canary in ["canary-auth-token", "canary-session-cookie", "canary-proxy-creds"] {
+        assert!(origin_lower.contains("x-api-key: canary-custom-secret"));
+        assert!(target_lower.contains("accept: application/octet-stream"));
+        for canary in ["canary-auth-token", "canary-session-cookie", "canary-proxy-creds", "canary-custom-secret"] {
             assert!(!target_request.contains(canary), "target leaked {canary}");
         }
+    }
+
+    #[test]
+    fn ambient_https_proxy_precedence_never_authorizes_an_http_only_proxy() {
+        let proxy = |vars: &[(&str, &str)]| {
+            super::resolve_ambient_proxy(&|name| {
+                vars.iter().find(|(key, _)| *key == name).map(|(_, url)| (*url).into())
+            })
+        };
+        let http = ("HTTP_PROXY", "http://plain.example.test:8080");
+        let all = ("ALL_PROXY", "https://all.example.test");
+        let https = ("https_proxy", "https://secure.example.test");
+        assert!(proxy(&[http]).unwrap().is_none());
+        assert_eq!(proxy(&[http, all]).unwrap().unwrap().host(), "all.example.test");
+        assert_eq!(proxy(&[all, https]).unwrap().unwrap().host(), "secure.example.test");
+        for name in ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"] {
+            assert!(proxy(&[https, (name, "http://secret@invalid.test")]).is_err());
+        }
+    }
+
+    #[test]
+    fn a_redirect_cannot_introduce_user_information_or_replay_a_mutating_method() {
+        let base = "https://example.test/a".parse().unwrap();
+        for uri in ["https://user@example.test/b", "//user:canary@example.test/b"] {
+            assert!(matches!(super::resolve_redirect_uri(&base, uri), Err(ureq::Error::RedirectFailed)));
+        }
+        use ureq::http::Method;
+        for method in [Method::POST, Method::PUT, Method::PATCH, Method::DELETE] {
+            assert!(super::redirect_method(&method, 307).is_err());
+            assert!(super::redirect_method(&method, 308).is_err());
+            assert_eq!(super::redirect_method(&method, 303).unwrap(), Method::GET);
+        }
+        assert_eq!(super::redirect_method(&Method::HEAD, 302).unwrap(), Method::HEAD);
+        assert_eq!(super::redirect_method(&Method::GET, 307).unwrap(), Method::GET);
     }
 
     #[test]
