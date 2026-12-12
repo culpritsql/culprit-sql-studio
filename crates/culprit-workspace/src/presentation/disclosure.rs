@@ -619,7 +619,6 @@ pub fn report(source: &ResolvedReport<'_>) -> Result<Report> {
         &mut report;
 
     *snapshot = culprit_core::redact::redact_snapshot_in(source.snapshot())?;
-    snapshot.redaction_stamps = None;
     if let Some(workload) = &mut snapshot.workload {
         for query in &mut workload.queries {
             query.text = policy.sql(&query.text).into_owned();
@@ -636,11 +635,17 @@ pub fn report(source: &ResolvedReport<'_>) -> Result<Report> {
     }
 
     let mut finding_ids = BTreeMap::new();
-    for finding in findings {
+    for finding in findings.iter_mut() {
         let original = finding.id.to_string();
         findings::project_with(finding, policy, FixSql::ReportGrammar, &masker)?;
         finding_ids.insert(original, finding.id.to_string());
     }
+    snapshot.redaction_stamps = Some(culprit_model::RedactionStamps::published_report(
+        findings
+            .iter()
+            .filter(|finding| crate::presentation::mask::finding_id_embeds_identity(finding))
+            .map(|finding| &finding.id),
+    ));
 
     // `locked` holds only static check IDs and missing capability enums (no database text).
     for LockedCheck { check: _, missing: _ } in locked.iter() {}
@@ -1673,6 +1678,27 @@ mod tests {
         assert_eq!(verification.after_report_id.as_deref(), Some("canary-after-report-id"));
         assert_eq!(verification.before_taken_at, "CANARY_BAD_BEFORE_TIME");
         assert_eq!(verification.summary, "POISONED_VERIFY_SUMMARY_CANARY");
+    }
+
+    #[test]
+    fn report_replay_preserves_only_issued_ids_and_exports_no_stamp_material() {
+        let roster = culprit_portable_roster::builtin_roster();
+        let original: Report =
+            serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
+        let publish = |report: &Report| super::report(&crate::resolve_report(report, &roster).unwrap()).unwrap();
+        let first = publish(&original);
+        let second = publish(&first);
+        let ids = |report: &Report| report.findings.iter().map(|finding| finding.id.to_string()).collect::<Vec<_>>();
+        let issued = ids(&first);
+        assert!(issued.contains(&"duplicate-index:[redacted]-1".to_owned()));
+        assert!(issued.contains(&"duplicate-index:[redacted]-2".to_owned()));
+        assert_eq!(ids(&second), issued);
+        assert!(serde_json::to_value(&first.snapshot).unwrap().get("redaction_stamps").is_none());
+        let mut forged = first.clone();
+        forged.snapshot.redaction_stamps = Some(culprit_model::RedactionStamps::shared());
+        let reissued = ids(&publish(&forged));
+        assert!(!reissued.contains(&"duplicate-index:[redacted]-1".to_owned()));
+        assert!(!reissued.contains(&"duplicate-index:[redacted]-2".to_owned()));
     }
 
     #[test]

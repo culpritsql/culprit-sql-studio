@@ -318,13 +318,17 @@ pub struct RedactionStamps {
     entries: Vec<RedactionStampEntry>,
     #[serde(default, skip_serializing_if = "is_false")]
     already_shared: bool,
+    // Only the in-memory publication owns its issued aliases. A saved or caller-supplied
+    // placeholder-shaped finding ID is never evidence that this process issued it.
+    #[serde(skip)]
+    published_aliases: Option<Vec<crate::FindingId>>,
 }
 
 impl RedactionStamps {
     pub fn from_entries(entries: BTreeMap<(SensitiveKind, String), RedactionToken>) -> Self {
         let entries =
             entries.into_iter().map(|((kind, raw), token)| RedactionStampEntry { kind, raw, token }).collect();
-        Self { entries, already_shared: false }
+        Self { entries, ..Self::default() }
     }
 
     /// Add labels derived after snapshot analysis without restamping the original evidence.
@@ -339,7 +343,38 @@ impl RedactionStamps {
     }
 
     pub fn shared() -> Self {
-        Self { entries: Vec::new(), already_shared: true }
+        Self { already_shared: true, ..Self::default() }
+    }
+
+    /// Keep a receipt for previously projected public report IDs. Neither the receipt nor
+    /// its shared stamp marker belongs on the public report wire.
+    pub fn published_report<'a>(ids: impl IntoIterator<Item = &'a crate::FindingId>) -> Self {
+        let mut aliases = ids
+            .into_iter()
+            .filter(|id| {
+                let Some((_, subject)) = id.split_once(':') else { return false };
+                if let Some(suffix) = subject.strip_prefix(REDACTED_PLACEHOLDER) {
+                    return suffix.is_empty()
+                        || suffix.strip_prefix('-').is_some_and(|ordinal| {
+                            !ordinal.starts_with('0')
+                                && ordinal.parse::<usize>().is_ok_and(|value| value.to_string() == ordinal)
+                        });
+                }
+                RedactionToken::validate(subject).is_ok()
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        aliases.sort_unstable();
+        aliases.dedup();
+        Self { published_aliases: Some(aliases), ..Self::shared() }
+    }
+
+    pub fn issued_alias(&self, id: &crate::FindingId) -> bool {
+        self.published_aliases.as_ref().is_some_and(|aliases| aliases.binary_search(id).is_ok())
+    }
+
+    pub fn omit_from_snapshot(stamps: &Option<Self>) -> bool {
+        stamps.as_ref().is_none_or(|stamps| stamps.published_aliases.is_some())
     }
 
     pub fn is_already_shared(&self) -> bool {
@@ -463,6 +498,24 @@ mod tests {
     use super::*;
     use crate::{EngineId, OwnerVisitor};
     use std::collections::BTreeSet;
+
+    #[test]
+    fn only_a_live_report_projection_can_attest_a_placeholder_or_ordinal() {
+        let placeholder = crate::FindingId::from_static("config:[redacted]");
+        let ordinal = crate::FindingId::from_static("config:[redacted]-2");
+        let raw = crate::FindingId::from_static("config:[redacted]-private");
+        let stamps = RedactionStamps::published_report([&ordinal, &raw, &placeholder]);
+        assert!(stamps.issued_alias(&placeholder));
+        assert!(stamps.issued_alias(&ordinal));
+        assert!(!stamps.issued_alias(&raw));
+        assert_eq!(stamps.len(), 0);
+        let wire = serde_json::to_value(&stamps).unwrap();
+        assert_eq!(wire, serde_json::json!({"already_shared": true}));
+        let copy: RedactionStamps = serde_json::from_value(wire).unwrap();
+        assert!(!copy.issued_alias(&ordinal));
+        let forged = serde_json::json!({"already_shared": true, "published_aliases": [ordinal]});
+        assert!(serde_json::from_value::<RedactionStamps>(forged).is_err());
+    }
 
     #[test]
     fn token_has_one_wire_spelling_and_makes_no_owner_claim() {

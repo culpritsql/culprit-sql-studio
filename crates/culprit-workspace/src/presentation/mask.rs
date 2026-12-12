@@ -44,7 +44,21 @@ impl<'a> IdentityMasker<'a> {
     }
 
     pub fn for_report(report: &'a culprit_core::Report) -> Self {
-        Self::from_snapshot(&report.snapshot).with_findings(&report.findings)
+        let mut masker = Self::from_snapshot(&report.snapshot).with_findings(&report.findings);
+        // Untrusted originals, including placeholder lookalikes, have already been reserved.
+        // On replay restore only the precise aliases the previous projection actually issued.
+        if let Some(stamps) = &report.snapshot.redaction_stamps {
+            for finding in &report.findings {
+                if stamps.issued_alias(&finding.id)
+                    && let Some((check, _)) = finding_mask_input(finding)
+                    && finding.id.split_once(':').is_some_and(|(prefix, _)| prefix == check)
+                {
+                    let id = finding.id.to_string();
+                    masker.finding_aliases.insert(id.clone(), id);
+                }
+            }
+        }
+        masker
     }
 
     /// Without a key, distinct subjects of a check can share a placeholder. Assign public
