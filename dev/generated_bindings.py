@@ -310,6 +310,7 @@ def binding_owners():
             ColumnstoreRowgroupEntry ColumnstoreRowgroupReport MssqlColumnstoreRowgroup MssqlColumnstoreTarget
             MemoryFailureJsonDocument MemoryFailureJsonQualification MemoryFailureSnapshot MssqlOutOfMemoryObservation
             MssqlDataset MssqlQuestion MssqlFocusedRecipeKind SharedResourceReadScope
+            TemporaryResourceAnswer TemporaryResourceContribution TemporaryResourceMechanism
             ConfiguredLogRateEntry ConfiguredLogRateLimits ConfiguredLogRateRead ConfiguredLogRateReport ConfiguredLogRateScope
             HyperscaleLogComponent HyperscaleLogComponentEntry HyperscaleLogComponentReport
             ManagedInstanceResourceField ManagedInstanceResourceInterval ManagedInstanceResourceReport

@@ -6,9 +6,7 @@ mod relational_inputs;
 mod workers;
 
 use super::super::mssql::{task_space_report, task_space_request};
-use super::{
-    Explanation, MssqlAnswer, OriginalProjection, Result, Roster, SourceState, TelemetryRecord, invalid, resolve,
-};
+use super::{Explanation, MssqlAnswer, OriginalProjection, Result, Roster, TelemetryRecord, invalid, resolve};
 use crate::retained_synthesis::retained_access::RetainedAccess;
 use crate::telemetry::TemporaryResourceAnswer;
 use culprit_model::locate_error;
@@ -50,36 +48,12 @@ fn temporary(
         let candidate = task_space_request(selected, position, entry)?.ok_or_else(|| locate_error!(invalid()))?;
         explanation.candidates.push(candidate);
     }
-    let mut mechanisms = Vec::new();
-    let mut actions = Vec::new();
-    for entry in report
-        .entries
-        .iter()
-        .filter(|entry| {
-            matches!(
-                entry.activity,
-                crate::TaskAllocationActivity::UserObjects
-                    | crate::TaskAllocationActivity::InternalObjects
-                    | crate::TaskAllocationActivity::Mixed
-            ) || entry.current_request.is_some()
-        })
-        .take(8)
-    {
-        if !mechanisms.contains(&entry.explanation) {
-            mechanisms.push(entry.explanation.clone());
-        }
-        if !actions.contains(&entry.investigation) {
-            actions.push(entry.investigation.clone());
-        }
+    let native = answer.retained_explanation(&report);
+    if native.mechanism.is_some() {
+        explanation.mechanism = native.mechanism;
     }
-    if mechanisms.is_empty() && report.entries.is_empty() && answer.source_state != SourceState::Collected {
-        mechanisms.push(report.summary.clone());
-    }
-    if !mechanisms.is_empty() {
-        explanation.mechanism = Some(mechanisms.join("\n\n"));
-    }
-    if !actions.is_empty() {
-        explanation.action = Some(actions.join("\n\n"));
+    if native.action.is_some() {
+        explanation.action = native.action;
     }
     for limitation in report.limitations {
         if !explanation.limitations.contains(&limitation) {

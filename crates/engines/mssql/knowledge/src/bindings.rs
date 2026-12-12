@@ -31,6 +31,9 @@ use crate::resources::managed_instance::report::{
 use crate::resources::managed_instance::{
     MssqlManagedInstanceResourceHistory, MssqlManagedInstanceResourceLayout, MssqlManagedInstanceResourceSample,
 };
+use crate::source_read::temporary::{
+    TemporaryResourceAnswer, TemporaryResourceContribution, TemporaryResourceMechanism,
+};
 use crate::source_read::{MssqlQuestion, SharedResourceReadScope};
 use ts_rs::{Config, TS};
 
@@ -365,6 +368,9 @@ fn export_engine_declarations() {
     MssqlDataset::export(&config).unwrap();
     crate::focused_recipe::MssqlFocusedRecipeKind::export(&config).unwrap();
     MssqlQuestion::export(&config).unwrap();
+    TemporaryResourceAnswer::export(&config).unwrap();
+    TemporaryResourceContribution::export(&config).unwrap();
+    TemporaryResourceMechanism::export(&config).unwrap();
     SharedResourceReadScope::export(&config).unwrap();
     MssqlExtendedEventsSnapshot::export(&config).unwrap();
     ManagedInstanceResourceField::export(&config).unwrap();

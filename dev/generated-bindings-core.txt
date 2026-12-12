@@ -226,7 +226,6 @@ TaskAllocationActivity.ts
 TaskSpaceCurrentRequest.ts TaskSpaceExplanation.ts
 TaskSpaceReport.ts TelemetryCollection.ts
 TelemetryRange.ts TelemetryRecord.ts TempdbMetadataMemoryEntry.ts TempdbMetadataMemoryReport.ts
-TemporaryResourceAnswer.ts TemporaryResourceContribution.ts TemporaryResourceMechanism.ts
 TemporaryWorkExplanation.ts
 Tile.ts TileItem.ts TileKey.ts TileMetric.ts TileStatus.ts TimescaleContinuousAggregate.ts
 TimescaleInvalidation.ts TimescaleJobLastRun.ts TimescaleJobProcedure.ts TimescaleJobProcedureOrigin.ts

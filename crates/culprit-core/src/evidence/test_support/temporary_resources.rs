@@ -8,8 +8,8 @@ use super::{
     DiagnosticCaptureDescription, DiagnosticCaptureRef, DiagnosticCheckpointPart, DiagnosticEvidenceRef,
     DiagnosticOriginalRow, DiagnosticRevision, ExportedRecord, MssqlAnswer, NativeReadContext, SourceContinuity,
     SourceObservation, SourcePartition, SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus,
-    SourceReadQuestion, SourceReadStageState, TelemetryRecord, TemporaryResourceAnswer, cleanup_evidence, digest,
-    fixture, observe_diagnostic_original, task_space_evidence_cases,
+    SourceReadQuestion, SourceReadStageState, TelemetryRecord, cleanup_evidence, digest, fixture,
+    observe_diagnostic_original, task_space_evidence_cases,
 };
 use crate::telemetry::MssqlQuestion;
 
@@ -162,8 +162,7 @@ pub fn temporary_resource_history(partial: bool) -> (CollectionDescription, Vec<
     };
     let rows = result_refs.iter().zip(&result_rows).collect::<Vec<_>>();
     let answer =
-        TemporaryResourceAnswer::from_originals(&focus, &basis_source, &basis_rows[0], &result_source, &result, &rows)
-            .unwrap();
+        focus.temporary_resource_answer(&basis_source, &basis_rows[0], &result_source, &result, &rows).unwrap();
     let episode = episode
         .enroll_source_read(focus.clone())
         .unwrap()
