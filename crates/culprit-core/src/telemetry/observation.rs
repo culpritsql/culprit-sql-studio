@@ -281,69 +281,13 @@ impl DiagnosticCaptureDescription {
     }
 }
 
-/// The dataset keeps its logical namespace. Execution is the original source-owned native read owner,
-/// separate from query/compile population identities and from the private incident retained in lineage.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct SourceReadHeader {
-    pub focus_key: String,
-    pub execution: Box<NativeReadContext>,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct FocusedSnapshotHeader {
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub profile: Option<CurrentRequestWorkProfile>,
-    pub result: Box<FocusedRequestResult>,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum SnapshotCaptureHeader {
-    FileFeed(Box<FileFeedRange>),
-    /// Completed ordinary snapshot with its original read owner, independent of the data namespace.
-    Acquisition {
-        execution: Box<NativeReadContext>,
-        #[serde(deserialize_with = "super::settings::required_context")]
-        settings_context: Option<NativeSettingsContext>,
-    },
-    /// Existing held local readers retain their actual native role; identity/bounds stay in the source/snapshot.
-    LocalResource {
-        database_writable: bool,
-    },
-    SourceRead(SourceReadHeader),
-    FocusedRequest(FocusedSnapshotHeader),
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum PagedCaptureHeader {
-    /// Provisional ordinary snapshot. This actual read owner supplies no global data incarnation.
-    Acquisition {
-        execution: Box<NativeReadContext>,
-        #[serde(deserialize_with = "super::settings::required_context")]
-        settings_context: Option<NativeSettingsContext>,
-    },
-    SourceRead(SourceReadHeader),
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum ActivityCaptureHeader {
-    FocusedBlocking { result: Box<ActivityBlockingFocusResult> },
-    SourceRead(SourceReadHeader),
-}
+pub use culprit_protocol::SourceReadHeader;
+pub type FocusedSnapshotHeader =
+    culprit_protocol::FocusedSnapshotHeader<CurrentRequestWorkProfile, FocusedRequestResult>;
+pub type SnapshotCaptureHeader =
+    culprit_protocol::SnapshotCaptureHeader<NativeSettingsContext, CurrentRequestWorkProfile, FocusedRequestResult>;
+pub type PagedCaptureHeader = culprit_protocol::PagedCaptureHeader<NativeSettingsContext>;
+pub type ActivityCaptureHeader = culprit_protocol::ActivityCaptureHeader<ActivityBlockingFocusResult>;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]

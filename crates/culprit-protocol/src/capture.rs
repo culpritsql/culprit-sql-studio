@@ -232,3 +232,16 @@ pub enum SourceCompletionFields<Q, S, H> {
     QueryHistory(Box<Q>),
     Snapshot { snapshot: S, header: Option<H> },
 }
+
+impl<Q, S, H> SourceCompletionFields<Q, S, H> {
+    pub fn plain_snapshot(snapshot: S) -> Self {
+        Self::Snapshot { snapshot, header: None }
+    }
+
+    pub fn verified_if(unchanged: bool) -> Self {
+        if unchanged { Self::Verified } else { Self::Changed }
+    }
+    pub fn is_verified(&self) -> bool {
+        !matches!(self, Self::Changed)
+    }
+}

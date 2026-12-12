@@ -307,6 +307,11 @@ fn export_protocol_declarations() {
     CollectionDescriptionFields::<()>::export(&config).unwrap();
     Sample::<()>::export(&config).unwrap();
     ObservationFrame::export(&config).unwrap();
+    ActivityCaptureHeader::<()>::export(&config).unwrap();
+    FocusedSnapshotHeader::<(), ()>::export(&config).unwrap();
+    PagedCaptureHeader::<()>::export(&config).unwrap();
+    SnapshotCaptureHeader::<(), (), ()>::export(&config).unwrap();
+    SourceReadHeader::export(&config).unwrap();
     PagedSnapshotDescription::<()>::export(&config).unwrap();
     StateSnapshotDescription::<()>::export(&config).unwrap();
     TelemetryCollection::<()>::export(&config).unwrap();
@@ -444,4 +449,39 @@ fn export_protocol_declarations() {
     derived_diagnosis::DerivedQuery::export(&config).unwrap();
     derived_diagnosis::DerivedCause::export(&config).unwrap();
     blocking::HeadKind::export(&config).unwrap();
+}
+
+#[test]
+fn acquisition_headers_require_explicit_context_and_keep_its_owner() {
+    type Completed = SnapshotCaptureHeader<String, String, String>;
+    type Paged = PagedCaptureHeader<String>;
+    let frame = description(FIRST, (), 1);
+    let execution = Box::new(NativeReadContext {
+        target: frame.target,
+        partition: frame.partition,
+        observed_from: "2026-01-01T10:00:00Z".into(),
+        observed_until: "2026-01-01T10:00:01Z".into(),
+        database_writable: None,
+    });
+    for settings_context in [None, Some(String::from("captured"))] {
+        let paged = Paged::Acquisition { execution: execution.clone(), settings_context: settings_context.clone() };
+        let completed = Completed::Acquisition { execution: execution.clone(), settings_context };
+        let mut wire = serde_json::to_value(&completed).unwrap();
+        assert_eq!(wire["kind"], "acquisition");
+        assert_eq!(serde_json::from_value::<Completed>(wire.clone()).unwrap(), completed);
+        assert_eq!(serde_json::from_value::<Paged>(wire.clone()).unwrap(), paged);
+        wire["data"].as_object_mut().unwrap().remove("settings_context").unwrap();
+        assert!(serde_json::from_value::<Completed>(wire.clone()).is_err());
+        assert!(serde_json::from_value::<Paged>(wire).is_err());
+    }
+}
+
+#[test]
+fn focused_headers_distinguish_a_missing_profile_from_an_explicit_null() {
+    type Header = FocusedSnapshotHeader<String, String>;
+    let header = Header { profile: None, result: Box::new("observed".into()) };
+    let wire = json!({ "profile": null, "result": "observed" });
+    assert_eq!(serde_json::to_value(&header).unwrap(), wire);
+    assert_eq!(serde_json::from_value::<Header>(wire).unwrap(), header);
+    assert!(serde_json::from_value::<Header>(json!({ "result": "observed" })).is_err());
 }

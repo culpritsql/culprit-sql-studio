@@ -986,64 +986,9 @@ fn unscoped_operational_row_fits(row: &crate::Observation, source: &CollectionDe
     })
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum SnapshotCompletionHeader {
-    /// Ordinary bounded data retains its actual read owner separately from the data namespace.
-    Acquisition {
-        execution: Box<NativeReadContext>,
-        settings_context: Option<NativeSettingsContext>,
-    },
-    /// A local catalog closes through the same snapshot worker with its final native acquisition owner.
-    LocalResource {
-        execution: Box<NativeReadContext>,
-    },
-    SourceRead {
-        execution: Box<NativeReadContext>,
-    },
-}
-
-/// A completed native read verifies its advertised observation or closes its source-specific header.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum SourceCompletion {
-    Verified,
-    Changed,
-    QueryHistory(Box<QueryHistoryDescription>),
-    Snapshot { snapshot: StateSnapshotDescription, header: Option<SnapshotCompletionHeader> },
-}
-impl SourceCompletion {
-    pub fn plain_snapshot(snapshot: StateSnapshotDescription) -> Self {
-        Self::Snapshot { snapshot, header: None }
-    }
-
-    pub fn snapshot_acquisition(
-        snapshot: StateSnapshotDescription,
-        execution: impl Into<Box<NativeReadContext>>,
-        settings_context: Option<NativeSettingsContext>,
-    ) -> Self {
-        Self::Snapshot {
-            snapshot,
-            header: Some(SnapshotCompletionHeader::Acquisition { execution: execution.into(), settings_context }),
-        }
-    }
-
-    pub fn local_resource(snapshot: StateSnapshotDescription, execution: impl Into<Box<NativeReadContext>>) -> Self {
-        Self::Snapshot {
-            snapshot,
-            header: Some(SnapshotCompletionHeader::LocalResource { execution: execution.into() }),
-        }
-    }
-
-    pub fn source_read(snapshot: StateSnapshotDescription, execution: impl Into<Box<NativeReadContext>>) -> Self {
-        Self::Snapshot { snapshot, header: Some(SnapshotCompletionHeader::SourceRead { execution: execution.into() }) }
-    }
-
-    pub fn verified_if(unchanged: bool) -> Self {
-        if unchanged { Self::Verified } else { Self::Changed }
-    }
-    pub fn is_verified(&self) -> bool {
-        !matches!(self, Self::Changed)
-    }
-}
+pub type SnapshotCompletionHeader = culprit_protocol::SnapshotCompletionHeader<NativeSettingsContext>;
+pub type SourceCompletion =
+    SourceCompletionFields<QueryHistoryDescription, StateSnapshotDescription, SnapshotCompletionHeader>;
 
 /// A collector owns one source session. A dropped caller must cancel/disconnect native work; never return an
 /// uncertain session to a pool. Paged snapshots may deliver provisional batches from one owned statement; `finish`

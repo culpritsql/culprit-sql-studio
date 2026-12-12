@@ -22,6 +22,11 @@ mod archive_selector;
 mod budget;
 mod capture;
 mod capture_files;
+mod capture_headers;
+pub use capture_headers::{
+    ActivityCaptureHeader, FocusedSnapshotHeader, PagedCaptureHeader, SnapshotCaptureHeader, SnapshotCompletionHeader,
+    SourceReadHeader,
+};
 pub mod connection;
 mod event_history;
 pub use event_history::{DeadlockEvent, EventHistoryDescription};
