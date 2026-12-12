@@ -201,6 +201,15 @@ impl Provider for ParserProvider {
 }
 
 fn workspace(tag: &str, types: &[&str], reject_read: bool) -> (Workspace, ParserProvider, PathBuf) {
+    workspace_with_secrets(tag, types, reject_read, Arc::new(Memory::default()))
+}
+
+fn workspace_with_secrets(
+    tag: &str,
+    types: &[&str],
+    reject_read: bool,
+    secrets: Arc<dyn SecretStore>,
+) -> (Workspace, ParserProvider, PathBuf) {
     let dir = home(tag);
     let provider = ParserProvider {
         types: types.iter().map(|s| (*s).into()).collect(),
@@ -209,23 +218,19 @@ fn workspace(tag: &str, types: &[&str], reject_read: bool) -> (Workspace, Parser
         period_population: Arc::new(Mutex::new(None)),
     };
     let replay = provider.clone();
-    let ws = Workspace::create_in(
-        &dir,
-        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
-        Arc::new(Memory::default()),
-    )
-    .unwrap()
-    .with_provider(
-        engine_ids::MSSQL,
-        culprit_workspace::ProviderRegistration::new(
+    let ws = Workspace::create_in(&dir, Arc::new(culprit_portable_roster::builtin_roster()), secrets)
+        .unwrap()
+        .with_provider(
             engine_ids::MSSQL,
-            Arc::new(move |_, _context| Ok(Box::new(replay.clone()) as Box<dyn Provider>)),
-            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
-            Vec::new(),
+            culprit_workspace::ProviderRegistration::new(
+                engine_ids::MSSQL,
+                Arc::new(move |_, _context| Ok(Box::new(replay.clone()) as Box<dyn Provider>)),
+                culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+                Vec::new(),
+            )
+            .unwrap(),
         )
-        .unwrap(),
-    )
-    .unwrap();
+        .unwrap();
     (ws, provider, dir)
 }
 
@@ -329,9 +334,8 @@ impl SecretStore for ObservedSecrets {
 
 #[tokio::test]
 async fn an_execution_authentication_failure_forgets_only_that_connections_cached_secret() {
-    let (ws, _, dir) = workspace("rejected-secret", &["SELECT"], true);
     let secrets = Arc::new(ObservedSecrets::default());
-    let ws = ws.with_secrets(secrets.clone()).unwrap();
+    let (ws, _, dir) = workspace_with_secrets("rejected-secret", &["SELECT"], true, secrets.clone());
     add(&ws, "first", Some("first-test-secret"));
     add(&ws, "second", Some("second-test-secret"));
     let store = Store::new(ws.paths());
@@ -348,9 +352,9 @@ async fn an_execution_authentication_failure_forgets_only_that_connections_cache
 #[tokio::test]
 async fn session_and_optional_event_authentication_failures_invalidate_only_the_rejected_cache() {
     for events in [false, true] {
-        let (ws, _, dir) = workspace(if events { "event-secret" } else { "session-secret" }, &["SELECT"], false);
         let secrets = Arc::new(ObservedSecrets::default());
-        let ws = ws.with_secrets(secrets.clone()).unwrap();
+        let tag = if events { "event-secret" } else { "session-secret" };
+        let (ws, _, dir) = workspace_with_secrets(tag, &["SELECT"], false, secrets.clone());
         ws.add_connection(NewConnection {
             name: "first".into(),
             input: "mssql://reader@service.invalid:1433/shop".into(),

@@ -421,12 +421,10 @@ fn object_definition_stream_counts_and_seals_typed_versions_without_becoming_an_
         assert!(row.record.is_valid());
     }
 }
-#[test]
-fn failed_final_manifest_commit_leaves_the_previous_manifest_incomplete() {
-    let temporary = tempfile::TempDir::new().unwrap();
-    let directory = temporary.path().join("observation");
+
+fn sealed_query_history(directory: &Path) -> Writer {
     let mut files = create(
-        &directory,
+        directory,
         request(),
         CaptureIdentity { observation_id: durable_fs::random_id().unwrap(), revision: None },
         None,
@@ -464,12 +462,44 @@ fn failed_final_manifest_commit_leaves_the_previous_manifest_incomplete() {
         })
         .unwrap();
     files.confirm_source(culprit_core::telemetry::SourceCompletion::Verified).unwrap();
-    fs::write(directory.join(".manifest.json.new"), b"injected commit failure").unwrap();
-    assert!(files.finish(0).is_err());
-    let manifest: serde_json::Value =
-        serde_json::from_slice(&fs::read(directory.join("manifest.json")).unwrap()).unwrap();
+    files
+}
+
+#[test]
+fn a_preexisting_predictable_sibling_cannot_block_or_receive_a_manifest_commit() {
+    let temporary = tempfile::tempdir().unwrap();
+    let directory = temporary.path().join("observation");
+    let files = sealed_query_history(&directory);
+    let sibling = directory.join(".manifest.json.new");
+    fs::write(&sibling, b"unrelated file").unwrap();
+    let manifest = files.finish(0).unwrap();
+    assert_eq!(manifest.status, CollectionStatus::Complete);
+    assert_eq!(fs::read(sibling).unwrap(), b"unrelated file");
+}
+
+#[test]
+fn failed_final_manifest_commit_leaves_the_previous_manifest_incomplete() {
+    use culprit_collector_host::capture_files::MAX_MANIFEST_BYTES;
+    use culprit_core::telemetry::SourceObservation;
+
+    let temporary = tempfile::tempdir().unwrap();
+    let directory = temporary.path().join("observation");
+    let mut files = sealed_query_history(&directory);
+    let manifest = directory.join("manifest.json");
+    let previous = fs::read(&manifest).unwrap();
+    // Bound the final write deterministically without predicting a randomized temporary filename.
+    let SourceObservation::QueryHistory(history) = &mut files.manifest.description.as_mut().unwrap().observation else {
+        unreachable!()
+    };
+    history.native_properties.insert("oversized".into(), "x".repeat(MAX_MANIFEST_BYTES));
+    let failure = files.finish(0).unwrap_err();
+    assert_eq!(CollectionStop::from_error(&failure), CollectionStop::StorageFailed);
+    let retained = fs::read(manifest).unwrap();
+    assert_eq!(retained, previous);
+    let manifest: serde_json::Value = serde_json::from_slice(&retained).unwrap();
     assert_eq!(manifest["status"]["state"], "incomplete");
 }
+
 #[test]
 fn sealed_files_alone_cannot_promote_source_completeness() {
     let temporary = tempfile::TempDir::new().unwrap();
