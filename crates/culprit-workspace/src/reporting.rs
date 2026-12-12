@@ -513,6 +513,11 @@ impl Reports<'_> {
         // A digest is posted where the database's data must not go: every report it reads is checked again from its
         // redacted snapshot, so titles, headlines and details can only quote SQL the lexer has already redacted.
         let recheck = |(input, engine)| analysis::shared_in(input, self.checks, self.roster, engine);
+        // Offline replay is limited to explicit files. It detaches all incoming
+        // tokens and never acquires the identity of a saved connection.
+        if self.secrets.is_none() && report.is_none() && name.is_some() {
+            return Err(crate::redaction_ingress::RedactionKeyUnavailable.into());
+        }
         let target = name.filter(|_| report.is_none()).map(|name| self.try_reports_target(name)).transpose()?;
         let directory = target.as_ref().map(|(dir, _)| dir.as_path());
         let row = target.as_ref().and_then(|(_, row)| row.as_ref());

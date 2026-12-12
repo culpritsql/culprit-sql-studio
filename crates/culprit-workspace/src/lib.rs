@@ -202,6 +202,15 @@ impl RegisteredTokenProvider {
     }
 }
 
+/// Only an embedding placeholder can be replaced. Disabling the keychain is an
+/// explicit startup choice, never the result of a failed key lookup.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SecretBinding {
+    Placeholder,
+    Bound,
+    KeychainDisabled,
+}
+
 pub struct Workspace {
     roster: Arc<culprit_core::Roster>,
     #[cfg(feature = "evidence")]
@@ -212,7 +221,7 @@ pub struct Workspace {
     pending_imports: import::PendingImports,
     pending_discoveries: connection_preview::PendingPreview<store::StoredConnection>,
     secrets: Arc<dyn SecretStore>,
-    secrets_configured: bool,
+    secret_binding: SecretBinding,
     authentication: credentials::AuthenticationRegistry,
     cloud: culprit_cloud::CloudServices,
     connection_tokens: std::collections::BTreeMap<String, RegisteredTokenProvider>,
@@ -234,13 +243,18 @@ impl Workspace {
     /// `CULPRIT_KEYCHAIN=off`).
     pub fn open(roster: Arc<culprit_core::Roster>) -> Result<Workspace> {
         let paths = Paths::resolve()?;
-        let secrets = secrets::default_store();
-        if secrets::keychain_enabled()
+        let keychain = secrets::keychain_enabled();
+        let secrets = secrets::store_for(keychain);
+        if keychain
             && matches!(paths.config.symlink_metadata(), Err(error) if error.kind() == std::io::ErrorKind::NotFound)
         {
             redaction_ingress::RedactionIngress::initialize_new(&paths, secrets.as_ref())?;
         }
-        Self::open_existing(paths, secrets, roster)
+        let mut workspace = Self::open_existing(paths, secrets, roster)?;
+        if !keychain {
+            workspace.secret_binding = SecretBinding::KeychainDisabled;
+        }
+        Ok(workspace)
     }
 
     fn open_existing(paths: Paths, secrets: Arc<dyn SecretStore>, roster: Arc<culprit_core::Roster>) -> Result<Self> {
@@ -265,7 +279,7 @@ impl Workspace {
         let paths = Paths { config: dir.clone(), data: dir };
         let mut workspace = Workspace::with_paths(paths, Arc::new(secrets::Memory::default()), roster);
         // Only this constructor supplies an unbound, replaceable placeholder.
-        workspace.secrets_configured = false;
+        workspace.secret_binding = SecretBinding::Placeholder;
         workspace
     }
 
@@ -296,7 +310,7 @@ impl Workspace {
             pending_imports: Default::default(),
             pending_discoveries: Default::default(),
             secrets,
-            secrets_configured: true,
+            secret_binding: SecretBinding::Bound,
             authentication: credentials::authentication(),
             cloud: cloud::services(),
             connection_tokens: Default::default(),
@@ -346,7 +360,7 @@ impl Workspace {
             store: &self.store,
             roster: &self.roster,
             checks: &self.extra_checks,
-            secrets: Some(&self.secrets),
+            secrets: (self.secret_binding != SecretBinding::KeychainDisabled).then_some(&self.secrets),
         }
     }
 
@@ -420,11 +434,11 @@ impl Workspace {
     /// Keep passwords and sign-in tokens somewhere else (a vault, a test double).
     /// Only the placeholder from [`Self::open_in`] may be replaced, once.
     pub fn with_secrets(mut self, secrets: Arc<dyn SecretStore>) -> Result<Workspace> {
-        if self.secrets_configured {
+        if self.secret_binding != SecretBinding::Placeholder {
             return Err(Error::invalid(culprit_core::t!("engine.credentials.invalid_profile")));
         }
         self.secrets = secrets;
-        self.secrets_configured = true;
+        self.secret_binding = SecretBinding::Bound;
         #[cfg(feature = "evidence")]
         self.warehouse.clear_handles();
         Ok(self)

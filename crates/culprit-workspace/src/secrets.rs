@@ -88,7 +88,11 @@ impl SecretStore for Keychain {
 /// The keychain, unless `CULPRIT_KEYCHAIN=off` (tests, CI, scratch configs): then memory only, and passwords come from
 /// `--password-env`.
 pub fn default_store() -> std::sync::Arc<dyn SecretStore> {
-    if keychain_enabled() { std::sync::Arc::new(Keychain::default()) } else { std::sync::Arc::new(Memory::default()) }
+    store_for(keychain_enabled())
+}
+
+pub(crate) fn store_for(keychain: bool) -> std::sync::Arc<dyn SecretStore> {
+    if keychain { std::sync::Arc::new(Keychain::default()) } else { std::sync::Arc::new(Memory::default()) }
 }
 
 pub(crate) fn keychain_enabled() -> bool {
