@@ -5,12 +5,16 @@ use culprit_core::{Finding, Report, ResolvedEngine, ResolvedSnapshot, Result, t}
 use culprit_model::{AdvicePresentation, FindingId};
 use serde::Serialize;
 use serde_json::json;
+use std::collections::BTreeMap;
 use std::path::{Component, Path};
 
 const INLINE_NAME: &str = "migration.sql";
 
 #[derive(Default)]
-pub(crate) struct LintPublication(Vec<(Finding, Annotation)>);
+pub(crate) struct LintPublication {
+    entries: Vec<(Finding, Annotation)>,
+    ordinals: BTreeMap<String, usize>,
+}
 
 /// Offsets in the original document are diagnostics only. A published range
 /// carries no source SQL and cannot authorize an edit to the private document.
@@ -35,15 +39,18 @@ impl LintPublication {
         for finding in findings {
             let annotation = Annotation::verified(&finding, &source, &uri)?;
             let mut shown = culprit_core::redact::redact_finding_in(&finding, snapshot)?;
-            // This identifier belongs to the submitted batch. Do not sign caller input.
-            shown.id = FindingId::parse(&format!("lint:{}:{}", finding.check, self.0.len() + 1))?;
-            self.0.push((shown, annotation));
+            // The producer names the rule. An unrelated diagnostic must not change its
+            // fingerprint, and no part of the caller's subject is signed or echoed.
+            let ordinal = self.ordinals.entry(annotation.rule_id.clone()).or_default();
+            *ordinal += 1;
+            shown.id = FindingId::parse(&format!("lint:{}:{ordinal}", annotation.rule_id))?;
+            self.entries.push((shown, annotation));
         }
         Ok(())
     }
 
     pub(crate) fn into_parts(self) -> (Vec<Finding>, Vec<Annotation>) {
-        self.0.into_iter().unzip()
+        self.entries.into_iter().unzip()
     }
 }
 
@@ -81,7 +88,7 @@ fn relative_uri(file: &Path) -> Option<String> {
             Component::CurDir => continue,
             Component::Normal(name) => {
                 let name = name.to_str()?;
-                if name.contains([':', '\\', '?', '#', '`']) || name.chars().any(char::is_control) {
+                if name.contains([':', '\\', '?', '#', '%', '`']) || name.chars().any(char::is_control) {
                     return None;
                 }
                 parts.push(name);
@@ -174,7 +181,15 @@ mod tests {
     #[test]
     fn only_relative_migration_names_can_locate_repo_files() {
         assert_eq!(relative_uri(Path::new("./migrations/step.sql")).as_deref(), Some("migrations/step.sql"));
-        for unsafe_path in ["../secret.sql", "migrations/../../secret.sql", "file:secret.sql", "bad\nname.sql"] {
+        for unsafe_path in [
+            "../secret.sql",
+            "migrations/../../secret.sql",
+            "file:secret.sql",
+            "bad\nname.sql",
+            "migrations/%2e%2e/file.sql",
+            "migrations/%2Fsecret.sql",
+            "..\\secret.sql",
+        ] {
             assert_eq!(relative_uri(Path::new(unsafe_path)), None);
         }
     }
