@@ -39,6 +39,11 @@ mod counter_history;
 mod credentials;
 mod custody;
 mod delivery;
+mod diagnostic_capture;
+pub use diagnostic_capture::{
+    CheckpointEpisode, DiagnosticAnalysisStatus, DiagnosticCaptureDescription, DiagnosticCheckpoint,
+    DiagnosticCheckpointPart, DiagnosticLifecycle, DiagnosticScopeKey,
+};
 mod diagnostic_restore;
 mod file_feed;
 mod fleet_lifecycle;

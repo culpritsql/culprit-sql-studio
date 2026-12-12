@@ -377,6 +377,11 @@ fn export_protocol_declarations() {
     CollectionDescriptionFields::<()>::export(&config).unwrap();
     Sample::<()>::export(&config).unwrap();
     ObservationFrame::export(&config).unwrap();
+    DiagnosticLifecycle::export(&config).unwrap();
+    DiagnosticAnalysisStatus::export(&config).unwrap();
+    DiagnosticCaptureDescription::<()>::export(&config).unwrap();
+    DiagnosticCheckpoint::<()>::export(&config).unwrap();
+    DiagnosticCheckpointPart::<()>::export(&config).unwrap();
     SampleHistoryHeader::export(&config).unwrap();
     ActivityCaptureHeader::<()>::export(&config).unwrap();
     FocusedSnapshotHeader::<(), ()>::export(&config).unwrap();

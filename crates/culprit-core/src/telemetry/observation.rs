@@ -8,11 +8,10 @@ use super::{
     ActivityWaitFocus, CaptureIdentity, CollectedFile, CollectionStop, CollectionTarget,
     CollectorConnectionDescription, CurrentRequestWorkProfile, DIAGNOSTICS_SOURCE, DerivedDiagnosisDescription,
     Deserialize, DiagnosticCaptureRef, DiagnosticFocus, DiagnosticScope, EventHistoryDescription, FileFeedRange,
-    FocusedRecipeKind, FocusedRequestResult, MAX_DIAGNOSTIC_EPISODES, NativeMeasurementKey, NativeReadContext,
-    NativeSettingsContext, ObservationBounds, PagedSnapshotDescription, RecipeSelector, Result, Serialize,
-    SnapshotCompletionHeader, SnapshotDataset, SourceCompletion, SourceContinuity, SourcePartition,
-    SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, StateSnapshotDescription, StateSourceCoverage, TS,
-    TelemetryStream, canonical_time, digest, same_time, valid_digest,
+    FocusedRecipeKind, FocusedRequestResult, NativeMeasurementKey, NativeReadContext, NativeSettingsContext,
+    ObservationBounds, PagedSnapshotDescription, RecipeSelector, Result, Serialize, SnapshotCompletionHeader,
+    SnapshotDataset, SourceCompletion, SourceContinuity, SourcePartition, SourceReadExecutionScope, SourceReadFocus,
+    SourceReadQuestion, StateSnapshotDescription, StateSourceCoverage, TS, TelemetryStream, same_time, valid_digest,
 };
 
 mod request_match;
@@ -243,43 +242,7 @@ impl CollectionSelection {
 pub use culprit_protocol::QueryHistoryDescription;
 pub use culprit_protocol::{SampleHistoryDescription, SampleHistoryHeader};
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct DiagnosticCaptureDescription {
-    pub controller_version: u32,
-    pub parent: DiagnosticCaptureRef,
-    pub step_id: String,
-    /// Analysis time on the collector; native observation clocks remain in referenced evidence.
-    pub analyzed_at: String,
-    pub records: u32,
-    pub checkpoint_records: u32,
-    /// Private recovery bindings for every native scope referenced by this update, including older epochs.
-    /// Warehouse projections expose only these keys; exact native identities remain authenticated here.
-    pub scope_bindings: std::collections::BTreeMap<String, DiagnosticScope>,
-}
-impl DiagnosticCaptureDescription {
-    pub fn accepts_scope(&self, scope: &DiagnosticScope) -> bool {
-        scope.key().is_ok_and(|key| self.scope_bindings.get(&key) == Some(scope))
-    }
-    pub fn is_valid(&self) -> bool {
-        self.controller_version > 0
-            && self.parent.is_valid()
-            && valid_digest(&self.step_id)
-            && canonical_time(&self.analyzed_at).is_ok()
-            && self.records <= MAX_DIAGNOSTIC_EPISODES as u32
-            && self.checkpoint_records > 0
-            && self.checkpoint_records <= MAX_DIAGNOSTIC_EPISODES as u32
-            && self.scope_bindings.len() <= MAX_DIAGNOSTIC_EPISODES
-            && self.scope_bindings.iter().all(|(key, scope)| scope.key().is_ok_and(|expected| &expected == key))
-    }
-    pub fn work_key(&self) -> Result<String> {
-        serde_json::to_vec(&(&self.parent, self.controller_version, &self.step_id))
-            .map(|bytes| digest(&bytes))
-            .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
-    }
-}
+pub type DiagnosticCaptureDescription = culprit_protocol::DiagnosticCaptureDescription<DiagnosticScope>;
 
 pub use culprit_protocol::SourceReadHeader;
 pub type FocusedSnapshotHeader =

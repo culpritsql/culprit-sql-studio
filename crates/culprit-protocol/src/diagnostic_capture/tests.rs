@@ -1,0 +1,112 @@
+use super::*;
+use culprit_model::{CaptureIdentity, CaptureRevision, DatabaseIdentity, EngineId, plan::digest};
+
+fn parent() -> DiagnosticCaptureRef {
+    DiagnosticCaptureRef {
+        capture: CaptureIdentity {
+            observation_id: "capture".into(),
+            revision: Some(CaptureRevision {
+                outbox_id: "outbox".into(),
+                owner_epoch: "1".into(),
+                sequence: "2".into(),
+            }),
+        },
+        manifest_sha256: digest(b"manifest"),
+        source_scope_id: digest(b"source"),
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
+struct Scope(String);
+impl DiagnosticScopeKey for Scope {
+    fn scope_key(&self) -> Result<String> {
+        Ok(digest(self.0.as_bytes()))
+    }
+}
+
+#[test]
+fn scope_keys_survive_round_trip_but_cannot_be_substituted() {
+    let scope = Scope("original".into());
+    let key = scope.scope_key().unwrap();
+    let original = DiagnosticCaptureDescription {
+        controller_version: 1,
+        parent: parent(),
+        step_id: digest(b"step"),
+        analyzed_at: "2026-01-01T10:00:00Z".into(),
+        records: 1,
+        checkpoint_records: 1,
+        scope_bindings: BTreeMap::from([(key.clone(), scope.clone())]),
+    };
+    let wire = serde_json::to_value(&original).unwrap();
+    assert_eq!(wire["scope_bindings"][&key], scope.0);
+    let mut decoded: DiagnosticCaptureDescription<Scope> = serde_json::from_value(wire).unwrap();
+    assert_eq!(decoded, original);
+    assert_eq!(decoded.work_key().unwrap(), original.work_key().unwrap());
+    assert!(decoded.is_valid());
+    assert!(decoded.accepts_scope(&scope));
+    decoded.checkpoint_records = 0;
+    assert!(!decoded.is_valid());
+    decoded.checkpoint_records = original.checkpoint_records;
+    decoded.records = MAX_DIAGNOSTIC_EPISODES as u32 + 1;
+    assert!(!decoded.is_valid());
+    decoded.records = original.records;
+    let replaced = Scope("replacement".into());
+    decoded.scope_bindings.insert(key, replaced.clone());
+    assert!(!decoded.is_valid());
+    assert!(!decoded.accepts_scope(&scope));
+    assert!(!decoded.accepts_scope(&replaced));
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+struct Episode {
+    id: String,
+    target: CollectionTarget,
+    retained: bool,
+}
+impl CheckpointEpisode for Episode {
+    fn checkpoint_identity(&self) -> Option<(&str, &CollectionTarget)> {
+        self.retained.then_some((&self.id, &self.target))
+    }
+}
+
+fn database(name: &str) -> CollectionTarget {
+    DatabaseIdentity::server(EngineId::from_static("fixture-first"), name, "db.example.test", 1000, None).into()
+}
+
+fn part(index: u32) -> DiagnosticCheckpointPart<Episode> {
+    let target = database("orders");
+    let mut part = DiagnosticCheckpointPart {
+        id: String::new(),
+        controller_version: 1,
+        target: target.clone(),
+        input: parent(),
+        part: index,
+        parts: 2,
+        episodes: vec![Episode { id: index.to_string(), target, retained: true }],
+    };
+    part.id = part.expected_id().unwrap();
+    part
+}
+
+#[test]
+fn checkpoint_assembly_requires_each_part_and_rechecks_episode_ownership_and_uniqueness() {
+    let first = part(0);
+    let second = part(1);
+    let wire = serde_json::to_vec(&[&second, &first]).unwrap();
+    let decoded: Vec<DiagnosticCheckpointPart<Episode>> = serde_json::from_slice(&wire).unwrap();
+    let checkpoint = DiagnosticCheckpointPart::assemble(decoded).unwrap();
+    assert_eq!(checkpoint.episodes[0].id, "0");
+    assert_eq!(checkpoint.episodes[1].id, "1");
+    assert!(checkpoint.key().is_ok());
+    assert!(DiagnosticCheckpointPart::assemble(vec![first.clone()]).is_err());
+    let mut other = second.clone();
+    other.episodes[0].id.clone_from(&first.episodes[0].id);
+    assert!(other.is_valid());
+    assert!(DiagnosticCheckpointPart::assemble(vec![first.clone(), other]).is_err());
+    let mut other = second.clone();
+    other.episodes[0].target = database("another");
+    assert!(DiagnosticCheckpointPart::assemble(vec![first.clone(), other]).is_err());
+    let mut other = second;
+    other.episodes[0].retained = false;
+    assert!(DiagnosticCheckpointPart::assemble(vec![first, other]).is_err());
+}

@@ -199,31 +199,11 @@ impl DiagnosticScope {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum DiagnosticLifecycle {
-    Active,
-    Uncertain,
-    Resolved,
-}
+pub use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticLifecycle};
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum DiagnosticAnalysisStatus {
-    Pending,
-    Deferred,
-    Collecting,
-    Partial,
-    Analyzed,
-    Unresolved,
-}
-impl DiagnosticAnalysisStatus {
-    pub fn needs_work(self) -> bool {
-        matches!(self, Self::Pending | Self::Deferred | Self::Collecting | Self::Partial)
+impl culprit_protocol::DiagnosticScopeKey for DiagnosticScope {
+    fn scope_key(&self) -> Result<String> {
+        self.key()
     }
 }
 
@@ -1327,112 +1307,12 @@ impl DiagnosticRevision {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-pub struct DiagnosticCheckpoint {
-    pub controller_version: u32,
-    pub target: CollectionTarget,
-    pub input: DiagnosticCaptureRef,
-    pub episodes: Vec<DiagnosticEpisode>,
-}
-impl DiagnosticCheckpoint {
-    pub fn is_valid(&self) -> bool {
-        let mut ids = BTreeSet::new();
-        self.controller_version > 0
-            && self.target.is_valid()
-            && self.input.is_valid()
-            && self.episodes.len() <= MAX_DIAGNOSTIC_EPISODES
-            && self.episodes.iter().all(|episode| {
-                episode.is_valid()
-                    && episode.retained_in_checkpoint()
-                    && episode.scope.target.telemetry_id().ok() == self.target.telemetry_id().ok()
-                    && ids.insert(&episode.id)
-            })
-    }
-    pub fn key(&self) -> Result<String> {
-        if !self.is_valid() {
-            return Err(crate::locate_error!(invalid()));
-        }
-        digest_value(&("diagnostic-checkpoint-v1", self.target.telemetry_id()?, self.controller_version))
-    }
-}
+pub type DiagnosticCheckpoint = culprit_protocol::DiagnosticCheckpoint<DiagnosticEpisode>;
+pub type DiagnosticCheckpointPart = culprit_protocol::DiagnosticCheckpointPart<DiagnosticEpisode>;
 
-/// Bounded recovery-only checkpoint rows; assembly must establish the complete working set before state restoration.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct DiagnosticCheckpointPart {
-    pub id: String,
-    pub controller_version: u32,
-    pub target: CollectionTarget,
-    pub input: DiagnosticCaptureRef,
-    pub part: u32,
-    pub parts: u32,
-    pub episodes: Vec<DiagnosticEpisode>,
-}
-impl DiagnosticCheckpointPart {
-    pub fn is_valid(&self) -> bool {
-        self.expected_id().is_ok_and(|id| id == self.id)
-            && self.parts > 0
-            && self.parts <= MAX_DIAGNOSTIC_EPISODES as u32
-            && self.part < self.parts
-            && (self.parts == 1 || !self.episodes.is_empty())
-            && DiagnosticCheckpoint {
-                controller_version: self.controller_version,
-                target: self.target.clone(),
-                input: self.input.clone(),
-                episodes: self.episodes.clone(),
-            }
-            .is_valid()
-    }
-    pub fn key(&self) -> Result<String> {
-        if !self.is_valid() {
-            return Err(crate::locate_error!(invalid()));
-        }
-        Ok(self.id.clone())
-    }
-    pub fn expected_id(&self) -> Result<String> {
-        digest_value(&(
-            "diagnostic-checkpoint-part-v1",
-            self.target.telemetry_id()?,
-            self.controller_version,
-            self.part,
-        ))
-    }
-    pub fn assemble(mut parts: Vec<Self>) -> Result<DiagnosticCheckpoint> {
-        if parts.is_empty() || parts.len() > MAX_DIAGNOSTIC_EPISODES {
-            return Err(crate::locate_error!(invalid()));
-        }
-        parts.sort_by_key(|part| part.part);
-        let first = parts.first().ok_or_else(|| crate::locate_error!(invalid()))?;
-        let mut checkpoint = DiagnosticCheckpoint {
-            controller_version: first.controller_version,
-            target: first.target.clone(),
-            input: first.input.clone(),
-            episodes: Vec::new(),
-        };
-        let count = parts.len() as u32;
-        for (index, part) in parts.into_iter().enumerate() {
-            if !part.is_valid()
-                || part.part != index as u32
-                || part.parts != count
-                || part.controller_version != checkpoint.controller_version
-                || part.target != checkpoint.target
-                || part.input != checkpoint.input
-            {
-                return Err(crate::locate_error!(invalid()));
-            }
-            checkpoint.episodes.extend(part.episodes);
-            if checkpoint.episodes.len() > MAX_DIAGNOSTIC_EPISODES {
-                return Err(crate::locate_error!(invalid()));
-            }
-        }
-        if !checkpoint.is_valid() {
-            return Err(crate::locate_error!(invalid()));
-        }
-        Ok(checkpoint)
+impl culprit_protocol::CheckpointEpisode for DiagnosticEpisode {
+    fn checkpoint_identity(&self) -> Option<(&str, &CollectionTarget)> {
+        (self.is_valid() && self.retained_in_checkpoint()).then_some((&self.id, &self.scope.target))
     }
 }
 

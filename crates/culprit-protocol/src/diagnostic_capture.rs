@@ -1,0 +1,197 @@
+//! Durable diagnostic frames. The analysis owner qualifies scopes and decides which episodes can be retained.
+use std::collections::{BTreeMap, BTreeSet};
+
+use culprit_model::{Result, valid_digest};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::{
+    CollectionTarget, DiagnosticCaptureRef, MAX_DIAGNOSTIC_EPISODES, canonical_time, custody::digest_value,
+    invalid_page,
+};
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub enum DiagnosticLifecycle {
+    Active,
+    Uncertain,
+    Resolved,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub enum DiagnosticAnalysisStatus {
+    Pending,
+    Deferred,
+    Collecting,
+    Partial,
+    Analyzed,
+    Unresolved,
+}
+impl DiagnosticAnalysisStatus {
+    pub fn needs_work(self) -> bool {
+        matches!(self, Self::Pending | Self::Deferred | Self::Collecting | Self::Partial)
+    }
+}
+
+/// A diagnostic owner derives a stable identity from its authenticated native scope.
+pub trait DiagnosticScopeKey: PartialEq {
+    fn scope_key(&self) -> Result<String>;
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct DiagnosticCaptureDescription<Scope> {
+    pub controller_version: u32,
+    pub parent: DiagnosticCaptureRef,
+    pub step_id: String,
+    /// Analysis time on the collector; native observation clocks remain in referenced evidence.
+    pub analyzed_at: String,
+    pub records: u32,
+    pub checkpoint_records: u32,
+    /// Private recovery bindings for every native scope referenced by this update, including older epochs.
+    /// Warehouse projections expose only these keys; exact native identities remain authenticated here.
+    pub scope_bindings: BTreeMap<String, Scope>,
+}
+impl<Scope: DiagnosticScopeKey> DiagnosticCaptureDescription<Scope> {
+    pub fn accepts_scope(&self, scope: &Scope) -> bool {
+        scope.scope_key().is_ok_and(|key| self.scope_bindings.get(&key) == Some(scope))
+    }
+    pub fn is_valid(&self) -> bool {
+        self.controller_version > 0
+            && self.parent.is_valid()
+            && valid_digest(&self.step_id)
+            && canonical_time(&self.analyzed_at).is_ok()
+            && self.records <= MAX_DIAGNOSTIC_EPISODES as u32
+            && self.checkpoint_records > 0
+            && self.checkpoint_records <= MAX_DIAGNOSTIC_EPISODES as u32
+            && self.scope_bindings.len() <= MAX_DIAGNOSTIC_EPISODES
+            && self.scope_bindings.iter().all(|(key, scope)| scope.scope_key().is_ok_and(|expected| &expected == key))
+    }
+    pub fn work_key(&self) -> Result<String> {
+        digest_value(&(&self.parent, self.controller_version, &self.step_id))
+    }
+}
+
+/// Only validated, retained episodes can supply their checkpoint identity.
+pub trait CheckpointEpisode {
+    fn checkpoint_identity(&self) -> Option<(&str, &CollectionTarget)>;
+}
+
+fn valid_checkpoint<Episode: CheckpointEpisode>(
+    version: u32,
+    target: &CollectionTarget,
+    input: &DiagnosticCaptureRef,
+    episodes: &[Episode],
+) -> bool {
+    if version == 0 || !input.is_valid() || episodes.len() > MAX_DIAGNOSTIC_EPISODES {
+        return false;
+    }
+    let Ok(owner) = target.telemetry_id() else { return false };
+    let mut ids = BTreeSet::new();
+    episodes.iter().all(|episode| {
+        let Some((id, target)) = episode.checkpoint_identity() else { return false };
+        ids.insert(id) && target.telemetry_id().is_ok_and(|candidate| candidate == owner)
+    })
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct DiagnosticCheckpoint<Episode> {
+    pub controller_version: u32,
+    pub target: CollectionTarget,
+    pub input: DiagnosticCaptureRef,
+    pub episodes: Vec<Episode>,
+}
+impl<Episode: CheckpointEpisode> DiagnosticCheckpoint<Episode> {
+    pub fn is_valid(&self) -> bool {
+        valid_checkpoint(self.controller_version, &self.target, &self.input, &self.episodes)
+    }
+    pub fn key(&self) -> Result<String> {
+        if !self.is_valid() {
+            return Err(culprit_model::locate_error!(invalid_page()));
+        }
+        digest_value(&("diagnostic-checkpoint-v1", self.target.telemetry_id()?, self.controller_version))
+    }
+}
+
+/// Bounded recovery-only checkpoint rows; assembly must establish the complete working set before state restoration.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct DiagnosticCheckpointPart<Episode> {
+    pub id: String,
+    pub controller_version: u32,
+    pub target: CollectionTarget,
+    pub input: DiagnosticCaptureRef,
+    pub part: u32,
+    pub parts: u32,
+    pub episodes: Vec<Episode>,
+}
+impl<Episode: CheckpointEpisode> DiagnosticCheckpointPart<Episode> {
+    pub fn is_valid(&self) -> bool {
+        self.expected_id().is_ok_and(|id| id == self.id)
+            && self.parts > 0
+            && self.parts <= MAX_DIAGNOSTIC_EPISODES as u32
+            && self.part < self.parts
+            && (self.parts == 1 || !self.episodes.is_empty())
+            && valid_checkpoint(self.controller_version, &self.target, &self.input, &self.episodes)
+    }
+    pub fn key(&self) -> Result<String> {
+        if !self.is_valid() {
+            return Err(culprit_model::locate_error!(invalid_page()));
+        }
+        Ok(self.id.clone())
+    }
+    pub fn expected_id(&self) -> Result<String> {
+        digest_value(&(
+            "diagnostic-checkpoint-part-v1",
+            self.target.telemetry_id()?,
+            self.controller_version,
+            self.part,
+        ))
+    }
+    pub fn assemble(mut parts: Vec<Self>) -> Result<DiagnosticCheckpoint<Episode>> {
+        if parts.is_empty() || parts.len() > MAX_DIAGNOSTIC_EPISODES {
+            return Err(culprit_model::locate_error!(invalid_page()));
+        }
+        parts.sort_by_key(|part| part.part);
+        let first = parts.first().ok_or_else(|| culprit_model::locate_error!(invalid_page()))?;
+        let mut checkpoint = DiagnosticCheckpoint {
+            controller_version: first.controller_version,
+            target: first.target.clone(),
+            input: first.input.clone(),
+            episodes: Vec::new(),
+        };
+        let count = parts.len() as u32;
+        for (index, part) in parts.into_iter().enumerate() {
+            if !part.is_valid()
+                || part.part != index as u32
+                || part.parts != count
+                || part.controller_version != checkpoint.controller_version
+                || part.target != checkpoint.target
+                || part.input != checkpoint.input
+            {
+                return Err(culprit_model::locate_error!(invalid_page()));
+            }
+            if part.episodes.len() > MAX_DIAGNOSTIC_EPISODES - checkpoint.episodes.len() {
+                return Err(culprit_model::locate_error!(invalid_page()));
+            }
+            checkpoint.episodes.extend(part.episodes);
+        }
+        if !checkpoint.is_valid() {
+            return Err(culprit_model::locate_error!(invalid_page()));
+        }
+        Ok(checkpoint)
+    }
+}
+
+#[cfg(test)]
+mod tests;
