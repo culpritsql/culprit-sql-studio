@@ -5,6 +5,9 @@ use std::{
     path::Path,
 };
 
+mod directory;
+pub use directory::UserDirectory;
+
 #[cfg(windows)]
 const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 #[cfg(windows)]
@@ -184,7 +187,10 @@ pub fn open_private_lock(path: &Path) -> io::Result<File> {
 
 /// Read a regular file (refusing symlinks and FIFOs) up to `max_bytes`.
 pub fn read_regular_bounded(path: &Path, max_bytes: u64) -> io::Result<Vec<u8>> {
-    let file = open_regular(path)?;
+    read_regular_file_bounded(open_regular(path)?, max_bytes)
+}
+
+fn read_regular_file_bounded(file: File, max_bytes: u64) -> io::Result<Vec<u8>> {
     if file.metadata()?.len() > max_bytes {
         return Err(io::ErrorKind::FileTooLarge.into());
     }
@@ -246,7 +252,7 @@ pub fn replace_file<'a>(path: &'a Path, bytes: &[u8]) -> io::Result<ReplacedFile
 /// mode override, so the process umask applies. An existing regular file keeps its mode and is never
 /// widened; `private` also caps that mode at `0o600`.
 pub fn replace_user_file<'a>(path: &'a Path, bytes: &[u8], private: bool) -> io::Result<ReplacedFile<'a>> {
-    write_replaced(path, bytes, user_replacement_mode(path, private)?)
+    write_replaced(path, bytes, user_replacement_mode(fs::symlink_metadata(path), private)?)
 }
 
 struct ReplacementMode {
@@ -255,8 +261,8 @@ struct ReplacementMode {
     chmod: Option<u32>,
 }
 
-fn user_replacement_mode(path: &Path, private: bool) -> io::Result<ReplacementMode> {
-    match fs::symlink_metadata(path) {
+fn user_replacement_mode(metadata: io::Result<fs::Metadata>, private: bool) -> io::Result<ReplacementMode> {
+    match metadata {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             Ok(ReplacementMode { open_mode: if private { 0o600 } else { 0o666 }, chmod: None })
         }
@@ -290,11 +296,7 @@ fn parent_of(path: &Path) -> &Path {
 }
 
 fn open_temp(path: &Path, mode: &ReplacementMode) -> io::Result<(std::path::PathBuf, File)> {
-    let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?.to_string_lossy();
-    let mut last_error = None;
-    for _ in 0..16 {
-        let suffix = random_id().map_err(|_| io::Error::other("random_id failed"))?;
-        let temporary = path.with_file_name(format!(".{name}.{suffix}.tmp"));
+    create_temp(path, |temporary| {
         let mut options = OpenOptions::new();
         options.read(true).write(true).create_new(true);
         #[cfg(unix)]
@@ -302,8 +304,20 @@ fn open_temp(path: &Path, mode: &ReplacementMode) -> io::Result<(std::path::Path
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(mode.open_mode);
         }
+        #[cfg(not(unix))]
+        let _ = mode;
         apply_no_follow(&mut options);
-        match options.open(&temporary) {
+        options.open(temporary)
+    })
+}
+
+fn create_temp(path: &Path, create: impl Fn(&Path) -> io::Result<File>) -> io::Result<(std::path::PathBuf, File)> {
+    let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?.to_string_lossy();
+    let mut last_error = None;
+    for _ in 0..16 {
+        let suffix = random_id().map_err(|_| io::Error::other("random_id failed"))?;
+        let temporary = path.with_file_name(format!(".{name}.{suffix}.tmp"));
+        match create(&temporary) {
             Ok(file) => return Ok((temporary, file)),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => last_error = Some(error),
             Err(error) => return Err(error),
@@ -327,18 +341,24 @@ fn fill_temp(file: &mut File, bytes: &[u8], mode: &ReplacementMode) -> io::Resul
 
 fn write_replaced<'a>(path: &'a Path, bytes: &[u8], mode: ReplacementMode) -> io::Result<ReplacedFile<'a>> {
     let parent: &'a Path = parent_of(path);
-    let (temporary, mut file) = open_temp(path, &mode)?;
-    let written = fill_temp(&mut file, bytes, &mode);
-    drop(file);
-    if let Err(error) = written {
-        let _ = fs::remove_file(&temporary);
-        return Err(error);
-    }
-    if let Err(error) = fs::rename(&temporary, path) {
-        let _ = fs::remove_file(&temporary);
-        return Err(error);
-    }
+    publish_temp(open_temp(path, &mode)?, bytes, &mode, |temp| fs::rename(temp, path), |temp| fs::remove_file(temp))?;
     Ok(ReplacedFile { parent })
+}
+
+fn publish_temp(
+    (temporary, mut file): (std::path::PathBuf, File),
+    bytes: &[u8],
+    mode: &ReplacementMode,
+    rename: impl FnOnce(&Path) -> io::Result<()>,
+    remove: impl FnOnce(&Path) -> io::Result<()>,
+) -> io::Result<()> {
+    let written = fill_temp(&mut file, bytes, mode);
+    drop(file);
+    let result = written.and_then(|()| rename(&temporary));
+    if result.is_err() {
+        let _ = remove(&temporary);
+    }
+    result
 }
 
 /// Publish `bytes` only when `path` is absent. A hard link from a private temp keeps the create atomic;
@@ -523,6 +543,17 @@ mod tests {
     #[cfg(unix)]
     use super::test_support::{call_nonblocking, make_fifo};
     use super::*;
+    #[test]
+    fn failed_publication_removes_its_sibling_and_preserves_the_original_target() {
+        let project = tempfile::tempdir().unwrap();
+        let target = project.path().join("existing");
+        fs::create_dir(&target).unwrap();
+        fs::write(target.join("original"), b"keep").unwrap();
+        assert!(replace_file(&target, b"replacement").is_err());
+        assert_eq!(fs::read(target.join("original")).unwrap(), b"keep");
+        assert_eq!(fs::read_dir(project.path()).unwrap().count(), 1);
+    }
+
     #[test]
     fn bounded_intake_refuses_a_long_stream_after_one_byte_of_lookahead() {
         let mut bytes = b"abcdef".as_slice();

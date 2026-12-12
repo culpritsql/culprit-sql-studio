@@ -2,7 +2,7 @@
 //! in AGENTS.md, a Claude Code skill and an `.mcp.json` entry. Never writes findings, host names or secrets; connection
 //! names appear only when passed explicitly.
 
-use std::fs;
+use culprit_admission::durable_fs::UserDirectory;
 use std::path::{Path, PathBuf};
 
 use culprit_core::{Error, Result};
@@ -44,33 +44,27 @@ pub fn init(options: &InitOptions) -> Result<InitReport> {
     if !options.dir.is_dir() {
         return Err(Error::not_found(culprit_core::t!("mcp.error.project_directory")));
     }
-    // Read every file first. A symlink, FIFO, or oversized file is a refusal, and nothing is written.
-    let agents = options.dir.join("AGENTS.md");
-    let skill_path = options.dir.join(".claude/skills/culprit/SKILL.md");
-    let agents_existing = read_project_file(&agents)?;
-    let skill_existing = read_project_file(&skill_path)?;
-    let mut planned = vec![
-        (
-            agents.clone(),
-            with_section(agents_existing.as_deref(), &agents_section(&options.connections, options.mcp))?,
-            agents_existing,
-        ),
-        (skill_path, skill(&options.connections), skill_existing),
-    ];
-    if options.mcp {
-        let path = options.dir.join(".mcp.json");
-        let existing = read_project_file(&path)?;
-        let content = mcp_json(existing.as_deref(), &options.connections)?;
-        planned.push((path, content, existing));
-    }
-    let mut files = planned
-        .iter()
-        .map(|(path, content, existing)| write_file(path, content, existing.as_deref()))
-        .collect::<Result<Vec<_>>>()?;
-    for f in &mut files {
-        if let Ok(relative) = Path::new(&f.path).strip_prefix(&options.dir) {
-            f.path = relative.display().to_string();
-        }
+    // Validate every input before creating a directory or publishing any content.
+    let project = UserDirectory::open(&options.dir).map_err(|_| unreadable_project_file())?;
+    let skill_dir = Path::new(".claude/skills/culprit");
+    let existing_skill_dir = optional(project.subdirectory(skill_dir, false))?;
+    let agents = ProjectEdit::prepare(Some(&project), "AGENTS.md", |existing| {
+        with_section(existing, &agents_section(&options.connections, options.mcp))
+    })?;
+    let skill_edit =
+        ProjectEdit::prepare(existing_skill_dir.as_ref(), "SKILL.md", |_| Ok(skill(&options.connections)))?;
+    let config = options
+        .mcp
+        .then(|| ProjectEdit::prepare(Some(&project), ".mcp.json", |existing| mcp_json(existing, &options.connections)))
+        .transpose()?;
+
+    let skills = match existing_skill_dir {
+        Some(dir) => dir,
+        None => project.subdirectory(skill_dir, true).map_err(|_| unreadable_project_file())?,
+    };
+    let mut files = vec![agents.publish(&project, Path::new(""))?, skill_edit.publish(&skills, skill_dir)?];
+    if let Some(config) = config {
+        files.push(config.publish(&project, Path::new(""))?);
     }
     Ok(InitReport { files })
 }
@@ -148,32 +142,50 @@ Every command takes a connection name and prints JSON with `--json`. Errors are 
     )
 }
 
-fn display(path: &Path) -> String {
-    path.display().to_string()
-}
-
 const MAX_INIT_FILE_BYTES: u64 = 4 * 1024 * 1024;
 
-/// `Ok(None)` is a missing file, which init may create. Every other read error refuses the whole init.
-fn read_project_file(path: &Path) -> Result<Option<String>> {
-    match culprit_admission::durable_fs::read_regular_string_bounded(path, MAX_INIT_FILE_BYTES) {
-        Ok(text) => Ok(Some(text)),
+fn unreadable_project_file() -> Error {
+    Error::invalid(culprit_core::t!("mcp.error.project_file_unreadable"))
+}
+
+fn optional<T>(result: std::io::Result<T>) -> Result<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(_) => Err(Error::invalid(culprit_core::t!("mcp.error.project_file_unreadable"))),
+        Err(_) => Err(unreadable_project_file()),
     }
 }
 
-fn write_file(path: &Path, content: &str, existing: Option<&str>) -> Result<InitFile> {
-    if existing == Some(content) {
-        return Ok(InitFile { path: display(path), action: "unchanged" });
+struct ProjectEdit {
+    name: &'static str,
+    existing: Option<String>,
+    content: String,
+}
+
+impl ProjectEdit {
+    fn prepare(
+        directory: Option<&UserDirectory>,
+        name: &'static str,
+        render: impl FnOnce(Option<&str>) -> Result<String>,
+    ) -> Result<Self> {
+        let existing = match directory {
+            Some(parent) => optional(parent.read_regular_string_bounded(name, MAX_INIT_FILE_BYTES))?,
+            None => None,
+        };
+        let content = render(existing.as_deref())?;
+        Ok(Self { name, existing, content })
     }
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir).map_err(|_| Error::internal(project_file_rejected()))?;
+
+    fn publish(self, directory: &UserDirectory, relative: &Path) -> Result<InitFile> {
+        let path = relative.join(self.name).display().to_string();
+        if self.existing.as_deref() == Some(self.content.as_str()) {
+            return Ok(InitFile { path, action: "unchanged" });
+        }
+        directory
+            .replace_user_file(self.name, self.content.as_bytes())
+            .map_err(|_| Error::internal(project_file_rejected()))?;
+        Ok(InitFile { path, action: if self.existing.is_some() { "updated" } else { "created" } })
     }
-    culprit_admission::durable_fs::replace_user_file(path, content.as_bytes(), false)
-        .and_then(|replaced| replaced.sync_parent())
-        .map_err(|_| Error::internal(project_file_rejected()))?;
-    Ok(InitFile { path: display(path), action: if existing.is_some() { "updated" } else { "created" } })
 }
 
 /// The markdown file with Culprit's marked section replaced or appended, everything else as it was.
@@ -191,11 +203,11 @@ fn with_section(existing: Option<&str>, section: &str) -> Result<String> {
     Ok(next)
 }
 
-/// `.mcp.json` with the `culprit` server set and every other server kept.
 fn project_file_rejected() -> String {
     culprit_core::t!("mcp.error.project_file_rejected")
 }
 
+/// Set the Culprit server while keeping every other configured server.
 fn mcp_json(existing: Option<&str>, connections: &[String]) -> Result<String> {
     let mut config: Value = match existing {
         Some(text) => serde_json::from_str(text).map_err(|_| Error::invalid(project_file_rejected()))?,
@@ -219,6 +231,7 @@ fn mcp_json(existing: Option<&str>, connections: &[String]) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     fn temp(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("culprit-init-{tag}-{}", std::process::id()));
@@ -349,6 +362,48 @@ mod tests {
     fn assert_nothing_new(dir: &Path) {
         assert!(!dir.join("AGENTS.md").exists(), "AGENTS.md was written");
         assert!(!dir.join(".claude").exists(), "SKILL.md was written");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn init_refuses_any_link_in_the_skill_directory_before_publishing() {
+        use std::os::unix::fs::symlink;
+        let outside = temp("CANARY_MCP-outside-skill");
+        for (prefix, target) in [
+            (".claude", "skills/culprit/SKILL.md"),
+            (".claude/skills", "culprit/SKILL.md"),
+            (".claude/skills/culprit", "SKILL.md"),
+        ] {
+            let dir = temp("linked-skill");
+            let link = dir.join(prefix);
+            fs::create_dir_all(link.parent().unwrap()).unwrap();
+            symlink(&outside, &link).unwrap();
+            let file = outside.join(target);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(&file, b"CANARY_MCP").unwrap();
+            let options = InitOptions { dir: dir.clone(), connections: vec![], mcp: true };
+            assert_refusal(&dir, &init(&options).unwrap_err());
+            assert_eq!(fs::read(&file).unwrap(), b"CANARY_MCP");
+            fs::remove_file(&file).unwrap();
+            assert_refusal(&dir, &init(&options).unwrap_err());
+            assert!(!file.exists() && !dir.join("AGENTS.md").exists() && !dir.join(".mcp.json").exists());
+            fs::remove_dir_all(dir).unwrap();
+        }
+        fs::remove_dir_all(outside).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn init_rejects_a_fifo_as_a_skill_directory_without_waiting_or_writing() {
+        use culprit_admission::durable_fs::test_support::{call_nonblocking, make_fifo};
+        let dir = temp("fifo-parent");
+        let fifo = dir.join(".claude");
+        make_fifo(&fifo);
+        let options = InitOptions { dir: dir.clone(), connections: vec![], mcp: true };
+        let error = call_nonblocking(&fifo, move || init(&options)).unwrap_err();
+        assert_refusal(&dir, &error);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[cfg(unix)]
