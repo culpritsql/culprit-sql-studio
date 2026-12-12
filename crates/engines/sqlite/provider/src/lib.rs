@@ -320,31 +320,59 @@ mod tests {
         std::fs::remove_file(path).unwrap();
     }
 
+    fn read_statement_of_size(bytes: usize) -> String {
+        let sql = format!("SELECT 42 /*{}*/", "x".repeat(bytes - "SELECT 42 /**/".len()));
+        assert_eq!(sql.len(), bytes);
+        sql
+    }
+
     #[tokio::test]
     async fn run_and_preview_allow_the_full_caller_sql_budget() {
+        use culprit_model::error_detail::{LexError, StatementProblem};
+        use culprit_model::sql::lexer::MAX_SQL_BYTES;
         let path = query_file("sql-budget");
         let provider = SqliteProvider::new(&ConnectionSpec {
             database: Some(path.to_str().unwrap().into()),
             ..Default::default()
         })
         .unwrap();
-        let limit = limits::MAX_RESULT_BYTES;
-        let mut sql = format!("SELECT 42 /*{}*/", "x".repeat(limit - "SELECT 42 /**/".len()));
-        assert_eq!(sql.len(), limit);
+        let sql = read_statement_of_size(MAX_SQL_BYTES);
         for result in [provider.run(&sql, 1).await, provider.preview(&sql, 1).await] {
             assert_eq!(result.unwrap().rows, vec![vec![serde_json::json!(42)]]);
         }
-        sql.insert(sql.len() - 2, 'x');
-        assert_eq!(sql.len(), limit + 1);
+        let sql = read_statement_of_size(MAX_SQL_BYTES + 1);
         for result in [provider.run(&sql, 1).await, provider.preview(&sql, 1).await] {
             let error = result.unwrap_err();
-            assert_eq!(error.code, ErrorCode::QueryFailed);
-            assert!(
-                culprit_model::error::local_operation_error_detail(&error)
-                    .is_some_and(|text| text.contains("statement too long")),
-                "{error}"
-            );
+            assert_eq!(error.code, ErrorCode::InvalidInput);
+            assert!(matches!(
+                error.detail,
+                Some(culprit_model::ErrorDetail::Statement(StatementProblem::Lexical(LexError::InputTooLarge)))
+            ));
         }
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[tokio::test]
+    async fn native_statement_prefix_does_not_consume_the_sqlite_driver_budget() {
+        let path = query_file("native-sql-budget");
+        let provider = SqliteProvider::new(&ConnectionSpec {
+            database: Some(path.to_str().unwrap().into()),
+            ..Default::default()
+        })
+        .unwrap();
+        let execute = |bytes| {
+            let sql = read_statement_of_size(bytes);
+            provider.reader.execute(STATEMENT_TIMEOUT, move |conn, _| collect::run(conn, &sql, 1))
+        };
+        let limit = limits::MAX_RESULT_BYTES;
+        assert_eq!(execute(limit).await.unwrap().rows, vec![vec![serde_json::json!(42)]]);
+        let error = execute(limit + 1).await.unwrap_err();
+        assert_eq!(error.code, ErrorCode::QueryFailed);
+        assert!(
+            culprit_model::error::local_operation_error_detail(&error)
+                .is_some_and(|text| text.contains("statement too long")),
+            "{error}"
+        );
         std::fs::remove_file(path).unwrap();
     }
 
