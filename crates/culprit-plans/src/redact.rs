@@ -34,6 +34,12 @@ impl PlanRedaction {
             redact_parameter_type,
         }
     }
+
+    /// Index and trigger name strings admit at most one qualifier. Only owners with a
+    /// separate schema component may retain that qualifier.
+    fn schema_object(self, value: &str) -> Option<String> {
+        sanitize_scanner_identifier_keep(value, self.grammar, 2, self.ident_keep_parts, false)
+    }
 }
 
 fn match_fact_catalog(plan: &'static PlanProfile, field: &str, value: &str) -> Option<String> {
@@ -193,10 +199,11 @@ fn redact_plan_text(text: &str, policy: PlanRedaction) -> String {
     }
 }
 
-fn sanitize_index_columns(list: &[PlanIndexColumns], grammar: &GrammarProfile) -> Vec<PlanIndexColumns> {
+fn sanitize_index_columns(list: &[PlanIndexColumns], policy: PlanRedaction) -> Vec<PlanIndexColumns> {
+    let grammar = policy.grammar;
     list.iter()
         .filter_map(|entry| {
-            let name = sanitize_scanner_identifier_keep(&entry.name, grammar, 2, 2, false)?;
+            let name = policy.schema_object(&entry.name)?;
             let columns = entry
                 .columns
                 .iter()
@@ -254,14 +261,10 @@ fn redact_plan_for(plan: &Plan, policy: PlanRedaction) -> Plan {
             f.columns_without_statistics =
                 f.columns_without_statistics.iter().map(|v| redact_plan_text(v, policy)).collect();
             f.used_key_parts = f.used_key_parts.iter().map(|v| redact_plan_text(v, policy)).collect();
-            f.possible_index_names = f
-                .possible_index_names
-                .iter()
-                .filter_map(|v| sanitize_scanner_identifier_keep(v, policy.grammar, 2, 2, false))
-                .collect();
+            f.possible_index_names = f.possible_index_names.iter().filter_map(|v| policy.schema_object(v)).collect();
             f.possible_index_columns =
-                f.possible_index_columns.as_deref().map(|list| sanitize_index_columns(list, policy.grammar));
-            f.table_indexes = f.table_indexes.as_deref().map(|list| sanitize_index_columns(list, policy.grammar));
+                f.possible_index_columns.as_deref().map(|list| sanitize_index_columns(list, policy));
+            f.table_indexes = f.table_indexes.as_deref().map(|list| sanitize_index_columns(list, policy));
             f.automatic_index = f.automatic_index.as_ref().and_then(|auto| {
                 let table =
                     sanitize_scanner_identifier_keep(&auto.table, policy.grammar, 3, policy.ident_keep_parts, false)?;
@@ -375,14 +378,9 @@ fn redact_plan_for(plan: &Plan, policy: PlanRedaction) -> Plan {
             .as_deref()
             .filter(|v| v.trim().parse::<i64>().is_ok() || is_hex_hash(v))
             .map(str::to_owned);
-        f.virtual_indexes = f
-            .virtual_indexes
-            .iter()
-            .filter_map(|v| sanitize_scanner_identifier_keep(v, policy.grammar, 2, 2, false))
-            .collect();
+        f.virtual_indexes = f.virtual_indexes.iter().filter_map(|v| policy.schema_object(v)).collect();
         for trigger in &mut f.trigger_timings {
-            trigger.name = sanitize_scanner_identifier_keep(&trigger.name, policy.grammar, 2, 2, false)
-                .unwrap_or_else(|| "…".into());
+            trigger.name = policy.schema_object(&trigger.name).unwrap_or_else(|| "…".into());
             trigger.relation = trigger
                 .relation
                 .as_deref()
