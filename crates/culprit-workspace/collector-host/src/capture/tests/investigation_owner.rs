@@ -265,8 +265,13 @@ async fn the_bounded_initial_manifest_rejects_an_oversized_admitted_envelope_bef
     let root = tempfile::tempdir().unwrap();
     let mut factory = question(root.path().join("capture"), FailureStage::AuthenticationFailed);
     // Structural validity is not native/cost authority. This exercises an oversized supplied question, not SQL execution.
+    // Keep each identifier within the engine limit so redaction preserves the oversized column list.
+    let columns = (0..3_200)
+        .map(|column| format!("warehouse_monthly_inventory_movement_quantity_{column}"))
+        .collect::<Vec<_>>()
+        .join(", ");
     factory.intent.focus.activity_participant_mut().unwrap().original.statement = DefinitionPayload::sql_with_grammar(
-        &format!("SELECT {} FROM fixture_metadata", "column_identifier".repeat(10_000)),
+        &format!("SELECT {columns} FROM fixture_metadata"),
         culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL])
             .unwrap()
             .require(&engine_ids::MSSQL)

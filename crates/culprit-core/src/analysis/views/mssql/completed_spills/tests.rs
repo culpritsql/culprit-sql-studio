@@ -154,13 +154,8 @@ fn a_valid_unredacted_definition_cannot_borrow_its_redacted_receipt_and_expose_o
     let preview = control.entries[0].statement_preview.as_ref().unwrap();
     assert!(!preview.contains("9264") && !preview.contains("credential-canary/private/path"));
     definition.change_definition(|row| {
-        let DefinitionPayload::Available { redaction_version, .. } = row.statement.payload else { panic!() };
-        row.statement.payload = DefinitionPayload::Available {
-            text: raw.into(),
-            sha256: culprit_model::Digest::sha256(raw.as_bytes()),
-            redaction_version,
-            recompile_on_execution: None,
-        };
+        assert_eq!(row.statement.payload.recompile_on_execution(), Some(false));
+        crate::analysis::views::mssql::restore_raw_statement(&mut row.statement.payload, raw);
     });
     assert_eq!(definition.references, canonical_references, "canonicalization retains the original receipt");
     assert!(definition.records[0].is_valid(), "the supplied body has a valid SHA and native shape");

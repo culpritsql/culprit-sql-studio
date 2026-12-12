@@ -181,10 +181,7 @@ fn an_exact_original_definition_supplies_policy_without_rewriting_counter_origin
     assert_eq!(statement.definition.as_ref(), Some(&expected_ref));
     assert_eq!(statement.origin, StatementOrigin::Application);
     assert_eq!(fixture.definitions[0].sql.recompile_on_execution(), Some(true));
-    assert_eq!(
-        statement.preview.as_deref(),
-        Some("SELECT id FROM dbo.original_compile_input WHERE tenant_id=? …")
-    );
+    assert_eq!(statement.preview.as_deref(), Some("SELECT id FROM dbo.original_compile_input WHERE tenant_id=? …"));
     assert!(!statement.preview.as_ref().unwrap().contains("OPTION"));
     assert!(!statement.preview.as_ref().unwrap().contains("81724"));
     assert_eq!(
@@ -350,14 +347,9 @@ fn a_valid_noncanonical_body_cannot_be_repaired_into_a_redacted_receipt_then_ren
     let fixture = Fixture::new(&row);
     let rows = fixture.rows();
     let mut noncanonical = fixture.definitions[0].clone();
-    let DefinitionPayload::Available { redaction_version, .. } = &noncanonical.sql else { panic!() };
     let text = "SELECT id FROM dbo.original_compile_input WHERE tenant_id=81724 OPTION(RECOMPILE)";
-    noncanonical.sql = DefinitionPayload::Available {
-        text: text.into(),
-        sha256: culprit_model::Digest::sha256(text.as_bytes()),
-        redaction_version: *redaction_version,
-        recompile_on_execution: None,
-    };
+    assert_eq!(noncanonical.sql.recompile_on_execution(), Some(true));
+    crate::analysis::views::mssql::restore_raw_statement(&mut noncanonical.sql, text);
     assert!(noncanonical.is_valid());
     let record = TelemetryRecord::QueryDefinition(noncanonical.clone());
     let canonical = {

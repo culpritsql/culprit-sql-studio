@@ -3,10 +3,10 @@ use super::{
     ActivitySessionContext, ActivitySnapshotDescription, ActivityWaitFocus, ActivityWaitFocusResult, ActivityWaitOwner,
     CaptureIdentity, CaptureRevision, CollectionDescription, DefinitionPayload, DiagnosticEvidenceRef,
     FocusSourceState, MssqlPageTaskWait, NativeActivityIdentity, NativeIdentity, PageWaitObservation, PageWaitRelation,
-    PageWaitRequestState, PageWaitResolution, PayloadUnavailable, REDACTION_VERSION, SessionLifecycle,
-    SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
-    SourceState, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, WaitResourceKind, digest, explain,
-    observation, source, t,
+    PageWaitRequestState, PageWaitResolution, PayloadUnavailable, SessionLifecycle, SharedResourceIdentity,
+    SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, SourceState,
+    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, WaitResourceKind, digest, explain, observation,
+    source, t,
 };
 use crate::telemetry::MssqlDataset;
 use crate::{PageWaitActivityEvidence, PageWaitBlockingIssue, PageWaitReport};
@@ -352,26 +352,20 @@ fn recorded_sql_rejects_a_noncanonical_body_and_preserves_the_authenticated_reda
     let mut page = observation("61", WaitResourceKind::MemoryPage);
     let mut original = OriginalFrame::new(&mut page);
     let text = "SELECT payload FROM app.orders WHERE customer=N'private-recorded-value-canary'";
-    original.rows[0].statement = DefinitionPayload::Available {
-        text: text.into(),
-        sha256: culprit_model::Digest::sha256(text.as_bytes()),
-        redaction_version: REDACTION_VERSION,
-        recompile_on_execution: None,
-    };
+    let owner = crate::analysis::test_access(&original.source.target.engine()).resolved();
+    let canonical_statement = DefinitionPayload::sql_with_grammar(text, owner.grammar());
+    let mut supplied = canonical_statement.clone();
+    crate::analysis::views::mssql::restore_raw_statement(&mut supplied, text);
+    original.rows[0].statement = supplied;
     original.rebind();
     let source = original.empty_focus(&page, PageWaitRequestState::Missing, PageWaitRelation::Unqualified);
     assert!(original.empty_report(&source, &original.borrowed(), true).is_err());
-    let exported = {
-        let source: &crate::telemetry::CollectionDescription = &original.source;
-        let roster = culprit_portable_roster::builtin_subset(&[source.target.engine()]).unwrap();
-        let owner = roster.require(&source.target.engine()).unwrap();
-        crate::telemetry::ExportedRecord::new_in(
-            source,
-            &original.references[0].capture,
-            TelemetryRecord::from(original.rows[0].clone()),
-            owner,
-        )
-    }
+    let exported = crate::telemetry::ExportedRecord::new_in(
+        &original.source,
+        &original.references[0].capture,
+        TelemetryRecord::from(original.rows[0].clone()),
+        owner,
+    )
     .unwrap();
     let TelemetryRecord::Activity(canonical) = exported.record else { unreachable!() };
     original.rows[0] = *canonical;
@@ -381,12 +375,7 @@ fn recorded_sql_rejects_a_noncanonical_body_and_preserves_the_authenticated_reda
     let source = original.empty_focus(&page, PageWaitRequestState::Missing, PageWaitRelation::Unqualified);
     let report = original.empty_report(&source, &original.borrowed(), true).unwrap();
     let incident = report.recorded_incident.unwrap();
-    assert_eq!(incident.sql, {
-        let engine_id = crate::engine_ids::MSSQL;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-        let owner = roster.require(&engine_id).unwrap();
-        crate::telemetry::DefinitionPayload::sql_with_grammar(text, owner.grammar())
-    });
+    assert_eq!(incident.sql, canonical_statement);
     assert!(!serde_json::to_string(&incident).unwrap().contains("private-recorded-value-canary"));
     assert_eq!(incident.original, receipt);
     assert_eq!(original.rows[0], body);
