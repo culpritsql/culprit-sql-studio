@@ -589,13 +589,7 @@ fn hide_index(_: ServerPolicyInput<'_>, schema: &str, table: &str, index: &str) 
         .fragment(frag::ALTER_INDEX)
         .schema_object(index, Engine)
         .fragment(frag::ON_INLINE)
-        .qualified_relation(
-            &[schema, table],
-            &frag::ADVICE_SYNTAX,
-            &GRAMMAR,
-            PROFILE.plan.plan_ident_keep_parts,
-            Engine,
-        )
+        .qualified_relation(&[schema, table], &frag::ADVICE_SYNTAX, &GRAMMAR, PLAN.plan_ident_keep_parts, Engine)
         .fragment(frag::DISABLE_INDEX);
     Some(statement.build())
 }

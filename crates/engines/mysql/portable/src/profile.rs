@@ -636,13 +636,7 @@ fn hide_index(
     let mut statement = culprit_model::AdviceSql::builder();
     statement
         .fragment(frag::ALTER_TABLE)
-        .qualified_relation(
-            &[schema, table],
-            &frag::ADVICE_SYNTAX,
-            &GRAMMAR,
-            PROFILE.plan.plan_ident_keep_parts,
-            Engine,
-        )
+        .qualified_relation(&[schema, table], &frag::ADVICE_SYNTAX, &GRAMMAR, PLAN.plan_ident_keep_parts, Engine)
         .fragment(frag::RESTORE_INDEX)
         .schema_object(index, Engine)
         .fragment(match visibility {

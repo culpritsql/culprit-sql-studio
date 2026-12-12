@@ -57,7 +57,7 @@ impl Dialect for Mysql {
                 index.target,
                 &frag::ADVICE_SYNTAX,
                 &crate::profile::GRAMMAR,
-                crate::profile::PROFILE.plan.plan_ident_keep_parts,
+                crate::PLAN_POLICY.plan.plan_ident_keep_parts,
                 Engine,
             )
             .fragment(frag::SPACE_OPEN_PAREN)
@@ -75,7 +75,7 @@ impl Dialect for Mysql {
                 &[schema, table],
                 &frag::ADVICE_SYNTAX,
                 &crate::profile::GRAMMAR,
-                crate::profile::PROFILE.plan.plan_ident_keep_parts,
+                crate::PLAN_POLICY.plan.plan_ident_keep_parts,
                 Engine,
             )
             .fragment(frag::DROP_INDEX_MID)
@@ -93,7 +93,7 @@ impl Dialect for Mysql {
                 target,
                 &frag::ADVICE_SYNTAX,
                 &crate::profile::GRAMMAR,
-                crate::profile::PROFILE.plan.plan_ident_keep_parts,
+                crate::PLAN_POLICY.plan.plan_ident_keep_parts,
                 Engine,
             )
             .fragment(frag::SEMICOLON);
