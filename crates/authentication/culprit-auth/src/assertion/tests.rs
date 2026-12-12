@@ -26,7 +26,7 @@ fn the_stream_limit_and_graphic_token_syntax_are_shared_by_workload_providers() 
 
 #[cfg(unix)]
 mod projection {
-    use super::*;
+    use super::{fs, read_workload_assertion};
     use std::os::unix::fs::{PermissionsExt, symlink};
 
     #[test]

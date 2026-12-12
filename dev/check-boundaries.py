@@ -5500,7 +5500,9 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
         ("crates/culprit-core/src/local_capture_analysis.rs", "LocalSnapshotReport",
          {"ConnectionOutcomes", "Jobs", "CurrentRequestWork", "StatementWork", "MaintenanceProgress",
           "Storage"} | ENGINE_VARIANTS),
-        ("crates/culprit-core/src/telemetry/mod.rs", "SourceCompletion", STRUCTURAL_SOURCE_COMPLETIONS),
+        ("crates/culprit-protocol/src/capture.rs", "SourceCompletionFields", STRUCTURAL_SOURCE_COMPLETIONS),
+        ("crates/culprit-protocol/src/capture.rs", "ObservationFrame", {"Snapshot", "History"}),
+        ("crates/culprit-protocol/src/capture.rs", "CollectionReadFields", {"Page", "Stopped"}),
     ):
         enum_file = root / enum_rel
         if enum_file.is_file():
@@ -5513,6 +5515,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
                 )
 
     for tagged_rel in (
+        "crates/culprit-protocol/src/capture.rs",
         "crates/culprit-core/src/observation.rs",
         "crates/culprit-core/src/telemetry/observation.rs",
     ):

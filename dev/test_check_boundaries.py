@@ -5262,6 +5262,14 @@ class SemanticBoundaryTests(unittest.TestCase):
                 BOUNDARIES.verify_semantic_boundaries(root)
             src_obs.unlink()
 
+            framing = root / "crates/culprit-protocol/src/capture.rs"
+            framing.parent.mkdir(parents=True, exist_ok=True)
+            for name in ("CollectionReadFields<R, C>", "SourceCompletionFields<Q, S, H>", "ObservationFrame"):
+                with self.subTest(name=name):
+                    framing.write_text(f"pub enum {name} {{\n    PerEngineDetails,\n}}\n")
+                    with self.assertRaisesRegex(RuntimeError, r"adds non-portable variant.*" + name.split("<")[0]):
+                        BOUNDARIES.verify_semantic_boundaries(root)
+
 
 class NativeFailureTextTests(unittest.TestCase):
     def test_native_formats_cannot_feed_public_diagnostics(self):

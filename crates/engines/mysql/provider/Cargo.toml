@@ -17,7 +17,6 @@ native-test-support = ["dep:futures-util"]
 [dependencies]
 culprit-mysql-knowledge = { path = "../knowledge" }
 culprit-protocol = { path = "../../../culprit-protocol", default-features = false }
-culprit-admission.workspace = true
 culprit-model = { path = "../../../culprit-model", default-features = false }
 culprit-mysql-portable = { path = "../portable", default-features = false, features = ["native-profile", "plan-codecs"] }
 culprit-plans.workspace = true

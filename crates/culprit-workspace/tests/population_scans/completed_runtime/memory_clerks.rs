@@ -183,7 +183,9 @@ async fn a_same_name_same_engine_replacement_cannot_attach_the_previous_rows_ori
     let captured = capture(false).await;
     let (_home, workspace, state) = captured.workspace(snapshots(), SourceShutdown::Quiescent);
     let held = captured.read(ScanAttachment::MEMORY_CLERKS).await;
-    workspace.remove_connection("shop").unwrap();
+    let removed = workspace.remove_connection("shop").unwrap();
+    assert!(removed.warning.is_none());
+    removed.report_retirement.unwrap();
     workspace.add_connection_in(crate::observed::fixture_reader("shop", &engine_ids::MSSQL)).unwrap();
     let route = workspace.capture_local_scan("shop", ScanAttachment::MEMORY_CLERKS).unwrap();
     assert_ne!(route.saved_id(), held.saved_id());
