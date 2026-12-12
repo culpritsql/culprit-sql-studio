@@ -4,7 +4,7 @@ import type { Report } from "../gen/Report";
 import type { Metric } from "../gen/Metric";
 import { t } from "../lib/i18n";
 import { partial } from "./fixtures";
-import { healthReportFixture } from "./health-report";
+import { healthReportFixture, nativeSection } from "./health-report";
 
 export const EXACT_PERFORMANCE_COUNTER = "9007199254740993 KiB";
 
@@ -37,7 +37,7 @@ export function performanceCounterHealthReport(view: PerformanceCounterReport | 
   return healthReportFixture({
     snapshot: { id: "counter-presentation", server: { engine: "mssql" }, resources: [], pressure: null,
       sources: [{ source: "performance counters", state: view ? "partial" : "unavailable", reason: null }] },
-    performance_counters: view ? [view] : [],
+    sections: view ? [nativeSection({ kind: "performance-counters", body: [view] })] : [],
   });
 }
 

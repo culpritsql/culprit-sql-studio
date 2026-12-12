@@ -1,6 +1,6 @@
 import type { ManagedInstanceResourceReport } from "../gen/ManagedInstanceResourceReport";
 import { t } from "../lib/i18n";
-import { healthReportFixture } from "./health-report";
+import { healthReportFixture, nativeSection } from "./health-report";
 
 /** Presentation-only counterpart of the canonical Rust corpus, not native platform or acquisition proof. */
 export function managedInstanceResourceReport(): ManagedInstanceResourceReport {
@@ -19,5 +19,5 @@ export function managedInstanceResourceReport(): ManagedInstanceResourceReport {
   };
 }
 export function managedInstanceHistoryHealthReport(history = managedInstanceResourceReport()) {
-  return healthReportFixture({ snapshot: { id: "mi-original-report", server: { engine: "postgres", database: "later-current-db" }, scan_request: null }, managed_instance_resources: history });
+  return healthReportFixture({ snapshot: { id: "mi-original-report", server: { engine: "postgres", database: "later-current-db" }, scan_request: null }, sections: [nativeSection({ kind: "managed-instance-resources", body: history })] });
 }

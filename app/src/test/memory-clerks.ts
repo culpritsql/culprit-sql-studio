@@ -3,7 +3,7 @@ import type { MemoryClerkReport } from "../gen/MemoryClerkReport";
 import type { Report } from "../gen/Report";
 import { t } from "../lib/i18n";
 import { partial } from "./fixtures";
-import { healthReportFixture } from "./health-report";
+import { healthReportFixture, nativeSection } from "./health-report";
 
 export const EXACT_CLERK_ALLOCATION = "9007199254740993";
 
@@ -44,6 +44,6 @@ export function memoryClerkHealthReport(view: MemoryClerkReport | null = memoryC
     snapshot: { id: "memory-clerk-presentation", server: { engine: "mssql" }, resources: [], pressure: null,
       sources: [{ source: "memory clerks", state: view ? "partial" : "unavailable",
         reason: view ? null : { text: t("collected.memory_clerks.source.unavailable") } }] },
-    memory_clerks: view ?? undefined,
+    sections: view ? [nativeSection({ kind: "memory-clerks", body: view })] : [],
   });
 }

@@ -1,3 +1,4 @@
+import { sectionBody } from "./report-sections";
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { IndexConfigurations } from "../views/mssql/IndexConfigurations";
@@ -17,19 +18,20 @@ test("folded configuration keeps exact large IDs and each partition encoding wit
 });
 test("schema disclosure refuses stale generation, ambiguous entries and original-only matches", () => {
   const { report, index } = selectedIndexConfiguration();
+  const configuration = sectionBody(report, "native", "index-configuration")![0]!;
   const shown = renderToStaticMarkup(<IndexConfiguration report={report} index={index} />);
   expect(shown).toContain("80");
-  expect(shown).toContain(report.index_configuration[0]!.qualification);
-  for (const limitation of report.index_configuration[0]!.limitations) expect(shown).toContain(limitation);
-  const entry = report.index_configuration[0]!.entries[0]!;
+  expect(shown).toContain(configuration.qualification);
+  for (const limitation of configuration.limitations) expect(shown).toContain(limitation);
+  const entry = configuration.entries[0]!;
   entry.parent_object = { ...entry.parent_object, created_without_offset: "2000-01-01T00:00:00.0000000" };
   expect(renderToStaticMarkup(<IndexConfiguration report={report} index={index} />)).toBe("");
-  entry.parent_object = index.mssql!.configuration!.parent_object; report.index_configuration[0]!.entries.push(entry);
+  entry.parent_object = index.mssql!.configuration!.parent_object; configuration.entries.push(entry);
   expect(renderToStaticMarkup(<IndexConfiguration report={report} index={index} />)).toBe("");
-  report.index_configuration[0]!.entries.pop();
-  report.index_configuration[0]!.context = partial<NativeReadContext>({ observed_from: "2000-01-01T00:00:00Z", observed_until: "2000-01-01T00:00:01Z" });
+  configuration.entries.pop();
+  configuration.context = partial<NativeReadContext>({ observed_from: "2000-01-01T00:00:00Z", observed_until: "2000-01-01T00:00:01Z" });
   expect(renderToStaticMarkup(<IndexConfiguration report={report} index={index} />)).toBe("");
-  report.index_configuration[0]!.context = null; report.snapshot.sources![0]!.state = "unavailable";
+  configuration.context = null; report.snapshot.sources![0]!.state = "unavailable";
   expect(renderToStaticMarkup(<IndexConfiguration report={report} index={index} />)).toBe("");
 });
 test("native NULL, unavailable and future descriptions remain bounded plain text", () => {

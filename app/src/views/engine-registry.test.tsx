@@ -27,7 +27,7 @@ import {
 
 const engine = "eighth" as Engine;
 const snapshot = partial<Snapshot>({ server: { engine }, observations: [], sources: [] });
-const report = partial<Report>({ snapshot });
+const report = partial<Report>({ sections: [], snapshot });
 const table = partial<TableStat>({ schema: "sales", name: "orders" });
 const index = partial<IndexStat>({ schema: "sales", table: "orders", name: "orders_id" });
 

@@ -228,8 +228,8 @@ export function HealthTab({ pressure, resources, report, engineLabel, engine, pr
       {sessions && sessionReport && <SessionMemoryParticipants key={`session-memory-participants:${sessions.observed_until}`} evidence={sessions} report={sessionReport} />}
       {!(sessions && sessionReport) && sessionIssue && <ObservationSourceIssue source={sessionIssue} title={t("view.session_memory.title")} />}
       <ReportSections report={report} />
-      {runtime && <RuntimeFragments key={report.snapshot.id} report={runtime} />}
-      {waits && <QueryWaitFragments key={report.snapshot.id} report={waits} />}
+      {runtime && <RuntimeFragments key={`runtime:${report.snapshot.id}`} report={runtime} />}
+      {waits && <QueryWaitFragments key={`query-waits:${report.snapshot.id}`} report={waits} />}
       {statementWork && statementWorkReport && <StatementWork key={`statement-work:${report.snapshot.id}`} evidence={statementWork} report={statementWorkReport} />}
       {statementWorkUnexplained && <ObservationExplanationIssue title={t("view.statement_work.title")} reason={t("view.statement_work.invalid")} />}
       {configuredLogRateEvidence?.content}

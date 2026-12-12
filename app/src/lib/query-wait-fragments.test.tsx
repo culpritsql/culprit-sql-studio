@@ -1,3 +1,4 @@
+import { nativeSection } from "../test/health-report";
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryWaitFragments } from "../components/QueryHistoryFragments";
@@ -21,7 +22,7 @@ test("native wait fragments fold and page separate outcomes with exact metric te
 test("Health retains unavailable wait history without a current engine condition or a healthy empty fallback", () => {
   const view = queryWaitFragmentReport(0); view.source_state = "unavailable"; view.selected_rows = null;
   view.summary = t("view.query_wait_fragments.unavailable"); view.source_reason = t("view.query_wait_fragments.sharing_withheld");
-  const saved = pageServerReadHealthReport(null); saved.query_wait_fragments = view;
+  const saved = pageServerReadHealthReport(null); saved.sections.push(nativeSection({ kind: "query-wait-fragments", body: view }));
   const html = renderToStaticMarkup(<HealthTab report={saved} pressure={null} resources={[]} engineLabel="PostgreSQL" />);
   expect(html).toContain(view.title); expect(html).toContain(view.summary); expect(html).toContain(view.source_reason);
   expect(html).not.toContain(t("ui.health.empty"));

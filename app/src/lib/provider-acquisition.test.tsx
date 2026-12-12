@@ -4,7 +4,7 @@ import type { Error as NativeError } from "../gen/Error";
 import type { Report } from "../gen/Report";
 import type { ServerInfo } from "../gen/ServerInfo";
 import { HealthTab } from "../views/ReportHealth";
-import { healthReportFixture } from "../test/health-report";
+import { healthReportFixture, sharedSection } from "../test/health-report";
 import { ProviderAcquisition } from "../components/ProviderAcquisition";
 import { currentAcquisition, CURRENT_TEMPLATE_ID } from "../test/provider-acquisition";
 import { partial } from "../test/fixtures";
@@ -60,13 +60,19 @@ test("failed scan metadata belongs to its request and cannot become a successful
     expect(actual).toBe(error);
   }
   expect(observed).toBe(acquisition);
-  const report = partial<Report>({ provider_acquisition: acquisition, source_acquisitions: [] });
+  observed = undefined;
+  const report = partial<Report>({ sections: [sharedSection({ kind: "provider-acquisition", body: acquisition })] });
   expect(
     requireScan({ attempt: { kind: "complete", report } }, (value) => {
       observed = value;
     }),
   ).toBe(report);
   expect(observed).toBe(acquisition);
+
+  const absent = partial<Report>({ sections: [] });
+  expect(requireScan({ attempt: { kind: "complete", report: absent } }, () => {
+    throw new Error("Missing sections cannot supply acquisition evidence");
+  })).toBe(absent);
 });
 test("current work stays folded, paged and text-only with exact integers and no invented total", () => {
   const report = currentAcquisition(12);
@@ -101,7 +107,7 @@ test("Health retains a current-only failed acquisition independently of native o
   acquisition.evidence.original_failure = { code: "connection_failed", stop: null };
   acquisition.settlement = t("view.provider_acquisition.native.unconfirmed");
   const report = healthReportFixture({
-    provider_acquisition: acquisition,
+    sections: [sharedSection({ kind: "provider-acquisition", body: acquisition })],
     snapshot: { server: { engine: "postgres" }, sources: [], resources: [], pressure: null },
   });
   const html = renderToStaticMarkup(

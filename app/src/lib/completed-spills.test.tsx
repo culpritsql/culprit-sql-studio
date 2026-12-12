@@ -5,7 +5,7 @@ import { HealthTab } from "../views/ReportHealth";
 import type { Report } from "../gen/Report";
 import { COMPLETED_SPILL_SOURCE, EXACT_SPILL_COUNT, SPILL_FROM, SPILL_UNTIL, completedSpillFixture, partialCompletedSpillFixture } from "../test/completed-spills";
 import { t } from "./i18n";
-import { healthReportFixture, observationFixture } from "../test/health-report";
+import { healthReportFixture, nativeSection, observationFixture } from "../test/health-report";
 
 function health(input: Partial<Report> = {}, sources: Report["snapshot"]["sources"] = []) {
   return healthReportFixture({ ...input, snapshot: { ...input.snapshot, server: { engine: "mssql" }, sources } });
@@ -96,7 +96,7 @@ test("failed acquisition, raw-only data and stale derived-only data cannot becom
   expect(gap).toContain("Native source permission denied.");
   expect(gap).not.toContain(t("ui.health.empty"));
   const rawOnly = healthReportFixture({ snapshot: { observations: [observationFixture({ kind: "engine", data: { engine: "mssql", fact: { kind: "cached-runtime", data: fixture.read } } })] } });
-  for (const report of [health(rawOnly), health({ completed_spills: fixture.report })]) {
+  for (const report of [health(rawOnly), health({ sections: [nativeSection({ kind: "completed-spills", body: fixture.report })] })]) {
     const html = renderHealth(report);
     expect(html).toContain(t("view.completed_spills.invalid"));
     expect(html).not.toContain(EXACT_SPILL_COUNT);

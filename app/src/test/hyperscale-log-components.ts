@@ -2,7 +2,7 @@ import type { HyperscaleLogComponentReport } from "../gen/HyperscaleLogComponent
 import type { Report } from "../gen/Report";
 import { partial } from "./fixtures";
 import { t } from "../lib/i18n";
-import { healthReportFixture } from "./health-report";
+import { healthReportFixture, nativeSection } from "./health-report";
 export function hyperscaleLogComponentsReport(count = 11): HyperscaleLogComponentReport {
   return partial<HyperscaleLogComponentReport>({
     title: t("view.hyperscale_log_components.title"), summary: t("view.hyperscale_log_components.summary.observed", { count: String(count) }),
@@ -19,7 +19,7 @@ export function hyperscaleLogComponentsReport(count = 11): HyperscaleLogComponen
 }
 export function hyperscaleLogHealthReport(): Report {
   return healthReportFixture({
-    hyperscale_log_components: hyperscaleLogComponentsReport(),
+    sections: [nativeSection({ kind: "hyperscale-log-components", body: hyperscaleLogComponentsReport() })],
     snapshot: partial<Report["snapshot"]>({ id: "native-hs-components", server: partial({ engine: "mssql" }), sources: [] }),
   });
 }

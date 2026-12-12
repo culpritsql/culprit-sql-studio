@@ -3,7 +3,7 @@ import type { Report } from "../gen/Report";
 import type { TempdbMetadataMemoryReport } from "../gen/TempdbMetadataMemoryReport";
 import { t } from "../lib/i18n";
 import { partial } from "./fixtures";
-import { healthReportFixture } from "./health-report";
+import { healthReportFixture, nativeSection } from "./health-report";
 
 export const EXACT_TEMPDB_RESERVATION = "9007199254740993";
 export type MetadataMode = "usage" | "disabled" | "unknown" | "partial";
@@ -43,6 +43,6 @@ export function tempdbMetadataHealthReport(view: TempdbMetadataMemoryReport | nu
     snapshot: { id: "metadata-presentation", server: { engine: "mssql" }, pressure: null, resources: [],
       sources: [{ source: "tempdb metadata memory", state: view ? view.source_state : "unavailable",
         reason: view ? null : { text: t("view.tempdb_metadata_memory.source.denied") } }] },
-    tempdb_metadata_memory: view ?? undefined,
+    sections: view ? [nativeSection({ kind: "tempdb-metadata-memory", body: view })] : [],
   });
 }

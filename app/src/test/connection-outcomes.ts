@@ -3,7 +3,7 @@ import type { ConnectionOutcomeReport } from "../gen/ConnectionOutcomeReport";
 import type { ConnectionOutcomeSnapshot } from "../gen/ConnectionOutcomeSnapshot";
 import type { Report } from "../gen/Report";
 import { t } from "../lib/i18n";
-import { healthReportFixture } from "./health-report";
+import { healthReportFixture, sharedSection } from "./health-report";
 
 export const CONNECTION_OUTCOME_SOURCE = "pg_stat_database";
 export const EXACT_SESSION_COUNT = "9007199254740993";
@@ -90,6 +90,6 @@ export function connectionOutcomeHealthReport(view: ConnectionOutcomeReport | nu
   return healthReportFixture({
     snapshot: { id: "connection-outcome-presentation", server: { engine: "postgres" }, sources: [], resources: [],
       pressure: view ? null : { signals: [], files: [], replicas: [], connection_outcomes: unavailableConnectionOutcomeRead() } },
-    connection_outcomes: view ?? undefined,
+    sections: view ? [sharedSection({ kind: "connection-outcomes", body: view })] : [],
   });
 }

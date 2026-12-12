@@ -7,7 +7,7 @@ import type { Report } from "../gen/Report";
 import type { WaitCounterReport } from "../gen/WaitCounterReport";
 import { partial } from "../test/fixtures";
 import { t } from "./i18n";
-import { healthReportFixture } from "../test/health-report";
+import { healthReportFixture, sharedSection } from "../test/health-report";
 
 function report(): WaitCounterReport {
   return {
@@ -79,7 +79,7 @@ function renderHealth(data: Report): string {
 test("Health renders wait-only evidence when no other pressure, resources or operational facts are present", () => {
   const data = waitOnlyHealthReport();
   const view = report();
-  data.wait_counters = view;
+  data.sections.push(sharedSection({ kind: "wait-counters", body: view }));
   const html = renderHealth(data);
   expect(html).toContain(t("view.wait_counters.title"));
   expect(html).toContain(view.summary);
@@ -138,7 +138,7 @@ test("pool scope and native-tier refusal stay folded in shared wait details and 
   const denied = { ...view, entries: [], native_rows: 0, observed_rows: 0, presented_rows: 0,
     sources: [{ source: "waits", state: "unavailable" as const, reason: { text: t("view.pool_waits.tier_unqualified", { tier: "Hyperscale" }) } }],
     summary: t("view.wait_counters.summary.partial"), limitations: [t("view.pool_waits.tier_unqualified", { tier: "Hyperscale" }), t("view.pool_waits.original")] };
-  const data = waitOnlyHealthReport(); data.wait_counters = denied;
+  const data = waitOnlyHealthReport(); data.sections.push(sharedSection({ kind: "wait-counters", body: denied }));
   const health = renderHealth(data);
   expect(health).toContain(t("view.pool_waits.tier_unqualified", { tier: "Hyperscale" }));
   expect(health).not.toContain(t("view.wait_counters.summary.empty"));

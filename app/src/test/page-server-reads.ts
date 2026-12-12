@@ -2,7 +2,7 @@ import type { PageServerReadEntry } from "../gen/PageServerReadEntry";
 import type { PageServerReadReport } from "../gen/PageServerReadReport";
 import type { Report } from "../gen/Report";
 import { t } from "../lib/i18n";
-import { healthReportFixture } from "./health-report";
+import { healthReportFixture, nativeSection } from "./health-report";
 
 export const EXACT_PAGE_SERVER_PAGES = "9007199254740993";
 
@@ -46,5 +46,5 @@ export function pageServerReadHealthReport(view: PageServerReadReport | null = p
   return healthReportFixture({ snapshot: { id: "page-server-presentation", server: { engine: "postgres" }, pressure: null,
     sources: view ? [] : [{ source: "query_store", state: "unavailable", reason: { text: t("view.page_server_reads.invalid"), source: { kind: "catalog", key: "view.page_server_reads.invalid", arguments: {} } } }],
     resources: [] },
-    page_server_reads: view ?? undefined });
+    sections: view ? [nativeSection({ kind: "page-server-reads", body: view })] : [] });
 }

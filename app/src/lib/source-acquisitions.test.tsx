@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { HealthTab } from "../views/ReportHealth";
 import { SourceAcquisitions } from "../components/SourceAcquisitions";
 import { ACQUISITION_TEMPLATE_ID, historicalAcquisition } from "../test/source-acquisitions";
-import { healthReportFixture } from "../test/health-report";
+import { healthReportFixture, sharedSection } from "../test/health-report";
 import { t } from "./i18n";
 
 test("historical acquisition metadata is folded and paged with exact client counts rather than current database identity", () => {
@@ -18,7 +18,7 @@ test("historical acquisition metadata is folded and paged with exact client coun
   expect(html).not.toContain("original-capture-10"); expect(html).not.toContain("private-manifest-digest");
 });
 test("a failed historical attempt stays visible in Health independently from current scan data", () => {
-  const report = healthReportFixture({ source_acquisitions: [historicalAcquisition()], snapshot: {
+  const report = healthReportFixture({ sections: [sharedSection({ kind: "source-acquisitions", body: [historicalAcquisition()] })], snapshot: {
     server: { engine: "postgres" }, sources: [], resources: [], pressure: null,
   } });
   const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="PostgreSQL" />);

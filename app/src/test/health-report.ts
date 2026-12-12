@@ -1,3 +1,7 @@
+import type { NativeDetail } from "../gen/NativeDetail";
+import type { ReportSection } from "../gen/ReportSection";
+import type { SectionHeader } from "../gen/SectionHeader";
+import type { SharedDetail } from "../gen/SharedDetail";
 import type { Observation } from "../gen/Observation";
 import type { ObservationBody } from "../gen/ObservationBody";
 import type { Report } from "../gen/Report";
@@ -7,15 +11,35 @@ export function observationFixture(body: ObservationBody, source = "test"): Obse
   return { source, scope: "database", body };
 }
 
-/** Required Report collections shared by Health fixtures; each signal keeps its own source and evidence fields. */
+/** Detail renderers consume the typed body. Do not invent a successful read in the header. */
+function detailHeader(kind: NativeDetail["kind"] | SharedDetail["kind"]) {
+  return partial<SectionHeader>({
+    id: kind.replaceAll("-", "_"),
+    status: "unknown",
+    observed_rows: null,
+    sources: [],
+    unavailable_reasons: [],
+    limitations: [],
+  });
+}
+
+export function nativeSection(detail: NativeDetail): ReportSection {
+  return { kind: "native", header: detailHeader(detail.kind), detail };
+}
+
+export function sharedSection(detail: SharedDetail): ReportSection {
+  return { kind: "shared", header: detailHeader(detail.kind), detail };
+}
+
+/** Remove just one explanation while retaining the original observations and sibling sections. */
+export function removeDetail(report: Report, kind: NativeDetail["kind"] | SharedDetail["kind"]) {
+  report.sections = report.sections.filter((section) => !("detail" in section) || section.detail.kind !== kind);
+}
+
 export function healthReportFixture(fields: DeepPartial<Report>): Report {
   return partial<Report>({
-    source_acquisitions: [],
-    performance_counters: [],
-    index_configuration: [],
-    indexed_views: [],
+    sections: [],
     ...fields,
-    change_capture: { ...fields.change_capture },
     snapshot: {
       observations: [],
       ...fields.snapshot,

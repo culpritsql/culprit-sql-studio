@@ -1,3 +1,4 @@
+import { nativeSection } from "./health-report";
 import type { PoolSettingsReport } from "../gen/PoolSettingsReport";
 import { t } from "../lib/i18n";
 import { tableMemoryHealthReport } from "./table-memory";
@@ -20,7 +21,9 @@ export function poolSettingsReport(): PoolSettingsReport {
   };
 }
 export function poolSettingsHealthReport(pool = poolSettingsReport()) {
-  const report = tableMemoryHealthReport([]); report.pool_settings = pool; return report;
+  const report = tableMemoryHealthReport([]);
+  report.sections.push(nativeSection({ kind: "pool-settings", body: pool }));
+  return report;
 }
 
 /** Same presentation values under a selected database; native scope stays pool regardless of membership. */
