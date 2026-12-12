@@ -216,7 +216,7 @@ mod tests {
 
     #[test]
     fn saved_sections_bind_identity_coverage_and_cardinality_before_admission() {
-        let roster = culprit_portable_roster::builtin_roster();
+        let roster = &culprit_portable_roster::builtin_roster();
         let owner = roster.require(&crate::engine_ids::MSSQL).unwrap();
         let snapshot = snapshot_with_placeholders(owner.id());
         let report = super::super::Pipeline::builtin().run_admitted(snapshot, roster, owner).unwrap();
