@@ -4,7 +4,8 @@ use std::path::PathBuf;
 
 use clap::Args;
 use culprit_core::{BlockNode, Deadlock, DeadlockReport, Error, LiveState, Result, format, t};
-use culprit_workspace::Workspace;
+use culprit_model::disclosure::SqlDisclosure;
+use culprit_workspace::{Workspace, presentation::statement::bounded_template};
 use serde_json::{Value, json};
 
 use crate::output::{Format, Out};
@@ -57,16 +58,26 @@ pub async fn blocking(ws: &Workspace, connection: &str, out: &Out) -> Result<u8>
         println!("{}", t!("cli.blocking.none", n = active, count = active.to_string()));
         return Ok(0);
     };
+    let policy = SqlDisclosure::redacted(ws.roster().require(&ws.connection(connection)?.engine)?);
     for chain in &blocking.chains {
         println!("{}", out.bold(&chain.headline));
-        print_node(&chain.tree, out, 0);
+        print_node(&chain.tree, out, policy, 0);
         println!("  {}", out.dim(&chain.advice));
         println!();
     }
     Ok(0)
 }
 
-fn node_line(node: &BlockNode, out: &Out, depth: usize) -> String {
+const BLOCKING_SQL_CHARS: usize = 90;
+const DEADLOCK_SQL_CHARS: usize = 100;
+
+/// Local terminal text is already admitted. Clip before flattening so line comments and
+/// quoted names retain their original token boundaries.
+fn single_line(sql: Option<&str>, policy: SqlDisclosure, max_chars: usize) -> String {
+    bounded_template(sql.unwrap_or_default(), policy, max_chars).split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn node_line(node: &BlockNode, out: &Out, policy: SqlDisclosure, depth: usize) -> String {
     let s = node.context.as_ref();
     let prefix = if depth == 0 { "  ".to_string() } else { format!("{}└─ ", "   ".repeat(depth)) };
     let state = match (depth, s) {
@@ -86,20 +97,17 @@ fn node_line(node: &BlockNode, out: &Out, depth: usize) -> String {
             format!("{user}{host}{app}")
         })
         .unwrap_or_default();
-    let maintenance = s.and_then(|s| s.maintenance).map(culprit_core::maintenance::MaintenanceKind::label).unwrap_or_default();
-    let sql: String = s
-        .and_then(|s| s.sql.as_deref())
-        .map(|q| q.split_whitespace().collect::<Vec<_>>().join(" "))
-        .unwrap_or_default();
-    let sql = if sql.chars().count() > 90 { format!("{}…", sql.chars().take(89).collect::<String>()) } else { sql };
+    let maintenance =
+        s.and_then(|s| s.maintenance).map(culprit_core::maintenance::MaintenanceKind::label).unwrap_or_default();
+    let sql = single_line(s.and_then(|s| s.sql.as_deref()), policy, BLOCKING_SQL_CHARS);
     let detail = [state, lock, who, maintenance].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" · ");
     format!("{prefix}{}  {}  {}", out.bold(&node.session), detail, out.dim(&sql))
 }
 
-fn print_node(node: &BlockNode, out: &Out, depth: usize) {
-    println!("{}", node_line(node, out, depth));
+fn print_node(node: &BlockNode, out: &Out, policy: SqlDisclosure, depth: usize) {
+    println!("{}", node_line(node, out, policy, depth));
     for child in &node.children {
-        print_node(child, out, depth + 1);
+        print_node(child, out, policy, depth + 1);
     }
 }
 
@@ -111,7 +119,7 @@ fn blocking_json(live: &LiveState) -> Value {
 }
 
 pub async fn deadlocks(ws: &Workspace, args: DeadlocksArgs, out: &Out) -> Result<u8> {
-    let (report, presentation) = match (&args.file, &args.connection) {
+    let (report, policy) = match (&args.file, &args.connection) {
         (Some(path), _) => {
             let bytes = crate::input::bytes_or_stdin(path, culprit_plans::MAX_PLAN_BYTES as u64)?;
             let text = std::str::from_utf8(&bytes)
@@ -119,22 +127,26 @@ pub async fn deadlocks(ws: &Workspace, args: DeadlocksArgs, out: &Out) -> Result
             let (deadlocks, policy) = culprit_workspace::plan_io::deadlocks_with_policy(text, ws.roster())?;
             (
                 DeadlockReport { deadlocks, source: t!("cli.deadlocks.from_file"), ..Default::default() },
-                culprit_model::AdvicePresentation::granted_for(*policy),
+                SqlDisclosure::redacted(*policy),
             )
         }
         (None, Some(connection)) => {
             let report = ws.deadlocks(connection, parse_since(&args.since)?).await?;
             let engine = ws.roster().require(&ws.connection(connection)?.engine)?;
-            (report, culprit_model::AdvicePresentation::granted_for(engine))
+            (report, SqlDisclosure::redacted(engine))
         }
         (None, None) => return Err(Error::invalid(t!("cli.deadlocks.name_one"))),
     };
     if out.format() == Format::Json {
-        let safe = culprit_model::AdvicePresentation { disclosure: culprit_model::AdviceDisclosure::Redacted, ..presentation };
-        let presented = culprit_model::present_json_value(&report, safe)?;
+        let presented = culprit_model::present_json_value(&report, policy.advice_presentation())?;
         out.value(&presented);
         return Ok(0);
     }
+    let local = culprit_model::AdvicePresentation {
+        disclosure: culprit_model::AdviceDisclosure::Granted,
+        ..policy.advice_presentation()
+    };
+    let fixes = report.deadlocks.iter().map(|graph| graph.present_fixes(local)).collect::<Result<Vec<_>>>()?;
     println!("{}", report_count_line(&report));
     if !report.has_database_scope() {
         println!("{}", out.dim(&t!("evidence.deadlocks.database_scope")));
@@ -142,9 +154,9 @@ pub async fn deadlocks(ws: &Workspace, args: DeadlocksArgs, out: &Out) -> Result
     if let Some(note) = &report.note {
         println!("{}", out.dim(note));
     }
-    for d in &report.deadlocks {
+    for (d, fixes) in report.deadlocks.iter().zip(fixes) {
         println!();
-        print_deadlock(d, out, presentation);
+        print_deadlock(d, out, policy, fixes);
     }
     Ok(0)
 }
@@ -194,7 +206,12 @@ fn hours_phrase(hours: f64) -> String {
     }
 }
 
-fn print_deadlock(d: &Deadlock, out: &Out, presentation: culprit_model::AdvicePresentation) {
+fn print_deadlock(
+    d: &Deadlock,
+    out: &Out,
+    policy: SqlDisclosure,
+    fixes: Vec<(&culprit_core::deadlock::DeadlockFix, Option<String>)>,
+) {
     let when = d.at.as_deref().map(|t| format!("{} ", t.replace('T', " ").trim_end_matches('Z'))).unwrap_or_default();
     println!("{}{}", out.dim(&when), out.bold(&d.headline));
     println!("  {}", d.explanation);
@@ -210,25 +227,15 @@ fn print_deadlock(d: &Deadlock, out: &Out, presentation: culprit_model::AdvicePr
         .flatten()
         .collect::<Vec<_>>()
         .join(" · ");
-        let sql: String =
-            p.statement.as_deref().map(|q| q.split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default();
-        let sql =
-            if sql.chars().count() > 100 { format!("{}…", sql.chars().take(99).collect::<String>()) } else { sql };
+        let sql = single_line(p.statement.as_deref(), policy, DEADLOCK_SQL_CHARS);
         println!("  {tag}  {who}");
         if !sql.is_empty() {
             println!("               {}", out.dim(&sql));
         }
     }
-    for (i, fix) in d.fixes.iter().enumerate() {
+    for (i, (fix, sql)) in fixes.into_iter().enumerate() {
         println!("  {}. {}: {}", i + 1, out.bold(&fix.title), fix.detail);
-        if let Some(sql) = fix
-            .sql
-            .as_ref()
-            .and_then(|sql| {
-                culprit_model::present_advice(sql, presentation.disclosure, presentation.dialect, presentation.grammar)
-                    .ok()
-            })
-        {
+        if let Some(sql) = sql {
             println!("     {sql}");
         }
     }
@@ -237,6 +244,20 @@ fn print_deadlock(d: &Deadlock, out: &Out, presentation: culprit_model::AdvicePr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_policy() -> SqlDisclosure {
+        let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::POSTGRES).unwrap();
+        SqlDisclosure::redacted(engine)
+    }
+
+    #[test]
+    fn lock_text_previews_clip_at_complete_tokens_before_flattening() {
+        let query = format!("SELECT\n\"{}\" FROM requests", "embedded name ".repeat(20));
+        for chars in [BLOCKING_SQL_CHARS, DEADLOCK_SQL_CHARS] {
+            assert_eq!(single_line(Some(&query), test_policy(), chars), "SELECT…");
+            assert_eq!(single_line(Some("SELECT\n1"), test_policy(), chars), "SELECT 1");
+        }
+    }
 
     #[test]
     fn shared_and_unknown_summaries_count_returned_graphs_without_claiming_database_absence() {
@@ -305,7 +326,8 @@ mod tests {
         assert_eq!(response["chains"][0]["tree"]["context"]["sql"], "SELECT original_head");
         let output = response.to_string();
         assert!(!output.contains("later_request") && !output.contains("later-program"));
-        let text = node_line(&live.blocking.as_ref().unwrap().chains[0].tree, &Out::new(Format::Json), 0);
+        let text =
+            node_line(&live.blocking.as_ref().unwrap().chains[0].tree, &Out::new(Format::Json), test_policy(), 0);
         assert!(text.contains("original_head") && text.contains("original-owner-program"));
         assert!(!text.contains("later_request") && !text.contains("later-program"));
     }
@@ -322,7 +344,8 @@ mod tests {
         for private in ["original_head", "original-owner-program", "original-owner-login", "original-owner-host"] {
             assert!(!output.contains(private));
         }
-        let text = node_line(&live.blocking.as_ref().unwrap().chains[0].tree, &Out::new(Format::Json), 0);
+        let text =
+            node_line(&live.blocking.as_ref().unwrap().chains[0].tree, &Out::new(Format::Json), test_policy(), 0);
         assert!(text.contains(&t!("cli.blocking.not_visible")));
         assert!(!text.contains("original_head") && !text.contains("original-owner-program"));
         assert_eq!(

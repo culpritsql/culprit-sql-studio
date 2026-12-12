@@ -1073,7 +1073,7 @@ impl CulpritMcp {
                             .collect()
                     })
                 };
-                Ok(crate::locks::deadlocks(&result, engine, policy, &masker, known.as_ref()))
+                Ok(crate::locks::deadlocks(&result, engine, policy, &masker, known.as_ref())?)
             }),
             Some(ToolId::Waits) => tool_task(move || async move {
                 let ((a, window, seconds), receipt) = input.prepare(|a: WaitsArgs| {

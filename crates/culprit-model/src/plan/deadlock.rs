@@ -371,6 +371,9 @@ impl Deadlock {
 
 impl Serialize for Deadlock {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if crate::advice_sql::active_presentation_disclosure().is_some() && self.missing_advice_owner() {
+            return Err(serde::ser::Error::custom("deadlock advice sql requires an owning advice_engine"));
+        }
         let serialize_scoped = || match crate::advice_sql::active_presentation_state() {
             Some(crate::advice_sql::ActivePresentation::Target(target)) if !target.disclosure.allows_original() => {
                 // Presentation at a redacted level applies the idempotent redaction transform
@@ -463,6 +466,27 @@ impl Deadlock {
 
     pub fn advice_engine(&self) -> Option<&crate::EngineId> {
         self.advice_engine.as_ref()
+    }
+
+    fn missing_advice_owner(&self) -> bool {
+        self.advice_engine.is_none() && self.fixes.iter().any(|fix| fix.sql.is_some())
+    }
+
+    /// Admit all fixes before a compact or text view publishes any part of the graph.
+    pub fn present_fixes(
+        &self,
+        target: crate::AdvicePresentation,
+    ) -> crate::Result<Vec<(&DeadlockFix, Option<String>)>> {
+        if self.missing_advice_owner() || self.advice_engine().is_some_and(|owner| Some(owner) != target.engine) {
+            return Err(crate::invalid_source());
+        }
+        self.fixes
+            .iter()
+            .map(|fix| {
+                let sql = fix.sql.as_ref().map(|sql| target.present_advice(sql)).transpose()?;
+                Ok((fix, sql))
+            })
+            .collect()
     }
 
     pub fn victim(&self) -> Option<&DeadlockProcess> {
