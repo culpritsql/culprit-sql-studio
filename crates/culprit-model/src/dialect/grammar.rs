@@ -526,10 +526,15 @@ impl GrammarProfile {
         })
     }
 
-    /// Decode one closed quoted identifier token (`"..."`, `` `...` ``, or `[...]`) under this
-    /// grammar's escaping rules and return `true` iff its decoded body satisfies
-    /// [`is_valid_quoted_identifier_content`]. Rejects oversized tokens without allocating.
+    /// Decode one closed identifier token under this grammar's quoting and escaping rules.
+    /// Its decoded body must satisfy [`is_valid_quoted_identifier_content`].
     pub fn is_valid_quoted_identifier_token(&self, token: &str) -> bool {
+        if let Some((open, close)) = self.unicode_quotes.as_ref().map(|quotes| quotes.identifier)
+            && let Some(body) = token.strip_prefix(open).and_then(|text| text.strip_suffix(close))
+        {
+            // The first closer ends a Unicode token. Doubling does not escape it.
+            return is_valid_quoted_identifier_content(body) && !body.contains(close);
+        }
         let Some((open, close, backslash_escapes)) = (match token.as_bytes().first() {
             Some(b'"') => Some(('"', '"', self.double_quoted_identifier_backslash_escapes)),
             Some(b'`') if self.accept_backtick_identifiers => {
