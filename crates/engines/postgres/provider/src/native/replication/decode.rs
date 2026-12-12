@@ -89,17 +89,7 @@ pub(crate) fn decode(row: &Row) -> Result<ReplicationPoint> {
     // Logical slot database labels qualify the decoded workload, not ownership of server-wide WAL positions.
     let scope = MeasurementScope::Server;
     let mut counters = Vec::new();
-    for (name, unit, integer) in [
-        ("behind", CounterUnit::Bytes, true),
-        ("kept", CounterUnit::Bytes, true),
-        ("safe_wal_size", CounterUnit::Bytes, true),
-        ("lag_s", CounterUnit::Seconds, false),
-        ("write_lag_s", CounterUnit::Seconds, false),
-        ("flush_lag_s", CounterUnit::Seconds, false),
-        ("inactive_s", CounterUnit::Seconds, false),
-        ("since_replay", CounterUnit::Seconds, false),
-        ("delay_s", CounterUnit::Seconds, false),
-    ] {
+    for &(name, unit, integer) in culprit_postgres_knowledge::replication::COUNTERS {
         let value = match values.get(name) {
             None | Some(Value::Null) => continue,
             Some(Value::String(value)) => value,

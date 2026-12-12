@@ -1,6 +1,6 @@
 //! Versioned sender, slot and recovery projections; the provider supplies qualified endpoint and pause access.
 
-use culprit_model::{Result, UtcInstant};
+use culprit_model::{Result, UtcInstant, measurement::CounterUnit};
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_postgres_portable::ID)]
@@ -36,6 +36,23 @@ pub fn sources(standby: bool) -> Vec<String> {
 /// These are source identifiers, independent of the database and individual replication slots.
 pub fn declares_source(name: &str) -> bool {
     matches!(name, SOURCE | PRIMARY | STANDBY) || name == slot_source()
+}
+
+/// Native field, unit and whether the reader requires an exact integer.
+pub const COUNTERS: &[(&str, CounterUnit, bool)] = &[
+    ("behind", CounterUnit::Bytes, true),
+    ("kept", CounterUnit::Bytes, true),
+    ("safe_wal_size", CounterUnit::Bytes, true),
+    ("lag_s", CounterUnit::Seconds, false),
+    ("write_lag_s", CounterUnit::Seconds, false),
+    ("flush_lag_s", CounterUnit::Seconds, false),
+    ("inactive_s", CounterUnit::Seconds, false),
+    ("since_replay", CounterUnit::Seconds, false),
+    ("delay_s", CounterUnit::Seconds, false),
+];
+
+pub fn declares_counter(key: &str, native_name: &str) -> bool {
+    key == native_name && COUNTERS.iter().any(|(field, _, _)| *field == key)
 }
 
 pub struct ReplicationScanContext {

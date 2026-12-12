@@ -477,7 +477,7 @@ pub fn replication_property_value_kind(row_kind: Option<&str>, name: &str) -> Se
 }
 
 pub fn redact_native_replication_sample(sample: &mut NativeReplicationSample, lookup: &StampLookup<'_>) -> Result<()> {
-    redact_native_replication_with_labels(sample, lookup, |kind, label| lookup.mask(kind, label))
+    redact_native_replication_with_labels(sample, lookup, |kind, label| lookup.mask(kind, label), |_, _| false)
 }
 
 /// Replication producers repeat their source on each native counter. Source policy comes from
@@ -486,6 +486,7 @@ pub fn redact_native_replication_with_labels(
     sample: &mut NativeReplicationSample,
     lookup: &StampLookup<'_>,
     mut project: impl FnMut(SensitiveKind, &str) -> String,
+    declares_counter: impl Fn(&str, &str) -> bool,
 ) -> Result<()> {
     let row_kind = sample.measurements.properties.get("kind").cloned();
     sample.measurements.identity.id = lookup.mask(SensitiveKind::NativeIdentity, &sample.measurements.identity.id);
@@ -500,14 +501,11 @@ pub fn redact_native_replication_with_labels(
     }
     redact_replication_properties(&mut sample.measurements.properties, row_kind.as_deref(), lookup);
     for counter in &mut sample.measurements.counters {
-        // Names identify native counter schemas; instances and reset generations can identify physical owners.
-        if !schema_name(&counter.key) {
-            counter.key = lookup.mask(SensitiveKind::CounterKey, &counter.key);
+        if !declares_counter(&counter.key, &counter.native_name) {
+            counter.key = project(SensitiveKind::CounterKey, &counter.key);
+            counter.native_name = project(SensitiveKind::CounterName, &counter.native_name);
         }
         counter.native_object = project(SensitiveKind::SourceName, &counter.native_object);
-        if !schema_name(&counter.native_name) {
-            counter.native_name = lookup.mask(SensitiveKind::CounterName, &counter.native_name);
-        }
         pseudonymize_option(&mut counter.native_instance, SensitiveKind::CounterInstance, lookup);
         if let Some(native_type) = &mut counter.native_type
             && !native_type.bytes().all(|byte| byte.is_ascii_digit())
@@ -525,6 +523,9 @@ pub fn redact_native_replication_with_labels(
     pseudonymize_option(&mut sample.unresolved_session_id, SensitiveKind::SessionId, lookup);
     pseudonymize_option(&mut sample.slot_name, SensitiveKind::ReplicationSlot, lookup);
     sample.key = sample.measurements.key()?;
+    if !sample.is_valid() {
+        return Err(CollectionStop::InvalidPage.error());
+    }
     Ok(())
 }
 
@@ -574,10 +575,6 @@ fn pseudonymize_option(value: &mut Option<String>, kind: SensitiveKind, lookup: 
     if let Some(value) = value {
         *value = lookup.mask(kind, value);
     }
-}
-
-fn schema_name(value: &str) -> bool {
-    value.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
 }
 
 fn redact_replication_properties(
