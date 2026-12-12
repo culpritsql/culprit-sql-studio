@@ -464,7 +464,7 @@ fn change_setting(_: ServerPolicyInput<'_>, name: &str, value: &culprit_model::S
 
     let mut sql = culprit_model::AdviceSql::builder();
     sql.fragment(frag::PRAGMA)
-        .setting_name(name, frag::SETTING_NAMES)
+        .schema_object(name, culprit_model::AdviceIdentifierQuote::Regular)
         .fragment(frag::SETTING_EQUALS)
         .setting_value_pragma(value)
         .fragment(frag::SEMICOLON);

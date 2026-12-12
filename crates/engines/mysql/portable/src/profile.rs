@@ -641,7 +641,7 @@ fn change_setting(server: ServerPolicyInput<'_>, name: &str, value: &culprit_mod
     };
     let mut sql = culprit_model::AdviceSql::builder();
     sql.fragment(prefix)
-        .setting_name(name, frag::SETTING_NAMES)
+        .schema_object(name, culprit_model::AdviceIdentifierQuote::Regular)
         .fragment(frag::SETTING_EQUALS)
         .setting_value_literal(value, &frag::ADVICE_SYNTAX)
         .fragment(frag::SEMICOLON);

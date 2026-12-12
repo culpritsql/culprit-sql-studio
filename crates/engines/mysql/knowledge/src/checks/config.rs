@@ -472,7 +472,9 @@ fn restart_change(server: &ServerInfo, profile: &Profile, changes: &[(&str, Sett
         if index != 0 {
             sql.fragment(frag::NEWLINE);
         }
-        sql.setting_name(name, frag::SETTING_NAMES).fragment(frag::SETTING_EQUALS).setting_value_pragma(value);
+        sql.schema_object(*name, culprit_model::AdviceIdentifierQuote::Regular)
+            .fragment(frag::SETTING_EQUALS)
+            .setting_value_pragma(value);
     }
     SettingChange { how: t!("check.config.my_cnf_and_restart"), sql: Some(sql.build()) }
 }

@@ -279,6 +279,10 @@ pub enum AdviceLiteralStyle {
     /// Engine setting literal (`GrammarProfile::setting_literal`).
     #[default]
     Setting,
+    /// Per-database setting in a quoted SQL literal, outside the server configuration file.
+    DatabaseSetting,
+    /// A pragma accepts bare flags and sizes. Other text must be escaped as a literal.
+    Pragma,
     /// Single-quoted string literal escaped according to the grammar.
     String,
     /// Unicode-prefixed string literal (`N'...'`).
@@ -1543,15 +1547,6 @@ impl AdviceSqlBuilder {
         self
     }
 
-    /// Use the engine's exact registered option spelling. An extension option remains
-    /// an identifier and must pass through the engine's quoter at both levels.
-    pub fn setting_name(&mut self, name: &str, known: &[AdviceFragment]) -> &mut Self {
-        match known.iter().find(|fragment| fragment.as_str() == name) {
-            Some(fragment) => self.fragment(*fragment),
-            None => self.schema_object(name, AdviceIdentifierQuote::Engine),
-        }
-    }
-
     /// Push a typed [`SettingValue`] formatted with standard engine setting literal rules
     /// (unsigned decimals unquoted, product text/sizes single-quoted, user values masked to `?`).
     pub fn setting_value_literal(&mut self, value: &SettingValue<'_>, syntax: &AdviceSyntax) -> &mut Self {
@@ -1595,23 +1590,15 @@ impl AdviceSqlBuilder {
         self
     }
 
-    /// Push a typed [`SettingValue`] for SQLite `PRAGMA name = value;` (product constants unquoted).
+    /// Bare product flags, numbers and sizes in a configuration file or PRAGMA.
+    /// The same rule never turns a caller-supplied value into product text.
     pub fn setting_value_pragma(&mut self, value: &SettingValue<'_>) -> &mut Self {
         match value {
-            SettingValue::Static(s) => {
-                self.fragment(*s);
-            }
-            SettingValue::ProductNumber(n) => {
-                self.number(*n);
-            }
-            SettingValue::ProductSize(v, u) => {
-                self.size(*v, *u);
-            }
-            SettingValue::UserDerived(s) => {
-                self.value(s.as_ref(), AdviceLiteralStyle::Setting);
-            }
+            SettingValue::Static(s) => self.fragment(*s),
+            SettingValue::ProductNumber(n) => self.number(*n),
+            SettingValue::ProductSize(v, u) => self.size(*v, *u),
+            SettingValue::UserDerived(s) => self.value(s.as_ref(), AdviceLiteralStyle::Pragma),
         }
-        self
     }
 
     pub fn push_advice(&mut self, advice: AdviceSql) -> &mut Self {
@@ -1847,10 +1834,29 @@ fn quote_unicode_string_literal(value: &str) -> Result<String> {
     Ok(quoted)
 }
 
+fn bare_pragma_value(value: &str) -> bool {
+    if ["on", "off", "true", "false", "yes", "no"].iter().any(|flag| value.eq_ignore_ascii_case(flag)) {
+        return true;
+    }
+    let unit = value.trim_start_matches(|c: char| c.is_ascii_digit());
+    use AdviceSizeUnit::*;
+    unit.len() < value.len()
+        && [Bytes, Kilobytes, KilobytesUpper, Megabytes, Gigabytes, Terabytes, ShortK, ShortM, ShortG, ShortT]
+            .iter()
+            .any(|allowed| allowed.suffix() == unit)
+}
+
 fn render_literal(value: &str, style: AdviceLiteralStyle, grammar: &GrammarProfile) -> Result<String> {
     match style {
-        AdviceLiteralStyle::Setting => {
-            if value.chars().any(|ch| ch.is_control() && !matches!(ch, '\0' | '\x1a') || matches!(ch, '\u{2028}' | '\u{2029}' | '\u{200E}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')) {
+        AdviceLiteralStyle::Pragma if bare_pragma_value(value) => Ok(value.to_owned()),
+        AdviceLiteralStyle::Setting | AdviceLiteralStyle::Pragma | AdviceLiteralStyle::DatabaseSetting => {
+            let permits_line_feed = matches!(style, AdviceLiteralStyle::DatabaseSetting)
+                && matches!(grammar.setting_text_literal, SettingTextLiteral::EscapePrefixRejectNul);
+            if value.chars().any(|ch| match ch {
+                '\n' => !permits_line_feed,
+                '\0' | '\x1a' => !matches!(grammar.setting_text_literal, SettingTextLiteral::HexOnUnsafeBytes),
+                _ => is_forbidden_sql_char(ch),
+            }) {
                 return Err(crate::invalid_source());
             }
             grammar.setting_literal(value).ok_or_else(crate::invalid_source)
