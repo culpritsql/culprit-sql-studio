@@ -138,7 +138,8 @@ fn timescale_chunk_advice_targets_the_hypertable_with_native_ddl() {
     .unwrap()
     .items;
     let advice = found.iter().find(|i| i.rule.as_str() == "scan-filter").expect("selective chunk scan is actionable");
-    let sql = advice.fix_sql.as_ref().expect("known chunk owner can be indexed");
+    let sql = crate::fixture_admission::granted_advice(p.engine_id(), advice.fix_sql.as_ref())
+        .expect("known chunk owner can be indexed");
     assert!(sql.contains("transaction_per_chunk") && !sql.contains("CONCURRENTLY"), "{sql}");
     assert!(!sql.contains("_timescaledb_internal"), "{sql}");
     assert!(advice.title.contains(&owner), "{}", advice.title);

@@ -303,14 +303,10 @@ fn replay_registered(plan: &Plan) -> Vec<PlanInsight> {
     result.insights.as_ref().unwrap().items.clone()
 }
 
-fn fixed_owner_sql(items: &[culprit_core::PlanInsight], rule: &str) -> String {
-    items
-        .iter()
-        .find(|item| item.rule.as_str() == rule)
-        .unwrap_or_else(|| panic!("missing {rule}: {items:?}"))
-        .fix_sql
-        .clone()
-        .unwrap()
+fn fixed_owner_sql(plan: &Plan, items: &[culprit_core::PlanInsight], rule: &str) -> String {
+    let item =
+        items.iter().find(|item| item.rule.as_str() == rule).unwrap_or_else(|| panic!("missing {rule}: {items:?}"));
+    granted_advice(plan.engine_id(), item.fix_sql.as_ref()).unwrap()
 }
 
 #[test]
@@ -331,7 +327,7 @@ fn plan_policy_f64_missing_index_hint() {
     assert_foreign_facts_are_refused(&plan);
     let items = replay_registered(&plan);
     assert_eq!(
-        fixed_owner_sql(&items, "missing-index-hint"),
+        fixed_owner_sql(&plan, &items, "missing-index-hint"),
         concat!(
             "CREATE NONCLUSTERED INDEX [IX_orders_customer_id]\n    ON [app].[orders] ([customer_id])\n    INCLUDE ([status]);\n",
             "-- Add WITH (ONLINE = ON) on Enterprise or Azure SQL to keep the table available while it builds.",
@@ -412,12 +408,11 @@ fn native_eager_index_spool_preserves_its_advice_bytes() {
             .into(),
             fix: "Create that index permanently, so the work happens once instead of on every run.".into(),
             fix_message: None,
-            fix_sql: Some(
-                concat!(
-                    "CREATE NONCLUSTERED INDEX [IX_orders_customer_id]\n    ON [app].[orders] ([customer_id]);\n",
-                    "-- Add WITH (ONLINE = ON) on Enterprise or Azure SQL to keep the table available while it builds."
-                )
-                .into(),
+            fix_sql: roster.require(plan.engine_id()).unwrap().plan_policy().index_advice(
+                &["app", "orders"],
+                &["customer_id".into()],
+                &[],
+                None,
             ),
             verify: "Explain again: the Index Spool is gone and the lookup seeks the new index.".into(),
             index_hint: None,
@@ -433,6 +428,13 @@ fn native_eager_index_spool_preserves_its_advice_bytes() {
         ] {
             let actual = items.iter().find(|item| item.rule == MssqlPlanRule::EagerSpool.id()).unwrap();
             assert_eq!(serde_json::to_vec(&actual).unwrap(), expected);
+            assert_eq!(
+                granted_advice(plan.engine_id(), actual.fix_sql.as_ref()).as_deref(),
+                Some(concat!(
+                    "CREATE NONCLUSTERED INDEX [IX_orders_customer_id]\n    ON [app].[orders] ([customer_id]);\n",
+                    "-- Add WITH (ONLINE = ON) on Enterprise or Azure SQL to keep the table available while it builds."
+                )),
+            );
         }
 
         let lazy =
@@ -453,7 +455,7 @@ fn plan_policy_f64_join_buffer() {
     assert_foreign_facts_are_refused(&plan);
     let items = replay_registered(&plan);
     assert_eq!(
-        fixed_owner_sql(&items, "join-buffer"),
+        fixed_owner_sql(&plan, &items, "join-buffer"),
         "CREATE INDEX `ix_orders_customer_id`\n    ON `app`.`orders` (`customer_id`)\n    ALGORITHM=INPLACE LOCK=NONE;"
     );
     crate::plan_boundary::fixture::edit(&mut plan, |plan| {
@@ -462,7 +464,7 @@ fn plan_policy_f64_join_buffer() {
     assert_excluded_owner(&plan);
     assert_foreign_facts_are_refused(&plan);
     let items = replay_registered(&plan);
-    assert_eq!(fixed_owner_sql(&items, "join-buffer"), "ANALYZE TABLE `app`.`orders`;");
+    assert_eq!(fixed_owner_sql(&plan, &items, "join-buffer"), "ANALYZE TABLE `app`.`orders`;");
 }
 
 #[test]
@@ -483,7 +485,7 @@ fn plan_policy_f64_heap_fetches() {
     )
     .unwrap();
     assert_eq!(
-        fixed_owner_sql(&admitted.insights.as_ref().unwrap().items, "heap-fetches"),
+        fixed_owner_sql(&admitted, &admitted.insights.as_ref().unwrap().items, "heap-fetches"),
         "VACUUM (ANALYZE) app.orders;"
     );
 }
