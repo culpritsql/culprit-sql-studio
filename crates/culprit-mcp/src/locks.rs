@@ -12,13 +12,10 @@ use serde_json::{Value, json};
 
 const SQL_CLIP: usize = 300;
 
-fn clip(text: &str) -> String {
-    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if flat.chars().count() <= SQL_CLIP {
-        flat
-    } else {
-        format!("{}…", flat.chars().take(SQL_CLIP).collect::<String>())
-    }
+fn clip(sql: &str, policy: SqlDisclosure) -> String {
+    let template = policy.sql(sql);
+    let bounded = culprit_workspace::presentation::statement::bounded_template(&template, policy, SQL_CLIP);
+    bounded.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn round(v: f64) -> f64 {
@@ -38,7 +35,7 @@ fn node(n: &BlockNode, policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> Va
         "wait_ms": s.and_then(|s| s.wait_ms).map(round),
         "elapsed_ms": s.and_then(|s| s.elapsed_ms).map(round),
         "transaction_ms": s.and_then(|s| s.transaction_ms).map(round),
-        "sql": s.and_then(|s| s.sql.as_deref()).map(|sql| clip(&policy.sql(sql))),
+        "sql": s.and_then(|s| s.sql.as_deref()).map(|sql| clip(sql, policy)),
         "maintenance": s.and_then(|s| s.maintenance),
         "blocks": n.children.iter().map(|child| node(child, policy, masker)).collect::<Vec<_>>(),
     })
@@ -266,7 +263,10 @@ pub fn deadlocks(
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
     known_findings: Option<&BTreeMap<String, String>>,
-) -> Value {
+) -> culprit_core::Result<Value> {
+    if policy.owner() != &engine.id() {
+        return Err(culprit_core::Error::invalid(culprit_core::t!("collection.invalid_source")));
+    }
     let database_scope = report.has_database_scope();
     let grammar = engine.grammar();
     let keep_parts = usize::from(engine.spec().plan.plan_ident_keep_parts.max(1));
@@ -280,7 +280,51 @@ pub fn deadlocks(
     let sanitize_index = |raw: &str| {
         if policy.allows_original() { raw.to_owned() } else { sanitize_relation_identifier(raw, grammar, 4, 1) }
     };
-    json!({
+    let graphs = report
+        .deadlocks
+        .iter()
+        .take(20)
+        .map(|d| -> culprit_core::Result<Value> {
+            let fixes = d.present_fixes(policy.advice_presentation())?;
+            Ok(json!({
+                "id": masker.mask_if(policy, SensitiveKind::NativeIdentity, &d.id),
+                "at": d.at,
+                "pattern": d.pattern,
+                "objects": d.objects.iter().map(|obj| sanitize_object(obj)).collect::<Vec<_>>(),
+                "headline": policy.opaque(&d.headline),
+                "explanation": policy.opaque(&d.explanation),
+                "processes": d.processes.iter().map(|p| json!({
+                    "session": masker.mask_opt(policy, SensitiveKind::SessionId, p.session.as_deref()),
+                    "rolled_back": p.victim,
+                    "application": masker.mask_opt(policy, SensitiveKind::NativeIdentity, p.application.as_deref()),
+                    "login": masker.mask_opt(policy, SensitiveKind::LoginName, p.login.as_deref()),
+                    "isolation": p.isolation.as_deref().map(|iso| sanitize_isolation(iso, policy)),
+                    "statement": p.statement.as_deref().map(|sql| clip(sql, policy)),
+                })).collect::<Vec<_>>(),
+                "locks": d.resources.iter().map(|r| json!({
+                    "kind": sanitize_resource_kind(&r.kind, policy),
+                    "object": r.object.as_deref().map(sanitize_object),
+                    "index": r.index.as_deref().map(sanitize_index),
+                    "held_by": r.holders.iter().map(|h| json!({
+                        "process": masker.mask_if(policy, SensitiveKind::SessionId, &h.process),
+                        "mode": h.mode.as_deref().map(|mode| sanitize_lock_mode(mode, policy)),
+                    })).collect::<Vec<_>>(),
+                    "wanted_by": r.waiters.iter().map(|h| json!({
+                        "process": masker.mask_if(policy, SensitiveKind::SessionId, &h.process),
+                        "mode": h.mode.as_deref().map(|mode| sanitize_lock_mode(mode, policy)),
+                    })).collect::<Vec<_>>(),
+                })).collect::<Vec<_>>(),
+                "fixes": fixes.into_iter().map(|(fix, sql)| json!({
+                    "title": policy.opaque(&fix.title),
+                    "detail": policy.opaque(&fix.detail),
+                    "sql": sql,
+                    "finding": fix.finding.as_deref().map(|id| mask_finding_id_str(id, policy, masker, known_findings)),
+                    "kind": fix.kind,
+                })).collect::<Vec<_>>(),
+            }))
+        })
+        .collect::<culprit_core::Result<Vec<_>>>()?;
+    Ok(json!({
         "source": sanitize_deadlock_source(&report.source, policy),
         "scope": report.scope,
         "since_hours": report.since_hours,
@@ -296,43 +340,8 @@ pub fn deadlocks(
         "note": report.note.as_deref().map(|note| {
             publish_deadlock_note(note, policy, engine.spec().plan.keeps_deadlock_collection_sentence)
         }),
-        "deadlocks": report.deadlocks.iter().take(20).map(|d| json!({
-            "id": masker.mask_if(policy, SensitiveKind::NativeIdentity, &d.id),
-            "at": d.at,
-            "pattern": d.pattern,
-            "objects": d.objects.iter().map(|obj| sanitize_object(obj)).collect::<Vec<_>>(),
-            "headline": policy.opaque(&d.headline),
-            "explanation": policy.opaque(&d.explanation),
-            "processes": d.processes.iter().map(|p| json!({
-                "session": masker.mask_opt(policy, SensitiveKind::SessionId, p.session.as_deref()),
-                "rolled_back": p.victim,
-                "application": masker.mask_opt(policy, SensitiveKind::NativeIdentity, p.application.as_deref()),
-                "login": masker.mask_opt(policy, SensitiveKind::LoginName, p.login.as_deref()),
-                "isolation": p.isolation.as_deref().map(|iso| sanitize_isolation(iso, policy)),
-                "statement": p.statement.as_deref().map(|sql| clip(&policy.sql(sql))),
-            })).collect::<Vec<_>>(),
-            "locks": d.resources.iter().map(|r| json!({
-                "kind": sanitize_resource_kind(&r.kind, policy),
-                "object": r.object.as_deref().map(sanitize_object),
-                "index": r.index.as_deref().map(sanitize_index),
-                "held_by": r.holders.iter().map(|h| json!({
-                    "process": masker.mask_if(policy, SensitiveKind::SessionId, &h.process),
-                    "mode": h.mode.as_deref().map(|mode| sanitize_lock_mode(mode, policy)),
-                })).collect::<Vec<_>>(),
-                "wanted_by": r.waiters.iter().map(|h| json!({
-                    "process": masker.mask_if(policy, SensitiveKind::SessionId, &h.process),
-                    "mode": h.mode.as_deref().map(|mode| sanitize_lock_mode(mode, policy)),
-                })).collect::<Vec<_>>(),
-            })).collect::<Vec<_>>(),
-            "fixes": d.fixes.iter().map(|fix| json!({
-                "title": policy.opaque(&fix.title),
-                "detail": policy.opaque(&fix.detail),
-                "sql": fix.sql.as_ref().and_then(|sql| policy.present_advice(sql).ok()),
-                "finding": fix.finding.as_deref().map(|id| mask_finding_id_str(id, policy, masker, known_findings)),
-                "kind": fix.kind,
-            })).collect::<Vec<_>>(),
-        })).collect::<Vec<_>>(),
-    })
+        "deadlocks": graphs,
+    }))
 }
 
 #[cfg(test)]
@@ -442,7 +451,7 @@ mod tests {
                 };
                 for (policy, expected_note) in [(granted_policy(), "Original source limitation"), (test_policy(), "…")]
                 {
-                    let response = deadlocks(&report, engine, policy, &masker, None);
+                    let response = deadlocks(&report, engine, policy, &masker, None).unwrap();
                     assert_eq!(response["scope"], json!(scope));
                     for field in ["count", "counted", "counted_since"] {
                         assert!(response[field].is_null(), "unqualified database {field}");
@@ -468,7 +477,8 @@ mod tests {
         };
         let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
         let response =
-            deadlocks(&report, engine.clone(), SqlDisclosure::redacted(engine), &IdentityMasker::unstamped(), None);
+            deadlocks(&report, engine.clone(), SqlDisclosure::redacted(engine), &IdentityMasker::unstamped(), None)
+                .unwrap();
         assert_eq!(response["note"], sentence);
         assert!(!response.to_string().contains("marker-plan"));
     }
@@ -489,14 +499,16 @@ mod tests {
                 ..Default::default()
             };
             let kept =
-                deadlocks(&report, mssql.clone(), SqlDisclosure::redacted(mssql), &IdentityMasker::unstamped(), None);
+                deadlocks(&report, mssql.clone(), SqlDisclosure::redacted(mssql), &IdentityMasker::unstamped(), None)
+                    .unwrap();
             let withheld = deadlocks(
                 &report,
                 postgres.clone(),
                 SqlDisclosure::redacted(postgres),
                 &IdentityMasker::unstamped(),
                 None,
-            );
+            )
+            .unwrap();
             assert_eq!(kept["note"], sentence);
             assert_eq!(withheld["note"], "…");
             assert!(!kept.to_string().contains("marker-plan"));
@@ -512,7 +524,7 @@ mod tests {
             counted_since: Some("2026-11-01T00:00:00Z".into()),
             ..Default::default()
         };
-        let response = deadlocks(&report, test_engine(), test_policy(), &IdentityMasker::unstamped(), None);
+        let response = deadlocks(&report, test_engine(), test_policy(), &IdentityMasker::unstamped(), None).unwrap();
         assert_eq!(response["scope"], "database");
         assert_eq!(response["count"], 0);
         assert_eq!(response["counted"], 72.0);
@@ -680,7 +692,7 @@ mod tests {
                 deadlocks: vec![d],
                 ..Default::default()
             };
-            let redacted = deadlocks(&report, engine, policy, &masker, None);
+            let redacted = deadlocks(&report, engine, policy, &masker, None).unwrap();
             assert!(
                 !redacted.to_string().contains("secret_prod_db"),
                 "{engine_id} leaked database qualifier from index `{raw_index}`: {redacted}"
@@ -716,13 +728,13 @@ mod tests {
             )],
             ..Default::default()
         };
-        let on_granted = deadlocks(&hostile, engine, granted, &masker, None);
+        let on_granted = deadlocks(&hostile, engine, granted, &masker, None).unwrap();
         assert_eq!(on_granted["source"], "CANARY_SOURCE");
         assert_eq!(on_granted["deadlocks"][0]["processes"][0]["isolation"], "CANARY_ISO");
         assert_eq!(on_granted["deadlocks"][0]["locks"][0]["kind"], "CANARY_KIND");
         assert_eq!(on_granted["deadlocks"][0]["locks"][0]["held_by"][0]["mode"], "CANARY_MODE");
 
-        let on_stats = deadlocks(&hostile, engine, redacted_policy, &masker, None);
+        let on_stats = deadlocks(&hostile, engine, redacted_policy, &masker, None).unwrap();
         let serialized = on_stats.to_string();
         for canary in ["CANARY_SOURCE", "CANARY_ISO", "CANARY_KIND", "CANARY_MODE", "CANARY_WAIT_MODE"] {
             assert!(!serialized.contains(canary), "deadlocks on Stats leaked `{canary}`: {serialized}");
@@ -769,7 +781,7 @@ mod tests {
             )],
             ..Default::default()
         };
-        let known_stats = deadlocks(&known, engine, redacted_policy, &masker, None);
+        let known_stats = deadlocks(&known, engine, redacted_policy, &masker, None).unwrap();
         assert_eq!(known_stats["source"], "system_health");
         assert_eq!(known_stats["deadlocks"][0]["processes"][0]["isolation"], "read committed");
         assert_eq!(known_stats["deadlocks"][0]["locks"][0]["kind"], "keylock");
@@ -826,7 +838,7 @@ mod tests {
             ..Default::default()
         };
 
-        let out = deadlocks(&padded, engine, redacted, &masker, None);
+        let out = deadlocks(&padded, engine, redacted, &masker, None).unwrap();
         assert_eq!(out["deadlocks"][0]["processes"][0]["isolation"], "read committed");
         assert_eq!(out["deadlocks"][0]["locks"][0]["kind"], "keylock");
         assert_eq!(out["deadlocks"][0]["locks"][0]["held_by"][0]["mode"], "X (row)");
