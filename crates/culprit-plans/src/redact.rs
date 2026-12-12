@@ -223,106 +223,139 @@ pub fn redact_portable_plan(
     redact_plan_for(plan, PlanRedaction::from_policy(policy, redact_parameter_type))
 }
 
-fn redact_plan_for(plan: &Plan, policy: PlanRedaction) -> Plan {
-    fn node(n: &PlanNode, policy: PlanRedaction) -> PlanNode {
-        let facts = {
-            let mut f = n.facts.clone();
-            f.serial_execution_count =
-                f.serial_execution_count.as_deref().filter(|v| is_unsigned_int(v) && *v != "0").map(str::to_owned);
-            f.selectivity_guess =
-                f.selectivity_guess.as_deref().and_then(|v| match_fact_catalog(policy.plan, "selectivity_guess", v));
-            f.partition_pruning =
-                f.partition_pruning.as_deref().and_then(|v| match_fact_catalog(policy.plan, "partition_pruning", v));
-            f.table_kind = f.table_kind.as_deref().and_then(|v| policy.plan.declared_fact("table_kind", v));
-            f.index_method = f.index_method.as_deref().and_then(|v| policy.plan.declared_fact("index_method", v));
-            f.join_filter = f.join_filter.as_deref().map(|v| redact_plan_text(v, policy));
-            f.storage = f.storage.as_deref().and_then(|v| policy.plan.declared_fact("storage", v));
-            f.join_buffer = f.join_buffer.as_deref().and_then(|v| policy.plan.declared_fact("join_buffer", v));
-            f.join_buffer_join_type =
-                f.join_buffer_join_type.as_deref().and_then(|v| policy.plan.declared_fact("join_buffer_join_type", v));
-            f.table_alias =
-                f.table_alias.as_deref().and_then(|v| sanitize_scanner_identifier_keep(v, policy.grammar, 1, 1, false));
-            f.subplan_name =
-                f.subplan_name.as_deref().filter(|v| is_valid_subplan_name(v, policy.grammar)).map(str::to_owned);
-            f.aggregate_strategy =
-                f.aggregate_strategy.as_deref().and_then(|v| policy.plan.declared_fact("aggregate_strategy", v));
-            f.table_missing = f
-                .table_missing
-                .as_deref()
-                .and_then(|v| sanitize_scanner_identifier_keep(v, policy.grammar, 4, policy.ident_keep_parts, true));
-            f.conditions = f.conditions.iter().map(|v| redact_plan_text(v, policy)).collect();
-            f.columns_without_statistics =
-                f.columns_without_statistics.iter().map(|v| redact_plan_text(v, policy)).collect();
-            f.used_key_parts = f.used_key_parts.iter().map(|v| redact_plan_text(v, policy)).collect();
-            f.possible_index_names = f.possible_index_names.iter().filter_map(|v| policy.schema_object(v)).collect();
-            f.possible_index_columns =
-                f.possible_index_columns.as_deref().map(|list| sanitize_index_columns(list, policy));
-            f.table_indexes = f.table_indexes.as_deref().map(|list| sanitize_index_columns(list, policy));
-            f.automatic_index = f.automatic_index.as_ref().and_then(|auto| {
-                let table =
-                    sanitize_scanner_identifier_keep(&auto.table, policy.grammar, 3, policy.ident_keep_parts, false)?;
-                let columns = auto
-                    .columns
-                    .iter()
-                    .filter_map(|c| sanitize_scanner_identifier_keep(c, policy.grammar, 1, 1, false))
-                    .collect();
-                Some(PlanAutomaticIndex { table, columns })
-            });
-            f.output_columns =
-                f.output_columns.as_ref().map(|values| values.iter().map(|v| redact_plan_text(v, policy)).collect());
-            f.user_functions = f
-                .user_functions
-                .iter()
-                .filter_map(|v| sanitize_scanner_identifier_keep(v, policy.grammar, 4, policy.ident_keep_parts, false))
-                .collect();
-            for c in &mut f.conversions {
-                c.expression = redact_plan_text(&c.expression, policy);
-                if let PlanConversionIssue::Other(v) = &mut c.issue {
-                    *v = policy.plan.declared_fact("conversion_issue", v).unwrap_or_else(|| "…".into());
-                }
-            }
-            if let Some(PlanParentRelationship::Other(v)) = &f.parent_relationship
-                && policy.plan.declared_fact("parent_relationship", v).is_none()
-            {
-                f.parent_relationship = None;
-            }
-            for mode in [&mut f.actual_execution_mode, &mut f.estimated_execution_mode] {
-                if let Some(PlanExecutionMode::Other(v)) = mode
-                    && policy.plan.declared_fact("execution_mode", v).is_none()
-                {
-                    *mode = None;
-                }
-            }
-            f
-        };
-        let op = if is_known_operator(&n.op, policy.plan.plan_operators) { n.op.clone() } else { "…".into() };
-        let mut projected = PlanNode {
-            op,
-            facts,
-            detail: n.detail.as_deref().map(|text| {
-                culprit_model::plan::redact_operator_description(&n.op, text, policy.grammar, policy.plan)
-                    .unwrap_or_else(|| redact_plan_text(text, policy))
-            }),
-            seek_predicate: n.seek_predicate.as_deref().map(|p| redact_plan_text(p, policy)),
-            predicate: n.predicate.as_deref().map(|p| redact_plan_text(p, policy)),
-            props: redact_props(&n.props, policy),
-            children: n.children.iter().map(|c| node(c, policy)).collect(),
-            ..n.clone()
-        };
-        projected.redact_names(policy.grammar, policy.plan);
-        projected
+fn redact_node_facts(n: &PlanNode, policy: PlanRedaction) -> culprit_model::plan::PlanNodeFacts {
+    let mut f = n.facts.clone();
+    f.scan_completion = f.scan_completion.take().filter(|scan| scan.is_valid());
+    f.serial_execution_count =
+        f.serial_execution_count.as_deref().filter(|v| is_unsigned_int(v) && *v != "0").map(str::to_owned);
+    f.selectivity_guess =
+        f.selectivity_guess.as_deref().and_then(|v| match_fact_catalog(policy.plan, "selectivity_guess", v));
+    f.partition_pruning =
+        f.partition_pruning.as_deref().and_then(|v| match_fact_catalog(policy.plan, "partition_pruning", v));
+    f.table_kind = f.table_kind.as_deref().and_then(|v| policy.plan.declared_fact("table_kind", v));
+    f.index_method = f.index_method.as_deref().and_then(|v| policy.plan.declared_fact("index_method", v));
+    f.join_filter = f.join_filter.as_deref().map(|v| redact_plan_text(v, policy));
+    f.storage = f.storage.as_deref().and_then(|v| policy.plan.declared_fact("storage", v));
+    f.join_buffer = f.join_buffer.as_deref().and_then(|v| policy.plan.declared_fact("join_buffer", v));
+    f.join_buffer_join_type =
+        f.join_buffer_join_type.as_deref().and_then(|v| policy.plan.declared_fact("join_buffer_join_type", v));
+    f.table_alias =
+        f.table_alias.as_deref().and_then(|v| sanitize_scanner_identifier_keep(v, policy.grammar, 1, 1, false));
+    f.subplan_name = f.subplan_name.as_deref().filter(|v| is_valid_subplan_name(v, policy.grammar)).map(str::to_owned);
+    f.aggregate_strategy =
+        f.aggregate_strategy.as_deref().and_then(|v| policy.plan.declared_fact("aggregate_strategy", v));
+    f.table_missing = f
+        .table_missing
+        .as_deref()
+        .and_then(|v| sanitize_scanner_identifier_keep(v, policy.grammar, 4, policy.ident_keep_parts, true));
+    f.conditions = f.conditions.iter().map(|v| redact_plan_text(v, policy)).collect();
+    f.columns_without_statistics = f.columns_without_statistics.iter().map(|v| redact_plan_text(v, policy)).collect();
+    f.used_key_parts = f.used_key_parts.iter().map(|v| redact_plan_text(v, policy)).collect();
+    f.possible_index_names = f.possible_index_names.iter().filter_map(|v| policy.schema_object(v)).collect();
+    f.possible_index_columns = f.possible_index_columns.as_deref().map(|list| sanitize_index_columns(list, policy));
+    f.table_indexes = f.table_indexes.as_deref().map(|list| sanitize_index_columns(list, policy));
+    f.automatic_index = f.automatic_index.as_ref().and_then(|auto| {
+        let table = sanitize_scanner_identifier_keep(&auto.table, policy.grammar, 3, policy.ident_keep_parts, false)?;
+        let columns = auto
+            .columns
+            .iter()
+            .filter_map(|c| sanitize_scanner_identifier_keep(c, policy.grammar, 1, 1, false))
+            .collect();
+        Some(PlanAutomaticIndex { table, columns })
+    });
+    f.output_columns =
+        f.output_columns.as_ref().map(|values| values.iter().map(|v| redact_plan_text(v, policy)).collect());
+    f.user_functions = f
+        .user_functions
+        .iter()
+        .filter_map(|v| sanitize_scanner_identifier_keep(v, policy.grammar, 4, policy.ident_keep_parts, false))
+        .collect();
+    for c in &mut f.conversions {
+        c.expression = redact_plan_text(&c.expression, policy);
+        if let PlanConversionIssue::Other(v) = &mut c.issue {
+            *v = policy.plan.declared_fact("conversion_issue", v).unwrap_or_else(|| "…".into());
+        }
     }
+    if let Some(PlanParentRelationship::Other(v)) = &f.parent_relationship
+        && policy.plan.declared_fact("parent_relationship", v).is_none()
+    {
+        f.parent_relationship = None;
+    }
+    for mode in [&mut f.actual_execution_mode, &mut f.estimated_execution_mode] {
+        if let Some(PlanExecutionMode::Other(v)) = mode
+            && policy.plan.declared_fact("execution_mode", v).is_none()
+        {
+            *mode = None;
+        }
+    }
+    f
+}
+
+fn redact_node(n: &PlanNode, policy: PlanRedaction) -> PlanNode {
+    let op = if is_known_operator(&n.op, policy.plan.plan_operators) { n.op.clone() } else { "…".into() };
+    let mut projected = PlanNode {
+        id: n.id,
+        names: n.names.clone(),
+        kind: n.kind,
+        object: n.object.clone(),
+        index: n.index.clone(),
+        op,
+        facts: redact_node_facts(n, policy),
+        detail: n.detail.as_deref().map(|text| {
+            culprit_model::plan::redact_operator_description(&n.op, text, policy.grammar, policy.plan)
+                .unwrap_or_else(|| redact_plan_text(text, policy))
+        }),
+        seek_predicate: n.seek_predicate.as_deref().map(|p| redact_plan_text(p, policy)),
+        predicate: n.predicate.as_deref().map(|p| redact_plan_text(p, policy)),
+        props: redact_props(&n.props, policy),
+        est_rows: n.est_rows,
+        est_executions: n.est_executions,
+        act_rows: n.act_rows,
+        act_executions: n.act_executions,
+        rows_read: n.rows_read,
+        table_rows: n.table_rows,
+        subtree_cost: n.subtree_cost,
+        self_cost: n.self_cost,
+        act_time_ms: n.act_time_ms,
+        runtime: n.runtime.clone(),
+        warnings: n.warnings.clone(),
+        children: Vec::new(),
+    };
+    projected.redact_names(policy.grammar, policy.plan);
+    projected
+}
+
+// Keep one output node per source node. Cloning the source subtree at every level
+// would both recurse on the caller's stack and copy a deep tree quadratically.
+fn redact_tree(root: &PlanNode, policy: PlanRedaction) -> PlanNode {
+    let mut public = redact_node(root, policy);
+    let mut pending = vec![(root, &mut public)];
+    while let Some((source, output)) = pending.pop() {
+        output.children = source.children.iter().map(|child| redact_node(child, policy)).collect();
+        pending.extend(
+            source.children.iter().zip(output.children.iter_mut()).filter(|(child, _)| !child.children.is_empty()),
+        );
+    }
+    public
+}
+
+fn redact_plan_for(plan: &Plan, policy: PlanRedaction) -> Plan {
     let mut portable = Plan {
+        engine: plan.engine.clone(),
+        kind: plan.kind,
+        total_cost: plan.total_cost,
+        facts: plan.facts.clone(),
+        index_hints: plan.index_hints.clone(),
+        warnings: plan.warnings.clone(),
         view: None,
         statement: plan
             .statement
             .as_deref()
             .map(|s| if s.len() > MAX_PLAN_BYTES { "…".into() } else { redact_sql_for_grammar(s, policy.grammar) }),
-        root: node(&plan.root, policy),
+        root: redact_tree(&plan.root, policy),
         props: redact_props(&plan.props, policy),
         raw: None,
         insights: None,
-        ..plan.clone()
     };
     {
         let inspect = |plan: &Plan| policy.plan.query_work.statement_hints(plan);
@@ -332,6 +365,7 @@ fn redact_plan_for(plan: &Plan, policy: PlanRedaction) -> Plan {
             portable.facts.statement_hints = None;
         }
         let f = &mut portable.facts;
+        f.memory_grant_feedback = f.memory_grant_feedback.take().filter(|feedback| feedback.is_valid());
         f.flavor = f.flavor.as_deref().and_then(|v| policy.plan.declared_fact("flavor", v));
         f.server_version = f
             .server_version
@@ -757,9 +791,8 @@ mod tests {
         assert!(!text.contains("SECRET-TEXT"));
     }
 
-    #[test]
-    fn props_require_declared_metric_key_and_redact_by_key_role() {
-        let mut root = PlanNode {
+    fn bare_plan() -> PortablePlan {
+        let root = PlanNode {
             id: 0,
             names: PlanNodeNames::default(),
             op: "Index Scan".into(),
@@ -784,15 +817,7 @@ mod tests {
             facts: PlanNodeFacts::default(),
             children: vec![],
         };
-        root.props.insert("Filter".into(), "987654321".into());
-        root.props.insert("Rows".into(), "1200".into());
-        root.props.insert("UnknownMetric".into(), "8kB".into());
-        root.props.insert("SecretNumber".into(), "987654321".into());
-        let mut plan_props = Properties::new();
-        plan_props.insert("Filter".into(), "987654321".into());
-        plan_props.insert("Rows".into(), "SELECT 'CANARY_BAD_METRIC'".into());
-        plan_props.insert("UnknownPlanMetric".into(), "4MB".into());
-        let plan = PortablePlan {
+        PortablePlan {
             engine: TEST_ENGINE.clone(),
             kind: PlanKind::Estimated,
             statement: None,
@@ -800,12 +825,82 @@ mod tests {
             root,
             warnings: vec![],
             index_hints: vec![],
-            props: plan_props,
+            props: Properties::new(),
             facts: PlanFacts::default(),
             raw: None,
             insights: None,
             view: None,
+        }
+    }
+
+    #[test]
+    fn in_memory_plan_counters_require_the_same_evidence_as_decoded_values() {
+        use culprit_model::plan_facts::{
+            PlanMemoryGrantFeedback, PlanMemoryGrantFeedbackState, PlanScanCompletion, PlanScanThread,
         };
+        let mut plan = bare_plan();
+        plan.facts.memory_grant_feedback = Some(PlanMemoryGrantFeedback {
+            state: PlanMemoryGrantFeedbackState::Adjusting,
+            previous_grant_kb: Some("8192".into()),
+            runtime_observed: true,
+            issues: vec![],
+        });
+        plan.root.facts.scan_completion = Some(PlanScanCompletion {
+            parallel: Some(false),
+            threads: vec![PlanScanThread {
+                thread: 0,
+                executions: Some("1".into()),
+                end_of_scans: Some("1".into()),
+                rebinds: None,
+                rewinds: None,
+            }],
+        });
+        let public = redact_portable_plan(&plan, test_policy(), None);
+        assert_eq!(public.facts.memory_grant_feedback, plan.facts.memory_grant_feedback);
+        assert_eq!(public.root.facts.scan_completion, plan.root.facts.scan_completion);
+        plan.facts.memory_grant_feedback.as_mut().unwrap().previous_grant_kb = Some("private grant".into());
+        plan.root.facts.scan_completion.as_mut().unwrap().threads[0].executions = Some("private scan".into());
+        let withheld = redact_portable_plan(&plan, test_policy(), None);
+        assert!(withheld.facts.memory_grant_feedback.is_none());
+        assert!(withheld.root.facts.scan_completion.is_none());
+        assert!(!serde_json::to_string(&withheld).unwrap().contains("private"));
+    }
+
+    #[test]
+    fn deep_projection_keeps_sibling_order_and_redacts_every_node() {
+        let mut plan = bare_plan();
+        plan.root.detail = Some("price = 'private'".into());
+        let leaf = plan.root.clone();
+        let depth = u32::from(culprit_model::engine_owners::MAX_OWNER_DEPTH) - 1;
+        for i in 1..depth {
+            plan.root = PlanNode {
+                id: i,
+                children: vec![plan.root, PlanNode { id: i + depth, ..leaf.clone() }],
+                ..leaf.clone()
+            };
+        }
+        let public = redact_portable_plan(&plan, test_policy(), None);
+        assert_eq!(public.depth(), depth as usize);
+        let mut node = &public.root;
+        for i in (1..depth).rev() {
+            assert_eq!(node.id, i);
+            assert_eq!(node.children[1].id, i + depth);
+            node = &node.children[0];
+        }
+        assert_eq!(node.id, 0);
+        assert!(public.nodes().iter().all(|n| n.detail.as_deref() == Some("price = '?'")));
+    }
+
+    #[test]
+    fn props_require_declared_metric_key_and_redact_by_key_role() {
+        let mut plan = bare_plan();
+        plan.root.props.insert("Filter".into(), "987654321".into());
+        plan.root.props.insert("Rows".into(), "1200".into());
+        plan.root.props.insert("UnknownMetric".into(), "8kB".into());
+        plan.root.props.insert("SecretNumber".into(), "987654321".into());
+        plan.props.insert("Filter".into(), "987654321".into());
+        plan.props.insert("Rows".into(), "SELECT 'CANARY_BAD_METRIC'".into());
+        plan.props.insert("UnknownPlanMetric".into(), "4MB".into());
         let redacted = redact_portable_plan(&plan, test_policy(), None);
         assert_eq!(redacted.root.props.get("Filter").map(String::as_str), Some("?"));
         assert_eq!(redacted.root.props.get("Rows").map(String::as_str), Some("1200"));

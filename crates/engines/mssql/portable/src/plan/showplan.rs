@@ -641,7 +641,7 @@ impl<'a> XmlScanner<'a> {
         replacements: &mut Vec<(Range<usize>, String)>,
     ) -> Result<(), ShowplanRedactionError> {
         let Some(run) = pending.take() else { return Ok(()) };
-        let non_ws = !run.decoded.trim().is_empty();
+        let non_ws = !run.decoded.chars().all(is_xml_whitespace);
         if stack.is_empty() && (non_ws || run.has_cdata) && (self.strict_document || grammar.is_some()) {
             return Err(ShowplanRedactionError::MalformedXml);
         }
@@ -651,9 +651,7 @@ impl<'a> XmlScanner<'a> {
         {
             self.observed_texts.push((local_xml_name(frame.tag), run.decoded.clone()));
         }
-        if let Some(grammar) = grammar
-            && (non_ws || run.has_cdata)
-        {
+        if grammar.is_some() && (non_ws || run.has_cdata) {
             if let Some(frame) = stack.last_mut() {
                 if non_ws && frame.saw_child_or_comment {
                     return Err(ShowplanRedactionError::SplitTextElement);
@@ -662,11 +660,9 @@ impl<'a> XmlScanner<'a> {
                     frame.has_non_ws_text = true;
                 }
             }
-            let replacement = if non_ws {
-                xml_escape(&redact_sql_for_grammar(&run.decoded, grammar))
-            } else {
-                xml_escape(&run.decoded)
-            };
+            // Showplan declares SQL in typed attributes. No element body is an admitted
+            // statement, even if its text or CDATA happens to start with a SQL verb.
+            let replacement = if non_ws { "…".into() } else { xml_escape(&run.decoded) };
             replacements.push((run.start..run.end, replacement));
         }
         Ok(())

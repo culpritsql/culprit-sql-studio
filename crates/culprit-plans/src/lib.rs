@@ -262,19 +262,14 @@ pub fn redact_plan_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
 ) -> Result<PlanWire<F>> {
     let input = scope.open(wire)?;
     let owner = scope.registration(wire.engine_id())?;
-    let mut redacted = wire.clone();
-    redacted.edit_portable(|plan| {
-        *plan = redact::portable(input);
-        Ok(())
-    })?;
+    let mut redacted = PlanWire::from_parts(redact::portable(input), wire.native().cloned())?;
     redacted.redact_native(owner.policy)?;
     if let Some(recorded) = &wire.insights {
         let context = PlanViewContext { measurement: None, runs: None, insights: None };
         let insights = insights::with_owner(&redacted, owner, &context, Some(recorded))?;
-        redacted.edit_portable(|plan| {
-            plan.insights = Some(insights);
-            Ok(())
-        })?;
+        let (mut portable, native) = redacted.into_parts();
+        portable.insights = Some(insights);
+        return PlanWire::from_parts(portable, native);
     }
     Ok(redacted)
 }

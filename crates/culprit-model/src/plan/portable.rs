@@ -179,9 +179,10 @@ impl PlanNode {
         &mut self.facts
     }
     pub fn walk<'a>(&'a self, out: &mut Vec<&'a PlanNode>) {
-        out.push(self);
-        for child in &self.children {
-            child.walk(out);
+        let mut pending = vec![self];
+        while let Some(node) = pending.pop() {
+            out.push(node);
+            pending.extend(node.children.iter().rev());
         }
     }
 
