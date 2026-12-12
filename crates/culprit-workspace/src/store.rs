@@ -968,6 +968,21 @@ mod identity_tests {
         assert!(!error.message.contains(canary), "{error}");
         assert_eq!(fs::read_to_string(&store.file).unwrap(), format!("{canary} = [[[\n"));
     }
+
+    #[test]
+    fn a_mistyped_connection_value_does_not_repeat_its_text() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store { file: directory.path().join("connections.toml") };
+        let canary = "CANARY_CONN_PORT_9f3a";
+        let text = format!(
+            "[connections.sample]\nengine = 'postgres'\nhost = 'fixture.invalid'\nenvironment = 'local'\nport = '{canary}'\n"
+        );
+        fs::write(&store.file, &text).unwrap();
+        let error = store.list().unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidInput, "{error}");
+        assert!(!error.message.contains(canary), "{error}");
+        assert_eq!(fs::read_to_string(&store.file).unwrap(), text);
+    }
 }
 
 #[cfg(test)]
