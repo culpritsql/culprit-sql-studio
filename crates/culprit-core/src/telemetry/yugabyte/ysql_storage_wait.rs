@@ -39,7 +39,7 @@ impl StorageWaitObservation for YsqlStorageWaitEvidence {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{StorageWaitObservation, YsqlStorageWaitEvidence};
     use crate::{MeasurementScope, telemetry::TelemetryRecord};
 
     #[test]

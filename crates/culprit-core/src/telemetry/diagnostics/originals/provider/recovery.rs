@@ -35,7 +35,7 @@ impl ProviderIncidentSource {
                 (Self::MariaThreadPool, crate::ObservationBody::CounterSet(_)) => header
                     .observation
                     .snapshot()
-                    .and_then(|snapshot| crate::telemetry::mysql::recorded_thread_group(snapshot, row))
+                    .and_then(|snapshot| row.recorded_thread_group(snapshot))
                     .is_some_and(|point| point.accepting_work()),
                 (Self::TimescaleJobs, _) => {
                     header

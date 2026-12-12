@@ -9,13 +9,15 @@ pub fn bind_mariadb_thread_group(point: MariadbThreadGroup) -> Result<TelemetryR
     Ok(TelemetryRecord::Operational(Observation::from_counters(MARIADB_THREAD_POOL_GROUPS, point.counters()?)?))
 }
 
-pub(crate) fn recorded_thread_group(
-    snapshot: &StateSnapshotDescription,
-    row: &Observation,
-) -> Option<MariadbThreadGroup> {
-    culprit_mysql_knowledge::thread_pool::read_group(
-        snapshot.records,
-        &snapshot.sources,
-        row.plain_counter_sample(MARIADB_THREAD_POOL_GROUPS)?,
-    )
+impl Observation {
+    pub(in crate::telemetry) fn recorded_thread_group(
+        &self,
+        snapshot: &StateSnapshotDescription,
+    ) -> Option<MariadbThreadGroup> {
+        culprit_mysql_knowledge::thread_pool::read_group(
+            snapshot.records,
+            &snapshot.sources,
+            self.plain_counter_sample(MARIADB_THREAD_POOL_GROUPS)?,
+        )
+    }
 }
