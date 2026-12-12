@@ -1,3 +1,4 @@
+import { sectionBody } from "./report-sections";
 import type { ObservedProbeAttempt } from "../gen/ObservedProbeAttempt";
 import type { ObservedScanAttempt } from "../gen/ObservedScanAttempt";
 import type { ProviderAcquisitionReport } from "../gen/ProviderAcquisitionReport";
@@ -28,9 +29,11 @@ export function requireProbe({ attempt, nativeDetail }: DesktopAttempt<ObservedP
 }
 export function requireScan({ attempt, nativeDetail }: DesktopAttempt<ObservedScanAttempt>, observe?: AcquisitionListener) {
   switch (attempt.kind) {
-    case "complete":
-      if (attempt.report.provider_acquisition) observe?.(attempt.report.provider_acquisition);
+    case "complete": {
+      const acquisition = sectionBody(attempt.report, "shared", "provider-acquisition");
+      if (acquisition) observe?.(acquisition);
       return attempt.report;
+    }
     case "failed":
     case "finalization-failed":
       observe?.(attempt.acquisition);

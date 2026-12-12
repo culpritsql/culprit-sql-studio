@@ -1,3 +1,4 @@
+import { sectionBody } from "../../lib/report-sections";
 import { NativeValue } from "../../components/NativeObservationFields";
 import { ObservationExplanationIssue, ObservationList, ObservationSourceIssue, observationReadIssue } from "../../components/ObservationList";
 import type { ConfiguredLogRateReport } from "../../gen/ConfiguredLogRateReport";
@@ -7,7 +8,7 @@ import { t } from "../../lib/i18n";
 import type { HealthEvidenceSection } from "../engine-registry";
 
 export function configuredLogRateHealth(report: Report): HealthEvidenceSection {
-  const rates = report.configured_log_rates;
+  const rates = sectionBody(report, "shared", "configured-log-rates");
   const read = report.snapshot.pressure?.configured_log_rates;
   const issue = observationReadIssue(SOURCE_IDS.CONFIGURED_LOG_RATES, report.snapshot.sources ?? []);
   return {

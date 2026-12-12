@@ -1,6 +1,6 @@
 import type { ExecutionGrantState } from "../gen/ExecutionGrantState";
 import type { MemoryParticipantExplanation } from "../gen/MemoryParticipantExplanation";
-import type { MemoryParticipantsReport } from "../gen/MemoryParticipantsReport";
+import type { SectionBody } from "../lib/report-sections";
 import type { NativeIdentity } from "../gen/NativeIdentity";
 import type { Pressure } from "../gen/Pressure";
 import type { SessionMemoryObservation } from "../gen/SessionMemoryObservation";
@@ -14,13 +14,15 @@ import { observationRows } from "../lib/observation-rows";
 import { NativeProperties, NativeReference, NativeValue } from "./NativeObservationFields";
 import { ObservationList } from "./ObservationList";
 
-export function RequestMemoryParticipants({ evidence, report }: { evidence: NonNullable<Pressure["request_memory"]>; report: MemoryParticipantsReport }) {
+type ParticipantReport = SectionBody<"request-memory" | "session-memory">;
+
+export function RequestMemoryParticipants({ evidence, report }: { evidence: NonNullable<Pressure["request_memory"]>; report: ParticipantReport }) {
   return <ParticipantList observations={evidence.observations} source={evidence.source} report={report}
     scope={t("ui.memory_participants.request_scope")} time={t("ui.memory_participants.observed_at", { at: evidence.observed_at })}
     renderNative={(row, entry) => <RequestMetadata row={row} entry={entry} />} />;
 }
 
-export function SessionMemoryParticipants({ evidence, report }: { evidence: SessionMemorySnapshot; report: MemoryParticipantsReport }) {
+export function SessionMemoryParticipants({ evidence, report }: { evidence: SessionMemorySnapshot; report: ParticipantReport }) {
   return <ParticipantList observations={evidence.observations} source={evidence.source} report={report}
     scope={t("ui.memory_failures.scope.server")} time={t("ui.memory_participants.observed_between", { from: evidence.observed_from, until: evidence.observed_until })}
     renderNative={(row) => <SessionMetadata row={row} />} />;
@@ -29,7 +31,7 @@ export function SessionMemoryParticipants({ evidence, report }: { evidence: Sess
 function ParticipantList<Row extends { identity: NativeIdentity; source: string }>({ observations, source, report, scope, time, renderNative }: {
   observations: Row[];
   source: string;
-  report: MemoryParticipantsReport;
+  report: ParticipantReport;
   scope: string;
   time: ReactNode;
   renderNative: (row: Row, entry: MemoryParticipantExplanation) => ReactNode;

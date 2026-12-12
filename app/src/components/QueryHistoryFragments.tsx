@@ -1,11 +1,11 @@
-import type { Report } from "../gen/Report";
+import type { SectionBody } from "../lib/report-sections";
 import { digits } from "../lib/format";
 import { t } from "../lib/i18n";
 import { NativeReference, NativeValue, nativeTextPreview, queryHistoryReadTimes } from "./NativeObservationFields";
 import { ObservationList } from "./ObservationList";
 
-type RuntimeReport = NonNullable<Report["runtime_fragments"]>;
-type WaitReport = NonNullable<Report["query_wait_fragments"]>;
+type RuntimeReport = SectionBody<"runtime-fragments">;
+type WaitReport = SectionBody<"query-wait-fragments">;
 type OriginalKey = RuntimeReport["entries"][number]["native"] | WaitReport["entries"][number]["native"];
 
 function OriginalIdentities({ original }: { original: OriginalKey }) {
@@ -43,11 +43,4 @@ export function QueryWaitFragments({ report }: { report: WaitReport }) {
       <dl>{entry.metrics.map((metric) => <NativeValue key={metric.key} label={metric.label} value={metric.text} />)}</dl>
       <OriginalIdentities original={entry.native} />
     </article>} />;
-}
-
-export function QueryHistoryFragments({ report }: { report: Report }) {
-  return <>
-    {report.runtime_fragments && <RuntimeFragments key={report.snapshot.id} report={report.runtime_fragments} />}
-    {report.query_wait_fragments && <QueryWaitFragments key={report.snapshot.id} report={report.query_wait_fragments} />}
-  </>;
 }

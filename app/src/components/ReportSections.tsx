@@ -15,11 +15,18 @@ import { ObservationList } from "./ObservationList";
 const SECTION_TEXT_LIMIT = 1024;
 
 export function ReportSections({ report }: { report: Report }) {
-  return <>
-    {report.sections?.map((section, index) =>
-      <GenericSectionView key={`${report.snapshot.id}:${section.header.id}:${index}`} section={section} />)}
-    {report.job_section && <JobsSectionView key={report.snapshot.id} section={report.job_section} />}
-  </>;
+  return <>{report.sections.map((section) => {
+    const key = `${report.snapshot.id}:${section.header.id}`;
+    switch (section.kind) {
+      case "generic":
+        return <GenericSectionView key={key} section={section} />;
+      case "jobs":
+        return <JobsSectionView key={key} section={section} />;
+      case "shared":
+      case "native":
+        return null;
+    }
+  })}</>;
 }
 
 export function GenericSectionView({ section }: { section: GenericSection }) {

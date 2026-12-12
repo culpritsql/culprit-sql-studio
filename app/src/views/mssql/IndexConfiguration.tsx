@@ -1,3 +1,4 @@
+import { sectionBody } from "../../lib/report-sections";
 import { IndexConfigurationDetails } from "./IndexConfigurations";
 import type { IndexStat } from "../../gen/IndexStat";
 import type { Report } from "../../gen/Report";
@@ -9,7 +10,8 @@ export function IndexConfiguration({ report, index, table }: { report: Report; i
   if (native?.parent_kind !== "table" || report.snapshot.server?.engine !== "mssql") return null;
   const expectedDataset = index ? "indexes" : "tables";
   if (report.snapshot.sources?.find((source) => source.source === expectedDataset)?.state === "unavailable") return null;
-  const entries = report.index_configuration.filter((view) => view.context === null && view.dataset === expectedDataset && view.source_state !== "unavailable")
+  const configuration = sectionBody(report, "native", "index-configuration") ?? [];
+  const entries = configuration.filter((view) => view.context === null && view.dataset === expectedDataset && view.source_state !== "unavailable")
     .flatMap((view) => view.entries.map((entry) => ({ view, entry }))).filter(({ entry }) => entry.parent_kind === native.parent_kind && entry.parent_object.database_id === native.parent_object.database_id
       && entry.parent_object.object_id === native.parent_object.object_id
       && entry.parent_object.created_without_offset === native.parent_object.created_without_offset

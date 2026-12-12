@@ -1,3 +1,4 @@
+import { sectionBody } from "../../lib/report-sections";
 import type { ReactNode } from "react";
 import { CDC_HISTORY_SOURCES, CHANGE_FEED_HISTORY_SOURCES, ChangeCaptureHistory, changeCaptureHistoryState } from "./ChangeCaptureHistory";
 import { CompletedSpills } from "./CompletedSpills";
@@ -101,56 +102,56 @@ function extendedEventsView(data: MssqlExtendedEventsSnapshot): NativeFailureVie
 function mssqlHealthState(report: Report) {
   const sources = report.snapshot.sources ?? [];
   const memoryFailures = memoryFailuresRead(report.snapshot);
-  const memoryReport = report.memory_failures;
+  const memoryReport = sectionBody(report, "native", "memory-failures");
   const memoryIssue = memoryFailureReadIssue(memoryFailures?.source, sources, report.snapshot.scan_request?.collect_memory_failures === true);
   const pageWaits = pageWaitsRead(report.snapshot);
-  const pageReport = report.page_waits;
+  const pageReport = sectionBody(report, "native", "page-waits");
   const pageIssue = observationReadIssue(pageWaits?.source ?? SOURCE_IDS.PAGE_WAIT_TARGETS, sources, report.snapshot.scan_request?.collect_page_wait_targets === true);
   const tasks = taskSpaceRead(report.snapshot);
-  const taskReport = report.task_space;
+  const taskReport = sectionBody(report, "native", "task-space");
   const taskIssue = observationReadIssue(tasks?.source ?? SOURCE_IDS.TASK_SPACE, sources, report.snapshot.scan_request?.collect_task_space === true);
   const compilerAdmission = compilerAdmissionRead(report.snapshot);
-  const compilerAdmissionReport = report.compiler_admission;
+  const compilerAdmissionReport = sectionBody(report, "native", "compiler-admission");
   const compilerAdmissionIssue = observationReadIssue(compilerAdmission?.source ?? SOURCE_IDS.COMPILATION_GATEWAYS, sources);
-  const storage = report.storage;
+  const storage = sectionBody(report, "native", "storage");
   const storageRead = storageReadOf(report.snapshot);
   const storageIssue = observationReadIssue(SOURCE_IDS.FILE_CAPACITY, sources, Boolean(storageRead));
-  const databaseProperties = report.database_properties;
+  const databaseProperties = sectionBody(report, "native", "database-properties");
   const databasePropertiesRead = databasePropertiesReadOf(report.snapshot);
   const databasePropertiesRecorded = sources.some((source) => source.source === SOURCE_IDS.DATABASE_PROPERTIES);
   const databasePropertiesIssue = observationReadIssue(SOURCE_IDS.DATABASE_PROPERTIES, sources, Boolean(databasePropertiesRead || databasePropertiesRecorded));
   const compilation = queryCompilation(report.snapshot);
-  const compilationReport = report.query_compilation;
+  const compilationReport = sectionBody(report, "native", "query-compilation");
   const compilationIssue = observationReadIssue(compilation?.source ?? SOURCE_IDS.QUERY_COMPILATION, sources);
   const completedSpillRead = cachedRuntime(report.snapshot);
-  const completedSpillReport = report.completed_spills;
+  const completedSpillReport = sectionBody(report, "native", "completed-spills");
   const completedSpillIssue = observationReadIssue(SOURCE_IDS.STATEMENT_RUNTIME_CACHE, sources);
   const completedSpillUnexplained = Boolean((completedSpillRead || completedSpillReport) && !(completedSpillRead && completedSpillReport));
-  const hyperscaleLogComponents = report.hyperscale_log_components;
+  const hyperscaleLogComponents = sectionBody(report, "native", "hyperscale-log-components");
   const hyperscaleLogRead = hyperscaleLogComponentsRead(report.snapshot);
   const hyperscaleLogRecorded = sources.some((s) => s.source === SOURCE_IDS.HYPERSCALE_LOG_COMPONENTS);
   const hyperscaleLogIssue = observationReadIssue(SOURCE_IDS.HYPERSCALE_LOG_COMPONENTS, sources, hyperscaleLogRecorded);
-  const numaNodes = report.numa_nodes ?? [];
+  const numaNodes = sectionBody(report, "native", "numa-nodes") ?? [];
   const numaRecorded = numaNodesRead(report.snapshot).length > 0 || sources.some((s) => s.source === SOURCE_IDS.MSSQL_CPU_NODES || s.source === SOURCE_IDS.MSSQL_MEMORY_NODES);
-  const poolSettings = report.pool_settings;
+  const poolSettings = sectionBody(report, "native", "pool-settings");
   const poolSettingsRead = poolSettingsReadOf(report.snapshot);
   const capture = changeCapture(report.snapshot);
-  const cdcHistory = changeCaptureHistoryState(report.change_capture?.cdc, capture.cdc.length, CDC_HISTORY_SOURCES, sources);
-  const changeFeedHistory = changeCaptureHistoryState(report.change_capture?.change_feed, capture.change_feed.length, CHANGE_FEED_HISTORY_SOURCES, sources);
-  const indexConfiguration = report.index_configuration ?? [];
-  const indexedViews = report.indexed_views ?? [];
-  const tableMemory = report.table_memory ?? [];
-  const managedInstanceResources = report.managed_instance_resources;
+  const cdcHistory = changeCaptureHistoryState(sectionBody(report, "native", "cdc"), capture.cdc.length, CDC_HISTORY_SOURCES, sources);
+  const changeFeedHistory = changeCaptureHistoryState(sectionBody(report, "native", "change-feed"), capture.change_feed.length, CHANGE_FEED_HISTORY_SOURCES, sources);
+  const indexConfiguration = sectionBody(report, "native", "index-configuration") ?? [];
+  const indexedViews = sectionBody(report, "native", "indexed-views") ?? [];
+  const tableMemory = sectionBody(report, "native", "table-memory") ?? [];
+  const managedInstanceResources = sectionBody(report, "native", "managed-instance-resources");
   const managedInstanceResourcesRead = managedInstanceResourcesReadOf(report.snapshot);
-  const fullTextPopulations = report.full_text_populations ?? [];
-  const tempdbMetadataMemory = report.tempdb_metadata_memory;
+  const fullTextPopulations = sectionBody(report, "native", "full-text-populations") ?? [];
+  const tempdbMetadataMemory = sectionBody(report, "native", "tempdb-metadata-memory");
   const tempdbMetadataRead = tempdbMetadataReadOf(report.snapshot);
   const tempdbMetadataRecorded = Boolean(tempdbMetadataRead) || sources.some((s) => s.source === SOURCE_IDS.TEMPDB_METADATA_MEMORY);
   const tempdbMetadataIssue = observationReadIssue(SOURCE_IDS.TEMPDB_METADATA_MEMORY, sources, tempdbMetadataRecorded);
-  const memoryClerks = report.memory_clerks;
+  const memoryClerks = sectionBody(report, "native", "memory-clerks");
   const memoryClerkRecorded = sources.some((s) => s.source === SOURCE_IDS.MEMORY_CLERKS);
   const memoryClerkIssue = observationReadIssue(SOURCE_IDS.MEMORY_CLERKS, sources, memoryClerkRecorded);
-  const pageServerReads = report.page_server_reads;
+  const pageServerReads = sectionBody(report, "native", "page-server-reads");
   const pageServerCarrier = report.snapshot.workload?.queries.some((query) => query.plans?.some((plan) => Boolean(plan.page_server_reads))) ?? false;
   const pageServerIssue = pageServerReadIssue(sources);
   return {
@@ -226,12 +227,12 @@ function MssqlHealthPanels({ report }: { report: Report }) {
 
 function MssqlSchemaTableHeaderPanels({ report, table, sourceState }: { report: Report; table: TableStat; sourceState: SourceState | null }) {
   const { snapshot } = report;
-  const fullText = report.table_full_text;
+  const fullText = sectionBody(report, "native", "table-full-text");
   const fullTextEntries = fullText?.entries.filter((entry) => entry.schema === table.schema && entry.table === table.name) ?? [];
   const fullTextEntry = fullTextEntries.length === 1 ? fullTextEntries[0] : null;
   return <>
     <StorageConfiguration key={JSON.stringify(["storage", snapshot.id, table.schema, table.name, table.mssql?.storage_configuration ?? null])} engine={snapshot.server.engine} table={table} sourceState={sourceState} />
-    <TemporalConfiguration key={JSON.stringify(["temporal", snapshot.id, table.schema, table.name, table.mssql?.temporal_configuration ?? null])} engine={snapshot.server.engine} table={table} sourceState={sourceState} report={report.table_temporal} />
+    <TemporalConfiguration key={JSON.stringify(["temporal", snapshot.id, table.schema, table.name, table.mssql?.temporal_configuration ?? null])} engine={snapshot.server.engine} table={table} sourceState={sourceState} report={sectionBody(report, "native", "table-temporal")} />
     <CdcEnrollment key={JSON.stringify(["cdc", snapshot.id, table.schema, table.name, table.mssql?.tracked_by_cdc ?? null])} engine={snapshot.server.engine} table={table} sourceState={sourceState} />
     <IndexConfiguration report={report} table={table} />
     {fullText && fullTextEntry && <FullText key={JSON.stringify(["full-text", snapshot.id, table.schema, table.name, table.mssql?.full_text ?? null])} report={fullText} entry={fullTextEntry} />}

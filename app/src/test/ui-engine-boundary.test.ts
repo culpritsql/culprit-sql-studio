@@ -49,6 +49,9 @@ test("comments, fixtures, and the composition root do not add reviewed sites", (
 test("owner-specific report imports count even when their names contain no engine id", () => {
   const file = "app/src/components/Generic.tsx";
   expect(countSites(file, 'import type { CdcReport } from "../gen/CdcReport";')).toEqual({ d: 2 });
+  expect(countSites(file, 'import type { ChangeFeedReport } from "../gen/ChangeFeedReport";')).toEqual({ d: 2 });
+  expect(countSites(file, 'import type { MemoryParticipantsReport } from "../gen/MemoryParticipantsReport";')).toEqual({ d: 2 });
+  expect(countSites(file, 'import type { RetainedFailureReport } from "../gen/RetainedFailureReport";')).toEqual({});
   expect(countSites(file, 'import type { JobsReport } from "../gen/JobsReport";')).toEqual({});
   expect(countSites(file, 'import type { GenericSection } from "../gen/GenericSection";')).toEqual({});
   expect(countSites(file, 'import type { JobsSection } from "../gen/JobsSection";')).toEqual({});
