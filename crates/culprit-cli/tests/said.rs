@@ -602,7 +602,9 @@ async fn cli_and_mcp_publish_the_same_saved_sections_from_the_original() {
 
 #[tokio::test]
 async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
-    use culprit_core::{AuthKind, NodeResource, NodeResources, SnapshotDraft, TerminationHistory, engine_ids};
+    use culprit_core::{
+        AuthKind, NodeResource, NodeResources, SnapshotDraft, TerminationHistory, WaitStat, engine_ids, facts::yugabyte,
+    };
     use culprit_workspace::{AgentAccess, NewConnection, Workspace, reports};
     use serde_json::{Value, json};
     use std::sync::Arc;
@@ -622,7 +624,21 @@ async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
     let mut snapshot: SnapshotDraft =
         serde_json::from_str(include_str!("../../../fixtures/yugabyte-demo.json")).unwrap();
     snapshot.identity = None;
-    culprit_core::facts::yugabyte::set_node_resources(
+    // Give Query a statement it can disclose independently of the shared node and termination evidence.
+    let sql = "SELECT 'wait-query-canary' AS sample";
+    let wait = WaitStat {
+        category: "CPU".into(),
+        wait_type: Some("CPU".into()),
+        wait_ms: Some(75.0),
+        tasks: None,
+        mechanism: None,
+    };
+    snapshot.waits = vec![wait.clone()];
+    let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
+    query.text = sql.into();
+    query.waits = vec![wait];
+    let query_id = query.id.clone();
+    yugabyte::set_node_resources(
         &mut snapshot,
         Some(NodeResources {
             source: culprit_core::LocalizedText::raw("Native cluster measurements"),
@@ -648,7 +664,7 @@ async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
     let owner = ws.roster().require(&snapshot.server.engine).unwrap();
     let server = culprit_mcp::CulpritMcp::new(ws.clone(), Default::default());
     for available in [true, false] {
-        culprit_core::facts::yugabyte::set_termination_history(
+        yugabyte::set_termination_history(
             &mut snapshot,
             available.then(|| TerminationHistory {
                 source: culprit_core::LocalizedText::raw("Native termination buffer"),
@@ -678,18 +694,35 @@ async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
         let reply = server.handle("contract", "waits", args.clone()).await;
         let mcp: Value = serde_json::from_str(&reply.content[0].as_text().unwrap().text).unwrap();
         assert_ne!(reply.is_error, Some(true), "{mcp}");
+        ws.set_agent_access(name, AgentAccess::Query).unwrap();
+        let reply = server.handle("contract", "waits", args).await;
+        assert_ne!(reply.is_error, Some(true));
+        let granted: Value = serde_json::from_str(&reply.content[0].as_text().unwrap().text).unwrap();
+        ws.set_agent_access(name, AgentAccess::Stats).unwrap();
         for key in ["node_resources", "terminations", "terminations_unavailable"] {
             assert_eq!(cli.get(key), mcp.get(key), "{key}");
+            assert_eq!(granted.get(key), mcp.get(key), "{key}");
         }
+        for shared in [&cli["waits"], &mcp] {
+            let preview = &shared["categories"][0]["queries"][0];
+            assert_eq!(preview["id"], query_id);
+            assert_eq!(preview["text"], "SELECT '?' AS sample");
+            assert!(!shared.to_string().contains("wait-query-canary"));
+        }
+        let preview = &granted["categories"][0]["queries"][0];
+        assert_eq!(preview["id"], query_id);
+        assert_eq!(preview["text"], sql);
         let text = execute(&h, &["--format", "text", "waits", name], None);
         assert!(text.status.success(), "{}", String::from_utf8_lossy(&text.stderr));
         let text = String::from_utf8(text.stdout).unwrap();
+        assert!(!text.contains("wait-query-canary"));
         let resources = &cli["node_resources"];
         assert_eq!(resources["observed_until"], "2026-10-01T10:00:01.999Z");
         assert!(text.contains(resources["observed_until"].as_str().unwrap()));
         assert_eq!(resources["nodes_retained"], 13);
         assert_eq!(resources["nodes_presented"], 12);
         assert_eq!(resources["nodes"][0]["available"], false);
+        assert!(resources["nodes"][0]["node"].is_string());
         assert_eq!(resources["nodes"][0]["cpu_user_fraction"], Value::Null);
         assert_eq!(resources["nodes"][1]["cpu_user_fraction"], 0.0);
         if available {
@@ -702,30 +735,33 @@ async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
             assert!(text.contains(cli["terminations_unavailable"].as_str().unwrap()));
             assert!(cli.get("terminations").is_none());
         }
+        // The private owner keeps the originals after both projections.
+        let saved = ws.report_at(name, &report.snapshot.id).unwrap();
+        let original = yugabyte::node_resources(&saved.snapshot).unwrap();
         let private_node = format!("{:032x}", 12);
-        for private in [
-            "Native cluster measurements",
-            "Native termination buffer",
-            "Login scope",
-            "Native termination history unavailable.",
-            private_node.as_str(),
-        ] {
-            for public in [cli.to_string(), mcp.to_string(), text.clone()] {
+        assert_eq!(original.nodes[12].node, private_node);
+        assert_eq!(original.source.text(), "Native cluster measurements");
+        if available {
+            let history = yugabyte::termination_history(&saved.snapshot).unwrap();
+            assert_eq!(history.source.text(), "Native termination buffer");
+            assert_eq!(history.visibility.text(), "Login scope");
+        } else {
+            assert_eq!(
+                saved.snapshot.source_problem(&[culprit_core::source_id::DOCDB_TERMINATIONS]).as_deref(),
+                Some("Native termination history unavailable.")
+            );
+        }
+        for public in [cli.to_string(), mcp.to_string(), granted.to_string(), text] {
+            for private in [
+                "Native cluster measurements",
+                "Native termination buffer",
+                "Login scope",
+                "Native termination history unavailable.",
+                private_node.as_str(),
+            ] {
                 assert!(!public.contains(private), "shared cluster output exposed {private}");
             }
         }
-        ws.set_agent_access(name, AgentAccess::Query).unwrap();
-        let reply = server.handle("contract", "waits", args).await;
-        assert_ne!(reply.is_error, Some(true));
-        let granted: Value = serde_json::from_str(&reply.content[0].as_text().unwrap().text).unwrap();
-        assert_eq!(granted["node_resources"]["nodes"][0]["node"], private_node);
-        assert!(granted["node_resources"].to_string().contains("Native cluster measurements"));
-        if available {
-            assert!(granted["terminations"].to_string().contains("Login scope"));
-        } else {
-            assert_eq!(granted["terminations_unavailable"], "Native termination history unavailable.");
-        }
-        ws.set_agent_access(name, AgentAccess::Stats).unwrap();
     }
 }
 
