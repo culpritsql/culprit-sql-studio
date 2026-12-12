@@ -167,6 +167,15 @@ fn shared_read(snapshot: &SnapshotDraft) -> &ReplicationSnapshot {
     snapshot.pressure.as_ref().unwrap().native.replication.as_ref().unwrap()
 }
 
+fn assert_private_source_coverage(original: &SnapshotDraft, shared: &ReplicationSnapshot) {
+    let mut expected = shared_read(original).sources.clone();
+    let hidden = expected.iter_mut().find(|row| row.source == "denied-family").unwrap();
+    let lookup = original.redaction_stamps.as_ref().unwrap().lookup();
+    hidden.source = lookup.mask(culprit_model::SensitiveKind::SourceName, &hidden.source);
+    assert!(culprit_model::RedactionToken::parse(&hidden.source).is_ok());
+    assert_eq!(shared.sources, expected);
+}
+
 fn assert_private_and_idempotent(original: &SnapshotDraft, shared: &SnapshotDraft) {
     let roster = culprit_portable_roster::builtin_roster();
     assert!(serde_json::to_string(original).unwrap().contains(PRIVATE), "the original must exercise private fields");
@@ -185,13 +194,13 @@ fn availability_and_geo_names_and_complete_urls_are_private_without_changing_nat
     let roster = culprit_portable_roster::builtin_roster();
     let rows = vec![
         ReplicationObservation {
-            source: "availability-replicas".into(),
+            source: crate::source_id::MSSQL_AVAILABILITY_GROUP_STATE.into(),
             fact: ReplicationFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::AvailabilityGroup(
                 Box::new(availability()),
             ))),
         },
         ReplicationObservation {
-            source: "geo-links".into(),
+            source: crate::source_id::MSSQL_GEO_REPLICATION_LINKS.into(),
             fact: ReplicationFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::GeoLink(Box::new(
                 geo(),
             )))),
@@ -352,7 +361,7 @@ fn native_links_rekey_consistently_without_losing_measurements_source_outcomes_o
     let input = shared_read(&original);
     let read = shared_read(&shared);
     assert!(read.is_valid());
-    assert_eq!(read.sources, input.sources);
+    assert_private_source_coverage(&original, read);
     for (raw, masked) in input.observations.iter().zip(&read.observations) {
         assert_eq!(raw.source, masked.source);
         let raw = native_sample(raw);
@@ -540,7 +549,7 @@ fn unavailable_sources_and_missing_archive_rows_keep_their_original_counts_and_u
     assert_private_and_idempotent(&original, &shared);
     let read = shared_read(&shared);
     assert!(read.is_valid_read(false) && !read.is_valid());
-    assert_eq!(read.sources, shared_read(&original).sources);
+    assert_private_source_coverage(&original, read);
     assert!(read.context.native().is_none());
     assert_eq!(read.observations.len(), 1);
     assert_eq!(native_sample(&read.observations[0]).measurements.properties["wal_status"], "unreserved");
@@ -556,7 +565,7 @@ fn an_unavailable_native_source_cannot_gain_a_member_generation_or_positive_poin
     let read = ReplicationSnapshot {
         context: context.into(),
         sources: vec![StateSourceCoverage::unavailable(
-            "availability-replicas".into(),
+            crate::source_id::MSSQL_AVAILABILITY_GROUP_STATE.into(),
             ErrorCode::PermissionDenied,
             None,
         )],
@@ -624,7 +633,7 @@ fn sharing_withdraws_indivisible_hyperscale_native_scope_and_points_while_preser
                 )),
             },
             ReplicationObservation {
-                source: "geo-links".into(),
+                source: crate::source_id::MSSQL_GEO_REPLICATION_LINKS.into(),
                 fact: ReplicationFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::GeoLink(
                     Box::new(geo()),
                 ))),
@@ -698,4 +707,41 @@ fn sharing_withdraws_azure_local_progress_and_indivisible_native_scope_without_t
     assert_eq!(read.sources[0].records, 0);
     assert!(!read.sources[0].complete_scope);
     assert_private_and_idempotent(&original, &shared);
+}
+
+#[test]
+fn private_replication_sources_cannot_escape_through_coverage_rows_or_their_native_counter_objects() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let source = "REPLICATION-PRIVATE-channel";
+    for keyed in [false, true] {
+        let row = native_row(source, "sender", &[("kind", "sender"), ("state", "streaming")]);
+        let context = ObservationReadContext::Collector { observed_from: FROM.into(), observed_until: UNTIL.into() };
+        let mut read = carrier(context, vec![row]);
+        read.sources.push(StateSourceCoverage::collected("REPLICATION-PRIVATE-no-rows".into(), 0));
+        assert!(read.is_valid());
+        let mut original = snapshot(crate::engine_ids::POSTGRES, read);
+        original.sources.push(crate::SourceOutcome {
+            source: culprit_model::SourceId::parse(source).unwrap(),
+            state: crate::SourceState::Partial,
+            reason: None,
+        });
+        if !keyed {
+            original.redaction_stamps = None;
+        }
+        let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
+        assert_private_and_idempotent(&original, &shared);
+        let read = shared_read(&shared);
+        assert!(read.is_valid());
+        assert_eq!(read.sources[0].state, crate::SourceState::Partial);
+        assert_eq!(read.sources[0].records, 1);
+        assert_eq!(read.sources[1].state, crate::SourceState::Empty);
+        assert_ne!(read.sources[0].source, read.sources[1].source);
+        let label = &read.sources[0].source;
+        assert_eq!(culprit_model::RedactionToken::parse(label).is_ok(), keyed);
+        assert!(shared.sources.iter().any(|outcome| outcome.source.as_str() == label));
+        let sample = native_sample(&read.observations[0]);
+        assert_eq!(&read.observations[0].source, label);
+        assert_eq!(&sample.measurements.counters[0].native_object, label);
+        assert_eq!(sample.measurements.counters[0].value, MeasurementValue::Integer("9007199254740993".into()));
+    }
 }

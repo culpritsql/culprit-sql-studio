@@ -98,6 +98,10 @@ impl NativeEngineSpec for Mysql {
         &sql_lint::CONTRIBUTION
     }
 
+    fn declares_native_source(&self, source: &str) -> bool {
+        source == culprit_mysql_knowledge::replication_trends::CHANNEL_SOURCE
+    }
+
     fn replica_statuses(&self, role: crate::ReplicaRole) -> super::ReplicaStatuses {
         if role == crate::ReplicaRole::ThisServer {
             super::ReplicaStatuses { states: &["No", "Connecting"], ..Default::default() }

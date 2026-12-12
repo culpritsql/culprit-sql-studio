@@ -200,6 +200,11 @@ impl NativeEngineSpec for Mssql {
         &sql_lint::CONTRIBUTION
     }
 
+    fn declares_native_source(&self, source: &str) -> bool {
+        source == culprit_mssql::replication::MSSQL_REPLICATION_STATE_SOURCE
+            || culprit_mssql::replication::samples::is_topology_source(source)
+    }
+
     fn replica_statuses(&self, role: crate::ReplicaRole) -> super::ReplicaStatuses {
         if role != crate::ReplicaRole::Replica {
             return super::ReplicaStatuses::default();

@@ -463,6 +463,16 @@ pub fn replication_property_value_kind(row_kind: Option<&str>, name: &str) -> Se
 }
 
 pub fn redact_native_replication_sample(sample: &mut NativeReplicationSample, lookup: &StampLookup<'_>) -> Result<()> {
+    redact_native_replication_with_sources(sample, lookup, |name| lookup.mask(SensitiveKind::CounterObject, name))
+}
+
+/// Replication producers repeat their source on each native counter. Source policy comes from
+/// the enclosing reader, which can retain declared names and preserve local coverage joins.
+pub fn redact_native_replication_with_sources(
+    sample: &mut NativeReplicationSample,
+    lookup: &StampLookup<'_>,
+    mut source: impl FnMut(&str) -> String,
+) -> Result<()> {
     let row_kind = sample.measurements.properties.get("kind").cloned();
     sample.measurements.identity.id = lookup.mask(SensitiveKind::NativeIdentity, &sample.measurements.identity.id);
     for (key, value) in &mut sample.measurements.identity.qualifiers {
@@ -474,9 +484,7 @@ pub fn redact_native_replication_sample(sample: &mut NativeReplicationSample, lo
         if !schema_name(&counter.key) {
             counter.key = lookup.mask(SensitiveKind::CounterKey, &counter.key);
         }
-        if !schema_name(&counter.native_object) {
-            counter.native_object = lookup.mask(SensitiveKind::CounterObject, &counter.native_object);
-        }
+        counter.native_object = source(&counter.native_object);
         if !schema_name(&counter.native_name) {
             counter.native_name = lookup.mask(SensitiveKind::CounterName, &counter.native_name);
         }
@@ -515,6 +523,7 @@ pub fn visit_native_replication_sample(sample: &NativeReplicationSample, visit: 
     for counter in &sample.measurements.counters {
         visit(SensitiveKind::CounterKey, &counter.key);
         visit(SensitiveKind::CounterObject, &counter.native_object);
+        visit(SensitiveKind::SourceName, &counter.native_object);
         visit(SensitiveKind::CounterName, &counter.native_name);
         if let Some(instance) = &counter.native_instance {
             visit(SensitiveKind::CounterInstance, instance);

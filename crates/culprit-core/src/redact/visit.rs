@@ -225,7 +225,11 @@ fn visit_replication(read: &ReplicationSnapshot, visit: &mut dyn FnMut(Sensitive
     if let ObservationReadContext::Native { context } = &observation {
         visit_read_context(context, visit);
     }
+    for source in &read.sources {
+        visit(SensitiveKind::SourceName, &source.source);
+    }
     for row in &read.observations {
+        visit(SensitiveKind::SourceName, &row.source);
         match &row.fact {
             ReplicationFact::Engine(fact) => fact.visit_replication_sensitive(visit),
             ReplicationFact::Native(sample) => visit_native_replication_sample(sample, visit),

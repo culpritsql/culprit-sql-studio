@@ -1,9 +1,13 @@
 //! Sharing retains native measurements without publishing replication endpoints or current lookup identities.
-use super::redact_read_context;
+use super::{SourceLabels, redact_read_context};
 use crate::{Result, telemetry::*};
 use culprit_model::StampLookup;
 
-pub(super) fn redact(mut read: Box<ReplicationSnapshot>, lookup: &StampLookup<'_>) -> Result<Box<ReplicationSnapshot>> {
+pub(super) fn redact(
+    mut read: Box<ReplicationSnapshot>,
+    lookup: &StampLookup<'_>,
+    sources: &mut SourceLabels<'_, '_>,
+) -> Result<Box<ReplicationSnapshot>> {
     if !read.is_valid_read(false) {
         return Err(CollectionStop::InvalidPage.error());
     }
@@ -17,16 +21,20 @@ pub(super) fn redact(mut read: Box<ReplicationSnapshot>, lookup: &StampLookup<'_
         if culprit_mssql::replication::samples::is_topology_source(&source.source) {
             *source = StateSourceCoverage::unavailable(source.source.clone(), crate::ErrorCode::Unsupported, None);
         }
+        source.source = sources.name(&source.source);
     }
     if let ObservationReadContext::Native { context } = &mut observation {
         redact_read_context(context, lookup);
     }
     read.context = observation.into();
     for row in &mut read.observations {
+        row.source = sources.name(&row.source);
         match &mut row.fact {
             ReplicationFact::Engine(fact) => fact.redact_replication_for_sharing(lookup)?,
             ReplicationFact::Native(sample) => {
-                culprit_model::redact::redact_native_replication_sample(sample, lookup)?;
+                culprit_model::redact::redact_native_replication_with_sources(sample, lookup, |name| {
+                    sources.name(name)
+                })?;
             }
         }
     }
