@@ -21,12 +21,21 @@ pub struct ReplicationRow {
 pub const SOURCE: &str = "postgres-replication";
 pub const MIN_REPLICATION_VERSION: u32 = 100_000;
 
+const PRIMARY: &str = "pg_stat_replication";
+const STANDBY: &str = "pg_recovery";
+
+fn slot_source() -> &'static str {
+    crate::retention::read::Kind::Slot.source()
+}
+
 pub fn sources(standby: bool) -> Vec<String> {
-    if standby {
-        vec!["pg_recovery".into(), "pg_replication_slots".into()]
-    } else {
-        vec!["pg_stat_replication".into(), "pg_replication_slots".into()]
-    }
+    let source = if standby { STANDBY } else { PRIMARY };
+    vec![source.into(), slot_source().into()]
+}
+
+/// These are source identifiers, independent of the database and individual replication slots.
+pub fn declares_source(name: &str) -> bool {
+    matches!(name, SOURCE | PRIMARY | STANDBY) || name == slot_source()
 }
 
 pub struct ReplicationScanContext {

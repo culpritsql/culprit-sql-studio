@@ -587,7 +587,11 @@ fn redact_snapshot_with<E>(
             }
         }
         // A failed re-key cannot leave a raw native identity in the shared snapshot.
-        p.native.replication = p.native.replication.take().and_then(|read| replication::redact(read, &lookup).ok());
+        p.native.replication = p
+            .native
+            .replication
+            .take()
+            .and_then(|read| source_labels.try_read(|labels| replication::redact(read, &lookup, labels)).ok());
     }
     for space in s.spaces_mut() {
         space.origin = None;
