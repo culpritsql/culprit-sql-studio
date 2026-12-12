@@ -43,7 +43,7 @@ async fn two_explicit_cpu_originals_share_one_scan_owner_and_survive_offline_rep
     assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1);
     assert_eq!(state.active.load(Ordering::SeqCst), 0);
     assert_eq!(culprit_core::facts::mssql::process_cpu_originals(&result.requested.snapshot).len(), 2);
-    let report = result.requested.instance_resources.as_ref().unwrap();
+    let report = result.requested.sections.instance_resources().unwrap();
     assert!(report.process_cpu_interval.as_ref().unwrap().available);
     assert!(
         result
@@ -55,7 +55,10 @@ async fn two_explicit_cpu_originals_share_one_scan_owner_and_survive_offline_rep
     let id = result.requested.snapshot.id.clone();
     drop(first);
     drop(second);
-    assert_eq!(serde_json::to_value(&workspace.report_at("shop", &id).unwrap().instance_resources).unwrap(), expected);
+    assert_eq!(
+        serde_json::to_value(&workspace.report_at("shop", &id).unwrap().sections.instance_resources()).unwrap(),
+        expected
+    );
 }
 #[tokio::test]
 async fn plural_row_or_byte_exhaustion_and_any_pre_cancelled_original_refuse_before_native_acquisition() {

@@ -40,8 +40,9 @@ async fn authenticated_workload_group_tempdb_replays_shared_history_without_a_qu
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     }
-    .operational
-    .request_memory
+    .sections
+    .request_memory()
+    .cloned()
     .unwrap();
     let fixture = Fixture::new(source.clone(), rows.clone()).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
@@ -112,8 +113,9 @@ async fn authenticated_request_memory_reuses_scan_explanations_and_keeps_native_
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }
-        .operational
-        .request_memory
+        .sections
+        .request_memory()
+        .cloned()
         .unwrap();
         let fixture = Fixture::new(source.clone(), rows.clone()).await;
         let recovery_before = fixture.recovery_object_reads();
@@ -218,8 +220,9 @@ async fn authenticated_admission_condition_keeps_original_shared_counters_and_ac
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }
-        .operational
-        .request_memory
+        .sections
+        .request_memory()
+        .cloned()
         .unwrap()
     );
     assert!(result.report.limitations.contains(&culprit_core::t!("view.request_memory.limit.population")));
@@ -478,8 +481,9 @@ async fn authenticated_reservation_sizes_replay_the_original_waiter_without_glob
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }
-        .operational
-        .request_memory
+        .sections
+        .request_memory()
+        .cloned()
         .unwrap();
         let fixture = Fixture::new(source.clone(), rows.clone()).await;
         let recovery_before = fixture.recovery_object_reads();
@@ -530,8 +534,9 @@ async fn authenticated_memory_rebuild_roles_keep_the_original_request_and_reserv
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }
-        .operational
-        .request_memory
+        .sections
+        .request_memory()
+        .cloned()
         .unwrap();
         let fixture = Fixture::new(source.clone(), rows.clone()).await;
         let recovery_before = fixture.recovery_object_reads();

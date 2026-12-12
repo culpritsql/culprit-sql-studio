@@ -28,8 +28,11 @@ async fn original_view_catalog_is_authenticated_once_and_replayed_independently_
         let [RecordedOperationalRead::Captured { read }] = originals.as_slice() else { panic!() };
         assert_eq!(read.description, source);
         assert!(read.is_valid());
-        assert_eq!(result.requested.indexed_views.len(), 1);
-        assert_eq!(result.requested.indexed_views[0].context.as_ref().unwrap(), &read.context().unwrap());
+        assert_eq!(result.requested.sections.indexed_views().unwrap().len(), 1);
+        assert_eq!(
+            result.requested.sections.indexed_views().unwrap()[0].context.as_ref().unwrap(),
+            &read.context().unwrap()
+        );
         assert!(culprit_core::facts::mssql::indexed_views(&result.requested.snapshot).is_none());
         assert!(
             result
@@ -39,11 +42,11 @@ async fn original_view_catalog_is_authenticated_once_and_replayed_independently_
         );
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
         assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1);
-        let expected = serde_json::to_value(&result.requested.indexed_views).unwrap();
+        let expected = serde_json::to_value(&result.requested.sections.indexed_views().unwrap()).unwrap();
         let id = result.requested.snapshot.id.clone();
         drop(captured);
         let replay = workspace.report_at("shop", &id).unwrap();
-        assert_eq!(serde_json::to_value(&replay.indexed_views).unwrap(), expected);
+        assert_eq!(serde_json::to_value(&replay.sections.indexed_views().unwrap()).unwrap(), expected);
         assert_eq!(
             serde_json::to_value(culprit_workspace::reports::display(&replay)).unwrap()["indexed_views"],
             expected
@@ -90,7 +93,7 @@ async fn sharing_withdraws_original_view_proof_without_rebinding_it_to_the_curre
         owner,
     )
     .unwrap();
-    let [withdrawn] = replay.indexed_views.as_slice() else { panic!() };
+    let [withdrawn] = replay.sections.indexed_views().unwrap() else { panic!() };
     assert!(withdrawn.entries.is_empty() && withdrawn.context.is_none());
     assert_eq!(withdrawn.native_index_rows, None);
     assert_eq!(withdrawn.source.state, SourceState::Unavailable);

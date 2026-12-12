@@ -238,3 +238,5 @@ mutable_fixture!(
     performance_counters_mut,
     [crate::PerformanceCounterReport]
 );
+
+mutable_fixture!(Shared, SharedDetail, StatementWork, statement_work_mut, crate::StatementWorkReport);

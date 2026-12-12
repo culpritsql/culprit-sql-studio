@@ -106,8 +106,9 @@ async fn authenticated_task_investigation_reuses_pure_explanations_and_keeps_ori
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
             }
-            .operational
-            .task_space
+            .sections
+            .task_space()
+            .cloned()
             .unwrap(),
             expected
         );

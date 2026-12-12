@@ -229,7 +229,7 @@ async fn cached_replay_requires_its_original_controller_and_full_retained_charge
             .test_conn()
             .execute(
                 "UPDATE diagnostic_inputs SET controller_version=?1, charged_bytes=?2",
-                rusqlite::params![version, charge],
+                rusqlite::params![version, i64::try_from(charge).unwrap()],
             )
             .unwrap();
         for rejected in [cold.cache_diagnostic_evidence(input.clone()), cold.restore_diagnostic_input(input.clone())] {
@@ -245,7 +245,10 @@ async fn cached_replay_requires_its_original_controller_and_full_retained_charge
             assert!(cached && acknowledged);
         }
     }
-    cold.journal.test_conn().execute("UPDATE diagnostic_inputs SET charged_bytes=?1", [expected]).unwrap();
+    cold.journal
+        .test_conn()
+        .execute("UPDATE diagnostic_inputs SET charged_bytes=?1", [i64::try_from(expected).unwrap()])
+        .unwrap();
     cold.restore_diagnostic_input(input.clone()).unwrap();
     cold.restore_diagnostic_input(input).unwrap();
     assert!(pinned(&cold));

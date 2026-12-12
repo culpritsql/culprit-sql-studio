@@ -55,12 +55,12 @@ async fn native_group_original_attaches_only_after_scan_settlement_and_replays_w
             result.populations.iter().all(|report| culprit_core::facts::mysql::galera(&report.snapshot).is_empty()
                 && report.sections.galera().is_none())
         );
-        let expected = serde_json::to_value(&result.requested.galera).unwrap();
+        let expected = serde_json::to_value(&result.requested.sections.galera()).unwrap();
         let id = result.requested.snapshot.id.clone();
         drop(captured);
         let replay = workspace.report_at("shop", &id).unwrap();
         assert_original(&replay, &source);
-        assert_eq!(serde_json::to_value(&replay.galera).unwrap(), expected);
+        assert_eq!(serde_json::to_value(&replay.sections.galera()).unwrap(), expected);
         assert_eq!(serde_json::to_value(culprit_workspace::reports::display(&replay)).unwrap()["galera"], expected);
         assert_eq!(state.factories.load(Ordering::SeqCst), 1);
     }
@@ -154,11 +154,11 @@ async fn sharing_reanalysis_keeps_each_unavailable_original_status_without_nativ
         owner,
     )
     .unwrap();
-    assert_eq!(replay.galera.as_deref().unwrap().len(), 1);
-    assert!(replay.galera.as_deref().unwrap()[0].original.is_none());
-    assert_eq!(replay.galera.as_deref().unwrap()[0].sources[0].state, SourceState::Unavailable);
-    assert_eq!(replay.galera.as_deref().unwrap()[0].native_rows, None);
-    assert!(replay.galera.as_deref().unwrap()[0].entries.is_empty());
+    assert_eq!(replay.sections.galera().unwrap().len(), 1);
+    assert!(replay.sections.galera().unwrap()[0].original.is_none());
+    assert_eq!(replay.sections.galera().unwrap()[0].sources[0].state, SourceState::Unavailable);
+    assert_eq!(replay.sections.galera().unwrap()[0].native_rows, None);
+    assert!(replay.sections.galera().unwrap()[0].entries.is_empty());
     assert!(matches!(
         culprit_core::facts::mysql::galera(&replay.snapshot).as_slice(),
         [RecordedOperationalRead::Unavailable { .. }]

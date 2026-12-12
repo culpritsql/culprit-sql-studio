@@ -85,7 +85,7 @@ fn report_display_omits_absent_configuration_and_preserves_the_present_exact_rep
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
-    assert!(absent.configured_log_rates.is_none());
+    assert!(absent.sections.configured_log_rates().is_none());
     assert!(serde_json::to_value(&absent).unwrap().get("configured_log_rates").is_none());
     assert!(
         serde_json::to_value(culprit_workspace::reports::display(&absent))
@@ -100,7 +100,7 @@ fn report_display_omits_absent_configuration_and_preserves_the_present_exact_rep
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
-    let expected = present.configured_log_rates.as_ref().unwrap();
+    let expected = present.sections.configured_log_rates().unwrap();
     let display = serde_json::to_value(culprit_workspace::reports::display(&present)).unwrap();
     assert_eq!(display["configured_log_rates"], serde_json::to_value(expected).unwrap());
     assert_eq!(display["configured_log_rates"]["entries"][0]["bytes_per_second"], "9007199254740993");

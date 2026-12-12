@@ -140,8 +140,10 @@ async fn saved_storage_reanalysis_retains_the_original_census_and_withdraws_it_i
     restored.identity.as_mut().unwrap().database = "later-scan-database".into();
     let report = culprit_core::analysis::analyze_admitted(restored.clone(), &[], &roster, owner)
         .unwrap()
-        .operational
-        .storage
+        .sections
+        .storage()
+        .cloned()
+        .map(Box::new)
         .expect("the actual saved-report pipeline reuses the original read");
     assert_eq!(serde_json::to_value(&report).unwrap(), serde_json::to_value(expected.report).unwrap());
     assert_eq!(report.target, source.target);
@@ -150,7 +152,13 @@ async fn saved_storage_reanalysis_retains_the_original_census_and_withdraws_it_i
     )
     .unwrap();
     assert!(culprit_core::facts::mssql::storage_read(&shared).is_none());
-    assert!(culprit_core::analysis::analyze_admitted(shared.clone(), &[], &roster, owner).unwrap().storage.is_none());
+    assert!(
+        culprit_core::analysis::analyze_admitted(shared.clone(), &[], &roster, owner)
+            .unwrap()
+            .sections
+            .storage()
+            .is_none()
+    );
     assert!(
         shared.sources.iter().any(|source| source.source == culprit_core::source_id::FILE_CAPACITY
             && source.state == SourceState::Unavailable)

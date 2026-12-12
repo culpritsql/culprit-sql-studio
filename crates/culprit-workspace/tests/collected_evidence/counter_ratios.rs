@@ -59,8 +59,10 @@ async fn captured_counter_ratios_reuse_the_scan_view_and_preserve_original_exact
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
             }
-            .operational
-            .counter_ratios
+            .sections
+            .counter_ratios()
+            .cloned()
+            .map(Box::new)
             .unwrap();
             assert_eq!(
                 serde_json::to_value(&report.entries).unwrap(),

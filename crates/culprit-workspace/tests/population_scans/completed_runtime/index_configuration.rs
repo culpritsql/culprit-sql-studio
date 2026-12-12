@@ -34,8 +34,14 @@ async fn original_catalog_configuration_survives_scan_shutdown_and_saved_reanaly
         assert_eq!(read.description, source);
         assert!(read.is_valid());
         let expected_context = read.context().unwrap();
-        let originals =
-            result.requested.index_configuration.iter().filter(|report| report.context.is_some()).collect::<Vec<_>>();
+        let originals = result
+            .requested
+            .sections
+            .index_configuration()
+            .unwrap()
+            .iter()
+            .filter(|report| report.context.is_some())
+            .collect::<Vec<_>>();
         let [original] = originals.as_slice() else { panic!() };
         assert_eq!(original.context.as_ref().unwrap(), &expected_context);
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
@@ -46,11 +52,11 @@ async fn original_catalog_configuration_survives_scan_shutdown_and_saved_reanaly
                 .iter()
                 .all(|report| culprit_core::facts::mssql::index_configurations(&report.snapshot).is_empty())
         );
-        let expected = serde_json::to_value(&result.requested.index_configuration).unwrap();
+        let expected = serde_json::to_value(&result.requested.sections.index_configuration().unwrap()).unwrap();
         let id = result.requested.snapshot.id.clone();
         drop(captured);
         let replay = workspace.report_at("shop", &id).unwrap();
-        assert_eq!(serde_json::to_value(&replay.index_configuration).unwrap(), expected);
+        assert_eq!(serde_json::to_value(&replay.sections.index_configuration().unwrap()).unwrap(), expected);
         assert_eq!(
             serde_json::to_value(culprit_workspace::reports::display(&replay)).unwrap()["index_configuration"],
             expected
@@ -100,7 +106,8 @@ async fn sharing_withdraws_each_original_catalog_proof_while_scan_configuration_
         owner,
     )
     .unwrap();
-    let withdrawn = replay.index_configuration.iter().find(|report| report.dataset.is_none()).unwrap();
+    let withdrawn =
+        replay.sections.index_configuration().unwrap().iter().find(|report| report.dataset.is_none()).unwrap();
     assert!(withdrawn.entries.is_empty() && withdrawn.context.is_none());
     assert_eq!(withdrawn.native_rows, None);
     assert_eq!(withdrawn.source_state, Some(SourceState::Unavailable));

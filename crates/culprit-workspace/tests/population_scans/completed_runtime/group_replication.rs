@@ -60,12 +60,12 @@ async fn native_group_original_attaches_only_after_scan_settlement_and_replays_w
                 .all(|report| culprit_core::facts::mysql::group_replication(&report.snapshot).is_empty()
                     && report.sections.group_replication().is_none())
         );
-        let expected = serde_json::to_value(&result.requested.group_replication).unwrap();
+        let expected = serde_json::to_value(&result.requested.sections.group_replication()).unwrap();
         let id = result.requested.snapshot.id.clone();
         drop(captured);
         let replay = workspace.report_at("shop", &id).unwrap();
         assert_original(&replay, &source);
-        assert_eq!(serde_json::to_value(&replay.group_replication).unwrap(), expected);
+        assert_eq!(serde_json::to_value(&replay.sections.group_replication()).unwrap(), expected);
         assert_eq!(
             serde_json::to_value(culprit_workspace::reports::display(&replay)).unwrap()["group_replication"],
             expected
@@ -169,11 +169,11 @@ async fn sharing_reanalysis_keeps_each_unavailable_original_status_without_nativ
         owner,
     )
     .unwrap();
-    assert_eq!(replay.group_replication.as_deref().unwrap().len(), 1);
-    assert!(replay.group_replication.as_deref().unwrap()[0].original.is_none());
-    assert_eq!(replay.group_replication.as_deref().unwrap()[0].sources[0].state, SourceState::Unavailable);
-    assert_eq!(replay.group_replication.as_deref().unwrap()[0].native_rows, None);
-    assert!(replay.group_replication.as_deref().unwrap()[0].entries.is_empty());
+    assert_eq!(replay.sections.group_replication().unwrap().len(), 1);
+    assert!(replay.sections.group_replication().unwrap()[0].original.is_none());
+    assert_eq!(replay.sections.group_replication().unwrap()[0].sources[0].state, SourceState::Unavailable);
+    assert_eq!(replay.sections.group_replication().unwrap()[0].native_rows, None);
+    assert!(replay.sections.group_replication().unwrap()[0].entries.is_empty());
     assert!(matches!(
         culprit_core::facts::mysql::group_replication(&replay.snapshot).as_slice(),
         [RecordedOperationalRead::Unavailable { .. }]

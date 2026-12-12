@@ -743,8 +743,8 @@ fn replay_binds_recorded_job_receipts_to_the_selected_acquisition() {
     let same_bytes = serde_json::to_vec(&reopened).unwrap() == serde_json::to_vec(&saved).unwrap();
     assert!(same_bytes, "the scoped full roster must preserve the saved report bytes");
     for reopened in [reopened, crate::reading::open_in(&path, &narrow).unwrap()] {
-        let section = reopened.job_section.as_deref().expect("retained replay publishes the admitted Timescale read");
-        assert_eq!(Some(section), report.job_section.as_deref());
+        let section = reopened.sections.jobs().expect("retained replay publishes the admitted Timescale read");
+        assert_eq!(Some(section), report.sections.jobs());
         assert_eq!(section.rows.len(), 2);
         let key = &event.job_execution.as_ref().unwrap().reference.observation_key;
         let run = section.rows.iter().find(|row| row.observation_key == *key).unwrap();

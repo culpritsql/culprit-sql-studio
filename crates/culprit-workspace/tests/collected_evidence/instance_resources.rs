@@ -482,7 +482,7 @@ fn imported_cpu_original_conflicts_withdraw_interval_even_beyond_display_cap_and
             .all(|original| matches!(original, RecordedOperationalRead::Unavailable { .. }))
     );
     let shared = culprit_core::analysis::analyze_admitted(shared, &[], &roster, owner).unwrap();
-    let text = serde_json::to_string(&shared.instance_resources).unwrap();
+    let text = serde_json::to_string(&shared.sections.instance_resources()).unwrap();
     assert!(!text.contains("controlled-cpu") && !text.contains("total_cpu_usage_ms"));
 }
 
