@@ -116,7 +116,7 @@ fn lint_publication_keeps_original_locations_and_only_writes_the_full_edit_to_th
     let args = ["lint-sql", "x", "--report", file, "--sql", &migration];
     let published_json = json(&h, &args);
     let issue = &published_json["findings"][0];
-    assert_eq!(issue["id"], "lint:sql-lint:1");
+    assert_eq!(issue["id"], "lint:sql-lint:blocking-index:1");
     assert!(issue["facts"]["statement"].is_null());
     assert_eq!(issue["location"]["line"], 3);
     assert_eq!(issue["location"]["start"], header.encode_utf16().count());
