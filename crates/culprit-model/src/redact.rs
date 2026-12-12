@@ -359,16 +359,14 @@ pub fn redact_resource_counters(
             .iter()
             .map(|(key, value)| (lookup.mask(SensitiveKind::NativeQualifierKey, key), value.clone()))
             .collect();
-        for ratio in &mut sample.ratios {
-            ratio.numerator = ratio.numerator.as_deref().map(|value| lookup.mask(SensitiveKind::CounterKey, value));
-            ratio.base = ratio.base.as_deref().map(|value| lookup.mask(SensitiveKind::CounterKey, value));
-        }
+        project_counter_labels(
+            sample,
+            lookup,
+            SensitiveKind::CounterObject,
+            |_, _| false,
+            |kind, value| lookup.mask(kind, value),
+        );
         for counter in &mut sample.counters {
-            counter.key = lookup.mask(SensitiveKind::CounterKey, &counter.key);
-            counter.native_object = lookup.mask(SensitiveKind::CounterObject, &counter.native_object);
-            counter.native_name = lookup.mask(SensitiveKind::CounterName, &counter.native_name);
-            counter.native_instance =
-                counter.native_instance.as_deref().map(|value| lookup.mask(SensitiveKind::CounterInstance, value));
             if let Some(value) = &mut counter.native_type
                 && value.parse::<i32>().ok().is_none_or(|code| code.to_string() != *value)
             {
@@ -377,13 +375,6 @@ pub fn redact_resource_counters(
             if let ResetMarker::Generation(value) = &mut counter.reset {
                 *value = lookup.mask(SensitiveKind::ResetGeneration, value);
             }
-        }
-        for gap in &mut sample.ratio_gaps {
-            gap.key = lookup.mask(SensitiveKind::CounterKey, &gap.key);
-            gap.native_object = lookup.mask(SensitiveKind::CounterObject, &gap.native_object);
-            gap.native_name = lookup.mask(SensitiveKind::CounterName, &gap.native_name);
-            gap.native_instance =
-                gap.native_instance.as_deref().map(|value| lookup.mask(SensitiveKind::CounterInstance, value));
         }
         let mut properties = BTreeMap::new();
         for (key, value) in std::mem::take(&mut sample.properties) {
@@ -408,11 +399,62 @@ pub fn redact_resource_counters(
     samples.iter().all(NativeCounterSet::is_valid).then_some(samples).ok_or_else(|| CollectionStop::InvalidPage.error())
 }
 
+/// A ratio refers to inputs by their original keys, including rejected native values.
+/// Resolve each input once so a declared key stays public and every other reference
+/// follows the exact same projection as its input. Callers validate both sets.
+fn project_counter_labels(
+    sample: &mut NativeCounterSet,
+    lookup: &StampLookup<'_>,
+    object_kind: SensitiveKind,
+    declared: impl Fn(&str, &str) -> bool,
+    mut project: impl FnMut(SensitiveKind, &str) -> String,
+) {
+    let linked = !sample.ratios.is_empty();
+    let mut renamed = BTreeMap::new();
+    let mut apply = |key: &mut String, object: &mut String, name: &mut String, instance: &mut Option<String>| {
+        if !declared(key, name) {
+            let public = project(SensitiveKind::CounterKey, key);
+            let original = std::mem::replace(key, public);
+            if linked {
+                renamed.insert(original, key.clone());
+            }
+            *name = project(SensitiveKind::CounterName, name);
+        }
+        *object = project(object_kind, object);
+        pseudonymize_option(instance, SensitiveKind::CounterInstance, lookup);
+    };
+    for counter in &mut sample.counters {
+        apply(&mut counter.key, &mut counter.native_object, &mut counter.native_name, &mut counter.native_instance);
+    }
+    for gap in &mut sample.ratio_gaps {
+        apply(&mut gap.key, &mut gap.native_object, &mut gap.native_name, &mut gap.native_instance);
+    }
+    for ratio in &mut sample.ratios {
+        for key in [&mut ratio.numerator, &mut ratio.base].into_iter().flatten() {
+            if let Some(public) = renamed.get(key) {
+                key.clone_from(public);
+            }
+        }
+    }
+}
+
 pub fn visit_resource_counter_set(sample: &NativeCounterSet, visit: &mut dyn FnMut(SensitiveKind, &str)) {
     visit_native_identity(&sample.identity, visit);
     for key in sample.identity.qualifiers.keys() {
         visit(SensitiveKind::NativeQualifierKey, key);
     }
+    visit_counter_labels(sample, SensitiveKind::CounterObject, visit);
+    for (key, value) in &sample.properties {
+        visit(SensitiveKind::PropertyKey, key);
+        visit(SensitiveKind::PropertyValue, value);
+    }
+}
+
+fn visit_counter_labels(
+    sample: &NativeCounterSet,
+    object_kind: SensitiveKind,
+    visit: &mut dyn FnMut(SensitiveKind, &str),
+) {
     for ratio in &sample.ratios {
         if let Some(numerator) = &ratio.numerator {
             visit(SensitiveKind::CounterKey, numerator);
@@ -423,7 +465,7 @@ pub fn visit_resource_counter_set(sample: &NativeCounterSet, visit: &mut dyn FnM
     }
     for counter in &sample.counters {
         visit(SensitiveKind::CounterKey, &counter.key);
-        visit(SensitiveKind::CounterObject, &counter.native_object);
+        visit(object_kind, &counter.native_object);
         visit(SensitiveKind::CounterName, &counter.native_name);
         if let Some(instance) = &counter.native_instance {
             visit(SensitiveKind::CounterInstance, instance);
@@ -437,15 +479,11 @@ pub fn visit_resource_counter_set(sample: &NativeCounterSet, visit: &mut dyn FnM
     }
     for gap in &sample.ratio_gaps {
         visit(SensitiveKind::CounterKey, &gap.key);
-        visit(SensitiveKind::CounterObject, &gap.native_object);
+        visit(object_kind, &gap.native_object);
         visit(SensitiveKind::CounterName, &gap.native_name);
         if let Some(instance) = &gap.native_instance {
             visit(SensitiveKind::CounterInstance, instance);
         }
-    }
-    for (key, value) in &sample.properties {
-        visit(SensitiveKind::PropertyKey, key);
-        visit(SensitiveKind::PropertyValue, value);
     }
 }
 
@@ -488,6 +526,9 @@ pub fn redact_native_replication_with_labels(
     mut project: impl FnMut(SensitiveKind, &str) -> String,
     declares_counter: impl Fn(&str, &str) -> bool,
 ) -> Result<()> {
+    if !sample.is_valid() {
+        return Err(CollectionStop::InvalidPage.error());
+    }
     let row_kind = sample.measurements.properties.get("kind").cloned();
     sample.measurements.identity.id = lookup.mask(SensitiveKind::NativeIdentity, &sample.measurements.identity.id);
     let qualifiers = &mut sample.measurements.identity.qualifiers;
@@ -500,13 +541,8 @@ pub fn redact_native_replication_with_labels(
         }
     }
     redact_replication_properties(&mut sample.measurements.properties, row_kind.as_deref(), lookup);
+    project_counter_labels(&mut sample.measurements, lookup, SensitiveKind::SourceName, declares_counter, project);
     for counter in &mut sample.measurements.counters {
-        if !declares_counter(&counter.key, &counter.native_name) {
-            counter.key = project(SensitiveKind::CounterKey, &counter.key);
-            counter.native_name = project(SensitiveKind::CounterName, &counter.native_name);
-        }
-        counter.native_object = project(SensitiveKind::SourceName, &counter.native_object);
-        pseudonymize_option(&mut counter.native_instance, SensitiveKind::CounterInstance, lookup);
         if let Some(native_type) = &mut counter.native_type
             && !native_type.bytes().all(|byte| byte.is_ascii_digit())
         {
@@ -545,20 +581,7 @@ pub fn visit_native_replication_sample(sample: &NativeReplicationSample, visit: 
             visit(replication_property_value_kind(row_kind, key), value);
         }
     }
-    for counter in &sample.measurements.counters {
-        visit(SensitiveKind::CounterKey, &counter.key);
-        visit(SensitiveKind::SourceName, &counter.native_object);
-        visit(SensitiveKind::CounterName, &counter.native_name);
-        if let Some(instance) = &counter.native_instance {
-            visit(SensitiveKind::CounterInstance, instance);
-        }
-        if let Some(native_type) = &counter.native_type {
-            visit(SensitiveKind::CounterType, native_type);
-        }
-        if let ResetMarker::Generation(generation) = &counter.reset {
-            visit(SensitiveKind::ResetGeneration, generation);
-        }
-    }
+    visit_counter_labels(&sample.measurements, SensitiveKind::SourceName, visit);
     if let Some(session) = &sample.session {
         visit(SensitiveKind::SessionId, &session.id);
         visit(SensitiveKind::SessionGeneration, &session.generation);
