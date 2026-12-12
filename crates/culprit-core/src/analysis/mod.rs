@@ -29,6 +29,9 @@ mod retention_fixture;
 #[cfg(test)]
 #[path = "test_fixtures/statement_grant_fixture.rs"]
 mod statement_grant_fixture;
+#[cfg(test)]
+#[path = "test_fixtures/storage_fixture.rs"]
+pub(crate) mod storage_fixture;
 mod summary;
 pub(crate) mod support;
 pub(crate) mod views;

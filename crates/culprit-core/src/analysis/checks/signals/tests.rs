@@ -421,13 +421,14 @@ fn slow_tempdb_and_log() {
         maximum_size: None,
         write_operation: None,
     };
-    let s = with_pressure(crate::engine_ids::MSSQL, |p| {
+    let mut s = with_pressure(crate::engine_ids::MSSQL, |p| {
         p.files = vec![
             file("tempdev", "tempdb", FileKind::Temp, 10_000.0, 450_000.0, 100.0, 100.0),
             file("shop", "shop", FileKind::Data, 10_000.0, 30_000.0, 0.0, 0.0),
             file("shop_log", "shop", FileKind::Log, 0.0, 0.0, 50_000.0, 600_000.0),
         ];
     });
+    crate::analysis::storage_fixture::bind(&mut s);
     let titles: Vec<String> =
         crate::analysis::checks::test_kit_run(&SlowStorageCheck, &s).into_iter().map(|f| f.base.title).collect();
     assert_eq!(

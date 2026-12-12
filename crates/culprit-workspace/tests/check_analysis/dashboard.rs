@@ -37,6 +37,7 @@ fn storage_status_uses_file_identity_instead_of_ids_or_display_text() {
     other_name.name = "archive".into();
     other_name.name_token = Some(super::fixture_file_token(&other_name.name));
     r.snapshot.pressure.as_mut().unwrap().files = vec![file.clone(), other_database, shared, other_name];
+    super::storage_fixture::bind(&mut r.snapshot);
     let mut finding = r.findings[0].clone();
     r.findings.clear();
     finding.check = culprit_model::CheckId::parse("slow-storage").unwrap();

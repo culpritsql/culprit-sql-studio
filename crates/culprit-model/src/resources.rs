@@ -653,12 +653,10 @@ pub struct FileReference {
     pub write_operation: Option<FileWriteOperation>,
 }
 
-impl FileReference {
-    /// Stable within the source namespace only when workspace ingress bound the file label.
-    pub fn custody_key(&self) -> Option<String> {
-        let mut identity = self.clone();
-        identity.name = identity.name_token.as_ref()?.as_str().to_owned();
-        serde_json::to_vec(&identity).ok().map(|bytes| crate::plan::digest(&bytes))
+impl file_identity::ProjectedFile {
+    /// Match the canonical wire identity of a fully projected file, excluding measured counters.
+    fn key(self) -> Option<String> {
+        serde_json::to_vec(&self).ok().map(|bytes| crate::plan::digest(&bytes))
     }
 }
 

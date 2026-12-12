@@ -16,23 +16,34 @@ impl<'a> StorageIdentities<'a> {
 
     pub fn key(&self, file: &FileReference) -> Option<String> {
         let Some(stamps) = &self.stamps else {
-            // A native embedder may bind a file directly. External report ingress
-            // removes supplied tokens before a detached scan can reach this point.
+            // Embedders may supply an already projected reference. A name token
+            // alone cannot establish identity for a file with private context.
             return file.custody_key();
         };
-        file.clone().projected(self.selected, stamps)?.custody_key()
+        file.clone().projected(Some(self.selected), stamps)?.key()
     }
 }
 
+/// Only a complete projection may participate in a portable evidence key.
+#[derive(serde::Serialize)]
+#[serde(transparent)]
+pub(super) struct ProjectedFile(FileReference);
+
 impl FileReference {
-    fn projected(mut self, selected: &str, stamps: &StampLookup<'_>) -> Option<Self> {
-        let mut complete = true;
-        self.redact_labels(Some(selected), |kind, raw| {
+    /// A shared reference is self-contained only when all its labels are already projected.
+    /// For an original file, use the admitted snapshot's stamps through [StorageIdentities].
+    pub fn custody_key(&self) -> Option<String> {
+        self.clone().projected(None, &StampLookup::shared())?.key()
+    }
+
+    fn projected(mut self, selected: Option<&str>, stamps: &StampLookup<'_>) -> Option<ProjectedFile> {
+        let mut complete = self.context.is_valid();
+        self.redact_labels(selected, |kind, raw| {
             let masked = stamps.mask(kind, raw);
             complete &= masked != REDACTED_PLACEHOLDER;
             masked
         });
-        (complete && self.name_token.is_some()).then_some(self)
+        (complete && self.name_token.is_some()).then_some(ProjectedFile(self))
     }
 
     /// Share all private fields in the population together. A database's case
@@ -65,6 +76,19 @@ impl FileReference {
 }
 
 impl FileIo {
+    pub fn visit_sensitive(&self, visit: &mut dyn FnMut(SensitiveKind, &str)) {
+        visit(SensitiveKind::FilePath, &self.name);
+        crate::redact::visit_database_name(self.database.as_deref(), visit);
+        if let Some(replica) = &self.context.replica_id {
+            visit(SensitiveKind::Replica, replica);
+        }
+        if let Some(at) = &self.stats_reset
+            && !crate::redact::is_valid_timestamp(at)
+        {
+            visit(SensitiveKind::Epoch, at);
+        }
+    }
+
     pub fn redact_labels(&mut self, selected: &str, mask: impl FnMut(SensitiveKind, &str) -> String) {
         let mut reference = self.reference();
         reference.redact_labels(Some(selected), mask);
@@ -73,7 +97,7 @@ impl FileIo {
 
     /// A finding can use only a complete projection bound to the original row.
     pub fn projected(&self, selected: &str, stamps: &StampLookup<'_>) -> Option<Self> {
-        let reference = self.reference().projected(selected, stamps)?;
+        let ProjectedFile(reference) = self.reference().projected(Some(selected), stamps)?;
         let mut row = self.clone();
         row.apply_labels(reference);
         Some(row)
