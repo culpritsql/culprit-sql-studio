@@ -310,6 +310,17 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn a_rejected_connection_name_is_not_repeated() {
+        let canary = "CANARY_CONN_NAME_9f3a";
+        let dir = temp("conn-name");
+        let error =
+            init(&InitOptions { dir: dir.clone(), connections: vec![format!("{canary}`;")], mcp: false }).unwrap_err();
+        assert!(!error.message.contains(canary), "{error}");
+        assert!(!dir.join("AGENTS.md").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     const UNREADABLE: &str = "This project file could not be read, so nothing was written.";
     const REJECTED: &str = "This project file could not be used, so nothing was written.";
 
