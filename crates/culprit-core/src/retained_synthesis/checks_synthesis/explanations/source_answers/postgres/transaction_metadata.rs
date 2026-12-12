@@ -146,9 +146,7 @@ fn comparison_inputs<'a>(
         .collect())
 }
 fn record_limitation(explanation: &mut Explanation, message: culprit_model::i18n::Message) {
-    let text = message.render();
-    if !explanation.limitations.contains(&text) {
-        explanation.limitations.push(text);
+    if !explanation.limitation_messages.contains(&message) {
         explanation.limitation_messages.push(message);
     }
 }

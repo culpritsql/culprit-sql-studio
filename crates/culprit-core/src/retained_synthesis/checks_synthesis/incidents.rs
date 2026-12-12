@@ -176,6 +176,14 @@ pub(super) fn project(
                 entry.reasons.push(reason.clone());
             }
         }
+        let mut reason_messages = Vec::new();
+        if !explanation.limitation_messages.is_empty() {
+            reason_messages.resize(entry.reasons.len(), None);
+            for message in &explanation.limitation_messages {
+                entry.reasons.push(message.render());
+                reason_messages.push(Some(message.clone()));
+            }
+        }
         for evidence in &explanation.context_evidence {
             let reference = evidence.reference.as_ref().ok_or_else(|| locate_error!(invalid()))?;
             if !description.contains_capture_for(reference) {
@@ -208,7 +216,7 @@ pub(super) fn project(
                 victim_summary: explanation.victim_message,
                 mechanism: explanation.mechanism_message,
                 developer_action: explanation.action_message,
-                reasons: explanation.limitation_messages,
+                reasons: reason_messages,
             },
         };
         incident.redact_for_grammar(engine.owner().grammar());

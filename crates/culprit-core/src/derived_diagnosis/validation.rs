@@ -173,10 +173,14 @@ impl DerivedIncident {
             && recorded_prose(&self.developer_action, self.messages.developer_action.as_ref())
             && self.mechanism.as_ref().is_none_or(|text| recorded_prose(text, self.messages.mechanism.as_ref()))
             && (self.messages.mechanism.is_none() || self.mechanism.is_some())
-            && self.messages.reasons.iter().all(|message| {
-                let rendered = message.render();
-                self.entry.reasons.iter().any(|reason| reason == &rendered)
-            })
+            && (self.messages.reasons.is_empty()
+                || (self.messages.reasons.len() == self.entry.reasons.len()
+                    && self
+                        .entry
+                        .reasons
+                        .iter()
+                        .zip(&self.messages.reasons)
+                        .all(|(reason, message)| recorded_prose(reason, message.as_ref()))))
             && queries.clone().count() <= MAX_DERIVED_QUERIES
             && queries.all(DerivedIncidentQuery::is_valid)
             && self.affected_queries.iter().chain(&self.candidate_queries).all(|query| query.causal_role.is_none())
