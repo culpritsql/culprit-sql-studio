@@ -1,6 +1,6 @@
 //! Shared identity tokenization and catalog-aware disclosure helpers across report, finding, section, and MCP projections.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use culprit_core::{
     Finding, FindingId, GenericSection, JobEntryRow, JobsSection, LocalizedText, Metric, SectionCell, SnapshotDraft,
@@ -17,7 +17,10 @@ use crate::redaction_ingress::RedactionIngress;
 
 /// Resolves raw identities to connection-scoped redaction tokens (when provisioned), pre-stamped tokens,
 /// or [`REDACTED_PLACEHOLDER`] when unstamped.
-pub struct IdentityMasker<'a>(IdentityMaskerInner<'a>);
+pub struct IdentityMasker<'a> {
+    inner: IdentityMaskerInner<'a>,
+    finding_aliases: BTreeMap<String, String>,
+}
 
 enum IdentityMaskerInner<'a> {
     Unstamped,
@@ -27,28 +30,75 @@ enum IdentityMaskerInner<'a> {
 
 impl IdentityMasker<'static> {
     pub fn unstamped() -> Self {
-        Self(IdentityMaskerInner::Unstamped)
+        Self::new(IdentityMaskerInner::Unstamped)
     }
 
     pub(crate) fn keyed(ingress: RedactionIngress) -> Self {
-        Self(IdentityMaskerInner::Keyed(ingress))
+        Self::new(IdentityMaskerInner::Keyed(ingress))
     }
 }
 
 impl<'a> IdentityMasker<'a> {
+    fn new(inner: IdentityMaskerInner<'a>) -> Self {
+        Self { inner, finding_aliases: BTreeMap::new() }
+    }
+
+    pub fn for_report(report: &'a culprit_core::Report) -> Self {
+        Self::from_snapshot(&report.snapshot).with_findings(&report.findings)
+    }
+
+    /// Without a key, distinct subjects of a check can share a placeholder. Assign public
+    /// ordinals in report order, before filtering or pagination. No label bytes enter the ordinal.
+    pub fn with_findings<'f>(mut self, findings: impl IntoIterator<Item = &'f Finding>) -> Self {
+        if self.is_keyed() {
+            return self;
+        }
+        self.finding_aliases.clear();
+        let mut groups = BTreeMap::<String, Vec<&str>>::new();
+        let mut seen = BTreeSet::new();
+        let mut reserved = BTreeSet::new();
+        for finding in findings {
+            if !seen.insert(finding.id.as_str()) {
+                continue;
+            }
+            let projected = mask_finding_id_for_redaction(finding, &self);
+            reserved.insert(projected.clone());
+            if finding_id_embeds_identity(finding) {
+                groups.entry(projected).or_default().push(finding.id.as_str());
+            }
+        }
+        for (placeholder, originals) in groups {
+            if originals.len() < 2 {
+                continue;
+            }
+            let mut ordinal = 0;
+            for original in originals {
+                loop {
+                    ordinal += 1;
+                    let public = format!("{placeholder}-{ordinal}");
+                    if reserved.insert(public.clone()) {
+                        self.finding_aliases.insert(original.to_owned(), public);
+                        break;
+                    }
+                }
+            }
+        }
+        self
+    }
+
     pub fn from_snapshot(snapshot: &'a SnapshotDraft) -> Self {
         match snapshot.redaction_stamps.as_ref() {
-            Some(stamps) => Self(IdentityMaskerInner::Stamps(stamps.lookup())),
-            None => Self(IdentityMaskerInner::Unstamped),
+            Some(stamps) => Self::new(IdentityMaskerInner::Stamps(stamps.lookup())),
+            None => Self::new(IdentityMaskerInner::Unstamped),
         }
     }
 
     pub fn is_keyed(&self) -> bool {
-        matches!(self.0, IdentityMaskerInner::Keyed(_))
+        matches!(self.inner, IdentityMaskerInner::Keyed(_))
     }
 
     pub fn stamp(&self, kind: SensitiveKind, raw: &str) -> Option<RedactionToken> {
-        match &self.0 {
+        match &self.inner {
             IdentityMaskerInner::Keyed(ingress) => Some(ingress.stamp_kind(kind, raw)),
             IdentityMaskerInner::Stamps(_) | IdentityMaskerInner::Unstamped => None,
         }
@@ -58,7 +108,7 @@ impl<'a> IdentityMasker<'a> {
         if raw.is_empty() {
             return String::new();
         }
-        match &self.0 {
+        match &self.inner {
             IdentityMaskerInner::Keyed(ingress) => ingress.stamp_kind(kind, raw).as_str().to_owned(),
             IdentityMaskerInner::Stamps(lookup) => lookup.mask(kind, raw),
             IdentityMaskerInner::Unstamped => REDACTED_PLACEHOLDER.to_owned(),
@@ -184,23 +234,23 @@ pub fn finding_id_str_embeds_identity(_id: &str) -> bool {
 
 /// Mask an identity-bearing [`FindingId`] under `!policy.allows_original()`, keeping identity-free IDs unchanged.
 pub fn mask_finding_id(finding: &Finding, policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> FindingId {
-    if policy.allows_original() || !finding_id_embeds_identity(finding) {
+    if policy.allows_original() {
         return finding.id.clone();
     }
-    let Some((check, suffix)) = finding.id.as_str().split_once(':') else {
-        return FindingId::from_static("finding:[redacted]");
-    };
-    let token = masker.mask(SensitiveKind::NativeIdentity, suffix);
-    FindingId::parse(&format!("{check}:{token}")).unwrap_or_else(|_| FindingId::from_static("finding:[redacted]"))
+    let public = mask_finding_id_for_redaction(finding, masker);
+    FindingId::parse(&public).unwrap_or_else(|_| FindingId::from_static("finding:[redacted]"))
 }
 
-/// Mask an identity-bearing finding's ID using its typed [`Finding::subject`] (never a check-name heuristic).
+/// Mask the typed subject using the published identifier for this report.
 pub fn mask_finding_id_for_redaction(finding: &Finding, masker: &IdentityMasker<'_>) -> String {
     if !finding_id_embeds_identity(finding) {
         return finding.id.as_str().to_owned();
     }
+    if let Some(alias) = masker.finding_aliases.get(finding.id.as_str()) {
+        return alias.clone();
+    }
     let Some((check, suffix)) = finding.id.as_str().split_once(':') else {
-        return "[unknown]".to_owned();
+        return "finding:[redacted]".to_owned();
     };
     let token = masker.mask(SensitiveKind::NativeIdentity, suffix);
     format!("{check}:{token}")
@@ -248,10 +298,19 @@ pub fn matches_finding_id(
         return finding.id == requested;
     }
     if !masker.is_keyed() {
-        if !allows_original && embeds_identity {
-            return requested == mask_finding_id_for_redaction(finding, masker);
+        if !embeds_identity || finding.id == requested {
+            return false;
         }
-        return false;
+        let published = mask_finding_id_for_redaction(finding, masker);
+        return match (published.split_once(':'), requested.split_once(':')) {
+            (Some((check, suffix)), Some((candidate, supplied))) if check == candidate => {
+                match RedactionToken::parse(suffix) {
+                    Ok(expected) => RedactionToken::parse(supplied).is_ok_and(|value| expected.ct_eq(&value)),
+                    Err(_) => supplied == suffix,
+                }
+            }
+            _ => false,
+        };
     }
     if !embeds_identity {
         return false;
@@ -269,6 +328,22 @@ pub fn matches_finding_id(
         return false;
     };
     masker.stamp(SensitiveKind::NativeIdentity, orig_suffix).is_some_and(|expected| expected.ct_eq(&req_token))
+}
+
+/// A match is useful only when it names one original. Verification can see the same ID in
+/// both scans, but a placeholder shared by distinct originals must never select the first.
+pub(crate) fn unique_finding_match<'f>(
+    findings: impl IntoIterator<Item = &'f Finding>,
+    requested: &str,
+    allows_original: bool,
+    masker: &IdentityMasker<'_>,
+) -> Option<(usize, &'f Finding)> {
+    let mut matching = findings
+        .into_iter()
+        .enumerate()
+        .filter(|(_, finding)| matches_finding_id(finding, requested, allows_original, masker));
+    let selected = matching.next()?;
+    matching.all(|(_, other)| other.id == selected.1.id).then_some(selected)
 }
 
 fn identity_kind_for_key(key: &str) -> Option<SensitiveKind> {
@@ -1000,6 +1075,13 @@ mod tests {
         assert!(
             !matches_finding_id(&finding, "config:sqlite-statistics", false, &masker),
             "a raw database id stays refused when the publication is unstamped"
+        );
+        let mut other = finding.clone();
+        other.id = FindingId::parse("config:other-database").unwrap();
+        assert!(unique_finding_match([&finding, &other], &published, false, &masker).is_none());
+        assert_eq!(
+            unique_finding_match([&finding, &finding], &published, false, &masker).map(|(index, _)| index),
+            Some(0),
         );
     }
 }

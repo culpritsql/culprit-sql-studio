@@ -808,10 +808,12 @@ impl Out {
         let policy = SqlDisclosure::redacted(admitted.snapshot().engine());
         let report = admitted.wire();
         let mut finding = finding.clone();
-        culprit_workspace::presentation::findings::project(
+        let masker = culprit_workspace::presentation::mask::IdentityMasker::for_report(report);
+        culprit_workspace::presentation::findings::project_with(
             &mut finding,
             policy,
             culprit_workspace::presentation::findings::FixSql::ReportGrammar,
+            &masker,
         )?;
         let brief = format!(
             "{} · {}

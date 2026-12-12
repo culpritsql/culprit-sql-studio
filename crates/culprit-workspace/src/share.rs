@@ -464,11 +464,10 @@ impl Workspace {
         };
         let verification = match observation.finish_call(result).into_result() {
             Ok(after) => {
-                let masker = self.identity_masker_for_route(route);
-                let masked_finding_ids: std::collections::BTreeMap<String, String> = before
-                    .findings
-                    .iter()
-                    .chain(&after.requested.findings)
+                let findings = before.findings.iter().chain(&after.requested.findings);
+                let masker = self.identity_masker_for_route(route).with_findings(findings.clone());
+                let masked_finding_ids: std::collections::BTreeMap<String, String> = findings
+                    .clone()
                     .map(|finding| {
                         (
                             finding.id.to_string(),
@@ -479,22 +478,14 @@ impl Workspace {
                 let resolved_ids: Vec<String> = ids
                     .iter()
                     .map(|requested| {
-                        before
-                            .findings
-                            .iter()
-                            .chain(&after.requested.findings)
-                            .find(|finding| {
-                                crate::presentation::mask::matches_finding_id(
-                                    finding,
-                                    requested,
-                                    allows_original,
-                                    &masker,
-                                )
-                            })
-                            .map(|finding| finding.id.to_string())
-                            .unwrap_or_else(|| {
-                                if allows_original { requested.clone() } else { "[unknown]".to_owned() }
-                            })
+                        crate::presentation::mask::unique_finding_match(
+                            findings.clone(),
+                            requested,
+                            allows_original,
+                            &masker,
+                        )
+                        .map(|(_, finding)| finding.id.to_string())
+                        .unwrap_or_else(|| if allows_original { requested.clone() } else { "[unknown]".to_owned() })
                     })
                     .collect();
                 crate::run_blocking(move || {

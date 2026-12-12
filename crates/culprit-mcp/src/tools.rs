@@ -821,9 +821,10 @@ impl CulpritMcp {
                 };
                 let engine = self.roster().require(&successor.engine())?;
                 let masker = successor.identity_masker();
-                Ok(ToolOutput::ProviderScan(
-                    call?.map(move |report| view::findings(&report, engine, None, Severity::Low, 30, policy, &masker)),
-                ))
+                Ok(ToolOutput::ProviderScan(call?.map(move |report| {
+                    let masker = masker.with_findings(&report.findings);
+                    view::findings(&report, engine, None, Severity::Low, 30, policy, &masker)
+                })))
             }),
             Some(ToolId::Dashboard) => tool_task(move || async move {
                 let (a, window) = input.checked(with_window!(DashboardArgs))?;
@@ -841,6 +842,7 @@ impl CulpritMcp {
                         .map_err(|error| saved_report_error(&a.connection, error))?;
                     report.map(|report| report.findings)
                 };
+                let masker = masker.with_findings(findings.as_deref().unwrap_or_default());
                 culprit_workspace::presentation::dashboard::project(
                     &mut dashboard,
                     engine,
@@ -1052,27 +1054,24 @@ impl CulpritMcp {
                 let result = self.authorized_result(&source, &connection, result)?;
                 let engine = self.roster().require(&source.engine())?;
                 let policy = self.publication_sql(&source, &connection)?;
-                let masker = source.identity_masker();
-                let known: Option<std::collections::BTreeMap<String, String>> = if policy.allows_original() {
+                let report = if policy.allows_original() {
                     None
                 } else {
-                    let report = self
-                        .authorized_result(&source, &connection, source.report(None, None))
-                        .map_err(|error| saved_report_error(&connection, error))?;
-                    report.map(|report| {
-                        report
-                            .findings
-                            .iter()
-                            .map(|f| {
-                                (
-                                    f.id.to_string(),
-                                    culprit_workspace::presentation::mask::mask_finding_id(f, policy, &masker)
-                                        .to_string(),
-                                )
-                            })
-                            .collect()
-                    })
+                    self.authorized_result(&source, &connection, source.report(None, None))
+                        .map_err(|error| saved_report_error(&connection, error))?
                 };
+                let masker = source.identity_masker().with_findings(report.iter().flat_map(|report| &report.findings));
+                let known = report.map(|report| {
+                    report
+                        .findings
+                        .iter()
+                        .map(|finding| {
+                            let public =
+                                culprit_workspace::presentation::mask::mask_finding_id_for_redaction(finding, &masker);
+                            (finding.id.to_string(), public)
+                        })
+                        .collect()
+                });
                 Ok(crate::locks::deadlocks(&result, engine, policy, &masker, known.as_ref())?)
             }),
             Some(ToolId::Waits) => tool_task(move || async move {
@@ -1182,7 +1181,7 @@ impl CulpritMcp {
                 }
                 let report = self.report_for(&source, &a.connection, window, a.report_id.as_deref())?;
                 let engine = self.roster().require(&source.engine())?;
-                let masker = source.identity_masker();
+                let masker = source.identity_masker().with_findings(&report.findings);
                 Ok(view::findings(
                     &report,
                     engine,
@@ -1207,7 +1206,7 @@ impl CulpritMcp {
                 report.snapshot.environment = source.environment();
                 let admitted = culprit_workspace::resolve_report(&report, self.roster())?;
                 let policy = self.publication_sql(&source, &a.connection)?;
-                let masker = source.identity_masker();
+                let masker = source.identity_masker().with_findings(&report.findings);
                 Ok(view::finding_in(&admitted, &report.findings[index], policy, &masker)?)
             }
             Some(ToolId::TopQueries) => {
@@ -1243,7 +1242,7 @@ impl CulpritMcp {
                 report.snapshot.environment = source.environment();
                 let engine = self.roster().require(&source.engine())?;
                 let policy = crate::disclosure::for_current_grant(engine, &current);
-                let masker = source.identity_masker();
+                let masker = source.identity_masker().with_findings(&report.findings);
                 Ok(view::query_at_publication(&report, &a.query_id, policy, self.roster(), &masker)?)
             }
             Some(ToolId::Mark) => {
@@ -1295,6 +1294,7 @@ impl CulpritMcp {
                         .map_err(|error| saved_report_error(&a.connection, error))?;
                     report.map(|report| report.findings)
                 };
+                let masker = masker.with_findings(findings.as_deref().unwrap_or_default());
                 crate::disclosure::index_advice(&mut advice, policy, &masker, findings.as_deref(), self.roster())?;
                 Ok(culprit_model::with_presentation(policy.advice_presentation(), || response::value(advice))?)
             }
@@ -1328,7 +1328,7 @@ impl CulpritMcp {
                 } else {
                     crate::disclosure::for_current_grant(engine, &current)
                 };
-                let masker = source.identity_masker();
+                let masker = source.identity_masker().with_findings(&report.wire().findings);
                 let markdown =
                     crate::disclosure::finding_markdown(&report, &report.wire().findings[index], policy, &masker)?;
                 if policy.allows_original() {

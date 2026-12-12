@@ -661,7 +661,7 @@ impl AgentRead<'_> {
         let masker = self.identity_masker();
         let allows_original = self.access() == AgentAccess::Query;
         self.select_saved_report(window_minutes, report_id, |view| {
-            view.finding_index_with_masker(id, allows_original, &masker).ok_or(missing)
+            view.finding_index_with_masker(id, allows_original, masker).ok_or(missing)
         })
     }
 
@@ -725,7 +725,7 @@ impl AgentRead<'_> {
         let allows_original = self.access() == AgentAccess::Query;
         let (report, index) = self
             .select_saved_report(None, None, |report| {
-                report.finding_index_with_masker(id, allows_original, &masker).ok_or_else(|| {
+                report.finding_index_with_masker(id, allows_original, masker).ok_or_else(|| {
                     Error::not_found(t!("engine.share.no_finding", id = id, name = name))
                         .with_hint(t!("engine.share.no_finding_hint", name = name))
                 })

@@ -489,7 +489,6 @@ async fn saved_tools_publish_the_same_evidence_after_query_access_is_removed() {
     );
     query.parameters = Some(CANARY.into());
     let query_id = query.id.clone();
-    let finding_id = report.findings[0].id.clone();
     let table = {
         let column = &mut report.snapshot.columns[0];
         column.default = Some(format!("'{CANARY}'"));
@@ -497,6 +496,9 @@ async fn saved_tools_publish_the_same_evidence_after_query_access_is_removed() {
     };
     culprit_workspace::reports::save(&server.ws.connection_reports_dir("shop"), &report).unwrap();
 
+    let saved = server.ws.latest_report("shop", None).unwrap().unwrap();
+    let finding_id = saved.findings.iter().filter(|f| f.check == "missing-index").nth(1).unwrap().id.clone();
+    let public_id = "missing-index:[redacted]-2";
     let tools = [
         ("findings", json!({"connection":"shop", "limit":100})),
         ("finding", json!({"connection":"shop", "id":finding_id})),
@@ -513,31 +515,62 @@ async fn saved_tools_publish_the_same_evidence_after_query_access_is_removed() {
     }
     server.ws.set_agent_access("shop", AgentAccess::Stats).unwrap();
     for ((name, args), full) in tools.iter().zip(query_grant) {
-        let reply = server.handle("contract", name, args.as_object().unwrap().clone()).await;
+        let mut args = args.as_object().unwrap().clone();
+        if let Some(key) = match *name {
+            "finding" => Some("id"),
+            "export_finding" => Some("finding_id"),
+            _ => None,
+        } {
+            for refused in [finding_id.as_str(), "missing-index:[redacted]"] {
+                args[key] = json!(refused);
+                let denial = server.handle("contract", name, args.clone()).await;
+                assert_eq!(body(&denial)["error"]["code"], "not_found");
+            }
+            args[key] = json!(public_id);
+        }
+        let reply = server.handle("contract", name, args).await;
         assert_ne!(reply.is_error, Some(true), "{name}: {}", body(&reply));
         assert_eq!(disclosure_probe::violation(&serde_json::to_string(&reply).unwrap()), None, "{name}");
         let limited = body(&reply);
         assert!(!limited.to_string().contains(CANARY), "{name}: {limited}");
         match *name {
             "findings" => {
-                let facts = |value: &Value| {
-                    value["findings"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .map(|finding| {
-                            json!([finding["id"], finding["severity"], finding["confidence"], finding["category"]])
-                        })
-                        .collect::<Vec<_>>()
-                };
-                assert_eq!(facts(&limited), facts(&full));
+                let originals = full["findings"].as_array().unwrap();
+                let published = limited["findings"].as_array().unwrap();
+                assert_eq!(originals.len(), saved.findings.len());
+                assert_eq!(published.len(), originals.len());
+                let mut unique = std::collections::BTreeSet::new();
+                for ((raw, public), finding) in originals.iter().zip(published).zip(&saved.findings) {
+                    assert_eq!(raw["id"], finding.id.as_str());
+                    for key in ["severity", "confidence", "category"] {
+                        assert_eq!(public[key], raw[key]);
+                    }
+                    let id = public["id"].as_str().unwrap();
+                    assert!(unique.insert(id), "ambiguous public id {id}");
+                    match finding.subject.kind {
+                        culprit_core::SubjectKind::Query | culprit_core::SubjectKind::Setting => {
+                            assert_eq!(public["id"], raw["id"])
+                        }
+                        culprit_core::SubjectKind::Database
+                        | culprit_core::SubjectKind::Table
+                        | culprit_core::SubjectKind::Index => {
+                            assert_ne!(public["id"], raw["id"]);
+                            assert!(id.starts_with(&format!("{}:[redacted]", finding.check)), "{id}");
+                        }
+                    }
+                    if finding.id == finding_id {
+                        assert_eq!(id, public_id);
+                    }
+                }
                 assert!(full["findings"].as_array().unwrap().iter().any(|finding| finding["title"] != "…"));
                 assert!(limited["findings"].as_array().unwrap().iter().all(|finding| finding["title"] == "…"));
             }
             "finding" => {
                 assert_ne!(full["title"], "…");
                 assert_eq!(limited["title"], "…");
-                for key in ["id", "severity", "confidence", "category", "query_ids"] {
+                assert_eq!(full["id"], finding_id.as_str());
+                assert_eq!(limited["id"], public_id);
+                for key in ["severity", "confidence", "category", "query_ids"] {
                     assert_eq!(limited[key], full[key]);
                 }
             }
@@ -555,7 +588,9 @@ async fn saved_tools_publish_the_same_evidence_after_query_access_is_removed() {
             }
             "export_finding" => {
                 assert_eq!(limited, full);
-                assert!(limited["markdown"].as_str().unwrap().contains(finding_id.as_str()));
+                let markdown = limited["markdown"].as_str().unwrap();
+                assert!(markdown.contains(public_id));
+                assert!(!markdown.contains(finding_id.as_str()));
             }
             _ => unreachable!(),
         }
