@@ -183,7 +183,7 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
             let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe)?;
             let result = ws.probe_in(&name, observation.operation()?).await;
             let attempt = culprit_workspace::project_probe_attempt_in(observation.finish_call(result), ws.roster())?;
-            out.observed_probe(&attempt);
+            out.observed_probe(&attempt, ws.roster())?;
             attempt.require_connected()?;
             Ok(0)
         }
@@ -321,7 +321,7 @@ async fn run_add_command(
         let result = ws.test_connection_in(&new, observation.operation()?).await;
         let attempt = culprit_workspace::project_probe_attempt_in(observation.finish_call(result), ws.roster())?;
         if let Err(error) = attempt.require_connected() {
-            out.observed_probe(&attempt);
+            out.observed_probe(&attempt, ws.roster())?;
             return Err(error);
         }
         Some(attempt)

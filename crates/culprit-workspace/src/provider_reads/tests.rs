@@ -906,6 +906,34 @@ fn original_failure(original: OriginalProbeResult) -> Option<String> {
     }
 }
 
+#[test]
+fn connected_probe_advice_is_presented_even_when_finalization_fails() {
+    let report: culprit_core::Report =
+        serde_json::from_str(include_str!("../../../../fixtures/mssql-demo-staging.report.json")).unwrap();
+    let server = report.snapshot.server;
+    let roster = culprit_portable_roster::builtin_roster();
+    let excluded = culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap();
+    let original = OriginalProbeResult::Connected { server: server.clone() };
+    let failed = ProbeOutcome::FinalizationFailed { original, error: failure() };
+    for (outcome, path) in
+        [(ProbeOutcome::Connected { server }, "/outcome/server"), (failed, "/outcome/original/server")]
+    {
+        let attempt = ObservedProbeAttempt {
+            outcome,
+            acquisition: ProviderAcquisitionReport::Unavailable { reason: "fixture".into() },
+        };
+        let presented = present_probe_attempt(&attempt, &roster).unwrap();
+        let server = presented.pointer(path).unwrap();
+        let missing =
+            server["missing"].as_array().unwrap().iter().find(|item| item["capability"] == "query-store").unwrap();
+        assert_eq!(
+            missing["action"]["sql"],
+            "ALTER DATABASE CURRENT SET QUERY_STORE = ON (OPERATION_MODE = READ_WRITE);"
+        );
+        assert!(present_probe_attempt(&attempt, &excluded).is_err());
+    }
+}
+
 #[tokio::test]
 async fn scoped_probe_keeps_the_legacy_server_and_refuses_an_excluded_reply() {
     let home = tempfile::tempdir().unwrap();

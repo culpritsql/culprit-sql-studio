@@ -84,16 +84,35 @@ pub fn project_probe_attempt_in(
     roster: &Roster,
 ) -> culprit_core::Result<ObservedProbeAttempt> {
     let reply = project_probe_attempt(attempt)?;
+    probe_owner(&reply, roster)?;
+    Ok(reply)
+}
+
+fn probe_owner(
+    reply: &ObservedProbeAttempt,
+    roster: &Roster,
+) -> culprit_core::Result<Option<culprit_core::ResolvedEngine>> {
     let server = match &reply.outcome {
         ProbeOutcome::Connected { server }
         | ProbeOutcome::NativeWorkUnconfirmed { original: OriginalProbeResult::Connected { server }, .. }
         | ProbeOutcome::FinalizationFailed { original: OriginalProbeResult::Connected { server }, .. } => Some(server),
         _ => None,
     };
-    if let Some(server) = server {
-        roster.require(&server.engine)?;
+    server.map(|server| roster.require(&server.engine)).transpose()
+}
+
+/// A failed finalization may still carry a connected server with actionable SQL.
+pub fn present_probe_attempt(
+    attempt: &ObservedProbeAttempt,
+    roster: &Roster,
+) -> culprit_core::Result<serde_json::Value> {
+    match probe_owner(attempt, roster)? {
+        Some(engine) => {
+            culprit_model::present_json_for_engine(attempt, engine, roster, culprit_model::AdviceDisclosure::Granted)
+        }
+        None => serde_json::to_value(attempt)
+            .map_err(|_| culprit_core::Error::invalid(culprit_core::t!("collection.invalid_source"))),
     }
-    Ok(reply)
 }
 
 pub(crate) fn requested_call(

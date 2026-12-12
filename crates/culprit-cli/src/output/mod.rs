@@ -481,10 +481,7 @@ impl Out {
         out
     }
 
-    pub fn server(&self, server: &ServerInfo) {
-        if self.format == Format::Json {
-            return self.json(&json!(server));
-        }
+    fn server_line(&self, server: &ServerInfo) {
         println!(
             "{} {}{}",
             self.paint(GREEN, "✓"),
@@ -499,14 +496,16 @@ impl Out {
         server: ResolvedServer<'_>,
         locked: &[LockedCheck],
         acquisition: Option<&culprit_core::ProviderAcquisitionReport>,
-    ) {
+    ) -> culprit_core::Result<()> {
         let engine = server.engine();
         let server = server.wire();
         if self.format == Format::Json {
-            return self
-                .json(&json!({"connection":info,"server":server,"locked":locked,"provider_acquisition":acquisition}));
+            let server =
+                culprit_model::present_json_value(server, culprit_model::AdvicePresentation::granted_for(engine))?;
+            self.json(&json!({"connection":info,"server":server,"locked":locked,"provider_acquisition":acquisition}));
+            return Ok(());
         }
-        self.server(server);
+        self.server_line(server);
         println!(
             "  {}{}",
             t!("cli.doctor.version", version = &server.version),
@@ -521,8 +520,8 @@ impl Out {
         }
         for m in &server.missing {
             println!("  {} {} — {}", self.paint(RED, "✗"), m.capability.label_for_in(engine), m.reason);
-            if let Some(fix) = &m.fix {
-                println!("    {}", self.paint(DIM, &fix.text().replace('\n', "\n    ")));
+            if let Some(fix) = m.present_fix(culprit_model::AdviceDisclosure::Granted, engine.spec())? {
+                println!("    {}", self.paint(DIM, &fix.replace('\n', "\n    ")));
             }
         }
         if !locked.is_empty() {
@@ -533,6 +532,7 @@ impl Out {
                 println!("  {}", t!("cli.doctor.needs", check = &l.check.title, needs = format::list(&needs)));
             }
         }
+        Ok(())
     }
 
     pub(crate) fn current_acquisition(&self, report: &culprit_core::ProviderAcquisitionReport) {
@@ -540,15 +540,20 @@ impl Out {
             println!("{}", culprit_workspace::presentation::native::provider_acquisition_brief(report));
         }
     }
-    pub(crate) fn observed_probe(&self, attempt: &culprit_core::ObservedProbeAttempt) {
+    pub(crate) fn observed_probe(
+        &self,
+        attempt: &culprit_core::ObservedProbeAttempt,
+        roster: &culprit_core::Roster,
+    ) -> culprit_core::Result<()> {
         if self.format == Format::Json {
-            self.json(&json!(attempt));
-            return;
+            self.json(&culprit_workspace::present_probe_attempt(attempt, roster)?);
+            return Ok(());
         }
         if let culprit_core::ProbeOutcome::Connected { server } = &attempt.outcome {
-            self.server(server);
+            self.server_line(server);
         }
-        println!("{}", culprit_workspace::presentation::native::provider_acquisition_brief(&attempt.acquisition));
+        self.current_acquisition(&attempt.acquisition);
+        Ok(())
     }
     pub(crate) fn acquisition_failure(
         &self,

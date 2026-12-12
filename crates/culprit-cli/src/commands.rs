@@ -18,13 +18,13 @@ pub(super) async fn doctor(ws: &Workspace, connection: &str, out: &Out) -> Resul
     let server = match attempt.require_connected() {
         Ok(server) => server,
         Err(error) => {
-            out.observed_probe(&attempt);
+            out.observed_probe(&attempt, ws.roster())?;
             return Err(error);
         }
     };
     let engine = ws.roster().require(&info.engine)?;
     let (server, locked) = doctor_checks(server, engine, |server| ws.locked_checks(server))?;
-    out.doctor(&info, server, &locked, Some(&attempt.acquisition));
+    out.doctor(&info, server, &locked, Some(&attempt.acquisition))?;
     out.current_acquisition(&attempt.acquisition);
     Ok(0)
 }
