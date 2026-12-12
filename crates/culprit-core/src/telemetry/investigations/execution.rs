@@ -158,37 +158,42 @@ impl DiagnosticInvestigationIntent {
 
     /// Native result facts must retain this exact question and the separately admitted execution generation.
     pub fn matches_result_source(&self, source: &CollectionDescription) -> bool {
-        let Ok(selection) = self.selection() else {
-            return false;
-        };
-        self.is_valid()
-            && match &self.execution {
-                DiagnosticExecutionBinding::NativeRead { execution } => {
-                    execution.matches_target(&source.target)
-                        && (if matches!(
-                            &source.observation,
-                            SourceObservation::Activity { header: Some(ActivityCaptureHeader::SourceRead(_)), .. }
-                        ) {
-                            matches!(
-                                &self.focus,
-                                DiagnosticFocus::SourceRead { focus }
-                                    if focus.question.collection() == TelemetryCollection::Activity && source.observation.source_read_question() == Some(focus.question)
-                            ) && &source.partition == execution.partition()
-                        } else {
-                            source.partition == SourcePartition::Target
-                        })
-                        && source
-                            .observation
-                            .execution_context()
-                            .is_some_and(|context| execution.matches_context(context))
-                }
-                _ => {
-                    source.target == self.qualification.scope().target()
-                        && source.partition == *self.qualification.scope().partition()
-                }
+        self.validate_result_source(source).is_ok()
+    }
+
+    pub(super) fn validate_result_source(&self, source: &CollectionDescription) -> Result<()> {
+        if !self.is_valid() || !self.matches_result_owner(source) {
+            return Err(crate::locate_error!(invalid()));
+        }
+        source.matches_request(&CollectionRequest {
+            subject: self.subject(),
+            selection: self.selection()?,
+            budget: self.budget.clone(),
+        })
+    }
+
+    fn matches_result_owner(&self, source: &CollectionDescription) -> bool {
+        match &self.execution {
+            DiagnosticExecutionBinding::NativeRead { execution } => {
+                execution.matches_target(&source.target)
+                    && (if matches!(
+                        &source.observation,
+                        SourceObservation::Activity { header: Some(ActivityCaptureHeader::SourceRead(_)), .. }
+                    ) {
+                        matches!(
+                            &self.focus,
+                            DiagnosticFocus::SourceRead { focus }
+                                if focus.question.collection() == TelemetryCollection::Activity && source.observation.source_read_question() == Some(focus.question)
+                        ) && &source.partition == execution.partition()
+                    } else {
+                        source.partition == SourcePartition::Target
+                    })
+                    && source.observation.execution_context().is_some_and(|context| execution.matches_context(context))
             }
-            && source
-                .matches_request(&CollectionRequest { subject: self.subject(), selection, budget: self.budget.clone() })
-                .is_ok()
+            _ => {
+                source.target == self.qualification.scope().target()
+                    && source.partition == *self.qualification.scope().partition()
+            }
+        }
     }
 }

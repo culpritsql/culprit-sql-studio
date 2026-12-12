@@ -9,20 +9,6 @@ pub type CollectionManifest = culprit_protocol::CollectionManifest<
     ReadWorkMetrics,
 >;
 
-impl culprit_protocol::ManifestInvestigation<CollectionRequest, CollectionDescription>
-    for DiagnosticInvestigationLineage
-{
-    type Intent = DiagnosticInvestigationIntent;
-
-    fn intent(&self, request: &CollectionRequest) -> Result<Self::Intent> {
-        self.intent_for_request(request)
-    }
-
-    fn validate_source(source: &CollectionDescription, request: &CollectionRequest) -> Result<()> {
-        source.matches_request(request)
-    }
-}
-
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
