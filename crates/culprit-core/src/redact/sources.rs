@@ -26,15 +26,15 @@ impl<'a, 's> SourceLabels<'a, 's> {
         result
     }
 
-    pub(super) fn native_owner(&self) -> &'static dyn crate::engines::NativeEngineSpec {
-        crate::engines::native_spec_for_id(self.owner)
+    pub(super) fn owner(&self) -> &EngineId {
+        self.owner
     }
 
     pub(super) fn name(&mut self, source: &str) -> String {
         if source == self.owner.as_str()
             || matches!(source, crate::observation::SOURCE_ACQUISITION | crate::observation::PROVIDER_ACQUISITION)
             || crate::source_id::ALL.iter().any(|id| crate::same_source(id, source))
-            || self.native_owner().declares_native_source(source)
+            || crate::engines::native_spec_for_id(self.owner).declares_native_source(source)
         {
             return source.to_owned();
         }
