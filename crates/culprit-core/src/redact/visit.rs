@@ -36,12 +36,7 @@ pub fn visit_snapshot_sensitive(snapshot: &Snapshot, visit: &mut dyn FnMut(Sensi
         visit(SensitiveKind::SourceName, source.source.as_str());
     }
     if let Some(pressure) = &snapshot.pressure {
-        for file in &pressure.files {
-            visit(SensitiveKind::FilePath, &file.name);
-        }
-        for replica in &pressure.replicas {
-            visit(SensitiveKind::Replica, &replica.name);
-        }
+        super::pressure::visit(&pressure.base, visit);
         if let Some(waits) = &pressure.native.wait_counters {
             visit_wait_counters(waits, visit);
         }
