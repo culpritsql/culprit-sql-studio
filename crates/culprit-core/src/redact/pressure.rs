@@ -108,7 +108,8 @@ impl PressureLabels<'_, '_> {
         }
         let next = self.detached.len() + 1;
         let ordinal = self.detached.entry((kind, label.to_owned())).or_insert(next);
-        format!("{}#{ordinal}", kind.sql_placeholder())
+        // Native qualifier keys are sorted. Lexical and traversal order must still agree past #9.
+        format!("{}#{ordinal:08}", kind.sql_placeholder())
     }
 
     pub(super) fn database(&mut self, label: &mut Option<String>) {
