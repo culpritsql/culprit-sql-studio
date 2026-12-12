@@ -118,6 +118,27 @@ fn showplan_masks_element_bodies_and_routes_statement_attributes_through_the_sta
 }
 
 #[test]
+fn showplan_validates_every_fragment_root_and_each_identifier_slot() {
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    let policy = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).plan_policy();
+    for raw in ["<EvilRoot/>", "<StmtSimple/><private_host/>"] {
+        assert_eq!(
+            crate::redact::redact_native_in(raw, policy),
+            culprit_mssql_portable::plan::showplan::redaction_failed()
+        );
+    }
+    let raw = r#"<Object Table="private_db.orders" Schema="[d.bo]" Alias="o"/><ColumnReference Column="@p"/><RelOp EstimateRows="1e9999" EstimateIO="1e-3"/>"#;
+    let public = crate::redact::redact_native_in(raw, policy);
+    assert_eq!(attribute(&public, "Object", "Table"), "…");
+    assert_eq!(attribute(&public, "Object", "Schema"), "[d.bo]");
+    assert_eq!(attribute(&public, "Object", "Alias"), "o");
+    assert_eq!(attribute(&public, "ColumnReference", "Column"), "@p");
+    assert_eq!(attribute(&public, "RelOp", "EstimateRows"), "…");
+    assert_eq!(attribute(&public, "RelOp", "EstimateIO"), "1e-3");
+    assert_eq!(crate::redact::redact_native_in(&public, policy), public);
+}
+
+#[test]
 fn psp_boundary_values_are_withheld_for_every_native_spelling_while_ids_and_measurements_survive() {
     let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
     let mssql_plan_policy = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).plan_policy();
