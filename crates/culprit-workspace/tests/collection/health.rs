@@ -1,6 +1,6 @@
 //! The host projects validated native assignments into the collector’s portable health contracts.
-use culprit_collector_host::health::CollectorHealth;
 use culprit_core::telemetry::*;
+use culprit_workspace::collector::health::CollectorHealth;
 
 fn empty_outbox() -> OutboxStatus {
     OutboxStatus {

@@ -1,10 +1,10 @@
-use crate::{NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace};
-use async_trait::async_trait;
-use culprit_collector_host::{
+use crate::collector::{
     fleet::{FleetJournal, FleetRunner},
     health::CollectorHealth,
     outbox::Outbox,
 };
+use crate::{NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace};
+use async_trait::async_trait;
 use culprit_core::engine_ids;
 use culprit_core::{
     AuthKind, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo, SnapshotOptions,

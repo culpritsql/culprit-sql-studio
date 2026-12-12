@@ -626,8 +626,8 @@ async fn admitted_discovery_times_out_on_an_occupied_permit_without_authenticati
     let gate = workspace.source_gate_for("pilot");
     let mut occupied = gate.acquire().await.unwrap();
     occupied.begin().unwrap();
-    let admitted = culprit_collector_host::fleet::FleetSourceAdmission {
-        window: culprit_collector_host::capture::CollectionAdmissionWindow::new(
+    let admitted = crate::collector::fleet::FleetSourceAdmission {
+        window: crate::collector::capture::CollectionAdmissionWindow::new(
             tokio::time::Instant::now(),
             &Default::default(),
         )
@@ -666,8 +666,8 @@ async fn admitted_discovery_times_out_on_an_occupied_permit_without_authenticati
         .await
         .unwrap();
     drop(journal);
-    let fresh = culprit_collector_host::fleet::FleetSourceAdmission {
-        window: culprit_collector_host::capture::CollectionAdmissionWindow::new(
+    let fresh = crate::collector::fleet::FleetSourceAdmission {
+        window: crate::collector::capture::CollectionAdmissionWindow::new(
             tokio::time::Instant::now(),
             &Default::default(),
         )
@@ -2265,8 +2265,8 @@ async fn a_fenced_saved_route_cannot_run_scheduled_discovery_but_another_route_c
     let operation = connections.source_operation_on(&route, ProviderOperationObservation::unobserved()).await.unwrap();
     drop(operation);
 
-    let admission = |name| culprit_collector_host::fleet::FleetSourceAdmission {
-        window: culprit_collector_host::capture::CollectionAdmissionWindow::new(
+    let admission = |name| crate::collector::fleet::FleetSourceAdmission {
+        window: crate::collector::capture::CollectionAdmissionWindow::new(
             tokio::time::Instant::now(),
             &Default::default(),
         )
@@ -2316,8 +2316,8 @@ async fn a_peer_acknowledgement_cannot_reuse_a_cached_provider_with_uncertain_sh
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let ws = configured(home.path(), &state);
-    let admission = || culprit_collector_host::fleet::FleetSourceAdmission {
-        window: culprit_collector_host::capture::CollectionAdmissionWindow::new(
+    let admission = || crate::collector::fleet::FleetSourceAdmission {
+        window: crate::collector::capture::CollectionAdmissionWindow::new(
             tokio::time::Instant::now(),
             &Default::default(),
         )

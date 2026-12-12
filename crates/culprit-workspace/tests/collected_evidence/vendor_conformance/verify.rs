@@ -1099,7 +1099,7 @@ async fn hub_13_sql_tables_169_fields_and_hub_postgres_boundaries_are_verified()
 
 #[test]
 fn collector_health_exposes_independent_freshness_stages_and_never_clears_unconfirmed_source_debt() {
-    use culprit_collector_host::health::CollectorHealth;
+    use culprit_workspace::collector::health::CollectorHealth;
     let inventory = FleetInventory {
         targets: vec![FleetTarget {
             id: "orders".into(),

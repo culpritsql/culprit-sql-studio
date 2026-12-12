@@ -1,12 +1,12 @@
 //! Genuine owned native TVP -> production selected reader -> unchanged local canonical originals -> shared Gold.
 //! The answer is manually recorded; no cost receipt, automatic controller admission or harmful-reuse claim exists.
 use super::*;
-use crate::registry::mssql::fixture_source::{FixtureSource, capture_request};
-use culprit_collector_host::{
+use crate::collector::{
     analytical::test_support::native_capture::{Captured, OwnedCaptures},
     outbox::CompletedCaptureBudget,
     synthesis::{SynthesisInput, SynthesisRequest},
 };
+use crate::registry::mssql::fixture_source::{FixtureSource, capture_request};
 use culprit_core::evidence::NativeProjection;
 use culprit_core::telemetry::MssqlQuestion;
 use culprit_core::{limits::OperationGuard, plan_facts::RelationalInputKind};

@@ -1,6 +1,6 @@
 //! The host installs its pure analyzer once and keeps local analysis alive independently of source access.
 use super::*;
-use culprit_collector_host::{
+use crate::collector::{
     outbox::{CompletedCaptureBudget, OutboxDelivery},
     synthesis::{AutomaticSynthesis, SynthesisTurn},
 };
@@ -77,9 +77,7 @@ fn budget_deferral(error: culprit_core::Error) -> Result<SynthesisTurn> {
         CollectionStop::from_error(&error),
         CollectionStop::TimedOut | CollectionStop::ByteLimit | CollectionStop::RowLimit
     ) {
-        return Ok(SynthesisTurn::Deferred {
-            reason: culprit_collector_host::synthesis::SynthesisDeferral::LocalBudget,
-        });
+        return Ok(SynthesisTurn::Deferred { reason: crate::collector::synthesis::SynthesisDeferral::LocalBudget });
     }
     Err(error)
 }

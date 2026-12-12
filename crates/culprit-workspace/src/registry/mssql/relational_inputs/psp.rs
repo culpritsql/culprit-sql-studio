@@ -2,7 +2,7 @@
 //! Workspace owns Check Kit composition, canonical files, and reopening after the native actor is retired.
 
 use super::*;
-use culprit_collector_host::analytical::test_support::{
+use crate::collector::analytical::test_support::{
     fixture_capture_route,
     native_capture::{Captured, OwnedCaptures},
 };

@@ -3,10 +3,10 @@ mod mssql;
 mod mysql;
 
 use super::CapturedScanEvidence;
-use crate::{PopulationReports, Workspace};
-use culprit_collector_host::outbox::{
+use crate::collector::outbox::{
     CaptureRoute, CompletedCaptureBudget, CompletedResourceSamples, CompletedSnapshot, OutboxDelivery,
 };
+use crate::{PopulationReports, Workspace};
 use culprit_core::{
     LocalCaptureAnalysisKind, LocalCaptureReadPlan, Report, Result, SnapshotOptions,
     telemetry::{CollectionStop, DiagnosticAttemptReceipt, SnapshotDataset},

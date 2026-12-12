@@ -1,7 +1,7 @@
 use super::super::retained::{Capture, Factory, read_capture};
 use super::*;
+use crate::collector::capture::collect_once;
 use culprit_admission::SourceGate;
-use culprit_collector_host::capture::collect_once;
 use culprit_read::cancellation::CollectionCancellation;
 use std::path::Path;
 

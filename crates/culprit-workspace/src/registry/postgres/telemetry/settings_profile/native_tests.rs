@@ -1,11 +1,11 @@
 //! The exact eventual production profile; Root applies the separate real policy promotion before execution.
 use super::super::profile_native_tests::{Factory, admission, specification};
 use super::*;
-use culprit_admission::SourceGate;
-use culprit_collector_host::{
+use crate::collector::{
     capture::{self},
     outbox::Outbox,
 };
+use culprit_admission::SourceGate;
 
 use culprit_core::TelemetryProvider;
 use culprit_read::cancellation::CollectionCancellation;
@@ -38,7 +38,7 @@ async fn owned_settings_profile_uses_six_actual_phases_and_seals_the_original_re
     };
     let root = tempfile::tempdir().unwrap();
     let mut outbox = Outbox::create(
-        culprit_collector_host::capture::test_capture_admission(),
+        crate::collector::capture::test_capture_admission(),
         &root.path().join("outbox"),
         OutboxLimits::default(),
     )

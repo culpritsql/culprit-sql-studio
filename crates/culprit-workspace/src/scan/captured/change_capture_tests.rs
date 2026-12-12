@@ -1,17 +1,14 @@
 //! Saved originals come from the real local Outbox boundary; the later scan never supplies native authority.
 fn fixture_route(id: &str) -> crate::LocalCaptureRoute<'_> {
-    crate::LocalCaptureRoute {
-        id,
-        generation: culprit_collector_host::analytical::test_support::FIXTURE_ROUTE_GENERATION,
-    }
+    crate::LocalCaptureRoute { id, generation: crate::collector::analytical::test_support::FIXTURE_ROUTE_GENERATION }
 }
 use super::*;
+use crate::collector::analytical::test_support::LocalCaptureFixture;
+use crate::collector::outbox::CompletedCaptureBudget;
 use crate::{
     LocalCaptureAnalysisKind, LocalCaptureReader, LocalCaptureRequest, LocalCapturedAnalysis, LocalSnapshotAnalysis,
     OutboxCaptureReader,
 };
-use culprit_collector_host::analytical::test_support::LocalCaptureFixture;
-use culprit_collector_host::outbox::CompletedCaptureBudget;
 #[cfg(test)]
 use culprit_core::engine_ids;
 use culprit_core::evidence::test_support::CdcCase;

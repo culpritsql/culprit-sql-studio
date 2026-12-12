@@ -174,7 +174,7 @@ async fn selected_catalog_details_keep_exact_values_after_the_file_is_gone() {
             EvidenceFamily::OperationalSamples
         };
         #[cfg(feature = "collector")]
-        let local = culprit_collector_host::analytical::test_support::LocalCaptureFixture::snapshot(
+        let local = culprit_workspace::collector::analytical::test_support::LocalCaptureFixture::snapshot(
             native.clone(),
             records.clone(),
         )
@@ -228,12 +228,14 @@ async fn selected_catalog_details_keep_exact_values_after_the_file_is_gone() {
 #[cfg(feature = "collector")]
 async fn assert_local_catalog_matches_archive(
     kind: SnapshotDataset,
-    fixture: &culprit_collector_host::analytical::test_support::LocalCaptureFixture,
+    fixture: &culprit_workspace::collector::analytical::test_support::LocalCaptureFixture,
     archive: &culprit_core::evidence::EvidenceCapture,
     roster: &culprit_core::Roster,
 ) {
-    use culprit_collector_host::{analytical::test_support::FIXTURE_ROUTE_GENERATION, outbox::CompletedCaptureBudget};
     use culprit_core::limits::OperationGuard;
+    use culprit_workspace::collector::{
+        analytical::test_support::FIXTURE_ROUTE_GENERATION, outbox::CompletedCaptureBudget,
+    };
     use culprit_workspace::{
         LocalCaptureAnalysisKind, LocalCaptureReader, LocalCaptureRequest, LocalCaptureRoute, LocalCapturedAnalysis,
         OutboxCaptureReader,

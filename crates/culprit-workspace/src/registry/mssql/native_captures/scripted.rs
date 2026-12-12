@@ -1,9 +1,9 @@
 //! Test collection over an explicitly provided scripted native reader with no possibility of re-open.
-use culprit_admission::SourceGate;
-use culprit_collector_host::{
+use crate::collector::{
     capture::{self, CaptureAdmission, SourceFactory},
     outbox::Outbox,
 };
+use culprit_admission::SourceGate;
 use culprit_core::{Result, telemetry::*};
 use culprit_mssql::row::invalid_data;
 use culprit_read::cancellation::CollectionCancellation;

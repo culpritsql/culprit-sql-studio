@@ -1,14 +1,14 @@
 use super::*;
-use culprit_collector_host::delivery::diagnostic_recovery::load_diagnostic_checkpoint;
-use culprit_collector_host::delivery::diagnostic_recovery::load_diagnostic_input;
-use culprit_collector_host::delivery::file_store::FileRecoveryStore;
-use culprit_collector_host::delivery::recovery::RecoveryStore;
 use culprit_core::evidence::test_support::PageTaskHolderCase;
 use culprit_core::evidence::test_support::PageTaskHolderFixture;
 use culprit_core::evidence::test_support::page_task_holder_fixture;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_read::cancellation::CollectionCancellation;
+use culprit_workspace::collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint;
+use culprit_workspace::collector::delivery::diagnostic_recovery::load_diagnostic_input;
+use culprit_workspace::collector::delivery::file_store::FileRecoveryStore;
+use culprit_workspace::collector::delivery::recovery::RecoveryStore;
 
 struct Scenario {
     harness: Harness,
@@ -313,6 +313,6 @@ async fn cold_pending_population_recovers_its_manifest_named_original_without_a_
     assert_eq!(restored.parent, parent);
     assert_eq!(
         cold.outbox.diagnostic_input_state(&parent, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap(),
-        culprit_collector_host::outbox::DiagnosticInputState::EvidenceOnly
+        culprit_workspace::collector::outbox::DiagnosticInputState::EvidenceOnly
     );
 }

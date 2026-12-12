@@ -1,6 +1,6 @@
 //! The ordinary Operational capture and outbox controller must agree with a real standby cancellation.
 use super::owned_fixture::capture_reserved;
-use culprit_collector_host::{
+use crate::collector::{
     diagnostics::{DiagnosticPolicies, analyze_pending},
     outbox::Outbox,
 };
@@ -19,8 +19,7 @@ async fn verify(fixture: &mut ReadableSecondaryFixture) {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("outbox");
     let mut outbox =
-        Outbox::create(culprit_collector_host::capture::test_capture_admission(), &path, OutboxLimits::default())
-            .unwrap();
+        Outbox::create(crate::collector::capture::test_capture_admission(), &path, OutboxLimits::default()).unwrap();
     let policies =
         DiagnosticPolicies::for_activity("owned-native-parent", CollectionSubject::Database, ActivityPolicy::default())
             .unwrap();

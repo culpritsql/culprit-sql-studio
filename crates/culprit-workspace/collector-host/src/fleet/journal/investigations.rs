@@ -1,10 +1,9 @@
 //! One outstanding intent per episode; completed execution-target stages retain bounded replay receipts.
 use super::*;
 use crate::failure::journal_failure;
-use crate::fleet::scheduler::{
+use crate::fleet::admission_state::{
     FocusMutation, FocusState, FocusStatus, MAX_FOCUSED_JOBS, ScheduleClock, ScheduleUpdate,
 };
-use culprit_core::telemetry::{DiagnosticInvestigationIntent, MAX_SOURCE_READ_STAGES};
 use culprit_model::{error_detail::DeliveryProblem, locate_error, valid_digest};
 use culprit_protocol::{
     DiagnosticCaptureRef, MAX_DIAGNOSTIC_EPISODES, SourceWorkState, collector_fleet::DiagnosticAnalysisIssue,
@@ -12,18 +11,14 @@ use culprit_protocol::{
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-const MAX_INTENT_BYTES: usize = 256 * 1024;
-const MAX_INTENTS_BYTES: usize = 16 * 1024 * 1024;
-// Fixed primary stages and the closed source-observation roster (including its single metadata continuation) may settle.
-// Their receipts outlive outstanding jobs so a newer parent, recipe or restart cannot revive completed work.
-const MAX_FOCUSED_STAGES_PER_EPISODE: usize =
-    crate::fleet::investigations::MAX_PRIMARY_STAGES_PER_EPISODE + MAX_SOURCE_READ_STAGES;
+pub(super) const MAX_INTENT_BYTES: usize = 256 * 1024;
+pub(super) const MAX_INTENTS_BYTES: usize = 16 * 1024 * 1024;
 // Preserve the existing aggregate metadata quota independently of the number of implemented questions.
-const MAX_RECEIPTS: usize = 8192;
+pub(super) const MAX_RECEIPTS: usize = 8192;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
-pub(in crate::fleet) struct FocusedReceipt {
+pub struct FocusedReceipt {
     pub key: String,
     pub episode_id: String,
     pub episode_stage_key: String,
@@ -31,7 +26,7 @@ pub(in crate::fleet) struct FocusedReceipt {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-pub(in crate::fleet) enum FocusedSettlement {
+pub enum FocusedSettlement {
     Completed { result: DiagnosticCaptureRef },
     Cancelled { reason: DiagnosticAnalysisIssue },
 }
@@ -46,7 +41,7 @@ impl FocusedReceipt {
             }
     }
 }
-pub(in crate::fleet) enum FocusedStage {
+pub enum FocusedStage {
     Outstanding,
     Completed,
     Cancelled { key: String },
@@ -71,9 +66,10 @@ impl StoredReceipt {
     }
 }
 
-impl FleetJournal {
-    #[cfg(test)]
-    pub(in crate::fleet) async fn focused_receipt(&self, stage: &str) -> Result<Option<FocusedReceipt>> {
+impl<D: ScheduleDomain> ScheduleJournal<D> {
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub async fn focused_receipt(&self, stage: &str) -> Result<Option<FocusedReceipt>> {
         self.files
             .run(|| {
                 let stage = stage.to_owned();
@@ -81,18 +77,18 @@ impl FleetJournal {
             })
             .await
     }
-    pub(in crate::fleet) async fn focused_intents(&self) -> Result<Vec<DiagnosticInvestigationIntent>> {
+    pub async fn focused_intents(&self) -> Result<Vec<D::Intent>> {
         self.files.run(|| |files| files.focused_intents()).await
     }
-    pub(in crate::fleet) async fn focused_intent(&self, key: &str) -> Result<Option<DiagnosticInvestigationIntent>> {
+    pub async fn focused_intent(&self, key: &str) -> Result<Option<D::Intent>> {
         self.files
             .run(|| {
                 let key = key.to_owned();
-                move |files| intent(&files.connection, &key)
+                move |files| intent::<D>(&files.connection, &key)
             })
             .await
     }
-    pub(in crate::fleet) async fn focused_stage(&self, stage: &str) -> Result<Option<FocusedStage>> {
+    pub async fn focused_stage(&self, stage: &str) -> Result<Option<FocusedStage>> {
         self.files
             .run(|| {
                 let stage = stage.to_owned();
@@ -100,12 +96,12 @@ impl FleetJournal {
             })
             .await
     }
-    pub(in crate::fleet) async fn focused_receipt_episode_ids(&self) -> Result<BTreeSet<String>> {
+    pub async fn focused_receipt_episode_ids(&self) -> Result<BTreeSet<String>> {
         self.files
             .run(|| {
                 |files| {
                     let mut episodes = BTreeSet::new();
-                    for receipt in receipts(&files.connection)? {
+                    for receipt in receipts::<D>(&files.connection)? {
                         episodes.insert(receipt.episode_id);
                     }
                     Ok(episodes)
@@ -113,19 +109,15 @@ impl FleetJournal {
             })
             .await
     }
-    pub(in crate::fleet) async fn enqueue_focused(
-        &self,
-        intent: DiagnosticInvestigationIntent,
-        state: ScheduleUpdate,
-    ) -> Result<ScheduleClock> {
+    pub async fn enqueue_focused(&self, intent: D::Intent, state: ScheduleUpdate) -> Result<ScheduleClock> {
         self.files.run(|| move |files| files.enqueue_focused(intent, state)).await
     }
     /// The host authenticates exact result consumption first, then releases queued parent ownership after this
     /// transaction. A lost acknowledgement leaves a safe pin for complete startup reconciliation.
-    pub(in crate::fleet) async fn retire_focused(&self, state: ScheduleUpdate) -> Result<ScheduleClock> {
+    pub async fn retire_focused(&self, state: ScheduleUpdate) -> Result<ScheduleClock> {
         self.files.run(|| move |files| files.settle_focused(state, None)).await
     }
-    pub(in crate::fleet) async fn cancel_focused(
+    pub async fn cancel_focused(
         &self,
         state: ScheduleUpdate,
         reason: DiagnosticAnalysisIssue,
@@ -133,7 +125,7 @@ impl FleetJournal {
         self.files.run(|| move |files| files.settle_focused(state, Some(reason))).await
     }
     /// This is a complete current working-set reconciliation, never a native latest-N or partial-source inventory.
-    pub(in crate::fleet) async fn prune_focused_receipts(&self, retained: &BTreeSet<String>) -> Result<()> {
+    pub async fn prune_focused_receipts(&self, retained: &BTreeSet<String>) -> Result<()> {
         if retained.len() > MAX_DIAGNOSTIC_EPISODES || retained.iter().any(|id| !valid_digest(id)) {
             return Err(locate_error!(capacity()));
         }
@@ -146,9 +138,9 @@ impl FleetJournal {
     }
 }
 
-impl Files {
-    fn focused_intents(&self) -> Result<Vec<DiagnosticInvestigationIntent>> {
-        Ok(intents(&self.connection)?.into_values().collect())
+impl<D: ScheduleDomain> Files<D> {
+    fn focused_intents(&self) -> Result<Vec<D::Intent>> {
+        Ok(intents::<D>(&self.connection)?.into_values().collect())
     }
     fn focused_stage(&self, stage: &str) -> Result<Option<FocusedStage>> {
         if !valid_digest(stage) {
@@ -162,7 +154,7 @@ impl Files {
         let completed = receipt(&self.connection, stage)?;
         match (active, completed) {
             (Some(key), None) => {
-                intent(&self.connection, &key)?.ok_or_else(|| locate_error!(state_failed()))?;
+                intent::<D>(&self.connection, &key)?.ok_or_else(|| locate_error!(state_failed()))?;
                 Ok(Some(FocusedStage::Outstanding))
             }
             (None, Some(receipt)) => Ok(Some(match &receipt.settlement {
@@ -173,17 +165,14 @@ impl Files {
             _ => Err(locate_error!(state_failed())),
         }
     }
-    fn enqueue_focused(
-        &mut self,
-        candidate: DiagnosticInvestigationIntent,
-        state: ScheduleUpdate,
-    ) -> Result<ScheduleClock> {
+    fn enqueue_focused(&mut self, candidate: D::Intent, state: ScheduleUpdate) -> Result<ScheduleClock> {
         let FocusMutation::Insert { key, state: focus } =
             state.focused.as_ref().ok_or_else(|| locate_error!(state_failed()))?
         else {
             return Err(locate_error!(state_failed()));
         };
-        if !focus.is_valid() || !focus.job.matches_intent(&candidate) || *key != candidate.key()? {
+        let identity = D::identity(&candidate)?;
+        if !focus.is_valid() || !focus.job.matches(&identity) || *key != identity.key {
             return Err(locate_error!(state_failed()));
         }
         let json = serde_json::to_string(&candidate).map_err(|_| locate_error!(state_failed()))?;
@@ -194,7 +183,7 @@ impl Files {
             .connection
             .transaction()
             .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
-        if let Some(existing) = intent(&transaction, key)? {
+        if let Some(existing) = intent::<D>(&transaction, key)? {
             let current = super::scheduler::read_clock(&transaction)?.ok_or_else(|| locate_error!(state_failed()))?;
             let stored_focus: String = transaction
                 .query_row("SELECT state_json FROM admission_focused WHERE id=?1", [key], |row| row.get(0))
@@ -224,18 +213,18 @@ impl Files {
         let conflict: bool = transaction
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM investigation_intents WHERE episode_id=?1 OR stage_key=?2)",
-                params![candidate.episode_id, candidate.episode_stage_key()?],
+                params![identity.episode_id, identity.episode_stage_key],
                 |row| row.get(0),
             )
             .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
         if conflict {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
-        if let Some(receipt) = receipt(&transaction, &candidate.episode_stage_key()?)? {
+        if let Some(receipt) = receipt(&transaction, &identity.episode_stage_key)? {
             if !matches!(receipt.settlement, FocusedSettlement::Cancelled { .. })
                 || receipt.key == *key
-                || receipt.episode_id != candidate.episode_id
-                || receipt.episode_stage_key != candidate.episode_stage_key()?
+                || receipt.episode_id != identity.episode_id
+                || receipt.episode_stage_key != identity.episode_stage_key
             {
                 return Err(locate_error!(DeliveryProblem::Conflict.error()));
             }
@@ -246,14 +235,14 @@ impl Files {
                 return Err(locate_error!(state_failed()));
             }
         }
-        require_receipt_capacity(&transaction, &candidate.episode_id)?;
+        require_receipt_capacity::<D>(&transaction, identity.episode_id)?;
         transaction
             .execute(
                 "INSERT INTO investigation_intents VALUES(?1,?2,?3,?4,?5)",
-                params![key, candidate.episode_id, candidate.episode_stage_key()?, json, digest(json.as_bytes())],
+                params![key, identity.episode_id, identity.episode_stage_key, json, digest(json.as_bytes())],
             )
             .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
-        super::scheduler::apply_update(&transaction, &state)?;
+        super::scheduler::apply_update::<D>(&transaction, &state)?;
         transaction.commit().map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
         Ok(state.clock)
     }
@@ -269,12 +258,13 @@ impl Files {
             .connection
             .transaction()
             .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
-        let candidate = intent(&transaction, key)?.ok_or_else(|| locate_error!(state_failed()))?;
+        let candidate = intent::<D>(&transaction, key)?.ok_or_else(|| locate_error!(state_failed()))?;
         let json: String = transaction
             .query_row("SELECT state_json FROM admission_focused WHERE id=?1", [key], |row| row.get(0))
             .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
         let focus: FocusState = super::scheduler::decode(&json)?;
-        if !focus.is_valid() || !focus.job.matches_intent(&candidate) {
+        let identity = D::identity(&candidate)?;
+        if !focus.is_valid() || !focus.job.matches(&identity) {
             return Err(locate_error!(state_failed()));
         }
         let settlement = match (&focus.status, cancelled) {
@@ -290,11 +280,11 @@ impl Files {
         if clock.pending_job.is_some() {
             return Err(locate_error!(state_failed()));
         }
-        require_receipt_capacity(&transaction, &candidate.episode_id)?;
+        require_receipt_capacity::<D>(&transaction, identity.episode_id)?;
         let receipt = FocusedReceipt {
             key: key.clone(),
-            episode_id: candidate.episode_id.clone(),
-            episode_stage_key: candidate.episode_stage_key()?,
+            episode_id: identity.episode_id.into(),
+            episode_stage_key: identity.episode_stage_key,
             settlement,
         };
         if !receipt.is_valid() {
@@ -306,7 +296,7 @@ impl Files {
                 params![key, receipt.episode_id, receipt.episode_stage_key, super::scheduler::encode(&receipt)?],
             )
             .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
-        super::scheduler::apply_update(&transaction, &state)?;
+        super::scheduler::apply_update::<D>(&transaction, &state)?;
         let deleted = transaction
             .execute("DELETE FROM investigation_intents WHERE id=?1", [key])
             .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
@@ -321,7 +311,7 @@ impl Files {
             .connection
             .transaction()
             .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
-        for receipt in receipts(&transaction)? {
+        for receipt in receipts::<D>(&transaction)? {
             if !retained.contains(&receipt.episode_id) {
                 transaction
                     .execute("DELETE FROM investigation_receipts WHERE id=?1", [receipt.key])
@@ -332,7 +322,7 @@ impl Files {
     }
 }
 
-fn receipts(connection: &Connection) -> Result<Vec<FocusedReceipt>> {
+pub(super) fn receipts<D: ScheduleDomain>(connection: &Connection) -> Result<Vec<FocusedReceipt>> {
     let mut query = connection
         .prepare("SELECT id,episode_id,stage_key,receipt_json FROM investigation_receipts LIMIT ?1")
         .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
@@ -350,7 +340,7 @@ fn receipts(connection: &Connection) -> Result<Vec<FocusedReceipt>> {
         let receipt = row.decode()?;
         let count = episodes.entry(receipt.episode_id.clone()).or_default();
         *count += 1;
-        if *count > MAX_FOCUSED_STAGES_PER_EPISODE || episodes.len() > MAX_DIAGNOSTIC_EPISODES {
+        if *count > D::MAX_FOCUSED_STAGES_PER_EPISODE || episodes.len() > MAX_DIAGNOSTIC_EPISODES {
             return Err(locate_error!(state_failed()));
         }
         decoded.push(receipt);
@@ -371,13 +361,13 @@ fn receipt(connection: &Connection, stage: &str) -> Result<Option<FocusedReceipt
         .transpose()
 }
 
-fn require_receipt_capacity(connection: &Connection, episode: &str) -> Result<()> {
+pub(super) fn require_receipt_capacity<D: ScheduleDomain>(connection: &Connection, episode: &str) -> Result<()> {
     let (total, episodes, stages): (u32, u32, u32) = connection.query_row(
         "SELECT count(*),count(DISTINCT episode_id),coalesce(sum(CASE WHEN episode_id=?1 THEN 1 ELSE 0 END),0) FROM investigation_receipts",
         [episode], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     ).map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
     if total as usize >= MAX_RECEIPTS
-        || stages as usize >= MAX_FOCUSED_STAGES_PER_EPISODE
+        || stages as usize >= D::MAX_FOCUSED_STAGES_PER_EPISODE
         || episodes as usize > MAX_DIAGNOSTIC_EPISODES
         || episodes as usize == MAX_DIAGNOSTIC_EPISODES && stages == 0
     {
@@ -386,7 +376,7 @@ fn require_receipt_capacity(connection: &Connection, episode: &str) -> Result<()
     Ok(())
 }
 
-pub(super) fn intents(connection: &Connection) -> Result<BTreeMap<String, DiagnosticInvestigationIntent>> {
+pub(super) fn intents<D: ScheduleDomain>(connection: &Connection) -> Result<BTreeMap<String, D::Intent>> {
     let mut query = connection
         .prepare(
             "SELECT id,episode_id,stage_key,intent_json,intent_sha FROM investigation_intents ORDER BY id LIMIT ?1",
@@ -414,14 +404,14 @@ pub(super) fn intents(connection: &Connection) -> Result<BTreeMap<String, Diagno
         if result.len() == MAX_FOCUSED_JOBS || bytes > MAX_INTENTS_BYTES {
             return Err(locate_error!(state_failed()));
         }
-        let candidate = decode_intent(&key, &episode, &stage, &json, &hash)?;
+        let candidate = decode_intent::<D>(&key, &episode, &stage, &json, &hash)?;
         if result.insert(key, candidate).is_some() {
             return Err(locate_error!(state_failed()));
         }
     }
     Ok(result)
 }
-pub(super) fn intent(connection: &Connection, key: &str) -> Result<Option<DiagnosticInvestigationIntent>> {
+pub(super) fn intent<D: ScheduleDomain>(connection: &Connection, key: &str) -> Result<Option<D::Intent>> {
     if !valid_digest(key) {
         return Err(locate_error!(state_failed()));
     }
@@ -433,25 +423,21 @@ pub(super) fn intent(connection: &Connection, key: &str) -> Result<Option<Diagno
         )
         .optional()
         .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
-    row.map(|(episode, stage, json, hash)| decode_intent(key, &episode, &stage, &json, &hash)).transpose()
+    row.map(|(episode, stage, json, hash)| decode_intent::<D>(key, &episode, &stage, &json, &hash)).transpose()
 }
-fn decode_intent(
+fn decode_intent<D: ScheduleDomain>(
     key: &str,
     episode: &str,
     stage: &str,
     json: &str,
     hash: &str,
-) -> Result<DiagnosticInvestigationIntent> {
+) -> Result<D::Intent> {
     if json.len() > MAX_INTENT_BYTES || digest(json.as_bytes()) != hash {
         return Err(locate_error!(state_failed()));
     }
-    let candidate: DiagnosticInvestigationIntent =
-        serde_json::from_str(json).map_err(|_| locate_error!(state_failed()))?;
-    if !candidate.is_valid()
-        || candidate.key()? != key
-        || candidate.episode_id != episode
-        || candidate.episode_stage_key()? != stage
-    {
+    let candidate: D::Intent = serde_json::from_str(json).map_err(|_| locate_error!(state_failed()))?;
+    let identity = D::identity(&candidate)?;
+    if identity.key != key || identity.episode_id != episode || identity.episode_stage_key != stage {
         return Err(locate_error!(state_failed()));
     }
     Ok(candidate)
@@ -466,6 +452,3 @@ fn decode_receipt(json: &str) -> Result<FocusedReceipt> {
 fn capacity() -> culprit_model::Error {
     DeliveryProblem::Capacity.error()
 }
-
-#[cfg(test)]
-mod tests;

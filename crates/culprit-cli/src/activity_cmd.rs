@@ -3,10 +3,10 @@ use crate::{
     output::{Format, Out},
 };
 use clap::Args;
-use culprit_collector_host::outbox::Outbox;
 use culprit_core::{Result, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::Workspace;
+use culprit_workspace::collector::outbox::Outbox;
 use std::{io::Write, path::PathBuf};
 
 #[derive(Args)]

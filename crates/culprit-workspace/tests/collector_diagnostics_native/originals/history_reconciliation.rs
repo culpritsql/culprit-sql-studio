@@ -1,8 +1,4 @@
 use super::*;
-use culprit_collector_host::delivery::diagnostic_recovery::authenticate_original_history;
-use culprit_collector_host::delivery::file_store::FileOwnership;
-use culprit_collector_host::delivery::file_store::FileRecoveryStore;
-use culprit_collector_host::delivery::recovery::RecoveryStore;
 use culprit_core::evidence::CommittedRange;
 use culprit_core::telemetry::MssqlQuestion;
 use culprit_core::telemetry::original_revision;
@@ -10,6 +6,10 @@ use culprit_core::telemetry::protocol::ArchiveOutbox;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_read::cancellation::CollectionCancellation;
+use culprit_workspace::collector::delivery::diagnostic_recovery::authenticate_original_history;
+use culprit_workspace::collector::delivery::file_store::FileOwnership;
+use culprit_workspace::collector::delivery::file_store::FileRecoveryStore;
+use culprit_workspace::collector::delivery::recovery::RecoveryStore;
 use std::collections::BTreeSet;
 
 const GROUPS: u32 = 64;

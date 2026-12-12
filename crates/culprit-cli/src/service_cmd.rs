@@ -1,9 +1,9 @@
 use crate::outbox_cmd::{capture_quarantine_line, omitted_quarantine_line, quarantine_counts_lines, rule_text};
 use crate::output::{Format, Out, error_fields};
 use clap::Subcommand;
-use culprit_collector_host::service::{DeliveryJournalRole, ServiceReporter};
 use culprit_core::{Error, Result, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
+use culprit_workspace::collector::service::{DeliveryJournalRole, ServiceReporter};
 use culprit_workspace::collector_service::config::CollectorConfig;
 use culprit_workspace::collector_service::{CollectorRuntime, SourceMode};
 use std::{
@@ -218,8 +218,8 @@ impl ServiceReporter for Reporter<'_> {
             Ok(())
         }
     }
-    fn synthesis(&self, turn: &culprit_collector_host::synthesis::SynthesisTurn) -> Result<()> {
-        use culprit_collector_host::synthesis::SynthesisTurn;
+    fn synthesis(&self, turn: &culprit_workspace::collector::synthesis::SynthesisTurn) -> Result<()> {
+        use culprit_workspace::collector::synthesis::SynthesisTurn;
         match turn {
             SynthesisTurn::Committed { primary, output, queue_retired } if self.out.format() == Format::Json => {
                 (self.write_event)(&serde_json::json!({
@@ -392,7 +392,7 @@ mod tests {
         let path = executable.join(MARKER);
         let native = std::fs::symlink_metadata(path.join("owner.lock")).unwrap_err();
         if env::var_os(CHILD).is_some() {
-            let error = culprit_collector_host::outbox::Outbox::open(
+            let error = culprit_workspace::collector::outbox::Outbox::open(
                 std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
                 &path,
             )
@@ -511,7 +511,7 @@ mod tests {
     #[tokio::test]
     async fn production_reporter_forwards_the_collectors_rejected_capture() {
         use super::*;
-        let (_, event) = culprit_collector_host::fleet::test_support::rejected_pool_capture().await;
+        let (_, event) = culprit_workspace::collector::fleet::test_support::rejected_pool_capture().await;
         let output = Mutex::new(Vec::new());
         let write_event = |value: &serde_json::Value| {
             output.lock().unwrap().push(value.clone());
@@ -584,7 +584,7 @@ mod tests {
         let out = Out::new(Format::Json);
         let mut reporter = Reporter::new(&out);
         reporter.write_event = &write_event;
-        let events = culprit_collector_host::fleet::test_support::incomplete_capture_events().await;
+        let events = culprit_workspace::collector::fleet::test_support::incomplete_capture_events().await;
         for (event, _) in &events {
             reporter.collection(event).unwrap();
         }

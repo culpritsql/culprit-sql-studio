@@ -528,8 +528,8 @@ fn clickhouse_configuration_uses_its_password_profile_without_acquiring_it_offli
 
 #[test]
 fn collector_runtime_credentials_and_synthesizer_are_set_once() {
+    use crate::collector::synthesis::{SynthesisInput, Synthesizer};
     use culprit_auth::{BearerTokenProvider, CredentialResolver, DatabaseTokenProvider, PasswordCredential};
-    use culprit_collector_host::synthesis::{SynthesisInput, Synthesizer};
 
     struct UnusedResolver;
     impl CredentialResolver for UnusedResolver {

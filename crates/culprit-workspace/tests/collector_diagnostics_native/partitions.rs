@@ -1,5 +1,5 @@
 use super::*;
-use culprit_collector_host::outbox::DiagnosticInputState;
+use culprit_workspace::collector::outbox::DiagnosticInputState;
 
 fn member() -> SharedResourceIdentity {
     SharedResourceIdentity {

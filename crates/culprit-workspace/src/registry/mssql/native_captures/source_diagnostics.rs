@@ -1,5 +1,5 @@
 //! Owned-fixture observation only: delegates the same source and structurally checks rows with its real lease.
-use culprit_collector_host::analytical::test_support::native_capture;
+use crate::collector::analytical::test_support::native_capture;
 use culprit_core::engine_ids;
 use culprit_core::{Result, telemetry::*};
 use serde_json::{Value, json};

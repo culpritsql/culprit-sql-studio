@@ -7,7 +7,7 @@ pub struct CollectorRuntime {
     pub(super) recovery: recovery::RecoveryRegistry,
     pub(super) providers: Vec<(culprit_core::EngineId, crate::ProviderRegistration)>,
     pub(super) credentials: Option<Arc<dyn culprit_auth::CredentialResolver>>,
-    synthesizer: Option<Arc<dyn culprit_collector_host::synthesis::Synthesizer>>,
+    synthesizer: Option<Arc<dyn crate::collector::synthesis::Synthesizer>>,
 }
 impl CollectorRuntime {
     pub fn new(roster: Arc<culprit_core::Roster>) -> Self {
@@ -72,10 +72,7 @@ impl CollectorRuntime {
     }
     /// Replace only pure retained-evidence analysis. Native collection and credential ownership stay unchanged.
     /// Set-once: a second call is refused.
-    pub fn with_synthesizer(
-        mut self,
-        synthesizer: Arc<dyn culprit_collector_host::synthesis::Synthesizer>,
-    ) -> Result<Self> {
+    pub fn with_synthesizer(mut self, synthesizer: Arc<dyn crate::collector::synthesis::Synthesizer>) -> Result<Self> {
         if self.synthesizer.is_some() {
             return Err(culprit_core::Error::invalid(culprit_core::t!("engine.registry.invalid_qualification")));
         }
@@ -85,7 +82,7 @@ impl CollectorRuntime {
     pub(super) fn synthesizer(
         &self,
         workspace: &Workspace,
-    ) -> Result<Arc<dyn culprit_collector_host::synthesis::Synthesizer>> {
+    ) -> Result<Arc<dyn crate::collector::synthesis::Synthesizer>> {
         if let Some(synthesizer) = &self.synthesizer {
             return Ok(synthesizer.clone());
         }
@@ -98,9 +95,9 @@ impl CollectorRuntime {
     pub(super) fn automatic_synthesis(
         &self,
         workspace: &Workspace,
-        budget: culprit_collector_host::outbox::CompletedCaptureBudget,
-    ) -> Result<culprit_collector_host::synthesis::AutomaticSynthesis> {
-        culprit_collector_host::synthesis::AutomaticSynthesis::new_in(
+        budget: crate::collector::outbox::CompletedCaptureBudget,
+    ) -> Result<crate::collector::synthesis::AutomaticSynthesis> {
+        crate::collector::synthesis::AutomaticSynthesis::new_in(
             self.synthesizer(workspace)?,
             budget,
             workspace.roster.clone(),

@@ -1,6 +1,6 @@
 //! Bind the portable retained-analysis entry to the workspace’s concrete evidence and report adapter.
 #[cfg(feature = "collector")]
-use culprit_collector_host::synthesis::{SynthesisCapture, SynthesisInput, Synthesizer};
+use crate::collector::synthesis::{SynthesisCapture, SynthesisInput, Synthesizer};
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
 #[cfg(not(test))]

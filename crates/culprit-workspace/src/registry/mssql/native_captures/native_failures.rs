@@ -1,7 +1,7 @@
 //! Exercise the installed SQL Server snapshot and canonical collector writer on the same owned event fixture.
 use super::{InstalledSource, MssqlBinding};
+use crate::collector::capture;
 use culprit_admission::SourceGate;
-use culprit_collector_host::capture;
 use culprit_core::{Provider, SnapshotOptions, SourceState, TelemetryProvider, telemetry::*};
 use culprit_mssql::read_sources::native_failures::NATIVE_FAILURES;
 use culprit_mssql_provider::native_test_support::{receipt_directory, run_system_health_fixture, save_cost_receipt};

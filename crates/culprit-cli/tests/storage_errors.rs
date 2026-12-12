@@ -1,12 +1,12 @@
 use super::workspace::{Home, cli, home};
 use culprit_auth::{BearerTokenProvider, CredentialResolver, DatabaseTokenProvider, PasswordCredential};
-use culprit_collector_host::outbox::Outbox;
 use culprit_core::{Result, Secret, error::local_operation_error_detail, telemetry::OutboxLimits};
 use culprit_notify::{
     AlertBatchInput, AlertEvaluator, DeduplicationState, DeduplicationStore, DurableFileDeduplicationStore,
     NotificationRoute, RecordedTransport,
 };
 use culprit_read::cancellation::CollectionCancellation;
+use culprit_workspace::collector::outbox::Outbox;
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Output, sync::Arc};
 

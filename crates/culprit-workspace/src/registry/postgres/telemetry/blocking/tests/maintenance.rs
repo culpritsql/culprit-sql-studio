@@ -1,9 +1,9 @@
 //! A historical maintenance phase and a later blocking closure keep distinct receipts and owner authority.
 use super::*;
+use crate::collector::capture::SourceFactory;
+use crate::collector::capture::collect;
+use crate::collector::outbox::Outbox;
 use culprit_admission::SourceGate;
-use culprit_collector_host::capture::SourceFactory;
-use culprit_collector_host::capture::collect;
-use culprit_collector_host::outbox::Outbox;
 use culprit_core::telemetry::ActivityPolicy;
 use culprit_read::cancellation::CollectionCancellation;
 
@@ -15,10 +15,9 @@ struct ProgressFactory(std::sync::Mutex<Option<NativeReader>>);
 impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for ProgressFactory {
     fn capture_admission(
         &self,
-    ) -> std::sync::Arc<
-        dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
-    > {
-        culprit_collector_host::capture::test_capture_admission()
+    ) -> std::sync::Arc<dyn crate::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>
+    {
+        crate::collector::capture::test_capture_admission()
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
@@ -33,10 +32,9 @@ struct ActivityFactory(std::sync::Mutex<Option<NativeReader>>);
 impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for ActivityFactory {
     fn capture_admission(
         &self,
-    ) -> std::sync::Arc<
-        dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
-    > {
-        culprit_collector_host::capture::test_capture_admission()
+    ) -> std::sync::Arc<dyn crate::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>
+    {
+        crate::collector::capture::test_capture_admission()
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
@@ -56,7 +54,7 @@ struct Captured {
 fn outbox() -> (tempfile::TempDir, Outbox) {
     let directory = tempfile::tempdir().unwrap();
     let outbox = Outbox::create(
-        culprit_collector_host::capture::test_capture_admission(),
+        crate::collector::capture::test_capture_admission(),
         &directory.path().join("outbox"),
         OutboxLimits::default(),
     )

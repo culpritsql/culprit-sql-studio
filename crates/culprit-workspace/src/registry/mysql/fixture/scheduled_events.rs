@@ -3,8 +3,8 @@ use super::{
     channel_replication::required,
     retained::{self as capture, Factory},
 };
+use crate::collector::outbox::Outbox;
 use culprit_admission::SourceGate;
-use culprit_collector_host::outbox::Outbox;
 use culprit_core::{ConnectionSpec, Result, SourceState, telemetry::*};
 use culprit_mysql_knowledge::jobs::event_budget;
 use culprit_mysql_provider::native_test_support::scheduled_events::{

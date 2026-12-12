@@ -1,9 +1,9 @@
 use super::test_support::{Blobs, Fault, Queries, Recovery};
-use culprit_collector_host::analytical::encoding::{BatchEncoder, TEMP_PREFIX};
-use culprit_collector_host::delivery::sink::DeliveryAttempt;
-use culprit_collector_host::delivery::sink::TelemetrySink;
 use culprit_evidence::delivery::recovery::reopen;
 use culprit_store_adx::catalog::SchemaCatalog;
+use culprit_workspace::collector::analytical::encoding::{BatchEncoder, TEMP_PREFIX};
+use culprit_workspace::collector::delivery::sink::DeliveryAttempt;
+use culprit_workspace::collector::delivery::sink::TelemetrySink;
 use std::{path::Path, sync::Arc};
 
 struct HeldUpload {
@@ -93,7 +93,7 @@ async fn cancelling_ready_dispatch_retains_the_projection_until_the_transport_fi
     })
     .await
     .unwrap();
-    culprit_collector_host::analytical::test_support::released_spool(catalog, recovery, scratch.path()).await;
+    culprit_workspace::collector::analytical::test_support::released_spool(catalog, recovery, scratch.path()).await;
 }
 fn scratch_files(directory: &Path) -> usize {
     std::fs::read_dir(directory)

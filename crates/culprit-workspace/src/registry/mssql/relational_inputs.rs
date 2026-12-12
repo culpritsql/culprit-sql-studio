@@ -1,6 +1,6 @@
 //! A source-owned proof may honestly lack runtime values. Its canonical XML preserves attribute presence
 //! after value redaction; STATISTICS XML from another acquisition never fills those absent attributes.
-use culprit_collector_host::{
+use crate::collector::{
     analytical::test_support::LocalCaptureFixture,
     outbox::{CompletedCaptureBudget, CompletedCaptureLookup},
 };
@@ -21,7 +21,7 @@ mod scalar_grant;
 #[cfg(feature = "mssql-native-tests")]
 use super::MssqlBinding;
 #[cfg(feature = "mssql-native-tests")]
-use culprit_collector_host::capture::SourceFactory;
+use crate::collector::capture::SourceFactory;
 #[cfg(feature = "mssql-native-tests")]
 use culprit_core::TelemetryProvider;
 
@@ -33,7 +33,7 @@ struct OwnedSqlSource(MssqlBinding);
 impl SourceFactory<BuiltinCaptureFiles> for OwnedSqlSource {
     fn capture_admission(
         &self,
-    ) -> std::sync::Arc<dyn culprit_collector_host::capture::CaptureAdmission<BuiltinCaptureFiles>> {
+    ) -> std::sync::Arc<dyn crate::collector::capture::CaptureAdmission<BuiltinCaptureFiles>> {
         crate::capture_fixture_roster()
     }
 

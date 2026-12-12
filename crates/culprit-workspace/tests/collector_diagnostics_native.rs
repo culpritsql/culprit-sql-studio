@@ -1,11 +1,11 @@
-use culprit_collector_host::diagnostics::test_support::*;
-use culprit_collector_host::diagnostics::{DiagnosticPolicies, analyze_pending};
-use culprit_collector_host::outbox::{DiagnosticInput, Outbox};
 use culprit_core::engine_ids;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::*;
 use culprit_model::{ErrorDetail, Result};
 use culprit_read::cancellation::CollectionCancellation;
+use culprit_workspace::collector::diagnostics::test_support::*;
+use culprit_workspace::collector::diagnostics::{DiagnosticPolicies, analyze_pending};
+use culprit_workspace::collector::outbox::{DiagnosticInput, Outbox};
 mod blocking;
 mod originals;
 mod partitions;
@@ -14,12 +14,12 @@ mod recovery;
 mod task_holders;
 mod transition;
 use culprit_admission::SourceGate;
-use culprit_collector_host::capture::SourceFactory;
-use culprit_collector_host::capture::collect;
 use culprit_core::evidence::test_support::activity_evidence_cases;
 use culprit_core::evidence::test_support::activity_observation;
 use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
 use culprit_core::{ObservedWaitResource, WaitResourceKind};
+use culprit_workspace::collector::capture::SourceFactory;
+use culprit_workspace::collector::capture::collect;
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -29,7 +29,7 @@ use std::{
 };
 
 fn capture_admission()
--> Arc<dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>> {
+-> Arc<dyn culprit_workspace::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>> {
     Arc::new(culprit_portable_roster::builtin_roster())
 }
 
@@ -65,7 +65,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     fn capture_admission(
         &self,
     ) -> std::sync::Arc<
-        dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+        dyn culprit_workspace::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
     > {
         capture_admission()
     }

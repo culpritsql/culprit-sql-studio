@@ -1,9 +1,9 @@
 //! Controlled source facts pass through the real Outbox owner; they never qualify native cost or live timing.
 use super::*;
+use crate::collector::capture;
+use crate::collector::capture::SourceFactory;
+use crate::collector::outbox::Outbox;
 use culprit_admission::SourceGate;
-use culprit_collector_host::capture;
-use culprit_collector_host::capture::SourceFactory;
-use culprit_collector_host::outbox::Outbox;
 use culprit_core::evidence::test_support::compiler_admission_evidence;
 use culprit_core::evidence::test_support::compiler_admission_investigation_fixture;
 use culprit_core::evidence::test_support::query_compilation_evidence;
@@ -27,9 +27,8 @@ struct Frame {
 impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Frame {
     fn capture_admission(
         &self,
-    ) -> std::sync::Arc<
-        dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
-    > {
+    ) -> std::sync::Arc<dyn crate::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>
+    {
         crate::capture_fixture_roster()
     }
 

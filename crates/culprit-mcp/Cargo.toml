@@ -35,5 +35,4 @@ culprit-cloud.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 culprit-evidence = { workspace = true, features = ["test-support"] }
 async-trait.workspace = true
-culprit-collector-host = { workspace = true, features = ["test-support"] }
-culprit-workspace = { workspace = true, features = ["collector"] }
+culprit-workspace = { workspace = true, features = ["collector", "collector-test-support"] }

@@ -1,0 +1,294 @@
+//! Persisted admission is independent of native schedules and probes.
+//! Delays use monotonic elapsed time. The wall anchor is only for restart.
+use chrono::{DateTime, Datelike, Utc};
+use culprit_model::{CaptureIdentity, Result, locate_error, plan::digest, valid_digest};
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, DiagnosticCaptureRef, SourceWorkState,
+    collector_fleet::{MAX_FLEET_TARGETS, MAX_TARGET_SCHEDULES},
+};
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, time::Duration};
+
+pub const MIN_RESOURCE_GAP_SECONDS: u32 = 60;
+
+pub fn state_failed() -> culprit_model::Error {
+    culprit_model::Error::internal(culprit_model::t!("fleet.state_failed"))
+}
+
+pub const MAX_FOCUSED_JOBS: usize = 256;
+pub const MAX_FOCUSED_FAMILIES: usize = 1024;
+pub const MAX_FOCUS_COOLDOWN_SECONDS: u32 = 86_400;
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct FocusedJob {
+    pub key: String,
+    pub episode_id: String,
+    pub episode_stage_key: String,
+    pub recipe_id: String,
+    pub recipe_version: u32,
+    pub target: String,
+    pub connection: String,
+    pub subject: CollectionSubject,
+    pub resource: String,
+    pub family: String,
+    pub budget: CollectionBudget,
+    pub cooldown_seconds: u32,
+}
+impl FocusedJob {
+    pub fn is_valid(&self) -> bool {
+        valid_digest(&self.key)
+            && valid_digest(&self.episode_id)
+            && valid_digest(&self.episode_stage_key)
+            && identifier(&self.target)
+            && identifier(&self.connection)
+            && identifier(&self.resource)
+            && identifier(&self.recipe_id)
+            && self.recipe_version > 0
+            && self.subject.validate().is_ok()
+            && self.budget.validate().is_ok()
+            && valid_cooldown(self.cooldown_seconds)
+            && focus_family_key(&self.target, &self.recipe_id).is_ok_and(|key| key == self.family)
+    }
+    pub fn matches(&self, intent: &IntentIdentity<'_>) -> bool {
+        self.is_valid()
+            && self.key == intent.key
+            && self.episode_stage_key == intent.episode_stage_key
+            && self.episode_id == intent.episode_id
+            && self.recipe_id == intent.recipe_id
+            && self.recipe_version == intent.recipe_version
+            && &self.budget == intent.budget
+            && self.subject == intent.subject
+    }
+}
+/// Identity read only after the installed native owner has admitted the entire intent.
+pub struct IntentIdentity<'a> {
+    pub key: String,
+    pub episode_stage_key: String,
+    pub episode_id: &'a str,
+    pub recipe_id: &'a str,
+    pub recipe_version: u32,
+    pub budget: &'a CollectionBudget,
+    pub subject: CollectionSubject,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum WorkKey {
+    Scheduled { key: String },
+    Focused { key: String },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum FocusStatus {
+    Pending,
+    Admitted,
+    Completed { result: DiagnosticCaptureRef },
+}
+
+pub fn focus_family_key(target: &str, recipe: &str) -> Result<String> {
+    serde_json::to_vec(&("diagnostic-focus-family-v1", target, recipe))
+        .map(|bytes| digest(&bytes))
+        .map_err(|_| locate_error!(state_failed()))
+}
+pub fn identifier(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 256 && !value.chars().any(char::is_control)
+}
+pub fn valid_cooldown(seconds: u32) -> bool {
+    (MIN_RESOURCE_GAP_SECONDS..=MAX_FOCUS_COOLDOWN_SECONDS).contains(&seconds)
+}
+
+pub const MAX_SCHEDULED_JOBS: usize = MAX_FLEET_TARGETS * MAX_TARGET_SCHEDULES * 2;
+pub const MAX_SCHEDULE_FAMILIES: usize = MAX_FLEET_TARGETS * MAX_TARGET_SCHEDULES;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScheduleClock {
+    pub revision: u64,
+    pub sequence: u64,
+    pub wall: DateTime<Utc>,
+    /// An uncompleted backend call has no established native end, regardless of elapsed wall time.
+    pub pending_job: Option<WorkKey>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Delay {
+    observed_at: DateTime<Utc>,
+    remaining_ms: u64,
+}
+impl Delay {
+    pub fn new(due: Duration, now: Duration, wall: DateTime<Utc>) -> Result<Self> {
+        let remaining = due.saturating_sub(now);
+        // Truncating a sub-millisecond delay would make the persisted admission earlier than the live one.
+        let millis = remaining.as_millis() + u128::from(!remaining.subsec_nanos().is_multiple_of(1_000_000));
+        Ok(Self { observed_at: wall, remaining_ms: millis.try_into().map_err(|_| locate_error!(state_failed()))? })
+    }
+    pub fn restore(
+        &self,
+        clock: &ScheduleClock,
+        now: Duration,
+        wall: DateTime<Utc>,
+        maximum: Duration,
+        pending: bool,
+    ) -> Result<Duration> {
+        if !valid_wall(self.observed_at)
+            || self.observed_at > clock.wall
+            || Duration::from_millis(self.remaining_ms) > maximum
+        {
+            return Err(locate_error!(state_failed()));
+        }
+        // A rollback cannot earn elapsed cooldown, even for a row written before the most recent admission.
+        let elapsed = if !pending && wall >= clock.wall {
+            (wall - self.observed_at).to_std().map_err(|_| locate_error!(state_failed()))?
+        } else {
+            Duration::ZERO
+        };
+        now.checked_add(Duration::from_millis(self.remaining_ms).saturating_sub(elapsed))
+            .ok_or_else(|| locate_error!(state_failed()))
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JobState {
+    pub delay: Delay,
+    pub protected_deadline: Delay,
+    pub attempts: u32,
+    pub failures: u32,
+    pub turn: u64,
+}
+impl JobState {
+    pub fn restore_deadlines(
+        &self,
+        clock: &ScheduleClock,
+        now: Duration,
+        wall: DateTime<Utc>,
+        pending: bool,
+        maximum: Duration,
+        grace: Duration,
+    ) -> Result<(Duration, Duration)> {
+        let due_remaining = Duration::from_millis(self.delay.remaining_ms);
+        let protected_remaining = Duration::from_millis(self.protected_deadline.remaining_ms);
+        if self.protected_deadline.observed_at != self.delay.observed_at
+            || protected_remaining < due_remaining
+            || protected_remaining - due_remaining > grace
+        {
+            return Err(locate_error!(state_failed()));
+        }
+        let due = self.delay.restore(clock, now, wall, maximum, pending)?;
+        let protected = self.protected_deadline.restore(clock, now, wall, maximum + grace, pending)?;
+        // Uncertain wall-clock ordering cannot replenish a catalog's right to yield. Native/resource
+        // reservations keep their existing conservative rollback behavior independently.
+        Ok((due, if wall < clock.wall { due } else { protected }))
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResourceState {
+    pub delay: Delay,
+    pub pressure_failures: u32,
+    pub attempts: u64,
+    pub max_reservation_ms: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FocusState {
+    pub job: FocusedJob,
+    pub delay: Delay,
+    pub attempts: u32,
+    pub failures: u32,
+    pub turn: u64,
+    pub status: FocusStatus,
+    pub last_attempt: Option<CaptureIdentity>,
+    pub source_work: SourceWorkState,
+}
+impl FocusState {
+    pub fn is_valid(&self) -> bool {
+        self.job.is_valid()
+            && self.failures <= self.attempts
+            && valid_wall(self.delay.observed_at)
+            && self.last_attempt.as_ref().is_none_or(valid_attempt)
+            && (self.attempts > 0
+                || (self.status == FocusStatus::Pending
+                    && self.last_attempt.is_none()
+                    && self.source_work == SourceWorkState::NotStarted))
+            && match &self.status {
+                FocusStatus::Pending => self.source_work != SourceWorkState::Active,
+                FocusStatus::Admitted => {
+                    self.attempts > 0 && self.failures > 0 && self.source_work == SourceWorkState::Active
+                }
+                FocusStatus::Completed { result } => {
+                    result.is_valid()
+                        && self.attempts > 0
+                        && self.failures == 0
+                        && self.last_attempt.as_ref() == Some(&result.capture)
+                        && self.source_work == SourceWorkState::Quiescent
+                }
+            }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FocusFamilyState {
+    pub target: String,
+    pub recipe_id: String,
+    pub cooldown_seconds: u32,
+    pub delay: Delay,
+}
+impl FocusFamilyState {
+    pub fn key(&self) -> Result<String> {
+        if !self.is_valid() {
+            return Err(locate_error!(state_failed()));
+        }
+        focus_family_key(&self.target, &self.recipe_id)
+    }
+    pub fn is_valid(&self) -> bool {
+        identifier(&self.target)
+            && identifier(&self.recipe_id)
+            && valid_cooldown(self.cooldown_seconds)
+            && valid_wall(self.delay.observed_at)
+    }
+}
+
+pub enum FocusMutation {
+    Insert { key: String, state: FocusState },
+    Update { key: String, state: FocusState },
+    Remove { key: String },
+}
+pub enum FocusFamilyMutation {
+    Upsert { key: String, state: FocusFamilyState },
+    Remove { key: String },
+}
+
+#[derive(Clone)]
+pub struct ScheduleState {
+    pub clock: ScheduleClock,
+    pub jobs: BTreeMap<String, JobState>,
+    pub resources: BTreeMap<String, ResourceState>,
+    pub families: BTreeMap<String, Delay>,
+    pub focused: BTreeMap<String, FocusState>,
+    pub focused_families: BTreeMap<String, FocusFamilyState>,
+}
+pub struct ScheduleUpdate {
+    pub clock: ScheduleClock,
+    pub job: Option<(String, JobState)>,
+    pub resource: (String, ResourceState),
+    pub family: Option<(String, Delay)>,
+    pub focused: Option<FocusMutation>,
+    pub focused_family: Option<FocusFamilyMutation>,
+}
+
+pub fn valid_attempt(capture: &CaptureIdentity) -> bool {
+    identifier(&capture.observation_id)
+        && capture.revision.as_ref().is_some_and(|revision| {
+            identifier(&revision.outbox_id)
+                && [&revision.owner_epoch, &revision.sequence]
+                    .into_iter()
+                    .all(|value| value.parse::<u64>().is_ok_and(|parsed| parsed > 0 && parsed.to_string() == *value))
+        })
+}
+pub fn valid_wall(wall: DateTime<Utc>) -> bool {
+    (1970..=9999).contains(&wall.year())
+}

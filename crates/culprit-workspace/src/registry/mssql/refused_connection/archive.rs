@@ -1,5 +1,5 @@
 use super::*;
-use culprit_collector_host::{
+use crate::collector::{
     delivery::{
         driver::DeliveryPolicy,
         file_sink::FileTelemetrySink,
@@ -50,7 +50,7 @@ impl Archive {
         let owner = store.acquire().await?;
         let fence = owner.fence().clone();
         let mut outbox = Outbox::create_remote(
-            culprit_collector_host::capture::test_capture_admission(),
+            crate::collector::capture::test_capture_admission(),
             &root.join("outbox"),
             OutboxLimits { max_captures: OUTBOX_CAPTURE_LIMIT, ..Default::default() },
             store.id(),

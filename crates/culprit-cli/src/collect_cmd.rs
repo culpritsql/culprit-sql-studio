@@ -308,7 +308,7 @@ async fn once(args: OnceArgs, out: &Out, roster: std::sync::Arc<culprit_core::Ro
     let mut outbox = args
         .outbox
         .as_deref()
-        .map(|path| culprit_collector_host::outbox::Outbox::open(ws.shared_roster(), path))
+        .map(|path| culprit_workspace::collector::outbox::Outbox::open(ws.shared_roster(), path))
         .transpose()?;
     let collecting = async {
         match &mut outbox {

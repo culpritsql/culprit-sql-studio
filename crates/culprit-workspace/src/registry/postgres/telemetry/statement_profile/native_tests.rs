@@ -1,11 +1,11 @@
 //! Native acceptance invokes the same eventual production catalog after deliberate local policy promotion.
 use super::super::profile_native_tests::{Factory, admission, specification};
 use super::*;
-use culprit_admission::SourceGate;
-use culprit_collector_host::{
+use crate::collector::{
     capture::{self},
     outbox::Outbox,
 };
+use culprit_admission::SourceGate;
 
 use culprit_core::TelemetryProvider;
 use culprit_read::cancellation::CollectionCancellation;
@@ -41,7 +41,7 @@ async fn owned_counter_profile_seals_exact_native_points_with_six_actual_phases_
     };
     let root = tempfile::tempdir().unwrap();
     let mut outbox = Outbox::create(
-        culprit_collector_host::capture::test_capture_admission(),
+        crate::collector::capture::test_capture_admission(),
         &root.path().join("outbox"),
         OutboxLimits::default(),
     )

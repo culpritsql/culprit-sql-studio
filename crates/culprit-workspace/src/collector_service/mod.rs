@@ -15,26 +15,26 @@ mod startup_tests;
 #[cfg(all(test, feature = "store-adx", feature = "recovery-azure", feature = "auth-azure"))]
 mod tests;
 use crate::Workspace;
+use crate::collector::delivery::journal::DeliveryHealthReader;
+use crate::collector::delivery::journal::DeliveryJournal;
+use crate::collector::delivery::object_store::ObjectRecoveryStore;
+use crate::collector::delivery::recovery::RecoveryStore;
+use crate::collector::delivery::restore::restore_diagnostic_inputs_page;
+use crate::collector::delivery::restore::restore_diagnostics_page;
+use crate::collector::delivery::worker::DeliveryJournals;
+use crate::collector::delivery::worker::DeliveryWorker;
+use crate::collector::diagnostics::DiagnosticPolicies;
+use crate::collector::diagnostics::drain_pending as drain_diagnostics;
+use crate::collector::fleet::FleetRunner;
+use crate::collector::fleet::{FleetBackend, FleetJournal};
+use crate::collector::health::CollectorHealth;
+use crate::collector::health::HealthServer;
+use crate::collector::lifecycle::with_background;
+use crate::collector::outbox::Outbox;
+use crate::collector::service::CollectorService;
+use crate::collector::service::ServiceReporter;
+use crate::collector::service::run_delivery;
 use config::*;
-use culprit_collector_host::delivery::journal::DeliveryHealthReader;
-use culprit_collector_host::delivery::journal::DeliveryJournal;
-use culprit_collector_host::delivery::object_store::ObjectRecoveryStore;
-use culprit_collector_host::delivery::recovery::RecoveryStore;
-use culprit_collector_host::delivery::restore::restore_diagnostic_inputs_page;
-use culprit_collector_host::delivery::restore::restore_diagnostics_page;
-use culprit_collector_host::delivery::worker::DeliveryJournals;
-use culprit_collector_host::delivery::worker::DeliveryWorker;
-use culprit_collector_host::diagnostics::DiagnosticPolicies;
-use culprit_collector_host::diagnostics::drain_pending as drain_diagnostics;
-use culprit_collector_host::fleet::FleetRunner;
-use culprit_collector_host::fleet::{FleetBackend, FleetJournal};
-use culprit_collector_host::health::CollectorHealth;
-use culprit_collector_host::health::HealthServer;
-use culprit_collector_host::lifecycle::with_background;
-use culprit_collector_host::outbox::Outbox;
-use culprit_collector_host::service::CollectorService;
-use culprit_collector_host::service::ServiceReporter;
-use culprit_collector_host::service::run_delivery;
 use culprit_core::{Result, telemetry::*};
 use culprit_evidence::analytical::write_store::StoreWriteDestination;
 use culprit_evidence::delivery::contract::Contract;
@@ -200,7 +200,7 @@ async fn run_configured(
             adapters.recovery.id(),
         )?
     };
-    let recovered = culprit_collector_host::service::recover_outbox(&mut outbox, reporter).await?;
+    let recovered = crate::collector::service::recover_outbox(&mut outbox, reporter).await?;
     if outbox.status(1, None).await?.limits != config.limits {
         return Err(DeliveryProblem::InvalidContract.error());
     }
@@ -214,7 +214,7 @@ async fn run_configured(
     let source_paused = mode == SourceMode::Collect && recovered.source_debts > 0;
     let mut journal = open_journal(&config.state.join("delivery"), &adapters.contract)?;
     let mut archive = open_journal(&config.state.join("archive"), &adapters.contract)?;
-    use culprit_collector_host::service::{DeliveryJournalRole, report_saved_quarantines};
+    use crate::collector::service::{DeliveryJournalRole, report_saved_quarantines};
     report_saved_quarantines(&archive, DeliveryJournalRole::Archive, reporter).await?;
     report_saved_quarantines(&journal, DeliveryJournalRole::Delivery, reporter).await?;
     archive.bind_store(adapters.recovery.id()).await?;
@@ -330,7 +330,7 @@ impl ServiceReporter for ObservedReporter<'_> {
     fn enrollment(&self, summary: &MonitoringEnrollmentSummary) -> Result<()> {
         self.delegate.enrollment(summary)
     }
-    fn synthesis(&self, turn: &culprit_collector_host::synthesis::SynthesisTurn) -> Result<()> {
+    fn synthesis(&self, turn: &crate::collector::synthesis::SynthesisTurn) -> Result<()> {
         self.delegate.synthesis(turn)
     }
     fn source_paused(&self, error: &culprit_core::Error) -> Result<()> {
@@ -347,7 +347,7 @@ impl ServiceReporter for ObservedReporter<'_> {
     }
 }
 struct HealthSources {
-    outbox: culprit_collector_host::outbox::OutboxDelivery,
+    outbox: crate::collector::outbox::OutboxDelivery,
     archive: DeliveryHealthReader,
     analytical: DeliveryHealthReader,
 }

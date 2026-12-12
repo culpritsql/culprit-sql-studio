@@ -9,8 +9,7 @@
 //! 3. Releases the blocker gate and resets `max worker threads = 0` -> captures post-intervention `Snapshot(Operational)`
 //!    (`QueueKind::WorkerTasks == "0"`) -> canonical reopen -> Gold `DerivedDiagnosis` (answered + stopped controls).
 use super::*;
-use crate::registry::mssql::fixture_source::{FixtureSource, capture_request};
-use culprit_collector_host::{
+use crate::collector::{
     analytical::test_support::{
         fixture_capture_route,
         native_capture::{Captured, OwnedCaptures, report_failure},
@@ -18,6 +17,7 @@ use culprit_collector_host::{
     outbox::CompletedCaptureBudget,
     synthesis::{SynthesisCapture, SynthesisInput, SynthesisRequest},
 };
+use crate::registry::mssql::fixture_source::{FixtureSource, capture_request};
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
 use culprit_core::limits::OperationGuard;

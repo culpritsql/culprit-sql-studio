@@ -1,8 +1,8 @@
 //! A conservative single-target loop. No overlapping reads, catch-up bursts or incident resolution on failed polls.
 use crate::Workspace;
-use culprit_collector_host::diagnostics::DiagnosticPolicies;
-use culprit_collector_host::diagnostics::drain_pending;
-use culprit_collector_host::outbox::Outbox;
+use crate::collector::diagnostics::DiagnosticPolicies;
+use crate::collector::diagnostics::drain_pending;
+use crate::collector::outbox::Outbox;
 use culprit_core::{Result, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
 use std::time::Duration;

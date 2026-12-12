@@ -1,22 +1,64 @@
 //! SQLite owns revision allocation, artifact receipts and exact-range heads in one transaction.
 use super::{
-    CAPTURE_ACCOUNTING, CAPTURE_ALLOWANCE, MAX_REQUEST_BYTES, OutboxQuarantines, artifacts::ValidatedCapture, problem,
-    storage, valid_id, validate_limits,
+    CAPTURE_ACCOUNTING, CAPTURE_ALLOWANCE, MAX_REQUEST_BYTES, OutboxQuarantines, problem, storage, valid_id,
+    validate_limits,
 };
 use crate::failure::{io_failure, io_failure_at, journal_failure};
 use crate::{durable_fs, quarantine};
 use culprit_collector::capture_binding::CaptureBinding;
-use culprit_core::telemetry::*;
 use culprit_model::Result;
 use culprit_model::error::NamedRule;
 use culprit_model::locate_error;
+use culprit_model::{
+    CaptureIdentity, CaptureRevision,
+    error_detail::{DeliveryProblem, OutboxProblem},
+    plan::digest,
+    valid_digest,
+};
+use culprit_protocol::{
+    CapturedRange, CollectionStop, DiagnosticCaptureRef, FileFeedPosition, FileFeedRange, OutboxCaptureState,
+    OutboxLimits, RecoveredQuarantine, SourceWorkState, TelemetryCollection,
+};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use std::marker::PhantomData;
 use std::{collections::BTreeSet, path::Path};
 
-pub(crate) mod pins;
-pub(crate) mod retention;
-pub(crate) mod selection;
-pub(crate) use pins::{is_pinned, pin, unpin_owner};
+pub mod pins;
+pub mod retention;
+pub mod selection;
+pub use pins::{is_pinned, pin, unpin_owner};
+
+/// Host authenticates revisions and commits the inventory. Only the installed source owner
+/// selects the concrete request type, dataset vocabulary and validated manifest.
+pub trait CaptureDomain {
+    type Request: Clone + serde::Serialize + serde::de::DeserializeOwned;
+    type Dataset: culprit_protocol::SnapshotStreams + serde::Serialize + serde::de::DeserializeOwned;
+    fn collection(request: &Self::Request) -> TelemetryCollection<Self::Dataset>;
+    fn byte_budget(request: &Self::Request) -> u32;
+}
+
+pub trait VerifiedArtifact {
+    fn range(&self) -> Result<CapturedRange>;
+    fn files(&self) -> &[culprit_protocol::CollectedFile];
+    fn manifest_sha(&self) -> &str;
+    fn bytes(&self) -> u64;
+    fn is_partition_qualified(&self) -> bool;
+}
+
+pub struct Inventory<D: CaptureDomain> {
+    pub outbox_id: String,
+    pub limits: OutboxLimits,
+    pub captures: u32,
+    pub ready: u32,
+    pub quarantine_rules: culprit_protocol::QuarantineCounts,
+    pub source_debts: u32,
+    pub unconfirmed_sources: u32,
+    pub unfinished: u32,
+    pub connection_controls_pending: u32,
+    pub charged_bytes: u64,
+    pub entries: Vec<CaptureRecord<D>>,
+    pub next_cursor: Option<String>,
+}
 
 const JOURNAL_VERSION: i64 = 39;
 const APPLICATION_ID: i64 = 0x43554c54;
@@ -55,30 +97,45 @@ CREATE TABLE file_feed_heads(
   CHECK(position IS NOT NULL OR pending_capture IS NOT NULL)
 );";
 
-pub(super) struct PreparedCommit<'a>(Transaction<'a>);
+pub struct PreparedCommit<'a>(Transaction<'a>);
 
 impl PreparedCommit<'_> {
-    pub(super) fn commit(self) -> Result<()> {
+    pub fn commit(self) -> Result<()> {
         self.0.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
     }
 }
 
-pub(super) struct CaptureTx<'a>(&'a Transaction<'a>);
-
-impl<'a> CaptureTx<'a> {
-    pub(super) fn raw(&self) -> &'a Transaction<'a> {
+/// A read-only view of the current capture journal. SQL and connection lifetime stay here.
+pub struct JournalRead<'a>(&'a Connection);
+impl JournalRead<'_> {
+    pub(crate) fn db(&self) -> &Connection {
         self.0
     }
 }
 
-pub(crate) struct Journal {
+/// Only the journal can start, commit or roll back this mutation. Callers receive
+/// the bounded domain operations for the duration of a single transaction.
+pub struct CaptureTx<'a>(JournalRead<'a>);
+impl<'a> CaptureTx<'a> {
+    fn new(tx: &'a Transaction<'_>) -> Self {
+        Self(JournalRead(tx))
+    }
+}
+impl<'a> std::ops::Deref for CaptureTx<'a> {
+    type Target = JournalRead<'a>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+pub struct CaptureJournal<D: CaptureDomain> {
+    _domain: PhantomData<fn() -> D>,
     conn: Connection,
-    pub(crate) id: String,
-    pub(crate) limits: OutboxLimits,
-    pub(crate) extension_metadata_bytes: super::extensions::MetadataBytesFn,
+    id: String,
+    limits: OutboxLimits,
     _inspection_lock: Option<std::fs::File>,
 }
-pub(super) struct ReservationSpace {
+pub struct ReservationSpace {
     request_json: String,
     request_bytes: u64,
     pub charge: u64,
@@ -87,11 +144,11 @@ pub(super) struct ReservationSpace {
 }
 
 #[derive(Clone)]
-pub(crate) struct Capture {
+pub struct CaptureRecord<D: CaptureDomain> {
     pub binding: Option<CaptureBinding>,
     pub identity: CaptureIdentity,
     pub connection: String,
-    pub request: CollectionRequest,
+    pub request: D::Request,
     pub state: OutboxCaptureState,
     pub source_work: SourceWorkState,
     pub charged_bytes: u64,
@@ -99,11 +156,11 @@ pub(crate) struct Capture {
     pub quarantine_rule: Option<NamedRule>,
     request_bytes: u64,
 }
-impl Capture {
-    pub(super) fn reservation_charge(&self) -> Result<u64> {
-        reservation_charge(&self.request, self.request_bytes)
+impl<D: CaptureDomain> CaptureRecord<D> {
+    pub fn reservation_charge(&self) -> Result<u64> {
+        reservation_charge::<D>(&self.request, self.request_bytes)
     }
-    pub(super) fn charge_artifacts(&self, bytes: u64) -> Result<u64> {
+    pub fn charge_artifacts(&self, bytes: u64) -> Result<u64> {
         bytes
             .checked_add(CAPTURE_ACCOUNTING)
             .and_then(|bytes| bytes.checked_add(self.request_bytes))
@@ -111,15 +168,21 @@ impl Capture {
     }
 }
 
-pub(super) fn require_manifest_digest(expected: Option<&str>, actual: &str) -> Result<()> {
+pub fn require_manifest_digest(expected: Option<&str>, actual: &str) -> Result<()> {
     if expected != Some(actual) {
         return Err(locate_error!(problem(OutboxProblem::Integrity), "outbox.receipt.manifest_digest_matches"));
     }
     Ok(())
 }
 
-impl Journal {
-    pub(super) fn begin_remote_epoch(&mut self, epoch: u64, high_sequence: u64) -> Result<()> {
+impl<D: CaptureDomain> CaptureJournal<D> {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+    pub fn limits(&self) -> &OutboxLimits {
+        &self.limits
+    }
+    pub fn begin_remote_epoch(&mut self, epoch: u64, high_sequence: u64) -> Result<()> {
         let epoch = i64::try_from(epoch).map_err(|_| locate_error!(problem(OutboxProblem::Integrity)))?;
         let high_sequence =
             i64::try_from(high_sequence).map_err(|_| locate_error!(problem(OutboxProblem::Integrity)))?;
@@ -140,18 +203,7 @@ impl Journal {
         .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
     }
-    #[cfg(test)]
-    pub(super) fn create(path: &Path, id: &str, limits: OutboxLimits) -> Result<Self> {
-        Self::create_with_extensions(path, id, limits, &[], super::extensions::zero_metadata_bytes)
-    }
-
-    pub(crate) fn create_with_extensions(
-        path: &Path,
-        id: &str,
-        limits: OutboxLimits,
-        extra_schemas: &[&str],
-        extension_metadata_bytes: super::extensions::MetadataBytesFn,
-    ) -> Result<Self> {
+    pub fn create(path: &Path, id: &str, limits: OutboxLimits) -> Result<Self> {
         durable_fs::create_file(path)
             .map_err(|io| io_failure_at(locate_error!(storage()), &io, path))?
             .sync_all()
@@ -165,7 +217,7 @@ impl Journal {
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         tx.execute_batch(CORE_SCHEMA)
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        for schema in extra_schemas {
+        for schema in super::records::SCHEMAS {
             tx.execute_batch(schema)
                 .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         }
@@ -176,67 +228,56 @@ impl Journal {
         tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let directory = path.parent().ok_or_else(|| locate_error!(problem(OutboxProblem::Storage)))?;
         durable_fs::sync_directory(directory).map_err(|io| io_failure_at(locate_error!(storage()), &io, directory))?;
-        Ok(Self { conn, id: id.into(), limits, extension_metadata_bytes, _inspection_lock: None })
+        Ok(Self { _domain: PhantomData, conn, id: id.into(), limits, _inspection_lock: None })
     }
-    pub(crate) fn with_conn<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
-        f(&self.conn)
-    }
-    pub(crate) fn with_tx<T>(&mut self, f: impl FnOnce(&Transaction<'_>) -> Result<T>) -> Result<T> {
-        let tx = self
-            .conn
-            .transaction()
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        let value = f(&tx)?;
-        tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        Ok(value)
-    }
-    /// Account for the new state after every participating store has written its rows and pins.
-    /// A refusal rolls back those writes before they can become visible to another worker.
-    pub(crate) fn with_accounted_tx<T>(&mut self, write: impl FnOnce(&Transaction<'_>) -> Result<T>) -> Result<T> {
-        let max_bytes = self.limits.max_bytes;
-        let extension_metadata_bytes = self.extension_metadata_bytes;
-        self.with_tx(|tx| {
-            let value = write(tx)?;
-            Self::check_commit_capacity(tx, max_bytes, extension_metadata_bytes)?;
-            Ok(value)
-        })
+    pub fn with_conn<T>(&self, read: impl FnOnce(&JournalRead<'_>) -> Result<T>) -> Result<T> {
+        read(&JournalRead(&self.conn))
     }
 
-    #[cfg(test)]
-    pub(crate) fn test_conn(&self) -> &Connection {
+    pub fn with_snapshot<T>(&mut self, read: impl FnOnce(&JournalRead<'_>) -> Result<T>) -> Result<T> {
+        let tx = self.conn.transaction().map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+        let value = read(&JournalRead(&tx))?;
+        tx.commit().map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+        Ok(value)
+    }
+
+    /// Reject new rows and pins together if their combined charge does not fit.
+    pub fn with_accounted_tx<T>(&mut self, write: impl FnOnce(&CaptureTx<'_>) -> Result<T>) -> Result<T> {
+        let tx = self.conn.transaction().map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+        let value = write(&CaptureTx::new(&tx))?;
+        Self::check_commit_capacity(&tx, self.limits.max_bytes)?;
+        tx.commit().map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+        Ok(value)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn test_conn(&self) -> &Connection {
         &self.conn
     }
-    #[cfg(test)]
-    pub(crate) fn test_conn_mut(&mut self) -> &mut Connection {
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn test_conn_mut(&mut self) -> &mut Connection {
         &mut self.conn
     }
-    pub(super) fn mark_local_history_complete(&self) -> Result<()> {
+    pub fn mark_local_history_complete(&self) -> Result<()> {
         self.conn
             .execute("UPDATE metadata SET original_history_complete=1", [])
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         Ok(())
     }
-    pub(super) fn release_terminal_focus(tx: &Transaction<'_>, id: &str) -> Result<()> {
+    fn release_terminal_focus(tx: &Transaction<'_>, id: &str) -> Result<()> {
         tx.execute("DELETE FROM diagnostic_pins WHERE owner=?1 AND NOT EXISTS(SELECT 1 FROM captures WHERE observation_id=?2 AND source_work IN(?3,?4))",params![format!("focus:{id}"),id,encode(&SourceWorkState::Active)?,encode(&SourceWorkState::Unconfirmed)?]).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         Ok(())
     }
-    pub(super) fn open(path: &Path, id: &str, owner: bool) -> Result<Self> {
-        Self::open_with_metadata(path, id, owner, super::extensions::zero_metadata_bytes)
-    }
-
-    pub(crate) fn open_with_metadata(
-        path: &Path,
-        id: &str,
-        owner: bool,
-        extension_metadata_bytes: super::extensions::MetadataBytesFn,
-    ) -> Result<Self> {
+    pub fn open(path: &Path, id: &str, owner: bool) -> Result<Self> {
         let inspection_lock = if owner { None } else { crate::journal_open::inspection_lock(path) };
-        Self::open_with_inspection(path, id, owner, inspection_lock, false, extension_metadata_bytes)
+        Self::open_with_inspection(path, id, owner, inspection_lock, false)
     }
 
     /// Scoped denials must not acquire the outbox's owner or inspection lock.
-    pub(super) fn open_scoped(path: &Path, id: &str) -> Result<Self> {
-        Self::open_with_inspection(path, id, false, None, true, super::extensions::zero_metadata_bytes)
+    pub fn open_scoped(path: &Path, id: &str) -> Result<Self> {
+        Self::open_with_inspection(path, id, false, None, true)
     }
 
     fn open_with_inspection(
@@ -245,7 +286,6 @@ impl Journal {
         owner: bool,
         inspection_lock: Option<std::fs::File>,
         scoped: bool,
-        extension_metadata_bytes: super::extensions::MetadataBytesFn,
     ) -> Result<Self> {
         let preflight = crate::journal_open::read_only(path, owner || inspection_lock.is_some(), storage)?;
         if scoped {
@@ -290,22 +330,18 @@ impl Journal {
         if owner {
             configure_owner(&conn)?;
         }
-        Ok(Self { conn, id: id.into(), limits, extension_metadata_bytes, _inspection_lock: inspection_lock })
+        Ok(Self { _domain: PhantomData, conn, id: id.into(), limits, _inspection_lock: inspection_lock })
     }
-    pub(super) fn prepare_reservation(
-        &mut self,
-        request: &CollectionRequest,
-    ) -> Result<(Transaction<'_>, ReservationSpace)> {
+    fn prepare_reservation(&mut self, request: &D::Request) -> Result<(Transaction<'_>, ReservationSpace)> {
         let request_json = encode_request(request)?;
         let request_bytes = request_json.len() as u64;
-        let charge = reservation_charge(request, request_bytes)?;
-        let extension_metadata_bytes = self.extension_metadata_bytes;
+        let charge = reservation_charge::<D>(request, request_bytes)?;
         let tx = self
             .conn
             .transaction()
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let (count, used) = capture_usage(&tx)?;
-        let diagnostic_bytes = metadata_bytes_with(&tx, extension_metadata_bytes)?;
+        let diagnostic_bytes = metadata_bytes(&tx)?;
         let used = used.checked_add(diagnostic_bytes).ok_or_else(|| locate_error!(problem(OutboxProblem::Capacity)))?;
         let debts: u32 = tx
             .query_row(
@@ -314,7 +350,7 @@ impl Journal {
                 |row| row.get(0),
             )
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        if debts > 0 && !request.collection().is_local_output() {
+        if debts > 0 && !D::collection(request).is_local_output() {
             return Err(locate_error!(problem(OutboxProblem::SourceUnconfirmed)));
         }
         let pending: u32 = tx
@@ -335,17 +371,18 @@ impl Journal {
         Ok((tx, ReservationSpace { request_json, request_bytes, charge, count, used }))
     }
 
-    pub(super) fn allocate(
-        tx: &Transaction<'_>,
+    pub fn allocate(
+        tx: &CaptureTx<'_>,
         outbox_id: &str,
         connection: &str,
-        request: &CollectionRequest,
+        request: &D::Request,
         owner_epoch: Option<i64>,
         space: ReservationSpace,
         binding: Option<&CaptureBinding>,
-    ) -> Result<(Capture, i64)> {
+    ) -> Result<(CaptureRecord<D>, i64)> {
         let ReservationSpace { request_json, request_bytes, charge, .. } = space;
         let (epoch, sequence): (i64, i64) = tx
+            .db()
             .query_row("SELECT owner_epoch,sequence FROM metadata", [], |row| Ok((row.get(0)?, row.get(1)?)))
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let (epoch, sequence) = match owner_epoch {
@@ -356,18 +393,19 @@ impl Journal {
             None => (epoch.checked_add(1).ok_or_else(|| locate_error!(problem(OutboxProblem::Integrity)))?, 1),
         };
         let identity = selection::Position { epoch, sequence }.identity(durable_fs::random_id()?, outbox_id)?;
-        tx.execute("UPDATE metadata SET owner_epoch=?1,sequence=?2", params![epoch, sequence])
+        tx.db()
+            .execute("UPDATE metadata SET owner_epoch=?1,sequence=?2", params![epoch, sequence])
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        let source_work = if request.collection().is_local_output() {
+        let source_work = if D::collection(request).is_local_output() {
             SourceWorkState::Quiescent
         } else {
             SourceWorkState::NotStarted
         };
-        tx.execute("INSERT INTO captures(observation_id,epoch,sequence,connection,request_json,state,source_work,charged_bytes,collection,saved_id,saved_generation)
+        tx.db().execute("INSERT INTO captures(observation_id,epoch,sequence,connection,request_json,state,source_work,charged_bytes,collection,saved_id,saved_generation)
           VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",params![identity.observation_id,epoch,sequence,connection,request_json,
-            encode(&OutboxCaptureState::Capturing)?,encode(&source_work)?,bytes_to_sql(charge)?,encode(&request.collection())?,binding.map(|r| r.id.as_str()),binding.and_then(|r| r.generation.as_deref())]).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+            encode(&OutboxCaptureState::Capturing)?,encode(&source_work)?,bytes_to_sql(charge)?,encode(&D::collection(request))?,binding.map(|r| r.id.as_str()),binding.and_then(|r| r.generation.as_deref())]).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         Ok((
-            Capture {
+            CaptureRecord {
                 binding: binding.cloned(),
                 identity,
                 connection: connection.into(),
@@ -382,13 +420,14 @@ impl Journal {
             epoch,
         ))
     }
-    pub(super) fn set_connection_enrollment(tx: &Transaction<'_>, id: &str, encoded: &str) -> Result<()> {
-        tx.execute("UPDATE captures SET connection_pending_json=?1 WHERE observation_id=?2", params![encoded, id])
+    pub fn set_connection_enrollment(tx: &CaptureTx<'_>, id: &str, encoded: &str) -> Result<()> {
+        tx.db()
+            .execute("UPDATE captures SET connection_pending_json=?1 WHERE observation_id=?2", params![encoded, id])
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         Ok(())
     }
 
-    pub(super) fn capture_owner(&self, observation_id: &str, id: &str, revision: Option<&str>) -> Result<()> {
+    pub fn capture_owner(&self, observation_id: &str, id: &str, revision: Option<&str>) -> Result<()> {
         let matches: bool = self.conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM captures WHERE observation_id=?1 AND saved_id=?2 AND (?3 IS NULL OR saved_generation=?3))",
             params![observation_id, id, revision],
@@ -400,13 +439,13 @@ impl Journal {
         Ok(())
     }
 
-    pub(super) const MAX_SCOPED_OBSERVATION_IDS: usize = 10_000;
+    pub const MAX_SCOPED_OBSERVATION_IDS: usize = 10_000;
 
-    pub(super) fn scoped_observation_ids(&self, id: &str, revision: &str) -> Result<Vec<String>> {
+    pub fn scoped_observation_ids(&self, id: &str, revision: &str) -> Result<Vec<String>> {
         self.scoped_observation_ids_limited(id, revision, Self::MAX_SCOPED_OBSERVATION_IDS)
     }
 
-    pub(super) fn scoped_observation_ids_limited(&self, id: &str, revision: &str, limit: usize) -> Result<Vec<String>> {
+    pub fn scoped_observation_ids_limited(&self, id: &str, revision: &str, limit: usize) -> Result<Vec<String>> {
         let cap = i64::try_from(limit).unwrap_or(i64::MAX);
         let mut stmt = self
             .conn
@@ -429,7 +468,7 @@ impl Journal {
         Ok(ids)
     }
 
-    pub(crate) fn capture(&self, id: &str) -> Result<Capture> {
+    pub fn capture(&self, id: &str) -> Result<CaptureRecord<D>> {
         if !valid_id(id) {
             return Err(locate_error!(problem(OutboxProblem::MissingCapture)));
         }
@@ -442,7 +481,7 @@ impl Journal {
             .ok_or_else(|| locate_error!(problem(OutboxProblem::MissingCapture)))?;
         self.row_capture(id, row)
     }
-    fn row_capture(&self, id: &str, row: &rusqlite::Row<'_>) -> Result<Capture> {
+    fn row_capture(&self, id: &str, row: &rusqlite::Row<'_>) -> Result<CaptureRecord<D>> {
         let epoch: i64 =
             row.get(0).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let sequence: i64 =
@@ -469,7 +508,7 @@ impl Journal {
         let saved_generation: Option<String> =
             row.get(10).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let binding = saved_id.map(|id| CaptureBinding { id, generation: saved_generation });
-        Ok(Capture {
+        Ok(CaptureRecord {
             binding,
             identity,
             connection: row
@@ -493,7 +532,7 @@ impl Journal {
             request_bytes: request_json.len() as u64,
         })
     }
-    pub(crate) fn source_work(&mut self, capture: &Capture, state: SourceWorkState) -> Result<()> {
+    pub fn source_work(&mut self, capture: &CaptureRecord<D>, state: SourceWorkState) -> Result<()> {
         let previous =
             if state == SourceWorkState::Active { SourceWorkState::NotStarted } else { SourceWorkState::Active };
         let updated = self
@@ -513,11 +552,11 @@ impl Journal {
         }
         Ok(())
     }
-    pub(super) fn prepare_commit<'a>(
+    fn prepare_commit<'a>(
         &'a mut self,
-        capture: &Capture,
-        validated: &ValidatedCapture,
-    ) -> Result<(Transaction<'a>, Capture)> {
+        capture: &CaptureRecord<D>,
+        validated: &impl VerifiedArtifact,
+    ) -> Result<(Transaction<'a>, CaptureRecord<D>)> {
         let current = self.capture(&capture.identity.observation_id)?;
         if current.identity != capture.identity
             || current.binding != capture.binding
@@ -531,7 +570,7 @@ impl Journal {
             .conn
             .transaction()
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        for file in &validated.manifest.files {
+        for file in validated.files() {
             tx.execute(
                 "INSERT INTO batches VALUES(?1,?2,?3,?4,?5,?6,?7)",
                 params![
@@ -550,43 +589,36 @@ impl Journal {
             "UPDATE captures SET state=?1,charged_bytes=?2,manifest_sha=?3,range_json=?4 WHERE observation_id=?5",
             params![
                 encode(&OutboxCaptureState::Ready)?,
-                bytes_to_sql(current.charge_artifacts(validated.bytes)?)?,
-                validated.manifest_sha,
+                bytes_to_sql(current.charge_artifacts(validated.bytes())?)?,
+                validated.manifest_sha(),
                 encode(&range)?,
                 capture.identity.observation_id
             ],
         )
         .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        if validated.manifest.description.as_ref().is_some_and(CollectionDescription::is_partition_qualified) {
+        if validated.is_partition_qualified() {
             tx.execute("INSERT INTO range_heads VALUES(?1,?2) ON CONFLICT(range_key) DO UPDATE SET observation_id=excluded.observation_id",
                 params![range_key(&range)?,capture.identity.observation_id]).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         }
         Ok((tx, current))
     }
 
-    fn check_commit_capacity(
-        tx: &Transaction<'_>,
-        max_bytes: u64,
-        extension_metadata_bytes: super::extensions::MetadataBytesFn,
-    ) -> Result<()> {
-        if capture_bytes(tx)?
-            .checked_add(metadata_bytes_with(tx, extension_metadata_bytes)?)
-            .is_none_or(|bytes| bytes > max_bytes)
-        {
+    fn check_commit_capacity(tx: &Transaction<'_>, max_bytes: u64) -> Result<()> {
+        if capture_bytes(tx)?.checked_add(metadata_bytes(tx)?).is_none_or(|bytes| bytes > max_bytes) {
             return Err(locate_error!(problem(OutboxProblem::Capacity)));
         }
         Ok(())
     }
-    pub(crate) fn manifest_seal(&self, id: &str) -> Result<Option<String>> {
+    pub fn manifest_seal(&self, id: &str) -> Result<Option<String>> {
         self.conn
             .query_row("SELECT manifest_sha FROM captures WHERE observation_id=?1", [id], |row| row.get(0))
             .map_err(|journal_error| {
                 journal_failure(locate_error!(storage(), "outbox.receipt.manifest_digest_read"), &journal_error)
             })
     }
-    pub(super) fn check_receipt(&self, capture: &Capture, validated: &ValidatedCapture) -> Result<()> {
+    pub fn check_receipt(&self, capture: &CaptureRecord<D>, validated: &impl VerifiedArtifact) -> Result<()> {
         let stored = self.manifest_seal(&capture.identity.observation_id)?;
-        require_manifest_digest(stored.as_deref(), &validated.manifest_sha)?;
+        require_manifest_digest(stored.as_deref(), validated.manifest_sha())?;
         let mut stmt = self
             .conn
             .prepare("SELECT batch_id,stream,file,sha,rows,bytes FROM batches WHERE observation_id=?1 ORDER BY stream")
@@ -605,8 +637,7 @@ impl Journal {
                 journal_failure(locate_error!(storage(), "outbox.receipt.batch_id_read"), &journal_error)
             })?;
             let expected = validated
-                .manifest
-                .files
+                .files()
                 .iter()
                 .find(|file| file.batch_id == batch)
                 .ok_or_else(|| locate_error!(problem(OutboxProblem::Integrity), "outbox.receipt.batch_exists"))?;
@@ -629,14 +660,14 @@ impl Journal {
                 return Err(locate_error!(problem(OutboxProblem::Integrity), "outbox.receipt.batch_matches_manifest"));
             }
         }
-        if count != validated.manifest.files.len() {
+        if count != validated.files().len() {
             return Err(locate_error!(problem(OutboxProblem::Integrity), "outbox.receipt.batch_count_matches"));
         }
         Ok(())
     }
-    pub(super) fn prepare_terminal(
+    fn prepare_terminal(
         &mut self,
-        capture: &Capture,
+        capture: &CaptureRecord<D>,
         state: OutboxCaptureState,
         reason: Option<OutboxProblem>,
         bytes: u64,
@@ -685,7 +716,7 @@ impl Journal {
         .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         Ok(tx)
     }
-    pub(super) fn acknowledge(&mut self, id: &str) -> Result<()> {
+    pub fn acknowledge(&mut self, id: &str) -> Result<()> {
         let capture = self.capture(id)?;
         if capture.state == OutboxCaptureState::Capturing {
             return Err(locate_error!(problem(OutboxProblem::RecoveryRequired)));
@@ -706,7 +737,7 @@ impl Journal {
         tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         Ok(())
     }
-    pub(crate) fn ids(&self) -> Result<BTreeSet<String>> {
+    pub fn ids(&self) -> Result<BTreeSet<String>> {
         let mut stmt = self
             .conn
             .prepare("SELECT observation_id FROM captures LIMIT ?1")
@@ -721,10 +752,10 @@ impl Journal {
         }
         Ok(ids)
     }
-    pub(crate) fn unfinished(&self) -> Result<Vec<Capture>> {
-        selection::unfinished_id(&self.conn)?.iter().map(|id| self.capture(id)).collect()
+    pub fn unfinished(&self) -> Result<Vec<CaptureRecord<D>>> {
+        selection::unfinished_id(&JournalRead(&self.conn))?.iter().map(|id| self.capture(id)).collect()
     }
-    pub(crate) fn debts(&self) -> Result<u32> {
+    pub fn debts(&self) -> Result<u32> {
         self.conn
             .query_row(
                 "SELECT count(*) FROM captures WHERE source_work IN (?1,?2)",
@@ -733,7 +764,7 @@ impl Journal {
             )
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
     }
-    pub(super) fn head(&self, key: &CapturedRange) -> Result<Option<CaptureIdentity>> {
+    pub fn head(&self, key: &CapturedRange) -> Result<Option<CaptureIdentity>> {
         let id: Option<String> = self
             .conn
             .query_row("SELECT observation_id FROM range_heads WHERE range_key=?1", [range_key(key)?], |row| row.get(0))
@@ -741,11 +772,11 @@ impl Journal {
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         id.map(|id| self.capture(&id).map(|capture| capture.identity)).transpose()
     }
-    pub(super) fn saved_quarantines(&self) -> Result<OutboxQuarantines> {
+    pub fn saved_quarantines(&self) -> Result<OutboxQuarantines> {
         read_quarantines(&self.conn, quarantine::MAX_REPORTED_ENTRIES)
     }
 
-    pub(crate) fn status(&self, limit: u32, cursor: Option<&str>) -> Result<OutboxStatus> {
+    pub fn status(&self, limit: u32, cursor: Option<&str>) -> Result<Inventory<D>> {
         if !(1..=500).contains(&limit) || cursor.is_some_and(|cursor| cursor.len() > 128) {
             return Err(locate_error!(problem(OutboxProblem::InvalidLimits)));
         }
@@ -759,7 +790,7 @@ impl Journal {
                 Ok((row.get(0)?, row.get(1)?))
             })
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        let diagnostic_bytes = metadata_bytes_with(&tx, self.extension_metadata_bytes)?;
+        let diagnostic_bytes = metadata_bytes(&tx)?;
         let charged_bytes = bytes_from_sql(charged_bytes)?
             .checked_add(diagnostic_bytes)
             .ok_or_else(|| locate_error!(problem(OutboxProblem::Integrity)))?;
@@ -775,8 +806,12 @@ impl Journal {
                 |row| row.get(0),
             )
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        let mut stmt=tx.prepare("SELECT observation_id,epoch,sequence,connection,request_json,state,source_work,charged_bytes,problem FROM captures
-            WHERE (epoch,sequence)<(?1,?2) ORDER BY epoch DESC,sequence DESC LIMIT ?3").map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        let mut stmt = tx
+            .prepare(
+                "SELECT observation_id,epoch,sequence FROM captures
+            WHERE (epoch,sequence)<(?1,?2) ORDER BY epoch DESC,sequence DESC LIMIT ?3",
+            )
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let mut rows = stmt
             .query(params![after.0, after.1, limit + 1])
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
@@ -799,18 +834,9 @@ impl Journal {
                 row.get::<_, i64>(2)
                     .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?,
             ));
-            entries.push(OutboxEntry {
-                capture: capture.identity,
-                connection: capture.connection,
-                request: capture.request,
-                state: capture.state,
-                source_work: capture.source_work,
-                charged_bytes: capture.charged_bytes,
-                problem: capture.problem,
-                quarantine_rule: capture.quarantine_rule,
-            });
+            entries.push(capture);
         }
-        Ok(OutboxStatus {
+        Ok(Inventory {
             outbox_id: self.id.clone(),
             limits: self.limits.clone(),
             captures,
@@ -836,8 +862,8 @@ impl Journal {
         })
     }
 }
-fn reservation_charge(request: &CollectionRequest, request_bytes: u64) -> Result<u64> {
-    u64::from(request.budget.total_bytes)
+fn reservation_charge<D: CaptureDomain>(request: &D::Request, request_bytes: u64) -> Result<u64> {
+    u64::from(D::byte_budget(request))
         .checked_add(CAPTURE_ALLOWANCE)
         .and_then(|bytes| bytes.checked_add(request_bytes))
         .ok_or_else(|| locate_error!(problem(OutboxProblem::Capacity)))
@@ -862,30 +888,30 @@ fn configure_owner(conn: &Connection) -> Result<()> {
     crate::journal_open::configure_wal(conn, JOURNAL_WAL_CONFIG, storage, || problem(OutboxProblem::Integrity))
 }
 
-pub(crate) fn encode(value: &impl serde::Serialize) -> Result<String> {
+pub fn encode(value: &impl serde::Serialize) -> Result<String> {
     serde_json::to_string(value).map_err(|_| locate_error!(problem(OutboxProblem::Integrity)))
 }
-fn encode_request(request: &CollectionRequest) -> Result<String> {
+fn encode_request(request: &impl serde::Serialize) -> Result<String> {
     let mut buffer = durable_fs::LimitedBuffer::new(MAX_REQUEST_BYTES);
     serde_json::to_writer(&mut buffer, request).map_err(|_| {
         locate_error!(problem(if buffer.exceeded() { OutboxProblem::Capacity } else { OutboxProblem::Integrity }))
     })?;
     String::from_utf8(buffer.into_bytes()).map_err(|_| locate_error!(problem(OutboxProblem::Integrity)))
 }
-pub(crate) fn decode<T: serde::de::DeserializeOwned>(text: &str) -> Result<T> {
+pub fn decode<T: serde::de::DeserializeOwned>(text: &str) -> Result<T> {
     serde_json::from_str(text).map_err(|_| locate_error!(problem(OutboxProblem::Integrity)))
 }
 fn range_key(range: &CapturedRange) -> Result<String> {
     Ok(digest(encode(&(&range.scope_id, range.range.canonical()?))?.as_bytes()))
 }
-pub(crate) fn bytes_to_sql(bytes: u64) -> Result<i64> {
+pub fn bytes_to_sql(bytes: u64) -> Result<i64> {
     bytes.try_into().map_err(|_| locate_error!(problem(OutboxProblem::Integrity)))
 }
-pub(crate) fn bytes_from_sql(bytes: i64) -> Result<u64> {
+pub fn bytes_from_sql(bytes: i64) -> Result<u64> {
     bytes.try_into().map_err(|_| locate_error!(problem(OutboxProblem::Integrity)))
 }
 
-pub(super) fn capture_usage(conn: &Connection) -> Result<(u32, u64)> {
+fn capture_usage(conn: &Connection) -> Result<(u32, u64)> {
     let (count, charged): (u32, i64) = conn
         .query_row("SELECT count(*),coalesce(sum(charged_bytes),0) FROM captures", [], |row| {
             Ok((row.get(0)?, row.get(1)?))
@@ -894,32 +920,34 @@ pub(super) fn capture_usage(conn: &Connection) -> Result<(u32, u64)> {
     Ok((count, bytes_from_sql(charged)?))
 }
 
-pub(crate) struct CaptureReceiptColumns {
+pub struct CaptureReceiptColumns {
     pub state: String,
     pub source_work: String,
     pub manifest_sha: Option<String>,
     pub range_json: Option<String>,
 }
 
-pub(crate) fn capture_receipt_columns(conn: &Connection, id: &str) -> Result<Option<CaptureReceiptColumns>> {
-    conn.query_row(
-        "SELECT state,source_work,manifest_sha,range_json FROM captures WHERE observation_id=?1",
-        [id],
-        |row| {
-            Ok(CaptureReceiptColumns {
-                state: row.get(0)?,
-                source_work: row.get(1)?,
-                manifest_sha: row.get(2)?,
-                range_json: row.get(3)?,
-            })
-        },
-    )
-    .optional()
-    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+pub fn capture_receipt_columns(conn: &JournalRead<'_>, id: &str) -> Result<Option<CaptureReceiptColumns>> {
+    conn.db()
+        .query_row(
+            "SELECT state,source_work,manifest_sha,range_json FROM captures WHERE observation_id=?1",
+            [id],
+            |row| {
+                Ok(CaptureReceiptColumns {
+                    state: row.get(0)?,
+                    source_work: row.get(1)?,
+                    manifest_sha: row.get(2)?,
+                    range_json: row.get(3)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
 }
 
-pub(crate) fn unsettled_capture_ids(conn: &Connection) -> Result<Vec<String>> {
+pub(crate) fn unsettled_capture_ids(conn: &JournalRead<'_>) -> Result<Vec<String>> {
     let mut statement = conn
+        .db()
         .prepare("SELECT observation_id FROM captures WHERE source_work IN(?1,?2)")
         .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     statement
@@ -929,18 +957,14 @@ pub(crate) fn unsettled_capture_ids(conn: &Connection) -> Result<Vec<String>> {
         .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
 }
 
-pub(crate) fn capture_bytes(conn: &Connection) -> Result<u64> {
+fn capture_bytes(conn: &Connection) -> Result<u64> {
     let bytes = conn
         .query_row("SELECT coalesce(sum(charged_bytes),0) FROM captures", [], |row| row.get(0))
         .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     bytes_from_sql(bytes)
 }
 
-pub(super) fn pin_focus(
-    tx: &Transaction<'_>,
-    capture: &str,
-    prerequisites: impl IntoIterator<Item = String>,
-) -> Result<()> {
+pub fn pin_focus(tx: &CaptureTx<'_>, capture: &str, prerequisites: impl IntoIterator<Item = String>) -> Result<()> {
     let owner = format!("focus:{capture}");
     for parent in prerequisites {
         pins::pin_new(tx, &owner, &parent)?;
@@ -948,8 +972,8 @@ pub(super) fn pin_focus(
     Ok(())
 }
 
-impl Journal {
-    pub(super) fn settle_file_capture(tx: &Transaction<'_>, id: &str) -> Result<bool> {
+impl<D: CaptureDomain> CaptureJournal<D> {
+    fn settle_file_capture(tx: &Transaction<'_>, id: &str) -> Result<bool> {
         let updated = tx
             .execute(
                 "UPDATE captures SET source_work=?1 WHERE observation_id=?2 AND state=?3 AND source_work=?4",
@@ -965,47 +989,53 @@ impl Journal {
     }
 }
 
-pub(crate) fn metadata_bytes_with(
-    conn: &Connection,
-    extension_metadata_bytes: super::extensions::MetadataBytesFn,
-) -> Result<u64> {
-    let extension_bytes = extension_metadata_bytes(conn)?;
+fn connection_control_bytes(conn: &Connection) -> Result<u64> {
+    let bytes: i64 = conn
+            .query_row(
+                "SELECT coalesce(sum(length(CAST(coalesce(connection_pending_json,'') AS BLOB))+length(CAST(coalesce(connection_result_json,'') AS BLOB))),0) FROM captures",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+    bytes_from_sql(bytes)
+}
+
+fn metadata_bytes(conn: &Connection) -> Result<u64> {
+    let extension_bytes = super::records::charged_bytes(&JournalRead(conn))?;
     file_feed_charged_bytes(conn)?
-        .checked_add(Journal::connection_control_bytes(conn)?)
+        .checked_add(connection_control_bytes(conn)?)
         .and_then(|bytes| bytes.checked_add(extension_bytes))
         .ok_or_else(|| locate_error!(problem(OutboxProblem::Capacity)))
 }
 
-impl Journal {
-    pub(super) fn commit_reservation<T>(
+impl<D: CaptureDomain> CaptureJournal<D> {
+    pub fn commit_reservation<T>(
         &mut self,
-        request: &CollectionRequest,
+        request: &D::Request,
         f: impl FnOnce(&CaptureTx<'_>, ReservationSpace, &str, &OutboxLimits) -> Result<T>,
     ) -> Result<T> {
         let outbox_id = self.id.clone();
         let limits = self.limits.clone();
-        let extension_metadata_bytes = self.extension_metadata_bytes;
         let (tx, space) = self.prepare_reservation(request)?;
-        let capture_tx = CaptureTx(&tx);
+        let capture_tx = CaptureTx::new(&tx);
         let value = f(&capture_tx, space, &outbox_id, &limits)?;
         // Local replay associations are charged immediately, before any file can be created.
-        if request.collection().is_local_output() {
-            Self::check_commit_capacity(&tx, limits.max_bytes, extension_metadata_bytes)?;
+        if D::collection(request).is_local_output() {
+            Self::check_commit_capacity(&tx, limits.max_bytes)?;
         }
         tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         Ok(value)
     }
 
-    pub(super) fn prepare_capture_commit<'a>(
+    pub fn prepare_capture_commit<'a>(
         &'a mut self,
-        capture: &Capture,
-        validated: &ValidatedCapture,
-        f: impl FnOnce(&CaptureTx<'_>, &Capture) -> Result<()>,
+        capture: &CaptureRecord<D>,
+        validated: &impl VerifiedArtifact,
+        f: impl FnOnce(&CaptureTx<'_>, &CaptureRecord<D>) -> Result<()>,
     ) -> Result<PreparedCommit<'a>> {
         let limits = self.limits.clone();
-        let extension_metadata_bytes = self.extension_metadata_bytes;
         let (tx, current) = self.prepare_commit(capture, validated)?;
-        let capture_tx = CaptureTx(&tx);
+        let capture_tx = CaptureTx::new(&tx);
         f(&capture_tx, &current)?;
         // Validate the final state after every store has compacted and enrolled its own payloads.
         let stored: String = tx
@@ -1014,14 +1044,14 @@ impl Journal {
         if decode::<OutboxLimits>(&stored)? != limits {
             return Err(locate_error!(problem(OutboxProblem::Integrity)));
         }
-        Self::check_commit_capacity(&tx, limits.max_bytes, extension_metadata_bytes)?;
+        Self::check_commit_capacity(&tx, limits.max_bytes)?;
         Ok(PreparedCommit(tx))
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn commit_terminal(
+    pub fn commit_terminal(
         &mut self,
-        capture: &Capture,
+        capture: &CaptureRecord<D>,
         state: OutboxCaptureState,
         reason: Option<OutboxProblem>,
         bytes: u64,
@@ -1030,7 +1060,7 @@ impl Journal {
         f: impl FnOnce(&CaptureTx<'_>) -> Result<()>,
     ) -> Result<()> {
         let tx = self.prepare_terminal(capture, state, reason, bytes, terminal_manifest_sha, rule)?;
-        let capture_tx = CaptureTx(&tx);
+        let capture_tx = CaptureTx::new(&tx);
         f(&capture_tx)?;
         if matches!(
             state,
@@ -1042,7 +1072,7 @@ impl Journal {
         tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
     }
 
-    pub(super) fn commit_archive<T>(
+    pub fn commit_archive<T>(
         &mut self,
         id: &str,
         range: &str,
@@ -1054,47 +1084,47 @@ impl Journal {
             .transaction()
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         Self::record_archive(&tx, id, range, digest)?;
-        unpin_owner(&tx, &format!("derived:{id}"))?;
-        let capture_tx = CaptureTx(&tx);
+        let capture_tx = CaptureTx::new(&tx);
+        unpin_owner(&capture_tx, &format!("derived:{id}"))?;
         let value = f(&capture_tx)?;
         tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         Ok(value)
     }
 
-    pub(super) fn commit_begin_eviction(
+    pub fn commit_begin_eviction(
         &mut self,
         id: &str,
         range: &str,
         digest: &str,
-        on_evicting: impl FnOnce(&Transaction<'_>) -> Result<()>,
+        on_evicting: impl FnOnce(&CaptureTx<'_>) -> Result<()>,
     ) -> Result<()> {
         let tx = self
             .conn
             .transaction()
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         Self::begin_eviction(&tx, id, range, digest)?;
-        on_evicting(&tx)?;
+        on_evicting(&CaptureTx::new(&tx))?;
         tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
     }
 
-    pub(super) fn commit_remove_capture(
+    pub fn commit_remove_capture(
         &mut self,
         id: &str,
-        on_before: impl FnOnce(&Transaction<'_>) -> Result<()>,
-        on_after: impl FnOnce(&Transaction<'_>) -> Result<()>,
+        on_before: impl FnOnce(&CaptureTx<'_>) -> Result<()>,
+        on_after: impl FnOnce(&CaptureTx<'_>) -> Result<()>,
     ) -> Result<()> {
         let tx = self
             .conn
             .transaction()
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        on_before(&tx)?;
+        on_before(&CaptureTx::new(&tx))?;
         Self::remove_evicted(&tx, id)?;
-        on_after(&tx)?;
+        on_after(&CaptureTx::new(&tx))?;
         tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
     }
 
     // --- Archive and eviction capture-table mutations ---
-    pub(super) fn next_archive(&self) -> Result<Option<String>> {
+    pub fn next_archive(&self) -> Result<Option<String>> {
         self.conn
             .query_row(
                 "SELECT observation_id FROM captures WHERE state=?1 AND archive_range IS NULL ORDER BY epoch,sequence LIMIT 1",
@@ -1105,7 +1135,7 @@ impl Journal {
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
     }
 
-    pub(super) fn archive_range(&self, id: &str) -> Result<Option<String>> {
+    pub fn archive_range(&self, id: &str) -> Result<Option<String>> {
         self.conn
             .query_row("SELECT archive_range FROM captures WHERE observation_id=?1", [id], |row| {
                 row.get::<_, Option<String>>(0)
@@ -1142,7 +1172,7 @@ impl Journal {
         Ok(())
     }
 
-    pub(super) fn evicting(&self) -> Result<Vec<String>> {
+    pub fn evicting(&self) -> Result<Vec<String>> {
         let mut query = self
             .conn
             .prepare("SELECT observation_id FROM captures WHERE state=?1 LIMIT 2")
@@ -1172,14 +1202,14 @@ impl Journal {
     }
 
     // --- Discard intent mutations ---
-    pub(super) fn pending_discard(&self) -> Result<Option<String>> {
+    pub fn pending_discard(&self) -> Result<Option<String>> {
         self.conn
             .query_row("SELECT observation_id FROM capture_discard WHERE slot=1", [], |row| row.get(0))
             .optional()
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
     }
 
-    pub(super) fn check_discard(&self, id: &str) -> Result<()> {
+    pub fn check_discard(&self, id: &str) -> Result<()> {
         let capture = self.capture(id)?;
         if matches!(capture.source_work, SourceWorkState::Active | SourceWorkState::Unconfirmed) {
             return Err(locate_error!(problem(OutboxProblem::SourceUnconfirmed)));
@@ -1198,7 +1228,7 @@ impl Journal {
             )
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         if !matches!(capture.state, OutboxCaptureState::Incomplete | OutboxCaptureState::Interrupted)
-            || capture.request.collection().is_local_output()
+            || D::collection(&capture.request).is_local_output()
             || referenced
         {
             return Err(locate_error!(
@@ -1209,14 +1239,14 @@ impl Journal {
         Ok(())
     }
 
-    pub(super) fn record_discard(&mut self, id: &str) -> Result<()> {
+    pub fn record_discard(&mut self, id: &str) -> Result<()> {
         self.conn
             .execute("INSERT INTO capture_discard(slot,observation_id) VALUES(1,?1)", [id])
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         Ok(())
     }
 
-    pub(super) fn complete_discard(&mut self, id: &str) -> Result<()> {
+    pub fn complete_discard(&mut self, id: &str) -> Result<()> {
         let tx = self
             .conn
             .transaction()
@@ -1237,12 +1267,12 @@ impl Journal {
     }
 
     // --- Connection-control capture-table access ---
-    pub(super) fn pending_connection_control(&self, id: &str) -> Result<Option<String>> {
+    pub fn pending_connection_control(&self, id: &str) -> Result<Option<String>> {
         Self::pending_connection_control_in(&self.conn, id)
     }
 
-    pub(super) fn pending_connection_control_tx(tx: &CaptureTx<'_>, id: &str) -> Result<Option<String>> {
-        Self::pending_connection_control_in(tx.0, id)
+    pub fn pending_connection_control_tx(tx: &CaptureTx<'_>, id: &str) -> Result<Option<String>> {
+        Self::pending_connection_control_in(tx.db(), id)
     }
 
     fn pending_connection_control_in(conn: &Connection, id: &str) -> Result<Option<String>> {
@@ -1250,12 +1280,12 @@ impl Journal {
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
     }
 
-    pub(super) fn save_pending_connection_control(&self, id: &str, encoded: &str) -> Result<()> {
+    pub fn save_pending_connection_control(&self, id: &str, encoded: &str) -> Result<()> {
         Self::save_pending_connection_control_in(&self.conn, id, encoded)
     }
 
-    pub(super) fn save_pending_connection_control_tx(tx: &CaptureTx<'_>, id: &str, encoded: &str) -> Result<()> {
-        Self::save_pending_connection_control_in(tx.0, id, encoded)
+    pub fn save_pending_connection_control_tx(tx: &CaptureTx<'_>, id: &str, encoded: &str) -> Result<()> {
+        Self::save_pending_connection_control_in(tx.db(), id, encoded)
     }
 
     fn save_pending_connection_control_in(conn: &Connection, id: &str, encoded: &str) -> Result<()> {
@@ -1272,34 +1302,26 @@ impl Journal {
         Ok(())
     }
 
-    pub(super) fn mark_empty_connection_original(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
-        tx.0.execute("UPDATE captures SET connection_empty_original=1 WHERE observation_id=?1", [id])
+    pub fn mark_empty_connection_original(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
+        tx.db()
+            .execute("UPDATE captures SET connection_empty_original=1 WHERE observation_id=?1", [id])
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         Ok(())
     }
 
-    pub(super) fn pending_connection_controls(tx: &CaptureTx<'_>) -> Result<u32> {
-        tx.0.query_row("SELECT count(*) FROM captures WHERE connection_pending_json IS NOT NULL", [], |row| row.get(0))
+    pub fn pending_connection_controls(tx: &CaptureTx<'_>) -> Result<u32> {
+        tx.db()
+            .query_row("SELECT count(*) FROM captures WHERE connection_pending_json IS NOT NULL", [], |row| row.get(0))
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
     }
 
-    #[cfg(test)]
-    pub(super) fn connection_control_charged_bytes(&self) -> Result<u64> {
-        Self::connection_control_bytes(&self.conn)
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn connection_control_charged_bytes(&self) -> Result<u64> {
+        connection_control_bytes(&self.conn)
     }
 
-    fn connection_control_bytes(conn: &Connection) -> Result<u64> {
-        let bytes: i64 = conn
-            .query_row(
-                "SELECT coalesce(sum(length(CAST(coalesce(connection_pending_json,'') AS BLOB))+length(CAST(coalesce(connection_result_json,'') AS BLOB))),0) FROM captures",
-                [],
-                |row| row.get(0),
-            )
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        bytes_from_sql(bytes)
-    }
-
-    pub(super) fn next_connection_control(&self) -> Result<Option<String>> {
+    pub fn next_connection_control(&self) -> Result<Option<String>> {
         self.conn
             .query_row(
                 "SELECT observation_id FROM captures WHERE connection_pending_json IS NOT NULL AND state<>?1 ORDER BY epoch,sequence LIMIT 1",
@@ -1310,14 +1332,13 @@ impl Journal {
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
     }
 
-    pub(super) fn commit_retry_connection_control(
+    pub fn commit_retry_connection_control(
         &mut self,
         id: &str,
         state: OutboxCaptureState,
         previous_charged: u64,
         charge: u64,
     ) -> Result<()> {
-        let extension_metadata_bytes = self.extension_metadata_bytes;
         let max_captures = self.limits.max_captures;
         let max_bytes = self.limits.max_bytes;
         let tx = self
@@ -1325,7 +1346,7 @@ impl Journal {
             .transaction()
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let (count, used) = capture_usage(&tx)?;
-        let metadata = metadata_bytes_with(&tx, extension_metadata_bytes)?;
+        let metadata = metadata_bytes(&tx)?;
         let used = used
             .checked_sub(previous_charged)
             .and_then(|bytes| bytes.checked_add(charge))
@@ -1353,9 +1374,8 @@ impl Journal {
         tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
     }
 
-    pub(super) fn complete_connection_control(tx: &CaptureTx<'_>, id: &str, encoded: &str) -> Result<()> {
-        if tx
-            .0
+    pub fn complete_connection_control(tx: &CaptureTx<'_>, id: &str, encoded: &str) -> Result<()> {
+        if tx.db()
             .execute(
                 "UPDATE captures SET connection_result_json=?1,connection_pending_json=NULL WHERE observation_id=?2 AND connection_pending_json IS NOT NULL AND connection_result_json IS NULL",
                 params![encoded, id],
@@ -1365,39 +1385,38 @@ impl Journal {
         {
             return Err(locate_error!(culprit_model::error_detail::DeliveryProblem::Conflict.error()));
         }
-        pins::unpin_pair(tx.0, &format!("connection-control:{id}"), id)
+        pins::unpin_pair(tx, &format!("connection-control:{id}"), id)
     }
 
-    pub(super) fn pin_connection_control(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
+    pub fn pin_connection_control(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
         let owner = format!("connection-control:{id}");
-        pins::pin_new(tx.0, &owner, id)
+        pins::pin_new(tx, &owner, id)
     }
 
-    pub(super) fn connection_control_state(
-        tx: &CaptureTx<'_>,
-        id: &str,
-    ) -> Result<Option<(Option<String>, String, String)>> {
-        tx.0.query_row(
-            "SELECT connection_result_json,state,source_work FROM captures WHERE observation_id=?1",
-            [id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .optional()
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+    pub fn connection_control_state(tx: &CaptureTx<'_>, id: &str) -> Result<Option<(Option<String>, String, String)>> {
+        tx.db()
+            .query_row(
+                "SELECT connection_result_json,state,source_work FROM captures WHERE observation_id=?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
     }
 
-    pub(super) fn save_connection_control_receipt(tx: &CaptureTx<'_>, id: &str, encoded: &str) -> Result<()> {
-        tx.0.execute("UPDATE captures SET connection_result_json=?1 WHERE observation_id=?2", params![encoded, id])
+    pub fn save_connection_control_receipt(tx: &CaptureTx<'_>, id: &str, encoded: &str) -> Result<()> {
+        tx.db()
+            .execute("UPDATE captures SET connection_result_json=?1 WHERE observation_id=?2", params![encoded, id])
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         Ok(())
     }
 
-    pub(super) fn is_frozen_empty_original(&self, id: &str) -> Result<bool> {
+    pub fn is_frozen_empty_original(&self, id: &str) -> Result<bool> {
         Self::is_frozen_empty_original_in(&self.conn, id)
     }
 
-    pub(super) fn is_frozen_empty_original_tx(tx: &CaptureTx<'_>, id: &str) -> Result<bool> {
-        Self::is_frozen_empty_original_in(tx.0, id)
+    pub fn is_frozen_empty_original_tx(tx: &CaptureTx<'_>, id: &str) -> Result<bool> {
+        Self::is_frozen_empty_original_in(tx.db(), id)
     }
 
     fn is_frozen_empty_original_in(conn: &Connection, id: &str) -> Result<bool> {
@@ -1405,20 +1424,17 @@ impl Journal {
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
     }
 
-    pub(super) fn retire_empty_connection_original(
-        tx: &CaptureTx<'_>,
-        id: &str,
-        state: OutboxCaptureState,
-    ) -> Result<()> {
-        tx.0.execute(
-            "UPDATE captures SET state=?1 WHERE observation_id=?2 AND state=?3",
-            params![encode(&OutboxCaptureState::Evicting)?, id, encode(&state)?],
-        )
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+    pub fn retire_empty_connection_original(tx: &CaptureTx<'_>, id: &str, state: OutboxCaptureState) -> Result<()> {
+        tx.db()
+            .execute(
+                "UPDATE captures SET state=?1 WHERE observation_id=?2 AND state=?3",
+                params![encode(&OutboxCaptureState::Evicting)?, id, encode(&state)?],
+            )
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         Ok(())
     }
 
-    pub(super) fn empty_connection_original_receipt(&self, id: &str) -> Result<(bool, Option<String>)> {
+    pub fn empty_connection_original_receipt(&self, id: &str) -> Result<(bool, Option<String>)> {
         self.conn
             .query_row(
                 "SELECT connection_empty_original,connection_result_json FROM captures WHERE observation_id=?1",
@@ -1428,21 +1444,20 @@ impl Journal {
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
     }
 
-    pub(super) fn is_capture_pinned(&self, observation_id: &str) -> Result<bool> {
-        is_pinned(&self.conn, observation_id)
+    pub fn is_capture_pinned(&self, observation_id: &str) -> Result<bool> {
+        is_pinned(&JournalRead(&self.conn), observation_id)
     }
 
-    pub(super) fn is_capture_pinned_tx(tx: &CaptureTx<'_>, observation_id: &str) -> Result<bool> {
-        is_pinned(tx.0, observation_id)
+    pub fn is_capture_pinned_tx(tx: &CaptureTx<'_>, observation_id: &str) -> Result<bool> {
+        is_pinned(tx, observation_id)
     }
 
     // --- File-feed head mutations ---
-    pub(super) fn file_feed_position(&self, feed_id: &str) -> Result<Option<FileFeedPosition>> {
+    pub fn file_feed_position(&self, feed_id: &str) -> Result<Option<FileFeedPosition>> {
         file_feed_position_in(&self.conn, feed_id)
     }
 
-    pub(super) fn restore_file_feed_position(&mut self, id: &str, archived: FileFeedPosition) -> Result<()> {
-        let extension_metadata_bytes = self.extension_metadata_bytes;
+    pub fn restore_file_feed_position(&mut self, id: &str, archived: FileFeedPosition) -> Result<()> {
         let max_bytes = self.limits.max_bytes;
         let tx = self
             .conn
@@ -1464,16 +1479,13 @@ impl Journal {
         }
         tx.execute("INSERT INTO file_feed_heads(feed_id,position) VALUES(?1,?2)", params![id, encode(&archived)?])
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        if capture_bytes(&tx)?
-            .checked_add(metadata_bytes_with(&tx, extension_metadata_bytes)?)
-            .is_none_or(|bytes| bytes > max_bytes)
-        {
+        if capture_bytes(&tx)?.checked_add(metadata_bytes(&tx)?).is_none_or(|bytes| bytes > max_bytes) {
             return Err(locate_error!(DeliveryProblem::Capacity.error()));
         }
         tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
     }
 
-    pub(super) fn reserve_file_feed_capture(
+    pub fn reserve_file_feed_capture(
         &mut self,
         feed_id: &str,
         expected_previous: Option<&FileFeedPosition>,
@@ -1503,8 +1515,8 @@ impl Journal {
         tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
     }
 
-    pub(super) fn accept_file_feed(tx: &CaptureTx<'_>, manifest: &CollectionManifest) -> Result<()> {
-        accept_file_feed_in(tx.0, manifest)
+    pub fn accept_file_feed(tx: &CaptureTx<'_>, capture_id: &str, range: Option<&FileFeedRange>) -> Result<()> {
+        accept_file_feed_in(tx.db(), capture_id, range)
     }
 }
 
@@ -1520,13 +1532,11 @@ fn file_feed_position_in(conn: &Connection, feed_id: &str) -> Result<Option<File
     Ok(position)
 }
 
-pub(super) fn accept_file_feed_in(tx: &Transaction<'_>, manifest: &CollectionManifest) -> Result<()> {
-    let capture_id = &manifest.capture.observation_id;
+fn accept_file_feed_in(tx: &Connection, capture_id: &str, range: Option<&FileFeedRange>) -> Result<()> {
     let reserved_feed: Option<String> = tx
         .query_row("SELECT feed_id FROM file_feed_heads WHERE pending_capture=?1", [capture_id], |row| row.get(0))
         .optional()
         .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    let range = manifest.description.as_ref().and_then(|source| source.observation.file_feed_range());
     let range = match (reserved_feed, range) {
         (None, None) => return Ok(()),
         (Some(id), Some(range)) if id == range.feed_id => range,

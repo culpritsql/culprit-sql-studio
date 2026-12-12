@@ -1311,7 +1311,7 @@ impl Connections<'_> {
     pub(crate) async fn provider_admitted(
         &self,
         name: &str,
-        admission: &culprit_collector_host::fleet::FleetSourceAdmission,
+        admission: &crate::collector::fleet::FleetSourceAdmission,
     ) -> Result<std::sync::Arc<dyn Provider>> {
         admission.window.check_start()?;
         let route = self.saved_route(name)?.for_collection();
@@ -1322,7 +1322,7 @@ impl Connections<'_> {
     pub(crate) async fn provider_admitted_on(
         &self,
         route: &SavedRoute,
-        admission: &culprit_collector_host::fleet::FleetSourceAdmission,
+        admission: &crate::collector::fleet::FleetSourceAdmission,
         roster: &Roster,
     ) -> Result<std::sync::Arc<dyn Provider>> {
         admission.window.check_start()?;

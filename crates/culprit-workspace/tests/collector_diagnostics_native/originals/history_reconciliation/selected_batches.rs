@@ -1,11 +1,11 @@
 use super::*;
-use culprit_collector_host::delivery::object_store::ObjectRecoveryStore;
-use culprit_collector_host::delivery::object_store::memory_fixture::MemoryBlobs;
 use culprit_core::evidence::CommittedRange;
 use culprit_evidence::delivery::originals::OriginalHistoryLookup;
 use culprit_evidence::delivery::recovery::PayloadObject;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_read::cancellation::CollectionCancellation;
+use culprit_workspace::collector::delivery::object_store::ObjectRecoveryStore;
+use culprit_workspace::collector::delivery::object_store::memory_fixture::MemoryBlobs;
 use std::{collections::BTreeMap, sync::Arc};
 use tokio::io::AsyncReadExt;
 

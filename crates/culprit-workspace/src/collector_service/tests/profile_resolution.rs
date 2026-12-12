@@ -96,7 +96,7 @@ fn queued_ingestion_resolves_its_own_identity_without_resolving_a_staging_identi
 
 #[test]
 fn bind_sources_validates_existence_roster_driver_and_auth_before_resolving_credentials() {
-    use culprit_collector_host::fleet::FleetBackend;
+    use crate::collector::fleet::FleetBackend;
     use culprit_core::{EngineId, engine_ids};
 
     static NO_DRIVER_ID: EngineId = EngineId::from_static("fixture-collector-nodriver");

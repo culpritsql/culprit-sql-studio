@@ -14,7 +14,7 @@ pub struct LocalSourceOverhead {
     pub(super) bytes_read: u64,
     /// Saved association authenticated alongside the inspected manifest.
     #[cfg(feature = "collector")]
-    pub(super) route: Option<culprit_collector_host::outbox::CaptureBinding>,
+    pub(super) route: Option<crate::collector::outbox::CaptureBinding>,
 }
 impl LocalSourceOverhead {
     pub fn connection(&self) -> &str {
@@ -63,7 +63,7 @@ impl LocalSourceOverhead {
     /// A manifest inspection can yield incomplete or provisional metadata. Only a sealed original
     /// on the verified scan route can enter history, even when acquisition never established an engine.
     #[cfg(feature = "collector")]
-    pub(super) fn require_attachment(&self, binding: &culprit_collector_host::outbox::CaptureBinding) -> Result<()> {
+    pub(super) fn require_attachment(&self, binding: &crate::collector::outbox::CaptureBinding) -> Result<()> {
         let invalid = || DeliveryProblem::InvalidContract.error();
         let original = self.original().ok_or_else(invalid)?;
         if binding.generation.is_none()
@@ -81,7 +81,7 @@ impl LocalSourceOverhead {
 #[cfg(all(test, feature = "collector"))]
 mod tests {
     use super::*;
-    use culprit_collector_host::outbox::CaptureBinding;
+    use crate::collector::outbox::CaptureBinding;
     use culprit_core::telemetry::{
         CaptureIdentity, CaptureRevision, CollectionStatus, CollectionStop, ReadWorkSummary, digest,
     };

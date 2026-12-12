@@ -67,7 +67,7 @@ impl SynthesisRegistration {
         &self.analyzer == analyzer && self.rules_version == rules_version
     }
 
-    pub(crate) fn changes_only_roster(&self, previous: &Self) -> bool {
+    pub fn changes_only_roster(&self, previous: &Self) -> bool {
         self.analyzer == previous.analyzer
             && self.rules_version == previous.rules_version
             && self.context_policy == previous.context_policy

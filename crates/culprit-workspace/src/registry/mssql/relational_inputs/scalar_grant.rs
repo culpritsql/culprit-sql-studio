@@ -1,7 +1,7 @@
 //! The live fixture keeps the native clients. Workspace qualifies only the sealed captures and reopens them
 //! after those clients retire; the report and copied receipt rows never become native reader authority.
 use super::*;
-use culprit_collector_host::{
+use crate::collector::{
     analytical::test_support::{
         fixture_capture_route,
         native_capture::{Captured, OwnedCaptures},

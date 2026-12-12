@@ -1,12 +1,4 @@
 use super::*;
-use culprit_collector_host::delivery::diagnostic_recovery::load_diagnostic_checkpoint;
-use culprit_collector_host::delivery::diagnostic_recovery::load_diagnostic_input;
-use culprit_collector_host::delivery::evidence::PreparedRange;
-use culprit_collector_host::delivery::file_store::FileOwnership;
-use culprit_collector_host::delivery::file_store::FileRecoveryStore;
-use culprit_collector_host::delivery::recovery::*;
-use culprit_collector_host::delivery::sink::PublishedRange;
-use culprit_collector_host::outbox::DiagnosticInputState;
 use culprit_core::evidence::NativeRange;
 use culprit_core::evidence::RangeManifest;
 use culprit_core::evidence::{CommittedRange, RecoveryPage};
@@ -16,6 +8,14 @@ use culprit_evidence::delivery::heads::DiagnosticHeadPage;
 use culprit_evidence::delivery::{mutations::*, recovery::*};
 use culprit_model::{ErrorCode, ErrorDetail};
 use culprit_read::cancellation::CollectionCancellation;
+use culprit_workspace::collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint;
+use culprit_workspace::collector::delivery::diagnostic_recovery::load_diagnostic_input;
+use culprit_workspace::collector::delivery::evidence::PreparedRange;
+use culprit_workspace::collector::delivery::file_store::FileOwnership;
+use culprit_workspace::collector::delivery::file_store::FileRecoveryStore;
+use culprit_workspace::collector::delivery::recovery::*;
+use culprit_workspace::collector::delivery::sink::PublishedRange;
+use culprit_workspace::collector::outbox::DiagnosticInputState;
 use std::{
     pin::Pin,
     task::{Context, Poll},

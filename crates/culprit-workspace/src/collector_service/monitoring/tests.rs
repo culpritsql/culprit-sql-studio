@@ -1,9 +1,9 @@
 use super::*;
+use crate::collector::analytical::test_support::QualificationFixture;
+use crate::collector::analytical::test_support::QualificationFixtureCase;
+use crate::collector::fleet::FleetJournal;
+use crate::collector::outbox::{NativeQualificationSource, Outbox};
 use crate::{NewConnection, ProviderConstructionPolicy, ProviderRegistration};
-use culprit_collector_host::analytical::test_support::QualificationFixture;
-use culprit_collector_host::analytical::test_support::QualificationFixtureCase;
-use culprit_collector_host::fleet::FleetJournal;
-use culprit_collector_host::outbox::{NativeQualificationSource, Outbox};
 use culprit_core::engine_ids;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{

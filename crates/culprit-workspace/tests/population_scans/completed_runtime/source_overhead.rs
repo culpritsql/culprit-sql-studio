@@ -1,6 +1,6 @@
 use super::*;
-use culprit_collector_host::analytical::test_support::{LocalCaptureFixture, SourceAcquisitionCase};
 use culprit_core::{HistoricalSourceOverhead, RecordedSourceAcquisition, limits::OperationGuard};
+use culprit_workspace::collector::analytical::test_support::{LocalCaptureFixture, SourceAcquisitionCase};
 #[tokio::test]
 async fn foreign_journal_connection_cannot_attach_to_a_scan_even_when_the_current_database_has_matching_labels() {
     let (_home, workspace, state) = workspace(snapshots(), SourceShutdown::Quiescent);
@@ -10,7 +10,7 @@ async fn foreign_journal_connection_cannot_attach_to_a_scan_even_when_the_curren
     let fixture = LocalCaptureFixture::source_acquisition_on(
         "shop",
         SourceAcquisitionCase::Failed,
-        Some(culprit_collector_host::outbox::CaptureRoute { id: binding.id, generation: binding.generation }),
+        Some(culprit_workspace::collector::outbox::CaptureRoute { id: binding.id, generation: binding.generation }),
     )
     .await;
     let route = foreign.capture_local_scan("shop", ScanAttachment::SOURCE_OVERHEAD).unwrap();
@@ -35,7 +35,7 @@ async fn sealed_success_and_failure_history_attach_after_shutdown_and_reread_off
         let fixture = LocalCaptureFixture::source_acquisition_on(
             "shop",
             case,
-            Some(culprit_collector_host::outbox::CaptureRoute { id: route.id, generation: route.generation }),
+            Some(culprit_workspace::collector::outbox::CaptureRoute { id: route.id, generation: route.generation }),
         )
         .await;
         let scan = workspace.capture_local_scan("shop", ScanAttachment::SOURCE_OVERHEAD).unwrap();
@@ -119,7 +119,7 @@ async fn by_id_attach_admits_a_sealed_failed_capture_only_on_the_saved_route_and
     let fixture = LocalCaptureFixture::source_acquisition_on(
         "shop",
         SourceAcquisitionCase::Failed,
-        Some(culprit_collector_host::outbox::CaptureRoute { id: &saved_id, generation: &current }),
+        Some(culprit_workspace::collector::outbox::CaptureRoute { id: &saved_id, generation: &current }),
     )
     .await;
 

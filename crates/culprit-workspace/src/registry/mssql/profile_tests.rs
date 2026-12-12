@@ -1,5 +1,5 @@
 use super::*;
-use culprit_collector_host::analytical::test_support::{QualificationFixture, QualificationFixtureCase};
+use crate::collector::analytical::test_support::{QualificationFixture, QualificationFixtureCase};
 use culprit_core::{
     engine_ids,
     evidence::test_support::baseline_profile_expectation,

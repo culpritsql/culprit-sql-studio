@@ -1,7 +1,7 @@
 //! Admission updates share the existing owned SQLite journal; each native turn changes only its bounded rows.
 use super::*;
 use crate::failure::journal_failure;
-use crate::fleet::scheduler::{
+use crate::fleet::admission_state::{
     Delay, FocusFamilyMutation, FocusFamilyState, FocusMutation, FocusState, FocusStatus, JobState,
     MAX_FOCUSED_FAMILIES, MAX_FOCUSED_JOBS, MAX_SCHEDULE_FAMILIES, MAX_SCHEDULED_JOBS, ResourceState, ScheduleClock,
     ScheduleState, ScheduleUpdate, WorkKey,
@@ -14,18 +14,18 @@ use std::collections::BTreeMap;
 const MAX_ADMISSION_ROW_BYTES: usize = 4096;
 const MAX_ADMISSION_BYTES: usize = 16 * 1024 * 1024;
 
-impl FleetJournal {
-    pub(in crate::fleet) async fn scheduler(&self) -> Result<Option<ScheduleState>> {
+impl<D: ScheduleDomain> ScheduleJournal<D> {
+    pub async fn scheduler(&self) -> Result<Option<ScheduleState>> {
         self.files.run(|| |files| files.scheduler()).await
     }
-    pub(in crate::fleet) async fn initialize_scheduler(&self, state: ScheduleState) -> Result<ScheduleClock> {
+    pub async fn initialize_scheduler(&self, state: ScheduleState) -> Result<ScheduleClock> {
         self.files.run(|| move |files| files.initialize_scheduler(state)).await
     }
-    pub(in crate::fleet) async fn update_scheduler(&self, state: ScheduleUpdate) -> Result<ScheduleClock> {
+    pub async fn update_scheduler(&self, state: ScheduleUpdate) -> Result<ScheduleClock> {
         self.files.run(|| move |files| files.update_scheduler(state)).await
     }
 }
-impl Files {
+impl<D: ScheduleDomain> Files<D> {
     fn scheduler(&self) -> Result<Option<ScheduleState>> {
         let clock = read_clock(&self.connection)?;
         let mut bytes = 0;
@@ -59,7 +59,7 @@ impl Files {
             MAX_FOCUSED_FAMILIES,
             &mut bytes,
         )?;
-        validate_intents(&self.connection, &focused)?;
+        validate_intents::<D>(&self.connection, &focused)?;
         match clock {
             Some(clock) => Ok(Some(ScheduleState { clock, jobs, resources, families, focused, focused_families })),
             None if jobs.is_empty()
@@ -112,13 +112,13 @@ impl Files {
             .connection
             .transaction()
             .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
-        apply_update(&transaction, &state)?;
+        apply_update::<D>(&transaction, &state)?;
         transaction.commit().map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
         Ok(state.clock)
     }
 }
 
-pub(super) fn apply_update(connection: &Connection, state: &ScheduleUpdate) -> Result<()> {
+pub(super) fn apply_update<D: ScheduleDomain>(connection: &Connection, state: &ScheduleUpdate) -> Result<()> {
     let previous = read_clock(connection)?.ok_or_else(|| locate_error!(state_failed()))?;
     if previous.revision.checked_add(1) != Some(state.clock.revision)
         || state.clock.sequence < previous.sequence
@@ -151,7 +151,7 @@ pub(super) fn apply_update(connection: &Connection, state: &ScheduleUpdate) -> R
         update_state(connection, "UPDATE admission_jobs SET state_json=?1 WHERE id=?2", key, job)?;
     }
     if let Some(mutation) = &state.focused {
-        apply_focus(connection, state, mutation)?;
+        apply_focus::<D>(connection, state, mutation)?;
     }
     update_state(
         connection,
@@ -171,7 +171,11 @@ pub(super) fn apply_update(connection: &Connection, state: &ScheduleUpdate) -> R
     Ok(())
 }
 
-fn apply_focus(connection: &Connection, update: &ScheduleUpdate, mutation: &FocusMutation) -> Result<()> {
+fn apply_focus<D: ScheduleDomain>(
+    connection: &Connection,
+    update: &ScheduleUpdate,
+    mutation: &FocusMutation,
+) -> Result<()> {
     if let FocusMutation::Insert { state, .. } | FocusMutation::Update { state, .. } = mutation {
         let Some(FocusFamilyMutation::Upsert { key, state: family }) = &update.focused_family else {
             return Err(locate_error!(state_failed()));
@@ -194,7 +198,7 @@ fn apply_focus(connection: &Connection, update: &ScheduleUpdate, mutation: &Focu
             {
                 return Err(locate_error!(state_failed()));
             }
-            validate_focus(connection, key, state, &update.resource.0)?;
+            validate_focus::<D>(connection, key, state, &update.resource.0)?;
             let count: u32 = connection
                 .query_row("SELECT count(*) FROM admission_focused", [], |row| row.get(0))
                 .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
@@ -206,7 +210,7 @@ fn apply_focus(connection: &Connection, update: &ScheduleUpdate, mutation: &Focu
                 .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
         }
         FocusMutation::Update { key, state } => {
-            validate_focus(connection, key, state, &update.resource.0)?;
+            validate_focus::<D>(connection, key, state, &update.resource.0)?;
             let before: String = connection
                 .query_row("SELECT state_json FROM admission_focused WHERE id=?1", [key], |row| row.get(0))
                 .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
@@ -237,9 +241,17 @@ fn apply_focus(connection: &Connection, update: &ScheduleUpdate, mutation: &Focu
     }
     Ok(())
 }
-fn validate_focus(connection: &Connection, key: &str, state: &FocusState, resource: &str) -> Result<()> {
-    let intent = super::investigations::intent(connection, key)?.ok_or_else(|| locate_error!(state_failed()))?;
-    if !state.is_valid() || !state.job.matches_intent(&intent) || state.job.key != key || state.job.resource != resource
+fn validate_focus<D: ScheduleDomain>(
+    connection: &Connection,
+    key: &str,
+    state: &FocusState,
+    resource: &str,
+) -> Result<()> {
+    let intent = super::investigations::intent::<D>(connection, key)?.ok_or_else(|| locate_error!(state_failed()))?;
+    if !state.is_valid()
+        || !state.job.matches(&D::identity(&intent)?)
+        || state.job.key != key
+        || state.job.resource != resource
     {
         return Err(locate_error!(state_failed()));
     }
@@ -283,14 +295,14 @@ fn apply_family(connection: &Connection, mutation: &FocusFamilyMutation) -> Resu
     }
     Ok(())
 }
-fn validate_intents(connection: &Connection, focused: &BTreeMap<String, FocusState>) -> Result<()> {
-    let intents = super::investigations::intents(connection)?;
+fn validate_intents<D: ScheduleDomain>(connection: &Connection, focused: &BTreeMap<String, FocusState>) -> Result<()> {
+    let intents = super::investigations::intents::<D>(connection)?;
     if intents.keys().ne(focused.keys()) {
         return Err(locate_error!(state_failed()));
     }
     for (key, state) in focused {
         if !state.is_valid()
-            || !state.job.matches_intent(intents.get(key).ok_or_else(|| locate_error!(state_failed()))?)
+            || !state.job.matches(&D::identity(intents.get(key).ok_or_else(|| locate_error!(state_failed()))?)?)
         {
             return Err(locate_error!(state_failed()));
         }

@@ -3,27 +3,30 @@ use super::*;
 
 const ORIGINAL_INDEX_CHARGE: u32 = 128;
 
-pub(crate) fn original_group(conn: &Connection, key: &str) -> Result<Option<(String, u32)>> {
-    conn.query_row(
-        "SELECT observation_id,row_ordinal FROM diagnostic_original_groups WHERE group_key=?1",
-        [key],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )
-    .optional()
-    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+pub fn original_group(conn: &JournalRead<'_>, key: &str) -> Result<Option<(String, u32)>> {
+    conn.db()
+        .query_row(
+            "SELECT observation_id,row_ordinal FROM diagnostic_original_groups WHERE group_key=?1",
+            [key],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
 }
-pub(crate) fn original_history(conn: &Connection, observation: &str) -> Result<Option<String>> {
-    conn.query_row(
-        "SELECT original_history_json FROM diagnostic_inputs WHERE observation_id=?1",
-        [observation],
-        |row| row.get(0),
-    )
-    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+pub fn original_history(conn: &JournalRead<'_>, observation: &str) -> Result<Option<String>> {
+    conn.db()
+        .query_row(
+            "SELECT original_history_json FROM diagnostic_inputs WHERE observation_id=?1",
+            [observation],
+            |row| row.get(0),
+        )
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
 }
-pub(crate) fn attach_history(tx: &Transaction<'_>, observation: &str, json: &str) -> Result<()> {
+pub fn attach_history(tx: &CaptureTx<'_>, observation: &str, json: &str) -> Result<()> {
     let charged_bytes = u32::try_from(json.len()).map_err(|_| locate_error!(problem(OutboxProblem::Capacity)))?;
 
     let attached = tx
+        .db()
         .execute(
             "UPDATE diagnostic_inputs SET original_history_json=?1,charged_bytes=charged_bytes+?2
              WHERE observation_id=?3 AND original_history_json IS NULL",
@@ -35,22 +38,18 @@ pub(crate) fn attach_history(tx: &Transaction<'_>, observation: &str, json: &str
     }
     Ok(())
 }
-pub(crate) fn replace_original_group(
-    tx: &Transaction<'_>,
-    capture: &CaptureIdentity,
-    key: &str,
-    ordinal: usize,
-) -> Result<()> {
+pub fn replace_original_group(tx: &CaptureTx<'_>, capture: &CaptureIdentity, key: &str, ordinal: usize) -> Result<()> {
     let ordinal = u32::try_from(ordinal).map_err(|_| locate_error!(integrity()))?;
     let pin_owner = format!("original-group:{key}");
     capture_journal::unpin_owner(tx, &pin_owner)?;
-    tx.execute("INSERT INTO diagnostic_original_groups VALUES(?1,?2,?3,?4) ON CONFLICT(group_key) DO UPDATE SET observation_id=excluded.observation_id,row_ordinal=excluded.row_ordinal",
+    tx.db().execute("INSERT INTO diagnostic_original_groups VALUES(?1,?2,?3,?4) ON CONFLICT(group_key) DO UPDATE SET observation_id=excluded.observation_id,row_ordinal=excluded.row_ordinal",
             params![key,capture.observation_id,ordinal,ORIGINAL_INDEX_CHARGE]).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     capture_journal::pin(tx, &pin_owner, &capture.observation_id)?;
     Ok(())
 }
-pub(crate) fn consumed_parents(conn: &Connection, version: u32, encoded: &str) -> Result<Vec<String>> {
+pub fn consumed_parents(conn: &JournalRead<'_>, version: u32, encoded: &str) -> Result<Vec<String>> {
     let mut query = conn
+        .db()
         .prepare(
             "SELECT parent_json FROM diagnostic_inputs WHERE controller_version=?1 AND acknowledged=1
              AND evidence_only=0 AND lineage_json=?2 LIMIT 2",
