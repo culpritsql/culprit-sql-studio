@@ -166,7 +166,7 @@ fn finding_body(
     if let Some(plan) = queries.first().and_then(|(_, q)| q.plan.as_ref()) {
         let plan = export.prepare_plan(plan)?;
         let view = export.plan_view(&plan)?;
-        out.push_str(&notes_html_for(&options.notes, &plan, view.policy().grammar()));
+        out.push_str(&notes_html_for(options, &plan, view.policy().grammar()));
     }
     out.push_str("</section>");
     Ok(())

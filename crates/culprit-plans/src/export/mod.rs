@@ -272,18 +272,16 @@ pub fn export_plan_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
     scope: PlanScope<'_, F, E>,
 ) -> Result<ExportFile> {
     let plan = scope.open(wire)?;
-    let policy = plan.policy();
-    let title = share_title(title, policy, options.redact);
-    let stem = if options.redact { "plan".into() } else { file_stem(&title) };
+    let stem = if options.redact { "plan".into() } else { file_stem(title) };
     Ok(match format {
         ExportFormat::Html => ExportFile {
             name: format!("{stem}.html"),
-            contents: plan_html_in(plan, &title, options, exported_at),
+            contents: plan_html_in(plan, title, options, exported_at),
             format,
         },
         ExportFormat::Markdown => ExportFile {
             name: format!("{stem}.md"),
-            contents: plan_markdown_in(plan, &title, options, exported_at),
+            contents: plan_markdown_in(plan, title, options, exported_at),
             format,
         },
         ExportFormat::Native => {
@@ -310,16 +308,33 @@ pub fn export_plan_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
     })
 }
 
+fn author_text(text: &str, grammar: &culprit_model::GrammarProfile) -> String {
+    culprit_model::sql::redact_prose_for_grammar(text, grammar, culprit_model::sql::ProseSource::User)
+}
+
 fn share_title(title: &str, policy: PlanPolicy, redact: bool) -> Cow<'_, str> {
-    if redact {
-        Cow::Owned(culprit_model::sql::redact_prose_for_grammar(
-            title,
-            policy.grammar(),
-            culprit_model::sql::ProseSource::User,
-        ))
-    } else {
-        Cow::Borrowed(title)
+    if redact { Cow::Owned(author_text(title, policy.grammar())) } else { Cow::Borrowed(title) }
+}
+
+// ExportOptions can arrive directly from a client. Even when a note refers to a known operator,
+// its free text has the same authority as a caller-supplied share title.
+fn share_notes<'a>(options: &'a ExportOptions, grammar: &culprit_model::GrammarProfile) -> Cow<'a, [ExportNote]> {
+    if !options.redact {
+        return Cow::Borrowed(&options.notes);
     }
+    let project = |text: &str| author_text(text, grammar);
+    Cow::Owned(
+        options
+            .notes
+            .iter()
+            .map(|note| ExportNote {
+                title: project(&note.title),
+                detail: note.detail.as_deref().map(project),
+                fix: note.fix.as_deref().map(project),
+                node: note.node,
+            })
+            .collect(),
+    )
 }
 
 /// Borrowed identity of one comparison. This is neither serialized state nor native execution authority.

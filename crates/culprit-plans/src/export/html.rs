@@ -2,8 +2,7 @@
 use super::markdown::{change_word, rows_column};
 use super::svg::{Mark, escape, heat_class};
 use super::{
-    ExportNote, ExportOptions, estimated_cost, kind_inline, kind_label, node_label_for_grammar, rows_text,
-    where_for_grammar,
+    ExportOptions, estimated_cost, kind_inline, kind_label, node_label_for_grammar, rows_text, where_for_grammar,
 };
 use crate::{ChangeKind, PlanDiff, ScenarioKind};
 use culprit_model::plan::{PlanNode, PortablePlan as Plan};
@@ -240,8 +239,8 @@ fn statement(plan: &Plan) -> String {
     }
 }
 
-pub fn notes_html_for(notes: &[ExportNote], plan: &Plan, grammar: &culprit_model::GrammarProfile) -> String {
-    if notes.is_empty() {
+pub fn notes_html_for(options: &ExportOptions, plan: &Plan, grammar: &culprit_model::GrammarProfile) -> String {
+    if options.notes.is_empty() {
         return String::new();
     }
     let mut by_id = HashMap::new();
@@ -249,7 +248,7 @@ pub fn notes_html_for(notes: &[ExportNote], plan: &Plan, grammar: &culprit_model
         by_id.entry(node.id).or_insert(node);
     }
     let mut out = format!(r#"<h2>{}</h2><ul class="scen">"#, escape(&t!("engine.export.insights")));
-    for n in notes {
+    for n in super::share_notes(options, grammar).iter() {
         let on = n.node.and_then(|id| by_id.get(&id).copied()).map(|node| node_label_for_grammar(node, grammar));
         let _ = write!(
             out,
@@ -311,6 +310,8 @@ pub fn plan_html_in(
 ) -> String {
     let policy = view.policy();
     let grammar = policy.grammar();
+    let title = super::share_title(title, policy, options.redact);
+    let title = title.as_ref();
     let plan = super::prepared_in(view, options);
     let shares = super::shares::PlanShares::new(super::plan_with_policy(&plan, policy));
     let mut body = String::new();
@@ -330,7 +331,7 @@ pub fn plan_html_in(
         super::svg::diagram_with_shares(&plan, &shares, grammar, &HashMap::new(), None, title, "p")
     );
     let _ = write!(body, "<h2>{}</h2>{}", escape(&t!("engine.export.steps")), steps_for(&plan, &shares, grammar));
-    body.push_str(&notes_html_for(&options.notes, &plan, grammar));
+    body.push_str(&notes_html_for(options, &plan, grammar));
     body.push_str(&statement(&plan));
     page(
         title,
@@ -530,7 +531,7 @@ pub(crate) fn diff_html_for(
             super::svg::diagram_for(plan, marks, None, name, id, policy)
         );
     }
-    body.push_str(&notes_html_for(&options.notes, &b, policy_b.grammar()));
+    body.push_str(&notes_html_for(options, &b, policy_b.grammar()));
     if let Some(s) = b.statement.as_deref().or(a.statement.as_deref()) {
         let _ = write!(body, "<h2>{}</h2><pre>{}</pre>", escape(&t!("engine.export.statement")), escape(s.trim()));
     }
