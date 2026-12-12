@@ -112,23 +112,28 @@ impl ClickHouseNodePressure {
         closed_minute(self.first_minute) && self.metric.exceeds(&self.values)
     }
     pub fn summary(&self) -> String {
+        self.summary_message().render()
+    }
+
+    pub(super) fn summary_message(&self) -> culprit_model::i18n::Message {
         use ClickHousePressureMetric::*;
+        use culprit_model::i18n::MessageValue;
         match self.metric {
-            QuotaCpu => culprit_model::t!(
+            QuotaCpu => culprit_model::message!(
                 "provider.clickhouse.pressure.cpu.summary",
-                node = &self.node,
-                value = culprit_model::format::percent(self.values.iter().copied().fold(f64::INFINITY, f64::min))
+                node = MessageValue::private_engine_text(&self.node),
+                value = MessageValue::Percent(self.values.iter().copied().fold(f64::INFINITY, f64::min))
             ),
-            MemoryHeadroom => culprit_model::t!(
+            MemoryHeadroom => culprit_model::message!(
                 "provider.clickhouse.pressure.memory.summary",
-                node = &self.node,
-                value = culprit_model::format::percent(self.values.iter().copied().fold(0., f64::max))
+                node = MessageValue::private_engine_text(&self.node),
+                value = MessageValue::Percent(self.values.iter().copied().fold(0., f64::max))
             ),
-            ReplicatedMergeQueue => culprit_model::t!(
+            ReplicatedMergeQueue => culprit_model::message!(
                 "provider.clickhouse.pressure.merges.summary",
-                node = &self.node,
-                earlier = culprit_model::format::count(self.values[0]),
-                recent = culprit_model::format::count(self.values[MINUTES - 1])
+                node = MessageValue::private_engine_text(&self.node),
+                earlier = MessageValue::Count(self.values[0]),
+                recent = MessageValue::Count(self.values[MINUTES - 1])
             ),
         }
     }

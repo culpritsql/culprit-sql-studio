@@ -326,7 +326,7 @@ pub fn redact_finding_fields<F>(
     {
         fix.sql = project_fix_sql(sql, owner, grammars)?;
     }
-    redact_finding_text(finding, base_facts, grammars, display_grammars, evidence);
+    redact_finding_text(finding, base_facts, grammars, display_grammars, evidence, owner.grammar());
     Ok(())
 }
 
@@ -356,6 +356,7 @@ fn redact_finding_text<F>(
     grammars: &[&GrammarProfile],
     display_grammars: &[&GrammarProfile],
     evidence: Option<&CatalogNameEvidence<'_>>,
+    owner: &GrammarProfile,
 ) {
     let user_prose = |text: &str| {
         mask_finding_text(text, grammars, |text, grammar| redact_prose_for_grammar(text, grammar, ProseSource::User))
@@ -364,6 +365,20 @@ fn redact_finding_text<F>(
     let finding_prose = |text: &str| match evidence {
         Some(catalog) => catalog.prose_labels.redact_prose(text),
         None => user_prose(text),
+    };
+    // A native event can establish a table without a table inventory. A whole qualified
+    // argument still follows the owner's relation rules. Never interpret a sentence as SQL.
+    let recorded_prose = |text: &str| {
+        let mut projected = finding_prose(text);
+        if finding.subject.kind == SubjectKind::Table
+            && owner.two_part_relation_leads_with_database
+            && text.split_once('.').is_some_and(|(schema, table)| {
+                owner.is_regular_identifier(schema) && owner.is_regular_identifier(table)
+            })
+        {
+            project_database_qualifier(&mut projected, owner);
+        }
+        projected
     };
     let redact_label = |text: &mut String, source: ProseSource| {
         if display_grammars.iter().any(|grammar| redact_finding_label_for_grammar(text, grammar, source) != *text) {
@@ -379,13 +394,13 @@ fn redact_finding_text<F>(
             file.name_token.as_ref().map_or_else(|| REDACTED_PLACEHOLDER.to_owned(), |token| token.as_str().to_owned());
     }
     if let Some(title) = &mut facts.messages.title {
-        culprit_model::redact::redact_recorded_message(title, &finding_prose);
+        culprit_model::redact::redact_recorded_message(title, &recorded_prose);
         finding.title = title.render();
     } else {
         finding.title = finding_prose(&finding.title);
     }
     if let Some(summary) = &mut facts.messages.summary {
-        culprit_model::redact::redact_recorded_message(summary, &finding_prose);
+        culprit_model::redact::redact_recorded_message(summary, &recorded_prose);
         finding.summary = summary.render();
     } else {
         finding.summary = finding_prose(&finding.summary);
@@ -394,7 +409,7 @@ fn redact_finding_text<F>(
     facts.messages.verify.truncate(finding.verify.len());
     for (idx, v) in finding.verify.iter_mut().enumerate() {
         if let Some(recorded) = facts.messages.verify.get_mut(idx) {
-            culprit_model::redact::redact_recorded_message(recorded, &finding_prose);
+            culprit_model::redact::redact_recorded_message(recorded, &recorded_prose);
             *v = recorded.render();
         } else {
             *v = finding_prose(v);
@@ -422,7 +437,7 @@ fn redact_finding_text<F>(
     }
     if let Some(fix) = &mut finding.fix {
         if let Some(recorded) = &mut facts.messages.fix_summary {
-            culprit_model::redact::redact_recorded_message(recorded, &finding_prose);
+            culprit_model::redact::redact_recorded_message(recorded, &recorded_prose);
             fix.summary = recorded.render();
         } else {
             fix.summary = finding_prose(&fix.summary);
@@ -432,6 +447,18 @@ fn redact_finding_text<F>(
         facts.messages.fix_summary = None;
     }
     redact_display_names(&mut finding.subject, facts, evidence, display_grammars);
+    if finding.subject.kind == SubjectKind::Table {
+        project_database_qualifier(&mut finding.subject.name, owner);
+    }
+    if let Some(table) = &mut facts.table {
+        project_database_qualifier(table, owner);
+    }
+}
+
+fn project_database_qualifier(value: &mut String, owner: &GrammarProfile) {
+    if owner.two_part_relation_leads_with_database && value.contains('.') {
+        *value = culprit_model::sql::redact_identifier_chain_for_grammar(value, owner).unwrap_or_else(|| "…".into());
+    }
 }
 
 pub fn mask_finding_text(
@@ -748,7 +775,7 @@ mod tests {
             inactive: false,
             facts: FindingFacts::default(),
         };
-        redact_finding_text(&mut finding, |f| f, &[&TEST_GRAMMAR], &[&TEST_GRAMMAR], None);
+        redact_finding_text(&mut finding, |f| f, &[&TEST_GRAMMAR], &[&TEST_GRAMMAR], None, &TEST_GRAMMAR);
         assert_eq!(finding.impact.label, "…", "unknown/plugin check impact label must not get ProseSource::Product");
         assert_eq!(
             finding.metrics[0].label, "…",
@@ -800,7 +827,7 @@ mod tests {
         tampered.facts.messages.metric_texts.insert(0, MessageValue::Text("CANARY_TEXTLESS_METRIC_999".into()));
         tampered.facts.messages.metric_texts.insert(5, MessageValue::Text("CANARY_OOB_METRIC_999".into()));
 
-        redact_finding_text(&mut tampered, |f| f, &[&TEST_GRAMMAR], &[&TEST_GRAMMAR], None);
+        redact_finding_text(&mut tampered, |f| f, &[&TEST_GRAMMAR], &[&TEST_GRAMMAR], None, &TEST_GRAMMAR);
         let debug = format!("{tampered:?}");
         assert!(!debug.contains("CANARY_FIX_999"), "orphaned fix_summary leaked: {debug}");
         assert!(!debug.contains("CANARY_VERIFY_999"), "out-of-bounds verify message leaked: {debug}");
@@ -842,7 +869,7 @@ mod tests {
         a2.facts.messages.fix_summary = Some(deadlock_fix);
         a2.facts.messages.verify = vec![last_run_verify, deadlock_verify, Message::from("CANARY_TRAILING_VERIFY_999")];
 
-        redact_finding_text(&mut a2, |f| f, &[&TEST_GRAMMAR], &[&TEST_GRAMMAR], None);
+        redact_finding_text(&mut a2, |f| f, &[&TEST_GRAMMAR], &[&TEST_GRAMMAR], None, &TEST_GRAMMAR);
         let debug_a2 = format!("{a2:?}");
         assert!(!debug_a2.contains("CANARY_TRAILING_VERIFY_999"), "trailing verify leaked: {debug_a2}");
         assert_eq!(a2.facts.messages.verify.len(), 2);

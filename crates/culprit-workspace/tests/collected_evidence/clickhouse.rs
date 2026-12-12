@@ -143,6 +143,83 @@ async fn each_execution_pressure_finding_links_to_its_exact_archived_counter() {
 }
 
 #[tokio::test]
+async fn retained_clickhouse_object_findings_keep_their_evidence_without_private_labels() {
+    use culprit_evidence::original_projection::OriginalProjection;
+
+    let (mut source, mut records) = culprit_core::evidence::test_support::clickhouse_incident_capture();
+    let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { panic!() };
+    for point in [
+        ClickHouseObservation::Replica(ClickHouseReplica {
+            node: "node-a".into(),
+            database: "sales".into(),
+            table: "orders".into(),
+            replica_name: "private-replica".into(),
+            is_readonly: 0,
+            is_session_expired: 0,
+            queue_size: 11,
+            oldest_seconds: 900,
+            absolute_delay: 540,
+        }),
+        ClickHouseObservation::Mutation(ClickHouseMutation {
+            node: "node-a".into(),
+            database: "sales".into(),
+            table: "events".into(),
+            mutation_id: "private-mutation".into(),
+            created_seconds: 1735732720,
+            parts_to_do: 3,
+            latest_failed_part: "private-part".into(),
+            last_failure_seconds: 1735732800,
+        }),
+    ] {
+        let name = point.source_name();
+        let row = culprit_core::facts::clickhouse::capture_observation(
+            name,
+            culprit_core::facts::ClickhouseFact::Observation(Box::new(point)),
+        )
+        .unwrap();
+        records.push(TelemetryRecord::Operational(row));
+        header.sources.push(StateSourceCoverage::collected(name.into(), 1));
+        header.records += 1;
+    }
+    let fixture = Fixture::new(source, records).await;
+    let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
+    let diagnosis = synthesize(&capture);
+    let original = capture.verified_original().unwrap();
+    let withheld = culprit_model::REDACTED_PLACEHOLDER;
+    let mut verified = 0;
+    for (position, stored) in original.records().iter().enumerate() {
+        let Some(point) = stored.row().record.clickhouse_observation() else { continue };
+        let (table, private) = match point {
+            ClickHouseObservation::ViewEvent(_) => ("rollup", "view-insert"),
+            ClickHouseObservation::Replica(_) => ("orders", "private-replica"),
+            ClickHouseObservation::Mutation(_) => ("events", "private-mutation"),
+            _ => continue,
+        };
+        let reference = original.reference(position).unwrap();
+        let row = diagnosis
+            .findings
+            .iter()
+            .find(|row| row.inputs.as_slice() == std::slice::from_ref(&reference))
+            .expect("one supporting native observation");
+        let raw = point.summary();
+        assert!(raw.contains(private) && raw.contains("sales"));
+        let expected = raw
+            .replace("sales.", "….")
+            .replace("sales", withheld)
+            .replace("node-a", withheld)
+            .replace(private, withheld);
+        assert_eq!(row.finding.summary, expected);
+        assert_eq!(row.finding.subject.name, format!("….{table}"));
+        let wire = serde_json::to_string(&row.finding).unwrap();
+        for marker in ["sales", "node-a", private, "private-part"] {
+            assert!(!wire.contains(marker), "retained object finding exposed {marker}");
+        }
+        verified += 1;
+    }
+    assert_eq!(verified, 3);
+}
+
+#[tokio::test]
 async fn retained_clickhouse_explanation_caps_context_in_original_receipt_order() {
     use culprit_core::retained_synthesis::checks_synthesis::explanations::original_observation_in;
     use culprit_evidence::original_projection::OriginalProjection;

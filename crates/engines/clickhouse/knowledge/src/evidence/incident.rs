@@ -78,6 +78,45 @@ impl ClickHouseFailure {
     }
 }
 
+fn relation_label(name: &str) -> MessageValue {
+    let grammar = culprit_clickhouse_portable::PROFILE.grammar;
+    if name
+        .split_once('.')
+        .is_some_and(|(schema, table)| grammar.is_regular_identifier(schema) && grammar.is_regular_identifier(table))
+    {
+        MessageValue::Text(name.to_owned())
+    } else {
+        MessageValue::private_engine_text(name)
+    }
+}
+
+impl ClickHouseViewEvent {
+    fn summary_message(&self) -> Message {
+        let request = MessageValue::private_engine_text(&self.initial_query_id);
+        let duration = MessageValue::Duration(self.view_duration_ms as f64);
+        let view = relation_label(&self.view_name);
+        let destination = relation_label(&self.view_target);
+        if self.exception_code == 0 {
+            culprit_model::message!(
+                "provider.clickhouse.view_duration",
+                view = view,
+                duration = duration,
+                request = request,
+                destination = destination
+            )
+        } else {
+            culprit_model::message!(
+                "provider.clickhouse.view_summary",
+                view = view,
+                destination = destination,
+                duration = duration,
+                request = request,
+                code = self.exception_code
+            )
+        }
+    }
+}
+
 impl ClickHouseObservation {
     pub fn execution_lookup(&self, target: &DatabaseIdentity) -> Option<ClickHouseInvestigation> {
         let (request, table, earlier_request) = match self {
@@ -182,51 +221,29 @@ impl ClickHouseObservation {
         match self {
             Self::Failure(row) => row.summary_message(),
             Self::ExecutionPressure(row) => row.summary_message(),
-            Self::WorkerPoolWindow(row) => row.summary().into(),
-            Self::NodePressure(row) => row.summary().into(),
-            _ => self.object_summary().into(),
+            Self::WorkerPoolWindow(row) => row.summary_message(),
+            Self::NodePressure(row) => row.summary_message(),
+            Self::DistributedRegression(row) => culprit_model::message!(
+                "provider.clickhouse.regression_summary",
+                family = MessageValue::private_engine_text(&row.family),
+                earlier = MessageValue::Duration(row.earlier_ms as f64 / row.earlier_runs as f64),
+                recent = MessageValue::Duration(row.recent_ms as f64 / row.recent_runs as f64),
+                runs = MessageValue::Count(row.recent_runs as f64)
+            ),
+            Self::ViewEvent(row) => row.summary_message(),
+            Self::Replica(row) => culprit_model::message!(
+                "provider.clickhouse.replica_summary",
+                node = MessageValue::private_engine_text(&row.node),
+                table = relation_label(&format!("{}.{}", row.database, row.table)),
+                replica = MessageValue::private_engine_text(&row.replica_name),
+                tasks = MessageValue::Count(row.queue_size as f64),
+                lag = MessageValue::Duration(row.absolute_delay as f64 * 1000.)
+            ),
+            _ => self.table_summary(),
         }
     }
 
-    fn object_summary(&self) -> String {
-        if let Self::DistributedRegression(row) = self {
-            return culprit_model::t!(
-                "provider.clickhouse.regression_summary",
-                family = &row.family,
-                earlier = culprit_model::format::duration(row.earlier_ms as f64 / row.earlier_runs as f64),
-                recent = culprit_model::format::duration(row.recent_ms as f64 / row.recent_runs as f64),
-                runs = culprit_model::format::count(row.recent_runs as f64)
-            );
-        }
-        if let Self::ViewEvent(row) = self {
-            if row.exception_code == 0 {
-                return culprit_model::t!(
-                    "provider.clickhouse.view_duration",
-                    view = &row.view_name,
-                    duration = culprit_model::format::duration(row.view_duration_ms as f64),
-                    request = &row.initial_query_id,
-                    destination = &row.view_target
-                );
-            }
-            return culprit_model::t!(
-                "provider.clickhouse.view_summary",
-                view = &row.view_name,
-                destination = &row.view_target,
-                duration = culprit_model::format::duration(row.view_duration_ms as f64),
-                request = &row.initial_query_id,
-                code = row.exception_code
-            );
-        }
-        if let Self::Replica(row) = self {
-            return culprit_model::t!(
-                "provider.clickhouse.replica_summary",
-                node = &row.node,
-                table = format!("{}.{}", row.database, row.table),
-                replica = &row.replica_name,
-                tasks = culprit_model::format::count(row.queue_size as f64),
-                lag = culprit_model::format::duration(row.absolute_delay as f64 * 1000.)
-            );
-        }
+    fn table_summary(&self) -> Message {
         let identity = self.identity();
         let label = |key: &str| identity.qualifiers.get(key).map(String::as_str).unwrap_or_default();
         let record = ["mutation_id", "node_name", "replica_name", "query_id", "queue"]
@@ -234,14 +251,20 @@ impl ClickHouseObservation {
             .find_map(|key| identity.qualifiers.get(*key))
             .map(String::as_str)
             .unwrap_or_default();
-        culprit_model::t!(
+        let table = label("table");
+        culprit_model::message!(
             "provider.clickhouse.table_summary",
-            node = label("node"),
-            database = label("database"),
-            table = label("table"),
-            record = record
+            node = MessageValue::private_engine_text(label("node")),
+            database = MessageValue::private_engine_text(label("database")),
+            table = if culprit_clickhouse_portable::PROFILE.grammar.is_regular_identifier(table) {
+                MessageValue::Text(table.to_owned())
+            } else {
+                MessageValue::private_engine_text(table)
+            },
+            record = MessageValue::private_engine_text(record)
         )
     }
+
     pub fn incident(&self) -> Option<ClickHouseIncident> {
         use ClickHouseIncident::*;
         if !self.is_valid() {
