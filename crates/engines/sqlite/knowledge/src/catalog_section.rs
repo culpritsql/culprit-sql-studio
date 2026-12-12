@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 
 use culprit_model::{
-    Counter, GenericSection, LocalizedText, NativeIdentity, Result, SectionCell, SectionEntry, SectionHeader,
-    SectionValue, message,
+    Counter, GenericSection, LocalizedText, Result, SectionCell, SectionEntry, SectionHeader, SectionValue, message,
+    native_counters::NativeCounterSet,
 };
 
 use crate::{
@@ -12,7 +12,7 @@ use crate::{
     invalid, label,
     reads::FileDataset,
     retained_catalog::RecordedRow,
-    selected::{GaugeUnit, accepts_catalog_kind, gauge_unit},
+    selected::{accepts_catalog_kind, accepts_counter_set},
 };
 
 pub enum CatalogRows {
@@ -64,45 +64,32 @@ impl CatalogObject {
     }
 }
 
-/// A checked unsigned gauge from the source envelope. Core does not interpret its native key.
-pub struct RecordedGauge<'a> {
-    pub key: &'a str,
-    pub object: &'a str,
-    pub field: &'a str,
-    pub value: Counter,
-}
-
-pub fn statistics(identity: &NativeIdentity, gauges: &[RecordedGauge<'_>]) -> Result<Stat1Row> {
-    let (table, index) = serde_json::from_str(&identity.id).map_err(|_| invalid())?;
-    if !identity.qualifiers.is_empty() || !(1..=128).contains(&gauges.len()) {
+pub fn statistics(point: &NativeCounterSet) -> Result<Stat1Row> {
+    if !accepts_counter_set(FileDataset::Statistics, point) {
         return Err(invalid());
     }
+    let (table, index) = serde_json::from_str(&point.identity.id).map_err(|_| invalid())?;
     let mut positions = BTreeMap::new();
-    for gauge in gauges {
-        verify_gauge(FileDataset::Statistics, identity, gauge)?;
+    for gauge in &point.counters {
         let position = gauge.key.strip_prefix("estimate-").and_then(|n| n.parse::<usize>().ok()).ok_or_else(invalid)?;
-        if positions.insert(position, gauge.value).is_some() {
+        let value = Counter::new(gauge.value.integer().ok_or_else(invalid)?);
+        if positions.insert(position, value).is_some() {
             return Err(invalid());
         }
     }
-    let estimates = (0..gauges.len()).map(|i| positions.remove(&i).ok_or_else(invalid)).collect::<Result<_>>()?;
+    let estimates =
+        (0..point.counters.len()).map(|i| positions.remove(&i).ok_or_else(invalid)).collect::<Result<_>>()?;
     let row = Stat1Row { table, index, estimates };
     row.is_valid().then_some(row).ok_or_else(invalid)
 }
 
-pub fn sequence(identity: &NativeIdentity, gauges: &[RecordedGauge<'_>]) -> Result<SequenceRow> {
-    let [gauge] = gauges else { return Err(invalid()) };
-    verify_gauge(FileDataset::Sequences, identity, gauge)?;
-    if !identity.qualifiers.is_empty() || !label(&identity.id) {
+pub fn sequence(point: &NativeCounterSet) -> Result<SequenceRow> {
+    let [gauge] = point.counters.as_slice() else { return Err(invalid()) };
+    if !accepts_counter_set(FileDataset::Sequences, point) || !label(&point.identity.id) {
         return Err(invalid());
     }
-    Ok(SequenceRow { table: identity.id.clone(), last_rowid: gauge.value })
-}
-
-fn verify_gauge(dataset: FileDataset, identity: &NativeIdentity, gauge: &RecordedGauge<'_>) -> Result<()> {
-    (gauge_unit(dataset, &identity.id, gauge.key, gauge.object, gauge.field) == Some(GaugeUnit::Count))
-        .then_some(())
-        .ok_or_else(invalid)
+    let last_rowid = Counter::new(gauge.value.integer().ok_or_else(invalid)?);
+    Ok(SequenceRow { table: point.identity.id.clone(), last_rowid })
 }
 
 impl CatalogRows {

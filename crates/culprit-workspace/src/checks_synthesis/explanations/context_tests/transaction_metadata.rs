@@ -90,15 +90,15 @@ async fn scenario_point(
         (0..result.records().len()).map(|position| current.reference(position).unwrap()).collect::<Vec<_>>();
     let rows =
         references.iter().zip(result.records()).map(|(reference, row)| (reference, row.row())).collect::<Vec<_>>();
-    let answer = TransactionMetadataAnswer::from_originals(
-        &focus,
-        basis.source(),
-        basis.records()[0].row(),
-        result.source(),
-        current.original(),
-        &rows,
-    )
-    .unwrap();
+    let answer = focus
+        .transaction_metadata_answer(
+            basis.source(),
+            basis.records()[0].row(),
+            result.source(),
+            current.original(),
+            &rows,
+        )
+        .unwrap();
     let episode = episode
         .enroll_source_read(focus.clone())
         .unwrap()
@@ -481,15 +481,15 @@ async fn live_wait_family_discrimination_separates_subtransaction_multixact_and_
         let cur = result.verified_original().unwrap();
         let refs = (0..result.records().len()).map(|i| cur.reference(i).unwrap()).collect::<Vec<_>>();
         let pairs = refs.iter().zip(result.records()).map(|(r, row)| (r, row.row())).collect::<Vec<_>>();
-        let answer = TransactionMetadataAnswer::from_originals(
-            &focus,
-            basis.source(),
-            basis.records()[0].row(),
-            result.source(),
-            cur.original(),
-            &pairs,
-        )
-        .unwrap();
+        let answer = focus
+            .transaction_metadata_answer(
+                basis.source(),
+                basis.records()[0].row(),
+                result.source(),
+                cur.original(),
+                &pairs,
+            )
+            .unwrap();
         let answered = episode
             .enroll_source_read(focus.clone())
             .unwrap()
@@ -666,15 +666,15 @@ async fn competing_prepared_slot_and_xmin_session_retainers_select_the_actual_ol
         let result = retained(res_src, res_rows, seq + 1).await;
         let cur = result.verified_original().unwrap();
         let cur_ref = cur.reference(0).unwrap();
-        let answer = TransactionMetadataAnswer::from_originals(
-            &focus,
-            basis.source(),
-            basis.records()[0].row(),
-            result.source(),
-            cur.original(),
-            &[(&cur_ref, result.records()[0].row())],
-        )
-        .unwrap();
+        let answer = focus
+            .transaction_metadata_answer(
+                basis.source(),
+                basis.records()[0].row(),
+                result.source(),
+                cur.original(),
+                &[(&cur_ref, result.records()[0].row())],
+            )
+            .unwrap();
         let answered = episode
             .enroll_source_read(focus.clone())
             .unwrap()

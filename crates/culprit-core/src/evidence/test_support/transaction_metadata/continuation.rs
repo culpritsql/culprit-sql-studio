@@ -3,9 +3,8 @@ use super::{
     ActivityPolicy, CaptureIdentity, CaptureRevision, CollectionDescription, DiagnosticActivityRow,
     DiagnosticCaptureRef, DiagnosticEpisode, DiagnosticEvidenceRef, ExportedRecord, SourceContinuity,
     SourceObservation, SourcePartition, SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, TelemetryRecord,
-    TransactionMetadataAnswer, TransactionMetadataCase, TransactionMetadataWait, actor, digest,
-    observe_diagnostic_activity, transaction_metadata_original, transaction_metadata_original_at,
-    transaction_metadata_result_at,
+    TransactionMetadataCase, TransactionMetadataWait, actor, digest, observe_diagnostic_activity,
+    transaction_metadata_original, transaction_metadata_original_at, transaction_metadata_result_at,
 };
 use crate::telemetry::DiagnosticCheckpointPart;
 use crate::telemetry::PostgresQuestion;
@@ -177,15 +176,10 @@ pub fn transaction_metadata_continuation_history(
     );
     let (capture, rows, refs) = original(&first_source, &first_rows, 2);
     let pairs = refs.iter().zip(&rows).collect::<Vec<_>>();
-    let answer = TransactionMetadataAnswer::from_originals(
-        &first.focus,
-        &first.source,
-        &first.original,
-        &first_source,
-        &capture,
-        &pairs,
-    )
-    .unwrap();
+    let answer = first
+        .focus
+        .transaction_metadata_answer(&first.source, &first.original, &first_source, &capture, &pairs)
+        .unwrap();
     let pending = first.episode.enroll_source_read(first.focus.clone()).unwrap();
     let episode = revise(&first.episode, pending, "2020-01-01T12:00:01Z");
     let collecting = episode.transition_source_read(&first.focus, SourceReadStageState::Collecting).unwrap();
@@ -238,8 +232,7 @@ pub fn transaction_metadata_continuation_history(
         transaction_metadata_continuation_result(&focus, &execution, case, TransactionMetadataObservation::Continued);
     let (capture, results, refs) = original(&source, &values, 4);
     let pairs = refs.iter().zip(&results).collect::<Vec<_>>();
-    let answer =
-        TransactionMetadataAnswer::from_originals(&focus, &fresh.source, &rows[0], &source, &capture, &pairs).unwrap();
+    let answer = focus.transaction_metadata_answer(&fresh.source, &rows[0], &source, &capture, &pairs).unwrap();
     let pending = episode.enroll_source_read(focus.clone()).unwrap();
     let episode = revise(&episode, pending, "2020-01-01T12:01:11Z");
     let collecting = episode.transition_source_read(&focus, SourceReadStageState::Collecting).unwrap();

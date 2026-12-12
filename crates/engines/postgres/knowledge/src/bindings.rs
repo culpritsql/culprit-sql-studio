@@ -9,6 +9,8 @@ fn export_engine_declarations() {
     crate::facts::PostgresFact::<(), (), (), (), (), (), ()>::export(&config).unwrap();
     crate::timescale::HypertableStorage::export(&config).unwrap();
     crate::timescale::HypertableChunk::export(&config).unwrap();
+    crate::replication_errors::PostgresErrorInterval::export(&config).unwrap();
+    crate::replication_errors::PostgresErrorReading::export(&config).unwrap();
     crate::replication_errors::PostgresReplicationError::export(&config).unwrap();
     crate::replication_errors::PostgresSubscriptionConflict::export(&config).unwrap();
     use crate::settings::cohort::*;
@@ -18,6 +20,8 @@ fn export_engine_declarations() {
     PostgresSettingsAcquisition::export(&config).unwrap();
     PostgresSettingsAcquisitionGap::export(&config).unwrap();
     PostgresSettingsAdviceLimit::export(&config).unwrap();
+    crate::transaction_metadata::TransactionMetadataAnswer::export(&config).unwrap();
+    crate::transaction_metadata::report::TransactionMetadataReport::export(&config).unwrap();
     crate::transaction_metadata::TransactionMetadataWait::export(&config).unwrap();
     crate::transaction_metadata::PostgresSlruChange::export(&config).unwrap();
     crate::transaction_metadata::PostgresSlruChangeGap::export(&config).unwrap();

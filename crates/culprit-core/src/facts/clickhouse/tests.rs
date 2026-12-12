@@ -140,6 +140,14 @@ fn a_focused_receipt_accepts_only_its_request_and_its_named_table_and_time() {
             "data": { "snapshot": &window, "focus_key": focus_key },
         }),
     );
+    assert!(source.partition_is_consistent());
+    let mut changed = source.clone();
+    changed.source = CLICKHOUSE_NODE_SOURCE.into();
+    assert!(!changed.partition_is_consistent());
+    let mut changed = source.clone();
+    let CollectionTarget::Database(database) = &mut changed.target else { unreachable!() };
+    database.incarnation = Some("different-generation".into());
+    assert!(!changed.partition_is_consistent());
     let event = ClickHousePartEvent {
         node: failure.node.clone(),
         database: failure.database.clone(),

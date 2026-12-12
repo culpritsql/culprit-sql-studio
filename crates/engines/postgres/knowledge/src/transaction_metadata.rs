@@ -10,11 +10,13 @@ use culprit_model::{
     resources::{CleanupHolder, CleanupHorizon},
     time::canonical_time,
 };
-use culprit_protocol::{CollectionStop, NativeRow};
+use culprit_protocol::{CollectionStop, NativeReadContext, NativeRow};
 use family_knowledge::{activity::metadata_query, iso_micros};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+mod answer;
+pub use answer::TransactionMetadataAnswer;
 pub mod report;
 mod slru_comparison;
 use culprit_protocol::ActivityWaitClass;
@@ -469,6 +471,27 @@ impl<Actor: TransactionActor> PostgresTransactionMetadata<Actor> {
             && ObservationBounds::new(&session.generation, &holder.observed_at).is_some())
         .then_some(holder)
     }
+    /// Reuse the native actor, role, owner and time proof during capture and report replay.
+    pub fn matches_execution(&self, execution: &NativeReadContext) -> bool {
+        execution.has_qualified_local_owner()
+            && execution.database_writable.is_some()
+            && execution.target.database().is_some_and(|db| db.engine == crate::ID && db.database == self.database)
+            && self.is_valid()
+            && ObservationBounds::new(&execution.observed_from, &execution.observed_until).is_some_and(|bounds| {
+                bounds.contains(&self.observed_at)
+                    && self.slrus.iter().all(|row| bounds.contains(&row.observed_at))
+                    && self.retention.holders.iter().all(|holder| bounds.contains(&holder.observed_at))
+            })
+    }
+
+    pub fn overflowed_backends(&self) -> Vec<culprit_model::NativeActivityIdentity> {
+        self.caches
+            .iter()
+            .filter(|cache| cache.overflowed == Some(true))
+            .filter_map(|cache| cache.actor.transaction_witness().map(|witness| witness.key.session.clone()))
+            .collect()
+    }
+
     /// Complete only within this documented selected profile, never a cluster-wide culprit census.
     pub fn observation_is_complete(&self) -> bool {
         self.is_valid()

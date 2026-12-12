@@ -2,9 +2,10 @@
 use std::collections::BTreeMap;
 
 use culprit_model::{
-    Counter, DatabaseIdentity, NativeIdentity, Result, StateSourceCoverage, UtcInstant,
-    native_counters::{CounterNature, CounterUnit, MeasurementValue, NativeCounterSet},
-    plan::digest,
+    Counter, DatabaseIdentity, Digest, MeasurementScope, NativeIdentity, Result, StateSourceCoverage, UtcInstant,
+    catalog::{CatalogExpression, NativeCatalogCounters, NativeCatalogDefinition},
+    native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
 };
 use culprit_protocol::{
     CapturedRead, CapturedReadFields, CollectionBudget, CollectionDescriptionFields, CollectionStop, ObservationFrame,
@@ -32,49 +33,35 @@ pub struct Selection {
 
 pub enum SelectedRow {
     Setting(PragmaRow),
-    Counters { source: &'static str, identity: NativeIdentity, gauges: Vec<Gauge> },
-    Catalog { sample: CatalogPoint, with_counters: bool },
+    Counters { source: &'static str, counters: Box<NativeCounterSet> },
+    Catalog(Box<NativeCatalogDefinition>),
+    CatalogCounters(Box<NativeCatalogCounters>),
 }
 
-pub struct CatalogPoint {
-    pub identity: NativeIdentity,
-    pub object_type: String,
-    pub properties: BTreeMap<String, String>,
-    pub definition_digest: Option<String>,
+fn gauge(name: &str, count: Counter, unit: CounterUnit, source: &str, field: &str) -> NativeCounterSample {
+    NativeCounterSample::gauge(name, count.get(), unit, MeasurementScope::Database, source, field)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum GaugeUnit {
-    Bytes,
-    Count,
-}
-
-impl From<GaugeUnit> for CounterUnit {
-    fn from(unit: GaugeUnit) -> Self {
-        match unit {
-            GaugeUnit::Bytes => Self::Bytes,
-            GaugeUnit::Count => Self::Count,
-        }
+fn counter_set(identity: NativeIdentity, counters: Vec<NativeCounterSample>) -> NativeCounterSet {
+    NativeCounterSet {
+        identity,
+        scope: MeasurementScope::Database,
+        counters,
+        ratios: Vec::new(),
+        ratio_gaps: Vec::new(),
+        properties: BTreeMap::new(),
     }
 }
 
-pub struct Gauge {
-    pub name: String,
-    pub count: Counter,
-    pub unit: GaugeUnit,
-    pub source: &'static str,
-    pub field: String,
-}
-
-impl Gauge {
-    fn new(name: &str, count: Counter, unit: GaugeUnit, source: &'static str, field: &str) -> Self {
-        Self { name: name.into(), count, unit, source, field: field.into() }
-    }
+fn catalog_counters(catalog: NativeCatalogDefinition) -> SelectedRow {
+    let mut counters = counter_set(catalog.identity.clone(), Vec::new());
+    counters.properties.insert(CATALOG_OBJECT_TYPE_PROPERTY.into(), catalog.object_type.clone());
+    SelectedRow::CatalogCounters(Box::new(NativeCatalogCounters { catalog, counters }))
 }
 
 pub const SETTINGS_NAMESPACE: &str = "main.file";
 pub const SETTINGS_CONTEXT: &str = "file";
-pub const CATALOG_OBJECT_TYPE_PROPERTY: &str = "object_type";
+const CATALOG_OBJECT_TYPE_PROPERTY: &str = "object_type";
 
 pub fn setting_is_measurement(pragma: FilePragma) -> bool {
     matches!(pragma, FilePragma::PageCount | FilePragma::FreelistCount)
@@ -92,7 +79,7 @@ pub struct RetainedSetting<'a> {
     pub source: &'a str,
     pub namespace: &'a str,
     pub name: &'a str,
-    pub scope: culprit_model::MeasurementScope,
+    pub scope: MeasurementScope,
     pub nature: RetainedSettingNature,
     pub value: Option<&'a str>,
     pub native_context: Option<&'a str>,
@@ -114,7 +101,7 @@ pub fn project_retained_setting(
         RetainedSettingNature::Configuration
     };
     if row.source != FILE_SOURCE
-        || row.scope != culprit_model::MeasurementScope::Database
+        || row.scope != MeasurementScope::Database
         || row.nature != expected_nature
         || row.has_default
     {
@@ -158,28 +145,22 @@ pub fn accepts_catalog_counters(dataset: FileDataset, object_type: &str, counter
         && counter_count == 0
 }
 
-pub(crate) fn gauge_unit(
-    dataset: FileDataset,
-    identity: &str,
-    name: &str,
-    source: &str,
-    field: &str,
-) -> Option<GaugeUnit> {
+fn gauge_unit(dataset: FileDataset, identity: &str, name: &str, source: &str, field: &str) -> Option<CounterUnit> {
     match dataset {
         FileDataset::Operational if name == identity && name == field && source == FILE_SOURCE => {
             match FilePragma::from_name(name)? {
-                FilePragma::PageSize => Some(GaugeUnit::Bytes),
-                FilePragma::PageCount | FilePragma::FreelistCount => Some(GaugeUnit::Count),
+                FilePragma::PageSize => Some(CounterUnit::Bytes),
+                FilePragma::PageCount | FilePragma::FreelistCount => Some(CounterUnit::Count),
                 _ => None,
             }
         }
         FileDataset::Operational
             if identity == "wal-file" && name == "wal-file-bytes" && source == "wal-file" && field == "bytes" =>
         {
-            Some(GaugeUnit::Bytes)
+            Some(CounterUnit::Bytes)
         }
         FileDataset::Sequences if source == SEQUENCE_SOURCE && name == "last-rowid" && field == "seq" => {
-            Some(GaugeUnit::Count)
+            Some(CounterUnit::Count)
         }
         FileDataset::Statistics
             if source == STAT_SOURCE
@@ -189,7 +170,7 @@ pub(crate) fn gauge_unit(
                     .and_then(|index| index.parse::<u8>().ok().filter(|n| *n < 128 && n.to_string() == index))
                     .is_some() =>
         {
-            Some(GaugeUnit::Count)
+            Some(CounterUnit::Count)
         }
         _ => None,
     }
@@ -197,26 +178,28 @@ pub(crate) fn gauge_unit(
 
 /// Validate a retained SQLite counter-set observation against this dataset's gauge rules.
 pub fn accepts_counter_set(dataset: FileDataset, point: &NativeCounterSet) -> bool {
-    !point.counters.is_empty()
+    point.scope == MeasurementScope::Database
+        && point.is_valid()
+        && point.identity.qualifiers.is_empty()
+        && point.ratios.is_empty()
+        && point.ratio_gaps.is_empty()
+        && point.properties.is_empty()
+        && !point.counters.is_empty()
         && point.counters.iter().all(|counter| {
             counter.nature == CounterNature::Gauge
-                && matches!(&counter.value, MeasurementValue::Integer(value) if value.parse::<u64>().is_ok())
+                && counter.value.integer().is_some()
                 && gauge_unit(dataset, &point.identity.id, &counter.key, &counter.native_object, &counter.native_name)
-                    .is_some_and(|unit| counter.unit == CounterUnit::from(unit))
+                    == Some(counter.unit)
         })
 }
 
-/// A missing row carries no evidence of an empty WAL.
-pub fn retained_wal(
-    identity: &str,
-    name: &str,
-    source: &str,
-    field: &str,
-    count: Counter,
-) -> Option<crate::file::SqliteFileHealth> {
-    (identity == "wal-file"
-        && gauge_unit(FileDataset::Operational, identity, name, source, field) == Some(GaugeUnit::Bytes))
-    .then_some(crate::file::SqliteFileHealth { wal_bytes: Some(count.get() as f64), before: None })
+/// A missing or malformed row carries no evidence of an empty WAL.
+pub fn retained_wal(point: &NativeCounterSet) -> Option<crate::file::SqliteFileHealth> {
+    let [gauge] = point.counters.as_slice() else { return None };
+    if point.identity.id != "wal-file" || !accepts_counter_set(FileDataset::Operational, point) {
+        return None;
+    }
+    Some(crate::file::SqliteFileHealth { wal_bytes: Some(gauge.value.integer()? as f64), before: None })
 }
 
 pub fn read(
@@ -240,8 +223,8 @@ pub fn read(
     Ok(Selection { from, until, rows, applicable })
 }
 
-fn counter(source: &'static str, identity: NativeIdentity, gauges: Vec<Gauge>) -> SelectedRow {
-    SelectedRow::Counters { source, identity, gauges }
+fn counter(source: &'static str, identity: NativeIdentity, gauges: Vec<NativeCounterSample>) -> SelectedRow {
+    SelectedRow::Counters { source, counters: Box::new(counter_set(identity, gauges)) }
 }
 
 fn properties(row: &NativeRow, fields: &[(usize, &str)]) -> BTreeMap<String, String> {
@@ -251,12 +234,22 @@ fn properties(row: &NativeRow, fields: &[(usize, &str)]) -> BTreeMap<String, Str
         .collect()
 }
 
-fn definition(kind: &str, id: &str, row: &NativeRow, fields: &[(usize, &str)], ddl: Option<&str>) -> CatalogPoint {
-    CatalogPoint {
+fn definition(
+    kind: &str,
+    id: &str,
+    row: &NativeRow,
+    fields: &[(usize, &str)],
+    ddl: Option<&str>,
+) -> NativeCatalogDefinition {
+    NativeCatalogDefinition {
         identity: NativeIdentity::new(id).qualified("schema", "main"),
         object_type: kind.into(),
         properties: properties(row, fields),
-        definition_digest: ddl.map(|raw| digest(raw.as_bytes())),
+        definition: ddl.map(|raw| CatalogExpression {
+            native_sha256: Some(Digest::sha256(raw.as_bytes())),
+            payload: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+        }),
+        predicate: None,
     }
 }
 
@@ -378,22 +371,18 @@ fn settings(
         wal_bytes: (journal_mode == JournalMode::Wal).then(wal_bytes).transpose()?,
     };
     for (pragma, count, unit) in [
-        (FilePragma::PageSize, health.page_size, GaugeUnit::Bytes),
-        (FilePragma::PageCount, health.pages, GaugeUnit::Count),
-        (FilePragma::FreelistCount, health.free_pages, GaugeUnit::Count),
+        (FilePragma::PageSize, health.page_size, CounterUnit::Bytes),
+        (FilePragma::PageCount, health.pages, CounterUnit::Count),
+        (FilePragma::FreelistCount, health.free_pages, CounterUnit::Count),
     ] {
         let name = pragma.name();
-        out.push(counter(
-            FILE_SOURCE,
-            NativeIdentity::new(name),
-            vec![Gauge::new(name, count, unit, FILE_SOURCE, name)],
-        ));
+        out.push(counter(FILE_SOURCE, NativeIdentity::new(name), vec![gauge(name, count, unit, FILE_SOURCE, name)]));
     }
     if let Some(bytes) = health.wal_bytes {
         out.push(counter(
             FILE_SOURCE,
             NativeIdentity::new("wal-file"),
-            vec![Gauge::new("wal-file-bytes", bytes, GaugeUnit::Bytes, "wal-file", "bytes")],
+            vec![gauge("wal-file-bytes", bytes, CounterUnit::Bytes, "wal-file", "bytes")],
         ));
     }
     Ok(ReadRows::Operational(health))
@@ -442,7 +431,11 @@ fn schema(
                     _ => return Err(invalid()),
                 }
             }
-            out.push(SelectedRow::Catalog { sample: catalog, with_counters: dataset == FileDataset::Tables });
+            out.push(if dataset == FileDataset::Tables {
+                catalog_counters(catalog)
+            } else {
+                SelectedRow::Catalog(Box::new(catalog))
+            });
         }
         if table && dataset == FileDataset::Indexes {
             for index in reader.query(catalog::INDEXES, &[name])? {
@@ -462,13 +455,14 @@ fn schema(
                 {
                     properties.insert("definition_hash".into(), digest(sql.as_bytes()));
                 }
-                let catalog = CatalogPoint {
+                let catalog = NativeCatalogDefinition {
                     identity: NativeIdentity::new(index_name).qualified("schema", "main"),
                     object_type: "index".into(),
                     properties,
-                    definition_digest: None,
+                    definition: None,
+                    predicate: None,
                 };
-                out.push(SelectedRow::Catalog { sample: catalog, with_counters: true });
+                out.push(catalog_counters(catalog));
             }
         }
         if table && matches!(dataset, FileDataset::Columns | FileDataset::ForeignKeys) {
@@ -516,10 +510,7 @@ fn schema(
                     if dataset == FileDataset::ForeignKeys { item.get(1) } else { None },
                 ))
                 .map_err(|_| invalid())?;
-                out.push(SelectedRow::Catalog {
-                    sample: definition(typ, &id, &item, fields, None),
-                    with_counters: false,
-                });
+                out.push(SelectedRow::Catalog(Box::new(definition(typ, &id, &item, fields, None))));
             }
         }
         if out.len() > budget.max_snapshot_rows as usize {
@@ -548,7 +539,7 @@ fn statistics(reader: &mut impl Session, out: &mut Vec<SelectedRow>) -> Result<O
             .estimates
             .iter()
             .enumerate()
-            .map(|(i, n)| Gauge::new(&format!("estimate-{i}"), *n, GaugeUnit::Count, STAT_SOURCE, "stat"))
+            .map(|(i, n)| gauge(&format!("estimate-{i}"), *n, CounterUnit::Count, STAT_SOURCE, "stat"))
             .collect();
         out.push(counter(STAT_SOURCE, NativeIdentity::new(&id), counters));
         rows.push(stats);
@@ -567,7 +558,7 @@ fn sequences(reader: &mut impl Session, out: &mut Vec<SelectedRow>) -> Result<Op
         out.push(counter(
             SEQUENCE_SOURCE,
             NativeIdentity::new(name),
-            vec![Gauge::new("last-rowid", Counter::new(last), GaugeUnit::Count, SEQUENCE_SOURCE, "seq")],
+            vec![gauge("last-rowid", Counter::new(last), CounterUnit::Count, SEQUENCE_SOURCE, "seq")],
         ));
     }
     Ok(Some(rows))
@@ -576,7 +567,7 @@ fn sequences(reader: &mut impl Session, out: &mut Vec<SelectedRow>) -> Result<Op
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_model::MeasurementScope;
+    use culprit_model::native_counters::MeasurementValue;
 
     fn retained<'a>(name: &'a str, value: &'a str, nature: RetainedSettingNature) -> RetainedSetting<'a> {
         RetainedSetting {
@@ -647,6 +638,70 @@ mod tests {
     }
 
     #[test]
+    fn replay_keeps_empty_wal_distinct_from_the_other_operational_gauges() {
+        let zero = Counter::new(0);
+        let mut point = counter_set(
+            NativeIdentity::new("wal-file"),
+            vec![gauge("wal-file-bytes", zero, CounterUnit::Bytes, "wal-file", "bytes")],
+        );
+        let wal = retained_wal(&point).unwrap();
+        assert_eq!(wal.wal_bytes, Some(0.0));
+        assert!(wal.before.is_none());
+        let pages = counter_set(
+            NativeIdentity::new("page_count"),
+            vec![gauge("page_count", zero, CounterUnit::Count, FILE_SOURCE, "page_count")],
+        );
+        assert!(retained_wal(&pages).is_none());
+        point.counters[0].native_name = "count".into();
+        assert!(retained_wal(&point).is_none());
+        point.counters[0].native_name = "bytes".into();
+        point.counters[0].unit = CounterUnit::Count;
+        assert!(retained_wal(&point).is_none());
+        point.counters[0].unit = CounterUnit::Bytes;
+        point.counters.push(point.counters[0].clone());
+        assert!(retained_wal(&point).is_none());
+    }
+
+    #[test]
+    fn table_capture_binds_same_object_and_hash_without_carrying_ddl() {
+        let ddl = "CREATE TABLE orders (id INTEGER)";
+        let catalog = definition("table", "orders", &NativeRow::new(), &[], Some(ddl));
+        let SelectedRow::CatalogCounters(point) = catalog_counters(catalog) else { panic!() };
+        assert!(point.is_valid());
+        assert_eq!(point.catalog.identity, point.counters.identity);
+        assert_eq!(point.catalog.identity.qualifiers["schema"], "main");
+        assert_eq!(point.counters.properties[CATALOG_OBJECT_TYPE_PROPERTY], "table");
+        assert!(point.counters.counters.is_empty());
+        let expression = point.catalog.definition.unwrap();
+        assert_eq!(expression.native_sha256, Some(Digest::sha256(ddl.as_bytes())));
+        assert_eq!(expression.payload, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected });
+    }
+
+    #[test]
+    fn replay_decodes_the_selected_statistic_and_sequence_with_their_native_units() {
+        let mut point = counter_set(
+            NativeIdentity::new(r#"["orders","idx"]"#),
+            vec![
+                gauge("estimate-1", Counter::new(5), CounterUnit::Count, STAT_SOURCE, "stat"),
+                gauge("estimate-0", Counter::new(12), CounterUnit::Count, STAT_SOURCE, "stat"),
+            ],
+        );
+        let stat = crate::catalog_section::statistics(&point).unwrap();
+        assert_eq!(stat.table, "orders");
+        assert_eq!(stat.estimates, [Counter::new(12), Counter::new(5)]);
+        point.counters[0].key = "estimate-2".into();
+        assert!(crate::catalog_section::statistics(&point).is_err());
+        let last = Counter::new(9_007_199_254_740_993);
+        let mut point = counter_set(
+            NativeIdentity::new("orders"),
+            vec![gauge("last-rowid", last, CounterUnit::Count, SEQUENCE_SOURCE, "seq")],
+        );
+        assert_eq!(crate::catalog_section::sequence(&point).unwrap().last_rowid, last);
+        point.counters[0].unit = CounterUnit::Bytes;
+        assert!(crate::catalog_section::sequence(&point).is_err());
+    }
+
+    #[test]
     fn catalog_counters_are_accepted_only_for_empty_tables_and_indexes() {
         assert!(accepts_catalog_counters(FileDataset::Tables, "table", 0));
         assert!(accepts_catalog_counters(FileDataset::Indexes, "index", 0));
@@ -657,8 +712,6 @@ mod tests {
 
     #[test]
     fn accepts_counter_set_enforces_gauge_nature_u64_values_and_dataset_units() {
-        use culprit_model::native_counters::NativeCounterSample;
-
         let make = |identity: &str, samples: Vec<NativeCounterSample>| NativeCounterSet {
             ratios: Vec::new(),
             ratio_gaps: Vec::new(),

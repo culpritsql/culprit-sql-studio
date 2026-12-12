@@ -1,5 +1,6 @@
 //! Positive request-level evidence from original local active-session-history samples.
-use culprit_model::{MeasurementScope, NativeIdentity, native_counters::NativeCounterSet};
+use culprit_model::{MeasurementScope, NativeIdentity, ObservationBounds, native_counters::NativeCounterSet};
+use culprit_protocol::{CollectionTarget, SourcePartition};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use ts_rs::TS;
@@ -17,9 +18,16 @@ pub enum YsqlStorageOperation {
 
 impl YsqlStorageOperation {
     pub fn from_sample(component: &str, kind: &str, event: &str) -> Option<Self> {
-        match (component, kind, event) {
-            ("YSQL", "RPCWait", "TableRead") => Some(Self::Read),
-            ("YSQL", "RPCWait", "TableWrite") => Some(Self::Write),
+        if (component, kind) != ("YSQL", "RPCWait") {
+            return None;
+        }
+        Self::from_event(event)
+    }
+
+    fn from_event(event: &str) -> Option<Self> {
+        match event {
+            "TableRead" => Some(Self::Read),
+            "TableWrite" => Some(Self::Write),
             _ => None,
         }
     }
@@ -115,6 +123,47 @@ impl YsqlStorageWaitEvidence {
         };
         point.key().ok()?;
         Some(point)
+    }
+
+    /// Rebuild the exact original request. The ASH window predates acquisition, so its end must
+    /// be on the recorded source clock while the three samples belong to the requested window.
+    pub fn from_counters(
+        target: &CollectionTarget,
+        partition: &SourcePartition,
+        source: &str,
+        clock: ObservationBounds,
+        point: &NativeCounterSet,
+    ) -> Option<Self> {
+        let node = crate::evidence::ysql_operational_node(source)?;
+        let fields = &point.properties;
+        if target.engine() != culprit_yugabyte_portable::ID
+            || target.database().is_none()
+            || *partition != SourcePartition::Target
+            || point.scope != MeasurementScope::Node
+            || fields.get("observation-kind")? != "sampled-storage-request"
+            || point.identity.qualifiers.get("node")? != node
+        {
+            return None;
+        }
+        let qualifiers = &point.identity.qualifiers;
+        let evidence = Self {
+            request: YsqlStorageRequest {
+                node: node.into(),
+                database_oid: qualifiers.get("database_oid")?.parse().ok()?,
+                query_id: qualifiers.get("query-id")?.clone(),
+                request_id: point.identity.id.clone(),
+                operation: YsqlStorageOperation::from_event(qualifiers.get("storage-event")?)?,
+            },
+            samples: [
+                fields.get("first-sample")?.clone(),
+                fields.get("middle-sample")?.clone(),
+                fields.get("last-sample")?.clone(),
+            ],
+            transaction_conflict: fields.contains_key("coincident-tserver-event"),
+        };
+        let from = fields.get("requested-start")?;
+        let until = fields.get("requested-end")?;
+        (clock.contains(until) && evidence.counters(from, until)?.eq(point)).then_some(evidence)
     }
 
     fn in_window(&self, from: &str, until: &str) -> bool {
@@ -234,6 +283,42 @@ mod tests {
             origin_node: Some(NodeId::parse(origin).unwrap()),
         };
         waits.observe(query, &row);
+    }
+
+    #[test]
+    fn replay_requires_the_exact_storage_request_node_clock_and_conflict_witness() {
+        let mut waits = RequestWaits::default();
+        for at in TICKS {
+            for conflict in [true, false] {
+                sample(&mut waits, ROOT, "-42", NODE, at, conflict);
+            }
+        }
+        let start = "2026-11-28T12:00:00Z";
+        let end = "2026-11-28T12:01:00Z";
+        let mut point = waits.observations(NODE, 1, start, end).pop().unwrap();
+        let target =
+            culprit_model::DatabaseIdentity::server(culprit_yugabyte_portable::ID, "app", "route.invalid", 5433, None)
+                .into();
+        let source = crate::evidence::ysql_operational_source(NODE);
+        let replay = |point: &NativeCounterSet, source: &str, clock_end: &str| {
+            YsqlStorageWaitEvidence::from_counters(
+                &target,
+                &SourcePartition::Target,
+                source,
+                ObservationBounds::new(start, clock_end).unwrap(),
+                point,
+            )
+        };
+        let request = replay(&point, &source, end).unwrap();
+        assert_eq!(request.request.request_id, ROOT);
+        assert!(request.transaction_conflict);
+        assert!(
+            replay(&point, &crate::evidence::ysql_operational_source("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), end)
+                .is_none()
+        );
+        assert!(replay(&point, &source, TICKS[2]).is_none());
+        point.properties.insert("coincident-tserver-event".into(), "unrelated".into());
+        assert!(replay(&point, &source, end).is_none());
     }
 
     #[test]

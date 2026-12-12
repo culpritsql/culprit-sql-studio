@@ -3,9 +3,11 @@ use crate::secondary_recovery::PostgresRecoveryConflictKind;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+mod frame;
 pub mod interval;
 mod sample;
-pub use interval::PostgresErrorReading;
+pub use frame::{PostgresErrorReadings, PostgresErrorRow};
+pub use interval::{PostgresErrorInterval, PostgresErrorReading};
 pub use sample::ReplicationErrorSample;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case", tag = "kind")]

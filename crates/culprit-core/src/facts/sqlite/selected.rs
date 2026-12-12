@@ -2,21 +2,18 @@
 use crate::{
     MeasurementScope, Observation, ObservationBody, Result,
     telemetry::{
-        CatalogExpression, CollectionDescription, CollectionStop, DefinitionPayload, MeasurementValue,
-        NativeCatalogCounters, NativeCatalogDefinition, NativeCounterSample, NativeCounterSet, NativeIdentity,
-        ObjectDefinitionFact, ObjectDefinitionRecord, PayloadUnavailable, SettingDefaultSource, SettingNature,
-        SettingObservation, SnapshotDataset, SourceObservation, SourcePartition, TelemetryRecord,
+        CollectionDescription, CollectionStop, NativeCounterSet, ObjectDefinitionFact, ObjectDefinitionRecord,
+        SettingDefaultSource, SettingNature, SettingObservation, SnapshotDataset, SourceObservation, TelemetryRecord,
     },
 };
 use culprit_protocol::MeaningKey;
 use culprit_sqlite_knowledge::{
-    reads::{self, FileDataset, FileScope},
+    reads::{self, FileDataset},
     selected::{
-        self, CATALOG_OBJECT_TYPE_PROPERTY, CatalogPoint, Gauge, RetainedSetting, RetainedSettingNature,
-        SETTINGS_CONTEXT, SETTINGS_NAMESPACE, SelectedRow, setting_is_measurement,
+        self, RetainedSetting, RetainedSettingNature, SETTINGS_CONTEXT, SETTINGS_NAMESPACE, SelectedRow,
+        setting_is_measurement,
     },
 };
-use std::collections::BTreeMap;
 
 pub fn snapshot_dataset(dataset: FileDataset) -> Option<SnapshotDataset> {
     Some(match dataset {
@@ -61,86 +58,28 @@ fn bind_row(row: SelectedRow) -> Result<TelemetryRecord> {
             default_value: None,
             default_source: SettingDefaultSource::Unknown,
         }),
-        SelectedRow::Counters { source, identity, gauges } => {
-            let counters = counters(identity, gauges);
-            TelemetryRecord::Operational(Observation::sample(
-                source,
-                counters.key()?,
-                ObservationBody::CounterSet(Box::new(counters)),
-            ))
-        }
-        SelectedRow::Catalog { sample, with_counters } => catalog_record(sample, with_counters)?,
-    })
-}
-
-fn counters(identity: NativeIdentity, gauges: Vec<Gauge>) -> NativeCounterSet {
-    NativeCounterSet {
-        ratios: Vec::new(),
-        ratio_gaps: Vec::new(),
-        identity,
-        scope: MeasurementScope::Database,
-        counters: gauges
-            .into_iter()
-            .map(|gauge| {
-                NativeCounterSample::gauge(
-                    &gauge.name,
-                    gauge.count.get(),
-                    gauge.unit.into(),
-                    MeasurementScope::Database,
-                    gauge.source,
-                    &gauge.field,
-                )
-            })
-            .collect(),
-        properties: BTreeMap::new(),
-    }
-}
-
-fn catalog_record(sample: CatalogPoint, with_counters: bool) -> Result<TelemetryRecord> {
-    let catalog = NativeCatalogDefinition {
-        identity: sample.identity,
-        object_type: sample.object_type,
-        properties: sample.properties,
-        definition: sample
-            .definition_digest
-            .map(|digest| -> Result<_> {
-                Ok(CatalogExpression {
-                    native_sha256: Some(culprit_model::Digest::parse(&digest)?),
-                    payload: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
-                })
-            })
-            .transpose()?,
-        predicate: None,
-    };
-    if with_counters {
-        let mut counters = counters(catalog.identity.clone(), Vec::new());
-        counters.properties.insert(CATALOG_OBJECT_TYPE_PROPERTY.into(), catalog.object_type.clone());
-        Ok(TelemetryRecord::Operational(Observation::sample(
+        SelectedRow::Counters { source, counters } => TelemetryRecord::Operational(Observation::sample(
+            source,
+            counters.key()?,
+            ObservationBody::CounterSet(counters),
+        )),
+        SelectedRow::CatalogCounters(point) => TelemetryRecord::Operational(Observation::sample(
             reads::SCHEMA_SOURCE,
-            catalog.key()?,
-            ObservationBody::CatalogCounters(Box::new(NativeCatalogCounters { catalog, counters })),
-        )))
-    } else {
-        Ok(TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(
+            point.catalog.key()?,
+            ObservationBody::CatalogCounters(point),
+        )),
+        SelectedRow::Catalog(catalog) => TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(
             reads::SCHEMA_SOURCE.into(),
-            ObjectDefinitionFact::NativeCatalog(Box::new(catalog)),
-        )?))
-    }
+            ObjectDefinitionFact::NativeCatalog(catalog),
+        )?),
+    })
 }
 
 fn invalid() -> crate::Error {
     CollectionStop::InvalidPage.error()
 }
 
-pub(crate) fn claims(key: &MeaningKey) -> Result<bool> {
-    if !reads::reserves_selected_source(key.source.as_str()) {
-        return Ok(false);
-    }
-    if key.owner != culprit_sqlite_knowledge::ID {
-        return Err(crate::telemetry::DeliveryProblem::Integrity.error());
-    }
-    Ok(true)
-}
+pub(crate) use culprit_sqlite_knowledge::reads::claims;
 
 pub(crate) fn claims_operational(key: &MeaningKey) -> Result<bool> {
     let read = reads::selected_read(FileDataset::Operational).ok_or_else(invalid)?;
@@ -165,11 +104,7 @@ fn dataset(source: &CollectionDescription) -> Result<FileDataset> {
         .map(|(dataset, _)| *dataset)
         .find(|dataset| snapshot_dataset(*dataset) == Some(wire))
         .ok_or_else(invalid)?;
-    let database = source.target.database().ok_or_else(invalid)?;
-    if source.partition != SourcePartition::Target {
-        return Err(invalid());
-    }
-    reads::validate_selected_scope(dataset, &FileScope { database: database.clone() }, &source.source, &names)?;
+    reads::validate_selected_scope(dataset, &source.target, &source.partition, &source.source, &names)?;
     Ok(dataset)
 }
 
@@ -263,20 +198,11 @@ pub(crate) fn catalog_section(
         FileDataset::Statistics => CatalogRows::Statistics(
             records
                 .iter()
-                .map(|record| {
-                    let (identity, gauges) = catalog_gauges(record)?;
-                    catalog_section::statistics(identity, &gauges)
-                })
+                .map(|record| catalog_section::statistics(catalog_counters(record)?))
                 .collect::<Result<_>>()?,
         ),
         FileDataset::Sequences => CatalogRows::Sequences(
-            records
-                .iter()
-                .map(|record| {
-                    let (identity, gauges) = catalog_gauges(record)?;
-                    catalog_section::sequence(identity, &gauges)
-                })
-                .collect::<Result<_>>()?,
+            records.iter().map(|record| catalog_section::sequence(catalog_counters(record)?)).collect::<Result<_>>()?,
         ),
         _ => return Ok(None),
     };
@@ -311,27 +237,11 @@ pub(crate) fn catalog_section(
     })))
 }
 
-fn catalog_gauges(
-    record: &TelemetryRecord,
-) -> Result<(&NativeIdentity, Vec<culprit_sqlite_knowledge::catalog_section::RecordedGauge<'_>>)> {
-    use culprit_sqlite_knowledge::catalog_section::RecordedGauge;
+fn catalog_counters(record: &TelemetryRecord) -> Result<&NativeCounterSet> {
     let TelemetryRecord::Operational(Observation { body: ObservationBody::CounterSet(point), .. }) = record else {
         return Err(invalid());
     };
-    let gauges = point
-        .counters
-        .iter()
-        .map(|sample| {
-            let MeasurementValue::Integer(value) = &sample.value else { return Err(invalid()) };
-            Ok(RecordedGauge {
-                key: &sample.key,
-                object: &sample.native_object,
-                field: &sample.native_name,
-                value: culprit_model::Counter::new(value.parse().map_err(|_| invalid())?),
-            })
-        })
-        .collect::<Result<_>>()?;
-    Ok((&point.identity, gauges))
+    Ok(point)
 }
 
 pub(crate) struct WalProjection;
@@ -378,16 +288,7 @@ impl crate::retained_synthesis::collected_evidence::native_operations::Operation
 
 fn wal_health(observation: &Observation) -> Option<super::SqliteFileHealth> {
     let ObservationBody::CounterSet(point) = &observation.body else { return None };
-    point.counters.iter().find_map(|gauge| {
-        let MeasurementValue::Integer(value) = &gauge.value else { return None };
-        selected::retained_wal(
-            &point.identity.id,
-            &gauge.key,
-            &gauge.native_object,
-            &gauge.native_name,
-            value.parse::<u64>().ok().map(culprit_model::Counter::new)?,
-        )
-    })
+    selected::retained_wal(point)
 }
 
 #[cfg(test)]

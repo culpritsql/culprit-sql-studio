@@ -217,7 +217,7 @@ impl<'a> CounterIncidentInterval<'a> {
     pub(super) fn matches_after(self, source: &CollectionDescription, row: &TelemetryRecord) -> bool {
         match self {
             Self::ReplicationMember(i) => i.matches_after(source, row),
-            Self::Postgres(i) => i.matches_after(source, row),
+            Self::Postgres(i) => PostgresErrorFrame::matches_after(i, source, row),
             Self::Innodb(i) => innodb::matches_after(i, source, row),
             Self::ConnectionRefusals(i) => source.observation.snapshot().is_some_and(|header| {
                 i.confirms_after(

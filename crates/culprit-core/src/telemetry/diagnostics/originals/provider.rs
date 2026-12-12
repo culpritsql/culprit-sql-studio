@@ -311,8 +311,7 @@ impl ProviderIncident {
         }
         let incident = match (family, &row.body) {
             (ProviderIncidentSource::MariaThreadPool, crate::ObservationBody::CounterSet(_)) => {
-                let snapshot = header.observation.snapshot()?;
-                let point = culprit_mysql_knowledge::thread_pool::read_group(snapshot.records, &snapshot.sources, row)?;
+                let point = crate::telemetry::mysql::recorded_thread_group(snapshot, row)?;
                 if !point.stalled_with_waiters() {
                     return None;
                 }
