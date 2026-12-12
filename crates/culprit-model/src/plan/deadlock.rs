@@ -1,5 +1,7 @@
 //! Portable deadlock evidence and display DTOs.
 
+pub mod disclosure;
+
 use crate::i18n::{Message, MessageValue};
 use crate::{MeasurementScope, catalog_key, key, t};
 use serde::{Deserialize, Serialize};
@@ -380,7 +382,7 @@ impl Serialize for Deadlock {
                 // itself so no caller can accidentally emit unredacted deadlock fields, and fails
                 // closed on invalid or foreign advice SQL identically to the granted level.
                 let mut redacted = self.clone();
-                redact_with_parts(target.dialect, target.grammar, target.ident_keep_parts, &mut redacted)
+                redact_with_parts(target, &mut redacted)
                     .map_err(|_| serde::ser::Error::custom("invalid deadlock advice sql"))?;
                 redacted.serialize_wire(serializer)
             }
@@ -411,13 +413,16 @@ pub struct DeadlockReport {
     /// Most recent first.
     pub deadlocks: Vec<Deadlock>,
     /// Where they were read from, in words.
+    #[serde(serialize_with = "disclosure::write_source")]
     pub source: String,
     pub since_hours: f64,
     /// Deadlocks the server counted, when it keeps a counter but not the graphs (Postgres).
     pub counted: Option<f64>,
     /// Since when `counted` counts (statistics reset), RFC 3339.
+    #[serde(serialize_with = "disclosure::write_timestamp")]
     pub counted_since: Option<String>,
     /// Why there are no graphs, or what unlocks more.
+    #[serde(serialize_with = "disclosure::write_note")]
     pub note: Option<String>,
     /// The source keeps only its most recent deadlocks (InnoDB its latest one, system_health's in-memory buffer its
     /// latest events), as the note says: a pattern it shows happened at least once, never how many times.
@@ -770,7 +775,7 @@ pub fn classify_for(policy: DeadlockPolicy, deadlock: &mut Deadlock) {
             Message::catalog(catalog_key!("core.deadlock.fix.parallel_plan.title"), &[]),
             Message::catalog(catalog_key!("core.deadlock.fix.parallel_plan.detail"), &[]),
             None,
-            Some("config:cost-threshold-for-parallelism".into()),
+            Some(PARALLELISM_FINDING.into()),
             Some(DeadlockFixKind::ParallelPlan),
         )],
     };
@@ -966,12 +971,14 @@ fn rcsi(d: &Deadlock, rcsi_sql: Option<(crate::AdviceFragment, crate::AdviceFrag
                 .fragment(suffix);
             b.build()
         }),
-        finding: Some("config:read-committed-snapshot".into()),
+        finding: Some(RCSI_FINDING.into()),
         kind: Some(DeadlockFixKind::ReadCommittedSnapshot),
         messages: DeadlockFixMessages { title: Some(title_msg), detail: Some(detail_msg) },
     }
 }
 
+const PARALLELISM_FINDING: &str = "config:cost-threshold-for-parallelism";
+const RCSI_FINDING: &str = "config:read-committed-snapshot";
 const MAX_DEADLOCK_MESSAGE_DEPTH: usize = 128;
 const MAX_DEADLOCK_MESSAGE_NODES: usize = 512;
 
@@ -1085,27 +1092,14 @@ fn prose_matches_recorded_message(prose: &str, message: &Message) -> bool {
         .any(|lang| message.render_in(&crate::i18n::LanguageContext::new(&lang.code)) == prose)
 }
 
-fn is_safe_participant_id(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 64
-        && value.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'(' | b')'))
-}
-
-fn is_safe_retry_code(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 32
-        && value.split(' ').count() <= 2
-        && value.split(' ').all(|tok| {
-            !tok.is_empty() && tok.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
-        })
-}
-
 fn is_safe_ascii_digits(value: &str) -> bool {
     !value.is_empty() && value.len() <= 16 && value.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// What redacting a deadlock's recorded messages needs besides the messages themselves.
 struct MessageRedaction<'a> {
+    participants: disclosure::Participants,
+    plan: Option<&'a crate::PlanProfile>,
     grammar: &'a crate::dialect::GrammarProfile,
     keep_parts: usize,
     /// The who-ran-what story's `first_sql` and `second_sql`, clipped from the two participants' statements after
@@ -1118,22 +1112,20 @@ impl<'a> MessageRedaction<'a> {
     /// clip the story recorded.
     fn after_redacting(
         processes: &[DeadlockProcess],
+        participants: disclosure::Participants,
+        plan: Option<&'a crate::PlanProfile>,
         grammar: &'a crate::dialect::GrammarProfile,
         keep_parts: usize,
     ) -> Self {
         let story_sql = story_participants(processes).map_or([None, None], |participants| {
             participants.map(|p| p.statement.as_deref().map(|sql| clip_redacted_statement(sql, grammar)))
         });
-        Self { grammar, keep_parts, story_sql }
+        Self { grammar, keep_parts, story_sql, participants, plan }
     }
 }
 
+/// The complete tree was validated once by `redact_recorded_prose` before mutating any argument.
 fn redact_deadlock_message(message: &mut Message, redaction: &MessageRedaction<'_>) {
-    let mut nodes = 0usize;
-    if !is_valid_deadlock_message_tree(message, 0, &mut nodes) {
-        *message = Message::Text { text: crate::REDACTED_PLACEHOLDER.to_owned() };
-        return;
-    }
     let Some((key_text, arguments)) = message.as_catalog_mut() else {
         *message = Message::Text { text: crate::REDACTED_PLACEHOLDER.to_owned() };
         return;
@@ -1145,112 +1137,88 @@ fn redact_deadlock_message(message: &mut Message, redaction: &MessageRedaction<'
 }
 
 fn redact_deadlock_arg(key: &str, arg_name: &str, value: &mut MessageValue, redaction: &MessageRedaction<'_>) {
+    if let MessageValue::Message(nested) = value {
+        redact_deadlock_message(nested, redaction);
+        return;
+    }
+    // Only the two cycle-count slots have a numeric shape. Every other leaf is a
+    // recorded text value whose semantics depend on its catalog key and position.
+    let admissible = match (key, arg_name) {
+        ("core.deadlock.headline.cycle" | "core.deadlock.headline.cycle_victim", "n") => {
+            matches!(value, MessageValue::Number(n) if n.is_finite() && *n >= 0.0)
+        }
+        ("core.deadlock.headline.cycle" | "core.deadlock.headline.cycle_victim", "count") => {
+            matches!(value, MessageValue::Digits(digits) if is_safe_ascii_digits(digits))
+        }
+        _ => matches!(value, MessageValue::Text(_)),
+    };
+    if !admissible {
+        *value = MessageValue::Text(crate::REDACTED_PLACEHOLDER.into());
+        return;
+    }
+    crate::redact::redact_recorded_value(value, &|text| redact_deadlock_text(key, arg_name, text, redaction));
+}
+
+fn redact_deadlock_text(key: &str, arg_name: &str, text: &str, redaction: &MessageRedaction<'_>) -> String {
     let (grammar, keep_parts) = (redaction.grammar, redaction.keep_parts);
-    match value {
-        MessageValue::Message(nested) => redact_deadlock_message(nested, redaction),
-        MessageValue::Text(text) => {
-            *text = match (key, arg_name) {
-                // The recorded argument is a raw clip: it is replaced, never redacted (R49b-H2).
-                ("core.deadlock.story.ran", "first_sql") => {
-                    redaction.story_sql[0].clone().unwrap_or_else(|| crate::REDACTED_PLACEHOLDER.to_owned())
-                }
-                ("core.deadlock.story.ran", "second_sql") => {
-                    redaction.story_sql[1].clone().unwrap_or_else(|| crate::REDACTED_PLACEHOLDER.to_owned())
-                }
-                (
-                    "core.deadlock.headline.key_lookup"
-                    | "core.deadlock.headline.key_lookup_unnamed"
-                    | "core.deadlock.headline.key_lookup_victim"
-                    | "core.deadlock.headline.key_lookup_unnamed_victim"
-                    | "core.deadlock.story.row_of",
-                    "table",
-                )
-                | (
-                    "core.deadlock.headline.lock_conversion"
-                    | "core.deadlock.headline.lock_conversion_victim"
-                    | "core.deadlock.headline.opposite_order"
-                    | "core.deadlock.headline.opposite_order_victim"
-                    | "core.deadlock.headline.lock_escalation"
-                    | "core.deadlock.headline.lock_escalation_victim"
-                    | "core.deadlock.headline.cycle"
-                    | "core.deadlock.headline.cycle_victim"
-                    | "core.deadlock.fix.same_order.detail",
-                    "tables",
-                )
-                | ("core.deadlock.story.held", "held" | "wanted")
-                | ("common.list.pair", "first" | "last")
-                | ("common.list.more", "first") => {
-                    crate::plan::redact::sanitize_deadlock_identifier(text, grammar, keep_parts)
-                        .unwrap_or_else(|| crate::REDACTED_PLACEHOLDER.to_owned())
-                }
-                (
-                    "core.deadlock.headline.key_lookup"
-                    | "core.deadlock.headline.key_lookup_victim"
-                    | "core.deadlock.explanation.key_lookup"
-                    | "core.deadlock.story.row_of"
-                    | "core.deadlock.fix.skip_lookup.detail",
-                    "index",
-                ) => crate::plan::redact::sanitize_deadlock_identifier(text, grammar, 1)
-                    .unwrap_or_else(|| crate::REDACTED_PLACEHOLDER.to_owned()),
-                (
-                    "core.deadlock.participant.session"
-                    | "core.deadlock.participant.session_opening"
-                    | "core.deadlock.participant.process"
-                    | "core.deadlock.participant.process_opening",
-                    "id",
-                ) => {
-                    if is_safe_participant_id(text) {
-                        text.clone()
-                    } else {
-                        crate::REDACTED_PLACEHOLDER.to_owned()
-                    }
-                }
-                ("core.deadlock.fix.retry.detail_code", "code") => {
-                    if is_safe_retry_code(text) {
-                        text.clone()
-                    } else {
-                        crate::REDACTED_PLACEHOLDER.to_owned()
-                    }
-                }
-                ("core.deadlock.fix.retry.detail_error", "error") => {
-                    if is_safe_ascii_digits(text) {
-                        text.clone()
-                    } else {
-                        crate::REDACTED_PLACEHOLDER.to_owned()
-                    }
-                }
-                _ => crate::REDACTED_PLACEHOLDER.to_owned(),
-            };
+    match (key, arg_name) {
+        // The recorded argument is a raw clip: it is replaced, never redacted (R49b-H2).
+        ("core.deadlock.story.ran", "first_sql") => {
+            redaction.story_sql[0].clone().unwrap_or_else(|| crate::REDACTED_PLACEHOLDER.to_owned())
         }
-        MessageValue::Number(n) => {
-            let allowed = matches!(
-                (key, arg_name),
-                ("core.deadlock.headline.cycle" | "core.deadlock.headline.cycle_victim", "n")
-            );
-            if !allowed || !n.is_finite() || *n < 0.0 {
-                *value = MessageValue::Text(crate::REDACTED_PLACEHOLDER.to_owned());
-            }
+        ("core.deadlock.story.ran", "second_sql") => {
+            redaction.story_sql[1].clone().unwrap_or_else(|| crate::REDACTED_PLACEHOLDER.to_owned())
         }
-        MessageValue::Digits(digits) => {
-            let allowed = matches!(
-                (key, arg_name),
-                ("core.deadlock.headline.cycle" | "core.deadlock.headline.cycle_victim", "count")
-                    | ("core.deadlock.fix.retry.detail_error", "error")
-            );
-            if !allowed || !is_safe_ascii_digits(digits) {
-                *value = MessageValue::Text(crate::REDACTED_PLACEHOLDER.to_owned());
-            }
+        (
+            "core.deadlock.headline.key_lookup"
+            | "core.deadlock.headline.key_lookup_unnamed"
+            | "core.deadlock.headline.key_lookup_victim"
+            | "core.deadlock.headline.key_lookup_unnamed_victim"
+            | "core.deadlock.story.row_of",
+            "table",
+        )
+        | (
+            "core.deadlock.headline.lock_conversion"
+            | "core.deadlock.headline.lock_conversion_victim"
+            | "core.deadlock.headline.opposite_order"
+            | "core.deadlock.headline.opposite_order_victim"
+            | "core.deadlock.headline.lock_escalation"
+            | "core.deadlock.headline.lock_escalation_victim"
+            | "core.deadlock.headline.cycle"
+            | "core.deadlock.headline.cycle_victim"
+            | "core.deadlock.fix.same_order.detail",
+            "tables",
+        )
+        | ("core.deadlock.story.held", "held" | "wanted")
+        | ("common.list.pair", "first" | "last")
+        | ("common.list.more", "first") => crate::plan::redact::sanitize_deadlock_identifier(text, grammar, keep_parts)
+            .unwrap_or_else(|| crate::REDACTED_PLACEHOLDER.to_owned()),
+        (
+            "core.deadlock.headline.key_lookup"
+            | "core.deadlock.headline.key_lookup_victim"
+            | "core.deadlock.explanation.key_lookup"
+            | "core.deadlock.story.row_of"
+            | "core.deadlock.fix.skip_lookup.detail",
+            "index",
+        ) => crate::plan::redact::sanitize_deadlock_identifier(text, grammar, 1)
+            .unwrap_or_else(|| crate::REDACTED_PLACEHOLDER.to_owned()),
+        ("core.deadlock.participant.session" | "core.deadlock.participant.session_opening", "id") => {
+            redaction.participants.session(text)
         }
-        MessageValue::EngineError(_)
-        | MessageValue::Keyword(_)
-        | MessageValue::Timestamp(_)
-        | MessageValue::Count(_)
-        | MessageValue::Duration(_)
-        | MessageValue::Bytes(_)
-        | MessageValue::Percent(_)
-        | MessageValue::DateSpan { .. } => {
-            *value = MessageValue::Text(crate::REDACTED_PLACEHOLDER.to_owned());
+        ("core.deadlock.participant.process" | "core.deadlock.participant.process_opening", "id") => {
+            redaction.participants.process(text)
         }
+        ("core.deadlock.fix.retry.detail_code", "code") | ("core.deadlock.fix.retry.detail_error", "error") => {
+            redaction
+                .plan
+                .and_then(|plan| plan.deadlock_retry_detail)
+                .filter(|spec| {
+                    crate::i18n::catalog_key_text(spec.key) == key
+                        && spec.args.iter().any(|&(name, expected)| name == arg_name && text == expected)
+                })
+                .map_or_else(|| crate::REDACTED_PLACEHOLDER.into(), |_| text.into())
+        }
+        _ => crate::REDACTED_PLACEHOLDER.to_owned(),
     }
 }
 
@@ -1315,11 +1283,21 @@ pub fn redact_processes_and_resources_in(
 ) {
     let grammar = profile.grammar();
     let keep_parts = deadlock_ident_keep_parts(profile.plan.plan_ident_keep_parts);
+    disclosure::Participants::project(processes, resources);
     redact_processes_with_keep(processes, grammar, keep_parts);
     redact_resources_with_keep(resources, grammar, keep_parts);
 }
 
-fn redact_deadlock_body(grammar: &crate::dialect::GrammarProfile, keep_parts: usize, deadlock: &mut Deadlock) {
+fn redact_deadlock_body(
+    grammar: &crate::dialect::GrammarProfile,
+    keep_parts: usize,
+    plan: Option<&crate::PlanProfile>,
+    deadlock: &mut Deadlock,
+) {
+    deadlock.id = disclosure::graph_id(&deadlock.id).to_owned();
+    deadlock.at = deadlock.at.take().filter(|at| disclosure::is_timestamp(at));
+    deadlock.source = disclosure::source(&deadlock.source).into();
+    let participants = disclosure::Participants::project(&mut deadlock.processes, &mut deadlock.resources);
     redact_processes_with_keep(&mut deadlock.processes, grammar, keep_parts);
     redact_resources_with_keep(&mut deadlock.resources, grammar, keep_parts);
     deadlock.objects = deadlock
@@ -1330,10 +1308,17 @@ fn redact_deadlock_body(grammar: &crate::dialect::GrammarProfile, keep_parts: us
         .into_iter()
         .collect();
 
-    let redaction = MessageRedaction::after_redacting(&deadlock.processes, grammar, keep_parts);
+    let redaction = MessageRedaction::after_redacting(&deadlock.processes, participants, plan, grammar, keep_parts);
     redact_recorded_prose(&mut deadlock.headline, &mut deadlock.messages.headline, &redaction);
     redact_recorded_prose(&mut deadlock.explanation, &mut deadlock.messages.explanation, &redaction);
     for fix in &mut deadlock.fixes {
+        fix.finding = fix.finding.take().filter(|id| {
+            matches!(
+                (fix.kind, id.as_str()),
+                (Some(DeadlockFixKind::ParallelPlan), PARALLELISM_FINDING)
+                    | (Some(DeadlockFixKind::ReadCommittedSnapshot), RCSI_FINDING)
+            )
+        });
         redact_recorded_prose(&mut fix.title, &mut fix.messages.title, &redaction);
         redact_recorded_prose(&mut fix.detail, &mut fix.messages.detail, &redaction);
     }
@@ -1350,7 +1335,7 @@ pub fn redact_for(profile: &crate::Profile, deadlock: &mut Deadlock) {
     let dialect = profile.dialect();
     let grammar = profile.grammar();
     let keep_parts = deadlock_ident_keep_parts(profile.plan.plan_ident_keep_parts);
-    redact_deadlock_body(grammar, keep_parts, deadlock);
+    redact_deadlock_body(grammar, keep_parts, Some(profile.plan), deadlock);
     for fix in &mut deadlock.fixes {
         fix.sql = fix.sql.as_ref().map(|sql| {
             sql.redact(crate::AdviceDisclosure::Redacted, dialect, grammar)
@@ -1359,14 +1344,10 @@ pub fn redact_for(profile: &crate::Profile, deadlock: &mut Deadlock) {
     }
 }
 
-pub(crate) fn redact_with_parts(
-    dialect: &dyn crate::Dialect,
-    grammar: &crate::dialect::GrammarProfile,
-    plan_ident_keep_parts: u8,
-    deadlock: &mut Deadlock,
-) -> crate::Result<()> {
-    let keep_parts = deadlock_ident_keep_parts(plan_ident_keep_parts);
-    redact_deadlock_body(grammar, keep_parts, deadlock);
+fn redact_with_parts(target: crate::AdvicePresentation, deadlock: &mut Deadlock) -> crate::Result<()> {
+    let (dialect, grammar) = (target.dialect, target.grammar);
+    let keep_parts = deadlock_ident_keep_parts(target.ident_keep_parts);
+    redact_deadlock_body(grammar, keep_parts, target.plan, deadlock);
     for fix in &mut deadlock.fixes {
         if let Some(sql) = &fix.sql {
             fix.sql = Some(sql.redact(crate::AdviceDisclosure::Redacted, dialect, grammar)?);

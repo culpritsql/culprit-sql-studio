@@ -604,6 +604,8 @@ fn redact_snapshot_with<E>(
         f.sample = redact_stmt(&f.sample);
     }
     if let Some(report) = &mut s.deadlocks {
+        report.source = culprit_model::plan::deadlock::disclosure::source(&report.source).to_owned();
+        report.counted_since = report.counted_since.take().filter(|at| culprit_model::redact::is_valid_timestamp(at));
         for d in &mut report.deadlocks {
             crate::deadlock::redact_in(d, profile);
         }
