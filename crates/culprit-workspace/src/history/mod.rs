@@ -100,8 +100,13 @@ pub(crate) fn keep_scan(dir: &Path, current: &Snapshot, previous: Option<&Snapsh
 }
 
 /// Everything Culprit's scans noticed in `[start, end]` (epoch seconds), oldest first.
-pub fn events(dir: &Path, start: f64, end: f64, roster: &culprit_core::Roster) -> Vec<ChangeEvent> {
-    events_traced(dir, start, end, None, Some(roster)).0
+pub fn events(
+    dir: &Path,
+    start: f64,
+    end: f64,
+    roster: &culprit_core::Roster,
+) -> culprit_core::Result<Vec<ChangeEvent>> {
+    events_traced(dir, start, end, None, roster).map(|(events, _)| events)
 }
 
 pub(super) fn events_traced(
@@ -109,9 +114,9 @@ pub(super) fn events_traced(
     start: f64,
     end: f64,
     current: Option<&Snapshot>,
-    roster: Option<&culprit_core::Roster>,
-) -> (Vec<ChangeEvent>, Vec<culprit_core::ScanReference>) {
-    let ids = reports::report_ids(dir);
+    roster: &culprit_core::Roster,
+) -> culprit_core::Result<(Vec<ChangeEvent>, Vec<culprit_core::ScanReference>)> {
+    let ids = reports::try_report_ids(dir)?;
     let mut out = Vec::new();
     let mut inputs = Vec::new();
     let mut full_reads = 0;
@@ -137,12 +142,8 @@ pub(super) fn events_traced(
             continue;
         }
         full_reads += 1;
-        let Ok((scan, input, mut recorded)) =
-            reports::report_path(dir, id).and_then(|file| reports::load_timeline_scan(&file, roster))
-        else {
-            previous = None;
-            continue;
-        };
+        let file = reports::report_path(dir, id)?;
+        let (scan, input, mut recorded) = reports::load_timeline_scan(&file, roster)?;
         if let Some(record) = cached
             && crate::analysis::validate_recorded_changes(&input.snapshot, &record.events).is_ok()
         {
@@ -151,14 +152,15 @@ pub(super) fn events_traced(
             continue;
         }
         render_events(&mut recorded);
-        let before = previous.take().or_else(|| {
-            let prior = ids.get(i.checked_sub(1)?)?;
-            reports::load_snapshot_for_history(&reports::report_path(dir, prior).ok()?, roster).ok()
-        });
-        let Some(engine) = roster.and_then(|roster| roster.resolve(&scan.server.engine).ok()) else {
-            previous = None;
-            continue;
+        let before = match previous.take() {
+            Some(scan) => Some(scan),
+            None => i
+                .checked_sub(1)
+                .and_then(|index| ids.get(index))
+                .map(|prior| reports::load_snapshot_for_history(&reports::report_path(dir, prior)?, roster))
+                .transpose()?,
         };
+        let engine = roster.require(&scan.server.engine)?;
         let events = culprit_core::analysis::history_diff::diff_in(
             before.as_ref(),
             &scan,
@@ -177,7 +179,7 @@ pub(super) fn events_traced(
         // An interval ending after this scan cannot date an index yet, even if its beginning is inside the window.
         out.retain(|e| e.end() <= end);
     }
-    (in_range(out, start, end), inputs)
+    Ok((in_range(out, start, end), inputs))
 }
 
 fn reference_matches(reference: &culprit_core::ScanReference, current: &Snapshot, end: f64) -> bool {

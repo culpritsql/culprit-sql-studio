@@ -464,7 +464,7 @@ impl Reports<'_> {
         let (dir, row) = self.try_reports_target(name)?;
         let Some(summary) = reports::latest_summary(&dir, None) else { return Ok(None) };
         let path = reports::report_path(&dir, &summary.id)?;
-        let snapshot = reports::load_snapshot_for_history(&path, Some(self.roster))?;
+        let snapshot = reports::load_snapshot_for_history(&path, self.roster)?;
         reports::require_saved_owner(&snapshot, row.as_ref())?;
         resolve_snapshot(&snapshot, self.roster)?;
         Ok(Some(snapshot))

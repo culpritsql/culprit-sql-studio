@@ -21,21 +21,21 @@ pub(crate) fn date_new_indexes_admitted(
     roster: &culprit_core::Roster,
 ) -> culprit_core::Result<Vec<culprit_core::BaselineReference>> {
     culprit_core::ResolvedServer::open(&snapshot.server, engine)?;
-    Ok(date_new_indexes_for(dir, snapshot, current, Some(roster), |server| {
+    date_new_indexes_for(dir, snapshot, current, roster, |server| {
         culprit_core::ResolvedServer::open(server, engine).ok()?.product_descriptor()
-    }))
+    })
 }
 
 fn date_new_indexes_for(
     dir: &Path,
     snapshot: &mut Snapshot,
     current: &[ChangeEvent],
-    roster: Option<&culprit_core::Roster>,
+    roster: &culprit_core::Roster,
     product: impl Fn(&culprit_core::ServerInfo) -> Option<&'static culprit_core::engines::ProductDescriptor>,
-) -> Vec<culprit_core::BaselineReference> {
-    let Some(now) = epoch(&snapshot.taken_at) else { return Vec::new() };
+) -> culprit_core::Result<Vec<culprit_core::BaselineReference>> {
+    let Some(now) = epoch(&snapshot.taken_at) else { return Ok(Vec::new()) };
     let (mut known, mut inputs) =
-        events_traced(dir, now - trends::HISTORY_DAYS * 86_400.0, now, Some(snapshot), roster);
+        events_traced(dir, now - trends::HISTORY_DAYS * 86_400.0, now, Some(snapshot), roster)?;
     known.extend(current.iter().cloned());
     let ids = reports::report_ids(dir);
     // A saved connection can have pointed elsewhere. Only a scan of this database can show that its indexes
@@ -55,8 +55,9 @@ fn date_new_indexes_for(
     }
     // MariaDB's userstat counts from when it was turned on (or FLUSH INDEX_STATISTICS), which nothing dates: as far as
     // anyone knows, from the first of the scans that saw it counting.
-    let userstat = usage_from_userstat(snapshot, &product)
-        .then(|| userstat_since(dir, snapshot, now, &mut inputs, &product).unwrap_or(snapshot.taken_at.clone()));
+    let userstat = usage_from_userstat(snapshot, &product).then(|| {
+        userstat_since(dir, snapshot, now, &mut inputs, roster, &product).unwrap_or(snapshot.taken_at.clone())
+    });
     let later = |a: Option<String>, b: Option<&String>| match (a, b) {
         (Some(a), Some(b)) => Some(if epoch(&a).unwrap_or(0.0) >= epoch(b).unwrap_or(0.0) { a } else { b.clone() }),
         (a, b) => a.or_else(|| b.cloned()),
@@ -85,7 +86,7 @@ fn date_new_indexes_for(
             references.push(reference);
         }
     }
-    references
+    Ok(references)
 }
 
 /// MariaDB counting index reads with userstat (performance_schema off).
@@ -109,6 +110,7 @@ fn userstat_since(
     current: &Snapshot,
     now: f64,
     inputs: &mut Vec<culprit_core::ScanReference>,
+    roster: &culprit_core::Roster,
     product: &impl Fn(&culprit_core::ServerInfo) -> Option<&'static culprit_core::engines::ProductDescriptor>,
 ) -> Option<String> {
     let mut since = None;
@@ -118,7 +120,10 @@ fn userstat_since(
         .filter(|id| reports::id_epoch(id).is_some_and(|t| t < now))
         .take(USERSTAT_SCANS)
     {
-        let Ok(s) = reports::report_path(dir, id).and_then(|file| reports::load_snapshot(&file)) else { continue };
+        let Ok(s) = reports::report_path(dir, id).and_then(|file| reports::load_snapshot_for_history(&file, roster))
+        else {
+            continue;
+        };
         if !same_database(&s, current) || epoch(&s.taken_at).is_none_or(|t| t >= now) {
             break;
         }
@@ -148,14 +153,14 @@ const GROWTH_CANDIDATES: usize = 5;
 
 /// How big each table was at the newest earlier scan of the same database that is at least [`GROWTH_MIN_HOURS`] old.
 /// The scan just before is often minutes old; growth measured over minutes and stretched to a day is no measurement.
-pub fn growth_baseline(dir: &Path, current: &Snapshot) -> Option<SizeBaseline> {
+pub fn growth_baseline(dir: &Path, current: &Snapshot, roster: &culprit_core::Roster) -> Option<SizeBaseline> {
     let cutoff = epoch(&current.taken_at)? - GROWTH_MIN_HOURS * 3600.0;
     reports::report_ids(dir)
         .iter()
         .rev()
         .filter(|id| reports::id_epoch(id).is_some_and(|t| t <= cutoff))
         .take(GROWTH_CANDIDATES)
-        .filter_map(|id| reports::load_snapshot(&reports::report_path(dir, id).ok()?).ok())
+        .filter_map(|id| reports::load_snapshot_for_history(&reports::report_path(dir, id).ok()?, roster).ok())
         .filter(|p| epoch(&p.taken_at).is_some_and(|t| t <= cutoff))
         .find(|p| same_database(p, current) && !p.tables.is_empty())
         .and_then(|p| SizeBaseline::from_scan(&p))

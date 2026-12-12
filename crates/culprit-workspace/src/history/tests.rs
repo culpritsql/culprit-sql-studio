@@ -61,7 +61,7 @@ fn warm_jobless_history_keeps_the_timeline_and_index_ages_without_full_decodes()
     let end = epoch(&snapshot.taken_at).unwrap();
     let start = epoch("2026-10-10T08:00:00Z").unwrap();
     HISTORY_FULL_DECODES.with(|count| count.set(0));
-    let (actual, inputs) = events_traced(dir.path(), start, end, Some(&snapshot), Some(&roster));
+    let (actual, inputs) = events_traced(dir.path(), start, end, Some(&snapshot), &roster).unwrap();
     assert_eq!(actual, in_range(expected, start, end));
     assert_eq!(inputs, references);
     let ages = date_new_indexes_admitted(dir.path(), &mut snapshot, &[], engine, &roster).unwrap();
@@ -266,6 +266,20 @@ fn index_age_uses_its_database_and_past_scans() {
 }
 
 #[test]
+fn an_unreadable_saved_scan_is_not_a_clean_timeline() {
+    let dir = tempfile::tempdir().unwrap();
+    let roster = crate::fixture_admission::fixture_roster();
+    let start = epoch("2026-10-10T00:00:00Z").unwrap();
+    let end = epoch("2026-10-12T08:00:00Z").unwrap();
+    assert!(events(dir.path(), start, end, roster).unwrap().is_empty());
+    let file = dir.path().join("20261011T080000.000Z.json");
+    for invalid in [r#"{"snapshot":null}"#, r#"{"snapshot":{"server":false}}"#, "{"] {
+        std::fs::write(&file, invalid).unwrap();
+        assert!(events(dir.path(), start, end, roster).is_err());
+    }
+}
+
+#[test]
 fn missing_event_sidecar_recovers_database_recorded_changes_from_the_report() {
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
     let owner = roster.require(&engine_ids::POSTGRES).unwrap();
@@ -287,7 +301,9 @@ fn missing_event_sidecar_recovers_database_recorded_changes_from_the_report() {
     reports::save(&dir, &report).unwrap();
     let start = epoch("2026-10-10T00:00:00Z").unwrap();
     let end = epoch(&current.taken_at).unwrap();
-    assert!(events(&dir, start, end, crate::fixture_admission::fixture_roster()).iter().any(|e| e.id == event.id));
+    assert!(
+        events(&dir, start, end, crate::fixture_admission::fixture_roster()).unwrap().iter().any(|e| e.id == event.id)
+    );
     assert!(read(&dir, &current.id).unwrap().events.iter().any(|e| e.id == event.id));
     std::fs::remove_dir_all(dir).unwrap();
 }
