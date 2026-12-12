@@ -1,7 +1,7 @@
 //! Local byte authentication uses the existing Outbox owner. It never opens a database or grants cost approval.
 use super::{
     OutboxDelivery,
-    completed_capture::{CaptureLookup, CompletedCapture, CompletedCaptureBudget, CompletedCaptureRead},
+    completed_capture::{CaptureLookup, CaptureRoute, CompletedCapture, CompletedCaptureBudget, CompletedCaptureRead},
     problem,
 };
 #[cfg(test)]
@@ -171,11 +171,11 @@ impl OutboxDelivery {
         self.with_completed_capture(read, (), CompletedSnapshot::from_completed).await
     }
 
-    /// The caller's original absolute local-read cutoff also bounds queued ownership and verification.
+    /// The receipt must belong to this saved route and generation. The deadline also bounds queued ownership.
     /// This only tightens the same canonical worker; cancellation and actual row/byte accounting are unchanged.
-    pub async fn completed_snapshot_for_connection_until(
+    pub async fn completed_snapshot_for_route_until(
         &self,
-        connection: &str,
+        route: CaptureRoute<'_>,
         attempt: &DiagnosticAttemptReceipt,
         dataset: SnapshotDataset,
         budget: CompletedCaptureBudget,
@@ -183,8 +183,7 @@ impl OutboxDelivery {
         deadline: tokio::time::Instant,
     ) -> Result<CompletedSnapshot> {
         let read = CompletedCaptureRead::snapshot(attempt.clone(), dataset, budget, cancellation.clone())?
-            .for_connection(connection)?
-            .until(deadline)?;
+            .for_route_until(route, deadline)?;
         self.with_completed_capture(read, (), CompletedSnapshot::from_completed).await
     }
 
