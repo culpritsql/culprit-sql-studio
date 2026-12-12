@@ -210,7 +210,7 @@ fn redaction_that_withholds_an_invalid_parameter_name_also_withholds_its_compari
     );
     let mut redacted = plan.clone();
     let policy = roster.require(&plan.engine).unwrap().plan_policy();
-    culprit_core::redact::redact_parameter_context_in(redacted.facts_mut().parameter_context.as_mut().unwrap(), policy);
+    culprit_plans::redact::redact_parameter_context(redacted.facts_mut().parameter_context.as_mut().unwrap(), policy);
     let parameter = &redacted.facts().parameter_context.as_ref().unwrap().parameters[0];
     assert!(parameter.name.is_none());
     assert_eq!(parameter.comparison, Comparison::Unavailable);

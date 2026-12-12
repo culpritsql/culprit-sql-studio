@@ -1,13 +1,14 @@
-use super::plan::is_measurement;
 use super::{
     Finding, add_finding_evidence_grammars, redact_finding_for_profile, redact_finding_in, redact_identity,
     redact_identity_with, redact_measurement_with, redact_plan_in_roster, redact_snapshot_in, redact_snapshot_with,
     stamp_snapshot_for_test, visit,
 };
 use crate::SnapshotDraft;
+use culprit_model::plan::is_measurement;
 use culprit_model::sql::{
     ProseSource, redact_expression_for_grammar, redact_prose_for_grammar, redact_sql_for_grammar,
 };
+use culprit_plans::redact::redact_native_in;
 
 mod adversarial;
 mod jobs;
@@ -637,13 +638,13 @@ fn showplan_attributes_are_redacted_and_stay_valid_xml() {
     let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
     let mssql_plan_policy = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).plan_policy();
     let xml = r#"<StmtSimple StatementText="SELECT a FROM t WHERE b = N&apos;x&apos; AND c = 5" StatementId="1"><ColumnReference Column="@p1" ParameterCompiledValue="N&apos;abc&apos;" /><ScalarOperator ScalarString="[t].[b]=(42)"/></StmtSimple>"#;
-    let out = crate::redact::redact_native_in(xml, mssql_plan_policy);
+    let out = redact_native_in(xml, mssql_plan_policy);
     assert!(out.contains(r#"StatementText="SELECT a FROM t WHERE b = &apos;?&apos; AND c = ?""#), "{out}");
     assert!(out.contains(r#"ParameterCompiledValue="&apos;?&apos;""#));
     assert!(out.contains(r#"ScalarString="[t].[b]=(?)""#));
     assert!(out.contains(r#"StatementId="1""#));
     let named = r#"<Object Database="[shop_prod]" Schema="[dbo]" Table="[orders]" /><ScalarOperator ScalarString="[shop_prod].[dbo].[orders].[id]=(1)"/>"#;
-    let out = crate::redact::redact_native_in(named, mssql_plan_policy);
+    let out = redact_native_in(named, mssql_plan_policy);
     assert!(!out.contains("shop_prod"), "{out}");
     assert!(out.contains(r#"Database="[database]""#) && out.contains(r#"ScalarString="….[dbo].[orders].[id]=(?)""#));
 }
@@ -652,10 +653,7 @@ fn showplan_attributes_are_redacted_and_stay_valid_xml() {
 fn text_plans_keep_their_figures() {
     let roster = culprit_portable_roster::builtin_roster();
     let pg = "Index Scan using ix on orders o  (cost=0.42..8.44 rows=1 width=4)\n  Index Cond: (customer_id = 42)\n  Filter: (status = 'open'::text)\n  Rows Removed by Filter: 12\nPlanning Time: 0.2 ms";
-    let out = crate::redact::redact_native_in(
-        pg,
-        crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES).plan_policy(),
-    );
+    let out = redact_native_in(pg, crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES).plan_policy());
     assert!(out.contains("(cost=0.42..8.44 rows=1 width=4)"));
     assert!(out.contains("Index Cond: (customer_id = ?)"));
     assert!(out.contains("Filter: (status = '?'::text)"));
@@ -663,10 +661,7 @@ fn text_plans_keep_their_figures() {
     assert!(out.contains("Planning Time: 0.2 ms"));
     let my = "-> Filter: (o.customer_id = 7)  (cost=0.35 rows=1) (actual time=0.1..0.1 rows=1 loops=1)";
     assert_eq!(
-        crate::redact::redact_native_in(
-            my,
-            crate::test_support::engine(&roster, &crate::engine_ids::MYSQL).plan_policy()
-        ),
+        redact_native_in(my, crate::test_support::engine(&roster, &crate::engine_ids::MYSQL).plan_policy()),
         "-> Filter: (o.customer_id = ?)  (cost=0.35 rows=1) (actual time=0.1..0.1 rows=1 loops=1)"
     );
 }
@@ -675,10 +670,7 @@ fn text_plans_keep_their_figures() {
 fn json_plans_keep_measurements() {
     let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MYSQL]).unwrap();
     let raw = r#"{"query_block": {"cost_info": {"query_cost": "1.25"}, "table": {"table_name": "orders", "attached_condition": "(`o`.`status` = 'open')"}}}"#;
-    let out = crate::redact::redact_native_in(
-        raw,
-        crate::test_support::engine(&roster, &crate::engine_ids::MYSQL).plan_policy(),
-    );
+    let out = redact_native_in(raw, crate::test_support::engine(&roster, &crate::engine_ids::MYSQL).plan_policy());
     assert!(out.contains("\"query_cost\": \"1.25\""));
     assert!(out.contains("(`o`.`status` = '?')"));
     assert!(out.contains("\"table_name\": \"orders\""));
@@ -705,10 +697,7 @@ fn query_hints_cut_option_and_mask_top() {
 fn a_number_with_a_unit_is_a_measurement() {
     let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MYSQL]).unwrap();
     let raw = r#"{"query_block": {"table": {"table_name": "orders", "cost_info": {"data_read_per_join": "106M", "read_cost": "12.50"}, "attached_condition": "(`o`.`code` = '106M')"}}}"#;
-    let out = crate::redact::redact_native_in(
-        raw,
-        crate::test_support::engine(&roster, &crate::engine_ids::MYSQL).plan_policy(),
-    );
+    let out = redact_native_in(raw, crate::test_support::engine(&roster, &crate::engine_ids::MYSQL).plan_policy());
     assert!(out.contains("\"data_read_per_join\": \"106M\""), "{out}");
     assert!(out.contains("(`o`.`code` = '?')"), "{out}");
     for kept in ["106M", "3.5K", "1G", "8kB", "0.5 ms", "10%", "1.25"] {
@@ -1086,12 +1075,12 @@ fn native_xml_redaction_handles_xml_syntax_and_fails_closed() {
 <ColumnReference ParameterCompiledValue={quote}&apos;PLANTED-value&apos;{quote}/>
 <Object Database={quote}[PLANTED-database]{quote} Server={quote}[PLANTED-host]{quote}/>
 <!-- PLANTED-comment --></StmtSimple>");
-        let out = crate::redact::redact_native_in(&xml, mssql_plan_policy);
-        assert!(!crate::redact::redact_native_in(&format!("\u{feff}{xml}"), mssql_plan_policy).contains("PLANTED"));
+        let out = redact_native_in(&xml, mssql_plan_policy);
+        assert!(!redact_native_in(&format!("\u{feff}{xml}"), mssql_plan_policy).contains("PLANTED"));
         assert!(!out.contains("PLANTED"), "{out}");
         assert!(out.starts_with("<?xml version=\"1.0\"?>"));
         assert_eq!(
-            super::plan::test_xml_attribute(&out, "StmtSimple", "StatementText").as_deref(),
+            culprit_mssql_portable::plan::showplan::test_xml_attribute(&out, "StmtSimple", "StatementText").as_deref(),
             Some("SELECT * FROM t WHERE token = '?'")
         );
     }
@@ -1102,7 +1091,7 @@ fn native_xml_redaction_handles_xml_syntax_and_fails_closed() {
         "<StmtSimple><?pi PLANTED?></StmtSimple>",
         "<StmtSimple>SELECT * FROM t WHERE token = 'PLANTED'</StmtSimple>",
     ] {
-        assert!(!crate::redact::redact_native_in(xml, mssql_plan_policy).contains("PLANTED"), "{xml}");
+        assert!(!redact_native_in(xml, mssql_plan_policy).contains("PLANTED"), "{xml}");
     }
 }
 
@@ -1181,7 +1170,7 @@ fn fuzz_redact_sql_and_prose_are_idempotent_and_never_leak_planted_literals() {
         ProseSource::Product,
     );
     assert!(!mssql_prose_bracket.contains("PLANTED_MSSQL_BRACKET"), "{mssql_prose_bracket}");
-    let bom_json = crate::redact::redact_native_in(
+    let bom_json = redact_native_in(
         "\u{feff}{\"query_block\":{\"table\":{\"attached_condition\":\"(id = 987654321 AND s = 'PLANTED_BOM_JSON')\"}}}",
         mysql.plan_policy(),
     );

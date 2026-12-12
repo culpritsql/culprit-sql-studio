@@ -2530,7 +2530,7 @@ def verify_unique_native_spec_result(root, rust, modules, names, selector):
 PROFILE_MODULE = ("profile",)
 PROFILE_RECORDS = {
     (*PROFILE_MODULE, name) for name in (
-        "Profile", "ConnectionProfile", "PlanProfile", "CatalogProfile", "CapabilityProfile", "ReportingProfile",
+        "Profile", "ConnectionProfile", "PlanProfile", "XmlPlanRedaction", "CatalogProfile", "CapabilityProfile", "ReportingProfile",
         "ConnectValues", "FileConnection", "EvidenceValues", "TlsValues", "TlsModeValues", "StatementMetricValues", "RefusalKeys",
         "ConnectionAuthentication", "ConnectionDisplay", "TableDdlProfile", "NativeReadingPresentation",
     )

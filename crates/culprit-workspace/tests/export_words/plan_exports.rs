@@ -118,7 +118,7 @@ fn caller_owned_clock_makes_plan_and_comparison_exports_deterministic_without_to
             .unwrap();
     assert_eq!(
         native.contents,
-        culprit_core::redact::redact_native_in(
+        culprit_plans::redact::redact_native_in(
             plan.raw.as_deref().unwrap(),
             crate::fixture_admission::admit_plan(&plan).policy()
         )

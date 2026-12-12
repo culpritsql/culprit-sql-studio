@@ -2,10 +2,9 @@
 use crate::plan_cache::runtime::CachedStatementContext;
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, Counter, NativeIdentity, Result,
-    plan::{DefinitionPayload, PayloadUnavailable},
+    plan::DefinitionPayload,
     time::{ObservationBounds, canonical_time},
 };
-use culprit_mssql_portable::plan::showplan::{is_showplan_xml_document, redact_showplan};
 use culprit_protocol::{
     NativeReadContext,
     request_work::{redact_request_statement, request_work_key, valid_request_work_fields},
@@ -21,11 +20,7 @@ pub(crate) fn redact_showplan_payload(text: &str) -> DefinitionPayload {
     redact_showplan_payload_in(text, culprit_mssql_portable::PROFILE.grammar())
 }
 pub fn redact_showplan_payload_in(text: &str, grammar: &culprit_model::GrammarProfile) -> DefinitionPayload {
-    let redacted = redact_showplan(text, grammar);
-    if !is_showplan_xml_document(&redacted) {
-        return DefinitionPayload::Unavailable { reason: PayloadUnavailable::RedactionFailed };
-    }
-    DefinitionPayload::from_redacted_text(redacted)
+    culprit_mssql_portable::plan::showplan::REDACTION.definition(text, grammar)
 }
 
 pub type NativeCurrentWorkRead = culprit_protocol::request_work::FocusedRequestRead<MssqlCurrentRequestWorkObservation>;

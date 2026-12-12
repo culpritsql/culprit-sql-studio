@@ -35,9 +35,7 @@ pub(crate) mod visit;
 mod wait_counters;
 
 use culprit_model::sql::{redact_expression_for_grammar, redact_sql_for_grammar};
-pub use plan::is_showplan_xml_document;
-pub(crate) use plan::redact_native_for_profile;
-pub use plan::{redact_native_in, redact_parameter_context_in, redact_plan_in};
+pub use plan::redact_plan_in;
 pub use pressure::redact_pressure_signal;
 pub(crate) use sources::SourceLabels;
 pub use visit::visit_snapshot_sensitive;

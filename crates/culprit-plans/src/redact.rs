@@ -21,11 +21,10 @@ struct PlanRedaction {
     preserve_subplan_references: bool,
     redact_parameter_type_schema: bool,
     ident_keep_parts: usize,
-    redact_parameter_type: Option<fn(&str) -> Option<String>>,
 }
 
 impl PlanRedaction {
-    fn from_policy(policy: PlanPolicy, redact_parameter_type: Option<fn(&str) -> Option<String>>) -> Self {
+    fn from_policy(policy: PlanPolicy) -> Self {
         Self {
             disclosure: culprit_model::disclosure::SqlDisclosure::redacted(policy),
             grammar: policy.grammar(),
@@ -33,7 +32,6 @@ impl PlanRedaction {
             preserve_subplan_references: policy.preserve_subplan_references(),
             redact_parameter_type_schema: policy.redact_parameter_type_schema(),
             ident_keep_parts: policy.plan_ident_keep_parts(),
-            redact_parameter_type,
         }
     }
 
@@ -211,16 +209,12 @@ fn sanitize_index_columns(list: &[PlanIndexColumns], policy: PlanRedaction) -> V
 }
 
 pub fn portable(input: crate::insights::PlanInput<'_>) -> Plan {
-    redact_portable_plan(input.wire(), input.policy(), None)
+    redact_portable_plan(input.wire(), input.policy())
 }
 
 /// Redact a portable plan tree and its facts using the owner's declared policy and optional native type redactor.
-pub fn redact_portable_plan(
-    plan: &Plan,
-    policy: PlanPolicy,
-    redact_parameter_type: Option<fn(&str) -> Option<String>>,
-) -> Plan {
-    redact_plan_for(plan, PlanRedaction::from_policy(policy, redact_parameter_type))
+pub fn redact_portable_plan(plan: &Plan, policy: PlanPolicy) -> Plan {
+    redact_plan_for(plan, PlanRedaction::from_policy(policy))
 }
 
 fn redact_node_facts(n: &PlanNode, policy: PlanRedaction) -> culprit_model::plan::PlanNodeFacts {
@@ -430,46 +424,55 @@ fn redact_plan_for(plan: &Plan, policy: PlanRedaction) -> Plan {
     portable
 }
 
-pub fn redact_parameter_context(
-    context: &mut culprit_model::plan_facts::PlanParameterContext,
-    policy: PlanPolicy,
-    redact_parameter_type: Option<fn(&str) -> Option<String>>,
-) {
-    redact_parameter_context_for(context, PlanRedaction::from_policy(policy, redact_parameter_type));
+pub fn redact_parameter_context(context: &mut culprit_model::plan_facts::PlanParameterContext, policy: PlanPolicy) {
+    redact_parameter_context_for(context, PlanRedaction::from_policy(policy));
 }
 
 fn redact_parameter_context_for(context: &mut culprit_model::plan_facts::PlanParameterContext, policy: PlanRedaction) {
     culprit_model::plan::facts::redact_parameter_context(context, policy.grammar, |data_type| {
-        if policy.redact_parameter_type_schema {
-            if let Some(redact_type) = policy.redact_parameter_type {
-                redact_type(data_type)
-            } else {
-                sanitize_sql_type_name(data_type, policy.grammar, true)
-            }
-        } else {
-            sanitize_sql_type_name(data_type, policy.grammar, false)
+        match policy.plan.redact_parameter_type {
+            Some(redact_type) => redact_type(data_type),
+            None => sanitize_sql_type_name(data_type, policy.grammar, false),
         }
     });
 }
 
-/// Redact a raw native plan document using the engine's declared plan vocabulary: XML plans delegate to the owner's
-/// XML handler, JSON and text plans use Model's portable redactors under the owner's declared vocabulary and grammar.
-pub fn redact_native_for_profile(
+fn start_of_plan(raw: &str) -> &str {
+    raw.trim_start_matches('\u{feff}').trim_start()
+}
+
+/// Redact original plan text from a checked view. Use the same owner that admitted the raw plan.
+pub fn redact_native_in(raw: &str, policy: PlanPolicy) -> String {
+    redact_native_for_profile(raw, policy.plan_profile(), policy.grammar())
+}
+
+/// Enforce the owner's native definition contract after redaction. An XML fragment
+/// can be safe to display while still failing admission as a complete plan.
+pub fn redact_native_definition(
     raw: &str,
-    plan: &culprit_model::PlanProfile,
+    plan: &PlanProfile,
     grammar: &GrammarProfile,
-    redact_xml: impl FnOnce(&str, &GrammarProfile) -> String,
-) -> String {
-    let trimmed = raw.trim_start_matches('\u{feff}').trim_start();
-    if trimmed.starts_with('<')
-        || (plan.redact_xml_plan
-            && (raw.contains("/>")
-                || raw.contains("</")
-                || raw.contains("<!--")
-                || raw.contains("<![CDATA[")
-                || raw.contains("<?xml")))
-    {
-        return redact_xml(raw, grammar);
+) -> culprit_model::plan::DefinitionPayload {
+    use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
+    match plan.xml_plan_redaction {
+        Some(xml) => xml.definition(raw, grammar),
+        None if start_of_plan(raw).starts_with('<') => {
+            DefinitionPayload::Unavailable { reason: PayloadUnavailable::RedactionFailed }
+        }
+        None => DefinitionPayload::from_redacted_text(redact_native_for_profile(raw, plan, grammar)),
+    }
+}
+
+/// XML is handled only by its native owner, including partial documents with a
+/// non-XML prefix. JSON and text use the same owner's portable vocabulary.
+fn redact_native_for_profile(raw: &str, plan: &PlanProfile, grammar: &GrammarProfile) -> String {
+    let trimmed = start_of_plan(raw);
+    if let Some(xml) = plan.xml_plan_redaction {
+        if trimmed.starts_with('<') || (xml.contains_markup)(raw) {
+            return (xml.redact)(raw, grammar);
+        }
+    } else if trimmed.starts_with('<') {
+        return culprit_model::XmlPlanRedaction::WITHHELD.to_owned();
     }
     if trimmed.starts_with(['{', '[']) {
         return culprit_model::plan::redact_json_plan_for_profile(raw, plan, grammar).unwrap_or_else(|| "…".into());
@@ -484,7 +487,7 @@ pub fn redact_native(
     grammar: &GrammarProfile,
     redact_xml: impl FnOnce(&str, &GrammarProfile) -> String,
 ) -> String {
-    let trimmed = raw.trim_start_matches('\u{feff}').trim_start();
+    let trimmed = start_of_plan(raw);
     if trimmed.starts_with('<') {
         return redact_xml(raw, grammar);
     }
@@ -644,8 +647,8 @@ mod tests {
         redact_database_qualifiers: true,
         preserve_subplan_references: true,
         redact_function_to_two_parts: true,
-        redact_parameter_type_schema: true,
-        redact_xml_plan: false,
+        redact_parameter_type: Some(|_| Some("[app].[TenantType]".into())),
+        xml_plan_redaction: None,
         plan_operators: &["Index Scan", "Seq Scan", "Filter", "Nested Loop", "Sort"],
         plan_text_labels: &["Filter", "Index Cond"],
         plan_text_measures: &[],
@@ -754,7 +757,7 @@ mod tests {
             view: None,
         };
 
-        let redacted = redact_portable_plan(&plan, test_policy(), Some(|_| Some("[app].[TenantType]".into())));
+        let redacted = redact_portable_plan(&plan, test_policy());
         assert_eq!(redacted.statement.as_deref(), Some("SELECT id FROM orders WHERE token = '?'"));
         assert!(redacted.raw.is_none());
         assert_eq!(redacted.root.predicate.as_deref(), Some("(SubPlan 1) AND status = '?' AND qty = ?"));
@@ -827,13 +830,13 @@ mod tests {
         let mut plan = bare_plan();
         plan.root.facts.serial_execution_count = Some(u64::MAX.to_string());
         plan.facts.query_identifier = Some("-17".into());
-        let published = redact_portable_plan(&plan, test_policy(), None);
+        let published = redact_portable_plan(&plan, test_policy());
         assert_eq!(published.root.facts.serial_execution_count, plan.root.facts.serial_execution_count);
         assert_eq!(published.facts.query_identifier, plan.facts.query_identifier);
         for (count, id) in [("0000", " +123 "), ("01", "01"), ("0", "+1"), ("18446744073709551616", "-0")] {
             plan.root.facts.serial_execution_count = Some(count.into());
             plan.facts.query_identifier = Some(id.into());
-            let published = redact_portable_plan(&plan, test_policy(), None);
+            let published = redact_portable_plan(&plan, test_policy());
             assert_eq!(published.root.facts.serial_execution_count, None);
             assert_eq!(published.facts.query_identifier, None);
         }
@@ -849,7 +852,7 @@ mod tests {
             &over_depth,
         ] {
             assert_eq!(redact_native(raw, &TEST_GRAMMAR, |_, _| unreachable!()), "…");
-            assert_eq!(redact_native_for_profile(raw, &TEST_PLAN_PROFILE, &TEST_GRAMMAR, |_, _| unreachable!()), "…");
+            assert_eq!(redact_native_for_profile(raw, &TEST_PLAN_PROFILE, &TEST_GRAMMAR), "…");
         }
         let admitted = format!("{}{}", "[".repeat(127), "]".repeat(127));
         assert!(culprit_model::plan::redact_json_plan(&admitted, &TEST_GRAMMAR).is_some());
@@ -919,12 +922,12 @@ mod tests {
                 rewinds: None,
             }],
         });
-        let public = redact_portable_plan(&plan, test_policy(), None);
+        let public = redact_portable_plan(&plan, test_policy());
         assert_eq!(public.facts.memory_grant_feedback, plan.facts.memory_grant_feedback);
         assert_eq!(public.root.facts.scan_completion, plan.root.facts.scan_completion);
         plan.facts.memory_grant_feedback.as_mut().unwrap().previous_grant_kb = Some("private grant".into());
         plan.root.facts.scan_completion.as_mut().unwrap().threads[0].executions = Some("private scan".into());
-        let withheld = redact_portable_plan(&plan, test_policy(), None);
+        let withheld = redact_portable_plan(&plan, test_policy());
         assert!(withheld.facts.memory_grant_feedback.is_none());
         assert!(withheld.root.facts.scan_completion.is_none());
         assert!(!serde_json::to_string(&withheld).unwrap().contains("private"));
@@ -943,7 +946,7 @@ mod tests {
                 ..leaf.clone()
             };
         }
-        let public = redact_portable_plan(&plan, test_policy(), None);
+        let public = redact_portable_plan(&plan, test_policy());
         assert_eq!(public.depth(), depth as usize);
         let mut node = &public.root;
         for i in (1..depth).rev() {
@@ -965,7 +968,7 @@ mod tests {
         plan.props.insert("Filter".into(), "987654321".into());
         plan.props.insert("Rows".into(), "SELECT 'CANARY_BAD_METRIC'".into());
         plan.props.insert("UnknownPlanMetric".into(), "4MB".into());
-        let redacted = redact_portable_plan(&plan, test_policy(), None);
+        let redacted = redact_portable_plan(&plan, test_policy());
         assert_eq!(redacted.root.props.get("Filter").map(String::as_str), Some("?"));
         assert_eq!(redacted.root.props.get("Rows").map(String::as_str), Some("1200"));
         assert_eq!(redacted.root.props.get("UnknownMetric"), None);
@@ -977,7 +980,7 @@ mod tests {
 
     #[test]
     fn redact_plan_expression_uses_scanner_and_bounds_subplan_number() {
-        let policy = PlanRedaction::from_policy(test_policy(), None);
+        let policy = PlanRedaction::from_policy(test_policy());
         let expr = "(SubPlan 1) AND note = 'SubPlan 1' AND /* SubPlan 2 */ (SubPlan 987654321) AND x = 42";
         let once = redact_plan_expression(expr, policy);
         assert!(once.contains("(SubPlan 1)"), "{once}");
@@ -1131,7 +1134,7 @@ mod tests {
             view: None,
         };
 
-        let redacted = redact_portable_plan(&plan, test_policy(), None);
+        let redacted = redact_portable_plan(&plan, test_policy());
         let wire = serde_json::to_string(&redacted).unwrap();
         assert!(!wire.contains("CANARY_"), "plan tree redaction leaked canary: {wire}");
         assert_eq!(redacted.root.op, "…");
@@ -1140,7 +1143,7 @@ mod tests {
         assert_eq!(redacted.facts.virtual_indexes, vec!["good_hypo"]);
         assert_eq!(redacted.root.facts.possible_index_names, vec!["valid_ix"]);
         assert_eq!(redacted.index_hints[0].equality, vec![SqlIdent::new("good_eq").unwrap()]);
-        let again = redact_portable_plan(&redacted, test_policy(), None);
+        let again = redact_portable_plan(&redacted, test_policy());
         assert_eq!(serde_json::to_string(&again).unwrap(), wire);
     }
 
@@ -1520,7 +1523,7 @@ mod tests {
             [("original-10", rel_raw, idx_raw, schema_raw), ("format-breaking", fmt_hostile, fmt_hostile, fmt_hostile)]
         {
             let plan = build_plan(rel, idx, schema);
-            let redacted = redact_portable_plan(&plan, policy, None);
+            let redacted = redact_portable_plan(&plan, policy);
             assert_eq!(redacted.root.object, None);
             assert_eq!(redacted.root.index, None);
             let r_rel = redacted.root.names.relation.as_ref().unwrap();
