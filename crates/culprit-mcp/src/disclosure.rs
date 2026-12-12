@@ -59,10 +59,9 @@ pub(super) fn index_advice(
     findings: Option<&[Finding]>,
     roster: &Roster,
 ) -> Result<()> {
-    if policy.allows_original() {
-        return Ok(());
-    }
+    // Workspace binds the advice owner and bounds previews for both granted and redacted reads.
     let known: BTreeMap<String, String> = findings
+        .filter(|_| !policy.allows_original())
         .into_iter()
         .flatten()
         .map(|f| (f.id.to_string(), mask_finding_id(f, policy, masker).to_string()))

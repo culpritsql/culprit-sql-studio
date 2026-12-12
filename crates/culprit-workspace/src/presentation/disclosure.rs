@@ -891,6 +891,23 @@ pub fn drift(
     Ok(())
 }
 
+const ADVICE_QUERY_CHARS: usize = 240;
+
+/// Project each complete statement first, then bound its displayed SQL on the admitted owner's token boundaries.
+/// The local desktop view provides the original text. Public routes pass their own revalidated SQL policy.
+pub(crate) fn advice_query_previews(
+    advice: &mut culprit_core::IndexAdvice,
+    grammar: &culprit_model::GrammarProfile,
+    project: impl Fn(&str) -> std::borrow::Cow<'_, str>,
+) {
+    let candidate_queries = advice.candidates.iter_mut().flat_map(|candidate| &mut candidate.queries);
+    let table_queries = advice.tables.iter_mut().flat_map(|table| &mut table.queries);
+    for query in candidate_queries.chain(table_queries) {
+        let culprit_core::AdviceQuery { id: _, text, share: _, runs_per_day: _ } = query;
+        *text = culprit_model::sql::scanner::one_line_template(&project(text), grammar, ADVICE_QUERY_CHARS);
+    }
+}
+
 /// One shared disclosure projection for [`culprit_core::IndexAdvice`] across MCP and CLI JSON outputs.
 pub fn index_advice(
     advice: &mut culprit_core::IndexAdvice,
@@ -903,6 +920,7 @@ pub fn index_advice(
         advice.engine.as_ref().ok_or_else(|| culprit_core::telemetry::DeliveryProblem::InvalidContract.error())?;
     let owner = roster.require(engine)?;
     let policy = policy.for_owner(owner);
+    advice_query_previews(advice, owner.grammar(), |text| policy.sql(text));
     if policy.allows_original() {
         return Ok(());
     }
@@ -931,7 +949,7 @@ pub fn index_advice(
             sql,
             filter,
             widens,
-            queries,
+            queries: _,
             requests,
             db_time_share: _,
             lookups: _,
@@ -955,10 +973,6 @@ pub fn index_advice(
         *sql = sql.as_ref().map(|text| policy.redact_suggested(text)).transpose()?;
         *filter = filter.as_deref().map(|text| policy.sql(text).into_owned());
         mask_opt_string(write_cost, policy);
-        for query in queries {
-            let culprit_core::AdviceQuery { id: _, text, share: _, runs_per_day: _ } = query;
-            *text = policy.sql(text).into_owned();
-        }
         for request in requests {
             let culprit_core::MergedRequest { equality, inequality, include, lookups: _, improvement: _ } = request;
             for col in equality {
@@ -1023,17 +1037,13 @@ pub fn index_advice(
             rows_scanned_per_day: _,
             forwarded_per_day: _,
             sql,
-            queries,
+            queries: _,
             finding_id,
         } = table;
         sanitize_ident(schema);
         sanitize_ident(table);
         mask_string(reason, policy);
         *sql = sql.as_ref().map(|text| policy.redact_suggested(text)).transpose()?;
-        for query in queries {
-            let culprit_core::AdviceQuery { id: _, text, share: _, runs_per_day: _ } = query;
-            *text = policy.sql(text).into_owned();
-        }
         if let Some(finding_id) = finding_id {
             *finding_id = mask_finding_id_str(finding_id, policy, masker, known_findings);
         }
