@@ -28,7 +28,7 @@ impl<'a> FindingRows<'a> {
         let owner = engine.owner();
         let snapshot = ResolvedSnapshot::open(snapshot, roster, owner)?;
         projected.finding = crate::redact::redact_finding_in(&projected.finding, &snapshot)?;
-        redact_links(&mut projected, owner.grammar());
+        projected.project_links(owner.spec());
         self.admit_projected(original, projected, budget)
     }
 
@@ -51,16 +51,6 @@ impl<'a> FindingRows<'a> {
     }
     pub fn finish(self) -> Vec<DerivedFinding> {
         self.rows
-    }
-}
-
-pub(super) fn redact_links(projected: &mut DerivedFinding, grammar: &crate::dialect::GrammarProfile) {
-    if let Some(query) = &mut projected.query {
-        query.sql.redact_for_grammar(grammar);
-    }
-    if let Some(cause) = &mut projected.cause {
-        cause.summary =
-            crate::redact::redact_prose_for_grammar(&cause.summary, grammar, crate::redact::ProseSource::Engine);
     }
 }
 

@@ -54,7 +54,15 @@ impl DerivedIncident {
 }
 impl DerivedFinding {
     pub fn redact_for_profile(&mut self, profile: &crate::Profile) -> crate::Result<()> {
+        self.require_advice_owner(profile.id)?;
         self.finding = redact_finding_for_profile(&self.finding, profile)?;
+        self.project_links(profile);
+        Ok(())
+    }
+
+    /// The catalog-bound finding itself may already have been projected against its source snapshot.
+    pub(crate) fn project_links(&mut self, profile: &crate::Profile) {
+        self.bind_advice_owner(profile);
         let grammar = profile.grammar();
         if let Some(query) = &mut self.query {
             sql(&mut query.sql, grammar);
@@ -62,7 +70,6 @@ impl DerivedFinding {
         if let Some(cause) = &mut self.cause {
             words(&mut cause.summary, grammar, ProseSource::Engine);
         }
-        Ok(())
     }
 }
 impl DerivedChange {

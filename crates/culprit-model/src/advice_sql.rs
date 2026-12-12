@@ -558,7 +558,7 @@ enum AdviceReadPin {
     /// A multi-owner container (or explicit roster read) that admits any engine in `by_engine`.
     RosterMultiOwner,
     /// A single-engine container (`Report`, `Snapshot`, or explicit `with_engine_advice_fragments`)
-    /// whose pinned engine MUST match any nested deadlock `advice_engine` before consulting `by_engine`.
+    /// whose pinned engine MUST match any nested `advice_engine` before consulting `by_engine`.
     SingleEngine(Option<String>),
     /// An anonymous fragment scope without an owning engine identifier.
     AnonymousFragments,
@@ -592,17 +592,33 @@ fn intern_for_active_read(candidate: &str) -> Option<AdviceFragment> {
     })
 }
 
-/// Resolve the owning engine's [`AdviceFragmentSet`] for a deserialized deadlock.
+/// A stored row may be read on its own or under a collection's admitted owner. Only a
+/// standalone read can consult the registered profile for its declared engine. Enclosing
+/// single-engine and roster scopes are authoritative, including when either refuses the tag.
+pub fn resolve_stored_advice_fragments(
+    owner: &EngineId,
+    registered: impl FnOnce(&str) -> Option<AdviceFragmentSet>,
+) -> Result<AdviceFragmentSet> {
+    let standalone = ADVICE_READ_STACK.with(|stack| stack.borrow().is_empty());
+    let fragments = if standalone {
+        registered(owner.as_str())
+    } else {
+        resolve_scoped_advice_fragments(owner, true).map_err(|_| crate::invalid_source())?
+    };
+    fragments.ok_or_else(crate::invalid_source)
+}
+
+/// Resolve the fragment registry for a nested record in its enclosing read scope.
 ///
 /// - When a single-engine container pins an engine (`Report`, `Snapshot`, or
 ///   `with_engine_advice_fragments`), `owner` MUST match that pinned engine FIRST, regardless of
 ///   any enclosing roster map; if a roster map is also active, `owner` must additionally be
 ///   admitted by that roster.
 /// - When a multi-owner roster scope is active (`with_roster_advice_fragments`), `owner` MUST be
-///   admitted by that roster (even if the deadlock has no advice SQL) and its own fragment
+///   admitted by that roster (even if the record has no advice SQL) and its own fragment
 ///   registry is returned.
 /// - When no engine or roster scope is active, returns `Err` if `has_advice_sql` is true.
-pub(crate) fn resolve_deadlock_owner_fragments(
+pub(crate) fn resolve_scoped_advice_fragments(
     owner: &EngineId,
     has_advice_sql: bool,
 ) -> std::result::Result<Option<AdviceFragmentSet>, &'static str> {

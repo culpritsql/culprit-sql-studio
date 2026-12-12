@@ -38,6 +38,7 @@ pub(super) fn findings(
     for finding in &analysis.report.findings {
         let inputs = references(primary, finding, meaning)?;
         let derived = DerivedFinding {
+            advice_engine: None,
             analysis_id: description.analysis_id.clone(),
             database: database.clone(),
             display: description.display.clone(),

@@ -59,6 +59,7 @@ pub(super) fn project(
             for finding in &evaluated.report.findings {
                 let (query, inputs) = finding_evidence(finding, &evaluated.query_evidence)?;
                 let derived = DerivedFinding {
+                    advice_engine: None,
                     analysis_id: description.analysis_id.clone(),
                     database: database.clone(),
                     display: description.display.clone(),

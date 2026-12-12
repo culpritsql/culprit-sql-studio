@@ -295,7 +295,7 @@ impl<'de> Deserialize<'de> for Deadlock {
         }
         let fragments = match &wire.advice_engine {
             Some(owner) => {
-                crate::advice_sql::resolve_deadlock_owner_fragments(owner, has_advice_sql).map_err(de::Error::custom)?
+                crate::advice_sql::resolve_scoped_advice_fragments(owner, has_advice_sql).map_err(de::Error::custom)?
             }
             None => None,
         };

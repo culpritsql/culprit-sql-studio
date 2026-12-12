@@ -54,6 +54,7 @@ pub(super) fn findings(
             let refs = finding_references(original, analysis, finding)?;
             let query = finding_query(original, analysis, finding)?;
             let mut derived = DerivedFinding {
+                advice_engine: None,
                 analysis_id: description.analysis_id.clone(),
                 database: database.clone(),
                 display: description.display.clone(),
@@ -63,7 +64,7 @@ pub(super) fn findings(
                 cause: None,
                 guidance: DerivedGuidance::HistoricalRequiresFreshVerification,
             };
-            finding_rows::redact_links(&mut derived, engine.owner().grammar());
+            derived.project_links(engine.owner().spec());
             findings.admit_projected(finding, derived, budget)?;
         }
     }

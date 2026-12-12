@@ -251,6 +251,7 @@ impl TelemetryRecord {
         match self {
             Self::Operational(row) => validate_operational(row, source),
             Self::ObjectDefinition(row) => validate_catalog_dataset(&row.fact, source),
+            Self::DerivedFinding(row) => row.require_advice_owner(&source.target.engine()),
             _ => Ok(()),
         }
     }
