@@ -15,7 +15,7 @@ use culprit_model::{
 use serde_json::Value;
 
 use crate::interactive_http::{self as http, OAuthStatus, Reply};
-use culprit_model::error::FailureClass;
+use culprit_model::error::{FailureClass, HttpFailure};
 
 type BoxFuture<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
 use culprit_auth::{
@@ -293,15 +293,27 @@ impl EntraAuth {
                 ("refresh_token", refresh),
                 ("scope", scope(key.1).into()),
             ];
-            let reply = self.endpoint.post_form(authority.url("token"), fields).await?;
-            let observed_class = FailureClass::Http(reply.failure);
-            match parse_token(reply) {
-                Ok(tokens) => return self.keep(key, tokens, &account, secrets),
-                // Revoked, expired or used elsewhere: forget it and sign in again.
-                Err(Poll::Failed(_)) => secrets.delete(&account)?,
-                Err(Poll::Pending | Poll::SlowDown) => {}
+            // A non-JSON body is an error carrying the HTTP class. That used to be a failed poll:
+            // forget the refresh token and sign in again, keeping the class for the caller.
+            match self.endpoint.post_form(authority.url("token"), fields).await {
+                Ok(reply) => {
+                    let observed_class = FailureClass::Http(reply.failure);
+                    match parse_token(reply) {
+                        Ok(tokens) => return self.keep(key, tokens, &account, secrets),
+                        // Revoked, expired or used elsewhere: forget it and sign in again.
+                        Err(Poll::Failed(_)) => secrets.delete(&account)?,
+                        Err(Poll::Pending | Poll::SlowDown) => {}
+                    }
+                    refresh_class = Some(observed_class);
+                }
+                Err(error) => match http_failure(&error) {
+                    Some(failure) => {
+                        secrets.delete(&account)?;
+                        refresh_class = Some(FailureClass::Http(failure));
+                    }
+                    None => return Err(error),
+                },
             }
-            refresh_class = Some(observed_class);
         }
         if !self.has_handler() {
             let error = Error::new(ErrorCode::Unsupported, t!("engine.entra.needs_person"))
@@ -323,7 +335,15 @@ impl EntraAuth {
     ) -> Result<Secret> {
         let generation = self.generation.load(Ordering::SeqCst);
         let fields = vec![("client_id", authority.client_id.as_str().into()), ("scope", scope(key.1).into())];
-        let reply = self.endpoint.post_form(authority.url("devicecode"), fields).await?;
+        let reply = match self.endpoint.post_form(authority.url("devicecode"), fields).await {
+            Ok(reply) => reply,
+            Err(error) => {
+                return match http_failure(&error) {
+                    Some(failure) => Err(not_started_unknown(failure)),
+                    None => Err(error),
+                };
+            }
+        };
         let (prompt, device_code, mut interval) = parse_device_code(reply)?;
         let deadline = Instant::now() + Duration::from_secs(prompt.expires_in_secs);
         self.emit(SignInEvent::Code { prompt });
@@ -344,7 +364,23 @@ impl EntraAuth {
                 ("grant_type", "urn:ietf:params:oauth:grant-type:device_code".into()),
                 ("device_code", device_code.copy_secret()),
             ];
-            let reply = self.endpoint.post_form(authority.url("token"), fields).await?;
+            let reply = match self.endpoint.post_form(authority.url("token"), fields).await {
+                Ok(reply) => reply,
+                Err(error) => match http_failure(&error) {
+                    // Wait out a throttle or a server error, then poll again. Anything else refuses the sign-in.
+                    Some(HttpFailure::Throttled { retry_after_seconds }) => {
+                        let wait = u64::from(retry_after_seconds.unwrap_or(0));
+                        interval = interval.max(wait).min(MAX_INTERVAL_SECS);
+                        continue;
+                    }
+                    Some(HttpFailure::Server) => {
+                        interval = (interval + 5).min(MAX_INTERVAL_SECS);
+                        continue;
+                    }
+                    Some(failure) => return fail(refused_unknown(failure)),
+                    None => return Err(error),
+                },
+            };
             match parse_token(reply) {
                 Ok(tokens) => {
                     let token = self.keep(key, tokens, account, secrets)?;
@@ -394,6 +430,25 @@ enum Poll {
     Pending,
     SlowDown,
     Failed(Error),
+}
+
+fn http_failure(error: &Error) -> Option<HttpFailure> {
+    match error.diagnostic().and_then(|diagnostic| diagnostic.class) {
+        Some(FailureClass::Http(failure)) => Some(failure),
+        _ => None,
+    }
+}
+
+/// A non-JSON refusal has no OAuth status, so the reason is the unknown-error label.
+fn refused_unknown(failure: HttpFailure) -> Error {
+    Error::new(ErrorCode::AuthFailed, t!("engine.entra.refused", reason = t!("engine.entra.unknown_error")))
+        .with_class(FailureClass::Http(failure))
+}
+
+fn not_started_unknown(failure: HttpFailure) -> Error {
+    Error::new(ErrorCode::AuthFailed, t!("engine.entra.not_started", reason = t!("engine.entra.unknown_error")))
+        .with_hint(t!("engine.entra.not_started_hint"))
+        .with_class(FailureClass::Http(failure))
 }
 
 fn parse_token(mut reply: Reply) -> std::result::Result<Tokens, Poll> {
@@ -755,10 +810,8 @@ mod tests {
 
     #[tokio::test]
     async fn non_json_html_refusal_during_polling_uses_the_refused_wording() {
-        let script = Script::from_results(vec![
-            Ok(Reply::from_json(device_code().0, device_code().1)),
-            html_sign_in(401, None),
-        ]);
+        let script =
+            Script::from_results(vec![Ok(Reply::from_json(device_code().0, device_code().1)), html_sign_in(401, None)]);
         let (auth, events) = watching(script);
         let error = auth
             .device_token(test_engine("mssql"), &authority(), &Memory::default())
