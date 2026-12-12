@@ -5,6 +5,8 @@ pub use culprit_postgres_family_portable::advice_fragments as family;
 
 culprit_model::declare_advice_fragments! {
     pub const ENGINE_FRAGMENTS: &[AdviceFragment] = {
+        REINDEX => "REINDEX INDEX ",
+        REINDEX_CONCURRENTLY => "REINDEX INDEX CONCURRENTLY ",
         WORK_MEM_PROBE => "SET work_mem = '32MB';  -- test in your session first",
         JIT_ROLE => "-- In your session, then EXPLAIN ANALYZE again and compare:\nSET jit = off;\n-- If it's faster, for the application's role:\n-- ALTER ROLE app_user SET jit = off;",
         JIT_SESSION => "-- In your session only, then EXPLAIN ANALYZE again and compare:\nSET jit = off;",

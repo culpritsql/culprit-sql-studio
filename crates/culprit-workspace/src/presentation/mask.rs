@@ -662,7 +662,8 @@ mod tests {
             mysql_policy,
             crate::presentation::findings::FixSql::ReportGrammar,
             &masker,
-        );
+        )
+        .unwrap();
         assert!(!failing.title.contains("alice@secret.invalid"), "leaked error: {}", failing.title);
         assert!(
             failing.title.contains("failed"),

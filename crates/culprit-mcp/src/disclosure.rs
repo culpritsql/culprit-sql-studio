@@ -159,7 +159,7 @@ pub(super) fn finding_markdown(
 
     let mut finding = original.clone();
     use culprit_workspace::presentation::findings::{self, FixSql};
-    findings::project_with(&mut finding, policy, FixSql::Unproven, masker);
+    findings::project_with(&mut finding, policy, FixSql::Unproven, masker)?;
     let mut out = String::new();
     let _ = writeln!(out, "## {}\n", text(&finding.title));
     let severity = match finding.severity {

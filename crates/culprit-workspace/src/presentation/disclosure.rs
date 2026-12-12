@@ -626,7 +626,7 @@ pub fn report(source: &ResolvedReport<'_>) -> Result<Report> {
     let mut finding_ids = BTreeMap::new();
     for finding in findings {
         let original = finding.id.to_string();
-        findings::project_with(finding, policy, FixSql::ReportGrammar, &masker);
+        findings::project_with(finding, policy, FixSql::ReportGrammar, &masker)?;
         finding_ids.insert(original, finding.id.to_string());
     }
 

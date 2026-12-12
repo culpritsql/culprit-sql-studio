@@ -4,6 +4,7 @@ use culprit_model::{AdviceFragmentSet, AdviceSyntax, TableDdlSyntax};
 
 culprit_model::declare_advice_fragments! {
     pub const ENGINE_FRAGMENTS: &[AdviceFragment] = {
+        REINDEX => "REINDEX ",
         DOT => ".",
         SPACE => " ",
         COMMA_SPACE => ", ",

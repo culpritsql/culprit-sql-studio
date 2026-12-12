@@ -201,7 +201,7 @@ fn check_create_index(ctx: &LintStatementContext<'_>, outcome: &mut SqlLintOutco
         t!("view.sql_lint.create_index.postgres.summary", sql = compact_sql(ctx.stmt), table = &qual, size = size);
     f.fix = Some(Fix {
         summary: t!("view.sql_lint.create_index.postgres.fix"),
-        sql: fix_sql,
+        sql: fix_sql.map(culprit_model::SuggestedSql::user_statement),
         cost: Some(t!("view.sql_lint.create_index.postgres.cost")),
     });
     f.verify = vec![t!("view.sql_lint.create_index.verify")];
@@ -286,7 +286,7 @@ fn check_drop_index(ctx: &LintStatementContext<'_>, outcome: &mut SqlLintOutcome
     );
     f.fix = Some(Fix {
         summary: t!("view.sql_lint.drop_index.postgres.fix"),
-        sql: edit,
+        sql: edit.map(culprit_model::SuggestedSql::user_statement),
         cost: Some(t!("view.sql_lint.drop_index.postgres.cost")),
     });
     f.verify = vec![t!("view.sql_lint.drop_index.postgres.verify")];
@@ -383,7 +383,11 @@ fn check_maintenance(ctx: &LintStatementContext<'_>, outcome: &mut SqlLintOutcom
             f.title = t!("view.sql_lint.vacuum_full.title", table = table.name, size = &size);
             f.summary =
                 t!("view.sql_lint.vacuum_full.summary", sql = compact_sql(ctx.stmt), table = &qual, size = size);
-            f.fix = Some(Fix { summary: t!("view.sql_lint.vacuum_full.fix"), sql: edit, cost: None });
+            f.fix = Some(Fix {
+                summary: t!("view.sql_lint.vacuum_full.fix"),
+                sql: edit.map(culprit_model::SuggestedSql::user_statement),
+                cost: None,
+            });
             push_table_metrics(&mut f, rows, bytes);
             f.verify = vec![t!("view.sql_lint.vacuum_full.verify")];
             outcome.findings.push(f);
@@ -501,7 +505,7 @@ fn check_maintenance(ctx: &LintStatementContext<'_>, outcome: &mut SqlLintOutcom
                     );
                     f.fix = Some(Fix {
                         summary: t!("view.sql_lint.reindex_table.fix"),
-                        sql: edit,
+                        sql: edit.map(culprit_model::SuggestedSql::user_statement),
                         cost: Some(t!("view.sql_lint.reindex.cost")),
                     });
                     push_table_metrics(&mut f, rows, bytes);
@@ -569,7 +573,7 @@ fn check_maintenance(ctx: &LintStatementContext<'_>, outcome: &mut SqlLintOutcom
                     );
                     f.fix = Some(Fix {
                         summary: t!("view.sql_lint.reindex_index.fix"),
-                        sql: edit,
+                        sql: edit.map(culprit_model::SuggestedSql::user_statement),
                         cost: Some(t!("view.sql_lint.reindex.cost")),
                     });
                     push_table_metrics(&mut f, rows, bytes);

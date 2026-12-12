@@ -161,11 +161,14 @@ impl NativeEngineSpec for Sqlite {
     }
 
     fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
-        match guidance::existing_index_change(change.server(), change.index.is_disabled, &change.index.name, || {
-            change.qualified_name(portable::PROFILE.dialect())
-        }) {
+        match guidance::existing_index_change(
+            change.server(),
+            change.index.is_disabled,
+            &change.index.name,
+            &change.index.schema,
+        ) {
             guidance::ExistingIndexChange::Separate { reason } => change.separate_index(|| reason),
-            guidance::ExistingIndexChange::Restore { sql, summary } => change.restore(Some(sql), summary),
+            guidance::ExistingIndexChange::Restore { sql, summary } => change.restore(Some(sql.into()), summary),
         }
     }
 

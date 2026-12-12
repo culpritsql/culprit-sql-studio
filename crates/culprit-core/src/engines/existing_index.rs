@@ -1,4 +1,4 @@
-use crate::{Dialect, Fix, IndexStat, ResolvedServer, ServerInfo, format, t};
+use crate::{Fix, IndexStat, ResolvedServer, ServerInfo, format, t};
 
 pub enum ExistingIndexAdvice {
     /// Advice for the existing index, with a runnable statement when the engine permits one.
@@ -50,7 +50,7 @@ impl<'a> ExistingIndexChange<'a> {
         None
     }
 
-    pub(super) fn restore(&self, sql: Option<String>, mut summary: String) -> ExistingIndexAdvice {
+    pub(super) fn restore(&self, sql: Option<culprit_model::SuggestedSql>, mut summary: String) -> ExistingIndexAdvice {
         if !self.missing.is_empty() {
             summary.push(' ');
             summary.push_str(&t!(
@@ -64,9 +64,5 @@ impl<'a> ExistingIndexChange<'a> {
 
     pub(super) fn separate_index(&self, reason: impl FnOnce() -> String) -> ExistingIndexAdvice {
         ExistingIndexAdvice::Refused(self.definition_refusal().unwrap_or_else(reason))
-    }
-
-    pub(super) fn qualified_name(&self, dialect: &dyn Dialect) -> String {
-        dialect.qualified(&[&self.index.schema, &self.index.name]).unwrap_or_else(|_| "…".to_owned())
     }
 }

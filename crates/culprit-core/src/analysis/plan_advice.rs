@@ -278,7 +278,7 @@ fn qualify_catalog_insight(
     }
     // The fix's sentences, then what this scan adds to them.
     let mut fix = vec![fixed.fix.summary];
-    i.fix_sql = fixed.fix.sql;
+    i.fix_sql = fixed.fix.sql.as_ref().and_then(culprit_model::SuggestedSql::as_advice).cloned();
     fix.extend(note);
     if wide {
         fix.push(t!("view.plan_advice.index.wide_include"));
@@ -348,7 +348,7 @@ fn lookup_advice(
                 crate::analysis::indexes::widen_index_in(snapshot, access, index, &include)
         {
             fix.push(widened.summary);
-            i.fix_sql = widened.sql;
+            i.fix_sql = widened.sql.as_ref().and_then(culprit_model::SuggestedSql::as_advice).cloned();
         }
     }
     i.fix = fix.join(" ");

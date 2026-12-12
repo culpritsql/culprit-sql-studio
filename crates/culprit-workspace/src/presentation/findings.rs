@@ -22,11 +22,16 @@ pub enum FixSql {
     Unproven,
 }
 
-pub fn project(finding: &mut Finding, policy: SqlDisclosure, fix_sql: FixSql) {
-    project_with(finding, policy, fix_sql, &IdentityMasker::unstamped());
+pub fn project(finding: &mut Finding, policy: SqlDisclosure, fix_sql: FixSql) -> culprit_core::Result<()> {
+    project_with(finding, policy, fix_sql, &IdentityMasker::unstamped())
 }
 
-pub fn project_with(finding: &mut Finding, policy: SqlDisclosure, fix_sql: FixSql, masker: &IdentityMasker<'_>) {
+pub fn project_with(
+    finding: &mut Finding,
+    policy: SqlDisclosure,
+    fix_sql: FixSql,
+    masker: &IdentityMasker<'_>,
+) -> culprit_core::Result<()> {
     let projected_id = mask_finding_id(finding, policy, masker);
     let Finding { base } = finding;
     let culprit_model::finding::Finding {
@@ -92,9 +97,11 @@ pub fn project_with(finding: &mut Finding, policy: SqlDisclosure, fix_sql: FixSq
     *label = policy.opaque(label).into();
 
     if !policy.allows_original() {
-        facts.base.messages.metric_texts.retain(|&idx, _| {
-            usize::try_from(idx).ok().and_then(|i| metrics.get(i)).is_some_and(|m| m.text.is_some())
-        });
+        facts
+            .base
+            .messages
+            .metric_texts
+            .retain(|&idx, _| usize::try_from(idx).ok().and_then(|i| metrics.get(i)).is_some_and(|m| m.text.is_some()));
     }
     for (idx, Metric { label, value: _, unit: _, text, key: _ }) in metrics.iter_mut().enumerate() {
         *label = policy.opaque(label).into();
@@ -121,7 +128,7 @@ pub fn project_with(finding: &mut Finding, policy: SqlDisclosure, fix_sql: FixSq
             *summary = policy.opaque(summary).into();
         }
         *sql = match fix_sql {
-            FixSql::ReportGrammar => sql.as_deref().map(|raw| policy.sql(raw).into_owned()),
+            FixSql::ReportGrammar => sql.as_ref().map(|value| policy.redact_suggested(value)).transpose()?,
             FixSql::Unproven => sql.take().filter(|_| policy.allows_original()),
         };
         *cost = cost.as_deref().map(|text| policy.opaque(text).into());
@@ -146,6 +153,7 @@ pub fn project_with(finding: &mut Finding, policy: SqlDisclosure, fix_sql: FixSq
     }
 
     project_facts(facts, policy, masker);
+    Ok(())
 }
 
 fn project_facts(facts: &mut FindingFacts, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
@@ -303,7 +311,7 @@ mod tests {
         tampered.facts.base.messages.metric_texts.insert(0, MessageValue::Text("CANARY_TEXTLESS_METRIC_999".into()));
         tampered.facts.base.messages.metric_texts.insert(5, MessageValue::Text("CANARY_OOB_METRIC_999".into()));
 
-        project_with(&mut tampered, policy, FixSql::ReportGrammar, &masker);
+        project_with(&mut tampered, policy, FixSql::ReportGrammar, &masker).unwrap();
         let serialized = serde_json::to_string(&tampered).unwrap();
         assert!(!serialized.contains("CANARY_FIX_999"), "orphaned fix_summary leaked: {serialized}");
         assert!(!serialized.contains("CANARY_VERIFY_999"), "out-of-bounds verify message leaked: {serialized}");
@@ -347,7 +355,7 @@ mod tests {
         a2.facts.base.messages.verify =
             vec![last_run_verify, deadlock_verify, Message::from("CANARY_TRAILING_VERIFY_999")];
 
-        project_with(&mut a2, policy, FixSql::ReportGrammar, &masker);
+        project_with(&mut a2, policy, FixSql::ReportGrammar, &masker).unwrap();
         let serialized_a2 = serde_json::to_string(&a2).unwrap();
         assert!(!serialized_a2.contains("CANARY_TRAILING_VERIFY_999"), "trailing verify leaked: {serialized_a2}");
         assert_eq!(a2.facts.base.messages.verify.len(), 2);

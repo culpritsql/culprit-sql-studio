@@ -754,7 +754,7 @@ impl Out {
             &mut finding,
             policy,
             culprit_workspace::presentation::findings::FixSql::ReportGrammar,
-        );
+        )?;
         let brief = format!(
             "{} · {}
 {}",

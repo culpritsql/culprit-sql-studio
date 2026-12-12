@@ -101,7 +101,7 @@ fn check_create_index(ctx: &LintStatementContext<'_>, outcome: &mut SqlLintOutco
     f.summary = t!("view.sql_lint.create_index.mssql.summary", sql = compact_sql(ctx.stmt), table = &qual, size = size);
     f.fix = Some(Fix {
         summary: t!("view.sql_lint.create_index.mssql.fix"),
-        sql: fix_sql,
+        sql: fix_sql.map(culprit_model::SuggestedSql::user_statement),
         cost: Some(t!("view.sql_lint.create_index.mssql.cost")),
     });
     f.verify = vec![t!("view.sql_lint.create_index.verify")];

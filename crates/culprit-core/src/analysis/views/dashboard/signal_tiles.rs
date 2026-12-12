@@ -51,7 +51,7 @@ fn finding_ref(f: &Finding) -> TileFindingRef<'_> {
         title: &f.title,
         severity: f.severity,
         actionable: f.is_actionable(),
-        fix_sql: f.fix.as_ref().and_then(|fix| fix.sql.as_deref()),
+        fix_sql: f.fix.as_ref().and_then(|fix| fix.sql.as_ref()),
     }
 }
 
