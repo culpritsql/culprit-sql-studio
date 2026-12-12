@@ -169,11 +169,11 @@ async fn incompatible_structured_options_refuse_test_and_save_for_new_and_saved_
 }
 
 #[tokio::test]
-async fn absent_security_keeps_supported_legacy_and_blank_tls_options_in_test_and_save() {
-    for mode in ["verify_identity", ""] {
+async fn absent_security_preserves_valid_legacy_tls_and_refuses_invalid_modes_before_test_or_save() {
+    for (mode, supported) in [("verify_identity", true), ("", false), ("   ", false), ("private-mode-4751", false)] {
         let home = tempfile::tempdir().unwrap();
         let mut options = BTreeMap::from([("SSL-MODE".into(), mode.into()), ("region".into(), "eu-west-1".into())]);
-        if mode == "verify_identity" {
+        if supported {
             options.insert("SSL-CA".into(), "legacy-ca.pem".into());
         }
         let expected = options.clone();
@@ -183,6 +183,7 @@ async fn absent_security_keeps_supported_legacy_and_blank_tls_options_in_test_an
                 culprit_workspace::ProviderRegistration::new(
                     engine_ids::MYSQL,
                     Arc::new(move |spec, _| {
+                        assert!(supported, "invalid saved TLS mode reached the provider");
                         assert_eq!(spec.options, expected);
                         assert_eq!(spec.environment, Environment::Staging);
                         Ok(Box::new(Probe {
@@ -211,14 +212,25 @@ async fn absent_security_keeps_supported_legacy_and_blank_tls_options_in_test_an
         let settings: ConnectionSettings =
             serde_json::from_value(serde_json::json!({ "environment": "staging" })).unwrap();
         assert!(settings.security.is_none());
-        crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
+        let tested = crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
             ws.test_connection_settings_in("saved", &settings, operation).await
         })
-        .await
-        .unwrap();
+        .await;
         assert_eq!(std::fs::read(&file).unwrap(), before.as_bytes());
-        let saved = ws.set_connection_settings_in("saved", &settings).unwrap();
-        assert_eq!(saved.environment, Environment::Staging);
+        let saved = ws.set_connection_settings_in("saved", &settings);
+        if !supported {
+            let security =
+                crate::fixture_admission::fixture_engine(engine_ids::MYSQL).spec().connection_security().unwrap();
+            let refusal = culprit_protocol::connection::unknown_raw_mode(&security, "ssl-mode");
+            for error in [tested.unwrap_err(), saved.unwrap_err()] {
+                assert_eq!(error.code, ErrorCode::InvalidInput);
+                assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(&refusal).unwrap());
+            }
+            assert_eq!(std::fs::read(&file).unwrap(), before.as_bytes());
+            continue;
+        }
+        tested.unwrap();
+        assert_eq!(saved.unwrap().environment, Environment::Staging);
         assert_eq!(
             std::fs::read(file).unwrap(),
             before.replacen("environment = \"production\"", "environment = \"staging\"", 1).as_bytes(),

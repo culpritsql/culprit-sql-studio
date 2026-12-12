@@ -343,17 +343,31 @@ proptest! {
         let uri_password = url_userinfo(&password);
         let ado_password = password.replace('"', "\"\"");
         let libpq_password = password.replace('\\', "\\\\").replace('\'', "\\'");
-        let input = match style {
+        let mut input = match style {
             0 => format!("postgres://{user}:{uri_password}@{host}:5432/shop"),
             1 => format!("mysql://{user}:{uri_password}@{host}/shop"),
-            2 => format!("Server=tcp:{host},1433;Database=shop;User ID={user};Password=\"{ado_password}\";Encrypt=True"),
+            2 => format!("Server=tcp:{host},1433;Database=shop;User ID={user};Password=\"{ado_password}\""),
             _ => format!("host={host} port=5432 dbname=shop user={user} password='{libpq_password}'"),
         };
+        if style == 2 {
+            let encrypted = format!("{input};Encrypt=True");
+            // A file picker leaves server properties with their SQL Server owner. Other
+            // server pickers classify options against their own declared dialect.
+            if picked.as_ref().is_some_and(|id| id != &engine_ids::MSSQL && id != &engine_ids::SQLITE) {
+                let refused = parse_fixture_connection(&encrypted, picked.clone(), false)
+                    .err().ok_or_else(|| TestCaseError::fail("foreign Encrypt option was accepted"))?;
+                let shown = serde_json::to_value(&refused).unwrap();
+                prop_assert!(!contains_secret(&shown, &password));
+                prop_assert_eq!(shown, serde_json::to_value(culprit_protocol::connection::unknown_option_error("Encrypt")).unwrap());
+            } else {
+                input = encrypted;
+            }
+        }
         let parsed = parse_fixture_connection(&input, picked, false)
             .map_err(|error| TestCaseError::fail(error.to_string()))?;
         let shown = serde_json::to_value(&parsed).unwrap();
         prop_assert!(!contains_secret(&shown, &password), "the password came back: {shown}");
-        prop_assert!(parsed.has_password, "{input}");
+        prop_assert!(parsed.has_password, "pasted password was lost for connection style {style}");
     }
 
     /// Arbitrary text as a connection string: refused or read, never a crash.
