@@ -211,7 +211,7 @@ fn project_facts(facts: &mut FindingFacts, policy: SqlDisclosure, masker: &Ident
         *key = masker.mask(SensitiveKind::NativeIdentity, key);
     }
     for file in storage_files {
-        file.redact_labels(None, |kind, raw| masker.mask(kind, raw));
+        masker.mask_file_reference(file);
     }
     if let Some(holder) = cleanup_holder {
         *holder = masker.mask(SensitiveKind::NativeIdentity, holder);

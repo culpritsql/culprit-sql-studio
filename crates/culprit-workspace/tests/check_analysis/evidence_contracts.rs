@@ -1075,7 +1075,7 @@ fn snapshot_with_slow_file() -> Snapshot {
         name: "/private/file-path-canary/data.db".into(),
         name_token: None,
         kind: culprit_core::FileKind::Data,
-        database: Some(s.server.database.clone()),
+        database: Some(s.server.database.to_ascii_uppercase()),
         reads: 5000.0,
         read_ms: Some(250_000.0),
         read_bytes: Some(5000.0 * 8192.0),
@@ -1142,6 +1142,10 @@ fn sharing_file_evidence_keeps_finding_links_without_the_path() {
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&s.server.engine)).unwrap();
     let source = culprit_core::ResolvedSnapshot::resolve(&s, &roster).unwrap();
     let published = culprit_core::redact::redact_finding_in(finding, &source).unwrap();
+    let admitted = culprit_core::ResolvedReport::resolve(&original, &roster).unwrap();
+    let report = culprit_workspace::presentation::disclosure::report(&admitted).unwrap();
+    let row = report.findings.iter().find(|f| f.check == "slow-storage").unwrap();
+    assert_eq!(row.facts.storage_files, published.facts.storage_files);
     assert_eq!(published.facts.storage_files, [reference]);
     let mut forged = original_file.reference();
     forged.name_token = Some(super::fixture_file_token("another-file"));
@@ -1172,6 +1176,25 @@ fn sharing_file_evidence_keeps_finding_links_without_the_path() {
         for marker in ["file-path-canary", "file-replica-canary", "file-epoch-canary"] {
             assert!(!wire.contains(marker), "leaked {marker}");
         }
+    }
+}
+
+#[test]
+fn mismatched_file_claim_cannot_become_authoritative_through_shared_replay() {
+    let mut snapshot = snapshot_with_slow_file();
+    let forged = super::fixture_file_token("another-file");
+    snapshot.pressure.as_mut().unwrap().files[0].name_token = Some(forged.clone());
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+    let owner = roster.require(&snapshot.server.engine).unwrap();
+    let source = culprit_core::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+    let shared = culprit_core::redact::redact_snapshot_in(&source).unwrap();
+    let file = &shared.pressure.as_ref().unwrap().files[0];
+    assert_ne!(file.name, forged.as_str());
+    assert!(file.name_token.is_none());
+    let replay: Snapshot = serde_json::from_slice(&serde_json::to_vec(&shared).unwrap()).unwrap();
+    for input in [snapshot, replay] {
+        let report = culprit_core::analysis::analyze_admitted(input, &[], &roster, owner).unwrap();
+        assert!(report.findings.iter().all(|finding| finding.check != "slow-storage"));
     }
 }
 

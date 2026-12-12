@@ -26,34 +26,37 @@ impl<'a> StorageIdentities<'a> {
 
 impl FileReference {
     fn projected(mut self, selected: &str, stamps: &StampLookup<'_>) -> Option<Self> {
-        if stamps.mask(SensitiveKind::FilePath, &self.name) != self.name_token.as_ref()?.as_str() {
-            return None;
-        }
         let mut complete = true;
         self.redact_labels(Some(selected), |kind, raw| {
             let masked = stamps.mask(kind, raw);
             complete &= masked != REDACTED_PLACEHOLDER;
             masked
         });
-        complete.then_some(self)
+        (complete && self.name_token.is_some()).then_some(self)
     }
 
     /// Share all private fields in the population together. A database's case
     /// variants refer to the selected source and must use its canonical token.
     pub fn redact_labels(&mut self, selected: Option<&str>, mut mask: impl FnMut(SensitiveKind, &str) -> String) {
         use SensitiveKind::{DatabaseName, Epoch, FilePath, Replica};
-        self.name =
-            self.name_token.as_ref().map_or_else(|| mask(FilePath, &self.name), |token| token.as_str().to_owned());
-        if let Some(database) = &mut self.database {
+        let Self { name, name_token, kind: _, context, database, scope: _, stats_reset, write_operation: _ } = self;
+        // A claimed token is never proof by itself. Retain the receipt only if
+        // this source independently resolves the original label to that token.
+        *name = mask(FilePath, name);
+        if name_token.as_ref().is_some_and(|token| token.as_str() != name.as_str()) {
+            *name_token = None;
+        }
+        if let Some(database) = database {
             let source = selected.filter(|name| database.eq_ignore_ascii_case(name)).unwrap_or(database);
             *database = mask(DatabaseName, source);
         }
-        let valid = self.context.is_valid();
-        if let Some(id) = &mut self.context.replica_id {
+        let valid = context.is_valid();
+        let super::FileIoContext { read: _, write: _, replica_id } = context;
+        if let Some(id) = replica_id {
             // Masking must never turn malformed input into valid latency accounting.
             *id = if valid { mask(Replica, id) } else { String::new() };
         }
-        if let Some(at) = &mut self.stats_reset
+        if let Some(at) = stats_reset
             && !crate::redact::is_valid_timestamp(at)
         {
             *at = mask(Epoch, at);
@@ -78,6 +81,7 @@ impl FileIo {
 
     fn apply_labels(&mut self, reference: FileReference) {
         self.name = reference.name;
+        self.name_token = reference.name_token;
         self.database = reference.database;
         self.context = reference.context;
         self.stats_reset = reference.stats_reset;
