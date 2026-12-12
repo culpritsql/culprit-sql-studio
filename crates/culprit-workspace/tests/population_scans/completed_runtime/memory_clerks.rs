@@ -161,20 +161,8 @@ async fn an_opaque_result_cannot_be_reassigned_to_a_different_saved_connection()
     let captured = capture(false).await;
     let (_home, workspace, state) = workspace(snapshots(), SourceShutdown::Quiescent);
     let original = analyze(&captured).await;
-    let error = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
-        workspace
-            .scan_with_captured_evidence(
-                "another-connection",
-                &options(),
-                None,
-                culprit_workspace::CapturedEvidenceInput::MemoryClerks(original),
-                operation,
-            )
-            .await
-    })
-    .await
-    .unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
+    assert_mssql_capture_cannot_move(&workspace, culprit_workspace::CapturedEvidenceInput::MemoryClerks(original))
+        .await;
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
 }
 

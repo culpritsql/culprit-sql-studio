@@ -515,7 +515,7 @@ async fn scan_shared_resource_replay(engine: EngineId, evidence: SharedResourceE
         vec![],
     )
     .unwrap();
-    let workspace = Workspace::open_in(root.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
+    let workspace = provisioned_workspace(root.path().to_owned(), Arc::new(culprit_portable_roster::builtin_roster()))
         .with_provider(engine.clone(), registration)
         .unwrap();
     workspace.add_connection(crate::observed::fixture_reader("shop", &engine)).unwrap();
