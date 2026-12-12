@@ -6,9 +6,9 @@ use crate::{
 };
 use culprit_model::locate_error;
 use culprit_model::{Result, Roster, error_detail::DeliveryProblem};
-use culprit_protocol::EvidenceGap;
 use culprit_protocol::TelemetryStream;
 use culprit_protocol::{DiagnosticCaptureRef, ReferenceCoverage};
+use culprit_protocol::{EvidenceGap, MAX_SYNTHESIS_CAPTURES, ReplaySource};
 
 pub mod context;
 mod domain;
@@ -21,6 +21,42 @@ pub use proof::{
 
 pub use domain::{CaptureDomain, RecordBinding};
 pub(crate) use domain::{ExportCapture, authenticate_row};
+
+/// Caller-ordered originals with distinct capture identities. The selection borrows existing
+/// receipts. It cannot grant access to another reader or substitute a derived report for a source.
+pub struct SelectedOriginals<'a, D: OriginalProjectionTypes> {
+    originals: &'a [&'a dyn OriginalProjection<D>],
+    primary: &'a dyn OriginalProjection<D>,
+}
+
+impl<'a, D: OriginalProjectionTypes> SelectedOriginals<'a, D> {
+    pub fn check(originals: &'a [&'a dyn OriginalProjection<D>]) -> Result<Self>
+    where
+        D::Source: ReplaySource,
+    {
+        let primary = *originals.first().ok_or_else(|| locate_error!(invalid()))?;
+        if originals.len() > MAX_SYNTHESIS_CAPTURES {
+            return Err(locate_error!(invalid()));
+        }
+        for (index, original) in originals.iter().enumerate() {
+            if !original.original().is_valid()
+                || original.source().replay_origin().is_none()
+                || originals[..index].iter().any(|before| before.capture() == original.capture())
+            {
+                return Err(locate_error!(invalid()));
+            }
+        }
+        Ok(Self { originals, primary })
+    }
+
+    pub fn primary(&self) -> &'a dyn OriginalProjection<D> {
+        self.primary
+    }
+
+    pub fn all(&self) -> &'a [&'a dyn OriginalProjection<D>] {
+        self.originals
+    }
+}
 
 /// Borrow journal and warehouse proofs without rematerializing their rows or changing caller order.
 pub fn borrow_originals<D: OriginalProjectionTypes>(

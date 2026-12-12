@@ -131,70 +131,42 @@ pub trait OperationalMeaning<Domain: OperationalDomain>: Send + Sync {
     ) -> Result<()>;
 }
 
-/// Verify each requested original before building a reply. The limit covers the primary and its context.
-pub fn verify_originals<'a, Capture, Proof>(
-    primary: &'a Capture,
-    context: &[&'a Capture],
-    maximum: usize,
-    verify: impl Fn(&'a Capture) -> Result<Proof>,
-) -> Result<Vec<Proof>> {
-    if context.len() >= maximum {
-        return Err(culprit_model::error_detail::DeliveryProblem::Capacity.error());
-    }
-    std::iter::once(primary).chain(context.iter().copied()).map(verify).collect()
-}
-
-/// A prepared primary and context retain caller order. This helper confers no authority to open another source.
-pub struct SelectedOriginals<'a, Original: ?Sized> {
-    originals: &'a [&'a Original],
-    primary: &'a Original,
-}
-
-impl<'a, Original: ?Sized> SelectedOriginals<'a, Original> {
-    pub fn check<Id: Eq + ?Sized>(
-        originals: &'a [&'a Original],
-        maximum: usize,
-        admissible_display: bool,
-        id: impl Fn(&Original) -> &Id,
-        valid: impl Fn(&Original) -> bool,
-        is_original: impl Fn(&Original) -> bool,
-    ) -> Result<Self> {
-        use culprit_model::{error_detail::DeliveryProblem, locate_error};
-        let primary = *originals.first().ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
-        if !admissible_display
-            || originals.len() > maximum
-            || originals.iter().enumerate().any(|(index, original)| {
-                !valid(original) || originals[..index].iter().any(|before| id(before) == id(original))
-            })
-            || originals.iter().any(|original| !is_original(original))
-        {
-            return Err(locate_error!(DeliveryProblem::Integrity.error()));
-        }
-        Ok(Self { originals, primary })
-    }
-
-    pub fn primary(&self) -> &'a Original {
-        self.primary
-    }
-
-    pub fn all(&self) -> &'a [&'a Original] {
-        self.originals
-    }
-}
-
 pub const MAX_SYNTHESIS_CAPTURES: usize = 256;
 
-/// The caller supplies immutable originals and the exact roster for this synthesis action.
-pub struct SynthesisRequest<'a, Original: ?Sized, Display, Issue> {
-    pub originals: &'a [&'a Original],
-    pub recorded_at: &'a str,
-    pub display: &'a Display,
-    pub context_issues: Vec<Issue>,
-    pub roster: &'a Roster,
+/// A stored source declares its role. Derived results cannot be replayed as originals.
+#[derive(Clone, Copy)]
+pub enum ReplayOrigin<'a> {
+    Revision,
+    Catalog { observed_until: &'a str },
+    Observation,
 }
 
-/// The native composition turns a selected original into the concrete output types it owns.
-pub trait SynthesisBackend<Original: ?Sized, Display, Issue> {
-    type Reply;
-    fn analyze(&self, request: SynthesisRequest<'_, Original, Display, Issue>) -> Result<Self::Reply>;
+pub trait ReplaySource {
+    fn replay_origin(&self) -> Option<ReplayOrigin<'_>>;
+}
+
+use crate::derived_diagnosis::{DerivedChangeEvaluation, DerivedDiagnosisDescription, DerivedFindingEvaluations};
+use crate::synthesis_output_budget::OutputBudget;
+use culprit_model::derived_diagnosis::DerivedContextIssue;
+
+/// Only the native projection knows the concrete incident, finding and change unions.
+/// An evaluated empty family must stay distinct from a family that could not be evaluated.
+#[derive(Default)]
+pub struct ProjectedEvidence {
+    pub incidents: Option<usize>,
+    pub findings: Option<usize>,
+    pub changes: usize,
+    pub evaluations: DerivedFindingEvaluations,
+}
+
+/// The native owner prepares the interpretations and lends a concrete reply to the portable replay service.
+pub trait SynthesisProjection {
+    type Reply: Serialize;
+
+    fn context_issues(&self) -> Vec<DerivedContextIssue>;
+    fn change_evaluations(&self) -> Result<Vec<DerivedChangeEvaluation>>;
+    fn empty(description: DerivedDiagnosisDescription) -> Self::Reply;
+    fn project(self, output: &mut Self::Reply, budget: &mut OutputBudget) -> Result<ProjectedEvidence>;
+    fn description(output: &mut Self::Reply) -> &mut DerivedDiagnosisDescription;
+    fn validate(output: &Self::Reply) -> Result<()>;
 }

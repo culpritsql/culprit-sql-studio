@@ -9,7 +9,6 @@ pub mod collected_resources;
 pub mod incident_history;
 pub mod operational_reports;
 mod original_projection;
-mod output_budget;
 pub mod report_parts;
 mod retained_access;
 mod retained_plan;

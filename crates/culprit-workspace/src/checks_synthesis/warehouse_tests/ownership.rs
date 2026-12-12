@@ -34,6 +34,10 @@ fn replay_with_both_policies(
     let originals = culprit_evidence::original_projection::borrow_originals(&proofs);
     let roster = culprit_portable_roster::builtin_subset(&[primary.source().target.engine()]).unwrap();
     let scoped = analyzer(roster).analyze_originals(&originals, recorded_at, &display, vec![]).unwrap();
+    assert_eq!(
+        full.description.inputs.iter().map(|input| &input.capture).collect::<Vec<_>>(),
+        originals.iter().map(|original| original.original()).collect::<Vec<_>>()
+    );
     assert_eq!(full.description.inputs, scoped.description.inputs);
     assert_eq!(full.description.analysis_id, scoped.description.analysis_id);
     (full, scoped)
@@ -45,6 +49,8 @@ async fn scoped_incident_redaction_preserves_the_serialized_incident() {
     let primary =
         capture_selected(source, rows, 501, "2020-01-01T12:15:00Z", &[EvidenceFamily::OperationalSamples]).await;
     let (full, scoped) = replay_with_both_policies(&primary, &[]);
+    assert_eq!(full.description.inputs[0].role, DerivedInputRole::Revision);
+    assert_eq!(full.description.output_coverage.incidents, DerivedOutputCoverage::Evaluated);
     assert_eq!(full.incidents.len(), 1);
     assert_eq!(serde_json::to_vec(&full.incidents).unwrap(), serde_json::to_vec(&scoped.incidents).unwrap());
 }
@@ -88,10 +94,25 @@ async fn rep_gauge_capture(minute: u8, queue: u64) -> EvidenceCapture {
 }
 
 #[tokio::test]
+async fn a_duplicate_original_is_refused_before_any_native_comparison() {
+    let capture = rep_gauge_capture(1, 7).await;
+    let original = capture.verified_original().unwrap();
+    let display = DerivedDisplayContext { connection_alias: "Orders".into(), environment: None, database_name: None };
+    let error = analyzer(culprit_portable_roster::builtin_roster())
+        .analyze_originals(&[&original, &original], "2026-11-22T10:01:00Z", &display, vec![])
+        .unwrap_err();
+    assert_eq!(error.detail, DeliveryProblem::Integrity.error().detail);
+}
+
+#[tokio::test]
 async fn scoped_replication_redaction_preserves_the_serialized_change() {
     let earlier = rep_gauge_capture(1, 7).await;
     let later = rep_gauge_capture(4, 107).await;
     let (full, scoped) = replay_with_both_policies(&later, &[&earlier]);
+    assert_eq!(full.description.observed_from, canonical_time(earlier.collected_from()).unwrap());
+    assert_eq!(full.description.observed_until, canonical_time(later.collected_until()).unwrap());
+    assert_eq!(full.description.output_coverage.changes, DerivedOutputCoverage::Evaluated);
+    assert_eq!(full.description.counts.changes, 1);
     assert_eq!(full.changes.len(), 1);
     assert_eq!(full.changes[0].change.kind, culprit_core::EventKind::Replication);
     assert_eq!(serde_json::to_vec(&full.changes).unwrap(), serde_json::to_vec(&scoped.changes).unwrap());
@@ -124,6 +145,11 @@ async fn scoped_setting_redaction_preserves_the_serialized_change() {
     let before = changed_setting(&original, "2020-01-01T10:00:00Z", "0", 521).await;
     let after = changed_setting(&original, "2020-01-01T11:00:00Z", "8", 522).await;
     let (full, scoped) = replay_with_both_policies(&primary, &[&before, &after]);
+    assert_eq!(full.description.inputs[0].role, DerivedInputRole::Observation);
+    for input in &full.description.inputs[1..] {
+        assert_eq!(input.role, DerivedInputRole::Catalog);
+        assert!(input.catalog.as_ref().is_some_and(|catalog| catalog.native_time.is_some()));
+    }
     assert_eq!(full.changes.len(), 1);
     assert_eq!(full.changes[0].change.object.as_deref(), Some("MAXDOP"));
     assert_eq!(serde_json::to_vec(&full.changes).unwrap(), serde_json::to_vec(&scoped.changes).unwrap());

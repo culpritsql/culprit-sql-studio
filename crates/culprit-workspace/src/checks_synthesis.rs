@@ -8,7 +8,7 @@ use culprit_core::{ComponentVersion, DerivedContextIssue, DerivedDiagnosis, Deri
 #[cfg(test)]
 use culprit_core::{telemetry::*, *};
 use culprit_evidence::original_projection::OriginalProjection;
-use culprit_synthesis::checks_synthesis::{self as synthesis, SynthesisRequest};
+use culprit_synthesis::checks_synthesis as synthesis;
 use std::sync::Arc;
 
 #[cfg(test)]
@@ -60,8 +60,16 @@ impl ChecksSynthesizer {
         context_issues: Vec<DerivedContextIssue>,
     ) -> Result<DerivedDiagnosis> {
         synthesis::analyze_originals_in(
-            &self.inner,
-            SynthesisRequest { originals, recorded_at, display, context_issues, roster: &self.roster },
+            synthesis::SynthesisRequest {
+                originals,
+                recorded_at,
+                display,
+                context_issues,
+                roster: &self.roster,
+                analyzer: self.analyzer(),
+                rules_version: self.rules_version(),
+            },
+            |selection, roster| self.inner.prepare(selection, roster),
         )
     }
 
