@@ -5,8 +5,8 @@ use culprit_model::plan::{
     MAX_PLAN_BYTES, PlanAutomaticIndex, PlanConversionIssue, PlanExecutionMode, PlanIndexColumns, PlanNode,
     PlanParentRelationship, PortablePlan as Plan, is_hex_hash, is_iso_timestamp, is_server_version,
     is_valid_decoded_plan_ident, is_valid_subplan_name, plan_redaction_codes as codes, redact_json_prop_for_profile,
-    redact_plan_expression_for_grammar, sanitize_plan_index_hint, sanitize_plan_relation_name,
-    sanitize_scanner_identifier_keep, sanitize_sql_type_name, strip_expression_db_qualifiers,
+    redact_plan_expression_for_grammar, sanitize_plan_index_hint, sanitize_scanner_identifier_keep,
+    sanitize_sql_type_name, strip_expression_db_qualifiers,
 };
 use culprit_model::{PlanPolicy, PlanProfile, Properties, catalog_key, dialect::GrammarProfile};
 
@@ -34,15 +34,6 @@ impl PlanRedaction {
             redact_parameter_type,
         }
     }
-}
-
-fn fact_enum_slice(plan: &'static PlanProfile, field: &str) -> &'static [&'static str] {
-    plan.plan_fact_enums.iter().find(|(k, _)| *k == field).map_or(&[], |(_, vals)| *vals)
-}
-
-fn match_fact_enum(plan: &'static PlanProfile, field: &str, value: &str) -> Option<String> {
-    let trimmed = value.trim();
-    fact_enum_slice(plan, field).iter().any(|allowed| allowed.eq_ignore_ascii_case(trimmed)).then(|| trimmed.to_owned())
 }
 
 fn match_fact_catalog(plan: &'static PlanProfile, field: &str, value: &str) -> Option<String> {
@@ -145,7 +136,7 @@ fn redact_prop_value(key: &str, value: &str, policy: PlanRedaction) -> String {
                 }
             }
             codes::PROP_VERSION => {
-                if is_server_version(value, fact_enum_slice(policy.plan, "server_version_suffix")) {
+                if is_server_version(value, policy.plan.fact_values("server_version_suffix")) {
                     value.to_owned()
                 } else {
                     "…".into()
@@ -242,21 +233,19 @@ fn redact_plan_for(plan: &Plan, policy: PlanRedaction) -> Plan {
                 f.selectivity_guess.as_deref().and_then(|v| match_fact_catalog(policy.plan, "selectivity_guess", v));
             f.partition_pruning =
                 f.partition_pruning.as_deref().and_then(|v| match_fact_catalog(policy.plan, "partition_pruning", v));
-            f.table_kind = f.table_kind.as_deref().and_then(|v| match_fact_enum(policy.plan, "table_kind", v));
-            f.index_method = f.index_method.as_deref().and_then(|v| match_fact_enum(policy.plan, "index_method", v));
+            f.table_kind = f.table_kind.as_deref().and_then(|v| policy.plan.declared_fact("table_kind", v));
+            f.index_method = f.index_method.as_deref().and_then(|v| policy.plan.declared_fact("index_method", v));
             f.join_filter = f.join_filter.as_deref().map(|v| redact_plan_text(v, policy));
-            f.storage = f.storage.as_deref().and_then(|v| match_fact_enum(policy.plan, "storage", v));
-            f.join_buffer = f.join_buffer.as_deref().and_then(|v| match_fact_enum(policy.plan, "join_buffer", v));
-            f.join_buffer_join_type = f
-                .join_buffer_join_type
-                .as_deref()
-                .and_then(|v| match_fact_enum(policy.plan, "join_buffer_join_type", v));
+            f.storage = f.storage.as_deref().and_then(|v| policy.plan.declared_fact("storage", v));
+            f.join_buffer = f.join_buffer.as_deref().and_then(|v| policy.plan.declared_fact("join_buffer", v));
+            f.join_buffer_join_type =
+                f.join_buffer_join_type.as_deref().and_then(|v| policy.plan.declared_fact("join_buffer_join_type", v));
             f.table_alias =
                 f.table_alias.as_deref().and_then(|v| sanitize_scanner_identifier_keep(v, policy.grammar, 1, 1, false));
             f.subplan_name =
                 f.subplan_name.as_deref().filter(|v| is_valid_subplan_name(v, policy.grammar)).map(str::to_owned);
             f.aggregate_strategy =
-                f.aggregate_strategy.as_deref().and_then(|v| match_fact_enum(policy.plan, "aggregate_strategy", v));
+                f.aggregate_strategy.as_deref().and_then(|v| policy.plan.declared_fact("aggregate_strategy", v));
             f.table_missing = f
                 .table_missing
                 .as_deref()
@@ -293,43 +282,26 @@ fn redact_plan_for(plan: &Plan, policy: PlanRedaction) -> Plan {
             for c in &mut f.conversions {
                 c.expression = redact_plan_text(&c.expression, policy);
                 if let PlanConversionIssue::Other(v) = &mut c.issue {
-                    *v = match_fact_enum(policy.plan, "conversion_issue", v).unwrap_or_else(|| "…".into());
+                    *v = policy.plan.declared_fact("conversion_issue", v).unwrap_or_else(|| "…".into());
                 }
             }
             if let Some(PlanParentRelationship::Other(v)) = &f.parent_relationship
-                && match_fact_enum(policy.plan, "parent_relationship", v).is_none()
+                && policy.plan.declared_fact("parent_relationship", v).is_none()
             {
                 f.parent_relationship = None;
             }
             for mode in [&mut f.actual_execution_mode, &mut f.estimated_execution_mode] {
                 if let Some(PlanExecutionMode::Other(v)) = mode
-                    && match_fact_enum(policy.plan, "execution_mode", v).is_none()
+                    && policy.plan.declared_fact("execution_mode", v).is_none()
                 {
                     *mode = None;
                 }
             }
             f
         };
-        let mut names = n.names.clone();
-        names.relation = names.relation.as_ref().and_then(|r| sanitize_plan_relation_name(r, policy.plan));
-        names.partition_parent =
-            names.partition_parent.as_ref().and_then(|r| sanitize_plan_relation_name(r, policy.plan));
-        names.index = names.index.as_ref().filter(|i| is_valid_decoded_plan_ident(i.as_str())).cloned();
-        names.alias = names.alias.as_ref().filter(|a| is_valid_decoded_plan_ident(a.as_str())).cloned();
         let op = if is_known_operator(&n.op, policy.plan.plan_operators) { n.op.clone() } else { "…".into() };
-        let object = n
-            .object
-            .as_deref()
-            .and_then(|v| sanitize_scanner_identifier_keep(v, policy.grammar, 4, policy.ident_keep_parts, true));
-        let index = n.index.as_deref().and_then(|v| {
-            sanitize_scanner_identifier_keep(v, policy.grammar, 2, 2, false)
-                .or_else(|| match_fact_enum(policy.plan, "synthetic_index", v))
-        });
-        PlanNode {
-            names,
+        let mut projected = PlanNode {
             op,
-            object,
-            index,
             facts,
             detail: n.detail.as_deref().map(|d| redact_plan_text(d, policy)),
             seek_predicate: n.seek_predicate.as_deref().map(|p| redact_plan_text(p, policy)),
@@ -337,7 +309,9 @@ fn redact_plan_for(plan: &Plan, policy: PlanRedaction) -> Plan {
             props: redact_props(&n.props, policy),
             children: n.children.iter().map(|c| node(c, policy)).collect(),
             ..n.clone()
-        }
+        };
+        projected.redact_names(policy.grammar, policy.plan);
+        projected
     }
     let mut portable = Plan {
         view: None,
@@ -353,14 +327,14 @@ fn redact_plan_for(plan: &Plan, policy: PlanRedaction) -> Plan {
     };
     {
         let f = &mut portable.facts;
-        f.flavor = f.flavor.as_deref().and_then(|v| match_fact_enum(policy.plan, "flavor", v));
+        f.flavor = f.flavor.as_deref().and_then(|v| policy.plan.declared_fact("flavor", v));
         f.server_version = f
             .server_version
             .as_deref()
-            .filter(|v| is_server_version(v, fact_enum_slice(policy.plan, "server_version_suffix")))
+            .filter(|v| is_server_version(v, policy.plan.fact_values("server_version_suffix")))
             .map(str::to_owned);
         f.memory_grant_warning =
-            f.memory_grant_warning.as_deref().and_then(|v| match_fact_enum(policy.plan, "memory_grant_warning", v));
+            f.memory_grant_warning.as_deref().and_then(|v| policy.plan.declared_fact("memory_grant_warning", v));
         f.compiled_parameters = f.compiled_parameters.as_deref().map(|v| redact_plan_text(v, policy));
         if let Some(context) = &mut f.parameter_context {
             redact_parameter_context_for(context, policy);
@@ -368,7 +342,7 @@ fn redact_plan_for(plan: &Plan, policy: PlanRedaction) -> Plan {
         for c in &mut f.conversions {
             c.expression = redact_plan_text(&c.expression, policy);
             if let PlanConversionIssue::Other(v) = &mut c.issue {
-                *v = match_fact_enum(policy.plan, "conversion_issue", v).unwrap_or_else(|| "…".into());
+                *v = policy.plan.declared_fact("conversion_issue", v).unwrap_or_else(|| "…".into());
             }
         }
         f.changed_columns.retain_mut(|col| {
@@ -388,13 +362,13 @@ fn redact_plan_for(plan: &Plan, policy: PlanRedaction) -> Plan {
             f.generic_plan_reason.as_deref().and_then(|v| match_fact_catalog(policy.plan, "generic_plan_reason", v));
         f.cost_basis = f.cost_basis.as_deref().and_then(|v| match_fact_catalog(policy.plan, "cost_basis", v));
         f.parallelism_blocker =
-            f.parallelism_blocker.as_deref().and_then(|v| match_fact_enum(policy.plan, "parallelism_blocker", v));
+            f.parallelism_blocker.as_deref().and_then(|v| policy.plan.declared_fact("parallelism_blocker", v));
         f.optimization_early_abort = f
             .optimization_early_abort
             .as_deref()
-            .and_then(|v| match_fact_enum(policy.plan, "optimization_early_abort", v));
+            .and_then(|v| policy.plan.declared_fact("optimization_early_abort", v));
         f.statistics_maintenance =
-            f.statistics_maintenance.as_deref().and_then(|v| match_fact_enum(policy.plan, "statistics_maintenance", v));
+            f.statistics_maintenance.as_deref().and_then(|v| policy.plan.declared_fact("statistics_maintenance", v));
         f.query_hash = f.query_hash.as_deref().filter(|v| is_hex_hash(v)).map(str::to_owned);
         f.query_identifier = f
             .query_identifier

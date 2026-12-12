@@ -349,11 +349,12 @@ fn warnings(plan: &Plan) -> Vec<String> {
 
 fn node_label(node: &PlanNode, policy: SqlDisclosure) -> String {
     let mut label = if policy.allows_original() { node.op.clone() } else { format!("{:?}", node.kind) };
-    if let Some(object) = &node.object {
+    let (object, index) = policy.plan_labels(node);
+    if let Some(object) = object {
         label.push(' ');
-        label.push_str(object);
+        label.push_str(&object);
     }
-    if let Some(index) = &node.index {
+    if let Some(index) = index {
         label.push_str(&format!(" ({index})"));
     }
     label
@@ -385,10 +386,13 @@ fn plan_tree_in(view: PlanView<'_>, policy: SqlDisclosure) -> String {
 
 pub fn plan_insights_in(view: PlanView<'_>, policy: SqlDisclosure) -> culprit_core::Result<Value> {
     let admitted = culprit_core::analysis::plan_presentation::insight_set_in(view)?;
-    Ok(plan_insights_with(view, admitted.insights(), policy, |insight| admitted.stated_share(insight)))
+    plan_insights_with(view, admitted.insights(), policy, |insight| admitted.stated_share(insight))
 }
 
-pub fn prepared_plan_insights(plan: &culprit_workspace::PreparedPlan, policy: SqlDisclosure) -> Value {
+pub fn prepared_plan_insights(
+    plan: &culprit_workspace::PreparedPlan,
+    policy: SqlDisclosure,
+) -> culprit_core::Result<Value> {
     plan_insights_with(plan.view(), plan.insights(), policy, |insight| plan.stated_share(insight))
 }
 
@@ -397,28 +401,35 @@ fn plan_insights_with(
     found: &culprit_core::PlanInsights,
     policy: SqlDisclosure,
     stated_share: impl Fn(&culprit_core::PlanInsight) -> Option<f64>,
-) -> Value {
+) -> culprit_core::Result<Value> {
     let policy = plan_disclosure(view, policy);
     let plan = view.wire();
-    json!({
+    let insights = found
+        .items
+        .iter()
+        .map(|item| {
+            let fix_sql = item.fix_sql.as_ref().map(|sql| policy.present_advice(sql)).transpose()?;
+            Ok(json!({
+                "rule": item.rule,
+                "severity": item.severity,
+                // Only a measured share belongs here. A ranking weight is not a measurement.
+                "impact": stated_share(item).map(|s| round(s, 3)),
+                "operators": item.nodes,
+                "title": policy.opaque(&item.title),
+                "detail": policy.opaque(&item.detail),
+                "fix": policy.opaque(&item.fix),
+                "fix_sql": fix_sql,
+                "verify": policy.opaque(&item.verify),
+            }))
+        })
+        .collect::<culprit_core::Result<Vec<_>>>()?;
+    Ok(json!({
         "engine": plan.engine,
         "kind": plan.kind,
-        "insights": found.items.iter().map(|i| json!({
-            "rule": i.rule,
-            "severity": i.severity,
-            // The share of the plan's work where the plan states one (`insights::stated_share`): null where the rule
-            // ranks by its own weight, the plan has no costs or is cheap, or the step's cost rests on a guess.
-            "impact": stated_share(i).map(|s| round(s, 3)),
-            "operators": i.nodes,
-            "title": policy.opaque(&i.title),
-            "detail": policy.opaque(&i.detail),
-            "fix": policy.opaque(&i.fix),
-            "fix_sql": i.fix_sql.as_deref().map(|sql| policy.sql(sql)),
-            "verify": policy.opaque(&i.verify),
-        })).collect::<Vec<_>>(),
+        "insights": insights,
         "note": found.note.as_deref().map(|text| policy.opaque(text)),
         "tree": plan_tree_in(view, policy),
-    })
+    }))
 }
 
 pub fn plan_in(view: PlanView<'_>, policy: SqlDisclosure) -> culprit_core::Result<Value> {
@@ -535,7 +546,7 @@ fn plan_value(view: PlanView<'_>, found: &culprit_core::PlanInsights, policy: Sq
         }),
         "current_type_schema": culprit_workspace::presentation::plan_schema::type_schema(view, policy),
         "warnings": warnings(plan),
-        "index_hints": plan.index_hints.iter().map(|h| json!({
+        "index_hints": plan.index_hints.iter().map(|h| policy.plan_index_hint(h)).map(|h| json!({
             "target": h.target,
             "equality": h.equality,
             "inequality": h.inequality,

@@ -62,7 +62,9 @@ impl Out {
             Err(error) => return self.error(&error),
         };
         let mut published_insights = found.clone();
-        project_insights(&mut published_insights, policy);
+        if let Err(error) = project_insights(&mut published_insights, policy) {
+            return self.error(&error);
+        }
         let found = &published_insights;
         let input = PlanInput::from_view(view);
         let plan = view.wire();
@@ -146,7 +148,8 @@ impl Out {
                     DIM,
                     &t!(
                         "ui.actual_summary.slowest",
-                        operator = culprit_plans::export::node_label_for_grammar(node, input.portable().policy().grammar()),
+                        operator =
+                            culprit_plans::export::node_label_for_grammar(node, input.portable().policy().grammar()),
                         time = format::duration(own_ms),
                         share = format::percent(share)
                     )

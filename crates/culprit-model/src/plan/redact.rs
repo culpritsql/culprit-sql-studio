@@ -725,6 +725,46 @@ pub fn format_plan_relation_for_grammar(relation: &crate::PlanRelationName, gram
         .join(".")
 }
 
+impl PlanProfile {
+    pub fn fact_values(&self, field: &str) -> &'static [&'static str] {
+        self.plan_fact_enums.iter().find(|(k, _)| *k == field).map_or(&[], |(_, vals)| *vals)
+    }
+
+    pub fn declared_fact(&self, field: &str, value: &str) -> Option<String> {
+        let trimmed = value.trim();
+        self.fact_values(field).iter().any(|allowed| allowed.eq_ignore_ascii_case(trimmed)).then(|| trimmed.to_owned())
+    }
+}
+
+impl super::PlanNode {
+    /// Display names are SQL tokens. Validate them as a whole before removing
+    /// leading private qualifiers, keeping their original quoting intact.
+    pub(crate) fn projected_labels(
+        &self,
+        grammar: &GrammarProfile,
+        plan: &PlanProfile,
+    ) -> (Option<String>, Option<String>) {
+        let keep = usize::from(plan.plan_ident_keep_parts.max(1));
+        let object = self.object.as_deref().and_then(|v| sanitize_scanner_identifier_keep(v, grammar, 4, keep, true));
+        let index = self.index.as_deref().and_then(|v| {
+            sanitize_scanner_identifier_keep(v, grammar, 2, keep.min(2), false)
+                .or_else(|| plan.declared_fact("synthetic_index", v))
+        });
+        (object, index)
+    }
+
+    /// Structured names are decoded components. Retain the permitted fields
+    /// without reinterpreting punctuation inside an individual component.
+    pub fn redact_names(&mut self, grammar: &GrammarProfile, plan: &PlanProfile) {
+        (self.object, self.index) = self.projected_labels(grammar, plan);
+        let names = &mut self.names;
+        names.relation = names.relation.as_ref().and_then(|r| sanitize_plan_relation_name(r, plan));
+        names.partition_parent = names.partition_parent.as_ref().and_then(|r| sanitize_plan_relation_name(r, plan));
+        names.index = names.index.take().filter(|i| is_valid_decoded_plan_ident(i.as_str()));
+        names.alias = names.alias.take().filter(|a| is_valid_decoded_plan_ident(a.as_str()));
+    }
+}
+
 /// Sanitize a typed [`crate::PlanRelationName`] under `plan`'s identifier-keeping rule:
 /// always strips `catalog`, strips `schema` on single-part engines (`plan_ident_keep_parts <= 1`),
 /// and validates surviving decoded `SqlIdent` components.

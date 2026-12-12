@@ -13,7 +13,10 @@ pub trait SqlOwner: Copy {
     fn owner_id(self) -> &'static EngineId;
     fn sql_dialect(self) -> &'static dyn Dialect;
     fn sql_grammar(self) -> &'static GrammarProfile;
-    fn sql_ident_keep_parts(self) -> u8;
+    fn sql_plan_profile(self) -> &'static crate::PlanProfile;
+    fn sql_ident_keep_parts(self) -> u8 {
+        self.sql_plan_profile().plan_ident_keep_parts
+    }
 }
 
 impl SqlOwner for Engine {
@@ -29,8 +32,8 @@ impl SqlOwner for Engine {
         self.grammar()
     }
 
-    fn sql_ident_keep_parts(self) -> u8 {
-        self.spec().plan.plan_ident_keep_parts
+    fn sql_plan_profile(self) -> &'static crate::PlanProfile {
+        self.spec().plan
     }
 }
 
@@ -47,8 +50,8 @@ impl SqlOwner for PlanPolicy {
         self.grammar()
     }
 
-    fn sql_ident_keep_parts(self) -> u8 {
-        self.plan.plan_ident_keep_parts
+    fn sql_plan_profile(self) -> &'static crate::PlanProfile {
+        self.plan_profile()
     }
 }
 
@@ -66,7 +69,7 @@ pub struct SqlDisclosure {
     owner: &'static EngineId,
     dialect: &'static dyn Dialect,
     grammar: &'static GrammarProfile,
-    ident_keep_parts: u8,
+    plan: &'static crate::PlanProfile,
     original_owner: Option<Engine>,
 }
 
@@ -83,7 +86,7 @@ impl SqlDisclosure {
             owner: owner.owner_id(),
             dialect: owner.sql_dialect(),
             grammar: owner.sql_grammar(),
-            ident_keep_parts: owner.sql_ident_keep_parts(),
+            plan: owner.sql_plan_profile(),
             original_owner: None,
         }
     }
@@ -93,7 +96,7 @@ impl SqlDisclosure {
             owner: engine.spec().id,
             dialect: engine.dialect(),
             grammar: engine.grammar(),
-            ident_keep_parts: engine.spec().plan.plan_ident_keep_parts,
+            plan: engine.spec().plan,
             original_owner: access.allows_original_sql(&engine.id()).then_some(engine),
         }
     }
@@ -107,7 +110,7 @@ impl SqlDisclosure {
             owner: target_id,
             dialect: owner.sql_dialect(),
             grammar: owner.sql_grammar(),
-            ident_keep_parts: owner.sql_ident_keep_parts(),
+            plan: owner.sql_plan_profile(),
             original_owner: same_owner,
         }
     }
@@ -130,7 +133,7 @@ impl SqlDisclosure {
             disclosure: self.disclosure_level(),
             dialect: self.dialect,
             grammar: self.grammar,
-            ident_keep_parts: self.ident_keep_parts,
+            ident_keep_parts: self.plan.plan_ident_keep_parts,
         }
     }
 
@@ -177,6 +180,23 @@ impl SqlDisclosure {
         }
     }
 
+    /// Summary views use the same validated labels as a full plan projection.
+    pub fn plan_labels(self, node: &crate::plan::PlanNode) -> (Option<String>, Option<String>) {
+        if self.allows_original() {
+            (node.object.clone(), node.index.clone())
+        } else {
+            node.projected_labels(self.grammar, self.plan)
+        }
+    }
+
+    pub fn plan_index_hint<'a>(self, hint: &'a crate::plan::PlanIndexHint) -> Cow<'a, crate::plan::PlanIndexHint> {
+        let mut result = Cow::Borrowed(hint);
+        if !self.allows_original() {
+            crate::plan::sanitize_plan_index_hint(result.to_mut(), self.plan);
+        }
+        result
+    }
+
     /// Legacy text can have lost the boundaries of its SQL arguments. Withhold an
     /// opaque field until its producer supplies structured wording.
     pub fn opaque(self, text: &str) -> &str {
@@ -210,25 +230,37 @@ pub fn publish_plan<F: crate::plan::NativePlanFacts>(
         memory_max_used_kb: plan.facts.memory_max_used_kb,
         ..Default::default()
     };
+    for hint in &mut plan.index_hints {
+        crate::plan::sanitize_plan_index_hint(hint, policy.plan);
+    }
     project_plan_node(&mut plan.root, policy);
     if let Some(insights) = &mut plan.insights {
-        project_insights(insights, policy);
+        project_insights(insights, policy)?;
     }
     crate::plan::PlanWire::from_parts(plan, None)
 }
 
-pub fn project_insights(insights: &mut crate::plan::PlanInsights, policy: SqlDisclosure) {
+pub fn project_insights(insights: &mut crate::plan::PlanInsights, policy: SqlDisclosure) -> crate::Result<()> {
+    if policy.allows_original() {
+        return Ok(());
+    }
     insights.note = insights.note.as_deref().map(|text| policy.opaque(text).into());
     for item in &mut insights.items {
         item.title = policy.opaque(&item.title).into();
         item.detail = policy.opaque(&item.detail).into();
         item.fix = policy.opaque(&item.fix).into();
         item.verify = policy.opaque(&item.verify).into();
-        item.fix_sql = item.fix_sql.as_ref().and_then(|sql| policy.redact_advice(sql).ok());
+        item.fix_message = None;
+        item.fix_sql = item.fix_sql.as_ref().map(|sql| policy.redact_advice(sql)).transpose()?;
+        if let Some(hint) = &mut item.index_hint {
+            crate::plan::sanitize_plan_index_hint(hint, policy.plan);
+        }
     }
+    Ok(())
 }
 
 fn project_plan_node(node: &mut crate::plan::PlanNode, policy: SqlDisclosure) {
+    node.redact_names(policy.grammar, policy.plan);
     node.op = format!("{:?}", node.kind);
     node.detail = node.detail.as_deref().map(|text| policy.opaque(text).into());
     node.predicate = node.predicate.as_deref().map(|sql| policy.expression(sql).into_owned());
