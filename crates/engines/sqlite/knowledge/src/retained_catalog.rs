@@ -4,8 +4,7 @@ use std::collections::BTreeMap;
 
 use culprit_model::{
     NativeIdentity, Result,
-    catalog::{ColumnInfo, ForeignKey, IndexStat, TableStat},
-    finding::CatalogObjectRef,
+    catalog::{ColumnInfo, IndexStat, TableStat},
 };
 
 use serde::{Deserialize, de::value::StrDeserializer};
@@ -25,41 +24,7 @@ pub struct RecordedRow<'a> {
     pub properties: &'a BTreeMap<String, String>,
 }
 
-pub enum CatalogRow {
-    Table(Box<TableStat>),
-    Index(Box<IndexStat>),
-    Column(ColumnInfo),
-    ForeignKey(ForeignKey),
-}
-
-impl CatalogRow {
-    /// The projected name is authoritative for provenance, including reconstructed multi-row keys.
-    pub fn object_reference(&self) -> CatalogObjectRef {
-        match self {
-            Self::Table(table) => CatalogObjectRef::Table { schema: table.schema.clone(), table: table.name.clone() },
-            Self::Index(index) => CatalogObjectRef::Index {
-                schema: index.schema.clone(),
-                table: index.table.clone(),
-                index: index.name.clone(),
-            },
-            Self::Column(column) => CatalogObjectRef::Column {
-                schema: column.schema.clone(),
-                table: column.table.clone(),
-                column: column.name.clone(),
-            },
-            Self::ForeignKey(key) => CatalogObjectRef::ForeignKey {
-                schema: key.schema.clone(),
-                table: key.table.clone(),
-                name: key.name.clone(),
-            },
-        }
-    }
-}
-
-pub struct Projection {
-    pub rows: Vec<(Vec<usize>, CatalogRow)>,
-    pub complete: bool,
-}
+pub use culprit_protocol::{ProjectedCatalog as Projection, ProjectedCatalogRow as CatalogRow};
 
 impl RecordedRow<'_> {
     fn property(&self, name: &str) -> Option<&str> {
@@ -235,6 +200,7 @@ pub fn project<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_model::finding::CatalogObjectRef;
 
     #[test]
     fn withheld_and_uncollected_table_facts_do_not_become_a_no_key_claim() {

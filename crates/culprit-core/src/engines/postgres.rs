@@ -188,7 +188,7 @@ impl NativeEngineSpec for Postgres {
     }
 
     fn retained_catalog(&self) -> Box<dyn catalogs::CatalogProjection> {
-        Box::new(catalogs::PgFamilyCatalog::postgres())
+        Box::new(culprit_postgres_knowledge::catalog_scan::archive::Archive::default())
     }
 
     fn jobs_declaration(&self) -> Option<&'static culprit_check_kit::sections::JobsDecl> {

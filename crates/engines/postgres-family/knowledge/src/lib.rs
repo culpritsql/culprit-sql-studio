@@ -19,6 +19,7 @@ pub mod invalid_index;
 pub mod maintenance_command;
 pub mod maintenance_progress;
 pub mod replica_view;
+pub mod retained_catalog;
 pub mod session;
 pub mod statement_family;
 pub mod statements;

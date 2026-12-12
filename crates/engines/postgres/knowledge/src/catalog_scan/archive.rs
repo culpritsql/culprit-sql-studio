@@ -1,0 +1,115 @@
+//! PostgreSQL catalog interpretation after selection and original receipt validation.
+use super::{project_archived_index, project_sequence, project_table};
+use crate::family::retained_catalog::Relations;
+use culprit_model::{
+    catalog::{NativeCatalogCounters, StatisticsInfo},
+    native_counters::{NativeCounterSet, counter_number},
+};
+use culprit_protocol::{ProjectedCatalog as Projection, ProjectedCatalogRow as Row};
+
+#[derive(Default)]
+pub struct Archive {
+    pub relations: Relations,
+}
+
+pub fn tables<'a>(rows: impl IntoIterator<Item = Option<&'a NativeCounterSet>>) -> Projection {
+    Projection::from_records(rows, |set| {
+        let table = project_table(&set.properties, |name| counter_number(set, name));
+        if table.name.is_empty() || table.schema.is_empty() {
+            return None;
+        }
+        let statistics = StatisticsInfo {
+            schema: table.schema.clone(),
+            table: table.name.clone(),
+            name: table.name.clone(),
+            last_updated: table.last_analyze.clone(),
+            rows: table.rows,
+            rows_sampled: None,
+            modifications: table.modifications_since_analyze,
+            auto_created: false,
+        };
+        Some([Row::Table(Box::new(table)), Row::Statistics(statistics)])
+    })
+}
+
+pub fn sequences<'a>(rows: impl IntoIterator<Item = Option<&'a NativeCatalogCounters>>) -> Projection {
+    Projection::from_rows(rows, |native| {
+        if native.catalog.object_type != "sequence" {
+            return None;
+        }
+        project_sequence(&native.catalog.properties).map(Row::Sequence)
+    })
+}
+
+impl Archive {
+    pub fn indexes<'a>(&self, rows: impl IntoIterator<Item = Option<&'a NativeCatalogCounters>>) -> Projection {
+        self.relations.indexes(rows, |native, filter, names| {
+            let def = &native.catalog;
+            if def.object_type != "pg_index" {
+                return None;
+            }
+            project_archived_index(&def.properties, def.identity.qualifiers.get("table_oid")?, filter, names, |key| {
+                counter_number(&native.counters, key)
+            })
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Archive, NativeCatalogCounters, NativeCounterSet, Row, tables};
+    use culprit_model::{MeasurementScope, NativeIdentity, catalog::NativeCatalogDefinition};
+
+    fn sample() -> NativeCounterSet {
+        NativeCounterSet {
+            identity: NativeIdentity::new("42").qualified("table_oid", "17"),
+            scope: MeasurementScope::Database,
+            properties: [("schema_name".into(), "sales".into()), ("table_name".into(), "invoices".into())].into(),
+            counters: Vec::new(),
+            ratios: Vec::new(),
+            ratio_gaps: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn one_original_supports_the_table_and_its_statistics_without_inventing_measurements() {
+        let result = tables([None, Some(&sample())]);
+        assert!(!result.complete);
+        let [(first, Row::Table(table)), (second, Row::Statistics(stats))] = result.rows.as_slice() else {
+            panic!("both rows")
+        };
+        assert_eq!(first, second);
+        assert_eq!(first, &[1]);
+        assert_eq!(stats.table, table.name);
+        assert_eq!(stats.rows, None);
+        assert_eq!(stats.modifications, None);
+    }
+
+    #[test]
+    fn a_known_but_unavailable_predicate_never_becomes_an_unfiltered_index() {
+        let mut sample = NativeCatalogCounters {
+            catalog: NativeCatalogDefinition {
+                identity: sample().identity,
+                object_type: "pg_index".into(),
+                properties: [
+                    ("schema_name".into(), "sales".into()),
+                    ("table_name".into(), "invoices".into()),
+                    ("index_name".into(), "by_total".into()),
+                    ("native_keys".into(), "0".into()),
+                    ("native_key_count".into(), "1".into()),
+                    ("expressions_md5".into(), "recorded".into()),
+                ]
+                .into(),
+                definition: None,
+                predicate: None,
+            },
+            counters: sample(),
+        };
+        let archive = Archive::default();
+        let projected = archive.indexes([Some(&sample)]);
+        assert!(projected.complete && projected.rows.len() == 1);
+        sample.catalog.properties.insert("predicate_md5".into(), "recorded".into());
+        let invalid = archive.indexes([Some(&sample)]);
+        assert!(!invalid.complete && invalid.rows.is_empty());
+    }
+}

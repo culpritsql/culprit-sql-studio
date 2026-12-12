@@ -1,4 +1,6 @@
 //! Native table and index facts projected into the portable catalog.
+pub mod archive;
+
 use std::collections::BTreeMap;
 
 use culprit_model::catalog::{IndexStat, TableStat};
