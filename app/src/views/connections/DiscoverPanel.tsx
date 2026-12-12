@@ -7,6 +7,7 @@ import type { ConnectionInfo } from "../../gen/ConnectionInfo";
 import type { ImportSelection } from "../../gen/ImportSelection";
 import type { ImportCandidate } from "../../gen/ImportCandidate";
 import type { ImportSource } from "../../gen/ImportSource";
+import type { SkippedImport } from "../../gen/SkippedImport";
 import { api, errorMessage, type ApiError } from "../../lib/api";
 import { admitEngine, engineLabel, unsupportedEngineMessage } from "../../lib/engines";
 import { hostAndPort } from "../../lib/format";
@@ -212,7 +213,10 @@ const SOURCES: ImportSource[] = ["ads", "vscode", "dbeaver", "datagrip"];
 /** Personal tool lists are short; past this, nothing is pre-ticked. Production connections are never pre-ticked. */
 const IMPORT_PRESELECT_LIMIT = 25;
 
-type ImportState = { status: "busy" } | { status: "done"; items: ImportCandidate[] } | { status: "error"; error: ApiError };
+type ImportState =
+  | { status: "busy" }
+  | { status: "done"; items: ImportCandidate[]; skipped: SkippedImport[] }
+  | { status: "error"; error: ApiError };
 
 function reviewedTarget(row: Pick<ConnectionReview, "host" | "port" | "database"> & { default_port?: number }): string {
   return `${hostAndPort(row.host, row.port ?? row.default_port)}${row.database ? `/${row.database}` : ""}`;
@@ -220,14 +224,6 @@ function reviewedTarget(row: Pick<ConnectionReview, "host" | "port" | "database"
 
 function importKey(c: ImportCandidate): string {
   return c.candidate_id ?? `${c.source}/${c.engine}/${reviewedTarget(c)}/${c.user ?? ""}`;
-}
-
-function importNote(candidate: ImportCandidate): string | null {
-  switch (candidate.notice) {
-    case "windows-authentication": return t("engine.import.windows_auth");
-    case "entra-from-another-host": return t("engine.import.entra_elsewhere");
-    default: return candidate.note;
-  }
 }
 
 /** Connections saved in Azure Data Studio, VS Code, DBeaver and DataGrip on this computer. Metadata only; never passwords. */
@@ -248,7 +244,9 @@ export function ImportPanel({ onDone }: { onDone: () => void }) {
       if (!current()) return;
       const items = await client.importCandidates(null);
       if (!current()) return;
-      setImport({ status: "done", items });
+      const skipped = (await client.importSkipped?.()) ?? [];
+      if (!current()) return;
+      setImport({ status: "done", items, skipped });
       const fresh = items.filter((c) => c.environment !== "production" && canSelect(c));
       setPicked(fresh.length <= IMPORT_PRESELECT_LIMIT ? Object.fromEntries(fresh.map((c) => [importKey(c), true])) : {});
       setAliases({});
@@ -263,7 +261,9 @@ export function ImportPanel({ onDone }: { onDone: () => void }) {
   }, []);
 
   const items = state.status === "done" ? state.items : [];
+  const allSkipped = state.status === "done" ? state.skipped : [];
   const shown = items.filter((c) => source === null || c.source === source);
+  const shownSkipped = allSkipped.filter((s) => source === null || s.source === source);
   const selected = items.filter((c) => picked[importKey(c)] && canSelect(c));
   const selectedElsewhere = source === null ? [] : selected.filter((c) => c.source !== source);
   const counts = Object.fromEntries(SOURCES.map((s) => [s, items.filter((c) => c.source === s).length]));
@@ -287,7 +287,7 @@ export function ImportPanel({ onDone }: { onDone: () => void }) {
     const key = importKey(c);
     return (
       <CandidateRow key={key} row={c} alias={aliases[key] ?? c.alias} checked={Boolean(picked[key])} busy={adding}
-        identity={reviewedIdentity(c.review ?? c)} note={(c.notice || c.note) && !c.saved_as ? importNote(c) : null}
+        identity={reviewedIdentity(c.review ?? c)} note={c.note && !c.saved_as ? c.note : null}
         title={t("ui.import_panel.origin", { origin: c.origin, tool: SOURCE_LABEL[c.source], file: c.file })}
         onPick={(checked) => setPicked((p) => ({ ...p, [key]: checked }))}
         onAlias={(alias) => setAliases((a) => ({ ...a, [key]: alias }))} />
@@ -328,13 +328,14 @@ export function ImportPanel({ onDone }: { onDone: () => void }) {
           </div>
         </div>
       )}
-      {state.status === "done" && items.length === 0 && (
+      {state.status === "done" && items.length === 0 && allSkipped.length === 0 && (
         <div className="notice" style={{ marginTop: 12 }}>
           <div>
             {withElements(t("ui.import_panel.none", { command: slot(0) }), [<span key="command" className="mono">culprit conn import --file …</span>])}
           </div>
         </div>
       )}
+      {shownSkipped.length > 0 && <SkippedImportNotices items={shownSkipped} />}
       {(shown.length > 0 || selectedElsewhere.length > 0) && (
         <div className="discover-list">
           {shown.map(renderRow)}
@@ -369,7 +370,7 @@ function reviewedIdentity(target: Pick<ConnectionReview, "engine" | "host" | "po
 }
 
 type CandidateRowProps = {
-  row: Candidate & { review?: ConnectionReview };
+  row: Candidate & { review?: ConnectionReview; options_not_imported?: string[]; unnamed_options_not_imported?: number };
   alias: string;
   checked: boolean;
   busy: boolean;
@@ -380,12 +381,30 @@ type CandidateRowProps = {
   onAlias: (alias: string) => void;
 };
 
-function CandidateRow({ row, alias, checked, busy, identity, title, note, onPick, onAlias }: CandidateRowProps) {
+export function SkippedImportNotices({ items }: { items: SkippedImport[] }) {
+  if (items.length === 0) return null;
+  return (
+    <div className="notice" style={{ marginTop: 12 }}>
+      <div>
+        <b>{t("ui.import_panel.skipped_heading", { count: items.length })}</b>
+        {items.map((item, index) => (
+          <div key={`${item.source}/${item.file}/${item.alias}/${index}`} className="import-note">
+            {item.message}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function CandidateRow({ row, alias, checked, busy, identity, title, note, onPick, onAlias }: CandidateRowProps) {
   const id = useId();
   const identityId = `${id}-identity`;
   const review = row.saved_as ? undefined : row.review;
+  const notImported = row.saved_as ? [] : (row.options_not_imported ?? []);
+  const unnamedNotImported = row.saved_as ? 0 : (row.unnamed_options_not_imported ?? 0);
   const unavailable = !row.saved_as && !row.review && row.candidate_id === undefined;
-  const reviewId = unavailable || (review && hasReviewDetails(review)) ? `${id}-review` : undefined;
+  const reviewId = unavailable || (review && hasReviewDetails(review, notImported, unnamedNotImported)) ? `${id}-review` : undefined;
   const selectable = canSelect(row);
   return <div role="group" aria-labelledby={identityId}>
     <div className={`discover-row ${row.saved_as ? "saved" : ""}`}>
@@ -397,7 +416,7 @@ function CandidateRow({ row, alias, checked, busy, identity, title, note, onPick
       <span className="where muted" id={identityId} title={title ?? identity}>{identity}</span>
       <span className="muted">{!admitEngine(row.engine) ? unsupportedEngineMessage(row.engine) : row.saved_as ? t("ui.discover_panel.saved") : t("ui.common.environment", { environment: row.environment })}</span>
     </div>
-    {review && reviewId && <ReviewSecurity review={review} id={reviewId} />}
+    {review && reviewId && <ReviewSecurity review={review} id={reviewId} optionsNotImported={notImported} unnamedOptionsNotImported={unnamedNotImported} />}
     {unavailable && <p className="connection-review" id={reviewId}>{t("ui.discover_panel.review_unavailable")}</p>}
     {note && <div className="import-note">{note}</div>}
   </div>;
@@ -407,13 +426,34 @@ function ReviewField({ label, value }: { label: string; value: string }) {
   return <div><dt>{label}</dt><dd>{value}</dd></div>;
 }
 
-function hasReviewDetails(review: ConnectionReview): boolean {
-  return review.tls_mode.kind !== "not_applicable" || review.source_tls_not_imported || Boolean(review.application_intent);
+function hasReviewDetails(review: ConnectionReview, optionsNotImported: string[], unnamedOptionsNotImported: number): boolean {
+  return review.tls_mode.kind !== "not_applicable"
+    || review.source_tls_not_imported
+    || Boolean(review.application_intent)
+    || optionsNotImported.length > 0
+    || unnamedOptionsNotImported > 0;
 }
 
-function ReviewSecurity({ review, id }: { review: ConnectionReview; id: string }) {
+function formatOptionsNotImported(names: string[], unnamed: number): string | null {
+  const parts = [...names];
+  if (unnamed > 0) parts.push(t("ui.import_panel.options_not_imported_more", { count: unnamed }));
+  return parts.length > 0 ? parts.join(", ") : null;
+}
+
+function ReviewSecurity({
+  review,
+  id,
+  optionsNotImported,
+  unnamedOptionsNotImported,
+}: {
+  review: ConnectionReview;
+  id: string;
+  optionsNotImported: string[];
+  unnamedOptionsNotImported: number;
+}) {
   const mode = review.tls_mode;
   const ca = review.bundled_rds_ca ? t("ui.discover_panel.aws.ca_certificate") : review.ca_certificate;
+  const omittedOptions = formatOptionsNotImported(optionsNotImported, unnamedOptionsNotImported);
   return <div className="connection-review" id={id}>
     <dl>
       {mode.kind === "explicit" && <ReviewField label={t("ui.connection_security.tls_mode")} value={t(mode.label_key)} />}
@@ -422,6 +462,7 @@ function ReviewSecurity({ review, id }: { review: ConnectionReview; id: string }
       {review.certificate_hostname && <ReviewField label={t("ui.connection_security.hostname")} value={review.certificate_hostname} />}
       {review.trust_server_certificate !== null && <ReviewField label={t("ui.connection_security.trust")} value={review.trust_server_certificate ? t("ui.common.yes") : t("ui.common.no")} />}
       {review.application_intent && <ReviewField label={t("ui.import_panel.application_intent")} value={review.application_intent} />}
+      {omittedOptions && <ReviewField label={t("ui.import_panel.options_not_imported")} value={omittedOptions} />}
     </dl>
     {ca && review.ca_extends_default_roots && <p>{t("ui.connection_security.ca_extends_default_roots")}</p>}
     {review.source_tls_not_imported && <p>{t("ui.connection_security.source_tls_not_imported")}</p>}

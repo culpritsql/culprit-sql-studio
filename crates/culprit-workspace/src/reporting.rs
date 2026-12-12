@@ -833,7 +833,12 @@ fn read_digest(path: &std::path::Path) -> Result<Option<culprit_core::Digest>> {
         return Ok(None);
     }
     serde_json::from_value(value).map(Some).map_err(|e| {
-        Error::invalid(t!("engine.reporting.not_a_digest", file = path.display().to_string(), why = e.to_string()))
+        // The category and position only. The parser's own text quotes the value that failed, which can be private.
+        Error::invalid(t!(
+            "engine.reporting.not_a_digest",
+            file = path.display().to_string(),
+            why = culprit_plans::json_parse_message(&e, Some(&bytes)).render()
+        ))
     })
 }
 

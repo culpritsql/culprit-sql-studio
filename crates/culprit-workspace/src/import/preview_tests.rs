@@ -11,8 +11,8 @@ fn preview_file(ws: &Workspace, source: ImportSource, name: &str, text: &str) ->
     let input = tempfile::tempdir().unwrap();
     let file = input.path().join(name);
     std::fs::write(&file, text).unwrap();
-    let candidates = read_prepared_file_in(source, &file, crate::fixture_admission::fixture_roster()).unwrap();
-    ws.pending_imports.publish(candidates).unwrap()
+    let scan = read_prepared_file_in(source, &file, ws.roster()).unwrap();
+    ws.pending_imports.publish_scan(scan).unwrap()
 }
 
 fn selection(candidate: &ImportCandidate, alias: &str) -> ImportRequest {
@@ -33,7 +33,7 @@ fn import_and_read(ws: &Workspace, candidate: &ImportCandidate, alias: &str) -> 
     let admitted = ResolvedConnection::open(&spec, owner).unwrap();
     assert_eq!(
         review,
-        &ConnectionReview::from_preview_in(admitted, imported_mode, review.source_tls_not_imported),
+        &ConnectionReview::from_preview_in(admitted, imported_mode, review.source_tls_not_imported).unwrap(),
         "{alias}"
     );
     #[cfg(all(feature = "connection-tls-tests", debug_assertions))]
@@ -94,7 +94,7 @@ fn next_line_before_mysql_disabled_uses_the_recognized_mode() {
     let spec = stored.spec();
     let owner = ws.roster().require(&stored.engine).unwrap();
     let admitted = ResolvedConnection::open(&spec, owner).unwrap();
-    assert_eq!(admitted.connection_security().unwrap().effective_mode, "DISABLED");
+    assert_eq!(admitted.connection_security().unwrap().unwrap().effective_mode, "DISABLED");
 }
 
 #[test]
@@ -141,7 +141,7 @@ fn ipv6_looking_host_uses_the_remote_default_for_both_policies() {
         let spec = stored.spec();
         let owner = ws.roster().require(&stored.engine).unwrap();
         let admitted = ResolvedConnection::open(&spec, owner).unwrap();
-        assert_eq!(admitted.connection_security().unwrap().default_mode, "verify-full");
+        assert_eq!(admitted.connection_security().unwrap().unwrap().default_mode, "verify-full");
     }
 }
 
@@ -1032,4 +1032,531 @@ fn raw_mode_spellings_do_not_widen_import_aliases() {
         assert_default(row.review.as_ref().unwrap(), mode, true);
         assert!(import_and_read(&ws, row, &row.alias).options.is_empty());
     }
+}
+
+#[test]
+fn import_classifies_url_options_reports_not_imported_keys_and_marks_unparseable_source_tls() {
+    let home = tempfile::tempdir().unwrap();
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
+    let long_key = format!("CANARY_LONG_{}", "k".repeat(60));
+    let rows = preview_file(
+        &ws,
+        ImportSource::Datagrip,
+        "dataSources.xml",
+        &format!(
+            r#"<project>
+          <data-source name="pg-security-like"><driver-ref>postgresql</driver-ref>
+            <jdbc-url>jdbc:postgresql://orders.example/shop?connect_timeout=CANARY_TMO&amp;trustServerCertificate=CANARY_SPOOF&amp;{long_key}=CANARY_LONG_VAL</jdbc-url>
+          </data-source>
+          <data-source name="mssql-conflict-intent"><driver-ref>sqlserver</driver-ref>
+            <jdbc-url>jdbc:sqlserver://orders.example;database=shop;applicationIntent=ReadOnly;application intent=ReadWrite;MultiSubnetFailover=True</jdbc-url>
+          </data-source>
+          <data-source name="mssql-conflict-auth"><driver-ref>sqlserver</driver-ref>
+            <jdbc-url>jdbc:sqlserver://conflict-auth.database.windows.net;database=shop;Authentication=ActiveDirectoryDefault;Authentication=SqlPassword</jdbc-url>
+          </data-source>
+          <data-source name="mssql-unsupported-auth"><driver-ref>sqlserver</driver-ref>
+            <jdbc-url>jdbc:sqlserver://krb-auth.database.windows.net;database=shop;Authentication=Kerberos</jdbc-url>
+          </data-source>
+          <data-source name="mssql-hostile-auth"><driver-ref>sqlserver</driver-ref>
+            <jdbc-url>jdbc:sqlserver://hostile-auth.database.windows.net;database=shop;Authentication=CANARY_HOSTILE_AUTH</jdbc-url>
+          </data-source>
+          <data-source name="pg-foreign-auth"><driver-ref>postgresql</driver-ref>
+            <jdbc-url>jdbc:postgresql://foreign-auth.example/shop?authentication=entra</jdbc-url>
+          </data-source>
+          <data-source name="pg-url-creds"><driver-ref>postgresql</driver-ref>
+            <jdbc-url>jdbc:postgresql://alice:CANARY_USERINFO_PASS@creds.example/shop?password=CANARY_QUERY_PASS&amp;region=us-east-1</jdbc-url>
+          </data-source>
+          <data-source name="mssql-url-pwd"><driver-ref>sqlserver</driver-ref>
+            <jdbc-url>jdbc:sqlserver://pwd.example;database=shop;pwd=CANARY_ADO_PWD;applicationIntent=ReadOnly</jdbc-url>
+          </data-source>
+          <data-source name="pg-bad-tls-short-unsafe"><driver-ref>postgresql</driver-ref>
+            <jdbc-url>jdbc:postgresql://badtls.example/shop?sslmode=verify-full&amp;sslmode=disable&amp;bad%0aCANARY_NL=v&amp;password:CANARY_COL=v</jdbc-url>
+          </data-source>
+        </project>"#
+        ),
+    );
+    assert_eq!(rows.len(), 6, "conflicting/unsupported auth-selector rows must be skipped: {rows:?}");
+    for skipped_alias in ["mssql-conflict-auth", "mssql-unsupported-auth", "mssql-hostile-auth"] {
+        assert!(
+            !rows.iter().any(|r| r.alias == skipped_alias),
+            "{skipped_alias} must not appear as a coerced candidate"
+        );
+    }
+    let skipped = ws.last_import_skipped();
+    assert_eq!(skipped.len(), 3, "preview must record typed skip notices for all 3 auth-selector skips: {skipped:?}");
+    let conflict_notice = skipped.iter().find(|s| s.alias == "mssql-conflict-auth").unwrap();
+    assert_eq!(conflict_notice.reason, ImportSkipReason::ConflictingAuthSelector);
+    assert!(conflict_notice.message.contains("mssql-conflict-auth"));
+    let krb_notice = skipped.iter().find(|s| s.alias == "mssql-unsupported-auth").unwrap();
+    assert_eq!(krb_notice.reason, ImportSkipReason::UnsupportedAuthSelector { flow: Some("Kerberos".into()) });
+    assert!(krb_notice.message.contains("Kerberos"));
+    let hostile_notice = skipped.iter().find(|s| s.alias == "mssql-hostile-auth").unwrap();
+    assert_eq!(hostile_notice.reason, ImportSkipReason::UnsupportedAuthSelector { flow: None });
+    let skipped_json = serde_json::to_string(&skipped).unwrap();
+    assert!(!skipped_json.contains("CANARY_HOSTILE_AUTH"), "unrecognised selector value leaked: {skipped_json}");
+
+    // 1. Undeclared security-looking key keeps row + safe default TLS policy, names key in options_not_imported,
+    // counts unsafe/overlong key in unnamed_options_not_imported, and never echoes any value or overlong key.
+    let pg = rows.iter().find(|r| r.alias == "pg-security-like").unwrap();
+    let pg_review = pg.review.as_ref().unwrap();
+    assert_default(pg_review, "verify-full", false);
+    assert!(!pg_review.weaker_than_default);
+    assert!(pg.options.is_empty());
+    let pg_json = serde_json::to_value(pg).unwrap();
+    let not_imported: Vec<String> =
+        pg_json.get("options_not_imported").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+    assert!(not_imported.iter().any(|k| k == "connect_timeout"), "missing ignored key: {pg_json}");
+    assert!(not_imported.iter().any(|k| k == "trustServerCertificate"), "missing undeclared key: {pg_json}");
+    assert_eq!(pg_json.get("unnamed_options_not_imported").and_then(|v| v.as_u64()), Some(1), "{pg_json}");
+    let pg_text = serde_json::to_string(pg).unwrap();
+    for secret in ["CANARY_TMO", "CANARY_SPOOF", "CANARY_LONG_VAL", &long_key] {
+        assert!(!pg_text.contains(secret), "leaked {secret}: {pg_text}");
+    }
+
+    // 2. Conflicting duplicate honoured non-TLS option is NOT imported and IS named in options_not_imported.
+    let ms = rows.iter().find(|r| r.alias == "mssql-conflict-intent").unwrap();
+    assert!(!ms.options.contains_key("applicationIntent"), "conflicting intent must not be imported");
+    assert_eq!(ms.review.as_ref().unwrap().application_intent, None);
+    let ms_json = serde_json::to_value(ms).unwrap();
+    let ms_not_imported: Vec<String> =
+        ms_json.get("options_not_imported").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+    assert!(ms_not_imported.iter().any(|k| k == "applicationIntent"), "missing conflicted intent: {ms_json}");
+    assert!(ms_not_imported.iter().any(|k| k.eq_ignore_ascii_case("MultiSubnetFailover")), "{ms_json}");
+
+    // 3. Non-declaring engine auth key (PG ?authentication=entra): row kept, key named as not imported, never selects Entra.
+    let pg_auth = rows.iter().find(|r| r.alias == "pg-foreign-auth").unwrap();
+    assert_eq!(pg_auth.auth, AuthKind::PASSWORD);
+    assert_eq!(pg_auth.review.as_ref().unwrap().auth, AuthKind::PASSWORD);
+    assert!(pg_auth.options_not_imported.iter().any(|k| k == "authentication"), "{pg_auth:?}");
+
+    // 4. URL credentials (userinfo, ?password=, ;pwd=) keep the row, never store or echo credentials,
+    // and non-conflicting honoured options are kept and absent from options_not_imported.
+    let pg_creds = rows.iter().find(|r| r.alias == "pg-url-creds").unwrap();
+    assert_eq!(pg_creds.options.get("region").map(String::as_str), Some("us-east-1"));
+    assert_eq!(pg_creds.review.as_ref().unwrap().aws_region.as_deref(), Some("us-east-1"));
+    assert!(!pg_creds.options_not_imported.iter().any(|k| k == "region"), "{pg_creds:?}");
+    let pg_creds_text = serde_json::to_string(pg_creds).unwrap();
+    for secret in ["CANARY_USERINFO_PASS", "CANARY_QUERY_PASS"] {
+        assert!(!pg_creds_text.contains(secret), "URL credential leaked `{secret}`: {pg_creds_text}");
+    }
+
+    let ms_pwd = rows.iter().find(|r| r.alias == "mssql-url-pwd").unwrap();
+    assert_eq!(ms_pwd.options.get("applicationIntent").map(String::as_str), Some("ReadOnly"));
+    assert_eq!(ms_pwd.review.as_ref().unwrap().application_intent.as_deref(), Some("ReadOnly"));
+    assert!(!ms_pwd.options_not_imported.iter().any(|k| k.eq_ignore_ascii_case("applicationIntent")), "{ms_pwd:?}");
+    let ms_pwd_text = serde_json::to_string(ms_pwd).unwrap();
+    assert!(!ms_pwd_text.contains("CANARY_ADO_PWD"), "ADO pwd leaked: {ms_pwd_text}");
+
+    // 5. Conflicting TLS falls back to product default with source_tls_not_imported, and short unsafe keys
+    // are counted in unnamed_options_not_imported without ever echoing key text.
+    let pg_bad = rows.iter().find(|r| r.alias == "pg-bad-tls-short-unsafe").unwrap();
+    assert_default(pg_bad.review.as_ref().unwrap(), "verify-full", true);
+    assert!(
+        pg_bad.options_not_imported.is_empty(),
+        "short unsafe keys must not be named: {:?}",
+        pg_bad.options_not_imported
+    );
+    assert_eq!(pg_bad.unnamed_options_not_imported, 2);
+    let pg_bad_text = serde_json::to_string(pg_bad).unwrap();
+    for secret in ["CANARY_NL", "CANARY_COL"] {
+        assert!(!pg_bad_text.contains(secret), "short unsafe key leaked `{secret}`: {pg_bad_text}");
+    }
+
+    // 6. R42b-M3 + R45a-H5: SourceTls::from_url marks omitted = true and leaves spec.options empty
+    // when source_properties fails (malformed URL, unterminated `{`, unterminated quote, bare key, or #fragment),
+    // paired with each URL's matching engine.
+    for (engine, bad_url) in [
+        (culprit_core::engine_ids::POSTGRES, "jdbc:postgresql://orders.example/shop?sslmode=verify-full#frag"),
+        (culprit_core::engine_ids::MSSQL, "jdbc:sqlserver://orders.example#CANARY_FRAG"),
+        (culprit_core::engine_ids::MSSQL, "jdbc:jtds:sqlserver://orders.example#CANARY_FRAG"),
+        (culprit_core::engine_ids::MSSQL, "jdbc:sqlserver://orders.example;encrypt=true;unterminated={abc"),
+        (culprit_core::engine_ids::MSSQL, "jdbc:sqlserver://orders.example;encrypt=true;app='unterminated"),
+        (culprit_core::engine_ids::MSSQL, "jdbc:sqlserver://orders.example;encrypt=true;barekey"),
+    ] {
+        let mut spec =
+            ConnectionSpec { engine: Some(engine.clone()), host: "orders.example".into(), ..Default::default() };
+        let security = ws.roster().require(&engine).unwrap().spec().connection_security().unwrap();
+        let tls = SourceTls::from_url(Some(bad_url));
+        let result = tls.apply_in(&mut spec, Some(&security));
+        assert!(result.omitted, "SourceTls::from_url must set omitted=true on malformed URL: {bad_url}");
+        assert!(spec.options.is_empty(), "malformed URL must not carry any TLS option: {bad_url}: {:?}", spec.options);
+    }
+}
+
+#[test]
+fn round_45b_structured_properties_jtds_bare_flags_final_engine_and_dedupe_conflicts() {
+    use culprit_core::engine_ids;
+
+    let home = tempfile::tempdir().unwrap();
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
+
+    // 1. R45b-H6: ADS JSON non-URL options classify honoured options (stored), TLS (SourceTls), and
+    // unhonoured keys (named in options_not_imported without echoing values).
+    let ads_rows = preview_file(
+        &ws,
+        ImportSource::Ads,
+        "settings.json",
+        r#"{"datasource.connections":[
+            {"providerName":"MSSQL","options":{
+                "connectionName":"ads-structured",
+                "server":"orders.example",
+                "database":"shop",
+                "encrypt":"Strict",
+                "serverCertificate":"/certs/ads.pem",
+                "applicationIntent":"ReadOnly"
+            }},
+            {"providerName":"MYSQL","options":{
+                "connectionName":"ads-mysql-ado",
+                "connectionString":"Server=mysql-ado.example;Database=shop;ApplicationIntent=ReadOnly"
+            }},
+            {"providerName":"MYSQL","options":{
+                "connectionName":"ads-mysql-jdbc",
+                "connectionString":"jdbc:sqlserver://mysql-jdbc.example;Database=shop;ApplicationIntent=ReadOnly"
+            }}
+        ]}"#,
+    );
+    let ads_ms = ads_rows.iter().find(|r| r.alias == "ads-structured").expect("ads-structured row");
+    assert_eq!(ads_ms.options.get("applicationIntent").map(String::as_str), Some("ReadOnly"));
+    assert!(
+        ads_ms.options_not_imported.iter().any(|k| k == "serverCertificate"),
+        "ADS unhonoured serverCertificate must be named in options_not_imported: {ads_ms:?}"
+    );
+    assert!(!serde_json::to_string(ads_ms).unwrap().contains("/certs/ads.pem"));
+
+    // R45b-H7 / R47b-H3: ADS MYSQL + ADO server properties (no URL scheme) classifies foreign ApplicationIntent
+    // against MYSQL (keeping row, naming key); ADS MYSQL + explicit jdbc:sqlserver:// URL scheme disagrees with
+    // MYSQL and is skipped with a typed ConflictingUrlEngine notice.
+    let ads_ado = ads_rows.iter().find(|r| r.alias == "ads-mysql-ado").expect("ads-mysql-ado must not be dropped");
+    assert_eq!(ads_ado.engine, engine_ids::MYSQL);
+    assert!(!ads_ado.options.contains_key("applicationIntent"), "foreign option must not be stored");
+    assert!(
+        ads_ado.options_not_imported.iter().any(|k| k.eq_ignore_ascii_case("applicationIntent")),
+        "foreign ApplicationIntent must be named in options_not_imported: {ads_ado:?}"
+    );
+    assert!(
+        !ads_rows.iter().any(|r| r.alias == "ads-mysql-jdbc"),
+        "conflicting explicit jdbc:sqlserver:// URL under MYSQL must be skipped, not guessed: {ads_rows:?}"
+    );
+    let ads_skipped = ws.last_import_skipped();
+    let jdbc_skip = ads_skipped
+        .iter()
+        .find(|s| s.alias == "ads-mysql-jdbc")
+        .unwrap_or_else(|| panic!("ads-mysql-jdbc must emit a typed skip notice: {ads_skipped:?}"));
+    assert_eq!(jdbc_skip.engine, engine_ids::MYSQL);
+    assert_eq!(jdbc_skip.reason, ImportSkipReason::ConflictingUrlEngine { url_engine: engine_ids::MSSQL });
+
+    // 2. R45b-H6 & R45b-H7: DBeaver configuration.properties and enabled handlers.*.properties go through
+    // the same classifier (honoured stored, unhonoured named, foreign applicationIntent never dropped/crashing).
+    let dbeaver_rows = preview_dbeaver(
+        &ws,
+        json!({
+            "pg-props": {
+                "provider": "postgresql",
+                "name": "db-pg-props",
+                "configuration": {
+                    "host": "pg-props.example",
+                    "database": "shop",
+                    "properties": {
+                        "region": "us-east-1",
+                        "trustStore": "/certs/db.jks",
+                        "applicationIntent": "ReadOnly"
+                    },
+                    "handlers": {
+                        "ssl": {
+                            "enabled": true,
+                            "properties": {
+                                "ssl.sslMode": "VERIFY_IDENTITY",
+                                "customHandlerOpt": "CANARY_HANDLER_VAL"
+                            }
+                        }
+                    }
+                }
+            }
+        }),
+    );
+    assert_eq!(dbeaver_rows.len(), 1);
+    let db_pg = &dbeaver_rows[0];
+    assert_eq!(db_pg.options.get("region").map(String::as_str), Some("us-east-1"));
+    assert!(!db_pg.options.contains_key("applicationIntent"));
+    for expected in ["trustStore", "applicationIntent", "ssl.sslMode", "customHandlerOpt"] {
+        assert!(
+            db_pg.options_not_imported.iter().any(|k| k == expected),
+            "DBeaver unhonoured property `{expected}` must be named: {:?}",
+            db_pg.options_not_imported
+        );
+    }
+    let db_pg_text = serde_json::to_string(db_pg).unwrap();
+    for secret in ["/certs/db.jks", "CANARY_HANDLER_VAL"] {
+        assert!(!db_pg_text.contains(secret), "DBeaver value `{secret}` leaked: {db_pg_text}");
+    }
+
+    // 3. R45b-H6 & R45b-H7: DataGrip <driver-properties>, cross-layer conflicts, jTDS ;props, and bare query flags.
+    let dg_rows = preview_file(
+        &ws,
+        ImportSource::Datagrip,
+        "dataSources.xml",
+        r#"<project>
+            <data-source name="dg-props">
+                <driver-ref>sqlserver</driver-ref>
+                <jdbc-url>jdbc:sqlserver://dg-props.example;encrypt=strict</jdbc-url>
+                <driver-properties>
+                    <property name="trustStore" value="/certs/dg.jks"/>
+                    <property name="applicationIntent" value="ReadOnly"/>
+                </driver-properties>
+            </data-source>
+            <data-source name="dg-cross-conflict">
+                <driver-ref>sqlserver</driver-ref>
+                <jdbc-url>jdbc:sqlserver://dg-conflict.example;ApplicationIntent=ReadOnly</jdbc-url>
+                <driver-properties>
+                    <property name="applicationIntent" value="ReadWrite"/>
+                </driver-properties>
+            </data-source>
+            <data-source name="dg-jtds">
+                <driver-ref>sqlserver.jb</driver-ref>
+                <jdbc-url>jdbc:jtds:sqlserver://reports.example:1433/reports;ssl=require;domain=CANARY_DOMAIN</jdbc-url>
+            </data-source>
+            <data-source name="dg-bare-flag">
+                <driver-ref>postgresql</driver-ref>
+                <jdbc-url>jdbc:postgresql://bareflag.example/shop?ssl</jdbc-url>
+            </data-source>
+            <data-source name="dg-honoured-pg">
+                <driver-ref>postgresql</driver-ref>
+                <jdbc-url>jdbc:postgresql://honoured.example/shop?region=us-east-1&amp;culprit_aggregate_freshness=2h</jdbc-url>
+            </data-source>
+        </project>"#,
+    );
+    let dg_props = dg_rows.iter().find(|r| r.alias == "dg-props").expect("dg-props");
+    assert_eq!(dg_props.options.get("applicationIntent").map(String::as_str), Some("ReadOnly"));
+    assert!(dg_props.options_not_imported.iter().any(|k| k == "trustStore"), "{dg_props:?}");
+    assert!(!serde_json::to_string(dg_props).unwrap().contains("/certs/dg.jks"));
+
+    let dg_conflict = dg_rows.iter().find(|r| r.alias == "dg-cross-conflict").expect("dg-cross-conflict");
+    assert!(
+        !dg_conflict.options.contains_key("applicationIntent"),
+        "URL vs driver-properties conflict must omit applicationIntent: {:?}",
+        dg_conflict.options
+    );
+    assert!(
+        dg_conflict.options_not_imported.iter().any(|k| k.eq_ignore_ascii_case("applicationIntent")),
+        "cross-layer conflict must name applicationIntent: {dg_conflict:?}"
+    );
+
+    let dg_jtds = dg_rows.iter().find(|r| r.alias == "dg-jtds").expect("dg-jtds");
+    assert!(dg_jtds.options_not_imported.iter().any(|k| k == "ssl"), "jTDS ssl not named: {dg_jtds:?}");
+    assert!(dg_jtds.options_not_imported.iter().any(|k| k == "domain"), "jTDS domain not named: {dg_jtds:?}");
+    assert!(!serde_json::to_string(dg_jtds).unwrap().contains("CANARY_DOMAIN"));
+
+    let dg_bare = dg_rows.iter().find(|r| r.alias == "dg-bare-flag").expect("bare query flag must NOT drop row");
+    assert_eq!(dg_bare.unnamed_options_not_imported, 1, "bare query flag must be counted: {dg_bare:?}");
+    assert!(dg_bare.review.as_ref().unwrap().source_tls_not_imported, "bare ?ssl query marks TLS omitted");
+
+    let dg_honoured = dg_rows.iter().find(|r| r.alias == "dg-honoured-pg").expect("dg-honoured-pg");
+    assert_eq!(dg_honoured.options.get("region").map(String::as_str), Some("us-east-1"));
+    assert_eq!(dg_honoured.options.get("culprit_aggregate_freshness").map(String::as_str), Some("2h"));
+    assert!(dg_honoured.options_not_imported.is_empty(), "{dg_honoured:?}");
+
+    // 4. R45b-H7: DataGrip YugabyteDB profile on a Yugabyte-only roster must not fail looking up POSTGRES.
+    let yb_home = tempfile::tempdir().unwrap();
+    let yb_roster = std::sync::Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::YUGABYTE]).unwrap());
+    let yb_ws = Workspace::open_in(yb_home.path(), yb_roster);
+    let yb_rows = preview_file(
+        &yb_ws,
+        ImportSource::Datagrip,
+        "dataSources.xml",
+        r#"<data-source name="yb-only"><driver-ref>yugabytedb</driver-ref>
+           <jdbc-url>jdbc:postgresql://yb.example/shop?region=us-east-1</jdbc-url></data-source>"#,
+    );
+    assert_eq!(yb_rows.len(), 1, "YugabyteDB profile must survive on a Yugabyte-only roster");
+    assert_eq!(yb_rows[0].engine, engine_ids::YUGABYTE);
+
+    // 5. R45b-M2: dedupe must conflict-check honoured options instead of silent first-wins.
+    let dedupe_rows = preview_file(
+        &ws,
+        ImportSource::Datagrip,
+        "dataSources.xml",
+        r#"<project>
+            <data-source name="dup-one">
+                <driver-ref>postgresql</driver-ref>
+                <jdbc-url>jdbc:postgresql://dedupe.example/shop?region=us-east-1</jdbc-url>
+            </data-source>
+            <data-source name="dup-two">
+                <driver-ref>postgresql</driver-ref>
+                <jdbc-url>jdbc:postgresql://dedupe.example/shop?region=eu-west-1</jdbc-url>
+            </data-source>
+            <data-source name="dup-conflict-first">
+                <driver-ref>postgresql</driver-ref>
+                <jdbc-url>jdbc:postgresql://dedupe2.example/shop?region=us-east-1&amp;region=ap-south-1</jdbc-url>
+            </data-source>
+            <data-source name="dup-conflict-second">
+                <driver-ref>postgresql</driver-ref>
+                <jdbc-url>jdbc:postgresql://dedupe2.example/shop?region=eu-west-1</jdbc-url>
+            </data-source>
+        </project>"#,
+    );
+    assert_eq!(dedupe_rows.len(), 2);
+    for host in ["dedupe.example", "dedupe2.example"] {
+        let row = dedupe_rows.iter().find(|r| r.host == host).unwrap();
+        assert!(
+            !row.options.contains_key("region"),
+            "dedupe must omit conflicting honoured option on {host}: {:?}",
+            row.options
+        );
+        assert!(
+            row.options_not_imported.iter().any(|k| k == "region"),
+            "dedupe must name conflicting option `region` on {host}: {row:?}"
+        );
+    }
+}
+
+#[test]
+fn round_47b_conflicting_url_engine_dbeaver_url_props_conflict_and_pending_clear() {
+    use culprit_core::engine_ids;
+
+    // 1. R47b-H3 & R47b-M3: explicit URL scheme disagreeing with picked engine (other than Yugabyte/Postgres)
+    // is skipped with a typed notice on BOTH full roster and MySQL-only roster — never guessed or silently dropped,
+    // and never derives ENTRA on MySQL from an MSSQL-only key.
+    let ads_mismatch = r#"{"datasource.connections":[
+        {"providerName":"MYSQL","options":{
+            "connectionName":"ads-mysql-sqlserver-url",
+            "connectionString":"jdbc:sqlserver://db.mysql.database.azure.com;Database=shop;Authentication=ActiveDirectoryDefault;ApplicationIntent=ReadOnly"
+        }}
+    ]}"#;
+    let dbeaver_mismatch = json!({
+        "mysql-sqlserver-url": {
+            "provider": "mysql",
+            "name": "db-mysql-sqlserver-url",
+            "configuration": {
+                "configurationType": "URL",
+                "url": "jdbc:sqlserver://db.mysql.database.azure.com;Database=shop;Authentication=ActiveDirectoryDefault;ApplicationIntent=ReadOnly"
+            }
+        },
+        "mysql-jtds-url": {
+            "provider": "mysql",
+            "name": "db-mysql-jtds-url",
+            "configuration": {
+                "configurationType": "URL",
+                "url": "jdbc:jtds:sqlserver://reports.example/shop"
+            }
+        }
+    });
+    let datagrip_mismatch = r#"<project>
+        <data-source name="dg-mysql-sqlserver-url">
+            <driver-ref>mysql</driver-ref>
+            <jdbc-url>jdbc:sqlserver://db.mysql.database.azure.com;Database=shop;Authentication=ActiveDirectoryDefault;ApplicationIntent=ReadOnly</jdbc-url>
+        </data-source>
+    </project>"#;
+
+    for (roster_label, roster) in [
+        ("full-roster", std::sync::Arc::new(culprit_portable_roster::builtin_roster())),
+        (
+            "mysql-only-roster",
+            std::sync::Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::MYSQL]).unwrap()),
+        ),
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let ws = Workspace::open_in(home.path(), roster);
+
+        let ads_rows = preview_file(&ws, ImportSource::Ads, "settings.json", ads_mismatch);
+        assert!(ads_rows.is_empty(), "{roster_label}: ADS conflicting URL scheme must be skipped: {ads_rows:?}");
+        let ads_skipped = ws.last_import_skipped();
+        assert_eq!(ads_skipped.len(), 1, "{roster_label}: ADS conflicting URL scheme must not vanish silently");
+        assert_eq!(ads_skipped[0].alias, "ads-mysql-sqlserver-url", "{roster_label}");
+        assert_eq!(ads_skipped[0].engine, engine_ids::MYSQL, "{roster_label}");
+        assert_eq!(
+            ads_skipped[0].reason,
+            ImportSkipReason::ConflictingUrlEngine { url_engine: engine_ids::MSSQL },
+            "{roster_label}"
+        );
+
+        let db_rows = preview_dbeaver(&ws, dbeaver_mismatch.clone());
+        assert!(db_rows.is_empty(), "{roster_label}: DBeaver conflicting URL schemes must be skipped: {db_rows:?}");
+        let db_skipped = ws.last_import_skipped();
+        assert_eq!(db_skipped.len(), 2, "{roster_label}: DBeaver conflicting URL schemes must emit 2 notices");
+        for alias in ["db-mysql-sqlserver-url", "db-mysql-jtds-url"] {
+            let notice = db_skipped
+                .iter()
+                .find(|s| s.alias == alias)
+                .unwrap_or_else(|| panic!("{roster_label}: missing skip notice for {alias} in {db_skipped:?}"));
+            assert_eq!(notice.engine, engine_ids::MYSQL, "{roster_label}: {alias}");
+            assert_eq!(
+                notice.reason,
+                ImportSkipReason::ConflictingUrlEngine { url_engine: engine_ids::MSSQL },
+                "{roster_label}: {alias}"
+            );
+        }
+
+        let dg_rows = preview_file(&ws, ImportSource::Datagrip, "dataSources.xml", datagrip_mismatch);
+        assert!(dg_rows.is_empty(), "{roster_label}: DataGrip conflicting URL scheme must be skipped: {dg_rows:?}");
+        let dg_skipped = ws.last_import_skipped();
+        assert_eq!(dg_skipped.len(), 1, "{roster_label}: DataGrip conflicting URL scheme must emit notice");
+        assert_eq!(dg_skipped[0].alias, "dg-mysql-sqlserver-url", "{roster_label}");
+        assert_eq!(dg_skipped[0].engine, engine_ids::MYSQL, "{roster_label}");
+        assert_eq!(
+            dg_skipped[0].reason,
+            ImportSkipReason::ConflictingUrlEngine { url_engine: engine_ids::MSSQL },
+            "{roster_label}"
+        );
+    }
+
+    // 2. R47b-M2: DBeaver URL vs configuration.properties conflict omits the honoured option and names it.
+    let home = tempfile::tempdir().unwrap();
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
+    let conflict_rows = preview_dbeaver(
+        &ws,
+        json!({
+            "pg-url-props-conflict": {
+                "provider": "postgresql",
+                "name": "db-pg-url-conflict",
+                "configuration": {
+                    "configurationType": "URL",
+                    "url": "jdbc:postgresql://pg-url-conflict.example/shop?region=us-east-1",
+                    "properties": {
+                        "region": "eu-west-1"
+                    }
+                }
+            }
+        }),
+    );
+    assert_eq!(conflict_rows.len(), 1);
+    assert!(
+        !conflict_rows[0].options.contains_key("region"),
+        "URL vs DBeaver properties conflict must omit region: {:?}",
+        conflict_rows[0].options
+    );
+    assert!(
+        conflict_rows[0].options_not_imported.iter().any(|k| k == "region"),
+        "URL vs DBeaver properties conflict must name region: {:?}",
+        conflict_rows[0].options_not_imported
+    );
+
+    // 3. R47b-M2: PendingImports clears stale skipped notices on expiration AND on failed publish.
+    let skipped_scan = r#"<project>
+        <data-source name="krb-skip"><driver-ref>sqlserver</driver-ref>
+            <jdbc-url>jdbc:sqlserver://krb.database.windows.net;database=shop;Authentication=Kerberos</jdbc-url>
+        </data-source>
+    </project>"#;
+    let _ = preview_file(&ws, ImportSource::Datagrip, "dataSources.xml", skipped_scan);
+    assert_eq!(ws.last_import_skipped().len(), 1, "skipped notice published");
+    ws.pending_imports.expire();
+    assert!(ws.last_import_skipped().is_empty(), "expired import scan must not retain stale skipped notices");
+
+    let _ = preview_file(&ws, ImportSource::Datagrip, "dataSources.xml", skipped_scan);
+    assert_eq!(ws.last_import_skipped().len(), 1, "skipped notice published before failed publish");
+    // Build a >512-row scan so PendingPreview::publish fails with preview_too_large.
+    let over_cap_dir = tempfile::tempdir().unwrap();
+    let over_cap_path = over_cap_dir.path().join("over-cap.xml");
+    let mut xml = String::from("<project>");
+    for idx in 0..513 {
+        xml.push_str(&format!(
+            r#"<data-source name="pg-{idx}"><driver-ref>postgresql</driver-ref><jdbc-url>jdbc:postgresql://pg-{idx}.example/shop</jdbc-url></data-source>"#
+        ));
+    }
+    xml.push_str("</project>");
+    std::fs::write(&over_cap_path, xml).unwrap();
+    let over_cap_scan = read_prepared_file_in(ImportSource::Datagrip, &over_cap_path, ws.roster()).unwrap();
+    assert!(
+        ws.pending_imports.publish_scan(over_cap_scan).is_err(),
+        "513 candidates must fail PendingPreview::publish"
+    );
+    assert!(ws.last_import_skipped().is_empty(), "failed publish_scan must clear stale skipped notices");
 }

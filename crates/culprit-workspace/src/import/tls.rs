@@ -8,7 +8,10 @@ use crate::connstr;
 use crate::json::Json;
 
 #[derive(Default)]
-pub(super) struct SourceTls(Vec<(String, Option<String>)>);
+pub(super) struct SourceTls {
+    entries: Vec<(String, Option<String>)>,
+    parse_failed: bool,
+}
 
 #[derive(Default)]
 pub(super) struct ImportTls {
@@ -18,14 +21,16 @@ pub(super) struct ImportTls {
 
 impl SourceTls {
     pub(super) fn from_url(input: Option<&str>) -> Self {
-        Self(
-            input
-                .and_then(|url| connstr::source_properties(url).ok())
-                .into_iter()
-                .flatten()
-                .map(|(key, value)| (key, Some(value)))
-                .collect(),
-        )
+        match input {
+            None => Self::default(),
+            Some(url) => match connstr::source_properties(url) {
+                Ok(props) => Self {
+                    entries: props.into_iter().map(|(key, value)| (key, Some(value))).collect(),
+                    parse_failed: false,
+                },
+                Err(_) => Self { entries: Vec::new(), parse_failed: true },
+            },
+        }
     }
 
     pub(super) fn json(&mut self, values: &Json) {
@@ -35,35 +40,44 @@ impl SourceTls {
                 Some(Value::String(value)) => Some(value.clone()),
                 _ => None,
             };
-            self.0.push((key.clone(), value));
+            self.entries.push((key.clone(), value));
         }
     }
 
     pub(super) fn record(&mut self, key: &str, value: Option<&str>) {
-        self.0.push((key.into(), value.map(str::to_owned)));
+        self.entries.push((key.into(), value.map(str::to_owned)));
     }
 
     pub(super) fn combine(&mut self, other: Self) {
-        self.0.extend(other.0);
+        self.entries.extend(other.entries);
+        self.parse_failed |= other.parse_failed;
+    }
+
+    /// The parser's options map is lossy. Use the original property pairs to detect disagreement.
+    pub(super) fn apply_for_profile(&self, spec: &mut ConnectionSpec, profile: &culprit_core::Profile) -> ImportTls {
+        let kept = honoured_options(profile, &spec.options);
+        let security = profile.connection_security();
+        let result = self.apply_in(spec, security.as_ref());
+        for (key, value) in kept {
+            spec.options.entry(key).or_insert(value);
+        }
+        result
     }
 
     /// The parser's options map is lossy. Use the original property pairs to detect disagreement.
     pub(super) fn apply_in(&self, spec: &mut ConnectionSpec, security: Option<&ConnectionSecuritySpec>) -> ImportTls {
-        spec.options = application_intent(&spec.options);
+        spec.options.clear();
         let Some(security) = security else {
-            return ImportTls::default();
+            return ImportTls { imported_mode: false, omitted: self.parse_failed };
         };
         let mode =
             self.agreed(keys(&security.mode_option, &security.mode_aliases), |value| security.import_mode(value));
         let ca = self.agreed(keys(&security.ca_option, &security.ca_aliases), ca_path);
         let hostname = self.agreed(security.hostname_option.iter().map(String::as_str), single_line);
-        let trust = self.agreed(security.trust_certificate_option.iter().map(String::as_str), |value| {
-            match value.trim().to_ascii_lowercase().as_str() {
-                "true" => Some(true),
-                "false" => Some(false),
-                _ => None,
-            }
-        });
+        let trust = self.agreed(
+            security.trust_certificate_option.iter().map(String::as_str),
+            culprit_protocol::connection::parse_bool_flag,
+        );
         let token = spec.auth.uses_token_provider();
         let mode_was_stated = !matches!(mode, Ok(None));
         let ca_declared = !matches!(ca, Ok(None));
@@ -72,7 +86,10 @@ impl SourceTls {
             .flatten()
             .map(|mode| security.mode_with_imported_ca(mode, ca_declared))
             .filter(|mode| !token || mode.verifies_identity);
-        let mut result = ImportTls { imported_mode: mode.is_some(), omitted: mode_was_stated && mode.is_none() };
+        let mut result = ImportTls {
+            imported_mode: mode.is_some(),
+            omitted: self.parse_failed || (mode_was_stated && mode.is_none()),
+        };
 
         let Some(mode) = mode else {
             result.omitted |= !matches!((ca, hostname, trust), (Ok(None), Ok(None), Ok(None | Some(false))));
@@ -106,7 +123,7 @@ impl SourceTls {
     ) -> Result<Option<T>, ()> {
         let names = names.collect::<Vec<_>>();
         let mut agreed = None;
-        for (key, value) in &self.0 {
+        for (key, value) in &self.entries {
             if names.iter().any(|name| name.eq_ignore_ascii_case(key)) {
                 let value = value.as_deref().and_then(&parse).ok_or(())?;
                 if agreed.as_ref().is_some_and(|earlier| earlier != &value) {
@@ -121,16 +138,30 @@ impl SourceTls {
 
 impl From<&BTreeMap<String, String>> for SourceTls {
     fn from(options: &BTreeMap<String, String>) -> Self {
-        Self(options.iter().map(|(key, value)| (key.clone(), Some(value.clone()))).collect())
+        Self {
+            entries: options.iter().map(|(key, value)| (key.clone(), Some(value.clone()))).collect(),
+            parse_failed: false,
+        }
     }
 }
 
-pub(super) fn application_intent(options: &BTreeMap<String, String>) -> BTreeMap<String, String> {
-    options
-        .iter()
-        .find(|(key, _)| key.eq_ignore_ascii_case("applicationIntent"))
-        .map(|(_, value)| BTreeMap::from([("applicationIntent".to_owned(), value.clone())]))
-        .unwrap_or_default()
+/// Keep only non-TLS options declared by `profile` (`connection_option` or `auth_option`), stored under
+/// their canonical key with trimmed non-empty values.
+pub(super) fn honoured_options(
+    profile: &culprit_core::Profile,
+    options: &BTreeMap<String, String>,
+) -> BTreeMap<String, String> {
+    let mut kept = BTreeMap::new();
+    for (key, value) in options {
+        let trimmed = value.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some(canonical) = profile.connection_option(key).or_else(|| profile.auth_option(key)) {
+            kept.entry(canonical.to_owned()).or_insert_with(|| trimmed.to_owned());
+        }
+    }
+    kept
 }
 
 fn keys<'a>(name: &'a str, aliases: &'a [String]) -> impl Iterator<Item = &'a str> {

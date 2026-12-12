@@ -60,6 +60,9 @@ pub struct ConnectionProfile {
     /// Additional names accepted when a person explicitly selects this engine.
     pub selection_aliases: &'static [&'static str],
     pub connection_options: &'static [(&'static str, &'static str)],
+    /// Well-known driver options accepted in pasted connection strings without effect and never stored.
+    /// Must never include transport security, certificate, host verification, channel binding, encryption, or auth keys.
+    pub ignored_connection_options: &'static [&'static str],
     pub default_database: &'static str,
     pub system_databases: &'static [&'static str],
     pub default_port: Option<u16>,
@@ -76,7 +79,21 @@ pub struct ConnectionProfile {
     pub validates_statements_on_server: bool,
     pub server_read_statements: &'static [&'static str],
     pub authentication: Option<&'static ConnectionAuthentication>,
+    /// Connection-string authentication selector option declared by this engine (for example, ADO.NET `Authentication`),
+    /// if this engine supports selecting authentication via a connection-string property.
+    pub connection_auth_selector: Option<&'static str>,
+    /// Supported connection-string authentication selector values declared by this engine as
+    /// `(accepted_spelling, canonical_mechanism_id, auth_kind_slug)` tuples.
+    pub connection_auth_selector_values: &'static [(&'static str, &'static str, &'static str)],
+    /// Recognised but unsupported connection-string authentication selector values declared by this engine
+    /// as `(accepted_spelling, closed_display_name)` tuples for safe import-skip notices.
+    pub unsupported_auth_selector_values: &'static [(&'static str, &'static str)],
+    /// Canonical connection option key for application read-intent routing, if this engine declares one.
+    pub application_intent_option: Option<&'static str>,
     pub entra_allowed_host_suffixes: &'static [&'static str],
+    /// Whether this engine admits a server-directed redirect `(origin_host, target_host, target_port, options)`.
+    /// `None` refuses every redirect away from the configured destination.
+    pub allows_redirect_target: Option<fn(&str, &str, u16, &[(&str, &str)]) -> bool>,
     pub azure_database_label: &'static str,
     pub azure_resource_type: Option<&'static str>,
     pub read_safety: &'static ReadSafetyProfile,
@@ -764,8 +781,74 @@ impl Profile {
         self.products.first().map_or("Database", |product| product.label)
     }
 
-    pub fn connection_option(&self, normalized: &str) -> Option<&'static str> {
-        lookup(self.connection.connection_options, normalized)
+    pub fn connection_option(&self, key: &str) -> Option<&'static str> {
+        self.connection
+            .connection_options
+            .iter()
+            .find(|(candidate, _)| candidate.eq_ignore_ascii_case(key))
+            .map(|(_, canonical)| *canonical)
+    }
+
+    pub fn connection_options(&self) -> &'static [(&'static str, &'static str)] {
+        self.connection.connection_options
+    }
+
+    pub fn ignored_connection_options(&self) -> &'static [&'static str] {
+        self.connection.ignored_connection_options
+    }
+
+    pub fn is_ignored_connection_option(&self, key: &str) -> bool {
+        self.connection.ignored_connection_options.iter().any(|candidate| candidate.eq_ignore_ascii_case(key))
+    }
+
+    /// Resolve an authentication option key declared by an authentication kind supported by this engine.
+    pub fn auth_option(&self, key: &str) -> Option<&'static str> {
+        let policy = self.connection.authentication?;
+        let check =
+            |kind: crate::AuthKind| kind.declared_options().iter().copied().find(|opt| key.eq_ignore_ascii_case(opt));
+        if policy.aws_iam_token_supported
+            && let Some(canonical) = check(crate::AuthKind::AWS_IAM)
+        {
+            return Some(canonical);
+        }
+        if policy.entra_resource.is_some()
+            && let Some(canonical) = check(crate::AuthKind::ENTRA)
+        {
+            return Some(canonical);
+        }
+        None
+    }
+
+    /// Whether this engine declares the given connection-string authentication selector option.
+    pub fn accepts_entra_selector(&self, key: &str) -> bool {
+        self.connection.connection_auth_selector.is_some_and(|opt| key.eq_ignore_ascii_case(opt))
+    }
+
+    /// Parse a connection-string authentication selector value declared by this engine into
+    /// `(canonical_mechanism_id, auth_kind_slug)`. Empty or unsupported values return `None`.
+    pub fn parse_connection_auth_selector(&self, value: &str) -> Option<(&'static str, &'static str)> {
+        let trimmed = value.trim();
+        self.connection
+            .connection_auth_selector_values
+            .iter()
+            .find(|(spelling, _, _)| spelling.eq_ignore_ascii_case(trimmed))
+            .map(|(_, canonical, kind)| (*canonical, *kind))
+    }
+
+    /// Look up a recognised-but-unsupported connection-string authentication selector value declared by
+    /// this engine. Returns the closed display name, or `None` for any unrecognised text.
+    pub fn unsupported_connection_auth_selector(&self, value: &str) -> Option<&'static str> {
+        let trimmed = value.trim();
+        self.connection
+            .unsupported_auth_selector_values
+            .iter()
+            .find(|(spelling, _)| spelling.eq_ignore_ascii_case(trimmed))
+            .map(|(_, name)| *name)
+    }
+
+    /// Canonical application-intent connection option declared by this engine, if any.
+    pub fn application_intent_option(&self) -> Option<&'static str> {
+        self.connection.application_intent_option
     }
 
     pub fn default_database(&self) -> &'static str {
@@ -846,6 +929,19 @@ impl Profile {
 
     pub fn entra_allowed_host_suffixes(&self) -> &'static [&'static str] {
         self.connection.entra_allowed_host_suffixes
+    }
+
+    /// Whether this engine admits a server-directed redirect from `origin_host` to `(target_host, target_port)`.
+    pub fn allows_redirect_target(
+        &self,
+        origin_host: &str,
+        target_host: &str,
+        target_port: u16,
+        options: &[(&str, &str)],
+    ) -> bool {
+        self.connection
+            .allows_redirect_target
+            .is_some_and(|validate| validate(origin_host, target_host, target_port, options))
     }
 
     pub fn azure_database_label(&self) -> &'static str {

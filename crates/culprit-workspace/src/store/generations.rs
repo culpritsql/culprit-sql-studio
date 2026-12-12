@@ -1,6 +1,6 @@
 //! Derived authority for the separate, declarative connections file.
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
@@ -15,6 +15,13 @@ use super::{StoredConnection, io_error};
 use crate::private_fs;
 
 const FORMAT_VERSION: u32 = 1;
+const MAX_GENERATIONS_BYTES: u64 = 4 * 1024 * 1024;
+
+enum ReadState {
+    Missing,
+    Corrupt,
+    Valid(State),
+}
 
 type Rows = BTreeMap<String, StoredConnection>;
 
@@ -93,18 +100,19 @@ impl Generations {
         Ok(())
     }
 
-    pub(super) fn attach_unchanged(&self, rows: &mut Rows, declaration: &str) -> bool {
-        let Ok(mut known) = history().lock() else { return false };
+    pub(super) fn attach_unchanged(&self, rows: &mut Rows, declaration: &str) -> Result<bool> {
+        let mut known = history().lock().map_err(|_| SessionActionTarget::changed())?;
         let observed = known.entry(self.records.clone()).or_default();
-        let attached = match self.read() {
-            Some(state) => state.declaration == declaration && state.attach(rows),
-            None => rows.is_empty() && !self.records.exists(),
+        let attached = match self.read_state()? {
+            ReadState::Valid(state) => state.declaration == declaration && state.attach(rows),
+            ReadState::Missing => rows.is_empty(),
+            ReadState::Corrupt => false,
         };
         if !attached || rows.values().any(|row| observed.revoked.contains(&row.generation)) {
-            return false;
+            return Ok(false);
         }
         observed.observe(rows);
-        true
+        Ok(true)
     }
 
     /// Called only under the declaration writer lock. Explicit row writes advance their own
@@ -112,12 +120,15 @@ impl Generations {
     pub(super) fn reconcile(&self, rows: &mut Rows, declaration: &str, written: &BTreeSet<&str>) -> Result<()> {
         #[cfg(test)]
         RECONCILE_ENTRIES.set(RECONCILE_ENTRIES.get() + 1);
-        if written.is_empty() && self.attach_unchanged(rows, declaration) {
+        if written.is_empty() && self.attach_unchanged(rows, declaration)? {
             return Ok(());
         }
         let mut known = history().lock().map_err(|_| SessionActionTarget::changed())?;
         let observed = known.entry(self.records.clone()).or_default();
-        let mut state = self.read().unwrap_or_else(State::fresh);
+        let mut state = match self.read_state()? {
+            ReadState::Valid(state) => state,
+            ReadState::Missing | ReadState::Corrupt => State::fresh(),
+        };
         state.declaration = declaration.into();
         let mut previous_rows = std::mem::take(&mut state.rows);
         for (alias, row) in rows.iter_mut() {
@@ -146,10 +157,34 @@ impl Generations {
         Ok(())
     }
 
-    fn read(&self) -> Option<State> {
-        let bytes = fs::read(&self.records).ok()?;
-        let state: State = serde_json::from_slice(&bytes).ok()?;
-        state.is_valid().then_some(state)
+    fn read_state(&self) -> Result<ReadState> {
+        fn generations_unreadable() -> Error {
+            Error::invalid(culprit_core::t!("engine.store.generations_unreadable"))
+        }
+
+        let file = match private_fs::open_regular(&self.records) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(ReadState::Missing),
+            Err(_) => return Err(generations_unreadable()),
+        };
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let meta = file.metadata().map_err(|_| generations_unreadable())?;
+            // SAFETY: geteuid takes no arguments and performs no caller-controlled memory access.
+            if meta.uid() != unsafe { libc::geteuid() } {
+                return Err(generations_unreadable());
+            }
+        }
+        let mut bytes = Vec::new();
+        file.take(MAX_GENERATIONS_BYTES + 1).read_to_end(&mut bytes).map_err(|_| generations_unreadable())?;
+        if bytes.len() as u64 > MAX_GENERATIONS_BYTES {
+            return Err(generations_unreadable());
+        }
+        match serde_json::from_slice::<State>(&bytes) {
+            Ok(state) if state.is_valid() => Ok(ReadState::Valid(state)),
+            _ => Ok(ReadState::Corrupt),
+        }
     }
 }
 

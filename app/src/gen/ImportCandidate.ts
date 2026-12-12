@@ -3,7 +3,6 @@ import type { AuthKind } from "./AuthKind";
 import type { ConnectionReview } from "./ConnectionReview";
 import type { Engine } from "./Engine";
 import type { Environment } from "./Environment";
-import type { ImportNotice } from "./ImportNotice";
 import type { ImportSource } from "./ImportSource";
 
 /**
@@ -27,13 +26,21 @@ user: string | null, auth: AuthKind,
  */
 options: { [key in string]: string }, 
 /**
+ * Safe key names of source options that were not imported (names only, never values).
+ */
+options_not_imported?: Array<string>, 
+/**
+ * Count of additional non-imported source option keys whose names were omitted as unsafe or overlong.
+ */
+unnamed_options_not_imported?: number, 
+/**
  * Something the person should know before importing it, in plain language.
  */
 note: string | null, 
 /**
  * The saved connection that already points at the same database, if any.
  */
-saved_as: string | null, notice?: ImportNotice, review?: ConnectionReview, 
+saved_as: string | null, review?: ConnectionReview, 
 /**
  * Opaque selection identifier issued for the desktop's current preview.
  */

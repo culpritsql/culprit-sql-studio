@@ -38,24 +38,35 @@ pub fn init(options: &InitOptions) -> Result<InitReport> {
             && name.len() <= 64
             && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
         if !ok {
-            return Err(Error::invalid(format!("'{name}' is not a connection name")));
+            return Err(Error::invalid(culprit_core::t!("mcp.error.connection_name")));
         }
     }
     if !options.dir.is_dir() {
-        return Err(Error::not_found(format!("{} is not a directory", options.dir.display())));
+        return Err(Error::not_found(culprit_core::t!("mcp.error.project_directory")));
     }
-    // Work out every file first, so a file Culprit can't safely edit leaves the others untouched too.
+    // Read every file first. A symlink, FIFO, or oversized file is a refusal, and nothing is written.
     let agents = options.dir.join("AGENTS.md");
+    let skill_path = options.dir.join(".claude/skills/culprit/SKILL.md");
+    let agents_existing = read_project_file(&agents)?;
+    let skill_existing = read_project_file(&skill_path)?;
     let mut planned = vec![
-        (agents.clone(), with_section(&agents, &agents_section(&options.connections, options.mcp))?),
-        (options.dir.join(".claude/skills/culprit/SKILL.md"), skill(&options.connections)),
+        (
+            agents.clone(),
+            with_section(agents_existing.as_deref(), &agents_section(&options.connections, options.mcp))?,
+            agents_existing,
+        ),
+        (skill_path, skill(&options.connections), skill_existing),
     ];
     if options.mcp {
         let path = options.dir.join(".mcp.json");
-        let content = mcp_json(&path, &options.connections)?;
-        planned.push((path, content));
+        let existing = read_project_file(&path)?;
+        let content = mcp_json(existing.as_deref(), &options.connections)?;
+        planned.push((path, content, existing));
     }
-    let mut files = planned.iter().map(|(path, content)| write_file(path, content)).collect::<Result<Vec<_>>>()?;
+    let mut files = planned
+        .iter()
+        .map(|(path, content, existing)| write_file(path, content, existing.as_deref()))
+        .collect::<Result<Vec<_>>>()?;
     for f in &mut files {
         if let Ok(relative) = Path::new(&f.path).strip_prefix(&options.dir) {
             f.path = relative.display().to_string();
@@ -141,21 +152,33 @@ fn display(path: &Path) -> String {
     path.display().to_string()
 }
 
-fn write_file(path: &Path, content: &str) -> Result<InitFile> {
-    let existing = fs::read_to_string(path).ok();
-    if existing.as_deref() == Some(content) {
+const MAX_INIT_FILE_BYTES: u64 = 4 * 1024 * 1024;
+
+/// `Ok(None)` is a missing file, which init may create. Every other read error refuses the whole init.
+fn read_project_file(path: &Path) -> Result<Option<String>> {
+    match culprit_admission::durable_fs::read_regular_string_bounded(path, MAX_INIT_FILE_BYTES) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(Error::invalid(culprit_core::t!("mcp.error.project_file_unreadable"))),
+    }
+}
+
+fn write_file(path: &Path, content: &str, existing: Option<&str>) -> Result<InitFile> {
+    if existing == Some(content) {
         return Ok(InitFile { path: display(path), action: "unchanged" });
     }
     if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir).map_err(|e| Error::internal(format!("{}: {e}", dir.display())))?;
+        fs::create_dir_all(dir).map_err(|_| Error::internal(project_file_rejected()))?;
     }
-    fs::write(path, content).map_err(|e| Error::internal(format!("{}: {e}", path.display())))?;
+    culprit_admission::durable_fs::replace_user_file(path, content.as_bytes(), false)
+        .and_then(|replaced| replaced.sync_parent())
+        .map_err(|_| Error::internal(project_file_rejected()))?;
     Ok(InitFile { path: display(path), action: if existing.is_some() { "updated" } else { "created" } })
 }
 
 /// The markdown file with Culprit's marked section replaced or appended, everything else as it was.
-fn with_section(path: &Path, section: &str) -> Result<String> {
-    let Some(existing) = fs::read_to_string(path).ok() else {
+fn with_section(existing: Option<&str>, section: &str) -> Result<String> {
+    let Some(existing) = existing else {
         return Ok(format!("# Agents\n\n{section}"));
     };
     let next = match (existing.find(START), existing.find(END)) {
@@ -163,38 +186,34 @@ fn with_section(path: &Path, section: &str) -> Result<String> {
             format!("{}{}{}", &existing[..start], section, existing[end + END.len()..].trim_start_matches('\n'))
         }
         (None, None) => format!("{}\n\n{section}", existing.trim_end()),
-        _ => {
-            return Err(Error::invalid(format!(
-                "{} has an unbalanced Culprit section; fix the {START} … {END} markers first",
-                path.display()
-            )));
-        }
+        _ => return Err(Error::invalid(project_file_rejected())),
     };
     Ok(next)
 }
 
 /// `.mcp.json` with the `culprit` server set and every other server kept.
-fn mcp_json(path: &Path, connections: &[String]) -> Result<String> {
-    let mut config: Value = match fs::read_to_string(path) {
-        Ok(text) => serde_json::from_str(&text)
-            .map_err(|e| Error::invalid(format!("{} is not valid JSON ({e}); left it untouched", path.display())))?,
-        Err(_) => json!({}),
+fn project_file_rejected() -> String {
+    culprit_core::t!("mcp.error.project_file_rejected")
+}
+
+fn mcp_json(existing: Option<&str>, connections: &[String]) -> Result<String> {
+    let mut config: Value = match existing {
+        Some(text) => serde_json::from_str(text).map_err(|_| Error::invalid(project_file_rejected()))?,
+        None => json!({}),
     };
     let servers = config
         .as_object_mut()
-        .ok_or_else(|| Error::invalid(format!("{} is not a JSON object", path.display())))?
+        .ok_or_else(|| Error::invalid(project_file_rejected()))?
         .entry("mcpServers")
         .or_insert_with(|| json!({}));
-    let servers = servers
-        .as_object_mut()
-        .ok_or_else(|| Error::invalid(format!("{}: mcpServers is not an object", path.display())))?;
+    let servers = servers.as_object_mut().ok_or_else(|| Error::invalid(project_file_rejected()))?;
     let mut args = vec![json!("mcp")];
     for c in connections {
         args.push(json!("--connection"));
         args.push(json!(c));
     }
     servers.insert("culprit".into(), json!({ "command": "culprit", "args": args }));
-    Ok(serde_json::to_string_pretty(&config).map_err(|e| Error::internal(e.to_string()))? + "\n")
+    Ok(serde_json::to_string_pretty(&config).map_err(|_| Error::internal(project_file_rejected()))? + "\n")
 }
 
 #[cfg(test)]
@@ -250,5 +269,143 @@ mod tests {
         assert_eq!(fs::read_to_string(dir.join(".mcp.json")).unwrap(), "{ not json");
         assert!(!dir.join("AGENTS.md").exists(), "nothing is written when one file can't be");
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_broken_project_file_does_not_repeat_its_text_or_path() {
+        let path_canary = "CANARY_MCP_PATH_9f3a";
+        let body_canary = "CANARY_MCP_BODY_9f3a";
+        let dir = temp(path_canary);
+        let broken = format!("{{ {body_canary}");
+        fs::write(dir.join(".mcp.json"), &broken).unwrap();
+        let error = init(&InitOptions { dir: dir.clone(), connections: vec![], mcp: true }).unwrap_err();
+        assert_eq!(fs::read_to_string(dir.join(".mcp.json")).unwrap(), broken);
+        assert!(!dir.join("AGENTS.md").exists());
+        assert_eq!(error.message, REJECTED);
+        assert!(!error.message.contains(path_canary), "{error}");
+        assert!(!error.message.contains(body_canary), "{error}");
+        let _ = fs::remove_dir_all(&dir);
+
+        for (tag, broken) in
+            [("shape", format!("\"{body_canary}\"")), ("servers", format!("{{\"mcpServers\":\"{body_canary}\"}}"))]
+        {
+            let dir = temp(&format!("{path_canary}-{tag}"));
+            fs::write(dir.join(".mcp.json"), &broken).unwrap();
+            let error = init(&InitOptions { dir: dir.clone(), connections: vec![], mcp: true }).unwrap_err();
+            assert_eq!(fs::read_to_string(dir.join(".mcp.json")).unwrap(), broken);
+            assert_eq!(error.message, REJECTED);
+            assert!(!error.message.contains(path_canary), "{error}");
+            assert!(!error.message.contains(body_canary), "{error}");
+            let _ = fs::remove_dir_all(&dir);
+        }
+
+        let dir = temp(&format!("{path_canary}-agents"));
+        let broken = format!("{START}\n{body_canary}\n");
+        fs::write(dir.join("AGENTS.md"), &broken).unwrap();
+        let error = init(&InitOptions { dir: dir.clone(), connections: vec![], mcp: false }).unwrap_err();
+        assert_eq!(fs::read_to_string(dir.join("AGENTS.md")).unwrap(), broken);
+        assert_eq!(error.message, REJECTED);
+        assert!(!error.message.contains(path_canary), "{error}");
+        assert!(!error.message.contains(body_canary), "{error}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_rejected_connection_name_is_not_repeated() {
+        let canary = "CANARY_CONN_NAME_9f3a";
+        let dir = temp("conn-name");
+        let error =
+            init(&InitOptions { dir: dir.clone(), connections: vec![format!("{canary}`;")], mcp: false }).unwrap_err();
+        assert_eq!(error.message, "That is not a connection name.");
+        assert!(!error.message.contains(canary), "{error}");
+        assert!(!dir.join("AGENTS.md").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_missing_project_directory_is_not_repeated() {
+        let canary = "CANARY_MCP_DIR_9f3a";
+        let dir = std::env::temp_dir().join(format!("culprit-init-{canary}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_file(&dir);
+        assert!(!dir.exists());
+        let error = init(&InitOptions { dir, connections: vec![], mcp: false }).unwrap_err();
+        assert_eq!(error.message, "That path is not a directory.");
+        assert!(!error.message.contains(canary), "{error}");
+    }
+
+    const UNREADABLE: &str = "This project file could not be read, so nothing was written.";
+    const REJECTED: &str = "This project file could not be used, so nothing was written.";
+
+    fn assert_refusal(dir: &Path, error: &Error) {
+        assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+        assert_eq!(error.message, UNREADABLE, "refusal must be the catalog sentence");
+        assert!(error.hint.is_none());
+        assert!(!error.message.contains("CANARY_MCP"));
+        let rendered = format!("{error:?}");
+        assert!(!rendered.contains(&*dir.display().to_string()), "{rendered}");
+    }
+
+    fn assert_nothing_new(dir: &Path) {
+        assert!(!dir.join("AGENTS.md").exists(), "AGENTS.md was written");
+        assert!(!dir.join(".claude").exists(), "SKILL.md was written");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn init_refuses_a_symlink_fifo_or_oversized_project_file_and_writes_nothing() {
+        use culprit_admission::durable_fs::test_support::{call_nonblocking, make_fifo};
+        use std::os::unix::fs::{FileTypeExt, symlink};
+
+        let dir = temp("unsafe-files");
+        let outside = temp("outside");
+        let secret = outside.join("secret.json");
+        let original = br#"{"token":"CANARY_MCP"}"#;
+        fs::write(&secret, original).unwrap();
+
+        symlink(&secret, dir.join(".mcp.json")).unwrap();
+        let error = init(&InitOptions { dir: dir.clone(), connections: vec![], mcp: true }).unwrap_err();
+        assert_nothing_new(&dir);
+        assert_eq!(fs::read(&secret).unwrap(), original, "the symlink target must stay untouched");
+        assert!(fs::symlink_metadata(dir.join(".mcp.json")).unwrap().file_type().is_symlink());
+        assert_refusal(&dir, &error);
+        fs::remove_file(dir.join(".mcp.json")).unwrap();
+
+        let agents = dir.join("AGENTS.md");
+        symlink(&secret, &agents).unwrap();
+        let error = init(&InitOptions { dir: dir.clone(), connections: vec![], mcp: false }).unwrap_err();
+        assert!(!dir.join(".claude").exists(), "SKILL.md was written");
+        assert!(fs::symlink_metadata(&agents).unwrap().file_type().is_symlink());
+        assert_eq!(fs::read(&secret).unwrap(), original);
+        assert_refusal(&dir, &error);
+        fs::remove_file(&agents).unwrap();
+
+        let skill = dir.join(".claude/skills/culprit/SKILL.md");
+        fs::create_dir_all(skill.parent().unwrap()).unwrap();
+        symlink(&secret, &skill).unwrap();
+        let error = init(&InitOptions { dir: dir.clone(), connections: vec![], mcp: false }).unwrap_err();
+        assert!(!agents.exists(), "AGENTS.md was written");
+        assert!(fs::symlink_metadata(&skill).unwrap().file_type().is_symlink());
+        assert_eq!(fs::read(&secret).unwrap(), original);
+        assert_refusal(&dir, &error);
+        fs::remove_dir_all(dir.join(".claude")).unwrap();
+
+        let oversized = vec![b'A'; (MAX_INIT_FILE_BYTES as usize) + 1];
+        fs::write(&agents, &oversized).unwrap();
+        let error = init(&InitOptions { dir: dir.clone(), connections: vec![], mcp: false }).unwrap_err();
+        assert_eq!(fs::read(&agents).unwrap(), oversized, "an oversized file must not be replaced");
+        assert!(!dir.join(".claude").exists(), "SKILL.md was written");
+        assert_refusal(&dir, &error);
+        fs::remove_file(&agents).unwrap();
+
+        let fifo = dir.join(".mcp.json");
+        make_fifo(&fifo);
+        let options = InitOptions { dir: dir.clone(), connections: vec![], mcp: true };
+        let error = call_nonblocking(&fifo, move || init(&options)).expect_err("a FIFO must be refused");
+        assert_nothing_new(&dir);
+        assert!(fs::symlink_metadata(&fifo).unwrap().file_type().is_fifo());
+        assert_refusal(&dir, &error);
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&outside);
     }
 }

@@ -415,6 +415,7 @@ export async function demoApi(): Promise<Api> {
         .filter((c) => source === null || c.source === source)
         .map((c) => ({ ...c, saved_as: connections.find((x) => x.host === c.host && x.database === c.database)?.name ?? null })));
     },
+    importSkipped: async () => [],
     importConnections: async (items) => {
       const added = imports.save(items, connections);
       connections = [...connections, ...added];

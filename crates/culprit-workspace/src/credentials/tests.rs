@@ -185,3 +185,149 @@ async fn authentication_plugins_own_credential_acquisition_and_the_entire_intera
     assert_eq!(workspace.sign_out().unwrap(), 3);
     assert_eq!(*authentication.0.lock().unwrap(), ["handler", "credential", "cancel", "sign-out"]);
 }
+
+#[tokio::test]
+async fn registered_token_providers_freeze_auth_kind_and_refuse_non_token_kinds() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    struct FlippingTokens {
+        initial: AuthKind,
+        flipped_to: AuthKind,
+        flipped: AtomicBool,
+        auth_kind_calls: AtomicUsize,
+        token_calls: AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl DatabaseTokenProvider for FlippingTokens {
+        fn auth_kind(&self) -> AuthKind {
+            self.auth_kind_calls.fetch_add(1, Ordering::SeqCst);
+            if self.flipped.load(Ordering::SeqCst) { self.flipped_to.clone() } else { self.initial.clone() }
+        }
+        async fn database_token(&self, _: DatabaseTokenRequest<'_>) -> Result<DatabaseCredential> {
+            self.token_calls.fetch_add(1, Ordering::SeqCst);
+            Ok(DatabaseCredential { token: "frozen-token-canary".into(), username: Some("frozen-user".into()) })
+        }
+    }
+
+    let make_pg = || {
+        crate::ProviderRegistration::new(
+            engine_ids::POSTGRES,
+            Arc::new(|_, _| Err(Error::internal("reached provider after frozen token validation"))),
+            crate::ProviderConstructionPolicy::DeferredNativeWork,
+            Vec::new(),
+        )
+        .unwrap()
+    };
+
+    // 1. Non-token kinds (PASSWORD, NONE) are refused at registration on both builders.
+    for invalid_kind in [AuthKind::PASSWORD, AuthKind::NONE] {
+        let dir = tempfile::tempdir().unwrap();
+        let bad = Arc::new(FlippingTokens {
+            initial: invalid_kind.clone(),
+            flipped_to: AuthKind::ENTRA,
+            flipped: AtomicBool::new(false),
+            auth_kind_calls: AtomicUsize::new(0),
+            token_calls: AtomicUsize::new(0),
+        });
+        let err = Workspace::open_in(dir.path(), Arc::new(culprit_portable_roster::builtin_roster()))
+            .with_database_tokens(bad.clone())
+            .err()
+            .unwrap_or_else(|| panic!("with_database_tokens must refuse {invalid_kind}"));
+        assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput);
+        let err = Workspace::open_in(dir.path(), Arc::new(culprit_portable_roster::builtin_roster()))
+            .with_connection_tokens("primary", bad)
+            .err()
+            .unwrap_or_else(|| panic!("with_connection_tokens must refuse {invalid_kind}"));
+        assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput);
+    }
+
+    // 2. with_database_tokens freezes auth_kind at registration and never calls provider.auth_kind() again.
+    let dir = tempfile::tempdir().unwrap();
+    let db_tokens = Arc::new(FlippingTokens {
+        initial: AuthKind::ENTRA,
+        flipped_to: AuthKind::AWS_IAM,
+        flipped: AtomicBool::new(false),
+        auth_kind_calls: AtomicUsize::new(0),
+        token_calls: AtomicUsize::new(0),
+    });
+    let ws = Workspace::open_in(dir.path(), Arc::new(culprit_portable_roster::builtin_roster()))
+        .with_database_tokens(db_tokens.clone())
+        .unwrap()
+        .with_provider(engine_ids::POSTGRES, make_pg())
+        .unwrap();
+    assert_eq!(db_tokens.auth_kind_calls.load(Ordering::SeqCst), 1, "auth_kind sampled once at registration");
+    db_tokens.flipped.store(true, Ordering::SeqCst);
+
+    ws.add_connection(NewConnection {
+        name: "entra-conn".into(),
+        input: "postgres://fixture.postgres.database.azure.com/shop".into(),
+        auth: Some(AuthKind::ENTRA),
+        ..Default::default()
+    })
+    .unwrap();
+    ws.add_connection(NewConnection {
+        name: "iam-conn".into(),
+        input: "postgres://iam@orders.abc.us-east-1.rds.amazonaws.com/shop".into(),
+        auth: Some(AuthKind::AWS_IAM),
+        ..Default::default()
+    })
+    .unwrap();
+
+    // Matches frozen ENTRA -> reaches database_token without calling auth_kind again.
+    let _ = ws.connection_service().provider("entra-conn").await;
+    assert_eq!(db_tokens.token_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(db_tokens.auth_kind_calls.load(Ordering::SeqCst), 1);
+
+    // Flipped-to AWS_IAM is STILL refused because registered kind stays frozen at ENTRA.
+    let err = ws.connection_service().provider("iam-conn").await.err().unwrap();
+    assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput);
+    assert_eq!(db_tokens.token_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(db_tokens.auth_kind_calls.load(Ordering::SeqCst), 1);
+
+    // 3. with_connection_tokens freezes auth_kind at registration too.
+    let dir2 = tempfile::tempdir().unwrap();
+    let conn_tokens = Arc::new(FlippingTokens {
+        initial: AuthKind::AWS_IAM,
+        flipped_to: AuthKind::ENTRA,
+        flipped: AtomicBool::new(false),
+        auth_kind_calls: AtomicUsize::new(0),
+        token_calls: AtomicUsize::new(0),
+    });
+    let ws2 = Workspace::open_in(dir2.path(), Arc::new(culprit_portable_roster::builtin_roster()))
+        .with_connection_tokens("primary", conn_tokens.clone())
+        .unwrap()
+        .with_provider(engine_ids::POSTGRES, make_pg())
+        .unwrap();
+    assert_eq!(conn_tokens.auth_kind_calls.load(Ordering::SeqCst), 1);
+    conn_tokens.flipped.store(true, Ordering::SeqCst);
+
+    ws2.add_connection(NewConnection {
+        name: "primary".into(),
+        input: "postgres://iam@orders.abc.us-east-1.rds.amazonaws.com/shop".into(),
+        auth: Some(AuthKind::AWS_IAM),
+        ..Default::default()
+    })
+    .unwrap();
+    let _ = ws2.connection_service().provider("primary").await;
+    assert_eq!(conn_tokens.token_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(conn_tokens.auth_kind_calls.load(Ordering::SeqCst), 1);
+
+    #[cfg(feature = "collector")]
+    {
+        assert_eq!(ws2.tokens_for("primary").unwrap().auth_kind(), AuthKind::AWS_IAM);
+        assert_eq!(conn_tokens.auth_kind_calls.load(Ordering::SeqCst), 1);
+    }
+
+    // Mutate stored auth to ENTRA (the flipped-to kind) -> still refused because registered kind is frozen AWS_IAM.
+    ws2.store
+        .update("primary", |stored| {
+            stored.auth = AuthKind::ENTRA;
+            stored.host = "fixture.postgres.database.azure.com".into();
+        })
+        .unwrap();
+    let err = ws2.connection_service().provider("primary").await.err().unwrap();
+    assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput);
+    assert_eq!(conn_tokens.token_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(conn_tokens.auth_kind_calls.load(Ordering::SeqCst), 1);
+}

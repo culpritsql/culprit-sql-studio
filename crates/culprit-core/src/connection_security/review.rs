@@ -1,8 +1,11 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::route::{option, route_default};
-use crate::{AuthKind, ConnectionSpec, EngineId, ResolvedConnection, cloud::aws::RDS_CA, engines::Profile};
+use super::route::route_default;
+use crate::{AuthKind, ConnectionSpec, EngineId, ResolvedConnection, Result, cloud::aws::RDS_CA, engines::Profile};
+use culprit_protocol::connection::{
+    resolve_ca_option, resolve_explicit_raw_mode, resolve_flag_option, resolve_single_option, validate_declared_options,
+};
 
 /// The TLS policy expressed by the stored connection options.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -52,7 +55,7 @@ impl ConnectionReview {
         connection: ResolvedConnection<'_>,
         imported_mode: bool,
         source_tls_not_imported: bool,
-    ) -> Self {
+    ) -> Result<Self> {
         let engine = connection.engine();
         Self::from_profile(engine.id(), connection.wire(), engine.spec(), imported_mode, source_tls_not_imported)
     }
@@ -63,7 +66,8 @@ impl ConnectionReview {
         profile: &Profile,
         imported_mode: bool,
         source_tls_not_imported: bool,
-    ) -> Self {
+    ) -> Result<Self> {
+        validate_declared_options(profile, spec)?;
         let mut trust_server_certificate = None;
         let mut certificate_hostname = None;
         let mut ca_certificate = None;
@@ -73,28 +77,34 @@ impl ConnectionReview {
         let mut tls_mode = ReviewedTlsMode::NotApplicable;
         if let Some(security) = profile.connection_security() {
             let (default, local) = route_default(&security, spec);
-            let default = security.import_mode(default).expect("a descriptor declares its route defaults");
-            let explicit = security
-                .mode_aliases
-                .iter()
-                .find_map(|key| spec.option(key))
-                .and_then(|mode| security.import_mode(mode));
-            trust_server_certificate = security.trust_certificate_option.as_deref().and_then(|key| spec.flag(key));
-            certificate_hostname = security.hostname_option.as_deref().and_then(|key| option(spec, &[key]));
-            let aliases: Vec<&str> = security.ca_aliases.iter().map(String::as_str).collect();
-            let ca = option(spec, &aliases);
+            let default = security.raw_mode(default).expect("a descriptor declares its route defaults");
+            let explicit = resolve_explicit_raw_mode(&security, spec)?;
+            trust_server_certificate = security
+                .trust_certificate_option
+                .as_deref()
+                .map(|key| resolve_flag_option(spec, &[key]))
+                .transpose()?
+                .flatten();
+            certificate_hostname = security
+                .hostname_option
+                .as_deref()
+                .map(|key| resolve_single_option(spec, &[key], true))
+                .transpose()?
+                .flatten()
+                .map(|(_, value)| value.to_owned());
+            let ca = resolve_ca_option(&security, spec)?.map(|(_, value)| value.to_owned());
             bundled_rds_ca = ca.as_deref() == Some(RDS_CA);
             ca_extends_default_roots = ca.is_some() && !security.ca_is_exclusive;
             ca_certificate = ca.filter(|_| !bundled_rds_ca);
             let mode = explicit.unwrap_or(default);
             weaker_than_default = mode.is_weaker_than(default, trust_server_certificate == Some(true));
-            tls_mode = if imported_mode {
+            tls_mode = if imported_mode && explicit.is_some() {
                 ReviewedTlsMode::Explicit { id: mode.value.clone(), label_key: mode.label.clone() }
             } else {
                 ReviewedTlsMode::Default { id: mode.value.clone(), label_key: mode.label.clone(), local }
             };
         }
-        Self {
+        Ok(Self {
             engine,
             host: spec.host.clone(),
             port: spec.port,
@@ -104,14 +114,26 @@ impl ConnectionReview {
             tls_mode,
             certificate_hostname,
             trust_server_certificate,
-            application_intent: spec.option("applicationIntent").map(str::to_owned),
+            application_intent: profile.application_intent_option().and_then(|canonical| {
+                spec.options
+                    .iter()
+                    .find(|(key, _)| profile.connection_option(key) == Some(canonical))
+                    .map(|(_, value)| value.trim().to_owned())
+            }),
             bundled_rds_ca,
             weaker_than_default,
             default_port: spec.port.is_none().then(|| profile.default_port()).flatten(),
-            aws_region: spec.option("region").map(str::to_owned),
+            aws_region: spec
+                .options
+                .iter()
+                .find(|(key, _)| {
+                    profile.auth_option(key) == Some(culprit_model::auth_kind::AWS_REGION_OPTION)
+                        || profile.connection_option(key) == Some(culprit_model::auth_kind::AWS_REGION_OPTION)
+                })
+                .map(|(_, value)| value.trim().to_owned()),
             ca_certificate,
             ca_extends_default_roots,
             source_tls_not_imported,
-        }
+        })
     }
 }

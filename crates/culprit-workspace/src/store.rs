@@ -232,7 +232,7 @@ impl Store {
 
     fn load(&self) -> Result<ConnectionsFile> {
         let (mut file, digest) = self.load_declaration()?;
-        if Generations::beside(&self.file).attach_unchanged(&mut file.connections, &digest) {
+        if Generations::beside(&self.file).attach_unchanged(&mut file.connections, &digest)? {
             return Ok(file);
         }
         let _lock = private_fs::lock(&self.file).map_err(|e| io_error(&self.file, e))?;
@@ -250,31 +250,33 @@ impl Store {
     }
 
     fn read_declaration(&self) -> Result<(ConnectionsFile, String)> {
-        let text = match fs::read_to_string(&self.file) {
+        const MAX_CONNECTIONS_BYTES: u64 = 4 * 1024 * 1024;
+        let text = match private_fs::read_regular_string_bounded(&self.file, MAX_CONNECTIONS_BYTES) {
             Ok(text) => text,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => match fs::symlink_metadata(&self.file) {
-                Err(missing) if missing.kind() == std::io::ErrorKind::NotFound => {
-                    if !PasswordAccounts::load(self)?.is_empty() {
-                        return Err(self.disputed_id());
-                    }
-                    return Ok((ConnectionsFile::default(), culprit_core::telemetry::digest(b"")));
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if !PasswordAccounts::load(self)?.is_empty() {
+                    return Err(self.disputed_id());
                 }
-                Ok(metadata) if metadata.file_type().is_symlink() => {
+                return Ok((ConnectionsFile::default(), culprit_core::telemetry::digest(b"")));
+            }
+            Err(error) => {
+                if fs::symlink_metadata(&self.file).is_ok_and(|meta| meta.file_type().is_symlink())
+                    && fs::metadata(&self.file).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+                {
                     return Err(Error::invalid(culprit_core::t!(
                         "engine.store.dangling_symlink",
                         file = self.file.display().to_string(),
                     )));
                 }
-                Ok(_) => return Err(io_error(&self.file, error)),
-                Err(error) => return Err(io_error(&self.file, error)),
-            },
-            Err(error) => return Err(io_error(&self.file, error)),
+                return Err(io_error(&self.file, error));
+            }
         };
         let mut parsed: ConnectionsFile = toml::from_str(&text).map_err(|e| {
+            // message() is the reason, without the source line. A rejected value is still quoted inside that reason.
             Error::invalid(culprit_core::t!(
                 "engine.store.file_invalid",
                 file = self.file.display().to_string(),
-                why = e.to_string()
+                why = toml_reason(&e)
             ))
         })?;
         for (name, conn) in &mut parsed.connections {
@@ -307,7 +309,7 @@ impl Store {
         let result = match &file.observed {
             None => private_fs::write_new(&self.file, text.as_bytes()),
             Some(expected) => private_fs::write_checked(&self.file, text.as_bytes(), || {
-                let current = fs::read(&self.file)?;
+                let current = private_fs::read_regular_bounded(&self.file, 4 * 1024 * 1024)?;
                 if culprit_core::telemetry::digest(&current) != *expected {
                     return Err(std::io::ErrorKind::AlreadyExists.into());
                 }
@@ -367,7 +369,7 @@ impl Store {
             return Ok(Vec::new());
         }
         let generations = Generations::beside(&self.file);
-        if !generations.attach_unchanged(&mut file.connections, &declaration) {
+        if !generations.attach_unchanged(&mut file.connections, &declaration)? {
             let _lock = private_fs::lock(&self.file).map_err(|error| io_error(&self.file, error))?;
             if self.load_declaration()?.1 != declaration {
                 return Ok(Vec::new());
@@ -728,6 +730,36 @@ fn io_error(path: &Path, error: std::io::Error) -> Error {
     Error::internal(format!("{}: {error}", path.display()))
 }
 
+/// The parser reason, with each double-quoted value replaced by `?`. Field names stay in backticks.
+fn toml_reason(error: &toml::de::Error) -> String {
+    let mut reason = String::new();
+    let mut rest = error.message();
+    while let Some(start) = rest.find('"') {
+        reason.push_str(&rest[..start]);
+        reason.push('?');
+        rest = &rest[start + 1..];
+        let mut escaped = false;
+        let mut end = None;
+        for (index, ch) in rest.char_indices() {
+            if escaped {
+                escaped = false;
+                continue;
+            }
+            if ch == '\\' {
+                escaped = true;
+                continue;
+            }
+            if ch == '"' {
+                end = Some(index);
+                break;
+            }
+        }
+        rest = end.and_then(|index| rest.get(index + 1..)).unwrap_or("");
+    }
+    reason.push_str(rest);
+    reason
+}
+
 #[cfg(test)]
 mod name_tests {
     use super::{safe_file_name, validate_name};
@@ -953,6 +985,33 @@ mod identity_tests {
             )
         );
         assert_eq!(fs::read_to_string(&store.file).unwrap(), original);
+    }
+
+    #[test]
+    fn a_broken_connections_file_does_not_repeat_its_text() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store { file: directory.path().join("connections.toml") };
+        let canary = "CANARY_CONN_SQL_9f3a";
+        fs::write(&store.file, format!("{canary} = [[[\n")).unwrap();
+        let error = store.list().unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidInput, "{error}");
+        assert!(!error.message.contains(canary), "{error}");
+        assert_eq!(fs::read_to_string(&store.file).unwrap(), format!("{canary} = [[[\n"));
+    }
+
+    #[test]
+    fn a_mistyped_connection_value_does_not_repeat_its_text() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store { file: directory.path().join("connections.toml") };
+        let canary = "CANARY_CONN_PORT_9f3a";
+        let text = format!(
+            "[connections.sample]\nengine = 'postgres'\nhost = 'fixture.invalid'\nenvironment = 'local'\nport = '{canary}'\n"
+        );
+        fs::write(&store.file, &text).unwrap();
+        let error = store.list().unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidInput, "{error}");
+        assert!(!error.message.contains(canary), "{error}");
+        assert_eq!(fs::read_to_string(&store.file).unwrap(), text);
     }
 }
 
@@ -1251,5 +1310,103 @@ mod generation_tests {
         assert!((request.authority.check)().is_err());
         assert_eq!(generations::RECONCILE_ENTRIES.get(), before);
         assert!(!state.exists());
+    }
+
+    #[cfg(unix)]
+    fn make_fifo(path: &Path) {
+        use std::os::unix::ffi::OsStrExt;
+        let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0, "mkfifo: {}", std::io::Error::last_os_error());
+    }
+
+    #[cfg(unix)]
+    fn call_nonblocking<T>(fifo: &Path, f: impl FnOnce() -> T) -> T {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        let done = Arc::new(AtomicBool::new(false));
+        let timed_out = Arc::new(AtomicBool::new(false));
+        let (done_bg, timed_out_bg, fifo_bg) = (done.clone(), timed_out.clone(), fifo.to_path_buf());
+        let watchdog = std::thread::spawn(move || {
+            for _ in 0..40 {
+                if done_bg.load(Ordering::Acquire) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            if !done_bg.load(Ordering::Acquire) {
+                timed_out_bg.store(true, Ordering::Release);
+                let _ = fs::OpenOptions::new().read(true).write(true).open(&fifo_bg);
+            }
+        });
+        let val = f();
+        done.store(true, Ordering::Release);
+        let _ = watchdog.join();
+        assert!(!timed_out.load(Ordering::Acquire), "store read blocked on FIFO {}", fifo.display());
+        val
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn generations_and_connections_refuse_symlinks_fifos_and_oversized_files_without_touching_them() {
+        use std::os::unix::fs::symlink;
+
+        // 1. generations.json replaced with a symlink -> typed Err, no grant honoured, symlink and target untouched.
+        let (_home, ws) = workspace();
+        let orders = ws.agent_read("orders").unwrap();
+        let state = state_file(&ws);
+        let victim = ws.paths.config.join("victim-gen.txt");
+        fs::write(&victim, b"CANARY_GEN_VICTIM").unwrap();
+        fs::remove_file(&state).unwrap();
+        symlink(&victim, &state).unwrap();
+        assert!(ws.store.list().is_err(), "symlinked generations.json must return Err");
+        assert!(orders.current_grant().is_err(), "symlinked generations.json must not honour any grant");
+        assert!(fs::symlink_metadata(&state).unwrap().file_type().is_symlink(), "symlink must stay untouched");
+        assert_eq!(fs::read(&victim).unwrap(), b"CANARY_GEN_VICTIM", "symlink target must stay untouched");
+
+        // 2. generations.json replaced with a FIFO -> typed Err without blocking, FIFO untouched.
+        let (_home2, ws2) = workspace();
+        let orders2 = ws2.agent_read("orders").unwrap();
+        let state2 = state_file(&ws2);
+        fs::remove_file(&state2).unwrap();
+        make_fifo(&state2);
+        let store2 = Store::new(ws2.paths());
+        assert!(
+            call_nonblocking(&state2, move || store2.list()).is_err(),
+            "FIFO generations.json must return Err without blocking"
+        );
+        assert!(
+            call_nonblocking(&state2, move || orders2.current_grant()).is_err(),
+            "FIFO generations.json must not honour any grant"
+        );
+        assert!(!fs::symlink_metadata(&state2).unwrap().file_type().is_file(), "FIFO must remain untouched");
+
+        // 3. Oversized generations.json (> 4 MiB) -> typed Err, no grant honoured, file untouched.
+        let (_home3, ws3) = workspace();
+        let orders3 = ws3.agent_read("orders").unwrap();
+        let state3 = state_file(&ws3);
+        let big = vec![b' '; 4 * 1024 * 1024 + 16];
+        fs::write(&state3, &big).unwrap();
+        assert!(ws3.store.list().is_err(), "oversized generations.json must return Err");
+        assert!(orders3.current_grant().is_err(), "oversized generations.json must not honour any grant");
+        assert_eq!(fs::metadata(&state3).unwrap().len(), big.len() as u64, "oversized file must remain untouched");
+
+        // 4. Live symlink and FIFO at connections.toml -> refused without following or blocking.
+        let dir = tempfile::tempdir().unwrap();
+        let real_conn = dir.path().join("real.toml");
+        fs::write(&real_conn, "").unwrap();
+        let conn_link = dir.path().join("connections.toml");
+        symlink(&real_conn, &conn_link).unwrap();
+        let store_link = Store { file: conn_link };
+        assert!(store_link.list().is_err(), "live symlink at connections.toml must be refused");
+
+        let fifo_conn = dir.path().join("connections-fifo.toml");
+        make_fifo(&fifo_conn);
+        let store_fifo = Store { file: fifo_conn.clone() };
+        assert!(
+            call_nonblocking(&fifo_conn, move || store_fifo.list()).is_err(),
+            "FIFO at connections.toml must be refused without blocking"
+        );
     }
 }

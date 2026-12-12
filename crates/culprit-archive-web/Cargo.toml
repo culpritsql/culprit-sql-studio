@@ -24,6 +24,7 @@ culprit-model = { path = "../culprit-model", default-features = false }
 culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["plan-codecs"] }
 culprit-core = { workspace = true, features = ["native-plan-codecs"] }
 culprit-plans.workspace = true
+culprit-admission.workspace = true
 culprit-read.workspace = true
 culprit-evidence.workspace = true
 culprit-auth.workspace = true
@@ -40,3 +41,6 @@ tokio = { workspace = true, features = ["io-util", "signal"] }
 [dev-dependencies]
 culprit-core = { workspace = true, features = ["test-support"] }
 culprit-evidence = { workspace = true, features = ["test-support"] }
+
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"

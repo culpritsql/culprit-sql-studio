@@ -39,6 +39,7 @@ serde_json.workspace = true
 tokio = { workspace = true, features = ["signal"] }
 ring.workspace = true
 ureq.workspace = true
+zeroize.workspace = true
 
 [build-dependencies]
 serde_json.workspace = true
@@ -48,6 +49,10 @@ culprit-core = { workspace = true, features = ["test-support"] }
 culprit-evidence = { workspace = true, features = ["test-support"] }
 async-trait.workspace = true
 culprit-collector-host = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 # Hides a typed password (console echo off), as `stty -echo` does on Unix.

@@ -7,6 +7,7 @@ mod brief_rules;
 mod dialect;
 pub mod plan;
 mod profile;
+pub mod redirect;
 #[cfg(feature = "native-profile")]
 mod signal_rules;
 #[cfg(not(target_arch = "wasm32"))]

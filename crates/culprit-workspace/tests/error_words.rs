@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use culprit_core::{AuthKind, Environment, Error, ExplainMode, SessionAction};
 use culprit_plans as plans;
 use culprit_workspace::export::{ExportFormat, ExportOptions};
-use culprit_workspace::import::{self, ImportSource};
+use culprit_workspace::import::{self, ImportCandidate, ImportSource};
 use culprit_workspace::saved::SaveQuery;
 use culprit_workspace::{NewConnection, Workspace};
 
@@ -211,7 +211,7 @@ fn files_that_dont_read_say_what_they_said() {
     ws.add_connection(connection("dev", "postgres://reader@db.invalid/shop", Environment::Development)).unwrap();
     let log = said(dir, "log without statements", ws.set_query_log("dev", Some(&empty_log)));
     out.push(log);
-    // What an import says of the connections it found.
+    // What an import says of the connections it skips, plus direct import_connections refusals.
     let ads = write(
         "settings.json",
         r#"{"datasource.connections": [
@@ -222,13 +222,34 @@ fn files_that_dont_read_say_what_they_said() {
         ]}"#,
     );
     let found = import::read_file(ImportSource::Ads, &ads, ws.roster()).unwrap();
-    for c in &found {
-        out.push(format!("import note {}: {}", c.alias, c.note.as_deref().unwrap_or("-")));
+    assert!(found.is_empty(), "Integrated and non-Azure Entra must not coerce to candidates: {found:?}");
+    let scan = import::read_file_with_skipped(ImportSource::Ads, &ads, ws.roster()).unwrap();
+    assert!(scan.candidates.is_empty());
+    for s in &scan.skipped {
+        out.push(format!("import skipped {}: {}", s.alias, s.message));
     }
-    let mut hostless = found[0].clone();
-    hostless.host = " ".into();
-    let mut entra = found[1].clone();
-    entra.auth = AuthKind::ENTRA;
+    let make_mssql = |alias: &str, host: &str, database: &str, auth: AuthKind| ImportCandidate {
+        alias: alias.into(),
+        source: ImportSource::Ads,
+        origin: alias.into(),
+        file: "settings.json".into(),
+        engine: culprit_core::engine_ids::MSSQL,
+        environment: Environment::Development,
+        host: host.into(),
+        port: None,
+        database: Some(database.into()),
+        user: None,
+        auth,
+        options: Default::default(),
+        options_not_imported: Vec::new(),
+        unnamed_options_not_imported: 0,
+        note: None,
+        saved_as: None,
+        review: None,
+        candidate_id: None,
+    };
+    let hostless = make_mssql("10.0.0.5-reports", " ", "reports", AuthKind::PASSWORD);
+    let entra = make_mssql("sql.internal.example-shop", "sql.internal.example", "shop", AuthKind::ENTRA);
     out.push(said(dir, "import without a host", ws.import_connections(&[hostless])));
     out.push(said(dir, "import entra elsewhere", ws.import_connections(&[entra])));
     pin("errors-files", &out.join("\n"));

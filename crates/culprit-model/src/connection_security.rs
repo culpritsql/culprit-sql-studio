@@ -3,8 +3,6 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use std::collections::BTreeMap;
-
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 pub struct ConnectionSecurityMode {
     pub value: String,
@@ -130,18 +128,6 @@ impl ConnectionSecuritySpec {
         })
     }
 
-    /// Read nonblank raw mode values in declared option precedence.
-    pub fn raw_mode_options<'a>(
-        &'a self,
-        options: &'a BTreeMap<String, String>,
-    ) -> impl Iterator<Item = (&'a str, &'a str)> {
-        self.mode_aliases.iter().flat_map(move |name| {
-            options.iter().filter_map(move |(key, value)| {
-                (key.eq_ignore_ascii_case(name) && !value.trim().is_empty()).then_some((name.as_str(), value.as_str()))
-            })
-        })
-    }
-
     /// Decode raw connection-string and saved values, leaving the import vocabulary independent.
     pub fn raw_mode(&self, value: &str) -> Option<&ConnectionSecurityMode> {
         let value = if self.raw_mode_trims_whitespace { value.trim() } else { value };
@@ -153,18 +139,6 @@ impl ConnectionSecuritySpec {
             }
         };
         self.modes.iter().find(|mode| matches(&mode.value) || mode.raw_aliases.iter().any(|name| matches(name)))
-    }
-
-    /// Read non-empty raw CA option values in declared alias precedence.
-    pub fn raw_ca_options<'a, 'b>(
-        &'a self,
-        options: &'b BTreeMap<String, String>,
-    ) -> impl Iterator<Item = (&'b str, &'b str)> + use<'a, 'b> {
-        self.ca_aliases.iter().flat_map(move |name| {
-            options.iter().filter_map(move |(key, value)| {
-                (key.eq_ignore_ascii_case(name) && !value.is_empty()).then_some((key.as_str(), value.as_str()))
-            })
-        })
     }
 
     /// Whether this value selects the built-in roots instead of a CA file.

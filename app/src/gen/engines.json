@@ -307,11 +307,16 @@
       "local_default_mode": "prefer",
       "mode_option": "sslmode",
       "mode_aliases": [
-        "sslmode"
+        "sslmode",
+        "ssl-mode",
+        "ssl_mode"
       ],
       "ca_option": "sslrootcert",
       "ca_aliases": [
-        "sslrootcert"
+        "sslrootcert",
+        "sslca",
+        "ssl-ca",
+        "ssl_ca"
       ],
       "ca_is_exclusive": true,
       "trust_certificate_option": null,
@@ -486,11 +491,16 @@
       "local_default_mode": "prefer",
       "mode_option": "sslmode",
       "mode_aliases": [
-        "sslmode"
+        "sslmode",
+        "ssl-mode",
+        "ssl_mode"
       ],
       "ca_option": "sslrootcert",
       "ca_aliases": [
-        "sslrootcert"
+        "sslrootcert",
+        "sslca",
+        "ssl-ca",
+        "ssl_ca"
       ],
       "ca_is_exclusive": true,
       "trust_certificate_option": null,
@@ -683,7 +693,8 @@
       "ca_aliases": [
         "sslrootcert",
         "ssl-ca",
-        "ssl_ca"
+        "ssl_ca",
+        "sslca"
       ],
       "ca_is_exclusive": true,
       "trust_certificate_option": null,
@@ -960,12 +971,16 @@
       "local_default_mode": "verify-full",
       "mode_option": "sslmode",
       "mode_aliases": [
-        "sslmode"
+        "sslmode",
+        "ssl-mode",
+        "ssl_mode"
       ],
       "ca_option": "sslrootcert",
       "ca_aliases": [
         "sslrootcert",
-        "sslca"
+        "sslca",
+        "ssl-ca",
+        "ssl_ca"
       ],
       "ca_is_exclusive": true,
       "trust_certificate_option": null,

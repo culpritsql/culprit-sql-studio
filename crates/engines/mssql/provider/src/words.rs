@@ -62,9 +62,19 @@ fn connection_errors() {
         "SQL Server needs either password or Microsoft Entra ID authentication"
     );
     assert_eq!(
-        said(&crate::conn::redirect_refused("collector.example")),
+        said(&crate::conn::redirect_refused()),
         "Refusing a redirect from an Azure SQL gateway to a host outside Azure SQL"
     );
+    assert_eq!(
+        said(&crate::conn::redirect_requires_readonly()),
+        "Refusing a SQL Server redirect because this connection did not request read-only intent"
+    );
+    assert_eq!(said(&crate::conn::redirect_invalid_port()), "Refusing a SQL Server redirect with an invalid port");
+    assert_eq!(
+        said(&crate::conn::redirect_invalid_target()),
+        "Refusing a SQL Server redirect to an invalid target host"
+    );
+    assert_eq!(said(&crate::conn::redirected_twice()), "SQL Server redirected twice");
 }
 
 #[test]

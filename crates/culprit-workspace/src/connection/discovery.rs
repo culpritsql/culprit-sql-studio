@@ -89,7 +89,7 @@ fn prepare_discovered_in(d: &DiscoveredDatabase, roster: &Roster) -> Result<(Sto
         no_query_log: false,
     };
     let spec = stored.spec();
-    let mut review = ConnectionReview::from_preview_in(ResolvedConnection::open(&spec, engine)?, false, false);
+    let mut review = ConnectionReview::from_preview_in(ResolvedConnection::open(&spec, engine)?, false, false)?;
     if d.port.is_none() {
         review.default_port = stored.port;
     }
@@ -345,7 +345,7 @@ mod tests {
                 let stored = Store::new(ws.paths()).get(&alias).unwrap();
                 let spec = stored.spec();
                 let resolved = culprit_core::ResolvedConnection::open(&spec, owner).unwrap();
-                let mut saved_review = ConnectionReview::from_preview_in(resolved, false, false);
+                let mut saved_review = ConnectionReview::from_preview_in(resolved, false, false).unwrap();
                 saved_review.default_port = stored.port;
                 assert_eq!(review, &saved_review);
                 assert_eq!(stored.options[mode_key], mode);

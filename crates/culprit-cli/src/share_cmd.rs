@@ -190,14 +190,16 @@ pub fn export(ws: &Workspace, args: ExportArgs) -> Result<u8> {
         Some(id) => ws.export_finding(&args.connection, id, format, &options)?,
         None => ws.export_report(&args.connection, format, &options)?,
     };
-    write_file(&file, args.out.as_ref())
+    write_file(&file, args.out.as_ref(), args.no_redact)
 }
 
 /// Write an export to `path`, or to standard output.
-pub fn write_file(file: &ExportFile, path: Option<&PathBuf>) -> Result<u8> {
+pub fn write_file(file: &ExportFile, path: Option<&PathBuf>, private: bool) -> Result<u8> {
     match path {
         Some(path) => {
-            std::fs::write(path, &file.contents).map_err(|e| Error::invalid(format!("{}: {e}", path.display())))?;
+            culprit_admission::durable_fs::replace_user_file(path, file.contents.as_bytes(), private)
+                .and_then(|replaced| replaced.sync_parent())
+                .map_err(|e| Error::invalid(format!("{}: {e}", path.display())))?;
             eprintln!("{}", t!("cli.wrote", path = path.display().to_string()));
         }
         None => {

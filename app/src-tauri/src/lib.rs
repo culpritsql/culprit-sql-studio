@@ -96,6 +96,7 @@ pub fn run_app() -> std::result::Result<(), Box<dyn std::error::Error>> {
             commands::connections::set_password,
             commands::discovery::add_discovered,
             commands::connections::import_candidates,
+            commands::connections::import_skipped,
             commands::connections::import_connections,
             commands::authentication::cancel_sign_in,
             commands::authentication::open_sign_in_page,

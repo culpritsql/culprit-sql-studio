@@ -139,6 +139,8 @@
   "cli.import.dry_run": "Nothing saved (--dry-run).",
   "cli.import.imported": "imported",
   "cli.import.none": "No connections found in Azure Data Studio, VS Code, DBeaver or DataGrip.",
+  "cli.import.options_not_imported": "Options not imported: {options}.",
+  "cli.import.options_not_imported_more": "{count, plural, one {# other option} other {# other options}}",
   "cli.import.passwords": "Passwords were not imported; set each once with `culprit conn set-password <name>`.",
   "cli.import.point_file": "Point --file at a settings file.",
   "cli.import.run_again": "Run again without it to import.",

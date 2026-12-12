@@ -73,6 +73,7 @@ impl SqliteProvider {
         if engine.id() != ID || spec.engine.as_ref().is_some_and(|id| id != &ID) {
             return Err(culprit_model::EngineRefusal::InvalidSource.into());
         }
+        culprit_protocol::connection::validate_declared_options(engine.spec(), spec)?;
         if spec.ssh.is_some() || spec.transport.is_some() {
             return Err(Error::new(ErrorCode::Unsupported, t!("provider.sqlite.open.no_ssh")));
         }
@@ -690,6 +691,28 @@ mod tests {
                 )
                 .unwrap();
             assert!(descending, "{sql}");
+        }
+    }
+
+    #[test]
+    fn open_refuses_undeclared_options_without_echoing_values() {
+        for (key, canary) in
+            [("sslmode", "CANARY_SQLITE_SSL"), ("cipher", "CANARY_SQLITE_CIPHER"), ("key", "CANARY_SQLITE_SECRET_KEY")]
+        {
+            let mut spec = ConnectionSpec {
+                engine: Some(ID),
+                database: Some("/tmp/culprit-r43b-h10.sqlite3".into()),
+                auth: culprit_model::AuthKind::NONE,
+                ..Default::default()
+            };
+            spec.options.insert(key.into(), canary.into());
+            let err = SqliteProvider::new(&spec)
+                .err()
+                .unwrap_or_else(|| panic!("SqliteProvider::open must refuse undeclared `{key}`"));
+            assert_eq!(err.code, ErrorCode::InvalidInput, "{key}");
+            let serialized = serde_json::to_string(&err).unwrap();
+            assert!(serialized.contains(key), "{key}: must name key: {serialized}");
+            assert!(!serialized.contains(canary), "{key}: must not echo value: {serialized}");
         }
     }
 }
