@@ -275,6 +275,43 @@ mod tests {
         let _ = fs::remove_dir_all(dir);
     }
 
+    #[test]
+    fn a_broken_project_file_does_not_repeat_its_text_or_path() {
+        let path_canary = "CANARY_MCP_PATH_9f3a";
+        let body_canary = "CANARY_MCP_BODY_9f3a";
+        let dir = temp(path_canary);
+        let broken = format!("{{ {body_canary}");
+        fs::write(dir.join(".mcp.json"), &broken).unwrap();
+        let error = init(&InitOptions { dir: dir.clone(), connections: vec![], mcp: true }).unwrap_err();
+        assert_eq!(fs::read_to_string(dir.join(".mcp.json")).unwrap(), broken);
+        assert!(!dir.join("AGENTS.md").exists());
+        assert!(!error.message.contains(path_canary), "{error}");
+        assert!(!error.message.contains(body_canary), "{error}");
+        let _ = fs::remove_dir_all(&dir);
+
+        for (tag, broken) in [
+            ("shape", format!("\"{body_canary}\"")),
+            ("servers", format!("{{\"mcpServers\":\"{body_canary}\"}}")),
+        ] {
+            let dir = temp(&format!("{path_canary}-{tag}"));
+            fs::write(dir.join(".mcp.json"), &broken).unwrap();
+            let error = init(&InitOptions { dir: dir.clone(), connections: vec![], mcp: true }).unwrap_err();
+            assert_eq!(fs::read_to_string(dir.join(".mcp.json")).unwrap(), broken);
+            assert!(!error.message.contains(path_canary), "{error}");
+            assert!(!error.message.contains(body_canary), "{error}");
+            let _ = fs::remove_dir_all(&dir);
+        }
+
+        let dir = temp(&format!("{path_canary}-agents"));
+        let broken = format!("{START}\n{body_canary}\n");
+        fs::write(dir.join("AGENTS.md"), &broken).unwrap();
+        let error = init(&InitOptions { dir: dir.clone(), connections: vec![], mcp: false }).unwrap_err();
+        assert_eq!(fs::read_to_string(dir.join("AGENTS.md")).unwrap(), broken);
+        assert!(!error.message.contains(path_canary), "{error}");
+        assert!(!error.message.contains(body_canary), "{error}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     const UNREADABLE: &str = "This project file could not be read, so nothing was written.";
 
     fn assert_refusal(dir: &Path, error: &Error) {
