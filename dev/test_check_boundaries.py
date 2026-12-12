@@ -1570,6 +1570,54 @@ class ArchitectureCeilingTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, r"missing tracked production module\(s\) for cycle check: synthesis"):
             BOUNDARIES.collector_host_module_edges(self.root, BOUNDARIES.RustSources(self.root, strict=True))
 
+    def test_collector_host_capture_tables_are_owned_by_the_repository(self):
+        base = "crates/culprit-workspace/collector-host"
+        self.write(f"{base}/Cargo.toml", '[package]\nname = "culprit-collector-host"\n')
+        self.write(f"{base}/src/lib.rs", 'mod outbox; mod diagnostics; #[path = "../external.rs"] mod outside;')
+        self.write(f"{base}/src/outbox.rs", "pub mod repository;")
+        self.write(f"{base}/src/outbox/repository.rs", 'mod retention; const OWNED: &str = "SELECT * FROM captures";')
+        self.write(f"{base}/src/outbox/repository/retention.rs", 'const OWNED: &str = "DELETE FROM diagnostic_pins";')
+        outside = self.write(f"{base}/external.rs", "")
+        diagnostics = self.write(f"{base}/src/diagnostics.rs", r'''
+            // "DELETE FROM captures"
+            #[doc = "SELECT id FROM metadata"]
+            const INPUT: &str = "SELECT * FROM diagnostic_inputs";
+            const OTHER: &str = "SELECT * FROM captures_archive JOIN metadata_cache ON 1";
+            const COMMENT: &str = "Information comes from metadata.";
+            const VALUE: &str = "SELECT 'from captures' FROM diagnostic_inputs";
+            #[cfg(test)]
+            mod faults { const FAIL: &str = "UPDATE captures SET state='broken'"; }
+        ''')
+        BOUNDARIES.verify_ceilings(self.root)
+        diagnostics.write_text(r'''
+            mod nested {
+                const JOB: &str = r#"SELECT j.* FROM synthesis_jobs j
+                    LEFT JOIN /* original */ main."CAPTURES" c ON j.primary_id=c.observation_id"#;
+                const GC: &str = "UPDATE OR ABORT [metadata] SET sequence=?1";
+                const PIN: &str = "INSERT OR IGNORE INTO \"diagnostic_pins\" VALUES(?1,?2)";
+                const HEAD: &str = concat!("DELETE FROM\n", "range_", "heads");
+                const RECEIPT: &str = "CREATE TABLE accidental(x TEXT REFERENCES batches(batch_id))";
+                const SCHEMA: &str = "DROP TABLE IF EXISTS capture_discard";
+            }
+        ''')
+        outside.write_text(r'''
+            #[cfg(feature = "test-support")]
+            const BAD: &str = r#"SELECT * FROM file_feed_heads"#;
+        ''')
+        sites = self.measured("culprit-collector-host", "capture table outside repository")
+        self.assertEqual(len(sites), len(BOUNDARIES.COLLECTOR_CAPTURE_TABLES))
+        for table in BOUNDARIES.COLLECTOR_CAPTURE_TABLES:
+            self.assertTrue(any(f"{table} belongs to outbox::repository" in site for site in sites), table)
+        self.assertTrue(any("external.rs:" in site for site in sites))
+        with self.assertRaisesRegex(RuntimeError, r"7 capture table outside repository \(ratchet ceiling 0\)"):
+            BOUNDARIES.verify_ceilings(self.root)
+
+    def test_collector_host_boundary_covers_the_entire_capture_schema(self):
+        path = BOUNDARIES.ROOT / "crates/culprit-workspace/collector-host/src/outbox/repository.rs"
+        schema = path.read_text().split('const CORE_SCHEMA: &str = "', 1)[1].split('";', 1)[0]
+        tables = {line.split()[2].split("(")[0] for line in schema.splitlines() if line.startswith("CREATE TABLE ")}
+        self.assertEqual(tables, BOUNDARIES.COLLECTOR_CAPTURE_TABLES)
+
     def test_raw_process_spawns_are_bounded_outside_culprit_process(self):
         owner = self.write(
             "crates/culprit-process/src/lib.rs",
