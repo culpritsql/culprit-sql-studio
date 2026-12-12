@@ -101,6 +101,10 @@ pub struct DatabaseIdentity {
     pub incarnation: Option<String>,
 }
 
+pub(crate) fn database_name_known(name: &str) -> bool {
+    !name.trim().is_empty() && name != crate::REDACTED_PLACEHOLDER
+}
+
 impl DatabaseIdentity {
     pub fn server(engine: EngineId, database: &str, host: &str, port: u16, instance: Option<String>) -> Self {
         Self {
@@ -127,7 +131,7 @@ impl DatabaseIdentity {
         if self.engine != other.engine {
             return different(DifferentEngine);
         }
-        if self.database.trim().is_empty() || other.database.trim().is_empty() {
+        if !database_name_known(&self.database) || !database_name_known(&other.database) {
             return different(UnknownIdentity);
         }
         if matches!((&self.incarnation, &other.incarnation), (Some(a), Some(b)) if a == crate::REDACTED_PLACEHOLDER || b == crate::REDACTED_PLACEHOLDER)

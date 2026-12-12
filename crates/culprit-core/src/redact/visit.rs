@@ -22,6 +22,8 @@ use crate::{ConnectionOutcomeSnapshot, ResetMarker};
 pub fn visit_snapshot_sensitive(snapshot: &Snapshot, visit: &mut dyn FnMut(SensitiveKind, &str)) {
     if let Some(identity) = &snapshot.identity {
         visit_identity(identity, visit);
+    } else {
+        visit(SensitiveKind::DatabaseName, &snapshot.server.database);
     }
     if let Some(population) = snapshot.options.as_ref().and_then(|options| options.workload_population.as_ref()) {
         visit_native_identity(population, visit);

@@ -377,6 +377,10 @@ impl<'a> StampLookup<'a> {
     /// Never hashes, never returns cleartext, and only preserves token-shaped text when this copy
     /// already carries explicit shared provenance.
     pub fn mask(&self, kind: SensitiveKind, raw: &str) -> String {
+        // A missing database label cannot become comparable by stamping it.
+        if kind == SensitiveKind::DatabaseName && !crate::identity::database_name_known(raw) {
+            return REDACTED_PLACEHOLDER.to_owned();
+        }
         if let Some(token) = self.tokens.get(&(kind, raw)) {
             (*token).to_owned()
         } else if self.already_shared && RedactionToken::parse(raw).is_ok() {

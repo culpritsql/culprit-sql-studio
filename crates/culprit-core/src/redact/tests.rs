@@ -730,6 +730,20 @@ fn a_number_with_a_unit_is_a_measurement() {
 }
 
 #[test]
+fn a_database_without_an_endpoint_gets_its_own_token_without_becoming_comparable() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let mut snapshot: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
+    snapshot.identity = None;
+    snapshot.server.database = "private-unbound-catalog".into();
+    stamp_snapshot_for_test(&mut snapshot);
+    let shared = redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
+    assert!(culprit_model::RedactionToken::parse(&shared.server.database).is_ok());
+    assert!(shared.identity.is_none());
+    assert!(!shared.same_database(&shared));
+}
+
+#[test]
 fn endpoint_tokens_are_repeatable_and_never_merge_different_databases() {
     use crate::{DatabaseIdentity, DatabaseLocation};
     for location in [

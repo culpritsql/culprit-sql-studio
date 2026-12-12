@@ -23,7 +23,7 @@ pub fn canonical_server_endpoint(host: &str, port: u16) -> String {
     format!("{canonical}:{port}")
 }
 
-/// Keep database labels and equality relationships without retaining connection endpoints or file paths.
+/// Keep stamped database equality without retaining names, endpoints or file paths.
 pub fn redact_identity(identity: &mut DatabaseIdentity) {
     redact_identity_with(identity, &StampLookup::unstamped());
 }
@@ -949,6 +949,36 @@ mod tests {
 
         redact_identity_with(&mut a, &StampLookup::shared());
         assert_eq!(serde_json::to_string(&a).unwrap(), wire);
+    }
+
+    #[test]
+    fn endpoint_stamps_without_a_database_name_never_establish_a_match() {
+        let engine = EngineId::from_static("fixture-owner");
+        for endpoint in ["orders.invalid", "/private/socket"] {
+            let database = |name| DatabaseIdentity::server(engine.clone(), name, endpoint, 5432, None);
+            let mut first = database("orders");
+            let mut second = database("reports");
+            let stamps = stamps_for(|visit| {
+                visit_identity(&first, &mut |kind, raw| {
+                    if kind != SensitiveKind::DatabaseName {
+                        visit(kind, raw);
+                    }
+                });
+            });
+            redact_identity_with(&mut first, &stamps.lookup());
+            redact_identity_with(&mut second, &stamps.lookup());
+            assert_eq!(first.location, second.location);
+            assert_eq!(first.database, REDACTED_PLACEHOLDER);
+            assert_eq!(second.database, REDACTED_PLACEHOLDER);
+            assert!(!first.comparison(&second).allows_comparison());
+
+            for missing in ["  ", REDACTED_PLACEHOLDER] {
+                let mut unknown = database(missing);
+                let stamps = stamps_for(|visit| visit_identity(&unknown, visit));
+                redact_identity_with(&mut unknown, &stamps.lookup());
+                assert!(!unknown.comparison(&unknown).allows_comparison());
+            }
+        }
     }
 
     #[test]
