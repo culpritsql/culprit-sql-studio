@@ -211,44 +211,69 @@ pub enum SignalStatus {
 
 /// Canonical pressure signal keys shared between engine collectors and check contracts.
 pub mod signal_id {
-    pub const MEMORY_GRANTS_PENDING: &str = "memory-grants-pending";
-    pub const GRANT_WAIT_MS: &str = "grant-wait-ms";
-    pub const ROW_LOCK_AVG: &str = "row-lock-avg";
-    pub const ROW_LOCK_WAITS: &str = "row-lock-waits";
-    pub const ROW_LOCK_TIME: &str = "row-lock-time";
-    pub const CHECKPOINTS: &str = "checkpoints";
-    pub const CHECKPOINTS_REQUESTED: &str = "checkpoints-requested";
-    pub const COMPILES_PER_BATCH: &str = "compiles-per-batch";
-    pub const RECOMPILES_PER_BATCH: &str = "recompiles-per-batch";
-    pub const BATCH_REQUESTS: &str = "batch-requests";
-    pub const DATABASE_COMPILES: &str = "database-compiles";
-    pub const DATABASE_COMPILE_TIME: &str = "database-compile-time";
-    pub const COMPILATION_WAITING: &str = "compilation-waiting";
-    pub const CONNECTIONS: &str = "connections";
-    pub const MAX_USED_CONNECTIONS: &str = "max-used-connections";
-    pub const MAX_USED_CONNECTIONS_AGO: &str = "max-used-connections-ago";
-    pub const NEW_CONNECTIONS: &str = "new-connections";
-    pub const SESSION_LENGTH: &str = "session-length";
-    pub const SESSIONS_ABANDONED: &str = "sessions-abandoned";
-    pub const POOLED_REUSE: &str = "pooled-reuse";
-    pub const THREAD_CACHE_MISSES: &str = "thread-cache-misses";
-    pub const WORKERS_WAITING: &str = "workers-waiting";
-    pub const THREADPOOL_WAITING: &str = "threadpool-waiting";
-    pub const THREADPOOL_WAIT_MS: &str = "threadpool-wait-ms";
-    pub const THREADPOOL_WAITS: &str = "threadpool-waits";
-    pub const OLDEST_TRANSACTION: &str = "oldest-transaction";
-    pub const VERSION_STORE: &str = "version-store";
-    pub const PERSISTENT_VERSION_STORE: &str = "persistent-version-store";
-    pub const HISTORY_LENGTH: &str = "history-length";
-    pub const CACHE_HIT: &str = "cache-hit";
-    pub const BUFFER_POOL_HIT: &str = "buffer-pool-hit";
-    pub const BUFFER_POOL_READS: &str = "buffer-pool-reads";
-    pub const TMP_DISK_TABLES: &str = "tmp-disk-tables";
-    pub const TEMP_BYTES: &str = "temp-bytes";
-    pub const PAGE_LIFE: &str = "page-life";
-    pub const DATA_IO: &str = "data-io";
-    pub const MEMORY_USE: &str = "memory-use";
-    pub const SIGNAL_WAIT: &str = "signal-wait";
+    macro_rules! signal_keys {
+        ($($name:ident = $key:literal;)+) => {
+            $(pub const $name: &str = $key;)+
+
+            /// Only built-in metric identifiers are suitable for ungranted publication.
+            /// A plugin or capture can supply any string as its local key.
+            pub fn is_declared(key: &str) -> bool {
+                matches!(key, $($name)|+)
+            }
+        };
+    }
+
+    signal_keys! {
+        MEMORY_GRANTS_PENDING = "memory-grants-pending";
+        GRANT_WAIT_MS = "grant-wait-ms";
+        ROW_LOCK_AVG = "row-lock-avg";
+        ROW_LOCK_WAITS = "row-lock-waits";
+        ROW_LOCK_TIME = "row-lock-time";
+        CHECKPOINTS = "checkpoints";
+        CHECKPOINTS_REQUESTED = "checkpoints-requested";
+        COMPILES_PER_BATCH = "compiles-per-batch";
+        RECOMPILES_PER_BATCH = "recompiles-per-batch";
+        BATCH_REQUESTS = "batch-requests";
+        DATABASE_COMPILES = "database-compiles";
+        DATABASE_COMPILE_TIME = "database-compile-time";
+        COMPILATION_WAITING = "compilation-waiting";
+        CONNECTIONS = "connections";
+        MAX_USED_CONNECTIONS = "max-used-connections";
+        MAX_USED_CONNECTIONS_AGO = "max-used-connections-ago";
+        NEW_CONNECTIONS = "new-connections";
+        SESSION_LENGTH = "session-length";
+        SESSIONS_ABANDONED = "sessions-abandoned";
+        POOLED_REUSE = "pooled-reuse";
+        THREAD_CACHE_MISSES = "thread-cache-misses";
+        WORKERS_WAITING = "workers-waiting";
+        THREADPOOL_WAITING = "threadpool-waiting";
+        THREADPOOL_WAIT_MS = "threadpool-wait-ms";
+        THREADPOOL_WAITS = "threadpool-waits";
+        OLDEST_TRANSACTION = "oldest-transaction";
+        VERSION_STORE = "version-store";
+        PERSISTENT_VERSION_STORE = "persistent-version-store";
+        HISTORY_LENGTH = "history-length";
+        CACHE_HIT = "cache-hit";
+        BUFFER_POOL_HIT = "buffer-pool-hit";
+        BUFFER_POOL_READS = "buffer-pool-reads";
+        TMP_DISK_TABLES = "tmp-disk-tables";
+        TEMP_BYTES = "temp-bytes";
+        PAGE_LIFE = "page-life";
+        DATA_IO = "data-io";
+        MEMORY_USE = "memory-use";
+        SIGNAL_WAIT = "signal-wait";
+        BUFFER_POOL_WAIT_FREE = "buffer-pool-wait-free";
+        COMMITS = "commits";
+        DEADLOCKS = "deadlocks";
+        QUESTIONS = "questions";
+        RECOMPILES = "recompiles";
+        ROLLBACKS = "rollbacks";
+        THREADS_RUNNING = "threads-running";
+        WAL_BUFFERS_FULL = "wal-buffers-full";
+        CPU_USE = "cpu-use";
+        LOG_WRITE_USE = "log-write-use";
+        WORKERS_USE = "workers-use";
+    }
 }
 
 /// One health number, with the threshold stated in words so nobody has to know it by heart.
