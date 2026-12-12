@@ -30,8 +30,8 @@ fn ids(report: &Report) -> Vec<&str> {
     report.findings.iter().map(|f| f.id.as_str()).collect()
 }
 
-fn sql(f: &Finding) -> &str {
-    f.fix.as_ref().and_then(|x| x.sql.as_deref()).unwrap_or_default()
+fn sql(report: &Report, f: &Finding) -> String {
+    super::granted_fix(&report.snapshot.server.engine, f).unwrap_or_default()
 }
 
 fn names(v: &[&str]) -> Vec<String> {
@@ -99,7 +99,7 @@ fn widening_a_unique_index_keeps_it_unique_with_its_keys_and_includes() {
     };
     let f = finding(&report, "missing-index:shop.support_tickets(customer_id,created_at)").expect("the request");
     assert_eq!(
-        sql(f),
+        sql(&report, f),
         "CREATE UNIQUE NONCLUSTERED INDEX [ux_support_tickets_customer]\n    ON [shop].[support_tickets] ([customer_id], [created_at] DESC)\n    INCLUDE ([priority], [status])\n    WITH (DROP_EXISTING = ON, ONLINE = ON);"
     );
     let summary = &f.fix.as_ref().unwrap().summary;
@@ -118,7 +118,7 @@ fn widening_a_unique_index_keeps_it_unique_with_its_keys_and_includes() {
         .unwrap()
     };
     let c = advice.candidates.iter().find(|c| c.finding_id.as_deref() == Some(f.id.as_str())).expect("advised");
-    assert_eq!(c.sql.as_deref(), Some(sql(f)));
+    assert_eq!(super::granted_suggested(&report.snapshot.server.engine, c.sql.as_ref()), Some(sql(&report, f)));
     assert_eq!(c.widens.as_deref(), Some("ux_support_tickets_customer"));
 }
 
@@ -139,8 +139,12 @@ fn a_primary_key_is_never_rebuilt_to_include_columns() {
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let f = finding(&report, "missing-index:shop.support_tickets(customer_id,created_at)").expect("the request");
-    assert!(!sql(f).contains("DROP_EXISTING"), "{}", sql(f));
-    assert!(sql(f).starts_with("CREATE NONCLUSTERED INDEX [IX_support_tickets_customer_id_created_at]"), "{}", sql(f));
+    assert!(!sql(&report, f).contains("DROP_EXISTING"), "{}", sql(&report, f));
+    assert!(
+        sql(&report, f).starts_with("CREATE NONCLUSTERED INDEX [IX_support_tickets_customer_id_created_at]"),
+        "{}",
+        sql(&report, f)
+    );
     assert!(
         f.fix.as_ref().unwrap().summary.starts_with("pk_support_tickets_customer enforces the primary key"),
         "{}",
@@ -161,7 +165,7 @@ fn an_index_that_already_covers_the_request_is_not_built_twice() {
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let f = finding(&report, "missing-index:shop.support_tickets(customer_id)").expect("the request");
-    assert!(f.fix.as_ref().unwrap().sql.is_none(), "{}", sql(f));
+    assert!(f.fix.as_ref().unwrap().sql.is_none(), "{}", sql(&report, f));
     assert!(
         f.fix.as_ref().unwrap().summary.starts_with("ix_support_tickets_customer_id already starts with these columns")
     );
@@ -186,7 +190,7 @@ fn a_disabled_index_with_the_keys_is_brought_back() {
     let report = disabled(&[]);
     let f = finding(&report, "missing-index:shop.support_tickets(customer_id)").expect("the request");
     assert_eq!(
-        sql(f),
+        sql(&report, f),
         "ALTER INDEX [ix_support_tickets_customer_id] ON [shop].[support_tickets] REBUILD WITH (ONLINE = ON);"
     );
     let summary = &f.fix.as_ref().unwrap().summary;
@@ -205,15 +209,18 @@ fn a_disabled_index_with_the_keys_is_brought_back() {
         .unwrap()
     };
     let c = advice.candidates.iter().find(|c| c.finding_id.as_deref() == Some(f.id.as_str())).expect("advised");
-    assert_eq!((c.sql.as_deref(), c.widens.as_deref()), (Some(sql(f)), Some("ix_support_tickets_customer_id")));
+    assert_eq!(
+        (super::granted_suggested(&report.snapshot.server.engine, c.sql.as_ref()), c.widens.as_deref()),
+        (Some(sql(&report, f)), Some("ix_support_tickets_customer_id"))
+    );
 
     // With columns to include, the rebuild that brings it back includes them.
     let report = disabled(&["status"]);
     let f = finding(&report, "missing-index:shop.support_tickets(customer_id)").expect("the request");
     assert!(
-        sql(f).starts_with("CREATE NONCLUSTERED INDEX [ix_support_tickets_customer_id]\n    ON [shop].[support_tickets] ([customer_id])\n    INCLUDE ([status])\n    WITH (DROP_EXISTING = ON"),
+        sql(&report,f).starts_with("CREATE NONCLUSTERED INDEX [ix_support_tickets_customer_id]\n    ON [shop].[support_tickets] ([customer_id])\n    INCLUDE ([status])\n    WITH (DROP_EXISTING = ON"),
         "{}",
-        sql(f)
+        sql(&report,f)
     );
 }
 
@@ -232,7 +239,7 @@ fn a_scan_past_an_invalid_index_rebuilds_it() {
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let f = finding(&report, "filtered-scan:public.orders(customer_id)").expect("the scan");
-    assert_eq!(sql(f), "REINDEX INDEX CONCURRENTLY public.orders_customer_idx;");
+    assert_eq!(sql(&report, f), "REINDEX INDEX CONCURRENTLY public.orders_customer_idx;");
     assert!(
         f.summary.contains("Only orders_customer_idx, which is disabled, starts with customer_id"),
         "{}",
@@ -251,7 +258,10 @@ fn a_scan_past_an_invalid_index_rebuilds_it() {
         .unwrap()
     };
     let c = advice.candidates.iter().find(|c| c.finding_id.as_deref() == Some(f.id.as_str())).expect("advised");
-    assert_eq!((c.sql.as_deref(), c.widens.as_deref()), (Some(sql(f)), Some("orders_customer_idx")));
+    assert_eq!(
+        (super::granted_suggested(&report.snapshot.server.engine, c.sql.as_ref()), c.widens.as_deref()),
+        (Some(sql(&report, f)), Some("orders_customer_idx"))
+    );
 }
 
 // I3: a request on (status) isn't served by the index made for (customer_id, status): its queries couldn't seek it.
@@ -1367,7 +1377,11 @@ fn a_plans_own_index_request_is_never_hidden() {
     assert!(finding(&report, hint_finding).is_none());
     let scan = finding(&report, "filtered-scan:shop.orders(shipped_at)").expect("the scan the plan's request is about");
     assert!(scan.queries.iter().any(|r| r.id == "8"));
-    assert!(sql(scan).contains("INCLUDE ([total])"), "the plan's covering columns survive: {}", sql(scan));
+    assert!(
+        sql(&report, scan).contains("INCLUDE ([total])"),
+        "the plan's covering columns survive: {}",
+        sql(&report, scan)
+    );
     // And with neither, the plan's own request is.
     let plan = s
         .workload
@@ -1388,5 +1402,5 @@ fn a_plans_own_index_request_is_never_hidden() {
     };
     let own = finding(&report, hint_finding).expect("the plan's own request, shown");
     assert!(own.title.contains("shipped_at"), "{}", own.title);
-    assert!(own.fix.as_ref().and_then(|f| f.sql.as_deref()).is_some_and(|sql| sql.contains("[shipped_at]")));
+    assert!(super::granted_fix(&report.snapshot.server.engine, own).is_some_and(|sql| sql.contains("[shipped_at]")));
 }

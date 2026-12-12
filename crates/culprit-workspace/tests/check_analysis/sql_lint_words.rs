@@ -24,7 +24,7 @@ fn column(table: &str, name: &str, data_type: &str, schema: &str) -> ColumnInfo 
 }
 
 /// Everything a finding says, one line a part.
-fn words(findings: &[Finding]) -> String {
+fn words(engine: &culprit_model::EngineId, findings: &[Finding]) -> String {
     let mut out = Vec::new();
     for f in findings {
         out.push(format!("== {} · {:?}", f.id, f.severity));
@@ -34,7 +34,7 @@ fn words(findings: &[Finding]) -> String {
         out.extend(f.metrics.iter().map(|m| format!("metric: {}", m.label)));
         if let Some(fix) = &f.fix {
             out.push(format!("fix: {}", fix.summary));
-            if let Some(sql) = &fix.sql {
+            if let Some(sql) = super::granted_suggested(engine, fix.sql.as_ref()) {
                 out.push(format!("sql: {sql}"));
             }
             if let Some(cost) = &fix.cost {
@@ -76,7 +76,7 @@ fn postgres_migrations_say_what_they_block_in_english() {
                ALTER TABLE orders RENAME COLUMN status TO state;\n\
                ALTER TABLE orders RENAME TO orders_old;";
     same(
-        &words(&{
+        &words(&s.server.engine, &{
             let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -271,7 +271,7 @@ fn postgres_concurrent_statements_in_a_transaction_say_so_in_english() {
                ALTER TABLE orders ADD CONSTRAINT fk_customer FOREIGN KEY (customer_id) REFERENCES customers (id) NOT VALID;\n\
                COMMIT;";
     same(
-        &words(&{
+        &words(&s.server.engine, &{
             let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -352,7 +352,7 @@ fn table_sizes_are_said_with_what_the_snapshot_knows() {
     }
     let sql = "VACUUM FULL customers;\nVACUUM FULL order_items;";
     same(
-        &words(&{
+        &words(&s.server.engine, &{
             let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -394,7 +394,7 @@ fn mysql_migrations_say_what_they_block_in_english() {
                ALTER TABLE orders MODIFY COLUMN total decimal(14,4);\n\
                ALTER TABLE customers ADD COLUMN code varchar(10) NOT NULL;";
     same(
-        &words(&{
+        &words(&s.server.engine, &{
             let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -469,7 +469,7 @@ fn sql_server_migrations_say_what_they_block_in_english() {
     let sql = "CREATE INDEX ix_orders_created ON shop.orders (created_at);\n\
                ALTER TABLE shop.orders ALTER COLUMN status varchar(40);";
     same(
-        &words(&{
+        &words(&s.server.engine, &{
             let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();

@@ -32,7 +32,7 @@ fn fix(platform: Option<Platform>) -> (String, Option<String>) {
     };
     let f = report.findings.iter().find(|f| f.id == "query-family:plan-cache").expect("the plan-cache finding");
     let fix = f.fix.clone().expect("a fix");
-    (fix.summary, fix.sql)
+    (fix.summary, super::granted_fix(&report.snapshot.server.engine, f))
 }
 
 #[test]

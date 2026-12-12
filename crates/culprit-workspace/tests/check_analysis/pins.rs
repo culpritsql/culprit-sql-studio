@@ -50,7 +50,7 @@ pub fn info(check: &str) -> String {
 }
 
 /// Every part of a finding a reader sees, one a line.
-pub fn words(f: &Finding) -> String {
+fn words(engine: &culprit_model::EngineId, f: &Finding) -> String {
     let mut out = vec![
         format!(
             "id: {} · {:?} · {:?} · score {} · share {:?}{}",
@@ -76,7 +76,7 @@ pub fn words(f: &Finding) -> String {
     }
     if let Some(fix) = &f.fix {
         out.push(format!("fix: {}", fix.summary));
-        if let Some(sql) = &fix.sql {
+        if let Some(sql) = super::granted_suggested(engine, fix.sql.as_ref()) {
             out.push(format!("sql: {sql}"));
         }
         if let Some(cost) = &fix.cost {
@@ -108,7 +108,7 @@ pub fn pin_text(name: &str, text: &str, expected: &str) {
 }
 
 /// The findings say `expected`, word for word ([`words`], a blank line between findings).
-pub fn pin(name: &str, findings: &[Finding], expected: &str) {
-    let text = findings.iter().map(words).collect::<Vec<_>>().join("\n\n");
+pub fn pin(name: &str, engine: &culprit_model::EngineId, findings: &[Finding], expected: &str) {
+    let text = findings.iter().map(|finding| words(engine, finding)).collect::<Vec<_>>().join("\n\n");
     pin_text(name, &text, expected);
 }

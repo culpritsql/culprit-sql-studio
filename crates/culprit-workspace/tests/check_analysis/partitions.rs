@@ -69,7 +69,9 @@ fn unused_hypertable_index_advice_describes_the_generated_locking_behavior() {
     };
     let f = report.findings.iter().find(|f| f.id == "unused-index:public.orders").unwrap();
     let fix = f.fix.as_ref().unwrap();
-    assert!(!fix.sql.as_deref().unwrap().contains("CONCURRENTLY"));
+    assert!(
+        !super::granted_suggested(&report.snapshot.server.engine, fix.sql.as_ref()).unwrap().contains("CONCURRENTLY")
+    );
     assert!(fix.summary.contains("maintenance window"));
     assert!(!fix.summary.contains("writes aren't blocked"));
 }

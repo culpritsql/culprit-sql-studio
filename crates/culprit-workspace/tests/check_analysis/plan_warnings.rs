@@ -129,7 +129,7 @@ fn a_saved_statistics_warning_keeps_current_catalog_facts_separate() {
         f.summary
     );
     assert!(!f.summary.contains("read like this"), "{}", f.summary);
-    assert!(!f.fix.as_ref().and_then(|x| x.sql.as_deref()).unwrap_or_default().contains("UPDATE STATISTICS"));
+    assert!(!super::granted_fix(&report.snapshot.server.engine, f).unwrap_or_default().contains("UPDATE STATISTICS"));
     assert!(f.verify[0].contains("newly compiled plan") && f.verify[0].contains("original XML"));
 }
 
@@ -192,7 +192,10 @@ fn plan_warnings_say_what_the_plan_warned_in_english() {
         Implicit conversions, spills, missing join predicates and missing statistics in the plans of heavy queries."
     );
     let said = |s: Snapshot| {
-        crate::check_analysis::run("plan-warnings", &s).iter().map(crate::check_analysis::words).collect::<Vec<_>>()
+        crate::check_analysis::run("plan-warnings", &s)
+            .iter()
+            .map(|f| crate::check_analysis::words(&s.server.engine, f))
+            .collect::<Vec<_>>()
     };
     let estimate =
         || with_converts("Cardinality Estimate: CONVERT_IMPLICIT(nvarchar(200),[shop].[customers].[email],0)");

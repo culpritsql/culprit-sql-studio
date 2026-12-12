@@ -171,8 +171,9 @@ fn without_query_statistics_the_headline_says_how_to_turn_them_on() {
 
 #[test]
 fn without_query_statistics_the_statistics_tile_leads_with_the_fix() {
+    let r = report("mssql-demo-staging");
     let d = {
-        let report: &culprit_core::Report = &report("mssql-demo-staging");
+        let report: &culprit_core::Report = &r;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
@@ -186,12 +187,14 @@ fn without_query_statistics_the_statistics_tile_leads_with_the_fix() {
     let stats = tile(&d, TileKey::Statistics);
     assert_eq!(stats.status, TileStatus::Bad);
     assert!(stats.takeaway.contains("Query Store is OFF"), "{}", stats.takeaway);
-    assert_eq!(stats.fix_sql.as_deref(), Some("ALTER DATABASE CURRENT SET QUERY_STORE = ON;"));
+    assert_eq!(
+        super::granted_suggested(&r.snapshot.server.engine, stats.fix_sql.as_ref()).as_deref(),
+        Some("ALTER DATABASE CURRENT SET QUERY_STORE = ON (OPERATION_MODE = READ_WRITE);")
+    );
     for key in [TileKey::DbTime, TileKey::TopQueries, TileKey::Plans] {
         assert_eq!(tile(&d, key).status, TileStatus::Unavailable, "{key:?}");
     }
     // Findings still come from tables, indexes and settings.
-    let r = report("mssql-demo-staging");
     let count = format!("{} opportunities", r.summary.opportunities);
     assert!(tile(&d, TileKey::Findings).takeaway.starts_with(&count), "{}", tile(&d, TileKey::Findings).takeaway);
 }

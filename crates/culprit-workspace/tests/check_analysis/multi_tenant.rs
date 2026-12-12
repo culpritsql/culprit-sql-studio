@@ -364,7 +364,7 @@ fn document_columns_stay_out_of_suggested_includes() {
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let f = finding(&report.findings, "missing-index:shop.ticket_events(zz_channel)").expect("missing index");
-    let sql = f.fix.as_ref().unwrap().sql.as_deref().unwrap();
+    let sql = super::granted_fix(&report.snapshot.server.engine, f).unwrap();
     assert!(sql.contains("zz_note") && !sql.contains("zz_payload"), "{sql}");
     assert!(f.caveats.iter().any(|c| c.contains("zz_payload")), "{:?}", f.caveats);
     let advice = {
@@ -591,7 +591,7 @@ fn most_foreign_keys_without_an_index_are_reported_as_a_habit() {
         f.summary
     );
     assert!(f.summary.contains("ux_customer_note_0_customer_live"), "{}", f.summary);
-    let sql = f.fix.as_ref().unwrap().sql.as_deref().unwrap();
+    let sql = super::granted_fix(&report.snapshot.server.engine, f).unwrap();
     assert!((0..4).all(|n| sql.contains(&format!("[customer_note_{n}]"))), "{sql}");
     // Small tables get no finding of their own; the advisor points at the one that lists them.
     assert!(!report.findings.iter().any(|f| f.id.starts_with("unindexed-fk:shop.customer_note")));
@@ -648,7 +648,9 @@ fn a_key_repeated_or_led_by_another_gets_one_index() {
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
-    let sql = finding(&report.findings, "unindexed-fk:schema").unwrap().fix.as_ref().unwrap().sql.clone().unwrap();
+    let sql =
+        super::granted_fix(&report.snapshot.server.engine, finding(&report.findings, "unindexed-fk:schema").unwrap())
+            .unwrap();
     assert_eq!(sql.matches("[customer_note_1]").count(), 1, "{sql}");
     assert!(sql.contains("[customer_id], [kind]"), "{sql}");
 }
@@ -665,7 +667,7 @@ fn a_table_of_unknown_size_is_not_called_small() {
     };
     let f = finding(&report.findings, "unindexed-fk:schema").expect("schema-wide finding");
     assert!(f.summary.contains("1 is on a table whose size isn't known"), "{}", f.summary);
-    assert!(!f.fix.as_ref().unwrap().sql.as_deref().unwrap().contains("[customer_note_3]"));
+    assert!(!super::granted_fix(&report.snapshot.server.engine, f).unwrap().contains("[customer_note_3]"));
 }
 
 #[test]

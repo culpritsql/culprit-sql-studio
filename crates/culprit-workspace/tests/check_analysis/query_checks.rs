@@ -70,7 +70,7 @@ fn a_plan_that_replaced_a_faster_one_is_a_plan_regression() {
         "{}",
         f.summary
     );
-    assert!(f.fix.as_ref().unwrap().sql.as_deref().unwrap().contains("@plan_id = 8;"));
+    assert!(super::granted_fix(&report.snapshot.server.engine, f).unwrap().contains("@plan_id = 8;"));
 }
 
 // The false flags: five quick runs in nine minutes as the "fast plan", and a slower plan that does the same work per
@@ -348,7 +348,9 @@ fn a_plan_regression_says_what_changed_in_english() {
         ..Default::default()
     });
     let said = |s: Snapshot| {
+        let engine = s.server.engine.clone();
         crate::check_analysis::words(
+            &engine,
             find(
                 &{
                     let snapshot = s;
@@ -483,7 +485,10 @@ fn a_regression_says_when_and_how_much_in_english() {
     assert_eq!(with_logging_floor.workload.as_ref().unwrap().kind, Some(culprit_core::WorkloadKind::IntervalHistory));
     let said = |s: Snapshot| {
         let found = crate::check_analysis::run("regression", &s);
-        crate::check_analysis::words(found.iter().find(|f| f.id == "regression:8").expect("query 8 got slower"))
+        crate::check_analysis::words(
+            &s.server.engine,
+            found.iter().find(|f| f.id == "regression:8").expect("query 8 got slower"),
+        )
     };
     assert_eq!(
         [
@@ -604,7 +609,7 @@ fn sql_servers_recommendation_carries_the_regression_of_its_query() {
     assert!(f.title.contains("(estimated 70% less CPU per run)"), "{}", f.title);
     assert!(f.summary.contains("Query Store's timeline: until Oct 11, 10:45 UTC it averaged"), "{}", f.summary);
     assert!(f.metrics.iter().any(|m| m.label == "Plan change"), "{:?}", f.metrics);
-    assert!(f.fix.as_ref().unwrap().sql.as_deref().unwrap().contains("@plan_id = 8"));
+    assert!(super::granted_fix(&report.snapshot.server.engine, f).unwrap().contains("@plan_id = 8"));
     let alone = {
         let snapshot = snapshot("mssql-demo.json");
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -673,7 +678,7 @@ fn native_plan_recommendations_keep_their_authorized_fix_beside_an_unresolved_va
         find(&report.findings, "tuning-advice:force:8").expect("native recommendation remains visible");
     assert_eq!(recommendation.queries[0].id, "8");
     assert_eq!(recommendation.facts.recommended_plan.as_ref().unwrap().plan, "47");
-    assert!(recommendation.fix.as_ref().unwrap().sql.as_deref().unwrap().contains("@plan_id = 47"));
+    assert!(super::granted_fix(&report.snapshot.server.engine, recommendation).unwrap().contains("@plan_id = 47"));
     assert_eq!(recommendation.actionability, culprit_core::Actionability::NeedsAttention);
     let candidate = find(&report.findings, "parameter-sensitive:8").expect("observed populations remain visible");
     assert_eq!(candidate.actionability, culprit_core::Actionability::Information);
@@ -1083,14 +1088,14 @@ fn unstable_queries_say_what_their_slow_runs_waited_for_in_english() {
             .find(|f| f.id.as_str() == format!("unstable-query:{id}"))
             .expect("recorded unstable runtimes");
         assert_eq!(finding.queries[0].id, id);
-        if let Some(sql) = &finding.fix.as_ref().unwrap().sql {
+        if let Some(sql) = super::granted_fix(&s.server.engine, finding) {
             assert_eq!(
                 sql,
                 "ALTER SYSTEM SET log_lock_waits = 'on';\nSELECT pg_reload_conf();\nALTER SYSTEM SET log_min_duration_statement = '2s';\nSELECT pg_reload_conf();",
                 "only the existing rare-event logging setup is authorized in these cases"
             );
         }
-        crate::check_analysis::words(finding)
+        crate::check_analysis::words(&s.server.engine, finding)
     };
     let pg = || swinging(snapshot("postgres-demo.json"), PG, (9_900.0, 2.0), (100.0, 5_000.0));
     let mut undated = pg();
@@ -2669,7 +2674,8 @@ fn a_lock_wait_too_rare_to_catch_live_is_logged_next_time() {
     assert!(rare.summary.contains("logs each lock wait longer than deadlock_timeout"), "{}", rare.summary);
     assert!(!rare.summary.contains("Live shows"), "{}", rare.summary);
     assert!(
-        rare.sql.as_deref().is_some_and(|sql| sql.contains("ALTER SYSTEM SET log_lock_waits = 'on'")),
+        super::granted_suggested(&culprit_core::engine_ids::POSTGRES, rare.sql.as_ref())
+            .is_some_and(|sql| sql.contains("ALTER SYSTEM SET log_lock_waits = 'on'")),
         "{:?}",
         rare.sql
     );
@@ -3221,7 +3227,7 @@ fn recorded_runtime_variation_words_preserve_populations_and_keep_causes_unresol
         let fix = finding.fix.as_ref().expect("bounded investigation");
         assert!(fix.sql.is_none(), "{id}: a population difference is not mutation authority");
         assert!(fix.cost.is_none(), "{id}: compile counters do not price a hypothetical remedy");
-        crate::check_analysis::words(finding)
+        crate::check_analysis::words(&s.server.engine, finding)
     };
     let side_by_side = || {
         with_plans(vec![

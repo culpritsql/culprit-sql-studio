@@ -59,7 +59,7 @@ fn findings_use_mariadb_words_and_syntax() {
     };
     assert!(report.findings.iter().any(|f| f.id == scan));
     let unused = report.findings.iter().find(|f| f.id.starts_with("unused-index:")).expect("unused index");
-    let sql = unused.fix.as_ref().and_then(|f| f.sql.as_deref()).unwrap_or_default();
+    let sql = super::granted_fix(&report.snapshot.server.engine, unused).unwrap_or_default();
     assert!(sql.contains("IGNORED") && !sql.contains("INVISIBLE"), "{sql}");
     let advice = {
         let report: &culprit_core::Report = &report;
@@ -125,7 +125,7 @@ fn without_performance_schema_the_slow_log_is_offered_first() {
     let f = report.findings.iter().find(|f| f.id == "config:performance_schema").expect("finding");
     assert_eq!(f.severity, Severity::High);
     assert!(f.summary.starts_with("Without it MariaDB keeps"), "{}", f.summary);
-    let sql = f.fix.as_ref().and_then(|x| x.sql.as_deref()).unwrap_or_default();
+    let sql = super::granted_fix(&report.snapshot.server.engine, f).unwrap_or_default();
     // One statement per setting, worded by setting_change (a managed MariaDB gets its parameter group instead).
     assert!(
         sql.contains(

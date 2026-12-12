@@ -64,7 +64,8 @@ fn plan_line(brief: &str) -> String {
 /// `finding` with this fix.
 fn with_fix(finding: &Finding, summary: &str, sql: Option<&str>) -> Finding {
     let mut f = finding.clone();
-    f.fix = Some(Fix { summary: summary.into(), sql: sql.map(Into::into), cost: None });
+    f.fix =
+        Some(Fix { summary: summary.into(), sql: sql.map(culprit_model::SuggestedSql::user_statement), cost: None });
     f.facts.advice.disposition = culprit_core::AdviceDisposition::Change;
     f.facts.advice.application = culprit_core::ApplicationAdvice::Unspecified;
     f
@@ -233,7 +234,11 @@ fn a_scan_heavy_diagnostic_gathers_measurements_before_choosing_a_change() {
 fn a_role_only_query_fix_leaves_calling_code_alone_but_keeps_local_options() {
     let postgres = postgres_with_jit_role_advice();
     let query = finding(&postgres, "jit-overhead:");
-    assert!(query.fix.as_ref().unwrap().sql.as_ref().unwrap().contains("ALTER ROLE <app_role> SET jit = off"));
+    assert!(
+        super::granted_fix(&postgres.snapshot.server.engine, query)
+            .unwrap()
+            .contains("ALTER ROLE <app_role> SET jit = off")
+    );
     let section = codebase(&{
         let report: &culprit_core::Report = &postgres;
         let roster =
@@ -313,7 +318,7 @@ fn explicit_query_and_index_alternatives_keep_their_separate_ownership() {
     let index = finding(&postgres, "filtered-scan:public.orders(customer_id)");
     let sql = format!(
         "{}\n\n-- Alternatively change the statement in the application to reduce its input.",
-        index.fix.as_ref().unwrap().sql.as_ref().unwrap()
+        super::granted_fix(&postgres.snapshot.server.engine, index).unwrap()
     );
     let mut alternative = with_fix(index, "Test the index or change the application's query.", Some(&sql));
     alternative.facts.advice.application = culprit_core::ApplicationAdvice::Alternative;
@@ -957,7 +962,7 @@ fn upkeep_is_said_only_for_a_fix_that_runs_it() {
 fn a_fix_that_advises_against_itself_ships_nothing() {
     let mssql = report("mssql-demo.json");
     let index = finding(&mssql, "missing-index:");
-    let sql = index.fix.as_ref().and_then(|f| f.sql.clone());
+    let sql = super::granted_fix(&mssql.snapshot.server.engine, index);
     let mut low = with_fix(
         index,
         "Azure scores it 3 out of 100: it expects the index to save little next to what it costs every write, so it's \
@@ -1007,7 +1012,9 @@ fn a_setting_in_a_statement_fix_is_applied_where_the_server_is_managed() {
     // SET PERSIST is the server's: where the server's configuration is managed.
     let mysql = report("mysql-demo.json");
     let mut setting = finding(&mysql, "config:slow_query_log").clone();
-    assert!(setting.fix.as_ref().unwrap().sql.as_ref().unwrap().contains("SET PERSIST slow_query_log"));
+    assert!(
+        super::granted_fix(&mysql.snapshot.server.engine, &setting).unwrap().contains("SET PERSIST slow_query_log")
+    );
     // The same native setting may be offered with a statement as context; that does not change its owner.
     setting.category = Category::Queries;
     setting.queries = finding(&mysql, "heavy-query:04cd7be9c366fadc").queries.clone();
@@ -1355,7 +1362,7 @@ fn a_statement_that_waited_is_not_rewritten() {
     let mut f = demo.findings.iter().find(|f| f.check == "lock-time").unwrap().clone();
     for sql in ["ALTER SYSTEM SET log_lock_waits = 'on';\nSELECT pg_reload_conf();", "SET GLOBAL slow_query_log = ON;"]
     {
-        f.fix.as_mut().unwrap().sql = Some(sql.into());
+        f.fix.as_mut().unwrap().sql = Some(culprit_model::SuggestedSql::user_statement(sql));
         let section = codebase(&{
             let report: &culprit_core::Report = &demo;
             let roster =
@@ -1672,11 +1679,10 @@ ALTER DATABASE [shop] SET PARAMETERIZATION FORCED;",
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_core::analysis::agent_brief_in(&admitted, &f).unwrap()
     });
-    f.fix.as_mut().unwrap().sql = Some(
+    f.fix.as_mut().unwrap().sql = Some(culprit_model::SuggestedSql::user_statement(
         "-- commentaire traduit
-ALTER DATABASE [shop] SET PARAMETERIZATION FORCED;"
-            .into(),
-    );
+ALTER DATABASE [shop] SET PARAMETERIZATION FORCED;",
+    ));
     assert_eq!(
         codebase(&{
             let report: &culprit_core::Report = &report;

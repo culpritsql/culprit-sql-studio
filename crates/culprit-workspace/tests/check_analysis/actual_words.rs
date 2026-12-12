@@ -14,6 +14,7 @@ description: SQL Server 2019+ can keep each query's last actual plan (LAST_QUERY
     let s = fixture("mssql-demo.json");
     pin(
         "last_actual_plans_managed_here",
+        &s.server.engine,
         &run("last-actual-plans", &s),
         r#"id: last-actual-plans:last-query-plan-stats · Low · High · score 4.8 · share None
 title: LAST_QUERY_PLAN_STATS is off for this database
@@ -35,6 +36,7 @@ verify: Let the workload run, re-scan, then open a complex or resource-intensive
     set(&mut s, "LIGHTWEIGHT_QUERY_PROFILING", "OFF");
     pin(
         "last_actual_plans_azure",
+        &s.server.engine,
         &run("last-actual-plans", &s),
         r#"id: last-actual-plans:last-query-plan-stats · Low · High · score 4.8 · share None
 title: LAST_QUERY_PLAN_STATS is off for this database
@@ -70,7 +72,11 @@ mod last_actual_plans {
         let found = crate::check_analysis::run("last-actual-plans", &s);
         assert_eq!(found.len(), 1, "the demo has LAST_QUERY_PLAN_STATS off and lightweight profiling on");
         assert_eq!(found[0].id, "last-actual-plans:last-query-plan-stats");
-        assert!(found[0].fix.as_ref().unwrap().sql.as_deref().unwrap().contains("LAST_QUERY_PLAN_STATS = ON"));
+        assert!(
+            crate::check_analysis::granted_fix(&s.server.engine, &found[0])
+                .unwrap()
+                .contains("LAST_QUERY_PLAN_STATS = ON")
+        );
         assert!(found[0].summary.contains("Trace flag 2451"), "a server you manage can set it: {}", found[0].summary);
         assert!(found[0].summary.contains("eligible cached"), "{}", found[0].summary);
         assert!(
@@ -90,6 +96,10 @@ mod last_actual_plans {
         s.server.platform = Some(culprit_core::Platform::AzureSqlDatabase);
         let found = crate::check_analysis::run("last-actual-plans", &s);
         assert!(!found[0].summary.contains("Trace flag"), "{}", found[0].summary);
-        assert!(found[0].fix.as_ref().unwrap().sql.as_deref().unwrap().contains("LAST_QUERY_PLAN_STATS = ON"));
+        assert!(
+            crate::check_analysis::granted_fix(&s.server.engine, &found[0])
+                .unwrap()
+                .contains("LAST_QUERY_PLAN_STATS = ON")
+        );
     }
 }

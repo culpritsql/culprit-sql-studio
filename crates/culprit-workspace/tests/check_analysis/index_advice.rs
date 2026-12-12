@@ -392,7 +392,7 @@ fn sql_server_tuning_advice_and_forced_plan_failures() {
     assert!(titles.iter().any(|t| t.contains("stopped applying 34 times (NO_INDEX)")), "{titles:?}");
     assert!(titles.iter().any(|t| t.contains("Automatic plan correction is off")), "{titles:?}");
     let force = report.findings.iter().find(|f| f.id.as_str() == format!("tuning-advice:force:{query}")).unwrap();
-    assert!(force.fix.as_ref().unwrap().sql.as_deref().unwrap().contains("sp_query_store_force_plan"));
+    assert!(super::granted_fix(&report.snapshot.server.engine, force).unwrap().contains("sp_query_store_force_plan"));
 }
 
 // Automatic tuning forced plan 9 for query 9 on Oct 3 and is verifying it: that is no longer a suggestion. The plan
@@ -493,12 +493,7 @@ fn forced_plans_are_listed_and_one_that_scans_past_a_newer_index_stands_out() {
     assert!(!all.summary.contains("without anything saying so"), "{}", all.summary);
     assert!(all.summary.ends_with("unforces one that turns out slower."), "{}", all.summary);
     assert!(
-        listed
-            .fix
-            .as_ref()
-            .unwrap()
-            .sql
-            .as_deref()
+        super::granted_fix(&s.server.engine, listed)
             .unwrap()
             .contains("sp_query_store_unforce_plan @query_id = 9, @plan_id = 9")
     );
@@ -527,7 +522,7 @@ fn forced_plans_are_listed_and_one_that_scans_past_a_newer_index_stands_out() {
     assert!(busy_scan.severity >= Severity::Medium, "{:?}", busy_scan.severity);
     assert_eq!(scan.queries[0].plan_node, Some(1));
     assert_eq!(
-        scan.fix.as_ref().unwrap().sql.as_deref(),
+        super::granted_fix(&s.server.engine, scan).as_deref(),
         Some("EXEC sp_query_store_unforce_plan @query_id = 9, @plan_id = 9;")
     );
     // The other one is still listed.
@@ -667,7 +662,7 @@ fn azure_index_recommendations_are_findings_unless_another_finding_has_them() {
     let drop =
         report.findings.iter().find(|f| f.id == "tuning-advice:drop-index:shop.orders.ix_orders_channel").unwrap();
     assert_eq!(drop.title, "Azure SQL recommends dropping ix_orders_channel on orders");
-    assert!(drop.fix.as_ref().unwrap().sql.as_deref().unwrap().contains("DISABLE"));
+    assert!(super::granted_fix(&report.snapshot.server.engine, drop).unwrap().contains("DISABLE"));
     assert!(!ids.iter().any(|id| id.contains("ix_orders_status")), "{ids:?}");
 }
 
@@ -831,7 +826,7 @@ fn a_missing_index_names_the_query_that_asked_for_it() {
     };
     let f = report.findings.iter().find(|f| f.id == ASKED).expect("the request");
     assert_eq!(f.queries.iter().map(|q| q.id.as_str()).collect::<Vec<_>>(), ["4242"]);
-    assert!(f.fix.as_ref().unwrap().sql.as_deref().unwrap().contains("CREATE NONCLUSTERED INDEX"));
+    assert!(super::granted_fix(&report.snapshot.server.engine, f).unwrap().contains("CREATE NONCLUSTERED INDEX"));
     let advice = {
         let report: &culprit_core::Report = &report;
         let roster =
@@ -939,7 +934,7 @@ fn a_filtered_index_missed_through_a_parameter_is_a_rewrite_not_a_new_index() {
     };
     let fix = report.findings.iter().find(|f| f.id == ASKED).unwrap().fix.clone().unwrap();
     assert!(fix.summary.contains("If reading status from the table for each row still costs too much after that, include it in ix_support_tickets_open"), "{}", fix.summary);
-    let sql = fix.sql.unwrap();
+    let sql = super::granted_suggested(&report.snapshot.server.engine, fix.sql.as_ref()).unwrap();
     assert!(sql.contains("INCLUDE ([status])\n    WHERE ([is_deleted]=(0))\n    WITH (DROP_EXISTING = ON"), "{sql}");
 }
 
@@ -986,7 +981,7 @@ fn a_filtered_index_that_only_partly_serves_the_request_leaves_a_filtered_index_
         "{}",
         fix.summary
     );
-    let sql = fix.sql.as_deref().unwrap();
+    let sql = super::granted_suggested(&report.snapshot.server.engine, fix.sql.as_ref()).unwrap();
     assert!(
         sql.contains("ON [shop].[support_tickets] ([priority], [customer_id], [due_at])\n    WHERE ([is_deleted]=(0))"),
         "{sql}"
@@ -1011,7 +1006,11 @@ fn a_filtered_index_that_only_partly_serves_the_request_leaves_a_filtered_index_
     };
     let c = advice.candidates.iter().find(|c| c.finding_id.as_deref() == Some(id)).expect("to create");
     assert_eq!(c.keys, ["priority", "customer_id", "due_at"]);
-    assert!(c.sql.as_deref().unwrap().contains("WHERE ([is_deleted]=(0))"));
+    assert!(
+        super::granted_suggested(&report.snapshot.server.engine, c.sql.as_ref())
+            .unwrap()
+            .contains("WHERE ([is_deleted]=(0))")
+    );
     assert!(c.reason.contains("This index is the rest of the request, filtered the same way."), "{}", c.reason);
     let digest = {
         let report: &culprit_core::Report = &report;
@@ -1031,7 +1030,11 @@ fn a_filtered_index_that_only_partly_serves_the_request_leaves_a_filtered_index_
     let create = digest.index_advice.unwrap().create;
     let listed = create.iter().find(|c| c.finding.as_deref() == Some(id)).expect("in the digest");
     assert_eq!(listed.keys, ["priority", "customer_id", "due_at"]);
-    assert!(listed.sql.as_deref().unwrap().contains("WHERE ([is_deleted]=(0))"));
+    assert!(
+        super::granted_suggested(&report.snapshot.server.engine, listed.sql.as_ref())
+            .unwrap()
+            .contains("WHERE ([is_deleted]=(0))")
+    );
 }
 
 // An index with the request's keys is widened only when the queries can use it: a filtered one only when they ask for
@@ -1062,15 +1065,14 @@ fn a_filtered_index_is_widened_only_for_queries_that_fit_its_filter() {
 
     // The query asks for is_deleted = 0, as the index's filter does: widen it, filter kept.
     let widen = fix(request("[support_tickets].[is_deleted] = (0)", Some(filtered)));
-    let sql = widen.sql.unwrap();
+    let sql = super::granted_suggested(&culprit_core::engine_ids::MSSQL, widen.sql.as_ref()).unwrap();
     assert!(sql.starts_with("CREATE NONCLUSTERED INDEX [ix_support_tickets_open]"), "{sql}");
     assert!(sql.contains("INCLUDE ([status])\n    WHERE ([is_deleted]=(0))\n    WITH (DROP_EXISTING = ON"), "{sql}");
 
     // The query doesn't ask for only those rows: a new index, and why the filtered one isn't it.
     let create = fix(request("[priority] = @par1", Some(filtered)));
     assert!(
-        create
-            .sql
+        super::granted_suggested(&culprit_core::engine_ids::MSSQL, create.sql.as_ref())
             .unwrap()
             .contains("ON [shop].[support_tickets] ([customer_id], [created_at])\n    INCLUDE ([status])")
     );
@@ -1097,8 +1099,11 @@ fn a_filtered_index_is_widened_only_for_queries_that_fit_its_filter() {
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
-    let sql =
-        report.findings.iter().find(|f| f.id.as_str() == id).expect("the request").fix.clone().unwrap().sql.unwrap();
+    let sql = super::granted_fix(
+        &report.snapshot.server.engine,
+        report.findings.iter().find(|f| f.id.as_str() == id).expect("the request"),
+    )
+    .unwrap();
     assert!(sql.starts_with("CREATE NONCLUSTERED INDEX [ix_support_tickets_customer_id]"), "{sql}");
     assert!(sql.contains("WITH (DROP_EXISTING = ON") && !sql.contains("WHERE"), "{sql}");
 }
@@ -1183,7 +1188,7 @@ fn a_request_one_column_past_an_existing_index_widens_it() {
         "{}",
         widen.summary
     );
-    let sql = widen.sql.unwrap();
+    let sql = super::granted_suggested(&culprit_core::engine_ids::MSSQL, widen.sql.as_ref()).unwrap();
     assert!(
         sql.starts_with(
             "CREATE NONCLUSTERED INDEX [ix_support_tickets_priority_customer]\n    ON [shop].[support_tickets] ([priority], [customer_id])\n    INCLUDE ([is_deleted], [status])\n    WITH (DROP_EXISTING = ON"
@@ -1218,7 +1223,9 @@ fn a_request_one_column_past_an_existing_index_widens_it() {
         widen.summary
     );
     assert!(
-        widen.sql.unwrap().contains("INCLUDE ([status])\n    WHERE ([is_deleted]=(0))\n    WITH (DROP_EXISTING = ON")
+        super::granted_suggested(&culprit_core::engine_ids::MSSQL, widen.sql.as_ref())
+            .unwrap()
+            .contains("INCLUDE ([status])\n    WHERE ([is_deleted]=(0))\n    WITH (DROP_EXISTING = ON")
     );
 
     // Without its captured query, the candidate stays informational and has no DDL.
@@ -1350,7 +1357,11 @@ fn a_table_too_small_for_an_index_gets_none() {
 
     let large = small(300_000.0);
     let f = large.findings.iter().find(|f| f.id == ASKED).expect("the request");
-    assert!(f.fix.as_ref().unwrap().sql.as_deref().is_some_and(|sql| sql.starts_with("CREATE")), "{:?}", f.fix);
+    assert!(
+        super::granted_fix(&large.snapshot.server.engine, f).is_some_and(|sql| sql.starts_with("CREATE")),
+        "{:?}",
+        f.fix
+    );
 }
 
 // A request with a range (pending_generation) on a table whose filtered index already finds its rows by the equality
@@ -1384,7 +1395,7 @@ fn a_widen_is_verified_on_the_index_it_rebuilds() {
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let f = report.findings.iter().find(|f| f.id == ASKED).expect("the request");
-    assert!(f.fix.as_ref().unwrap().sql.as_deref().unwrap().contains("DROP_EXISTING"), "{:?}", f.fix);
+    assert!(super::granted_fix(&report.snapshot.server.engine, f).unwrap().contains("DROP_EXISTING"), "{:?}", f.fix);
     assert_eq!(
         f.verify,
         vec![
@@ -1538,7 +1549,7 @@ fn azure_index_recommendations_are_weighed_against_the_indexes_there() {
         "{:?}",
         widen.caveats
     );
-    let sql = widen.fix.as_ref().unwrap().sql.as_deref().unwrap();
+    let sql = super::granted_fix(&culprit_core::engine_ids::MSSQL, &widen).unwrap();
     assert!(
         sql.starts_with(
             "CREATE NONCLUSTERED INDEX [ix_support_tickets_customer_priority]\n    ON [shop].[support_tickets] ([customer_id], [priority])\n    INCLUDE ([status])\n    WITH (DROP_EXISTING = ON"
@@ -1552,7 +1563,11 @@ fn azure_index_recommendations_are_weighed_against_the_indexes_there() {
     let fix = low.fix.as_ref().unwrap();
     assert!(fix.summary.starts_with("Azure scores it 3 out of 100"), "{}", fix.summary);
     assert!(fix.summary.contains("If the queries that read support_tickets are slow all the same, create it online"));
-    assert!(fix.sql.as_deref().unwrap().starts_with("CREATE NONCLUSTERED INDEX [nci_3]"));
+    assert!(
+        super::granted_suggested(&culprit_core::engine_ids::MSSQL, fix.sql.as_ref())
+            .unwrap()
+            .starts_with("CREATE NONCLUSTERED INDEX [nci_3]")
+    );
     assert!(low.caveats.is_empty(), "{:?}", low.caveats);
 
     // An index leads with one of the keys: worth checking before adding another.
