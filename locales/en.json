@@ -3988,6 +3988,7 @@
   "core.resource_io.unknown.label": "Data I/O (accounting unknown)",
   "core.resource_io.unknown.meaning": "The native source reports I/O utilization against its limit, but does not establish which I/O it accounts for.",
   "core.sql.lex.executable_comment": "Executable comments (/*! … */) aren't allowed here",
+  "core.sql.lex.input_too_large": "This SQL text is too large to inspect safely.",
   "core.sql.lex.unclosed_comment": "A /* comment */ is never closed",
   "core.sql.lex.unclosed_dollar_quote": "A $$-quoted string is never closed",
   "core.sql.lex.unclosed_quote": "A quoted string or name is never closed",

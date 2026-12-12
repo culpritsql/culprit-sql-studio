@@ -85,6 +85,7 @@
   "core.plan.sample.history": "Planned from the latest run in performance_schema's statement history.",
   "core.plan.sample.slow_log": "Planned from a run in the slow query log: a slow run, so the values may be an outlier's rather than a typical run's.",
   "core.sql.lex.executable_comment": "Executable comments (/*! … */) aren't allowed here",
+  "core.sql.lex.input_too_large": "This SQL text is too large to inspect safely.",
   "core.sql.lex.unclosed_comment": "A /* comment */ is never closed",
   "core.sql.lex.unclosed_dollar_quote": "A $$-quoted string is never closed",
   "core.sql.lex.unclosed_quote": "A quoted string or name is never closed",

@@ -46,6 +46,26 @@ pub(super) fn validate_argument<T, E>(result: Result<T, E>) -> ToolResult<T> {
     result.map_err(|_| invalid_arguments())
 }
 
+/// Bound the whole SQL submission while it is still borrowed JSON. This also protects
+/// direct tool calls, which do not pass through the stdio transport's frame limit.
+fn check_sql_limits(arguments: &Value) -> ToolResult<()> {
+    use culprit_model::sql::lexer::{MAX_SQL_BYTES, MAX_SQL_STATEMENTS};
+
+    let sql = arguments.get("sql").and_then(Value::as_str).unwrap_or_default();
+    let mut remaining = MAX_SQL_BYTES.checked_sub(sql.len()).ok_or_else(invalid_arguments)?;
+    if let Some(indexes) = arguments.get("with_indexes").and_then(Value::as_array) {
+        // The main statement occupies one slot.
+        if indexes.len() >= MAX_SQL_STATEMENTS {
+            return Err(invalid_arguments());
+        }
+        for index in indexes {
+            let text = index.as_str().ok_or_else(invalid_arguments)?;
+            remaining = remaining.checked_sub(text.len()).ok_or_else(invalid_arguments)?;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn validate_timestamp(timestamp: Option<&str>) -> ToolResult<()> {
     if timestamp.is_some_and(|text| culprit_core::changes::epoch(text).is_none()) {
         Err(invalid_arguments())
@@ -197,6 +217,7 @@ impl CallArguments {
         self,
         check: impl FnOnce(T) -> ToolResult<V>,
     ) -> ToolResult<(V, PendingReceipt)> {
+        check_sql_limits(&self.value)?;
         let decoded: T = decode(&self.value, invalid_arguments)?;
         let name = if let Some(name) = decoded.connection() {
             validate_argument(culprit_workspace::store::validate_name(name))?;

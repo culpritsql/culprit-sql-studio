@@ -715,6 +715,32 @@ async fn live_waits_and_deadlocks_do_not_open_the_replacement() {
 }
 
 #[tokio::test]
+async fn excessive_sql_and_hypothetical_indexes_are_refused_before_any_connection_receipt() {
+    use culprit_model::sql::lexer::{MAX_SQL_BYTES, MAX_SQL_STATEMENTS};
+
+    let host = Host::new();
+    let server = host.standard_server_with_warehouse();
+    let sql = format!("{PRIVATE}{}", " ".repeat(MAX_SQL_BYTES - PRIVATE.len() + 1));
+    for name in ["plan_insights", "explain", "lint_sql", "run_query"] {
+        assert_private_refusal(&server, name, json!({"connection": "absent", "sql": sql})).await;
+    }
+    let large_index = "x".repeat(MAX_SQL_BYTES / 2);
+    for indexes in [vec![large_index.clone(), large_index], vec![PRIVATE.to_owned(); MAX_SQL_STATEMENTS + 1]] {
+        assert_private_refusal(
+            &server,
+            "explain",
+            json!({"connection":"absent", "sql":"SELECT 1", "with_indexes": indexes}),
+        )
+        .await;
+    }
+    let ddl = "CREATE INDEX ix ON t (k)";
+    let exact = " ".repeat(MAX_SQL_BYTES - ddl.len());
+    let control = json!({"connection":"absent", "sql":exact, "with_indexes":[ddl]});
+    let (input, _audit) = CallArguments::new(control.as_object().unwrap().clone(), true);
+    assert!(input.prepare::<ExplainArgs, _>(Ok).is_ok());
+}
+
+#[tokio::test]
 async fn malformed_arguments_precede_connection_lookup_and_authorization() {
     let host = Host::new();
     let server = host.standard_server_with_warehouse();

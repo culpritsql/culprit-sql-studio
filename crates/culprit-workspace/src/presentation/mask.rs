@@ -55,20 +55,21 @@ impl<'a> IdentityMasker<'a> {
         }
         self.finding_aliases.clear();
         let mut groups = BTreeMap::<String, Vec<&str>>::new();
-        let mut seen = BTreeSet::new();
+        let mut original_ids = BTreeSet::new();
         let mut reserved = BTreeSet::new();
         for finding in findings {
-            if !seen.insert(finding.id.as_str()) {
+            if !original_ids.insert(finding.id.as_str()) {
                 continue;
             }
             let projected = mask_finding_id_for_redaction(finding, &self);
             reserved.insert(projected.clone());
-            if finding_id_embeds_identity(finding) {
+            if finding_mask_input(finding).is_some() {
                 groups.entry(projected).or_default().push(finding.id.as_str());
             }
         }
         for (placeholder, originals) in groups {
-            if originals.len() < 2 {
+            // Never make a real subject a valid selector for a redacted identity.
+            if originals.len() == 1 && !original_ids.contains(placeholder.as_str()) {
                 continue;
             }
             let mut ordinal = 0;
@@ -76,7 +77,7 @@ impl<'a> IdentityMasker<'a> {
                 loop {
                     ordinal += 1;
                     let public = format!("{placeholder}-{ordinal}");
-                    if reserved.insert(public.clone()) {
+                    if !original_ids.contains(public.as_str()) && reserved.insert(public.clone()) {
                         self.finding_aliases.insert(original.to_owned(), public);
                         break;
                     }
@@ -241,18 +242,32 @@ pub fn mask_finding_id(finding: &Finding, policy: SqlDisclosure, masker: &Identi
     FindingId::parse(&public).unwrap_or_else(|_| FindingId::from_static("finding:[redacted]"))
 }
 
+/// The prefix is public only when it names a registered check. Typed query and
+/// setting subjects may also use their plug-in's own check ID. An unrecognized
+/// identity-bearing ID is private in its entirety, including the prefix.
+fn finding_mask_input(finding: &Finding) -> Option<(&str, &str)> {
+    let raw = finding.id.as_str();
+    if let Some((check, subject)) = raw.split_once(':') {
+        let registered = culprit_core::analysis::is_builtin_check_id(check);
+        if !finding_id_embeds_identity(finding) && (registered || finding.check == check) {
+            return None;
+        }
+        if registered {
+            return Some((check, subject));
+        }
+    }
+    Some(("finding", raw))
+}
+
 /// Mask the typed subject using the published identifier for this report.
 pub fn mask_finding_id_for_redaction(finding: &Finding, masker: &IdentityMasker<'_>) -> String {
-    if !finding_id_embeds_identity(finding) {
+    let Some((check, private)) = finding_mask_input(finding) else {
         return finding.id.as_str().to_owned();
-    }
+    };
     if let Some(alias) = masker.finding_aliases.get(finding.id.as_str()) {
         return alias.clone();
     }
-    let Some((check, suffix)) = finding.id.as_str().split_once(':') else {
-        return "finding:[redacted]".to_owned();
-    };
-    let token = masker.mask(SensitiveKind::NativeIdentity, suffix);
+    let token = masker.mask(SensitiveKind::NativeIdentity, private);
     format!("{check}:{token}")
 }
 
@@ -289,45 +304,30 @@ pub fn matches_finding_id(
     allows_original: bool,
     masker: &IdentityMasker<'_>,
 ) -> bool {
-    let embeds_identity = finding_id_embeds_identity(finding);
-    if allows_original {
-        if finding.id == requested {
-            return true;
-        }
-    } else if !embeds_identity {
+    if allows_original && finding.id == requested {
+        return true;
+    }
+    let Some((check, private)) = finding_mask_input(finding) else {
         return finding.id == requested;
-    }
-    if !masker.is_keyed() {
-        if !embeds_identity || finding.id == requested {
-            return false;
-        }
-        let published = mask_finding_id_for_redaction(finding, masker);
-        return match (published.split_once(':'), requested.split_once(':')) {
-            (Some((check, suffix)), Some((candidate, supplied))) if check == candidate => {
-                match RedactionToken::parse(suffix) {
-                    Ok(expected) => RedactionToken::parse(supplied).is_ok_and(|value| expected.ct_eq(&value)),
-                    Err(_) => supplied == suffix,
-                }
-            }
-            _ => false,
-        };
-    }
-    if !embeds_identity {
-        return false;
-    }
-    let Some((orig_check, orig_suffix)) = finding.id.as_str().split_once(':') else {
+    };
+    let Some((candidate, supplied)) = requested.split_once(':') else {
         return false;
     };
-    let Some((req_check, req_suffix)) = requested.split_once(':') else {
-        return false;
-    };
-    if orig_check != req_check {
+    if check != candidate {
         return false;
     }
-    let Ok(req_token) = RedactionToken::parse(req_suffix) else {
+    if let Some(expected) = masker.stamp(SensitiveKind::NativeIdentity, private) {
+        return RedactionToken::parse(supplied).is_ok_and(|value| expected.ct_eq(&value));
+    }
+    if finding.id == requested {
         return false;
-    };
-    masker.stamp(SensitiveKind::NativeIdentity, orig_suffix).is_some_and(|expected| expected.ct_eq(&req_token))
+    }
+    let public = mask_finding_id_for_redaction(finding, masker);
+    let Some((_, suffix)) = public.split_once(':') else { return false };
+    match RedactionToken::parse(suffix) {
+        Ok(expected) => RedactionToken::parse(supplied).is_ok_and(|value| expected.ct_eq(&value)),
+        Err(_) => supplied == suffix,
+    }
 }
 
 /// A match is useful only when it names one original. Verification can see the same ID in
@@ -1034,12 +1034,44 @@ mod tests {
             mask_finding_id_for_redaction(&index, &masker),
             format!("unused-index:{}", masker.mask(SensitiveKind::NativeIdentity, "public.ix_secret"))
         );
-        assert_eq!(
-            mask_finding_id_for_redaction(&db, &masker),
-            format!("replication-slot:{}", masker.mask(SensitiveKind::NativeIdentity, "billing_slot"))
-        );
+        // This synthetic prefix is absent from the built-in registry. Bind the complete
+        // identifier so two plug-ins with the same private suffix stay distinguishable.
+        assert_eq!(mask_finding_id_for_redaction(&db, &masker), "finding:[redacted]");
+        let ingress = RedactionIngress::from_test_secret(&culprit_core::Secret::from("42".repeat(32))).unwrap();
+        let keyed = IdentityMasker::keyed(ingress);
+        let mut hostile = make("private.db.internal:billing_slot", SubjectKind::Database, "billing_slot");
+        hostile.check = culprit_core::CheckId::parse("test.plugin").unwrap();
+        let rows = [&db, &hostile];
+        for (index, row) in rows.iter().enumerate() {
+            let public = mask_finding_id_for_redaction(row, &keyed);
+            let expected = keyed.mask(SensitiveKind::NativeIdentity, row.id.as_str());
+            assert_eq!(public, format!("finding:{expected}"));
+            assert!(!public.contains("private.db.internal"));
+            assert_eq!(unique_finding_match(rows, &public, false, &keyed).map(|(i, _)| i), Some(index));
+            assert!(unique_finding_match(rows, row.id.as_str(), false, &keyed).is_none());
+        }
         assert_eq!(mask_finding_id_for_redaction(&query, &masker), "heavy-query:q_1");
         assert_eq!(mask_finding_id_for_redaction(&setting, &masker), "config:work_mem");
+
+        // A stored subject can itself look like a public placeholder or public ordinal.
+        let placeholder = make("config:[redacted]", SubjectKind::Database, "private_1");
+        let ordinal = make("config:[redacted]-1", SubjectKind::Database, "private_2");
+        let public_setting = make("config:[redacted]", SubjectKind::Setting, "public");
+        let hidden = make("config:private_3", SubjectKind::Database, "private_3");
+        let published = |rows: &[&Finding], expected: &[&str]| {
+            let masker = IdentityMasker::unstamped().with_findings(rows.iter().copied());
+            for (index, (finding, id)) in rows.iter().zip(expected).enumerate() {
+                assert_eq!(mask_finding_id_for_redaction(finding, &masker), *id);
+                let found = unique_finding_match(rows.iter().copied(), id, false, &masker);
+                assert_eq!(found.map(|(position, _)| position), Some(index));
+                if finding_id_embeds_identity(finding) {
+                    assert!(unique_finding_match(rows.iter().copied(), finding.id.as_str(), false, &masker).is_none());
+                }
+            }
+        };
+        published(&[&placeholder], &["config:[redacted]-1"]);
+        published(&[&ordinal, &hidden], &["config:[redacted]-2", "config:[redacted]-3"]);
+        published(&[&hidden, &public_setting], &["config:[redacted]-1", "config:[redacted]"]);
     }
 
     #[test]

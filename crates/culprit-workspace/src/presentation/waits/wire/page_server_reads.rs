@@ -123,13 +123,9 @@ fn point(origin: &Origin<'_>, entry: &PageServerReadEntry, policy: Option<SqlDis
         json!(entry.statement.as_ref().and_then(|statement| statement.unavailable));
     if matches!(origin, Origin::Capture(_)) {
         let statement = entry.statement.as_ref();
-        // The original binder owns SQL redaction and its shared 512-character preview limit.
-        // Under a redacted policy, a truncated prefix is withheld so it cannot end inside a literal.
         let preview = statement.and_then(|statement| match policy {
-            Some(policy) if !policy.allows_original() => (!statement.preview_truncated)
-                .then(|| statement.preview.as_deref().map(|sql| policy.sql(sql).into_owned()))
-                .flatten(),
-            _ => statement.preview.clone(),
+            Some(policy) => crate::presentation::disclosure::query_store_preview(statement, policy),
+            None => statement.preview.clone(),
         });
         value["sql_preview"] = json!(preview);
         value["sql_preview_truncated"] = json!(statement.is_some_and(|statement| statement.preview_truncated));

@@ -112,11 +112,21 @@ fn project_metrics(metrics: &mut [culprit_core::Metric], policy: SqlDisclosure) 
     }
 }
 
+/// A stored prefix can end inside a quoted value or an identifier. Only a complete
+/// statement carries enough context for the redactor.
+pub(super) fn query_store_preview(statement: &QueryStoreStatementExplanation, policy: SqlDisclosure) -> Option<String> {
+    if statement.preview_truncated && !policy.allows_original() {
+        return None;
+    }
+    statement.preview.as_deref().map(|sql| policy.sql(sql).into_owned())
+}
+
 fn project_query_store_statement(
     statement: &mut QueryStoreStatementExplanation,
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
 ) {
+    let published_preview = query_store_preview(statement, policy);
     let QueryStoreStatementExplanation {
         binding: _,
         definition,
@@ -130,7 +140,7 @@ fn project_query_store_statement(
     } = statement;
     *definition = None;
     *monitoring_template_id = masker.mask_opt(policy, SensitiveKind::NativeIdentity, monitoring_template_id.as_deref());
-    *preview = preview.as_deref().map(|sql| policy.sql(sql).into_owned());
+    *preview = published_preview;
     mask_opt_string(unavailable_explanation, policy);
     mask_string(explanation, policy);
 }
@@ -1359,6 +1369,37 @@ pub fn query_progress(
 mod tests {
     use super::*;
     use crate::redaction_ingress::RedactionIngress;
+
+    #[test]
+    fn query_store_publication_withholds_truncated_prefixes_and_masks_complete_statements() {
+        use culprit_core::reports::query_store_statement_report::QueryStoreStatementBinding;
+        use culprit_model::workload::StatementOrigin;
+
+        let roster = culprit_portable_roster::builtin_roster();
+        let policy = SqlDisclosure::redacted(roster.require(&culprit_core::engine_ids::MSSQL).unwrap());
+        let masker = IdentityMasker::unstamped();
+        let mut statement = QueryStoreStatementExplanation {
+            binding: QueryStoreStatementBinding::Captured,
+            definition: None,
+            origin: StatementOrigin::Application,
+            monitoring_template_id: None,
+            preview: Some("SELECT tenant_private_prefix".into()),
+            preview_truncated: true,
+            unavailable: None,
+            unavailable_explanation: None,
+            explanation: String::new(),
+        };
+        project_query_store_statement(&mut statement, policy, &masker);
+        assert!(statement.preview.is_none());
+        assert!(statement.preview_truncated);
+
+        let complete = "SELECT 'tenant_private_literal'";
+        statement.preview = Some(complete.into());
+        statement.preview_truncated = false;
+        project_query_store_statement(&mut statement, policy, &masker);
+        assert_eq!(statement.preview.as_deref(), Some(policy.sql(complete).as_ref()));
+        assert!(!statement.preview.unwrap().contains("tenant_private_literal"));
+    }
 
     #[test]
     fn disclosure_bounds_timestamps_counts_and_closed_progress_text() {
