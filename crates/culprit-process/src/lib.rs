@@ -232,108 +232,14 @@ fn invalid_proxy_error() -> Error {
     Error::invalid(t!("engine.cloud_cli.invalid_proxy"))
 }
 
-fn is_valid_dns_host(host: &str) -> bool {
-    if host.is_empty() || host.len() > 253 || host.starts_with('.') || host.ends_with('.') {
-        return false;
-    }
-    let mut last = "";
-    for label in host.split('.') {
-        if label.is_empty()
-            || label.len() > 63
-            || label.starts_with('-')
-            || label.ends_with('-')
-            || !label.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-        {
-            return false;
-        }
-        last = label;
-    }
-    !last.bytes().all(|byte| byte.is_ascii_digit())
-}
-
-fn parse_proxy_port(port: &str) -> Result<u16> {
-    if port.is_empty() || !port.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Err(invalid_proxy_error());
-    }
-    port.parse::<u16>().ok().filter(|&p| p > 0).ok_or_else(invalid_proxy_error)
-}
-
-/// Validate a proxy URL from an environment variable, refusing embedded userinfo (`user:pass@`),
-/// queries, fragments, non-root paths, malformed schemes/authorities, and control characters
-/// without echoing the URL in the error.
+/// Validate an ambient proxy before forwarding it to a child process.
 pub fn validate_proxy_url(raw: &str) -> Result<&str> {
-    if raw.is_empty() || raw.bytes().any(|byte| byte <= 0x20 || byte >= 0x7f) || raw.contains('\\') {
-        return Err(invalid_proxy_error());
-    }
-    let (scheme, rest) = raw.split_once("://").ok_or_else(invalid_proxy_error)?;
-    if !matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https" | "socks4" | "socks4a" | "socks5" | "socks5h") {
-        return Err(invalid_proxy_error());
-    }
-    if rest.contains('?') || rest.contains('#') {
-        return Err(invalid_proxy_error());
-    }
-    let authority = match rest.split_once('/') {
-        Some((authority, "")) => authority,
-        Some(_) => return Err(invalid_proxy_error()),
-        None => rest,
-    };
-    if authority.is_empty() || authority.contains('@') || authority.contains('%') {
-        return Err(invalid_proxy_error());
-    }
-    if let Some(ipv6_rest) = authority.strip_prefix('[') {
-        let (addr, tail) = ipv6_rest.split_once(']').ok_or_else(invalid_proxy_error)?;
-        if addr.parse::<std::net::Ipv6Addr>().is_err() {
-            return Err(invalid_proxy_error());
-        }
-        if !tail.is_empty() {
-            let port = tail.strip_prefix(':').ok_or_else(invalid_proxy_error)?;
-            parse_proxy_port(port)?;
-        }
-    } else {
-        let host = match authority.split_once(':') {
-            Some((host, port)) => {
-                if port.contains(':') {
-                    return Err(invalid_proxy_error());
-                }
-                parse_proxy_port(port)?;
-                host
-            }
-            None => authority,
-        };
-        if host.parse::<std::net::Ipv4Addr>().is_err() && !is_valid_dns_host(host) {
-            return Err(invalid_proxy_error());
-        }
-    }
-    Ok(raw)
+    culprit_model::proxy_endpoint::ProxyEndpoint::parse(raw).map(|_| raw).ok_or_else(invalid_proxy_error)
 }
 
-/// Validate a `NO_PROXY`/`no_proxy` bypass list without echoing its contents on error.
+/// Validate a bypass list without reflecting rejected environment values.
 pub fn validate_no_proxy(raw: &str) -> Result<&str> {
-    if raw.bytes().any(|byte| byte < 0x20 || byte >= 0x7f)
-        || raw.contains('@')
-        || raw.contains('%')
-        || raw.contains('?')
-        || raw.contains('#')
-        || raw.contains('\\')
-        || raw.contains("://")
-    {
-        return Err(invalid_proxy_error());
-    }
-    for entry in raw.split(',') {
-        let entry = entry.trim();
-        if entry.is_empty() || entry == "*" {
-            continue;
-        }
-        if entry.bytes().any(|byte| byte.is_ascii_whitespace())
-            || entry.contains("//")
-            || !entry.bytes().all(|byte| {
-                byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b':' | b'[' | b']' | b'*' | b'/')
-            })
-        {
-            return Err(invalid_proxy_error());
-        }
-    }
-    Ok(raw)
+    culprit_model::proxy_endpoint::validate_bypass_list(raw).ok_or_else(invalid_proxy_error)
 }
 
 /// Forward validated proxy URL variables from the parent process environment onto `command`.

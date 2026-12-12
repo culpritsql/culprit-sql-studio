@@ -60,6 +60,7 @@ pub mod presentation;
 pub mod products;
 pub mod profile;
 mod provenance;
+pub mod proxy_endpoint;
 #[cfg_attr(culprit_browser_catalog, path = "redact/recorded.rs")]
 pub mod redact;
 pub mod redaction_token;

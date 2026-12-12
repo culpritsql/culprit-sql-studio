@@ -6,9 +6,9 @@
 //! headers or payloads.
 use chrono::{DateTime, Utc};
 use culprit_model::error::{FailureClass, HttpFailure};
+use culprit_model::proxy_endpoint::{self, ProxyEndpoint, ProxyScheme};
 use std::{
     ffi::OsString,
-    net::{Ipv4Addr, Ipv6Addr},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -178,85 +178,17 @@ const HTTPS_PROXY_ENV: &[&str] = &["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "a
 const HTTP_ONLY_PROXY_ENV: &[&str] = &["HTTP_PROXY", "http_proxy"];
 const AMBIENT_NO_PROXY_ENV: &[&str] = &["NO_PROXY", "no_proxy"];
 
-fn is_valid_dns_host(host: &str) -> bool {
-    if host.is_empty() || host.len() > 253 || host.starts_with('.') || host.ends_with('.') {
-        return false;
-    }
-    let mut last = "";
-    for label in host.split('.') {
-        if label.is_empty()
-            || label.len() > 63
-            || label.starts_with('-')
-            || label.ends_with('-')
-            || !label.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-        {
-            return false;
-        }
-        last = label;
-    }
-    !last.bytes().all(|byte| byte.is_ascii_digit())
-}
-
-fn parse_proxy_port(port: &str) -> std::result::Result<u16, ureq::Error> {
-    if port.is_empty() || !port.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Err(ureq::Error::InvalidProxyUrl);
-    }
-    port.parse::<u16>().ok().filter(|&p| p > 0).ok_or(ureq::Error::InvalidProxyUrl)
-}
-
 fn parse_proxy_url(raw: &str) -> std::result::Result<(ProxyProtocol, &str, Option<u16>), ureq::Error> {
-    if raw.is_empty() || raw.bytes().any(|byte| byte <= 0x20 || byte >= 0x7f) || raw.contains('\\') {
-        return Err(ureq::Error::InvalidProxyUrl);
-    }
-    let (scheme, rest) = raw.split_once("://").ok_or(ureq::Error::InvalidProxyUrl)?;
-    let protocol = match scheme.to_ascii_lowercase().as_str() {
-        "http" => ProxyProtocol::Http,
-        "https" => ProxyProtocol::Https,
-        "socks4" => ProxyProtocol::Socks4,
-        "socks4a" => ProxyProtocol::Socks4A,
-        "socks5" => ProxyProtocol::Socks5,
-        "socks5h" => ProxyProtocol::Socks5h,
-        _ => return Err(ureq::Error::InvalidProxyUrl),
+    let endpoint = ProxyEndpoint::parse(raw).ok_or(ureq::Error::InvalidProxyUrl)?;
+    let protocol = match endpoint.scheme {
+        ProxyScheme::Http => ProxyProtocol::Http,
+        ProxyScheme::Https => ProxyProtocol::Https,
+        ProxyScheme::Socks4 => ProxyProtocol::Socks4,
+        ProxyScheme::Socks4A => ProxyProtocol::Socks4A,
+        ProxyScheme::Socks5 => ProxyProtocol::Socks5,
+        ProxyScheme::Socks5h => ProxyProtocol::Socks5h,
     };
-    if rest.contains('?') || rest.contains('#') {
-        return Err(ureq::Error::InvalidProxyUrl);
-    }
-    let authority = match rest.split_once('/') {
-        Some((authority, "")) => authority,
-        Some(_) => return Err(ureq::Error::InvalidProxyUrl),
-        None => rest,
-    };
-    if authority.is_empty() || authority.contains('@') || authority.contains('%') {
-        return Err(ureq::Error::InvalidProxyUrl);
-    }
-    if let Some(ipv6_rest) = authority.strip_prefix('[') {
-        let (addr, tail) = ipv6_rest.split_once(']').ok_or(ureq::Error::InvalidProxyUrl)?;
-        if addr.parse::<Ipv6Addr>().is_err() {
-            return Err(ureq::Error::InvalidProxyUrl);
-        }
-        let port = if tail.is_empty() {
-            None
-        } else {
-            let port_str = tail.strip_prefix(':').ok_or(ureq::Error::InvalidProxyUrl)?;
-            Some(parse_proxy_port(port_str)?)
-        };
-        let bracketed_host = &authority[..=addr.len() + 1];
-        Ok((protocol, bracketed_host, port))
-    } else {
-        let (host, port) = match authority.split_once(':') {
-            Some((host, port_str)) => {
-                if port_str.contains(':') {
-                    return Err(ureq::Error::InvalidProxyUrl);
-                }
-                (host, Some(parse_proxy_port(port_str)?))
-            }
-            None => (authority, None),
-        };
-        if host.parse::<Ipv4Addr>().is_err() && !is_valid_dns_host(host) {
-            return Err(ureq::Error::InvalidProxyUrl);
-        }
-        Ok((protocol, host, port))
-    }
+    Ok((protocol, endpoint.host, endpoint.port))
 }
 
 /// Validate a proxy URL, rejecting embedded credentials, queries, fragments, non-root paths,
@@ -267,31 +199,7 @@ pub fn validate_proxy_url(raw: &str) -> std::result::Result<&str, ureq::Error> {
 }
 
 fn validate_no_proxy(raw: &str) -> std::result::Result<&str, ureq::Error> {
-    if raw.bytes().any(|byte| byte < 0x20 || byte >= 0x7f)
-        || raw.contains('@')
-        || raw.contains('%')
-        || raw.contains('?')
-        || raw.contains('#')
-        || raw.contains('\\')
-        || raw.contains("://")
-    {
-        return Err(ureq::Error::InvalidProxyUrl);
-    }
-    for entry in raw.split(',') {
-        let entry = entry.trim();
-        if entry.is_empty() || entry == "*" {
-            continue;
-        }
-        if entry.bytes().any(|byte| byte.is_ascii_whitespace())
-            || entry.contains("//")
-            || !entry.bytes().all(|byte| {
-                byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b':' | b'[' | b']' | b'*' | b'/')
-            })
-        {
-            return Err(ureq::Error::InvalidProxyUrl);
-        }
-    }
-    Ok(raw)
+    proxy_endpoint::validate_bypass_list(raw).ok_or(ureq::Error::InvalidProxyUrl)
 }
 
 fn resolve_ambient_proxy(env: &impl Fn(&str) -> Option<OsString>) -> std::result::Result<Option<Proxy>, ureq::Error> {
