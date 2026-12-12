@@ -49,7 +49,7 @@ pub fn guarded_plan_relation(native: &QuotedRelation) -> String {
     // the lateral dependency: a revoked role must fail the one-time filter before the view is evaluated.
     format!(
         "(SELECT safe.* FROM (SELECT {ALL_STATS} AS allowed OFFSET 0) permission CROSS JOIN LATERAL
-        (SELECT native.* FROM {native} native WHERE permission.allowed OFFSET 0) safe) guarded_plans"
+        (SELECT native.* FROM {native} native WHERE permission.allowed OFFSET 0) safe) AS guarded_plans"
     )
 }
 
@@ -80,10 +80,10 @@ pub fn plan_bodies_sql(global: bool, database_oid: u32) -> Result<String> {
     Ok(format!(
         "WITH wanted AS (SELECT ord,($1::bigint[])[ord*2-1] AS queryid,($1::bigint[])[ord*2] AS planid \
         FROM pg_catalog.generate_series(1,pg_catalog.array_length($1::bigint[],1)/2) AS ord), \
-        entries AS (SELECT DISTINCT ON (p.queryid) p.queryid,p.planid,p.plan,w.ord \
-        FROM {} p JOIN wanted w ON w.queryid=p.queryid AND w.planid=p.planid \
-        WHERE p.dbid={database_oid} AND {ALL_STATS} \
-        ORDER BY p.queryid,p.last_used DESC) \
+        entries AS (SELECT DISTINCT ON (guarded_plans.queryid) guarded_plans.queryid,guarded_plans.planid,guarded_plans.plan,w.ord \
+        FROM {} JOIN wanted w ON w.queryid=guarded_plans.queryid AND w.planid=guarded_plans.planid \
+        WHERE guarded_plans.dbid={database_oid} AND {ALL_STATS} \
+        ORDER BY guarded_plans.queryid,guarded_plans.last_used DESC) \
         SELECT queryid::text AS query,planid::text AS id,plan::text AS plan FROM entries ORDER BY ord",
         plan_relation(global)?
     ))
@@ -126,7 +126,7 @@ pub fn retained_plans_sql(
         "SELECT userid::text AS userid,dbid::text AS dbid,queryid::text AS queryid,planid::text AS planid,calls::text AS calls,avg_exec_time::text AS mean_ms,max_exec_time::text AS max_ms,{} AS first_used,{} AS last_used,pg_catalog.octet_length(plan)::text AS plan_bytes,CASE WHEN pg_catalog.octet_length(plan)<={maximum_bytes} THEN plan ELSE NULL END AS plan FROM {} WHERE dbid={database_oid} AND {ALL_STATS} LIMIT {limit}",
         timestamp("first_used"),
         timestamp("last_used"),
-        guarded_plan_relation(&QuotedRelation::pg_catalog(&culprit_yugabyte_portable::PROFILE, "yb_pg_stat_plans")?),
+        plan_relation(false)?,
     ))
 }
 
@@ -237,10 +237,16 @@ mod tests {
 
     #[test]
     fn plan_body_and_stored_plan_queries_bind_ids_and_keep_permission_guard() {
-        let batch = plan_bodies_sql(false, 16384).unwrap();
-        assert!(batch.contains("($1::bigint[])[ord*2-1]"));
-        assert!(batch.contains("($1::bigint[])[ord*2]"));
-        assert!(batch.contains("OFFSET 0) permission CROSS JOIN LATERAL"));
+        for global in [false, true] {
+            let batch = plan_bodies_sql(global, 16384).unwrap();
+            assert!(batch.contains("($1::bigint[])[ord*2-1]"));
+            assert!(batch.contains("($1::bigint[])[ord*2]"));
+            assert!(batch.contains("OFFSET 0) permission CROSS JOIN LATERAL"));
+            assert!(batch.contains(
+                "AS guarded_plans JOIN wanted w ON w.queryid=guarded_plans.queryid AND w.planid=guarded_plans.planid"
+            ));
+            assert!(batch.contains("WHERE guarded_plans.dbid=16384"));
+        }
         let single = stored_plan_sql(true, 16384).unwrap();
         assert!(single.contains(r#""pg_catalog"."gv$yb_pg_stat_plans""#));
         assert!(single.contains("queryid=($1::bigint[])[1] AND planid=($1::bigint[])[2]"));
