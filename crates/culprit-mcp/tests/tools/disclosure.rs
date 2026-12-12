@@ -107,7 +107,7 @@ async fn success(server: &CulpritMcp, tool: &str, args: Value) -> Value {
     value
 }
 
-// SHA-256 of the entire canonical JSON response for this replay at base commit 06000207.
+// SHA-256 of the entire canonical JSON response for this replay, including typed session maintenance.
 fn assert_base_response(response: &Value, expected: &str) {
     assert_eq!(culprit_core::telemetry::digest(response.to_string().as_bytes()), expected, "{response}");
 }
@@ -587,6 +587,10 @@ fn masked_live_response(
         if chain["advice"] != "" {
             chain["advice"] = json!("…");
         }
+        // The native capture records no maintenance classification on any participant.
+        for node in ["", "/blocks/0", "/blocks/0/blocks/0"] {
+            assert_eq!(chain["tree"].pointer(&format!("{node}/maintenance")), Some(&Value::Null));
+        }
         let root = &mut chain["tree"];
         assert_eq!(root["session"], "41");
         root["session"] = json!(&t41);
@@ -616,7 +620,7 @@ async fn live_and_blocking_disclose_only_the_permitted_session_and_tree_sql() {
     let mut stats_blocking = Value::Null;
     for (tool, digest) in [
         ("live", "1bf882dfd18c06390262d53902d46a8030ea09bc632ff2e4a8981a16182ce82f"),
-        ("blocking", "a3b702429aefac9228bf2e42802ddf2f0df64652ef6955da606b0cffed4ecc06"),
+        ("blocking", "cc276ff3eb12e9eb6e9d2d04f58a49a33592f2b82a0aa3ad5666b01795227a07"),
     ] {
         f.ws.set_agent_access(CONNECTION, AgentAccess::Query).unwrap();
         let original = success(&s, tool, args.clone()).await;
