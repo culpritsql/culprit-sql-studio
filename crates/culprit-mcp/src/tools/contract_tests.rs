@@ -758,6 +758,8 @@ async fn round_three_worker_refusals_precede_receipts() {
     let host = Host::new();
     let server = host.standard_server_with_warehouse();
     add_shop(&server);
+    // The test reader takes an original observation ID. Stats accepts only a scoped token.
+    server.ws.set_agent_access("shop", AgentAccess::Query).unwrap();
     let reader = std::sync::Arc::new(TwoWorkerReads::default());
     let nested_server = server.clone().with_local_captures(reader.clone());
     let args = json!({"connection":"shop","analysis":"page_server_reads","observation_id":"a".repeat(32)});
@@ -782,6 +784,7 @@ async fn round_three_worker_refusals_precede_receipts() {
     let rows = server.ws.audit_log(2).unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].connection.as_deref(), Some("shop"), "the first real worker already released the receipt");
+    server.ws.set_agent_access("shop", AgentAccess::Stats).unwrap();
     let mut refused = std::collections::BTreeSet::new();
     for tool in definitions(crate::ToolMode::Standard, true, true, &culprit_portable_roster::builtin_roster()) {
         let server = host.standard_server_with_warehouse().with_local_captures(local_captures::tests::refused_reader());
@@ -1015,21 +1018,21 @@ async fn progress_never_reopens_a_replacement_after_grant_selection() {
         store.put(alias, original.clone()).unwrap();
         let opens = Arc::new(AtomicUsize::new(0));
         let counted = opens.clone();
-        let ws = Workspace::open_in(host.server.ws.paths().config.clone(), Arc::new(roster))
-            .with_provider(
-                culprit_core::engine_ids::MSSQL,
-                ProviderRegistration::new(
-                    culprit_core::engine_ids::MSSQL,
-                    Arc::new(move |_, _| {
-                        counted.fetch_add(1, Ordering::SeqCst);
-                        Err(Error::internal("replacement provider selected"))
-                    }),
-                    ProviderConstructionPolicy::DeferredNativeWork,
-                    Vec::new(),
-                )
-                .unwrap(),
+        let mut ws = Workspace::open_in(host.server.ws.paths().config.clone(), Arc::new(roster));
+        let replacement_engine = &replacement.engine;
+        if ws.roster().resolve(replacement_engine).is_ok() {
+            let provider = ProviderRegistration::new(
+                replacement_engine.clone(),
+                Arc::new(move |_, _| {
+                    counted.fetch_add(1, Ordering::SeqCst);
+                    Err(Error::internal("replacement provider selected"))
+                }),
+                ProviderConstructionPolicy::DeferredNativeWork,
+                Vec::new(),
             )
             .unwrap();
+            ws = ws.with_provider(replacement_engine.clone(), provider).unwrap();
+        }
         let server = CulpritMcp::new(Arc::new(ws), crate::Options::default());
         let connections = server.ws.agent_connection_snapshot().unwrap();
         let grant = server.start_agent_read(&connections, alias).unwrap();
