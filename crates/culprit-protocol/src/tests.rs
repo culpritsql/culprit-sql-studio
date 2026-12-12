@@ -266,6 +266,32 @@ fn raw_and_typed_windows_share_an_exact_duration_limit() {
 }
 
 #[test]
+fn logical_source_names_survive_restarts_without_collapsing_record_identity() {
+    use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+    let frame = description(FIRST, (), 1);
+    let member = SharedResourceIdentity {
+        engine: FIRST,
+        kind: SharedResourceKind::Instance,
+        namespace: NativeIdentity::new("cluster"),
+        native: NativeIdentity::new("member"),
+    };
+    let partition =
+        |epoch: &str| SourcePartition::InstanceLocal { member: Some(member.clone()), epoch: Some(epoch.into()) };
+    let original = partition("first");
+    let restarted = partition("second");
+    let name = "inventory";
+    let logical = original.logical_source_id(&frame.target, name).unwrap();
+    assert_eq!(logical, restarted.logical_source_id(&frame.target, name).unwrap());
+    assert_ne!(logical, restarted.logical_source_id(&frame.target, "another-read").unwrap());
+    assert_ne!(logical, SourcePartition::Target.logical_source_id(&frame.target, name).unwrap());
+    assert_ne!(
+        original.scoped_id("records", &frame.target, name, &()).unwrap(),
+        restarted.scoped_id("records", &frame.target, name, &()).unwrap()
+    );
+    assert!(original.logical_source_id(&description(SECOND, (), 1).target, name).is_err());
+}
+
+#[test]
 fn page_shape_enforces_the_requested_count_and_cursor_limit() {
     let limits = CollectionBudget { page_rows: 1, ..CollectionBudget::default() };
     let mut page = CollectionReadFields::Page { records: vec![1], next_cursor: Some("cursor".into()) };

@@ -171,6 +171,20 @@ pub enum SourcePartition {
 }
 
 impl SourcePartition {
+    /// Select the latest complete observation for a member across native restarts. The logical capture
+    /// name can differ from the registered read key. Record identity below retains the original epoch.
+    pub fn logical_source_id(&self, target: &CollectionTarget, capture_source: &str) -> Result<String> {
+        if !self.is_valid_for(target) {
+            return Err(culprit_model::locate_error!(invalid_page()));
+        }
+        match self {
+            Self::Target => target.scoped_id("logical-source-v1", capture_source, &()),
+            Self::InstanceLocal { member, .. } => {
+                target.scoped_id("logical-source-v1", capture_source, &("instance-local", member))
+            }
+        }
+    }
+
     pub fn scoped_id(
         &self,
         domain: &str,
