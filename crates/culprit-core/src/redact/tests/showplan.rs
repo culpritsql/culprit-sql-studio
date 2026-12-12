@@ -93,16 +93,30 @@ fn showplan_character_combinations_and_existing_entities_keep_their_decoded_valu
         assert!(!xml.contains("PRIVATE_ENTITY") && !xml.contains("987654321"));
         assert_eq!(once, crate::telemetry::plan_in(xml, mssql_plan_policy));
     }
-    let raw = r#"<ShowPlanXML><Detail>SELECT&#xD;&#xA;&#x9;[kept&amp;name] WHERE secret='PRIVATE_TEXT'</Detail></ShowPlanXML>"#;
+    let raw = r#"<ShowPlanXML><StmtSimple StatementText="SELECT&#xD;&#xA;&#x9;[kept&amp;name] WHERE secret='PRIVATE_TEXT'"/><Detail>SELECT&#xD;&#xA;&#x9;[kept&amp;name] WHERE secret='PRIVATE_TEXT'</Detail></ShowPlanXML>"#;
     let once = crate::telemetry::plan_in(raw, mssql_plan_policy);
     let xml = available(&once);
-    assert_eq!(
-        super::super::plan::test_xml_element_text(xml, "Detail").unwrap(),
-        "SELECT\r\n\t[kept&name] WHERE secret='?'"
-    );
+    assert_eq!(attribute(xml, "StmtSimple", "StatementText"), "SELECT\r\n\t[kept&name] WHERE secret='?'");
+    assert_eq!(super::super::plan::test_xml_element_text(xml, "Detail").unwrap(), "…");
     assert!(!xml.contains("PRIVATE_TEXT"));
     assert_eq!(once, crate::telemetry::plan_in(xml, mssql_plan_policy));
 }
+#[test]
+fn showplan_masks_element_bodies_and_routes_statement_attributes_through_the_statement_scanner() {
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    let policy = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).plan_policy();
+    let raw = r#"<ShowPlanXML><StmtSimple StatementText="CREATE LOGIN private_login WITH DEFAULT_DATABASE = private_db" ParameterizedText="SELECT &#x27;private_token&#x27; FROM private_db.dbo.orders"/><RelOp>SELECT private_user FROM private_host</RelOp><Detail><![CDATA[SELECT private_secret]]></Detail></ShowPlanXML>"#;
+    let once = crate::telemetry::plan_in(raw, policy);
+    let public = available(&once);
+    assert_eq!(attribute(public, "StmtSimple", "StatementText"), "CREATE LOGIN …");
+    assert_eq!(attribute(public, "StmtSimple", "ParameterizedText"), "SELECT '?' FROM ….dbo.orders");
+    for tag in ["RelOp", "Detail"] {
+        assert_eq!(super::super::plan::test_xml_element_text(public, tag).unwrap(), "…");
+    }
+    assert!(!public.contains("private_"));
+    assert_eq!(once, crate::telemetry::plan_in(public, policy));
+}
+
 #[test]
 fn psp_boundary_values_are_withheld_for_every_native_spelling_while_ids_and_measurements_survive() {
     let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
