@@ -1197,6 +1197,9 @@ mod tests {
         assert!(syntax.message.contains("invalid syntax at line 2, column "), "{syntax}");
         for error in [report_error, replay_error, snapshot_error, history_error, bare, syntax] {
             assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+            let published = culprit_core::error::mcp_operation_error(Err(&error));
+            assert_eq!(published["class"], "io.corrupt");
+            assert!(!published.to_string().contains(path.file_name().unwrap().to_str().unwrap()));
             assert!(!format!("{error:?}").contains("reader-plan-marker"), "{error:?}");
             assert!(!serde_json::to_string(&error).unwrap().contains("reader-plan-marker"), "{error:?}");
         }

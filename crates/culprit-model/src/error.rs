@@ -506,7 +506,10 @@ mod tests {
         let public_error = serde_json::to_value(&error).unwrap();
         let admitted = AdmittedQueryFailure(error);
         let mcp = mcp_operation_error(Ok(&admitted));
-        assert_eq!(mcp, serde_json::to_value(&admitted.0).unwrap());
+        assert_eq!(mcp, mcp_operation_error(Err(&admitted.0)));
+        assert_eq!(mcp["class"], "io.other");
+        assert_eq!(mcp["message"], crate::t!("common.error.file.other"));
+        assert!(mcp["hint"].is_null());
         for public in [mcp.to_string(), format!("{admitted:?}")] {
             assert!(!public.contains(MARKER));
             assert!(!public.contains(SENTENCE));
