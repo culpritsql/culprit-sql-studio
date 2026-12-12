@@ -1338,19 +1338,8 @@ impl CulpritMcp {
                 if let Some(probe) = &self.saved_report_probe {
                     probe();
                 }
-                // A grant change fences the captured route. Publish against the row that exists now, and recompute
-                // when that row's disclosure level differs from the one the first lint used.
-                let current = self.ws.agent_connection_snapshot().map_err(|_| self.store_unavailable())?;
-                let source = self.start_agent_read(&current, &a.connection)?;
-                let publication_policy = self.publication_sql(&source, &a.connection)?;
-                let findings = if initial_policy.allows_original() != publication_policy.allows_original() {
-                    lint_for(publication_policy)
-                } else {
-                    findings
-                };
-                let findings = self.authorized_result(&source, &a.connection, findings)?;
-                let masker = source.identity_masker();
-                Ok(view::lint_sql(&report, &findings, publication_policy, &masker))
+                // A grant change fences the captured route. The publication read admits the row that exists now.
+                Ok(self.publish_lint_sql(&a.connection, &report, initial_policy, findings, lint_for)?)
             }
             Some(ToolId::Drift) => {
                 let a = input.checked(|a: DriftArgs| {
@@ -1496,6 +1485,28 @@ impl CulpritMcp {
             .checked_current_grant_if(|name, access| self.grant_visible(name, access))
             .map_err(|error| self.agent_route_error(error, requested_name))?
             .ok_or_else(|| hidden_connection(requested_name))
+    }
+
+    /// Admit the saved row again after the captured route was fenced, and recompute when disclosure changed.
+    fn publish_lint_sql(
+        &self,
+        name: &str,
+        report: &Report,
+        initial_policy: culprit_model::disclosure::SqlDisclosure,
+        findings: Result<Vec<culprit_core::Finding>>,
+        lint_for: impl Fn(culprit_model::disclosure::SqlDisclosure) -> Result<Vec<culprit_core::Finding>>,
+    ) -> Result<Value> {
+        let current = self.ws.agent_connection_snapshot().map_err(|_| self.store_unavailable())?;
+        let source = self.start_agent_read(&current, name)?;
+        let publication_policy = self.publication_sql(&source, name)?;
+        let findings = if initial_policy.allows_original() != publication_policy.allows_original() {
+            lint_for(publication_policy)
+        } else {
+            findings
+        };
+        let findings = self.authorized_result(&source, name, findings)?;
+        let masker = source.identity_masker();
+        Ok(view::lint_sql(report, &findings, publication_policy, &masker))
     }
 
     fn publication_sql(
