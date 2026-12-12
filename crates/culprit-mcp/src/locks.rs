@@ -358,6 +358,63 @@ mod tests {
     }
 
     #[test]
+    fn clipped_statements_keep_whole_tokens_in_both_disclosures() {
+        let sql = format!("SELECT {}\"SPLIT_IDENTIFIER_{}\" FROM reports", "a, ".repeat(94), "z".repeat(90));
+        for policy in [granted_policy(), test_policy()] {
+            let preview = clip(&sql, policy);
+            assert!(preview.starts_with("SELECT a, "));
+            assert!(preview.ends_with('…'));
+            assert!(!preview.contains("SPLIT"));
+            assert!(preview.chars().count() <= SQL_CLIP);
+        }
+    }
+
+    #[test]
+    fn invalid_or_misowned_advice_refuses_the_whole_deadlock_response() {
+        use culprit_core::deadlock::{Deadlock, DeadlockFix, classify_in};
+        use culprit_model::{AdviceIdentifierQuote, AdviceSql};
+
+        let engine = test_engine();
+        let other = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+        let masker = IdentityMasker::unstamped();
+        let graph = |owner: Option<ResolvedEngine>, name: &str| {
+            let mut d = Deadlock::new("pasted", None, vec![], vec![]);
+            if let Some(owner) = owner {
+                classify_in(owner.spec(), &mut d);
+            }
+            let mut builder = AdviceSql::builder();
+            builder.schema_object(name, AdviceIdentifierQuote::Engine);
+            d.fixes.push(DeadlockFix {
+                title: "title".into(),
+                detail: "detail".into(),
+                sql: Some(builder.build()),
+                finding: None,
+                kind: None,
+                messages: Default::default(),
+            });
+            d
+        };
+        for policy in [granted_policy(), test_policy()] {
+            let mut report = DeadlockReport { deadlocks: vec![graph(Some(engine), "orders")], ..Default::default() };
+            let presented = deadlocks(&report, engine, policy, &masker, None).unwrap();
+            assert!(
+                presented["deadlocks"][0]["fixes"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|fix| { fix["sql"].as_str().is_some_and(|sql| sql.contains("orders")) })
+            );
+            assert!(deadlocks(&report, other, policy, &masker, None).is_err());
+            for refused in [graph(Some(engine), ""), graph(Some(other), "orders"), graph(None, "orders")] {
+                report.deadlocks.push(refused);
+                assert!(deadlocks(&report, engine, policy, &masker, None).is_err());
+                assert!(culprit_model::present_json_value(&report, policy.advice_presentation()).is_err());
+                report.deadlocks.pop();
+            }
+        }
+    }
+
+    #[test]
     fn shared_and_unresolved_deadlock_history_never_becomes_a_database_count() {
         use culprit_core::{Deadlock, MeasurementScope};
 
