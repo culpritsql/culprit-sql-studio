@@ -369,7 +369,7 @@ pub struct CatalogProfile {
     pub refresh_statistics: fn(&dyn Dialect, crate::AdviceRelation<'_>) -> Fix,
     pub index_advice_sources: fn(ServerPolicyInput<'_>, bool) -> Option<String>,
     pub metadata_only_type_widening: fn(&str, TypeParameters, &str, TypeParameters) -> bool,
-    pub force_plan_sql: fn(&str, &str) -> Option<String>,
+    pub force_plan_sql: fn(&str, &str) -> Option<crate::AdviceSql>,
     pub is_large_value_column_type: fn(&str) -> bool,
     pub table_ddl: Option<&'static TableDdlProfile>,
     pub fk_type_affinity: fn(&str) -> Option<&'static str>,
@@ -1116,7 +1116,7 @@ impl Profile {
         (self.catalog.metadata_only_type_widening)(old_base, old_params, new_base, new_params)
     }
 
-    pub fn force_plan_sql(&self, query_id: &str, plan_id: &str) -> Option<String> {
+    pub fn force_plan_sql(&self, query_id: &str, plan_id: &str) -> Option<crate::AdviceSql> {
         (self.catalog.force_plan_sql)(query_id, plan_id)
     }
 

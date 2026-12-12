@@ -9,6 +9,7 @@ mod dialect;
 pub mod plan;
 mod profile;
 pub mod redirect;
+pub mod query_store_advice;
 #[cfg(feature = "native-profile")]
 mod signal_rules;
 #[cfg(not(target_arch = "wasm32"))]

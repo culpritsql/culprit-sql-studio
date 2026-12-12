@@ -3,6 +3,7 @@
 
 use super::*;
 use culprit_model::plan::{INDEX_KEEPS_AT_MOST, SCAN_ROWS};
+use culprit_model::{AdviceSql, SuggestedSql};
 
 /// A scan in a query's forced plan of a table an existing index could seek, the way the scan filters it.
 pub(super) struct SeekableScan<'a> {
@@ -178,8 +179,8 @@ pub(super) fn forced_scan_words(
     forced: &ForcedScan<'_>,
     taken_at: &str,
     evidence: &dyn Measurements<'_>,
-    undo: Option<String>,
-    redo: Option<String>,
+    undo: Option<AdviceSql>,
+    redo: Option<AdviceSql>,
 ) -> Words {
     let ForcedScan { plan: p, query: q, how, scan, newer, .. } = forced;
     let table_name = format!("{}.{}", scan.schema, scan.table);
@@ -235,9 +236,13 @@ pub(super) fn forced_scan_words(
         f.impact_label = t!("check.tuning_advice.forced_scan.impact");
     }
     f.query_notes = vec![Some(t!("check.tuning_advice.forced_scan.note", table = &scan.table))];
-    f.fix = Some(Fix { summary: t!("check.tuning_advice.forced_scan.fix", index = index), sql: undo, cost: None });
+    f.fix = Some(Fix {
+        summary: t!("check.tuning_advice.forced_scan.fix", index = index),
+        sql: undo.map(SuggestedSql::advice),
+        cost: None,
+    });
     f.verify = vec![t!("check.tuning_advice.forced_scan.verify", query = &p.query_id, index = index)];
-    if let Some(sql) = redo {
+    if let Some(sql) = redo.and_then(super::verification_command) {
         f.verify.push(t!("check.tuning_advice.forced_scan.verify_force_again", sql = sql));
     }
     f
@@ -295,7 +300,7 @@ pub(super) fn forced_plans_words(
     plans: &ForcedPlans<'_>,
     taken_at: &str,
     evidence: &dyn Measurements<'_>,
-    sql: Option<String>,
+    sql: Option<AdviceSql>,
 ) -> Words {
     let kept = &plans.kept;
     let n = kept.len();
@@ -358,7 +363,11 @@ pub(super) fn forced_plans_words(
         .take(FORCED_LISTED)
         .map(|p| Some(t!("check.tuning_advice.forced_plans.note", plan = &p.plan.plan_id)))
         .collect();
-    f.fix = Some(Fix { summary: t!("check.tuning_advice.forced_plans.fix"), sql, cost: None });
+    f.fix = Some(Fix {
+        summary: t!("check.tuning_advice.forced_plans.fix"),
+        sql: sql.map(SuggestedSql::advice),
+        cost: None,
+    });
     f.verify = vec![t!("check.tuning_advice.forced_plans.verify")];
     f
 }

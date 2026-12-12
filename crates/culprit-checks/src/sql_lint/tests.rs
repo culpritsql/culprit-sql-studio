@@ -772,10 +772,7 @@ fn script_limitation_keeps_findings_but_withholds_all_edits() {
         .iter()
         .find(|f| f.id.as_str() == "sql-lint:unindexed-fk:public.orders.customer_id")
         .expect("baseline unindexed-fk finding");
-    assert!(
-        baseline_finding.fix.as_ref().and_then(|fix| fix.sql.as_deref()).is_some(),
-        "baseline finding must offer an edit"
-    );
+    assert!(baseline_finding.fix.as_ref().and_then(super::user_edit).is_some(), "baseline finding must offer an edit");
     let (edited, applied) =
         try_apply_sql_fixes_with(&check_id, &catalog, editable, &PROFILE, &FIXTURE_CONTRIBUTION, &NoWorkload)
             .expect("baseline fix application");
@@ -801,7 +798,7 @@ fn script_limitation_keeps_findings_but_withholds_all_edits() {
         "findings must remain when a script records a limitation: {limited:?}"
     );
     assert!(
-        limited.findings.iter().all(|f| f.fix.as_ref().and_then(|fix| fix.sql.as_deref()).is_none()),
+        limited.findings.iter().all(|f| f.fix.as_ref().and_then(super::user_edit).is_none()),
         "no edit may be offered when a script records a limitation: {:?}",
         limited.findings
     );
@@ -846,7 +843,7 @@ fn script_limitation_keeps_findings_but_withholds_all_edits() {
         "{subject_limited:?}"
     );
     assert!(
-        subject_limited.findings.iter().all(|f| f.fix.as_ref().and_then(|fix| fix.sql.as_deref()).is_none()),
+        subject_limited.findings.iter().all(|f| f.fix.as_ref().and_then(super::user_edit).is_none()),
         "{:?}",
         subject_limited.findings
     );

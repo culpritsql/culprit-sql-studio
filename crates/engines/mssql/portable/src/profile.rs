@@ -675,10 +675,8 @@ fn metadata_only_type_widening(
     }
 }
 
-fn force_plan_sql(query_id: &str, plan_id: &str) -> Option<String> {
-    let numeric = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-    (numeric(query_id) && numeric(plan_id))
-        .then(|| format!("EXEC sp_query_store_force_plan @query_id = {query_id}, @plan_id = {plan_id};"))
+fn force_plan_sql(query_id: &str, plan_id: &str) -> Option<culprit_model::AdviceSql> {
+    crate::query_store_advice::Command::Force(plan_id).advice(query_id, None)
 }
 
 fn is_large_value_column_type(data_type: &str) -> bool {

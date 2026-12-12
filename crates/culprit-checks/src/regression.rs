@@ -431,7 +431,7 @@ fn words(
             if automatic_correction == Some(true) {
                 fix.push(t!("check.tuning_advice.hand_forcing_note"));
             }
-            Fix { summary: fix.join(" "), sql: Some(sql), cost: None }
+            Fix { summary: fix.join(" "), sql: Some(culprit_model::SuggestedSql::advice(sql)), cost: None }
         }
         (Some(_), None) => Fix { summary: t!("check.regression.fix.compare_plans"), sql: None, cost: None },
         (None, _) => Fix { summary: t!("check.regression.fix.find_change", when = when), sql: None, cost: None },
@@ -518,8 +518,14 @@ pub fn regression_timeline_with<'s, P, C, V: PlanVariantTiming, W, T>(
     queries: impl Iterator<Item = &'s QueryStat<P, C, V, W, T>>,
     time_noun: String,
 ) -> Option<String> {
-    regression_timeline_message_with(workload, started_at, query, queries, culprit_model::i18n::Message::from(time_noun))
-        .map(|message| message.render())
+    regression_timeline_message_with(
+        workload,
+        started_at,
+        query,
+        queries,
+        culprit_model::i18n::Message::from(time_noun),
+    )
+    .map(|message| message.render())
 }
 
 /// Typed catalog-message form of [`regression_timeline_with`].

@@ -1,5 +1,6 @@
 //! SQL Server Query Store and automatic tuning presentation models.
 
+use culprit_mssql_portable::query_store_advice::{Command, canonical_id};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -348,20 +349,25 @@ impl QueryStoreScope {
         !matches!(self, Self::Unknown) && self.is_valid() && canonical_id(query) && canonical_id(plan)
     }
 
-    pub fn force_command(&self, action: PlanCommand, query: &str, plan: &str) -> Option<String> {
-        if !self.can_target_plan(query, plan) {
-            return None;
-        }
-        let procedure = match action {
-            PlanCommand::Force => "sp_query_store_force_plan",
-            PlanCommand::Unforce => "sp_query_store_unforce_plan",
+    pub fn force_command(&self, action: PlanCommand, query: &str, plan: &str) -> Option<culprit_model::AdviceSql> {
+        let command = match action {
+            PlanCommand::Force => Command::Force(plan),
+            PlanCommand::Unforce => Command::Unforce(plan),
         };
+        self.command(command, query)
+    }
+
+    pub(super) fn clear_hints(&self, query: &str) -> Option<culprit_model::AdviceSql> {
+        self.command(Command::ClearHints, query)
+    }
+
+    fn command(&self, command: Command<'_>, query: &str) -> Option<culprit_model::AdviceSql> {
         let group = match self {
-            Self::Local => String::new(),
-            Self::ReplicaGroup { id } if canonical_id(id) => format!(", @replica_group_id = {id}"),
-            _ => return None,
+            Self::Local => None,
+            Self::ReplicaGroup { id } => Some(id.as_str()),
+            Self::Unknown => return None,
         };
-        Some(format!("EXEC {procedure} @query_id = {query}, @plan_id = {plan}{group};"))
+        command.advice(query, group)
     }
 }
 
@@ -369,10 +375,6 @@ impl QueryStoreScope {
 pub enum PlanCommand {
     Force,
     Unforce,
-}
-
-pub(super) fn canonical_id(id: &str) -> bool {
-    id.parse::<u64>().is_ok_and(|value| value.to_string() == id)
 }
 
 pub(super) fn read_write(fields: &culprit_model::SnapshotBaseFields) -> bool {
