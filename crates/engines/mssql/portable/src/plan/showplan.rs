@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use culprit_model::GrammarProfile;
 use culprit_model::plan::{
-    MAX_PLAN_BYTES, is_iso_timestamp, is_scanner_identifier, sanitize_scanner_identifier, sanitize_sql_type_name,
+    MAX_PLAN_BYTES, is_iso_timestamp, is_scanner_identifier, sanitize_scanner_identifier_keep, sanitize_sql_type_name,
 };
 use culprit_model::sql::{redact_expression_for_grammar, redact_sql_for_grammar};
 
@@ -354,7 +354,7 @@ fn classify_showplan_attr(element: &str, attr: &str) -> AttrClass {
         ("Convert", "Length" | "Style") => AttrClass::Number,
         ("Convert", "Implicit") => AttrClass::Bool,
         ("Intrinsic", "FunctionName") => AttrClass::SqlIdent,
-        ("UDF", "ProcName") => AttrClass::SqlIdentStripDb,
+        ("UDF", "FunctionName") | ("StoredProc", "ProcName") => AttrClass::SqlIdentStripDb,
 
         (
             "RemoteQuery" | "RemoteScan" | "RemoteRange" | "RemoteModify" | "RemoteInsert" | "RemoteUpdate"
@@ -949,7 +949,13 @@ fn redact_attr_value(element: &str, attr: &str, decoded: &str, grammar: &Grammar
                 Some("…".to_string())
             }
         }
-        AttrClass::SqlIdentStripDb => match sanitize_scanner_identifier(decoded, grammar, 3, true, false) {
+        AttrClass::SqlIdentStripDb => match sanitize_scanner_identifier_keep(
+            decoded,
+            grammar,
+            4,
+            usize::from(crate::profile::PROFILE.plan.plan_ident_keep_parts),
+            false,
+        ) {
             Some(clean) if clean == decoded => None,
             Some(clean) => Some(xml_escape(&clean)),
             None => Some("…".to_string()),
