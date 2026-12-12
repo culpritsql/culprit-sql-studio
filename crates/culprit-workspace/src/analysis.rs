@@ -210,8 +210,11 @@ impl From<Report> for Input {
 }
 
 impl Input {
-    /// Stamp every sensitive identity in this analysis input and its retained baselines.
-    pub(crate) fn stamp_redaction_tokens(&mut self, ingress: &crate::redaction_ingress::RedactionIngress) {
+    /// Only stamps derived at this boundary may authorize a replay. Wire metadata, including a
+    /// claimed shared copy, cannot establish where any identity token was minted.
+    pub(crate) fn bind_redaction_tokens(&mut self, ingress: Option<&crate::redaction_ingress::RedactionIngress>) {
+        self.detach_redaction_tokens();
+        let Some(ingress) = ingress else { return };
         crate::redaction_ingress::stamp_snapshot_with(&mut self.snapshot, ingress);
         for reference in &mut self.retained.baselines {
             crate::redaction_ingress::stamp_baseline_with(reference, ingress);

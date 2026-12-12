@@ -1,7 +1,7 @@
-//! Saved analysis and derived report views. This service can read the report store and run checks, but has no
-//! provider, connection configuration or secret store. Workload windows and exact report ids stay part of each read.
+//! Saved analysis and derived report views. Replay binds the selected report to saved metadata
+//! and optional redaction keys. It never opens a provider.
 
-use crate::{ReportSummary, analysis, export, reports, store::Paths, trends};
+use crate::{ReportSummary, analysis, export, redaction_ingress::RedactionIngress, reports, store::Paths, trends};
 use culprit_core::{
     Check, CheckEngines, CheckPlans, Drift, EngineAccess, EngineRefusal, Error, Report, ResolvedReport,
     ResolvedSnapshot, Result, Roster, SnapshotDraft as Snapshot, t,
@@ -180,14 +180,10 @@ impl Reports<'_> {
         owner: Option<&crate::store::StoredConnection>,
         secrets: Option<&dyn crate::secrets::SecretStore>,
     ) {
-        let ingress = owner.zip(secrets).and_then(|(row, store)| {
-            crate::redaction_ingress::RedactionIngress::for_connection(&self.paths.config, store, row).ok()
-        });
-        if let Some(ingress) = ingress {
-            input.stamp_redaction_tokens(&ingress);
-        } else {
-            input.detach_redaction_tokens();
-        }
+        let ingress = owner
+            .zip(secrets)
+            .and_then(|(row, store)| RedactionIngress::for_connection(&self.paths.config, store, row).ok());
+        input.bind_redaction_tokens(ingress.as_ref());
     }
 
     fn analyze_saved_file(
@@ -522,21 +518,7 @@ impl Reports<'_> {
                     .with_hint(t!("engine.reporting.digest_nothing_hint")));
             }
         };
-        let load_ingress = || {
-            use crate::redaction_ingress::RedactionIngress;
-            secrets
-                .map(|store| match row {
-                    Some(row) => RedactionIngress::for_connection(&self.paths.config, store, row),
-                    None => RedactionIngress::for_detached_digest(
-                        &self.paths.config,
-                        store,
-                        directory.unwrap_or(&current_path),
-                    ),
-                })
-                .transpose()
-        };
-        let current = reports::load_analysis_input_in(&current_path, Some(self.roster))?;
-        reports::require_saved_owner(&current.snapshot, row)?;
+        let (current, current_owned) = reports::load_saved_input_in(&current_path, row, Some(self.roster))?;
         // Decode the selected baseline before resolving either report. A scheduled job may keep a digest as its baseline.
         let previous_digest = since.map(read_digest).transpose()?.flatten();
         let previous_file = match (since, name, report) {
@@ -552,16 +534,11 @@ impl Reports<'_> {
             }
             _ => None,
         };
-        let previous_input = previous_file
+        let (previous_input, previous_owned) = previous_file
             .as_deref()
-            .map(|path| reports::load_analysis_input_in(path, Some(self.roster)))
-            .transpose()?;
-        if since.is_none()
-            && let Some(previous) = &previous_input
-        {
-            reports::require_saved_owner(&previous.snapshot, row)?;
-        }
-
+            .map(|path| reports::load_saved_input_in(path, row.filter(|_| since.is_none()), Some(self.roster)))
+            .transpose()?
+            .map_or((None, true), |(input, owned)| (Some(input), owned));
         current.validate_retained_baselines()?;
         ResolvedSnapshot::check_structure(&current.snapshot).map_err(admission_error)?;
         if let Some(previous) = &previous_input {
@@ -571,32 +548,37 @@ impl Reports<'_> {
         let (mut current, current_engine) = rebase_digest_input(&current_path, current, self.roster)?;
         let (engine, plans) = scope(current_engine, self.roster);
         let unbased = current.snapshot.escalations_before.is_none();
-        if let Some(previous) = previous_digest {
-            self.roster.admit_value(&previous)?;
-            let ingress = load_ingress()?;
-            if let Some(ingress) = &ingress {
-                stamp_digest_input(&mut current, report.is_some(), ingress);
-            }
-            // A digest has no per-index native owner/reset proof and must not borrow a saved scan's baseline.
-            current.snapshot.escalations_before = None;
-            let current = recheck((current, current_engine))?;
-            let digest = culprit_core::analysis::digest_since_in(&current, &previous, top, top_queries, engine, plans)?;
-            return with_details_in(&current, digest, self.roster, current_engine);
+        if let Some(previous) = &previous_digest {
+            self.roster.admit_value(previous)?;
         }
         let previous_rebased = previous_file
             .as_deref()
             .zip(previous_input)
             .map(|(path, input)| rebase_digest_input(path, input, self.roster))
             .transpose()?;
-        let ingress = load_ingress()?;
-        if let Some(ingress) = &ingress {
-            stamp_digest_input(&mut current, report.is_some(), ingress);
+        // Compare both sides under one key. An imported baseline never gets to mint a saved
+        // connection's tokens, even if its own provenance claims that connection.
+        let verified_owner = row.filter(|_| current_owned && previous_owned);
+        let ingress = secrets
+            .map(|store| match verified_owner {
+                Some(row) => RedactionIngress::for_connection(&self.paths.config, store, row),
+                None => {
+                    RedactionIngress::for_detached_digest(&self.paths.config, store, directory.unwrap_or(&current_path))
+                }
+            })
+            .transpose()?;
+
+        current.bind_redaction_tokens(ingress.as_ref());
+        if let Some(previous) = previous_digest {
+            // A digest has no per-index native owner/reset proof and must not borrow a saved scan's baseline.
+            current.snapshot.escalations_before = None;
+            let current = recheck((current, current_engine))?;
+            let digest = culprit_core::analysis::digest_since_in(&current, &previous, top, top_queries, engine, plans)?;
+            return with_details_in(&current, digest, self.roster, current_engine);
         }
         let previous = previous_rebased
             .map(|(mut input, engine)| {
-                if let Some(ingress) = &ingress {
-                    stamp_digest_input(&mut input, since.is_some(), ingress);
-                }
+                input.bind_redaction_tokens(ingress.as_ref());
                 recheck((input, engine))
             })
             .transpose()?;
@@ -743,19 +725,6 @@ pub(crate) fn analyze_file_in(path: &std::path::Path, roster: &Roster, checks: &
     input.detach_redaction_tokens();
     let (input, engine) = rebase_input(path, input, roster)?;
     analysis::admitted(input, checks, roster, engine)
-}
-
-fn stamp_digest_input(
-    input: &mut analysis::Input,
-    external: bool,
-    ingress: &crate::redaction_ingress::RedactionIngress,
-) {
-    if external
-        && !input.snapshot.redaction_stamps.as_ref().is_some_and(culprit_model::RedactionStamps::is_already_shared)
-    {
-        input.detach_redaction_tokens();
-    }
-    input.stamp_redaction_tokens(ingress);
 }
 
 pub(crate) fn no_saved_report_id(name: &str, id: &str) -> Error {

@@ -10,6 +10,15 @@ fn fixture_scope(snapshot: &Snapshot) -> (culprit_core::ResolvedEngine, &'static
     (roster.require(&snapshot.server.engine).unwrap(), roster)
 }
 
+fn detached_digest_input(path: &Path) -> analysis::Input {
+    let mut input = reports::load_analysis_input(path).unwrap();
+    let (owner, roster) = fixture_scope(&input.snapshot);
+    reports::rebase_on_scans_in(path.parent().unwrap(), &mut input.snapshot, roster, owner);
+    // A file has no authority to supply stamps to a keyless test service.
+    input.detach_redaction_tokens();
+    input
+}
+
 fn fixture_shared(input: analysis::Input) -> Report {
     let (owner, roster) = fixture_scope(&input.snapshot);
     analysis::shared_in(input, &[], roster, owner).unwrap()
@@ -214,10 +223,7 @@ fn digest_preserves_single_report_redacted_output() {
     let store = crate::store::Store::new(&paths);
     let roster = Arc::new(culprit_portable_roster::builtin_roster());
     let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[], secrets: None };
-    let mut input = reports::load_analysis_input(&path).unwrap();
-    let roster = crate::fixture_admission::fixture_roster();
-    let owner = roster.require(&input.snapshot.server.engine).unwrap();
-    reports::rebase_on_scans_in(path.parent().unwrap(), &mut input.snapshot, roster, owner);
+    let input = detached_digest_input(&path);
     let expected_report = fixture_shared(input);
     let expected = fixture_digest_details(&expected_report, fixture_digest(&expected_report, None, 5, 5));
     let scoped = service.digest(None, Some(&path), None, 5, 5).unwrap();
@@ -288,18 +294,11 @@ fn digest_with_a_prior_report_or_digest_preserves_details_and_plan_wording() {
     let store = crate::store::Store::new(&paths);
     let roster = Arc::new(culprit_portable_roster::builtin_roster());
     let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[], secrets: None };
-    let load = |path: &Path| {
-        let mut input = reports::load_analysis_input(path).unwrap();
-        let roster = crate::fixture_admission::fixture_roster();
-        let owner = roster.require(&input.snapshot.server.engine).unwrap();
-        reports::rebase_on_scans_in(path.parent().unwrap(), &mut input.snapshot, roster, owner);
-        input
-    };
-    let prior = fixture_shared(load(&prior_path));
+    let prior = fixture_shared(detached_digest_input(&prior_path));
     let top = 100;
     let top_queries = 5;
 
-    let input = load(&path);
+    let input = detached_digest_input(&path);
     let mut redacted =
         culprit_core::redact::redact_snapshot_in(&crate::fixture_admission::admit_snapshot(&input.snapshot)).unwrap();
     redacted.escalations_before = prior
@@ -329,7 +328,7 @@ fn digest_with_a_prior_report_or_digest_preserves_details_and_plan_wording() {
     let prior_digest_path = home.path().join("previous-digest.json");
     let prior_digest = fixture_digest(&prior, None, top, top_queries);
     std::fs::write(&prior_digest_path, serde_json::to_vec(&prior_digest).unwrap()).unwrap();
-    let mut input = load(&path);
+    let mut input = detached_digest_input(&path);
     input.snapshot.escalations_before = None;
     let report = fixture_shared(input);
     let (owner, roster) = fixture_scope(&report.snapshot);
