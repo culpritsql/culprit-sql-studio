@@ -15,6 +15,14 @@ impl SavedRoute {
         self.required_access
     }
 
+    /// Local readers keep their diagnostic. An agent is bound to the captured grant.
+    pub(crate) fn selector_for_error<'a>(&self, requested: &'a str) -> &'a str {
+        match self.agent_requirement() {
+            Some(_) => self.stored.agent.unwrap_or_default().selector_for_error(requested),
+            None => requested,
+        }
+    }
+
     pub(crate) fn action_route(&self) -> culprit_core::SessionActionRoute {
         culprit_core::SessionActionRoute { connection: self.name.clone(), revision: self.revision.clone() }
     }

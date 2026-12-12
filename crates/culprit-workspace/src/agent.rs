@@ -69,6 +69,11 @@ pub enum AgentAccess {
 }
 
 impl AgentAccess {
+    /// An unresolved selector is client input. Only a query grant can echo it in a diagnostic.
+    pub fn selector_for_error(self, requested: &str) -> &str {
+        if self == Self::Query { requested } else { culprit_model::REDACTED_PLACEHOLDER }
+    }
+
     pub(crate) fn allows(self, granted: Self) -> bool {
         match self {
             Self::Query => granted == Self::Query,
@@ -734,7 +739,7 @@ impl AgentRead<'_> {
             self.require_query_grant()?;
         }
         let name = &self.admission.route().name;
-        let public_id = if self.access() == AgentAccess::Query { id } else { culprit_model::REDACTED_PLACEHOLDER };
+        let public_id = self.access().selector_for_error(id);
         let missing = Error::not_found(t!("engine.share.no_finding", id = public_id, name = name))
             .with_hint(t!("engine.share.no_finding_hint", name = name));
         let (report, index) =

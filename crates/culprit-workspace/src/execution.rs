@@ -353,7 +353,7 @@ impl Execution<'_> {
         if report_owned
             && !report.as_ref().is_some_and(|report| report.snapshot.queries().iter().any(|query| query.id == query_id))
         {
-            return Err(Error::not_found(t!("engine.execution.no_query", query = query_id, name = name)));
+            return Err(missing_query(route, query_id));
         }
         let request = Self::retained_request(report.as_ref(), query_id, plan_id)?;
         request.validate()?;
@@ -685,7 +685,11 @@ impl Execution<'_> {
         let result = crate::operation::within(culprit_core::limits::OBSERVE_TIMEOUT, async {
             if let Some(plan_id) = plan_id {
                 let plan = provider.stored_plan(query_id, plan_id).await?.ok_or_else(|| {
-                    Error::not_found(t!("engine.execution.no_stored_plan", plan = plan_id, query = query_id))
+                    Error::not_found(t!(
+                        "engine.execution.no_stored_plan",
+                        plan = route.selector_for_error(plan_id),
+                        query = route.selector_for_error(query_id)
+                    ))
                 })?;
                 return bind(plan, false);
             }
@@ -695,7 +699,7 @@ impl Execution<'_> {
                 .workload
                 .as_ref()
                 .and_then(|w| w.query(query_id))
-                .ok_or_else(|| Error::not_found(t!("engine.execution.no_query", query = query_id, name = name)))?;
+                .ok_or_else(|| missing_query(route, query_id))?;
             if let Some(plan_id) = query.plan_id.as_ref().or_else(|| query.plans.first().map(|p| &p.id))
                 && query.plan_history_matches_workload()
                 && let Some(plan) = provider.stored_plan(query_id, plan_id).await?
@@ -1168,6 +1172,10 @@ impl Execution<'_> {
     }
 }
 
+fn missing_query(route: &SavedRoute, query_id: &str) -> Error {
+    Error::not_found(t!("engine.execution.no_query", query = route.selector_for_error(query_id), name = &route.name))
+}
+
 fn saved_dashboard(
     reports: &Reports<'_>,
     route: &SavedRoute,
@@ -1175,7 +1183,7 @@ fn saved_dashboard(
     window_minutes: Option<u32>,
 ) -> Result<(culprit_core::Dashboard, culprit_core::ResolvedEngine)> {
     let report = reports.report_on(route, report_id, window_minutes, None)?.ok_or_else(|| match report_id {
-        Some(id) => crate::reporting::no_saved_report_id(&route.name, id),
+        Some(id) => crate::reporting::no_saved_report_id(&route.name, route.selector_for_error(id)),
         None => crate::reporting::no_saved_report(&route.name),
     })?;
     let engine = reports.roster.require(&route.stored.engine)?;
