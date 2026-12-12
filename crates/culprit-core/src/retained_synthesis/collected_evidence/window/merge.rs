@@ -7,7 +7,8 @@ use crate::collected_analysis::CollectedAnalysisLimitation;
 use crate::collected_analysis::{CollectedAnalysisLimit, CollectedQueryInput};
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::collected_evidence::{groups, limit};
-use crate::{PeriodStats, PlanVariant, QueryStat, Spread, WaitStat, locate_error};
+use crate::{PlanVariant, QueryStat, Spread, WaitStat, locate_error};
+use culprit_model::derived_diagnosis::runtime::{CapturedTotals, RuntimeSummary};
 mod native;
 
 struct QueryParts {
@@ -40,11 +41,11 @@ pub(super) fn prepare(
         for limitation in prepared.limitations {
             admit_limit(&mut limitations, limitation);
         }
-        let known_empty = prepared.totals.as_ref().is_some_and(|totals| totals.executions == 0);
+        let known_empty = prepared.totals.as_ref().is_some_and(CapturedTotals::is_empty);
         workload_complete &= prepared.workload.is_some() || known_empty;
         match prepared.totals {
             Some(next) => match &mut totals {
-                Some(total) => groups::CapturedTotals::add(total, next)?,
+                Some(total) => CapturedTotals::merge_disjoint(total, next)?,
                 None => totals = Some(next),
             },
             None => totals_complete = false,
@@ -89,25 +90,19 @@ pub(super) fn prepare(
     if !workload_complete {
         workload = None;
     }
-    if let Some(total) = totals.as_ref() {
-        if total.executions > u128::from(groups::MAX_EXACT_COUNT) || total.time_ms.is_none() {
-            workload = None;
-        }
+    if let (Some(active), Some(denominator)) = (&mut workload, totals.as_ref().and_then(CapturedTotals::denominator)) {
+        active.queries = projected;
+        active.total_executions = denominator.executions;
+        active.total_time_ms = denominator.time_ms;
+        active.total_cpu_ms = denominator.cpu_ms;
+        active.query_count = denominator.query_count;
+        active.window_start = Some(observed.from.clone());
+        active.window_end = Some(observed.until.clone());
+        active.window_hours = Some(validation::hours(&observed.from, &observed.until)?);
     } else {
         workload = None;
     }
-    if let Some(workload) = &mut workload {
-        let total = totals.as_ref().ok_or_else(|| locate_error!(invalid()))?;
-        workload.queries = projected;
-        workload.total_executions = total.executions as f64;
-        workload.total_time_ms = total.time_ms.ok_or_else(|| locate_error!(invalid()))?;
-        workload.total_cpu_ms = total.cpu_ms;
-        workload.query_count = total.queries.len() as f64;
-        workload.window_start = Some(observed.from.clone());
-        workload.window_end = Some(observed.until.clone());
-        workload.window_hours = Some(validation::hours(&observed.from, &observed.until)?);
-    }
-    if workload.is_none() && totals.as_ref().is_none_or(|total| total.executions > 0) {
+    if workload.is_none() && totals.as_ref().is_none_or(|total| !total.is_empty()) {
         partial = true;
         admit_limit(&mut limitations, limit(None, CollectedAnalysisLimit::RuntimeDenominatorUnavailable));
     }
@@ -156,7 +151,7 @@ fn query(
     }) {
         return Err(locate_error!(invalid()));
     }
-    let Some(stats) = stats(group.queries.iter().map(|query| {
+    let Some(stats) = RuntimeSummary::combine(group.queries.iter().map(|query| {
         (
             query.executions,
             query.total_time_ms,
@@ -169,7 +164,7 @@ fn query(
     };
     let mut query = first.clone();
     query.id = id.into();
-    let Some((executions, total_time_ms, mean_time_ms)) = groups::known_runtime(&stats) else { return Ok(None) };
+    let Some((executions, total_time_ms, mean_time_ms)) = stats.known_runtime() else { return Ok(None) };
     query.executions = executions;
     query.total_time_ms = total_time_ms;
     query.mean_time_ms = mean_time_ms;
@@ -198,36 +193,6 @@ fn query(
     merge_waits(&mut query, &group.queries)?;
     Ok(Some(query))
 }
-fn stats(parts: impl IntoIterator<Item = (f64, f64, Option<f64>, Option<f64>)>) -> Option<PeriodStats> {
-    let mut total = PeriodStats::measured(0.0, 0.0);
-    let mut count = 0u64;
-    let mut complete_min = true;
-    let mut complete_max = true;
-    for (executions, time, min, max) in parts {
-        if !executions.is_finite()
-            || executions < 0.0
-            || executions.fract() != 0.0
-            || executions > groups::MAX_EXACT_COUNT as f64
-            || !time.is_finite()
-            || time < 0.0
-        {
-            return None;
-        }
-        count = count.checked_add(executions as u64).filter(|count| *count <= groups::MAX_EXACT_COUNT)?;
-        total.add(&PeriodStats { min_ms: min, max_ms: max, ..PeriodStats::measured(executions, time) });
-        complete_min &= min.is_some();
-        complete_max &= max.is_some();
-        total.total_ms?;
-    }
-    total.executions = Some(count as f64);
-    if !complete_min {
-        total.min_ms = None;
-    }
-    if !complete_max {
-        total.max_ms = None;
-    }
-    Some(total)
-}
 fn plans(queries: &[QueryStat], limitations: &mut Vec<CollectedAnalysisLimitation>) -> Result<Vec<PlanVariant>> {
     let mut selected = BTreeMap::<&str, Vec<&PlanVariant>>::new();
     for query in queries {
@@ -241,14 +206,14 @@ fn plans(queries: &[QueryStat], limitations: &mut Vec<CollectedAnalysisLimitatio
         if parts.iter().any(|plan| plan.native_identity != first.native_identity) {
             return Err(locate_error!(invalid()));
         }
-        let Some(total) =
-            stats(parts.iter().map(|plan| (plan.executions, plan.total_time_ms, plan.min_time_ms, plan.max_time_ms)))
-        else {
+        let Some(total) = RuntimeSummary::combine(
+            parts.iter().map(|plan| (plan.executions, plan.total_time_ms, plan.min_time_ms, plan.max_time_ms)),
+        ) else {
             admit_limit(limitations, limit(Some(id.into()), CollectedAnalysisLimit::CounterPrecision));
             continue;
         };
         let mut plan = (**first).clone();
-        let Some((executions, total_time_ms, mean_time_ms)) = groups::known_runtime(&total) else { continue };
+        let Some((executions, total_time_ms, mean_time_ms)) = total.known_runtime() else { continue };
         plan.executions = executions;
         plan.total_time_ms = total_time_ms;
         plan.mean_time_ms = mean_time_ms;

@@ -16,8 +16,8 @@ use culprit_model::{
 };
 use culprit_protocol::StatementCounterSample;
 
-/// Upper bound of exact integer representation in IEEE-754 `f64` (`2^53`).
-pub const MAX_EXACT_COUNT: u64 = 9_007_199_254_740_992;
+pub use culprit_model::native_counters::MAX_EXACT_COUNT;
+use culprit_model::native_counters::exact_count;
 
 /// PostgreSQL-specific block read counts and data-file I/O wait extracted from a statement sample.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -55,7 +55,7 @@ pub fn is_top_level(sample: &StatementCounterSample) -> bool {
 pub fn exact_calls(sample: &StatementCounterSample) -> Option<u64> {
     let counter = sample.totals.iter().find(|counter| counter.key == RuntimeMetricKey::Executions)?;
     let MeasurementValue::Integer(value) = &counter.total else { return None };
-    value.parse::<u64>().ok().filter(|calls| *calls <= MAX_EXACT_COUNT)
+    exact_count(value)
 }
 
 /// True unless the sample proves zero integer executions.
@@ -147,7 +147,7 @@ fn page_counter(sample: &StatementCounterSample, name: &str) -> Option<u64> {
         return None;
     }
     let MeasurementValue::Integer(value) = &counter.total else { return None };
-    value.parse::<u64>().ok().filter(|pages| *pages <= MAX_EXACT_COUNT)
+    exact_count(value)
 }
 
 fn io_wait_ms(sample: &StatementCounterSample) -> Option<f64> {

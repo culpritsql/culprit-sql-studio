@@ -369,6 +369,9 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::derived_diagnosis::CollectedAnalysisLimit::export(&config)?;
     crate::derived_diagnosis::CollectedAnalysisLimitation::export(&config)?;
     crate::derived_diagnosis::CollectedQueryPopulation::export(&config)?;
+    crate::derived_diagnosis::CollectedQueryInput::export(&config)?;
+    crate::derived_diagnosis::CollectedQueryRuntimeTotals::export(&config)?;
+    crate::derived_diagnosis::CollectedRuntimeTimeTotal::export(&config)?;
     crate::derived_diagnosis::DerivedInputRole::export(&config)?;
     crate::derived_diagnosis::DerivedCatalogTime::export(&config)?;
     crate::derived_diagnosis::DerivedCatalogProvenance::export(&config)?;

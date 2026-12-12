@@ -3,7 +3,40 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{Capability, CheckStatus, LocalizedText};
+use crate::{
+    Capability, CheckStatus, LocalizedText,
+    runtime_measurement::{NativeMeasurementKey, StatementReferences},
+};
+
+pub mod runtime;
+
+#[derive(Clone, Debug, Serialize, TS, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct CollectedQueryInput {
+    pub query_id: String,
+    pub references: StatementReferences,
+    pub measurements: Vec<NativeMeasurementKey>,
+}
+
+#[derive(Clone, Debug, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum CollectedRuntimeTimeTotal {
+    Complete {
+        total_ms: f64,
+    },
+    /// A missing mean, unrepresentable execution multiplier or invalid derived sum cannot become zero cost.
+    Incomplete,
+}
+#[derive(Clone, Debug, Serialize, TS, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct CollectedQueryRuntimeTotals {
+    pub executions: String,
+    pub query_identities: String,
+    pub duration: CollectedRuntimeTimeTotal,
+    pub cpu: CollectedRuntimeTimeTotal,
+}
 
 pub fn valid_derived_label(value: &str) -> bool {
     !value.is_empty() && value.len() <= 1024 && !value.chars().any(char::is_control)

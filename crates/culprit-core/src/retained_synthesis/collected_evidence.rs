@@ -10,7 +10,10 @@ use crate::{
     source_id,
 };
 use culprit_evidence::original_projection::OriginalProjection;
-use culprit_model::{MissingCapability, Result, Roster, ServerInfo, error_detail::DeliveryProblem};
+use culprit_model::{
+    MissingCapability, Result, Roster, ServerInfo, derived_diagnosis::runtime::CapturedTotals,
+    error_detail::DeliveryProblem,
+};
 
 pub mod catalog_findings;
 pub mod catalogs;
@@ -241,7 +244,7 @@ fn output_size_error(error: JsonSizeError) -> crate::Error {
 
 struct PreparedPopulation {
     population: CollectedQueryPopulation,
-    totals: Option<groups::CapturedTotals>,
+    totals: Option<CapturedTotals>,
     query_inputs: Vec<CollectedQueryInput>,
     workload: Option<Workload>,
     partial: bool,
@@ -296,7 +299,7 @@ fn finish_population(
     inspect: &mut dyn FnMut(&crate::Report) -> Result<()>,
 ) -> Result<CollectedQueryAnalysisResult> {
     let PreparedPopulation { population, totals, query_inputs, workload, partial, mut limitations } = prepared;
-    let runtime_totals = totals.as_ref().map(groups::CapturedTotals::report);
+    let runtime_totals = totals.as_ref().map(CapturedTotals::report);
     let mut snapshot = snapshot(capture, database.clone(), workload, partial, policy, engine)?;
     policy.catalogs.apply(&mut snapshot);
     if policy.catalogs.settings_complete() {
@@ -320,7 +323,7 @@ fn finish_population(
 fn workload(
     capture: &dyn OriginalProjection<NativeProjection>,
     population: &CollectedQueryPopulation,
-    totals: Option<&groups::CapturedTotals>,
+    totals: Option<&CapturedTotals>,
     queries: Vec<crate::QueryStat>,
     limitations: &mut Vec<CollectedAnalysisLimitation>,
 ) -> Result<Option<Workload>> {
@@ -328,11 +331,7 @@ fn workload(
         return Ok(None);
     }
     let history = capture.source().query_history().ok_or_else(|| locate_error!(invalid()))?;
-    let Some(totals) = totals else {
-        limitations.push(limit(None, CollectedAnalysisLimit::RuntimeDenominatorUnavailable));
-        return Ok(None);
-    };
-    let Some(time_ms) = totals.time_ms.filter(|_| totals.executions <= u128::from(groups::MAX_EXACT_COUNT)) else {
+    let Some(total) = totals.and_then(CapturedTotals::denominator) else {
         limitations.push(limit(None, CollectedAnalysisLimit::RuntimeDenominatorUnavailable));
         return Ok(None);
     };
@@ -350,10 +349,10 @@ fn workload(
         window_start: Some(history.interval.from.clone()),
         window_end: Some(history.interval.until.clone()),
         window_hours: Some(hours),
-        total_time_ms: time_ms,
-        total_cpu_ms: totals.cpu_ms,
-        total_executions: totals.executions as f64,
-        query_count: totals.queries.len() as f64,
+        total_time_ms: total.time_ms,
+        total_cpu_ms: total.cpu_ms,
+        total_executions: total.executions,
+        query_count: total.query_count,
         queries,
         timeline: None,
         untracked_time_ms: None,
