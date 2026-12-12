@@ -5,8 +5,10 @@ use serde_json::json;
 
 use super::{BLUE, BOLD, DIM, Format, GREEN, Out, RED, YELLOW, environment_word};
 
+const CHANGE_QUERY_CHARS: usize = 100;
+
 pub(super) fn changes_json(c: &Changes) -> culprit_core::Result<serde_json::Value> {
-    let projected = super::disclosure::changes(c)?;
+    let projected = super::disclosure::changes(c, None)?;
     Ok(json!(projected))
 }
 
@@ -108,14 +110,12 @@ impl Out {
         Ok(())
     }
 
-    pub fn changes(&self, c: &Changes) {
+    pub fn changes(&self, c: &Changes) -> culprit_core::Result<()> {
         if self.format == Format::Json {
-            let value = match changes_json(c) {
-                Ok(value) => value,
-                Err(error) => return self.error(&error),
-            };
-            return self.json(&value);
+            self.json(&changes_json(c)?);
+            return Ok(());
         }
+        let c = super::disclosure::changes(c, Some(CHANGE_QUERY_CHARS))?;
         let span = |p: &Period| format!("{} → {}", short_time(&p.start), short_time(&p.end));
         println!("{}", self.paint(BOLD, &t!("cli.changes.title", connection = &c.connection)));
         let periods = t!("cli.changes.periods", recent = span(&c.recent), baseline = span(&c.baseline));
@@ -156,14 +156,8 @@ impl Out {
             }
             println!("{} {}", self.paint(style, "●"), self.paint(BOLD, &format!("{heading} ({})", items.len())));
             for q in items.iter().take(12) {
-                let text: String = q.text.split_whitespace().collect::<Vec<_>>().join(" ");
-                let text = if text.chars().count() > 100 {
-                    format!("{}…", text.chars().take(99).collect::<String>())
-                } else {
-                    text
-                };
                 println!("  {}  {}", self.paint(DIM, &format!("{:>8}", q.query_id)), q.headline);
-                println!("            {}", self.paint(DIM, &text));
+                println!("            {}", self.paint(DIM, &q.text));
             }
             if items.len() > 12 {
                 let more = items.len() - 12;
@@ -175,5 +169,28 @@ impl Out {
             let same = t!("cli.changes.same", n = c.unchanged, count = c.unchanged.to_string());
             println!("{}", self.paint(DIM, &same));
         }
+        Ok(())
+    }
+}
+
+#[test]
+fn human_changes_keep_whole_query_tokens_and_the_same_masks_as_json() {
+    let source: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../fixtures/changes.sample.json")).unwrap();
+    let mut changes: Changes = serde_json::from_value(source["mssql-demo"].clone()).unwrap();
+    let sql = format!(
+        "SELECT 'private-value' AS note FROM hidden_database.shop.orders WHERE [{}] = 123456",
+        "long_column".repeat(8)
+    );
+    changes.queries[0].text = sql;
+    let shown = super::disclosure::changes(&changes, Some(CHANGE_QUERY_CHARS)).unwrap();
+    let preview = &shown.queries[0].text;
+    assert!(preview.contains("shop.orders") && preview.ends_with('…'), "{preview}");
+    assert!(!preview.contains("long_col") && preview.chars().count() <= CHANGE_QUERY_CHARS);
+    let json = changes_json(&changes).unwrap();
+    let complete = json["queries"][0]["text"].as_str().unwrap();
+    assert!(complete.contains(&"long_column".repeat(8)));
+    for secret in ["private-value", "hidden_database", "123456"] {
+        assert!(!complete.contains(secret) && !preview.contains(secret));
     }
 }

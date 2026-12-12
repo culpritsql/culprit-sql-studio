@@ -150,7 +150,7 @@ pub(super) fn drift(ws: &Workspace, a: String, b: String, out: &Out) -> Result<u
 }
 
 pub(super) async fn changes(ws: &Workspace, args: ChangesArgs, out: &Out) -> Result<u8> {
-    out.changes(&ws.changes(&args.connection, &args.request()).await?);
+    out.changes(&ws.changes(&args.connection, &args.request()).await?)?;
     Ok(0)
 }
 
