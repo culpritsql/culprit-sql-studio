@@ -12,7 +12,7 @@
         "reason": null
       }
     ],
-    "format": 71,
+    "format": 72,
     "id": "20261011T120001.000Z",
     "connection": "mssql-section-fixture",
     "environment": "local",
@@ -85,6 +85,7 @@
   },
   "sections": [
     {
+      "kind": "generic",
       "header": {
         "id": "suspect_pages",
         "title": {
@@ -163,61 +164,62 @@
         "tables": [],
         "prose": []
       }
-    }
-  ],
-  "job_section": {
-    "header": {
-      "id": "jobs",
-      "title": {
-        "text": "Recorded SQL Server Agent jobs"
-      },
-      "provenance": {
-        "engine": "mssql",
-        "scan_id": "20261011T120001.000Z",
-        "database": {
-          "engine": "mssql",
-          "database": "culprit_demo",
-          "location": {
-            "kind": "server",
-            "host": "agent.example",
-            "port": 14333,
-            "instance": null
-          },
-          "incarnation": null
+    },
+    {
+      "kind": "jobs",
+      "header": {
+        "id": "jobs",
+        "title": {
+          "text": "Recorded SQL Server Agent jobs"
         },
-        "taken_at": "2026-10-11T12:00:01Z"
+        "provenance": {
+          "engine": "mssql",
+          "scan_id": "20261011T120001.000Z",
+          "database": {
+            "engine": "mssql",
+            "database": "culprit_demo",
+            "location": {
+              "kind": "server",
+              "host": "agent.example",
+              "port": 14333,
+              "instance": null
+            },
+            "incarnation": null
+          },
+          "taken_at": "2026-10-11T12:00:01Z"
+        },
+        "status": "collected",
+        "sources": [
+          {
+            "source": "mssql-agent-job-history",
+            "state": "collected"
+          }
+        ],
+        "observed_rows": 1,
+        "unavailable_reasons": [],
+        "limitations": []
       },
-      "status": "collected",
-      "sources": [
+      "rows": [
         {
           "source": "mssql-agent-job-history",
-          "state": "collected"
+          "job_id": "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb",
+          "observation_key": "original-agent-history",
+          "state": "failed",
+          "occurred_at": null,
+          "entry": {
+            "title": {
+              "text": "Retained SQL Server Agent execution"
+            },
+            "explanation": {
+              "text": "This retained execution failed."
+            },
+            "values": [],
+            "investigation": [],
+            "verification": []
+          },
+          "metrics": []
         }
-      ],
-      "observed_rows": 1,
-      "unavailable_reasons": [],
-      "limitations": []
-    },
-    "rows": [
-      {
-        "source": "mssql-agent-job-history",
-        "job_id": "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb",
-        "observation_key": "original-agent-history",
-        "state": "failed",
-        "occurred_at": null,
-        "entry": {
-          "title": {
-            "text": "Retained SQL Server Agent execution"
-          },
-          "explanation": {
-            "text": "This retained execution failed."
-          },
-          "values": [],
-          "investigation": [],
-          "verification": []
-        },
-        "metrics": []
-      }
-    ]
-  }
+      ]
+    }
+  ]
 }
