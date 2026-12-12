@@ -2,7 +2,7 @@
 use super::localization::{AppLang, AppLanguage};
 use super::operation_error::{DesktopError, DesktopResult};
 use super::presentation::granted;
-use super::workspace::{Ws, blocking_workspace};
+use super::workspace::{LocalizedWorkspace, Ws, blocking_workspace};
 use culprit_core::{ExplainMode, Plan, PlanPolicy, Result};
 use culprit_model::PresentedJson;
 use culprit_model::plan::{WireDepth, WireShape};
@@ -213,8 +213,7 @@ pub(crate) async fn export_diff(ws: Ws<'_>, lang: AppLang<'_>, request: ExportDi
 }
 #[tauri::command]
 pub(crate) async fn export_query_plan(
-    ws: Ws<'_>,
-    lang: AppLang<'_>,
+    context: LocalizedWorkspace<'_>,
     name: String,
     report_id: String,
     query_id: String,
@@ -222,7 +221,8 @@ pub(crate) async fn export_query_plan(
     format: ExportFormat,
     options: ExportOptions,
 ) -> Result<ExportFile> {
-    lang.current()
+    let LocalizedWorkspace { ws, language } = context;
+    language
         .run_async(ws.export_query_plan_at(&name, &report_id, &query_id, plan_id.as_deref(), format, &options))
         .await
 }

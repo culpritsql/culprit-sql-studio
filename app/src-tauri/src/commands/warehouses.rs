@@ -1,7 +1,7 @@
 //! Archive capability: typed metadata plus source-free evidence reads, one existing request owner per window.
 use super::localization::AppLang;
 use super::presentation::granted;
-use super::workspace::{Ws, blocking_workspace};
+use super::workspace::{LocalizedWorkspace, Ws, blocking_workspace};
 use crate::requests;
 use culprit_core::*;
 use culprit_read::cancellation::CollectionCancellation;
@@ -136,8 +136,7 @@ pub(crate) async fn warehouse_fleet(
 }
 #[tauri::command]
 pub(crate) async fn warehouse_incident(
-    ws: Ws<'_>,
-    lang: AppLang<'_>,
+    context: LocalizedWorkspace<'_>,
     window: tauri::WebviewWindow,
     requests: State<'_, WarehouseRequests>,
     connection: WarehouseConnectionRef,
@@ -145,7 +144,7 @@ pub(crate) async fn warehouse_incident(
     around: String,
     request_id: String,
 ) -> Result<WarehouseIncidentView> {
-    let language = lang.current();
+    let LocalizedWorkspace { ws, language } = context;
     let cancellation = ReadCancellation::default();
     let token = &cancellation.0;
     requests
