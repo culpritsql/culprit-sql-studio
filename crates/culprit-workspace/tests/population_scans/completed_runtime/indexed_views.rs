@@ -48,7 +48,12 @@ async fn original_view_catalog_is_authenticated_once_and_replayed_independently_
         let replay = workspace.report_at("shop", &id).unwrap();
         assert_eq!(serde_json::to_value(&replay.sections.indexed_views().unwrap()).unwrap(), expected);
         assert_eq!(
-            serde_json::to_value(culprit_workspace::reports::display(&replay)).unwrap()["indexed_views"],
+            *culprit_workspace::reports::displayed_detail(
+                &serde_json::to_value(culprit_workspace::reports::display(&replay)).unwrap(),
+                "native",
+                "indexed_views"
+            )
+            .unwrap(),
             expected
         );
         assert_eq!(state.factories.load(Ordering::SeqCst), 1);

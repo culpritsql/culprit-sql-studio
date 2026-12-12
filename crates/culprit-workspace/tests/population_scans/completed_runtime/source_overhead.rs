@@ -67,7 +67,12 @@ async fn sealed_success_and_failure_history_attach_after_shutdown_and_reread_off
         let reopened = workspace.report_at("shop", &id).unwrap();
         assert_eq!(serde_json::to_value(&reopened.sections.source_acquisitions().unwrap()).unwrap(), expected_view);
         assert_eq!(
-            serde_json::to_value(culprit_workspace::reports::display(&reopened)).unwrap()["source_acquisitions"],
+            *culprit_workspace::reports::displayed_detail(
+                &serde_json::to_value(culprit_workspace::reports::display(&reopened)).unwrap(),
+                "shared",
+                "source_acquisitions"
+            )
+            .unwrap(),
             expected_view
         );
         assert_eq!(state.factories.load(Ordering::SeqCst), 1, "saved reanalysis starts no new provider");

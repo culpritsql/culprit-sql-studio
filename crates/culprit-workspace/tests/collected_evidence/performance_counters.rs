@@ -246,9 +246,13 @@ async fn public_report_display_keeps_a_counter_collection_and_present_exact_text
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
+    let missing = serde_json::to_value(culprit_workspace::reports::display(&report)).unwrap();
+    assert!(culprit_workspace::reports::displayed_detail(&missing, "native", "performance_counters").is_none());
+    report.set_performance_counters(Vec::new());
+    let empty = serde_json::to_value(culprit_workspace::reports::display(&report)).unwrap();
     assert_eq!(
-        serde_json::to_value(culprit_workspace::reports::display(&report)).unwrap()["performance_counters"],
-        serde_json::json!([])
+        culprit_workspace::reports::displayed_detail(&empty, "native", "performance_counters"),
+        Some(&serde_json::json!([]))
     );
     let (source, records) = test_support::performance_counter_evidence(PerformanceCounterCase::Exact);
     let fixture = Fixture::new(source, records).await;
@@ -259,7 +263,11 @@ async fn public_report_display_keeps_a_counter_collection_and_present_exact_text
             .report,
     ]);
     let display = serde_json::to_value(culprit_workspace::reports::display(&report)).unwrap();
-    assert_eq!(display["performance_counters"][0]["entries"][0]["raw_value"], "9007199254740993");
+    assert_eq!(
+        culprit_workspace::reports::displayed_detail(&display, "native", "performance_counters").unwrap()[0]["entries"]
+            [0]["raw_value"],
+        "9007199254740993"
+    );
 }
 
 #[tokio::test]

@@ -139,7 +139,12 @@ async fn scoped_counter_populations_attach_once_after_shutdown_and_replay_after_
             expected
         );
         assert_eq!(
-            serde_json::to_value(culprit_workspace::reports::display(&restored)).unwrap()["performance_counters"],
+            *culprit_workspace::reports::displayed_detail(
+                &serde_json::to_value(culprit_workspace::reports::display(&restored)).unwrap(),
+                "native",
+                "performance_counters"
+            )
+            .unwrap(),
             expected
         );
         assert_eq!(state.factories.load(Ordering::SeqCst), 1);

@@ -69,7 +69,12 @@ async fn selected_table_memory_attaches_after_native_shutdown_and_replays_withou
         assert_original(&replay, &source);
         assert_eq!(serde_json::to_value(&replay.sections.table_memory()).unwrap(), expected);
         assert_eq!(
-            serde_json::to_value(culprit_workspace::reports::display(&replay)).unwrap()["table_memory"],
+            *culprit_workspace::reports::displayed_detail(
+                &serde_json::to_value(culprit_workspace::reports::display(&replay)).unwrap(),
+                "native",
+                "table_memory"
+            )
+            .unwrap(),
             expected
         );
         assert_eq!(state.factories.load(Ordering::SeqCst), 1);

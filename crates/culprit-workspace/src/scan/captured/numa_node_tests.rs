@@ -47,7 +47,10 @@ async fn original_node_attachment_is_idempotent_and_a_changed_same_identity_with
     assert_eq!(culprit_core::facts::mssql::numa_nodes(&snapshot).len(), 1);
     let original = culprit_core::analysis::analyze_admitted(snapshot.clone(), &[], &roster, owner).unwrap();
     let client = serde_json::to_value(crate::reports::display(&original)).unwrap();
-    assert_eq!(client["numa_nodes"], serde_json::to_value(&original.sections.numa_nodes()).unwrap());
+    assert_eq!(
+        *crate::reports::displayed_detail(&client, "native", "numa_nodes").unwrap(),
+        serde_json::to_value(&original.sections.numa_nodes()).unwrap()
+    );
     assert_eq!(
         original.sections.numa_nodes().unwrap()[0]
             .numa_nodes

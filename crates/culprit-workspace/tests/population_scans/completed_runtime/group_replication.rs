@@ -67,7 +67,12 @@ async fn native_group_original_attaches_only_after_scan_settlement_and_replays_w
         assert_original(&replay, &source);
         assert_eq!(serde_json::to_value(&replay.sections.group_replication()).unwrap(), expected);
         assert_eq!(
-            serde_json::to_value(culprit_workspace::reports::display(&replay)).unwrap()["group_replication"],
+            *culprit_workspace::reports::displayed_detail(
+                &serde_json::to_value(culprit_workspace::reports::display(&replay)).unwrap(),
+                "native",
+                "group_replication"
+            )
+            .unwrap(),
             expected
         );
         assert_eq!(state.factories.load(Ordering::SeqCst), 1);

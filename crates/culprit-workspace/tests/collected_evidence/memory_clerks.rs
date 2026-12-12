@@ -193,7 +193,14 @@ async fn client_serialization_preserves_the_shared_clerk_report_and_omits_an_abs
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     assert!(report.sections.memory_clerks().is_none());
-    assert!(serde_json::to_value(culprit_workspace::reports::display(&report)).unwrap().get("memory_clerks").is_none());
+    assert!(
+        culprit_workspace::reports::displayed_detail(
+            &serde_json::to_value(culprit_workspace::reports::display(&report)).unwrap(),
+            "native",
+            "memory_clerks"
+        )
+        .is_none()
+    );
 
     let (source, records) = test_support::instance_memory_clerk_evidence(MemoryClerkCase::SharedInstance);
     let fixture = Fixture::new(source, records).await;
@@ -202,6 +209,10 @@ async fn client_serialization_preserves_the_shared_clerk_report_and_omits_an_abs
     let expected = serde_json::to_value(&analysis.report).unwrap();
     report.set_memory_clerks(Some(analysis.report));
     let display = serde_json::to_value(culprit_workspace::reports::display(&report)).unwrap();
-    assert_eq!(display["memory_clerks"], expected);
-    assert_eq!(display["memory_clerks"]["entries"][0]["fields"][1]["value"], "9007199254740993");
+    assert_eq!(*culprit_workspace::reports::displayed_detail(&display, "native", "memory_clerks").unwrap(), expected);
+    assert_eq!(
+        culprit_workspace::reports::displayed_detail(&display, "native", "memory_clerks").unwrap()["entries"][0]["fields"]
+            [1]["value"],
+        "9007199254740993"
+    );
 }
