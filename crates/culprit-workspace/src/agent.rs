@@ -1559,6 +1559,87 @@ mod tests {
     }
 
     #[test]
+    fn raw_audit_rederives_metadata_and_never_clips_inside_sql_identifiers() {
+        let (ws, dir) = workspace("bounded-audit");
+        let crossing_name = r#""SPLIT_NAME with spaces""#;
+        let crosses = |prefix: &str, cap: usize| {
+            let columns = "a, ".repeat((cap - prefix.len() - 13) / 3);
+            format!("{prefix}{columns}{crossing_name}")
+        };
+        let sql = crosses("SELECT ", MAX_AUDIT_SQL_CHARS);
+        let index = format!("{})", crosses("CREATE INDEX ix ON orders (", MAX_AUDIT_INDEX_CHARS));
+        let mut entry = AuditEntry {
+            ts: rfc3339(now()),
+            client: "test".into(),
+            tool: "explain".into(),
+            connection: Some("pg-demo".into()),
+            outcome: AuditOutcome::Ok,
+            duration_ms: 1.0,
+            sql: Some(sql.clone()),
+            sql_len: Some(1),
+            sql_fingerprint: Some("FORGED_FINGERPRINT".into()),
+            with_indexes: Some(vec![index]),
+            message: None,
+        };
+        ws.audit(&entry).unwrap();
+        let row = ws.audit_log(1).unwrap().pop().unwrap();
+        assert_eq!(row.sql_len, Some(sql.len()));
+        assert!(row.sql_fingerprint.is_none(), "this workspace has no key");
+        let template = row.sql.unwrap();
+        assert!(template.starts_with("SELECT ") && template.ends_with('…'));
+        assert!(template.chars().count() <= MAX_AUDIT_SQL_CHARS);
+        let indexes = row.with_indexes.unwrap();
+        assert!(indexes[0].starts_with("CREATE INDEX ") && indexes[0].ends_with('…'));
+        assert!(indexes[0].chars().count() <= MAX_AUDIT_INDEX_CHARS);
+        entry.sql = None;
+        entry.with_indexes = None;
+        ws.audit(&entry).unwrap();
+        let row = ws.audit_log(1).unwrap().pop().unwrap();
+        assert!(row.sql_len.is_none() && row.sql_fingerprint.is_none());
+        let disk = fs::read_to_string(ws.audit_file()).unwrap();
+        assert!(!disk.contains("SPLIT_NAME") && !disk.contains("FORGED_FINGERPRINT"));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn queued_audit_arguments_belong_to_the_original_admitted_route() {
+        let (ws, dir) = workspace("queued-audit");
+        let source = ws.agent_read("pg-demo").unwrap();
+        let sql = "SELECT 'PRIVATE_STATEMENT'";
+        let ddl = "CREATE INDEX ix ON orders (id) WHERE secret = 'PRIVATE_INDEX'";
+        let admitted = source.audit_statement(sql, &[ddl.into()]).unwrap();
+        let foreign = source.audit_statement(sql, &[]).unwrap();
+        let entry = AuditEntry {
+            ts: rfc3339(now()),
+            client: "test".into(),
+            tool: "explain".into(),
+            connection: Some("pg-demo".into()),
+            outcome: AuditOutcome::Ok,
+            duration_ms: 1.0,
+            sql: Some("FORGED_SQL".into()),
+            sql_len: Some(0),
+            sql_fingerprint: Some("FORGED_FINGERPRINT".into()),
+            with_indexes: Some(vec!["FORGED_DDL".into()]),
+            message: None,
+        };
+        let (other, second) = workspace("foreign-audit");
+        assert!(other.audit_with_statement(&entry, foreign).is_err());
+        assert!(!other.audit_file().exists());
+        ws.rename_connection("pg-demo", "renamed").unwrap();
+        ws.audit_with_statement(&entry, admitted).unwrap();
+        let row = ws.audit_log(1).unwrap().pop().unwrap();
+        assert_eq!(row.connection.as_deref(), Some("pg-demo"));
+        assert_eq!(row.sql.as_deref(), Some("SELECT '?'"));
+        assert_eq!(row.sql_len, Some(sql.len()));
+        assert!(row.sql_fingerprint.is_none());
+        assert_eq!(row.with_indexes.unwrap(), ["CREATE INDEX ix ON orders (id) WHERE secret = '?'"]);
+        let disk = fs::read_to_string(ws.audit_file()).unwrap();
+        assert!(!disk.contains("PRIVATE_") && !disk.contains("FORGED_"));
+        let _ = fs::remove_dir_all(second);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn audit_records_keyed_fingerprint_per_workspace_without_raw_literals() {
         let roster = std::sync::Arc::new(culprit_portable_roster::builtin_roster());
         let root_a = std::env::temp_dir().join(format!("culprit-audit-keyed-a-{}", std::process::id()));
