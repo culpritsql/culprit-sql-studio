@@ -208,7 +208,7 @@ impl<'a> IndexTable<'a> {
     }
 
     pub fn qualified(self, profile: &crate::Profile) -> String {
-        self.dialect(profile).qualified(&[self.schema, self.table])
+        self.dialect(profile).qualified(&[self.schema, self.table]).unwrap_or_else(|_| "…".to_owned())
     }
 
     pub fn kit_target(self) -> culprit_check_kit::IndexTarget<'a> {

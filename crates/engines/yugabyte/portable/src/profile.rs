@@ -543,11 +543,10 @@ fn database_setting(server: ServerPolicyInput<'_>, name: &str, value: &str) -> O
     .find(|n| n.eq_ignore_ascii_case(name))?;
     Some(SettingChange {
         how: t!("core.engines.yugabyte.database_setting", name = name),
-        sql: Some(format!(
-            "ALTER DATABASE {} SET {name} = '{}';",
-            Yugabyte.quote(server.database),
-            value.replace('\'', "''")
-        )),
+        sql: Yugabyte
+            .quote(server.database)
+            .ok()
+            .map(|database| format!("ALTER DATABASE {database} SET {name} = '{}';", value.replace('\'', "''"))),
     })
 }
 

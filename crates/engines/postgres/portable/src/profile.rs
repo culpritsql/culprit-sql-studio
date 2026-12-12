@@ -153,11 +153,11 @@ fn trigram_index_sql(input: culprit_model::LeadingWildcardIndexInput<'_>) -> Opt
     };
     let column = input.column.as_str();
     let index = format!("ix_{}_{}_trgm", input.table_leaf.to_ascii_lowercase(), column.to_ascii_lowercase());
+    let index = input.dialect.quote(&index).ok()?;
+    let column = input.dialect.quote(column).ok()?;
     Some(format!(
-        "CREATE EXTENSION IF NOT EXISTS pg_trgm;\nCREATE INDEX{concurrently} {}\n    ON {} USING gin ({} gin_trgm_ops);",
-        input.dialect.quote(&index),
-        input.qualified_table,
-        input.dialect.quote(column),
+        "CREATE EXTENSION IF NOT EXISTS pg_trgm;\nCREATE INDEX{concurrently} {index}\n    ON {} USING gin ({column} gin_trgm_ops);",
+        input.qualified_table
     ))
 }
 
@@ -623,9 +623,10 @@ fn database_setting(server: ServerPolicyInput<'_>, name: &str, value: &str) -> O
     }
     Some(SettingChange {
         how: t!("core.engines.postgres.database_setting", name = name, value = value),
-        sql: GRAMMAR
-            .setting_literal(value)
-            .map(|literal| format!("ALTER DATABASE {} SET {name} = {literal};", Postgres.quote(server.database))),
+        sql: GRAMMAR.setting_literal(value).and_then(|literal| {
+            let database = Postgres.quote(server.database).ok()?;
+            Some(format!("ALTER DATABASE {database} SET {name} = {literal};"))
+        }),
     })
 }
 

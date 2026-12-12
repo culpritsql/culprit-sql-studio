@@ -37,8 +37,8 @@ pub fn restore_index_visibility(server: &culprit_model::ServerInfo, schema: &str
         IndexVisibility::Ignored => ("NOT IGNORED", t!("common.bring_back.mariadb", index = index)),
         IndexVisibility::Invisible => ("VISIBLE", t!("common.bring_back.mysql", index = index)),
     };
-    let target = profile.dialect().qualified(&[schema, table]);
-    let index = profile.dialect().quote(index);
+    let target = profile.dialect().qualified(&[schema, table]).unwrap_or_else(|_| "…".to_owned());
+    let index = profile.dialect().quote(index).unwrap_or_else(|_| "…".to_owned());
     Fix { summary, sql: Some(format!("ALTER TABLE {target} ALTER INDEX {index} {visibility};")), cost: None }
 }
 

@@ -518,8 +518,14 @@ pub fn regression_timeline_with<'s, P, C, V: PlanVariantTiming, W, T>(
     queries: impl Iterator<Item = &'s QueryStat<P, C, V, W, T>>,
     time_noun: String,
 ) -> Option<String> {
-    regression_timeline_message_with(workload, started_at, query, queries, culprit_model::i18n::Message::from(time_noun))
-        .map(|message| message.render())
+    regression_timeline_message_with(
+        workload,
+        started_at,
+        query,
+        queries,
+        culprit_model::i18n::Message::from(time_noun),
+    )
+    .map(|message| message.render())
 }
 
 /// Typed catalog-message form of [`regression_timeline_with`].

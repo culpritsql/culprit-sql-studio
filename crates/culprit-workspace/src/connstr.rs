@@ -197,8 +197,7 @@ fn read_properties(input: &str) -> ParsedInput {
 #[cfg(test)]
 fn parse_sqlite(input: &str) -> Result<ConnectionSpec> {
     let owner = crate::fixture_admission::fixture_roster().require(&engine_ids::SQLITE)?;
-    parse_file_draft(input, &owner.id(), owner.spec().connection.connect.file.unwrap())?
-        .complete(Some(owner.spec()))
+    parse_file_draft(input, &owner.id(), owner.spec().connection.connect.file.unwrap())?.complete(Some(owner.spec()))
 }
 
 fn parse_file_draft(input: &str, id: &EngineId, file: &FileConnection) -> Result<ConnectionDraft> {

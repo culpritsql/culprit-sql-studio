@@ -1,7 +1,8 @@
 use crate::{Dialect, NewIndex, Online};
 
 fn analyze(dialect: &dyn Dialect, schema: &str, table: &str) -> String {
-    dialect.refresh_statistics(&dialect.qualified(&[schema, table])).unwrap()
+    let target = dialect.qualified(&[schema, table]).unwrap();
+    dialect.refresh_statistics(&target).unwrap()
 }
 
 #[test]
@@ -78,8 +79,9 @@ fn sqlite_qualifies_the_index_with_the_tables_schema() {
     ON "orders.old" ("from");"#,
         ),
     ] {
+        let target = dialect.qualified(&[schema, table]).unwrap();
         let sql = dialect.create_index(&NewIndex {
-            target: &dialect.qualified(&[schema, table]),
+            target: &target,
             unique: false,
             name: "index",
             keys: &["from".into()],
@@ -125,7 +127,7 @@ fn check_reserved_words(dialect: &dyn Dialect, production: &[&str], expected: &s
     assert_eq!(words.len(), 101, "keyword count from the supported parser versions");
     assert!(words.windows(2).all(|pair| pair[0] < pair[1]), "expected sorted, unique keywords");
     for word in words {
-        let quoted = dialect.quote(word);
+        let quoted = dialect.quote(word).unwrap();
         assert_eq!(quoted, format!(r#""{word}""#));
         assert_eq!(crate::sql::identifier_parts(&quoted).unwrap(), [word]);
         assert_eq!(analyze(dialect, word, word), format!("ANALYZE {quoted}.{quoted};"));
@@ -174,8 +176,16 @@ fn postgres_and_ysql_reserve_different_words() {
 #[test]
 fn ordinary_identifiers_keep_their_original_spelling_in_each_dialect() {
     let roster = culprit_portable_roster::builtin_roster();
+    for fixture_owner in roster.engines() {
+        assert_eq!(
+            fixture_owner.spec().dialect().quote(""),
+            Err(culprit_model::dialect::EmptyIdentifier),
+            "{:?}",
+            fixture_owner.id()
+        );
+    }
     for name in
-        ["", "orders", "public", "order_items2", "_audit", "between", "bigint", "time", "index", "hash", "tablegroup"]
+        ["orders", "public", "order_items2", "_audit", "between", "bigint", "time", "index", "hash", "tablegroup"]
     {
         for fixture_owner in roster.engines() {
             let engine = fixture_owner.id();
@@ -190,13 +200,14 @@ fn ordinary_identifiers_keep_their_original_spelling_in_each_dialect() {
                 ref owner if *owner == crate::engine_ids::SQLITE => format!(r#""{name}""#),
                 _ => unreachable!("fixture owner outside the built-in roster"),
             };
-            assert_eq!(fixture_owner.spec().dialect().quote(name), expected, "{engine:?}");
+            assert_eq!(fixture_owner.spec().dialect().quote(name).unwrap(), expected, "{engine:?}");
         }
         assert_eq!(
             crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES)
                 .spec()
                 .table_dialect(Some("hypertable"))
-                .quote(name),
+                .quote(name)
+                .unwrap(),
             name
         );
     }
@@ -408,12 +419,17 @@ fn hostile_plan_names_stay_strictly_quoted_on_every_engine() {
     for owner in roster.engines() {
         let grammar = owner.grammar();
         for name in hostile {
-            assert_eq!(
-                culprit_model::plan::format_plan_ident_for_grammar(name, grammar),
-                grammar.quote_strict(name),
-                "{:?} must strictly quote {name:?}",
-                owner.id()
-            );
+            if name.is_empty() {
+                assert_eq!(grammar.quote_strict(name), Err(culprit_model::dialect::EmptyIdentifier));
+                assert_eq!(culprit_model::plan::format_plan_ident_for_grammar(name, grammar), "…");
+            } else {
+                assert_eq!(
+                    culprit_model::plan::format_plan_ident_for_grammar(name, grammar),
+                    grammar.quote_strict(name).unwrap(),
+                    "{:?} must strictly quote {name:?}",
+                    owner.id()
+                );
+            }
         }
     }
 }

@@ -29,11 +29,17 @@ fn is_reserved(token: &str, reserved: &[&str]) -> bool {
     }
 }
 
-pub fn quote(name: &str, reserved: &[&str]) -> String {
-    let simple = !name.is_empty()
-        && name.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
+pub fn quote(name: &str, reserved: &[&str]) -> Result<String, culprit_model::dialect::EmptyIdentifier> {
+    if name.is_empty() {
+        return Err(culprit_model::dialect::EmptyIdentifier);
+    }
+    let simple = name.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
         && !name.starts_with(|c: char| c.is_ascii_digit());
-    if simple && !is_reserved(name, reserved) { name.to_owned() } else { format!("\"{}\"", name.replace('"', "\"\"")) }
+    if simple && !is_reserved(name, reserved) {
+        Ok(name.to_owned())
+    } else {
+        Ok(format!("\"{}\"", name.replace('"', "\"\"")))
+    }
 }
 
 pub fn session_reset_advice(command: &str) -> Option<String> {
@@ -401,11 +407,11 @@ mod tests {
     }
 
     #[test]
-    fn quote_empty_identifier_returns_double_quoted_empty() {
-        assert_eq!(quote("", &[]), "\"\"");
-        assert_eq!(quote("public", &[]), "public");
-        assert_eq!(quote("select", &["select"]), "\"select\"");
-        assert_eq!(quote("a\"b", &[]), "\"a\"\"b\"");
+    fn quote_refuses_an_empty_identifier() {
+        assert_eq!(quote("", &[]), Err(culprit_model::dialect::EmptyIdentifier));
+        assert_eq!(quote("public", &[]).unwrap(), "public");
+        assert_eq!(quote("select", &["select"]).unwrap(), "\"select\"");
+        assert_eq!(quote("a\"b", &[]).unwrap(), "\"a\"\"b\"");
     }
 
     #[cfg(feature = "native-profile")]

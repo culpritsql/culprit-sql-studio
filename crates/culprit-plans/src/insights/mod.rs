@@ -796,7 +796,10 @@ fn node_table_label(policy: PlanPolicy, n: &PlanNode) -> Option<String> {
         .or_else(|| actionable_object_for_grammar(policy, n).map(|object| table_leaf(&object)))
 }
 
-fn has_non_plain_part(relation: &culprit_model::plan::PlanRelationName, grammar: &culprit_model::GrammarProfile) -> bool {
+fn has_non_plain_part(
+    relation: &culprit_model::plan::PlanRelationName,
+    grammar: &culprit_model::GrammarProfile,
+) -> bool {
     relation
         .catalog
         .iter()
@@ -884,10 +887,10 @@ pub(super) fn qualified_relation(
 ) -> Option<String> {
     let schema = name.schema.as_ref()?.as_str();
     let relation = name.relation.as_str();
-    Some(match &name.catalog {
-        Some(catalog) => dialect.qualified(&[catalog.as_str(), schema, relation]),
-        None => dialect.qualified(&[schema, relation]),
-    })
+    match &name.catalog {
+        Some(catalog) => dialect.qualified(&[catalog.as_str(), schema, relation]).ok(),
+        None => dialect.qualified(&[schema, relation]).ok(),
+    }
 }
 
 fn table_leaf(table: &str) -> String {

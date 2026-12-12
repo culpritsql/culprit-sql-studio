@@ -34,21 +34,21 @@ const FIXTURE_KEY: CatalogKey<'static> = catalog_key!("core.engines.refusal.cant
 struct FixtureDialect;
 
 impl Dialect for FixtureDialect {
-    fn quote(&self, ident: &str) -> String {
+    fn quote(&self, ident: &str) -> Result<String, culprit_model::dialect::EmptyIdentifier> {
         GRAMMAR.quote_strict(ident)
     }
 
     fn create_index_with_keys(&self, index: &NewIndex, key_source: IndexKeys<'_>) -> Option<String> {
-        Some(format!(
-            "CREATE INDEX {}\n    ON {} ({});",
-            self.quote(index.name),
-            index.target,
-            key_source.render(self, index, false)
-        ))
+        let name = self.quote(index.name).ok()?;
+        let keys = key_source.render(self, index, false).ok()?;
+        Some(format!("CREATE INDEX {name}\n    ON {} ({keys});", index.target))
     }
 
     fn drop_index(&self, schema: &str, _table: &str, index: &str) -> String {
-        format!("DROP INDEX {}.{};", self.quote(schema), self.quote(index))
+        match (self.quote(schema), self.quote(index)) {
+            (Ok(schema), Ok(index)) => format!("DROP INDEX {schema}.{index};"),
+            _ => String::new(),
+        }
     }
 
     fn refresh_statistics(&self, _: &str) -> Option<String> {

@@ -85,7 +85,10 @@ pub async fn foreign_code(client: &mut impl crate::read::QueryRead) -> Result<Ve
 }
 
 pub fn own_statement_sql(profile: &culprit_model::Profile, schema: &str) -> String {
-    let relation = format!("{}.pg_stat_statements", crate::rows::quote_ident_for(profile, schema));
+    let relation = format!(
+        "{}.pg_stat_statements",
+        crate::rows::quote_ident_for(profile, schema).unwrap_or_else(|_| "…".to_owned())
+    );
     format!(
         "SELECT query FROM {relation} WHERE queryid=($1::bigint[])[1] AND dbid=(SELECT oid FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()) AND pg_catalog.pg_get_userbyid(userid)=session_user AND current_user=session_user LIMIT 1"
     )

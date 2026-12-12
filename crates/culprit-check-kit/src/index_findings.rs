@@ -129,7 +129,7 @@ pub fn lower_set(items: &[String]) -> Vec<String> {
 }
 
 pub fn qualified_in(dialect: &dyn Dialect, schema: &str, name: &str) -> String {
-    dialect.qualified(&[schema, name])
+    dialect.qualified(&[schema, name]).unwrap_or_else(|_| "…".to_owned())
 }
 
 pub fn index_name(table: &str, columns: &[String]) -> String {
@@ -207,7 +207,7 @@ fn index_sql(
     let (table, dialect, target, key_source) = match target {
         IndexSqlTarget::Catalog { schema, table, table_kind } => {
             let dialect = profile.table_dialect(table_kind);
-            (table, dialect, Cow::Owned(dialect.qualified(&[schema, table])), IndexKeys::Catalog)
+            (table, dialect, Cow::Owned(dialect.qualified(&[schema, table]).ok()?), IndexKeys::Catalog)
         }
         IndexSqlTarget::Statement { table_schema, table_name, table_kind, token, keys } => {
             let dialect = profile.table_dialect(table_kind);

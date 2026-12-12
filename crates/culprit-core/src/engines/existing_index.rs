@@ -67,6 +67,6 @@ impl<'a> ExistingIndexChange<'a> {
     }
 
     pub(super) fn qualified_name(&self, dialect: &dyn Dialect) -> String {
-        dialect.qualified(&[&self.index.schema, &self.index.name])
+        dialect.qualified(&[&self.index.schema, &self.index.name]).unwrap_or_else(|_| "…".to_owned())
     }
 }

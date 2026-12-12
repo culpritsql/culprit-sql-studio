@@ -586,7 +586,7 @@ mod tests {
         assert_eq!(grammar.default_double_quote, DoubleQuote::Identifier);
         assert_eq!(grammar.unicode_quote("“orders”"), Some((DoubleQuote::Identifier, "“orders”".len(), true)));
         assert!(grammar.slash_line_comments && grammar.nested_block_comments);
-        assert_eq!(PLAN_POLICY.dialect().quote("a`b\\c"), r"`a\`b\\c`");
+        assert_eq!(PLAN_POLICY.dialect().quote("a`b\\c").unwrap(), r"`a\`b\\c`");
         assert!(PROFILE.session_advice("RESET").is_none());
         assert!(PROFILE.session_actions().is_empty());
         assert_eq!(

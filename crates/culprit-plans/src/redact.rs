@@ -104,14 +104,10 @@ fn redact_prop_value(key: &str, value: &str, policy: PlanRedaction) -> String {
                     "…".into()
                 }
             }
-            codes::PROP_IDENT => sanitize_scanner_identifier_keep(
-                value,
-                policy.grammar,
-                4,
-                policy.ident_keep_parts,
-                true,
-            )
-            .unwrap_or_else(|| "…".into()),
+            codes::PROP_IDENT => {
+                sanitize_scanner_identifier_keep(value, policy.grammar, 4, policy.ident_keep_parts, true)
+                    .unwrap_or_else(|| "…".into())
+            }
             codes::PROP_TIMESTAMP => {
                 if is_iso_timestamp(value) {
                     value.to_owned()
@@ -210,8 +206,11 @@ fn sanitize_index_columns(list: &[PlanIndexColumns], grammar: &GrammarProfile) -
     list.iter()
         .filter_map(|entry| {
             let name = sanitize_scanner_identifier_keep(&entry.name, grammar, 2, 2, false)?;
-            let columns =
-                entry.columns.iter().filter_map(|c| sanitize_scanner_identifier_keep(c, grammar, 1, 1, false)).collect();
+            let columns = entry
+                .columns
+                .iter()
+                .filter_map(|c| sanitize_scanner_identifier_keep(c, grammar, 1, 1, false))
+                .collect();
             let hash_columns = entry.hash_columns.as_ref().map(|cols| {
                 cols.iter().filter_map(|c| sanitize_scanner_identifier_keep(c, grammar, 1, 1, false)).collect()
             });
@@ -252,14 +251,16 @@ fn redact_plan_for(plan: &Plan, policy: PlanRedaction) -> Plan {
                 .join_buffer_join_type
                 .as_deref()
                 .and_then(|v| match_fact_enum(policy.plan, "join_buffer_join_type", v));
-            f.table_alias = f.table_alias.as_deref().and_then(|v| sanitize_scanner_identifier_keep(v, policy.grammar, 1, 1, false));
+            f.table_alias =
+                f.table_alias.as_deref().and_then(|v| sanitize_scanner_identifier_keep(v, policy.grammar, 1, 1, false));
             f.subplan_name =
                 f.subplan_name.as_deref().filter(|v| is_valid_subplan_name(v, policy.grammar)).map(str::to_owned);
             f.aggregate_strategy =
                 f.aggregate_strategy.as_deref().and_then(|v| match_fact_enum(policy.plan, "aggregate_strategy", v));
-            f.table_missing = f.table_missing.as_deref().and_then(|v| {
-                sanitize_scanner_identifier_keep(v, policy.grammar, 4, policy.ident_keep_parts, true)
-            });
+            f.table_missing = f
+                .table_missing
+                .as_deref()
+                .and_then(|v| sanitize_scanner_identifier_keep(v, policy.grammar, 4, policy.ident_keep_parts, true));
             f.conditions = f.conditions.iter().map(|v| redact_plan_text(v, policy)).collect();
             f.columns_without_statistics =
                 f.columns_without_statistics.iter().map(|v| redact_plan_text(v, policy)).collect();
@@ -316,9 +317,10 @@ fn redact_plan_for(plan: &Plan, policy: PlanRedaction) -> Plan {
         names.index = names.index.as_ref().filter(|i| is_valid_decoded_plan_ident(i.as_str())).cloned();
         names.alias = names.alias.as_ref().filter(|a| is_valid_decoded_plan_ident(a.as_str())).cloned();
         let op = if is_known_operator(&n.op, policy.plan.plan_operators) { n.op.clone() } else { "…".into() };
-        let object = n.object.as_deref().and_then(|v| {
-            sanitize_scanner_identifier_keep(v, policy.grammar, 4, policy.ident_keep_parts, true)
-        });
+        let object = n
+            .object
+            .as_deref()
+            .and_then(|v| sanitize_scanner_identifier_keep(v, policy.grammar, 4, policy.ident_keep_parts, true));
         let index = n.index.as_deref().and_then(|v| {
             sanitize_scanner_identifier_keep(v, policy.grammar, 2, 2, false)
                 .or_else(|| match_fact_enum(policy.plan, "synthetic_index", v))
@@ -407,9 +409,10 @@ fn redact_plan_for(plan: &Plan, policy: PlanRedaction) -> Plan {
         for trigger in &mut f.trigger_timings {
             trigger.name = sanitize_scanner_identifier_keep(&trigger.name, policy.grammar, 2, 2, false)
                 .unwrap_or_else(|| "…".into());
-            trigger.relation = trigger.relation.as_deref().and_then(|r| {
-                sanitize_scanner_identifier_keep(r, policy.grammar, 3, policy.ident_keep_parts, false)
-            });
+            trigger.relation = trigger
+                .relation
+                .as_deref()
+                .and_then(|r| sanitize_scanner_identifier_keep(r, policy.grammar, 3, policy.ident_keep_parts, false));
         }
     }
     for hint in &mut portable.index_hints {
@@ -514,7 +517,7 @@ mod tests {
     struct TestDialect;
 
     impl Dialect for TestDialect {
-        fn quote(&self, ident: &str) -> String {
+        fn quote(&self, ident: &str) -> Result<String, culprit_model::dialect::EmptyIdentifier> {
             TEST_GRAMMAR.quote_strict(ident)
         }
         fn drop_index(&self, _: &str, _: &str, _: &str) -> String {
@@ -1026,14 +1029,14 @@ mod tests {
         context: &str,
     ) {
         for &req in required_present {
-            let q = grammar.quote_strict(req);
+            let q = grammar.quote_strict(req).unwrap();
             let present = match format {
                 RenderFormat::Plain => rendered.contains(&q),
                 RenderFormat::Markdown => {
                     rendered.contains(&crate::export::markdown::text(&q))
                         || rendered.contains(&crate::export::markdown::code(&q))
                         || hostile_names.iter().any(|&other| {
-                            let qo = grammar.quote_strict(other);
+                            let qo = grammar.quote_strict(other).unwrap();
                             rendered.contains(&crate::export::markdown::code(&format!("{q}.{qo}")))
                                 || rendered.contains(&crate::export::markdown::code(&format!("{qo}.{q}")))
                         })
@@ -1048,7 +1051,7 @@ mod tests {
 
         let mut quoted_forms: Vec<String> = Vec::new();
         for &name in hostile_names {
-            let q = grammar.quote_strict(name);
+            let q = grammar.quote_strict(name).unwrap();
             match format {
                 RenderFormat::Plain => quoted_forms.push(q),
                 RenderFormat::Markdown => {
@@ -1060,9 +1063,9 @@ mod tests {
         }
         if matches!(format, RenderFormat::Markdown) {
             for &a in hostile_names {
-                let qa = grammar.quote_strict(a);
+                let qa = grammar.quote_strict(a).unwrap();
                 for &b in hostile_names {
-                    let qb = grammar.quote_strict(b);
+                    let qb = grammar.quote_strict(b).unwrap();
                     quoted_forms.push(crate::export::markdown::code(&format!("{qa}.{qb}")));
                 }
             }
@@ -1285,10 +1288,7 @@ mod tests {
             runtime: None,
             warnings: vec![PlanWarning::MissingStatistics],
             props: Properties::new(),
-            facts: PlanNodeFacts {
-                columns_without_statistics: vec!["status".into()],
-                ..Default::default()
-            },
+            facts: PlanNodeFacts { columns_without_statistics: vec!["status".into()], ..Default::default() },
             children: vec![],
         };
 
@@ -1380,10 +1380,9 @@ mod tests {
             fmt_hostile,
         ];
 
-        for (case_label, rel, idx, schema) in [
-            ("original-10", rel_raw, idx_raw, schema_raw),
-            ("format-breaking", fmt_hostile, fmt_hostile, fmt_hostile),
-        ] {
+        for (case_label, rel, idx, schema) in
+            [("original-10", rel_raw, idx_raw, schema_raw), ("format-breaking", fmt_hostile, fmt_hostile, fmt_hostile)]
+        {
             let plan = build_plan(rel, idx, schema);
             let redacted = redact_portable_plan(&plan, policy, None);
             assert_eq!(redacted.root.object, None);
@@ -1412,11 +1411,11 @@ mod tests {
             }];
             let opts = ExportOptions { redact: true, notes };
 
-            let q_rel = grammar.quote_strict(rel);
-            let q_idx = grammar.quote_strict(idx);
-            let q_schema = grammar.quote_strict(schema);
+            let q_rel = grammar.quote_strict(rel).unwrap();
+            let q_idx = grammar.quote_strict(idx).unwrap();
+            let q_schema = grammar.quote_strict(schema).unwrap();
             let q_rel_full = format!("{q_schema}.{q_rel}");
-            let q_hint_rel_full = format!("{q_schema}.{}", grammar.quote_strict(hint_rel_raw));
+            let q_hint_rel_full = format!("{q_schema}.{}", grammar.quote_strict(hint_rel_raw).unwrap());
 
             // 1. Tree (surfaces schema, relation, index; not alias, partition_parent, hints, or changed_columns).
             let tree = crate::export::format_plan_tree_in(input);
@@ -1556,8 +1555,12 @@ mod tests {
                 before_name: "Before",
                 after_name: "After",
             };
-            let diff_md =
-                crate::export::markdown::diff_markdown_for(&comparison, &opts, "2026-12-07T00:00:00Z", [policy, policy]);
+            let diff_md = crate::export::markdown::diff_markdown_for(
+                &comparison,
+                &opts,
+                "2026-12-07T00:00:00Z",
+                [policy, policy],
+            );
             assert_never_unquoted(
                 &diff_md,
                 grammar,
@@ -1597,13 +1600,13 @@ mod tests {
                 insights_text.push('\n');
             }
             let mut with_catalog_idx = redacted.clone();
-            with_catalog_idx.root.children[0].facts.table_indexes =
-                Some(vec![culprit_model::plan::PlanIndexColumns {
-                    name: idx.into(),
-                    columns: vec!["status".into()],
-                    hash_columns: None,
-                }]);
-            for item in crate::insights::insights_in(crate::insights::PlanInput::for_policy(&with_catalog_idx, policy)) {
+            with_catalog_idx.root.children[0].facts.table_indexes = Some(vec![culprit_model::plan::PlanIndexColumns {
+                name: idx.into(),
+                columns: vec!["status".into()],
+                hash_columns: None,
+            }]);
+            for item in crate::insights::insights_in(crate::insights::PlanInput::for_policy(&with_catalog_idx, policy))
+            {
                 insights_text.push_str(&item.fix);
                 insights_text.push('\n');
             }
@@ -1631,11 +1634,7 @@ mod tests {
         }]);
         let scan_idx_input = crate::insights::PlanInput::for_policy(&scan_idx_plan, policy);
         let scan_insights = crate::insights::insights_in(scan_idx_input);
-        let has_idx_fix = scan_insights
-            .iter()
-            .map(|i| i.fix.as_str())
-            .collect::<Vec<_>>()
-            .join("\n");
+        let has_idx_fix = scan_insights.iter().map(|i| i.fix.as_str()).collect::<Vec<_>>().join("\n");
         assert_never_unquoted(
             &has_idx_fix,
             grammar,

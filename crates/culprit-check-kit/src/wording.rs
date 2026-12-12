@@ -84,11 +84,11 @@ impl<'s> Wording<'s> {
     }
 
     pub fn quote_identifier(&self, name: &str) -> String {
-        self.engine.dialect().quote(name)
+        self.engine.dialect().quote(name).unwrap_or_else(|_| "…".to_owned())
     }
 
     pub fn qualified_name(&self, parts: &[&str]) -> String {
-        self.engine.dialect().qualified(parts)
+        self.engine.dialect().qualified(parts).unwrap_or_else(|_| "…".to_owned())
     }
 
     /// The first unquoted word after leading trivia, using the admitted SQL grammar.
@@ -116,7 +116,7 @@ impl<'s> Wording<'s> {
         let (table, dialect, target, key_source) = match target {
             IndexTarget::Catalog { schema, table, kind } => {
                 let dialect = profile.table_dialect(kind);
-                (table, dialect, Cow::Owned(dialect.qualified(&[schema, table])), IndexKeys::Catalog)
+                (table, dialect, Cow::Owned(dialect.qualified(&[schema, table]).ok()?), IndexKeys::Catalog)
             }
             IndexTarget::Statement { schema, table, kind, token, keys } => (
                 table,

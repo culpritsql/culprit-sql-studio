@@ -97,7 +97,9 @@ mod tests {
         definitions.extend(DefinitionColumn::Sql.columns(40));
         let definitions = point_sql(&function, 23, Some(7), true, &definitions, 21);
         assert!(definitions.contains("octet_length(s.query)<=40 THEN s.query ELSE NULL END AS sql"));
-        assert!(definitions.ends_with("\"catalog\".\"pg_stat_statements\"(true) s WHERE s.dbid=23 AND s.userid=7 LIMIT 21"));
+        assert!(
+            definitions.ends_with("\"catalog\".\"pg_stat_statements\"(true) s WHERE s.dbid=23 AND s.userid=7 LIMIT 21")
+        );
     }
 
     #[test]

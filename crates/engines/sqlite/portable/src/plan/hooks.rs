@@ -115,7 +115,7 @@ pub fn engine_built_indexes(plan: &PortablePlan) -> Vec<EngineBuiltIndex> {
 
 fn qualified_with(dialect: &dyn culprit_model::dialect::Dialect, table: &str) -> String {
     let parts: Vec<String> = table.split('.').map(clean_identifier).collect();
-    dialect.qualified(&parts.iter().map(String::as_str).collect::<Vec<_>>())
+    dialect.qualified(&parts.iter().map(String::as_str).collect::<Vec<_>>()).unwrap_or_else(|_| "…".to_owned())
 }
 
 fn table_leaf(table: &str) -> String {

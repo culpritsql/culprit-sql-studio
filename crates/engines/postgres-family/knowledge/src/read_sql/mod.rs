@@ -20,7 +20,10 @@ pub fn iso_seconds(expression: &str) -> String {
     format!("to_char(({expression}) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')")
 }
 
-pub fn quote_ident_for(profile: &culprit_model::Profile, name: &str) -> String {
+pub fn quote_ident_for(
+    profile: &culprit_model::Profile,
+    name: &str,
+) -> Result<String, culprit_model::dialect::EmptyIdentifier> {
     if name.is_empty() { profile.grammar().quote_strict(name) } else { profile.dialect().quote(name) }
 }
 
@@ -33,7 +36,9 @@ impl QuotedRelation {
         if part.is_empty() || part.contains('\0') {
             return Err(culprit_model::Error::invalid(culprit_model::t!("collection.invalid_source")));
         }
-        Ok(grammar.quote_strict(part))
+        grammar
+            .quote_strict(part)
+            .map_err(|_| culprit_model::Error::invalid(culprit_model::t!("collection.invalid_source")))
     }
 
     /// Quote `schema` and `relation` unconditionally via `profile`'s strict identifier quoter

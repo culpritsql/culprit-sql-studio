@@ -578,15 +578,8 @@ pub fn title_with_cost(
     stopped: bool,
     profile: &Profile,
 ) -> Option<String> {
-    title_with_cost_message(
-        &culprit_model::i18n::Message::from(cost),
-        handle,
-        read_shape,
-        idle,
-        stopped,
-        profile,
-    )
-    .map(|message| message.render())
+    title_with_cost_message(&culprit_model::i18n::Message::from(cost), handle, read_shape, idle, stopped, profile)
+        .map(|message| message.render())
 }
 
 pub fn title_with_cost_message(

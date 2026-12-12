@@ -19,7 +19,10 @@ pub(super) fn index_sql_for_policy(
     let target = qualified_relation(dialect, table)?;
     // The catalog DDL path interprets trailing ASC/DESC as a sort direction. These are decoded
     // names, so quote complete components before invoking the dialect's statement-key path.
-    let quoted = keys.iter().map(|key| dialect.quote(key.as_str())).collect::<Vec<_>>();
+    let mut quoted = Vec::with_capacity(keys.len());
+    for key in keys {
+        quoted.push(dialect.quote(key.as_str()).ok()?);
+    }
     let tokens = quoted.iter().map(String::as_str).collect::<Vec<_>>();
     let include = include
         .iter()
@@ -173,8 +176,9 @@ pub(super) fn missing_index_hint(cx: &Cx) -> Vec<Draft> {
         .map(|h| {
             let grammar = policy.grammar();
             let target = h.target.as_ref();
-            let table = target
-                .map_or_else(String::new, |target| culprit_model::plan::format_plan_relation_for_grammar(target, grammar));
+            let table = target.map_or_else(String::new, |target| {
+                culprit_model::plan::format_plan_relation_for_grammar(target, grammar)
+            });
             let node = cx
                 .nodes
                 .iter()

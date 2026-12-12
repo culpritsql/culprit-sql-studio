@@ -212,7 +212,11 @@ impl StatisticsAdviceInput<'_> {
     }
 
     pub fn quoted_columns(&self) -> String {
-        self.columns.iter().map(|column| self.dialect.quote(column.as_str())).collect::<Vec<_>>().join(", ")
+        self.columns
+            .iter()
+            .map(|column| self.dialect.quote(column.as_str()).unwrap_or_else(|_| "…".to_owned()))
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 
     pub fn statistic_name(&self, prefix: &str, suffix: &str) -> String {
@@ -223,7 +227,7 @@ impl StatisticsAdviceInput<'_> {
         {
             name
         } else {
-            self.dialect.quote(&name)
+            self.dialect.quote(&name).unwrap_or_else(|_| "…".to_owned())
         }
     }
 }

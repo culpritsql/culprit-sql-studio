@@ -348,8 +348,14 @@ async fn lint_withholds_both_fix_sql_fields_on_stats() {
     assert!(!stats["findings"].to_string().contains("public.orders"), "redacted lint_sql leaked object name: {stats}");
     let masker = f.ws.identity_masker();
     let orders_token = masker.mask(culprit_model::SensitiveKind::NativeIdentity, "public.orders");
-    assert!(!stats.to_string().contains(&orders_token), "lint_sql must never sign caller SQL with workspace key: {stats}");
-    assert!(!stats["findings"].to_string().contains("redacted-"), "lint_sql findings must not carry keyed tokens: {stats}");
+    assert!(
+        !stats.to_string().contains(&orders_token),
+        "lint_sql must never sign caller SQL with workspace key: {stats}"
+    );
+    assert!(
+        !stats["findings"].to_string().contains("redacted-"),
+        "lint_sql findings must not carry keyed tokens: {stats}"
+    );
     assert_eq!(stats["findings"][0]["id"], "lint:sql-lint:1");
     let raw_db = full["database"].as_str().unwrap().to_owned();
     let masked_db = masker.mask(culprit_model::SensitiveKind::DatabaseName, &raw_db);
@@ -1492,7 +1498,10 @@ async fn sweep_mssql_local_capture(
     login_canary: &str,
     host_canary: &str,
     app_canary: &str,
-) -> (culprit_collector_host::analytical::test_support::LocalCaptureFixture, Arc<dyn culprit_workspace::LocalCaptureReader>) {
+) -> (
+    culprit_collector_host::analytical::test_support::LocalCaptureFixture,
+    Arc<dyn culprit_workspace::LocalCaptureReader>,
+) {
     use culprit_collector_host::{
         analytical::test_support::LocalCaptureFixture,
         outbox::{CaptureRoute, CompletedCaptureBudget},
@@ -1528,15 +1537,13 @@ async fn sweep_mssql_local_capture(
             user: Some(login_canary.into()),
             host: Some(host_canary.into()),
         });
-        obs.statement = DefinitionPayload::from_redacted_text(format!(
-            "SELECT id FROM shop.orders WHERE login = '{login_canary}'"
-        ));
+        obs.statement =
+            DefinitionPayload::from_redacted_text(format!("SELECT id FROM shop.orders WHERE login = '{login_canary}'"));
     }
     let admitted = ws.agent_read(connection).unwrap();
     let saved = admitted.local_capture_route();
     let route = CaptureRoute { id: saved.id, generation: saved.generation };
-    let capture_fixture =
-        LocalCaptureFixture::with_shutdown_on(source, rows, SourceShutdown::Quiescent, route).await;
+    let capture_fixture = LocalCaptureFixture::with_shutdown_on(source, rows, SourceShutdown::Quiescent, route).await;
     assert_eq!(
         capture_fixture.manifest.status,
         culprit_core::telemetry::CollectionStatus::Complete,
@@ -1564,9 +1571,8 @@ async fn every_mcp_tool_on_stats_never_computes_workspace_token_from_caller_inpu
     const PG_CONN: &str = "sweep-pg";
 
     let base = Arc::new(report());
-    let factory: culprit_workspace::ProviderFactory = Arc::new(move |_, _| {
-        Ok(Box::new(CanarySweepProvider { inner: Replay { report: base.clone() } }))
-    });
+    let factory: culprit_workspace::ProviderFactory =
+        Arc::new(move |_, _| Ok(Box::new(CanarySweepProvider { inner: Replay { report: base.clone() } })));
     let cloud = Arc::new(SweepCloudMetrics {
         resource: "fixture-resource".into(),
         tier: None,
@@ -1590,17 +1596,12 @@ async fn every_mcp_tool_on_stats_never_computes_workspace_token_from_caller_inpu
     f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
     f.ws.set_agent_access(PG_CONN, AgentAccess::Stats).unwrap();
 
-    let (_capture_fixture, capture_reader) = sweep_mssql_local_capture(
-        &f.ws,
-        CONNECTION,
-        "fixture_db",
-        "fixture_login",
-        "fixture.invalid",
-        "fixture_app",
-    )
-    .await;
+    let (_capture_fixture, capture_reader) =
+        sweep_mssql_local_capture(&f.ws, CONNECTION, "fixture_db", "fixture_login", "fixture.invalid", "fixture_app")
+            .await;
     let warehouse = Arc::new(SweepWarehouse::new("fixture-plan-literal"));
-    let delegation = Arc::new(culprit_mcp::WarehouseDelegation::read_only(warehouse.clone()).with_fleet(warehouse.clone()));
+    let delegation =
+        Arc::new(culprit_mcp::WarehouseDelegation::read_only(warehouse.clone()).with_fleet(warehouse.clone()));
     let s = server(&f, Options::default()).with_local_captures(capture_reader).with_warehouse(delegation);
 
     let masker = f.ws.identity_masker();
@@ -1642,7 +1643,11 @@ async fn every_mcp_tool_on_stats_never_computes_workspace_token_from_caller_inpu
         ("events", json!({ "connection": CONNECTION, "since": CANARY }), false),
         ("cloud_metrics", json!({ "connection": CONNECTION, "since": CANARY }), false),
         ("mark", json!({ "connection": CONNECTION, "text": format!("deploy {CANARY}") }), true),
-        ("explain", json!({ "connection": CONNECTION, "sql": format!("SELECT * FROM public.{CANARY} WHERE id = 1") }), true),
+        (
+            "explain",
+            json!({ "connection": CONNECTION, "sql": format!("SELECT * FROM public.{CANARY} WHERE id = 1") }),
+            true,
+        ),
         ("live", json!({ "connection": CANARY }), false),
         ("blocking", json!({ "connection": CANARY }), false),
         ("deadlocks", json!({ "connection": CANARY }), false),
@@ -1656,7 +1661,11 @@ async fn every_mcp_tool_on_stats_never_computes_workspace_token_from_caller_inpu
             json!({ "connection": CONNECTION, "finding_ids": [format!("missing-index:public.{CANARY}"), format!("x:{CANARY}")] }),
             true,
         ),
-        ("export_finding", json!({ "connection": CONNECTION, "finding_id": format!("missing-index:public.{CANARY}") }), false),
+        (
+            "export_finding",
+            json!({ "connection": CONNECTION, "finding_id": format!("missing-index:public.{CANARY}") }),
+            false,
+        ),
         (
             "lint_sql",
             json!({ "connection": PG_CONN, "sql": format!("CREATE INDEX idx_{CANARY} ON public.orders (id);") }),
@@ -1683,18 +1692,10 @@ async fn every_mcp_tool_on_stats_never_computes_workspace_token_from_caller_inpu
             }),
             true,
         ),
-        (
-            "incident",
-            json!({ "resource": warehouse.selector, "around": "2020-01-01T12:00:00Z" }),
-            true,
-        ),
+        ("incident", json!({ "resource": warehouse.selector, "around": "2020-01-01T12:00:00Z" }), true),
         ("resources", json!({ "as_of": "2020-01-01T13:00:00Z" }), true),
         ("fleet_attention", json!({ "as_of": "2026-11-25T12:05:00Z" }), true),
-        (
-            "warehouse_plan_insights",
-            json!({ "resource": warehouse.selector, "reference": &warehouse.ref_b }),
-            true,
-        ),
+        ("warehouse_plan_insights", json!({ "resource": warehouse.selector, "reference": &warehouse.ref_b }), true),
         (
             "warehouse_plan_compare",
             json!({
@@ -1706,7 +1707,11 @@ async fn every_mcp_tool_on_stats_never_computes_workspace_token_from_caller_inpu
             }),
             true,
         ),
-        ("analyze_capture", json!({ "connection": CONNECTION, "observation_id": CANARY, "analysis": "blocking" }), false),
+        (
+            "analyze_capture",
+            json!({ "connection": CONNECTION, "observation_id": CANARY, "analysis": "blocking" }),
+            false,
+        ),
         (
             "analyze_event_xml",
             json!({
@@ -1789,7 +1794,11 @@ impl culprit_core::Check for TypedSubjectVerifyCheck {
             })
         };
         vec![
-            make("config:dbo.secret_table_heuristic_trap", culprit_core::SubjectKind::Table, "dbo.secret_table_heuristic_trap"),
+            make(
+                "config:dbo.secret_table_heuristic_trap",
+                culprit_core::SubjectKind::Table,
+                "dbo.secret_table_heuristic_trap",
+            ),
             make("test.typed-subject:bucket-alpha", culprit_core::SubjectKind::Query, "bucket-alpha"),
         ]
     }
@@ -1806,14 +1815,12 @@ async fn verify_masks_finding_ids_by_typed_subject_not_check_name_heuristic() {
     let s = server(&f, Options::default());
     let body = success(&s, "verify", json!({ "connection": CONNECTION })).await;
     let masker = f.ws.identity_masker();
-    let expected_table_id =
-        format!("config:{}", masker.mask(culprit_model::SensitiveKind::NativeIdentity, "dbo.secret_table_heuristic_trap"));
-    let verified_ids: Vec<&str> = body["findings"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|entry| entry["id"].as_str())
-        .collect();
+    let expected_table_id = format!(
+        "config:{}",
+        masker.mask(culprit_model::SensitiveKind::NativeIdentity, "dbo.secret_table_heuristic_trap")
+    );
+    let verified_ids: Vec<&str> =
+        body["findings"].as_array().unwrap().iter().filter_map(|entry| entry["id"].as_str()).collect();
 
     assert!(
         verified_ids.contains(&expected_table_id.as_str()),
@@ -1868,17 +1875,8 @@ impl Provider for CanarySweepProvider {
             SourcePartition, StatementOrigin,
         };
         request.validate()?;
-        let mut plan = self
-            .inner
-            .report
-            .snapshot
-            .workload
-            .as_ref()
-            .unwrap()
-            .queries
-            .iter()
-            .find_map(|q| q.plan.clone())
-            .unwrap();
+        let mut plan =
+            self.inner.report.snapshot.workload.as_ref().unwrap().queries.iter().find_map(|q| q.plan.clone()).unwrap();
         plan.edit_portable(|plan_fields| {
             plan_fields.kind = culprit_core::PlanKind::Actual;
             plan_fields.root.predicate = Some("[shop].[orders].[login] = 'canary_secret_login_9214'".into());
@@ -2003,7 +2001,10 @@ impl Provider for CanarySweepProvider {
         since_hours: f64,
         _engine: culprit_core::EngineAccess,
     ) -> Result<culprit_core::DeadlockReport> {
-        use culprit_core::{Deadlock, DeadlockFix, DeadlockPattern, DeadlockProcess, DeadlockReport, DeadlockResource, LockHolder, MeasurementScope};
+        use culprit_core::{
+            Deadlock, DeadlockFix, DeadlockPattern, DeadlockProcess, DeadlockReport, DeadlockResource, LockHolder,
+            MeasurementScope,
+        };
         Ok(DeadlockReport {
             scope: Some(MeasurementScope::Database),
             source: "system_health".into(),
@@ -2129,7 +2130,11 @@ impl culprit_core::Check for CanaryFindingCheck {
             description: String::new(),
         }
     }
-    fn evidence_in(&self, _: &culprit_core::SnapshotDraft, _: culprit_core::EngineAccess) -> culprit_core::CheckEvidence {
+    fn evidence_in(
+        &self,
+        _: &culprit_core::SnapshotDraft,
+        _: culprit_core::EngineAccess,
+    ) -> culprit_core::CheckEvidence {
         culprit_core::CheckEvidence::Available
     }
 
@@ -2191,7 +2196,13 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
     base.snapshot.server.database = DATABASE_CANARY.into();
     base.snapshot.server.version = format!("16.0.4295.3 ({HOST_CANARY})");
     let mut identity = base.snapshot.identity.clone().unwrap_or_else(|| {
-        culprit_core::DatabaseIdentity::server(culprit_core::engine_ids::MSSQL, DATABASE_CANARY, HOST_CANARY, 1433, None)
+        culprit_core::DatabaseIdentity::server(
+            culprit_core::engine_ids::MSSQL,
+            DATABASE_CANARY,
+            HOST_CANARY,
+            1433,
+            None,
+        )
     });
     identity.database = DATABASE_CANARY.into();
     identity.incarnation = Some("owned-sweep-incarnation".into());
@@ -2228,9 +2239,8 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
             .find(|q| q.query_hash.as_deref() == Some("0x11CC33E7EA9F4952"))
             .expect("fixture has missing-index workload query");
         assert_ne!(q_idx.id, QUERY_ID);
-        q_idx.text = format!(
-            "SELECT total FROM shop.orders WHERE shipped_at > '2026-01-01' AND login = '{LOGIN_CANARY}'"
-        );
+        q_idx.text =
+            format!("SELECT total FROM shop.orders WHERE shipped_at > '2026-01-01' AND login = '{LOGIN_CANARY}'");
     }
     if let Some(pressure) = base.snapshot.pressure.as_mut()
         && let Some(file) = pressure.files.first_mut()
@@ -2238,11 +2248,8 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
         file.name = format!("/var/mssql/{DATABASE_CANARY}.ldf");
         file.database = Some(DATABASE_CANARY.into());
     }
-    if let Some(source) = base
-        .snapshot
-        .sources
-        .iter_mut()
-        .find(|source| source.source == culprit_core::source_id::TABLES)
+    if let Some(source) =
+        base.snapshot.sources.iter_mut().find(|source| source.source == culprit_core::source_id::TABLES)
     {
         source.state = culprit_core::SourceState::Partial;
         source.reason = Some(culprit_core::LocalizedText::raw("CANARY_ENGINE_ERR_TABLES_SOURCE_3319"));
@@ -2259,9 +2266,8 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
     });
     let table_name = base.snapshot.tables[0].qualified();
     let replay_report = Arc::new(base.clone());
-    let factory: culprit_workspace::ProviderFactory = Arc::new(move |_, _| {
-        Ok(Box::new(CanarySweepProvider { inner: Replay { report: replay_report.clone() } }))
-    });
+    let factory: culprit_workspace::ProviderFactory =
+        Arc::new(move |_, _| Ok(Box::new(CanarySweepProvider { inner: Replay { report: replay_report.clone() } })));
     let cloud = Arc::new(SweepCloudMetrics {
         resource: HOST_CANARY.into(),
         tier: Some(format!("CANARY_ENGINE_ERR_TIER_{APPLICATION_CANARY}")),
@@ -2291,10 +2297,8 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
     .unwrap();
     let mut complete_catalog_snap = base.snapshot.clone();
     complete_catalog_snap.id = "custom_scan_canary_complete_catalog_8472".into();
-    if let Some(source) = complete_catalog_snap
-        .sources
-        .iter_mut()
-        .find(|source| source.source == culprit_core::source_id::TABLES)
+    if let Some(source) =
+        complete_catalog_snap.sources.iter_mut().find(|source| source.source == culprit_core::source_id::TABLES)
     {
         source.state = culprit_core::SourceState::Collected;
         source.reason = None;
@@ -2334,23 +2338,12 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
     // Seed a recent canary mark before calling `events` / `what_changed` (R44a-H7).
     let recent_mark_at =
         (chrono::Utc::now() - chrono::Duration::minutes(20)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-    f.ws.mark(
-        CANARY_CONN,
-        &format!("Deploy {LOGIN_CANARY} on {DATABASE_CANARY}"),
-        Some(&recent_mark_at),
-        LOGIN_CANARY,
-    )
-    .unwrap();
+    f.ws.mark(CANARY_CONN, &format!("Deploy {LOGIN_CANARY} on {DATABASE_CANARY}"), Some(&recent_mark_at), LOGIN_CANARY)
+        .unwrap();
 
-    let (capture_fixture, capture_reader) = sweep_mssql_local_capture(
-        &f.ws,
-        CANARY_CONN,
-        DATABASE_CANARY,
-        LOGIN_CANARY,
-        HOST_CANARY,
-        APPLICATION_CANARY,
-    )
-    .await;
+    let (capture_fixture, capture_reader) =
+        sweep_mssql_local_capture(&f.ws, CANARY_CONN, DATABASE_CANARY, LOGIN_CANARY, HOST_CANARY, APPLICATION_CANARY)
+            .await;
     let raw_capture_id = capture_fixture.manifest.capture.observation_id.clone();
 
     let warehouse = Arc::new(SweepWarehouse::new(LOGIN_CANARY));
@@ -2400,7 +2393,11 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
         ("events", json!({ "connection": CANARY_CONN }), Some(LOGIN_CANARY)),
         ("cloud_metrics", json!({ "connection": CANARY_CONN }), Some(HOST_CANARY)),
         ("mark", json!({ "connection": CANARY_CONN, "text": "deploy v2" }), None),
-        ("explain", json!({ "connection": CANARY_CONN, "sql": "SELECT id FROM shop.orders WHERE id = 1" }), Some(LOGIN_CANARY)),
+        (
+            "explain",
+            json!({ "connection": CANARY_CONN, "sql": "SELECT id FROM shop.orders WHERE id = 1" }),
+            Some(LOGIN_CANARY),
+        ),
         ("live", json!({ "connection": CANARY_CONN }), Some(LOGIN_CANARY)),
         ("blocking", json!({ "connection": CANARY_CONN }), Some(LOGIN_CANARY)),
         ("deadlocks", json!({ "connection": CANARY_CONN }), Some(DATABASE_CANARY)),
@@ -2411,17 +2408,41 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
         ("schema", json!({ "connection": CANARY_CONN }), Some(DATABASE_CANARY)),
         ("index_advice", json!({ "connection": CANARY_CONN }), Some(LOGIN_CANARY)),
         ("verify", json!({ "connection": CANARY_CONN }), Some(FINDING_ID_CANARY)),
-        ("export_finding", json!({ "connection": CANARY_CONN, "finding_id": &raw_finding_id, "redact": false }), Some(FINDING_ID_CANARY)),
-        ("lint_sql", json!({ "connection": CANARY_CONN, "sql": "CREATE INDEX ix_test ON shop.orders (id);" }), Some(DATABASE_CANARY)),
+        (
+            "export_finding",
+            json!({ "connection": CANARY_CONN, "finding_id": &raw_finding_id, "redact": false }),
+            Some(FINDING_ID_CANARY),
+        ),
+        (
+            "lint_sql",
+            json!({ "connection": CANARY_CONN, "sql": "CREATE INDEX ix_test ON shop.orders (id);" }),
+            Some(DATABASE_CANARY),
+        ),
         ("drift", json!({ "a": CANARY_CONN, "b": CANARY_STAGING }), Some(DATABASE_CANARY)),
-        ("window", json!({ "resource": warehouse.selector, "from": "2020-01-01T11:00:00Z", "until": "2020-01-01T13:00:00Z", "as_of": "2020-01-01T14:00:00Z" }), None),
-        ("artifacts", json!({ "resource": warehouse.selector, "references": [&warehouse.ref_a], "full_payloads": true }), None),
+        (
+            "window",
+            json!({ "resource": warehouse.selector, "from": "2020-01-01T11:00:00Z", "until": "2020-01-01T13:00:00Z", "as_of": "2020-01-01T14:00:00Z" }),
+            None,
+        ),
+        (
+            "artifacts",
+            json!({ "resource": warehouse.selector, "references": [&warehouse.ref_a], "full_payloads": true }),
+            None,
+        ),
         ("incident", json!({ "resource": warehouse.selector, "around": "2020-01-01T12:00:00Z" }), None),
         ("resources", json!({ "as_of": "2020-01-01T13:00:00Z" }), None),
         ("fleet_attention", json!({ "as_of": "2026-11-25T12:05:00Z" }), None),
         ("warehouse_plan_insights", json!({ "resource": warehouse.selector, "reference": &warehouse.ref_b }), None),
-        ("warehouse_plan_compare", json!({ "resource": warehouse.selector, "plan_a": &warehouse.ref_a, "plan_b": &warehouse.ref_b, "label_a": "Plan A", "label_b": "Plan B" }), None),
-        ("analyze_capture", json!({ "connection": CANARY_CONN, "observation_id": &raw_capture_id, "analysis": "blocking" }), Some(LOGIN_CANARY)),
+        (
+            "warehouse_plan_compare",
+            json!({ "resource": warehouse.selector, "plan_a": &warehouse.ref_a, "plan_b": &warehouse.ref_b, "label_a": "Plan A", "label_b": "Plan B" }),
+            None,
+        ),
+        (
+            "analyze_capture",
+            json!({ "connection": CANARY_CONN, "observation_id": &raw_capture_id, "analysis": "blocking" }),
+            Some(LOGIN_CANARY),
+        ),
         ("analyze_event_xml", json!({ "xml": &xml_payload }), None),
         ("analyze_event_xel", json!({ "xel_base64": &xel_b64 }), None),
     ];
@@ -2528,15 +2549,9 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
     f.ws.set_agent_access(CANARY_STAGING, AgentAccess::Stats).unwrap();
     save_analyzed(&mut analyzed);
     // `set_agent_access` bumps `saved_generation`, so bind a fresh local capture fixture on the new generation (R47b-H6).
-    let (capture_fixture_stats, capture_reader_stats) = sweep_mssql_local_capture(
-        &f.ws,
-        CANARY_CONN,
-        DATABASE_CANARY,
-        LOGIN_CANARY,
-        HOST_CANARY,
-        APPLICATION_CANARY,
-    )
-    .await;
+    let (capture_fixture_stats, capture_reader_stats) =
+        sweep_mssql_local_capture(&f.ws, CANARY_CONN, DATABASE_CANARY, LOGIN_CANARY, HOST_CANARY, APPLICATION_CANARY)
+            .await;
     let raw_capture_id_stats = capture_fixture_stats.manifest.capture.observation_id.clone();
     let expected_capture_token_stats = masker.mask(culprit_model::SensitiveKind::ObservationId, &raw_capture_id_stats);
     let s_stats = server(&f, Options::default()).with_local_captures(capture_reader_stats).with_warehouse(delegation);
@@ -2586,14 +2601,30 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
         ("lint_sql", json!({ "connection": CANARY_CONN, "sql": "CREATE INDEX ix_test ON shop.orders (id);" }), true),
         ("drift", json!({ "a": CANARY_CONN, "b": CANARY_STAGING }), true),
         ("run_query", json!({ "connection": CANARY_CONN, "sql": "SELECT 1" }), false),
-        ("window", json!({ "resource": warehouse.selector, "from": "2020-01-01T11:00:00Z", "until": "2020-01-01T13:00:00Z", "as_of": "2020-01-01T14:00:00Z" }), true),
-        ("artifacts", json!({ "resource": warehouse.selector, "references": [&warehouse.ref_a], "full_payloads": true }), true),
+        (
+            "window",
+            json!({ "resource": warehouse.selector, "from": "2020-01-01T11:00:00Z", "until": "2020-01-01T13:00:00Z", "as_of": "2020-01-01T14:00:00Z" }),
+            true,
+        ),
+        (
+            "artifacts",
+            json!({ "resource": warehouse.selector, "references": [&warehouse.ref_a], "full_payloads": true }),
+            true,
+        ),
         ("incident", json!({ "resource": warehouse.selector, "around": "2020-01-01T12:00:00Z" }), true),
         ("resources", json!({ "as_of": "2020-01-01T13:00:00Z" }), true),
         ("fleet_attention", json!({ "as_of": "2026-11-25T12:05:00Z" }), true),
         ("warehouse_plan_insights", json!({ "resource": warehouse.selector, "reference": &warehouse.ref_b }), true),
-        ("warehouse_plan_compare", json!({ "resource": warehouse.selector, "plan_a": &warehouse.ref_a, "plan_b": &warehouse.ref_b, "label_a": "Plan A", "label_b": "Plan B" }), true),
-        ("analyze_capture", json!({ "connection": CANARY_CONN, "observation_id": &expected_capture_token_stats, "analysis": "blocking" }), true),
+        (
+            "warehouse_plan_compare",
+            json!({ "resource": warehouse.selector, "plan_a": &warehouse.ref_a, "plan_b": &warehouse.ref_b, "label_a": "Plan A", "label_b": "Plan B" }),
+            true,
+        ),
+        (
+            "analyze_capture",
+            json!({ "connection": CANARY_CONN, "observation_id": &expected_capture_token_stats, "analysis": "blocking" }),
+            true,
+        ),
         ("analyze_event_xml", json!({ "xml": &xml_payload }), true),
         ("analyze_event_xel", json!({ "xel_base64": &xel_b64 }), true),
     ];
@@ -2618,14 +2649,14 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
             assert!(!failed, "expected `{tool}` to succeed in canary sweep on Stats: {body}");
         } else if *tool == "run_query" {
             assert!(failed, "run_query must fail on Stats: {body}");
-            assert_eq!(body["error"]["code"], "permission_denied", "run_query on Stats must return permission_denied: {body}");
+            assert_eq!(
+                body["error"]["code"], "permission_denied",
+                "run_query on Stats must return permission_denied: {body}"
+            );
         }
         let serialized = body.to_string();
         for canary in all_canaries {
-            assert!(
-                !serialized.contains(canary),
-                "tool `{tool}` on Stats leaked canary `{canary}`: {body}"
-            );
+            assert!(!serialized.contains(canary), "tool `{tool}` on Stats leaked canary `{canary}`: {body}");
         }
         match *tool {
             "list_connections" => {
@@ -2721,12 +2752,8 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
     assert_eq!(raw_prog_body["error"]["code"], "not_found", "{raw_prog_body}");
 
     save_analyzed(&mut analyzed);
-    let raw_verify_body = success(
-        &s_stats,
-        "verify",
-        json!({ "connection": CANARY_CONN, "finding_ids": [&raw_finding_id] }),
-    )
-    .await;
+    let raw_verify_body =
+        success(&s_stats, "verify", json!({ "connection": CANARY_CONN, "finding_ids": [&raw_finding_id] })).await;
     assert!(
         !raw_verify_body.to_string().contains(FINDING_ID_CANARY),
         "verify must not echo raw finding_id on Stats: {raw_verify_body}"
@@ -3002,8 +3029,9 @@ async fn lint_sql_on_stats_ignores_masked_snapshot_canaries_and_matches_query_sc
                 col.default = Some("'canary_lint_default_secret'".into());
             }
             if let Some(q) = snap.workload.as_mut().and_then(|w| w.queries.first_mut()) {
-                q.text = "SELECT id FROM canary_lint_db_qualifier.public.orders WHERE note = 'canary_lint_literal_secret'"
-                    .into();
+                q.text =
+                    "SELECT id FROM canary_lint_db_qualifier.public.orders WHERE note = 'canary_lint_literal_secret'"
+                        .into();
             }
         }
         let analyzed = culprit_core::analysis::analyze_admitted(snap, &[], &roster, pg).unwrap();
@@ -3041,12 +3069,9 @@ async fn lint_sql_on_stats_ignores_masked_snapshot_canaries_and_matches_query_sc
         "lint_sql error text on Stats must not depend on masked snapshot properties"
     );
     let serialized = canary_probe.to_string();
-    for secret in [
-        "canary_lint_db_secret",
-        "canary_lint_host_secret",
-        "canary_lint_default_secret",
-        "canary_lint_literal_secret",
-    ] {
+    for secret in
+        ["canary_lint_db_secret", "canary_lint_host_secret", "canary_lint_default_secret", "canary_lint_literal_secret"]
+    {
         assert!(!serialized.contains(secret), "lint_sql on Stats leaked `{secret}`: {serialized}");
     }
 
@@ -3156,12 +3181,7 @@ async fn server_banner_and_dashboard_deadlock_id_are_sanitized_on_stats() {
     assert_eq!(dash["product"], "PostgreSQL", "dashboard leaked server banner: {dash}");
     assert!(!dash.to_string().contains("prod-billing-01"), "dashboard leaked hostname: {dash}");
     assert!(!dash.to_string().contains("prod_billing_db"), "dashboard leaked deadlock id: {dash}");
-    let dl_tile = dash["tiles"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|t| t["key"] == "deadlocks")
-        .expect("deadlocks tile");
+    let dl_tile = dash["tiles"].as_array().unwrap().iter().find(|t| t["key"] == "deadlocks").expect("deadlocks tile");
     let dl_items = dl_tile["items"].as_array().expect("deadlocks tile items");
     assert!(!dl_items.is_empty(), "expected deadlock item in dashboard tile: {dl_tile}");
     assert_eq!(
@@ -3176,10 +3196,7 @@ async fn server_banner_and_dashboard_deadlock_id_are_sanitized_on_stats() {
         .iter()
         .find(|row| row["name"] == "pg-banner")
         .expect("pg-banner connection row");
-    assert_eq!(
-        pg_row["latest_scan"]["product"], "PostgreSQL",
-        "list_connections leaked server banner: {pg_row}"
-    );
+    assert_eq!(pg_row["latest_scan"]["product"], "PostgreSQL", "list_connections leaked server banner: {pg_row}");
     assert!(!pg_row.to_string().contains("prod-billing-01"), "list_connections leaked hostname: {pg_row}");
 
     // Positive control on Query: raw product banner and raw deadlock id remain disclosed.
@@ -3210,7 +3227,11 @@ async fn verify_covers_all_subject_kinds_statuses_and_masks_before_after_impact_
             }
         }
 
-        fn evidence_in(&self, _: &culprit_core::SnapshotDraft, _: culprit_core::EngineAccess) -> culprit_core::CheckEvidence {
+        fn evidence_in(
+            &self,
+            _: &culprit_core::SnapshotDraft,
+            _: culprit_core::EngineAccess,
+        ) -> culprit_core::CheckEvidence {
             culprit_core::CheckEvidence::Available
         }
 
@@ -3232,10 +3253,7 @@ async fn verify_covers_all_subject_kinds_statuses_and_masks_before_after_impact_
                     title: format!("Title for {name}"),
                     summary: format!("Summary for {name}"),
                     subject: culprit_core::Subject { kind, name: name.into() },
-                    impact: culprit_model::finding::Impact {
-                        label: impact_label.into(),
-                        ..Default::default()
-                    },
+                    impact: culprit_model::finding::Impact { label: impact_label.into(), ..Default::default() },
                     metrics: vec![],
                     queries: vec![],
                     fix: None,
@@ -3250,19 +3268,69 @@ async fn verify_covers_all_subject_kinds_statuses_and_masks_before_after_impact_
             let before_phase = snapshot.server.edition.as_deref() == Some(BEFORE_PHASE);
             if before_phase {
                 vec![
-                    make("missing-index:dbo.secret_tbl_still", culprit_core::SubjectKind::Table, "dbo.secret_tbl_still", "CANARY_IMPACT_BEFORE_TABLE"),
-                    make("unused-index:dbo.secret_idx_fixed", culprit_core::SubjectKind::Index, "dbo.secret_idx_fixed", "CANARY_IMPACT_BEFORE_INDEX"),
-                    make("replication-slot:billing_slot", culprit_core::SubjectKind::Database, "billing_slot", "CANARY_IMPACT_BEFORE_DB"),
-                    make("heavy-query:q_still_1", culprit_core::SubjectKind::Query, "q_still_1", "CANARY_IMPACT_BEFORE_QUERY"),
-                    make("config:work_mem", culprit_core::SubjectKind::Setting, "work_mem", "CANARY_IMPACT_BEFORE_SETTING"),
+                    make(
+                        "missing-index:dbo.secret_tbl_still",
+                        culprit_core::SubjectKind::Table,
+                        "dbo.secret_tbl_still",
+                        "CANARY_IMPACT_BEFORE_TABLE",
+                    ),
+                    make(
+                        "unused-index:dbo.secret_idx_fixed",
+                        culprit_core::SubjectKind::Index,
+                        "dbo.secret_idx_fixed",
+                        "CANARY_IMPACT_BEFORE_INDEX",
+                    ),
+                    make(
+                        "replication-slot:billing_slot",
+                        culprit_core::SubjectKind::Database,
+                        "billing_slot",
+                        "CANARY_IMPACT_BEFORE_DB",
+                    ),
+                    make(
+                        "heavy-query:q_still_1",
+                        culprit_core::SubjectKind::Query,
+                        "q_still_1",
+                        "CANARY_IMPACT_BEFORE_QUERY",
+                    ),
+                    make(
+                        "config:work_mem",
+                        culprit_core::SubjectKind::Setting,
+                        "work_mem",
+                        "CANARY_IMPACT_BEFORE_SETTING",
+                    ),
                 ]
             } else {
                 vec![
-                    make("missing-index:dbo.secret_tbl_still", culprit_core::SubjectKind::Table, "dbo.secret_tbl_still", "CANARY_IMPACT_AFTER_TABLE"),
-                    make("replication-slot:billing_slot", culprit_core::SubjectKind::Database, "billing_slot", "CANARY_IMPACT_AFTER_DB"),
-                    make("heavy-query:q_still_1", culprit_core::SubjectKind::Query, "q_still_1", "CANARY_IMPACT_AFTER_QUERY"),
-                    make("config:work_mem", culprit_core::SubjectKind::Setting, "work_mem", "CANARY_IMPACT_AFTER_SETTING"),
-                    make("duplicate-index:dbo.secret_idx_new", culprit_core::SubjectKind::Index, "dbo.secret_idx_new", "CANARY_IMPACT_NEW_INDEX"),
+                    make(
+                        "missing-index:dbo.secret_tbl_still",
+                        culprit_core::SubjectKind::Table,
+                        "dbo.secret_tbl_still",
+                        "CANARY_IMPACT_AFTER_TABLE",
+                    ),
+                    make(
+                        "replication-slot:billing_slot",
+                        culprit_core::SubjectKind::Database,
+                        "billing_slot",
+                        "CANARY_IMPACT_AFTER_DB",
+                    ),
+                    make(
+                        "heavy-query:q_still_1",
+                        culprit_core::SubjectKind::Query,
+                        "q_still_1",
+                        "CANARY_IMPACT_AFTER_QUERY",
+                    ),
+                    make(
+                        "config:work_mem",
+                        culprit_core::SubjectKind::Setting,
+                        "work_mem",
+                        "CANARY_IMPACT_AFTER_SETTING",
+                    ),
+                    make(
+                        "duplicate-index:dbo.secret_idx_new",
+                        culprit_core::SubjectKind::Index,
+                        "dbo.secret_idx_new",
+                        "CANARY_IMPACT_NEW_INDEX",
+                    ),
                 ]
             }
         }
@@ -3375,10 +3443,8 @@ async fn verify_covers_all_subject_kinds_statuses_and_masks_before_after_impact_
     assert_eq!(setting_entry["after"], "…");
 
     let new_findings = stats_body["new_findings"].as_array().unwrap();
-    let new_entry = new_findings
-        .iter()
-        .find(|entry| entry["id"] == expected_new_index)
-        .expect("Index New finding in new_findings");
+    let new_entry =
+        new_findings.iter().find(|entry| entry["id"] == expected_new_index).expect("Index New finding in new_findings");
     assert_eq!(new_entry["status"], "new");
     assert_eq!(new_entry["after"], "…");
 

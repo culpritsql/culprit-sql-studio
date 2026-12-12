@@ -106,7 +106,8 @@ pub fn index_definition_sql(
     primary: bool,
     unique: bool,
 ) -> String {
-    let quoted = |ident: &str| culprit_mysql_portable::PROFILE.grammar().quote_strict(ident);
+    let quoted =
+        |ident: &str| culprit_mysql_portable::PROFILE.grammar().quote_strict(ident).unwrap_or_else(|_| "…".to_owned());
     if primary {
         format!("ALTER TABLE {}.{} ADD PRIMARY KEY ({})", quoted(db), quoted(table), columns.join(", "))
     } else {

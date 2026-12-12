@@ -58,27 +58,15 @@ fn fit(text: &str, width: f64, glyph: f64) -> String {
     }
 }
 
-fn fit_where_for_grammar(
-    node: &PlanNode,
-    grammar: &culprit_model::GrammarProfile,
-    width: f64,
-    glyph: f64,
-) -> String {
+fn fit_where_for_grammar(node: &PlanNode, grammar: &culprit_model::GrammarProfile, width: f64, glyph: f64) -> String {
     let max = (width / glyph).floor() as usize;
     let full = where_for_grammar(node, grammar);
     if full.chars().count() <= max {
         return full;
     }
-    let has_quoted_name = node
-        .names
-        .relation
-        .as_ref()
-        .is_some_and(|rel| !grammar.is_regular_identifier(rel.relation.as_str()))
-        || node
-            .names
-            .index
-            .as_ref()
-            .is_some_and(|idx| !grammar.is_regular_identifier(idx.as_str()));
+    let has_quoted_name =
+        node.names.relation.as_ref().is_some_and(|rel| !grammar.is_regular_identifier(rel.relation.as_str()))
+            || node.names.index.as_ref().is_some_and(|idx| !grammar.is_regular_identifier(idx.as_str()));
     if !has_quoted_name {
         return fit(&full, width, glyph);
     }
@@ -331,13 +319,7 @@ pub(super) fn diagram_with_shares(
             escape(&fit(&n.op, W - 24.0, SANS * 1.05))
         );
         let object = fit_where_for_grammar(n, grammar, W - 24.0, MONO);
-        let _ = write!(
-            svg,
-            r#"<text class="obj" x="{:.1}" y="{:.1}">{}</text>"#,
-            x + 12.0,
-            y + 53.0,
-            escape(&object)
-        );
+        let _ = write!(svg, r#"<text class="obj" x="{:.1}" y="{:.1}">{}</text>"#, x + 12.0, y + 53.0, escape(&object));
         let est = n.est_rows_total();
         let rows = if n.facts().estimated_rows_unavailable {
             n.act_rows.map_or_else(|| t!("engine.export.diagram.no_row_estimate"), rows_word)

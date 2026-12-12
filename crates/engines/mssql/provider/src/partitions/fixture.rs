@@ -1,7 +1,6 @@
 //! Native catalog rows shared with the host capture fixture.
 use crate::value::{Rec, Val};
 
-
 pub(crate) fn row() -> Rec {
     let display = "N'2026-11-10T00:00:00.1234567'";
     Rec::of(&[

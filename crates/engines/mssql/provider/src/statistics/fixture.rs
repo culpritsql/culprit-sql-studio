@@ -1,7 +1,6 @@
 //! Native catalog rows shared with the host capture fixture.
 use crate::value::{Rec, Val};
 
-
 pub(crate) fn row() -> Rec {
     Rec::of(&[
         ("database_id", Val::Int(5)),

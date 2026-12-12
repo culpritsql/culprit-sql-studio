@@ -22,7 +22,8 @@ pub(super) fn captured_with(
     let redacted = policy.filter(|policy| !policy.allows_original());
     let original = analysis.original().frame()?;
     let followup = analysis.followup().frame()?;
-    let original_participant = super::context::referenced_participant_with(&original, &report.original, policy, masker)?;
+    let original_participant =
+        super::context::referenced_participant_with(&original, &report.original, policy, masker)?;
     let relationships = report
         .relationships
         .iter()
@@ -98,11 +99,7 @@ pub(super) fn captured_with(
     }))
 }
 
-fn mask_wait_owner(
-    owner: &ActivityWaitOwner,
-    policy: SqlDisclosure,
-    masker: &IdentityMasker<'_>,
-) -> ActivityWaitOwner {
+fn mask_wait_owner(owner: &ActivityWaitOwner, policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> ActivityWaitOwner {
     if policy.allows_original() {
         return owner.clone();
     }
@@ -133,11 +130,7 @@ fn mask_lock_wait(lock: &LockWait, policy: SqlDisclosure, masker: &IdentityMaske
     })
 }
 
-fn redacted_metadata_queue(
-    report: &MetadataQueueReport,
-    policy: SqlDisclosure,
-    masker: &IdentityMasker<'_>,
-) -> Value {
+fn redacted_metadata_queue(report: &MetadataQueueReport, policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> Value {
     let candidates = report
         .evidence
         .candidates
@@ -348,7 +341,12 @@ fn node_value(
     }))
 }
 
-fn reference(read: &LocalActivityRead, key: &str, policy: Option<SqlDisclosure>, masker: &IdentityMasker<'_>) -> String {
+fn reference(
+    read: &LocalActivityRead,
+    key: &str,
+    policy: Option<SqlDisclosure>,
+    masker: &IdentityMasker<'_>,
+) -> String {
     let capture = read.capture();
     let raw = format!(
         "local-blocking:{}:{}:{}:{key}",

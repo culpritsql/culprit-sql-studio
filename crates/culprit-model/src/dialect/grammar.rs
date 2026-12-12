@@ -451,17 +451,18 @@ impl GrammarProfile {
 
     /// A single decoded name for text output: bare when [`Self::is_regular_identifier`], otherwise
     /// [`Self::quote_strict`].
-    pub fn render_identifier(&self, name: &str) -> String {
-        if self.is_regular_identifier(name) { name.to_owned() } else { self.quote_strict(name) }
+    pub fn render_identifier(&self, name: &str) -> Result<String, EmptyIdentifier> {
+        if self.is_regular_identifier(name) { Ok(name.to_owned()) } else { self.quote_strict(name) }
     }
 
-    pub fn quote_strict(&self, name: &str) -> String {
-        match self.strict_identifier_quote {
+    pub fn quote_strict(&self, name: &str) -> Result<String, EmptyIdentifier> {
+        let name = refuse_empty(name)?;
+        Ok(match self.strict_identifier_quote {
             IdentifierQuote::BracketDoubling => format!("[{}]", name.replace(']', "]]")),
             IdentifierQuote::BacktickBackslash => format!("`{}`", name.replace('\\', "\\\\").replace('`', "\\`")),
             IdentifierQuote::BacktickDoubling => format!("`{}`", name.replace('`', "``")),
             IdentifierQuote::DoubleQuoteDoubling => format!("\"{}\"", name.replace('"', "\"\"")),
-        }
+        })
     }
 
     /// Decode one closed quoted identifier token (`"..."`, `` `...` ``, or `[...]`) under this
@@ -599,9 +600,7 @@ pub fn is_forbidden_identifier_char(c: char) -> bool {
 /// [`MAX_IDENTIFIER_COMPONENT_BYTES`] bytes, and free of Unicode `Cc`, `Cf`, `U+2028`, and
 /// `U+2029` characters.
 pub fn is_valid_quoted_identifier_content(raw: &str) -> bool {
-    !raw.is_empty()
-        && raw.len() <= MAX_IDENTIFIER_COMPONENT_BYTES
-        && !raw.chars().any(is_forbidden_identifier_char)
+    !raw.is_empty() && raw.len() <= MAX_IDENTIFIER_COMPONENT_BYTES && !raw.chars().any(is_forbidden_identifier_char)
 }
 
 /// Whether a bare name would be read as a numeric literal: it starts with an ASCII digit and either holds no
@@ -668,13 +667,26 @@ pub enum IndexKeys<'a> {
     Statement { keys: &'a [&'a str], table_schema: &'a str },
 }
 
+/// An identifier with no characters. Quoters refuse it instead of emitting an empty quoted name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EmptyIdentifier;
+
+fn refuse_empty(name: &str) -> Result<&str, EmptyIdentifier> {
+    if name.is_empty() { Err(EmptyIdentifier) } else { Ok(name) }
+}
+
 pub trait Dialect: Send + Sync {
     /// A name quoted for a script, with its closing delimiter doubled so a name can never end the quoting early.
-    fn quote(&self, ident: &str) -> String;
+    /// An empty name is refused.
+    fn quote(&self, ident: &str) -> Result<String, EmptyIdentifier>;
 
-    /// Names joined with dots, each quoted: `[dbo].[orders]`, `public.orders`.
-    fn qualified(&self, parts: &[&str]) -> String {
-        parts.iter().map(|p| self.quote(p)).collect::<Vec<_>>().join(".")
+    /// Names joined with dots, each quoted: `[dbo].[orders]`, `public.orders`. An empty part is refused.
+    fn qualified(&self, parts: &[&str]) -> Result<String, EmptyIdentifier> {
+        let mut quoted = Vec::with_capacity(parts.len());
+        for part in parts {
+            quoted.push(self.quote(part)?);
+        }
+        Ok(quoted.join("."))
     }
 
     /// `CREATE INDEX`, built without blocking writes where the engine (and, for SQL Server, the edition) can; `None`
@@ -734,28 +746,28 @@ pub fn strip_direction(column: &str) -> &str {
 }
 
 /// The included columns that aren't keys already, quoted.
-pub fn included(d: &dyn Dialect, index: &NewIndex) -> Vec<String> {
+pub fn included(d: &dyn Dialect, index: &NewIndex) -> Result<Vec<String>, EmptyIdentifier> {
     index.include.iter().filter(|c| !index.keys.iter().any(|k| k.eq_ignore_ascii_case(c))).map(|c| d.quote(c)).collect()
 }
 
 impl IndexKeys<'_> {
-    pub fn render(self, dialect: &dyn Dialect, index: &NewIndex, force_order: bool) -> String {
+    pub fn render(self, dialect: &dyn Dialect, index: &NewIndex, force_order: bool) -> Result<String, EmptyIdentifier> {
         let asc = if force_order { " ASC" } else { "" };
-        match self {
-            Self::Catalog => index
-                .keys
-                .iter()
-                .map(|key| {
+        let parts = match self {
+            Self::Catalog => {
+                let mut parts = Vec::with_capacity(index.keys.len());
+                for key in index.keys {
                     let name = strip_direction(key);
                     let descending =
                         if force_order { key.to_ascii_uppercase().ends_with(" DESC") } else { name.len() != key.len() };
                     let direction = if descending { " DESC" } else { asc };
-                    format!("{}{direction}", dialect.quote(name))
-                })
-                .collect::<Vec<_>>(),
+                    parts.push(format!("{}{direction}", dialect.quote(name)?));
+                }
+                parts
+            }
             Self::Statement { keys, .. } => keys.iter().map(|token| format!("{token}{asc}")).collect(),
-        }
-        .join(", ")
+        };
+        Ok(parts.join(", "))
     }
 }
 

@@ -48,9 +48,8 @@ fn output_misestimates(cx: &Cx) -> Vec<Draft> {
             } else {
                 None
             };
-            let subject_leaf = subject_node
-                .and_then(|node| node_table_label(cx.input.policy(), node))
-                .unwrap_or_else(|| n.op.clone());
+            let subject_leaf =
+                subject_node.and_then(|node| node_table_label(cx.input.policy(), node)).unwrap_or_else(|| n.op.clone());
             let mut above = 0.0;
             // An ancestor's spill is co-occurring evidence, not proof that this mismatch caused it.
             let mut spill_above = false;

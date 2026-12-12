@@ -167,11 +167,9 @@ fn heap_fetches(input: &ContributionInput<'_>, nodes: &[&PlanNode]) -> Option<In
         }
         let schema = target.schema.as_ref()?;
         let dialect = input.policy.dialect();
-        Some(format!(
-            "VACUUM (ANALYZE) {}.{};",
-            dialect.quote(schema.as_str()),
-            dialect.quote(target.relation.as_str())
-        ))
+        let schema = dialect.quote(schema.as_str()).ok()?;
+        let relation = dialect.quote(target.relation.as_str()).ok()?;
+        Some(format!("VACUUM (ANALYZE) {schema}.{relation};"))
     });
     draft.verify = t!("insight.heap_fetches.verify");
     Some(draft)

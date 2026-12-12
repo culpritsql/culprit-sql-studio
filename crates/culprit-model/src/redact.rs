@@ -1080,7 +1080,8 @@ mod tests {
 
     #[cfg(not(culprit_browser_catalog))]
     #[test]
-    fn redact_scoped_message_masks_every_text_argument_across_every_registered_catalog_key_and_keeps_closed_relation_keywords() {
+    fn redact_scoped_message_masks_every_text_argument_across_every_registered_catalog_key_and_keeps_closed_relation_keywords()
+     {
         const CANARY: &str = "CANARY_SCOPED_TEXT_SECRET_9876543";
         let english = crate::i18n::english();
         let stamps = stamps_for(|visit| {
@@ -1092,17 +1093,18 @@ mod tests {
         for key in english.keys() {
             let template = english.message(key).expect("english key has template");
             let arg_kinds = crate::i18n::argument_kinds(template).expect("english template parses");
-            let mut arguments: BTreeMap<String, MessageValue> = arg_kinds
-                .keys()
-                .map(|name| (name.clone(), MessageValue::Text(CANARY.to_owned())))
-                .collect();
+            let mut arguments: BTreeMap<String, MessageValue> =
+                arg_kinds.keys().map(|name| (name.clone(), MessageValue::Text(CANARY.to_owned()))).collect();
             arguments.insert("extra_undeclared".to_owned(), MessageValue::Text(CANARY.to_owned()));
             let mut msg = Message::Catalog { key: key.to_owned(), arguments };
             redact_scoped_message(&mut msg, &lookup);
             let wire = serde_json::to_string(&msg).unwrap();
             let rendered = msg.render();
             assert!(!wire.contains(CANARY), "redact_scoped_message leaked canary in wire JSON for {key}: {wire}");
-            assert!(!rendered.contains(CANARY), "redact_scoped_message leaked canary in rendered text for {key}: {rendered}");
+            assert!(
+                !rendered.contains(CANARY),
+                "redact_scoped_message leaked canary in rendered text for {key}: {rendered}"
+            );
         }
 
         // Closed static YSQL relation labels carried as MessageValue::Keyword survive redaction,
@@ -1119,7 +1121,10 @@ mod tests {
             );
             redact_scoped_message(&mut msg, &lookup);
             let rendered = msg.render();
-            assert!(rendered.contains(relation), "closed relation keyword `{relation}` must survive redaction: {rendered}");
+            assert!(
+                rendered.contains(relation),
+                "closed relation keyword `{relation}` must survive redaction: {rendered}"
+            );
             assert!(!rendered.contains(node), "node UUID leaked: {rendered}");
             assert!(rendered.contains("redacted-"), "node must be masked: {rendered}");
         }
@@ -1233,10 +1238,8 @@ mod tests {
         assert!(!raw_text.render().contains(CANARY));
         assert!(!serde_json::to_string(&raw_text).unwrap().contains(CANARY));
 
-        let mut raw_seq = Message::Sequence {
-            messages: vec![Message::Text { text: CANARY.to_owned() }],
-            separator: " ".to_owned(),
-        };
+        let mut raw_seq =
+            Message::Sequence { messages: vec![Message::Text { text: CANARY.to_owned() }], separator: " ".to_owned() };
         redact_scoped_message(&mut raw_seq, &lookup);
         assert!(!raw_seq.render().contains(CANARY));
         assert!(!serde_json::to_string(&raw_seq).unwrap().contains(CANARY));
@@ -1288,11 +1291,7 @@ mod tests {
         assert!(langs.len() >= 9, "expected all 9 shipped locales, got {}", langs.len());
         for lang in &langs {
             for key in ["view.tuning.failure_code", "view.tuning.option_reason_code"] {
-                assert!(
-                    lang.message(key).is_some(),
-                    "locale `{}` is missing catalog key `{key}`",
-                    lang.code
-                );
+                assert!(lang.message(key).is_some(), "locale `{}` is missing catalog key `{key}`", lang.code);
             }
         }
     }

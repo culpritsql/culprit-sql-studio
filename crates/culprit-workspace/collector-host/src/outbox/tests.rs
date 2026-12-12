@@ -1052,11 +1052,9 @@ async fn list_scoped_observation_ids_returns_empty_on_uninitialized_outbox_and_f
     }
     drop(outbox);
     let identity = read_identity(&bounded).unwrap();
-    let journal = repository::Journal::open_scoped(
-        &bounded.join(crate::journal_open::CAPTURE_JOURNAL_FILENAME),
-        &identity.id,
-    )
-    .unwrap();
+    let journal =
+        repository::Journal::open_scoped(&bounded.join(crate::journal_open::CAPTURE_JOURNAL_FILENAME), &identity.id)
+            .unwrap();
     let limited = journal.scoped_observation_ids_limited(route.id, route.generation, 2).unwrap();
     assert_eq!(limited.len(), 2, "scoped_observation_ids_limited must cap returned rows");
     assert_eq!(limited, vec![created_ids[2].clone(), created_ids[1].clone()]);

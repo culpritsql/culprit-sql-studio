@@ -783,7 +783,7 @@ fn workspace_finding_export_notes_quote_and_escape_hostile_plan_names_across_all
                 }],
             };
 
-            let q_rel = grammar.quote_strict(rel_raw);
+            let q_rel = grammar.quote_strict(rel_raw).unwrap();
             let md = export::finding_markdown_in(&resolved, &finding, &options).unwrap();
             let md_q_rel = culprit_plans::export::markdown::text(&q_rel);
             assert!(
@@ -833,10 +833,7 @@ fn workspace_finding_markdown_step_escapes_table_name_not_structural_bold() {
 
     for (rel_raw, expected_step_line) in [
         ("order_items", "Plan: the step to look at is **Seq Scan on order\\_items**."),
-        (
-            r#"a*`[b]<c|d\e"#,
-            r#"Plan: the step to look at is **Seq Scan on "a\*\`\[b\]&lt;c\|d\\e"**."#,
-        ),
+        (r#"a*`[b]<c|d\e"#, r#"Plan: the step to look at is **Seq Scan on "a\*\`\[b\]&lt;c\|d\\e"**."#),
     ] {
         let plan = Plan::from_parts(
             PortablePlan {

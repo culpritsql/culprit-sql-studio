@@ -4,11 +4,17 @@ use super::{NewIndex, Online};
 fn a_name_can_never_end_its_quoting() {
     let roster = culprit_portable_roster::builtin_roster();
     let postgres_profile = crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES).spec();
-    assert_eq!(crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).spec().dialect().quote("a]b"), "[a]]b]");
-    assert_eq!(crate::test_support::engine(&roster, &crate::engine_ids::MYSQL).spec().dialect().quote("a`b"), "`a``b`");
-    assert_eq!(postgres_profile.dialect().quote("Orders"), "\"Orders\"");
-    assert_eq!(postgres_profile.dialect().quote("orders"), "orders");
-    assert_eq!(postgres_profile.dialect().quote("1st"), "\"1st\"");
+    assert_eq!(
+        crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).spec().dialect().quote("a]b").unwrap(),
+        "[a]]b]"
+    );
+    assert_eq!(
+        crate::test_support::engine(&roster, &crate::engine_ids::MYSQL).spec().dialect().quote("a`b").unwrap(),
+        "`a``b`"
+    );
+    assert_eq!(postgres_profile.dialect().quote("Orders").unwrap(), "\"Orders\"");
+    assert_eq!(postgres_profile.dialect().quote("orders").unwrap(), "orders");
+    assert_eq!(postgres_profile.dialect().quote("1st").unwrap(), "\"1st\"");
 }
 
 #[test]

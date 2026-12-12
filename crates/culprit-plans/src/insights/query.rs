@@ -538,7 +538,11 @@ pub(super) fn correlated_subquery(cx: &Cx) -> Vec<Draft> {
                     None => rows_out(parent),
                 };
                 // PostgreSQL charges every run of the SubPlan to the parent's own cost.
-                (runs, first_object_label(cx.input.policy().grammar(), parent), (cx.share(parent) + cx.subtree(n)).min(1.0))
+                (
+                    runs,
+                    first_object_label(cx.input.policy().grammar(), parent),
+                    (cx.share(parent) + cx.subtree(n)).min(1.0),
+                )
             }
             () => {
                 if n.facts().dependent != Some(true) || n.facts().cacheable == Some(true) {

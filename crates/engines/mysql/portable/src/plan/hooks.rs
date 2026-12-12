@@ -124,7 +124,7 @@ fn known(yes: bool) -> &'static str {
 
 fn qualified_with(dialect: &dyn culprit_model::dialect::Dialect, table: &str) -> String {
     let parts: Vec<String> = table.split('.').map(clean_identifier).collect();
-    dialect.qualified(&parts.iter().map(String::as_str).collect::<Vec<_>>())
+    dialect.qualified(&parts.iter().map(String::as_str).collect::<Vec<_>>()).unwrap_or_else(|_| "…".to_owned())
 }
 
 fn table_leaf_label(node: &PlanNode, grammar: &culprit_model::GrammarProfile) -> String {
@@ -135,10 +135,7 @@ fn table_leaf_label(node: &PlanNode, grammar: &culprit_model::GrammarProfile) ->
 }
 
 fn table_leaf_raw(node: &PlanNode) -> String {
-    node.names
-        .relation
-        .as_ref()
-        .map_or_else(|| table_leaf(&what(node)), |rel| rel.relation.as_str().to_owned())
+    node.names.relation.as_ref().map_or_else(|| table_leaf(&what(node)), |rel| rel.relation.as_str().to_owned())
 }
 
 fn table_leaf(table: &str) -> String {
@@ -422,11 +419,8 @@ fn index_ignored(cx: &Context<'_>) -> Vec<InsightDraft> {
             .map(|name| culprit_model::plan::format_plan_ident_for_grammar(name, cx.policy.grammar()))
             .collect::<Vec<_>>()
             .join(", ");
-        d.title = t!(
-            "insight.index_ignored.title",
-            keys = keys_rendered,
-            table = table_leaf_label(n, cx.policy.grammar())
-        );
+        d.title =
+            t!("insight.index_ignored.title", keys = keys_rendered, table = table_leaf_label(n, cx.policy.grammar()));
         let (kept, rows, indexes) = (format::percent(kept), format::count(rows_read(n)), keys.len());
         d.detail = if n.act_rows.is_some() {
             t!("insight.index_ignored.detail_kept", kept = kept, rows = rows, indexes = indexes)

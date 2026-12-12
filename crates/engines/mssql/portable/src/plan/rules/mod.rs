@@ -247,9 +247,7 @@ fn what_for(n: &PlanNode, grammar: &culprit_model::GrammarProfile) -> String {
 
 fn first_object(n: &PlanNode) -> Option<String> {
     first_object_node(n).and_then(|node| {
-        node.object
-            .clone()
-            .or_else(|| node.names.relation.as_ref().map(|rel| rel.relation.as_str().to_owned()))
+        node.object.clone().or_else(|| node.names.relation.as_ref().map(|rel| rel.relation.as_str().to_owned()))
     })
 }
 
@@ -291,10 +289,10 @@ pub(super) fn qualified_relation(
 ) -> Option<String> {
     let schema = name.schema.as_ref()?.as_str();
     let relation = name.relation.as_str();
-    Some(match &name.catalog {
-        Some(catalog) => dialect.qualified(&[catalog.as_str(), schema, relation]),
-        None => dialect.qualified(&[schema, relation]),
-    })
+    match &name.catalog {
+        Some(catalog) => dialect.qualified(&[catalog.as_str(), schema, relation]).ok(),
+        None => dialect.qualified(&[schema, relation]).ok(),
+    }
 }
 
 fn table_leaf(table: &str) -> String {

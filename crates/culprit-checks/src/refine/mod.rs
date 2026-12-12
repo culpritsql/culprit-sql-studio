@@ -723,7 +723,7 @@ pub(crate) fn database_prefix(database: &str, grammar: &GrammarProfile) -> Optio
     if database.is_empty() {
         return None;
     }
-    let quoted = grammar.quote_strict(database);
+    let quoted = grammar.quote_strict(database).ok()?;
     let open = quoted.chars().next()?;
     Some((format!("{quoted}.{open}"), open.to_string()))
 }

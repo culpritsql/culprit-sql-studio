@@ -83,7 +83,11 @@ impl CulpritMcp {
             resolved
         };
         let result = reader
-            .analyze_authorized(source.local_capture_request(&resolved_observation_id, args.analysis, operation.clone()))
+            .analyze_authorized(source.local_capture_request(
+                &resolved_observation_id,
+                args.analysis,
+                operation.clone(),
+            ))
             .await
             .map_err(|error| {
                 if culprit_workspace::capture_scope_denied(&error) {

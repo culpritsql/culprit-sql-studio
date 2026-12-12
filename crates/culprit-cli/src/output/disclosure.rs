@@ -37,7 +37,8 @@ pub(super) fn query_progress(source: &culprit_core::QueryProgress) -> Result<cul
 
 pub(super) fn index_advice(source: &culprit_core::IndexAdvice) -> Result<culprit_core::IndexAdvice> {
     let roster = culprit_portable_roster::builtin_roster();
-    let engine = source.engine.as_ref().ok_or_else(|| culprit_core::telemetry::DeliveryProblem::InvalidContract.error())?;
+    let engine =
+        source.engine.as_ref().ok_or_else(|| culprit_core::telemetry::DeliveryProblem::InvalidContract.error())?;
     let policy = SqlDisclosure::redacted(roster.require(engine)?.grammar());
     let masker = culprit_workspace::presentation::mask::IdentityMasker::unstamped();
     let mut projected = source.clone();

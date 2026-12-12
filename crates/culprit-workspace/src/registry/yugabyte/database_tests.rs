@@ -1071,7 +1071,7 @@ async fn live_relocated_statement_extension_keeps_native_statistics_and_planning
     for sql in [
         format!(
             "ALTER EXTENSION pg_stat_statements SET SCHEMA {}",
-            roster.require(&engine_ids::YUGABYTE).unwrap().spec().dialect().quote(&before)
+            roster.require(&engine_ids::YUGABYTE).unwrap().spec().dialect().quote(&before).unwrap()
         ),
         format!("DROP SCHEMA {schema}"),
     ] {
@@ -1118,7 +1118,7 @@ async fn live_deferred_checks_and_foreign_keys_are_collected_until_validation() 
         let invalid_rows = admin.batch_execute(&tagged(&format!("ALTER TABLE {schema}.child VALIDATE CONSTRAINT \"Positive amount\""))).await.is_err();
         admin.batch_execute(&tagged(&format!("DELETE FROM {schema}.child"))).await.map_err(map_error)?;
         for name in ["Positive amount", "Parent FK"] {
-            admin.batch_execute(&tagged(&format!("ALTER TABLE {schema}.child VALIDATE CONSTRAINT {}", roster.require(&engine_ids::YUGABYTE).unwrap().spec().dialect().quote(name)))).await.map_err(map_error)?;
+            admin.batch_execute(&tagged(&format!("ALTER TABLE {schema}.child VALIDATE CONSTRAINT {}", roster.require(&engine_ids::YUGABYTE).unwrap().spec().dialect().quote(name).unwrap()))).await.map_err(map_error)?;
         }
         let after = provider.acquire_snapshot("validated-constraint-test", &options).await
             .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))?;

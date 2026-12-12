@@ -1361,7 +1361,10 @@ fn round40_criticals_explain_operators_multiline_comments_and_user_functions_nev
 
     let sqlite_junk = "|--SCAN orders host=prod.internal /etc/passwd";
     let sqlite_junk_out = crate::redact::redact_native_in(sqlite_junk, sqlite_policy);
-    assert!(!sqlite_junk_out.contains("prod.internal") && !sqlite_junk_out.contains("/etc/passwd"), "{sqlite_junk_out:?}");
+    assert!(
+        !sqlite_junk_out.contains("prod.internal") && !sqlite_junk_out.contains("/etc/passwd"),
+        "{sqlite_junk_out:?}"
+    );
     assert_eq!(crate::redact::redact_native_in(&sqlite_junk_out, sqlite_policy), sqlite_junk_out);
 
     // Critical #7: MySQL EXPLAIN TREE database qualifier stripping and arbitrary tail rejection.
@@ -1381,7 +1384,10 @@ fn round40_criticals_explain_operators_multiline_comments_and_user_functions_nev
 
     let mysql_junk = "-> Nested loop inner join host=prod.internal secret=CANARY_MY_JUNK  (cost=1 rows=1)";
     let mysql_junk_out = crate::redact::redact_native_in(mysql_junk, mysql_policy);
-    assert!(!mysql_junk_out.contains("prod.internal") && !mysql_junk_out.contains("CANARY_MY_JUNK"), "{mysql_junk_out:?}");
+    assert!(
+        !mysql_junk_out.contains("prod.internal") && !mysql_junk_out.contains("CANARY_MY_JUNK"),
+        "{mysql_junk_out:?}"
+    );
 
     // Critical #7: ClickHouse remote/URL endpoints and database qualifiers.
     let ch_policy = roster.require(&crate::engine_ids::CLICKHOUSE).unwrap().plan_policy();
@@ -1437,7 +1443,10 @@ fn round40_criticals_explain_operators_multiline_comments_and_user_functions_nev
         let id = owner.id();
         let policy = owner.plan_policy();
         for (input, canaries) in [
-            ("Seq Scan on orders /* a\nb */  Remote Server: prod_billing_srv", &["Remote Server", "prod_billing_srv"][..]),
+            (
+                "Seq Scan on orders /* a\nb */  Remote Server: prod_billing_srv",
+                &["Remote Server", "prod_billing_srv"][..],
+            ),
             ("Seq Scan on orders 'a\nb'  Remote Server: prod_billing_srv", &["Remote Server", "prod_billing_srv"][..]),
             ("Filter: (x = /* a\nb */ 1)  Remote Server: prod_billing_srv", &["Remote Server", "prod_billing_srv"][..]),
         ] {
@@ -1504,7 +1513,10 @@ fn round40_criticals_explain_operators_multiline_comments_and_user_functions_nev
         let funcs = &redacted.root.facts.user_functions;
         let wire = serde_json::to_string(funcs).unwrap();
         assert!(!wire.contains("prod_srv"), "{id:?} user_functions leaked server: {wire}");
-        assert!(!wire.contains("SECRET_UF") && !wire.contains("fn_bad"), "{id:?} user_functions leaked non-ident: {wire}");
+        assert!(
+            !wire.contains("SECRET_UF") && !wire.contains("fn_bad"),
+            "{id:?} user_functions leaked non-ident: {wire}"
+        );
         assert!(funcs.iter().any(|f| f == "fn_ok"), "{id:?} lost valid user function: {wire}");
         if id == crate::engine_ids::MYSQL || id == crate::engine_ids::CLICKHOUSE || id == crate::engine_ids::SQLITE {
             assert!(!wire.contains("prod_db"), "{id:?} user_functions leaked 2-part db qualifier: {wire}");
@@ -1527,7 +1539,9 @@ fn round40_criticals_explain_operators_multiline_comments_and_user_functions_nev
 
 #[test]
 fn digit_prefixed_plan_identifiers_preserve_valid_names_and_mask_numbers() {
-    use culprit_model::plan::{NodeKind, PlanFacts, PlanKind, PlanNode, PlanNodeFacts, PlanNodeNames, PortablePlan, SqlIdent};
+    use culprit_model::plan::{
+        NodeKind, PlanFacts, PlanKind, PlanNode, PlanNodeFacts, PlanNodeNames, PortablePlan, SqlIdent,
+    };
 
     let roster = culprit_portable_roster::builtin_roster();
     let make_plan = |engine: culprit_model::EngineId, index: &str, op: &str| PortablePlan {
@@ -1658,7 +1672,8 @@ fn digit_prefixed_plan_identifiers_preserve_valid_names_and_mask_numbers() {
         assert!(!culprit_model::plan::is_valid_decoded_plan_ident(""));
         let overbound = "a".repeat(129);
         assert!(make_plan(id.clone(), &overbound, op).root.names.index.is_some(), "{id:?} setup must type over-bound");
-        let over_redacted = culprit_plans::redact::redact_portable_plan(&make_plan(id.clone(), &overbound, op), policy, None);
+        let over_redacted =
+            culprit_plans::redact::redact_portable_plan(&make_plan(id.clone(), &overbound, op), policy, None);
         assert_eq!(over_redacted.root.index, None, "{id:?} must drop over-bound Class-2 index");
         assert_eq!(over_redacted.root.names.index, None, "{id:?} must drop over-bound Class-1 names.index");
 
@@ -1671,19 +1686,36 @@ fn digit_prefixed_plan_identifiers_preserve_valid_names_and_mask_numbers() {
                 Some(bad),
                 "{id:?} Class-1 names.index keeps single component {bad:?}"
             );
-            let quoted = grammar.quote_strict(bad);
+            let quoted = grammar.quote_strict(bad).unwrap();
             let input = culprit_plans::insights::PlanInput::for_policy(&redacted, policy);
             let tree = culprit_plans::export::format_plan_tree_in(input);
             assert!(tree.contains(&quoted), "{id:?} tree must quote Class-1 index {quoted:?}: {tree}");
-            assert_plan_never_unquoted(&tree, grammar, &[bad], &[bad], PlanRenderFormat::Plain, &format!("{id:?} tree"));
+            assert_plan_never_unquoted(
+                &tree,
+                grammar,
+                &[bad],
+                &[bad],
+                PlanRenderFormat::Plain,
+                &format!("{id:?} tree"),
+            );
             let where_text = culprit_plans::export::where_for_grammar(&redacted.root, grammar);
             assert!(where_text.contains(&quoted), "{id:?} where_for_grammar must quote {quoted:?}: {where_text}");
-            assert_plan_never_unquoted(&where_text, grammar, &[bad], &[bad], PlanRenderFormat::Plain, &format!("{id:?} where"));
+            assert_plan_never_unquoted(
+                &where_text,
+                grammar,
+                &[bad],
+                &[bad],
+                PlanRenderFormat::Plain,
+                &format!("{id:?} where"),
+            );
 
             // Same 14 values with a format (`\u{202E}`) or control (`\x07`) char inserted are withheld in Class 1 too.
             for injected in [format!("{bad}\u{202E}x"), format!("{bad}\x07x")] {
                 if injected.contains('\x07') {
-                    assert!(SqlIdent::new(injected.as_str()).is_err(), "{id:?} SqlIdent must refuse Cc-bearing {injected:?}");
+                    assert!(
+                        SqlIdent::new(injected.as_str()).is_err(),
+                        "{id:?} SqlIdent must refuse Cc-bearing {injected:?}"
+                    );
                 } else {
                     assert!(
                         make_plan(id.clone(), &injected, op).root.names.index.is_some(),
@@ -1775,10 +1807,8 @@ fn digit_prefixed_plan_identifiers_preserve_valid_names_and_mask_numbers() {
         pg,
     );
     assert!(pg_class1_json.contains(r#""Index Name": "123 orders""#), "PG Class-1 JSON Index Name: {pg_class1_json}");
-    let pg_class2_text = crate::redact::redact_native_in(
-        "Index Scan using 123 orders on orders  (cost=0.00..1.00 rows=1 width=4)",
-        pg,
-    );
+    let pg_class2_text =
+        crate::redact::redact_native_in("Index Scan using 123 orders on orders  (cost=0.00..1.00 rows=1 width=4)", pg);
     assert!(!pg_class2_text.contains("123"), "PG Class-2 text leaked multi-token Index Name: {pg_class2_text}");
 
     let mysql = roster.require(&crate::engine_ids::MYSQL).unwrap().plan_policy();
@@ -1817,10 +1847,7 @@ fn round42b_t1_c1_lone_cr_same_line_labels_and_nospace_colons_withhold_across_en
                 "Filter: (x = /* outer /* inner\n */ outer */ 1)  Remote:prod_billing_srv",
                 &["Remote", "prod_billing_srv"][..],
             ),
-            (
-                "Seq Scan on orders /* a\nb */  Remote:prod_billing_srv",
-                &["Remote", "prod_billing_srv"][..],
-            ),
+            ("Seq Scan on orders /* a\nb */  Remote:prod_billing_srv", &["Remote", "prod_billing_srv"][..]),
             ("Filter: (x = 1)  Remote:=prod_billing_srv", &["Remote", "prod_billing_srv"][..]),
         ] {
             let out = crate::redact::redact_native_in(input, policy);
@@ -1919,11 +1946,7 @@ fn round42b_t1_h1_worker_synthetic_clickhouse_qualifiers_and_continuations() {
             "Worker 0:  Buffers: shared hit=5",
             "Worker 0:  actual time=0.123..1.456 rows=42 loops=1",
         ] {
-            assert_eq!(
-                crate::redact::redact_native_in(good, policy),
-                good,
-                "{id:?} valid Worker line should survive"
-            );
+            assert_eq!(crate::redact::redact_native_in(good, policy), good, "{id:?} valid Worker line should survive");
         }
 
         let qual = crate::redact::redact_native_in("Filter: (prod_db.public.orders.k = 1)", policy);
@@ -1951,8 +1974,7 @@ fn round42b_t1_h1_worker_synthetic_clickhouse_qualifiers_and_continuations() {
             }
             assert_eq!(crate::redact::redact_native_in(&out, policy), out);
         }
-        let cont_qual =
-            crate::redact::redact_native_in("Filter: (x = 1)\n  AND (prod_db.public.orders.y = 2)", policy);
+        let cont_qual = crate::redact::redact_native_in("Filter: (x = 1)\n  AND (prod_db.public.orders.y = 2)", policy);
         assert!(!cont_qual.contains("prod_db"), "{id:?} continuation leaked DB qualifier: {cont_qual:?}");
         assert!(cont_qual.contains("public.orders.y = ?"), "{id:?}: {cont_qual:?}");
     }
@@ -1991,7 +2013,10 @@ fn round42b_t1_h1_worker_synthetic_clickhouse_qualifiers_and_continuations() {
         mysql,
     );
     assert!(!mysql_quoted_paren.contains("prod_db"), "MySQL quoted paren leaked DB qualifier: {mysql_quoted_paren:?}");
-    assert!(mysql_quoted_paren.contains("`orders`.`k` = ?"), "MySQL quoted paren lost table.col: {mysql_quoted_paren:?}");
+    assert!(
+        mysql_quoted_paren.contains("`orders`.`k` = ?"),
+        "MySQL quoted paren lost table.col: {mysql_quoted_paren:?}"
+    );
     let mysql_filter =
         crate::redact::redact_native_in("-> Filter: (prod_db.orders.k = 1 AND o.customer_id = 7)", mysql);
     assert!(!mysql_filter.contains("prod_db"), "MySQL Filter leaked DB qualifier: {mysql_filter:?}");
@@ -2026,7 +2051,10 @@ fn round42b_t1_h1_worker_synthetic_clickhouse_qualifiers_and_continuations() {
     //    safe phase descriptions where declared, and `(…)` otherwise; sensitive storage/URL operators
     //    mask their target to `(…)`.
     let ch = roster.require(&crate::engine_ids::CLICKHOUSE).unwrap().plan_policy();
-    assert_eq!(crate::redact::redact_native_in("ReadFromMergeTree (secret_db.events)", ch), "ReadFromMergeTree (events)");
+    assert_eq!(
+        crate::redact::redact_native_in("ReadFromMergeTree (secret_db.events)", ch),
+        "ReadFromMergeTree (events)"
+    );
     assert_eq!(crate::redact::redact_native_in("ReadFromTable (secret_db.orders)", ch), "ReadFromTable (orders)");
     assert_eq!(
         crate::redact::redact_native_in("ReadFromMemoryStorage (secret_db.tmp_buf)", ch),
@@ -2055,26 +2083,11 @@ fn round43b_c3_adjacent_multiline_spans_stay_disjoint_and_idempotent() {
 
     // 1. All 3 exact R43b-C3 repros must keep adjacent multiline spans disjoint across all 6 engines.
     let repros: &[(&str, &[&str])] = &[
-        (
-            "Filter: (x = 'a\nb')\nForeign Scan on prod_db.public.orders /*\n*/",
-            &["prod_db", "Foreign Scan", "orders"],
-        ),
-        (
-            "Filter: (x = 'a\nb')\nSecretEndpoint prod_billing_srv /*",
-            &["SecretEndpoint", "prod_billing_srv"],
-        ),
-        (
-            "-> Filter: (k = 'a\nb')\n-> Table scan on prod_db.orders /*\n*/",
-            &["prod_db", "Table scan", "orders"],
-        ),
-        (
-            "-> Filter: (k = 'a\\'\n)\n-> Table scan on prod_db.orders /*\n*/",
-            &["prod_db", "Table scan"],
-        ),
-        (
-            "Filter: (x = 'a\nb') /*\nSecretEndpoint prod_billing_srv",
-            &["SecretEndpoint", "prod_billing_srv"],
-        ),
+        ("Filter: (x = 'a\nb')\nForeign Scan on prod_db.public.orders /*\n*/", &["prod_db", "Foreign Scan", "orders"]),
+        ("Filter: (x = 'a\nb')\nSecretEndpoint prod_billing_srv /*", &["SecretEndpoint", "prod_billing_srv"]),
+        ("-> Filter: (k = 'a\nb')\n-> Table scan on prod_db.orders /*\n*/", &["prod_db", "Table scan", "orders"]),
+        ("-> Filter: (k = 'a\\'\n)\n-> Table scan on prod_db.orders /*\n*/", &["prod_db", "Table scan"]),
+        ("Filter: (x = 'a\nb') /*\nSecretEndpoint prod_billing_srv", &["SecretEndpoint", "prod_billing_srv"]),
     ];
 
     for owner in roster.engines() {
@@ -2140,10 +2153,7 @@ fn round43b_c3_adjacent_multiline_spans_stay_disjoint_and_idempotent() {
 
     let mysql = roster.require(&crate::engine_ids::MYSQL).unwrap().plan_policy();
     assert_eq!(
-        crate::redact::redact_native_in(
-            "-> Filter: (k = 'a\nb')\n-> Table scan on prod_db.orders /*\n*/",
-            mysql,
-        ),
+        crate::redact::redact_native_in("-> Filter: (k = 'a\nb')\n-> Table scan on prod_db.orders /*\n*/", mysql,),
         "-> Filter: (k = '?')\n…",
         "MySQL Repro 3 must keep line 0 Filter and withhold line 2..3 block"
     );
@@ -2248,12 +2258,18 @@ fn property_text_and_native_plan_redaction_is_idempotent_over_adversarial_corpus
         for &sample in corpus {
             let native_once = crate::redact::redact_native_in(sample, policy);
             let native_twice = crate::redact::redact_native_in(&native_once, policy);
-            assert_eq!(native_once, native_twice, "{id:?} redact_native_in not idempotent for corpus sample {sample:?}");
+            assert_eq!(
+                native_once, native_twice,
+                "{id:?} redact_native_in not idempotent for corpus sample {sample:?}"
+            );
 
             if !sample.trim_start().starts_with(['{', '[', '<']) {
                 let text_once = culprit_model::plan::redact_text_plan(sample, grammar);
                 let text_twice = culprit_model::plan::redact_text_plan(&text_once, grammar);
-                assert_eq!(text_once, text_twice, "{id:?} redact_text_plan not idempotent for corpus sample {sample:?}");
+                assert_eq!(
+                    text_once, text_twice,
+                    "{id:?} redact_text_plan not idempotent for corpus sample {sample:?}"
+                );
             }
         }
 
@@ -2294,7 +2310,9 @@ fn property_text_and_native_plan_redaction_is_idempotent_over_adversarial_corpus
 
 #[test]
 fn round43b_h6_h7_position_decides_digit_leading_plan_names_and_masks_numbers_in_expressions() {
-    use culprit_model::plan::{NodeKind, PlanFacts, PlanKind, PlanNode, PlanNodeFacts, PlanNodeNames, PortablePlan, SqlIdent};
+    use culprit_model::plan::{
+        NodeKind, PlanFacts, PlanKind, PlanNode, PlanNodeFacts, PlanNodeNames, PortablePlan, SqlIdent,
+    };
 
     let roster = culprit_portable_roster::builtin_roster();
 
@@ -2433,7 +2451,8 @@ fn round43b_h6_h7_position_decides_digit_leading_plan_names_and_masks_numbers_in
             );
         }
 
-        let at_limit = culprit_plans::redact::redact_portable_plan(&make_slot_plan(&max_valid_digit_name), policy, None);
+        let at_limit =
+            culprit_plans::redact::redact_portable_plan(&make_slot_plan(&max_valid_digit_name), policy, None);
         assert_eq!(
             at_limit.root.index.as_deref(),
             Some(max_valid_digit_name.as_str()),
@@ -2447,10 +2466,7 @@ fn round43b_h6_h7_position_decides_digit_leading_plan_names_and_masks_numbers_in
 
         let over_limit =
             culprit_plans::redact::redact_portable_plan(&make_slot_plan(&overlong_digit_name), policy, None);
-        assert_eq!(
-            over_limit.root.index, None,
-            "{id:?} 129-char digit-leading name slot token must be withheld"
-        );
+        assert_eq!(over_limit.root.index, None, "{id:?} 129-char digit-leading name slot token must be withheld");
         assert_eq!(
             over_limit.root.names.index, None,
             "{id:?} 129-char digit-leading names.index token must be withheld"
@@ -2515,10 +2531,7 @@ fn round43b_h6_h7_position_decides_digit_leading_plan_names_and_masks_numbers_in
     )
     .unwrap();
     let redacted_index_plan = culprit_plans::redact_plan_in(&index_plan, scope).unwrap();
-    assert_eq!(
-        redacted_index_plan.portable().root.children[0].index.as_deref(),
-        Some("14_sensor_readings_pkey")
-    );
+    assert_eq!(redacted_index_plan.portable().root.children[0].index.as_deref(), Some("14_sensor_readings_pkey"));
     assert_eq!(
         redacted_index_plan.portable().root.children[0].names.index.as_ref().map(SqlIdent::as_str),
         Some("14_sensor_readings_pkey")
@@ -2610,14 +2623,22 @@ fn assert_separator_splits_text_plan(sep: char, label: &str) {
                 assert!(!native.contains(canary), "{id:?} {label} {case} native leaked {canary}: {native:?}");
             }
             assert!(!native.contains(sep), "{id:?} {label} {case} native kept separator {sep:?}: {native:?}");
-            assert_eq!(crate::redact::redact_native_in(&native, policy), native, "{id:?} {label} {case} native not idempotent");
+            assert_eq!(
+                crate::redact::redact_native_in(&native, policy),
+                native,
+                "{id:?} {label} {case} native not idempotent"
+            );
 
             let text = culprit_model::plan::redact_text_plan(input, grammar);
             for &canary in canaries {
                 assert!(!text.contains(canary), "{id:?} {label} {case} text leaked {canary}: {text:?}");
             }
             assert!(!text.contains(sep), "{id:?} {label} {case} text kept separator {sep:?}: {text:?}");
-            assert_eq!(culprit_model::plan::redact_text_plan(&text, grammar), text, "{id:?} {label} {case} text not idempotent");
+            assert_eq!(
+                culprit_model::plan::redact_text_plan(&text, grammar),
+                text,
+                "{id:?} {label} {case} text not idempotent"
+            );
         }
 
         if id == crate::engine_ids::POSTGRES || id == crate::engine_ids::YUGABYTE {
@@ -2722,7 +2743,7 @@ fn round44a_h3_h4_qualifier_cutting_matrix_across_all_positions_quotes_comments_
                     match quote_mode {
                         "bare" => ident.to_owned(),
                         "double_quote" => format!("\"{ident}\""),
-                        "native_quote" => grammar.quote_strict(ident),
+                        "native_quote" => grammar.quote_strict(ident).unwrap(),
                         "mixed_double_quote" => {
                             if ident == "orders" || ident == "k" || ident == "my_type" || ident == "my_fn" {
                                 format!("\"{ident}\"")
@@ -2735,14 +2756,17 @@ fn round44a_h3_h4_qualifier_cutting_matrix_across_all_positions_quotes_comments_
                 };
                 let join = |parts: &[&str]| -> String { parts.iter().map(|p| q(p)).collect::<Vec<_>>().join(sep) };
 
-                let rel = if keep >= 2 { join(&["canary_db", "public", "orders"]) } else { join(&["canary_db", "orders"]) };
+                let rel =
+                    if keep >= 2 { join(&["canary_db", "public", "orders"]) } else { join(&["canary_db", "orders"]) };
                 let over_rel = if keep >= 2 {
                     join(&["srv_a", "cat_b", "canary_db", "public", "orders"])
                 } else {
                     join(&["srv_a", "cat_b", "canary_db", "orders"])
                 };
-                let ty = if keep >= 2 { join(&["canary_db", "public", "my_type"]) } else { join(&["canary_db", "my_type"]) };
-                let fun = if keep >= 2 { join(&["canary_db", "public", "my_fn"]) } else { join(&["canary_db", "my_fn"]) };
+                let ty =
+                    if keep >= 2 { join(&["canary_db", "public", "my_type"]) } else { join(&["canary_db", "my_type"]) };
+                let fun =
+                    if keep >= 2 { join(&["canary_db", "public", "my_fn"]) } else { join(&["canary_db", "my_fn"]) };
                 let col = if keep >= 2 {
                     join(&["canary_db", "public", "orders", "k"])
                 } else {
@@ -2829,7 +2853,9 @@ fn round44a_h3_h4_qualifier_cutting_matrix_across_all_positions_quotes_comments_
                     let once = culprit_plans::redact::redact_portable_plan(&plan, policy, None);
                     let pred_once = once.root.predicate.as_deref().unwrap_or("");
                     assert!(
-                        !pred_once.contains("canary_db") && !pred_once.contains("srv_a") && !pred_once.contains("cat_b"),
+                        !pred_once.contains("canary_db")
+                            && !pred_once.contains("srv_a")
+                            && !pred_once.contains("cat_b"),
                         "{id:?} portable {pos} ({quote_mode}, comment={comment_mode}) leaked DB qualifier in {pred_once:?} (from {expr:?})"
                     );
                     assert!(
@@ -2840,7 +2866,9 @@ fn round44a_h3_h4_qualifier_cutting_matrix_across_all_positions_quotes_comments_
                         !pred_once.contains("….…."),
                         "{id:?} portable {pos} ({quote_mode}, comment={comment_mode}) emitted multiple leading ellipses: {pred_once:?}"
                     );
-                    if quote_mode == "bare" && let Some(leaf) = expected_kept_leaf {
+                    if quote_mode == "bare"
+                        && let Some(leaf) = expected_kept_leaf
+                    {
                         assert!(
                             pred_once.contains(leaf),
                             "{id:?} portable {pos} ({quote_mode}, comment={comment_mode}) withheld instead of preserving {leaf:?}: {pred_once:?}"
@@ -2856,32 +2884,33 @@ fn round44a_h3_h4_qualifier_cutting_matrix_across_all_positions_quotes_comments_
                     //    Line-comment (`-- c\n`) cases contain newlines that intentionally split single-line
                     //    SQLite text lines, so keep those in JSON/PG/MySQL multiline carriers while running
                     //    single-line block/none modes across all native carriers.
-                    let native_inputs: Vec<String> = if id == crate::engine_ids::POSTGRES || id == crate::engine_ids::YUGABYTE {
-                        vec![
-                            format!("Filter: {expr}"),
-                            format!(
-                                r#"{{"Plan":{{"Node Type":"Seq Scan","Filter":{}}}}}"#,
+                    let native_inputs: Vec<String> =
+                        if id == crate::engine_ids::POSTGRES || id == crate::engine_ids::YUGABYTE {
+                            vec![
+                                format!("Filter: {expr}"),
+                                format!(
+                                    r#"{{"Plan":{{"Node Type":"Seq Scan","Filter":{}}}}}"#,
+                                    serde_json::to_string(&expr).unwrap()
+                                ),
+                            ]
+                        } else if id == crate::engine_ids::MYSQL {
+                            vec![
+                                format!("-> Filter: {expr}"),
+                                format!(
+                                    r#"{{"query_block":{{"table":{{"attached_condition":{}}}}}}}"#,
+                                    serde_json::to_string(&expr).unwrap()
+                                ),
+                            ]
+                        } else if id == crate::engine_ids::SQLITE && comment_mode != "line" {
+                            vec![format!("|--SEARCH orders USING INDEX ix {expr}")]
+                        } else if id == crate::engine_ids::CLICKHOUSE {
+                            vec![format!(
+                                r#"{{"Plan":{{"Node Type":"Filter","Description":{}}}}}"#,
                                 serde_json::to_string(&expr).unwrap()
-                            ),
-                        ]
-                    } else if id == crate::engine_ids::MYSQL {
-                        vec![
-                            format!("-> Filter: {expr}"),
-                            format!(
-                                r#"{{"query_block":{{"table":{{"attached_condition":{}}}}}}}"#,
-                                serde_json::to_string(&expr).unwrap()
-                            ),
-                        ]
-                    } else if id == crate::engine_ids::SQLITE && comment_mode != "line" {
-                        vec![format!("|--SEARCH orders USING INDEX ix {expr}")]
-                    } else if id == crate::engine_ids::CLICKHOUSE {
-                        vec![format!(
-                            r#"{{"Plan":{{"Node Type":"Filter","Description":{}}}}}"#,
-                            serde_json::to_string(&expr).unwrap()
-                        )]
-                    } else {
-                        vec![]
-                    };
+                            )]
+                        } else {
+                            vec![]
+                        };
 
                     for native_in in native_inputs {
                         let out = crate::redact::redact_native_in(&native_in, policy);
@@ -2930,8 +2959,14 @@ fn round44a_h3_h4_report_repros_object_labels_and_backstop() {
         }
 
         // Object-name labels capped at keep_parts (= 2 on PG/YB).
-        assert_eq!(crate::redact::redact_native_in("Relation: prod_db.public.orders", policy), "Relation: public.orders");
-        assert_eq!(crate::redact::redact_native_in("Trigger: prod_db.public.trg_audit", policy), "Trigger: public.trg_audit");
+        assert_eq!(
+            crate::redact::redact_native_in("Relation: prod_db.public.orders", policy),
+            "Relation: public.orders"
+        );
+        assert_eq!(
+            crate::redact::redact_native_in("Trigger: prod_db.public.trg_audit", policy),
+            "Trigger: public.trg_audit"
+        );
         assert_eq!(
             crate::redact::redact_native_in("Conflict Arbiter Indexes: prod_db.public.idx_orders", policy),
             "Conflict Arbiter Indexes: public.idx_orders"
@@ -2948,11 +2983,7 @@ fn round44a_h3_h4_report_repros_object_labels_and_backstop() {
         assert_eq!(crate::redact::redact_native_in("Trigger: prod_db/*c*/.public.trg_audit", policy), "…");
 
         // Backstop: dangling dot and unclassifiable part adjacent to dot withhold.
-        for bad in [
-            "Filter: (prod_db. = 1)",
-            "Filter: (prod_db.. = 1)",
-            "Filter: ('x'.prod_db.public.orders = 1)",
-        ] {
+        for bad in ["Filter: (prod_db. = 1)", "Filter: (prod_db.. = 1)", "Filter: ('x'.prod_db.public.orders = 1)"] {
             let out = crate::redact::redact_native_in(bad, policy);
             assert_eq!(out, "…", "{id:?} backstop must withhold {bad:?}, got {out:?}");
             assert!(!out.contains("prod_db"));
@@ -3004,10 +3035,7 @@ fn round44a_h3_h4_report_repros_object_labels_and_backstop() {
         crate::redact::redact_native_in("|--SEARCH orders USING INDEX ix ('x'.attached_vault.orders = 1)", sqlite),
         "…"
     );
-    assert_eq!(
-        crate::redact::redact_native_in("|--SEARCH orders USING INDEX ix (attached_vault. = 1)", sqlite),
-        "…"
-    );
+    assert_eq!(crate::redact::redact_native_in("|--SEARCH orders USING INDEX ix (attached_vault. = 1)", sqlite), "…");
 }
 
 #[test]
@@ -3179,14 +3207,14 @@ fn assert_plan_never_unquoted(
     context: &str,
 ) {
     for &req in required_present {
-        let q = grammar.quote_strict(req);
+        let q = grammar.quote_strict(req).unwrap();
         let present = match format {
             PlanRenderFormat::Plain => rendered.contains(&q),
             PlanRenderFormat::Markdown => {
                 rendered.contains(&culprit_plans::export::markdown::text(&q))
                     || rendered.contains(&culprit_plans::export::markdown::code(&q))
                     || hostile_names.iter().any(|&other| {
-                        let qo = grammar.quote_strict(other);
+                        let qo = grammar.quote_strict(other).unwrap();
                         rendered.contains(&culprit_plans::export::markdown::code(&format!("{q}.{qo}")))
                             || rendered.contains(&culprit_plans::export::markdown::code(&format!("{qo}.{q}")))
                     })
@@ -3201,7 +3229,7 @@ fn assert_plan_never_unquoted(
 
     let mut quoted_forms: Vec<String> = Vec::new();
     for &name in hostile_names {
-        let q = grammar.quote_strict(name);
+        let q = grammar.quote_strict(name).unwrap();
         match format {
             PlanRenderFormat::Plain => quoted_forms.push(q),
             PlanRenderFormat::Markdown => {
@@ -3213,9 +3241,9 @@ fn assert_plan_never_unquoted(
     }
     if matches!(format, PlanRenderFormat::Markdown) {
         for &a in hostile_names {
-            let qa = grammar.quote_strict(a);
+            let qa = grammar.quote_strict(a).unwrap();
             for &b in hostile_names {
-                let qb = grammar.quote_strict(b);
+                let qb = grammar.quote_strict(b).unwrap();
                 quoted_forms.push(culprit_plans::export::markdown::code(&format!("{qa}.{qb}")));
             }
         }
@@ -3318,17 +3346,14 @@ fn count_unescaped_md_pipes(line: &str) -> usize {
 }
 
 fn assert_md_escaping_intact(md: &str, context: &str) {
-    let outside = strip_balanced_md_code_spans(md)
-        .unwrap_or_else(|err| panic!("{context}: broken Markdown code span: {err}"));
+    let outside =
+        strip_balanced_md_code_spans(md).unwrap_or_else(|err| panic!("{context}: broken Markdown code span: {err}"));
     assert!(!outside.contains("<img"), "{context}: raw `<img` tag leaked in Markdown:\n{md}");
     assert!(
         !outside.replace("\\](", "").contains("]("),
         "{context}: unescaped Markdown link syntax `](` leaked:\n{md}"
     );
-    assert!(
-        !outside.replace("\\`", "").contains('`'),
-        "{context}: unescaped backtick leaked outside code span:\n{md}"
-    );
+    assert!(!outside.replace("\\`", "").contains('`'), "{context}: unescaped backtick leaked outside code span:\n{md}");
     for (idx, _) in outside.match_indices('&') {
         let tail = &outside[idx..];
         assert!(
@@ -3540,18 +3565,18 @@ fn round44b_h1_class1_hostile_names_survive_single_component_and_render_strictly
                     && !wire.contains("CANARY_HINT_CAT")
             );
 
-            let q_rel = grammar.quote_strict(rel_raw);
-            let q_idx = grammar.quote_strict(idx_raw);
+            let q_rel = grammar.quote_strict(rel_raw).unwrap();
+            let q_idx = grammar.quote_strict(idx_raw).unwrap();
             let q_rel_full = if keep_schema {
-                format!("{}.{q_rel}", grammar.quote_strict(schema_raw))
+                format!("{}.{q_rel}", grammar.quote_strict(schema_raw).unwrap())
             } else {
                 q_rel.clone()
             };
-            let q_hint_rel = grammar.quote_strict(hint_rel_raw);
-            let q_hint_eq = grammar.quote_strict(hint_eq_raw);
-            let q_hint_ineq = grammar.quote_strict(hint_ineq_raw);
-            let q_hint_inc = grammar.quote_strict(hint_inc_raw);
-            let q_parent = grammar.quote_strict(parent_raw);
+            let q_hint_rel = grammar.quote_strict(hint_rel_raw).unwrap();
+            let q_hint_eq = grammar.quote_strict(hint_eq_raw).unwrap();
+            let q_hint_ineq = grammar.quote_strict(hint_ineq_raw).unwrap();
+            let q_hint_inc = grammar.quote_strict(hint_inc_raw).unwrap();
+            let q_parent = grammar.quote_strict(parent_raw).unwrap();
             // Lookup-only Class-1 fields (`names.alias` and `facts.changed_columns`) are not interpolated into
             // plan text renderings; verify their structural survival directly on the redacted portable plan.
             if keep_schema {
@@ -3578,10 +3603,18 @@ fn round44b_h1_class1_hostile_names_survive_single_component_and_render_strictly
             //    `ident_keep_parts >= 2`) and index; does not render alias, partition_parent, hints, or changed_columns.
             let input = culprit_plans::insights::PlanInput::for_policy(&redacted, policy);
             let tree = culprit_plans::export::format_plan_tree_in(input);
-            let tree_req: Vec<&str> = if keep_schema { vec![schema_raw, rel_raw, idx_raw] } else { vec![rel_raw, idx_raw] };
+            let tree_req: Vec<&str> =
+                if keep_schema { vec![schema_raw, rel_raw, idx_raw] } else { vec![rel_raw, idx_raw] };
             assert!(tree.contains(&q_rel_full), "{id:?} tree must quote relation {q_rel_full:?}: {tree}");
             assert!(tree.contains(&q_idx), "{id:?} tree must quote index {q_idx:?}: {tree}");
-            assert_plan_never_unquoted(&tree, grammar, all_ten, &tree_req, PlanRenderFormat::Plain, &format!("{id:?} tree"));
+            assert_plan_never_unquoted(
+                &tree,
+                grammar,
+                all_ten,
+                &tree_req,
+                PlanRenderFormat::Plain,
+                &format!("{id:?} tree"),
+            );
 
             // 2. `where_for_grammar` (leaf relation + index) and `node_label_for_grammar` (leaf relation only).
             let where_text = culprit_plans::export::where_for_grammar(&redacted.root, grammar);
@@ -3607,7 +3640,7 @@ fn round44b_h1_class1_hostile_names_survive_single_component_and_render_strictly
             //    + escaping check. Surfaces schema (when kept), relation, index, and all 4 index_hint names;
             //    lookup-only fields (`alias`, `changed_columns`) and `partition_parent` (insights-only) do not render here.
             let q_hint_rel_full = if keep_schema {
-                format!("{}.{q_hint_rel}", grammar.quote_strict(schema_raw))
+                format!("{}.{q_hint_rel}", grammar.quote_strict(schema_raw).unwrap())
             } else {
                 q_hint_rel.clone()
             };
@@ -3629,7 +3662,10 @@ fn round44b_h1_class1_hostile_names_survive_single_component_and_render_strictly
                 "{id:?} md must contain quoted+escaped hint target {q_hint_rel_full:?}: {md}"
             );
             assert!(md.contains(&md_q_eq), "{id:?} md must contain quoted+escaped hint equality {md_q_eq:?}: {md}");
-            assert!(md.contains(&md_q_ineq), "{id:?} md must contain quoted+escaped hint inequality {md_q_ineq:?}: {md}");
+            assert!(
+                md.contains(&md_q_ineq),
+                "{id:?} md must contain quoted+escaped hint inequality {md_q_ineq:?}: {md}"
+            );
             assert!(md.contains(&md_q_inc), "{id:?} md must contain quoted+escaped hint include {md_q_inc:?}: {md}");
             let mut md_req: Vec<&str> = vec![rel_raw, idx_raw, hint_rel_raw, hint_eq_raw, hint_ineq_raw, hint_inc_raw];
             if keep_schema {
@@ -3671,7 +3707,8 @@ fn round44b_h1_class1_hostile_names_survive_single_component_and_render_strictly
             // 5. Standalone SVG rendering (`svg::diagram_in`).
             //    SVG `fit_where_for_grammar` renders `rel · idx` if <= 27 chars, `rel` alone if <= 27 chars,
             //    or omits overflowing quoted labels cleanly (R47a-L1) so quotes are never cut mid-identifier.
-            let svg = culprit_plans::export::svg::diagram_in(input, &std::collections::HashMap::new(), None, "Plan", "p");
+            let svg =
+                culprit_plans::export::svg::diagram_in(input, &std::collections::HashMap::new(), None, "Plan", "p");
             let full_where = format!("{q_rel} · {q_idx}");
             let svg_req: Vec<&str> = if full_where.chars().count() <= 27 {
                 vec![rel_raw, idx_raw]
@@ -3681,7 +3718,14 @@ fn round44b_h1_class1_hostile_names_survive_single_component_and_render_strictly
                 assert!(svg.contains("></text>"), "{id:?} overflowing quoted SVG label must omit, not cut: {svg}");
                 vec![]
             };
-            assert_plan_never_unquoted(&svg, grammar, all_ten, &svg_req, PlanRenderFormat::Html, &format!("{id:?} svg"));
+            assert_plan_never_unquoted(
+                &svg,
+                grammar,
+                all_ten,
+                &svg_req,
+                PlanRenderFormat::Html,
+                &format!("{id:?} svg"),
+            );
             assert_html_svg_escaping_intact(&svg, &format!("{id:?} svg"));
 
             // 6. Plan diff & plan compare text + diff markdown & diff HTML.
@@ -3833,13 +3877,15 @@ fn round44b_h1_class1_hostile_names_survive_single_component_and_render_strictly
             }
             let hostile_col = "bad col";
             let mut cat_plan = wire_a_redacted.portable().clone();
-            cat_plan.root.children[0].predicate = Some(format!("{} = '?'", grammar.quote_strict(hostile_col)));
+            cat_plan.root.children[0].predicate = Some(format!("{} = '?'", grammar.quote_strict(hostile_col).unwrap()));
             cat_plan.root.children[0].facts.table_indexes = Some(vec![culprit_model::plan::PlanIndexColumns {
                 name: idx_raw.into(),
                 columns: vec![hostile_col.into()],
                 hash_columns: Some(vec![hostile_col.into()]),
             }]);
-            for item in culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::for_policy(&cat_plan, policy)) {
+            for item in
+                culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::for_policy(&cat_plan, policy))
+            {
                 insights_text.push_str(&item.fix);
                 insights_text.push('\n');
             }
@@ -3853,7 +3899,7 @@ fn round44b_h1_class1_hostile_names_survive_single_component_and_render_strictly
                 insights_text.push('\n');
 
                 let mut col_plan = wire_a_redacted.portable().clone();
-                col_plan.root.seek_predicate = Some(format!("{} = '?'", grammar.quote_strict(hostile_col)));
+                col_plan.root.seek_predicate = Some(format!("{} = '?'", grammar.quote_strict(hostile_col).unwrap()));
                 col_plan.root.facts.columns_without_statistics = vec![hostile_col.into()];
                 let col_wire = crate::Plan::from_parts(col_plan.clone(), None).unwrap();
                 let stale_col = culprit_plans::insights::stale_index_statistics_in(
@@ -3942,7 +3988,11 @@ fn round44b_h1_text_plan_decoders_apply_class2_before_building_sql_ident() {
         let parsed = parse_with(&raw, &crate::engine_ids::POSTGRES);
         let root = &parsed.portable().root;
         assert!(root.index.is_none(), "PG text decoder must reject index {bad:?}, got {:?}", root.index);
-        assert!(root.names.index.is_none(), "PG text decoder must reject names.index {bad:?}, got {:?}", root.names.index);
+        assert!(
+            root.names.index.is_none(),
+            "PG text decoder must reject names.index {bad:?}, got {:?}",
+            root.names.index
+        );
 
         let bmp = format!("Bitmap Index Scan on {bad}  (cost=0.00..1.00 rows=1 width=4)");
         let parsed_bmp = parse_with(&bmp, &crate::engine_ids::POSTGRES);
@@ -3958,7 +4008,11 @@ fn round44b_h1_text_plan_decoders_apply_class2_before_building_sql_ident() {
         let parsed = parse_with(pg_bad_rel, &crate::engine_ids::POSTGRES);
         let root = &parsed.portable().root;
         assert!(root.object.is_none(), "PG text decoder leaked object on {pg_bad_rel:?}: {:?}", root.object);
-        assert!(root.names.relation.is_none(), "PG text decoder leaked relation on {pg_bad_rel:?}: {:?}", root.names.relation);
+        assert!(
+            root.names.relation.is_none(),
+            "PG text decoder leaked relation on {pg_bad_rel:?}: {:?}",
+            root.names.relation
+        );
         assert!(root.names.alias.is_none(), "PG text decoder leaked alias on {pg_bad_rel:?}: {:?}", root.names.alias);
     }
     // Detail lines cannot smuggle header-only name keys (`Index Name`, `Relation Name`).
@@ -3981,7 +4035,11 @@ fn round44b_h1_text_plan_decoders_apply_class2_before_building_sql_ident() {
         let parsed = parse_with(&raw, &crate::engine_ids::MYSQL);
         let root = &parsed.portable().root;
         assert!(root.index.is_none(), "MySQL TREE decoder must reject index {bad:?}, got {:?}", root.index);
-        assert!(root.names.index.is_none(), "MySQL TREE decoder must reject names.index {bad:?}, got {:?}", root.names.index);
+        assert!(
+            root.names.index.is_none(),
+            "MySQL TREE decoder must reject names.index {bad:?}, got {:?}",
+            root.names.index
+        );
     }
     for mysql_bad_rel in [
         "-> Table scan on orders WHERE x = 'CANARY'  (cost=1.0 rows=1)",
@@ -3990,7 +4048,11 @@ fn round44b_h1_text_plan_decoders_apply_class2_before_building_sql_ident() {
         let parsed = parse_with(mysql_bad_rel, &crate::engine_ids::MYSQL);
         let root = &parsed.portable().root;
         assert!(root.object.is_none(), "MySQL TREE leaked object on {mysql_bad_rel:?}: {:?}", root.object);
-        assert!(root.names.relation.is_none(), "MySQL TREE leaked relation on {mysql_bad_rel:?}: {:?}", root.names.relation);
+        assert!(
+            root.names.relation.is_none(),
+            "MySQL TREE leaked relation on {mysql_bad_rel:?}: {:?}",
+            root.names.relation
+        );
     }
 
     // 3. SQLite text plan decoder.
@@ -3999,7 +4061,11 @@ fn round44b_h1_text_plan_decoders_apply_class2_before_building_sql_ident() {
         let parsed = parse_with(&raw, &crate::engine_ids::SQLITE);
         let step = &parsed.portable().root.children[0];
         assert!(step.index.is_none(), "SQLite text decoder must reject index {bad:?}, got {:?}", step.index);
-        assert!(step.names.index.is_none(), "SQLite text decoder must reject names.index {bad:?}, got {:?}", step.names.index);
+        assert!(
+            step.names.index.is_none(),
+            "SQLite text decoder must reject names.index {bad:?}, got {:?}",
+            step.names.index
+        );
     }
     for sqlite_bad_rel in [
         "QUERY PLAN\n|--SCAN orders WHERE x = 'CANARY'",
@@ -4009,7 +4075,11 @@ fn round44b_h1_text_plan_decoders_apply_class2_before_building_sql_ident() {
         let parsed = parse_with(sqlite_bad_rel, &crate::engine_ids::SQLITE);
         let step = &parsed.portable().root.children[0];
         assert!(step.object.is_none(), "SQLite text decoder leaked object on {sqlite_bad_rel:?}: {:?}", step.object);
-        assert!(step.names.relation.is_none(), "SQLite text decoder leaked relation on {sqlite_bad_rel:?}: {:?}", step.names.relation);
+        assert!(
+            step.names.relation.is_none(),
+            "SQLite text decoder leaked relation on {sqlite_bad_rel:?}: {:?}",
+            step.names.relation
+        );
     }
 }
 
@@ -4028,7 +4098,11 @@ fn round44b_h2_subplan_sentinel_is_linear_on_adversarial_collision_chain() {
     assert!(!crafted.contains(&sentinel), "chosen sentinel {sentinel:?} appears in input");
 
     let redacted = culprit_model::plan::redact_plan_expression_for_grammar(&crafted, pg);
-    assert!(redacted.contains("(SubPlan 1)"), "SubPlan 1 must survive: tail={:?}", &redacted[redacted.len().saturating_sub(80)..]);
+    assert!(
+        redacted.contains("(SubPlan 1)"),
+        "SubPlan 1 must survive: tail={:?}",
+        &redacted[redacted.len().saturating_sub(80)..]
+    );
     assert!(!redacted.contains("987654321") && !redacted.contains("ax1qbd1"), "expression values must mask");
     assert_eq!(culprit_model::plan::redact_plan_expression_for_grammar(&redacted, pg), redacted);
 
@@ -4084,7 +4158,7 @@ fn round47a_h2_m1_l1_and_round46b_m1_m2_r46a_m4_predicate_qualifiers_and_backsla
         let keep = policy.plan_ident_keep_parts();
 
         for body in &bad_bodies {
-            let quoted = grammar.quote_strict(body);
+            let quoted = grammar.quote_strict(body).unwrap();
             // `scan_sql_type_tokens` (:488)
             assert!(
                 sanitize_sql_type_name(&quoted, grammar, false).is_none(),
@@ -4121,7 +4195,10 @@ fn round47a_h2_m1_l1_and_round46b_m1_m2_r46a_m4_predicate_qualifiers_and_backsla
                     !expr_out.contains("CANARY") && !expr_out.contains(&overbound_ident),
                     "{id:?} redact_plan_expression_for_grammar leaked invalid quoted ident in {expr_out:?} (from {expr:?})"
                 );
-                assert!(expr_out.contains('…'), "{id:?} redact_plan_expression_for_grammar must emit `…`: {expr_out:?}");
+                assert!(
+                    expr_out.contains('…'),
+                    "{id:?} redact_plan_expression_for_grammar must emit `…`: {expr_out:?}"
+                );
                 assert_eq!(
                     redact_plan_expression_for_grammar(&expr_out, grammar),
                     expr_out,
@@ -4227,7 +4304,10 @@ fn round47a_h2_m1_l1_and_round46b_m1_m2_r46a_m4_predicate_qualifiers_and_backsla
     //    Coordinator condition 2 (PG & YB jsonb `?`, `?|`, `?&` operators).
     for (name, policy) in [("postgres", pg), ("yugabyte", yb)] {
         assert_eq!(
-            crate::redact::redact_native_in("Filter: (DELETE FROM a USING canary_db.public.orders WHERE id = 1)", policy),
+            crate::redact::redact_native_in(
+                "Filter: (DELETE FROM a USING canary_db.public.orders WHERE id = 1)",
+                policy
+            ),
             "Filter: (DELETE FROM a USING ….public.orders WHERE id = ?)"
         );
         assert_eq!(

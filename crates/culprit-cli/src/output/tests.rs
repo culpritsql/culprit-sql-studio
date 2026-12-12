@@ -1821,7 +1821,10 @@ fn drift_disclosure_sanitizes_identifiers_renders_catalog_messages_and_withholds
 
     // Ordinary schema-qualified object names stay readable with database qualifier stripped.
     assert_eq!(projected.items[0].subject, "shop.orders.ix_orders_cust");
-    assert_ne!(projected.items[0].title, projected.items[0].subject, "title must be product message, not subject clone");
+    assert_ne!(
+        projected.items[0].title, projected.items[0].subject,
+        "title must be product message, not subject clone"
+    );
     assert!(projected.items[0].title.contains("shop.orders.ix_orders_cust"), "{}", projected.items[0].title);
     assert_eq!(projected.items[1].subject, "shop.orders");
     assert_ne!(projected.items[1].title, projected.items[1].subject);
@@ -1951,11 +1954,7 @@ fn cli_changes_json_redacts_sql_identities_and_untrusted_prose() {
             same_plan: false,
             headline: "CANARY_QUERY_HEADLINE".into(),
             reason: Some("CANARY_QUERY_REASON".into()),
-            context: vec![EventLink {
-                event: event.id.clone(),
-                why: "CANARY_EVENT_LINK_WHY".into(),
-                strong: true,
-            }],
+            context: vec![EventLink { event: event.id.clone(), why: "CANARY_EVENT_LINK_WHY".into(), strong: true }],
         }],
         unchanged: 3,
         notes: vec!["CANARY_CHANGES_NOTE".into()],
@@ -2001,7 +2000,8 @@ fn cli_changes_json_redacts_sql_identities_and_untrusted_prose() {
 fn cli_query_progress_json_redacts_statement_plan_session_and_withholds_context() {
     use culprit_core::QueryProgress;
 
-    let mut progress = QueryProgress::unobserved("canary-sess-99", culprit_core::engine_ids::MSSQL, "2026-10-11T12:00:00Z".into());
+    let mut progress =
+        QueryProgress::unobserved("canary-sess-99", culprit_core::engine_ids::MSSQL, "2026-10-11T12:00:00Z".into());
     progress.running = Some(true);
     progress.elapsed_ms = Some(1250.0);
     progress.statement = Some("SELECT * FROM shop.orders WHERE api_key = N'CANARY_PROGRESS_SQL_SECRET'".into());
@@ -2020,27 +2020,30 @@ fn cli_query_progress_json_redacts_statement_plan_session_and_withholds_context(
         }))
         .unwrap(),
     ));
-    progress.session_context = Some(Box::new(serde_json::from_value(json!({
-        "source": "canary-ctx-source",
-        "context": {
-            "target": {
-                "scope": "database",
-                "identity": {
-                    "engine": "mssql",
-                    "database": "canary_ctx_db",
-                    "location": { "kind": "unknown" },
-                    "incarnation": null
-                }
+    progress.session_context = Some(Box::new(
+        serde_json::from_value(json!({
+            "source": "canary-ctx-source",
+            "context": {
+                "target": {
+                    "scope": "database",
+                    "identity": {
+                        "engine": "mssql",
+                        "database": "canary_ctx_db",
+                        "location": { "kind": "unknown" },
+                        "incarnation": null
+                    }
+                },
+                "partition": { "kind": "target" },
+                "observed_from": "2026-10-11T11:59:00Z",
+                "observed_until": "2026-10-11T12:00:00Z",
+                "database_writable": null
             },
-            "partition": { "kind": "target" },
-            "observed_from": "2026-10-11T11:59:00Z",
-            "observed_until": "2026-10-11T12:00:00Z",
-            "database_writable": null
-        },
-        "observed_at": "2026-10-11T12:00:00Z",
-        "session": "canary-sess-99",
-        "database": "canary_ctx_db"
-    })).unwrap()));
+            "observed_at": "2026-10-11T12:00:00Z",
+            "session": "canary-sess-99",
+            "database": "canary_ctx_db"
+        }))
+        .unwrap(),
+    ));
     let mut portable = report()
         .snapshot
         .workload
@@ -2110,7 +2113,10 @@ fn cli_index_advice_json_redacts_sql_identifiers_prose_and_finding_ids() {
             include: vec!["total".into()],
             source: CandidateSource::Optimizer,
             reason: "CANARY_CANDIDATE_REASON".into(),
-            sql: Some("CREATE INDEX [ix_orders] ON [shop].[orders] ([customer_id]) WHERE [note] = N'CANARY_DDL_SECRET'".into()),
+            sql: Some(
+                "CREATE INDEX [ix_orders] ON [shop].[orders] ([customer_id]) WHERE [note] = N'CANARY_DDL_SECRET'"
+                    .into(),
+            ),
             filter: Some("[note] = N'CANARY_FILTER_SECRET'".into()),
             widens: Some("canary_db.ix_old".into()),
             queries: vec![AdviceQuery {

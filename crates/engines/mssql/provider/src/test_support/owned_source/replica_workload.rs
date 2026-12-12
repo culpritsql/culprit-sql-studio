@@ -26,7 +26,7 @@ pub struct ReplicaWorkload {
 }
 
 fn sql(database: &str, secondary_only: bool) -> String {
-    let database = culprit_mssql_portable::PROFILE.dialect().quote(database);
+    let database = culprit_mssql_portable::PROFILE.dialect().quote(database).unwrap();
     if secondary_only {
         format!("SELECT MAX(DATALENGTH(owner)) AS readable_secondary_only FROM {database}.dbo.culprit_ag_marker")
     } else {

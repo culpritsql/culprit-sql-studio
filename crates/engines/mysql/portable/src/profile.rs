@@ -579,7 +579,9 @@ fn hide_index(server: ServerPolicyInput<'_>, schema: &str, table: &str, index: &
         IndexVisibility::Ignored => "IGNORED",
         IndexVisibility::Invisible => "INVISIBLE",
     };
-    Some(format!("ALTER TABLE {} ALTER INDEX {} {state};", Mysql.qualified(&[schema, table]), Mysql.quote(index)))
+    let table = Mysql.qualified(&[schema, table]).ok()?;
+    let index = Mysql.quote(index).ok()?;
+    Some(format!("ALTER TABLE {table} ALTER INDEX {index} {state};"))
 }
 
 fn change_setting(server: ServerPolicyInput<'_>, name: &str, value: &str) -> SettingChange {

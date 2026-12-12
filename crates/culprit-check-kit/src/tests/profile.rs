@@ -38,7 +38,7 @@ pub(crate) fn per_node_reset_engine() -> Engine {
 struct FixtureDialect;
 
 impl Dialect for FixtureDialect {
-    fn quote(&self, ident: &str) -> String {
+    fn quote(&self, ident: &str) -> Result<String, culprit_model::dialect::EmptyIdentifier> {
         GRAMMAR.quote_strict(ident)
     }
     fn drop_index(&self, _: &str, _: &str, _: &str) -> String {

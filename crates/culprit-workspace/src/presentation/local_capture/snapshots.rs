@@ -141,15 +141,8 @@ fn jobs(
         Some(policy) => report.limitations.iter().map(|line| policy.opaque(line).to_owned()).collect::<Vec<_>>(),
         None => report.limitations.clone(),
     };
-    let mut value = summary(
-        section.header.title.text(),
-        &summary_text,
-        None,
-        &None,
-        &limitations,
-        section.rows.len(),
-        entries,
-    );
+    let mut value =
+        summary(section.header.title.text(), &summary_text, None, &None, &limitations, section.rows.len(), entries);
     value["coverage"] = json!(section.header);
     value["entries_limited"] = json!(report.entries_limited || section.rows.len() > ENTRY_LIMIT);
     Ok(value)

@@ -9,9 +9,7 @@ use crate::{
     },
 };
 
-pub use crate::dialect::{
-    MAX_IDENTIFIER_COMPONENT_BYTES, is_unicode_format_char, is_valid_quoted_identifier_content,
-};
+pub use crate::dialect::{MAX_IDENTIFIER_COMPONENT_BYTES, is_unicode_format_char, is_valid_quoted_identifier_content};
 
 /// Primitive grammar and role codes shared between engine-declared [`PlanProfile`] vocabularies
 /// and the portable plan redactors without adding new types to the profile boundary surface.
@@ -664,15 +662,12 @@ pub fn is_valid_decoded_plan_ident(raw: &str) -> bool {
 /// regular-identifier grammar ([`GrammarProfile::render_identifier`]): regular names stay bare,
 /// everything else is emitted inside `grammar.quote_strict`.
 pub fn format_plan_ident_for_grammar(name: &str, grammar: &GrammarProfile) -> String {
-    grammar.render_identifier(name)
+    grammar.render_identifier(name).unwrap_or_else(|_| "…".to_owned())
 }
 
 /// Render a [`crate::PlanRelationName`] for text/label output, quoting every non-plain component
 /// with `grammar.quote_strict` before joining with `.`.
-pub fn format_plan_relation_for_grammar(
-    relation: &crate::PlanRelationName,
-    grammar: &GrammarProfile,
-) -> String {
+pub fn format_plan_relation_for_grammar(relation: &crate::PlanRelationName, grammar: &GrammarProfile) -> String {
     relation
         .catalog
         .iter()
@@ -777,10 +772,7 @@ fn take_scanner_identifier_prefix<'a>(
         }
     }
     let raw = &text[..consumed_end];
-    if raw.len() > MAX_IDENTIFIER_BYTES
-        || raw.contains(['/', '\\'])
-        || raw.chars().any(is_forbidden_identifier_char)
-    {
+    if raw.len() > MAX_IDENTIFIER_BYTES || raw.contains(['/', '\\']) || raw.chars().any(is_forbidden_identifier_char) {
         return None;
     }
     let stripped = if parts.len() > keep_parts {
@@ -1374,11 +1366,7 @@ fn line_spans(raw: &str) -> Vec<(usize, usize)> {
                 }
             }
             0xC2 if bytes.get(i + 1) == Some(&0x85) => 2,
-            0xE2 if bytes.get(i + 1) == Some(&0x80)
-                && matches!(bytes.get(i + 2), Some(&0xA8) | Some(&0xA9)) =>
-            {
-                3
-            }
+            0xE2 if bytes.get(i + 1) == Some(&0x80) && matches!(bytes.get(i + 2), Some(&0xA8) | Some(&0xA9)) => 3,
             _ => 0,
         };
         if sep_len > 0 {
@@ -1401,11 +1389,7 @@ fn line_spans(raw: &str) -> Vec<(usize, usize)> {
 /// Only genuinely overlapping ranges (`next.start <= cur.end`) are merged; merely adjacent ranges
 /// (`next.start == cur.end + 1`) stay separate so consecutive spans never bleed across line
 /// boundaries.
-fn collect_multiline_span_ranges(
-    raw: &str,
-    lines: &[(usize, usize)],
-    grammar: &GrammarProfile,
-) -> Vec<(usize, usize)> {
+fn collect_multiline_span_ranges(raw: &str, lines: &[(usize, usize)], grammar: &GrammarProfile) -> Vec<(usize, usize)> {
     let mut ranges: Vec<(usize, usize)> = Vec::new();
     if lines.is_empty() {
         return ranges;
@@ -1809,8 +1793,26 @@ fn compute_qualifier_edits_in_mode(
         "ASOF", "GLOBAL",
     ];
     const CLAUSE_TERMINATORS: &[&str] = &[
-        "WHERE", "GROUP", "HAVING", "ORDER", "LIMIT", "OFFSET", "FETCH", "WINDOW", "SET", "VALUES", "SELECT", "WITH",
-        "UNION", "INTERSECT", "EXCEPT", "RETURNING", "FOR", "QUALIFY", "SETTINGS", "FORMAT",
+        "WHERE",
+        "GROUP",
+        "HAVING",
+        "ORDER",
+        "LIMIT",
+        "OFFSET",
+        "FETCH",
+        "WINDOW",
+        "SET",
+        "VALUES",
+        "SELECT",
+        "WITH",
+        "UNION",
+        "INTERSECT",
+        "EXCEPT",
+        "RETURNING",
+        "FOR",
+        "QUALIFY",
+        "SETTINGS",
+        "FORMAT",
     ];
 
     #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1964,9 +1966,9 @@ fn compute_qualifier_edits_in_mode(
     let mut saw_unclosed = false;
     scan_spanned(expr, ScanOptions::for_redact_mode(grammar, mode), |start, end, span| {
         match span {
-            RawSpan::Whitespace(_)
-            | RawSpan::BlockComment { closed: true, .. }
-            | RawSpan::LineComment { .. } => return true,
+            RawSpan::Whitespace(_) | RawSpan::BlockComment { closed: true, .. } | RawSpan::LineComment { .. } => {
+                return true;
+            }
             RawSpan::StringLiteral { closed: false, .. }
             | RawSpan::QuotedIdentifier { closed: false, .. }
             | RawSpan::DollarString { closed: false, .. }
@@ -2093,9 +2095,8 @@ fn compute_qualifier_edits_in_mode(
             }
             t.end == rt.start || expr[t.end..rt.start].contains("/*") || expr[t.end..rt.start].contains("--")
         });
-        let next_is_dot = raw_tokens
-            .get(idx + 1)
-            .is_some_and(|t| matches!(t.kind, RawKind::Dot | RawKind::NumberLeadingDot));
+        let next_is_dot =
+            raw_tokens.get(idx + 1).is_some_and(|t| matches!(t.kind, RawKind::Dot | RawKind::NumberLeadingDot));
         let next_adjacent_chain_or_star = raw_tokens.get(idx + 1).is_some_and(|t| {
             let chain_like = matches!(
                 t.kind,
@@ -2157,17 +2158,11 @@ fn compute_qualifier_edits_in_mode(
             RawKind::NumberWithDot => {
                 let slice = &expr[rt.start..rt.end];
                 let dot_off = slice.find('.').unwrap_or(0);
-                let after_dot_starts_ident = slice
-                    .as_bytes()
-                    .get(dot_off + 1)
-                    .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_');
+                let after_dot_starts_ident =
+                    slice.as_bytes().get(dot_off + 1).is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_');
                 if prev_is_dot || next_is_dot || after_dot_starts_ident {
                     tokens.push(Tok { start: rt.start, end: rt.start + dot_off, kind: TokKind::NumberPart });
-                    tokens.push(Tok {
-                        start: rt.start + dot_off,
-                        end: rt.start + dot_off + 1,
-                        kind: TokKind::Dot,
-                    });
+                    tokens.push(Tok { start: rt.start + dot_off, end: rt.start + dot_off + 1, kind: TokKind::Dot });
                     let tail_kind = if after_dot_starts_ident { TokKind::ChainPart } else { TokKind::NumberPart };
                     tokens.push(Tok { start: rt.start + dot_off + 1, end: rt.end, kind: tail_kind });
                 } else {
@@ -2371,15 +2366,13 @@ fn compute_qualifier_edits_in_mode(
                     && k < tokens.len()
                     && matches!(tokens[k].kind, TokKind::LParen);
                 // Any number of closing parens immediately before `.` is composite field access (R46b-M2 item 3).
-                let next_is_rparen_dot = star_start.is_none()
-                    && drop_to_star.is_none()
-                    && {
-                        let mut m = k;
-                        while m < tokens.len() && matches!(tokens[m].kind, TokKind::RParen) {
-                            m += 1;
-                        }
-                        m > k && m < tokens.len() && matches!(tokens[m].kind, TokKind::Dot)
-                    };
+                let next_is_rparen_dot = star_start.is_none() && drop_to_star.is_none() && {
+                    let mut m = k;
+                    while m < tokens.len() && matches!(tokens[m].kind, TokKind::RParen) {
+                        m += 1;
+                    }
+                    m > k && m < tokens.len() && matches!(tokens[m].kind, TokKind::Dot)
+                };
                 let frame = stack.last_mut().expect("non-empty stack");
                 let in_relation_pos = frame.expect_relation;
                 let in_type_pos = expect_type;
@@ -2387,16 +2380,12 @@ fn compute_qualifier_edits_in_mode(
                 expect_type = false;
                 expect_cast_lparen = false;
 
-                let max_keep = if in_relation_pos
-                    || in_type_pos
-                    || next_is_lparen
-                    || star_start.is_some()
-                    || next_is_rparen_dot
-                {
-                    keep_parts
-                } else {
-                    keep_parts + 1
-                };
+                let max_keep =
+                    if in_relation_pos || in_type_pos || next_is_lparen || star_start.is_some() || next_is_rparen_dot {
+                        keep_parts
+                    } else {
+                        keep_parts + 1
+                    };
                 emit_chain_edits(&mut edits, &parts, max_keep, after_last_empty, star_start, drop_to_star);
                 i = k;
             }
@@ -2463,8 +2452,8 @@ fn expression_contains_disallowed_colon(expr: &str, grammar: &GrammarProfile) ->
         "AND", "OR", "NOT", "IN", "IS", "LIKE", "ILIKE", "GLOB", "MATCH", "REGEXP", "BETWEEN", "CASE", "WHEN", "THEN",
         "ELSE", "LIMIT", "OFFSET", "BY", "ON", "WHERE", "HAVING", "SET",
     ];
-    let allows_colon_param = grammar.fingerprint_named_parameters.contains(&b':')
-        || grammar.redact_parameter_markers.contains(&":name");
+    let allows_colon_param =
+        grammar.fingerprint_named_parameters.contains(&b':') || grammar.redact_parameter_markers.contains(&":name");
     let double_quote = crate::sql::redact::double_quote_for(grammar, false);
     let modes = crate::sql::redact::redact_backslash_modes(grammar);
     for backslash in modes.into_iter().flatten() {
@@ -2502,9 +2491,10 @@ fn expression_contains_disallowed_colon(expr: &str, grammar: &GrammarProfile) ->
                         .chars()
                         .next_back()
                         .is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '\'' | '"' | '`' | ']' | ')'));
-                    let glued_to_next = expr[end..].chars().next().is_some_and(|c| {
-                        c.is_alphanumeric() || matches!(c, '_' | ':' | '@' | '#' | '$' | '(')
-                    });
+                    let glued_to_next = expr[end..]
+                        .chars()
+                        .next()
+                        .is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | ':' | '@' | '#' | '$' | '('));
                     if saw_semicolon
                         || !allows_colon_param
                         || !valid_ascii_ident
@@ -2528,8 +2518,7 @@ fn expression_contains_disallowed_colon(expr: &str, grammar: &GrammarProfile) ->
                     last_non_ws_allows_param = true;
                 }
                 RawSpan::Word(w) => {
-                    last_non_ws_allows_param =
-                        PARAM_PRECEDING_KEYWORDS.iter().any(|kw| w.eq_ignore_ascii_case(kw));
+                    last_non_ws_allows_param = PARAM_PRECEDING_KEYWORDS.iter().any(|kw| w.eq_ignore_ascii_case(kw));
                 }
                 _ => {
                     last_non_ws_allows_param = false;
@@ -2558,8 +2547,7 @@ fn is_known_text_label(key: &str, vocab: &PlanVocab<'_>) -> bool {
 }
 
 fn is_parallel_worker_label(key: &str, vocab: &PlanVocab<'_>) -> bool {
-    vocab.text_syntax == codes::TEXT_SYNTAX_COSTED_TREE
-        && key.strip_prefix("Worker ").is_some_and(is_unsigned_int)
+    vocab.text_syntax == codes::TEXT_SYNTAX_COSTED_TREE && key.strip_prefix("Worker ").is_some_and(is_unsigned_int)
 }
 
 fn split_tree_prefix(line: &str, allow_bar_prefixes: bool) -> (&str, &str) {
@@ -2571,9 +2559,7 @@ fn split_tree_prefix(line: &str, allow_bar_prefixes: bool) -> (&str, &str) {
         if let Some(rest) = s.strip_prefix("->") {
             let after_ws = rest.trim_start();
             pos = line.len() - after_ws.len();
-        } else if allow_bar_prefixes
-            && let Some(rest) = s.strip_prefix("|--").or_else(|| s.strip_prefix("`--"))
-        {
+        } else if allow_bar_prefixes && let Some(rest) = s.strip_prefix("|--").or_else(|| s.strip_prefix("`--")) {
             let after_ws = rest.trim_start();
             pos = line.len() - after_ws.len();
         } else if allow_bar_prefixes && let Some(rest) = s.strip_prefix('|') {
@@ -2602,10 +2588,9 @@ fn match_longest_operator<'a>(text: &'a str, operators: &[&str]) -> Option<(&'a 
 fn is_declared_synthetic_target(token: &str, patterns: &[&str]) -> bool {
     patterns.iter().any(|pattern| {
         if let Some((prefix, suffix)) = pattern.split_once('#') {
-            token
-                .strip_prefix(prefix)
-                .and_then(|rest| rest.strip_suffix(suffix))
-                .is_some_and(|digits| !digits.is_empty() && digits.len() <= 10 && digits.bytes().all(|b| b.is_ascii_digit()))
+            token.strip_prefix(prefix).and_then(|rest| rest.strip_suffix(suffix)).is_some_and(|digits| {
+                !digits.is_empty() && digits.len() <= 10 && digits.bytes().all(|b| b.is_ascii_digit())
+            })
         } else {
             token.eq_ignore_ascii_case(pattern)
         }
@@ -3139,8 +3124,9 @@ fn is_sql_continuation_start(body: &str) -> bool {
     if ["AND ", "OR ", "NOT ", "WHEN ", "THEN ", "ELSE "].iter().any(|kw| strip_ascii_prefix(body, kw).is_some()) {
         return true;
     }
-    strip_ascii_prefix(body, "END")
-        .is_some_and(|rest| rest.is_empty() || !rest.as_bytes()[0].is_ascii_alphanumeric() && rest.as_bytes()[0] != b'_')
+    strip_ascii_prefix(body, "END").is_some_and(|rest| {
+        rest.is_empty() || !rest.as_bytes()[0].is_ascii_alphanumeric() && rest.as_bytes()[0] != b'_'
+    })
 }
 
 fn find_trailing_figures(line: &str, grammar: &GrammarProfile, metric_keys: &[&str]) -> Option<usize> {

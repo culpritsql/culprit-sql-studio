@@ -588,15 +588,13 @@ mod tests {
         }
 
         let limit = crate::runtime_measurement::MAX_STATEMENT_METRICS;
-        let entries: Vec<String> =
-            (0..=limit).map(|i| format!(r#""{i}":{{"kind":"text","value":"v{i}"}}"#)).collect();
+        let entries: Vec<String> = (0..=limit).map(|i| format!(r#""{i}":{{"kind":"text","value":"v{i}"}}"#)).collect();
         let oversized = format!(r#"{{"metric_texts":{{{}}}}}"#, entries.join(","));
         assert!(
             serde_json::from_str::<FindingMessages>(&oversized).is_err(),
             "direct FindingMessages must refuse more than {limit} metric_texts entries"
         );
-        let oversized_flattened =
-            format!(r#"{{"histogram_columns":[],"index_keys":[],"messages":{oversized}}}"#);
+        let oversized_flattened = format!(r#"{{"histogram_columns":[],"index_keys":[],"messages":{oversized}}}"#);
         assert!(
             serde_json::from_str::<FlattenedFindingFacts>(&oversized_flattened).is_err(),
             "flattened FindingFacts must refuse more than {limit} metric_texts entries"
@@ -956,11 +954,7 @@ mod tests {
             type SerializeStruct = StructState;
             type SerializeStructVariant = serde::ser::Impossible<Self::Ok, TestSerdeError>;
 
-            fn serialize_struct(
-                self,
-                _: &'static str,
-                _: usize,
-            ) -> std::result::Result<StructState, TestSerdeError> {
+            fn serialize_struct(self, _: &'static str, _: usize) -> std::result::Result<StructState, TestSerdeError> {
                 Ok(StructState { captured: Vec::new() })
             }
             fn serialize_bool(self, _: bool) -> std::result::Result<Self::Ok, TestSerdeError> {
@@ -1214,11 +1208,7 @@ mod tests {
             decode_metric_texts_non_json(&too_many, &stats_over).is_err(),
             "more than MAX_STATEMENT_METRICS entries must fail"
         );
-        assert_eq!(
-            stats_over.keys_read.get(),
-            limit,
-            "entry #65 must fail before reading key #65"
-        );
+        assert_eq!(stats_over.keys_read.get(), limit, "entry #65 must fail before reading key #65");
         assert!(!stats_over.requested_owned_string.get());
     }
 

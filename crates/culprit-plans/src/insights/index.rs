@@ -38,7 +38,7 @@ pub(super) fn index_sql_for_policy(
     let target = qualified_relation(dialect, table)?;
     // The catalog DDL path interprets trailing ASC/DESC as a sort direction. These are decoded
     // names, so quote complete components before invoking the dialect's statement-key path.
-    let quoted = keys.iter().map(|key| dialect.quote(key.as_str())).collect::<Vec<_>>();
+    let quoted = keys.iter().map(|key| dialect.quote(key.as_str())).collect::<Result<Vec<_>, _>>().ok()?;
     let tokens = quoted.iter().map(String::as_str).collect::<Vec<_>>();
     let include = include.iter().map(|key| key.as_str().to_owned()).collect::<Vec<_>>();
     let name: String = std::iter::once(format!("IX_{}", table.relation.as_str()))
