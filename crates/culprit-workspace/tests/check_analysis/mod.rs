@@ -50,6 +50,36 @@ mod waits_words;
 
 use crate::fixture_admission::granted_suggested;
 
+/// The sample is a presentation document. Reclassify its recorded graph under its
+/// owner and verify every projected SQL field before using it as typed evidence.
+fn mssql_deadlock_sample() -> culprit_core::DeadlockReport {
+    use crate::fixture_admission::{fixture_engine, granted_advice};
+    use culprit_core::{Deadlock, DeadlockReport, engine_ids::MSSQL};
+    let mut sample: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../fixtures/deadlocks.sample.json")).unwrap();
+    let graphs = std::mem::replace(&mut sample["mssql"]["deadlocks"], serde_json::json!([]));
+    let mut report: DeadlockReport = serde_json::from_value(sample["mssql"].take()).unwrap();
+    let owner = fixture_engine(MSSQL);
+    for graph in graphs.as_array().unwrap() {
+        let mut recorded = Deadlock::new(
+            graph["source"].as_str().unwrap(),
+            serde_json::from_value(graph["at"].clone()).unwrap(),
+            serde_json::from_value(graph["processes"].clone()).unwrap(),
+            serde_json::from_value(graph["resources"].clone()).unwrap(),
+        );
+        culprit_core::deadlock::classify_in(owner.spec(), &mut recorded);
+        assert_eq!(graph["id"], recorded.id);
+        assert_eq!(graph["pattern"], serde_json::json!(recorded.pattern));
+        let fixes = graph["fixes"].as_array().unwrap();
+        assert_eq!(fixes.len(), recorded.fixes.len());
+        for (expected, actual) in fixes.iter().zip(&recorded.fixes) {
+            assert_eq!(expected["sql"].as_str(), granted_advice(&MSSQL, actual.sql.as_ref()).as_deref());
+        }
+        report.deadlocks.push(recorded);
+    }
+    report
+}
+
 fn granted_fix(engine: &culprit_model::EngineId, finding: &culprit_core::Finding) -> Option<String> {
     granted_suggested(engine, finding.fix.as_ref()?.sql.as_ref())
 }
