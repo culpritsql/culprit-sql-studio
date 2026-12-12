@@ -4,6 +4,11 @@ use culprit_model::{AdviceFragmentSet, AdviceSyntax, TableDdlSyntax};
 
 culprit_model::declare_advice_fragments! {
     pub const ENGINE_FRAGMENTS: &[AdviceFragment] = {
+        GRANT_VIEW_DATABASE => "GRANT VIEW DATABASE STATE TO ",
+        GRANT_VIEW_SERVER => "GRANT VIEW SERVER STATE TO ",
+        GRANT_VIEW_PERFORMANCE => "GRANT VIEW SERVER PERFORMANCE STATE TO ",
+        GRANT_SHOWPLAN => "GRANT SHOWPLAN TO ",
+        ENABLE_QUERY_STORE => "ALTER DATABASE CURRENT SET QUERY_STORE = ON (OPERATION_MODE = READ_WRITE);",
         DOT => ".",
         SPACE => " ",
         COMMA_SPACE => ", ",

@@ -136,7 +136,7 @@ pub struct TileOutput {
     pub detail: Option<String>,
     pub metrics: Vec<TileMetricOutput>,
     pub items: Vec<TileItemOutput>,
-    pub fix_sql: Option<String>,
+    pub fix_sql: Option<culprit_model::SuggestedSql>,
     pub next: Option<String>,
 }
 

@@ -1,7 +1,9 @@
 //! Server identity, flavor, capabilities and source availability queries and interpretation.
 
 use culprit_model::i18n::Message;
+use culprit_model::{AdviceDisclosure, AdviceFragment, AdviceSql};
 use culprit_model::{Capability, Error, MissingCapability, Platform, Profile, Result, ServerInfo, t};
+use culprit_mysql_portable::{PROFILE, advice_fragments as advice};
 
 use crate::{
     catalog::RESOLVE_SCHEMA,
@@ -54,7 +56,7 @@ pub struct Probe {
 
 enum TableLogging {
     Enabled,
-    SetOutput(&'static str),
+    SetOutput(AdviceFragment),
 }
 
 impl TableLogging {
@@ -72,9 +74,9 @@ impl TableLogging {
         Some(if table && !none {
             Self::Enabled
         } else if file {
-            Self::SetOutput("FILE,TABLE")
+            Self::SetOutput(advice::UNLOCK_FILE_TABLE)
         } else {
-            Self::SetOutput("TABLE")
+            Self::SetOutput(advice::UNLOCK_TABLE)
         })
     }
 }
@@ -103,21 +105,26 @@ impl Probe {
 
     /// The one statement that starts recording statements without a restart: the slow query log, into the table, at
     /// 100 ms (and, on MariaDB, per-index counters). Requires known destinations and at least one change.
-    fn unlock_statement(&self) -> Option<String> {
-        let mut parts: Vec<String> = Vec::new();
-        if self.userstat == Some(false) {
-            parts.push("GLOBAL userstat = ON".into());
-        }
-        if !self.slow_query_log {
-            parts.push("GLOBAL slow_query_log = ON".into());
-        }
-        if let TableLogging::SetOutput(output) = TableLogging::from_destinations(&self.log_output)? {
-            parts.push(format!("GLOBAL log_output = '{output}'"));
-        }
-        if self.long_query_time.is_none_or(|t| t > 1.0) {
-            parts.push("GLOBAL long_query_time = 0.1".into());
-        }
-        (!parts.is_empty()).then(|| format!("SET {};", parts.join(", ")))
+    fn unlock_statement(&self) -> Option<AdviceSql> {
+        let output = match TableLogging::from_destinations(&self.log_output)? {
+            TableLogging::SetOutput(assignment) => Some(assignment),
+            TableLogging::Enabled => None,
+        };
+        let assignments = [
+            (self.userstat == Some(false)).then_some(advice::UNLOCK_USERSTAT),
+            (!self.slow_query_log).then_some(advice::UNLOCK_SLOW_LOG),
+            output,
+            self.long_query_time.is_none_or(|t| t > 1.0).then_some(advice::UNLOCK_LONG_QUERY),
+        ]
+        .into_iter()
+        .flatten()
+        .map(AdviceSql::from_fragment);
+        let body = AdviceSql::join(assignments, advice::COMMA_SPACE)?;
+        Some(
+            AdviceSql::from_fragment(advice::UNLOCK_SET)
+                .concat(body)
+                .concat(AdviceSql::from_fragment(advice::SEMICOLON)),
+        )
     }
 
     fn performance_schema_restart(&self) -> Message {
@@ -125,28 +132,23 @@ impl Probe {
     }
 
     /// How to get statement statistics when performance_schema is off: the no-restart path first.
-    fn statements_fix(&self) -> Message {
-        match self.unlock_statement() {
-            Some(sql) => Message::paragraph(vec![
-                culprit_model::message!("provider.mysql.probe.slow_log_now", sql = sql, server = self.flavor.name()),
-                self.performance_schema_restart(),
-            ]),
-            None => self.performance_schema_restart(),
-        }
-    }
-
     fn statements_missing(&self, reason: Message) -> MissingCapability {
-        let missing = MissingCapability::new(Capability::PerformanceSchema, reason).with_fix(self.statements_fix());
-        match self.unlock_statement() {
-            Some(sql) => missing.with_action(
-                sql,
-                Some(Message::paragraph(vec![
-                    culprit_model::message!("provider.mysql.probe.slow_log_detail", server = self.flavor.name()),
-                    self.performance_schema_restart(),
-                ])),
-            ),
-            None => missing,
-        }
+        let missing = MissingCapability::new(Capability::PerformanceSchema, reason);
+        let Some(statement) = self.unlock_statement() else {
+            return missing.with_fix(self.performance_schema_restart());
+        };
+        let Ok(sql) = statement.render(AdviceDisclosure::Redacted, PROFILE.dialect(), PROFILE.grammar()) else {
+            return missing.with_fix(self.performance_schema_restart());
+        };
+        let fix = Message::paragraph(vec![
+            culprit_model::message!("provider.mysql.probe.slow_log_now", sql = sql, server = self.flavor.name()),
+            self.performance_schema_restart(),
+        ]);
+        let detail = Message::paragraph(vec![
+            culprit_model::message!("provider.mysql.probe.slow_log_detail", server = self.flavor.name()),
+            self.performance_schema_restart(),
+        ]);
+        missing.with_fix(fix).with_action(statement, Some(detail))
     }
 
     pub fn server_info(&self, profile: &Profile) -> ServerInfo {
@@ -288,6 +290,12 @@ pub fn decode_probe(
 mod tests {
     use super::*;
 
+    fn unlock_sql(probe: &Probe) -> Option<String> {
+        probe
+            .unlock_statement()
+            .map(|sql| sql.render(AdviceDisclosure::Granted, PROFILE.dialect(), PROFILE.grammar()).unwrap())
+    }
+
     fn fixture(flavor: Flavor, performance_schema: bool) -> Probe {
         Probe {
             version: "10.11.6-MariaDB".into(),
@@ -326,7 +334,7 @@ mod tests {
         for (current, assignment) in [("none", "'TABLE'"), ("FILE,NONE", "'FILE,TABLE'"), ("TABLE,NONE", "'TABLE'")] {
             p.log_output = current.into();
             assert!(!p.slow_log_table());
-            assert!(p.unlock_statement().unwrap().contains(&format!("GLOBAL log_output = {assignment}")));
+            assert!(unlock_sql(&p).unwrap().contains(&format!("GLOBAL log_output = {assignment}")));
         }
     }
 
@@ -334,7 +342,7 @@ mod tests {
     fn without_performance_schema_the_no_restart_path_comes_first() {
         let p = fixture(Flavor::Mariadb, false);
         assert_eq!(
-            p.unlock_statement().as_deref(),
+            unlock_sql(&p).as_deref(),
             Some(
                 "SET GLOBAL userstat = ON, GLOBAL slow_query_log = ON, GLOBAL log_output = 'FILE,TABLE', GLOBAL long_query_time = 0.1;"
             )
@@ -357,7 +365,7 @@ mod tests {
         let info = logging.server_info(&culprit_mysql_portable::PROFILE);
         assert!(info.has(Capability::SlowLog) && info.has(Capability::QueryPlans) && info.has(Capability::IndexUsage));
         let mysql = fixture(Flavor::Mysql, false);
-        assert!(!mysql.unlock_statement().unwrap().contains("userstat"), "MySQL has no userstat");
+        assert!(!unlock_sql(&mysql).unwrap().contains("userstat"), "MySQL has no userstat");
     }
 
     /// Why each capability is missing, and its fix, as a person reads them.

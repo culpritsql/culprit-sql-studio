@@ -215,6 +215,21 @@ impl MissingCapability {
         self
     }
 
+    /// Plain-text surfaces prefer the explanatory fix when it already describes the action.
+    pub fn present_fix(
+        &self,
+        disclosure: crate::AdviceDisclosure,
+        profile: &crate::Profile,
+    ) -> crate::Result<Option<String>> {
+        if let Some(fix) = &self.fix {
+            return Ok(Some(fix.text().to_owned()));
+        }
+        self.action
+            .as_ref()
+            .map(|action| crate::present_advice(&action.sql, disclosure, profile.dialect(), profile.grammar()))
+            .transpose()
+    }
+
     pub fn render_messages(&mut self) {
         self.reason.render();
         if let Some(fix) = &mut self.fix {

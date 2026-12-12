@@ -5,6 +5,9 @@ pub use culprit_postgres_family_portable::advice_fragments as family;
 
 culprit_model::declare_advice_fragments! {
     pub const ENGINE_FRAGMENTS: &[AdviceFragment] = {
+        GRANT_READ_STATS => "GRANT pg_read_all_stats TO ",
+        GRANT_MONITOR => "GRANT pg_monitor TO ",
+        CREATE_STATEMENTS_EXTENSION => "CREATE EXTENSION pg_stat_statements;",
         INDEX_CONCURRENTLY => "INDEX CONCURRENTLY ",
         DROP_INDEX_CONCURRENTLY => "DROP INDEX CONCURRENTLY ",
         TERMINATE_BACKEND_OPEN => "SELECT pg_terminate_backend(",

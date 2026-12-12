@@ -4,6 +4,12 @@ use culprit_model::{AdviceFragmentSet, AdviceSyntax, TableDdlSyntax};
 
 culprit_model::declare_advice_fragments! {
     pub const ENGINE_FRAGMENTS: &[AdviceFragment] = {
+        UNLOCK_SET => "SET ",
+        UNLOCK_USERSTAT => "GLOBAL userstat = ON",
+        UNLOCK_SLOW_LOG => "GLOBAL slow_query_log = ON",
+        UNLOCK_FILE_TABLE => "GLOBAL log_output = 'FILE,TABLE'",
+        UNLOCK_TABLE => "GLOBAL log_output = 'TABLE'",
+        UNLOCK_LONG_QUERY => "GLOBAL long_query_time = 0.1",
         DOT => ".",
         SPACE => " ",
         COMMA_SPACE => ", ",

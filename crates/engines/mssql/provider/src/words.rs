@@ -264,7 +264,10 @@ fn reasons(missing: &[culprit_model::MissingCapability]) -> String {
                 "{:?}: {} | {}",
                 m.capability,
                 m.reason,
-                m.fix.as_ref().map(culprit_model::LocalizedText::text).unwrap_or("-")
+                m.present_fix(culprit_model::AdviceDisclosure::Granted, &culprit_mssql_portable::PROFILE)
+                    .unwrap()
+                    .as_deref()
+                    .unwrap_or("-")
             )
         })
         .collect::<Vec<_>>()

@@ -17,7 +17,7 @@ const GB: f64 = 1024.0 * 1024.0 * 1024.0;
 #[derive(Clone, Copy, Default)]
 pub struct NativeAdvice {
     pub stopped: Option<fn() -> String>,
-    pub inspect_slot: Option<fn(&str) -> String>,
+    pub inspect_slot: Option<fn(&str) -> culprit_model::AdviceSql>,
 }
 
 pub struct ReplicaLagDiagnosis {
@@ -380,7 +380,7 @@ fn slot_words(slot: &InactiveSlot<'_>, advice: NativeAdvice) -> Words {
     });
     words.summary = summary.join(" ");
 
-    let sql = advice.inspect_slot.map(|sql| sql(&r.name));
+    let sql = advice.inspect_slot.map(|sql| culprit_model::SuggestedSql::advice(sql(&r.name)));
     let fix =
         if logical { t!("check.replica_lag.fix.logical_slot") } else { t!("check.replica_lag.fix.physical_slot") };
     words.fix = Some(Fix { summary: fix, sql, cost: None });
@@ -402,7 +402,7 @@ fn lost_slot_words(slot: &Replica, advice: NativeAdvice) -> Words {
 
     words.fix = Some(Fix {
         summary: t!("check.replica_lag.fix.lost_slot"),
-        sql: advice.inspect_slot.map(|sql| sql(&slot.name)),
+        sql: advice.inspect_slot.map(|sql| culprit_model::SuggestedSql::advice(sql(&slot.name))),
         cost: None,
     });
     words.verify = vec![t!("check.replica_lag.verify.lost_slot")];

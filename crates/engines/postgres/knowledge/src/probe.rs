@@ -1,11 +1,23 @@
 //! Server identity, capabilities, posture and probe queries owned by PostgreSQL Knowledge.
-use crate::family::{MIN_GENERIC_VERSION, QuotedRelation, elevated_sql, iso_seconds, quote_ident_for};
+use crate::family::{MIN_GENERIC_VERSION, QuotedRelation, elevated_sql, iso_seconds};
 use crate::row_helpers::{flag, number, opt_text, string};
 use culprit_model::i18n::Message;
 use culprit_model::{Capability, MissingCapability, Platform, Profile, ResolvedEngine, ServerInfo};
 use culprit_protocol::NativeRow;
 
-const CREATE_STATEMENTS_EXTENSION: &str = "CREATE EXTENSION pg_stat_statements;";
+use culprit_model::{AdviceIdentifierQuote, AdviceSql, SensitiveKind};
+use culprit_postgres_portable::advice_fragments as advice;
+
+const CREATE_STATEMENTS_EXTENSION: &str = advice::CREATE_STATEMENTS_EXTENSION.as_str();
+
+fn grant(permission: culprit_model::AdviceFragment, role: &str) -> AdviceSql {
+    let mut statement = AdviceSql::builder();
+    statement
+        .fragment(permission)
+        .sensitive(SensitiveKind::LoginName, role, AdviceIdentifierQuote::Engine)
+        .fragment(advice::family::SEMICOLON);
+    statement.build()
+}
 
 pub const VERSION_SQL: &str = "SELECT version() AS build";
 pub const DATABASE_FROZEN_XID_AGE_SQL: &str =
@@ -87,10 +99,7 @@ impl Probe {
             StatementsAccess::Failed(message) => missing.push(MissingCapability::sql(
                 Capability::StatementStats,
                 culprit_model::message!("provider.postgres.capability.statements.failed", error = message),
-                format!(
-                    "GRANT pg_read_all_stats TO {};",
-                    quote_ident_for(self.owner.spec(), &self.user).unwrap_or_else(|_| "…".to_owned())
-                ),
+                grant(advice::GRANT_READ_STATS, &self.user),
             )),
         }
         if self.generic_plans() {
@@ -118,10 +127,7 @@ impl Probe {
             missing.push(MissingCapability::sql(
                 Capability::WaitStats,
                 culprit_model::message!("provider.postgres.capability.waits.hidden"),
-                format!(
-                    "GRANT pg_monitor TO {};",
-                    quote_ident_for(self.owner.spec(), &self.user).unwrap_or_else(|_| "…".to_owned())
-                ),
+                grant(advice::GRANT_MONITOR, &self.user),
             ));
         }
         ServerInfo {
@@ -150,7 +156,10 @@ impl Probe {
             detail.push(culprit_model::message!("provider.postgres.capability.statements.create_permission"));
         }
         detail.push(culprit_model::message!("provider.postgres.capability.statements.preloaded"));
-        missing.with_action(CREATE_STATEMENTS_EXTENSION, Some(Message::paragraph(detail)))
+        missing.with_action(
+            AdviceSql::from_fragment(advice::CREATE_STATEMENTS_EXTENSION),
+            Some(Message::paragraph(detail)),
+        )
     }
 
     fn statements_fix(&self) -> Message {
@@ -384,7 +393,7 @@ mod tests {
     fn missing(probe: &Probe, capability: Capability) -> (String, Option<String>) {
         let info = probe.server_info();
         let m = info.missing.iter().find(|m| m.capability == capability).unwrap();
-        (m.reason.to_string(), m.fix.as_ref().map(ToString::to_string))
+        (m.reason.to_string(), m.present_fix(culprit_model::AdviceDisclosure::Granted, probe.owner.spec()).unwrap())
     }
 
     #[test]
@@ -405,7 +414,7 @@ mod tests {
                             server.missing.iter().find(|m| m.capability == Capability::StatementStats).unwrap();
                         assert_eq!(missing.action.is_some(), preloaded == Some(true) && absent);
                         if let Some(action) = &missing.action {
-                            assert_eq!(action.sql, CREATE_STATEMENTS_EXTENSION);
+                            assert_eq!(action.sql, AdviceSql::from_fragment(advice::CREATE_STATEMENTS_EXTENSION));
                         }
                     }
                 }

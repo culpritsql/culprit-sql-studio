@@ -86,7 +86,7 @@ async fn native_permission_nulls_are_unknown_and_measured_zeroes_are_denials() {
                     | Capability::MissingIndexes
             )
         }) {
-            assert_eq!(missing.fix.is_none(), expected.is_none(), "{:?}", missing.capability);
+            assert_eq!(missing.action.is_none(), expected.is_none(), "{:?}", missing.capability);
             if expected.is_none() {
                 let permission = if missing.capability == Capability::EstimatedPlans {
                     "SHOWPLAN"
@@ -149,7 +149,7 @@ async fn timeout_cancellation_and_transient_errors_keep_their_safe_reasons() {
             assert_outcome(&coverage, source, SourceState::Unavailable, Some(&reason));
         }
         let (_, missing, notes) = coverage.finish();
-        assert!(missing.iter().all(|item| item.fix.is_none()));
+        assert!(missing.iter().all(|item| item.fix.is_none() && item.action.is_none()));
         assert!(!format!("{missing:?}{notes:?}").contains(private));
     }
 }
@@ -244,10 +244,10 @@ async fn permission_denial_reaches_both_sources_without_native_error_text() {
         assert!(!have.contains(&Capability::IntervalHistory));
         let missing = missing.iter().find(|item| item.capability == Capability::IntervalHistory).unwrap();
         assert_eq!(missing.reason.text(), reason);
-        assert_eq!(missing.fix.as_ref().unwrap().text(), probe.grant_hint());
+        assert_eq!(missing.action.as_ref().unwrap().sql, probe.monitoring_action());
         let (_, missing, notes) = coverage.finish();
         let query_store = missing.iter().find(|item| item.capability == Capability::IntervalHistory).unwrap();
-        assert_eq!(query_store.fix.as_ref().unwrap().text(), probe.grant_hint());
+        assert_eq!(query_store.action.as_ref().unwrap().sql, probe.monitoring_action());
         assert!(notes.iter().any(|note| note.collector == sources::QUERY_STORE.name && note.message.text() == reason));
         assert!(!format!("{missing:?}{notes:?}").contains("PRIVATE"));
     }
