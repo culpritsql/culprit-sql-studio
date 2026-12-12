@@ -40,14 +40,17 @@ fn local_originals_require_one_explicit_startup_directory_and_never_per_tool_sou
     assert!(args.evidence_outbox.is_none());
 }
 
+/// These cases submit original observation IDs and compare the original bounded fields.
 fn server(fixture: &LocalCaptureFixture, native_calls: Arc<AtomicUsize>) -> culprit_mcp::CulpritMcp {
-    server_and_workspace(fixture, native_calls, Arc::new(culprit_portable_roster::builtin_roster())).0
+    server_and_workspace(fixture, native_calls, Arc::new(culprit_portable_roster::builtin_roster()), AgentAccess::Query)
+        .0
 }
 
 fn server_and_workspace(
     fixture: &LocalCaptureFixture,
     native_calls: Arc<AtomicUsize>,
     roster: Arc<culprit_core::Roster>,
+    access: AgentAccess,
 ) -> (culprit_mcp::CulpritMcp, Arc<Workspace>) {
     let engine =
         fixture.manifest.description.as_ref().map_or(culprit_core::engine_ids::MSSQL, |source| source.target.engine());
@@ -57,21 +60,26 @@ fn server_and_workspace(
         "mysql" => "mysql://reader@localhost/fixture",
         _ => panic!("the local capture fixture needs a saved {engine:?} connection"),
     };
-    let workspace = Workspace::open_in(fixture.directory.parent().unwrap().join("workspace"), roster)
-        .with_provider(
+    let workspace = Workspace::create_in(
+        fixture.directory.parent().unwrap().join("workspace"),
+        roster.clone(),
+        Arc::new(culprit_workspace::secrets::Memory::default()),
+    )
+    .unwrap()
+    .with_provider(
+        engine.clone(),
+        ProviderRegistration::new(
             engine.clone(),
-            ProviderRegistration::new(
-                engine.clone(),
-                Arc::new(move |_, _context| {
-                    native_calls.fetch_add(1, Ordering::SeqCst);
-                    Err(Error::internal("offline analysis must not construct a native provider"))
-                }),
-                culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
-                Vec::new(),
-            )
-            .unwrap(),
+            Arc::new(move |_, _context| {
+                native_calls.fetch_add(1, Ordering::SeqCst);
+                Err(Error::internal("offline analysis must not construct a native provider"))
+            }),
+            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+            Vec::new(),
         )
-        .unwrap();
+        .unwrap(),
+    )
+    .unwrap();
     workspace
         .add_connection(NewConnection {
             name: "local-evidence".into(),
@@ -84,13 +92,11 @@ fn server_and_workspace(
     culprit_workspace::store::Store::new(workspace.paths())
         .update("local-evidence", |row| row.id = "local-evidence".into())
         .unwrap();
+    workspace.set_agent_access("local-evidence", access).unwrap();
     restore_fixture_generation(&workspace);
-    let reader = OutboxCaptureReader::directory(
-        fixture.directory.clone(),
-        CompletedCaptureBudget::default(),
-        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
-    )
-    .unwrap();
+    assert_eq!(workspace.agent_access("local-evidence").unwrap(), access);
+    let reader =
+        OutboxCaptureReader::directory(fixture.directory.clone(), CompletedCaptureBudget::default(), roster).unwrap();
     let workspace = Arc::new(workspace);
     let server = culprit_mcp::CulpritMcp::new(workspace.clone(), culprit_mcp::Options::default())
         .with_local_captures(Arc::new(reader));
@@ -229,11 +235,14 @@ async fn corrupted_originals_never_fall_back_to_cached_reports_or_open_a_native_
     let forged = original.replace("9007199254740993", "9007199254740994");
     assert_ne!(original, forged);
     assert_eq!(original.len(), forged.len());
-    std::fs::write(path, forged).unwrap();
     drop(fixture.outbox.take());
     let native_calls = Arc::new(AtomicUsize::new(0));
     let server = server(&fixture, native_calls.clone());
-    let (error, result) = call(&server, &fixture.manifest.capture.observation_id).await;
+    let id = &fixture.manifest.capture.observation_id;
+    let (error, control) = call(&server, id).await;
+    assert!(!error && control["page_server_reads"].is_object(), "{control}");
+    std::fs::write(path, forged).unwrap();
+    let (error, result) = call(&server, id).await;
     assert!(error);
     assert!(result.get("page_server_reads").is_none());
     assert_eq!(native_calls.load(Ordering::SeqCst), 0);
@@ -364,7 +373,12 @@ async fn selecting_the_wrong_local_family_never_returns_an_empty_success_or_cons
     drop(fixture.outbox.take());
     let calls = Arc::new(AtomicUsize::new(0));
     let server = server(&fixture, calls.clone());
-    let (error, value) = call(&server, &fixture.manifest.capture.observation_id).await;
+    let id = &fixture.manifest.capture.observation_id;
+    let expected =
+        LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::MemoryClerks);
+    let (error, control) = analyze(&server, id, expected).await;
+    assert!(!error && control["memory_clerks"].is_object(), "{control}");
+    let (error, value) = call(&server, id).await;
     assert!(error);
     assert!(value.get("page_server_reads").is_none());
     assert!(value.get("memory_clerks").is_none());
