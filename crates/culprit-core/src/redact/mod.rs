@@ -40,6 +40,7 @@ pub(crate) use plan::redact_native_for_profile;
 pub use plan::{redact_native_in, redact_parameter_context_in, redact_plan_in};
 pub use pressure::redact_pressure_signal;
 pub(crate) use sources::SourceLabels;
+pub use sources::public_source_name;
 pub use sql::{MAX_REDACT_TOKENS, ProseSource, RedactLimit, redact_prose_for_grammar};
 pub use sql::{
     redact_expression_checked, redact_expression_for_grammar, redact_prose_checked, redact_prose_in_mode_for_grammar,

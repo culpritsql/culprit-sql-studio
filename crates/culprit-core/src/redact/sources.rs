@@ -4,6 +4,14 @@ use super::{labels::DetachedLabels, public_evidence_issue};
 use crate::{CollectorNote, EngineId, Observation, SourceOutcome};
 use culprit_model::{SensitiveKind, SourceId, StampLookup};
 
+/// Shared by snapshot redaction and every display projection of a source reference.
+pub fn public_source_name(owner: &EngineId, source: &str) -> bool {
+    source == owner.as_str()
+        || matches!(source, crate::observation::SOURCE_ACQUISITION | crate::observation::PROVIDER_ACQUISITION)
+        || crate::source_id::ALL.iter().any(|id| crate::same_source(id, source))
+        || crate::engines::native_spec_for_id(owner).declares_native_source(source)
+}
+
 pub(crate) struct SourceLabels<'a, 's> {
     owner: &'a EngineId,
     lookup: &'a StampLookup<'s>,
@@ -31,11 +39,7 @@ impl<'a, 's> SourceLabels<'a, 's> {
     }
 
     pub(super) fn name(&mut self, source: &str) -> String {
-        if source == self.owner.as_str()
-            || matches!(source, crate::observation::SOURCE_ACQUISITION | crate::observation::PROVIDER_ACQUISITION)
-            || crate::source_id::ALL.iter().any(|id| crate::same_source(id, source))
-            || crate::engines::native_spec_for_id(self.owner).declares_native_source(source)
-        {
+        if public_source_name(self.owner, source) {
             return source.to_owned();
         }
         self.detached.distinct(SensitiveKind::SourceName, source, self.lookup)
