@@ -196,8 +196,10 @@ pub(super) fn redact(p: &mut Pressure, selected: &str, profile: &Profile, lookup
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{redact, visit};
     use crate::{OpenTransaction, SignalScope, SignalUnit, SnapshotDraft};
+    use culprit_model::resources::{Pressure, Replica, ReplicaRole, Signal, signal_id};
+    use culprit_model::{REDACTED_PLACEHOLDER, SensitiveKind, StampLookup};
 
     #[test]
     fn pressure_masks_context_without_merging_log_sources_or_changing_known_categories() {

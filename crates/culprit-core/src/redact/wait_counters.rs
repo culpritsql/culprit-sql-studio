@@ -3,6 +3,24 @@ use super::redact_read_context;
 use crate::{ResetMarker, Result, ServerInfo, telemetry::*};
 use culprit_model::{SensitiveKind, StampLookup};
 
+/// Keep the measured row even when its native label is untrusted. A broad
+/// prefix match may classify a wait, but only a closed vocabulary can publish its name.
+pub fn redact_wait_stat(wait: &mut crate::WaitStat, profile: &crate::Profile) {
+    if crate::waits::known_category_class(&wait.category).is_none() {
+        wait.category = culprit_model::REDACTED_PLACEHOLDER.into();
+    }
+    if let Some(name) = &wait.wait_type
+        && crate::waits::known_category_class(name).is_none()
+        && !declared_native_type(profile.id, name)
+    {
+        wait.wait_type = None;
+    }
+}
+
+fn declared_native_type(engine: &crate::EngineId, name: &str) -> bool {
+    crate::engines::native_spec_for_id(engine).native_wait_mechanism(name).is_some()
+}
+
 pub(super) fn redact(
     mut read: Box<WaitCounterSnapshot>,
     owner: &ServerInfo,
@@ -24,7 +42,7 @@ pub(super) fn redact(
     for row in &mut read.observations {
         row.source = source_name(&row.source, lookup);
         // Only a positively mapped native name establishes public schema semantics.
-        if crate::engines::native_spec_for_id(&engine).native_wait_mechanism(&row.wait_type).is_none() {
+        if !declared_native_type(&engine, &row.wait_type) {
             row.wait_type = lookup.mask(SensitiveKind::WaitType, &row.wait_type);
         }
         if let ResetMarker::Generation(generation) = &mut row.reset {

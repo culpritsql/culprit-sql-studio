@@ -43,6 +43,7 @@ pub use sql::{
     redact_sql_checked, redact_sql_for_grammar, redact_sql_in_mode_for_grammar, redact_strings_for_grammar,
 };
 pub use visit::visit_snapshot_sensitive;
+pub use wait_counters::redact_wait_stat;
 
 pub(crate) enum FactShareDisposition {
     Keep,
@@ -454,6 +455,9 @@ fn redact_snapshot_with<E>(
     if let Some(measurement) = s.evictions_before.as_mut().and_then(|b| b.measurement.as_mut()) {
         redact_measurement_with(measurement, &lookup);
     }
+    for wait in &mut s.waits {
+        redact_wait_stat(wait, profile);
+    }
     if let Some(w) = &mut s.workload {
         if let Some(population) = &mut w.population {
             redact_native_identity(population, &lookup);
@@ -475,6 +479,9 @@ fn redact_snapshot_with<E>(
             redact_baseline_with(reference, &lookup);
         }
         for q in &mut w.queries {
+            for wait in &mut q.waits {
+                redact_wait_stat(wait, profile);
+            }
             // Shared query labels and metrics are not authority for a current native lookup.
             if let Some(costs) = q.costs.as_mut() {
                 if let Some(resources) = costs.clickhouse.as_mut() {

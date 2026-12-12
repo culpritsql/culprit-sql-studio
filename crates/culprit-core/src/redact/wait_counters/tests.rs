@@ -162,3 +162,36 @@ fn source_outcomes_and_native_context_use_existing_snapshot_privacy_policy() {
     assert!(!encoded.contains("private-incarnation-canary"));
     assert!(!encoded.contains("private-source-canary"));
 }
+
+#[test]
+fn wait_rows_keep_only_declared_category_and_native_names_in_shared_snapshots() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
+    let unknown = crate::WaitStat {
+        mechanism: None,
+        category: "private-category-canary".into(),
+        wait_type: Some("LCK_M_private-type-canary".into()),
+        wait_ms: Some(11.25),
+        tasks: Some(5.0),
+    };
+    let known =
+        crate::WaitStat { category: "Network".into(), wait_type: Some("ASYNC_NETWORK_IO".into()), ..unknown.clone() };
+    snapshot.waits = vec![unknown.clone(), known.clone()];
+    snapshot.workload.as_mut().unwrap().queries[0].waits = snapshot.waits.clone();
+    let share =
+        |source: &Snapshot| crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, source)).unwrap();
+    let shared = share(&snapshot);
+    for rows in [&shared.waits, &shared.queries()[0].waits] {
+        assert_eq!(rows[0].category, culprit_model::REDACTED_PLACEHOLDER);
+        assert!(rows[0].wait_type.is_none());
+        assert_eq!(rows[0].wait_ms, unknown.wait_ms);
+        assert_eq!(rows[0].tasks, unknown.tasks);
+        assert_eq!(rows[1].category, known.category);
+        assert_eq!(rows[1].wait_type, known.wait_type);
+    }
+    assert_eq!(snapshot.waits[0].wait_type, unknown.wait_type);
+    assert_eq!(serde_json::to_value(&shared.waits).unwrap(), serde_json::to_value(&share(&shared).waits).unwrap());
+    let mut foreign = known;
+    super::redact_wait_stat(&mut foreign, &culprit_postgres_portable::PROFILE);
+    assert!(foreign.wait_type.is_none());
+}
