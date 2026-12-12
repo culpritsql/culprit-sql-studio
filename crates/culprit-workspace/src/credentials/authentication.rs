@@ -88,21 +88,20 @@ impl AuthenticationRegistry {
         connections: &[ConnectionSpec],
         secrets: &dyn SecretStore,
     ) -> Result<usize> {
-        let mut removed = 0;
-        let mut first_error = None;
+        let mut removed = Ok(0usize);
         for entry in &self.0 {
             let options: Vec<_> = connections.iter().filter(|spec| spec.auth == entry.kind).map(options_for).collect();
             let scoped = ScopedSecretStore::new(entry.namespace.clone(), secrets);
-            match entry.adapter().sign_out(&options, &scoped) {
-                Ok(count) => removed += count,
-                Err(err) if first_error.is_none() => first_error = Some(err),
-                Err(_) => {}
-            }
+            // Attempt every provider even after a failure. Extension counts are untrusted.
+            let step = entry.adapter().sign_out(&options, &scoped);
+            removed = match (removed, step) {
+                (Err(error), _) | (_, Err(error)) => Err(error),
+                (Ok(total), Ok(count)) => total
+                    .checked_add(count)
+                    .ok_or_else(|| Error::internal(t!("engine.credentials.invalid_sign_out_count"))),
+            };
         }
-        if let Some(err) = first_error {
-            return Err(err);
-        }
-        Ok(removed)
+        removed
     }
 
     pub(crate) async fn credential_in(
@@ -151,24 +150,11 @@ impl AuthenticationService for AuthenticationRegistry {
         if !options.is_empty() {
             return Err(Error::invalid(t!("engine.credentials.invalid_profile")));
         }
-        let mut removed = 0;
-        let mut first_error = None;
-        for entry in &self.0 {
-            let scoped = ScopedSecretStore::new(entry.namespace.clone(), secrets);
-            match entry.adapter().sign_out(&[], &scoped) {
-                Ok(count) => removed += count,
-                Err(err) if first_error.is_none() => first_error = Some(err),
-                Err(_) => {}
-            }
-        }
-        if let Some(err) = first_error {
-            return Err(err);
-        }
-        Ok(removed)
+        self.sign_out_connections(&[], secrets)
     }
 }
 
-/// Temporary bridge from `AuthKind` to `CredentialProfileKind` secret namespace; deleted by builder D.
+/// Freeze the credential namespace when the token provider is registered.
 fn auth_kind_namespace(kind: &AuthKind) -> Result<CredentialProfileKind> {
     if !kind.uses_token_provider() {
         return Err(Error::new(ErrorCode::Unsupported, t!("engine.credentials.auth_unavailable")));

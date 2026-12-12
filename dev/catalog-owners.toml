@@ -2627,6 +2627,7 @@ keys = [
   "engine.connstr.unclosed_ipv6",
   "engine.credentials.auth_unavailable",
   "engine.credentials.invalid_profile",
+  "engine.credentials.invalid_sign_out_count",
   "engine.credentials.rds_ca_unavailable",
   "engine.discovery.preview_changed",
   "engine.events.cloud_unavailable",
