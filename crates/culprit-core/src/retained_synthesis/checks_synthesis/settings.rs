@@ -1,9 +1,8 @@
 //! Ordinary configuration findings use native settings, the installed Pipeline and the common Gold rows.
 use super::{
-    DerivedContextIssue, DerivedDiagnosisDescription, DerivedFinding, DerivedGuidance, DiagnosticEvidenceRef, Finding,
-    IncidentDatabaseSelector, MeasurementScope, NativeSettingsFormat, OutputBudget, PostgresSettingsAdviceLimit,
-    Result, RetainedAccess, SettingObservation, SnapshotDataset, SubjectKind, TelemetryRecord, evaluation,
-    finding_rows, queries,
+    DerivedContextIssue, DerivedFinding, DerivedFindingScope, DiagnosticEvidenceRef, Finding, FindingContext,
+    IncidentDatabaseSelector, MeasurementScope, NativeSettingsFormat, PostgresSettingsAdviceLimit, Result,
+    RetainedAccess, SettingObservation, SnapshotDataset, SubjectKind, TelemetryRecord, finding_rows,
 };
 use crate::evidence::NativeProjection;
 use culprit_evidence::original_projection::OriginalProjection;
@@ -37,33 +36,22 @@ pub(super) fn role_limitation(original: &dyn OriginalProjection<NativeProjection
 
 pub(super) fn findings(
     original: &dyn OriginalProjection<NativeProjection>,
-    description: &DerivedDiagnosisDescription,
-    pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
-    engine: RetainedAccess<'_>,
-    budget: &mut OutputBudget,
-) -> Result<queries::FindingProjection> {
-    let analysis =
-        crate::retained_synthesis::collected_evidence::analyze_settings_original_impl(original, pipeline, engine)?;
-    let mut evaluations = evaluation::Evaluations::new();
-    evaluations.add_settings(&analysis, 0, engine.owner())?;
+    context: &mut FindingContext<'_>,
+) -> Result<Vec<DerivedFinding>> {
+    let analysis = crate::retained_synthesis::collected_evidence::analyze_settings_original_impl(
+        original,
+        context.pipeline,
+        context.engine,
+    )?;
+    context.assess_report(DerivedFindingScope::Settings, &analysis.report, &analysis.limitations, &[])?;
     let database = original.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?;
     let mut findings = finding_rows::FindingRows::new();
     for finding in &analysis.report.findings {
-        let inputs = references(original, finding, engine)?;
-        let derived = DerivedFinding {
-            advice_engine: None,
-            analysis_id: description.analysis_id.clone(),
-            database: database.clone(),
-            display: description.display.clone(),
-            finding: finding.clone(),
-            inputs,
-            query: None,
-            cause: None,
-            guidance: DerivedGuidance::HistoricalRequiresFreshVerification,
-        };
-        findings.admit_from_snapshot(finding, derived, &analysis.report.snapshot, engine, budget)?;
+        let inputs = references(original, finding, context.engine)?;
+        let derived = context.finding(database.clone(), finding.clone(), inputs, None);
+        findings.admit_from_snapshot(finding, derived, &analysis.report.snapshot, context.engine, context.budget)?;
     }
-    Ok(queries::FindingProjection { findings: findings.finish(), evaluations: evaluations.finish() })
+    Ok(findings.finish())
 }
 fn references(
     original: &dyn OriginalProjection<NativeProjection>,

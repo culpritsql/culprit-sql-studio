@@ -1,9 +1,8 @@
 use super::{
-    ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, DefinitionPayload, DerivedCaller,
-    DerivedDiagnosisDescription, DerivedFinding, DerivedFindingEvaluations, DerivedGuidance, DerivedIncidentQuery,
-    DerivedQuery, DerivedQueryIdentity, DiagnosticEvidenceRef, Finding, IncidentDatabaseSelector,
-    MAX_DERIVED_REFERENCES, NativePlanIdentity, NativeQueryIdentity, OutputBudget, PayloadUnavailable,
-    ResolvedSnapshot, Result, RetainedAccess, TelemetryRecord, capacity, evaluation, finding_rows, invalid,
+    ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, DefinitionPayload, DerivedCaller, DerivedFinding,
+    DerivedIncidentQuery, DerivedQuery, DerivedQueryIdentity, DiagnosticEvidenceRef, Finding, FindingContext,
+    IncidentDatabaseSelector, MAX_DERIVED_REFERENCES, NativePlanIdentity, NativeQueryIdentity, PayloadUnavailable,
+    ResolvedSnapshot, Result, TelemetryRecord, capacity, finding_rows, invalid,
 };
 use crate::collected_analysis::CollectedQueryAnalysisResult;
 use crate::evidence::NativeProjection;
@@ -12,29 +11,21 @@ use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::locate_error;
 use std::collections::BTreeSet;
 
-pub(super) struct FindingProjection {
-    pub findings: Vec<DerivedFinding>,
-    pub evaluations: DerivedFindingEvaluations,
-}
-
 pub(super) fn findings(
     original: &dyn OriginalProjection<NativeProjection>,
-    description: &DerivedDiagnosisDescription,
-    pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     catalogs: &crate::retained_synthesis::collected_evidence::catalogs::CatalogContext,
-    engine: RetainedAccess<'_>,
-    budget: &mut OutputBudget,
-) -> Result<FindingProjection> {
+    context: &mut FindingContext<'_>,
+) -> Result<Vec<DerivedFinding>> {
     let key = original.original().key()?;
     let mut redacted = Vec::new();
     let analyses = crate::retained_synthesis::collected_evidence::analyze_original_for_findings(
         original,
         &key,
-        pipeline,
+        context.pipeline,
         catalogs,
-        engine.roster(),
+        context.engine.roster(),
         &mut |report| {
-            let snapshot = ResolvedSnapshot::open(&report.snapshot, engine.roster(), engine.owner())?;
+            let snapshot = ResolvedSnapshot::open(&report.snapshot, context.engine.roster(), context.engine.owner())?;
             redacted.push(
                 report
                     .findings
@@ -47,28 +38,17 @@ pub(super) fn findings(
     )?;
     let database = original.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?;
     let mut findings = finding_rows::FindingRows::new();
-    let mut evaluations = evaluation::Evaluations::new();
     for (population, analysis) in analyses.iter().enumerate() {
-        evaluations.add(analysis, 0, catalogs.inputs(), engine.owner())?;
+        context.assess_query_history(analysis, catalogs.inputs())?;
         for (index, finding) in analysis.findings.iter().enumerate() {
             let refs = finding_references(original, analysis, finding)?;
             let query = finding_query(original, analysis, finding)?;
-            let mut derived = DerivedFinding {
-                advice_engine: None,
-                analysis_id: description.analysis_id.clone(),
-                database: database.clone(),
-                display: description.display.clone(),
-                finding: redacted[population][index].clone(),
-                inputs: refs,
-                query,
-                cause: None,
-                guidance: DerivedGuidance::HistoricalRequiresFreshVerification,
-            };
-            derived.project_links(engine.owner().spec());
-            findings.admit_projected(finding, derived, budget)?;
+            let mut derived = context.finding(database.clone(), redacted[population][index].clone(), refs, query);
+            derived.project_links(context.engine.owner().spec());
+            findings.admit_projected(finding, derived, context.budget)?;
         }
     }
-    Ok(FindingProjection { findings: findings.finish(), evaluations: evaluations.finish() })
+    Ok(findings.finish())
 }
 fn finding_query(
     original: &dyn OriginalProjection<NativeProjection>,

@@ -3,10 +3,10 @@
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::retained_access::RetainedAccess;
 use crate::{
-    Blocking, BlockingReport, ChangeEvent, CheckAssessment, CheckStatus, ComponentVersion, EngineAccess, EngineId,
-    Error, EventKind, EventSource, Finding, IncidentHistoryEvidence, JobExecutionProjection, LocalizedText,
-    LockedCheck, MeasurementScope, MemoryParticipantExplanation, MemoryParticipantMechanism, ResolvedEngine,
-    ResolvedSnapshot, Setting, SourceOutcome, SubjectKind, locate_error, telemetry::*,
+    Blocking, BlockingReport, ChangeEvent, ComponentVersion, EngineAccess, EngineId, Error, EventKind, EventSource,
+    Finding, IncidentHistoryEvidence, JobExecutionProjection, LocalizedText, MeasurementScope,
+    MemoryParticipantExplanation, MemoryParticipantMechanism, ResolvedEngine, ResolvedSnapshot, Setting, SourceOutcome,
+    SubjectKind, locate_error, telemetry::*,
 };
 use culprit_model::{Result, Roster, error_detail::DeliveryProblem};
 
@@ -15,7 +15,8 @@ use std::sync::Arc;
 mod catalog_findings;
 mod causal_actors;
 mod changes;
-pub mod evaluation;
+mod finding_context;
+use finding_context::FindingContext;
 pub mod explanations;
 mod finding_rows;
 mod job_executions;
@@ -32,7 +33,8 @@ use crate::retained_synthesis::{
     report_parts::ReportPartsBuilder,
 };
 use culprit_protocol::{
-    ProjectedEvidence, ReplayOrigin, ReplaySource, SynthesisProjection, synthesis_output_budget::OutputBudget,
+    EvaluationSink, ProjectedEvidence, ReplayOrigin, ReplaySource, SynthesisProjection,
+    synthesis_output_budget::OutputBudget,
 };
 mod incident_queries;
 pub mod incidents;
@@ -180,7 +182,12 @@ impl SynthesisProjection for NativeReplay<'_> {
         DerivedDiagnosis { description, incidents: vec![], findings: vec![], changes: vec![] }
     }
 
-    fn project(self, output: &mut DerivedDiagnosis, budget: &mut OutputBudget) -> Result<ProjectedEvidence> {
+    fn project(
+        self,
+        output: &mut DerivedDiagnosis,
+        budget: &mut OutputBudget,
+        evaluations: &mut dyn EvaluationSink,
+    ) -> Result<ProjectedEvidence> {
         let Self {
             selection,
             builder,
@@ -200,40 +207,25 @@ impl SynthesisProjection for NativeReplay<'_> {
             output.incidents = incidents::project(originals, description, engine, budget)?;
             result.incidents = Some(output.incidents.len());
         }
-        if settings::supports(primary) {
-            let projected = settings::findings(primary, description, builder, engine, budget)?;
-            output.findings = projected.findings;
-            result.evaluations = projected.evaluations;
-            result.findings = Some(output.findings.len());
-        }
-        if let Some(catalog_analysis) = standalone_catalog {
-            let projected =
-                catalog_findings::project(primary, originals, *catalog_analysis, description, engine, budget)?;
-            output.findings = projected.findings;
-            result.evaluations = projected.evaluations;
-            result.findings = Some(output.findings.len());
-        }
+        let mut context = FindingContext { description, pipeline: builder, engine, budget, evaluations };
         let meaning = native_meaning.for_original(primary.source())?;
-        if operational::supports(primary) || (meaning.is_some() && primary.source().target.database().is_some()) {
-            let projected = operational::findings(primary, description, builder, &catalogs, engine, budget, meaning)?;
-            output.findings = projected.findings;
-            result.evaluations = projected.evaluations;
-            result.findings = Some(output.findings.len());
-        }
-        if statement_counters::supports(primary) {
-            let projected =
-                statement_counters::project(primary, originals, description, builder, &catalogs, engine, budget)?;
-            output.findings = projected.findings;
-            result.evaluations = projected.evaluations;
-            if projected.evaluated {
-                result.findings = Some(output.findings.len());
-            }
-        }
-        if primary.source().query_history().is_some() {
-            let projected = queries::findings(primary, description, builder, &catalogs, engine, budget)?;
-            output.findings = projected.findings;
-            result.evaluations = projected.evaluations;
-            result.findings = Some(output.findings.len());
+        let findings = if primary.source().query_history().is_some() {
+            Some(queries::findings(primary, &catalogs, &mut context)?)
+        } else if statement_counters::supports(primary) {
+            statement_counters::project(primary, originals, &catalogs, &mut context)?
+        } else if operational::supports(primary) || (meaning.is_some() && primary.source().target.database().is_some())
+        {
+            Some(operational::findings(primary, &catalogs, meaning, &mut context)?)
+        } else if let Some(analysis) = standalone_catalog {
+            Some(catalog_findings::project(primary, originals, *analysis, &mut context)?)
+        } else if settings::supports(primary) {
+            Some(settings::findings(primary, &mut context)?)
+        } else {
+            None
+        };
+        if let Some(findings) = findings {
+            result.findings = Some(findings.len());
+            output.findings = findings;
         }
         output.changes = changes.project_in(description, builder, engine, budget)?;
         if let Some(comparison) = replication {
