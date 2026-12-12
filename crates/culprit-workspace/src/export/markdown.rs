@@ -229,7 +229,7 @@ fn finding_section(
     if let Some(plan) = queries.first().and_then(|(_, q)| q.plan.as_ref()) {
         let plan = export.prepare_plan(plan)?;
         let view = export.plan_view(&plan)?;
-        notes_section_for(out, &options.notes, &plan, view.policy().grammar());
+        notes_section_for(out, options, &plan, view.policy().grammar());
     }
     Ok(())
 }

@@ -1,5 +1,5 @@
 //! Markdown plan/diff rendering and escaped text primitives with an explicit caller-owned footer time.
-use super::{ExportNote, ExportOptions, estimated_cost, kind_inline, node_label_for_grammar, rows_text, where_for_grammar};
+use super::{ExportOptions, estimated_cost, kind_inline, node_label_for_grammar, rows_text, where_for_grammar};
 use crate::ChangeKind;
 use culprit_model::plan::{PlanNode, PortablePlan as Plan};
 use culprit_model::{format, t};
@@ -96,6 +96,7 @@ pub fn plan_markdown_in(
     exported_at: &str,
 ) -> String {
     let policy = view.policy();
+    let title = super::share_title(title, policy, options.redact);
     let plan = super::prepared_in(view, options);
     let mut out = String::new();
     let count = plan.nodes().len();
@@ -110,12 +111,12 @@ pub fn plan_markdown_in(
     );
     let _ = writeln!(out, "{line}\n");
     redaction_note(&mut out, options);
-    plan_body_for(&mut out, &plan, &options.notes, policy);
+    plan_body_for(&mut out, &plan, Some(options), policy);
     footer(&mut out, None, exported_at);
     out
 }
 
-fn plan_body_for(out: &mut String, plan: &Plan, notes: &[ExportNote], policy: culprit_model::PlanPolicy) {
+fn plan_body_for(out: &mut String, plan: &Plan, notes: Option<&ExportOptions>, policy: culprit_model::PlanPolicy) {
     let grammar = policy.grammar();
     let shares = super::shares::PlanShares::new(super::plan_with_policy(plan, policy));
     let costs: Vec<String> = shares
@@ -228,7 +229,9 @@ fn plan_body_for(out: &mut String, plan: &Plan, notes: &[ExportNote], policy: cu
         }
         let _ = writeln!(out);
     }
-    notes_section_for(out, notes, plan, grammar);
+    if let Some(options) = notes {
+        notes_section_for(out, options, plan, grammar);
+    }
     if let Some(statement) = &plan.statement {
         let _ = writeln!(out, "<details><summary>{}</summary>\n", t!("engine.export.statement"));
         fence(out, "sql", statement);
@@ -238,11 +241,11 @@ fn plan_body_for(out: &mut String, plan: &Plan, notes: &[ExportNote], policy: cu
 
 pub fn notes_section_for(
     out: &mut String,
-    notes: &[ExportNote],
+    options: &ExportOptions,
     plan: &Plan,
     grammar: &culprit_model::GrammarProfile,
 ) {
-    if notes.is_empty() {
+    if options.notes.is_empty() {
         return;
     }
     let mut by_id = HashMap::new();
@@ -250,7 +253,7 @@ pub fn notes_section_for(
         by_id.entry(node.id).or_insert(node);
     }
     let _ = writeln!(out, "**{}**\n", t!("engine.export.insights"));
-    for n in notes {
+    for n in super::share_notes(options, grammar).iter() {
         let on = n
             .node
             .and_then(|id| by_id.get(&id).copied())
@@ -339,10 +342,10 @@ pub(crate) fn diff_markdown_for(
         let count = plan.nodes().len();
         let summary = t!("engine.export.md.plan_operators", name = text(name), n = count, count = count.to_string());
         let _ = writeln!(out, "<details><summary>{summary}</summary>\n");
-        plan_body_for(&mut out, plan, &[], policy);
+        plan_body_for(&mut out, plan, None, policy);
         let _ = writeln!(out, "</details>\n");
     }
-    notes_section_for(&mut out, &options.notes, &b, policy_b.grammar());
+    notes_section_for(&mut out, options, &b, policy_b.grammar());
     footer(&mut out, None, exported_at);
     out
 }
