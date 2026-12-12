@@ -14,6 +14,26 @@ use super::{
 mod identifiers;
 
 #[test]
+fn slot_inspection_replays_only_for_owners_of_the_postgres_grammar() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let foreign = crate::test_support::engine(&roster, &crate::engine_ids::MYSQL);
+    for id in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE] {
+        let owner = crate::test_support::engine(&roster, &id);
+        let inspect = super::native_spec_for_id(&id).replica_lag_advice().inspect_slot.unwrap();
+        let wire = serde_json::to_vec(&inspect("consumer's_slot")).unwrap();
+        let decode = || serde_json::from_slice::<culprit_model::AdviceSql>(&wire);
+        let advice = culprit_model::with_engine_advice_fragments(owner, decode).unwrap();
+        assert!(culprit_model::with_engine_advice_fragments(foreign, decode).is_err());
+        let profile = owner.spec();
+        let granted = granted_advice(profile, Some(&advice)).unwrap();
+        let query = granted.strip_suffix("slot_name='consumer''s_slot';").unwrap();
+        let redacted =
+            advice.render(culprit_model::AdviceDisclosure::Redacted, profile.dialect(), profile.grammar()).unwrap();
+        assert_eq!(redacted, format!("{query}slot_name=?;"), "{id:?}");
+    }
+}
+
+#[test]
 fn setting_literals_preserve_existing_advice_values() {
     let roster = culprit_portable_roster::builtin_roster();
     let pg = server(crate::engine_ids::POSTGRES, "PostgreSQL", "17", vec![]);
