@@ -1573,6 +1573,53 @@ class ClusterOwnership(unittest.TestCase):
         self.assertEqual(calls[-1], cluster.compose("down", "--volumes", "--remove-orphans"))
 
 
+class YugabyteSelections(unittest.TestCase):
+    def setUp(self):
+        self.database = smoke.Database(next(f for f in smoke.FIXTURES if f.name == "yugabyte"))
+        self.cluster = smoke.YugabyteCluster()
+        self.addCleanup(self.cluster.directory.cleanup)
+
+    def selections(self, fixture, selected=None):
+        with patch.object(smoke, "run_tests") as run:
+            fixture.verify(selected)
+        return [(call.args[1], call.args[2], call.kwargs["library"], tuple(call.kwargs.get("skip", ())))
+                for call in run.call_args_list]
+
+    def test_single_node_defaults_and_explicit_filters_use_the_same_disjoint_targets(self):
+        expected = [
+            ("culprit-workspace", "live_providers::live_registered_provider", False),
+            ("culprit-workspace", "live_providers::live_measured_plan_", False),
+            ("culprit-workspace", "live_providers::native_telemetry_", False),
+            ("culprit-workspace", "registry::yugabyte::native_tests::", True),
+            ("culprit-workspace", "registry::yugabyte::database_tests::", True),
+            ("culprit-yugabyte-provider", "wire_tests::live_ysql_", True),
+            ("culprit-workspace", "services::live_native_", False),
+        ]
+        defaults = self.selections(self.database)
+        self.assertEqual([case[:3] for case in defaults], expected)
+        self.assertEqual(self.selections(self.database, [case[:2] for case in expected]), defaults)
+
+    def test_cluster_defaults_and_explicit_filters_use_the_workspace_library(self):
+        cluster = "registry::yugabyte::cluster_tests::"
+        defaults = self.selections(self.cluster)
+        self.assertEqual([case[:3] for case in defaults], [("culprit-workspace", cluster, True)])
+        self.assertEqual(self.selections(self.cluster, [("culprit-workspace", cluster)]), defaults)
+        case = cluster + "live_cluster_telemetry_keeps_node_captures_in_distinct_namespaces"
+        self.assertEqual(self.selections(self.cluster, [("culprit-workspace", case)])[0][:3],
+                         ("culprit-workspace", case, True))
+
+    def test_broad_registry_filter_keeps_each_live_module_on_its_own_fixture(self):
+        prefix = "registry::yugabyte::"
+        for fixture, modules in ((self.database, ["native_tests", "database_tests"]),
+                                 (self.cluster, ["cluster_tests"])):
+            with self.subTest(fixture=type(fixture).__name__):
+                [selection] = self.selections(fixture, [("culprit-workspace", prefix)])
+                self.assertEqual(selection[:3], ("culprit-workspace", prefix, True))
+                admitted = [name for name in ("native_tests", "database_tests", "cluster_tests")
+                            if not any(skip in prefix + name + "::" for skip in selection[3])]
+                self.assertEqual(admitted, modules)
+
+
 class TestSelection(unittest.TestCase):
     def test_a_successful_command_with_zero_cases_is_not_validation(self):
         commands = Mock()
