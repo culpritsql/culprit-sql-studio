@@ -14,6 +14,13 @@ use super::block_comment_end;
 use crate::dialect::{Backslash, GrammarProfile, SqlMode as Mode};
 pub use crate::error_detail::LexError;
 
+/// The lexer materializes token vectors per quoting mode. Reject larger inputs
+/// before allocating any of those vectors or releasing partial spans.
+pub const MAX_SQL_BYTES: usize = 1024 * 1024;
+
+/// Maximum number of statements in one submitted SQL batch.
+pub const MAX_SQL_STATEMENTS: usize = 2_048;
+
 /// Top-level tokens, with literals and comments skipped. Errors on text it can't lex safely.
 pub fn lex_for_grammar<'a>(
     text: &'a str,
@@ -164,6 +171,9 @@ pub fn lex_with_spans<'a>(
     literal: &mut impl FnMut(&'a str),
     code: &mut impl FnMut(std::ops::Range<usize>),
 ) -> std::result::Result<(), LexError> {
+    if text.len() > MAX_SQL_BYTES {
+        return Err(LexError::InputTooLarge);
+    }
     let backslash = mode.backslash;
     let bytes = text.as_bytes();
     let mut i = 0;

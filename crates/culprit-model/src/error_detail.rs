@@ -31,6 +31,8 @@ impl StatementProblem {
 #[derive(crate::EngineOwners)]
 #[engine_owners(api = crate, generic_id)]
 pub enum LexError {
+    /// The SQL input exceeds the lexical byte budget.
+    InputTooLarge,
     /// A quoted string or name never closes: the one lexing error that depends on the server's settings.
     UnclosedQuote,
     /// A `/* … */` comment never closes.
@@ -47,6 +49,7 @@ impl LexError {
     /// What a person reads about it.
     pub fn message(self) -> String {
         match self {
+            LexError::InputTooLarge => t!("core.sql.lex.input_too_large"),
             LexError::UnclosedQuote => t!("core.sql.lex.unclosed_quote"),
             LexError::UnclosedComment => t!("core.sql.lex.unclosed_comment"),
             LexError::UnclosedDollarQuote => t!("core.sql.lex.unclosed_dollar_quote"),

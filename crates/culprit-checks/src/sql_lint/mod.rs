@@ -46,10 +46,10 @@ pub const GB: f64 = 1024.0 * MB;
 pub const LARGE_TABLE_BYTES: f64 = 100.0 * MB;
 
 /// Maximum untrusted SQL script byte length accepted for DDL linting and lexical scanning.
-pub const MAX_LINT_SQL_BYTES: usize = 1_048_576;
+pub const MAX_LINT_SQL_BYTES: usize = culprit_model::sql::lexer::MAX_SQL_BYTES;
 
 /// Maximum statements accepted in a single DDL script before refusing unbounded allocation.
-pub const MAX_LINT_STATEMENTS: usize = 2_048;
+pub const MAX_LINT_STATEMENTS: usize = culprit_model::sql::lexer::MAX_SQL_STATEMENTS;
 
 /// Maximum tokens accepted per DDL statement before refusing unbounded allocation.
 pub const MAX_LINT_TOKENS_PER_STATEMENT: usize = 16_384;
