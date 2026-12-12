@@ -733,7 +733,7 @@ fn load_counter_baseline_snapshot(path: &Path) -> Result<culprit_core::SnapshotD
         path,
         &bytes,
         |wrapped: WrappedCounterBaselineSnapshot| wrapped.snapshot,
-        |bytes| serde_json::from_slice(bytes),
+        serde_json::from_slice,
     )?;
     let format = snapshot.format;
     snapshot.into_snapshot().ok_or_else(|| not_a_snapshot(path, snapshot_version_message(format)))
@@ -804,7 +804,7 @@ pub(crate) fn admit_history(value: &(impl EngineOwners<EngineId> + ?Sized), rost
 }
 
 fn decode_snapshot_bytes(path: &Path, bytes: &[u8]) -> Result<culprit_core::SnapshotDraft> {
-    read_history_json(path, bytes, |wrapped: WrappedSnapshot| wrapped.snapshot, |bytes| serde_json::from_slice(bytes))
+    read_history_json(path, bytes, |wrapped: WrappedSnapshot| wrapped.snapshot, serde_json::from_slice)
 }
 
 #[derive(Deserialize)]
