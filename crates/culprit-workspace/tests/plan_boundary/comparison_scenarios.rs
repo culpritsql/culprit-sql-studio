@@ -365,9 +365,9 @@ Estimates: plan A: estimated 12 rows from orders, got 40K. | Estimates this far 
 ## misestimate, stale
 Estimates: Plan 2: estimated 12 rows from orders, got 40K. | Statistics on orders are stale: 23% of the table changed since they were updated, 6.0 days before the scan.
 ## converts
-Conversion: Plan 2 converts a column's type before comparing it; plan A doesn't. | A converted column can't be searched through its index, so the plan reads every entry instead. Here: CONVERT_IMPLICIT(nvarchar(64),status,?) = @p1. This usually means the application sent the parameter with a different type (e.g. nvarchar for a varchar column).
+Conversion: Plan 2 converts a column's type before comparing it; plan A doesn't. | A converted column can't be searched through its index, so the plan reads every entry instead. Here: CONVERT_IMPLICIT(nvarchar(?),status,?) = @p1. This usually means the application sent the parameter with a different type (e.g. nvarchar for a varchar column).
 ## converts no more
-Conversion: plan A converts a column's type before comparing it; Plan 2 doesn't. | A converted column can't be searched through its index, so the plan reads every entry instead. Here: CONVERT_IMPLICIT(nvarchar(64),status,?) = @p1. This usually means the application sent the parameter with a different type (e.g. nvarchar for a varchar column).
+Conversion: plan A converts a column's type before comparing it; Plan 2 doesn't. | A converted column can't be searched through its index, so the plan reads every entry instead. Here: CONVERT_IMPLICIT(nvarchar(?),status,?) = @p1. This usually means the application sent the parameter with a different type (e.g. nvarchar for a varchar column).
 ## parallel
 Parallelism: plan A runs in parallel (8 threads); Plan 2 runs on one thread. | Plan 2 couldn't go parallel: could not generate valid parallel plan.
 ## serial
@@ -440,9 +440,11 @@ Memory: Plan 2 reserves 39.1 MB of memory per run; plan A 1.0 MB. | Sorts and ha
         assert!(!titles.is_empty() && titles.iter().all(|t| t.contains("from orders")), "{titles:?}");
 
         // PostgreSQL: a scan's estimate is for a full run, and the Limit above stopped it after 10 rows.
-        let scan = node("Seq Scan", NodeKind::Scan, Some("public.orders"), None, 5_000_000.0, vec![]);
-        let limited =
-            actual(ran(node("Limit", NodeKind::Other, None, None, 10.0, vec![ran(scan, 10.0, 1.0)]), 10.0, 1.0));
+        let pg_actual = |root| crate::fixture_admission::plan_with_owner(&actual(root), ids::POSTGRES);
+        let scan = ran(node("Seq Scan", NodeKind::Scan, Some("public.orders"), None, 5_000_000.0, vec![]), 10.0, 1.0);
+        let unbounded = pg_actual(scan.clone());
+        assert_eq!(estimate_titles(&unbounded, &unbounded).len(), 2);
+        let limited = pg_actual(ran(node("Limit", NodeKind::Other, None, None, 10.0, vec![scan]), 10.0, 1.0));
         assert_eq!(estimate_titles(&limited, &limited), Vec::<String>::new());
     }
 }
