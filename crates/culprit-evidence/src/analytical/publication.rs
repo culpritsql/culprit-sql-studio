@@ -1,7 +1,9 @@
 //! Canonical publication projection shared by writers and proof readers.
+mod context;
 mod domain;
 use super::{ProjectionCatalog, evidence::EvidenceDomain};
 use crate::delivery::{range::RangeManifest, recovery::CommittedRange};
+pub use context::{PublishedSource, capture_context};
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
