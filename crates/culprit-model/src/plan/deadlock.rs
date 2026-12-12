@@ -1,6 +1,9 @@
 //! Portable deadlock evidence and display DTOs.
 
 pub mod disclosure;
+mod recording;
+
+use recording::MessageSlot;
 
 use crate::i18n::{Message, MessageValue};
 use crate::{MeasurementScope, catalog_key, key, t};
@@ -277,12 +280,12 @@ impl<'de> Deserialize<'de> for Deadlock {
 
         let wire = DeadlockWire::deserialize(deserializer)?;
         if let Some(msg) = &wire.messages.headline
-            && !prose_matches_recorded_message(&wire.headline, msg)
+            && !MessageSlot::Headline.matches_prose(&wire.headline, msg)
         {
             return Err(de::Error::custom("deadlock headline does not match recorded message"));
         }
         if let Some(msg) = &wire.messages.explanation
-            && !prose_matches_recorded_message(&wire.explanation, msg)
+            && !MessageSlot::Explanation.matches_prose(&wire.explanation, msg)
         {
             return Err(de::Error::custom("deadlock explanation does not match recorded message"));
         }
@@ -979,117 +982,19 @@ fn rcsi(d: &Deadlock, rcsi_sql: Option<(crate::AdviceFragment, crate::AdviceFrag
 
 const PARALLELISM_FINDING: &str = "config:cost-threshold-for-parallelism";
 const RCSI_FINDING: &str = "config:read-committed-snapshot";
-const MAX_DEADLOCK_MESSAGE_DEPTH: usize = 128;
-const MAX_DEADLOCK_MESSAGE_NODES: usize = 512;
-
-const ALLOWED_DEADLOCK_MESSAGE_KEYS: &[&str] = &[
-    "common.list.pair",
-    "common.list.more",
-    "core.deadlock.tables.unknown",
-    "core.deadlock.participant.session",
-    "core.deadlock.participant.session_opening",
-    "core.deadlock.participant.process",
-    "core.deadlock.participant.process_opening",
-    "core.deadlock.headline.key_lookup",
-    "core.deadlock.headline.key_lookup_unnamed",
-    "core.deadlock.headline.key_lookup_victim",
-    "core.deadlock.headline.key_lookup_unnamed_victim",
-    "core.deadlock.headline.lock_conversion",
-    "core.deadlock.headline.lock_conversion_victim",
-    "core.deadlock.headline.opposite_order",
-    "core.deadlock.headline.opposite_order_victim",
-    "core.deadlock.headline.lock_escalation",
-    "core.deadlock.headline.lock_escalation_victim",
-    "core.deadlock.headline.parallelism",
-    "core.deadlock.headline.cycle",
-    "core.deadlock.headline.cycle_victim",
-    "core.deadlock.explanation.key_lookup",
-    "core.deadlock.explanation.key_lookup_unnamed",
-    "core.deadlock.explanation.lock_conversion",
-    "core.deadlock.explanation.opposite_order",
-    "core.deadlock.explanation.opposite_order_story",
-    "core.deadlock.explanation.lock_escalation",
-    "core.deadlock.explanation.parallelism",
-    "core.deadlock.explanation.cycle",
-    "core.deadlock.story.row_of",
-    "core.deadlock.story.held",
-    "core.deadlock.story.then",
-    "core.deadlock.story.ran",
-    "core.deadlock.fix.skip_lookup.title",
-    "core.deadlock.fix.skip_lookup.detail",
-    "core.deadlock.fix.skip_lookup.detail_unnamed",
-    "core.deadlock.fix.primary_key.title",
-    "core.deadlock.fix.primary_key.detail",
-    "core.deadlock.fix.write_lock.title",
-    "core.deadlock.fix.write_lock.detail",
-    "core.deadlock.fix.same_order.title",
-    "core.deadlock.fix.same_order.detail",
-    "core.deadlock.fix.short_transactions.title",
-    "core.deadlock.fix.short_transactions.detail",
-    "core.deadlock.fix.fewer_rows.title",
-    "core.deadlock.fix.fewer_rows.detail",
-    "core.deadlock.fix.parallel_plan.title",
-    "core.deadlock.fix.parallel_plan.detail",
-    "core.deadlock.fix.retry.title",
-    "core.deadlock.fix.retry.detail_code",
-    "core.deadlock.fix.retry.detail_error",
-    "core.deadlock.fix.rcsi.title",
-    "core.deadlock.fix.rcsi.detail",
-];
-
-fn is_valid_deadlock_message_tree(message: &Message, depth: usize, nodes: &mut usize) -> bool {
-    if depth > MAX_DEADLOCK_MESSAGE_DEPTH || *nodes >= MAX_DEADLOCK_MESSAGE_NODES {
-        return false;
-    }
-    *nodes += 1;
-    let Some((key_text, arguments)) = message.as_catalog() else {
-        return false;
-    };
-    if !ALLOWED_DEADLOCK_MESSAGE_KEYS.contains(&key_text) {
-        return false;
-    }
-    // An argument the template does not use renders nowhere, so the prose cannot vouch for it (R49b-L1).
-    let Some(used) = crate::i18n::english_argument_names(key_text) else {
-        return false;
-    };
-    if !arguments.keys().all(|name| used.contains(name)) {
-        return false;
-    }
-    for value in arguments.values() {
-        if let MessageValue::Message(nested) = value
-            && !is_valid_deadlock_message_tree(nested, depth + 1, nodes)
-        {
-            return false;
-        }
-    }
-    true
-}
 
 fn recorded_fix_messages_match(title: &str, detail: &str, messages: &DeadlockFixMessages) -> Result<(), &'static str> {
     if let Some(msg) = &messages.title
-        && !prose_matches_recorded_message(title, msg)
+        && !MessageSlot::FixTitle.matches_prose(title, msg)
     {
         return Err("deadlock fix title does not match recorded message");
     }
     if let Some(msg) = &messages.detail
-        && !prose_matches_recorded_message(detail, msg)
+        && !MessageSlot::FixDetail.matches_prose(detail, msg)
     {
         return Err("deadlock fix detail does not match recorded message");
     }
     Ok(())
-}
-
-fn prose_matches_recorded_message(prose: &str, message: &Message) -> bool {
-    let mut nodes = 0usize;
-    if !is_valid_deadlock_message_tree(message, 0, &mut nodes) {
-        return false;
-    }
-    if message.render() == prose {
-        return true;
-    }
-    crate::i18n::languages()
-        .iter()
-        .any(|lang| message.render_in(&crate::i18n::LanguageContext::new(&lang.code)) == prose)
 }
 
 fn is_safe_ascii_digits(value: &str) -> bool {
@@ -1222,10 +1127,14 @@ fn redact_deadlock_text(key: &str, arg_name: &str, text: &str, redaction: &Messa
     }
 }
 
-fn redact_recorded_prose(prose: &mut String, recorded: &mut Option<Message>, redaction: &MessageRedaction<'_>) {
+fn redact_recorded_prose(
+    prose: &mut String,
+    recorded: &mut Option<Message>,
+    slot: MessageSlot,
+    redaction: &MessageRedaction<'_>,
+) {
     if let Some(msg) = recorded.as_mut() {
-        let mut nodes = 0usize;
-        if !is_valid_deadlock_message_tree(msg, 0, &mut nodes) {
+        if !slot.admits(msg) {
             *recorded = None;
             *prose = crate::REDACTED_PLACEHOLDER.to_owned();
             return;
@@ -1309,8 +1218,13 @@ fn redact_deadlock_body(
         .collect();
 
     let redaction = MessageRedaction::after_redacting(&deadlock.processes, participants, plan, grammar, keep_parts);
-    redact_recorded_prose(&mut deadlock.headline, &mut deadlock.messages.headline, &redaction);
-    redact_recorded_prose(&mut deadlock.explanation, &mut deadlock.messages.explanation, &redaction);
+    redact_recorded_prose(&mut deadlock.headline, &mut deadlock.messages.headline, MessageSlot::Headline, &redaction);
+    redact_recorded_prose(
+        &mut deadlock.explanation,
+        &mut deadlock.messages.explanation,
+        MessageSlot::Explanation,
+        &redaction,
+    );
     for fix in &mut deadlock.fixes {
         fix.finding = fix.finding.take().filter(|id| {
             matches!(
@@ -1319,8 +1233,8 @@ fn redact_deadlock_body(
                     | (Some(DeadlockFixKind::ReadCommittedSnapshot), RCSI_FINDING)
             )
         });
-        redact_recorded_prose(&mut fix.title, &mut fix.messages.title, &redaction);
-        redact_recorded_prose(&mut fix.detail, &mut fix.messages.detail, &redaction);
+        redact_recorded_prose(&mut fix.title, &mut fix.messages.title, MessageSlot::FixTitle, &redaction);
+        redact_recorded_prose(&mut fix.detail, &mut fix.messages.detail, MessageSlot::FixDetail, &redaction);
     }
 }
 

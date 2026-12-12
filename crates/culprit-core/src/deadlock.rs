@@ -630,6 +630,54 @@ Both took a shared lock to read, then asked for an exclusive lock to write. A sh
         assert!(project(&event).is_err());
     }
 
+    #[test]
+    fn catalog_lists_are_refused_in_deadlock_sql_participant_and_prose_slots() {
+        use culprit_model::i18n::{Message, MessageValue};
+        let roster = culprit_portable_roster::builtin_roster();
+        let engine = roster.require(&crate::engine_ids::POSTGRES).unwrap();
+        let mut original = who_ran_what("SELECT 'secret'", "UPDATE t SET i = 1");
+        super::classify_in(engine.spec(), &mut original);
+        let read = |graph: &Deadlock| {
+            let wire = serde_json::to_string(graph).unwrap();
+            culprit_model::with_engine_advice_fragments(engine, || serde_json::from_str::<Deadlock>(&wire))
+        };
+        assert_eq!(read(&original).unwrap(), original);
+        let pair = Message::catalog(
+            culprit_model::catalog_key!("common.list.pair"),
+            &[("first", MessageValue::Text("PRIVATE_nested".into())), ("last", MessageValue::Text("orders".into()))],
+        );
+        let check = |mut graph: Deadlock| {
+            assert!(serde_json::to_string(&graph).unwrap().contains("PRIVATE_nested"));
+            assert!(read(&graph).is_err());
+            let public =
+                culprit_model::present_json_value(&graph, culprit_model::AdvicePresentation::redacted_for(engine))
+                    .unwrap();
+            assert!(!public.to_string().contains("PRIVATE_nested"));
+            super::redact_in(&mut graph, engine.spec());
+            assert!(!serde_json::to_string(&graph).unwrap().contains("PRIVATE_nested"));
+            assert_eq!(read(&graph).unwrap(), graph);
+        };
+        for name in ["first_sql", "second_sql", "first", "second"] {
+            let mut graph = original.clone();
+            let explanation = graph.messages.explanation.as_mut().unwrap();
+            let Message::Catalog { arguments, .. } = explanation else { panic!("expected recorded explanation") };
+            let Some(MessageValue::Message(story)) = arguments.get_mut("story") else { panic!("expected story") };
+            let Message::Catalog { arguments, .. } = story.as_mut() else { panic!("expected recorded story") };
+            *arguments.get_mut(name).unwrap() = MessageValue::Message(Box::new(pair.clone()));
+            graph.explanation = explanation.render();
+            check(graph);
+        }
+        let mut graph = original.clone();
+        graph.messages.headline = Some(pair.clone());
+        graph.headline = pair.render();
+        check(graph);
+        let mut graph = original;
+        let fix = &mut graph.fixes[0];
+        fix.messages.detail = Some(pair.clone());
+        fix.detail = pair.render();
+        check(graph);
+    }
+
     /// The story's two statement arguments as the recorded explanation holds them.
     fn story_sql(d: &Deadlock) -> [String; 2] {
         use culprit_model::i18n::{Message, MessageValue};
