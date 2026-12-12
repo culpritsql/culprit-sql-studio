@@ -1006,7 +1006,7 @@ impl Workspace {
         top: usize,
         top_queries: usize,
     ) -> Result<culprit_core::Digest> {
-        self.report_service().digest_with_secrets(name, report, since, top, top_queries, Some(self.secrets.as_ref()))
+        self.report_service().digest(name, report, since, top, top_queries)
     }
 
     /// The index advisor's plan for a connection, from its latest saved report re-checked with the current checks (so

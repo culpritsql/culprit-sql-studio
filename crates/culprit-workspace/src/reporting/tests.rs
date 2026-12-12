@@ -130,6 +130,31 @@ fn explicit_baseline_decode_wins_over_the_excluded_digest_owner() {
 }
 
 #[test]
+fn digest_comparison_rejects_malformed_evidence_and_unadmitted_owners_without_echoing_input() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths(home.path());
+    let (path, _) = save(&paths, "2026-11-01T10:00:00Z", None);
+    let store = crate::store::Store::new(&paths);
+    let roster = Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap());
+    let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[], secrets: None };
+    let prior = home.path().join("previous-digest.json");
+    let digest = serde_json::to_value(service.digest(None, Some(&path), None, 100, 5).unwrap()).unwrap();
+    assert!(digest["findings"].as_array().unwrap().len() >= 2);
+    let marker = "PRIVATE_imported_digest_input";
+    for field in ["/taken_at", "/findings/0/id", "/findings/0/severity", "/counts/high", "/identity/engine"] {
+        let mut malformed = digest.clone();
+        *malformed.pointer_mut(field).unwrap() = marker.into();
+        std::fs::write(&prior, serde_json::to_vec(&malformed).unwrap()).unwrap();
+        let err = service.digest(None, Some(&path), Some(&prior), 5, 5).unwrap_err();
+        assert!(!serde_json::to_string(&err).unwrap().contains(marker), "{field}");
+    }
+    let mut duplicate = digest;
+    duplicate["findings"][1]["id"] = duplicate["findings"][0]["id"].clone();
+    std::fs::write(&prior, serde_json::to_vec(&duplicate).unwrap()).unwrap();
+    assert!(service.digest(None, Some(&path), Some(&prior), 5, 5).is_err());
+}
+
+#[test]
 fn a_mistyped_digest_does_not_repeat_its_text() {
     let home = tempfile::tempdir().unwrap();
     let path = home.path().join("digest.json");
