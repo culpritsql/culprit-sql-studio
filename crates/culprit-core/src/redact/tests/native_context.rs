@@ -311,7 +311,7 @@ fn standalone_finding_exports_do_not_retain_private_cached_grant_read_receipts()
 fn explicit_activity_sharing_withdraws_idle_transport_without_rewriting_the_ordinary_original() {
     let original = crate::telemetry::activity_frame::tests::idle_connection();
     let mut shared = original.clone();
-    redact_activity_context_for_sharing(&mut shared);
+    redact_activity_context_for_sharing(&mut shared, &culprit_model::RedactionStamps::default().lookup());
     assert!(shared.is_valid());
     assert_eq!(shared.key, original.key);
     assert_eq!(shared.scope, original.scope);
@@ -327,7 +327,7 @@ fn explicit_activity_sharing_withdraws_idle_transport_without_rewriting_the_ordi
     assert!(native(&shared).idle_connection.is_none());
     assert_eq!(native(&shared).request_connection_id, None);
     let before = serde_json::to_value(&shared).unwrap();
-    redact_activity_context_for_sharing(&mut shared);
+    redact_activity_context_for_sharing(&mut shared, &culprit_model::RedactionStamps::default().lookup());
     assert_eq!(serde_json::to_value(&shared).unwrap(), before);
 }
 

@@ -549,6 +549,47 @@ impl<
         }
     }
 
+    pub fn visit_native_sensitive(
+        &self,
+        visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str),
+        visit_request: impl Fn(&Request, &mut dyn FnMut(culprit_model::SensitiveKind, &str)),
+    ) {
+        match self {
+            Self::MemoryFailures(evidence) => crate::redact::visit_memory_failures(evidence, visit),
+            Self::ExtendedEvents(evidence) => crate::redact::visit_extended_events(evidence, visit),
+            Self::PageWaits(read) => read.visit_sensitive(visit, visit_request),
+            Self::TaskSpaceRead(read) => read.visit_sensitive(visit, visit_request),
+            _ => {}
+        }
+    }
+
+    pub fn redact_compilation_sample(
+        &mut self,
+        grammar: &culprit_model::GrammarProfile,
+        redact_request: impl FnOnce(&mut Request),
+    ) {
+        match self {
+            Self::CompilerWaiter(waiter) => redact_request(&mut waiter.request),
+            Self::MssqlQueryCompilation(compilation) => compilation.statement.redact_for_grammar(grammar),
+            _ => {}
+        }
+    }
+
+    pub fn redact_native_for_sharing(
+        &mut self,
+        labels: &mut impl crate::redact::snapshot::SourceLabels,
+        lookup: &culprit_model::StampLookup<'_>,
+        redact_request: impl FnMut(&mut Request),
+    ) {
+        match self {
+            Self::MemoryFailures(evidence) => crate::redact::redact_memory_failures(evidence, lookup),
+            Self::ExtendedEvents(evidence) => crate::redact::redact_extended_events(evidence, lookup),
+            Self::PageWaits(read) => read.redact_for_sharing(labels, lookup, redact_request),
+            Self::TaskSpaceRead(read) => read.redact_for_sharing(labels, redact_request),
+            _ => {}
+        }
+    }
+
     pub fn is_withheld_replication_fact(&self) -> bool {
         matches!(self, Self::HyperscaleReplica(_) | Self::AzureReplicaState(_))
     }

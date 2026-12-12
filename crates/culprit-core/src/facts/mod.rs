@@ -20,7 +20,7 @@ pub use clickhouse::ClickhouseFact;
 use culprit_protocol::CollectionStop;
 use culprit_protocol::redact::FactShareDisposition;
 pub use mssql::MssqlFact;
-use mssql::{MssqlCaptureFact, MssqlHostFact, MssqlReportFact};
+use mssql::{MssqlCaptureFact, MssqlHostFact, MssqlReportFact, sharing::SharedSnapshot};
 pub use mysql::MysqlFact;
 use mysql::MysqlRecords;
 pub use postgres::PostgresFact;

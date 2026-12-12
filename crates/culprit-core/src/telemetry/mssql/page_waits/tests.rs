@@ -420,6 +420,7 @@ fn capture_validation_rejects_outside_bounds_source_changes_and_duplicate_native
 #[test]
 fn ordinary_redaction_preserves_native_client_context_and_the_payload_inventory_uses_the_same_statement() {
     let mut value = observation();
+    row.request.database = Some("private-page-database-canary".into());
     let sql = "SELECT * FROM orders WHERE name=N'page-query-canary'";
     value.request.statement = DefinitionPayload::Available {
         text: sql.into(),
@@ -462,6 +463,10 @@ fn snapshot_sharing_strips_page_wait_clients_and_physical_metadata_without_chang
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     let mut evidence = snapshot();
+    evidence.source = "private-page-source-canary".into();
+    for row in &mut evidence.observations {
+        row.source.clone_from(&evidence.source);
+    }
     let row = &mut evidence.observations[0];
     let sql = "SELECT * FROM orders WHERE name=N'page-query-canary'";
     row.request.statement = DefinitionPayload::Available {

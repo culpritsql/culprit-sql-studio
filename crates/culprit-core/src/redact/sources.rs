@@ -17,7 +17,7 @@ impl<'a, 's> SourceLabels<'a, 's> {
 
     /// Only published reads occupy local ordinals. If the post-projection check refuses a
     /// read, a second sharing pass will see only the gap and must assign the same labels.
-    pub(super) fn try_read<T>(&mut self, project: impl FnOnce(&mut Self) -> crate::Result<T>) -> crate::Result<T> {
+    pub(crate) fn try_read<T>(&mut self, project: impl FnOnce(&mut Self) -> crate::Result<T>) -> crate::Result<T> {
         let start = self.detached.len();
         let result = project(self);
         if result.is_err() {
@@ -86,6 +86,18 @@ impl<'a, 's> SourceLabels<'a, 's> {
         if let Some(coverage) = &mut observation.coverage {
             self.outcome(coverage);
         }
+    }
+}
+
+impl culprit_mssql::redact::snapshot::SourceLabels for SourceLabels<'_, '_> {
+    type Row = Observation;
+
+    fn name(&mut self, raw: &str) -> String {
+        Self::name(self, raw)
+    }
+
+    fn observation(&mut self, row: &mut Observation) {
+        Self::observation(self, row);
     }
 }
 

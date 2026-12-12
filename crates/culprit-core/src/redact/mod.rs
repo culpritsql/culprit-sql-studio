@@ -11,8 +11,8 @@ use crate::model::SnapshotDraft as Snapshot;
 use culprit_model::redact::redact_identity;
 pub(crate) use culprit_model::redact::redact_scoped_message;
 pub(in crate::redact) use culprit_model::redact::{
-    redact_baseline_with, redact_identity_with, redact_measurement_with, redact_native_identity,
-    redact_native_qualifiers, redact_reference, redact_resource_identity, redact_scope,
+    redact_baseline_with, redact_identity_with, redact_measurement_with, redact_native_identity, redact_reference,
+    redact_resource_identity, redact_scope,
 };
 use culprit_model::{RedactionStamps, SensitiveKind, StampLookup};
 pub(in crate::redact) use culprit_protocol::redact::{redact_partition, redact_read_context, redact_target};
@@ -20,7 +20,6 @@ pub(in crate::redact) use culprit_protocol::redact::{redact_partition, redact_re
 mod catalog;
 mod connection_outcomes;
 mod labels;
-pub(crate) mod mssql;
 mod page_server_reads;
 mod plan;
 mod pressure;
@@ -48,7 +47,13 @@ pub(crate) fn stamp_snapshot_for_test(snapshot: &mut Snapshot) {
 }
 
 /// Ordinary export retains native evidence. Only this explicit sharing boundary withdraws private context.
-pub(in crate::redact) fn redact_activity_context_for_sharing(observation: &mut crate::telemetry::ActivityObservation) {
+pub(crate) fn redact_activity_context_for_sharing(
+    observation: &mut crate::telemetry::ActivityObservation,
+    lookup: &StampLookup<'_>,
+) {
+    if let Some(database) = &mut observation.database {
+        *database = lookup.mask(SensitiveKind::DatabaseName, database);
+    }
     observation.client = None;
     if let Some(crate::telemetry::SessionNativeContext::Mssql(native)) =
         observation.session_context.as_deref_mut().and_then(|context| context.native.as_deref_mut())
@@ -331,7 +336,7 @@ fn redact_snapshot_with<E>(
             redact_partition(&mut focus.partition, &lookup);
             focus.epoch = lookup.mask(SensitiveKind::Epoch, &focus.epoch);
             focus.original.redact_for_grammar(grammar);
-            redact_activity_context_for_sharing(&mut focus.original);
+            redact_activity_context_for_sharing(&mut focus.original, &lookup);
             redact_native_identity(&mut focus.statement_identity, &lookup);
             focus.original.statement_identity = Some(focus.statement_identity.clone());
         }
@@ -561,7 +566,7 @@ fn redact_snapshot_with<E>(
             for grant in &mut grants.observations {
                 if let Some(request) = &mut grant.request {
                     request.redact_for_grammar(grammar);
-                    redact_activity_context_for_sharing(request);
+                    redact_activity_context_for_sharing(request, &lookup);
                 }
             }
         }
