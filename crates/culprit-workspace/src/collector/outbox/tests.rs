@@ -2,6 +2,7 @@ use super::*;
 use culprit_core::engine_ids;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead as _;
+use culprit_model::Error;
 mod attempts;
 mod delivery_worker;
 mod discard;

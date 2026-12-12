@@ -31,7 +31,7 @@ pub enum FocusedSettlement {
     Cancelled { reason: DiagnosticAnalysisIssue },
 }
 impl FocusedReceipt {
-    fn is_valid(&self) -> bool {
+    pub fn is_valid(&self) -> bool {
         valid_digest(&self.key)
             && valid_digest(&self.episode_id)
             && valid_digest(&self.episode_stage_key)
