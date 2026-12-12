@@ -192,6 +192,7 @@ pub fn late_filter_rewrite(
             title: t!("check.heavy_query.rewrite.title"),
             detail: t!("check.heavy_query.rewrite.detail", table = table),
             fix: fix.summary,
+            fix_message: None,
             fix_sql: None,
             verify: t!("check.heavy_query.rewrite.verify"),
             index_hint: None,

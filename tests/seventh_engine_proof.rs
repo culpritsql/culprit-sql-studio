@@ -184,6 +184,7 @@ fn fixture_insights(
             title: "Fixture access measured".into(),
             detail: format!("{} examined", facts.examined),
             fix: String::new(),
+            fix_message: None,
             fix_sql: None,
             verify: String::new(),
             index_hint: None,

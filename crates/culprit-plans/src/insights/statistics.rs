@@ -115,9 +115,19 @@ fn output_misestimates(cx: &Cx) -> Vec<Draft> {
                     .then(|| first_object_node(n).and_then(|node| node.advice_relation(cx.input.policy().plan)))
                     .flatten()
             });
-            let (fix, sql) = match (input, target) {
-                (None, _) if parameters::access_mismatch(cx, n).is_some() => (parameters::access_advice(), None),
-                (Some(kind), _) => (relational_input_advice(kind, &subject_leaf), None),
+            let (fix, fix_message, sql) = match (input, target) {
+                (None, _) if parameters::access_mismatch(cx, n).is_some() => (parameters::access_advice(), None, None),
+                (Some(kind), _) => {
+                    let advice = relational_input_advice_message(kind, &subject_leaf);
+                    let message = match access.as_ref().map(relational_inputs::AccessComparison::investigation_message)
+                    {
+                        Some(investigation) => {
+                            culprit_model::i18n::Message::paragraph(vec![investigation, advice.clone()])
+                        }
+                        None => advice.clone(),
+                    };
+                    (advice.render(), Some(message), None)
+                }
                 (None, Some(target)) if !unclassified_cast => {
                     let qualified = cx.input.qualified(target);
                     let columns = cols
@@ -126,7 +136,7 @@ fn output_misestimates(cx: &Cx) -> Vec<Draft> {
                         .collect::<Result<Vec<_>, _>>()
                         .unwrap_or_default();
                     let facts = cx.plan.facts();
-                    cx.input.policy().statistics_advice(culprit_model::StatisticsAdviceInput {
+                    let (fix, sql) = cx.input.policy().statistics_advice(culprit_model::StatisticsAdviceInput {
                         dialect: cx.input.dialect(),
                         table_leaf: target.relation.as_str(),
                         qualified_table: qualified.as_deref(),
@@ -134,11 +144,13 @@ fn output_misestimates(cx: &Cx) -> Vec<Draft> {
                         on_expression,
                         flavor: facts.flavor.as_deref(),
                         server_version: facts.server_version.as_deref(),
-                    })
+                    });
+                    (fix, None, sql)
                 }
-                (None, _) => (t!("insight.misestimate.fix.below"), None),
+                (None, _) => (t!("insight.misestimate.fix.below"), None, None),
             };
             d.fix = fix;
+            d.fix_message = fix_message;
             if let Some(access) = &access {
                 d.fix = format!("{} {}", access.investigation(), d.fix);
             }
@@ -201,13 +213,20 @@ fn input_key(kind: culprit_model::plan::RelationalInputKind) -> &'static str {
 }
 
 pub(super) fn relational_input_advice(kind: culprit_model::plan::RelationalInputKind, table: &str) -> String {
+    relational_input_advice_message(kind, table).render()
+}
+
+pub(super) fn relational_input_advice_message(
+    kind: culprit_model::plan::RelationalInputKind,
+    table: &str,
+) -> culprit_model::i18n::Message {
     use culprit_model::plan::RelationalInputKind::*;
     match kind {
-        TableValuedParameter => t!("insight.misestimate.fix.tvp", table = table),
-        LocalTableVariable => t!("insight.misestimate.fix.local_table_variable", table = table),
-        TemporaryTable => t!("insight.misestimate.fix.temporary_table", table = table),
-        TableValuedFunction => t!("insight.misestimate.fix.tvf", table = table),
-        Unknown => t!("insight.misestimate.fix.unknown_relational_input", table = table),
+        TableValuedParameter => culprit_model::message!("insight.misestimate.fix.tvp", table = table),
+        LocalTableVariable => culprit_model::message!("insight.misestimate.fix.local_table_variable", table = table),
+        TemporaryTable => culprit_model::message!("insight.misestimate.fix.temporary_table", table = table),
+        TableValuedFunction => culprit_model::message!("insight.misestimate.fix.tvf", table = table),
+        Unknown => culprit_model::message!("insight.misestimate.fix.unknown_relational_input", table = table),
     }
 }
 

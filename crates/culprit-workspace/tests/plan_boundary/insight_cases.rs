@@ -2205,6 +2205,7 @@ fn a_cheap_plan_states_no_share() {
         title: String::new(),
         detail: String::new(),
         fix: String::new(),
+        fix_message: None,
         fix_sql: None,
         verify: String::new(),
     };

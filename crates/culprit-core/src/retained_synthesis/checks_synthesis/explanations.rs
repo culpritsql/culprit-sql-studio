@@ -44,10 +44,17 @@ impl Explanation {
     fn merge_followup(&mut self, followup: Self) {
         append_paragraph(&mut self.victim_summary, followup.victim_summary);
         append_paragraph(&mut self.mechanism, followup.mechanism);
+        let previous_action = self.action.clone();
         append_paragraph(&mut self.action, followup.action);
         append_paragraph(&mut self.verify, followup.verify);
         append_message(&mut self.victim_message, followup.victim_message);
         append_message(&mut self.mechanism_message, followup.mechanism_message);
+        if self.action_message.is_none()
+            && followup.action_message.is_some()
+            && let Some(previous) = previous_action.filter(|text| !text.is_empty())
+        {
+            self.action_message = Some(crate::i18n::Message::Text { text: previous });
+        }
         append_message(&mut self.action_message, followup.action_message);
         self.affected.extend(followup.affected);
         self.candidates.extend(followup.candidates);

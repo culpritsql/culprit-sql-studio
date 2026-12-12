@@ -502,6 +502,7 @@ struct Draft {
     title: String,
     detail: String,
     fix: String,
+    fix_message: Option<culprit_model::i18n::Message>,
     fix_sql: Option<String>,
     verify: String,
 }
@@ -523,6 +524,7 @@ impl Draft {
             title: String::new(),
             detail: String::new(),
             fix: String::new(),
+            fix_message: None,
             fix_sql: None,
             verify: String::new(),
         }
@@ -557,6 +559,7 @@ impl Draft {
             title: self.title,
             detail: self.detail,
             fix: self.fix,
+            fix_message: self.fix_message,
             fix_sql: self.fix_sql,
             verify: self.verify,
         }

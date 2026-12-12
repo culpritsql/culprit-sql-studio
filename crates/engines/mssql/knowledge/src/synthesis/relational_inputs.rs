@@ -12,10 +12,11 @@ pub enum MssqlParameterMechanism {
 }
 
 /// Synthesized mechanism, action, verification, and limitation wording for a retained SQL Server plan.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct MssqlRelationalExplanation {
     pub mechanism: Option<String>,
     pub action: Option<String>,
+    pub action_message: Option<culprit_model::i18n::Message>,
     pub verify: Option<String>,
     pub execution_limit: String,
 }
@@ -40,6 +41,8 @@ pub fn explain_relational_and_parameter_insights(
     let mut actions = Vec::new();
     let mut verifies = Vec::new();
 
+    let mut action_messages = Vec::new();
+    let mut action_recorded = true;
     if !qualified_relational.is_empty() {
         let relational_insights = all_items
             .iter()
@@ -59,10 +62,21 @@ pub fn explain_relational_and_parameter_insights(
             .collect::<Vec<_>>();
         let context = t!("view.relational_input_question.retained_context");
         mechanisms.push(if details.is_empty() { context } else { format!("{context} {}", details.join(" ")) });
-        push_once(&mut actions, t!("view.relational_input_question.action"));
+        push_recorded(
+            &mut actions,
+            &mut action_messages,
+            t!("view.relational_input_question.action"),
+            culprit_model::message!("view.relational_input_question.action"),
+        );
         for insight in relational_insights.into_iter().chain(competing_insights) {
-            if !insight.fix.is_empty() {
+            if insight.fix.is_empty() {
+                continue;
+            }
+            if let Some(message) = insight.fix_message.clone() {
+                push_recorded(&mut actions, &mut action_messages, insight.fix.clone(), message);
+            } else {
                 push_once(&mut actions, insight.fix.clone());
+                action_recorded = false;
             }
         }
         verifies.push(t!("view.relational_input_question.verify"));
@@ -74,14 +88,30 @@ pub fn explain_relational_and_parameter_insights(
         mechanisms.push(param_mech);
         actions.push(param_action);
         verifies.push(param_verify);
+        action_recorded = false;
     }
 
     MssqlRelationalExplanation {
         mechanism: (!mechanisms.is_empty()).then(|| mechanisms.join("\n\n")),
         action: (!actions.is_empty()).then(|| actions.join("\n\n")),
+        action_message: (action_recorded && !action_messages.is_empty())
+            .then(|| culprit_model::i18n::Message::sequence(action_messages, "\n\n")),
         verify: (!verifies.is_empty()).then(|| verifies.join("\n\n")),
         execution_limit: t!("view.relational_input_question.execution_limit"),
     }
+}
+
+fn push_recorded(
+    actions: &mut Vec<String>,
+    messages: &mut Vec<culprit_model::i18n::Message>,
+    text: String,
+    message: culprit_model::i18n::Message,
+) {
+    if actions.contains(&text) {
+        return;
+    }
+    actions.push(text);
+    messages.push(message);
 }
 
 fn render_parameter_mechanism(

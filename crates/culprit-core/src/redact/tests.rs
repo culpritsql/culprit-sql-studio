@@ -396,6 +396,7 @@ fn a_redacted_snapshot_keeps_no_planted_value() {
                         title: "seen N'PLANTED-insight'".into(),
                         detail: "seen N'PLANTED-detail'".into(),
                         fix: "seen N'PLANTED-fix'".into(),
+                        fix_message: None,
                         fix_sql: Some("SELECT N'PLANTED-fix-sql'".into()),
                         verify: "seen N'PLANTED-verify'".into(),
                         index_hint: None,
