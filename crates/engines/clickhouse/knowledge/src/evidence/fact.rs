@@ -109,9 +109,12 @@ impl ClickhouseFact {
 
     pub fn redact_snapshot_observation(&mut self, lookup: &culprit_model::StampLookup<'_>) -> Result<()> {
         match self {
-            Self::Observation(point) => point.redact_for_sharing(lookup),
+            Self::Observation(point) => point.redact_for_sharing(lookup)?,
             Self::CurrentRequestWork(point) => point.redact_for_sharing(lookup)?,
             Self::ClickHouseInvestigationScope { focus } => {
+                if !focus.is_valid() {
+                    return Err(CollectionStop::InvalidPage.error());
+                }
                 culprit_model::redact::redact_identity_with(&mut focus.target, lookup);
                 focus.request.redact_for_sharing(lookup);
                 if let Some(earlier) = &mut focus.earlier_request {

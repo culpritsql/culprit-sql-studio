@@ -1,4 +1,5 @@
 //! A positive native verdict may produce a finding and an archived incident. Queue size alone is context.
+use super::async_failures::AsyncInsertStatus;
 use super::*;
 use crate::reads::source_id;
 use culprit_model::i18n::{Message, MessageValue};
@@ -75,6 +76,18 @@ impl ClickHouseFailure {
             duration = MessageValue::Duration(self.query_duration_ms as f64),
             rows = MessageValue::Count(self.read_rows as f64)
         )
+    }
+}
+
+/// The system table already supplies one decoded name. Quote it as one component
+/// when embedding it into prose, including names with literal dots or spaces.
+pub(crate) fn table_argument(name: &str) -> MessageValue {
+    if culprit_model::dialect::is_valid_quoted_identifier_content(name)
+        && let Ok(label) = culprit_clickhouse_portable::PROFILE.grammar.render_identifier(name)
+    {
+        MessageValue::Text(label)
+    } else {
+        MessageValue::private_engine_text(name)
     }
 }
 
@@ -256,11 +269,7 @@ impl ClickHouseObservation {
             "provider.clickhouse.table_summary",
             node = MessageValue::private_engine_text(label("node")),
             database = MessageValue::private_engine_text(label("database")),
-            table = if culprit_clickhouse_portable::PROFILE.grammar.is_regular_identifier(table) {
-                MessageValue::Text(table.to_owned())
-            } else {
-                MessageValue::private_engine_text(table)
-            },
+            table = table_argument(table),
             record = MessageValue::private_engine_text(record)
         )
     }
@@ -295,7 +304,9 @@ impl ClickHouseObservation {
             Self::ReplicationTask(row) if row.has_exception == 1 && row.num_tries > 0 => ReplicationRetry,
             Self::DistributedQueue(row) if row.is_blocked == 1 && row.data_files > 0 => DistributedSendBlocked,
             Self::Replica(row) if row.queue_size > 0 && row.absolute_delay >= REPLICA_DELAY_SECONDS => ReplicaDelay,
-            Self::AsyncInsert(row) if matches!(row.status.as_str(), "ParsingError" | "FlushError") => {
+            Self::AsyncInsert(row)
+                if matches!(row.outcome(), Some(AsyncInsertStatus::ParsingError | AsyncInsertStatus::FlushError)) =>
+            {
                 AsyncInsertFailure
             }
             _ => return None,

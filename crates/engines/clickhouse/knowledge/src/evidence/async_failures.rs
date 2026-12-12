@@ -3,6 +3,29 @@
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Only declared outcomes can contribute to a finding or be repeated as engine vocabulary.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AsyncInsertStatus {
+    Ok,
+    ParsingError,
+    FlushError,
+}
+
+impl ClickHouseAsyncInsert {
+    pub(crate) fn outcome(&self) -> Option<AsyncInsertStatus> {
+        match self.status.as_str() {
+            "Ok" => Some(AsyncInsertStatus::Ok),
+            "ParsingError" => Some(AsyncInsertStatus::ParsingError),
+            "FlushError" => Some(AsyncInsertStatus::FlushError),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn failed_flush(&self) -> bool {
+        self.outcome() == Some(AsyncInsertStatus::FlushError)
+    }
+}
+
 #[derive(Default)]
 pub struct ClickHouseInsertFailures {
     represented: BTreeSet<NativeIdentity>,
@@ -17,7 +40,7 @@ impl ClickHouseInsertFailures {
                 ClickHouseObservation::Failure(row) if point.incident().is_some() => {
                     failures.entry((&row.node, &row.database, &row.query_id)).or_default().push((point, row));
                 }
-                ClickHouseObservation::AsyncInsert(row) if row.status == "FlushError" && point.is_valid() => {
+                ClickHouseObservation::AsyncInsert(row) if row.failed_flush() && point.is_valid() => {
                     attempts.push((point, row));
                 }
                 _ => {}

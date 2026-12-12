@@ -4,7 +4,16 @@ use culprit_model::{SensitiveKind, StampLookup};
 impl ClickHouseObservation {
     /// Keep measurements and schema objects. Shared table references must agree with the
     /// corresponding database field so a join uses the same owner before and after projection.
-    pub fn redact_for_sharing(&mut self, lookup: &StampLookup<'_>) {
+    pub fn redact_for_sharing(&mut self, lookup: &StampLookup<'_>) -> Result<()> {
+        // A placeholder cannot turn a malformed original into admissible evidence.
+        if !self.is_valid() {
+            return Err(CollectionStop::InvalidPage.error());
+        }
+        self.project_fields(lookup);
+        self.is_valid().then_some(()).ok_or_else(|| CollectionStop::InvalidPage.error())
+    }
+
+    fn project_fields(&mut self, lookup: &StampLookup<'_>) {
         fn mask(value: &mut String, kind: SensitiveKind, lookup: &StampLookup<'_>) {
             if !value.is_empty() {
                 *value = lookup.mask(kind, value);
@@ -64,10 +73,14 @@ impl ClickHouseObservation {
                 return row.recent.redact_for_sharing(lookup);
             }
             Self::PartRetention(row) => {
+                mask(&mut row.removal_state, SensitiveKind::NativeState, lookup);
                 mask(&mut row.part_name, SensitiveKind::PartName, lookup);
                 (&mut row.node, &mut row.database)
             }
             Self::PartEvent(row) => {
+                if !row.known_event() {
+                    mask(&mut row.event, SensitiveKind::NativeState, lookup);
+                }
                 mask(&mut row.part_name, SensitiveKind::PartName, lookup);
                 mask(&mut row.partition_id, SensitiveKind::PartitionId, lookup);
                 mask(&mut row.query_id, SensitiveKind::QueryId, lookup);
@@ -106,6 +119,9 @@ impl ClickHouseObservation {
             }
             Self::DistributedQueue(row) => (&mut row.node, &mut row.database),
             Self::AsyncInsert(row) => {
+                if row.outcome().is_none() {
+                    mask(&mut row.status, SensitiveKind::NativeState, lookup);
+                }
                 mask(&mut row.query_id, SensitiveKind::QueryId, lookup);
                 if let Some(id) = &mut row.flush_query_id {
                     mask(id, SensitiveKind::QueryId, lookup);
@@ -166,10 +182,14 @@ impl ClickHouseObservation {
                 return row.recent.visit_sensitive(visit);
             }
             Self::PartRetention(row) => {
+                record(&row.removal_state, SensitiveKind::NativeState, visit);
                 record(&row.part_name, SensitiveKind::PartName, visit);
                 (&row.node, &row.database)
             }
             Self::PartEvent(row) => {
+                if !row.known_event() {
+                    record(&row.event, SensitiveKind::NativeState, visit);
+                }
                 record(&row.part_name, SensitiveKind::PartName, visit);
                 record(&row.partition_id, SensitiveKind::PartitionId, visit);
                 record(&row.query_id, SensitiveKind::QueryId, visit);
@@ -206,6 +226,9 @@ impl ClickHouseObservation {
             }
             Self::DistributedQueue(row) => (&row.node, &row.database),
             Self::AsyncInsert(row) => {
+                if row.outcome().is_none() {
+                    record(&row.status, SensitiveKind::NativeState, visit);
+                }
                 record(&row.query_id, SensitiveKind::QueryId, visit);
                 if let Some(id) = &row.flush_query_id {
                     record(id, SensitiveKind::QueryId, visit);
@@ -215,6 +238,14 @@ impl ClickHouseObservation {
         };
         record(node, SensitiveKind::Node, visit);
         record(database, SensitiveKind::DatabaseName, visit);
+    }
+}
+
+impl ClickHousePartEvent {
+    /// These are the two operations named by the part-flow read. Other native
+    /// strings still participate in identity joins through NativeState tokens.
+    fn known_event(&self) -> bool {
+        matches!(self.event.as_str(), "NewPart" | "MergeParts")
     }
 }
 
