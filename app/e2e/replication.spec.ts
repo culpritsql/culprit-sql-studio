@@ -1,26 +1,25 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import english from "../../locales/en.json" with { type: "json" };
 import type { ReplicationReport } from "../src/gen/ReplicationReport";
-import type { State } from "../src/lib/store";
 import { replicationFields, replicationReport } from "../src/test/replication";
 import { openConnection, waitForReport } from "./demo";
 
 async function inject(page: Page, view: ReplicationReport) {
   await waitForReport(page);
   await page.evaluate(async ({ path, view }) => {
-    const { getState, setState } = await import(path) as { getState: () => State; setState: (patch: Partial<State>) => void };
+    const { getState, setState, setScanId, setShared } = await import(path) as typeof import("./report-store");
     const state = getState();
     if (state.report.status !== "ready") throw new Error("A ready report is required");
     const report = structuredClone(state.report.report);
-    report.snapshot.id = `${report.snapshot.id}:replication-replacement`;
+    setScanId(report, `${report.snapshot.id}:replication-replacement`);
     report.snapshot.pressure = null;
     report.snapshot.resources = [];
     report.snapshot.sources = [];
     report.snapshot.observations = [];
     report.findings = [];
-    report.replication = view;
+    setShared(report, { kind: "replication", body: view });
     setState({ report: { ...state.report, report } });
-  }, { path: "/src/lib/store.ts", view });
+  }, { path: "/e2e/report-store.ts", view });
 }
 
 async function openHealth(page: Page, view: ReplicationReport) {

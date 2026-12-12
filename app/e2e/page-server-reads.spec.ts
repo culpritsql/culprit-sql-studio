@@ -3,14 +3,13 @@ import english from "../../locales/en.json" with { type: "json" };
 import french from "../../locales/fr.json" with { type: "json" };
 import type { PageServerReadReport } from "../src/gen/PageServerReadReport";
 import type { Api } from "../src/lib/api";
-import type { State } from "../src/lib/store";
 import { EXACT_PAGE_SERVER_PAGES, pageServerReadReport, unavailablePageServerReads } from "../src/test/page-server-reads";
 import { openConnection, waitForReport } from "./demo";
 
 async function inject(page: Page, view: PageServerReadReport | null) {
   await waitForReport(page);
   await page.evaluate(async ({ view, storePath, fixturePath }) => {
-    const { getState, setState } = await import(storePath) as { getState: () => State; setState: (patch: Partial<State>) => void };
+    const { getState, setState, copyDetail } = await import(storePath) as typeof import("./report-store");
     const { pageServerReadHealthReport } = await import(fixturePath);
     const state = getState();
     if (state.report.status !== "ready") throw new Error("A settled report is required");
@@ -19,9 +18,9 @@ async function inject(page: Page, view: PageServerReadReport | null) {
     report.snapshot.pressure = null;
     report.snapshot.resources = [];
     report.snapshot.sources = fixture.snapshot.sources;
-    report.page_server_reads = fixture.page_server_reads;
+    copyDetail(report, fixture, "page-server-reads");
     setState({ report: { ...state.report, report } });
-  }, { view, storePath: "/src/lib/store.ts", fixturePath: "/src/test/page-server-reads.ts" });
+  }, { view, storePath: "/e2e/report-store.ts", fixturePath: "/src/test/page-server-reads.ts" });
 }
 
 test("page-server history folds, pages exact Rust text and exposes no definition action", async ({ page }) => {
@@ -68,7 +67,8 @@ test("language reread replaces derived words and preserves the exact historical 
   await openConnection(page, "pg-demo");
   await inject(page, pageServerReadReport(1));
   await page.locator('[data-tile="health"]').click();
-  await page.evaluate(async ({ apiPath, fixturePath }) => {
+  await page.evaluate(async ({ apiPath, fixturePath, storePath }) => {
+    const { setNative } = await import(storePath) as typeof import("./report-store");
     const client = await (await import(apiPath)).api() as Pick<Api, "latestReport">;
     const original = client.latestReport.bind(client);
     client.latestReport = async (name, windowMinutes, population) => {
@@ -79,9 +79,11 @@ test("language reread replaces derived words and preserves the exact historical 
         throw new Error("A language reread changed the original window");
       }
       const { pageServerReadReport } = await import(fixturePath);
-      return { ...report, snapshot: { ...report.snapshot, pressure: null, resources: [] }, page_server_reads: pageServerReadReport(1) };
+      const refreshed = { ...report, snapshot: { ...report.snapshot, pressure: null, resources: [] } };
+      setNative(refreshed, { kind: "page-server-reads", body: pageServerReadReport(1) });
+      return refreshed;
     };
-  }, { apiPath: "/src/lib/api.ts", fixturePath: "/src/test/page-server-reads.ts" });
+  }, { apiPath: "/src/lib/api.ts", storePath: "/e2e/report-store.ts", fixturePath: "/src/test/page-server-reads.ts" });
   await page.locator(".language-select").selectOption("fr");
   const region = page.getByRole("region", { name: french["view.page_server_reads.title"], exact: true });
   await expect(region).toContainText(french["ui.page_server_reads.scope"]);

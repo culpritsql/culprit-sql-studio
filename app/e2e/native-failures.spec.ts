@@ -41,9 +41,7 @@ async function inject(page: Page, evidence: MysqlErrorLogSnapshot | null, view: 
     return report.status === "ready" && !report.scanning;
   }, "/src/lib/store.ts")).toBe(true);
   await page.evaluate(async ({ path, evidence, view, source, requested }) => {
-    const { getState, setState } = await import(path) as {
-      getState: () => State; setState: (patch: Partial<State>) => void;
-    };
+    const { getState, setState, removeDetail, setShared } = await import(path) as typeof import("./report-store");
     const state = getState();
     if (state.report.status !== "ready") throw new Error("The fixture report must be loaded");
     const report = structuredClone(state.report.report);
@@ -62,10 +60,10 @@ async function inject(page: Page, evidence: MysqlErrorLogSnapshot | null, view: 
       ...(evidence ? [{ source: evidence.source, scope: "database" as const, body: { kind: "engine" as const, data: { engine: "mysql" as const, fact: { kind: "error-log" as const, data: evidence } } } }] : []),
     ];
     report.snapshot.sources = [source];
-    report.memory_failures = undefined;
-    report.native_failures = view ?? undefined;
+    removeDetail(report, "memory-failures", "native-failures");
+    if (view) setShared(report, { kind: "native-failures", body: view });
     setState({ report: { ...state.report, report } });
-  }, { path: "/src/lib/store.ts", evidence, view, source, requested });
+  }, { path: "/e2e/report-store.ts", evidence, view, source, requested });
 }
 
 test("retained native diagnostics stay collapsed, page exact metadata and expose requested unsupported reads", async ({ page }, info) => {

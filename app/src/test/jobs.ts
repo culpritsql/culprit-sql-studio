@@ -120,7 +120,7 @@ export function agentJobsReport(evidence = agentJobEvidence()): JobsReport {
     entries: [{
       kind: "retained-step",
       row: {
-        source: "mssql-agent-job-history", observation_key: "original-agent-history", job_id: "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb", state: null, occurred_at: null,
+        source: "mssql-agent-job-history", observation_key: "original-agent-history", job_id: "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb", state: "failed", occurred_at: null,
         entry: {
           title: { text: "Retained execution record" }, explanation: { text: "This retained history row records failure, not a current failure." }, values: [],
           investigation: [{ text: "Inspect current definition and retained outcomes separately." }], verification: [{ text: "Take another bounded native read without executing jobs." }],

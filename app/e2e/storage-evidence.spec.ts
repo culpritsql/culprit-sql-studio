@@ -1,6 +1,5 @@
 import { expect, test } from "@playwright/test";
 import english from "../../locales/en.json" with { type: "json" };
-import type { State } from "../src/lib/store";
 import { openConnection, waitForReport } from "./demo";
 
 test("Rust storage evidence stays folded and exposes exact native values without narrow clipping", async ({
@@ -10,18 +9,15 @@ test("Rust storage evidence stays folded and exposes exact native values without
   await waitForReport(page);
   await page.evaluate(
     async ({ storePath, fixturePath }) => {
-      const { getState, setState } = (await import(storePath)) as {
-        getState: () => State;
-        setState: (patch: Partial<State>) => void;
-      };
+      const { getState, setState, setNative } = await import(storePath) as typeof import("./report-store");
       const { storageReport } = await import(fixturePath);
       const state = getState();
       if (state.report.status !== "ready") throw new Error("A settled report is required");
       const report = structuredClone(state.report.report);
-      report.storage = storageReport("exact");
+      setNative(report, { kind: "storage", body: storageReport("exact") });
       setState({ report: { ...state.report, report } });
     },
-    { storePath: "/src/lib/store.ts", fixturePath: "/src/test/storage.ts" },
+    { storePath: "/e2e/report-store.ts", fixturePath: "/src/test/storage.ts" },
   );
   await page.locator('[data-tile="health"]').click();
   const region = page.getByRole("region", { name: english["view.storage.title"], exact: true });

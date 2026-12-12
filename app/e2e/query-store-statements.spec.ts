@@ -1,23 +1,22 @@
 import { expect, test, type Page } from "@playwright/test";
 import english from "../../locales/en.json" with { type: "json" };
 import type { PageServerReadReport } from "../src/gen/PageServerReadReport";
-import type { State } from "../src/lib/store";
 import { pageServerStatementReport } from "../src/test/query-store-statements";
 import { openConnection, waitForReport } from "./demo";
 
 async function inject(page: Page, view: PageServerReadReport) {
   await waitForReport(page);
   await page.evaluate(async ({view, path}) => {
-    const { getState, setState } = await import(path) as { getState: () => State; setState: (patch: Partial<State>) => void };
+    const { getState, setState, setNative } = await import(path) as typeof import("./report-store");
     const state = getState();
     if (state.report.status !== "ready") throw new Error("A settled report is required");
     const report = structuredClone(state.report.report);
     report.snapshot.pressure = null;
     report.snapshot.resources = [];
     report.snapshot.sources = [];
-    report.page_server_reads = view;
+    setNative(report, { kind: "page-server-reads", body: view });
     setState({report:{...state.report,report}});
-  }, {view,path:"/src/lib/store.ts"});
+  }, {view,path:"/e2e/report-store.ts"});
 }
 
 test("historical SQL is folded text with independent definition gaps and no live lookup or executable markup", async ({page}) => {

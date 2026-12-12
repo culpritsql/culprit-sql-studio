@@ -1,20 +1,19 @@
 import { expect, test, type Page } from "@playwright/test";
 import english from "../../locales/en.json" with { type: "json" };
-import type { State } from "../src/lib/store";
 import { openConnection, waitForReport } from "./demo";
 
 async function openResourceEvidence(page: Page, name: "exact" | "cpu_exact" | "schedulers_limited" | "cpu_profile_exact" | "cpu_profile_manypools") {
   await openConnection(page, "mssql-demo");
   await waitForReport(page);
   await page.evaluate(async ({ storePath, fixturePath, name }) => {
-    const { getState, setState } = await import(storePath) as { getState: () => State; setState: (patch: Partial<State>) => void };
+    const { getState, setState, setNative } = await import(storePath) as typeof import("./report-store");
     const { instanceResourceCase } = await import(fixturePath);
     const state = getState();
     if (state.report.status !== "ready") throw new Error("A settled report is required");
     const report = structuredClone(state.report.report);
-    report.instance_resources = instanceResourceCase(name).report;
+    setNative(report, { kind: "instance-resources", body: instanceResourceCase(name).report });
     setState({ report: { ...state.report, report } });
-  }, { storePath: "/src/lib/store.ts", fixturePath: "/src/test/instance-resources.ts", name });
+  }, { storePath: "/e2e/report-store.ts", fixturePath: "/src/test/instance-resources.ts", name });
   await page.locator('[data-tile="health"]').click();
 }
 

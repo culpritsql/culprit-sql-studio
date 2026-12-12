@@ -54,7 +54,7 @@ async function inject(page: Page, evidence: SessionMemorySnapshot | null, view: 
     return report.status === "ready" && !report.scanning;
   }, "/src/lib/store.ts")).toBe(true);
   await page.evaluate(async ({ path, evidence, view, source }) => {
-    const { getState, setState } = await import(path) as { getState: () => State; setState: (patch: Partial<State>) => void };
+    const { getState, setState, removeDetail, setNative } = await import(path) as typeof import("./report-store");
     const state = getState();
     if (state.report.status !== "ready") throw new Error("A ready fixture report is required");
     const report = structuredClone(state.report.report);
@@ -66,12 +66,10 @@ async function inject(page: Page, evidence: SessionMemorySnapshot | null, view: 
       ? [{ source: evidence.source, scope: "server", body: { kind: "engine", data: { engine: "mysql", fact: { kind: "session-memory-snapshot", data: evidence } } } }]
       : [];
     report.snapshot.sources = [source];
-    report.memory_failures = undefined;
-    report.native_failures = undefined;
-    report.request_memory = undefined;
-    report.session_memory = view ?? undefined;
+    removeDetail(report, "memory-failures", "native-failures", "request-memory", "session-memory");
+    if (view) setNative(report, { kind: "session-memory", body: view });
     setState({ report: { ...state.report, report } });
-  }, { path: "/src/lib/store.ts", evidence, view, source });
+  }, { path: "/e2e/report-store.ts", evidence, view, source });
 }
 
 test("memory participants stay collapsed and page exact typed native references without promoting context to an owner", async ({ page }, info) => {
@@ -128,7 +126,7 @@ test("original grant output-wait details use the shared qualified request and wi
   for (const name of ["qualified", "negative_mars_peer"] as const) {
     const { evidence, report } = requestMemoryCase(name);
     await page.evaluate(async ({ path, evidence, view }) => {
-      const { getState, setState } = await import(path) as { getState: () => State; setState: (patch: Partial<State>) => void };
+      const { getState, setState, setNative } = await import(path) as typeof import("./report-store");
       const state = getState();
       if (state.report.status !== "ready") throw new Error("A ready fixture report is required");
       const report = structuredClone(state.report.report);
@@ -136,10 +134,10 @@ test("original grant output-wait details use the shared qualified request and wi
         uptime_hours: null, signals: [], grants: [], oldest_transaction: null, files: [], replicas: [], cpus: null, numa_nodes: null,
         request_memory: evidence,
       };
-      report.request_memory = view;
+      setNative(report, { kind: "request-memory", body: view });
       report.snapshot.sources = [{ source: evidence.source, state: view.source_state ?? "partial", reason: null }];
       setState({ report: { ...state.report, report } });
-    }, { path: "/src/lib/store.ts", evidence, view: report });
+    }, { path: "/e2e/report-store.ts", evidence, view: report });
     if (name === "qualified") {
       await page.locator('[data-tile="health"]').click();
       await page.getByRole("dialog", { name: "Database health", exact: true }).waitFor();

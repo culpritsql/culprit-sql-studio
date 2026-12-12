@@ -3,7 +3,6 @@ import english from "../../locales/en.json" with { type: "json" };
 import french from "../../locales/fr.json" with { type: "json" };
 import type { ConnectionOutcomeReport } from "../src/gen/ConnectionOutcomeReport";
 import type { Api } from "../src/lib/api";
-import type { State } from "../src/lib/store";
 import { DISPLAY_SESSION_COUNT, EXACT_SESSION_COUNT, connectionOutcomeReport,
   unavailableConnectionOutcomes } from "../src/test/connection-outcomes";
 import { openConnection, waitForReport } from "./demo";
@@ -11,9 +10,7 @@ import { openConnection, waitForReport } from "./demo";
 async function inject(page: Page, view: ConnectionOutcomeReport | null) {
   await waitForReport(page);
   await page.evaluate(async ({ storePath, fixturePath, view }) => {
-    const { getState, setState } = await import(storePath) as {
-      getState: () => State; setState: (patch: Partial<State>) => void;
-    };
+    const { getState, setState, copyDetail } = await import(storePath) as typeof import("./report-store");
     const { connectionOutcomeHealthReport } = await import(fixturePath);
     const state = getState();
     if (state.report.status !== "ready") throw new Error("A settled report is required");
@@ -21,9 +18,9 @@ async function inject(page: Page, view: ConnectionOutcomeReport | null) {
     const fixture = connectionOutcomeHealthReport(view);
     report.snapshot.pressure = fixture.snapshot.pressure;
     report.snapshot.resources = [];
-    report.connection_outcomes = fixture.connection_outcomes;
+    copyDetail(report, fixture, "connection-outcomes");
     setState({ report: { ...state.report, report } });
-  }, { storePath: "/src/lib/store.ts", fixturePath: "/src/test/connection-outcomes.ts", view });
+  }, { storePath: "/e2e/report-store.ts", fixturePath: "/src/test/connection-outcomes.ts", view });
 }
 
 test("connection outcomes fold and page exact Rust-rendered values without HTML or inferred current pressure", async ({ page }, info) => {
@@ -98,7 +95,8 @@ test("a language reread replaces derived connection meanings and UI captions whi
   await openConnection(page, "pg-demo");
   await inject(page, connectionOutcomeReport());
   await page.locator('[data-tile="health"]').click();
-  await page.evaluate(async ({ apiPath, fixturePath }) => {
+  await page.evaluate(async ({ apiPath, fixturePath, storePath }) => {
+    const { setShared } = await import(storePath) as typeof import("./report-store");
     const client = await (await import(apiPath)).api() as Pick<Api, "latestReport">;
     const original = client.latestReport.bind(client);
     client.latestReport = async (name, windowMinutes, population) => {
@@ -109,10 +107,11 @@ test("a language reread replaces derived connection meanings and UI captions whi
         throw new Error("A language reread changed the original window");
       }
       const { connectionOutcomeReport } = await import(fixturePath);
-      return { ...report, snapshot: { ...report.snapshot, pressure: null, resources: [] },
-        connection_outcomes: connectionOutcomeReport() };
+      const refreshed = { ...report, snapshot: { ...report.snapshot, pressure: null, resources: [] } };
+      setShared(refreshed, { kind: "connection-outcomes", body: connectionOutcomeReport() });
+      return refreshed;
     };
-  }, { apiPath: "/src/lib/api.ts", fixturePath: "/src/test/connection-outcomes.ts" });
+  }, { apiPath: "/src/lib/api.ts", storePath: "/e2e/report-store.ts", fixturePath: "/src/test/connection-outcomes.ts" });
   await page.locator(".language-select").selectOption("fr");
   const region = page.getByRole("region", { name: french["view.connection_outcomes.title"], exact: true });
   await expect(region).toBeVisible();

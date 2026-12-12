@@ -4,7 +4,7 @@ import { openConnection, waitForReport } from "./demo";
 
 async function setWaitHistory(page: Page, unavailable: boolean) {
   await page.evaluate(async ({ storePath, fixturePath, unavailable, words }) => {
-    const { getState, setState } = await import(storePath) as typeof import("../src/lib/store");
+    const { getState, setState, setNative } = await import(storePath) as typeof import("./report-store");
     const { queryWaitFragmentReport } = await import(fixturePath) as typeof import("../src/test/query-wait-fragments");
     const current = getState().report;
     if (current.status !== "ready") throw new Error("A settled demo report is required");
@@ -16,9 +16,9 @@ async function setWaitHistory(page: Page, unavailable: boolean) {
       history.summary = words["view.query_wait_fragments.unavailable"];
       history.source_reason = words["view.query_wait_fragments.sharing_withheld"];
     }
-    report.query_wait_fragments = history;
+    setNative(report, { kind: "query-wait-fragments", body: history });
     setState({ report: { ...current, report } });
-  }, { storePath: "/src/lib/store.ts", fixturePath: "/src/test/query-wait-fragments.ts", unavailable, words: english });
+  }, { storePath: "/e2e/report-store.ts", fixturePath: "/src/test/query-wait-fragments.ts", unavailable, words: english });
 }
 
 test("original wait fragments fold, page with separate outcomes and retain unavailable history", async ({ page }, info) => {

@@ -15,7 +15,7 @@ const NATIVE_CONTEXT = `<script>compiled-context-executed</script>${"x".repeat(5
 async function inject(page: Page, evidence: CompilationSnapshot | null, view: CompilationReport | null, source: SourceOutcome) {
   await waitForReport(page);
   await page.evaluate(async ({ path, evidence, view, source }) => {
-    const { getState, setState } = await import(path) as { getState: () => State; setState: (patch: Partial<State>) => void };
+    const { getState, setState, removeDetail, setNative } = await import(path) as typeof import("./report-store");
     const state = getState();
     if (state.report.status !== "ready") throw new Error("A ready fixture report is required");
     const report = structuredClone(state.report.report);
@@ -23,15 +23,10 @@ async function inject(page: Page, evidence: CompilationSnapshot | null, view: Co
     report.snapshot.resources = [];
     report.snapshot.observations = evidence ? [{ source: evidence.source, scope: "database", body: { kind: "engine", data: { engine: "mssql", fact: { kind: "query-compilation", data: evidence } } } }] : [];
     report.snapshot.sources = [source];
-    report.memory_failures = undefined;
-    report.native_failures = undefined;
-    report.request_memory = undefined;
-    report.session_memory = undefined;
-    report.page_waits = undefined;
-    report.task_space = undefined;
-    report.query_compilation = view ?? undefined;
+    removeDetail(report, "memory-failures", "native-failures", "request-memory", "session-memory", "page-waits", "task-space", "query-compilation");
+    if (view) setNative(report, { kind: "query-compilation", body: view });
     setState({ report: { ...state.report, report } });
-  }, { path: "/src/lib/store.ts", evidence, view, source });
+  }, { path: "/e2e/report-store.ts", evidence, view, source });
 }
 
 test("compilation history keeps exact native identities in collapsed paged records without borrowing mismatched evidence", async ({ page }, info) => {

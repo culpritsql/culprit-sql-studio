@@ -3,7 +3,6 @@ import english from "../../locales/en.json" with { type: "json" };
 import type { CachedRuntimeRead } from "../src/gen/CachedRuntimeRead";
 import type { CompletedSpillReport } from "../src/gen/CompletedSpillReport";
 import type { SourceOutcome } from "../src/gen/SourceOutcome";
-import type { State } from "../src/lib/store";
 import { COMPLETED_SPILL_SOURCE, EXACT_SPILL_COUNT, SPILL_FROM, SPILL_UNTIL, completedSpillFixture, partialCompletedSpillFixture } from "../src/test/completed-spills";
 import { openConnection, waitForReport } from "./demo";
 
@@ -12,7 +11,7 @@ const TITLE = english["view.completed_spills.title"];
 async function inject(page: Page, read: CachedRuntimeRead | null, view: CompletedSpillReport | null, source?: SourceOutcome) {
   await waitForReport(page);
   await page.evaluate(async ({ read, view, source, path }) => {
-    const { getState, setState } = await import(path) as { getState: () => State; setState: (patch: Partial<State>) => void };
+    const { getState, setState, removeDetail, setNative } = await import(path) as typeof import("./report-store");
     const state = getState();
     if (state.report.status !== "ready") throw new Error("A ready fixture report is required");
     const report = structuredClone(state.report.report);
@@ -20,10 +19,11 @@ async function inject(page: Page, read: CachedRuntimeRead | null, view: Complete
       ...(report.snapshot.observations ?? []).filter((o) => !(o.body.kind === "engine" && o.body.data.engine === "mssql" && o.body.data.fact.kind === "cached-runtime")),
       ...(read ? [{ source: "statement-runtime-cache", scope: "database" as const, body: { kind: "engine" as const, data: { engine: "mssql" as const, fact: { kind: "cached-runtime" as const, data: read } } } }] : []),
     ];
-    report.completed_spills = view ?? undefined;
+    removeDetail(report, "completed-spills");
+    if (view) setNative(report, { kind: "completed-spills", body: view });
     report.snapshot.sources = source ? [source] : [];
     setState({ report: { ...state.report, report } });
-  }, { read, view, source, path: "/src/lib/store.ts" });
+  }, { read, view, source, path: "/e2e/report-store.ts" });
 }
 
 test("completed-spill records disclose exact native values and statement evidence in bounded pages", async ({ page }, info) => {
