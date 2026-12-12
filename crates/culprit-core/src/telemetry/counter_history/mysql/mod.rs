@@ -8,7 +8,7 @@ use culprit_mysql_knowledge::innodb_waits::InnodbWaitReadings;
 mod mysql_admission;
 mod mysql_digest;
 
-pub use mysql_digest::MysqlDigestFrame;
+pub(super) use mysql_digest::digest_frame;
 
 use culprit_mysql_knowledge::admission_history::{MysqlAdmissionFrame, MysqlConnectionRefusalInterval};
 
