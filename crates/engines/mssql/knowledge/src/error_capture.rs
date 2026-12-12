@@ -1,66 +1,107 @@
 //! SQL Server error capture advice scoped to the selected database.
 
-use culprit_model::{Error, Fix, Result, ServerInfo, t};
-use culprit_mssql_portable::{quote_event_session_identifier, quote_unicode_string};
+use culprit_model::{AdviceIdentifierQuote, AdviceSql, Fix, Result, SensitiveKind, ServerInfo, SuggestedSql, t};
+use culprit_mssql_portable::{advice_fragments as sql, quote_event_session_identifier, quote_unicode_string};
 
 pub fn capture_errors(server: &ServerInfo) -> Fix {
     let azure = server.on(culprit_model::Platform::AzureSqlDatabase);
-    // One session catches every failing statement's errors: each finding's fix starts the same one, once.
-    let sql = quote_unicode_string(&server.database)
-        .and_then(|database| {
-            let start = event_session_sql(
-                "culprit_errors",
-                azure,
-                &format!(
-                    "ADD EVENT sqlserver.error_reported (\n  ACTION (sqlserver.client_app_name, sqlserver.sql_text)\n  WHERE severity >= 11 AND sqlserver.database_name = {database})\nADD TARGET package0.ring_buffer",
-                ),
-            )?;
+    let sql = event_session_sql("culprit_errors", azure, Capture::Errors(&server.database))
+        .and_then(|start| {
             let stop = event_session_drop("culprit_errors", azure)?;
-            Ok(format!(
-                "-- Capture errors raised in this database (one session for every failing statement: once is enough)\n{start}\n{stop}",
-            ))
+            let mut statement = AdviceSql::builder();
+            statement.fragment(sql::XE_INTRO).push_advice(start).fragment(sql::NEWLINE).push_advice(stop);
+            Ok(SuggestedSql::advice(statement.build()))
         })
         .ok();
     Fix { summary: t!("check.failing_query.fix.capture_errors"), sql, cost: None }
 }
 
-/// The SQL that starts the Extended Events session `name`, written the same way by every fix that asks for one: one
-/// session catches what every finding of its kind needs, so the fix creates it only where it isn't defined yet and
-/// starts it only where it isn't running, and a second finding's fix runs as well as the first. `definition` is what
-/// follows `CREATE EVENT SESSION <name> ON <scope>` (its events and target), one clause a line. Per database on Azure
-/// SQL Database, where a session can't see other databases; per server elsewhere. [`event_session_drop`] is the line
-/// that stops it.
-pub fn event_session_sql(name: &str, azure_sql_database: bool, definition: &str) -> Result<String> {
-    if definition.contains('\0') {
-        return Err(Error::invalid(t!("collection.invalid_source")));
-    }
-    let quoted_name = quote_unicode_string(name)?;
-    let ident = quote_event_session_identifier(name)?;
-    let (scope, defined, running) = if azure_sql_database {
-        ("DATABASE", "sys.database_event_sessions", "sys.dm_xe_database_sessions")
-    } else {
-        ("SERVER", "sys.server_event_sessions", "sys.dm_xe_sessions")
-    };
-    let body: String = definition.lines().map(|l| format!("\n    {l}")).collect();
-    Ok(format!(
-        "IF NOT EXISTS (SELECT 1 FROM {defined} WHERE name = {quoted_name})\n    \
-         CREATE EVENT SESSION {ident} ON {scope}{body};\n\
-         IF NOT EXISTS (SELECT 1 FROM {running} WHERE name = {quoted_name})\n    \
-         ALTER EVENT SESSION {ident} ON {scope} STATE = START;"
-    ))
+/// Only the two registered event definitions can appear in the generated DDL.
+pub(crate) enum Capture<'a> {
+    Errors(&'a str),
+    Escalations(&'a str),
 }
 
-/// The comment that ends a fix's SQL starting [`event_session_sql`]'s session: how to stop and remove it once it has
-/// caught what was needed. A comment, so running the fix's SQL never drops what it just started.
-pub fn event_session_drop(name: &str, azure_sql_database: bool) -> Result<String> {
-    let ident = quote_event_session_identifier(name)?;
-    let scope = if azure_sql_database { "DATABASE" } else { "SERVER" };
-    Ok(format!("-- Once it has caught what you need, stop and remove it: DROP EVENT SESSION {ident} ON {scope};"))
+impl Capture<'_> {
+    fn definition(&self, azure: bool) -> Result<AdviceSql> {
+        let mut statement = AdviceSql::builder();
+        let database = match *self {
+            Self::Errors(database) => {
+                statement.fragment(sql::XE_ERRORS);
+                Some(database)
+            }
+            Self::Escalations(database) => {
+                statement.fragment(sql::XE_ESCALATIONS);
+                (!azure).then(|| {
+                    statement.fragment(sql::XE_FILTER);
+                    database
+                })
+            }
+        };
+        if let Some(database) = database {
+            quote_unicode_string(database)?;
+            statement.sensitive(SensitiveKind::DatabaseName, database, AdviceIdentifierQuote::UnicodeStringLiteral);
+        }
+        statement.fragment(sql::XE_TARGET);
+        if matches!(self, Self::Escalations(_)) && !azure {
+            statement.fragment(sql::XE_STARTUP);
+        }
+        Ok(statement.build())
+    }
+}
+
+fn scope(azure: bool) -> culprit_model::AdviceFragment {
+    if azure { sql::XE_ON_DB } else { sql::XE_ON_SERVER }
+}
+
+/// A second finding can reuse the same session whether or not it was already running.
+pub(crate) fn event_session_sql(name: &str, azure: bool, capture: Capture<'_>) -> Result<AdviceSql> {
+    use AdviceIdentifierQuote::{EventSession, UnicodeStringLiteral};
+    quote_event_session_identifier(name)?;
+    let (defined, running) = if azure {
+        (sql::XE_CREATE_IF_DB, sql::XE_RUNNING_DB)
+    } else {
+        (sql::XE_CREATE_IF_SERVER, sql::XE_RUNNING_SERVER)
+    };
+    let mut statement = AdviceSql::builder();
+    statement
+        .fragment(defined)
+        .schema_object(name, UnicodeStringLiteral)
+        .fragment(sql::XE_CREATE)
+        .schema_object(name, EventSession)
+        .fragment(scope(azure))
+        .push_advice(capture.definition(azure)?)
+        .fragment(running)
+        .schema_object(name, UnicodeStringLiteral)
+        .fragment(sql::XE_ALTER)
+        .schema_object(name, EventSession)
+        .fragment(scope(azure))
+        .fragment(sql::XE_START);
+    Ok(statement.build())
+}
+
+/// Keep removal commented out so running the recommendation never drops a session.
+pub(crate) fn event_session_drop(name: &str, azure: bool) -> Result<AdviceSql> {
+    quote_event_session_identifier(name)?;
+    let mut statement = AdviceSql::builder();
+    statement
+        .fragment(sql::XE_DROP)
+        .schema_object(name, AdviceIdentifierQuote::EventSession)
+        .fragment(scope(azure))
+        .fragment(sql::SEMICOLON);
+    Ok(statement.build())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use culprit_model::AdviceDisclosure;
+    use culprit_mssql_portable::PROFILE;
+
+    fn render(sql: AdviceSql) -> String {
+        sql.render(AdviceDisclosure::Granted, PROFILE.dialect(), PROFILE.grammar()).unwrap()
+    }
 
     fn server(database: &str) -> ServerInfo {
         ServerInfo {
@@ -82,6 +123,9 @@ mod tests {
     #[test]
     fn capture_errors_omits_sql_for_control_chars_or_batch_splitting_database_name() {
         let escaped = capture_errors(&server("o'brien")).sql.expect("ordinary quoted database name emits DDL");
+        let redacted = escaped.render(AdviceDisclosure::Redacted, PROFILE.dialect(), PROFILE.grammar()).unwrap();
+        assert!(redacted.contains("sqlserver.database_name = [database])") && !redacted.contains("brien"));
+        let escaped = escaped.render(AdviceDisclosure::Granted, PROFILE.dialect(), PROFILE.grammar()).unwrap();
         assert!(escaped.contains("sqlserver.database_name = N'o''brien')"), "{escaped}");
 
         for bad in [
@@ -97,14 +141,14 @@ mod tests {
 
     #[test]
     fn event_session_sql_and_drop_quote_special_names_and_reject_control_chars() {
-        let sql = event_session_sql("o'brien]xe", false, "ADD TARGET package0.ring_buffer").unwrap();
+        let sql = render(event_session_sql("o'brien]xe", false, Capture::Errors("shop")).unwrap());
         assert!(sql.contains("WHERE name = N'o''brien]xe'"), "{sql}");
         assert!(sql.contains("CREATE EVENT SESSION [o'brien]]xe] ON SERVER"), "{sql}");
         assert!(sql.contains("ALTER EVENT SESSION [o'brien]]xe] ON SERVER STATE = START;"), "{sql}");
-        let drop = event_session_drop("o'brien]xe", false).unwrap();
+        let drop = render(event_session_drop("o'brien]xe", false).unwrap());
         assert!(drop.ends_with("DROP EVENT SESSION [o'brien]]xe] ON SERVER;"), "{drop}");
-        assert!(event_session_sql("bad\nDROP DATABASE master", false, "ADD TARGET package0.ring_buffer").is_err());
+        assert!(event_session_sql("bad\nDROP DATABASE master", false, Capture::Errors("shop")).is_err());
         assert!(event_session_drop("bad\nDROP DATABASE master", false).is_err());
-        assert!(event_session_sql("culprit_errors", false, "ADD TARGET\0").is_err());
+        assert!(event_session_sql("culprit_errors", false, Capture::Errors("ADD TARGET\0")).is_err());
     }
 }

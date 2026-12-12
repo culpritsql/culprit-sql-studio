@@ -6,12 +6,14 @@ use culprit_check_kit::{
     query_health::{per_execution, since_start_severity},
     statement_handle::Handle,
 };
+use culprit_model::{AdviceIdentifierQuote, AdviceSql, SuggestedSql};
 use culprit_model::{
     CheckId, EngineOwners, EngineRefusal, Fix, Platform, ResetMarker, Result, ServerInfo, Severity, Unit,
     finding::{Actionability, Category, Confidence, FindingRole, QueryRef, SubjectKind, VerificationBasis},
     format, key, t,
     workload::QueryStat,
 };
+use culprit_mssql_portable::advice_fragments as sql;
 use std::{collections::BTreeMap, sync::LazyLock};
 
 use super::pressure_checks as kit;
@@ -89,8 +91,8 @@ impl Diagnosis for LockEscalationsDiagnosis {
     fn verdict(&self, case: &Self::Case<'_>) -> Verdict {
         verdict(case)
     }
-    fn word(&self, wording: &Wording<'_>, case: &Self::Case<'_>) -> Words {
-        words(wording, case, self.handle)
+    fn word(&self, _: &Wording<'_>, case: &Self::Case<'_>) -> Words {
+        words(case, self.handle)
     }
 }
 
@@ -143,51 +145,35 @@ const ESCALATION_SESSION: &str = "culprit_lock_escalation";
 
 /// The SQL that starts [`ESCALATION_SESSION`] and reads what it caught: per database on Azure SQL Database, where a
 /// session can't see other databases, per server (filtered to `database`) elsewhere.
-fn escalation_session_sql(database: &str, azure_sql_database: bool) -> Option<String> {
-    let (sessions, targets, filter, startup) = if azure_sql_database {
-        ("sys.dm_xe_database_sessions", "sys.dm_xe_database_session_targets", String::new(), "")
-    } else {
-        let database = culprit_mssql_portable::quote_unicode_string(database).ok()?;
-        (
-            "sys.dm_xe_sessions",
-            "sys.dm_xe_session_targets",
-            format!("\n    WHERE sqlserver.database_name = {database}"),
-            "\nWITH (STARTUP_STATE = ON)",
-        )
+fn escalation_session_sql(database: &str, azure: bool) -> Option<AdviceSql> {
+    use crate::error_capture::{Capture, event_session_drop, event_session_sql};
+    let start = event_session_sql(ESCALATION_SESSION, azure, Capture::Escalations(database)).ok()?;
+    let stop = event_session_drop(ESCALATION_SESSION, azure).ok()?;
+    let mut statement = AdviceSql::builder();
+    statement
+        .fragment(sql::ESCALATION_INTRO)
+        .push_advice(start)
+        .fragment(sql::ESCALATION_READ)
+        .fragment(if azure { sql::ESCALATION_SOURCE_DB } else { sql::ESCALATION_SOURCE_SERVER })
+        .fragment(sql::ESCALATION_RESULTS)
+        .push_advice(stop);
+    Some(statement.build())
+}
+
+fn batch_example(write: Option<BulkWrite>, schema: &str, table: &str) -> Option<AdviceSql> {
+    let (verb, filter) = match write? {
+        BulkWrite::Delete => (sql::BATCH_DELETE, sql::BATCH_DELETE_FILTER),
+        BulkWrite::Update => (sql::BATCH_UPDATE, sql::BATCH_UPDATE_FILTER),
+        BulkWrite::Other => return None,
     };
-    let session_literal = culprit_mssql_portable::quote_unicode_string(ESCALATION_SESSION).ok()?;
-    // One session catches the escalations on every table: each table's finding starts the same one, once.
-    let start = crate::error_capture::event_session_sql(
-        ESCALATION_SESSION,
-        azure_sql_database,
-        &format!(
-            "ADD EVENT sqlserver.lock_escalation (\n    \
-                 SET collect_statement = 1\n    \
-                 ACTION (sqlserver.sql_text, sqlserver.client_app_name){filter})\n\
-             ADD TARGET package0.ring_buffer{startup}"
-        ),
-    )
-    .ok()?;
-    let stop = crate::error_capture::event_session_drop(ESCALATION_SESSION, azure_sql_database).ok()?;
-    Some(format!(
-        "-- SQL Server doesn't record which statement escalated: this session keeps the next ones with their statement.\n\
-         -- It catches them on every table, so another table's finding starts this same session: once is enough.\n\
-         {start}\n\
-         \n\
-         -- Then read what it caught\n\
-         SELECT e.x.value('@timestamp', 'datetime2') AS at_utc,\n       \
-                OBJECT_NAME(e.x.value('(data[@name=\"object_id\"]/value)[1]', 'int')) AS table_name,\n       \
-                e.x.value('(data[@name=\"escalated_lock_count\"]/value)[1]', 'int') AS locks,\n       \
-                e.x.value('(data[@name=\"statement\"]/value)[1]', 'nvarchar(max)') AS statement,\n       \
-                e.x.value('(action[@name=\"client_app_name\"]/value)[1]', 'nvarchar(256)') AS app\n  \
-           FROM (SELECT CAST(t.target_data AS xml) AS d\n          \
-                   FROM {targets} t\n          \
-                   JOIN {sessions} s ON s.address = t.event_session_address\n         \
-                  WHERE s.name = {session_literal} AND t.target_name = N'ring_buffer') r\n \
-          CROSS APPLY r.d.nodes('RingBufferTarget/event') e(x);\n\
-         \n\
-         {stop}"
-    ))
+    let mut statement = AdviceSql::builder();
+    statement
+        .fragment(sql::BATCH_EXAMPLE)
+        .fragment(verb)
+        .qualified_object(&[schema, table], &sql::ADVICE_SYNTAX, AdviceIdentifierQuote::Engine)
+        .fragment(filter)
+        .fragment(sql::BATCH_END);
+    Some(statement.build())
 }
 
 /// Why a read keeps its row locks until it ends, which is how a read escalates.
@@ -472,7 +458,7 @@ fn decision(case: EscalatedTable<'_>) -> Decision<EscalatedTable<'_>> {
     decided
 }
 
-fn words(wording: &Wording<'_>, e: &EscalatedTable<'_>, handle: fn(&QueryStat) -> Handle) -> Words {
+fn words(e: &EscalatedTable<'_>, handle: fn(&QueryStat) -> Handle) -> Words {
     let (schema, table, t, new, historical) = (&e.schema, &e.table, &e.counts, e.new.as_ref(), e.historical);
     let mut f = Words { metric_labels: kit::metric_labels(&metrics(e)), ..Default::default() };
     let started = t.reset.as_ref().and_then(|reset| reset.at());
@@ -664,16 +650,8 @@ fn words(wording: &Wording<'_>, e: &EscalatedTable<'_>, handle: fn(&QueryStat) -
         Some(_) => t!("check.lock_escalations.impact.none_new", n = total_n, count = &total),
         None => t!("check.lock_escalations.impact.total", n = total_n, count = &total),
     };
-    let target = wording.qualified_name(&[schema, table]);
     let session = escalation_session_sql(&e.server.database, azure);
-    // The loop in the likeliest statement's own verb: a delete or an update; anything else is the reader's to batch.
-    let lp = match e.bulk {
-        Some(BulkWrite::Delete) => Some(format!("DELETE TOP (1000) FROM {target} WHERE /* the same filter */;")),
-        Some(BulkWrite::Update) => Some(format!(
-            "UPDATE TOP (1000) {target} SET /* the same changes */ WHERE /* the same filter, leaving out rows already changed */;"
-        )),
-        _ => None,
-    };
+    let example = batch_example(e.bulk, schema, table);
     f.fix = Some(Fix {
         summary: match reads.first() {
             // A read keeps its locks for a reason of its own; the loop is for a write the query history doesn't show.
@@ -691,27 +669,7 @@ fn words(wording: &Wording<'_>, e: &EscalatedTable<'_>, handle: fn(&QueryStat) -
             }
             None => t!("check.lock_escalations.fix.loop_unknown", table = table.as_str(), session = ESCALATION_SESSION),
         },
-        sql: match (lp, session) {
-            (Some(statement), Some(session)) => Some(format!(
-                "-- Example only: check lock footprint and required atomicity before batching\n\
-                 -- WHILE 1 = 1\n\
-                 -- BEGIN\n\
-                 --     {statement}\n\
-                 --     IF @@ROWCOUNT = 0 BREAK;\n\
-                 -- END;\n\
-                 \n\
-                 {session}"
-            )),
-            (Some(statement), None) => Some(format!(
-                "-- Example only: check lock footprint and required atomicity before batching\n\
-                 -- WHILE 1 = 1\n\
-                 -- BEGIN\n\
-                 --     {statement}\n\
-                 --     IF @@ROWCOUNT = 0 BREAK;\n\
-                 -- END;"
-            )),
-            (None, session) => session,
-        },
+        sql: AdviceSql::join(example.into_iter().chain(session), sql::BLANK_LINE).map(SuggestedSql::advice),
         cost: None,
     });
     f.verify = vec![t!("check.lock_escalations.verify", table = table.as_str())];
