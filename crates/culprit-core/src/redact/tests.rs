@@ -1405,7 +1405,7 @@ fn a_malformed_fix_or_follow_up_refuses_the_whole_finding_before_publication() {
         let sql = projected.fix.as_ref().and_then(|fix| fix.sql.as_ref());
         let text = crate::test_support::granted_suggested(owner, sql).unwrap();
         assert!(text.contains("UPDATE STATISTICS [orders82]"), "{text}");
-        assert_eq!(text.contains("SELECT ?"), follow_up);
+        assert_eq!(text.starts_with("SELECT '?'"), follow_up, "{text}");
         assert!(!text.contains("private-"));
     }
 }
