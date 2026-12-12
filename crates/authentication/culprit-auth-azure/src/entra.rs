@@ -645,14 +645,17 @@ mod tests {
 
     /// Plays back sign-in endpoint replies and records the requests.
     struct Script {
-        replies: Mutex<VecDeque<Reply>>,
+        replies: Mutex<VecDeque<Result<Reply>>>,
         requests: Mutex<Vec<Request>>,
     }
 
     impl Script {
         fn new(replies: Vec<(u16, Value)>) -> Arc<Script> {
-            let replies = replies.into_iter().map(|(status, json)| Reply::from_json(status, json)).collect();
-            Arc::new(Script { replies: Mutex::new(replies), requests: Mutex::new(Vec::new()) })
+            Self::from_results(replies.into_iter().map(|(status, json)| Ok(Reply::from_json(status, json))).collect())
+        }
+
+        fn from_results(replies: Vec<Result<Reply>>) -> Arc<Script> {
+            Arc::new(Script { replies: Mutex::new(VecDeque::from(replies)), requests: Mutex::new(Vec::new()) })
         }
         fn requests(&self) -> std::sync::MutexGuard<'_, Vec<Request>> {
             self.requests.lock().unwrap()
@@ -663,8 +666,18 @@ mod tests {
         fn post_form(&self, url: String, fields: Vec<(&'static str, Secret)>) -> BoxFuture<'static, Result<Reply>> {
             self.requests.lock().unwrap().push((url, fields));
             let reply = self.replies.lock().unwrap().pop_front().expect("an unexpected request");
-            Box::pin(async move { Ok(reply) })
+            Box::pin(async move { reply })
         }
+    }
+
+    /// A non-JSON sign-in body, classified by the real reply reader.
+    fn html_sign_in(status: u16, retry_after: Option<&str>) -> Result<Reply> {
+        let mut builder = ureq::http::Response::builder().status(status);
+        if let Some(value) = retry_after {
+            builder = builder.header("Retry-After", value);
+        }
+        let response = builder.body(ureq::Body::builder().data(b"<html>CANARY_HTML</html>".to_vec())).unwrap();
+        crate::interactive_http::finish(Ok(response))
     }
 
     fn field<'a>(fields: &'a [(&'static str, Secret)], key: &str) -> Option<&'a str> {
@@ -688,6 +701,145 @@ mod tests {
             200,
             serde_json::json!({ "token_type": "Bearer", "access_token": access, "refresh_token": refresh, "expires_in": 3599 }),
         )
+    }
+
+    fn watching(script: Arc<Script>) -> (EntraAuth, Arc<Mutex<Vec<SignInEvent>>>) {
+        let auth = EntraAuth::with_endpoint(script, Arc::new(NoCommands));
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let seen = events.clone();
+        auth.set_handler(Some(Arc::new(move |event| seen.lock().unwrap().push(event))));
+        (auth, events)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn non_json_html_throttle_during_polling_waits_and_retries() {
+        let script = Script::from_results(vec![
+            Ok(Reply::from_json(device_code().0, device_code().1)),
+            html_sign_in(429, Some("7")),
+            Ok(Reply::from_json(tokens("access-html", "refresh-html").0, tokens("access-html", "refresh-html").1)),
+        ]);
+        let (auth, events) = watching(script.clone());
+        let started = tokio::time::Instant::now();
+        let token = auth
+            .device_token(test_engine("mssql"), &authority(), &Memory::default())
+            .await
+            .expect("a throttled poll retries");
+        assert!(token.expose_secret() == "access-html");
+        assert!(started.elapsed() >= std::time::Duration::from_secs(7), "waited {:?}", started.elapsed());
+        assert_eq!(script.requests().len(), 3);
+        let events = events.lock().unwrap();
+        assert!(matches!(events.first(), Some(SignInEvent::Code { .. })));
+        assert_eq!(events.last(), Some(&SignInEvent::Done));
+        assert!(!events.iter().any(|event| matches!(event, SignInEvent::Failed { .. })));
+        assert!(!format!("{events:?}").contains("CANARY_HTML"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn non_json_html_server_during_polling_backs_off_and_retries() {
+        let script = Script::from_results(vec![
+            Ok(Reply::from_json(device_code().0, device_code().1)),
+            html_sign_in(503, None),
+            Ok(Reply::from_json(tokens("access-html", "refresh-html").0, tokens("access-html", "refresh-html").1)),
+        ]);
+        let (auth, events) = watching(script.clone());
+        let started = tokio::time::Instant::now();
+        let token = auth
+            .device_token(test_engine("mssql"), &authority(), &Memory::default())
+            .await
+            .expect("a server poll backs off and retries");
+        assert!(token.expose_secret() == "access-html");
+        assert!(started.elapsed() >= std::time::Duration::from_secs(5), "waited {:?}", started.elapsed());
+        assert_eq!(script.requests().len(), 3);
+        assert!(!events.lock().unwrap().iter().any(|event| matches!(event, SignInEvent::Failed { .. })));
+    }
+
+    #[tokio::test]
+    async fn non_json_html_refusal_during_polling_uses_the_refused_wording() {
+        let script = Script::from_results(vec![
+            Ok(Reply::from_json(device_code().0, device_code().1)),
+            html_sign_in(401, None),
+        ]);
+        let (auth, events) = watching(script);
+        let error = auth
+            .device_token(test_engine("mssql"), &authority(), &Memory::default())
+            .await
+            .err()
+            .expect("credential refused");
+        assert_eq!(error.code, ErrorCode::AuthFailed);
+        assert_eq!(error.message, "Microsoft Entra ID refused the sign-in: unknown error");
+        assert_eq!(
+            error.diagnostic().and_then(|d| d.class),
+            Some(FailureClass::Http(culprit_model::error::HttpFailure::Authentication))
+        );
+        assert!(!format!("{error:?}").contains("CANARY_HTML"));
+        let events = events.lock().unwrap();
+        assert!(matches!(events.last(), Some(SignInEvent::Failed { message }) if message == &error.message));
+    }
+
+    #[tokio::test]
+    async fn non_json_html_device_code_start_uses_the_not_started_wording() {
+        let script = Script::from_results(vec![html_sign_in(503, None)]);
+        let (auth, events) = watching(script.clone());
+        let error = auth
+            .device_token(test_engine("mssql"), &authority(), &Memory::default())
+            .await
+            .err()
+            .expect("credential refused");
+        assert_eq!(error.code, ErrorCode::AuthFailed);
+        assert_eq!(error.message, "Microsoft Entra ID did not start a sign-in: unknown error");
+        assert_eq!(error.hint.as_deref(), Some("Check the tenant (connection option entra-tenant) and try again"));
+        assert_eq!(
+            error.diagnostic().and_then(|d| d.class),
+            Some(FailureClass::Http(culprit_model::error::HttpFailure::Server))
+        );
+        assert!(!format!("{error:?}").contains("CANARY_HTML"));
+        assert!(events.lock().unwrap().is_empty());
+        assert_eq!(script.requests().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn non_json_html_refresh_keeps_the_class_on_the_cli_error() {
+        struct MissingCli;
+
+        #[async_trait::async_trait]
+        impl CommandRunner for MissingCli {
+            async fn output(&self, _: &[&str], _: &[(&str, &str)]) -> Result<std::process::Output> {
+                Err(Error::not_found("fixture command missing"))
+            }
+        }
+
+        let cli_error = azure_cli_token(&MissingCli, test_engine("mssql")).await.err().unwrap();
+        let script = Script::from_results(vec![html_sign_in(429, Some("7"))]);
+        let auth = EntraAuth::with_endpoint(script, Arc::new(MissingCli));
+        let secrets = Memory::default();
+        let account = authority().refresh_account();
+        secrets.set(&account, &"fixture-refresh".into()).unwrap();
+        let error = auth
+            .token(
+                AuthenticationInput {
+                    request: culprit_auth::DatabaseTokenRequest {
+                        engine: test_engine("mssql"),
+                        host: "db.database.windows.net",
+                        port: None,
+                        username: None,
+                        region: None,
+                    },
+                    kind: culprit_auth::AuthKind::ENTRA,
+                    options: AuthenticationOptions { login: Some("auto"), ..Default::default() },
+                },
+                &secrets,
+            )
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(error.message, cli_error.message);
+        assert_eq!(error.code, cli_error.code);
+        assert_eq!(
+            error.diagnostic().and_then(|d| d.class),
+            Some(FailureClass::Http(culprit_model::error::HttpFailure::Throttled { retry_after_seconds: Some(7) }))
+        );
+        assert!(!format!("{error:?}").contains("CANARY_HTML"));
+        assert!(secrets.get(&account).unwrap().is_none());
     }
 
     #[tokio::test]

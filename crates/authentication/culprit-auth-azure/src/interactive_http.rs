@@ -151,7 +151,7 @@ fn sign_in_failed() -> Error {
 }
 
 /// A sign-in reply, or why the request failed.
-fn finish(result: std::result::Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Result<Reply> {
+pub(crate) fn finish(result: std::result::Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Result<Reply> {
     let mut response = result.map_err(|_| sign_in_failed())?;
     let status = response.status().as_u16();
     let retry_after = response.headers().get("Retry-After").and_then(|value| value.to_str().ok());
