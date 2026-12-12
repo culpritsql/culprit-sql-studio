@@ -390,8 +390,7 @@ impl RedactionStamps {
     }
 
     pub fn lookup(&self) -> StampLookup<'_> {
-        let tokens =
-            self.entries.iter().map(|entry| ((entry.kind, entry.raw.as_str()), entry.token.as_str())).collect();
+        let tokens = self.entries.iter().map(|entry| ((entry.kind, entry.raw.as_str()), &entry.token)).collect();
         StampLookup { tokens, already_shared: self.already_shared }
     }
 }
@@ -408,7 +407,7 @@ impl fmt::Debug for RedactionStamps {
 /// Read-only token resolver used by keyless redaction walks below the workspace boundary.
 #[derive(Default)]
 pub struct StampLookup<'a> {
-    tokens: BTreeMap<(SensitiveKind, &'a str), &'a str>,
+    tokens: BTreeMap<(SensitiveKind, &'a str), &'a RedactionToken>,
     already_shared: bool,
 }
 
@@ -425,6 +424,11 @@ impl<'a> StampLookup<'a> {
         self.already_shared
     }
 
+    /// Incoming text that resembles an issued token is still a new raw label.
+    pub fn token(&self, kind: SensitiveKind, raw: &str) -> Option<&'a RedactionToken> {
+        self.tokens.get(&(kind, raw)).copied()
+    }
+
     /// Resolve a sensitive raw string to its workspace-stamped token.
     /// Never hashes, never returns cleartext, and only preserves token-shaped text when this copy
     /// already carries explicit shared provenance.
@@ -433,8 +437,8 @@ impl<'a> StampLookup<'a> {
         if kind == SensitiveKind::DatabaseName && !crate::identity::database_name_known(raw) {
             return REDACTED_PLACEHOLDER.to_owned();
         }
-        if let Some(token) = self.tokens.get(&(kind, raw)) {
-            (*token).to_owned()
+        if let Some(token) = self.token(kind, raw) {
+            token.as_str().to_owned()
         } else if self.already_shared && RedactionToken::parse(raw).is_ok() {
             raw.to_owned()
         } else {

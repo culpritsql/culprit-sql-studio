@@ -54,72 +54,82 @@ pub(crate) fn stamp_snapshot(
     Ok(())
 }
 
-/// Stamp every sensitive identity in `snapshot` using an already-scoped `RedactionIngress`.
+#[cfg(test)]
 pub(crate) fn stamp_snapshot_with(snapshot: &mut SnapshotDraft, ingress: &RedactionIngress) {
-    if snapshot.redaction_stamps.as_ref().is_some_and(RedactionStamps::is_already_shared) {
-        return;
-    }
+    stamp_input(snapshot, &mut [], ingress);
+}
+
+/// Stamp the complete prepared input once. Provider labels and retained baselines can share
+/// the same identity, but each wire value keeps only the entries it needs when detached.
+pub(crate) fn stamp_input(
+    snapshot: &mut SnapshotDraft,
+    retained: &mut [BaselineReference],
+    ingress: &RedactionIngress,
+) {
+    stamp_labels(snapshot, retained, |kind, raw| ingress.stamp_kind(kind, raw));
+}
+
+fn stamp_labels(
+    snapshot: &mut SnapshotDraft,
+    retained: &mut [BaselineReference],
+    mut issue: impl FnMut(SensitiveKind, &str) -> RedactionToken,
+) {
     let mut entries = BTreeMap::new();
     culprit_core::redact::visit_snapshot_sensitive(snapshot, &mut |kind, raw| {
-        entries.entry((kind, raw.to_owned())).or_insert_with(|| ingress.stamp_kind(kind, raw));
+        entries.entry((kind, raw.to_owned())).or_insert_with(|| issue(kind, raw));
     });
+    let stamps = RedactionStamps::from_entries(entries);
+    let issued = stamps.lookup();
     if let Some(pressure) = &mut snapshot.pressure {
         for file in &mut pressure.files {
-            let token = entries
-                .entry((SensitiveKind::FilePath, file.name.clone()))
-                .or_insert_with(|| ingress.stamp_kind(SensitiveKind::FilePath, &file.name))
-                .clone();
-            file.name_token = Some(token);
+            file.name_token = issued.token(SensitiveKind::FilePath, &file.name).cloned();
         }
     }
+    let path_token = |name: &str| {
+        if name.contains(['/', '\\']) { issued.token(SensitiveKind::FilePath, name).cloned() } else { None }
+    };
     for space in snapshot.spaces_mut() {
-        if space.name.contains(['/', '\\']) {
-            let token = entries
-                .entry((SensitiveKind::FilePath, space.name.clone()))
-                .or_insert_with(|| ingress.stamp_kind(SensitiveKind::FilePath, &space.name))
-                .clone();
-            space.name_token = Some(token);
-        }
+        space.name_token = path_token(&space.name);
         for part in &mut space.parts {
-            if part.name.contains(['/', '\\']) {
-                let token = entries
-                    .entry((SensitiveKind::FilePath, part.name.clone()))
-                    .or_insert_with(|| ingress.stamp_kind(SensitiveKind::FilePath, &part.name))
-                    .clone();
-                part.name_token = Some(token);
-            }
+            part.name_token = path_token(&part.name);
         }
     }
-    if let Some(workload) = &mut snapshot.workload {
-        for reference in &mut workload.history_inputs {
-            stamp_baseline_with(reference, ingress);
-        }
+
+    // Workload and index-age references can outlive the snapshot. Each carries its own
+    // subset. Labels unique to retained history stay out of the current snapshot.
+    let workload = snapshot.workload.iter_mut().flat_map(|workload| &mut workload.history_inputs);
+    let mut history = BTreeMap::new();
+    for reference in workload.chain(retained) {
+        let mut subset = BTreeMap::new();
+        culprit_model::redact::visit_baseline_sensitive(reference, &mut |kind, raw| {
+            let key = (kind, raw.to_owned());
+            let token = issued
+                .token(kind, raw)
+                .cloned()
+                .unwrap_or_else(|| history.entry(key.clone()).or_insert_with(|| issue(kind, raw)).clone());
+            subset.insert(key, token);
+        });
+        reference.redaction_stamps = Some(RedactionStamps::from_entries(subset));
     }
-    snapshot.redaction_stamps = Some(RedactionStamps::from_entries(entries));
+    snapshot.redaction_stamps = Some(stamps);
 }
 
 /// Only checked findings may supply the subject of a public finding ID. A selector
 /// submitted by a caller must never enter this collection.
 pub(crate) fn stamp_finding_ids(report: &mut culprit_core::Report, ingress: &RedactionIngress) {
     let Some(stamps) = report.snapshot.redaction_stamps.as_mut() else { return };
+    if stamps.is_already_shared() {
+        return;
+    }
+    let issued = stamps.lookup();
     let mut derived = BTreeMap::new();
     for (_, raw) in report.findings.iter().filter_map(crate::presentation::mask::finding_mask_input) {
         let kind = SensitiveKind::NativeIdentity;
-        derived.entry((kind, raw.to_owned())).or_insert_with(|| ingress.stamp_kind(kind, raw));
+        if issued.token(kind, raw).is_none() {
+            derived.entry((kind, raw.to_owned())).or_insert_with(|| ingress.stamp_kind(kind, raw));
+        }
     }
     stamps.extend_derived(derived);
-}
-
-/// Stamp every sensitive identity in `reference` using an already-scoped `RedactionIngress`.
-pub(crate) fn stamp_baseline_with(reference: &mut BaselineReference, ingress: &RedactionIngress) {
-    if reference.redaction_stamps.as_ref().is_some_and(RedactionStamps::is_already_shared) {
-        return;
-    }
-    let mut entries = BTreeMap::new();
-    culprit_model::redact::visit_baseline_sensitive(reference, &mut |kind, raw| {
-        entries.entry((kind, raw.to_owned())).or_insert_with(|| ingress.stamp_kind(kind, raw));
-    });
-    reference.redaction_stamps = Some(RedactionStamps::from_entries(entries));
 }
 
 pub(crate) fn detach_snapshot(snapshot: &mut SnapshotDraft) {
@@ -330,6 +340,50 @@ mod tests {
     fn workspace_path(root: &Path, label: &str) -> Paths {
         let config = root.join(label);
         Paths { data: config.clone(), config }
+    }
+
+    #[test]
+    fn one_issuance_covers_snapshot_workload_and_retained_baselines_without_grafting_history() {
+        let ingress = RedactionIngress::from_secret(&Secret::new("7".repeat(64))).unwrap();
+        let mut snapshot: SnapshotDraft =
+            serde_json::from_str(include_str!("../../../fixtures/postgres-demo.json")).unwrap();
+        let database = snapshot.server.database.clone();
+        let mut previous = culprit_core::ScanReference::from(&snapshot);
+        previous.id = Some("previous-scan".into());
+        let baseline = BaselineReference {
+            purpose: culprit_core::BaselinePurpose::WorkloadTrend,
+            scan: previous,
+            measurement: snapshot.identified_measurement(),
+            redaction_stamps: Some(RedactionStamps::shared()),
+        };
+        snapshot.workload.as_mut().unwrap().history_inputs.push(baseline.clone());
+        let mut age = baseline;
+        age.purpose = culprit_core::BaselinePurpose::IndexAge;
+        age.scan.id = Some("age-only".into());
+        let mut retained = [age.clone(), age];
+        let mut issued = std::collections::BTreeSet::new();
+        stamp_labels(&mut snapshot, &mut retained, |kind, raw| {
+            assert!(issued.insert((kind, raw.to_owned())), "issued a second token for a {kind:?} label");
+            ingress.stamp_kind(kind, raw)
+        });
+        let stamps = snapshot.redaction_stamps.as_ref().unwrap();
+        assert_eq!(stamps.len() + 1, issued.len());
+        let current = stamps.lookup();
+        assert!(current.token(SensitiveKind::ScanId, "age-only").is_none());
+        let database_token = current.token(SensitiveKind::DatabaseName, &database).unwrap();
+        let workload = snapshot.workload.as_ref().unwrap().history_inputs.last().unwrap();
+        for reference in retained.iter().chain([workload]) {
+            let lookup = reference.redaction_stamps.as_ref().unwrap().lookup();
+            assert!(!lookup.is_already_shared());
+            assert_eq!(lookup.token(SensitiveKind::DatabaseName, &database), Some(database_token));
+            assert!(lookup.token(SensitiveKind::ScanId, reference.scan.id.as_deref().unwrap()).is_some());
+        }
+        let mut published = retained[0].clone();
+        culprit_model::redact::redact_baseline(&mut published);
+        let once = published.clone();
+        culprit_model::redact::redact_baseline(&mut published);
+        assert_eq!(published, once);
+        assert_eq!(published.scan.database.as_ref().unwrap().database, database_token.as_str());
     }
 
     #[test]

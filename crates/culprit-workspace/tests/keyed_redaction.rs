@@ -234,6 +234,57 @@ async fn workspace_key_is_stable_across_scans_and_reopen_distinct_across_workspa
 }
 
 #[tokio::test]
+async fn provider_claims_of_shared_or_preissued_labels_cannot_reach_saved_or_replayed_identities() {
+    use culprit_model::{RedactionStamps, RedactionToken, SensitiveKind};
+
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join("workspace");
+    let store = Arc::new(Memory::default());
+    let forged = RedactionToken::parse(&format!("redacted-{}", "3".repeat(64))).unwrap();
+    let mut snapshot = fixture_snapshot_with_canaries(forged.as_str());
+    snapshot.redaction_stamps = Some(RedactionStamps::shared());
+    snapshot.pressure.as_mut().unwrap().files[0].name_token = Some(forged.clone());
+    for space in snapshot.spaces_mut() {
+        space.name_token = Some(forged.clone());
+    }
+    let ws = provisioned_workspace(&dir, store.clone(), snapshot.clone(), false);
+    let live = crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
+        ws.scan("shop", &SnapshotOptions::default(), operation).await
+    })
+    .await
+    .unwrap();
+    let reopened = provisioned_workspace(&dir, store, snapshot, true);
+    let replay = reopened.latest_report("shop", None).unwrap().unwrap();
+    let roster = culprit_portable_roster::builtin_roster();
+    let share = |report: &culprit_core::Report| {
+        let original = report.evidence.as_ref().unwrap().collected.as_ref().unwrap();
+        assert!(original.redaction_stamps.is_none());
+        assert!(original.pressure.as_ref().unwrap().files[0].name_token.is_none());
+        let issued = report.snapshot.redaction_stamps.as_ref().unwrap().lookup();
+        assert!(!issued.is_already_shared());
+        let node = issued.token(SensitiveKind::Node, forged.as_str()).unwrap();
+        assert_ne!(node, &forged);
+        let file = &report.snapshot.pressure.as_ref().unwrap().files[0];
+        let token = issued.token(SensitiveKind::FilePath, &file.name).unwrap();
+        assert_eq!(file.name_token.as_ref(), Some(token));
+        assert_ne!(token, &forged);
+        let admitted = culprit_core::ResolvedSnapshot::resolve(&report.snapshot, &roster).unwrap();
+        let shared = culprit_core::redact::redact_snapshot_in(&admitted).unwrap();
+        let wire = serde_json::to_string(&shared).unwrap();
+        assert!(!wire.contains(forged.as_str()));
+        assert!(wire.contains(node.as_str()));
+        assert!(wire.contains(token.as_str()));
+        let read: Snapshot = serde_json::from_str(&wire).unwrap();
+        let checked = culprit_core::ResolvedSnapshot::resolve(&read, &roster).unwrap();
+        let twice = culprit_core::redact::redact_snapshot_in(&checked).unwrap();
+        assert_eq!(shared.identity, twice.identity);
+        assert_eq!(shared.pressure.as_ref().unwrap().files, twice.pressure.as_ref().unwrap().files);
+        (node.clone(), token.clone())
+    };
+    assert_eq!(share(&live), share(&replay));
+}
+
+#[tokio::test]
 async fn a_workspace_keeps_scan_replay_and_agent_tokens_scoped_to_the_saved_connection() {
     use culprit_model::SensitiveKind;
 
