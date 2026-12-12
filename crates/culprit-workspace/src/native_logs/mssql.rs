@@ -10,14 +10,14 @@ use culprit_core::{
 pub(super) fn decode(input: &[u8], limits: NativeLogLimits, artifact: &str) -> DecodedLog {
     match culprit_mssql_portable::plan::events::parse_xml(input, limits) {
         Ok(batch) => project_batch(batch, artifact, false),
-        Err(problem) => DecodedLog::stopped(problem),
+        Err(problem) => DecodedLog::stopped(problem, DecodedObservations::Mssql(vec![])),
     }
 }
 
 pub(super) fn decode_xel(input: &[u8], limits: NativeLogLimits, artifact: &str) -> DecodedLog {
     match culprit_mssql_portable::plan::events::parse_xel(input, limits) {
         Ok(batch) => project_batch(batch, artifact, true),
-        Err(problem) => DecodedLog::stopped(problem),
+        Err(problem) => DecodedLog::stopped(problem, DecodedObservations::Mssql(vec![])),
     }
 }
 

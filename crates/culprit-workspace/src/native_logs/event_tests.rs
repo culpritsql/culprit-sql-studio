@@ -7,7 +7,7 @@ use culprit_core::{
 use std::io::Write;
 fn xml(at: &str) -> String {
     format!(
-        "<event name=\"attention\" package=\"sqlserver\" timestamp=\"{at}\"><action name=\"session_id\" package=\"sqlserver\"><value>59</value></action><action name=\"client_app_name\" package=\"sqlserver\"><value>native-driver-label</value></action><action name=\"sql_text\" package=\"sqlserver\"><value>SELECT 'private-sql-canary'</value></action></event>"
+        "<event name=\"attention\" package=\"sqlserver\" timestamp=\"{at}\"><action name=\"session_id\" package=\"sqlserver\"><value>59</value></action><action name=\"client_app_name\" package=\"sqlserver\"><value>native-driver-label</value></action><action name=\"database_name\" package=\"sqlserver\"><value>native-db-label</value></action><action name=\"sql_text\" package=\"sqlserver\"><value>SELECT 'private-sql-canary'</value></action></event>"
     )
 }
 fn analyze(xml: &str) -> NativeLogAnalysis {
@@ -19,12 +19,17 @@ fn log_presentation_needs_the_registered_importer_and_matching_evidence_owner() 
     let roster = culprit_portable_roster::builtin_roster();
     let excluded = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap();
     for level in [culprit_model::AdviceDisclosure::Redacted, culprit_model::AdviceDisclosure::Granted] {
-        let target = presentation_target(&analysis, &roster, level).unwrap();
+        let (published, target) = prepare_presentation(analysis.clone(), &roster, level).unwrap();
+        assert_eq!(published.input, analysis.input);
+        assert_eq!(published.report, analysis.report);
+        let wire = serde_json::to_string(&published).unwrap();
+        assert_eq!(wire.contains("native-driver-label"), level.allows_original());
+        assert_eq!(wire.contains("native-db-label"), level.allows_original());
         assert_eq!(target.engine, Some(formats::EVENT_XML.engine));
-        assert!(presentation_target(&analysis, &excluded, level).is_err());
+        assert!(prepare_presentation(analysis.clone(), &excluded, level).is_err());
     }
     analysis.input.format = NativeLogFormat::PostgresJson;
-    assert!(presentation_target(&analysis, &roster, culprit_model::AdviceDisclosure::Granted).is_err());
+    assert!(prepare_presentation(analysis, &roster, culprit_model::AdviceDisclosure::Granted).is_err());
 }
 
 #[test]
@@ -74,6 +79,13 @@ fn selected_regular_xml_file_has_the_same_artifact_and_report_and_unknown_prefix
         assert_eq!(actual.source.state, SourceState::Partial);
         assert!(!actual.is_read_complete());
         assert_eq!(actual.evidence.native_failures_count(), Some(0));
+        assert_eq!(&actual.evidence.engine(), formats::EVENT_XML.engine);
+        prepare_presentation(
+            actual,
+            &culprit_portable_roster::builtin_roster(),
+            culprit_model::AdviceDisclosure::Redacted,
+        )
+        .unwrap();
     }
     let partial = analyze_bytes(
         input.as_bytes(),

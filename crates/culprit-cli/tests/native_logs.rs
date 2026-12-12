@@ -42,9 +42,12 @@ fn supplied_failures_work_without_a_workspace_and_export_no_private_values_or_da
     assert_eq!(result["report"]["entries"].as_array().unwrap().len(), 1);
     let native = &result["evidence"]["fact"]["data"]["observations"][0];
     assert_eq!(native["query_id"], "-9007199254740993");
-    assert_eq!(native["database"], "context-only-database");
+    assert_eq!(native["database"], Value::Null);
+    assert_eq!(native["severity"], "ERROR");
+    assert_eq!(native["timestamp_utc"], "2020-01-01T01:02:03.123000000Z");
     let text = result.to_string();
     for private in [
+        "context-only-database",
         "private-native-message-canary",
         "private-client-canary",
         "private-value-canary",

@@ -16,11 +16,13 @@ use std::{io::Read, path::Path};
 pub const LOG_IMPORT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The selected importer determines the native evidence owner. A nested graph cannot choose another dialect.
-pub fn presentation_target(
-    analysis: &NativeLogAnalysis,
+/// Project the evidence and its advice together at the display boundary. Local reads keep their original
+/// observations. Unowned log evidence uses the same engine projection as shared snapshot observations.
+pub fn prepare_presentation(
+    mut analysis: NativeLogAnalysis,
     roster: &culprit_core::Roster,
     disclosure: culprit_model::AdviceDisclosure,
-) -> Result<culprit_model::AdvicePresentation> {
+) -> Result<(NativeLogAnalysis, culprit_model::AdvicePresentation)> {
     let invalid = || Error::invalid(t!("native_logs.invalid_capture"));
     let input = formats::INPUTS.iter().find(|entry| entry.format == analysis.input.format).ok_or_else(invalid)?;
     let owner = roster.require(input.engine)?;
@@ -31,7 +33,19 @@ pub fn presentation_target(
     {
         return Err(invalid());
     }
-    Ok(culprit_model::AdvicePresentation::for_owner(disclosure, owner))
+    if !disclosure.allows_original() {
+        use culprit_core::facts::{EngineFact, MssqlFact, PostgresFact};
+        match &mut analysis.evidence {
+            EngineFact::Mssql(MssqlFact::ExtendedEvents(events)) if events.resource.is_none() => {
+                events.redact_for_sharing();
+            }
+            EngineFact::Postgres(PostgresFact::LogFailures(log)) if log.resource.is_none() => {
+                log.redact_for_sharing();
+            }
+            _ => return Err(invalid()),
+        }
+    }
+    Ok((analysis, culprit_model::AdvicePresentation::for_owner(disclosure, owner)))
 }
 
 /// The existing blocking-work owner retains the file/permit while a dropped caller cancels the bounded intake.
@@ -205,9 +219,9 @@ struct DecodedLog {
     native_events: Option<culprit_core::ImportedNativeEvents>,
 }
 impl DecodedLog {
-    fn stopped(problem: NativeLogProblem) -> Self {
+    fn stopped(problem: NativeLogProblem, observations: DecodedObservations) -> Self {
         Self {
-            observations: DecodedObservations::Postgres(vec![]),
+            observations,
             issues: vec![],
             stopped: Some(problem),
             records_examined: 0,

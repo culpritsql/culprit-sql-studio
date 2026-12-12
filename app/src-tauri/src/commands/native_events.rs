@@ -79,8 +79,8 @@ pub(crate) async fn open_native_events(
                         )
                     })
                     .await?;
-                    let target = culprit_workspace::native_logs::presentation_target(
-                        &analysis,
+                    let (analysis, target) = culprit_workspace::native_logs::prepare_presentation(
+                        analysis,
                         ws.roster(),
                         culprit_model::AdviceDisclosure::Granted,
                     )?;

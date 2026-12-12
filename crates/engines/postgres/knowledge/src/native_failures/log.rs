@@ -5,7 +5,7 @@ use chrono::DateTime;
 use culprit_model::{
     EngineOwners, Result, SharedResourceIdentity,
     plan::{DefinitionPayload, MAX_NATIVE_FAILURE_OBSERVATIONS, deadlock::DeadlockPattern, failure_position_key},
-    sql::redact_sql_for_grammar,
+    sql::{redact_identifier_chain_for_grammar, redact_sql_for_grammar},
     time::canonical_time,
 };
 use culprit_postgres_portable::{
@@ -124,6 +124,22 @@ impl PostgresLogFailureObservation {
             })
     }
 
+    /// The parser also accepts localized or extension-defined labels. Share only known severity values
+    /// and qualified clocks. The original observation retains native context for a granted display.
+    fn redact_for_sharing(&mut self) {
+        self.redact();
+        self.database = None;
+        self.backend_type = None;
+        self.severity = self.severity.take().filter(|label| {
+            matches!(label.as_str(), "ERROR" | "FATAL" | "PANIC" | "WARNING" | "NOTICE" | "INFO" | "LOG" | "DEBUG")
+        });
+        self.timestamp = self.timestamp_utc.clone().unwrap_or_else(|| culprit_model::REDACTED_PLACEHOLDER.into());
+        self.session_start = self.session_start.as_deref().and_then(Self::qualified_timestamp);
+        if let Some(graph) = &mut self.deadlock {
+            graph.redact_resources();
+        }
+    }
+
     pub fn redact(&mut self) {
         redact_statement(&mut self.statement);
         if let Some(graph) = &mut self.deadlock {
@@ -146,6 +162,19 @@ pub struct PostgresLogDeadlock {
     pub pattern: DeadlockPattern,
 }
 impl PostgresLogDeadlock {
+    /// PostgreSQL puts arbitrary DETAIL text between the lock mode and the blocking PID. The participant
+    /// edges carry the cycle; this native description is not a trusted resource identifier.
+    fn redact_resources(&mut self) {
+        for (index, resource) in self.resources.iter_mut().enumerate() {
+            resource.native_id = format!("r{}", index + 1);
+            resource.kind = culprit_model::plan::deadlock::disclosure::resource_kind(&resource.kind).into();
+            resource.relation = resource
+                .relation
+                .as_deref()
+                .and_then(|name| redact_identifier_chain_for_grammar(name, PROFILE.grammar()));
+        }
+    }
+
     pub fn is_valid(&self) -> bool {
         let participants: BTreeSet<_> = self.processes.iter().map(|process| process.process_id.as_str()).collect();
         !self.processes.is_empty()
@@ -314,7 +343,7 @@ impl PostgresLogFailuresSnapshot {
 
     pub fn redact_for_sharing(&mut self) {
         for row in &mut self.observations {
-            row.redact();
+            row.redact_for_sharing();
         }
     }
 }

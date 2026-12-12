@@ -21,7 +21,7 @@ pub(super) fn decode(input: &[u8], format: NativeLogFormat, limits: NativeLogLim
     };
     match parsed {
         Ok(batch) => safe_rows(batch),
-        Err(problem) => DecodedLog::stopped(problem),
+        Err(problem) => DecodedLog::stopped(problem, DecodedObservations::Postgres(vec![])),
     }
 }
 #[cfg(feature = "postgres")]
