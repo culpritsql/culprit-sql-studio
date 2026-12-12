@@ -123,21 +123,13 @@ impl PressureLabels<'_, '_> {
     }
 
     fn file(&mut self, file: &mut FileIo) {
-        file.name = file
-            .name_token
-            .as_ref()
-            .map_or_else(|| self.lookup.mask(SensitiveKind::FilePath, &file.name), |token| token.as_str().to_owned());
-        self.database(&mut file.database);
-        let valid = file.context.is_valid();
-        if let Some(id) = &mut file.context.replica_id {
-            // An invalid source must not acquire valid latency accounting by being masked.
-            *id = if valid { self.distinct(SensitiveKind::Replica, id) } else { String::new() };
-        }
-        if let Some(at) = &mut file.stats_reset
-            && !culprit_model::redact::is_valid_timestamp(at)
-        {
-            *at = self.distinct(SensitiveKind::Epoch, at);
-        }
+        file.redact_labels(self.selected, |kind, raw| {
+            if kind == SensitiveKind::FilePath || (kind == SensitiveKind::DatabaseName && raw == self.selected) {
+                self.lookup.mask(kind, raw)
+            } else {
+                self.distinct(kind, raw)
+            }
+        });
     }
 }
 

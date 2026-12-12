@@ -7,7 +7,7 @@ use culprit_model::sql::{
     ProseSource, redact_finding_label_for_grammar, redact_prose_for_grammar, redact_sql_for_grammar,
     redact_strings_for_grammar,
 };
-use culprit_model::{AdviceDisclosure, AdviceSql, Profile, REDACTED_PLACEHOLDER, SuggestedSql};
+use culprit_model::{AdviceDisclosure, AdviceSql, Profile, SuggestedSql};
 
 /// Closed positive allowlist of built-in checks whose `impact.label` is constructed solely from product words and
 /// measured numbers (rulings.md:59, R43b-H1). Explicitly excludes `log-reuse-blocked` (embeds SQL Server's raw
@@ -264,6 +264,7 @@ fn metric_label_source(check_id: &str, metric_key: &str) -> ProseSource {
 /// Borrowed catalog names from an admitted scan used to corroborate display names on a shared finding.
 pub struct CatalogNameEvidence<'a> {
     pub database: &'a str,
+    pub storage: Option<crate::slow_storage::StorageEvidence<'a>>,
     /// Only labels corroborated by the source of this finding.
     pub prose_labels: culprit_model::sql::FindingProseLabels,
     pub query_ids: Vec<&'a str>,
@@ -389,10 +390,6 @@ fn redact_finding_text<F>(
     let facts = base_facts(&mut finding.facts);
     // Original editor locations authorize edits only in the original private document.
     facts.statement = None;
-    for file in &mut facts.storage_files {
-        file.name =
-            file.name_token.as_ref().map_or_else(|| REDACTED_PLACEHOLDER.to_owned(), |token| token.as_str().to_owned());
-    }
     if let Some(title) = &mut facts.messages.title {
         culprit_model::redact::redact_recorded_message(title, &recorded_prose);
         finding.title = title.render();
@@ -447,6 +444,34 @@ fn redact_finding_text<F>(
         facts.messages.fix_summary = None;
     }
     redact_display_names(&mut finding.subject, facts, evidence, display_grammars);
+    if !facts.storage_files.is_empty() {
+        // A filename or native epoch can be ordinary prose. Rebuild the wording
+        // from the matching public observation instead of scanning the sentence.
+        let published = evidence
+            .and_then(|catalog| catalog.storage.as_ref())
+            .and_then(|storage| storage.published(&facts.storage_files));
+        facts.messages.title = None;
+        facts.messages.summary = None;
+        facts.messages.metric_texts.clear();
+        let names = if let Some((labels, files)) = published {
+            finding.title = labels.title;
+            finding.summary = labels.summary;
+            finding.subject.name = labels.subject_name.unwrap_or_default();
+            facts.storage_files = files;
+            facts.storage_files.iter().map(|file| file.name.as_str()).collect::<Vec<_>>().join(", ")
+        } else {
+            finding.title = "…".into();
+            finding.summary = "…".into();
+            finding.subject.name = "…".into();
+            facts.storage_files.clear();
+            "…".to_owned()
+        };
+        for metric in &mut finding.metrics {
+            if metric.text.is_some() && metric.key.is_empty() {
+                metric.text = Some(names.clone());
+            }
+        }
+    }
     if finding.subject.kind == SubjectKind::Table {
         project_database_qualifier(&mut finding.subject.name, owner);
     }
@@ -735,6 +760,7 @@ mod tests {
 
         let catalog = CatalogNameEvidence {
             database: "shop",
+            storage: None,
             prose_labels: Default::default(),
             query_ids: vec![],
             tables: vec![("app", "'real_table'")],

@@ -124,6 +124,7 @@ pub struct Scan<'s> {
     base: &'s SnapshotBase,
     engine: Engine,
     contributions: &'s Contributions,
+    file_stamps: Option<&'s culprit_model::RedactionStamps>,
 }
 
 impl<'s> Scan<'s> {
@@ -132,7 +133,7 @@ impl<'s> Scan<'s> {
     pub fn open(base: &'s SnapshotBase, engine: Engine, contributions: &'s Contributions) -> Result<Self> {
         let claims = OwnerVisitor::collect(contributions).map_err(|_| EngineRefusal::InvalidSource)?;
         Self::check_origins(base, contributions)?;
-        let scan = Self { base, engine, contributions };
+        let scan = Self { base, engine, contributions, file_stamps: None };
         if scan.server().engine != engine.id() {
             return Err(EngineRefusal::InvalidSource.into());
         }
@@ -142,6 +143,16 @@ impl<'s> Scan<'s> {
             || EngineRefusal::InvalidSource,
         )?;
         Ok(scan)
+    }
+
+    /// Bind the admitted snapshot's projection without exposing the underlying label map to checks.
+    pub fn with_file_stamps(mut self, stamps: Option<&'s culprit_model::RedactionStamps>) -> Self {
+        self.file_stamps = stamps;
+        self
+    }
+
+    pub fn storage_identities(&self) -> culprit_model::resources::StorageIdentities<'_> {
+        culprit_model::resources::StorageIdentities::new(&self.server().database, self.file_stamps)
     }
 
     /// Bind source identities and clocks before a composition resolves the scan's owner.
