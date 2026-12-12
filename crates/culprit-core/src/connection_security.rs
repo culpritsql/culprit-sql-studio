@@ -30,7 +30,5 @@ pub struct ConnectionSecurityInfo {
     pub requires_verified_tls: bool,
 }
 
-use culprit_model::connection_security::normalized;
-
 #[cfg(test)]
 mod tests;

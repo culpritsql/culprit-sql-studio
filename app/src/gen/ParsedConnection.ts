@@ -7,4 +7,8 @@ import type { Environment } from "./Environment";
 /**
  * The non-secret result of parsing a pasted connection string, for live feedback while typing.
  */
-export type ParsedConnection = { engine: Engine | null, host: string, port: number | null, database: string | null, user: string | null, auth: AuthKind, has_password: boolean, display: string, suggested_name: string, environment: Environment, security?: ConnectionSecurityInfo, };
+export type ParsedConnection = { engine: Engine | null, host: string, port: number | null, database: string | null, user: string | null, auth: AuthKind, has_password: boolean, display: string, suggested_name: string, environment: Environment, security?: ConnectionSecurityInfo, 
+/**
+ * Option key names recognized without effect and not stored (names only, never values).
+ */
+options_not_imported?: Array<string>, };

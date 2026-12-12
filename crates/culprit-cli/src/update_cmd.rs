@@ -3,7 +3,7 @@
 //! running `culprit scan` never makes a call it didn't ask for.
 
 use std::cmp::Ordering;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -113,6 +113,7 @@ pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     ring::digest::digest(&ring::digest::SHA256, bytes).as_ref().iter().map(|b| format!("{b:02x}")).collect()
 }
 
+#[cfg(windows)]
 fn sibling(target: &Path, suffix: &str) -> io::Result<PathBuf> {
     let name =
         target.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, t!("cli.update.no_file_name")))?;
@@ -121,19 +122,29 @@ fn sibling(target: &Path, suffix: &str) -> io::Result<PathBuf> {
     Ok(target.with_file_name(name))
 }
 
-/// Writes `bytes` next to `target` and moves it into place, so the binary is never half-written: a failure leaves the
-/// old one as it was and no staged file behind.
+/// Writes `bytes` next to `target` through a randomized, exclusively created temp file (`O_NOFOLLOW`, `0o755` set on the
+/// file descriptor, `sync_all`) and moves it into place, leaving the old binary untouched and no temp file behind on failure.
+#[cfg(not(windows))]
 pub(crate) fn replace_file(target: &Path, bytes: &[u8]) -> io::Result<()> {
-    let staged = sibling(target, ".new")?;
+    culprit_admission::durable_fs::replace_file_with_mode(target, bytes, 0o755)?.sync_parent()
+}
+
+/// Writes `bytes` next to `target` through a randomized exclusively created temp file and moves it into place.
+#[cfg(windows)]
+pub(crate) fn replace_file(target: &Path, bytes: &[u8]) -> io::Result<()> {
+    use std::io::Write;
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    let suffix = culprit_admission::durable_fs::random_id().map_err(|_| io::Error::other("random_id failed"))?;
+    let staged = sibling(target, &format!(".{suffix}.tmp"))?;
     let written = (|| {
-        let mut file = std::fs::File::create(&staged)?;
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(&staged)?;
         file.write_all(bytes)?;
         file.sync_all()?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755))?;
-        }
         Ok(())
     })();
     if let Err(e) = written {
@@ -143,12 +154,6 @@ pub(crate) fn replace_file(target: &Path, bytes: &[u8]) -> io::Result<()> {
     move_into_place(&staged, target).inspect_err(|_| {
         let _ = std::fs::remove_file(&staged);
     })
-}
-
-/// A rename over the running binary is fine on Unix: the process keeps the old file open until it exits.
-#[cfg(not(windows))]
-fn move_into_place(staged: &Path, target: &Path) -> io::Result<()> {
-    std::fs::rename(staged, target)
 }
 
 /// Windows won't overwrite a running executable but will rename it: the old one moves aside to `<exe>.old` (removed on
@@ -639,5 +644,35 @@ mod tests {
                 assert!(!serialized.contains("canary"), "update error leaked raw transport detail: {serialized}");
             }
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replace_file_ignores_preplanted_new_symlink_and_sets_mode_via_descriptor() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("culprit");
+        std::fs::write(&target, b"old binary").unwrap();
+        let victim = dir.path().join("victim");
+        std::fs::write(&victim, b"CANARY_UPDATE_VICTIM").unwrap();
+        std::fs::set_permissions(&victim, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+        let preplanted = dir.path().join("culprit.new");
+        symlink(&victim, &preplanted).unwrap();
+
+        replace_file(&target, b"new binary").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"new binary");
+        assert_eq!(std::fs::metadata(&target).unwrap().permissions().mode() & 0o777, 0o755);
+        assert_eq!(
+            std::fs::read(&victim).unwrap(),
+            b"CANARY_UPDATE_VICTIM",
+            "update_cmd::replace_file must never overwrite a pre-planted .new symlink target"
+        );
+        assert_eq!(
+            std::fs::metadata(&victim).unwrap().permissions().mode() & 0o777,
+            0o600,
+            "update_cmd::replace_file must never chmod a pre-planted .new symlink target"
+        );
     }
 }

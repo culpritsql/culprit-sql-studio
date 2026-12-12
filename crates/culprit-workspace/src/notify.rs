@@ -12,7 +12,7 @@ use culprit_read::cancellation::CollectionCancellation;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
-    io::{self, Read, Write},
+    io::{self, Write},
     path::{Path, PathBuf},
     sync::{Arc, OnceLock},
     time::Duration,
@@ -208,15 +208,8 @@ impl NotifyRunOptions<'_> {
 
 impl NotifierConfig {
     pub fn from_file(path: &Path) -> Result<Self> {
-        let mut bytes = Vec::new();
-        std::fs::File::open(path)
-            .map_err(|_| Error::invalid(t!("notify.config.invalid_file")))?
-            .take(NOTIFY_CONFIG_MAX_BYTES + 1)
-            .read_to_end(&mut bytes)
+        let bytes = culprit_admission::durable_fs::read_regular_bounded(path, NOTIFY_CONFIG_MAX_BYTES)
             .map_err(|_| Error::invalid(t!("notify.config.invalid_file")))?;
-        if bytes.len() as u64 > NOTIFY_CONFIG_MAX_BYTES {
-            return Err(Error::invalid(t!("notify.config.invalid_file")));
-        }
         let cfg: Self = serde_json::from_slice(&bytes).map_err(|_| Error::invalid(t!("notify.config.invalid_file")))?;
         cfg.validate_with(&builtin_notifier())?;
         Ok(cfg)
@@ -402,4 +395,42 @@ fn forbidden_header_observations_keep_the_generic_class_and_bound_the_rate_limit
         assert_eq!(observed.throttling.exhausted_reset_seconds(), expected_reset);
         assert_eq!(observed.body, Err(culprit_notify::ResponseBodyError::TooLarge));
     }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn notifier_config_and_collector_config_refuse_symlinks_and_fifos_without_blocking() {
+    use std::os::unix::{ffi::OsStrExt, fs::symlink};
+
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().join("cfg.json");
+    std::fs::write(&real, "{}").unwrap();
+    let link = dir.path().join("cfg-link.json");
+    symlink(&real, &link).unwrap();
+
+    // Symlinked config and FIFO config must be refused without blocking.
+    let fifo = dir.path().join("cfg.fifo");
+    let c_path = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+
+    let run = |path: PathBuf, label: &'static str| {
+        let fifo_unblock = path.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            let _ = tx.send(NotifierConfig::from_file(&path));
+        });
+        match rx.recv_timeout(std::time::Duration::from_secs(2)) {
+            Ok(res) => {
+                let _ = handle.join();
+                assert!(res.is_err(), "{label} must be refused");
+            }
+            Err(_) => {
+                let _ = std::fs::OpenOptions::new().read(true).write(true).open(&fifo_unblock);
+                let _ = handle.join();
+                panic!("{label} blocked on FIFO");
+            }
+        }
+    };
+    run(link, "NotifierConfig symlink");
+    run(fifo, "NotifierConfig FIFO");
 }

@@ -48,11 +48,14 @@ pub(crate) fn run(ws: &Workspace, args: LintSqlArgs, out: &Out) -> culprit_core:
         let snapshot = culprit_workspace::resolve_snapshot(&base_report.snapshot, ws.roster())?;
         for path in resolved {
             let uri = path.to_string_lossy().into_owned();
-            let raw = std::fs::read_to_string(&path).map_err(|e| Error::invalid(format!("{}: {e}", path.display())))?;
+            const MAX_SQL_FILE_BYTES: u64 = 16 * 1024 * 1024;
+            let raw = culprit_admission::durable_fs::read_regular_string_bounded(&path, MAX_SQL_FILE_BYTES)
+                .map_err(|e| Error::invalid(format!("{}: {e}", path.display())))?;
             let sql_text = if write {
                 let (rewritten, applied) = culprit_workspace::apply_sql_fixes_in(&snapshot, &raw)?;
                 if applied > 0 && rewritten != raw {
-                    std::fs::write(&path, &rewritten)
+                    culprit_admission::durable_fs::replace_user_file(&path, rewritten.as_bytes(), false)
+                        .and_then(|replaced| replaced.sync_parent())
                         .map_err(|e| Error::invalid(format!("{}: {e}", path.display())))?;
                 }
                 rewritten

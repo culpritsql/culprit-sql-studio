@@ -121,6 +121,21 @@ fn explicit_baseline_decode_wins_over_the_excluded_digest_owner() {
 }
 
 #[test]
+fn a_mistyped_digest_does_not_repeat_its_text() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("digest.json");
+    let canary = "CANARY_DIGEST_9f3a";
+    std::fs::write(
+        &path,
+        format!(r#"{{"counts":{{"active":"{canary}","high":0,"medium":0,"low":0,"stopped":0}},"findings":[]}}"#),
+    )
+    .unwrap();
+    let error = read_digest(&path).unwrap_err();
+    assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput, "{error}");
+    assert!(!error.message.contains(canary), "{error}");
+}
+
+#[test]
 fn detached_views_do_not_depend_on_other_admitted_engines() {
     let home = tempfile::tempdir().unwrap();
     let paths = paths(home.path());

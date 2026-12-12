@@ -151,14 +151,35 @@ pub const TLS: TlsValues = TlsValues {
     default_mode: "verify-full",
     local_default_mode: "prefer",
     mode_option: "sslmode",
-    mode_aliases: &["sslmode"],
+    mode_aliases: &["sslmode", "ssl-mode", "ssl_mode"],
     ca_option: "sslrootcert",
-    ca_aliases: &["sslrootcert"],
+    ca_aliases: &["sslrootcert", "sslca", "ssl-ca", "ssl_ca"],
     ca_is_exclusive: true,
     system_ca_selector: true,
     trust_certificate_option: None,
     hostname_option: None,
 };
+
+/// Well-known libpq / JDBC PostgreSQL non-security driver keys accepted in pasted strings without effect.
+pub const IGNORED_CONNECTION_OPTIONS: &[&str] = &[
+    "connect_timeout",
+    "connecttimeout",
+    "socketTimeout",
+    "loginTimeout",
+    "application_name",
+    "applicationName",
+    "fallback_application_name",
+    "keepalives",
+    "keepalives_idle",
+    "keepalives_interval",
+    "keepalives_count",
+    "tcp_user_timeout",
+    "tcpKeepAlive",
+    "client_encoding",
+    "binaryTransfer",
+    "prepareThreshold",
+    "defaultRowFetchSize",
+];
 
 pub const CAPABILITY_LABELS: &[(Capability, CatalogKey<'static>)] =
     &[(Capability::StatementStats, catalog_key!("core.model.capability.pg_stat_statements"))];

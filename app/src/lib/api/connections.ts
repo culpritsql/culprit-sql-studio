@@ -5,6 +5,7 @@ import type { ConnectionInfo } from "../../gen/ConnectionInfo";
 import type { ImportCandidate } from "../../gen/ImportCandidate";
 import type { ImportSelection } from "../../gen/ImportSelection";
 import type { ImportSource } from "../../gen/ImportSource";
+import type { SkippedImport } from "../../gen/SkippedImport";
 import type { NewConnection } from "../../gen/NewConnection";
 import type { ParsedConnection } from "../../gen/ParsedConnection";
 import type { SshConfig } from "../../gen/SshConfig";
@@ -28,6 +29,7 @@ export interface ConnectionsApi {
   setSsh(name: string, ssh: SshConfig | null): Promise<ConnectionInfo>;
   testSsh(name: string, ssh: SshConfig | null, signal?: AbortSignal, acquisition?: (report: ProviderAcquisitionReport) => void, askedFor?: boolean): Promise<ServerInfo>;
   importCandidates(source: ImportSource | null): Promise<ImportCandidate[]>;
+  importSkipped?(): Promise<SkippedImport[]>;
   importConnections(items: ImportSelection[]): Promise<ConnectionInfo[]>;
   /** The log scans read the statements from when the database keeps none (SQLite); null stops. */
   setQueryLog(name: string, path: string | null): Promise<ConnectionInfo>;
@@ -55,6 +57,7 @@ export function desktopConnections(invoke: Invoke): ConnectionsApi {
       decodeDesktopAttempt<ObservedProbeAttempt>(await connectionTests<unknown>("test_ssh", { name, ssh, askedFor }, signal)), acquisition,
     ),
     importCandidates: (source) => invoke("import_candidates", { source }),
+    importSkipped: () => invoke("import_skipped"),
     importConnections: (items) => invoke("import_connections", { items }),
     setQueryLog: (name, path) => invoke("set_query_log", { name, path }),
   };

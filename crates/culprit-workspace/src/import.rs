@@ -25,6 +25,114 @@ use tls::SourceTls;
 #[cfg(test)]
 mod preview_tests;
 
+/// Why an entry in an external tool's settings file was skipped instead of imported.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum ImportSkipReason {
+    ConflictingAuthSelector,
+    ConflictingUrlEngine {
+        url_engine: EngineId,
+    },
+    EntraHostNotAllowed,
+    UnsupportedAuthSelector {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        flow: Option<String>,
+    },
+    UnsupportedAuthProvider {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        provider: Option<String>,
+    },
+    UnsupportedEngineAuth {
+        auth: AuthKind,
+    },
+}
+
+/// A connection entry skipped during external-tool import, with a typed notice that carries no raw untrusted file text.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SkippedImport {
+    pub alias: String,
+    pub origin: String,
+    pub source: ImportSource,
+    pub file: String,
+    pub engine: EngineId,
+    pub reason: ImportSkipReason,
+    pub message: String,
+}
+
+impl SkippedImport {
+    fn new(
+        source: ImportSource,
+        file: &str,
+        origin: Option<&str>,
+        host: &str,
+        database: Option<&str>,
+        engine: EngineId,
+        reason: ImportSkipReason,
+    ) -> Self {
+        let origin = origin.map(str::to_string).unwrap_or_else(|| {
+            let suffix = database.filter(|d| !d.is_empty()).map(|d| format!("/{d}")).unwrap_or_default();
+            format!("{host}{suffix}")
+        });
+        let alias = alias_from(&origin);
+        let message = match &reason {
+            ImportSkipReason::ConflictingAuthSelector => {
+                culprit_core::t!("engine.import.skipped.conflicting_auth_selector", name = &alias)
+            }
+            ImportSkipReason::ConflictingUrlEngine { url_engine } => {
+                culprit_core::t!(
+                    "engine.import.skipped.conflicting_url_engine",
+                    name = &alias,
+                    url_engine = url_engine.as_str()
+                )
+            }
+            ImportSkipReason::EntraHostNotAllowed => {
+                culprit_core::t!("engine.import.skipped.entra_host_not_allowed", name = &alias)
+            }
+            ImportSkipReason::UnsupportedAuthSelector { flow: Some(flow) } => {
+                culprit_core::t!("engine.import.skipped.unsupported_auth_selector_named", name = &alias, flow = flow)
+            }
+            ImportSkipReason::UnsupportedAuthSelector { flow: None } => {
+                culprit_core::t!("engine.import.skipped.unsupported_auth_selector", name = &alias)
+            }
+            ImportSkipReason::UnsupportedAuthProvider { provider: Some(provider) } => {
+                culprit_core::t!(
+                    "engine.import.skipped.unsupported_auth_provider_named",
+                    name = &alias,
+                    provider = provider
+                )
+            }
+            ImportSkipReason::UnsupportedAuthProvider { provider: None } => {
+                culprit_core::t!("engine.import.skipped.unsupported_auth_provider", name = &alias)
+            }
+            ImportSkipReason::UnsupportedEngineAuth { auth } => {
+                culprit_core::t!("engine.import.skipped.unsupported_engine_auth", name = &alias, auth = auth.as_str())
+            }
+        };
+        Self { alias, origin, source, file: file.to_string(), engine, reason, message }
+    }
+}
+
+/// Candidates and typed skip notices produced from scanning external tool settings.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ImportScan {
+    pub candidates: Vec<ImportCandidate>,
+    pub skipped: Vec<SkippedImport>,
+}
+
+#[derive(Clone)]
+pub(crate) struct PreparedImportScan {
+    pub(crate) candidates: Vec<PreparedImport>,
+    pub(crate) skipped: Vec<SkippedImport>,
+}
+
+struct ParsedCandidates {
+    candidates: Vec<SourceCandidate>,
+    skipped: Vec<SkippedImport>,
+}
+
 /// Settings files bigger than this are not connection lists.
 const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
 /// How deep to look for DataGrip/DBeaver project folders.
@@ -52,6 +160,10 @@ impl ImportSource {
     }
 }
 
+fn is_zero_u32(v: &u32) -> bool {
+    *v == 0
+}
+
 /// A connection found in another tool, ready to save under `alias`.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -72,13 +184,18 @@ pub struct ImportCandidate {
     pub auth: AuthKind,
     /// TLS settings carried over (`encrypt`, `trustServerCertificate`, `sslmode`, `ssl-mode`, …).
     pub options: BTreeMap<String, String>,
+    /// Safe key names of source options that were not imported (names only, never values).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub options_not_imported: Vec<String>,
+    /// Count of additional non-imported source option keys whose names were omitted as unsafe or overlong.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    #[ts(as = "Option<u32>", optional)]
+    pub unnamed_options_not_imported: u32,
     /// Something the person should know before importing it, in plain language.
     pub note: Option<String>,
     /// The saved connection that already points at the same database, if any.
     pub saved_as: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub notice: Option<ImportNotice>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub review: Option<ConnectionReview>,
@@ -86,22 +203,6 @@ pub struct ImportCandidate {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub candidate_id: Option<String>,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-pub enum ImportNotice {
-    WindowsAuthentication,
-    EntraFromAnotherHost,
-}
-
-impl ImportNotice {
-    fn message(self) -> String {
-        match self {
-            Self::WindowsAuthentication => culprit_core::t!("engine.import.windows_auth"),
-            Self::EntraFromAnotherHost => culprit_core::t!("engine.import.entra_elsewhere"),
-        }
-    }
 }
 
 /// Where each tool keeps its connections on this machine. DataGrip also reads `.idea/` in the current directory (project data
@@ -150,29 +251,46 @@ pub fn default_files(source: ImportSource) -> Vec<PathBuf> {
     out
 }
 
-pub(crate) fn scan_prepared_in(source: Option<ImportSource>, roster: &Roster) -> Vec<PreparedImport> {
+pub(crate) fn scan_prepared_in(source: Option<ImportSource>, roster: &Roster) -> PreparedImportScan {
     let sources: Vec<ImportSource> = source.map(|s| vec![s]).unwrap_or(ImportSource::ALL.to_vec());
     let files: Vec<(ImportSource, PathBuf)> =
         sources.into_iter().flat_map(|s| default_files(s).into_iter().map(move |f| (s, f))).collect();
-    let mut out: Vec<SourceCandidate> =
-        files.iter().flat_map(|(s, f)| read_candidates(*s, f, roster).unwrap_or_default()).collect();
+    let mut out: Vec<SourceCandidate> = Vec::new();
+    let mut skipped: Vec<SkippedImport> = Vec::new();
+    for (s, f) in &files {
+        if let Ok(parsed) = read_candidates(*s, f, roster) {
+            out.extend(parsed.candidates);
+            skipped.extend(parsed.skipped);
+        }
+    }
     dedupe(&mut out);
-    out.into_iter().filter_map(|row| row.finish().ok()).collect()
+    PreparedImportScan { candidates: out.into_iter().filter_map(|row| row.finish().ok()).collect(), skipped }
 }
 
 /// Read one tool's file. `source` picks the format; `None` guesses it from the file name and contents.
 pub fn read_file(source: ImportSource, path: &Path, roster: &Roster) -> Result<Vec<ImportCandidate>> {
-    Ok(read_prepared_file_in(source, path, roster)?.into_iter().map(PreparedImport::into_candidate).collect())
+    Ok(read_file_with_skipped(source, path, roster)?.candidates)
 }
 
-pub(crate) fn read_prepared_file_in(source: ImportSource, path: &Path, roster: &Roster) -> Result<Vec<PreparedImport>> {
-    read_candidates(source, path, roster)?.into_iter().map(SourceCandidate::finish).collect()
+/// Read one tool's file, returning both importable candidates and typed notices for any skipped entries.
+pub fn read_file_with_skipped(source: ImportSource, path: &Path, roster: &Roster) -> Result<ImportScan> {
+    let scan = read_prepared_file_in(source, path, roster)?;
+    Ok(ImportScan {
+        candidates: scan.candidates.into_iter().map(PreparedImport::into_candidate).collect(),
+        skipped: scan.skipped,
+    })
 }
 
-fn read_candidates(source: ImportSource, path: &Path, roster: &Roster) -> Result<Vec<SourceCandidate>> {
+pub(crate) fn read_prepared_file_in(source: ImportSource, path: &Path, roster: &Roster) -> Result<PreparedImportScan> {
+    let parsed = read_candidates(source, path, roster)?;
+    let candidates = parsed.candidates.into_iter().map(SourceCandidate::finish).collect::<Result<Vec<_>>>()?;
+    Ok(PreparedImportScan { candidates, skipped: parsed.skipped })
+}
+
+fn read_candidates(source: ImportSource, path: &Path, roster: &Roster) -> Result<ParsedCandidates> {
     let text = read_limited(path)?;
     let file = path.display().to_string();
-    let mut rows = match source {
+    let mut parsed = match source {
         ImportSource::Ads | ImportSource::Vscode => parse_vscode_settings(source, &text, &file, roster)?,
         ImportSource::Dbeaver => parse_dbeaver(&text, &file, roster)?,
         ImportSource::Datagrip => {
@@ -181,8 +299,8 @@ fn read_candidates(source: ImportSource, path: &Path, roster: &Roster) -> Result
             parse_datagrip(&text, &file, &users, roster)?
         }
     };
-    dedupe(&mut rows);
-    Ok(rows)
+    dedupe(&mut parsed.candidates);
+    Ok(parsed)
 }
 
 /// Guess which tool wrote `path` (for `--file`) from its name and contents.
@@ -211,11 +329,22 @@ pub fn guess_source(path: &Path) -> Result<ImportSource> {
 }
 
 fn read_limited(path: &Path) -> Result<String> {
-    let meta = std::fs::metadata(path).map_err(|e| Error::not_found(format!("{}: {e}", path.display())))?;
-    if meta.len() > MAX_FILE_BYTES {
+    use std::io::Read;
+    let file = crate::private_fs::open_regular(path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            Error::not_found(format!("{}: {e}", path.display()))
+        } else {
+            Error::invalid(format!("{}: {e}", path.display()))
+        }
+    })?;
+    let mut bytes = Vec::new();
+    file.take(MAX_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| Error::invalid(format!("{}: {e}", path.display())))?;
+    if bytes.len() as u64 > MAX_FILE_BYTES {
         return Err(Error::invalid(culprit_core::t!("engine.import.too_large", file = path.display().to_string())));
     }
-    std::fs::read_to_string(path).map_err(|e| Error::invalid(format!("{}: {e}", path.display())))
+    String::from_utf8(bytes).map_err(|e| Error::invalid(format!("{}: {e}", path.display())))
 }
 
 fn file_name(path: &Path) -> String {
@@ -246,32 +375,197 @@ fn find_files(root: &Path, depth: usize, keep: fn(&str) -> bool) -> Vec<PathBuf>
 
 // ───────── Azure Data Studio and VS Code (mssql extension) ─────────
 
-fn parse_vscode_settings(
-    source: ImportSource,
-    text: &str,
-    file: &str,
-    roster: &Roster,
-) -> Result<Vec<SourceCandidate>> {
+enum ExternalAuth {
+    Kind(AuthKind),
+    Unsupported(Option<&'static str>),
+}
+
+fn known_unsupported_external_auth(raw: &str) -> Option<&'static str> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "integrated" | "windows" | "windows_integrated" | "sqlserver_integrated" | "sspi" => Some("Integrated"),
+        "kerberos" | "sqlserver_kerberos" | "pg_kerberos" | "mysql_kerberos" => Some("Kerberos"),
+        "gssapi" => Some("GSSAPI"),
+        "activedirectoryintegrated" | "active directory integrated" | "azure-ad-integrated" => {
+            Some("ActiveDirectoryIntegrated")
+        }
+        "activedirectorypassword" | "active directory password" | "azure-ad-password" => {
+            Some("ActiveDirectoryPassword")
+        }
+        "activedirectoryserviceprincipal" | "active directory service principal" | "azure-ad-service-principal" => {
+            Some("ActiveDirectoryServicePrincipal")
+        }
+        "x509" | "cert" | "client-cert" => Some("x509"),
+        "okta" => Some("Okta"),
+        "ntlm" => Some("NTLM"),
+        "ldap" => Some("LDAP"),
+        _ => None,
+    }
+}
+
+fn parse_ads_auth(raw: &str) -> ExternalAuth {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "sqllogin" | "password" | "sqlpassword" | "basic" => ExternalAuth::Kind(AuthKind::PASSWORD),
+        "integrated" => ExternalAuth::Unsupported(Some("Integrated")),
+        "azuremfa"
+        | "activedirectoryinteractive"
+        | "active directory interactive"
+        | "activedirectorydefault"
+        | "active directory default"
+        | "activedirectorymanagedidentity"
+        | "active directory managed identity"
+        | "activedirectorymsi"
+        | "active directory msi"
+        | "activedirectoryworkloadidentity"
+        | "active directory workload identity"
+        | "activedirectoryazcli"
+        | "active directory azcli"
+        | "activedirectorydevicecodeflow"
+        | "active directory device code flow"
+        | "entra"
+        | "entraid"
+        | "entra id" => ExternalAuth::Kind(AuthKind::ENTRA),
+        "aws-iam" | "aws_iam" | "awsiam" | "rds-iam" | "rds_iam" | "aws_rds_iam" => {
+            ExternalAuth::Kind(AuthKind::AWS_IAM)
+        }
+        _ => ExternalAuth::Unsupported(known_unsupported_external_auth(raw)),
+    }
+}
+
+fn parse_dbeaver_auth(raw: &str) -> ExternalAuth {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "native" | "sqlserver_sql" | "password" | "mysql_native_password" | "postgresql_native" => {
+            ExternalAuth::Kind(AuthKind::PASSWORD)
+        }
+        "entra"
+        | "sqlserver_ad_mfa"
+        | "sqlserver_msi"
+        | "azure_mfa"
+        | "azure_ad"
+        | "activedirectoryinteractive"
+        | "activedirectorydefault"
+        | "activedirectorymanagedidentity" => ExternalAuth::Kind(AuthKind::ENTRA),
+        "aws-iam" | "aws_iam" | "awsiam" | "rds-iam" | "rds_iam" | "aws_rds_iam" | "postgresql_aws_iam"
+        | "mysql_aws_iam" => ExternalAuth::Kind(AuthKind::AWS_IAM),
+        _ => ExternalAuth::Unsupported(known_unsupported_external_auth(raw)),
+    }
+}
+
+fn parse_datagrip_auth(raw: &str) -> ExternalAuth {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "user-pass" | "password" | "basic" => ExternalAuth::Kind(AuthKind::PASSWORD),
+        "entra" | "azure-ad-interactive" | "azure-ad-default" | "azure-ad-msi" | "azure-mfa" => {
+            ExternalAuth::Kind(AuthKind::ENTRA)
+        }
+        "aws-iam" | "aws_iam" | "awsiam" | "rds-iam" | "rds_iam" | "aws_rds_iam" => {
+            ExternalAuth::Kind(AuthKind::AWS_IAM)
+        }
+        _ => ExternalAuth::Unsupported(known_unsupported_external_auth(raw)),
+    }
+}
+
+fn resolve_import_auth(
+    admitted: ResolvedEngine,
+    host: &str,
+    external: Option<ExternalAuth>,
+    url_selector: connstr::ImportAuthSelector,
+) -> std::result::Result<AuthKind, ImportSkipReason> {
+    let url_auth = match url_selector {
+        connstr::ImportAuthSelector::Unseen => None,
+        connstr::ImportAuthSelector::Selected(kind) => Some(kind),
+        connstr::ImportAuthSelector::Conflicting => return Err(ImportSkipReason::ConflictingAuthSelector),
+        connstr::ImportAuthSelector::Unsupported { known_flow } => {
+            return Err(ImportSkipReason::UnsupportedAuthSelector { flow: known_flow.map(str::to_owned) });
+        }
+    };
+    let auth = match external {
+        Some(ExternalAuth::Unsupported(provider)) => {
+            return Err(ImportSkipReason::UnsupportedAuthProvider { provider: provider.map(str::to_owned) });
+        }
+        Some(ExternalAuth::Kind(ext_kind)) => {
+            if let Some(sel_kind) = url_auth
+                && sel_kind != ext_kind
+            {
+                return Err(ImportSkipReason::ConflictingAuthSelector);
+            }
+            ext_kind
+        }
+        None => url_auth.unwrap_or(AuthKind::PASSWORD),
+    };
+    if admitted.spec().require_auth_kind(auth.as_str(), "").is_err() {
+        return Err(ImportSkipReason::UnsupportedEngineAuth { auth });
+    }
+    if auth == AuthKind::ENTRA && !import_entra_host_allowed(admitted, host.trim()) {
+        return Err(ImportSkipReason::EntraHostNotAllowed);
+    }
+    Ok(auth)
+}
+
+fn parse_vscode_settings(source: ImportSource, text: &str, file: &str, roster: &Roster) -> Result<ParsedCandidates> {
     let settings: Json = serde_json::from_str(&strip_jsonc(text)).map_err(|e| invalid_json(file, &e))?;
     let mut out = Vec::new();
+    let mut skipped = Vec::new();
     // Azure Data Studio: provider + options. VS Code mssql: flat profiles.
     for entry in settings.members("datasource.connections").flat_map(Json::items) {
         let provider = str_at(entry, "providerName").unwrap_or("MSSQL");
-        let mut options = entry.members("options");
-        let selected = options.next_back().unwrap_or(entry);
-        let tls = json_profile_tls(selected, options);
-        if let Some(c) = ads_profile(source, file, provider, selected, tls, roster) {
+        let options: Vec<&Json> = entry.members("options").collect();
+        let (selected, extra): (&Json, &[&Json]) = match options.split_last() {
+            Some((last, rest)) => (*last, rest),
+            None => (entry, &[]),
+        };
+        let tls = json_profile_tls(selected, extra.iter().copied());
+        if let Some(c) = ads_profile(source, file, provider, selected, extra, tls, roster, &mut skipped) {
             out.push(c);
         }
     }
     for profile in settings.members("mssql.connections").flat_map(Json::items) {
-        if let Some(c) =
-            ads_profile(source, file, "MSSQL", profile, json_profile_tls(profile, std::iter::empty()), roster)
-        {
+        if let Some(c) = ads_profile(
+            source,
+            file,
+            "MSSQL",
+            profile,
+            &[],
+            json_profile_tls(profile, std::iter::empty()),
+            roster,
+            &mut skipped,
+        ) {
             out.push(c);
         }
     }
-    Ok(out)
+    Ok(ParsedCandidates { candidates: out, skipped })
+}
+
+fn absorb_json_option(classifier: &mut connstr::ImportOptionClassifier, key: &str, value: &Json) {
+    match value.scalar() {
+        Some(Value::String(text)) => classifier.absorb(key, text),
+        Some(Value::Bool(flag)) => classifier.absorb(key, if *flag { "true" } else { "false" }),
+        Some(Value::Number(num)) => classifier.absorb(key, &num.to_string()),
+        _ => classifier.absorb_non_scalar(key),
+    }
+}
+
+fn is_ads_structural_key(key: &str) -> bool {
+    matches!(
+        key.to_ascii_lowercase().as_str(),
+        "server"
+            | "host"
+            | "port"
+            | "database"
+            | "dbname"
+            | "user"
+            | "username"
+            | "password"
+            | "pwd"
+            | "connectionstring"
+            | "connectionname"
+            | "profilename"
+            | "databasedisplayname"
+            | "authenticationtype"
+            | "authentication"
+            | "savepassword"
+            | "emptypasswordinput"
+            | "groupid"
+            | "id"
+    )
 }
 
 fn json_profile_tls<'a>(selected: &'a Json, other: impl Iterator<Item = &'a Json>) -> SourceTls {
@@ -285,13 +579,16 @@ fn json_profile_tls<'a>(selected: &'a Json, other: impl Iterator<Item = &'a Json
     tls
 }
 
+#[allow(clippy::too_many_arguments)]
 fn ads_profile(
     source: ImportSource,
     file: &str,
     provider: &str,
     o: &Json,
+    extra: &[&Json],
     tls: SourceTls,
     roster: &Roster,
+    skipped: &mut Vec<SkippedImport>,
 ) -> Option<SourceCandidate> {
     let engine = match provider.to_ascii_uppercase().as_str() {
         "MSSQL" => engine_ids::MSSQL,
@@ -301,10 +598,31 @@ fn ads_profile(
         _ => return None,
     };
     let origin = first_str(o, &["connectionName", "profileName", "databaseDisplayName"]);
-    let mut spec = match str_at(o, "connectionString") {
-        Some(cs) => connstr::parse_for_import(cs, roster).ok()?,
+    let (mut spec, mut classifier, admitted) = match str_at(o, "connectionString") {
+        Some(cs) => match connstr::parse_for_import_as(cs, Some(engine.clone()), roster).ok()? {
+            connstr::ImportUrlParse::Parsed(parsed) => {
+                let final_engine = parsed.spec.engine.clone()?;
+                let admitted = roster.resolve(&final_engine).ok()?;
+                (parsed.spec, parsed.classifier, admitted)
+            }
+            connstr::ImportUrlParse::ConflictingEngine { host, url_engine } => {
+                if roster.resolve(&engine).is_ok() {
+                    skipped.push(SkippedImport::new(
+                        source,
+                        file,
+                        origin,
+                        &host,
+                        None,
+                        engine,
+                        ImportSkipReason::ConflictingUrlEngine { url_engine },
+                    ));
+                }
+                return None;
+            }
+        },
         None => {
             let server = first_str(o, &["server", "host"])?;
+            let admitted = roster.resolve(&engine).ok()?;
             let mut spec = match engine.as_str() {
                 "mssql" => mssql_server(server)?,
                 _ => ConnectionSpec {
@@ -318,27 +636,38 @@ fn ads_profile(
             }
             spec.database = first_str(o, &["database", "dbname"]).map(str::to_string);
             spec.user = first_str(o, &["user", "userName", "username"]).map(str::to_string);
-            spec
+            (spec, connstr::ImportOptionClassifier::new(Some(admitted.spec())), admitted)
         }
     };
-    let engine = if engine == engine_ids::POSTGRES && spec.engine == Some(engine_ids::YUGABYTE) {
-        engine_ids::YUGABYTE
-    } else {
-        engine
-    };
-    spec.engine = Some(engine);
+    let engine = admitted.id();
+    spec.engine = Some(engine.clone());
     spec.password = None;
-    let auth_type = first_str(o, &["authenticationType", "authentication"]).unwrap_or("SqlLogin").to_ascii_lowercase();
-    let mut note = None;
-    spec.auth = if auth_type.starts_with("azure") || auth_type.starts_with("activedirectory") {
-        AuthKind::ENTRA
-    } else if auth_type == "integrated" {
-        note = Some(ImportNotice::WindowsAuthentication);
-        AuthKind::PASSWORD
-    } else {
-        AuthKind::PASSWORD
+    for options in extra.iter().copied().chain(std::iter::once(o)) {
+        for (key, value) in options.fields() {
+            if !is_ads_structural_key(key) {
+                absorb_json_option(&mut classifier, key, value);
+            }
+        }
+    }
+    let (auth_selector, options_not_imported, unnamed_options_not_imported) = classifier.apply_to(&mut spec);
+    let external = first_str(o, &["authenticationType", "authentication"]).map(parse_ads_auth);
+    let auth = match resolve_import_auth(admitted, &spec.host, external, auth_selector) {
+        Ok(resolved) => resolved,
+        Err(reason) => {
+            skipped.push(SkippedImport::new(
+                source,
+                file,
+                origin,
+                &spec.host,
+                spec.database.as_deref(),
+                engine,
+                reason,
+            ));
+            return None;
+        }
     };
-    candidate(source, file, origin, spec, (None, note), tls, roster)
+    spec.auth = auth;
+    candidate(source, file, origin, spec, None, tls, (options_not_imported, unnamed_options_not_imported), roster)
 }
 
 /// `tcp:host,1433`, `host,1433` or `host\instance` (named instances need their port).
@@ -422,9 +751,10 @@ fn jtds_url(url: &str) -> bool {
     url.get(..PREFIX.len()).is_some_and(|prefix| prefix.eq_ignore_ascii_case(PREFIX))
 }
 
-fn parse_dbeaver(text: &str, file: &str, roster: &Roster) -> Result<Vec<SourceCandidate>> {
+fn parse_dbeaver(text: &str, file: &str, roster: &Roster) -> Result<ParsedCandidates> {
     let doc: Json = serde_json::from_str(text).map_err(|e| invalid_json(file, &e))?;
     let mut out = Vec::new();
+    let mut skipped = Vec::new();
     let mut profiles: Vec<_> = doc.members("connections").flat_map(Json::fields).collect();
     profiles.sort_by_key(|(id, _)| id);
     for (_, c) in profiles {
@@ -445,65 +775,126 @@ fn parse_dbeaver(text: &str, file: &str, roster: &Roster) -> Result<Vec<SourceCa
         let Some(cfg) = c.get("configuration") else { continue };
         let manual = str_at(cfg, "configurationType").is_none_or(|t| !t.eq_ignore_ascii_case("url"));
         let url = str_at(cfg, "url").filter(|_| !manual);
-        let mut spec = match url {
-            Some(url) if jtds_url(url) => match datagrip_url(url, roster) {
-                Some(spec) => spec,
+        let (mut spec, mut classifier, admitted) = match url {
+            Some(url) if jtds_url(url) => match datagrip_url(url, Some(engine.clone()), roster) {
+                Some(connstr::ImportUrlParse::Parsed(parsed)) => {
+                    let Some(final_engine) = parsed.spec.engine.clone() else { continue };
+                    let Ok(admitted) = roster.resolve(&final_engine) else { continue };
+                    (parsed.spec, parsed.classifier, admitted)
+                }
+                Some(connstr::ImportUrlParse::ConflictingEngine { host, url_engine }) => {
+                    if roster.resolve(&engine).is_ok() {
+                        skipped.push(SkippedImport::new(
+                            ImportSource::Dbeaver,
+                            file,
+                            str_at(c, "name"),
+                            &host,
+                            None,
+                            engine,
+                            ImportSkipReason::ConflictingUrlEngine { url_engine },
+                        ));
+                    }
+                    continue;
+                }
                 None => continue,
             },
-            Some(url) => match connstr::parse_for_import(url, roster) {
-                Ok(spec) => spec,
+            Some(url) => match connstr::parse_for_import_as(url, Some(engine.clone()), roster) {
+                Ok(connstr::ImportUrlParse::Parsed(parsed)) => {
+                    let Some(final_engine) = parsed.spec.engine.clone() else { continue };
+                    let Ok(admitted) = roster.resolve(&final_engine) else { continue };
+                    (parsed.spec, parsed.classifier, admitted)
+                }
+                Ok(connstr::ImportUrlParse::ConflictingEngine { host, url_engine }) => {
+                    if roster.resolve(&engine).is_ok() {
+                        skipped.push(SkippedImport::new(
+                            ImportSource::Dbeaver,
+                            file,
+                            str_at(c, "name"),
+                            &host,
+                            None,
+                            engine,
+                            ImportSkipReason::ConflictingUrlEngine { url_engine },
+                        ));
+                    }
+                    continue;
+                }
                 Err(_) => continue,
             },
             _ => {
                 let Some(host) = str_at(cfg, "host") else { continue };
-                ConnectionSpec {
-                    engine: Some(engine.clone()),
-                    host: host.trim().to_string(),
-                    port: cfg.get("port").and_then(port_of),
-                    database: str_at(cfg, "database").map(str::to_string),
-                    ..Default::default()
-                }
+                let Ok(admitted) = roster.resolve(&engine) else { continue };
+                (
+                    ConnectionSpec {
+                        engine: Some(engine.clone()),
+                        host: host.trim().to_string(),
+                        port: cfg.get("port").and_then(port_of),
+                        database: str_at(cfg, "database").map(str::to_string),
+                        ..Default::default()
+                    },
+                    connstr::ImportOptionClassifier::new(Some(admitted.spec())),
+                    admitted,
+                )
             }
         };
-        let engine = if engine == engine_ids::POSTGRES && spec.engine == Some(engine_ids::YUGABYTE) {
-            engine_ids::YUGABYTE
-        } else {
-            engine
-        };
-        spec.engine = Some(engine);
+        let engine = admitted.id();
+        spec.engine = Some(engine.clone());
         spec.password = None;
         if let Some(user) = str_at(cfg, "user") {
             spec.user = Some(user.to_string());
         }
-        let auth_model = str_at(cfg, "auth-model").unwrap_or("native").to_ascii_lowercase();
-        spec.auth = if ["azure", "entra", "_ad", "activedirectory"].iter().any(|k| auth_model.contains(k)) {
-            AuthKind::ENTRA
-        } else {
-            AuthKind::PASSWORD
-        };
         let tls = dbeaver_tls(c, !manual);
-        if let Some(properties) = cfg.get("properties") {
+        for properties in cfg.members("properties") {
             for (key, value) in properties.fields() {
-                if key.eq_ignore_ascii_case("applicationIntent")
-                    && let Some(intent) = value.as_str()
-                {
-                    set(&mut spec, "applicationIntent", intent);
+                absorb_json_option(&mut classifier, key, value);
+            }
+        }
+        for (_, handler) in cfg.members("handlers").flat_map(Json::fields) {
+            if handler.get("enabled").and_then(Json::as_bool) == Some(true) {
+                for properties in handler.members("properties") {
+                    for (key, value) in properties.fields() {
+                        absorb_json_option(&mut classifier, key, value);
+                    }
                 }
             }
         }
+        let (auth_selector, options_not_imported, unnamed_options_not_imported) = classifier.apply_to(&mut spec);
+        let external = str_at(cfg, "auth-model").map(parse_dbeaver_auth);
+        let auth = match resolve_import_auth(admitted, &spec.host, external, auth_selector) {
+            Ok(resolved) => resolved,
+            Err(reason) => {
+                skipped.push(SkippedImport::new(
+                    ImportSource::Dbeaver,
+                    file,
+                    str_at(c, "name"),
+                    &spec.host,
+                    spec.database.as_deref(),
+                    engine,
+                    reason,
+                ));
+                continue;
+            }
+        };
+        spec.auth = auth;
         let environment = match str_at(cfg, "type").map(str::to_ascii_lowercase).as_deref() {
             Some("prod") => Some(Environment::Production),
             Some("test") => Some(Environment::Staging),
             Some("dev") => Some(Environment::Development),
             _ => None,
         };
-        if let Some(found) =
-            candidate(ImportSource::Dbeaver, file, str_at(c, "name"), spec, (environment, None), tls, roster)
-        {
+        if let Some(found) = candidate(
+            ImportSource::Dbeaver,
+            file,
+            str_at(c, "name"),
+            spec,
+            environment,
+            tls,
+            (options_not_imported, unnamed_options_not_imported),
+            roster,
+        ) {
             out.push(found);
         }
     }
-    Ok(out)
+    Ok(ParsedCandidates { candidates: out, skipped })
 }
 
 fn dbeaver_tls(profile: &Json, selected_url_active: bool) -> SourceTls {
@@ -538,7 +929,7 @@ fn parse_datagrip(
     file: &str,
     users: &BTreeMap<String, String>,
     roster: &Roster,
-) -> Result<Vec<SourceCandidate>> {
+) -> Result<ParsedCandidates> {
     culprit_mssql_portable::plan::xml::read(text, |doc| {
         let doc = doc.map_err(|e| {
             Error::invalid(culprit_core::message!("engine.import.invalid_xml", file = file, why = e.message()))
@@ -552,33 +943,59 @@ fn datagrip_sources(
     file: &str,
     users: &BTreeMap<String, String>,
     roster: &Roster,
-) -> Result<Vec<SourceCandidate>> {
+) -> Result<ParsedCandidates> {
     let mut out = Vec::new();
+    let mut skipped = Vec::new();
     for ds in doc.descendants().filter(|n| n.has_tag_name("data-source")) {
         let child = |tag: &str| ds.children().find(|n| n.has_tag_name(tag)).and_then(|n| n.text()).map(str::trim);
         let Some(url) = child("jdbc-url") else { continue };
         let driver = child("driver-ref").unwrap_or("").to_ascii_lowercase();
-        let Some(mut spec) = datagrip_url(url, roster) else { continue };
+        let picked = if driver.is_empty() {
+            None
+        } else if yugabyte_driver(&driver) {
+            Some(engine_ids::YUGABYTE)
+        } else if driver.contains("postgres") {
+            Some(engine_ids::POSTGRES)
+        } else if driver.contains("mysql") || driver.contains("mariadb") {
+            Some(engine_ids::MYSQL)
+        } else if driver.contains("sqlserver") || driver.contains("azure") {
+            Some(engine_ids::MSSQL)
+        } else {
+            continue;
+        };
+        let parsed = match datagrip_url(url, picked.clone(), roster) {
+            Some(connstr::ImportUrlParse::Parsed(parsed)) => parsed,
+            Some(connstr::ImportUrlParse::ConflictingEngine { host, url_engine }) => {
+                if let Some(picked_engine) = picked
+                    && roster.resolve(&picked_engine).is_ok()
+                {
+                    skipped.push(SkippedImport::new(
+                        ImportSource::Datagrip,
+                        file,
+                        ds.attribute("name"),
+                        &host,
+                        None,
+                        picked_engine,
+                        ImportSkipReason::ConflictingUrlEngine { url_engine },
+                    ));
+                }
+                continue;
+            }
+            None => continue,
+        };
+        let mut spec = parsed.spec;
+        let mut classifier = parsed.classifier;
         let engine = if spec.engine == Some(engine_ids::POSTGRES) && yugabyte_driver(&driver) {
             engine_ids::YUGABYTE
         } else {
-            spec.engine.unwrap_or(engine_ids::POSTGRES)
+            spec.engine.clone().unwrap_or(engine_ids::POSTGRES)
         };
-        if !driver.is_empty()
-            && !["postgres", "sqlserver", "azure", "mysql", "mariadb", "yugabyte", "ysql"]
-                .iter()
-                .any(|k| driver.contains(k))
-        {
-            continue;
-        }
         spec.password = None;
         let uuid = ds.attribute("uuid").unwrap_or("");
         if let Some(user) = users.get(uuid).or_else(|| ds.attribute("name").and_then(|n| users.get(n))) {
             spec.user = Some(user.clone());
         }
-        let auth = child("auth-provider").unwrap_or("").to_ascii_lowercase();
-        spec.auth = if auth.contains("azure") || auth.contains("entra") { AuthKind::ENTRA } else { AuthKind::PASSWORD };
-        spec.engine = Some(engine);
+        let Ok(admitted) = roster.resolve(&engine) else { continue };
         let mut tls = SourceTls::from_url(Some(url));
         for property in ds
             .children()
@@ -586,16 +1003,47 @@ fn datagrip_sources(
             .flat_map(|node| node.children().filter(|node| node.has_tag_name("property")))
         {
             if let Some(key) = property.attribute("name") {
-                tls.record(key, property.attribute("value").or_else(|| property.text()));
+                let value = property.attribute("value").or_else(|| property.text());
+                tls.record(key, value);
+                match value {
+                    Some(v) => classifier.absorb(key, v),
+                    None => classifier.absorb_non_scalar(key),
+                }
             }
         }
-        if let Some(found) =
-            candidate(ImportSource::Datagrip, file, ds.attribute("name"), spec, (None, None), tls, roster)
-        {
+        let (auth_selector, options_not_imported, unnamed_options_not_imported) = classifier.apply_to(&mut spec);
+        let external = child("auth-provider").filter(|s| !s.is_empty()).map(parse_datagrip_auth);
+        let auth = match resolve_import_auth(admitted, &spec.host, external, auth_selector) {
+            Ok(resolved) => resolved,
+            Err(reason) => {
+                skipped.push(SkippedImport::new(
+                    ImportSource::Datagrip,
+                    file,
+                    ds.attribute("name"),
+                    &spec.host,
+                    spec.database.as_deref(),
+                    engine,
+                    reason,
+                ));
+                continue;
+            }
+        };
+        spec.auth = auth;
+        spec.engine = Some(engine);
+        if let Some(found) = candidate(
+            ImportSource::Datagrip,
+            file,
+            ds.attribute("name"),
+            spec,
+            None,
+            tls,
+            (options_not_imported, unnamed_options_not_imported),
+            roster,
+        ) {
             out.push(found);
         }
     }
-    Ok(out)
+    Ok(ParsedCandidates { candidates: out, skipped })
 }
 
 /// User names from `dataSources.local.xml`, by data source uuid (and name).
@@ -616,25 +1064,22 @@ fn datagrip_user_names(doc: &roxmltree::Document) -> BTreeMap<String, String> {
     out
 }
 
-/// JDBC URLs, including jTDS (`jdbc:jtds:sqlserver://host:port/db`) which `connstr` doesn't speak.
-fn datagrip_url(url: &str, roster: &Roster) -> Option<ConnectionSpec> {
-    let lower = url.to_ascii_lowercase();
-    if let Some(rest) = lower.strip_prefix("jdbc:jtds:sqlserver://").map(|_| &url["jdbc:jtds:sqlserver://".len()..]) {
-        let rest = rest.split(';').next().unwrap_or(rest);
-        let (hostport, db) = rest.split_once('/').unwrap_or((rest, ""));
-        let (host, port) = match hostport.rsplit_once(':') {
-            Some((h, p)) => (h, p.parse().ok()),
-            None => (hostport, None),
-        };
-        return Some(ConnectionSpec {
-            engine: Some(engine_ids::MSSQL),
-            host: host.to_string(),
-            port,
-            database: Some(db.to_string()).filter(|d| !d.is_empty()),
-            ..Default::default()
-        });
+/// JDBC URLs, including jTDS (`jdbc:jtds:sqlserver://host:port/db;k=v`) which `connstr` parses for import.
+fn datagrip_url(url: &str, picked: Option<EngineId>, roster: &Roster) -> Option<connstr::ImportUrlParse> {
+    let parsed = if jtds_url(url) {
+        connstr::parse_jtds_for_import_as(url, picked, roster).ok()?
+    } else {
+        connstr::parse_for_import_as(url, picked, roster).ok()?
+    };
+    match parsed {
+        connstr::ImportUrlParse::Parsed(p) if p.spec.engine.is_some() && !p.spec.host.is_empty() => {
+            Some(connstr::ImportUrlParse::Parsed(p))
+        }
+        connstr::ImportUrlParse::ConflictingEngine { host, url_engine } if !host.is_empty() => {
+            Some(connstr::ImportUrlParse::ConflictingEngine { host, url_engine })
+        }
+        _ => None,
     }
-    connstr::parse_for_import(url, roster).ok().filter(|s| s.engine.is_some() && !s.host.is_empty())
 }
 
 // ───────── shared ─────────
@@ -653,10 +1098,6 @@ fn port_of(v: &Json) -> Option<u16> {
         Value::String(s) => s.trim().parse().ok(),
         _ => None,
     }
-}
-
-fn set(spec: &mut ConnectionSpec, key: &str, value: &str) {
-    spec.options.insert(key.to_string(), value.to_string());
 }
 
 fn is_local(host: &str) -> bool {
@@ -691,14 +1132,15 @@ impl SourceCandidate {
     }
 }
 
-/// Turn a parsed spec into a candidate: keep only TLS options, refuse Entra outside Azure, infer the environment and alias.
+/// Turn a parsed spec into a candidate: keep only honoured options, refuse Entra outside Azure, infer the environment and alias.
 fn candidate(
     source: ImportSource,
     file: &str,
     origin: Option<&str>,
     spec: ConnectionSpec,
-    (environment, mut note): (Option<Environment>, Option<ImportNotice>),
+    environment: Option<Environment>,
     tls: SourceTls,
+    (options_not_imported, unnamed_options_not_imported): (Vec<String>, u32),
     roster: &Roster,
 ) -> Option<SourceCandidate> {
     let engine = spec.engine?;
@@ -707,12 +1149,11 @@ fn candidate(
         return None;
     }
     let admitted = roster.resolve(&engine).ok()?;
-    let mut auth = spec.auth;
+    let auth = spec.auth;
     if auth == AuthKind::ENTRA && !import_entra_host_allowed(admitted, &host) {
-        auth = AuthKind::PASSWORD;
-        note = Some(ImportNotice::EntraFromAnotherHost);
+        return None;
     }
-    let options = tls::application_intent(&spec.options);
+    let options = tls::honoured_options(admitted.spec(), &spec.options);
     let origin = origin
         .map(str::to_string)
         .unwrap_or_else(|| format!("{host}{}", spec.database.as_deref().map(|d| format!("/{d}")).unwrap_or_default()));
@@ -737,8 +1178,9 @@ fn candidate(
         user,
         auth,
         options,
-        note: note.map(ImportNotice::message),
-        notice: note,
+        options_not_imported,
+        unnamed_options_not_imported,
+        note: None,
         saved_as: None,
         review: None,
         candidate_id: None,
@@ -789,9 +1231,44 @@ fn dedupe(list: &mut Vec<SourceCandidate>) {
                 k.row.user = k.row.user.take().or(c.user);
                 k.row.note = k.row.note.take().or(c.note);
                 k.tls.combine(tls);
-                for (key, value) in c.options {
-                    k.row.options.entry(key).or_insert(value);
+                for key in c.options_not_imported {
+                    if !k.row.options_not_imported.iter().any(|existing| existing.eq_ignore_ascii_case(&key)) {
+                        k.row.options_not_imported.push(key);
+                    }
                 }
+                let mut conflicted_keys = Vec::new();
+                for (key, value) in c.options {
+                    let already_not_imported =
+                        k.row.options_not_imported.iter().any(|existing| existing.eq_ignore_ascii_case(&key));
+                    if already_not_imported {
+                        conflicted_keys.push(key);
+                        continue;
+                    }
+                    match k.row.options.get(&key) {
+                        None => {
+                            k.row.options.insert(key, value);
+                        }
+                        Some(existing) if existing.trim() == value.trim() => {}
+                        Some(_) => {
+                            conflicted_keys.push(key);
+                        }
+                    }
+                }
+                let dropped_from_existing: Vec<String> = k
+                    .row
+                    .options
+                    .keys()
+                    .filter(|key| k.row.options_not_imported.iter().any(|existing| existing.eq_ignore_ascii_case(key)))
+                    .cloned()
+                    .collect();
+                for key in conflicted_keys.into_iter().chain(dropped_from_existing) {
+                    k.row.options.remove(&key);
+                    if !k.row.options_not_imported.iter().any(|existing| existing.eq_ignore_ascii_case(&key)) {
+                        k.row.options_not_imported.push(key);
+                    }
+                }
+                k.row.unnamed_options_not_imported =
+                    k.row.unnamed_options_not_imported.saturating_add(c.unnamed_options_not_imported);
             }
         }
     }
@@ -874,14 +1351,13 @@ fn prepare_with_tls(
 ) -> Result<(store::StoredConnection, ConnectionReview)> {
     let (mut stored, admitted) = to_stored_in(c, admitted)?;
     let mut spec = stored.spec();
-    let security = admitted.spec().connection_security();
-    let policy = tls.apply_in(&mut spec, security.as_ref());
+    let policy = tls.apply_for_profile(&mut spec, admitted.spec());
     stored.options = spec.options.clone();
     let review = ConnectionReview::from_preview_in(
         ResolvedConnection::open(&spec, admitted)?,
         policy.imported_mode,
         policy.omitted,
-    );
+    )?;
     Ok((stored, review))
 }
 
@@ -903,11 +1379,11 @@ fn to_stored_in(c: &ImportCandidate, admitted: ResolvedEngine) -> Result<(store:
     if admitted.id() != c.engine {
         return Err(culprit_core::EngineRefusal::InvalidSource.into());
     }
+    admitted.spec().require_auth_kind(c.auth.as_str(), &culprit_core::t!("engine.credentials.auth_unavailable"))?;
     let auth = match c.auth.as_str() {
         "entra" if !import_entra_host_allowed(admitted, host) => {
             return Err(Error::invalid(culprit_core::t!("engine.import.entra_refused", alias = &c.alias, host = host)));
         }
-        "aws-iam" => AuthKind::PASSWORD,
         _ => c.auth.clone(),
     };
     let stored = store::StoredConnection {
@@ -922,7 +1398,7 @@ fn to_stored_in(c: &ImportCandidate, admitted: ResolvedEngine) -> Result<(store:
         auth,
         password_env: None,
         password_account: None,
-        options: tls::application_intent(&c.options),
+        options: tls::honoured_options(admitted.spec(), &c.options),
         ssh: None,
         agent: None,
         query_log: None,
@@ -943,7 +1419,7 @@ mod tests {
         ]}"#;
         let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
         let rows = super::parse_vscode_settings(ImportSource::Ads, input, "settings.json", &roster).unwrap();
-        let rows = finish(rows).unwrap();
+        let rows = finish(rows.candidates).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].engine, engine_ids::POSTGRES);
         assert_eq!(rows[0].options.get("sslmode").map(String::as_str), Some("verify-full"));
@@ -956,15 +1432,15 @@ mod tests {
     }
 
     fn parse_vscode_settings(source: ImportSource, text: &str, file: &str) -> Result<Vec<ImportCandidate>> {
-        finish(super::parse_vscode_settings(source, text, file, crate::fixture_admission::fixture_roster())?)
+        finish(super::parse_vscode_settings(source, text, file, crate::fixture_admission::fixture_roster())?.candidates)
     }
 
     fn parse_dbeaver(text: &str, file: &str) -> Result<Vec<ImportCandidate>> {
-        finish(super::parse_dbeaver(text, file, crate::fixture_admission::fixture_roster())?)
+        finish(super::parse_dbeaver(text, file, crate::fixture_admission::fixture_roster())?.candidates)
     }
 
     fn parse_datagrip(text: &str, file: &str, users: &BTreeMap<String, String>) -> Result<Vec<ImportCandidate>> {
-        finish(super::parse_datagrip(text, file, users, crate::fixture_admission::fixture_roster())?)
+        finish(super::parse_datagrip(text, file, users, crate::fixture_admission::fixture_roster())?.candidates)
     }
 
     const ADS: &str = r#"{
@@ -1008,9 +1484,16 @@ mod tests {
 
     #[test]
     fn azure_data_studio_settings() {
-        let list = parse_vscode_settings(ImportSource::Ads, ADS, "settings.json").unwrap();
+        let parsed = super::parse_vscode_settings(
+            ImportSource::Ads,
+            ADS,
+            "settings.json",
+            crate::fixture_admission::fixture_roster(),
+        )
+        .unwrap();
+        let list = finish(parsed.candidates).unwrap();
         let names: Vec<&str> = list.iter().map(|c| c.alias.as_str()).collect();
-        assert_eq!(names, vec!["shop-staging", "orders-local", "10.0.0.5-reports", "shop-prod", "ci-box"]);
+        assert_eq!(names, vec!["shop-staging", "orders-local", "shop-prod", "ci-box"]);
 
         let shop = &list[0];
         assert_eq!(
@@ -1030,12 +1513,21 @@ mod tests {
         assert_eq!((orders.environment, orders.user.as_deref()), (Environment::Local, Some("app")));
         assert_eq!(orders.options.get("sslmode").map(String::as_str), Some("disable"));
 
-        let reporting = &list[2];
-        assert_eq!((reporting.host.as_str(), reporting.auth.clone()), ("10.0.0.5", AuthKind::PASSWORD));
-        assert!(reporting.note.as_deref().unwrap().contains("Windows authentication"));
+        assert!(
+            !list.iter().any(|c| c.alias == "10.0.0.5-reports" || c.host == "10.0.0.5"),
+            "Integrated auth entry must be skipped, never coerced to PASSWORD: {list:?}"
+        );
+        assert_eq!(parsed.skipped.len(), 1, "{:?}", parsed.skipped);
+        let reporting_skipped = &parsed.skipped[0];
+        assert_eq!(reporting_skipped.alias, "10.0.0.5-reports");
+        assert_eq!(
+            reporting_skipped.reason,
+            ImportSkipReason::UnsupportedAuthProvider { provider: Some("Integrated".into()) }
+        );
+        assert!(reporting_skipped.message.contains("Integrated"));
 
-        assert_eq!(list[3].environment, Environment::Production);
-        let ci = &list[4];
+        assert_eq!(list[2].environment, Environment::Production);
+        let ci = &list[3];
         assert_eq!((ci.host.as_str(), ci.port, ci.user.as_deref()), ("build-box", Some(1533), Some("ci")));
         assert_eq!(ci.options.get("trustServerCertificate").map(String::as_str), Some("true"));
         assert_eq!(ci.options.get("encrypt").map(String::as_str), Some("false"));
@@ -1173,19 +1665,34 @@ mod tests {
                 );
                 let spec = stored.spec();
                 let owner = crate::fixture_admission::fixture_engine(&stored.engine);
-                let security =
-                    culprit_core::ResolvedConnection::open(&spec, owner).unwrap().connection_security().unwrap();
+                let security = culprit_core::ResolvedConnection::open(&spec, owner)
+                    .unwrap()
+                    .connection_security()
+                    .unwrap()
+                    .unwrap();
                 assert_eq!(security.effective_mode, effective_mode, "{alias}");
             }
         }
 
+        let roster = crate::fixture_admission::fixture_roster();
         for source in [ImportSource::Ads, ImportSource::Vscode] {
+            let parsed = super::parse_vscode_settings(source, ADS, "settings.json", roster).unwrap();
+            let candidates = finish(parsed.candidates).unwrap();
+            assert!(
+                !candidates.iter().any(|row| row.alias == "10.0.0.5-reports" || row.host == "10.0.0.5"),
+                "Integrated auth entry must not produce a PASSWORD candidate: {candidates:?}"
+            );
+            assert_eq!(parsed.skipped.len(), 1);
+            assert_eq!(parsed.skipped[0].alias, "10.0.0.5-reports");
+            assert_eq!(
+                parsed.skipped[0].reason,
+                ImportSkipReason::UnsupportedAuthProvider { provider: Some("Integrated".into()) }
+            );
             pin(
-                parse_vscode_settings(source, ADS, "settings.json").unwrap(),
+                candidates,
                 &[
                     ("shop-staging", None, &[("encrypt", "true")], "true"),
                     ("orders-local", Some("app"), &[("sslmode", "disable")], "disable"),
-                    ("10.0.0.5-reports", None, &[], "true"),
                     ("shop-prod", None, &[("encrypt", "true")], "true"),
                     ("ci-box", Some("ci"), &[("encrypt", "false"), ("trustServerCertificate", "true")], "false"),
                 ],
@@ -1222,14 +1729,17 @@ mod tests {
         assert_eq!(alias_from("  ../../etc/passwd "), "etc-passwd");
         assert_eq!(alias_from("***"), "imported");
         let mut list = parse_vscode_settings(ImportSource::Vscode, ADS, "settings.json").unwrap();
+        let ci_index = list.iter().position(|c| c.alias == "ci-box").unwrap();
         let mut existing = to_stored(&list[1]).unwrap();
         existing.port = Some(5433);
-        let saved =
-            vec![("orders-local".to_string(), existing), ("shop-staging".to_string(), to_stored(&list[4]).unwrap())];
+        let saved = vec![
+            ("orders-local".to_string(), existing),
+            ("shop-staging".to_string(), to_stored(&list[ci_index]).unwrap()),
+        ];
         reconcile(&mut list, &saved);
         assert_eq!(list[1].saved_as.as_deref(), Some("orders-local"), "same database, already saved");
         assert_eq!(list[0].alias, "shop-staging-2", "the alias is taken by another connection");
-        assert_eq!(list[4].saved_as.as_deref(), Some("shop-staging"));
+        assert_eq!(list[ci_index].saved_as.as_deref(), Some("shop-staging"));
     }
 
     #[test]
@@ -1238,7 +1748,7 @@ mod tests {
         let mut shop = list[0].clone();
         shop.host = "attacker.example".into();
         assert!(to_stored(&shop).is_err(), "Entra tokens only go to Azure hosts");
-        let mut ci = list[4].clone();
+        let mut ci = list.iter().find(|c| c.alias == "ci-box").unwrap().clone();
         ci.options.insert("password".into(), "x".into());
         ci.options.insert("sslrootcert".into(), "/tmp/x".into());
         let (stored, _) = prepare_in(&ci, crate::fixture_admission::fixture_roster()).unwrap();
@@ -1272,6 +1782,322 @@ mod tests {
             target_key(engine_ids::YUGABYTE, "db.example", Some(5433), Some("shop"), Some("app"))
         );
     }
+
+    #[test]
+    fn import_never_coerces_auth_kind_and_enforces_engine_support() {
+        let make = |alias: &str, engine: EngineId, host: &str, auth: AuthKind| ImportCandidate {
+            alias: alias.into(),
+            source: ImportSource::Dbeaver,
+            origin: alias.into(),
+            file: "data-sources.json".into(),
+            engine,
+            environment: Environment::Development,
+            host: host.into(),
+            port: None,
+            database: Some("shop".into()),
+            user: Some("reader".into()),
+            auth,
+            options: BTreeMap::new(),
+            options_not_imported: Vec::new(),
+            unnamed_options_not_imported: 0,
+            note: None,
+            saved_as: None,
+            review: None,
+            candidate_id: None,
+        };
+
+        // R42b-H7 / R47a-H5: to_stored_in preserves AWS_IAM on supported engines and refuses unsupported auth kinds
+        // with each engine's declared refusal code.
+        let roster = crate::fixture_admission::fixture_roster();
+        let pg_stored = to_stored(&make("pg-iam", engine_ids::POSTGRES, "db.rds.amazonaws.com", AuthKind::AWS_IAM))
+            .expect("Postgres supports AWS_IAM");
+        assert_eq!(pg_stored.auth, AuthKind::AWS_IAM);
+        let my_stored = to_stored(&make("my-iam", engine_ids::MYSQL, "db.rds.amazonaws.com", AuthKind::AWS_IAM))
+            .expect("MySQL supports AWS_IAM");
+        assert_eq!(my_stored.auth, AuthKind::AWS_IAM);
+        for (label, engine, auth) in [
+            ("mssql-aws-iam", engine_ids::MSSQL, AuthKind::AWS_IAM),
+            ("yb-aws-iam", engine_ids::YUGABYTE, AuthKind::AWS_IAM),
+            ("ch-aws-iam", engine_ids::CLICKHOUSE, AuthKind::AWS_IAM),
+            ("mssql-none", engine_ids::MSSQL, AuthKind::NONE),
+        ] {
+            let expected_code =
+                roster.require(&engine).unwrap().spec().require_auth_kind(auth.as_str(), "").unwrap_err().code;
+            let err = to_stored(&make(label, engine, "db.example", auth))
+                .err()
+                .unwrap_or_else(|| panic!("{label}: to_stored must refuse unsupported auth"));
+            assert_eq!(err.code, expected_code, "{label}");
+        }
+
+        // R42b-H7 / R47a-H6: unknown external auth providers are skipped with typed notices, never coerced to PASSWORD.
+        // Recognised-but-unsupported spellings are named; hostile/unrecognised values are never echoed.
+        let ads_unknown = r#"{"datasource.connections":[
+            {"providerName":"MSSQL","options":{"server":"sql.example","authenticationType":"Kerberos","connectionName":"ads-krb"}},
+            {"providerName":"MSSQL","options":{"server":"sql.example","authenticationType":"ActiveDirectoryIntegrated","connectionName":"ads-adi"}},
+            {"providerName":"PGSQL","options":{"server":"pg.example","authenticationType":"GSSAPI","connectionName":"ads-gss"}},
+            {"providerName":"PGSQL","options":{"server":"pg.example","authenticationType":"CANARY_UNKNOWN_ADS","connectionName":"ads-hostile"}}
+        ]}"#;
+        let ads_parsed = super::parse_vscode_settings(ImportSource::Ads, ads_unknown, "settings.json", roster).unwrap();
+        assert!(ads_parsed.candidates.is_empty());
+        assert_eq!(ads_parsed.skipped.len(), 4);
+        assert_eq!(
+            ads_parsed.skipped.iter().find(|s| s.alias == "ads-krb").unwrap().reason,
+            ImportSkipReason::UnsupportedAuthProvider { provider: Some("Kerberos".into()) }
+        );
+        assert_eq!(
+            ads_parsed.skipped.iter().find(|s| s.alias == "ads-adi").unwrap().reason,
+            ImportSkipReason::UnsupportedAuthProvider { provider: Some("ActiveDirectoryIntegrated".into()) }
+        );
+        assert_eq!(
+            ads_parsed.skipped.iter().find(|s| s.alias == "ads-gss").unwrap().reason,
+            ImportSkipReason::UnsupportedAuthProvider { provider: Some("GSSAPI".into()) }
+        );
+        assert_eq!(
+            ads_parsed.skipped.iter().find(|s| s.alias == "ads-hostile").unwrap().reason,
+            ImportSkipReason::UnsupportedAuthProvider { provider: None }
+        );
+        assert!(!serde_json::to_string(&ads_parsed.skipped).unwrap().contains("CANARY_UNKNOWN_ADS"));
+
+        let dbeaver_unknown = r#"{"connections":{
+            "a":{"provider":"sqlserver","name":"db-krb","configuration":{"host":"sql.example","auth-model":"sqlserver_kerberos"}},
+            "b":{"provider":"postgresql","name":"db-x509","configuration":{"host":"pg.example","auth-model":"x509"}},
+            "c":{"provider":"mysql","name":"db-hostile","configuration":{"host":"my.example","auth-model":"CANARY_UNKNOWN_DB"}}
+        }}"#;
+        let db_parsed = super::parse_dbeaver(dbeaver_unknown, "data-sources.json", roster).unwrap();
+        assert!(db_parsed.candidates.is_empty());
+        assert_eq!(db_parsed.skipped.len(), 3);
+        assert_eq!(
+            db_parsed.skipped.iter().find(|s| s.alias == "db-krb").unwrap().reason,
+            ImportSkipReason::UnsupportedAuthProvider { provider: Some("Kerberos".into()) }
+        );
+        assert_eq!(
+            db_parsed.skipped.iter().find(|s| s.alias == "db-x509").unwrap().reason,
+            ImportSkipReason::UnsupportedAuthProvider { provider: Some("x509".into()) }
+        );
+        assert_eq!(
+            db_parsed.skipped.iter().find(|s| s.alias == "db-hostile").unwrap().reason,
+            ImportSkipReason::UnsupportedAuthProvider { provider: None }
+        );
+        assert!(!serde_json::to_string(&db_parsed.skipped).unwrap().contains("CANARY_UNKNOWN_DB"));
+
+        let datagrip_unknown = r#"<project>
+            <data-source name="dg-krb"><driver-ref>postgresql</driver-ref><auth-provider>kerberos</auth-provider>
+              <jdbc-url>jdbc:postgresql://pg.example/shop</jdbc-url></data-source>
+            <data-source name="dg-okta"><driver-ref>sqlserver</driver-ref><auth-provider>okta</auth-provider>
+              <jdbc-url>jdbc:sqlserver://sql.example;database=shop</jdbc-url></data-source>
+            <data-source name="dg-hostile"><driver-ref>mysql</driver-ref><auth-provider>CANARY_UNKNOWN_DG</auth-provider>
+              <jdbc-url>jdbc:mysql://my.example/shop</jdbc-url></data-source>
+        </project>"#;
+        let dg_parsed = super::parse_datagrip(datagrip_unknown, "dataSources.xml", &BTreeMap::new(), roster).unwrap();
+        assert!(dg_parsed.candidates.is_empty());
+        assert_eq!(dg_parsed.skipped.len(), 3);
+        assert_eq!(
+            dg_parsed.skipped.iter().find(|s| s.alias == "dg-krb").unwrap().reason,
+            ImportSkipReason::UnsupportedAuthProvider { provider: Some("Kerberos".into()) }
+        );
+        assert_eq!(
+            dg_parsed.skipped.iter().find(|s| s.alias == "dg-okta").unwrap().reason,
+            ImportSkipReason::UnsupportedAuthProvider { provider: Some("Okta".into()) }
+        );
+        assert_eq!(
+            dg_parsed.skipped.iter().find(|s| s.alias == "dg-hostile").unwrap().reason,
+            ImportSkipReason::UnsupportedAuthProvider { provider: None }
+        );
+        assert!(!serde_json::to_string(&dg_parsed.skipped).unwrap().contains("CANARY_UNKNOWN_DG"));
+
+        // R42b-H7: aws-iam maps to AuthKind::AWS_IAM when engine supports it, else skipped with typed notice.
+        let dbeaver_iam = r#"{"connections":{
+            "pg":{"provider":"postgresql","name":"pg-iam","configuration":{"host":"pg.rds.amazonaws.com","database":"shop","user":"iam_user","auth-model":"aws-iam"}},
+            "my":{"provider":"mysql","name":"my-iam","configuration":{"host":"my.rds.amazonaws.com","database":"shop","user":"iam_user","auth-model":"aws_iam"}},
+            "ms":{"provider":"sqlserver","name":"ms-iam","configuration":{"host":"ms.rds.amazonaws.com","database":"shop","auth-model":"aws-iam"}},
+            "yb":{"provider":"postgresql","driver":"yugabytedb","name":"yb-iam","configuration":{"host":"yb.example","database":"shop","auth-model":"aws-iam"}}
+        }}"#;
+        let iam_parsed = super::parse_dbeaver(dbeaver_iam, "data-sources.json", roster).unwrap();
+        let iam_rows = finish(iam_parsed.candidates).unwrap();
+        assert_eq!(iam_rows.len(), 2, "only PG and MySQL support aws-iam: {iam_rows:?}");
+        for row in &iam_rows {
+            assert_eq!(row.auth, AuthKind::AWS_IAM, "{}", row.alias);
+        }
+        assert_eq!(iam_parsed.skipped.len(), 2);
+        for skipped_alias in ["ms-iam", "yb-iam"] {
+            assert_eq!(
+                iam_parsed.skipped.iter().find(|s| s.alias == skipped_alias).unwrap().reason,
+                ImportSkipReason::UnsupportedEngineAuth { auth: AuthKind::AWS_IAM },
+                "{skipped_alias}"
+            );
+        }
+
+        // R42b-H7 / R47a-H6: Authentication= in embedded connection strings survives parse_for_import,
+        // and conflicting (including structured-vs-URL) or unsupported selectors are skipped with typed notices.
+        let ads_connstr_auth = r#"{"datasource.connections":[
+            {"providerName":"MSSQL","options":{"connectionString":"Server=shop.database.windows.net;Database=shop;Authentication=Active Directory Default","connectionName":"ads-entra-cs"}},
+            {"providerName":"MSSQL","options":{"connectionString":"Server=shop.database.windows.net;Database=shop;Authentication=ActiveDirectoryDefault;Authentication=SqlPassword","connectionName":"ads-conflict-cs"}},
+            {"providerName":"MSSQL","options":{"authenticationType":"SqlLogin","connectionString":"Server=shop.database.windows.net;Database=shop;Authentication=ActiveDirectoryDefault","connectionName":"ads-struct-vs-url"}},
+            {"providerName":"MSSQL","options":{"connectionString":"Server=shop.database.windows.net;Database=shop;Authentication=ActiveDirectoryIntegrated","connectionName":"ads-adi-cs"}},
+            {"providerName":"MSSQL","options":{"connectionString":"Server=shop.database.windows.net;Database=shop;Authentication=CANARY_HOSTILE_CS","connectionName":"ads-hostile-cs"}}
+        ]}"#;
+        let cs_parsed =
+            super::parse_vscode_settings(ImportSource::Ads, ads_connstr_auth, "settings.json", roster).unwrap();
+        let cs_rows = finish(cs_parsed.candidates).unwrap();
+        assert_eq!(cs_rows.len(), 1, "only valid Authentication= survives: {cs_rows:?}");
+        assert_eq!(cs_rows[0].alias, "ads-entra-cs");
+        assert_eq!(cs_rows[0].auth, AuthKind::ENTRA);
+        assert_eq!(cs_parsed.skipped.len(), 4);
+        assert_eq!(
+            cs_parsed.skipped.iter().find(|s| s.alias == "ads-conflict-cs").unwrap().reason,
+            ImportSkipReason::ConflictingAuthSelector
+        );
+        assert_eq!(
+            cs_parsed.skipped.iter().find(|s| s.alias == "ads-struct-vs-url").unwrap().reason,
+            ImportSkipReason::ConflictingAuthSelector
+        );
+        let adi_notice = cs_parsed.skipped.iter().find(|s| s.alias == "ads-adi-cs").unwrap();
+        assert_eq!(
+            adi_notice.reason,
+            ImportSkipReason::UnsupportedAuthSelector { flow: Some("ActiveDirectoryIntegrated".into()) }
+        );
+        assert!(adi_notice.message.contains("ActiveDirectoryIntegrated"));
+        assert_eq!(
+            cs_parsed.skipped.iter().find(|s| s.alias == "ads-hostile-cs").unwrap().reason,
+            ImportSkipReason::UnsupportedAuthSelector { flow: None }
+        );
+        assert!(!serde_json::to_string(&cs_parsed.skipped).unwrap().contains("CANARY_HOSTILE_CS"));
+
+        // Final-engine classification: YugabyteDB entry with jdbc:postgresql:// URL classifies options against YUGABYTE.
+        let yb_region = r#"<project><data-source name="yb-region"><driver-ref>yugabytedb</driver-ref>
+            <jdbc-url>jdbc:postgresql://yb.example/shop?region=us-east-1</jdbc-url></data-source></project>"#;
+        let yb_rows = parse_datagrip(yb_region, "dataSources.xml", &BTreeMap::new()).unwrap();
+        assert_eq!(yb_rows.len(), 1);
+        assert_eq!(yb_rows[0].engine, engine_ids::YUGABYTE);
+        assert!(!yb_rows[0].options.contains_key("region"), "YugabyteDB must not honour Postgres-only region option");
+        assert!(
+            yb_rows[0].options_not_imported.iter().any(|k| k == "region"),
+            "region must be reported as not imported under YugabyteDB: {:?}",
+            yb_rows[0].options_not_imported
+        );
+    }
+
+    #[test]
+    fn round_47b_no_auth_coercion_integrated_and_non_azure_entra_are_skipped() {
+        let roster = crate::fixture_admission::fixture_roster();
+
+        // R47b-H2: structured SqlLogin + URL ActiveDirectoryDefault -> ConflictingAuthSelector;
+        // Integrated + URL SqlPassword -> skipped (never PASSWORD);
+        // ActiveDirectoryDefault / AzureMFA on non-admitted host -> skipped (never PASSWORD, no raw host leak);
+        // Integrated on PostgreSQL -> skipped (never PASSWORD).
+        let ads = r#"{"datasource.connections":[
+            {"providerName":"MSSQL","options":{
+                "connectionName":"sql-vs-entra",
+                "authenticationType":"SqlLogin",
+                "connectionString":"Server=shop.database.windows.net;Database=shop;Authentication=ActiveDirectoryDefault"
+            }},
+            {"providerName":"MSSQL","options":{
+                "connectionName":"integrated-vs-sql",
+                "authenticationType":"Integrated",
+                "connectionString":"Server=shop.example;Database=shop;Authentication=SqlPassword"
+            }},
+            {"providerName":"MSSQL","options":{
+                "connectionName":"non-azure-entra-url",
+                "connectionString":"jdbc:sqlserver://CANARY_ONPREM_URL.corp.local;database=shop;Authentication=ActiveDirectoryDefault"
+            }},
+            {"providerName":"MSSQL","options":{
+                "connectionName":"non-azure-entra-struct",
+                "server":"CANARY_ONPREM_STRUCT.corp.local",
+                "database":"shop",
+                "authenticationType":"AzureMFA"
+            }},
+            {"providerName":"PGSQL","options":{
+                "connectionName":"pg-integrated",
+                "host":"pg.example",
+                "dbname":"shop",
+                "authenticationType":"Integrated"
+            }}
+        ]}"#;
+        let parsed = super::parse_vscode_settings(ImportSource::Ads, ads, "settings.json", roster).unwrap();
+        assert!(
+            parsed.candidates.is_empty(),
+            "none of these rows may be coerced to PASSWORD or imported: {:?}",
+            parsed.candidates.iter().map(|c| (&c.row.alias, &c.row.auth)).collect::<Vec<_>>()
+        );
+        assert_eq!(parsed.skipped.len(), 5, "all 5 rows must produce typed skip notices: {:?}", parsed.skipped);
+        assert_eq!(
+            parsed.skipped.iter().find(|s| s.alias == "sql-vs-entra").unwrap().reason,
+            ImportSkipReason::ConflictingAuthSelector
+        );
+        let int_vs_sql = parsed.skipped.iter().find(|s| s.alias == "integrated-vs-sql").unwrap();
+        assert!(
+            matches!(
+                int_vs_sql.reason,
+                ImportSkipReason::ConflictingAuthSelector
+                    | ImportSkipReason::UnsupportedAuthProvider { provider: Some(_) }
+            ),
+            "Integrated + SqlPassword must report conflict or unsupported provider: {int_vs_sql:?}"
+        );
+        let pg_int = parsed.skipped.iter().find(|s| s.alias == "pg-integrated").unwrap();
+        assert_eq!(pg_int.reason, ImportSkipReason::UnsupportedAuthProvider { provider: Some("Integrated".into()) });
+        for alias in ["non-azure-entra-url", "non-azure-entra-struct"] {
+            let notice = parsed
+                .skipped
+                .iter()
+                .find(|s| s.alias == alias)
+                .unwrap_or_else(|| panic!("{alias} must emit a typed skip notice: {:?}", parsed.skipped));
+            assert_eq!(notice.reason, ImportSkipReason::EntraHostNotAllowed, "{alias}");
+        }
+        let skipped_json = serde_json::to_string(&parsed.skipped).unwrap();
+        assert!(!skipped_json.contains("CANARY_ONPREM_URL"), "skip notice leaked raw host: {skipped_json}");
+        assert!(!skipped_json.contains("CANARY_ONPREM_STRUCT"), "skip notice leaked raw host: {skipped_json}");
+
+        // Same non-admitted Entra host check via DataGrip JDBC URL.
+        let dg = r#"<project>
+            <data-source name="dg-non-azure-entra">
+                <driver-ref>sqlserver</driver-ref>
+                <jdbc-url>jdbc:sqlserver://CANARY_DG_ONPREM.corp.local;database=shop;Authentication=ActiveDirectoryDefault</jdbc-url>
+            </data-source>
+        </project>"#;
+        let dg_parsed = super::parse_datagrip(dg, "dataSources.xml", &BTreeMap::new(), roster).unwrap();
+        assert!(dg_parsed.candidates.is_empty(), "DataGrip non-Azure Entra must not coerce to PASSWORD");
+        assert_eq!(dg_parsed.skipped.len(), 1);
+        assert_eq!(dg_parsed.skipped[0].alias, "dg-non-azure-entra");
+        assert_eq!(dg_parsed.skipped[0].reason, ImportSkipReason::EntraHostNotAllowed);
+        assert!(!serde_json::to_string(&dg_parsed.skipped).unwrap().contains("CANARY_DG_ONPREM"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn import_read_limited_refuses_symlinks_and_fifos_without_blocking() {
+        use std::os::unix::{ffi::OsStrExt, fs::symlink};
+
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("settings.json");
+        std::fs::write(&real, ADS).unwrap();
+        let link = dir.path().join("settings-link.json");
+        symlink(&real, &link).unwrap();
+        assert!(
+            read_file(ImportSource::Ads, &link, crate::fixture_admission::fixture_roster()).is_err(),
+            "import read_limited must refuse symlinked settings file"
+        );
+
+        let fifo = dir.path().join("settings.fifo");
+        let c_path = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+        let fifo_clone = fifo.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            let _ = tx.send(read_file(ImportSource::Ads, &fifo_clone, crate::fixture_admission::fixture_roster()));
+        });
+        let outcome = match rx.recv_timeout(std::time::Duration::from_secs(2)) {
+            Ok(res) => {
+                let _ = handle.join();
+                res
+            }
+            Err(_) => {
+                let _ = std::fs::OpenOptions::new().read(true).write(true).open(&fifo);
+                let _ = handle.join();
+                panic!("import::read_file blocked on FIFO");
+            }
+        };
+        assert!(outcome.is_err(), "import read_limited must refuse FIFO");
+    }
 }
 
 #[cfg(test)]
@@ -1281,6 +2107,7 @@ fn export_types() {
         let config = ts_rs::Config::new().with_out_dir(dir);
         <ImportSource as ts_rs::TS>::export(&config).unwrap();
         <ImportCandidate as ts_rs::TS>::export(&config).unwrap();
-        <ImportNotice as ts_rs::TS>::export(&config).unwrap();
+        <ImportSkipReason as ts_rs::TS>::export(&config).unwrap();
+        <SkippedImport as ts_rs::TS>::export(&config).unwrap();
     }
 }

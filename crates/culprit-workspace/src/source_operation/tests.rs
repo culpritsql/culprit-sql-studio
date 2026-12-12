@@ -2035,7 +2035,7 @@ async fn retargeted_scan_keeps_the_original_start_and_requires_a_fresh_action() 
             row.port = Some(5432);
             row.user = Some("fixture-private-login".into());
             row.password_env = Some("FIXTURE_PRIVATE_PASSWORD".into());
-            row.options.insert("application_name".into(), "fixture-private-option".into());
+            row.options.insert("region".into(), "fixture-private-option".into());
         })
         .unwrap();
     let first = ws.connection_service().saved_route("pilot").unwrap();
@@ -2137,7 +2137,7 @@ async fn opaque_database_names_reach_the_provider_and_stay_masked_on_reopen() {
     let home = tempfile::tempdir().unwrap();
     let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
     let captured = seen.clone();
-    let ws = workspace(home.path(), &Arc::new(State::default()))
+    let ws = provisioned_workspace(home.path(), culprit_portable_roster::builtin_roster())
         .with_provider(
             engine_ids::POSTGRES,
             crate::ProviderRegistration::new(

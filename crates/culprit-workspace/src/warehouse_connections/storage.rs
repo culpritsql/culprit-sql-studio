@@ -79,7 +79,7 @@ impl Storage {
         Self { file: config.join("warehouse-connections.toml") }
     }
     fn load(&self) -> Result<File> {
-        let file = match fs::File::open(&self.file) {
+        let file = match crate::private_fs::open_regular(&self.file) {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(File::default()),
             Err(_) => return Err(invalid()),

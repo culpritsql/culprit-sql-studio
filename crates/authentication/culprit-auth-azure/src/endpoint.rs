@@ -33,14 +33,10 @@ impl IdentityReply {
         let classify = |error: Error| {
             if status == 200 { error } else { error.with_class(FailureClass::Http(failure)) }
         };
-        let bytes = response
-            .body_mut()
-            .with_config()
-            .limit(MAX_REPLY_BYTES)
-            .read_to_vec()
-            .map_err(|_| classify(transport_error()))?;
-        let bytes = Zeroizing::new(bytes);
-        let json = serde_json::from_slice(&bytes).map_err(|_| classify(authentication_error()))?;
+        let bytes = crate::interactive_http::read_bounded_body(response.body_mut(), MAX_REPLY_BYTES)
+            .map_err(|()| classify(transport_error()))?;
+        let text = std::str::from_utf8(&bytes).map_err(|_| classify(authentication_error()))?;
+        let json = serde_json::from_str(text).map_err(|_| classify(authentication_error()))?;
         let mut reply = IdentityReply::from_json(status, json);
         reply.failure = failure;
         Ok(reply)
@@ -108,9 +104,16 @@ fn agent(metadata: bool) -> &'static ureq::Agent {
     let agent = if metadata { &METADATA } else { &LOGIN };
     agent.get_or_init(|| culprit_http::direct_agent(!metadata, IDENTITY_TIMEOUT))
 }
-// Projected Kubernetes tokens rotate by replacing a symlink. Reopen on every refresh, with a complete bounded read.
+// Projected Kubernetes tokens rotate by replacing a symlink. Reopen on every refresh, with non-blocking open and bounded read.
 pub(super) fn read_assertion(path: &std::path::Path) -> Result<Secret> {
-    let file = std::fs::File::open(path).map_err(|_| assertion_error())?;
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC);
+    }
+    let file = options.open(path).map_err(|_| assertion_error())?;
     if !file.metadata().is_ok_and(|metadata| metadata.is_file()) {
         return Err(assertion_error());
     }
@@ -170,5 +173,11 @@ mod reply_tests {
         bytes.push(b' ');
         assert_eq!(read(bytes).err().unwrap().code, transport_error().code);
         assert_eq!(read(b"{".to_vec()).err().unwrap().code, authentication_error().code);
+        let mut non_utf8 = vec![0xff, 0xfe];
+        non_utf8.extend_from_slice(b"CANARY_ENDPOINT_NONUTF8");
+        let err = read(non_utf8).err().unwrap();
+        assert_eq!(err.code, authentication_error().code);
+        assert!(!format!("{err:?}").contains("CANARY_ENDPOINT_NONUTF8"));
+        assert!(!serde_json::to_string(&err).unwrap().contains("CANARY_ENDPOINT_NONUTF8"));
     }
 }

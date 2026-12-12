@@ -177,10 +177,10 @@ impl MssqlProvider {
         if engine.id() != culprit_mssql_portable::ID || spec.engine.as_ref().is_some_and(|id| id != &engine.id()) {
             return Err(culprit_model::EngineRefusal::InvalidSource.into());
         }
-        let (config, endpoint_port) = conn::build_config_in(spec, engine)?;
+        let (config, endpoint_port, redirect) = conn::build_config_in(spec, engine)?;
         Ok(Self {
             environment: spec.environment,
-            pool: std::sync::Arc::new(Pool::with_owner(config, spec.transport.clone(), engine, observer)),
+            pool: std::sync::Arc::new(Pool::with_owner(config, redirect, spec.transport.clone(), engine, observer)),
             endpoint_host: spec.host.trim().into(),
             endpoint_port,
         })

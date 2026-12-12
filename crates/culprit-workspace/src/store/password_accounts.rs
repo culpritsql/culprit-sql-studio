@@ -154,8 +154,8 @@ pub(super) fn destination(spec: &ConnectionSpec) -> Result<String> {
     .map_err(|error| Error::internal(error.to_string()))
 }
 
-fn read_bounded(file: fs::File, limit: u64, store: &Store) -> Result<Vec<u8>> {
-    let mut bytes = Vec::new();
+fn read_bounded(file: fs::File, limit: u64, store: &Store) -> Result<zeroize::Zeroizing<Vec<u8>>> {
+    let mut bytes = zeroize::Zeroizing::new(Vec::new());
     file.take(limit + 1).read_to_end(&mut bytes).map_err(|error| io_error(&store.file, error))?;
     if bytes.len() as u64 > limit {
         return Err(store.disputed_id());
@@ -168,7 +168,7 @@ fn authority(store: &Store, allow_create: bool) -> Result<hmac::Key> {
     let bytes = match crate::private_fs::open_private_regular(&path) {
         Ok(file) => read_bounded(file, KEY_BYTES as u64, store)?,
         Err(error) if allow_create && error.kind() == std::io::ErrorKind::NotFound => {
-            let mut secret = vec![0; KEY_BYTES];
+            let mut secret = zeroize::Zeroizing::new(vec![0; KEY_BYTES]);
             SystemRandom::new().fill(&mut secret).map_err(|_| store.disputed_id())?;
             crate::private_fs::write_new(&path, &secret).map_err(|error| io_error(&path, error))?;
             secret

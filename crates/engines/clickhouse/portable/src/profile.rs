@@ -233,11 +233,15 @@ static READ_SAFETY: ReadSafetyProfile = ReadSafetyProfile {
 static CONNECTION: ConnectionProfile = ConnectionProfile {
     display: culprit_model::profile::ConnectionDisplay::STANDARD,
     selection_aliases: &[],
-    connection_options: &[
-        ("culpritendpoints", "culprit_endpoints"),
-        ("sslmode", "sslmode"),
-        ("sslrootcert", "sslrootcert"),
-        ("sslca", "sslrootcert"),
+    connection_options: &[("culprit_endpoints", "culprit_endpoints"), ("culpritendpoints", "culprit_endpoints")],
+    ignored_connection_options: &[
+        "connect_timeout",
+        "connectTimeout",
+        "socket_timeout",
+        "socketTimeout",
+        "max_execution_time",
+        "client_name",
+        "keep_alive_timeout",
     ],
     default_database: "default",
     system_databases: &["system", "information_schema"],
@@ -278,9 +282,9 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
         default_mode: "verify-full",
         local_default_mode: "verify-full",
         mode_option: "sslmode",
-        mode_aliases: &["sslmode"],
+        mode_aliases: &["sslmode", "ssl-mode", "ssl_mode"],
         ca_option: "sslrootcert",
-        ca_aliases: &["sslrootcert", "sslca"],
+        ca_aliases: &["sslrootcert", "sslca", "ssl-ca", "ssl_ca"],
         ca_is_exclusive: true,
         system_ca_selector: false,
         trust_certificate_option: None,
@@ -314,7 +318,12 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     }),
     #[cfg(not(feature = "native-profile"))]
     authentication: None,
+    connection_auth_selector: None,
+    connection_auth_selector_values: &[],
+    unsupported_auth_selector_values: &[],
+    application_intent_option: None,
     entra_allowed_host_suffixes: &[],
+    allows_redirect_target: None,
     azure_database_label: "ClickHouse on Azure",
     azure_resource_type: None,
     read_safety: &READ_SAFETY,
@@ -709,7 +718,7 @@ mod tests {
         let tls = PROFILE.connection_security().unwrap();
         assert_eq!(tls.default_mode, "verify-full");
         assert_eq!(tls.local_default_mode, "verify-full");
-        assert_eq!(tls.ca_aliases, ["sslrootcert", "sslca"]);
+        assert_eq!(tls.ca_aliases, ["sslrootcert", "sslca", "ssl-ca", "ssl_ca"]);
         let verified = tls.mode(&tls.default_mode).unwrap();
         assert!(verified.verifies_identity && verified.uses_ca);
         let disabled = tls.mode("disable").unwrap();

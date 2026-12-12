@@ -3,7 +3,7 @@
 pub mod actual;
 #[cfg(not(culprit_browser_catalog))]
 pub mod analysis_provenance;
-mod auth_kind;
+pub mod auth_kind;
 pub mod authentication_endpoint;
 pub mod capability;
 pub mod catalog;

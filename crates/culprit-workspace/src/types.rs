@@ -142,6 +142,10 @@ pub struct ParsedConnection {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub security: Option<ConnectionSecurityInfo>,
+    /// Option key names recognized without effect and not stored (names only, never values).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub options_not_imported: Vec<String>,
 }
 
 /// Editable metadata. Endpoints, credentials, SSH routes and report ownership are retained.

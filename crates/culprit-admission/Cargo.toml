@@ -9,6 +9,9 @@ publish.workspace = true
 [lib]
 doctest = false
 
+[features]
+test-support = []
+
 [dependencies]
 culprit-model = { path = "../culprit-model", default-features = false, features = ["locales"] }
 culprit-protocol = { path = "../culprit-protocol", default-features = false }
@@ -20,3 +23,6 @@ tokio.workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

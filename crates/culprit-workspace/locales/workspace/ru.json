@@ -4,17 +4,31 @@
       "engine.agent.capture_requires_query": "9b117284f697045196f8b12c684aacd935ed225e7a35d3ed7969a51288a5865d",
       "engine.connection.password_cleanup_warning": "f3c3f50623d0c1186e05359c66b4291d87ca57302b1af49938860c0af2604169",
       "engine.connstr.bad_port": "64caac7ee0623f04531333bdeb6132078263e0dfbd80a7183d623f906395abfd",
-      "engine.import.entra_elsewhere": "d627e6943b2620c78a3ebbac2f5cccdc9f2f1f8dd57b89dd62edcdde1a66b822",
-      "engine.import.windows_auth": "cd1b11d6cc4a5104d0f7ca005cec73651f774fcd099fc909436e2cb14b7fae5d",
+      "engine.import.skipped.conflicting_auth_selector": "0df3f5977f9f1684b0abdb9fe99f30e2e2295251be9a22eb35b3ce36e51ff2fe",
+      "engine.import.skipped.conflicting_url_engine": "8e00651af07538e389fe43fc8f57d5be70825131c43b97108f3e919cc0b5e88b",
+      "engine.import.skipped.entra_host_not_allowed": "5439194d75f1f777ec42768c9249ce66c4c01707bffa1185c0c9b464baa0b11a",
+      "engine.import.skipped.unsupported_auth_provider": "cd6133f88f28af8c6cd819fa269dcda2187406297f5b78adf72fbc45a7ac1560",
+      "engine.import.skipped.unsupported_auth_provider_named": "6218a16849b33b0b0350cd1445f148d139a3eddb99e84c0b10447a2fc6d39e6a",
+      "engine.import.skipped.unsupported_auth_selector": "5b9d97b11d4bd7d5a19a424499cf3dffe404de82bb4ce8caf338f8fc057f37bd",
+      "engine.import.skipped.unsupported_auth_selector_named": "52b1be21d808a1e66bbfb8596a844951e85a3c95e09527c360119588c05f3807",
+      "engine.import.skipped.unsupported_engine_auth": "b359e79fefb0e083b913cde161b860f77f3a58cfac3aadaf9753c488c97a0989",
       "engine.registry.duplicate_provider": "5ff92422527cc3478acf528c160f453f6d41773a058b88e3d4e19b2e7cf1b259",
-      "engine.reports.snapshot_format": "57189a696d3a50ba34cd282f3eea93c919cb01148e7a18d3553a3a6b2124edb8"
+      "engine.reports.snapshot_format": "57189a696d3a50ba34cd282f3eea93c919cb01148e7a18d3553a3a6b2124edb8",
+      "engine.ssh.target_refused": "d8632867be928447a8f3c0a9cf2d29379d684fe81f74b21cf45079944c277ece"
     }
   },
   "engine.agent.capture_requires_query": "Для этого анализа захвата требуется доступ на уровне запросов.",
   "engine.connection.password_cleanup_warning": "В хранилище паролей ОС может остаться пароль для службы {service} и учётной записи {account}.",
   "engine.connstr.bad_port": "Порт базы данных должен быть числом от 0 до 65535.",
-  "engine.import.entra_elsewhere": "В исходном профиле используется вход через Microsoft Entra ID, но этот узел не является базой данных Azure; Culprit использует пароль.",
-  "engine.import.windows_auth": "В исходном профиле используется проверка подлинности Windows; Culprit требует SQL-логин и запросит его пароль.",
+  "engine.import.skipped.conflicting_auth_selector": "Пропущено '{name}': в строке подключения найдены противоречивые параметры проверки подлинности.",
+  "engine.import.skipped.conflicting_url_engine": "Пропущено '{name}': движок '{url_engine}' в URL подключения не соответствует этому профилю.",
+  "engine.import.skipped.entra_host_not_allowed": "Пропущено '{name}': Microsoft Entra ID поддерживается только на разрешённых узлах Azure.",
+  "engine.import.skipped.unsupported_auth_provider": "Пропущено '{name}': указанный поставщик проверки подлинности не поддерживается в Culprit.",
+  "engine.import.skipped.unsupported_auth_provider_named": "Пропущено '{name}': поставщик проверки подлинности '{provider}' не поддерживается в Culprit.",
+  "engine.import.skipped.unsupported_auth_selector": "Пропущено '{name}': указанный селектор проверки подлинности не поддерживается в Culprit.",
+  "engine.import.skipped.unsupported_auth_selector_named": "Пропущено '{name}': поток проверки подлинности '{flow}' не поддерживается в Culprit.",
+  "engine.import.skipped.unsupported_engine_auth": "Пропущено '{name}': этот движок не поддерживает проверку подлинности '{auth}'.",
   "engine.registry.duplicate_provider": "Для этого движка уже зарегистрирован провайдер.",
-  "engine.reports.snapshot_format": "Этот снимок использует формат {found}, а эта версия Culprit читает формат {expected}"
+  "engine.reports.snapshot_format": "Этот снимок использует формат {found}, а эта версия Culprit читает формат {expected}",
+  "engine.ssh.target_refused": "Пересылка этого SSH-туннеля на неразрешённую цель отклонена"
 }

@@ -251,8 +251,10 @@ impl DurableFileDeduplicationStore {
             durable_fs::create_directory(directory).map_err(|_| Error::internal(t!("notify.store.failed")))?;
         }
         let lock_path = directory.join("notify-dedup.lock");
-        if !lock_path.exists() {
-            let _ = durable_fs::create_file(&lock_path);
+        match durable_fs::create_file(&lock_path) {
+            Ok(_) => {}
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(_) => return Err(Error::internal(t!("notify.store.failed"))),
         }
         let owner = durable_fs::own_file(&lock_path).map_err(|err| match err {
             durable_fs::OwnershipError::Contended => Error::invalid(t!("notify.store.contended")),
@@ -362,5 +364,26 @@ impl DeduplicationState {
             )));
         }
         Ok(buffer.bytes)
+    }
+}
+
+#[cfg(all(test, unix))]
+mod hardening_tests {
+    use super::DurableFileDeduplicationStore;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    #[test]
+    fn durable_dedup_store_open_refuses_symlinked_or_permissive_lock_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("lock-victim");
+        std::fs::write(&target, b"victim").unwrap();
+        let lock = dir.path().join("notify-dedup.lock");
+        symlink(&target, &lock).unwrap();
+        assert!(DurableFileDeduplicationStore::open(dir.path()).is_err(), "symlinked lock must be refused");
+        std::fs::remove_file(&lock).unwrap();
+
+        std::fs::write(&lock, b"").unwrap();
+        std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(DurableFileDeduplicationStore::open(dir.path()).is_err(), "0o644 lock must be refused");
     }
 }

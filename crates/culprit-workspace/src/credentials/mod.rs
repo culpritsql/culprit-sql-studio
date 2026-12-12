@@ -37,7 +37,8 @@ pub(crate) fn aws() -> culprit_auth_aws::AwsCli {
 pub(crate) fn rds_ca_file(data_dir: &Path) -> Result<PathBuf> {
     let dir = data_dir.join("certs");
     let path = dir.join("rds-global-bundle.pem");
-    let current = std::fs::read(&path).ok();
+    const MAX_RDS_CA_BUNDLE_BYTES: u64 = 2 * 1024 * 1024;
+    let current = private_fs::read_regular_bounded(&path, MAX_RDS_CA_BUNDLE_BYTES).ok();
     if current.as_deref() != Some(culprit_auth_aws::rds_ca_bundle()) {
         private_fs::create_dir(&dir).map_err(|e| culprit_core::Error::internal(format!("{}: {e}", dir.display())))?;
         private_fs::write_atomic(&path, culprit_auth_aws::rds_ca_bundle())

@@ -282,6 +282,7 @@ pub struct TopArgs {
     /// A connection name from list_connections.
     pub connection: String,
     /// What to rank by. Default time.
+    #[serde(default)]
     #[schemars(schema_with = "query_order_schema")]
     pub by: Option<QueryOrder>,
     /// How many queries. Default 15, at most 50.

@@ -1,4 +1,6 @@
-use culprit_protocol::connection::{exclusive_ca_hint, resolve_raw_mode, validate_certificate_options};
+use culprit_protocol::connection::{
+    exclusive_ca_hint, resolve_ca_option, resolve_raw_mode, validate_certificate_options,
+};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -160,8 +162,11 @@ impl Connector {
         }
         let security =
             wire.connection_security().ok_or_else(|| Error::invalid(t!("core.connection_security.not_applicable")))?;
+        culprit_protocol::connection::validate_declared_options(wire, spec)?;
         let (ssl_mode, tls, verifier_ca) = tls_for_in(spec, &security)?;
-        let certificate_hint = exclusive_ca_hint(&security, spec, verifier_ca.map(|_| "sslrootcert"));
+        let verifier_ca_key =
+            verifier_ca.and_then(|_| resolve_ca_option(&security, spec).ok().flatten().map(|(key, _)| key));
+        let certificate_hint = exclusive_ca_hint(&security, spec, verifier_ca_key);
         config.ssl_mode(ssl_mode);
         // tokio-postgres copies the exposed credential into the configuration retained by this connector.
         match spec.auth.as_str() {
@@ -295,7 +300,7 @@ fn tls_policy_in<'a>(
 ) -> Result<(SslMode, Verification, Option<&'a str>)> {
     // Entra and IAM tokens are bearer credentials: never send them over unverified TLS.
     let mode = resolve_raw_mode(security, spec)?;
-    let ca = spec.option("sslrootcert").filter(|path| !path.is_empty());
+    let ca = resolve_ca_option(security, spec)?.map(|(_, path)| path);
     let system_ca = ca.is_some_and(|ca| security.is_system_ca(ca));
     let root_cert = ca.filter(|_| !system_ca);
     let (ssl_mode, verification) = match mode.value.as_str() {
@@ -1015,5 +1020,48 @@ mod tests {
                 "{custom:?} with {downgraded_mode}"
             );
         }
+    }
+
+    #[test]
+    fn tls_policy_rejects_conflicting_ca_and_mode_aliases_and_accepts_agreeing_aliases() {
+        for (k1, k2) in [("sslrootcert", "sslca"), ("sslrootcert", "ssl-ca"), ("ssl-ca", "ssl_ca")] {
+            let mut conflict = spec(Some("verify-full"));
+            conflict.options.insert(k1.into(), "/test/a.pem".into());
+            conflict.options.insert(k2.into(), "/test/b.pem".into());
+            let err = tls_policy(&conflict).expect_err(&format!("conflicting CA aliases {k1}/{k2} must be refused"));
+            assert_eq!(err.code, ErrorCode::InvalidInput);
+            assert_eq!(err.message, t!("core.connection_security.unsupported_certificate_options"));
+        }
+
+        let mut agreed_ca = spec(Some("verify-full"));
+        agreed_ca.options.insert("sslrootcert".into(), "system".into());
+        agreed_ca.options.insert("sslca".into(), "SYSTEM".into());
+        assert_eq!(tls_policy(&agreed_ca).unwrap(), (SslMode::Require, Verification::Full, None));
+
+        for (k1, k2) in [("sslmode", "ssl-mode"), ("sslmode", "ssl_mode")] {
+            let mut conflict = spec(None);
+            conflict.options.insert(k1.into(), "verify-full".into());
+            conflict.options.insert(k2.into(), "disable".into());
+            let err = tls_policy(&conflict).expect_err(&format!("conflicting mode aliases {k1}/{k2} must be refused"));
+            assert_eq!(err.code, ErrorCode::InvalidInput);
+
+            let mut agreed = spec(None);
+            agreed.options.insert(k1.into(), "verify-full".into());
+            agreed.options.insert(k2.into(), "VERIFY-FULL".into());
+            assert_eq!(tls_policy(&agreed).unwrap(), (SslMode::Require, Verification::Full, None));
+        }
+
+        // Undeclared option keys are refused at connector construction naming the key and never the value.
+        let roster = crate::fixture::roster();
+        let postgres = roster.require(&engine_ids::POSTGRES).unwrap();
+        let mut undeclared = spec(Some("verify-full"));
+        undeclared.options.insert("channel_binding".into(), "CANARY_PG_CB".into());
+        let err = admitted_connector(&undeclared, postgres)
+            .err()
+            .expect("pgwire connector must refuse undeclared option channel_binding");
+        assert_eq!(err.code, ErrorCode::InvalidInput);
+        let serialized = serde_json::to_string(&err).unwrap();
+        assert!(serialized.contains("channel_binding"), "{serialized}");
+        assert!(!serialized.contains("CANARY_PG_CB"), "{serialized}");
     }
 }
