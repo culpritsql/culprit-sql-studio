@@ -1006,6 +1006,11 @@ Validation reads saved metadata, checks unattended authentication and configures
 opens no database, object-storage or warehouse connections and creates no runtime state. `collect schema` generates DDL, mappings, canonical
 queries and native ingestion assets without opening a workspace or applying anything to a service.
 
+The Kubernetes and Helm examples copy the ConfigMap data during initialization. The collector reads the same
+private, regular configuration file that validation checked, from a read-only mount at `/run/culprit`.
+Roll out a new pod to apply a configuration or connection change. The Helm chart includes the ConfigMap checksum
+in the pod template. The projected identity token stays on its own read-only volume so it can rotate during a run.
+
 The deployment example uses `{ "kind": "standard", "budget": ... }` and one shared caller budget instead of
 repeating source schedules and budget fields. Its existing 15-second total, 3-second statement and row/byte
 ceilings remain unchanged. Standard targets may omit `schedules`; the selected provider registration supplies
