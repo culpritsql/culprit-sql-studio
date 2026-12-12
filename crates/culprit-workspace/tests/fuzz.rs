@@ -671,7 +671,7 @@ mod leak {
                 include: vec![],
                 source: culprit_core::CandidateSource::PlanScan,
                 reason: format!("because {VALUE}"),
-                sql: Some(sql.into()),
+                sql: Some(culprit_model::SuggestedSql::user_statement(sql)),
                 filter: Some(format!("{COLUMN} = '{VALUE}'")),
                 widens: None,
                 queries: vec![culprit_core::AdviceQuery {
