@@ -131,16 +131,21 @@ impl ClickHouseObservation {
         }
     }
     pub fn is_valid(&self) -> bool {
-        self.identity().is_valid()
+        let identity = self.identity();
+        // The system table supplies a single decoded table component. A dot can be
+        // part of this name. The database, when present, has its own identity slot.
+        identity.is_valid()
+            && identity
+                .qualifiers
+                .get("table")
+                .is_none_or(|name| culprit_model::dialect::is_valid_quoted_identifier_content(name))
             && match self {
                 Self::NodePressure(row) => row.is_valid(),
                 Self::WorkerPoolWindow(row) => row.is_valid(),
                 Self::NodeMinute(row) => closed_minute(row.minute) && row.is_valid(),
                 Self::ActivityMinute(row) => closed_minute(row.minute),
                 Self::PartsMinute(row) => {
-                    closed_minute(row.minute)
-                        && valid_key(&row.table)
-                        && row.new_parts.saturating_add(row.merged_parts) > 0
+                    closed_minute(row.minute) && row.new_parts.saturating_add(row.merged_parts) > 0
                 }
                 Self::DiskSpace(row) => {
                     row.observed_us > 0 && row.total_bytes > 0 && row.available_bytes <= row.total_bytes

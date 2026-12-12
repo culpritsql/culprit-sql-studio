@@ -274,7 +274,7 @@ fn context_message(point: &ClickHouseObservation, context: &ClickHouseObservatio
                 ));
             }
             ClickHouseObservation::AsyncInsert(row)
-                if row.status == "FlushError"
+                if row.failed_flush()
                     && (row.query_id == failure.query_id || row.flush_query_id.as_ref() == Some(&failure.query_id))
                     && row.queued_us <= failure.ended_us
                     && row.flushed_us.is_some_and(|at| at >= failure.started_us) =>
@@ -282,7 +282,7 @@ fn context_message(point: &ClickHouseObservation, context: &ClickHouseObservatio
                 return Some(culprit_model::message!(
                     "provider.clickhouse.flush_context",
                     request = MessageValue::private_engine_text(&row.query_id),
-                    table = &row.table
+                    table = crate::evidence::table_argument(&row.table)
                 ));
             }
             _ => {}
@@ -324,7 +324,11 @@ fn context_message(point: &ClickHouseObservation, context: &ClickHouseObservatio
         ),
         _ => return None,
     };
-    Some(culprit_model::message!("provider.clickhouse.context_table", table = table, observation = record))
+    Some(culprit_model::message!(
+        "provider.clickhouse.context_table",
+        table = crate::evidence::table_argument(table),
+        observation = record
+    ))
 }
 
 /// The two retained operational source keys are reserved for this owner's own records.

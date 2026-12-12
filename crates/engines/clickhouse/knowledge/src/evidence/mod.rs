@@ -54,6 +54,7 @@ mod validation;
 mod workload;
 pub use workload::{CapturedWorkload, ClickHousePopulation, PositionedWorkload};
 mod sharing;
+pub(crate) use incident::table_argument;
 pub use incident::{CLICKHOUSE_INCIDENT_SOURCES, ClickHouseIncident};
 
 /// Additional pressure counters are governed by the same policy that interprets them.
@@ -433,7 +434,7 @@ impl ClickHouseInvestigation {
             && self.target.database == self.request.database
             && matches!(&self.target.location, DatabaseLocation::Server {instance:Some(node),..} if node==&self.request.node)
             && self.request.is_valid()
-            && self.table.as_deref().is_none_or(valid_key)
+            && self.table.as_deref().is_none_or(culprit_model::dialect::is_valid_quoted_identifier_content)
             && self
                 .earlier_request
                 .as_ref()

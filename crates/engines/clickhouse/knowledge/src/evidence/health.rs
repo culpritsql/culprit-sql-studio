@@ -84,7 +84,7 @@ impl ClickHousePartsMinute {
         let time = DateTime::<Utc>::from_timestamp(self.minute, 0).map(|at| at.to_rfc3339()).unwrap_or_default();
         culprit_model::message!(
             "provider.clickhouse.part_flow",
-            table = &self.table,
+            table = super::table_argument(&self.table),
             at = MessageValue::Timestamp(time),
             created = MessageValue::Count(self.new_parts as f64),
             inserted = MessageValue::Count(self.inserted_rows as f64),

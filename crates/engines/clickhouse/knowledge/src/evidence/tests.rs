@@ -59,7 +59,7 @@ fn typed_native_error_families_and_user_cancellation_have_distinct_outcomes() {
         let mut point =
             ClickHouseObservation::Failure(ClickHouseFailure { exception_name: error.into(), ..original.clone() });
         assert_eq!(point.incident(), expected, "{error}");
-        point.redact_for_sharing(&culprit_model::StampLookup::unstamped());
+        point.redact_for_sharing(&culprit_model::StampLookup::unstamped()).unwrap();
         assert_eq!(point.incident(), expected, "{error}");
         let ClickHouseObservation::Failure(row) = point else { unreachable!() };
         let visible = if expected == Some(RejectedQuery) { culprit_model::REDACTED_PLACEHOLDER } else { error };
@@ -254,15 +254,148 @@ fn shared_execution_examples_and_views_do_not_expose_database_qualifiers() {
         assert_eq!(example.tables, [format!("{REDACTED_PLACEHOLDER}.events"), "….checkout".to_owned()]);
         assert_eq!(example.read_rows, 13);
         assert!(example.endpoint.is_none());
-        view.redact_for_sharing(&lookup);
+        view.redact_for_sharing(&lookup).unwrap();
         assert!(view.is_valid());
         let ClickHouseObservation::ViewEvent(row) = &view else { unreachable!() };
         assert_eq!(row.database, REDACTED_PLACEHOLDER);
         assert_eq!(row.view_name, format!("{REDACTED_PLACEHOLDER}.sales"));
         assert_eq!(row.view_target, "….totals");
         assert_eq!(row.written_rows, 8);
-        failure.redact_for_sharing(&lookup);
+        failure.redact_for_sharing(&lookup).unwrap();
         let ClickHouseObservation::Failure(row) = &failure else { unreachable!() };
         assert_eq!(row.exception_name, REDACTED_PLACEHOLDER);
+    }
+}
+
+fn async_insert(status: &str, table: &str) -> ClickHouseObservation {
+    let source = failed_insert();
+    ClickHouseObservation::AsyncInsert(ClickHouseAsyncInsert {
+        node: source.node,
+        database: source.database,
+        table: table.into(),
+        query_id: source.query_id,
+        flush_query_id: None,
+        status: status.into(),
+        queued_us: source.started_us,
+        flushed_us: Some(source.ended_us),
+        bytes: 42,
+    })
+}
+
+#[test]
+fn shared_async_outcomes_preserve_only_declared_failure_and_success_states() {
+    use culprit_model::{REDACTED_PLACEHOLDER, StampLookup};
+    for (status, failed) in [("Ok", false), ("ParsingError", true), ("FlushError", true), ("private_status", false)] {
+        let mut point = async_insert(status, "orders");
+        let incident = failed.then_some(ClickHouseIncident::AsyncInsertFailure);
+        assert_eq!(point.incident(), incident);
+        point.redact_for_sharing(&StampLookup::unstamped()).unwrap();
+        assert_eq!(point.incident(), incident);
+        let ClickHouseObservation::AsyncInsert(row) = &point else { unreachable!() };
+        assert_eq!(row.status, if status == "private_status" { REDACTED_PLACEHOLDER } else { status });
+        assert_eq!(row.bytes, 42);
+        let shared = point.clone();
+        point.redact_for_sharing(&StampLookup::shared()).unwrap();
+        assert_eq!(point, shared);
+    }
+}
+
+#[test]
+fn native_part_states_share_the_identity_token_without_repeating_raw_text() {
+    use culprit_model::{RedactionStamps, RedactionToken, SensitiveKind, StampLookup};
+    let event = |name: &str| {
+        ClickHouseObservation::PartEvent(ClickHousePartEvent {
+            node: "node".into(),
+            database: "shop".into(),
+            table: "events".into(),
+            partition_id: "partition".into(),
+            part_name: "part".into(),
+            query_id: "request".into(),
+            event: name.into(),
+            occurred_us: 4_000_000,
+            duration_ms: 20,
+            rows: 5,
+            size_in_bytes: 83,
+            error: 0,
+        })
+    };
+    let retention = ClickHouseObservation::PartRetention(ClickHousePartRetention {
+        node: "node".into(),
+        database: "shop".into(),
+        table: "events".into(),
+        part_name: "part".into(),
+        bytes_on_disk: 83,
+        attempted_s: 2,
+        observed_us: 4_000_000,
+        removal_state: "PRIVATE_STATE".into(),
+    });
+    let token = RedactionToken::parse(&format!("redacted-{}", "3".repeat(64))).unwrap();
+    for mut point in [retention, event("PRIVATE_STATE"), async_insert("PRIVATE_STATE", "events")] {
+        let mut entries = std::collections::BTreeMap::new();
+        point.visit_sensitive(&mut |kind, value| {
+            if kind == SensitiveKind::NativeState {
+                entries.insert((kind, value.to_owned()), token.clone());
+            }
+        });
+        assert_eq!(entries.len(), 1);
+        let stamps = RedactionStamps::from_entries(entries);
+        point.redact_for_sharing(&stamps.lookup()).unwrap();
+        let wire = serde_json::to_string(&point).unwrap();
+        assert!(!wire.contains("PRIVATE_STATE"));
+        assert!(wire.contains(token.as_str()));
+        let shared = point.clone();
+        point.redact_for_sharing(&StampLookup::shared()).unwrap();
+        assert_eq!(point, shared);
+    }
+    for kind in ["NewPart", "MergeParts"] {
+        let mut known = event(kind);
+        known.redact_for_sharing(&StampLookup::unstamped()).unwrap();
+        assert_eq!(known.identity().qualifiers["event"], kind);
+    }
+}
+
+#[test]
+fn decoded_clickhouse_tables_keep_one_component_and_refuse_invalid_names_before_projection() {
+    use culprit_model::StampLookup;
+    let request = failed_insert().request();
+    let mut target = DatabaseIdentity::server(
+        culprit_clickhouse_portable::ID,
+        &request.database,
+        "example.org",
+        8443,
+        Some(request.node.clone()),
+    );
+    target.incarnation = Some("test-incarnation".into());
+    let scope = |table: &str| ClickhouseFact::ClickHouseInvestigationScope {
+        focus: Box::new(ClickHouseInvestigation {
+            target: target.clone(),
+            request: request.clone(),
+            table: Some(table.into()),
+            earlier_request: None,
+        }),
+    };
+    let table = "year.2026 events";
+    let mut point = async_insert("FlushError", table);
+    let lookup = StampLookup::unstamped();
+    point.redact_for_sharing(&lookup).unwrap();
+    assert_eq!(point.identity().qualifiers["table"], table);
+    let label = culprit_clickhouse_portable::PROFILE.grammar.quote_strict(table).unwrap();
+    assert!(point.summary().contains(&label));
+    let mut approved = scope(table);
+    approved.redact_snapshot_observation(&lookup).unwrap();
+    let ClickhouseFact::ClickHouseInvestigationScope { focus } = approved else { unreachable!() };
+    assert_eq!(focus.table.as_deref(), Some(table));
+    assert_eq!(focus.target.database, focus.request.database);
+    assert!(focus.is_valid());
+    for name in [
+        "",
+        "invalid\u{202e}name",
+        "invalid\nname",
+        &"x".repeat(culprit_model::dialect::MAX_IDENTIFIER_COMPONENT_BYTES + 1),
+    ] {
+        let mut point = async_insert("FlushError", name);
+        assert_eq!(point.incident(), None);
+        assert!(point.redact_for_sharing(&lookup).is_err());
+        assert!(scope(name).redact_snapshot_observation(&lookup).is_err());
     }
 }
