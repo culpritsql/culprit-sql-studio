@@ -166,7 +166,7 @@ mod tests {
     #[test]
     fn rejected_connection_alias_is_absent_from_every_error_representation() {
         let marker = "private-alias-7ef7";
-        let error = ConnectionName::parse(format!("{marker}/invalid")).unwrap_err();
+        let error = ConnectionName::parse(&format!("{marker}/invalid")).unwrap_err();
         assert_eq!(error.code, crate::ErrorCode::InvalidInput);
         assert!(error.hint.as_deref().is_some_and(|hint| !hint.is_empty()));
         for output in [format!("{error}"), format!("{error:?}"), serde_json::to_string(&error).unwrap()] {
