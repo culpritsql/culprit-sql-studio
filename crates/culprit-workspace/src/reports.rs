@@ -1526,6 +1526,75 @@ mod tests {
     }
 
     #[test]
+    fn report_and_sidecar_ids_cannot_select_another_path_or_a_workspace_pointer() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("saved");
+        fs::create_dir(&dir).unwrap();
+        let outside = home.path().join("outside");
+        let mut report = fixture_report("custom.scan-1", 60);
+        let mut pointer = summary_of(&report).for_storage();
+        let oversized = "r".repeat(512);
+        for id in [
+            "",
+            "../outside",
+            r"..\outside",
+            outside.to_str().unwrap(),
+            "bad\0id",
+            "bad\nid",
+            "scan..nested",
+            &oversized,
+            "latest",
+            "latest-1h",
+            "marks",
+            "cloud",
+            "s.summary",
+            "s.events",
+            "s.counters",
+        ] {
+            report.snapshot.id = id.to_owned();
+            pointer.id = id.to_owned();
+            assert!(save(&dir, &report).is_err(), "accepted report id {id:?}");
+            crate::history::keep_scan(&dir, &report.snapshot, None, &[]);
+            assert_eq!(fs::read_dir(&dir).unwrap().count(), 0, "wrote inside the report directory for {id:?}");
+            assert_eq!(fs::read_dir(home.path()).unwrap().count(), 1, "wrote outside for {id:?}");
+
+            let file = dir.join("latest.json");
+            fs::write(&file, serde_json::to_vec(&pointer).unwrap()).unwrap();
+            assert!(latest_summary(&dir, None).is_none());
+            assert!(latest_plan_summary(&dir).is_err());
+            fs::remove_file(file).unwrap();
+        }
+    }
+
+    #[test]
+    fn named_saved_readers_refuse_a_different_engine_even_without_redaction_stamps() {
+        let home = tempfile::tempdir().unwrap();
+        let workspace =
+            crate::Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
+        fs::write(
+            home.path().join("connections.toml"),
+            "[connections.sample]\nengine = 'postgres'\nhost = 'fixture.invalid'\nenvironment = 'local'\n",
+        )
+        .unwrap();
+        let service = workspace.report_service();
+        let report = fixture_report("20261021T100000.000Z", 60);
+        save(&service.try_reports_dir("sample").unwrap(), &report).unwrap();
+        assert!(service.latest_report_with_secrets("sample", None, None).is_err());
+        assert!(service.report_at_with_secrets("sample", &report.snapshot.id, None).is_err());
+        assert!(service.latest_snapshot("sample").is_err());
+        let reached = std::cell::Cell::new(false);
+        assert!(
+            service
+                .select_from_latest("sample", None, |_| {
+                    reached.set(true);
+                    Ok(())
+                })
+                .is_err()
+        );
+        assert!(!reached.get(), "invalid owners must fail before invoking the selector");
+    }
+
+    #[test]
     fn a_non_timestamp_report_id_is_listed_and_pointers_are_not() {
         let dir = std::env::temp_dir().join(format!("culprit-custom-report-id-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
