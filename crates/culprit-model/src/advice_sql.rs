@@ -560,9 +560,7 @@ pub(crate) fn resolve_deadlock_owner_fragments(
             };
         };
         match &top.pin {
-            AdviceReadPin::SingleEngine(None) => {
-                Err("deadlock advice_engine requires a valid enclosing engine")
-            }
+            AdviceReadPin::SingleEngine(None) => Err("deadlock advice_engine requires a valid enclosing engine"),
             AdviceReadPin::SingleEngine(Some(pinned)) => {
                 if pinned.as_str() != owner.as_str() {
                     return Err("deadlock advice_engine does not match the enclosing engine");
@@ -640,9 +638,7 @@ pub fn with_advice_fragments<R>(fragments: AdviceFragmentSet, f: impl FnOnce() -
 /// Deserialize advice SQL with an optional engine fragment set (`None` refuses every product part).
 /// Preserves any enclosing roster map for nested lookups.
 pub fn with_optional_advice_fragments<R>(fragments: Option<AdviceFragmentSet>, f: impl FnOnce() -> R) -> R {
-    let inherited_map = ADVICE_READ_STACK.with(|stack| {
-        stack.borrow().last().and_then(|frame| frame.by_engine.clone())
-    });
+    let inherited_map = ADVICE_READ_STACK.with(|stack| stack.borrow().last().and_then(|frame| frame.by_engine.clone()));
     push_advice_read_frame(fragments, AdviceReadPin::AnonymousFragments, inherited_map, f)
 }
 
@@ -654,24 +650,13 @@ pub fn with_optional_engine_advice_fragments<R>(
     fragments: Option<AdviceFragmentSet>,
     f: impl FnOnce() -> R,
 ) -> R {
-    let inherited_map = ADVICE_READ_STACK.with(|stack| {
-        stack.borrow().last().and_then(|frame| frame.by_engine.clone())
-    });
-    push_advice_read_frame(
-        fragments,
-        AdviceReadPin::SingleEngine(engine_tag.map(str::to_owned)),
-        inherited_map,
-        f,
-    )
+    let inherited_map = ADVICE_READ_STACK.with(|stack| stack.borrow().last().and_then(|frame| frame.by_engine.clone()));
+    push_advice_read_frame(fragments, AdviceReadPin::SingleEngine(engine_tag.map(str::to_owned)), inherited_map, f)
 }
 
 /// Deserialize advice SQL for one admitted [`crate::Engine`].
 pub fn with_engine_advice_fragments<R>(engine: crate::Engine, f: impl FnOnce() -> R) -> R {
-    with_optional_engine_advice_fragments(
-        Some(engine.spec().id.as_str()),
-        Some(engine.dialect().advice_fragments()),
-        f,
-    )
+    with_optional_engine_advice_fragments(Some(engine.spec().id.as_str()), Some(engine.dialect().advice_fragments()), f)
 }
 
 /// Deserialize advice SQL using an explicit [`crate::Roster`] (and optional default engine).
@@ -703,9 +688,16 @@ const MAX_DEFERRED_ADVICE_TOTAL_BYTES: usize = 256 * 1024;
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 enum DeferredAdvicePart {
-    Product { text: String },
-    ProductNumber { value: i64 },
-    ProductSize { value: u64, unit: AdviceSizeUnit },
+    Product {
+        text: String,
+    },
+    ProductNumber {
+        value: i64,
+    },
+    ProductSize {
+        value: u64,
+        unit: AdviceSizeUnit,
+    },
     SchemaObject {
         name: String,
         #[serde(default)]
@@ -717,13 +709,17 @@ enum DeferredAdvicePart {
         #[serde(default)]
         quote: AdviceIdentifierQuote,
     },
-    UserExpression { text: String },
+    UserExpression {
+        text: String,
+    },
     UserValue {
         value: String,
         #[serde(default)]
         style: AdviceLiteralStyle,
     },
-    RedactedIdentifier { sensitive: SensitiveKind },
+    RedactedIdentifier {
+        sensitive: SensitiveKind,
+    },
     RedactedValue,
 }
 
@@ -775,7 +771,10 @@ impl<'de> Deserialize<'de> for DeferredAdviceSql {
         impl<'de> de::DeserializeSeed<'de> for PartsSeed {
             type Value = Vec<DeferredAdvicePart>;
 
-            fn deserialize<D: serde::Deserializer<'de>>(self, deserializer: D) -> std::result::Result<Self::Value, D::Error> {
+            fn deserialize<D: serde::Deserializer<'de>>(
+                self,
+                deserializer: D,
+            ) -> std::result::Result<Self::Value, D::Error> {
                 deserializer.deserialize_seq(PartsVisitor)
             }
         }
@@ -815,8 +814,7 @@ impl DeferredAdviceSql {
         for part in self.parts {
             let resolved = match part {
                 DeferredAdvicePart::Product { text } => {
-                    let fragment =
-                        fragments.intern(&text).ok_or("unregistered or unscoped advice product fragment")?;
+                    let fragment = fragments.intern(&text).ok_or("unregistered or unscoped advice product fragment")?;
                     AdvicePart::fragment(fragment)
                 }
                 DeferredAdvicePart::ProductNumber { value } => AdvicePart::ProductNumber { value },
@@ -959,10 +957,7 @@ pub fn present_suggested(
 }
 
 /// Serialize a front-door JSON value through the ONE advice presentation function.
-pub fn present_json_value<T: Serialize + ?Sized>(
-    value: &T,
-    target: AdvicePresentation,
-) -> Result<serde_json::Value> {
+pub fn present_json_value<T: Serialize + ?Sized>(value: &T, target: AdvicePresentation) -> Result<serde_json::Value> {
     present_json_value_with_map(value, target, Vec::new())
 }
 
@@ -972,9 +967,7 @@ pub fn present_json_value_with_map<T: Serialize + ?Sized>(
     default: AdvicePresentation,
     by_engine: Vec<(EngineId, AdvicePresentation)>,
 ) -> Result<serde_json::Value> {
-    with_presentation_map(default, by_engine, || {
-        serde_json::to_value(value).map_err(|_| crate::invalid_source())
-    })
+    with_presentation_map(default, by_engine, || serde_json::to_value(value).map_err(|_| crate::invalid_source()))
 }
 
 /// Serialize a front-door JSON string through the ONE advice presentation function.
@@ -988,9 +981,7 @@ pub fn present_json_string_with_map<T: Serialize + ?Sized>(
     default: AdvicePresentation,
     by_engine: Vec<(EngineId, AdvicePresentation)>,
 ) -> Result<String> {
-    with_presentation_map(default, by_engine, || {
-        serde_json::to_string(value).map_err(|_| crate::invalid_source())
-    })
+    with_presentation_map(default, by_engine, || serde_json::to_string(value).map_err(|_| crate::invalid_source()))
 }
 
 /// Serialize a pretty-printed front-door JSON string through the ONE advice presentation function.
@@ -1009,10 +1000,7 @@ pub fn presentation_map_for_roster(
     roster: &crate::Roster,
     disclosure: AdviceDisclosure,
 ) -> Vec<(EngineId, AdvicePresentation)> {
-    roster
-        .engines()
-        .map(|engine| (engine.id(), AdvicePresentation::for_owner(disclosure, engine)))
-        .collect()
+    roster.engines().map(|engine| (engine.id(), AdvicePresentation::for_owner(disclosure, engine))).collect()
 }
 
 /// Serialize a front-door JSON value using `default_engine` as the default dialect/grammar and
@@ -1094,11 +1082,7 @@ fn is_database_name_part(part: &AdvicePart) -> bool {
     )
 }
 
-fn validate_database_name_part(
-    part: &AdvicePart,
-    dialect: &dyn Dialect,
-    grammar: &GrammarProfile,
-) -> Result<()> {
+fn validate_database_name_part(part: &AdvicePart, dialect: &dyn Dialect, grammar: &GrammarProfile) -> Result<()> {
     if let AdvicePart::SensitiveIdentifier { value, quote, .. } = part {
         render_identifier(value, *quote, dialect, grammar)?;
     }
@@ -1493,9 +1477,7 @@ impl AdviceSqlBuilder {
             self.schema_object(name, quote);
             if descending {
                 self.fragment(syntax.desc);
-            } else if force_order
-                && let Some(asc) = syntax.asc
-            {
+            } else if force_order && let Some(asc) = syntax.asc {
                 self.fragment(asc);
             }
         }
@@ -1530,6 +1512,15 @@ impl AdviceSqlBuilder {
             self.fragment(syntax.close_paren);
         }
         self
+    }
+
+    /// Use the engine's exact registered option spelling. An extension option remains
+    /// an identifier and must pass through the engine's quoter at both levels.
+    pub fn setting_name(&mut self, name: &str, known: &[AdviceFragment]) -> &mut Self {
+        match known.iter().find(|fragment| fragment.as_str() == name) {
+            Some(fragment) => self.fragment(*fragment),
+            None => self.schema_object(name, AdviceIdentifierQuote::Engine),
+        }
     }
 
     /// Push a typed [`SettingValue`] formatted with standard engine setting literal rules
@@ -2387,30 +2378,22 @@ mod tests {
         let suggested = SuggestedSql::advice(advice);
         let wire_val = serde_json::to_value(&suggested).unwrap();
         assert!(wire_val.is_object(), "default wire form must be object: {wire_val}");
-        let presented_granted = present_json_value(
-            &suggested,
-            AdvicePresentation::granted(&QuoteDoubleDialect, &TEST_GRAMMAR, 2),
-        )
-        .unwrap();
+        let presented_granted =
+            present_json_value(&suggested, AdvicePresentation::granted(&QuoteDoubleDialect, &TEST_GRAMMAR, 2)).unwrap();
         assert_eq!(
             presented_granted,
             serde_json::Value::String(
                 "ALTER DATABASE \"canary_secret_db\" SET log_output = 'canary_secret_val' /* '64MB' */;".into()
             )
         );
-        let presented_redacted = present_json_value(
-            &suggested,
-            AdvicePresentation::redacted(&QuoteDoubleDialect, &TEST_GRAMMAR, 2),
-        )
-        .unwrap();
+        let presented_redacted =
+            present_json_value(&suggested, AdvicePresentation::redacted(&QuoteDoubleDialect, &TEST_GRAMMAR, 2))
+                .unwrap();
         assert_eq!(
             presented_redacted,
             serde_json::Value::String("ALTER DATABASE [database] SET log_output = ? /* '64MB' */;".into())
         );
-        assert_eq!(
-            AdvicePresentation::redacted(&QuoteDoubleDialect, &TEST_GRAMMAR, 1).ident_keep_parts,
-            1
-        );
+        assert_eq!(AdvicePresentation::redacted(&QuoteDoubleDialect, &TEST_GRAMMAR, 1).ident_keep_parts, 1);
     }
 
     #[test]
@@ -2579,11 +2562,9 @@ mod tests {
 
         // 3-part on 1-part-keep grammar: all leading qualifiers collapse to ONE `[database]` placeholder;
         // only the leaf table stays SchemaObject, and Granted preserves every part.
-        for three_part in [
-            &["def", "secret_db", "orders"][..],
-            &[" ", "secret_db", "orders"][..],
-            &["def", "main", "orders"][..],
-        ] {
+        for three_part in
+            [&["def", "secret_db", "orders"][..], &[" ", "secret_db", "orders"][..], &["def", "main", "orders"][..]]
+        {
             let mut b = AdviceSql::builder();
             b.qualified_relation(three_part, &TEST_SYNTAX, &ONE_PART_KEEP_GRAMMAR, 1, AdviceIdentifierQuote::Engine);
             let sql = b.build();
@@ -2653,13 +2634,19 @@ mod tests {
             let mut b = AdviceSql::builder();
             b.qualified_relation(parts, &TEST_SYNTAX, &TEST_GRAMMAR, 2, AdviceIdentifierQuote::Engine);
             let sql = b.build();
-            assert_eq!(sql.render(AdviceDisclosure::Granted, &QuoteDoubleDialect, &TEST_GRAMMAR).unwrap(), expected_granted);
+            assert_eq!(
+                sql.render(AdviceDisclosure::Granted, &QuoteDoubleDialect, &TEST_GRAMMAR).unwrap(),
+                expected_granted
+            );
             assert_eq!(
                 sql.render(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &TEST_GRAMMAR).unwrap(),
                 "[database].\"dbo\".\"orders\""
             );
             let scrubbed = sql.redact(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &TEST_GRAMMAR).unwrap();
-            assert_eq!(scrubbed.redact(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &TEST_GRAMMAR).unwrap(), scrubbed);
+            assert_eq!(
+                scrubbed.redact(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &TEST_GRAMMAR).unwrap(),
+                scrubbed
+            );
             assert_eq!(
                 scrubbed.render(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &TEST_GRAMMAR).unwrap(),
                 "[database].\"dbo\".\"orders\""
@@ -2695,7 +2682,10 @@ mod tests {
                 AdviceIdentifierQuote::Engine,
             );
             assert_eq!(
-                builtin.build().render(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &ONE_PART_KEEP_GRAMMAR).unwrap(),
+                builtin
+                    .build()
+                    .render(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &ONE_PART_KEEP_GRAMMAR)
+                    .unwrap(),
                 format!("\"{builtin_name}\".\"orders\"")
             );
         }
@@ -2708,7 +2698,10 @@ mod tests {
             AdviceIdentifierQuote::Engine,
         );
         assert_eq!(
-            non_builtin.build().render(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &ONE_PART_KEEP_GRAMMAR).unwrap(),
+            non_builtin
+                .build()
+                .render(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &ONE_PART_KEEP_GRAMMAR)
+                .unwrap(),
             "[database].\"orders\""
         );
     }
@@ -2745,8 +2738,9 @@ mod tests {
 
         // An engine registered in `by_engine` still renders cleanly.
         let registered = ScopedAdvice { engine: alpha_id, advice };
-        let rendered = present_json_value_with_map(&registered, alpha_target, vec![(registered.engine.clone(), alpha_target)])
-            .expect("registered engine renders");
+        let rendered =
+            present_json_value_with_map(&registered, alpha_target, vec![(registered.engine.clone(), alpha_target)])
+                .expect("registered engine renders");
         assert_eq!(rendered, serde_json::Value::String("VACUUM ANALYZE;".into()));
     }
 
@@ -2772,10 +2766,7 @@ mod tests {
             crate::plan::sanitize_deadlock_identifier("canary_db.orders", &TWO_PART_DB, 1).as_deref(),
             Some("….orders")
         );
-        assert_eq!(
-            crate::plan::sanitize_deadlock_identifier("….orders", &TWO_PART_DB, 1).as_deref(),
-            Some("….orders")
-        );
+        assert_eq!(crate::plan::sanitize_deadlock_identifier("….orders", &TWO_PART_DB, 1).as_deref(), Some("….orders"));
         // 3+ parts and pre-prefixed chains collapse every non-leaf part behind one `….`, even for builtin names.
         assert_eq!(
             crate::plan::sanitize_deadlock_identifier("def.main.orders", &TWO_PART_DB, 1).as_deref(),
@@ -2804,8 +2795,7 @@ mod tests {
             Some("….dbo.orders")
         );
         assert_eq!(
-            crate::plan::sanitize_deadlock_identifier("srv.canary_db.dbo.orders", &TWO_PART_SCHEMA, 2)
-                .as_deref(),
+            crate::plan::sanitize_deadlock_identifier("srv.canary_db.dbo.orders", &TWO_PART_SCHEMA, 2).as_deref(),
             Some("….dbo.orders")
         );
         assert_eq!(

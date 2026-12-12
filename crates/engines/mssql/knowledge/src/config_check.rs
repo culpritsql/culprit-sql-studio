@@ -15,7 +15,30 @@ use culprit_model::{
     workload::{Cadence, QueryStat, Workload},
 };
 
+use culprit_model::{
+    AdviceFragment, AdviceIdentifierQuote, AdviceSql, AdviceSqlBuilder, SensitiveKind, SettingValue, SuggestedSql,
+};
+use culprit_mssql_portable::advice_fragments as frag;
+
 pub mod query_store;
+
+pub(crate) fn alter_database(database: &str) -> AdviceSqlBuilder {
+    let mut sql = AdviceSql::builder();
+    sql.fragment(frag::ALTER_DATABASE).sensitive(SensitiveKind::DatabaseName, database, AdviceIdentifierQuote::Engine);
+    sql
+}
+
+pub(crate) fn database_option(database: &str, option: AdviceFragment) -> SuggestedSql {
+    let mut sql = alter_database(database);
+    sql.fragment(option);
+    SuggestedSql::advice(sql.build())
+}
+
+fn database_limit(database: &str, option: AdviceFragment, limit: i64, suffix: AdviceFragment) -> SuggestedSql {
+    let mut sql = alter_database(database);
+    sql.fragment(option).number(limit).fragment(suffix);
+    SuggestedSql::advice(sql.build())
+}
 
 fn value<'a>(base: &'a SnapshotBase, names: &[&str]) -> Option<&'a str> {
     names.iter().find_map(|name| base.setting(name).map(|setting| setting.value.as_str()))
@@ -31,9 +54,8 @@ fn is_on(value: &str) -> bool {
 
 /// A SQL Server server option through [`setting_change`]: `sp_configure` with advanced options shown (it refuses
 /// them otherwise) on a server you manage or a Managed Instance; the DB parameter group on RDS.
-fn server_option(server: &ServerInfo, name: &str, value: &str, profile: &Profile) -> SettingChange {
-    let mut change = setting_change(server, name, value, profile);
-    change.sql = change.sql.map(|sql| format!("EXEC sp_configure 'show advanced options', 1;\nRECONFIGURE;\n{sql}"));
+pub(crate) fn advanced_option(mut change: SettingChange) -> SettingChange {
+    change.sql = change.sql.map(|sql| AdviceSql::from_fragment(frag::SHOW_ADVANCED_OPTIONS).concat(sql));
     change
 }
 
@@ -207,13 +229,17 @@ fn words(case: &Case<'_>, server: &ServerInfo, workload: Option<&Workload>, prof
         Case::AutoStatistics { create } => {
             // Some products require statistics they create themselves: SharePoint's content databases run with
             // AUTO_CREATE_STATISTICS off by design.
-            let label = if create { "AUTO_CREATE_STATISTICS" } else { "AUTO_UPDATE_STATISTICS" };
+            let (label, option) = if create {
+                ("AUTO_CREATE_STATISTICS", frag::SET_AUTO_CREATE_STATS)
+            } else {
+                ("AUTO_UPDATE_STATISTICS", frag::SET_AUTO_UPDATE_STATS)
+            };
             let mut words = setting_words(
                 t!("check.config.auto_statistics.title", setting = label),
                 t!("check.config.auto_statistics.summary"),
                 Fix {
                     summary: t!("check.config.auto_statistics.fix"),
-                    sql: Some(format!("ALTER DATABASE {db} SET {label} ON;")),
+                    sql: Some(database_option(db, option)),
                     cost: None,
                 },
             );
@@ -223,7 +249,7 @@ fn words(case: &Case<'_>, server: &ServerInfo, workload: Option<&Workload>, prof
             words
         }
         Case::CompatibilityLevel { level, latest, cloud } => {
-            let (level, latest) = (level.to_string(), latest.to_string());
+            let level = level.to_string();
             let mut words = setting_words(
                 t!("check.config.compatibility_level.title", level = &level),
                 match cloud {
@@ -237,7 +263,7 @@ fn words(case: &Case<'_>, server: &ServerInfo, workload: Option<&Workload>, prof
                 },
                 Fix {
                     summary: t!("check.config.compatibility_level.fix"),
-                    sql: Some(format!("ALTER DATABASE {db} SET COMPATIBILITY_LEVEL = {latest};")),
+                    sql: Some(database_limit(db, frag::SET_COMPATIBILITY, i64::from(latest), frag::SEMICOLON)),
                     cost: None,
                 },
             );
@@ -245,13 +271,18 @@ fn words(case: &Case<'_>, server: &ServerInfo, workload: Option<&Workload>, prof
             words
         }
         Case::CostThreshold => {
-            let change = server_option(server, "cost threshold for parallelism", "50", profile);
+            let change = advanced_option(setting_change(
+                server,
+                "cost threshold for parallelism",
+                &SettingValue::number(50),
+                profile,
+            ));
             setting_words(
                 t!("check.config.cost_threshold.title"),
                 t!("check.config.cost_threshold.summary"),
                 Fix {
                     summary: [t!("check.config.cost_threshold.fix"), change.how].join(" "),
-                    sql: change.sql,
+                    sql: change.sql.map(SuggestedSql::advice),
                     cost: None,
                 },
             )
@@ -261,7 +292,7 @@ fn words(case: &Case<'_>, server: &ServerInfo, workload: Option<&Workload>, prof
             t!("check.config.legacy_cardinality_estimation.summary"),
             Fix {
                 summary: t!("check.config.legacy_cardinality_estimation.fix"),
-                sql: Some("ALTER DATABASE SCOPED CONFIGURATION SET LEGACY_CARDINALITY_ESTIMATION = OFF;".into()),
+                sql: Some(SuggestedSql::from_fragment(frag::DISABLE_LEGACY_CARDINALITY)),
                 cost: None,
             },
         ),
@@ -270,14 +301,19 @@ fn words(case: &Case<'_>, server: &ServerInfo, workload: Option<&Workload>, prof
             let fix = if scoped {
                 Fix {
                     summary: t!("check.config.maxdop.fix_database"),
-                    sql: Some(format!("ALTER DATABASE SCOPED CONFIGURATION SET MAXDOP = {cap:.0};")),
+                    sql: {
+                        let mut sql = AdviceSql::builder();
+                        sql.fragment(frag::SCOPED_MAXDOP).number(cap as i64).fragment(frag::SEMICOLON);
+                        Some(SuggestedSql::advice(sql.build()))
+                    },
                     cost: None,
                 }
             } else {
-                let change = setting_change(server, "max degree of parallelism", &format!("{cap:.0}"), profile);
+                let change =
+                    setting_change(server, "max degree of parallelism", &SettingValue::number(cap as i64), profile);
                 Fix {
                     summary: [t!("check.config.maxdop.fix_server"), change.how].join(" "),
-                    sql: change.sql,
+                    sql: change.sql.map(SuggestedSql::advice),
                     cost: None,
                 }
             };
@@ -475,7 +511,7 @@ fn read_committed_snapshot_words(workload: Option<&Workload>, db: &str, r: &Rcsi
                 t!("check.config.read_committed_snapshot.title.advice"),
                 Fix {
                     summary: t!("check.config.read_committed_snapshot.fix"),
-                    sql: Some(format!("ALTER DATABASE {db} SET READ_COMMITTED_SNAPSHOT ON WITH NO_WAIT;")),
+                    sql: Some(database_option(db, frag::SET_RCSI_NO_WAIT)),
                     cost: Some(if r.snapshot_isolation {
                         t!("check.config.read_committed_snapshot.fix_cost.versions_kept")
                     } else {
@@ -601,11 +637,11 @@ impl Diagnosis for MssqlConfigDiagnosis {
     }
 
     fn word(&self, wording: &Wording<'_>, case: &Self::Case<'_>) -> Words {
-        let db = wording.quote_identifier(&wording.server().database);
+        let db = wording.server().database.as_str();
         match case {
-            MssqlConfigCase::QueryStore(case) => query_store::words(case, &db),
+            MssqlConfigCase::QueryStore(case) => query_store::words(case, db),
             MssqlConfigCase::Setting { case, workload, profile } => {
-                words(case, wording.server(), *workload, profile, &db)
+                words(case, wording.server(), *workload, profile, db)
             }
         }
     }

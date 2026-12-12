@@ -599,25 +599,40 @@ fn connection_churn_spec(_: ServerPolicyInput<'_>) -> Option<ConnectionChurnSpec
     })
 }
 
-fn change_setting(_: ServerPolicyInput<'_>, name: &str, value: &str) -> SettingChange {
+fn change_setting(_: ServerPolicyInput<'_>, name: &str, value: &culprit_model::SettingValue<'_>) -> SettingChange {
+    use crate::advice_fragments as frag;
+    use culprit_model::{AdviceIdentifierQuote, AdviceSql};
+
     // ALTER SYSTEM writes postgresql.auto.conf, whose grammar rejects embedded line feeds.
-    let literal = GRAMMAR.setting_literal(value).filter(|_| !value.contains('\n'));
-    SettingChange {
-        how: t!("core.engines.postgres.change_setting", name = name, value = value),
-        sql: literal.map(|literal| format!("ALTER SYSTEM SET {name} = {literal};\nSELECT pg_reload_conf();")),
-    }
+    let text = value.display_text();
+    let parts: Vec<_> = name.split('.').collect();
+    let sql = (!text.contains(['\0', '\n']) && !parts.contains(&"")).then(|| {
+        let mut sql = AdviceSql::builder();
+        sql.fragment(frag::ALTER_SYSTEM_SET)
+            .qualified_object(&parts, &frag::ADVICE_SYNTAX, AdviceIdentifierQuote::Engine)
+            .fragment(frag::family::SETTING_EQUALS)
+            .setting_value_literal(value, &frag::ADVICE_SYNTAX)
+            .fragment(frag::RELOAD_CONFIG);
+        sql.build()
+    });
+    SettingChange { how: t!("core.engines.postgres.change_setting", name = name, value = text), sql }
 }
 
-fn database_setting(server: ServerPolicyInput<'_>, name: &str, value: &str) -> Option<SettingChange> {
-    if !USER_SETTINGS.iter().any(|s| s.eq_ignore_ascii_case(name)) {
-        return None;
-    }
-    Some(SettingChange {
-        how: t!("core.engines.postgres.database_setting", name = name, value = value),
-        sql: GRAMMAR
-            .setting_literal(value)
-            .map(|literal| format!("ALTER DATABASE {} SET {name} = {literal};", Postgres.quote(server.database))),
-    })
+fn database_setting(
+    server: ServerPolicyInput<'_>,
+    name: &str,
+    value: &culprit_model::SettingValue<'_>,
+) -> Option<SettingChange> {
+    use crate::advice_fragments as frag;
+
+    let name = USER_SETTINGS.iter().copied().find(|s| s.eq_ignore_ascii_case(name))?;
+    let text = value.display_text();
+    let sql = (!text.contains('\0')).then(|| {
+        let mut sql = frag::family::database_setting(server.database, name);
+        sql.setting_value_literal(value, &frag::ADVICE_SYNTAX).fragment(frag::family::SEMICOLON);
+        sql.build()
+    });
+    Some(SettingChange { how: t!("core.engines.postgres.database_setting", name = name, value = text), sql })
 }
 
 fn refresh_statistics(dialect: &dyn Dialect, target: &str) -> Fix {
@@ -669,10 +684,7 @@ fn missing_unfinished_runs_reason(_: bool, _: Option<&str>, _: &str) -> String {
 }
 
 #[cfg(feature = "native-profile")]
-fn table_ddl_generated_column_clauses(
-    nullable: bool,
-    default: Option<&str>,
-) -> Option<culprit_model::AdviceSql> {
+fn table_ddl_generated_column_clauses(nullable: bool, default: Option<&str>) -> Option<culprit_model::AdviceSql> {
     use crate::advice_fragments::{self as frag, family as fam};
     let nullability = if nullable { fam::NULL_KW } else { fam::NOT_NULL };
     let mut b = culprit_model::AdviceSql::builder();

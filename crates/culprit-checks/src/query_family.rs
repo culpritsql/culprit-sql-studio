@@ -23,7 +23,7 @@ pub struct StatementPolicy {
     pub sample_split: fn(&str) -> Option<SampleSplit>,
     pub statement_body: fn(&str) -> &str,
     pub statement_handle: fn(&str) -> String,
-    pub parameterize_database: fn(&Wording<'_>) -> Option<String>,
+    pub parameterize_database: fn(&Wording<'_>) -> Option<culprit_model::SuggestedSql>,
 }
 
 pub struct QueryFamilyDiagnosis {

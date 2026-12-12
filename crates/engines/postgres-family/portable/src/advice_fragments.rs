@@ -38,6 +38,9 @@ culprit_model::declare_advice_fragments! {
         DDL_ON => " ON ",
         DDL_INCLUDE_OPEN => " INCLUDE (",
         DDL_WHERE => " WHERE ",
+        ALTER_DATABASE => "ALTER DATABASE ",
+        SET_DATABASE_OPTION => " SET ",
+        SETTING_EQUALS => " = ",
     };
 }
 
@@ -62,3 +65,15 @@ pub static TABLE_DDL_SYNTAX: TableDdlSyntax = TableDdlSyntax {
     where_kw: DDL_WHERE,
     clustering_keywords: [None, None],
 };
+
+/// Database names are private. Setting names are public, quoted identifiers.
+pub fn database_setting(database: &str, name: &str) -> culprit_model::AdviceSqlBuilder {
+    use culprit_model::{AdviceIdentifierQuote, AdviceSql, SensitiveKind};
+    let mut sql = AdviceSql::builder();
+    sql.fragment(ALTER_DATABASE)
+        .sensitive(SensitiveKind::DatabaseName, database, AdviceIdentifierQuote::Engine)
+        .fragment(SET_DATABASE_OPTION)
+        .schema_object(name, AdviceIdentifierQuote::Engine)
+        .fragment(SETTING_EQUALS);
+    sql
+}

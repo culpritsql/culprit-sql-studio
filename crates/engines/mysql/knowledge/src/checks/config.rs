@@ -1,6 +1,9 @@
 //! Configuration diagnoses from an admitted MySQL-family scan.
 use std::sync::LazyLock;
 
+use culprit_model::{AdviceSql, SettingValue, SuggestedSql};
+use culprit_mysql_portable::advice_fragments as frag;
+
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Scan, ScoreBasis, Verdict, Wording, Words,
     evidence::{Requirement, counter_rate_per_day},
@@ -42,12 +45,12 @@ pub enum Case<'s> {
     /// it where it lacks it.
     SlowQueryLog {
         lower_already: bool,
-        output: Option<String>,
+        output: Option<SettingValue<'static>>,
     },
     /// performance_schema is off; `logged`: Culprit reads the slow query log instead.
     PerformanceSchemaOff {
         logged: bool,
-        enable_slow_log: Vec<(&'static str, String)>,
+        enable_slow_log: Vec<(&'static str, SettingValue<'static>)>,
     },
     StatementsDigest,
     /// The digest table is full: its size as set, the digests lost, the share of statement time in the anonymous row,
@@ -56,7 +59,7 @@ pub enum Case<'s> {
         size: &'s str,
         lost: f64,
         untracked_share: f64,
-        room: String,
+        room: i64,
     },
     /// Statements cut off at max_digest_length.
     DigestLength {
@@ -81,10 +84,7 @@ fn settings(base: &SnapshotBase) -> Vec<Case<'_>> {
     // With performance_schema off, its finding already leads with the slow query log.
     let ps_off = value(base, &["performance_schema"]).is_some_and(|v| !is_on(v));
     if value(base, &["slow_query_log"]).is_some_and(|v| !is_on(v)) && !ps_off {
-        let output = value(base, &["log_output"]).unwrap_or("FILE").trim().to_ascii_uppercase();
-        let output = (!output.split(',').any(|o| o.trim() == "TABLE")).then(|| {
-            if output.is_empty() || output == "NONE" { "TABLE".to_string() } else { format!("{output},TABLE") }
-        });
+        let output = table_output(base);
         // A second is the threshold to suggest, never a raise: one already lower (0.2 s) logs more and stays.
         let lower_already =
             value(base, &["long_query_time"]).and_then(|v| v.trim().parse::<f64>().ok()).is_some_and(|t| t <= 1.0);
@@ -134,7 +134,7 @@ fn health(base: &SnapshotBase) -> Vec<Case<'_>> {
             if total_ms + untracked_ms > 0.0 { untracked_ms / (total_ms + untracked_ms) } else { 0.0 };
         // More room than it has now (-1 is "sized automatically"): 50,000, or twice what it holds.
         let room = size.trim().parse::<f64>().ok().filter(|s| *s > 0.0).map_or(50_000.0, |s| (s * 2.0).max(50_000.0));
-        out.push(Case::DigestsLost { size, lost, untracked_share, room: format!("{room:.0}") });
+        out.push(Case::DigestsLost { size, lost, untracked_share, room: room.round_ties_even() as i64 });
     }
     let truncated = base.queries().iter().filter(|q| q.text.trim_end().ends_with("...")).count();
     if truncated >= 3 && number(base, "max_digest_length").is_some_and(|v| v <= 1024.0) {
@@ -220,12 +220,12 @@ fn words(case: &Case<'_>, server: &ServerInfo, profile: &Profile, clock: Counter
     match *case {
         Case::BufferPool { pool, data, hit, reads } => buffer_pool_words(server, profile, name, pool, data, hit, reads),
         Case::SlowQueryLog { lower_already, ref output } => {
-            let mut changes = vec![("slow_query_log", "ON")];
+            let mut changes = vec![("slow_query_log", SettingValue::static_fragment(frag::SETTING_ON))];
             if !lower_already {
-                changes.push(("long_query_time", "1"));
+                changes.push(("long_query_time", SettingValue::number(1)));
             }
-            if let Some(output) = output.as_deref() {
-                changes.push(("log_output", output));
+            if let Some(output) = output {
+                changes.push(("log_output", output.clone()));
             }
             let change = settings_change_in(server, &changes, profile);
             let mut fix = vec![t!("check.config.slow_query_log.fix"), change.how];
@@ -237,7 +237,7 @@ fn words(case: &Case<'_>, server: &ServerInfo, profile: &Profile, clock: Counter
                 t!("check.config.slow_query_log.summary"),
                 Fix {
                     summary: fix.join(" "),
-                    sql: change.sql,
+                    sql: change.sql.map(SuggestedSql::advice),
                     // What the table costs the lock time every check reads: the reason Culprit asks for it said
                     // beside it.
                     cost: product.is_some_and(|product| product.slow_log_table_lock_time_counts_run).then(|| {
@@ -256,7 +256,11 @@ fn words(case: &Case<'_>, server: &ServerInfo, profile: &Profile, clock: Counter
             } else {
                 t!("check.config.performance_schema.summary", server = name)
             };
-            let restart = restart_change(server, profile, &[("performance_schema", "ON")]);
+            let restart = restart_change(
+                server,
+                profile,
+                &[("performance_schema", SettingValue::static_fragment(frag::SETTING_ON))],
+            );
             // Where it is set ([`restart_change`]): the server configuration file, or a managed service's own control,
             // which needs a reboot.
             let at_next_restart = match server.platform().and_then(|p| p.settings_control()) {
@@ -267,15 +271,20 @@ fn words(case: &Case<'_>, server: &ServerInfo, profile: &Profile, clock: Counter
                 .join(" "),
                 None => t!("check.config.performance_schema.fix.at_next_restart_my_cnf"),
             };
-            let changes: Vec<_> = enable_slow_log.iter().map(|(name, value)| (*name, value.as_str())).collect();
-            let now = (!changes.is_empty()).then(|| settings_change_in(server, &changes, profile));
+            let now = (!enable_slow_log.is_empty()).then(|| settings_change_in(server, enable_slow_log, profile));
             let (fix_summary, sql) = match now {
                 Some(now) => (
                     [t!("check.config.performance_schema.fix.slow_log_first"), now.how, at_next_restart].join(" "),
                     match (now.sql, restart.sql) {
-                        (Some(now), Some(restart)) => Some(format!(
-                            "-- Now, no restart (connections opened earlier keep the old threshold):\n{now}\n\n{restart}"
-                        )),
+                        (Some(now), Some(restart)) => {
+                            let mut sql = AdviceSql::builder();
+                            sql.fragment(frag::NOW_GUIDANCE)
+                                .push_advice(now)
+                                .fragment(frag::NEWLINE)
+                                .fragment(frag::NEWLINE)
+                                .push_advice(restart);
+                            Some(sql.build())
+                        }
                         (now, restart) => now.or(restart),
                     },
                 ),
@@ -284,7 +293,11 @@ fn words(case: &Case<'_>, server: &ServerInfo, profile: &Profile, clock: Counter
             let mut words = setting_words(
                 t!("check.config.performance_schema.title"),
                 summary,
-                Fix { summary: fix_summary, sql, cost: Some(t!("check.config.performance_schema.fix_cost")) },
+                Fix {
+                    summary: fix_summary,
+                    sql: sql.map(SuggestedSql::advice),
+                    cost: Some(t!("check.config.performance_schema.fix_cost")),
+                },
             );
             words.verify = vec![t!("check.config.verify.after_restart")];
             words
@@ -294,15 +307,13 @@ fn words(case: &Case<'_>, server: &ServerInfo, profile: &Profile, clock: Counter
             t!("check.config.statements_digest.summary"),
             Fix {
                 summary: t!("check.config.statements_digest.fix"),
-                sql: Some(
-                    "UPDATE performance_schema.setup_consumers SET ENABLED = 'YES' WHERE NAME = 'statements_digest';"
-                        .into(),
-                ),
+                sql: Some(SuggestedSql::from_fragment(frag::ENABLE_DIGESTS)),
                 cost: None,
             },
         ),
-        Case::DigestsLost { size, lost, untracked_share, ref room } => {
-            let change = restart_change(server, profile, &[("performance_schema_digests_size", room.as_str())]);
+        Case::DigestsLost { size, lost, untracked_share, room } => {
+            let change =
+                restart_change(server, profile, &[("performance_schema_digests_size", SettingValue::number(room))]);
             let mut words = setting_words(
                 t!("check.config.digests_lost.title"),
                 t!(
@@ -314,15 +325,13 @@ fn words(case: &Case<'_>, server: &ServerInfo, profile: &Profile, clock: Counter
                 ),
                 Fix {
                     summary: [t!("check.config.digests_lost.fix"), change.how].join(" "),
-                    sql: Some(match change.sql {
-                        Some(restart) => format!(
-                            "{restart}\n-- or start over now:\nTRUNCATE TABLE performance_schema.events_statements_summary_by_digest;"
-                        ),
-                        None => {
-                            "-- Start over now:\nTRUNCATE TABLE performance_schema.events_statements_summary_by_digest;"
-                                .into()
-                        }
-                    }),
+                    sql: {
+                        let prefix = match change.sql {
+                            Some(restart) => restart.concat(AdviceSql::from_fragment(frag::ALTERNATE_RESET_GUIDANCE)),
+                            None => AdviceSql::from_fragment(frag::RESET_GUIDANCE),
+                        };
+                        Some(SuggestedSql::advice(prefix.concat(AdviceSql::from_fragment(frag::RESET_DIGESTS))))
+                    },
                     cost: None,
                 },
             );
@@ -340,9 +349,9 @@ fn words(case: &Case<'_>, server: &ServerInfo, profile: &Profile, clock: Counter
                 server,
                 profile,
                 &[
-                    ("max_digest_length", "4096"),
-                    ("performance_schema_max_digest_length", "4096"),
-                    ("performance_schema_max_sql_text_length", "4096"),
+                    ("max_digest_length", SettingValue::number(4096)),
+                    ("performance_schema_max_digest_length", SettingValue::number(4096)),
+                    ("performance_schema_max_sql_text_length", SettingValue::number(4096)),
                 ],
             );
             let mut words = setting_words(
@@ -350,7 +359,7 @@ fn words(case: &Case<'_>, server: &ServerInfo, profile: &Profile, clock: Counter
                 t!("check.config.digest_length.summary"),
                 Fix {
                     summary: [t!("check.config.digest_length.fix"), change.how].join(" "),
-                    sql: change.sql,
+                    sql: change.sql.map(SuggestedSql::advice),
                     cost: Some(t!("check.config.digest_length.fix_cost")),
                 },
             );
@@ -416,40 +425,56 @@ fn buffer_pool_words(
     words
 }
 
+/// Preserve destinations already configured by the operator. They remain private even
+/// when adding the product-chosen TABLE destination to the same literal.
+fn table_output(base: &SnapshotBase) -> Option<SettingValue<'static>> {
+    let Some(output) = value(base, &["log_output"]) else {
+        return Some(SettingValue::static_fragment(frag::FILE_TABLE_OUTPUT));
+    };
+    let output = output.trim().to_ascii_uppercase();
+    if output.split(',').any(|entry| entry.trim() == "TABLE") {
+        None
+    } else if output.is_empty() || output == "NONE" {
+        Some(SettingValue::static_fragment(frag::TABLE_OUTPUT))
+    } else {
+        Some(SettingValue::user(format!("{output},TABLE")))
+    }
+}
+
 /// The settings that have the server log slow statements to the table Culprit reads (and, on MariaDB, count index
 /// reads), without a restart. Empty when the existing log already does this.
-fn slow_log_changes(base: &SnapshotBase) -> Vec<(&'static str, String)> {
-    let mut changes: Vec<(&str, String)> = Vec::new();
-    if value(base, &["userstat"]).is_some_and(|v| !is_on(v)) {
-        changes.push(("userstat", "ON".into()));
+fn slow_log_changes(base: &SnapshotBase) -> Vec<(&'static str, SettingValue<'static>)> {
+    let mut changes = Vec::new();
+    for name in ["userstat", "slow_query_log"] {
+        if value(base, &[name]).is_some_and(|v| !is_on(v)) {
+            changes.push((name, SettingValue::static_fragment(frag::SETTING_ON)));
+        }
     }
-    if value(base, &["slow_query_log"]).is_some_and(|v| !is_on(v)) {
-        changes.push(("slow_query_log", "ON".into()));
-    }
-    let output = value(base, &["log_output"]).unwrap_or("FILE").trim().to_ascii_uppercase();
-    if !output.split(',').any(|o| o.trim() == "TABLE") {
-        let output =
-            if output.is_empty() || output == "NONE" { "TABLE".to_string() } else { format!("{output},TABLE") };
+    if let Some(output) = table_output(base) {
         changes.push(("log_output", output));
     }
     if number(base, "long_query_time").is_none_or(|t| t > 1.0) {
-        changes.push(("long_query_time", "0.1".into()));
+        changes.push(("long_query_time", SettingValue::static_fragment(frag::TENTH_SECOND)));
     }
     changes
 }
 
 /// Settings read only at startup: the server configuration (my.cnf) and a restart on a server you manage; the
 /// platform's control and a reboot on a managed one.
-fn restart_change(server: &ServerInfo, profile: &Profile, changes: &[(&str, &str)]) -> SettingChange {
+fn restart_change(server: &ServerInfo, profile: &Profile, changes: &[(&str, SettingValue<'_>)]) -> SettingChange {
     let managed = settings_change_in(server, changes, profile);
     if managed.sql.is_none() {
         return SettingChange { how: [managed.how, t!("check.config.reboot_needed")].join(" "), sql: None };
     }
-    let lines: Vec<String> = changes.iter().map(|(n, v)| format!("{n} = {v}")).collect();
-    SettingChange {
-        how: t!("check.config.my_cnf_and_restart"),
-        sql: Some(format!("-- In the server configuration (my.cnf), then restart:\n[mysqld]\n{}", lines.join("\n"))),
+    let mut sql = AdviceSql::builder();
+    sql.fragment(frag::RESTART_GUIDANCE);
+    for (index, (name, value)) in changes.iter().enumerate() {
+        if index != 0 {
+            sql.fragment(frag::NEWLINE);
+        }
+        sql.setting_name(name, frag::SETTING_NAMES).fragment(frag::SETTING_EQUALS).setting_value_pragma(value);
     }
+    SettingChange { how: t!("check.config.my_cnf_and_restart"), sql: Some(sql.build()) }
 }
 
 /// Bytes of this database's InnoDB tables: those with a clustered primary key (InnoDB's), and those without a primary

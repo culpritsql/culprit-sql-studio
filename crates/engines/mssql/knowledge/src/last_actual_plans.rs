@@ -137,7 +137,9 @@ fn setting_words(off: SettingOff) -> Words {
             f.summary = summary.join(" ");
             f.fix = Some(Fix {
                 summary: t!("check.last_actual_plans.last_query_plan_stats.fix"),
-                sql: Some("ALTER DATABASE SCOPED CONFIGURATION SET LAST_QUERY_PLAN_STATS = ON;".into()),
+                sql: Some(culprit_model::SuggestedSql::from_fragment(
+                    culprit_mssql_portable::advice_fragments::ENABLE_LAST_PLAN_STATS,
+                )),
                 cost: Some(t!("check.last_actual_plans.last_query_plan_stats.fix_cost")),
             });
             f.verify = vec![t!(
@@ -151,7 +153,9 @@ fn setting_words(off: SettingOff) -> Words {
             f.summary = t!("check.last_actual_plans.lightweight_query_profiling.summary");
             f.fix = Some(Fix {
                 summary: t!("check.last_actual_plans.lightweight_query_profiling.fix"),
-                sql: Some("ALTER DATABASE SCOPED CONFIGURATION SET LIGHTWEIGHT_QUERY_PROFILING = ON;".into()),
+                sql: Some(culprit_model::SuggestedSql::from_fragment(
+                    culprit_mssql_portable::advice_fragments::ENABLE_LIGHTWEIGHT_PROFILING,
+                )),
                 cost: Some(t!("check.last_actual_plans.lightweight_query_profiling.fix_cost")),
             });
             f.verify = vec![t!(

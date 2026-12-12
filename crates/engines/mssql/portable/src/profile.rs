@@ -460,15 +460,27 @@ fn unused_index_advice(_: ServerPolicyInput<'_>, _: Option<&str>) -> String {
     t!("core.engines.mssql.unused_index")
 }
 
-fn change_setting(_: ServerPolicyInput<'_>, name: &str, value: &str) -> SettingChange {
-    let literal = GRAMMAR.setting_literal(value);
+fn change_setting(_: ServerPolicyInput<'_>, name: &str, value: &culprit_model::SettingValue<'_>) -> SettingChange {
+    use crate::advice_fragments as frag;
+    use culprit_model::{AdviceIdentifierQuote, AdviceSql};
+
+    let mut sql = AdviceSql::builder();
+    sql.fragment(frag::EXEC_SP_CONFIGURE)
+        .schema_object(name, AdviceIdentifierQuote::StringLiteral)
+        .fragment(frag::COMMA_SPACE)
+        .setting_value_literal(value, &frag::ADVICE_SYNTAX)
+        .fragment(frag::RECONFIGURE);
     SettingChange {
-        how: t!("core.engines.mssql.change_setting", name = name, value = value),
-        sql: literal.map(|literal| format!("EXEC sp_configure '{name}', {literal};\nRECONFIGURE;")),
+        how: t!("core.engines.mssql.change_setting", name = name, value = value.display_text()),
+        sql: Some(sql.build()),
     }
 }
 
-fn no_database_setting(_: ServerPolicyInput<'_>, _: &str, _: &str) -> Option<SettingChange> {
+fn no_database_setting(
+    _: ServerPolicyInput<'_>,
+    _: &str,
+    _: &culprit_model::SettingValue<'_>,
+) -> Option<SettingChange> {
     None
 }
 
@@ -582,10 +594,7 @@ fn is_large_value_column_type(data_type: &str) -> bool {
 }
 
 #[cfg(feature = "native-profile")]
-fn table_ddl_generated_column_clauses(
-    nullable: bool,
-    _: Option<&str>,
-) -> Option<culprit_model::AdviceSql> {
+fn table_ddl_generated_column_clauses(nullable: bool, _: Option<&str>) -> Option<culprit_model::AdviceSql> {
     use crate::advice_fragments as frag;
     let nullability = if nullable { frag::NULL_KW } else { frag::NOT_NULL };
     let mut b = culprit_model::AdviceSql::builder();

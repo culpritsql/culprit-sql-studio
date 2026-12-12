@@ -310,12 +310,20 @@ pub fn log_next_waits(
     let seconds = slower_than.map_or(1.0, |ms| ms / 1_000.0);
     let current = setting("long_query_time").and_then(|s| s.value.trim().parse::<f64>().ok());
     let logging = on("slow_query_log") || on("log_slow_query");
-    let mut changes: Vec<(&str, String)> = Vec::new();
+    use culprit_model::SettingValue;
+    let mut changes = Vec::new();
     if !logging {
-        changes.push(("slow_query_log", "ON".into()));
+        changes.push((
+            "slow_query_log",
+            SettingValue::static_fragment(culprit_mysql_portable::advice_fragments::SETTING_ON),
+        ));
     }
     if current.is_none_or(|c| c > seconds) {
-        changes.push(("long_query_time", format!("{seconds}")));
+        let threshold = match slower_than {
+            Some(_) => SettingValue::user(seconds.to_string()),
+            None => SettingValue::number(1),
+        };
+        changes.push(("long_query_time", threshold));
     }
     let bar = format::digits(format!("{}", current.filter(|c| *c <= seconds).unwrap_or(seconds)));
     let keeps = |logging: &str| {
@@ -332,8 +340,7 @@ pub fn log_next_waits(
     if changes.is_empty() {
         return LockHolder { lead: [t!("support.lock_holder.mysql.look"), keeps("already")].join(" "), sql: None };
     }
-    let pairs: Vec<(&str, &str)> = changes.iter().map(|(n, v)| (*n, v.as_str())).collect();
-    let change = culprit_check_kit::settings::settings_change(server, &pairs, profile);
+    let change = culprit_check_kit::settings::settings_change(server, &changes, profile);
     LockHolder {
         lead: [t!("support.lock_holder.logged_instead"), change.how, keeps("then")].join(" "),
         sql: change.sql,
