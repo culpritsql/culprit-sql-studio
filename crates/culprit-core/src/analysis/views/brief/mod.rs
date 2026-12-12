@@ -148,7 +148,7 @@ mod tests {
         crate::i18n::scope("fr", || {
             let waited = Metric::said(crate::key!("check.row_lock_waits.metric.time"), 152_000.0, Unit::Ms);
             assert_ne!(waited.label, "Time waiting since start");
-            assert_eq!(metric_text(&waited), crate::analysis::signals::total_wait(152_000.0));
+            assert_eq!(metric_text(&waited), culprit_check_kit::workload_finding::total_wait(152_000.0));
             assert_ne!(metric_text(&waited), format::duration(152_000.0));
         });
     }
@@ -326,8 +326,11 @@ mod tests {
         .unwrap();
 
         let custom_wait = Metric::new("Custom wait", 152_000.0, Unit::Ms).keyed("custom.total.wait.metric");
-        assert_eq!(super::metric_text_in(&custom_wait, &policies), crate::analysis::signals::total_wait(152_000.0));
-        assert_ne!(metric_text(&custom_wait), crate::analysis::signals::total_wait(152_000.0));
+        assert_eq!(
+            super::metric_text_in(&custom_wait, &policies),
+            culprit_check_kit::workload_finding::total_wait(152_000.0)
+        );
+        assert_ne!(metric_text(&custom_wait), culprit_check_kit::workload_finding::total_wait(152_000.0));
 
         let mut report_a: Report =
             serde_json::from_str(include_str!("../../../../../../fixtures/pg-demo.report.json")).unwrap();

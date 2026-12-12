@@ -1,4 +1,5 @@
-use super::{MemoryGrantCheck, Severity, Snapshot, memory_grant, source_id};
+use super::{MemoryGrantCheck, Snapshot, memory_grant, source_id};
+use crate::Severity;
 use crate::analysis::{checks::KitCheck, statement_grant_fixture, statement_grants};
 use crate::{
     RuntimePopulation, RuntimePopulationCatalog, SnapshotOptions,
