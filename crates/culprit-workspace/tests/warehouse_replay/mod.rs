@@ -18,6 +18,7 @@ use std::sync::Arc;
 mod adapters;
 mod boundary;
 mod fleet;
+mod query_helpers;
 mod resources;
 mod roster;
 mod telemetry;

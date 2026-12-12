@@ -1,23 +1,22 @@
-use super::{CollectionCancellation, EvidenceReadBudget, EvidenceService, QueryHelperPolicy};
-use crate::evidence::ObjectRecoveryReader;
-use crate::evidence::test_support;
-use crate::evidence::test_support::ReadOnlyFixture;
+use super::{CollectionCancellation, EvidenceReadBudget, EvidenceService};
+use culprit_core::evidence::ObjectRecoveryReader;
+use culprit_core::evidence::test_support;
+use culprit_core::evidence::test_support::ReadOnlyFixture;
 use culprit_evidence::analytical::evidence::EvidenceReader;
 use culprit_evidence::analytical::indexes::ProjectionIndexes;
+use culprit_evidence::analytical::query_helpers::QueryHelperPolicy;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_model::{ComponentVersion, error_detail::DeliveryProblem};
 use std::sync::Arc;
 async fn service() -> (EvidenceService, ReadOnlyFixture) {
     let (source, rows) = test_support::informational_query_evidence();
     let fixture = ReadOnlyFixture::capture(source, rows).await;
-    let service = EvidenceService {
-        projection: Arc::new(crate::warehouse_projection::BuiltinWarehouseProjection),
-        pipeline: Arc::new(culprit_core::analysis::Pipeline::builtin()),
-        roster: Arc::new(culprit_portable_roster::builtin_roster()),
-        recovery: fixture.transport(),
-        contract: fixture.contract.clone(),
-        reader: EvidenceReader::new(fixture.store.clone(), Arc::new(ProjectionIndexes::new(fixture.transport()))),
-    };
+    let service = EvidenceService::from_test_reader(
+        Arc::new(culprit_portable_roster::builtin_roster()),
+        fixture.contract.clone(),
+        fixture.transport(),
+        EvidenceReader::new(fixture.store.clone(), Arc::new(ProjectionIndexes::new(fixture.transport()))),
+    );
     (service, fixture)
 }
 fn policy() -> QueryHelperPolicy {

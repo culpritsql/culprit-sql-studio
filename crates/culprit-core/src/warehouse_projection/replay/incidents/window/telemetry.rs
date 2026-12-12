@@ -396,3 +396,6 @@ fn clock_sort_key(clock: &WindowNativeClock) -> (&str, &str) {
         WindowNativeClock::Unknown => ("", ""),
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -43,5 +43,3 @@ impl EvidenceSession<'_> {
         .await
     }
 }
-#[cfg(test)]
-mod tests;

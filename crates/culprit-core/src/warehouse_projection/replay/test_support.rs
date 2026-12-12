@@ -38,15 +38,6 @@ impl EvidenceService {
         telemetry::project(captures, qualified, roster, &BuiltinWarehouseProjection, &|| Ok(()))
     }
 
-    pub fn project_deadlock_for_test(
-        source_name: &str,
-        scope: crate::MeasurementScope,
-        event: &crate::telemetry::DeadlockEvent,
-        owner: culprit_model::Engine,
-    ) -> crate::Deadlock {
-        crate::deadlock::from_event(source_name, scope, event, owner).expect("a valid retained event fixture")
-    }
-
     pub async fn first_preflight_clock_for_test(
         &self,
         request: &WarehouseWindowQuery,
