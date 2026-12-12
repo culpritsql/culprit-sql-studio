@@ -2643,6 +2643,33 @@ fn round43b_h6_h7_position_decides_digit_leading_plan_names_and_masks_numbers_in
 }
 
 #[test]
+fn operator_descriptions_require_known_owners_and_product_ids_require_known_operators() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let policy = roster.require(&crate::engine_ids::CLICKHOUSE).unwrap().plan_policy();
+    let original = serde_json::json!({"Root":"SECRET_TENANT_ACME_1","Nodes":[
+        {"NodeType":"ReadFromRemote", "Description":"prod-shard.internal:9000, secret_db.events","NodeId":"ReadFromRemote_4"},
+        {"Node Type":"ReadFromS3", "Description":"s3://secret_host/path"},
+        {"NodeType":"ReadFromFile", "Description":"secret_file"},
+        {"NodeType":"ReadFromMergeTree", "Description":"secret_db.events"},
+        {"NodeType":"Expression", "Description":"Before ORDER BY"},
+        {"NodeType":"ReadFromRemote", "Node Type":"ReadFromMergeTree", "Description":"unproven_host"},
+        {"NodeType":"Sorting", "NodeId":"-7","Children":["ReadFromRemote_4","1","unknown_42"]}
+    ]});
+    let public = crate::redact::redact_native_in(&original.to_string(), policy);
+    let parsed = serde_json::from_str::<serde_json::Value>(&public).unwrap();
+    assert_eq!(parsed["Root"], "…");
+    for i in [0, 1, 2, 5] {
+        assert_eq!(parsed["Nodes"][i]["Description"], "…");
+    }
+    assert_eq!(parsed["Nodes"][0]["NodeId"], "ReadFromRemote_4");
+    assert_eq!(parsed["Nodes"][3]["Description"], "events");
+    assert_eq!(parsed["Nodes"][4]["Description"], "Before ORDER BY");
+    assert_eq!(parsed["Nodes"][6]["NodeId"], "-7");
+    assert_eq!(parsed["Nodes"][6]["Children"], serde_json::json!(["ReadFromRemote_4", "1", "…"]));
+    assert_eq!(crate::redact::redact_native_in(&public, policy), public);
+}
+
+#[test]
 fn undeclared_native_plan_keys_drop_at_every_depth() {
     let roster = culprit_portable_roster::builtin_roster();
     let policy = roster.require(&crate::engine_ids::POSTGRES).unwrap().plan_policy();

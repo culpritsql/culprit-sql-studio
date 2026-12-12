@@ -41,6 +41,8 @@ pub mod plan_redaction_codes {
     pub const JSON_EXPR: u8 = 5;
     pub const JSON_ENUM_OP: u8 = 6;
     pub const JSON_BOOL: u8 = 7;
+    pub const JSON_DESCRIPTION: u8 = 8;
+    pub const JSON_PRODUCT_IDS: u8 = 9;
 
     // Plan / PlanNode display property key roles.
     pub const PROP_METRIC: u8 = 1;
@@ -1240,17 +1242,15 @@ pub fn is_server_version(s: &str, allowed_suffixes: &[&str]) -> bool {
     }
 }
 
-fn is_product_generated_id(s: &str) -> bool {
-    if is_signed_int(s) || is_hex_hash(s) {
+fn is_product_generated_id(value: &serde_json::Value, operators: &[&str]) -> bool {
+    if value.is_i64() {
         return true;
     }
-    if let Some((prefix, num)) = s.rsplit_once('_') {
-        return !prefix.is_empty()
-            && prefix.len() <= 64
-            && prefix.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-            && is_unsigned_int(num);
-    }
-    false
+    let Some(s) = value.as_str() else { return false };
+    is_signed_int(s)
+        || s.rsplit_once('_').is_some_and(|(op, index)| {
+            operators.contains(&op) && is_unsigned_int(index) && index.parse::<u64>().is_ok()
+        })
 }
 
 fn is_known_operator(op: &str, operators: &[&str]) -> bool {
@@ -1325,10 +1325,16 @@ fn redact_json_object(
         map.clear();
         return;
     }
+    let op = json_operator(map, vocab);
     // Undeclared key names can carry the same private data as their values.
     map.retain(|key, val| {
         if let Some((_, role)) = vocab.json_keys.iter().find(|(k, _)| *k == key.as_str()) {
-            redact_json_value_by_role(val, *role, grammar, vocab, depth + 1);
+            if *role == codes::JSON_DESCRIPTION {
+                let public = op.zip(val.as_str()).and_then(|(op, text)| operator_description(op, text, grammar, vocab));
+                *val = serde_json::Value::String(public.unwrap_or_else(|| "…".into()));
+            } else {
+                redact_json_value_by_role(val, *role, grammar, vocab, depth + 1);
+            }
         } else if let Some((_, allowed)) = vocab.json_enums.iter().find(|(k, _)| *k == key.as_str()) {
             match val {
                 serde_json::Value::String(s) if allowed.iter().any(|v| v.eq_ignore_ascii_case(s)) => {}
@@ -1340,6 +1346,17 @@ fn redact_json_object(
         }
         true
     });
+}
+
+// Only one declared, known operator can establish the meaning of its description.
+fn json_operator<'a>(map: &serde_json::Map<String, serde_json::Value>, vocab: &PlanVocab<'a>) -> Option<&'a str> {
+    let mut keys =
+        vocab.json_keys.iter().filter(|(_, role)| *role == codes::JSON_ENUM_OP).filter_map(|(key, _)| map.get(*key));
+    let name = keys.next()?.as_str()?;
+    if keys.next().is_some() {
+        return None;
+    }
+    vocab.operators.iter().copied().find(|op| op.eq_ignore_ascii_case(name))
 }
 
 fn redact_json_value_by_role(
@@ -1397,10 +1414,19 @@ fn redact_json_value_by_role(
             serde_json::Value::Null => {}
             _ => *val = serde_json::Value::String("…".into()),
         },
-        codes::JSON_PRODUCT_ID => match val {
-            serde_json::Value::Number(n) if n.is_i64() || n.is_u64() => {}
-            serde_json::Value::String(s) if is_product_generated_id(s) => {}
-            serde_json::Value::Null => {}
+        codes::JSON_PRODUCT_ID => {
+            if !val.is_null() && !is_product_generated_id(val, vocab.operators) {
+                *val = serde_json::Value::String("…".into());
+            }
+        }
+        codes::JSON_PRODUCT_IDS => match val {
+            serde_json::Value::Array(items) => {
+                for item in items {
+                    if !is_product_generated_id(item, vocab.operators) {
+                        *item = serde_json::Value::String("…".into());
+                    }
+                }
+            }
             _ => *val = serde_json::Value::String("…".into()),
         },
         codes::JSON_EXPR => match val {
@@ -2665,21 +2691,34 @@ fn redact_parenthesized_operator_line(line: &str, grammar: &GrammarProfile, voca
         return Some(format!("{indent}{op_text}"));
     }
     let inner = rest.strip_prefix('(')?.strip_suffix(')')?;
-    if vocab.sensitive_operators.iter().any(|op| op.eq_ignore_ascii_case(op_text)) {
-        return Some(format!("{indent}{op_text} (…)"));
+    let public = operator_description(op_text, inner, grammar, vocab).unwrap_or_else(|| "…".into());
+    Some(format!("{indent}{op_text} ({public})"))
+}
+
+/// Return the native operator's description projection when the plan profile declares it.
+/// Other profiles store SQL text in detail slots and use their normal expression rules.
+pub fn redact_operator_description(
+    op: &str,
+    text: &str,
+    grammar: &GrammarProfile,
+    profile: &PlanProfile,
+) -> Option<String> {
+    if !profile.plan_json_keys.iter().any(|(_, role)| *role == codes::JSON_DESCRIPTION) {
+        return None;
     }
-    if vocab.table_operators.iter().any(|op| op.eq_ignore_ascii_case(op_text)) {
-        if let Some(clean_ident) =
-            sanitize_scanner_identifier_keep(inner.trim(), grammar, 3, vocab.ident_keep_parts, false)
-        {
-            return Some(format!("{indent}{op_text} ({clean_ident})"));
-        }
-        return Some(format!("{indent}{op_text} (…)"));
+    Some(operator_description(op, text, grammar, &PlanVocab::from_profile(profile)).unwrap_or_else(|| "…".into()))
+}
+
+fn operator_description(op: &str, text: &str, grammar: &GrammarProfile, vocab: &PlanVocab<'_>) -> Option<String> {
+    if !vocab.operators.iter().any(|known| known.eq_ignore_ascii_case(op))
+        || vocab.sensitive_operators.iter().any(|sensitive| sensitive.eq_ignore_ascii_case(op))
+    {
+        return None;
     }
-    if vocab.safe_descriptions.iter().any(|desc| desc.eq_ignore_ascii_case(inner.trim())) {
-        return Some(format!("{indent}{op_text} ({})", inner.trim()));
+    if vocab.table_operators.iter().any(|table| table.eq_ignore_ascii_case(op)) {
+        return sanitize_scanner_identifier_keep(text.trim(), grammar, 3, vocab.ident_keep_parts, false);
     }
-    Some(format!("{indent}{op_text} (…)"))
+    vocab.safe_descriptions.iter().any(|desc| desc.eq_ignore_ascii_case(text.trim())).then(|| text.trim().to_owned())
 }
 
 fn strip_ascii_prefix<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {

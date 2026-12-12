@@ -305,7 +305,10 @@ fn redact_plan_for(plan: &Plan, policy: PlanRedaction) -> Plan {
         let mut projected = PlanNode {
             op,
             facts,
-            detail: n.detail.as_deref().map(|d| redact_plan_text(d, policy)),
+            detail: n.detail.as_deref().map(|text| {
+                culprit_model::plan::redact_operator_description(&n.op, text, policy.grammar, policy.plan)
+                    .unwrap_or_else(|| redact_plan_text(text, policy))
+            }),
             seek_predicate: n.seek_predicate.as_deref().map(|p| redact_plan_text(p, policy)),
             predicate: n.predicate.as_deref().map(|p| redact_plan_text(p, policy)),
             props: redact_props(&n.props, policy),

@@ -75,9 +75,11 @@ pub const TEXT_LABELS: &[&str] = &[];
 pub const TEXT_MEASURES: &[(&str, u8)] = &[];
 
 pub const JSON_KEYS: &[(&str, u8)] = &[
+    ("BranchTimeNs", c::JSON_METRIC),
     ("Bytes", c::JSON_METRIC),
-    ("Children", c::JSON_CONTAINER),
-    ("Description", c::JSON_EXPR),
+    ("Children", c::JSON_PRODUCT_IDS),
+    ("Description", c::JSON_DESCRIPTION),
+    ("IO", c::JSON_CONTAINER),
     ("Indexes", c::JSON_CONTAINER),
     ("Initial Granules", c::JSON_METRIC),
     ("Initial Parts", c::JSON_METRIC),
@@ -86,13 +88,17 @@ pub const JSON_KEYS: &[(&str, u8)] = &[
     ("NodeId", c::JSON_PRODUCT_ID),
     ("NodeType", c::JSON_ENUM_OP),
     ("Nodes", c::JSON_CONTAINER),
+    ("OutputRows", c::JSON_METRIC),
     ("Plan", c::JSON_CONTAINER),
     ("Plans", c::JSON_CONTAINER),
     ("Root", c::JSON_PRODUCT_ID),
     ("Rows", c::JSON_METRIC),
     ("Selected Granules", c::JSON_METRIC),
     ("Selected Parts", c::JSON_METRIC),
+    ("Stages", c::JSON_CONTAINER),
     ("Statistics", c::JSON_CONTAINER),
+    ("StepTimeNs", c::JSON_METRIC),
+    ("Time", c::JSON_CONTAINER),
     ("Version", c::JSON_METRIC),
 ];
 
