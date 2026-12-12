@@ -2,7 +2,8 @@
 
 use culprit_model::{DatabaseIdentity, DatabaseLocation, EngineOwners, Error, ErrorCode, Result, Source, SourceId, t};
 use culprit_protocol::{
-    CapturedRead, CollectionBudget, CollectionSubject, DatasetFields, EngineTypes, SelectionFields, SourcePartition,
+    CapturedRead, CollectionBudget, CollectionSubject, CollectionTarget, DatasetFields, EngineTypes, MeaningKey,
+    SelectionFields, SourcePartition,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -54,9 +55,13 @@ pub struct FileScope {
 }
 impl FileScope {
     pub fn is_valid(&self) -> bool {
-        self.database.engine == ID
-            && crate::label(&self.database.database)
-            && matches!(&self.database.location, DatabaseLocation::File { path } if !path.is_empty() && !path.contains('\0'))
+        Self::matches_file(&self.database)
+    }
+
+    fn matches_file(database: &DatabaseIdentity) -> bool {
+        database.engine == ID
+            && crate::label(&database.database)
+            && matches!(&database.location, DatabaseLocation::File { path } if !path.is_empty() && !path.contains('\0'))
     }
 }
 
@@ -218,13 +223,35 @@ pub fn selected_read(dataset: FileDataset) -> Option<&'static Read> {
     READS.iter().find(|read| read.dataset == dataset)
 }
 
-pub fn reserves_selected_source(source: &str) -> bool {
+pub fn claims(key: &MeaningKey) -> Result<bool> {
+    if !reserves_selected_source(key.source.as_str()) {
+        return Ok(false);
+    }
+    if key.owner != ID {
+        return Err(culprit_model::error_detail::DeliveryProblem::Integrity.error());
+    }
+    Ok(true)
+}
+
+fn reserves_selected_source(source: &str) -> bool {
     RECIPES.iter().filter_map(|(dataset, _)| selected_read(*dataset)).any(|read| read.source == source)
 }
 
-pub fn validate_selected_scope(dataset: FileDataset, scope: &FileScope, source: &str, coverage: &[&str]) -> Result<()> {
+pub fn validate_selected_scope(
+    dataset: FileDataset,
+    target: &CollectionTarget,
+    partition: &SourcePartition,
+    source: &str,
+    coverage: &[&str],
+) -> Result<()> {
     let read = selected_read(dataset).ok_or_else(invalid)?;
-    if scope.is_valid() && scope.database.incarnation.is_some() && source == read.source && coverage == [read.source] {
+    let database = target.database().ok_or_else(invalid)?;
+    if FileScope::matches_file(database)
+        && database.incarnation.is_some()
+        && *partition == SourcePartition::Target
+        && source == read.source
+        && coverage == [read.source]
+    {
         Ok(())
     } else {
         Err(invalid())

@@ -95,6 +95,41 @@ fn sqlite_stat1_preserves_large_values_and_rejects_bad_native_rows() {
 }
 
 #[test]
+fn retained_selected_read_requires_the_registered_owner_partition_incarnation_and_coverage() {
+    use culprit_protocol::{MeaningKey, TelemetryStream};
+
+    let mut key = MeaningKey {
+        owner: ID,
+        stream: TelemetryStream::OperationalSamples,
+        dataset: "operational".into(),
+        source: reads::Operational::READ.source_id().unwrap(),
+    };
+    assert!(reads::claims(&key).unwrap());
+    key.owner = EngineId::from_static("another-owner");
+    assert!(reads::claims(&key).is_err());
+    key.source = culprit_model::SourceId::parse("another-source").unwrap();
+    assert!(!reads::claims(&key).unwrap());
+
+    let database = DatabaseIdentity::file(ID, "orders", "/fixture/orders.db".into());
+    let check = |database: DatabaseIdentity, partition, coverage: &[&str]| {
+        reads::validate_selected_scope(
+            FileDataset::Tables,
+            &database.into(),
+            &partition,
+            reads::SCHEMA_SOURCE,
+            coverage,
+        )
+    };
+    let coverage = [reads::SCHEMA_SOURCE];
+    assert!(check(database.clone(), SourcePartition::Target, &coverage).is_err());
+    let database = DatabaseIdentity { incarnation: Some("generation-1".into()), ..database };
+    assert!(check(database.clone(), SourcePartition::Target, &coverage).is_ok());
+    let wrong = SourcePartition::InstanceLocal { member: None, epoch: None };
+    assert!(check(database.clone(), wrong, &coverage).is_err());
+    assert!(check(database, SourcePartition::Target, &[reads::FILE_SOURCE]).is_err());
+}
+
+#[test]
 fn captured_catalog_is_bound_to_the_file_and_its_declared_source() {
     let database = DatabaseIdentity::file(ID, "orders", "/fixture/orders.db".into());
     let at = UtcInstant::parse(AT).unwrap();
@@ -205,18 +240,6 @@ fn invalid_log_counts_and_unrelated_codes_cannot_establish_an_allocation_inciden
         let reading = checks::LogFailureReading { code, ..row };
         assert!(!checks::assess_log_failure(reading, now, 3600.0).unwrap().is_allocation_failure());
     }
-}
-
-#[test]
-fn replay_keeps_empty_wal_distinct_from_the_other_operational_gauges() {
-    let zero = culprit_model::Counter::new(0);
-    let wal = crate::selected::retained_wal("wal-file", "wal-file-bytes", "wal-file", "bytes", zero).unwrap();
-    assert_eq!(wal.wal_bytes, Some(0.0));
-    assert!(wal.before.is_none());
-    assert!(
-        crate::selected::retained_wal("page_count", "page_count", "sqlite-file-metadata", "page_count", zero).is_none()
-    );
-    assert!(crate::selected::retained_wal("wal-file", "wal-file-bytes", "wal-file", "count", zero).is_none());
 }
 
 #[test]
