@@ -617,3 +617,44 @@ impl Out {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::plan::{InsightArea, InsightDraft, PlanInsights, PlanRuleId, SqlIdent};
+
+    #[test]
+    fn cli_plan_json_preserves_safe_names_and_presents_typed_sql_without_private_qualifiers() {
+        let roster = culprit_portable_roster::builtin_roster();
+        let source = culprit_workspace::plan_io::read(
+            r#"{"Plan":{"Node Type":"Seq Scan","Schema":"shop","Relation Name":"orders","Total Cost":12.5}}"#,
+            &roster,
+        )
+        .unwrap();
+        let mut plan = source.portable().clone();
+        let owner = roster.require(&plan.engine).unwrap().plan_policy();
+        let policy = SqlDisclosure::redacted(owner);
+        plan.root.names.relation = Some(culprit_model::PlanRelationName {
+            catalog: Some(SqlIdent::new("CANARY_CATALOG").unwrap()),
+            schema: Some(SqlIdent::new("shop").unwrap()),
+            relation: SqlIdent::new("orders").unwrap(),
+        });
+        plan.root.names.alias = Some(SqlIdent::new("\u{202e}CANARY_ALIAS").unwrap());
+        plan.root.object = Some("CANARY_CATALOG.shop.orders".into());
+        plan.root.index = Some("ix;CANARY_INDEX".into());
+        let mut item =
+            InsightDraft::new(PlanRuleId::from_static("missing-index"), InsightArea::Index, 0.5, vec![plan.root.id]);
+        item.fix_sql = owner.index_advice(&["CANARY_CATALOG", "shop", "orders"], &["customer_id".into()], &[], None);
+        let mut found = PlanInsights { items: vec![item.finish(&plan, &owner)], ..Default::default() };
+        let wire = culprit_core::Plan::new(plan).unwrap();
+        let published = publish_plan(&wire, policy).unwrap();
+        project_insights(&mut found, policy).unwrap();
+        let view = culprit_core::engines::PlanView::open(&published, owner).unwrap();
+        let value = plan_json(view, &found).unwrap();
+        assert!(!value.to_string().contains("CANARY"), "{value}");
+        assert_eq!(value["root"]["object"], "shop.orders");
+        assert!(value["root"]["index"].is_null());
+        let sql = value["insights"]["items"][0]["fix_sql"].as_str().unwrap();
+        assert!(sql.contains("shop.orders") && sql.contains("customer_id"), "{sql}");
+    }
+}
