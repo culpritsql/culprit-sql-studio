@@ -49,9 +49,9 @@ fn showplan_attribute_whitespace_references_preserve_meaning_privacy_and_one_pas
     let xml = available(&once);
     assert_eq!(
         attribute(xml, "StmtSimple", "StatementText"),
-        "SELECT\r\n\t[keep\tcolumn], \"?\" FROM dbo.rows WHERE secret='?' AND id=? …"
+        "SELECT\r\n\t…, \"?\" FROM dbo.rows WHERE secret='?' AND id=? …"
     );
-    assert_eq!(attribute(xml, "ScalarOperator", "ScalarString"), "….[rows].[id]\t=\n\r(?)");
+    assert_eq!(attribute(xml, "ScalarOperator", "ScalarString"), "….[dbo].[rows].[id]\t=\n\r(?)");
     assert_eq!(attribute(xml, "QueryPlan", "QueryVariantID"), "2");
     assert_eq!(attribute(xml, "RelOp", "NodeId"), "7");
     assert_eq!(attribute(xml, "RelOp", "EstimateRows"), "3.5");

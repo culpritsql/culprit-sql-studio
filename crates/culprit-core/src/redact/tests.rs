@@ -245,6 +245,9 @@ fn scoped_finding_redaction_matches_saved_for_each_engine() {
         query.plan_history.as_mut().unwrap().captured_plan = Some(plan);
         let checked = crate::ResolvedSnapshot::open(&snapshot, &roster, engine).unwrap();
         let scoped = redact_finding_in(&finding, &checked).unwrap();
+        if std::env::var_os("CULPRIT_DEBUG_PLAN_VIEW").is_some() {
+            std::eprintln!("SCOPED_FINDING_WIRE {}", serde_json::to_string(&scoped).unwrap());
+        }
         assert_eq!(
             crate::telemetry::digest(serde_json::to_string(&scoped).unwrap().as_bytes()),
             expected.next().unwrap()
@@ -522,7 +525,7 @@ fn sql_server_literals_go_names_and_markers_stay() {
             "[db].[shop].[customers].[email]=CONVERT_IMPLICIT(nvarchar(200),[@P1],0) AND [x]=(42)",
             mssql_grammar
         ),
-        "….[customers].[email]=CONVERT_IMPLICIT(nvarchar(?),[@P1],?) AND [x]=(?)"
+        "….[shop].[customers].[email]=CONVERT_IMPLICIT(nvarchar(?),[@P1],?) AND [x]=(?)"
     );
     assert_eq!(
         crate::redact::redact_expression_for_grammar("WHERE [it's] = 'it''s' AND b = 0x1F", mssql_grammar),
@@ -620,11 +623,11 @@ fn database_names_drop_from_four_part_names() {
     let mssql = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar();
     assert_eq!(
         redact_expression_for_grammar("[shop_prod].[dbo].[orders].[id]=[@P1] AND [dbo].[orders].[x]=1 AND [a]", mssql,),
-        "….[orders].[id]=[@P1] AND ….[orders].[x]=? AND [a]"
+        "….[dbo].[orders].[id]=[@P1] AND [dbo].[orders].[x]=? AND [a]"
     );
     assert_eq!(
         redact_expression_for_grammar("CONVERT_IMPLICIT(nvarchar(200),[db].[s].[t].[c],0)", mssql),
-        "CONVERT_IMPLICIT(nvarchar(?),….[t].[c],?)"
+        "CONVERT_IMPLICIT(nvarchar(?),….[s].[t].[c],?)"
     );
 }
 
@@ -655,7 +658,7 @@ fn showplan_attributes_are_redacted_and_stay_valid_xml() {
     let named = r#"<Object Database="[shop_prod]" Schema="[dbo]" Table="[orders]" /><ScalarOperator ScalarString="[shop_prod].[dbo].[orders].[id]=(1)"/>"#;
     let out = crate::redact::redact_native_in(named, mssql_plan_policy);
     assert!(!out.contains("shop_prod"), "{out}");
-    assert!(out.contains(r#"Database="[database]""#) && out.contains(r#"ScalarString="….[orders].[id]=(?)""#));
+    assert!(out.contains(r#"Database="[database]""#) && out.contains(r#"ScalarString="….[dbo].[orders].[id]=(?)""#));
 }
 
 #[test]

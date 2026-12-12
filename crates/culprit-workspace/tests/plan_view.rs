@@ -411,6 +411,9 @@ async fn landing_three_pin_redacted_retained_plan_bytes() {
         assert!(!text.contains(withheld), "{withheld} escaped redaction");
     }
     assert_eq!(shared.plan_version(), culprit_core::PLAN_WIRE_VERSION);
+    if std::env::var_os("CULPRIT_DEBUG_PLAN_VIEW").is_some() {
+        std::eprintln!("PLAN_VIEW_WIRE {text}");
+    }
     assert_eq!(digest(&bytes), "c0f3ac4f19a45bb500461e8440d571b96ff97899ad2b289cbd58051a0c42e05c");
 }
 
