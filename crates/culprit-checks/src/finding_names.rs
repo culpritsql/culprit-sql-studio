@@ -1,13 +1,13 @@
 //! Portable finding text redaction and catalog-corroborated display-name masking.
 //! The original finding and its reference keys stay untouched; only shareable copies are masked.
 
-use culprit_model::REDACTED_PLACEHOLDER;
 use culprit_model::dialect::GrammarProfile;
 use culprit_model::finding::{CatalogObjectRef, Finding, FindingFacts, Subject, SubjectKind};
 use culprit_model::sql::{
     ProseSource, redact_finding_label_for_grammar, redact_prose_for_grammar, redact_sql_for_grammar,
     redact_strings_for_grammar,
 };
+use culprit_model::{AdviceDisclosure, AdviceSql, Profile, REDACTED_PLACEHOLDER, SuggestedSql};
 
 /// Closed positive allowlist of built-in checks whose `impact.label` is constructed solely from product words and
 /// measured numbers (rulings.md:59, R43b-H1). Explicitly excludes `log-reuse-blocked` (embeds SQL Server's raw
@@ -318,7 +318,44 @@ pub fn redact_finding_fields<F>(
     grammars: &[&GrammarProfile],
     display_grammars: &[&GrammarProfile],
     evidence: Option<&CatalogNameEvidence<'_>>,
-    profile: Option<&culprit_model::Profile>,
+    owner: &Profile,
+) -> culprit_model::Result<()> {
+    // Refuse the entire projection before changing any public field if a typed step is invalid.
+    if let Some(fix) = &mut finding.fix
+        && let Some(sql) = &fix.sql
+    {
+        fix.sql = project_fix_sql(sql, owner, grammars)?;
+    }
+    redact_finding_text(finding, base_facts, grammars, display_grammars, evidence);
+    Ok(())
+}
+
+fn project_fix_sql(
+    sql: &SuggestedSql,
+    owner: &Profile,
+    grammars: &[&GrammarProfile],
+) -> culprit_model::Result<Option<SuggestedSql>> {
+    let redact = |step: &AdviceSql| step.redact(AdviceDisclosure::Redacted, owner.dialect(), owner.grammar());
+    match sql {
+        SuggestedSql::Advice(step) => Ok(Some(SuggestedSql::Advice(redact(step)?))),
+        SuggestedSql::Statement { text, source, follow_up } => {
+            // Validate product guidance even when the evidence grammars disagree on the captured statement.
+            let follow_up = follow_up.as_ref().map(redact).transpose()?;
+            Ok(mask_finding_text(text, grammars, redact_sql_for_grammar).map(|text| SuggestedSql::Statement {
+                text,
+                source: *source,
+                follow_up,
+            }))
+        }
+    }
+}
+
+fn redact_finding_text<F>(
+    finding: &mut Finding<F>,
+    base_facts: impl FnOnce(&mut F) -> &mut FindingFacts,
+    grammars: &[&GrammarProfile],
+    display_grammars: &[&GrammarProfile],
+    evidence: Option<&CatalogNameEvidence<'_>>,
 ) {
     let user_prose = |text: &str| {
         mask_finding_text(text, grammars, |text, grammar| redact_prose_for_grammar(text, grammar, ProseSource::User))
@@ -391,25 +428,6 @@ pub fn redact_finding_fields<F>(
             fix.summary = finding_prose(&fix.summary);
         }
         fix.cost = fix.cost.as_deref().map(finding_prose);
-        fix.sql = fix.sql.as_ref().and_then(|sql| match sql {
-            culprit_model::SuggestedSql::Advice(_) => {
-                let owner = profile?;
-                sql.redact(culprit_model::AdviceDisclosure::Redacted, owner.dialect(), owner.grammar()).ok()
-            }
-            culprit_model::SuggestedSql::Statement { text, source, follow_up } => {
-                let text = mask_finding_text(text, grammars, redact_sql_for_grammar)?;
-                let follow_up = if let Some(step) = follow_up {
-                    let owner = profile?;
-                    Some(
-                        step.redact(culprit_model::AdviceDisclosure::Redacted, owner.dialect(), owner.grammar())
-                            .ok()?,
-                    )
-                } else {
-                    None
-                };
-                Some(culprit_model::SuggestedSql::Statement { text, source: *source, follow_up })
-            }
-        });
     } else {
         facts.messages.fix_summary = None;
     }
@@ -730,7 +748,7 @@ mod tests {
             inactive: false,
             facts: FindingFacts::default(),
         };
-        redact_finding_fields(&mut finding, |f| f, &[&TEST_GRAMMAR], &[&TEST_GRAMMAR], None, None);
+        redact_finding_text(&mut finding, |f| f, &[&TEST_GRAMMAR], &[&TEST_GRAMMAR], None);
         assert_eq!(finding.impact.label, "…", "unknown/plugin check impact label must not get ProseSource::Product");
         assert_eq!(
             finding.metrics[0].label, "…",
@@ -782,7 +800,7 @@ mod tests {
         tampered.facts.messages.metric_texts.insert(0, MessageValue::Text("CANARY_TEXTLESS_METRIC_999".into()));
         tampered.facts.messages.metric_texts.insert(5, MessageValue::Text("CANARY_OOB_METRIC_999".into()));
 
-        redact_finding_fields(&mut tampered, |f| f, &[&TEST_GRAMMAR], &[&TEST_GRAMMAR], None, None);
+        redact_finding_text(&mut tampered, |f| f, &[&TEST_GRAMMAR], &[&TEST_GRAMMAR], None);
         let debug = format!("{tampered:?}");
         assert!(!debug.contains("CANARY_FIX_999"), "orphaned fix_summary leaked: {debug}");
         assert!(!debug.contains("CANARY_VERIFY_999"), "out-of-bounds verify message leaked: {debug}");
@@ -824,7 +842,7 @@ mod tests {
         a2.facts.messages.fix_summary = Some(deadlock_fix);
         a2.facts.messages.verify = vec![last_run_verify, deadlock_verify, Message::from("CANARY_TRAILING_VERIFY_999")];
 
-        redact_finding_fields(&mut a2, |f| f, &[&TEST_GRAMMAR], &[&TEST_GRAMMAR], None, None);
+        redact_finding_text(&mut a2, |f| f, &[&TEST_GRAMMAR], &[&TEST_GRAMMAR], None);
         let debug_a2 = format!("{a2:?}");
         assert!(!debug_a2.contains("CANARY_TRAILING_VERIFY_999"), "trailing verify leaked: {debug_a2}");
         assert_eq!(a2.facts.messages.verify.len(), 2);
