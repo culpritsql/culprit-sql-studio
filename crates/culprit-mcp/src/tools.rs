@@ -1194,9 +1194,8 @@ impl CulpritMcp {
             Some(ToolId::Finding) => {
                 let (a, window) = input.checked(with_window!(FindingArgs))?;
                 let source = self.start_agent_read(&connections, &a.connection)?;
-                let missing =
-                    Error::not_found(culprit_core::t!("mcp.error.no_finding", id = &a.id, connection = &a.connection))
-                        .with_hint(culprit_core::t!("mcp.error.no_finding_hint"));
+                let missing = missing_finding(&source, &a.connection, &a.id)
+                    .with_hint(culprit_core::t!("mcp.error.no_finding_hint"));
                 let result = source.select_report_finding(window, a.report_id.as_deref(), &a.id, missing);
                 self.publication_connection(&source, &a.connection)?;
                 let (mut report, index) = result
@@ -1231,7 +1230,7 @@ impl CulpritMcp {
                     window,
                     a.report_id.as_deref(),
                     &a.query_id,
-                    view::missing_query(&a.query_id),
+                    view::missing_query(source.access().selector_for_error(&a.query_id)),
                     view::no_query_history(),
                 );
                 let current = self.publication_connection(&source, &a.connection)?;
@@ -1307,11 +1306,7 @@ impl CulpritMcp {
                         self.publication_connection(&source, &a.connection)?.agent_access,
                     )?;
                 }
-                let missing = culprit_core::Error::not_found(culprit_core::t!(
-                    "mcp.error.no_finding",
-                    id = &a.finding_id,
-                    connection = &a.connection
-                ));
+                let missing = missing_finding(&source, &a.connection, &a.finding_id);
                 let selected = source.select_report_finding(None, None, &a.finding_id, missing);
                 let current = self.publication_connection(&source, &a.connection)?;
                 if !redact {
@@ -1661,6 +1656,14 @@ fn require_query_grant(name: &str, access: AgentAccess) -> Result<()> {
 
 fn saved_report_error(name: &str, error: Error) -> Error {
     if AgentRead::report_scope_denied(&error) { hidden_connection(name) } else { error }
+}
+
+fn missing_finding(source: &AgentRead<'_>, connection: &str, id: &str) -> Error {
+    Error::not_found(culprit_core::t!(
+        "mcp.error.no_finding",
+        id = source.access().selector_for_error(id),
+        connection = connection
+    ))
 }
 
 fn session_not_found(connection: &str) -> Error {

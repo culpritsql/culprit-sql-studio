@@ -242,9 +242,9 @@ pub(super) fn missing_query(id: &str) -> Error {
         .with_hint(culprit_core::t!("mcp.error.no_query_hint"))
 }
 
-fn select_query<'a>(report: &'a Report, id: &str) -> Result<(&'a Workload, &'a QueryStat)> {
+fn select_query<'a>(report: &'a Report, id: &str, public_id: &str) -> Result<(&'a Workload, &'a QueryStat)> {
     let workload = report.snapshot.workload.as_ref().ok_or_else(no_query_history)?;
-    let query = workload.query(id).ok_or_else(|| missing_query(id))?;
+    let query = workload.query(id).ok_or_else(|| missing_query(public_id))?;
     Ok((workload, query))
 }
 
@@ -255,27 +255,9 @@ pub fn query_at_publication(
     roster: &culprit_core::Roster,
     masker: &IdentityMasker<'_>,
 ) -> Result<Value> {
-    query_with(
-        report,
-        id,
-        || {
-            let engine = culprit_workspace::resolve_report(report, roster)?.snapshot().engine();
-            Ok((engine, policy.for_owner(engine)))
-        },
-        |plan| Ok(plan_summary_in(PlanView::resolve(plan, roster)?, policy)),
-        masker,
-    )
-}
-
-fn query_with(
-    report: &Report,
-    id: &str,
-    policy: impl FnOnce() -> Result<(culprit_core::ResolvedEngine, SqlDisclosure)>,
-    summarize: impl FnOnce(&Plan) -> Result<Value>,
-    masker: &IdentityMasker<'_>,
-) -> Result<Value> {
-    let (w, q) = select_query(report, id)?;
-    let (engine, policy) = policy()?;
+    let (w, q) = select_query(report, id, policy.opaque(id))?;
+    let engine = culprit_workspace::resolve_report(report, roster)?.snapshot().engine();
+    let policy = policy.for_owner(engine);
     let mut row = query_row(w, q, policy);
     row["text"] = json!(bounded_template(&policy.sql(&q.text), policy, TEXT_FULL));
     row["parameters"] = json!(q.parameters.as_deref().map(|text| policy.project(SqlFragment::Literal(text))));
@@ -305,7 +287,11 @@ fn query_with(
             }))
             .collect::<Vec<_>>()
     );
-    let summary = q.plan.as_ref().map(summarize).transpose()?;
+    let summary = q
+        .plan
+        .as_ref()
+        .map(|plan| PlanView::resolve(plan, roster).map(|view| plan_summary_in(view, policy)))
+        .transpose()?;
     row["captured_plan"] = json!(summary);
     row["findings"] = json!(
         report
@@ -669,7 +655,7 @@ pub fn table_at_publication(
     let t = match matches.as_slice() {
         [one] => *one,
         [] => {
-            return Err(Error::not_found(culprit_core::t!("mcp.error.no_table", wanted = &wanted))
+            return Err(Error::not_found(culprit_core::t!("mcp.error.no_table", wanted = policy.opaque(&wanted)))
                 .with_hint(culprit_core::t!("mcp.error.no_table_hint")));
         }
         many => {
@@ -1020,7 +1006,7 @@ pub fn cloud(s: &culprit_core::CloudSignals, policy: SqlDisclosure, masker: &Ide
 
 #[cfg(test)]
 fn query_in(report: &Report, id: &str, access: AgentAccess, roster: &culprit_core::Roster) -> Result<Value> {
-    select_query(report, id)?;
+    select_query(report, id, access.selector_for_error(id))?;
     let engine = roster.require(&report.snapshot.server.engine)?;
     query_at_publication(report, id, test_policy(engine, access), roster, &IdentityMasker::unstamped())
 }
@@ -1057,7 +1043,7 @@ mod tests {
         assert!(admitted["query"]["captured_plan"].is_object());
 
         let excluded = culprit_portable_roster::builtin_subset(&[]).unwrap();
-        let missing = missing_query("absent");
+        let missing = missing_query(culprit_model::REDACTED_PLACEHOLDER);
         let scoped_missing = query_in(&report, "absent", AgentAccess::Stats, &excluded).unwrap_err();
         assert_eq!((missing.code, missing.message), (scoped_missing.code, scoped_missing.message));
         let error = query_in(&report, id, AgentAccess::Stats, &excluded).unwrap_err();

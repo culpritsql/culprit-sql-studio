@@ -1030,6 +1030,40 @@ async fn verify_never_signs_unknown_caller_ids_on_stats() {
 }
 
 #[tokio::test]
+async fn rejected_selectors_are_visible_only_to_the_granted_query_owner_and_never_audited() {
+    const SELECTOR: &str = "private-selector-7941";
+    const PLAN: &str = "private-plan-3598";
+    let f = fixture("rejected-selector");
+    let s = server(&f, Options::default());
+    for access in [AgentAccess::Stats, AgentAccess::Query] {
+        f.ws.set_agent_access(CONNECTION, access).unwrap();
+        for (tool, args) in [
+            ("findings", json!({"connection": CONNECTION, "report_id": SELECTOR})),
+            ("finding", json!({"connection": CONNECTION, "id": SELECTOR})),
+            ("export_finding", json!({"connection": CONNECTION, "finding_id": SELECTOR})),
+            ("query", json!({"connection": CONNECTION, "query_id": SELECTOR})),
+            ("schema", json!({"connection": CONNECTION, "table": SELECTOR})),
+            ("query_plan", json!({"connection": CONNECTION, "query_id": SELECTOR})),
+            ("query_plan", json!({"connection": CONNECTION, "query_id": SELECTOR, "plan_id": PLAN})),
+            ("plan_insights", json!({"connection": CONNECTION, "query_id": SELECTOR, "plan_id": PLAN})),
+        ] {
+            let has_plan = args.get("plan_id").is_some();
+            let (failed, body) = call(&s, tool, args).await;
+            assert!(failed, "{tool}: {body}");
+            assert_eq!(body["error"]["code"], "not_found", "{tool}: {body}");
+            let granted = access == AgentAccess::Query;
+            let response = body.to_string();
+            assert_eq!(response.contains(SELECTOR), granted, "{tool}: {body}");
+            assert_eq!(response.contains(PLAN), granted && has_plan, "{tool}: {body}");
+            let audit = f.ws.audit_log(1).unwrap().pop().unwrap();
+            assert_eq!(audit.tool, tool);
+            let row = serde_json::to_string(&audit).unwrap();
+            assert!(!row.contains(SELECTOR) && !row.contains(PLAN), "{tool}: {row}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn stats_finding_lookup_refuses_raw_identity_bearing_ids_across_finding_export_and_verify() {
     let f = fixture("raw-id-probe-oracle");
     let s = server(&f, Options::default());
@@ -1072,12 +1106,14 @@ async fn stats_finding_lookup_refuses_raw_identity_bearing_ids_across_finding_ex
     assert!(failed, "finding must refuse raw identity-bearing ID on Stats: {body}");
     assert_eq!(body["error"]["code"], "not_found");
     assert!(!body.to_string().contains(&tokenized_table_id));
+    assert!(!body.to_string().contains(&raw_table_id));
 
     let (failed, body) =
         call(&s, "export_finding", json!({ "connection": CONNECTION, "finding_id": &raw_table_id })).await;
     assert!(failed, "export_finding must refuse raw identity-bearing ID on Stats: {body}");
     assert_eq!(body["error"]["code"], "not_found");
     assert!(!body.to_string().contains(&tokenized_table_id));
+    assert!(!body.to_string().contains(&raw_table_id));
 
     let verified =
         success(&s, "verify", json!({ "connection": CONNECTION, "finding_ids": [&raw_table_id, &tokenized_table_id] }))

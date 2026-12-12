@@ -313,7 +313,7 @@ impl Reports<'_> {
                 &summary.id
             }
         };
-        let path = report_path_at(&directory, &route.name, selected)?;
+        let path = report_path_at(&directory, &route.name, selected, Some(route))?;
         let (mut input, collected, owned) = reports::load_route_input(&path, selected, route, self.roster, purpose)?;
         self.bind_saved_input(&mut input, owned.then_some(&route.stored), self.secrets.map(|store| store.as_ref()));
         if report_id.is_none()
@@ -420,7 +420,7 @@ impl Reports<'_> {
         select: impl FnOnce(ReportSelection<'_>) -> Result<T>,
     ) -> Result<(Report, T)> {
         let (directory, row) = self.try_reports_target(name)?;
-        self.select_from_saved_file(&report_path_at(&directory, name, report_id)?, row.as_ref(), select)
+        self.select_from_saved_file(&report_path_at(&directory, name, report_id, None)?, row.as_ref(), select)
     }
 
     pub(crate) fn latest_comparison_report(&self, route: &crate::connection::SavedRoute) -> Result<Option<Report>> {
@@ -443,7 +443,7 @@ impl Reports<'_> {
         source: Option<&crate::PlanComparisonSource>,
     ) -> Result<culprit_core::SnapshotDraft> {
         let directory = self.paths.reports_dir(route.map_or(name, |route| route.stored.id.as_str()));
-        let path = report_path_at(&directory, name, report_id)?;
+        let path = report_path_at(&directory, name, report_id, route)?;
         let snapshot = match source {
             Some(source) => reports::decode_comparison_snapshot(
                 &path,
@@ -688,7 +688,7 @@ impl Reports<'_> {
         secrets: Option<&dyn crate::secrets::SecretStore>,
     ) -> Result<Report> {
         let (directory, row) = self.try_reports_target(name)?;
-        let path = report_path_at(&directory, name, report_id)?;
+        let path = report_path_at(&directory, name, report_id, None)?;
         self.analyze_saved_file(&path, row.as_ref(), secrets)
     }
 
@@ -773,10 +773,16 @@ pub(crate) fn no_saved_report_id(name: &str, id: &str) -> Error {
     Error::not_found(t!("engine.reporting.no_report_id", id = id, name = name))
 }
 
-fn report_path_at(directory: &std::path::Path, name: &str, report_id: &str) -> Result<std::path::PathBuf> {
+fn report_path_at(
+    directory: &std::path::Path,
+    name: &str,
+    report_id: &str,
+    route: Option<&crate::connection::SavedRoute>,
+) -> Result<std::path::PathBuf> {
     let path = reports::report_path(directory, report_id)?;
     if !reports::report_ids(directory).iter().any(|id| id == report_id) {
-        return Err(no_saved_report_id(name, report_id));
+        let public_id = route.map_or(report_id, |bound| bound.selector_for_error(report_id));
+        return Err(no_saved_report_id(name, public_id));
     }
     Ok(path)
 }
