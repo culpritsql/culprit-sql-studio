@@ -9,7 +9,7 @@ use culprit_check_kit::{
 use culprit_model::{
     CheckId, EngineId, Fix, Result, SectionProvenance, Severity,
     finding::{Actionability, Category, Confidence, DashboardSignalSlot, QueryRef, Subject, SubjectKind},
-    i18n::MessageValue,
+    i18n::{Message, MessageValue},
     workload::Workload,
 };
 
@@ -170,15 +170,6 @@ fn select_context<P, C, V, W, T>(
     }
 }
 
-impl IncidentContext {
-    fn summary(&self) -> String {
-        match self {
-            Self::Parts(row) => row.summary(),
-            Self::Postponement(row) => row.postponement_summary(),
-        }
-    }
-}
-
 pub(crate) fn decision(case: Case) -> Decision<Case> {
     // Compressed counts order repeated captures without letting one noisy source dominate severity.
     let score = severity_score(verdict(&case).severity)
@@ -201,7 +192,7 @@ pub(crate) fn decision(case: Case) -> Decision<Case> {
 
 pub(crate) fn words(case: &Case) -> Words {
     let example = case.point.summary_message();
-    let summary = if case.observations > 1 {
+    let mut summary = if case.observations > 1 {
         culprit_model::message!(
             "provider.clickhouse.repeated",
             example = example,
@@ -211,7 +202,17 @@ pub(crate) fn words(case: &Case) -> Words {
         example
     };
     let verify = super::original::verification(&case.point);
-    let mut caveats: Vec<_> = case.context.iter().map(IncidentContext::summary).collect();
+    let mut caveats = Vec::new();
+    for context in &case.context {
+        match context {
+            IncidentContext::Parts(row) => caveats.push(row.summary()),
+            // The oldest matching task is evidence for this replica. Keep its native identifiers
+            // in the recorded message so a shared finding can withhold them independently.
+            IncidentContext::Postponement(row) => {
+                summary = Message::append_paragraph(summary, row.postponement_message());
+            }
+        }
+    }
     if let Some(points) = &case.resource_points {
         caveats.extend(points.iter().filter_map(|point| case.point.resource_context(point)));
     }
@@ -227,5 +228,78 @@ pub(crate) fn words(case: &Case) -> Words {
             ..Default::default()
         },
         ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::evidence::{ClickHousePostponement, ClickHouseReplica};
+
+    #[test]
+    fn only_the_oldest_matching_postponement_supplements_the_replica_summary() {
+        let replica = ClickHouseObservation::Replica(ClickHouseReplica {
+            node: "private-node".into(),
+            database: "shop".into(),
+            table: "orders".into(),
+            replica_name: "private-replica".into(),
+            is_readonly: 0,
+            is_session_expired: 0,
+            queue_size: 4,
+            oldest_seconds: 900,
+            absolute_delay: 540,
+        });
+        for (reason, explanation) in [
+            (Some(ClickHousePostponement::MergesPaused), "Merges and mutations are paused."),
+            (Some(ClickHousePostponement::Other), "The specific reason is unavailable."),
+            (None, "The specific reason is unavailable."),
+        ] {
+            let task = ClickHouseReplicationTask {
+                node: "private-node".into(),
+                database: "shop".into(),
+                table: "orders".into(),
+                replica_name: "private-replica".into(),
+                node_name: "private-queue-entry".into(),
+                task_type: "PRIVATE_TASK_TYPE".into(),
+                num_tries: 0,
+                num_postponed: 13,
+                created_seconds: 12,
+                attempted_seconds: 14,
+                has_exception: 0,
+                postpone_reason: reason,
+            };
+            let unrelated = ClickHouseObservation::ReplicationTask(ClickHouseReplicationTask {
+                replica_name: "another-replica".into(),
+                node_name: "unrelated-entry".into(),
+                created_seconds: 11,
+                ..task.clone()
+            });
+            let later = ClickHouseObservation::ReplicationTask(ClickHouseReplicationTask {
+                node_name: "later-entry".into(),
+                created_seconds: 13,
+                ..task.clone()
+            });
+            let matching = ClickHouseObservation::ReplicationTask(task);
+            let cases = select_cases(None::<&Workload>, &[&replica, &unrelated, &later, &matching]);
+            let [case] = cases.as_slice() else { panic!("one replica incident") };
+            let report = words(case);
+            let sentence =
+                format!("ClickHouse postponed PRIVATE_TASK_TYPE (private-queue-entry) 13 times. {explanation}");
+            assert_eq!(report.summary, format!("{} {sentence}", replica.summary()));
+            assert!(report.caveats.is_empty());
+            let mut summary = report.messages.summary.unwrap();
+            assert_eq!(summary.render(), report.summary);
+            culprit_model::redact::redact_recorded_message(&mut summary, &str::to_owned);
+            let withheld = culprit_model::REDACTED_PLACEHOLDER;
+            let expected = report
+                .summary
+                .replace("PRIVATE_TASK_TYPE", withheld)
+                .replace("private-queue-entry", withheld)
+                .replace("private-node", withheld)
+                .replace("private-replica", withheld);
+            assert_eq!(summary.render(), expected);
+            let wire = serde_json::to_string(&summary).unwrap();
+            assert!(!wire.contains("private-") && !wire.contains("PRIVATE_TASK_TYPE"));
+        }
     }
 }
