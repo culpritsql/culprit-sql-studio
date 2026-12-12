@@ -91,6 +91,56 @@ async fn analyze(
     present_captures(service, &plan, captures, &mut output)
 }
 
+#[tokio::test]
+async fn admitted_derived_advice_is_text_only_at_the_bounded_output_boundary() {
+    let (source, mut diagnosis) = test_support::derived_diagnosis_output(false, false);
+    let engine = source.target.engine();
+    let mut builder = culprit_model::AdviceSql::builder();
+    builder.schema_object("order details", culprit_model::AdviceIdentifierQuote::Strict);
+    let advice = builder.build();
+    diagnosis.findings[0].finding.fix = Some(culprit_model::Fix {
+        summary: "Review the original".into(),
+        sql: Some(advice.clone().into()),
+        cost: None,
+    });
+    let fixture = ReadOnlyFixture::capture(source, diagnosis.into_records().collect()).await;
+    let full = service(&fixture, culprit_portable_roster::builtin_roster());
+    let owner = full.roster().require(&engine).unwrap();
+    let expected = culprit_model::AdvicePresentation::redacted_for(owner).present_advice(&advice).unwrap();
+    let plan = ReadPlan {
+        families: vec![EvidenceFamily::DerivedFindings],
+        analysis: None,
+        population: None,
+        companions: Default::default(),
+    };
+    let request = EvidenceRequest {
+        range_id: fixture.manifest.range_id.clone(),
+        families: plan.families.clone(),
+        budget: EvidenceReadBudget::default(),
+    };
+    let cancellation = CollectionCancellation::default();
+    let read = || read_captures(&full, &request, &plan.companions, &cancellation);
+    let inputs = read().await.unwrap();
+    let original = serde_json::to_value(&inputs.capture).unwrap();
+    let sql = "/records/0/row/record/data/finding/fix/sql";
+    assert!(original.pointer(sql).unwrap()["parts"].is_array());
+    let mut displayed = Vec::new();
+    let mut output =
+        EvidenceOutput { format: Format::Json, limit: bounded_output::DEFAULT_JSON_BYTES, writer: &mut displayed };
+    assert_eq!(present_captures(&full, &plan, inputs, &mut output).unwrap(), 0);
+    let published: serde_json::Value = serde_json::from_slice(&displayed).unwrap();
+    assert_eq!(published.pointer(sql).unwrap(), &serde_json::Value::String(expected));
+    assert_eq!(serde_json::to_value(&read().await.unwrap().capture).unwrap(), original);
+
+    let excluded = service(&fixture, culprit_portable_roster::builtin_subset(&[]).unwrap());
+    for (selected, limit) in [(&excluded, bounded_output::DEFAULT_JSON_BYTES), (&full, displayed.len() - 1)] {
+        let mut bytes = Vec::new();
+        let mut output = EvidenceOutput { format: Format::Json, limit, writer: &mut bytes };
+        assert!(present_captures(selected, &plan, read().await.unwrap(), &mut output).is_err());
+        assert!(bytes.is_empty());
+    }
+}
+
 const FOREIGN_PLAN: &str = r#"{"query_block":{"select_id":1,"table":{"table_name":"orders","access_type":"ALL","rows_examined_per_scan":10}}}"#;
 
 #[tokio::test]
@@ -208,12 +258,18 @@ async fn command_refuses_an_excluded_wait_capture_and_an_excluded_empty_plan_cap
                     }
                     continue;
                 }
-                saved.emit(&analysis, || native::wait_counters(&analysis.report)).unwrap();
+                saved
+                    .for_source(full.roster(), capture.source())
+                    .emit(&analysis, || native::wait_counters(&analysis.report))
+                    .unwrap();
             } else {
                 let analysis =
                     culprit_workspace::collected_resources::cached_plans_in(&capture, full.roster()).unwrap();
                 assert!(analysis.report.entries.is_empty());
-                saved.emit(&analysis, || native::cached_plans(&analysis.report)).unwrap();
+                saved
+                    .for_source(full.roster(), capture.source())
+                    .emit(&analysis, || native::cached_plans(&analysis.report))
+                    .unwrap();
             }
             assert_eq!(output, expected);
         }
@@ -650,7 +706,10 @@ async fn command_admits_failures_compilation_and_maintenance_before_presentation
             let mut saved = EvidenceOutput { format, limit: bounded_output::DEFAULT_JSON_BYTES, writer: &mut expected };
             if mode == "native-failures" {
                 let report = culprit_workspace::collected_resources::native_failures(&original).unwrap();
-                saved.emit(&report, || native::retained(&report.report)).unwrap();
+                saved
+                    .for_source(full.roster(), original.source())
+                    .emit(&report, || native::retained(&report.report))
+                    .unwrap();
             } else {
                 let report = culprit_workspace::collected_resources::compilation_in(
                     &original,
@@ -659,7 +718,10 @@ async fn command_admits_failures_compilation_and_maintenance_before_presentation
                     &culprit_portable_roster::builtin_roster(),
                 )
                 .unwrap();
-                saved.emit(&report, || native::collected_compilation(&report)).unwrap();
+                saved
+                    .for_source(full.roster(), original.source())
+                    .emit(&report, || native::collected_compilation(&report))
+                    .unwrap();
             }
             assert_eq!(output, expected);
         }
@@ -735,6 +797,7 @@ async fn command_admits_failures_compilation_and_maintenance_before_presentation
             rendered.unwrap();
             let mut saved = Vec::new();
             EvidenceOutput { format, limit: common.max_output_bytes, writer: &mut saved }
+                .for_source(full.roster(), &expected.maintenance_context.source)
                 .emit(&expected, || native::maintenance_blocking(&expected.report))
                 .unwrap();
             assert_eq!(output, saved);

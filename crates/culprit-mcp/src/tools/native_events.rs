@@ -96,10 +96,17 @@ impl CulpritMcp {
         })
         .await?;
         check_local_operation(&after)?;
-        if !super::response::admits(&analysis)? {
-            return Err(super::response::presentation_error(DeliveryProblem::Capacity));
-        }
-        let value = super::response::value(analysis)?;
+        let target = culprit_workspace::native_logs::presentation_target(
+            &analysis,
+            self.roster(),
+            culprit_model::AdviceDisclosure::Redacted,
+        )?;
+        let value = culprit_model::with_presentation(target, || {
+            if !super::response::admits(&analysis)? {
+                return Err(super::response::presentation_error(DeliveryProblem::Capacity));
+            }
+            super::response::value(analysis)
+        })?;
         let value = super::response::bounded_tool_result(value)?;
         check_local_operation(&after)?;
         Ok(value)

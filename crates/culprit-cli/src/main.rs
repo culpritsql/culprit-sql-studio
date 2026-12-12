@@ -588,7 +588,7 @@ async fn run(command: Command, out: &Out, roster: std::sync::Arc<culprit_core::R
         return command_task(|| collect_cmd::run(command, out, roster)).await;
     }
     if let Command::Logs(args) = command {
-        return command_task(|| logs_cmd::run(args, out)).await;
+        return command_task(|| logs_cmd::run(args, out, roster)).await;
     }
     if let Command::Resources(args) = command {
         return command_task(|| resources_cmd::run(args, out, roster)).await;

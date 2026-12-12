@@ -52,12 +52,17 @@ impl LogsArgs {
     }
 }
 
-pub(crate) async fn run(args: LogsArgs, out: &Out) -> Result<u8> {
+pub(crate) async fn run(args: LogsArgs, out: &Out, roster: std::sync::Arc<culprit_core::Roster>) -> Result<u8> {
     let limits = args.limits(out.format())?;
     let output_limit = args.max_output_bytes;
     let analysis = culprit_workspace::native_logs::open_selected_file(args.file, args.input_format, limits).await?;
+    let target = culprit_workspace::native_logs::presentation_target(
+        &analysis,
+        &roster,
+        culprit_model::AdviceDisclosure::Redacted,
+    )?;
     if out.format() == Format::Json {
-        let bytes = bounded_output::json(&analysis, output_limit)?;
+        let bytes = bounded_output::presented_json(&analysis, output_limit, target)?;
         std::io::stdout().lock().write_all(&bytes).map_err(|_| Error::internal(t!("cli.output_failed")))?;
     } else {
         for line in native::log_lines(&analysis) {

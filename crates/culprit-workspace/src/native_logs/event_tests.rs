@@ -14,6 +14,20 @@ fn analyze(xml: &str) -> NativeLogAnalysis {
     analyze_bytes(xml.as_bytes(), NativeLogFormat::MssqlExtendedEventsXml, Default::default()).unwrap()
 }
 #[test]
+fn log_presentation_needs_the_registered_importer_and_matching_evidence_owner() {
+    let mut analysis = analyze(&xml("2020-01-01T12:00:00Z"));
+    let roster = culprit_portable_roster::builtin_roster();
+    let excluded = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap();
+    for level in [culprit_model::AdviceDisclosure::Redacted, culprit_model::AdviceDisclosure::Granted] {
+        let target = presentation_target(&analysis, &roster, level).unwrap();
+        assert_eq!(target.engine, Some(formats::EVENT_XML.engine));
+        assert!(presentation_target(&analysis, &excluded, level).is_err());
+    }
+    analysis.input.format = NativeLogFormat::PostgresJson;
+    assert!(presentation_target(&analysis, &roster, culprit_model::AdviceDisclosure::Granted).is_err());
+}
+
+#[test]
 fn explicit_xml_intake_reuses_the_native_failure_view_and_places_only_qualified_artifact_utc_without_ownership() {
     let input = format!("<events>{}{}</events>", xml("2020-01-01T14:00:00+02:00"), xml("2026-10-25T03:30:00"));
     let result = analyze(&input);

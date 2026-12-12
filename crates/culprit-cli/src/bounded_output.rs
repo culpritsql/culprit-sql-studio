@@ -13,6 +13,22 @@ pub(crate) fn validate_json_limit(limit: usize) -> Result<()> {
     Ok(())
 }
 
+/// Only final serialization sees rendered advice. The same byte budget covers SQL expansion and the newline.
+pub(crate) fn presented_json(
+    value: &impl Serialize,
+    limit: usize,
+    target: culprit_model::AdvicePresentation,
+) -> Result<Vec<u8>> {
+    culprit_model::with_presentation(target, || json(value, limit))
+}
+
+/// Plans and window entries each select a registered owner during serialization.
+pub(crate) fn warehouse_json(value: &impl Serialize, limit: usize, roster: &culprit_core::Roster) -> Result<Vec<u8>> {
+    culprit_model::advice_sql::with_roster_presentation(roster, culprit_model::AdviceDisclosure::Redacted, || {
+        json(value, limit)
+    })
+}
+
 pub(crate) fn json(value: &impl Serialize, limit: usize) -> Result<Vec<u8>> {
     struct Buffer {
         bytes: Vec<u8>,

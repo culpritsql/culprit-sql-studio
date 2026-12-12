@@ -79,7 +79,7 @@ pub(crate) async fn run(args: WindowArgs, out: &Out, roster: std::sync::Arc<culp
         .await?;
         let complete = report.gaps.is_empty();
         let bytes = if out.format() == Format::Json {
-            bounded_output::json(&report, args.max_output_bytes)?
+            bounded_output::warehouse_json(&report, args.max_output_bytes, &roster)?
         } else {
             let text = native::artifacts(&report);
             if text.len() > args.max_output_bytes {
@@ -99,9 +99,7 @@ pub(crate) async fn run(args: WindowArgs, out: &Out, roster: std::sync::Arc<culp
     )
     .await?;
     let bytes = if out.format() == Format::Json {
-        culprit_model::advice_sql::with_roster_presentation(&roster, culprit_model::AdviceDisclosure::Redacted, || {
-            bounded_output::json(&result, args.max_output_bytes)
-        })?
+        bounded_output::warehouse_json(&result, args.max_output_bytes, &roster)?
     } else {
         let text = native::window(&result, &roster)?;
         if text.len() > args.max_output_bytes {
