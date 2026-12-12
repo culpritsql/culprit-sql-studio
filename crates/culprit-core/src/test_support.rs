@@ -31,3 +31,23 @@ pub(crate) fn granted_advice(
         .expect("fixture advice must render under its admitted profile")
     })
 }
+
+pub(crate) fn granted_suggested(
+    profile: &culprit_model::Profile,
+    sql: Option<&culprit_model::SuggestedSql>,
+) -> Option<String> {
+    sql.map(|value| {
+        culprit_model::present_suggested(
+            value,
+            culprit_model::AdviceDisclosure::Granted,
+            profile.dialect(),
+            profile.grammar(),
+        )
+        .expect("fixture SQL must render under its admitted profile")
+    })
+}
+
+pub(crate) fn granted_fix(snapshot: &crate::SnapshotDraft, fix: &crate::Fix) -> Option<String> {
+    let owner = engine(&culprit_portable_roster::builtin_roster(), &snapshot.server.engine);
+    granted_suggested(owner.spec(), fix.sql.as_ref())
+}
