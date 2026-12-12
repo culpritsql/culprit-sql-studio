@@ -154,9 +154,9 @@ pub use subject::{MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS, MAX_FOCUSED_R
 pub use subject::{READABLE_SECONDARY_RECOVERY_SOURCE, RetainedPointFamily};
 pub use synthesis_catalog::{CatalogCandidate, CatalogHeads};
 pub use synthesis_contract::{
-    CollectedAnalysisRecord, CollectedEvidenceContext, MAX_SYNTHESIS_CAPTURES, MeaningKey, OperationalDomain,
-    OperationalMeaning, OperationalRows, OperationalWindow, ProjectedEvidence, ReplayOrigin, ReplaySource, ReportInput,
-    ReportParts, RetainedRead, SynthesisProjection, assemble_report,
+    AssessedChecks, CollectedAnalysisRecord, CollectedEvidenceContext, EvaluationSink, MAX_SYNTHESIS_CAPTURES,
+    MeaningKey, OperationalDomain, OperationalMeaning, OperationalRows, OperationalWindow, ProjectedEvidence,
+    ReplayOrigin, ReplaySource, ReportInput, ReportParts, RetainedRead, SynthesisProjection, assemble_report,
 };
 pub use warehouse_artifact::*;
 pub use warehouse_fleet::*;

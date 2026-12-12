@@ -3,9 +3,8 @@ use crate::evidence::NativeProjection;
 use crate::source_id;
 mod mssql;
 use super::{
-    DerivedDiagnosisDescription, DerivedFinding, DerivedGuidance, DiagnosticEvidenceRef, Finding,
-    IncidentDatabaseSelector, MAX_DERIVED_REFERENCES, OutputBudget, Result, RetainedAccess, TelemetryRecord,
-    evaluation, finding_rows, queries,
+    DerivedFinding, DerivedFindingScope, DiagnosticEvidenceRef, Finding, FindingContext, IncidentDatabaseSelector,
+    MAX_DERIVED_REFERENCES, Result, TelemetryRecord, finding_rows,
 };
 use crate::retained_synthesis::collected_evidence::catalogs::CatalogContext;
 use culprit_evidence::original_projection::OriginalProjection;
@@ -16,41 +15,33 @@ pub(super) fn supports(original: &dyn OriginalProjection<NativeProjection>) -> b
 
 pub(super) fn findings(
     primary: &dyn OriginalProjection<NativeProjection>,
-    description: &DerivedDiagnosisDescription,
-    pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     catalogs: &CatalogContext,
-    engine: RetainedAccess<'_>,
-    budget: &mut OutputBudget,
     meaning: Option<&dyn crate::retained_synthesis::collected_evidence::native_operations::OperationalProjection>,
-) -> Result<queries::FindingProjection> {
+    context: &mut FindingContext<'_>,
+) -> Result<Vec<DerivedFinding>> {
     let analysis = crate::retained_synthesis::collected_evidence::analyze_operational_original_registered(
         primary,
         catalogs,
-        pipeline,
-        engine.roster(),
-        engine.owner(),
+        context.pipeline,
+        context.engine.roster(),
+        context.engine.owner(),
         meaning,
     )?;
-    let mut evaluations = evaluation::Evaluations::new();
-    evaluations.add_operational(&analysis, 0, catalogs.inputs(), engine.owner())?;
+    context.assess_report(
+        DerivedFindingScope::Operational,
+        &analysis.report,
+        &analysis.limitations,
+        catalogs.inputs(),
+    )?;
     let database = primary.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?;
     let mut findings = finding_rows::FindingRows::new();
     for finding in &analysis.report.findings {
         let inputs = references(primary, finding, meaning)?;
-        let derived = DerivedFinding {
-            advice_engine: None,
-            analysis_id: description.analysis_id.clone(),
-            database: database.clone(),
-            display: description.display.clone(),
-            finding: finding.clone(),
-            inputs,
-            query: meaning.map(|projection| projection.representative(primary, finding)).transpose()?.flatten(),
-            cause: None,
-            guidance: DerivedGuidance::HistoricalRequiresFreshVerification,
-        };
-        findings.admit_from_snapshot(finding, derived, &analysis.report.snapshot, engine, budget)?;
+        let query = meaning.map(|projection| projection.representative(primary, finding)).transpose()?.flatten();
+        let derived = context.finding(database.clone(), finding.clone(), inputs, query);
+        findings.admit_from_snapshot(finding, derived, &analysis.report.snapshot, context.engine, context.budget)?;
     }
-    Ok(queries::FindingProjection { findings: findings.finish(), evaluations: evaluations.finish() })
+    Ok(findings.finish())
 }
 
 fn references(

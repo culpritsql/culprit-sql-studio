@@ -12,7 +12,7 @@ use culprit_synthesis::checks_synthesis as synthesis;
 use std::sync::Arc;
 
 #[cfg(test)]
-pub(super) use culprit_core::retained_synthesis::checks_synthesis::{evaluation, incidents, queries};
+pub(super) use culprit_core::retained_synthesis::checks_synthesis::{incidents, queries};
 
 pub struct ChecksSynthesizer {
     inner: culprit_core::retained_synthesis::ChecksSynthesizer,
@@ -117,6 +117,8 @@ mod explanations {
 mod catalog_tests;
 #[cfg(test)]
 mod causal_tests;
+#[cfg(test)]
+mod evaluation_tests;
 #[cfg(test)]
 mod job_execution_tests;
 #[cfg(test)]

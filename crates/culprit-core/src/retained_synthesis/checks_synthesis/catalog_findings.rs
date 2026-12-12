@@ -1,8 +1,7 @@
 //! Warehouse synthesis for standalone database catalog, index, constraint, sequence, and statistics captures.
 use super::{
-    DerivedDiagnosisDescription, DerivedFinding, DerivedGuidance, DiagnosticEvidenceRef, Finding,
-    IncidentDatabaseSelector, MAX_DERIVED_REFERENCES, OutputBudget, Result, RetainedAccess, evaluation, finding_rows,
-    queries,
+    DerivedFinding, DerivedFindingScope, DiagnosticEvidenceRef, Finding, FindingContext, IncidentDatabaseSelector,
+    MAX_DERIVED_REFERENCES, Result, RetainedAccess, finding_rows,
 };
 use crate::CatalogObjectRef;
 use crate::evidence::NativeProjection;
@@ -33,32 +32,24 @@ pub(super) fn project(
     primary: &dyn OriginalProjection<NativeProjection>,
     originals: &[&dyn OriginalProjection<NativeProjection>],
     analysis: crate::retained_synthesis::collected_evidence::RetainedCatalogAnalysis,
-    description: &DerivedDiagnosisDescription,
-    engine: RetainedAccess<'_>,
-    budget: &mut OutputBudget,
-) -> Result<queries::FindingProjection> {
+    context: &mut FindingContext<'_>,
+) -> Result<Vec<DerivedFinding>> {
     let default_schema = primary.source().target.database().map(|db| db.database.as_str()).unwrap_or_default();
     let database = primary.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?;
-    let mut evaluations = evaluation::Evaluations::new();
-    evaluations.add_catalog(&analysis, 0, &analysis.companion_inputs, engine.owner())?;
+    context.assess_report(
+        DerivedFindingScope::Catalog,
+        &analysis.report,
+        &analysis.limitations,
+        &analysis.companion_inputs,
+    )?;
 
     let mut findings = finding_rows::FindingRows::new();
     for finding in &analysis.report.findings {
         let inputs = references(originals, &analysis.provenance, finding, default_schema)?;
-        let derived = DerivedFinding {
-            advice_engine: None,
-            analysis_id: description.analysis_id.clone(),
-            database: database.clone(),
-            display: description.display.clone(),
-            finding: finding.clone(),
-            inputs,
-            query: None,
-            cause: None,
-            guidance: DerivedGuidance::HistoricalRequiresFreshVerification,
-        };
-        findings.admit_from_snapshot(finding, derived, &analysis.report.snapshot, engine, budget)?;
+        let derived = context.finding(database.clone(), finding.clone(), inputs, None);
+        findings.admit_from_snapshot(finding, derived, &analysis.report.snapshot, context.engine, context.budget)?;
     }
-    Ok(queries::FindingProjection { findings: findings.finish(), evaluations: evaluations.finish() })
+    Ok(findings.finish())
 }
 
 fn references(
