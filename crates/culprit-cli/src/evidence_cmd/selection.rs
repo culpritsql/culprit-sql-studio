@@ -13,7 +13,7 @@ impl EvidenceSelection {
             EvidenceCommand::Read(args) => Self {
                 common: args.common,
                 plan: ReadPlan {
-                    families: args.families.into_iter().map(Into::into).collect(),
+                    families: args.families,
                     analysis: None,
                     population: None,
                     companions: CompanionReadPlan::default(),

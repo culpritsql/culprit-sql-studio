@@ -253,8 +253,5 @@ fn metadata_reference<D: ArchiveDomain>(metadata: &EvidenceCaptureMetadata<D>) -
 }
 
 fn families<D: ArchiveDomain>(source: &D::Source) -> Vec<EvidenceFamily> {
-    D::streams(source)
-        .iter()
-        .filter_map(|stream| EvidenceFamily::ALL.iter().find(|family| family.stream() == *stream).copied())
-        .collect()
+    D::streams(source).iter().copied().filter_map(EvidenceFamily::from_stream).collect()
 }

@@ -29,11 +29,7 @@ pub struct EvidenceRequest {
 impl EvidenceRequest {
     pub fn validate(&self) -> Result<()> {
         self.budget.validate()?;
-        if !valid_digest(&self.range_id)
-            || self.families.is_empty()
-            || self.families.len() > EvidenceFamily::ALL.len()
-            || self.families.iter().enumerate().any(|(index, family)| self.families[..index].contains(family))
-        {
+        if !valid_digest(&self.range_id) || !EvidenceFamily::valid_selection(&self.families) {
             return Err(invalid());
         }
         Ok(())
