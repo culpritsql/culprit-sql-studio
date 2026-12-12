@@ -1,5 +1,5 @@
 //! Native binding of archive replay. No reader, transport or credentials enter these projections.
-use super::{BuiltinWarehouseProjection, BuiltinWarehouseReplies, replay::incidents::window::telemetry};
+use super::{BuiltinWarehouseProjection, BuiltinWarehouseReplies, telemetry};
 use crate::{
     CollectedQueryWindowAnalysis, DerivedChange, DerivedFinding, DerivedIncident, Plan, WarehouseAnalysisLimitations,
     WindowPublishedAnalysis, WindowTelemetry,
@@ -100,10 +100,10 @@ impl ArchiveDomain for NativeRange {
     ) -> Result<&'a DiagnosticRevision> {
         let canonical =
             incident_history::bind_original(source, &original.capture_ref(), &[(row, original.row_ordinal)], false)?;
-        let [(revision, reference)] = canonical.as_slice() else {
+        let Ok([(revision, reference)]) = <[_; 1]>::try_from(canonical) else {
             return Err(DeliveryProblem::Integrity.error());
         };
-        if reference != original || !same_revision(revision, reference, entry)? {
+        if &reference != original || !same_revision(revision, &reference, entry)? {
             return Err(DeliveryProblem::Integrity.error());
         }
         Ok(revision)

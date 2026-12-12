@@ -1,17 +1,15 @@
 mod metadata;
 mod original;
-use super::{EvidenceRequest, EvidenceService};
-use crate::evidence::CommittedRange;
-use crate::evidence::EvidenceCapture;
-use crate::evidence::EvidenceCaptureMetadata;
-use crate::evidence::ObjectRecoveryReader;
-use crate::evidence::SelectedEvidenceRecords;
+use super::{ArchiveDomain, EvidenceRequest, EvidenceService, capacity};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
 use culprit_evidence::analytical::evidence::EvidenceReadMetrics;
 use culprit_evidence::analytical::evidence::IncidentDiscoveryPage;
 use culprit_evidence::analytical::evidence::IncidentDiscoveryRequest;
+use culprit_evidence::analytical::evidence::{EvidenceCapture, EvidenceCaptureMetadata, SelectedEvidenceRecords};
 use culprit_evidence::delivery::evidence::range_id_for;
+use culprit_evidence::delivery::{object_store::TypedRecoveryReader, recovery::CommittedRange};
+use culprit_evidence::original_projection::references::validate_capture_reference;
 use culprit_model::{
     Error, Result, Roster,
     error_detail::{CollectionStop, DeliveryProblem},
@@ -39,8 +37,8 @@ impl From<tokio::sync::OwnedSemaphorePermit> for EvidenceReadPermit {
 
 /// One caller action owns the cumulative warehouse/recovery allowance and an absolute deadline.
 /// Transports retain their own lifecycle limits; dropping a read does not prove remote cancellation.
-pub struct EvidenceSession<'a> {
-    service: &'a EvidenceService,
+pub struct EvidenceSession<'a, D: ArchiveDomain> {
+    service: &'a EvidenceService<D>,
     cancellation: &'a CollectionCancellation,
     deadline: Instant,
     remaining: Option<EvidenceReadBudget>,
@@ -48,9 +46,9 @@ pub struct EvidenceSession<'a> {
     permit: Option<EvidenceReadPermit>,
 }
 
-impl<'a> EvidenceSession<'a> {
+impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
     pub(super) fn new(
-        service: &'a EvidenceService,
+        service: &'a EvidenceService<D>,
         budget: EvidenceReadBudget,
         cancellation: &'a CollectionCancellation,
     ) -> Result<Self> {
@@ -76,10 +74,6 @@ impl<'a> EvidenceSession<'a> {
 
     pub(super) fn roster(&self) -> &Roster {
         self.service.roster()
-    }
-
-    pub(super) fn projection(&self) -> &crate::warehouse_projection::BuiltinWarehouseProjection {
-        &self.service.projection
     }
 
     fn fence(&self) -> ReadFence {
@@ -116,7 +110,7 @@ impl<'a> EvidenceSession<'a> {
         result
     }
 
-    pub async fn read(&mut self, range_id: &str, families: &[EvidenceFamily]) -> Result<EvidenceCapture> {
+    pub async fn read(&mut self, range_id: &str, families: &[EvidenceFamily]) -> Result<EvidenceCapture<D>> {
         self.read_selected(range_id, families, None).await
     }
 
@@ -126,7 +120,7 @@ impl<'a> EvidenceSession<'a> {
         &mut self,
         reference: &DiagnosticCaptureRef,
         families: &[EvidenceFamily],
-    ) -> Result<EvidenceCapture> {
+    ) -> Result<EvidenceCapture<D>> {
         let range_id = range_id_for(&self.service.contract, &reference.capture)?;
         self.read_selected(&range_id, families, Some(reference)).await
     }
@@ -136,7 +130,7 @@ impl<'a> EvidenceSession<'a> {
         range_id: &str,
         families: &[EvidenceFamily],
         expected: Option<&DiagnosticCaptureRef>,
-    ) -> Result<EvidenceCapture> {
+    ) -> Result<EvidenceCapture<D>> {
         self.read_with(
             range_id,
             |budget| {
@@ -148,9 +142,7 @@ impl<'a> EvidenceSession<'a> {
             |service, range, recovery, budget| async move {
                 let capture = service.reader.read_capture(&range, families, budget, Some(&recovery)).await?;
                 if let Some(reference) = expected {
-                    crate::retained_synthesis::collected_resources::references::validate_capture_reference(
-                        &capture, reference,
-                    )?;
+                    validate_capture_reference(&capture, reference)?;
                 }
                 let metrics = capture.metrics().clone();
                 Ok((capture, metrics))
@@ -161,7 +153,7 @@ impl<'a> EvidenceSession<'a> {
 
     /// Exact row receipts share this same action allowance. The result is only the requested positions;
     /// no complete native capture/population or current source authority is manufactured.
-    pub async fn read_records(&mut self, references: &[DiagnosticEvidenceRef]) -> Result<SelectedEvidenceRecords> {
+    pub async fn read_records(&mut self, references: &[DiagnosticEvidenceRef]) -> Result<SelectedEvidenceRecords<D>> {
         let first = references.first().ok_or_else(|| DeliveryProblem::InvalidContract.error())?;
         let range_id = range_id_for(&self.service.contract, &first.capture)?;
         self.read_with(
@@ -194,7 +186,7 @@ impl<'a> EvidenceSession<'a> {
     pub async fn lookup_metadata_reference(
         &mut self,
         reference: &DiagnosticCaptureRef,
-    ) -> Result<EvidenceMetadataLookup> {
+    ) -> Result<EvidenceMetadataLookup<D>> {
         let range_id = range_id_for(&self.service.contract, &reference.capture)?;
         self.perform(
             |_| if reference.is_valid() { Ok(()) } else { Err(DeliveryProblem::InvalidContract.error()) },
@@ -206,7 +198,7 @@ impl<'a> EvidenceSession<'a> {
     }
 
     /// Reads only original capture metadata and its publication proof using this same action allowance.
-    pub async fn read_metadata(&mut self, range_id: &str) -> Result<EvidenceCaptureMetadata> {
+    pub async fn read_metadata(&mut self, range_id: &str) -> Result<EvidenceCaptureMetadata<D>> {
         self.read_with(
             range_id,
             |_| Ok(()),
@@ -240,7 +232,7 @@ impl<'a> EvidenceSession<'a> {
         read: F,
     ) -> Result<T>
     where
-        F: FnOnce(&'a EvidenceService, CommittedRange, ObjectRecoveryReader, EvidenceReadBudget) -> Reading,
+        F: FnOnce(&'a EvidenceService<D>, CommittedRange<D>, TypedRecoveryReader<D>, EvidenceReadBudget) -> Reading,
         Reading: Future<Output = Result<(T, EvidenceReadMetrics)>>,
     {
         self.perform(
@@ -264,7 +256,7 @@ impl<'a> EvidenceSession<'a> {
     ) -> std::result::Result<T, E>
     where
         E: From<Error>,
-        F: FnOnce(&'a EvidenceService, EvidenceReadBudget, ReadFence) -> Reading,
+        F: FnOnce(&'a EvidenceService<D>, EvidenceReadBudget, ReadFence) -> Reading,
         Reading: Future<Output = std::result::Result<(T, SessionUsage), E>>,
     {
         // Failed or cancelled work may have consumed an unreturned response. Its allowance cannot be renewed.
@@ -338,8 +330,4 @@ pub(super) fn add_metrics(total: &mut EvidenceReadMetrics, used: &EvidenceReadMe
     macro_rules! add { ($($field:ident),+) => { $(total.$field = total.$field.checked_add(used.$field).ok_or_else(capacity)?;)+ }; }
     add!(selected_rows, queries, pages, returned_rows, response_bytes, proof_bytes, recovery_objects, recovery_bytes);
     Ok(())
-}
-
-fn capacity() -> Error {
-    DeliveryProblem::Capacity.error()
 }

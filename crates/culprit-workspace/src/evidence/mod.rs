@@ -1,6 +1,21 @@
 //! Source-free workspace composition of the warehouse reader and retained replay.
 pub mod capture;
-pub use culprit_core::warehouse_projection::replay::*;
+pub use crate::presentation::native::window_artifact_choices;
+use culprit_core::evidence::NativeRange;
+pub use culprit_core::warehouse_projection::{
+    BuiltinWarehouseReplies, WarehouseArtifactsTask, WarehouseIncidentTask, WarehouseResourcesTask, WarehouseWindowTask,
+};
+pub use culprit_evidence::reader_contract::{
+    FleetReadFailure, WarehouseFleetReader, WarehouseFleetTask, WarehouseIncidentReader,
+};
+pub use culprit_warehouse::replay::{
+    EvidenceReadPermit, EvidenceRequest, IncidentRequest, NamedWindowQuery, ReadFence, WindowArtifactChoice,
+};
+
+pub type BuiltinWarehouseReplay = culprit_warehouse::replay::ArchiveReplay<NativeRange>;
+pub type EvidenceService = culprit_warehouse::replay::EvidenceService<NativeRange>;
+pub type EvidenceSession<'a> = culprit_warehouse::replay::EvidenceSession<'a, NativeRange>;
+pub type EvidenceMetadataLookup = culprit_warehouse::replay::EvidenceMetadataLookup<NativeRange>;
 pub use culprit_warehouse::evidence::{
     Analysis, EvidenceConfig, EvidenceRecoveryProvider, EvidenceStoreConfig, EvidenceStoreProvider, recovery, stores,
 };

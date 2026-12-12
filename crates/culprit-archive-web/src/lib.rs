@@ -7,9 +7,10 @@ mod disclosure;
 mod request_policy;
 pub use request_policy::{PublicOrigin, RequestRefusal};
 
-use culprit_core::warehouse_projection::replay::{
-    BuiltinWarehouseReplay, BuiltinWarehouseReplies, WarehouseFleetReader, WarehouseIncidentReader,
-};
+use culprit_core::warehouse_projection::BuiltinWarehouseReplies;
+use culprit_evidence::reader_contract::{WarehouseFleetReader, WarehouseIncidentReader};
+
+type BuiltinWarehouseReplay = culprit_warehouse::replay::ArchiveReplay<culprit_core::evidence::NativeRange>;
 use culprit_core::{
     Error, ErrorCode, Plan, PublishedResourceRequest, PublishedResourceSelector, Result, WarehouseArtifactQuery,
     WarehouseConnectionInfo, WarehouseConnectionRef, WarehouseConnectionSettings, WarehouseEndpoint,
@@ -642,13 +643,14 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use culprit_core::warehouse_projection::replay::{
-        WarehouseArtifactsTask, WarehouseFleetTask, WarehouseIncidentTask, WarehouseResourcesTask, WarehouseWindowTask,
+    use culprit_core::warehouse_projection::{
+        WarehouseArtifactsTask, WarehouseIncidentTask, WarehouseResourcesTask, WarehouseWindowTask,
     };
     use culprit_core::{
         IncidentReadReport, PublishedResources, WarehouseArtifactReport, WarehouseFleetReport, WarehouseFleetSummary,
         WarehouseWindowReport, collected_analysis::CollectedEvidenceMetrics,
     };
+    use culprit_evidence::reader_contract::WarehouseFleetTask;
 
     fn zero_metrics() -> CollectedEvidenceMetrics {
         CollectedEvidenceMetrics {

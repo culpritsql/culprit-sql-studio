@@ -1,13 +1,10 @@
 //! Source-free estate triage over authenticated archive publications and verified derived diagnoses.
 use super::{
-    EvidenceReadPermit, EvidenceService, EvidenceSession,
+    ArchiveDomain, EvidenceReadPermit, EvidenceService, EvidenceSession, capacity, integrity as invalid,
+    resources::native_bounds,
     session::{MetadataAccounting, ReadFence, SessionUsage, add_metrics, deduct},
+    target,
 };
-use crate::evidence::EvidenceCapture;
-use crate::evidence::EvidenceCaptureMetadata;
-use crate::evidence::NativeCaptureRows;
-use crate::evidence::ObjectRecoveryReader;
-use crate::{collected_analysis::EvidenceGapReason, serialization::JsonSizeError, telemetry::*, *};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
 use culprit_evidence::analytical::evidence::FleetResourceQuery;
@@ -16,16 +13,36 @@ use culprit_evidence::analytical::evidence::resource_namespace_id;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_evidence::delivery::recovery::reopen;
 use culprit_evidence::reader_contract::{FleetReadFailure, FleetRequestTask};
+use culprit_evidence::{
+    analytical::evidence::{EvidenceCapture, EvidenceCaptureMetadata},
+    delivery::object_store::TypedRecoveryReader,
+    original_projection::context::read_metrics,
+    reader_contract::{
+        WarehouseFleetReader, WarehouseFleetTask,
+        archive::{ArchiveSource, ArchivedChange, ArchivedFinding, ArchivedIncident, ArchivedRow},
+    },
+};
+use culprit_model::{
+    ErrorDetail, Result, Roster, SharedResourceKind, derived_diagnosis::DerivedOutputCoverage,
+    error_detail::DeliveryProblem, plan::JsonSizeError, t,
+};
+use culprit_protocol::{
+    DiagnosticLifecycle, EvidenceGapReason, IncidentDatabaseSelector, MAX_DERIVED_OUTPUT_BYTES,
+    PublishedResourceSelector, SourcePartition, WarehouseFleetFilter, WarehouseFleetFreshness, WarehouseFleetGap,
+    WarehouseFleetReport, WarehouseFleetRequest, WarehouseFleetRow, WarehouseFleetSharedGroup, WarehouseFleetSort,
+    WarehouseFleetSummary, derived_diagnosis::DerivedDiagnosisDescription,
+    reports::incident_history_report::IncidentHistoryEntry,
+};
 use culprit_read::cancellation::CollectionCancellation;
 use std::collections::BTreeMap;
 
-enum FleetOriginal {
-    Derived(EvidenceCapture),
-    Raw(EvidenceCaptureMetadata),
+enum FleetOriginal<D: ArchiveDomain> {
+    Derived(EvidenceCapture<D>),
+    Raw(EvidenceCaptureMetadata<D>),
 }
 
-impl FleetOriginal {
-    fn source(&self) -> &CollectionDescription {
+impl<D: ArchiveDomain> FleetOriginal<D> {
+    fn source(&self) -> &D::Source {
         match self {
             Self::Derived(capture) => capture.source(),
             Self::Raw(metadata) => metadata.source(),
@@ -43,7 +60,7 @@ impl FleetOriginal {
     }
 }
 
-impl EvidenceService {
+impl<D: ArchiveDomain> EvidenceService<D> {
     pub fn fleet_budget() -> EvidenceReadBudget {
         EvidenceReadBudget { max_queries: 256, max_rows: 50_000, ..EvidenceReadBudget::default() }
     }
@@ -79,7 +96,7 @@ impl EvidenceService {
     }
 }
 
-impl EvidenceSession<'_> {
+impl<D: ArchiveDomain> EvidenceSession<'_, D> {
     pub async fn fleet(&mut self, request: &WarehouseFleetRequest) -> Result<WarehouseFleetReport> {
         self.read_fleet_request(request).await.map_err(FleetReadFailure::into_error)
     }
@@ -99,12 +116,12 @@ impl EvidenceSession<'_> {
     }
 }
 
-impl crate::warehouse_projection::replay::WarehouseFleetReader for EvidenceService {
+impl<D: ArchiveDomain> WarehouseFleetReader for EvidenceService<D> {
     fn fleet<'a>(
         &'a self,
         request: &'a WarehouseFleetRequest,
         cancellation: &'a CollectionCancellation,
-    ) -> crate::warehouse_projection::replay::WarehouseFleetTask<'a> {
+    ) -> WarehouseFleetTask<'a> {
         Box::pin(self.fleet(request, Self::fleet_budget(), cancellation))
     }
 
@@ -117,15 +134,15 @@ impl crate::warehouse_projection::replay::WarehouseFleetReader for EvidenceServi
     }
 }
 
-async fn evaluate_fleet(
-    service: &EvidenceService,
+async fn evaluate_fleet<D: ArchiveDomain>(
+    service: &EvidenceService<D>,
     selection: &WarehouseFleetRequest,
     budget: EvidenceReadBudget,
     fence: ReadFence,
 ) -> std::result::Result<(WarehouseFleetReport, SessionUsage), FleetReadFailure> {
     let accounting =
         MetadataAccounting::new(service.recovery.clone(), budget.max_queries, budget.max_proof_bytes, fence.clone());
-    let recovery = ObjectRecoveryReader::open(accounting.clone(), service.contract.clone()).await?;
+    let recovery = TypedRecoveryReader::<D>::open(accounting.clone(), service.contract.clone()).await?;
     let namespace_id = resource_namespace_id(&service.contract, recovery.id())?;
     let query = FleetResourceQuery { selection: selection.clone(), recovery_store_id: recovery.id().into() };
     if !query.cursor_matches(&service.contract)? {
@@ -162,7 +179,7 @@ async fn evaluate_fleet(
             .filter(|bytes| *bytes > 0)
             .ok_or_else(capacity)?;
         fence.check()?;
-        let original = if matches!(&range.manifest().source.observation, SourceObservation::DerivedDiagnosis(_)) {
+        let original = if range.manifest().source.diagnosis().is_some() {
             let families =
                 [EvidenceFamily::DerivedIncidents, EvidenceFamily::DerivedFindings, EvidenceFamily::DerivedChanges];
             let capture = service.reader.read_capture(&range, &families, step_budget, None).await?;
@@ -175,7 +192,7 @@ async fn evaluate_fleet(
             if !capture.is_read_complete() {
                 gaps.push(WarehouseFleetGap::IncompleteDerivedAnalysis);
             }
-            if capture.derived_description().is_none() {
+            if capture.source().diagnosis().is_none() {
                 return Err(FleetReadFailure::Reader(invalid()));
             }
             FleetOriginal::Derived(capture)
@@ -193,7 +210,7 @@ async fn evaluate_fleet(
         if range.manifest().source != *source {
             return Err(FleetReadFailure::Reader(invalid()));
         }
-        let database = source.target.database().ok_or_else(invalid)?;
+        let database = target::<D>(source)?.database().ok_or_else(invalid)?;
         let selector = PublishedResourceSelector {
             namespace_id: namespace_id.clone(),
             database: IncidentDatabaseSelector::from_route(database)?,
@@ -237,7 +254,7 @@ async fn evaluate_fleet(
         discovery_complete: gaps.is_empty(),
         gaps,
         candidate_rows: page.charged_candidate_rows,
-        archive_work: crate::retained_synthesis::collected_context::read_metrics(&metrics),
+        archive_work: read_metrics(&metrics),
         qualifications,
         collector_targets: None,
     };
@@ -249,24 +266,54 @@ async fn evaluate_fleet(
     Ok((report, SessionUsage { metrics, candidate_rows: page.charged_candidate_rows }))
 }
 
-fn project_derived(
+fn project_derived<D: ArchiveDomain>(
     hint: &PublishedResourceHint,
-    capture: &EvidenceCapture,
+    capture: &EvidenceCapture<D>,
     selector: PublishedResourceSelector,
     selection: &WarehouseFleetRequest,
 ) -> Result<WarehouseFleetRow> {
     let source = capture.source();
-    let database = source.target.database().ok_or_else(invalid)?;
-    let description = capture.derived_description().ok_or_else(invalid)?;
+    let database = target::<D>(source)?.database().ok_or_else(invalid)?;
+    let description = capture.source().diagnosis().ok_or_else(invalid)?;
 
     let mut episode_heads: BTreeMap<(&str, u32), (&IncidentHistoryEntry, u64)> = BTreeMap::new();
-    for incident in capture.derived_incidents() {
-        let ordinal = incident.entry.revision.parse::<u64>().unwrap_or(0);
-        let key = (incident.entry.episode_id.as_str(), incident.entry.controller_version);
-        match episode_heads.get(&key) {
-            Some((_, prior)) if *prior >= ordinal => {}
-            _ => {
-                episode_heads.insert(key, (&incident.entry, ordinal));
+    let mut high_findings = 0u32;
+    let mut actionable_findings = 0u32;
+    let mut recent_changes = 0u32;
+    let mut recent_regressions = 0u32;
+    let mut shared_group = partition_shared_group(source.partition())?;
+    for record in capture.records() {
+        match D::published(&record.row().record).ok_or_else(invalid)? {
+            ArchivedRow::Incident(incident) => {
+                let entry = incident.entry();
+                let ordinal = entry.revision.parse::<u64>().map_err(|_| invalid())?;
+                let key = (entry.episode_id.as_str(), entry.controller_version);
+                if episode_heads.get(&key).is_none_or(|(_, prior)| *prior < ordinal) {
+                    episode_heads.insert(key, (entry, ordinal));
+                }
+                if shared_group.is_none()
+                    && let Some((member_kind, member_id)) = incident.shared_member()
+                {
+                    shared_group = Some(WarehouseFleetSharedGroup {
+                        member_id: member_id.to_owned(),
+                        member_kind,
+                        label: shared_group_label(member_kind, member_id.get(..12).unwrap_or(member_id)),
+                    });
+                }
+            }
+            ArchivedRow::Finding(finding) => {
+                if finding.actionable() {
+                    actionable_findings = actionable_findings.saturating_add(1);
+                    if finding.high_severity() {
+                        high_findings = high_findings.saturating_add(1);
+                    }
+                }
+            }
+            ArchivedRow::Change(change) => {
+                recent_changes = recent_changes.saturating_add(1);
+                if !change.minor() {
+                    recent_regressions = recent_regressions.saturating_add(1);
+                }
             }
         }
     }
@@ -279,47 +326,6 @@ fn project_derived(
             DiagnosticLifecycle::Resolved => {}
         }
     }
-
-    let mut high_findings = 0u32;
-    let mut actionable_findings = 0u32;
-    for row in capture.derived_findings() {
-        let finding = &row.finding;
-        if !finding.inactive && finding.actionability.is_actionable() {
-            actionable_findings = actionable_findings.saturating_add(1);
-            if finding.severity == Severity::High {
-                high_findings = high_findings.saturating_add(1);
-            }
-        }
-    }
-
-    let mut recent_changes = 0u32;
-    let mut recent_regressions = 0u32;
-    for row in capture.derived_changes() {
-        recent_changes = recent_changes.saturating_add(1);
-        if !row.change.minor {
-            recent_regressions = recent_regressions.saturating_add(1);
-        }
-    }
-
-    let shared_group = partition_shared_group(&source.partition)?.or_else(|| {
-        capture.derived_incidents().find_map(|incident| {
-            incident
-                .culprit_queries
-                .iter()
-                .chain(incident.affected_queries.iter())
-                .chain(incident.candidate_queries.iter())
-                .find_map(|query| match &query.identity {
-                    Some(DerivedQueryIdentity::SharedActivity { member_id, member_kind, .. }) => {
-                        Some(WarehouseFleetSharedGroup {
-                            member_id: member_id.clone(),
-                            member_kind: *member_kind,
-                            label: shared_group_label(*member_kind, &member_id[..member_id.len().min(12)]),
-                        })
-                    }
-                    _ => None,
-                })
-        })
-    });
 
     let freshness = derived_freshness(
         &description.observed_until,
@@ -358,15 +364,15 @@ fn project_derived(
     })
 }
 
-fn project_raw(
+fn project_raw<D: ArchiveDomain>(
     hint: &PublishedResourceHint,
-    metadata: &EvidenceCaptureMetadata,
+    metadata: &EvidenceCaptureMetadata<D>,
     selector: PublishedResourceSelector,
     selection: &WarehouseFleetRequest,
 ) -> Result<WarehouseFleetRow> {
     let source = metadata.source();
-    let database = source.target.database().ok_or_else(invalid)?;
-    let (observed_from, observed_until) = native_bounds(source);
+    let database = target::<D>(source)?.database().ok_or_else(invalid)?;
+    let (observed_from, observed_until) = native_bounds::<D>(source).unzip();
     let freshness = match (utc_time(&selection.as_of), utc_time(metadata.collected_until())) {
         (Some(as_of), Some(until)) if until > as_of => WarehouseFleetFreshness::ClockBoundary,
         (Some(as_of), Some(until))
@@ -384,7 +390,7 @@ fn project_raw(
         database_name: database.database.clone(),
         connection_alias: None,
         environment: None,
-        shared_group: partition_shared_group(&source.partition)?,
+        shared_group: partition_shared_group(source.partition())?,
         freshness,
         latest_collected_from: metadata.collected_from().into(),
         latest_collected_until: metadata.collected_until().into(),
@@ -407,14 +413,10 @@ fn partition_shared_group(partition: &SourcePartition) -> Result<Option<Warehous
         return Ok(None);
     };
     let member_id = member.telemetry_id()?;
-    let short_name = serde_json::to_value(&member.native)
-        .ok()
-        .and_then(|value| value.get("id").and_then(serde_json::Value::as_str).map(str::to_owned))
-        .unwrap_or_else(|| member_id[..member_id.len().min(12)].to_string());
     Ok(Some(WarehouseFleetSharedGroup {
         member_id,
         member_kind: member.kind,
-        label: shared_group_label(member.kind, &short_name),
+        label: shared_group_label(member.kind, &member.native.id),
     }))
 }
 
@@ -453,23 +455,6 @@ fn derived_freshness(
     } else {
         WarehouseFleetFreshness::Observed
     }
-}
-
-fn native_bounds(source: &CollectionDescription) -> (Option<String>, Option<String>) {
-    if let Some(snapshot) = source.observation.snapshot() {
-        return (Some(snapshot.observed_from.clone()), Some(snapshot.observed_until.clone()));
-    }
-    if let Some(activity) = source.observation.activity() {
-        return (Some(activity.observed_from.clone()), Some(activity.observed_until.clone()));
-    }
-    if let Ok(range) = source.captured_range() {
-        match range.range {
-            TelemetryRange::NativeInterval { interval } => return (Some(interval.from), Some(interval.until)),
-            TelemetryRange::TimeWindow { from, until } => return (Some(from), Some(until)),
-            _ => {}
-        }
-    }
-    (None, None)
 }
 
 fn summarize(rows: &[WarehouseFleetRow]) -> WarehouseFleetSummary {
@@ -552,12 +537,4 @@ fn utc_time(value: &str) -> Option<chrono::DateTime<chrono::Utc>> {
         .ok()
         .filter(|at| at.offset().local_minus_utc() == 0)
         .map(|at| at.with_timezone(&chrono::Utc))
-}
-
-fn invalid() -> Error {
-    DeliveryProblem::Integrity.error()
-}
-
-fn capacity() -> Error {
-    DeliveryProblem::Capacity.error()
 }

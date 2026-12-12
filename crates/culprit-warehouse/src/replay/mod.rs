@@ -1,16 +1,16 @@
 //! Read existing committed captures without creating history, acquiring write ownership or opening a source database.
 mod artifacts;
-pub use artifacts::{WindowArtifactChoice, window_artifact_choices};
+pub use culprit_evidence::reader_contract::archive::WindowArtifactChoice;
 mod fleet;
-pub(in crate::warehouse_projection) mod incidents;
+mod incidents;
 pub use incidents::{IncidentRequest, NamedWindowQuery};
 mod query_helpers;
 mod resources;
 mod session;
-use crate::warehouse_projection::BuiltinWarehouseProjection;
+use culprit_evidence::reader_contract::archive::ArchiveDomain;
 pub use session::{EvidenceMetadataLookup, EvidenceReadPermit, EvidenceSession, ReadFence};
 
-use crate::evidence::EvidenceCapture;
+use culprit_evidence::analytical::evidence::EvidenceCapture;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
 use culprit_evidence::analytical::evidence::EvidenceReader;
@@ -19,19 +19,6 @@ use culprit_evidence::delivery::object_store::transport::ObjectReadTransport;
 use culprit_model::{Error, Result, Roster, error_detail::DeliveryProblem, valid_digest};
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::Arc;
-
-pub use super::BuiltinWarehouseReplies;
-pub use culprit_evidence::reader_contract::{
-    FleetReadFailure, WarehouseFleetReader, WarehouseFleetTask, WarehouseIncidentReader,
-};
-
-pub type WarehouseIncidentTask<'a> =
-    culprit_evidence::reader_contract::WarehouseIncidentTask<'a, crate::IncidentReadReport>;
-pub type WarehouseResourcesTask<'a> =
-    culprit_evidence::reader_contract::WarehouseResourcesTask<'a, crate::telemetry::TelemetryCollection>;
-pub type WarehouseWindowTask<'a> =
-    culprit_evidence::reader_contract::WarehouseWindowTask<'a, crate::WarehouseWindowReport>;
-pub type WarehouseArtifactsTask<'a> = culprit_evidence::reader_contract::WarehouseArtifactsTask<'a, crate::Plan>;
 
 pub struct EvidenceRequest {
     pub range_id: String,
@@ -52,9 +39,8 @@ impl EvidenceRequest {
     }
 }
 
-pub struct EvidenceService {
-    pipeline: Arc<culprit_core::analysis::Pipeline>,
-    projection: Arc<BuiltinWarehouseProjection>,
+pub struct EvidenceService<D: ArchiveDomain> {
+    pipeline: Arc<D::Pipeline>,
     roster: Arc<Roster>,
     recovery: Arc<dyn ObjectReadTransport>,
     contract: Contract,
@@ -62,24 +48,20 @@ pub struct EvidenceService {
 }
 /// Compose the concrete retained analysis with a reader selected by the host.
 #[derive(Clone)]
-pub struct BuiltinWarehouseReplay {
-    pipeline: Arc<culprit_core::analysis::Pipeline>,
-    projection: Arc<BuiltinWarehouseProjection>,
+pub struct ArchiveReplay<D: ArchiveDomain> {
+    pipeline: Arc<D::Pipeline>,
 }
 
-impl Default for BuiltinWarehouseReplay {
+impl<D: ArchiveDomain> Default for ArchiveReplay<D> {
     fn default() -> Self {
-        Self {
-            pipeline: Arc::new(culprit_core::analysis::Pipeline::builtin()),
-            projection: Arc::new(BuiltinWarehouseProjection),
-        }
+        Self { pipeline: Arc::new(D::pipeline()) }
     }
 }
 
-impl culprit_protocol::WarehouseReplay<EvidenceReader, Arc<dyn ObjectReadTransport>, Contract>
-    for BuiltinWarehouseReplay
+impl<D: ArchiveDomain> culprit_protocol::WarehouseReplay<EvidenceReader, Arc<dyn ObjectReadTransport>, Contract>
+    for ArchiveReplay<D>
 {
-    type Service = EvidenceService;
+    type Service = EvidenceService<D>;
 
     fn bind(
         &self,
@@ -87,24 +69,17 @@ impl culprit_protocol::WarehouseReplay<EvidenceReader, Arc<dyn ObjectReadTranspo
         reader: EvidenceReader,
         recovery: Arc<dyn ObjectReadTransport>,
         contract: Contract,
-    ) -> EvidenceService {
-        EvidenceService {
-            pipeline: self.pipeline.clone(),
-            projection: self.projection.clone(),
-            roster,
-            recovery,
-            contract,
-            reader,
-        }
+    ) -> EvidenceService<D> {
+        EvidenceService { pipeline: self.pipeline.clone(), roster, recovery, contract, reader }
     }
 }
 
-impl EvidenceService {
+impl<D: ArchiveDomain> EvidenceService<D> {
     pub fn roster(&self) -> &Roster {
         &self.roster
     }
 
-    pub fn pipeline(&self) -> &culprit_core::analysis::Pipeline {
+    pub fn pipeline(&self) -> &D::Pipeline {
         &self.pipeline
     }
 
@@ -116,10 +91,10 @@ impl EvidenceService {
         &self,
         request: &EvidenceRequest,
         cancellation: &CollectionCancellation,
-    ) -> Result<EvidenceCapture> {
+    ) -> Result<EvidenceCapture<D>> {
         request.validate()?;
         let capture = self.session(request.budget, cancellation)?.read(&request.range_id, &request.families).await?;
-        crate::retained_synthesis::collected_resources::admit_captures_in([&capture], self.roster())?;
+        culprit_evidence::original_projection::admit_captures_in([&capture], self.roster())?;
         Ok(capture)
     }
 
@@ -128,7 +103,7 @@ impl EvidenceService {
         &'a self,
         budget: EvidenceReadBudget,
         cancellation: &'a CollectionCancellation,
-    ) -> Result<EvidenceSession<'a>> {
+    ) -> Result<EvidenceSession<'a, D>> {
         EvidenceSession::new(self, budget, cancellation)
     }
 }
@@ -139,3 +114,15 @@ fn invalid() -> Error {
 
 #[cfg(feature = "test-support")]
 mod test_support;
+
+fn target<D: ArchiveDomain>(source: &D::Source) -> Result<&culprit_protocol::CollectionTarget> {
+    D::target(source).ok_or_else(|| DeliveryProblem::Integrity.error())
+}
+
+fn capacity() -> Error {
+    DeliveryProblem::Capacity.error()
+}
+
+fn integrity() -> Error {
+    DeliveryProblem::Integrity.error()
+}

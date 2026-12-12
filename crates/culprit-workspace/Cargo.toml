@@ -143,6 +143,7 @@ libc = "0.2"
 winapi-util = { version = "0.1", optional = true }
 
 [dev-dependencies]
+culprit-warehouse = { workspace = true, features = ["test-support"] }
 culprit-mssql-provider = { workspace = true, features = ["native-test-support"] }
 culprit-postgres-provider = { workspace = true, features = ["native-test-support"] }
 culprit-postgres-knowledge = { path = "../engines/postgres/knowledge" }

@@ -1,11 +1,14 @@
 //! Pure projection of non-query window telemetry captures (resources, waits, activity, deadlocks, replication,
 //! storage, memory clerks, memory grants, spills, scheduled jobs, and schema catalogs).
-use super::{DiagnosticCaptureRef, EvidenceCapture, Result, WarehouseProjection};
 use crate::WindowNativeClock;
+use crate::evidence::EvidenceCapture;
 use crate::retained_synthesis::collected_evidence::native_operations::{NativeMeaning, QualifiedWindowProjection};
 use crate::telemetry::TelemetryRecord;
 use crate::warehouse_projection::BuiltinWarehouseProjection;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_evidence::original_projection::{admit_captures_in, references::from_capture};
+use culprit_model::Result;
+use culprit_protocol::{DiagnosticCaptureRef, WarehouseProjection};
 
 use crate::{
     MeasurementScope, ResetMarker, ResourceSample, WindowActivityPoint, WindowJobsPoint, WindowMemoryClerkPoint,
@@ -17,9 +20,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_WAIT_DELTAS_PER_INTERVAL: usize = 32;
 
-pub(in crate::warehouse_projection) type OperationalWindows = BTreeMap<String, QualifiedWindowProjection>;
+pub(super) type OperationalWindows = BTreeMap<String, QualifiedWindowProjection>;
 
-pub(in crate::warehouse_projection) fn qualify_operational_windows(
+pub(super) fn qualify_operational_windows(
     captures: &[&EvidenceCapture],
     check_cancelled: &dyn Fn() -> Result<()>,
 ) -> Result<OperationalWindows> {
@@ -28,7 +31,7 @@ pub(in crate::warehouse_projection) fn qualify_operational_windows(
     for capture in captures {
         check_cancelled()?;
         if let Some(projection) = meaning.for_original(capture.source())?
-            && let Some(window) = projection.qualify_window(capture, super::reference(capture)?)?
+            && let Some(window) = projection.qualify_window(capture, from_capture(capture)?)?
         {
             windows.insert(capture.range_id().to_owned(), window);
         }
@@ -36,7 +39,7 @@ pub(in crate::warehouse_projection) fn qualify_operational_windows(
     Ok(windows)
 }
 
-pub(in crate::warehouse_projection) fn project(
+pub(super) fn project(
     captures: &[&EvidenceCapture],
     mut operational: OperationalWindows,
     roster: &culprit_model::Roster,
@@ -68,7 +71,7 @@ pub(in crate::warehouse_projection) fn project(
         } else {
             None
         };
-        super::super::admit_capture(capture, roster)?;
+        admit_captures_in([*capture], roster)?;
         let owner = roster.require(&source.target.engine())?;
         let native_clock = projection.native_clock(source);
 
@@ -110,7 +113,7 @@ pub(in crate::warehouse_projection) fn project(
             if !samples.is_empty() {
                 samples.sort_by(|a, b| a.at.cmp(&b.at));
                 telemetry.resources.push(WindowResourceCapture {
-                    original: super::reference(capture)?,
+                    original: from_capture(capture)?,
                     native_clock: native_clock.clone(),
                     read_complete: capture.is_read_complete(),
                     samples,
@@ -163,7 +166,7 @@ pub(in crate::warehouse_projection) fn project(
             }
 
             telemetry.activity.push(WindowActivityPoint {
-                original: super::reference(capture)?,
+                original: from_capture(capture)?,
                 native_clock: native_clock.clone(),
                 read_complete: capture.is_read_complete(),
                 active_sessions,
@@ -193,7 +196,7 @@ pub(in crate::warehouse_projection) fn project(
             && let Ok(analysis) = crate::retained_synthesis::collected_resources::replication(capture)
         {
             telemetry.replication.push(WindowReplicationPoint {
-                original: super::reference(capture)?,
+                original: from_capture(capture)?,
                 native_clock: native_clock.clone(),
                 read_complete: capture.is_read_complete(),
                 report: analysis.report,
@@ -207,7 +210,7 @@ pub(in crate::warehouse_projection) fn project(
                 SnapshotDataset::Operational => {
                     if let Ok(analysis) = crate::retained_synthesis::collected_resources::storage(capture) {
                         telemetry.storage.push(WindowStoragePoint {
-                            original: super::reference(capture)?,
+                            original: from_capture(capture)?,
                             native_clock: native_clock.clone(),
                             read_complete: capture.is_read_complete(),
                             report: *analysis.report,
@@ -215,7 +218,7 @@ pub(in crate::warehouse_projection) fn project(
                     }
                     if let Ok(analysis) = crate::retained_synthesis::collected_resources::memory_clerks(capture) {
                         telemetry.memory_clerks.push(WindowMemoryClerkPoint {
-                            original: super::reference(capture)?,
+                            original: from_capture(capture)?,
                             native_clock: native_clock.clone(),
                             read_complete: capture.is_read_complete(),
                             report: *analysis.report,
@@ -225,7 +228,7 @@ pub(in crate::warehouse_projection) fn project(
                 SnapshotDataset::Jobs => {
                     let analysis = crate::retained_synthesis::collected_resources::jobs_in(capture, roster)?;
                     telemetry.jobs.push(WindowJobsPoint {
-                        original: super::reference(capture)?,
+                        original: from_capture(capture)?,
                         native_clock: native_clock.clone(),
                         read_complete: capture.is_read_complete(),
                         section: culprit_model::presentation::section::public_jobs(&analysis.section),
@@ -262,7 +265,7 @@ pub(in crate::warehouse_projection) fn project(
                 }
             }
             if !rows.is_empty() {
-                let original = super::reference(capture)?;
+                let original = from_capture(capture)?;
                 let group_key = original.source_scope_id.clone();
                 let scope = rows.first().map_or(source.target.measurement_scope(), |row| row.scope);
                 wait_groups.entry(group_key).or_default().push((

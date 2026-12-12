@@ -1,17 +1,17 @@
 //! Query assets learn only the selected recovery namespace through the ordinary paid metadata/session owner.
 use super::{
-    EvidenceService, EvidenceSession,
+    ArchiveDomain, EvidenceService, EvidenceSession,
     session::{MetadataAccounting, SessionUsage},
 };
-use crate::evidence::ObjectRecoveryReader;
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
 use culprit_evidence::analytical::evidence::EvidenceReadMetrics;
 use culprit_evidence::analytical::query_helpers::QueryHelperBinding;
 use culprit_evidence::analytical::query_helpers::QueryHelperPolicy;
+use culprit_evidence::delivery::object_store::TypedRecoveryReader;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_model::Result;
 use culprit_read::cancellation::CollectionCancellation;
-impl EvidenceService {
+impl<D: ArchiveDomain> EvidenceService<D> {
     pub async fn query_helper_binding(
         &self,
         policy: QueryHelperPolicy,
@@ -21,7 +21,7 @@ impl EvidenceService {
         self.session(budget, cancellation)?.query_helper_binding(policy).await
     }
 }
-impl EvidenceSession<'_> {
+impl<D: ArchiveDomain> EvidenceSession<'_, D> {
     pub async fn query_helper_binding(&mut self, policy: QueryHelperPolicy) -> Result<QueryHelperBinding> {
         let policy = &policy;
         self.perform(
@@ -33,7 +33,7 @@ impl EvidenceSession<'_> {
                     budget.max_proof_bytes,
                     fence.clone(),
                 );
-                let root = ObjectRecoveryReader::open(accounting.clone(), service.contract.clone()).await?;
+                let root = TypedRecoveryReader::<D>::open(accounting.clone(), service.contract.clone()).await?;
                 fence.check()?;
                 let binding = QueryHelperBinding::new((*policy).clone(), &service.contract, root.id())?;
                 let metrics = EvidenceReadMetrics { proof_bytes: accounting.work()?.bytes, ..Default::default() };

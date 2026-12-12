@@ -1,12 +1,12 @@
 //! Friendly archive selection is a complete bounded traversal, never a saved connection or native-name join.
 use super::{
-    CollectionCancellation, DeliveryProblem, Error, ErrorDetail, EvidenceReadBudget, EvidenceService, EvidenceSession,
-    IncidentReadReport, IncidentRequest, MAX_PUBLISHED_RESOURCE_PAGE_ROWS, PublishedResourceGap,
+    ArchiveDomain, CollectionCancellation, DeliveryProblem, Error, ErrorDetail, EvidenceReadBudget, EvidenceService,
+    EvidenceSession, IncidentReport, IncidentRequest, MAX_PUBLISHED_RESOURCE_PAGE_ROWS, PublishedResourceGap,
     PublishedResourceRequest, PublishedResourceSelector, Result, around_clock, complete_resource, t,
 };
 
 const MAX_RESOURCE_NAME_BYTES: usize = 1024;
-impl EvidenceService {
+impl<D: ArchiveDomain> EvidenceService<D> {
     /// Resolve an exact observed database/display name, then consume the SAME action for incident ancestry.
     /// Identical route selectors can recur across original sources; different selectors never collapse by name.
     pub async fn incident_named(
@@ -15,7 +15,7 @@ impl EvidenceService {
         around: &str,
         budget: EvidenceReadBudget,
         cancellation: &CollectionCancellation,
-    ) -> Result<IncidentReadReport> {
+    ) -> Result<IncidentReport<D>> {
         around_clock(around)?;
         let mut selection = PublishedResourceRequest {
             as_of: chrono::Utc::now().to_rfc3339(),
@@ -31,8 +31,8 @@ impl EvidenceService {
         complete_resource(session, &self.contract, &selector, request).await
     }
 }
-pub(super) async fn resolve(
-    session: &mut EvidenceSession<'_>,
+pub(super) async fn resolve<D: ArchiveDomain>(
+    session: &mut EvidenceSession<'_, D>,
     name: &str,
     selection: &mut PublishedResourceRequest,
 ) -> Result<PublishedResourceSelector> {

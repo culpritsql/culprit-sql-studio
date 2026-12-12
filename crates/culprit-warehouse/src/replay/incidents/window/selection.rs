@@ -1,15 +1,15 @@
 //! Candidate times only bound discovery. Exact immutable native clocks select workload; older catalogs remain context.
 use super::{
-    Assembly, DeliveryProblem, MAX_PUBLISHED_RESOURCE_PAGE_ROWS, PublishedResourceClock, PublishedResourceCursor,
-    PublishedResourceRequest, Result, SelectedPublications, WarehouseProjection, WarehouseWindowGap,
+    ArchiveDomain, Assembly, DeliveryProblem, MAX_PUBLISHED_RESOURCE_PAGE_ROWS, PublishedResourceClock,
+    PublishedResourceCursor, PublishedResourceRequest, Result, SelectedPublications, WarehouseWindowGap,
     WarehouseWindowQuery, WarehouseWindowView, WindowOriginal, families, invalid, metadata_reference,
 };
-use crate::PublishedResourceGap;
-use crate::evidence::NativeCaptureRows;
 use culprit_evidence::analytical::evidence::PublishedResourceContent;
+use culprit_evidence::reader_contract::archive::ArchiveSource;
+use culprit_protocol::PublishedResourceGap;
 
-pub(super) async fn discover(
-    assembly: &mut Assembly<'_>,
+pub(super) async fn discover<D: ArchiveDomain>(
+    assembly: &mut Assembly<'_, D>,
     request: &WarehouseWindowQuery,
     gaps: &mut Vec<WarehouseWindowGap>,
 ) -> Result<(bool, Option<PublishedResourceCursor>)> {
@@ -77,16 +77,16 @@ pub(super) async fn discover(
     Ok((complete, None))
 }
 
-pub(super) async fn read_originals(
-    assembly: &mut Assembly<'_>,
+pub(super) async fn read_originals<D: ArchiveDomain>(
+    assembly: &mut Assembly<'_, D>,
     request: &WarehouseWindowQuery,
     gaps: &mut Vec<WarehouseWindowGap>,
-) -> Result<Vec<WindowOriginal>> {
+) -> Result<Vec<WindowOriginal<D::Collection>>> {
     let selections = assembly
         .metadata
         .values()
         .map(|metadata| {
-            Ok((metadata.range_id().to_owned(), metadata_reference(metadata)?, families(metadata.source())))
+            Ok((metadata.range_id().to_owned(), metadata_reference(metadata)?, families::<D>(metadata.source())))
         })
         .collect::<Result<Vec<_>>>()?;
     let mut originals = Vec::new();
@@ -99,8 +99,8 @@ pub(super) async fn read_originals(
             gaps.push(WarehouseWindowGap::OriginalLimit);
             break;
         };
-        let native_clock = assembly.session.projection().native_clock(capture.source());
-        if native_clock.overlaps(&request.window)?.is_none() && capture.derived_description().is_none() {
+        let native_clock = capture.source().native_clock();
+        if native_clock.overlaps(&request.window)?.is_none() && capture.source().diagnosis().is_none() {
             gaps.push(WarehouseWindowGap::UnplacedNativeClock { original: original.clone() });
         }
         if !capture.is_read_complete() {
@@ -111,7 +111,7 @@ pub(super) async fn read_originals(
         }
         originals.push(WindowOriginal {
             original,
-            collection: capture.source().observation.collection(),
+            collection: capture.source().collection(),
             native_clock,
             read_complete: capture.is_read_complete(),
         });

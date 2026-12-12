@@ -1,11 +1,9 @@
 //! List authenticated published observations without a source database, native factory or current identity.
 use super::{
-    EvidenceService, EvidenceSession,
+    ArchiveDomain, EvidenceService, EvidenceSession, capacity,
     session::{MetadataAccounting, ReadFence, SessionUsage, add_metrics, deduct},
+    target,
 };
-use crate::evidence::EvidenceCaptureMetadata;
-use crate::evidence::ObjectRecoveryReader;
-use crate::{telemetry::*, *};
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
 use culprit_evidence::analytical::evidence::EvidenceReadMetrics;
 use culprit_evidence::analytical::evidence::PublishedResourceClock;
@@ -15,19 +13,30 @@ use culprit_evidence::analytical::evidence::PublishedResourceQuery;
 use culprit_evidence::analytical::evidence::resource_namespace_id;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_evidence::delivery::recovery::reopen;
+use culprit_evidence::{
+    analytical::{evidence::EvidenceCaptureMetadata, publication::PublishedSource},
+    delivery::object_store::TypedRecoveryReader,
+    original_projection::context::read_metrics,
+    reader_contract::archive::ArchiveSource,
+};
+use culprit_model::{ErrorDetail, ObservationBounds, Result, error_detail::DeliveryProblem};
+use culprit_protocol::{
+    IncidentDatabaseSelector, PublishedDatabaseResource, PublishedResourceGap, PublishedResourceRequest,
+    PublishedResourceSelector, PublishedResourceTime, PublishedResources, TelemetryRange,
+};
 use culprit_read::cancellation::CollectionCancellation;
 
-impl EvidenceService {
+impl<D: ArchiveDomain> EvidenceService<D> {
     pub async fn resources(
         &self,
         request: &PublishedResourceRequest,
         budget: EvidenceReadBudget,
         cancellation: &CollectionCancellation,
-    ) -> Result<PublishedResources> {
+    ) -> Result<PublishedResources<D::Collection>> {
         self.session(budget, cancellation)?.resources(request).await
     }
 }
-impl EvidenceSession<'_> {
+impl<D: ArchiveDomain> EvidenceSession<'_, D> {
     pub(super) async fn validate_resource_selector(&mut self, selector: &PublishedResourceSelector) -> Result<()> {
         self.perform(
             |_| selector.validate(),
@@ -38,7 +47,7 @@ impl EvidenceSession<'_> {
                     budget.max_proof_bytes,
                     fence.clone(),
                 );
-                let recovery = ObjectRecoveryReader::open(accounting.clone(), service.contract.clone()).await?;
+                let recovery = TypedRecoveryReader::<D>::open(accounting.clone(), service.contract.clone()).await?;
                 if resource_namespace_id(&service.contract, recovery.id())? != selector.namespace_id {
                     return Err(DeliveryProblem::DestinationChanged.error());
                 }
@@ -49,7 +58,7 @@ impl EvidenceSession<'_> {
         .await
     }
     /// Pagination can share this same cumulative action with incident or selected-capture reads.
-    pub async fn resources(&mut self, request: &PublishedResourceRequest) -> Result<PublishedResources> {
+    pub async fn resources(&mut self, request: &PublishedResourceRequest) -> Result<PublishedResources<D::Collection>> {
         Ok(self
             .selected_resources(request, None, PublishedResourceClock::Acquisition, PublishedResourceContent::All)
             .await?
@@ -64,7 +73,7 @@ impl EvidenceSession<'_> {
         database: Option<IncidentDatabaseSelector>,
         clock: PublishedResourceClock,
         content: PublishedResourceContent,
-    ) -> Result<SelectedPublications> {
+    ) -> Result<SelectedPublications<D>> {
         self.perform(
             |budget| {
                 request.validate()?;
@@ -77,23 +86,23 @@ impl EvidenceSession<'_> {
         .await
     }
 }
-pub(super) struct SelectedPublications {
-    pub(super) report: PublishedResources,
-    pub(super) metadata: Vec<EvidenceCaptureMetadata>,
+pub(super) struct SelectedPublications<D: ArchiveDomain> {
+    pub(super) report: PublishedResources<D::Collection>,
+    pub(super) metadata: Vec<EvidenceCaptureMetadata<D>>,
 }
-async fn discover(
-    service: &EvidenceService,
+async fn discover<D: ArchiveDomain>(
+    service: &EvidenceService<D>,
     selection: &PublishedResourceRequest,
     database: Option<IncidentDatabaseSelector>,
     clock: PublishedResourceClock,
     content: PublishedResourceContent,
     budget: EvidenceReadBudget,
     fence: ReadFence,
-) -> Result<(SelectedPublications, SessionUsage)> {
+) -> Result<(SelectedPublications<D>, SessionUsage)> {
     let accounting =
         MetadataAccounting::new(service.recovery.clone(), budget.max_queries, budget.max_proof_bytes, fence.clone());
     // The actual namespace is learned from its bounded authoritative root, never a config label or candidate row.
-    let recovery = ObjectRecoveryReader::open(accounting.clone(), service.contract.clone()).await?;
+    let recovery = TypedRecoveryReader::<D>::open(accounting.clone(), service.contract.clone()).await?;
     let request = PublishedResourceQuery {
         selection: selection.clone(),
         recovery_store_id: recovery.id().into(),
@@ -119,10 +128,7 @@ async fn discover(
             Err(error) => return Err(error),
         };
         if !culprit_evidence::analytical::evidence::matches_resource_hint(&hint, &range)?
-            || !content.accepts_observation_kind(match &range.manifest().source.observation {
-                SourceObservation::DerivedDiagnosis(_) => "derived-diagnosis",
-                _ => "",
-            })
+            || content == PublishedResourceContent::DerivedDiagnosis && range.manifest().source.diagnosis().is_none()
         {
             return Err(DeliveryProblem::Integrity.error());
         }
@@ -164,7 +170,7 @@ async fn discover(
         discovery_complete: gaps.is_empty(),
         gaps,
         candidate_rows: page.charged_candidate_rows,
-        archive_work: crate::retained_synthesis::collected_context::read_metrics(&metrics),
+        archive_work: read_metrics(&metrics),
         recovery_metadata_reads: metadata_work.reads,
     };
     Ok((
@@ -172,13 +178,13 @@ async fn discover(
         SessionUsage { metrics, candidate_rows: page.charged_candidate_rows },
     ))
 }
-fn project(
+fn project<D: ArchiveDomain>(
     hint: &PublishedResourceHint,
-    metadata: &crate::evidence::EvidenceCaptureMetadata,
+    metadata: &EvidenceCaptureMetadata<D>,
     namespace_id: &str,
-) -> Result<PublishedDatabaseResource> {
+) -> Result<PublishedDatabaseResource<D::Collection>> {
     let source = metadata.source();
-    let database = source.target.database().ok_or_else(|| DeliveryProblem::Integrity.error())?;
+    let database = target::<D>(source)?.database().ok_or_else(|| DeliveryProblem::Integrity.error())?;
     Ok(PublishedDatabaseResource {
         position: hint.position.clone(),
         logical_source_id: hint.logical_source_id.clone(),
@@ -189,37 +195,30 @@ fn project(
         engine: database.engine.clone(),
         database_name: database.database.clone(),
         connection_alias: None,
-        source_name: source.source.clone(),
-        collection: source.observation.collection(),
-        continuity: source.continuity.clone(),
+        source_name: source.source_name().into(),
+        collection: source.collection(),
+        continuity: source.continuity().clone(),
         collected_from: metadata.collected_from().into(),
         collected_until: metadata.collected_until().into(),
-        native_time: native_time(source),
-        coverage: if let Some(snapshot) = source.observation.snapshot() {
-            PublishedResourceCoverage::Snapshot { sources: snapshot.sources.clone() }
-        } else if let Some(activity) = source.observation.activity() {
-            PublishedResourceCoverage::Activity { coverage: activity.coverage.clone() }
-        } else {
-            PublishedResourceCoverage::Unknown
-        },
+        native_time: native_time::<D>(source),
+        coverage: source.coverage(),
     })
 }
-fn native_time(source: &CollectionDescription) -> PublishedResourceTime {
-    let bounds = if let Some(snapshot) = source.observation.snapshot() {
-        Some((&snapshot.observed_from, &snapshot.observed_until))
-    } else {
-        source.observation.activity().map(|activity| (&activity.observed_from, &activity.observed_until))
-    };
-    let range = source.captured_range().ok();
-    let bounds = bounds.or_else(|| match &range.as_ref()?.range {
-        TelemetryRange::NativeInterval { interval } => Some((&interval.from, &interval.until)),
+
+pub(super) fn native_bounds<D: ArchiveDomain>(source: &D::Source) -> Option<(String, String)> {
+    if let Some((from, until)) = source.snapshot_or_activity_bounds() {
+        return Some((from.into(), until.into()));
+    }
+    match D::captured_range(source).ok()?.range {
+        TelemetryRange::NativeInterval { interval } => Some((interval.from, interval.until)),
         TelemetryRange::TimeWindow { from, until } => Some((from, until)),
         _ => None,
-    });
-    match bounds {
-        Some((from, until)) if utc_bounds(from, until) => {
-            PublishedResourceTime::Utc { from: from.clone(), until: until.clone() }
-        }
+    }
+}
+
+fn native_time<D: ArchiveDomain>(source: &D::Source) -> PublishedResourceTime {
+    match native_bounds::<D>(source) {
+        Some((from, until)) if utc_bounds(&from, &until) => PublishedResourceTime::Utc { from, until },
         _ => PublishedResourceTime::Unknown,
     }
 }
@@ -228,7 +227,4 @@ fn utc_bounds(from: &str, until: &str) -> bool {
         && [from, until]
             .into_iter()
             .all(|value| chrono::DateTime::parse_from_rfc3339(value).is_ok_and(|at| at.offset().local_minus_utc() == 0))
-}
-fn capacity() -> Error {
-    DeliveryProblem::Capacity.error()
 }

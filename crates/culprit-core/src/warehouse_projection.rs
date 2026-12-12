@@ -8,8 +8,17 @@ use culprit_protocol::{OperationalWindowRead, WarehouseIncidentReplies, Warehous
 mod archive;
 mod mssql;
 mod mysql;
+mod operational;
 mod published;
-pub mod replay;
+mod telemetry;
+
+pub type WarehouseIncidentTask<'a> =
+    culprit_evidence::reader_contract::WarehouseIncidentTask<'a, crate::IncidentReadReport>;
+pub type WarehouseResourcesTask<'a> =
+    culprit_evidence::reader_contract::WarehouseResourcesTask<'a, crate::telemetry::TelemetryCollection>;
+pub type WarehouseWindowTask<'a> =
+    culprit_evidence::reader_contract::WarehouseWindowTask<'a, crate::WarehouseWindowReport>;
+pub type WarehouseArtifactsTask<'a> = culprit_evidence::reader_contract::WarehouseArtifactsTask<'a, crate::Plan>;
 
 pub struct BuiltinWarehouseReplies;
 

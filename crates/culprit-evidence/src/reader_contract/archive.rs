@@ -35,6 +35,21 @@ pub struct WindowArtifactChoice<'a> {
     pub sql_sha256: Option<&'a str>,
 }
 
+/// Keep presentation order identical when the selected rows are reopened for a detail read.
+pub fn artifact_choices<'a, I: ArchivedIncident + 'a, P: PublishedAnswers>(
+    incidents: impl Iterator<Item = &'a I>,
+    published: &'a [P],
+) -> Vec<WindowArtifactChoice<'a>> {
+    let mut choices = Vec::new();
+    for incident in incidents {
+        incident.artifacts(&mut choices);
+    }
+    for analysis in published {
+        analysis.artifacts(&mut choices);
+    }
+    choices
+}
+
 pub trait ArchivedIncident: Clone + PartialEq + Serialize + EngineOwners<EngineId> + Send + Sync {
     fn analysis_id(&self) -> &str;
     fn database(&self) -> Option<&IncidentDatabaseSelector>;

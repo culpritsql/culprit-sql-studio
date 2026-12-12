@@ -1,6 +1,6 @@
 //! Whole captures and exact selected rows retain their DISTINCT proof owners. Only immutable receipts add rows.
 use super::{
-    Arc, Assembly, BTreeMap, CollectionDescription, DiagnosticEvidenceRef, EvidenceCapture, EvidenceCaptureMetadata,
+    Arc, ArchiveDomain, Assembly, BTreeMap, DiagnosticEvidenceRef, EvidenceCapture, EvidenceCaptureMetadata,
     EvidenceGap, IncidentEvidenceAvailability, IncidentReadGap, MAX_DIAGNOSTIC_ANCESTRY_LINKS, Result,
     SelectedEvidenceRecords, VerifiedEvidenceRecord, ancestry, capacity, invalid, range_id_for, references,
 };
@@ -10,19 +10,21 @@ fn key(reference: &DiagnosticEvidenceRef) -> Result<RecordKey> {
     Ok((reference.capture_ref().key()?, reference.batch_id.clone(), reference.row_ordinal))
 }
 
-#[derive(Default)]
-pub(super) struct RecordSelections {
-    rows: BTreeMap<RecordKey, Arc<SelectedEvidenceRecords>>,
+pub(super) struct RecordSelections<D: ArchiveDomain> {
+    rows: BTreeMap<RecordKey, Arc<SelectedEvidenceRecords<D>>>,
 }
-impl RecordSelections {
-    fn known(&self, reference: &DiagnosticEvidenceRef) -> Result<Option<OriginalRows>> {
+impl<D: ArchiveDomain> RecordSelections<D> {
+    pub(super) fn new() -> Self {
+        Self { rows: BTreeMap::new() }
+    }
+    fn known(&self, reference: &DiagnosticEvidenceRef) -> Result<Option<OriginalRows<D>>> {
         let Some(selected) = self.rows.get(&key(reference)?) else { return Ok(None) };
         if !selected.contains_reference(reference)? {
             return Err(invalid());
         }
         Ok(Some(OriginalRows::Selected(selected.clone())))
     }
-    fn remember(&mut self, selected: Arc<SelectedEvidenceRecords>) -> Result<()> {
+    fn remember(&mut self, selected: Arc<SelectedEvidenceRecords<D>>) -> Result<()> {
         for reference in selected.references() {
             let key = key(reference)?;
             if let Some(known) = self.rows.get(&key) {
@@ -41,18 +43,18 @@ impl RecordSelections {
 }
 
 #[derive(Clone)]
-enum OriginalRows {
-    Capture(Arc<EvidenceCapture>),
-    Selected(Arc<SelectedEvidenceRecords>),
+enum OriginalRows<D: ArchiveDomain> {
+    Capture(Arc<EvidenceCapture<D>>),
+    Selected(Arc<SelectedEvidenceRecords<D>>),
 }
-impl OriginalRows {
-    fn selected(&self, reference: &DiagnosticEvidenceRef) -> Result<Option<&VerifiedEvidenceRecord>> {
+impl<D: ArchiveDomain> OriginalRows<D> {
+    fn selected(&self, reference: &DiagnosticEvidenceRef) -> Result<Option<&VerifiedEvidenceRecord<D::Row>>> {
         match self {
             Self::Capture(capture) => references::selected_record(capture, reference),
             Self::Selected(selected) => selected.selected(reference),
         }
     }
-    fn source(&self) -> &CollectionDescription {
+    fn source(&self) -> &D::Source {
         match self {
             Self::Capture(capture) => capture.source(),
             Self::Selected(selected) => selected.metadata().source(),
@@ -65,15 +67,20 @@ impl OriginalRows {
         }
     }
 }
-#[derive(Default)]
-pub(super) struct RecordLookup {
-    rows: BTreeMap<RecordKey, OriginalRows>,
+pub(super) struct RecordLookup<D: ArchiveDomain> {
+    rows: BTreeMap<RecordKey, OriginalRows<D>>,
 }
-impl RecordLookup {
-    pub(super) fn selected(&self, reference: &DiagnosticEvidenceRef) -> Result<Option<&VerifiedEvidenceRecord>> {
+impl<D: ArchiveDomain> RecordLookup<D> {
+    pub(super) fn new() -> Self {
+        Self { rows: BTreeMap::new() }
+    }
+    pub(super) fn selected(
+        &self,
+        reference: &DiagnosticEvidenceRef,
+    ) -> Result<Option<&VerifiedEvidenceRecord<D::Row>>> {
         self.rows.get(&key(reference)?).map(|rows| rows.selected(reference)).transpose().map(Option::flatten)
     }
-    pub(super) fn source(&self, reference: &DiagnosticEvidenceRef) -> Result<Option<&CollectionDescription>> {
+    pub(super) fn source(&self, reference: &DiagnosticEvidenceRef) -> Result<Option<&D::Source>> {
         Ok(self.rows.get(&key(reference)?).map(OriginalRows::source))
     }
     pub(super) fn gaps(&self, reference: &DiagnosticEvidenceRef) -> Result<Vec<EvidenceGap>> {
@@ -81,8 +88,8 @@ impl RecordLookup {
     }
 }
 
-impl Assembly<'_> {
-    pub(super) async fn record_lookup(&mut self, references: &[DiagnosticEvidenceRef]) -> Result<RecordLookup> {
+impl<D: ArchiveDomain> Assembly<'_, D> {
+    pub(super) async fn record_lookup(&mut self, references: &[DiagnosticEvidenceRef]) -> Result<RecordLookup<D>> {
         if references.len() > MAX_DIAGNOSTIC_ANCESTRY_LINKS {
             return Err(capacity());
         }
@@ -101,7 +108,7 @@ impl Assembly<'_> {
         for reference in distinct.into_values() {
             groups.entry(reference.capture_ref().key()?).or_default().push(reference);
         }
-        let mut lookup = RecordLookup::default();
+        let mut lookup = RecordLookup::new();
         for group in groups.into_values() {
             let range = range_id_for(self.contract, &group[0].capture)?;
             let mut missing = Vec::new();
@@ -148,7 +155,7 @@ impl Assembly<'_> {
         }
         Ok(lookup)
     }
-    fn require_selected_header(&self, range: &str, actual: &EvidenceCaptureMetadata) -> Result<()> {
+    fn require_selected_header(&self, range: &str, actual: &EvidenceCaptureMetadata<D>) -> Result<()> {
         let (capture, manifest, source, from, until) = if let Some(known) = self.captures.get(range) {
             (
                 known.capture(),

@@ -4,14 +4,14 @@ use crate::{
 };
 use culprit_protocol::OperationalWindowRead;
 
-pub(in crate::warehouse_projection) struct WindowCapture<'a> {
+pub(super) struct WindowCapture<'a> {
     pub capture: &'a EvidenceCapture,
     pub native_clock: &'a WindowNativeClock,
 }
 
 impl WindowCapture<'_> {
-    pub(in crate::warehouse_projection) fn reference(&self) -> Result<DiagnosticCaptureRef> {
-        super::reference(self.capture)
+    pub(super) fn reference(&self) -> Result<DiagnosticCaptureRef> {
+        culprit_evidence::original_projection::references::from_capture(self.capture)
     }
 }
 

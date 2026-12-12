@@ -63,7 +63,7 @@ fn expression_text(expression: Option<&CatalogExpression>) -> Option<String> {
     }
 }
 
-impl super::replay::incidents::window::operational::WindowCapture<'_> {
+impl super::operational::WindowCapture<'_> {
     pub(in crate::warehouse_projection) fn append_request_grants(
         &self,
         roster: &culprit_model::Roster,

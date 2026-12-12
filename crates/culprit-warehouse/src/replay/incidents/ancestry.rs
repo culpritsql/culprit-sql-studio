@@ -1,14 +1,14 @@
 //! Only explicit original references add edges. Query labels, hashes and neighboring times add none.
 use super::{
-    Assembly, BTreeMap, DerivedInputReference, DerivedInputRole, DiagnosticAncestryRole, DiagnosticAncestryTarget,
-    DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticRevision, EvidenceGap, EvidenceGapReason,
-    IncidentEvidenceAvailability, IncidentEvidenceRelationship, IncidentReadGap, MAX_DIAGNOSTIC_ANCESTRY_LINKS, Result,
-    capacity, digest, invalid, range_id_for, references,
+    ArchiveDomain, Assembly, BTreeMap, DerivedInputReference, DerivedInputRole, DiagnosticAncestryReference,
+    DiagnosticAncestryRole, DiagnosticAncestryTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, EvidenceGap,
+    EvidenceGapReason, EvidenceRelationship, IncidentEvidenceAvailability, IncidentReadGap,
+    MAX_DIAGNOSTIC_ANCESTRY_LINKS, Result, capacity, digest, invalid, range_id_for, references,
 };
 
 #[derive(Default)]
 pub(super) struct Ancestry {
-    links: BTreeMap<String, IncidentEvidenceRelationship>,
+    links: BTreeMap<String, EvidenceRelationship>,
 }
 impl Ancestry {
     pub(super) fn input_capture(
@@ -22,7 +22,7 @@ impl Ancestry {
             DerivedInputRole::Revision => DiagnosticAncestryRole::AnalysisRevision,
             DerivedInputRole::RelatedEvidence => DiagnosticAncestryRole::AnalysisRelatedEvidence,
         };
-        self.insert(IncidentEvidenceRelationship {
+        self.insert(EvidenceRelationship {
             revision: revision.clone(),
             role,
             capture: input.capture.clone(),
@@ -31,8 +31,12 @@ impl Ancestry {
             availability: IncidentEvidenceAvailability::LimitReached,
         })
     }
-    pub(super) fn observe(&mut self, revision: &DiagnosticRevision, original: &DiagnosticEvidenceRef) -> Result<()> {
-        for link in revision.referenced_evidence()? {
+    pub(super) fn observe(
+        &mut self,
+        links: Vec<DiagnosticAncestryReference<'_>>,
+        original: &DiagnosticEvidenceRef,
+    ) -> Result<()> {
+        for link in links {
             match link.target {
                 DiagnosticAncestryTarget::Record(reference) => self.row(original, link.role, reference)?,
                 DiagnosticAncestryTarget::Capture(capture) => self.capture(original, link.role, capture)?,
@@ -47,7 +51,7 @@ impl Ancestry {
         role: DiagnosticAncestryRole,
         reference: &DiagnosticEvidenceRef,
     ) -> Result<()> {
-        self.insert(IncidentEvidenceRelationship {
+        self.insert(EvidenceRelationship {
             revision: revision.clone(),
             role,
             capture: reference.capture_ref(),
@@ -62,7 +66,7 @@ impl Ancestry {
         role: DiagnosticAncestryRole,
         capture: &DiagnosticCaptureRef,
     ) -> Result<()> {
-        self.insert(IncidentEvidenceRelationship {
+        self.insert(EvidenceRelationship {
             revision: revision.clone(),
             role,
             capture: capture.clone(),
@@ -71,7 +75,7 @@ impl Ancestry {
             availability: IncidentEvidenceAvailability::LimitReached,
         })
     }
-    fn insert(&mut self, link: IncidentEvidenceRelationship) -> Result<()> {
+    fn insert(&mut self, link: EvidenceRelationship) -> Result<()> {
         let key = digest(
             &serde_json::to_vec(&(&link.revision, link.role, &link.capture, &link.reference, &link.catalog))
                 .map_err(|_| invalid())?,
@@ -83,9 +87,9 @@ impl Ancestry {
         Ok(())
     }
 }
-impl Assembly<'_> {
-    pub(super) async fn authenticate(&mut self, ancestry: Ancestry) -> Result<Vec<IncidentEvidenceRelationship>> {
-        let mut groups: BTreeMap<String, Vec<IncidentEvidenceRelationship>> = BTreeMap::new();
+impl<D: ArchiveDomain> Assembly<'_, D> {
+    pub(super) async fn authenticate(&mut self, ancestry: Ancestry) -> Result<Vec<EvidenceRelationship>> {
+        let mut groups: BTreeMap<String, Vec<EvidenceRelationship>> = BTreeMap::new();
         for link in ancestry.links.into_values() {
             groups.entry(link.capture.key()?).or_default().push(link);
         }
@@ -154,10 +158,10 @@ impl Assembly<'_> {
                 return Ok(IncidentEvidenceAvailability::LimitReached);
             }
             match self.session.lookup_metadata_reference(expected).await? {
-                crate::warehouse_projection::replay::EvidenceMetadataLookup::Available(metadata) => {
+                crate::replay::EvidenceMetadataLookup::Available(metadata) => {
                     self.metadata.insert(range.into(), *metadata);
                 }
-                crate::warehouse_projection::replay::EvidenceMetadataLookup::NotCommitted => {
+                crate::replay::EvidenceMetadataLookup::NotCommitted => {
                     self.missing_originals.insert(key);
                     return Ok(not_committed());
                 }
@@ -166,7 +170,7 @@ impl Assembly<'_> {
         let metadata = &self.metadata[range];
         if metadata.capture() != &expected.capture
             || metadata.capture_manifest_sha256() != expected.manifest_sha256
-            || metadata.source().captured_range()?.scope_id != expected.source_scope_id
+            || D::captured_range(metadata.source())?.scope_id != expected.source_scope_id
         {
             return Err(invalid());
         }

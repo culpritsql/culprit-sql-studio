@@ -1,8 +1,8 @@
 //! The existing one-root/index/manifest loader and metadata allowance. Absence is a value ONLY after a valid root.
 use super::{
-    CommittedRange, DeliveryProblem, DiagnosticCaptureRef, EvidenceCaptureMetadata, EvidenceReadBudget,
-    EvidenceReadMetrics, EvidenceService, Future, MetadataAccounting, ObjectRecoveryReader, ReadFence, Result,
-    SessionUsage, capacity,
+    ArchiveDomain, CommittedRange, DeliveryProblem, DiagnosticCaptureRef, EvidenceCaptureMetadata, EvidenceReadBudget,
+    EvidenceReadMetrics, EvidenceService, Future, MetadataAccounting, ReadFence, Result, SessionUsage,
+    TypedRecoveryReader, capacity,
 };
 use culprit_evidence::delivery::recovery::reopen;
 use std::sync::Arc;
@@ -10,22 +10,22 @@ use std::sync::Arc;
 /// An exact original could not be located as committed in this selected recovery namespace. This is not a
 /// fabricated source header, proof of deletion, native recovery, or permission to substitute a current capture.
 #[derive(Debug)]
-pub enum EvidenceMetadataLookup {
-    Available(Box<EvidenceCaptureMetadata>),
+pub enum EvidenceMetadataLookup<D: ArchiveDomain> {
+    Available(Box<EvidenceCaptureMetadata<D>>),
     NotCommitted,
 }
 
-pub(super) struct OriginalRead<'a> {
-    service: &'a EvidenceService,
-    recovery: ObjectRecoveryReader,
-    range: Option<CommittedRange>,
+pub(super) struct OriginalRead<'a, D: ArchiveDomain> {
+    service: &'a EvidenceService<D>,
+    recovery: TypedRecoveryReader<D>,
+    range: Option<CommittedRange<D>>,
     accounting: Arc<MetadataAccounting>,
     budget: EvidenceReadBudget,
     fence: ReadFence,
 }
-impl<'a> OriginalRead<'a> {
+impl<'a, D: ArchiveDomain> OriginalRead<'a, D> {
     pub(super) async fn open(
-        service: &'a EvidenceService,
+        service: &'a EvidenceService<D>,
         range_id: &str,
         budget: EvidenceReadBudget,
         fence: ReadFence,
@@ -37,7 +37,7 @@ impl<'a> OriginalRead<'a> {
             fence.clone(),
         );
         // Missing/unvalidated root, transport, permission and integrity failures remain errors.
-        let recovery = ObjectRecoveryReader::open(accounting.clone(), service.contract.clone()).await?;
+        let recovery = TypedRecoveryReader::open(accounting.clone(), service.contract.clone()).await?;
         let range = match reopen(&recovery, range_id).await {
             Ok(range) => Some(range),
             Err(error) if error.detail == Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::NotReady)) => None,
@@ -48,7 +48,7 @@ impl<'a> OriginalRead<'a> {
     }
     pub(super) async fn read<T, F, Reading>(self, read: F) -> Result<(T, SessionUsage)>
     where
-        F: FnOnce(&'a EvidenceService, CommittedRange, ObjectRecoveryReader, EvidenceReadBudget) -> Reading,
+        F: FnOnce(&'a EvidenceService<D>, CommittedRange<D>, TypedRecoveryReader<D>, EvidenceReadBudget) -> Reading,
         Reading: Future<Output = Result<(T, EvidenceReadMetrics)>>,
     {
         let mut budget = self.budget;
@@ -66,7 +66,7 @@ impl<'a> OriginalRead<'a> {
     pub(super) async fn metadata(
         self,
         reference: &DiagnosticCaptureRef,
-    ) -> Result<(EvidenceMetadataLookup, SessionUsage)> {
+    ) -> Result<(EvidenceMetadataLookup<D>, SessionUsage)> {
         if self.range.is_none() {
             self.fence.check()?;
             let metrics = EvidenceReadMetrics { proof_bytes: self.accounting.work()?.bytes, ..Default::default() };
@@ -76,7 +76,7 @@ impl<'a> OriginalRead<'a> {
             let metadata = service.reader.read_metadata(&range, budget).await?;
             if metadata.capture() != &reference.capture
                 || metadata.capture_manifest_sha256() != reference.manifest_sha256
-                || metadata.source().captured_range()?.scope_id != reference.source_scope_id
+                || D::captured_range(metadata.source())?.scope_id != reference.source_scope_id
             {
                 return Err(DeliveryProblem::Integrity.error());
             }

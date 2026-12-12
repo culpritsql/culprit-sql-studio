@@ -1,28 +1,27 @@
 //! One namespace-bound database/window action shares publication, original, ancestry and CPU ownership.
 use super::{
-    Arc, Assembly, CollectionCancellation, CollectionDescription, DeliveryProblem, DerivedIncident,
-    DiagnosticCaptureRef, EvidenceCapture, EvidenceCaptureMetadata, EvidenceFamily, EvidenceReadBudget,
-    EvidenceService, EvidenceSession, IncidentEvidenceRelationship, IncidentRequest, MAX_COLLECTED_WINDOW_INPUTS,
-    MAX_DERIVED_OUTPUT_BYTES, MAX_PUBLISHED_RESOURCE_PAGE_ROWS, PublishedResourceCursor, PublishedResourceRequest,
-    PublishedResourceWindow, Result, WarehouseWindowGap, WarehouseWindowQuery, WarehouseWindowReport,
-    WarehouseWindowView, WindowOriginal, WindowPublishedAnalysis, WindowWorkload, capacity, invalid, named, references,
+    Arc, ArchiveDomain, Assembly, CollectionCancellation, DeliveryProblem, DiagnosticCaptureRef, EvidenceCapture,
+    EvidenceCaptureMetadata, EvidenceFamily, EvidenceReadBudget, EvidenceRelationship, EvidenceService,
+    EvidenceSession, IncidentRequest, MAX_COLLECTED_WINDOW_INPUTS, MAX_DERIVED_OUTPUT_BYTES,
+    MAX_PUBLISHED_RESOURCE_PAGE_ROWS, PublishedResourceCursor, PublishedResourceRequest, PublishedResourceWindow,
+    Result, WarehouseWindowGap, WarehouseWindowQuery, WarehouseWindowView, WindowOriginal, WindowReport,
+    WindowWorkload, capacity, invalid, named,
 };
-use crate::warehouse_projection::replay::resources::SelectedPublications;
+use crate::replay::resources::SelectedPublications;
 use culprit_evidence::analytical::evidence::PublishedResourceClock;
+use culprit_evidence::original_projection::{context::read_metrics, references::from_capture as reference};
 use culprit_model::plan::JsonSizeError;
-use culprit_protocol::WarehouseProjection;
-pub(in crate::warehouse_projection) mod operational;
+use culprit_protocol::{WarehouseWindowReport, reports::incident_history_report::MAX_INCIDENT_HISTORY_REVISIONS};
 mod published;
 mod selection;
-pub(in crate::warehouse_projection) mod telemetry;
 
-impl EvidenceService {
+impl<D: ArchiveDomain> EvidenceService<D> {
     pub async fn window(
         &self,
         request: &WarehouseWindowQuery,
         budget: EvidenceReadBudget,
         cancellation: &CollectionCancellation,
-    ) -> Result<WarehouseWindowReport> {
+    ) -> Result<WindowReport<D>> {
         self.read_window(request, budget, cancellation, None).await
     }
     pub async fn window_with_permit(
@@ -30,8 +29,8 @@ impl EvidenceService {
         request: &WarehouseWindowQuery,
         budget: EvidenceReadBudget,
         cancellation: &CollectionCancellation,
-        permit: crate::warehouse_projection::replay::EvidenceReadPermit,
-    ) -> Result<WarehouseWindowReport> {
+        permit: crate::replay::EvidenceReadPermit,
+    ) -> Result<WindowReport<D>> {
         self.read_window(request, budget, cancellation, Some(permit)).await
     }
     async fn read_window(
@@ -39,8 +38,8 @@ impl EvidenceService {
         request: &WarehouseWindowQuery,
         budget: EvidenceReadBudget,
         cancellation: &CollectionCancellation,
-        permit: Option<crate::warehouse_projection::replay::EvidenceReadPermit>,
-    ) -> Result<WarehouseWindowReport> {
+        permit: Option<crate::replay::EvidenceReadPermit>,
+    ) -> Result<WindowReport<D>> {
         request.validate()?;
         let session = self.session(budget, cancellation)?.retaining(permit);
         Box::pin(read(self, request, budget, session)).await
@@ -57,21 +56,21 @@ pub struct NamedWindowQuery<'a> {
     pub page_rows: u32,
     pub after: Option<&'a PublishedResourceCursor>,
 }
-impl EvidenceService {
+impl<D: ArchiveDomain> EvidenceService<D> {
     pub async fn window_named(
         &self,
         request: &NamedWindowQuery<'_>,
         budget: EvidenceReadBudget,
         cancellation: &CollectionCancellation,
-    ) -> Result<WarehouseWindowReport> {
+    ) -> Result<WindowReport<D>> {
         let mut session = self.session(budget, cancellation)?;
         let query = resolve_named(&mut session, request).await?;
         Box::pin(read(self, &query, budget, session)).await
     }
 }
 
-pub(in crate::warehouse_projection::replay) async fn resolve_named(
-    session: &mut EvidenceSession<'_>,
+pub(in crate::replay) async fn resolve_named<D: ArchiveDomain>(
+    session: &mut EvidenceSession<'_, D>,
     request: &NamedWindowQuery<'_>,
 ) -> Result<WarehouseWindowQuery> {
     let mut selection = PublishedResourceRequest {
@@ -96,33 +95,33 @@ pub(in crate::warehouse_projection::replay) async fn resolve_named(
     query.validate()?;
     Ok(query)
 }
-async fn read<'a>(
-    service: &'a EvidenceService,
+async fn read<'a, D: ArchiveDomain>(
+    service: &'a EvidenceService<D>,
     request: &WarehouseWindowQuery,
     budget: EvidenceReadBudget,
-    session: EvidenceSession<'a>,
-) -> Result<WarehouseWindowReport> {
+    session: EvidenceSession<'a, D>,
+) -> Result<WindowReport<D>> {
     select(service, request, budget, session).await?.read(service).await
 }
 
-pub(in crate::warehouse_projection::replay) struct SelectedWindow<'a> {
-    assembly: Assembly<'a>,
+pub(in crate::replay) struct SelectedWindow<'a, D: ArchiveDomain> {
+    assembly: Assembly<'a, D>,
     request: WarehouseWindowQuery,
     incident_request: IncidentRequest,
     discovery_complete: bool,
     next: Option<PublishedResourceCursor>,
-    originals: Vec<WindowOriginal>,
-    published: Vec<WindowPublishedAnalysis>,
-    relationships: Vec<IncidentEvidenceRelationship>,
+    originals: Vec<WindowOriginal<D::Collection>>,
+    published: Vec<D::Publication>,
+    relationships: Vec<EvidenceRelationship>,
     gaps: Vec<WarehouseWindowGap>,
 }
 
-pub(in crate::warehouse_projection::replay) async fn select<'a>(
-    service: &'a EvidenceService,
+pub(in crate::replay) async fn select<'a, D: ArchiveDomain>(
+    service: &'a EvidenceService<D>,
     request: &WarehouseWindowQuery,
     budget: EvidenceReadBudget,
-    session: EvidenceSession<'a>,
-) -> Result<SelectedWindow<'a>> {
+    session: EvidenceSession<'a, D>,
+) -> Result<SelectedWindow<'a, D>> {
     let mut assembly = Assembly::new(session, &service.contract);
     // This is a local selected-input ceiling. Every actual read still intersects the original action budget.
     assembly.capture_limit = MAX_COLLECTED_WINDOW_INPUTS;
@@ -138,14 +137,10 @@ pub(in crate::warehouse_projection::replay) async fn select<'a>(
         recorded_before: request.as_of.clone(),
         budget,
     };
-    let episodes = assembly
-        .revisions
-        .values()
-        .map(|revision| (revision.row.episode.id.clone(), revision.row.controller_version))
-        .collect();
+    let episodes = assembly.revisions.keys().map(|(controller, episode, _)| (episode.clone(), *controller)).collect();
     assembly.complete_episodes(&incident_request, episodes).await?;
     let relationships = assembly.authenticate_ancestry().await?;
-    if assembly.revisions.len() > crate::MAX_INCIDENT_HISTORY_REVISIONS {
+    if assembly.revisions.len() > MAX_INCIDENT_HISTORY_REVISIONS {
         return Err(capacity());
     }
     check_size(&(&originals, &published, assembly.incidents.values().collect::<Vec<_>>(), &relationships, &gaps))?;
@@ -163,20 +158,20 @@ pub(in crate::warehouse_projection::replay) async fn select<'a>(
     })
 }
 
-impl<'a> SelectedWindow<'a> {
-    pub(in crate::warehouse_projection::replay) fn incidents(&self) -> impl Iterator<Item = &DerivedIncident> {
+impl<'a, D: ArchiveDomain> SelectedWindow<'a, D> {
+    pub(in crate::replay) fn incidents(&self) -> impl Iterator<Item = &D::Incident> {
         self.assembly.incidents.values()
     }
 
-    pub(in crate::warehouse_projection::replay) fn published(&self) -> &[WindowPublishedAnalysis] {
+    pub(in crate::replay) fn published(&self) -> &[D::Publication] {
         &self.published
     }
 
-    pub(in crate::warehouse_projection::replay) fn into_session(self) -> EvidenceSession<'a> {
+    pub(in crate::replay) fn into_session(self) -> EvidenceSession<'a, D> {
         self.assembly.session
     }
 
-    async fn read(mut self, service: &EvidenceService) -> Result<WarehouseWindowReport> {
+    async fn read(mut self, service: &EvidenceService<D>) -> Result<WindowReport<D>> {
         let captures = self.assembly.captures.values().cloned().collect::<Vec<_>>();
         let operational = if self.request.view == WarehouseWindowView::CompatibleWorkload {
             let captures = captures.clone();
@@ -185,11 +180,11 @@ impl<'a> SelectedWindow<'a> {
                 .session
                 .analyze(move |fence| {
                     let captures = captures.iter().map(Arc::as_ref).collect::<Vec<_>>();
-                    telemetry::qualify_operational_windows(&captures, &|| fence.check())
+                    D::qualify(&captures, &|| fence.check())
                 })
                 .await?
         } else {
-            telemetry::OperationalWindows::new()
+            D::Qualified::default()
         };
         self.assembly.admit_retained()?;
         service.roster.admit_value(&self.published)?;
@@ -198,32 +193,23 @@ impl<'a> SelectedWindow<'a> {
                 let window = self.request.window.clone();
                 let roster = service.roster.clone();
                 let pipeline = service.pipeline.clone();
-                let projection = service.projection.clone();
                 let (analysis, telemetry) = self
                     .assembly
                     .session
                     .analyze(move |fence| {
                         let captures = captures.iter().map(Arc::as_ref).collect::<Vec<_>>();
-                        let analysis = crate::retained_synthesis::collected_evidence::analyze_window_with_in(
-                            &captures,
-                            &window,
-                            &pipeline,
-                            &roster,
-                            &|| fence.check(),
-                        )?;
-                        let telemetry =
-                            telemetry::project(&captures, operational, &roster, projection.as_ref(), &|| {
-                                fence.check()
-                            })?;
+                        let analysis = D::workload(&captures, &window, &pipeline, &roster, &|| fence.check())?;
+                        let telemetry = D::telemetry(&captures, operational, &roster, &|| fence.check())?;
                         Ok((analysis, telemetry))
                     })
                     .await?;
                 (WindowWorkload::Evaluated { analysis: Box::new(analysis) }, telemetry)
             }
             WarehouseWindowView::PublishedAnswers => {
-                for capture in captures {
-                    super::admit_capture(&capture, service.roster())?;
-                }
+                culprit_evidence::original_projection::admit_captures_in(
+                    captures.iter().map(Arc::as_ref),
+                    service.roster(),
+                )?;
                 (WindowWorkload::NotRequested, None)
             }
         };
@@ -239,13 +225,11 @@ impl<'a> SelectedWindow<'a> {
             incident_limitations: vec![],
             published: self.published,
             gaps: self.gaps,
-            archive_work: crate::retained_synthesis::collected_context::read_metrics(
-                self.assembly.session.completed_metrics(),
-            ),
+            archive_work: read_metrics(self.assembly.session.completed_metrics()),
             qualifications: vec![],
             telemetry,
         };
-        crate::prepare_window_report_for_reader(&mut report);
+        D::prepare_window(&mut report);
         check_size(&report)?;
         self.assembly.session.check()?;
         Ok(report)
@@ -260,27 +244,16 @@ fn check_size(value: &impl serde::Serialize) -> Result<()> {
     Ok(())
 }
 
-fn reference(capture: &EvidenceCapture) -> Result<DiagnosticCaptureRef> {
-    references::validate_capture(capture)?;
-    Ok(DiagnosticCaptureRef {
-        capture: capture.capture().clone(),
-        manifest_sha256: capture.capture_manifest_sha256().into(),
-        source_scope_id: capture.source().captured_range()?.scope_id,
-    })
-}
-fn metadata_reference(metadata: &EvidenceCaptureMetadata) -> Result<DiagnosticCaptureRef> {
+fn metadata_reference<D: ArchiveDomain>(metadata: &EvidenceCaptureMetadata<D>) -> Result<DiagnosticCaptureRef> {
     Ok(DiagnosticCaptureRef {
         capture: metadata.capture().clone(),
         manifest_sha256: metadata.capture_manifest_sha256().into(),
-        source_scope_id: metadata.source().captured_range()?.scope_id,
+        source_scope_id: D::captured_range(metadata.source())?.scope_id,
     })
 }
 
-fn families(source: &CollectionDescription) -> Vec<EvidenceFamily> {
-    source
-        .observation
-        .collection()
-        .streams()
+fn families<D: ArchiveDomain>(source: &D::Source) -> Vec<EvidenceFamily> {
+    D::streams(source)
         .iter()
         .filter_map(|stream| EvidenceFamily::ALL.iter().find(|family| family.stream() == *stream).copied())
         .collect()

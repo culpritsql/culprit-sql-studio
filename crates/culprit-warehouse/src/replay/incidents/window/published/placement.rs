@@ -2,8 +2,8 @@
 use super::{
     BTreeMap, BTreeSet, PublishedResourceWindow, Result, WindowNativeClock, WindowRowPlacement, WindowRowTime, invalid,
 };
-use crate::{DerivedChange, DerivedFinding, WindowOriginalTime};
-use culprit_protocol::DiagnosticCaptureRef;
+use culprit_evidence::reader_contract::archive::ChangeClock;
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, WindowOriginalTime};
 
 #[derive(Default)]
 pub(super) struct ObservationTimes {
@@ -25,15 +25,15 @@ impl ObservationTimes {
             .map(|input| input.native_clock.clone())
             .unwrap_or(WindowNativeClock::Unknown)
     }
-    pub fn finding(
+    pub fn finding<'a>(
         &self,
-        finding: &DerivedFinding,
+        references: impl Iterator<Item = &'a DiagnosticEvidenceRef>,
         read_complete: bool,
         window: &PublishedResourceWindow,
     ) -> Result<WindowRowPlacement> {
         let mut referenced = BTreeSet::new();
         let mut has_rows = false;
-        for reference in finding.referenced_evidence() {
+        for reference in references {
             has_rows = true;
             referenced.insert(reference.capture_ref().key()?);
         }
@@ -62,13 +62,11 @@ impl ObservationTimes {
 }
 
 pub(super) fn change(
-    change: &DerivedChange,
+    event: ChangeClock<'_>,
     read_complete: bool,
     window: &PublishedResourceWindow,
 ) -> Result<WindowRowPlacement> {
-    let event = &change.change;
-    let (Some(at), Some(after), Some(until)) =
-        (utc(&event.at), optional_utc(event.after.as_deref()), optional_utc(event.until.as_deref()))
+    let (Some(at), Some(after), Some(until)) = (utc(event.at), optional_utc(event.after), optional_utc(event.until))
     else {
         return Ok(WindowRowPlacement {
             time: WindowRowTime::Unknown,

@@ -1,4 +1,4 @@
-impl super::replay::incidents::window::operational::WindowCapture<'_> {
+impl super::operational::WindowCapture<'_> {
     pub(in crate::warehouse_projection) fn append_session_memory(
         &self,
         telemetry: &mut crate::WindowTelemetry,

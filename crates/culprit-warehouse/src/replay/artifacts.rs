@@ -1,21 +1,36 @@
 //! Explicit artifact reads keep the existing namespace, selected-row, EOF, session and owned CPU boundaries.
-use super::{EvidenceMetadataLookup, EvidenceReadPermit, EvidenceService, EvidenceSession, session::ReadFence};
-use crate::evidence::SelectedEvidenceRecords;
-use crate::warehouse_projection::BuiltinWarehouseProjection;
-use crate::{telemetry::*, *};
-use culprit_evidence::analytical::evidence::EvidenceReadBudget;
-use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
-use culprit_plans::{PlanReadError, PlanScope, PlanSource};
-use culprit_protocol::WarehouseProjection;
+use super::{
+    ArchiveDomain, EvidenceMetadataLookup, EvidenceReadPermit, EvidenceService, EvidenceSession, capacity,
+    integrity as invalid, session::ReadFence, target,
+};
+use culprit_evidence::{
+    analytical::{
+        evidence::{EvidenceReadBudget, RecoveryPayloadBudget, SelectedEvidenceRecords},
+        publication::PublishedSource,
+    },
+    original_projection::context::read_metrics,
+    reader_contract::archive::ArchiveSource,
+};
+use culprit_model::{
+    Result, Roster,
+    error_detail::DeliveryProblem,
+    plan::{DefinitionPayload, digest},
+    t,
+};
+use culprit_protocol::{
+    CollectionTarget, DefinitionContentKind, DiagnosticEvidenceRef, IncidentDatabaseSelector, MAX_DERIVED_OUTPUT_BYTES,
+    MAX_WAREHOUSE_ARTIFACT_PAYLOADS, MAX_WAREHOUSE_ARTIFACT_RECORDS, PublishedResourceSelector, WarehouseArtifactGap,
+    WarehouseArtifactQuery, WarehouseArtifactRecord, WarehouseArtifactReport, WarehouseArtifactScope,
+    WarehouseArtifactText, WarehouseArtifactTextCursor, WarehouseArtifactTextRead, WarehouseDefinitionArtifact,
+};
 use culprit_read::cancellation::CollectionCancellation;
 use std::{collections::BTreeMap, sync::Arc};
 mod text;
 mod window;
-pub use window::{WindowArtifactChoice, window_artifact_choices};
 
-type RowResult = std::result::Result<WarehouseArtifactRecord, WarehouseArtifactGap>;
+type RowResult<Plan> = std::result::Result<WarehouseArtifactRecord<Plan>, WarehouseArtifactGap>;
 
-impl EvidenceService {
+impl<D: ArchiveDomain> EvidenceService<D> {
     /// Whole immutable recovery bodies are opt-in under the existing independent payload allowance.
     pub fn artifact_budget(query: &WarehouseArtifactQuery) -> EvidenceReadBudget {
         EvidenceReadBudget {
@@ -28,7 +43,7 @@ impl EvidenceService {
         query: &WarehouseArtifactQuery,
         budget: EvidenceReadBudget,
         token: &CollectionCancellation,
-    ) -> Result<WarehouseArtifactReport> {
+    ) -> Result<WarehouseArtifactReport<D::Plan>> {
         self.read_artifacts(query, budget, token, None).await
     }
     pub async fn artifacts_with_permit(
@@ -37,7 +52,7 @@ impl EvidenceService {
         budget: EvidenceReadBudget,
         token: &CollectionCancellation,
         permit: EvidenceReadPermit,
-    ) -> Result<WarehouseArtifactReport> {
+    ) -> Result<WarehouseArtifactReport<D::Plan>> {
         self.read_artifacts(query, budget, token, Some(permit)).await
     }
     async fn read_artifacts(
@@ -46,7 +61,7 @@ impl EvidenceService {
         mut budget: EvidenceReadBudget,
         token: &CollectionCancellation,
         permit: Option<EvidenceReadPermit>,
-    ) -> Result<WarehouseArtifactReport> {
+    ) -> Result<WarehouseArtifactReport<D::Plan>> {
         query.validate()?;
         if query.full_payloads && budget.recovery_payloads.is_none() {
             return Err(DeliveryProblem::InvalidContract.error());
@@ -60,12 +75,11 @@ impl EvidenceService {
     }
 }
 
-async fn read(
-    session: &mut EvidenceSession<'_>,
+async fn read<D: ArchiveDomain>(
+    session: &mut EvidenceSession<'_, D>,
     query: &WarehouseArtifactQuery,
     roster: &Arc<Roster>,
-) -> Result<WarehouseArtifactReport> {
-    let projection = *session.projection();
+) -> Result<WarehouseArtifactReport<D::Plan>> {
     let mut groups = BTreeMap::<String, Vec<DiagnosticEvidenceRef>>::new();
     for reference in &query.references {
         let key = reference.capture_ref().key()?;
@@ -87,7 +101,7 @@ async fn read(
         let text_read = text::ArtifactTextRead::new(query)?;
         let before = allowance.payloads;
         let (rows, next) = session
-            .analyze(move |fence| ArtifactProjection { group, expected, allowance, text_read, projection }.run(fence))
+            .analyze(move |fence| ArtifactProjection { group, expected, allowance, text_read }.run(fence))
             .await?;
         allowance = next;
         for row in rows {
@@ -125,7 +139,7 @@ async fn read(
         records: records.into_values().collect(),
         gaps,
         qualifications: vec![t!("artifact.reader.original_scope")],
-        archive_work: crate::retained_synthesis::collected_context::read_metrics(session.completed_metrics()),
+        archive_work: read_metrics(session.completed_metrics()),
     };
     if !query.full_payloads {
         report.qualifications.push(t!("artifact.reader.projection_only"));
@@ -136,15 +150,15 @@ async fn read(
     culprit_model::plan::json_size(&report, MAX_DERIVED_OUTPUT_BYTES).map_err(|_| capacity())?;
     session.check()?;
     let roster = roster.clone();
-    session.analyze(move |fence| interpret(report, allowance, &roster, fence)).await
+    session.analyze(move |fence| interpret::<D>(report, allowance, &roster, fence)).await
 }
 
-fn interpret(
-    mut report: WarehouseArtifactReport,
+fn interpret<D: ArchiveDomain>(
+    mut report: WarehouseArtifactReport<D::Plan>,
     mut allowance: ArtifactAllowance,
     roster: &Roster,
     fence: &ReadFence,
-) -> Result<WarehouseArtifactReport> {
+) -> Result<WarehouseArtifactReport<D::Plan>> {
     for record in &mut report.records {
         fence.check()?;
         let owner = roster.require(&record.engine)?;
@@ -159,7 +173,7 @@ fn interpret(
             }
             fence.check()?;
             let before = culprit_model::plan::json_size(artifact, MAX_DERIVED_OUTPUT_BYTES).map_err(|_| capacity())?;
-            (artifact.plan, artifact.limitations) = parsed_plan(text, owner, roster)?;
+            (artifact.plan, artifact.limitations) = D::retained_plan(text, owner, roster)?;
             let limit = before.checked_add(allowance.bytes).ok_or_else(capacity)?;
             let after = culprit_model::plan::json_size(artifact, limit).map_err(|_| capacity())?;
             allowance.bytes = limit.checked_sub(after).ok_or_else(capacity)?;
@@ -170,14 +184,14 @@ fn interpret(
     Ok(report)
 }
 
-struct ArtifactGroup {
-    selected: Arc<SelectedEvidenceRecords>,
-    linked: Option<Arc<SelectedEvidenceRecords>>,
+struct ArtifactGroup<D: ArchiveDomain> {
+    selected: Arc<SelectedEvidenceRecords<D>>,
+    linked: Option<Arc<SelectedEvidenceRecords<D>>>,
     admitted: Vec<(DiagnosticEvidenceRef, Vec<DiagnosticEvidenceRef>)>,
     scope: WarehouseArtifactScope,
 }
-impl ArtifactGroup {
-    fn owner(&self, reference: &DiagnosticEvidenceRef) -> Result<&SelectedEvidenceRecords> {
+impl<D: ArchiveDomain> ArtifactGroup<D> {
+    fn owner(&self, reference: &DiagnosticEvidenceRef) -> Result<&SelectedEvidenceRecords<D>> {
         if self.selected.contains_reference(reference)? {
             Ok(self.selected.as_ref())
         } else {
@@ -185,12 +199,12 @@ impl ArtifactGroup {
         }
     }
 }
-async fn select_group(
-    session: &mut EvidenceSession<'_>,
+async fn select_group<D: ArchiveDomain>(
+    session: &mut EvidenceSession<'_, D>,
     query: &WarehouseArtifactQuery,
     references: &[DiagnosticEvidenceRef],
     gaps: &mut Vec<WarehouseArtifactGap>,
-) -> Result<Option<ArtifactGroup>> {
+) -> Result<Option<ArtifactGroup<D>>> {
     let original = references[0].capture_ref();
     let metadata = match session.lookup_metadata_reference(&original).await? {
         EvidenceMetadataLookup::NotCommitted => {
@@ -199,7 +213,7 @@ async fn select_group(
         }
         EvidenceMetadataLookup::Available(metadata) => metadata,
     };
-    let scope = original_scope(metadata.source(), &query.resource)?;
+    let scope = original_scope(target::<D>(metadata.source())?, &query.resource)?;
     let selected = Arc::new(session.read_records(references).await?);
     let mut wanted = BTreeMap::new();
     for link in selected.definition_links() {
@@ -244,11 +258,8 @@ async fn select_group(
     }
     Ok(Some(ArtifactGroup { selected, linked, admitted: admitted.into_values().collect(), scope }))
 }
-fn original_scope(
-    source: &CollectionDescription,
-    resource: &PublishedResourceSelector,
-) -> Result<WarehouseArtifactScope> {
-    match &source.target {
+fn original_scope(target: &CollectionTarget, resource: &PublishedResourceSelector) -> Result<WarehouseArtifactScope> {
+    match target {
         CollectionTarget::ConfiguredConnection(_) => Err(DeliveryProblem::UnsupportedSchema.error()),
         CollectionTarget::Database(database) => {
             let selector = IncidentDatabaseSelector::from_route(database)?;
@@ -273,7 +284,7 @@ impl ArtifactAllowance {
         let size = culprit_model::plan::json_size(query, MAX_DERIVED_OUTPUT_BYTES).map_err(|_| capacity())?;
         Ok(Self { bytes: MAX_DERIVED_OUTPUT_BYTES.checked_sub(size).ok_or_else(capacity)?, payloads: 0 })
     }
-    fn admit(&mut self, artifact: &WarehouseDefinitionArtifact) -> Result<()> {
+    fn admit<Plan: serde::Serialize>(&mut self, artifact: &WarehouseDefinitionArtifact<Plan>) -> Result<()> {
         let bytes = culprit_model::plan::json_size(artifact, self.bytes).map_err(|_| capacity())?;
         self.bytes = self.bytes.checked_sub(bytes).ok_or_else(capacity)?;
         self.payloads = self
@@ -284,15 +295,14 @@ impl ArtifactAllowance {
         Ok(())
     }
 }
-struct ArtifactProjection {
-    group: ArtifactGroup,
+struct ArtifactProjection<D: ArchiveDomain> {
+    group: ArtifactGroup<D>,
     expected: Option<String>,
     allowance: ArtifactAllowance,
     text_read: text::ArtifactTextRead,
-    projection: BuiltinWarehouseProjection,
 }
-impl ArtifactProjection {
-    fn run(mut self, fence: &ReadFence) -> Result<(Vec<RowResult>, ArtifactAllowance)> {
+impl<D: ArchiveDomain> ArtifactProjection<D> {
+    fn run(mut self, fence: &ReadFence) -> Result<(Vec<RowResult<D::Plan>>, ArtifactAllowance)> {
         let selections = std::mem::take(&mut self.group.admitted);
         let mut output = Vec::with_capacity(selections.len());
         for (reference, linked_from) in selections {
@@ -306,7 +316,7 @@ impl ArtifactProjection {
         reference: DiagnosticEvidenceRef,
         linked_from: Vec<DiagnosticEvidenceRef>,
         fence: &ReadFence,
-    ) -> Result<RowResult> {
+    ) -> Result<RowResult<D::Plan>> {
         let owner = self.group.owner(&reference)?;
         let Some(row) = owner.selected(&reference)? else {
             return Ok(Err(WarehouseArtifactGap::OriginalUnavailable {
@@ -316,7 +326,7 @@ impl ArtifactProjection {
         };
         let metadata = owner.metadata();
         let mut artifacts = vec![];
-        for field in row.row().record.definition_payloads() {
+        for field in D::definitions(&row.row().record) {
             fence.check()?;
             if !matches!(field.kind, DefinitionContentKind::Sql | DefinitionContentKind::Plan) {
                 continue;
@@ -348,42 +358,14 @@ impl ArtifactProjection {
         }
         Ok(Ok(WarehouseArtifactRecord {
             reference,
-            engine: metadata.source().target.engine(),
+            engine: target::<D>(metadata.source())?.engine(),
             scope: self.group.scope.clone(),
-            source: metadata.source().source.clone(),
-            native_clock: self.projection.native_clock(metadata.source()),
+            source: metadata.source().source_name().into(),
+            native_clock: metadata.source().native_clock(),
             collected_from: metadata.collected_from().into(),
             collected_until: metadata.collected_until().into(),
             artifacts,
             linked_from,
         }))
     }
-}
-fn parsed_plan(text: &str, owner: ResolvedEngine, roster: &Roster) -> Result<(Option<Box<Plan>>, Vec<String>)> {
-    Ok(
-        match culprit_plans::read_plan_in(
-            text,
-            PlanSource::Retained(&owner.id()),
-            false,
-            PlanScope { registrations: culprit_portable_roster::PLAN_REGISTRATIONS, admission: Some(roster) },
-            |_, _| {},
-        ) {
-            Ok(mut plan) => {
-                plan.edit_portable(|plan| {
-                    plan.raw = None;
-                    plan.facts.constants_redacted = true;
-                    Ok(())
-                })?;
-                (Some(Box::new(plan)), vec![])
-            }
-            Err(PlanReadError::Invalid(_)) => (None, vec![t!("artifact.reader.plan_unavailable")]),
-            Err(refusal) => return Err(refusal.into_error()),
-        },
-    )
-}
-fn capacity() -> Error {
-    DeliveryProblem::Capacity.error()
-}
-fn invalid() -> Error {
-    DeliveryProblem::Integrity.error()
 }

@@ -1485,7 +1485,7 @@ mod mssql_current_request_work_tests {
 }
 
 mod window;
-pub use window::{artifacts, window};
+pub use window::{artifacts, window, window_artifact_choices};
 
 mod prepared;
 pub(crate) use prepared::{PreparedSection, prepared_sections};

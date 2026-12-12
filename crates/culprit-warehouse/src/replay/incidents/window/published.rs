@@ -1,33 +1,37 @@
 //! Published output remains tied to exact selected inputs. Neither arrival time nor a native label places a row.
 use super::{
-    Assembly, DeliveryProblem, EvidenceCapture, EvidenceCaptureMetadata, JsonSizeError, MAX_DERIVED_OUTPUT_BYTES,
-    PublishedResourceWindow, Result, WarehouseProjection, WarehouseWindowGap, WarehouseWindowQuery,
-    WindowPublishedAnalysis, capacity, invalid, reference,
+    ArchiveDomain, Assembly, DeliveryProblem, EvidenceCapture, EvidenceCaptureMetadata, JsonSizeError,
+    MAX_DERIVED_OUTPUT_BYTES, PublishedResourceWindow, Result, WarehouseWindowGap, WarehouseWindowQuery, capacity,
+    invalid, reference,
 };
-use crate::evidence::NativeCaptureRows;
-use crate::telemetry::{TelemetryRecord, digest};
-use crate::{
-    DerivedInputRole, IncidentAnalysisContext, IncidentEvidenceAvailability, IncidentReadGap,
-    MAX_DIAGNOSTIC_ANCESTRY_LINKS, WindowNativeClock, WindowPublishedChange, WindowPublishedFinding,
-    WindowPublishedRules, WindowRowPlacement, WindowRowTime,
+use crate::replay::target;
+use culprit_evidence::{
+    delivery::evidence::range_id_for,
+    reader_contract::archive::{
+        AnalysisContext, ArchiveSource, ArchivedChange, ArchivedFinding, ArchivedIncident, ArchivedRow,
+        PublishedAnswers,
+    },
 };
-use culprit_evidence::delivery::evidence::range_id_for;
-use culprit_protocol::DiagnosticEvidenceRef;
+use culprit_model::{derived_diagnosis::DerivedInputRole, plan::digest};
+use culprit_protocol::{
+    DiagnosticEvidenceRef, IncidentEvidenceAvailability, IncidentReadGap, MAX_DIAGNOSTIC_ANCESTRY_LINKS,
+    WindowNativeClock, WindowRowPlacement, WindowRowTime,
+};
 use std::collections::{BTreeMap, BTreeSet};
 mod placement;
 use placement::ObservationTimes;
 
-pub(super) async fn read(
-    assembly: &mut Assembly<'_>,
+pub(super) async fn read<D: ArchiveDomain>(
+    assembly: &mut Assembly<'_, D>,
     request: &WarehouseWindowQuery,
     gaps: &mut Vec<WarehouseWindowGap>,
-) -> Result<Vec<WindowPublishedAnalysis>> {
+) -> Result<Vec<D::Publication>> {
     let captures = assembly.captures.values().cloned().collect::<Vec<_>>();
     let mut output = Vec::new();
     let mut bodies = BTreeMap::new();
     let mut covered = BTreeSet::new();
     for capture in captures {
-        let Some(description) = capture.derived_description() else { continue };
+        let Some(description) = capture.source().diagnosis() else { continue };
         let analysis = reference(&capture)?;
         let mut complete = capture.is_read_complete();
         let mut observation_ids = BTreeSet::new();
@@ -47,11 +51,10 @@ pub(super) async fn read(
         gaps.push(WarehouseWindowGap::UnplacedNativeClock { original: analysis.clone() });
         let mut requested = BTreeMap::new();
         for record in capture.records() {
-            let references = match &record.row().record {
-                TelemetryRecord::DerivedFinding(finding) => finding.referenced_evidence().collect::<Vec<_>>(),
-                TelemetryRecord::DerivedChange(change) => change.referenced_evidence().collect::<Vec<_>>(),
-                TelemetryRecord::DerivedIncident(incident) => vec![&incident.revision_reference],
-                _ => return Err(invalid()),
+            let references = match D::published(&record.row().record).ok_or_else(invalid)? {
+                ArchivedRow::Finding(finding) => finding.references().collect::<Vec<_>>(),
+                ArchivedRow::Change(change) => change.references().collect::<Vec<_>>(),
+                ArchivedRow::Incident(incident) => vec![incident.revision_reference()],
             };
             for reference in references {
                 requested.insert(serde_json::to_vec(reference).map_err(|_| invalid())?, reference.clone());
@@ -65,9 +68,9 @@ pub(super) async fn read(
         let mut findings = Vec::new();
         let mut changes = Vec::new();
         for record in capture.records() {
-            match &record.row().record {
-                TelemetryRecord::DerivedFinding(finding) => {
-                    let rows_complete = authenticate_rows(assembly, &selected, finding.referenced_evidence())?;
+            match D::published(&record.row().record).ok_or_else(invalid)? {
+                ArchivedRow::Finding(finding) => {
+                    let rows_complete = authenticate_rows(assembly, &selected, finding.references())?;
                     let row_complete = headers_complete && rows_complete;
                     let placement = WindowRowPlacement {
                         time: WindowRowTime::Unknown,
@@ -76,21 +79,17 @@ pub(super) async fn read(
                         qualification: String::new(),
                     };
                     complete &= row_complete;
-                    findings.push(WindowPublishedFinding {
-                        engine: capture.source().target.engine(),
-                        finding: (**finding).clone(),
-                        placement,
-                    });
+                    findings.push((finding, placement));
                 }
-                TelemetryRecord::DerivedChange(change) => {
-                    let rows_complete = authenticate_rows(assembly, &selected, change.referenced_evidence())?;
+                ArchivedRow::Change(change) => {
+                    let rows_complete = authenticate_rows(assembly, &selected, change.references())?;
                     let row_complete = headers_complete && rows_complete;
-                    let placement = placement::change(change, row_complete, &request.window)?;
+                    let placement = placement::change(change.clock(), row_complete, &request.window)?;
                     complete &= row_complete;
-                    changes.push(WindowPublishedChange { change: (**change).clone(), placement });
+                    changes.push((change, placement));
                 }
-                TelemetryRecord::DerivedIncident(incident) => {
-                    let incident_clock = match &incident.original_interval {
+                ArchivedRow::Incident(incident) => {
+                    let incident_clock = match incident.original_interval() {
                         Some(interval) => {
                             WindowNativeClock::Interval { from: interval.from.clone(), until: interval.until.clone() }
                         }
@@ -103,50 +102,37 @@ pub(super) async fn read(
                         assembly.observe_incident(incident, description, &capture).await?;
                     }
                 }
-                _ => return Err(invalid()),
             }
         }
         if !complete {
             gaps.push(WarehouseWindowGap::IncompletePublishedAnalysis { analysis: analysis.clone() });
         }
         let body = complete.then(|| body_fingerprint(&capture)).transpose()?;
-        let scope = capture.source().captured_range()?.scope_id;
+        let scope = D::captured_range(capture.source())?.scope_id;
         let key = (scope, description.analysis_id.clone());
         if let Some((index, previous)) = bodies.get(&key) {
             if body.as_ref().is_some_and(|body| body != previous) {
                 return Err(DeliveryProblem::Conflict.error());
             }
             if body.is_some() {
-                let previous: &mut WindowPublishedAnalysis = &mut output[*index];
-                previous.copies.push(analysis);
+                let previous: &mut D::Publication = &mut output[*index];
+                previous.copies().push(analysis);
                 continue;
             }
         }
         if let Some(body) = body {
             bodies.insert(key, (output.len(), body));
         }
-        output.push(WindowPublishedAnalysis {
-            context: IncidentAnalysisContext { capture: analysis.clone(), description: description.clone() },
-            limitations: vec![],
-            copies: vec![analysis],
-            native_clock: WindowNativeClock::Unknown,
-            native_window_qualified: false,
-            rules: if description.rules_version == crate::retained_synthesis::checks_synthesis::BUILTIN_RULES_VERSION
-                && description.analyzer == crate::retained_synthesis::ChecksSynthesizer::builtin_analyzer()
-            {
-                WindowPublishedRules::MatchesCurrentBuiltin
-            } else {
-                WindowPublishedRules::OtherRules {
-                    expected: crate::retained_synthesis::checks_synthesis::BUILTIN_RULES_VERSION.into(),
-                }
-            },
+        output.push(D::Publication::from_original(
+            AnalysisContext { capture: analysis, description: description.clone() },
+            target::<D>(capture.source())?.engine(),
             findings,
             changes,
-            read_complete: complete,
-        });
+            complete,
+        ));
     }
     for capture in assembly.captures.values() {
-        if capture.source().query_history().is_some() {
+        if capture.source().is_query_history() {
             let original = reference(capture)?;
             if !covered.contains(&original.key()?) {
                 gaps.push(WarehouseWindowGap::RawWithoutPublishedAnalysis { original });
@@ -156,16 +142,16 @@ pub(super) async fn read(
     Ok(output)
 }
 
-pub(super) fn place(
-    assembly: &Assembly<'_>,
-    output: &mut [WindowPublishedAnalysis],
+pub(super) fn place<D: ArchiveDomain>(
+    assembly: &Assembly<'_, D>,
+    output: &mut [D::Publication],
     gaps: &mut Vec<WarehouseWindowGap>,
     window: &PublishedResourceWindow,
 ) -> Result<()> {
     let mut placed = BTreeSet::new();
     for analysis in output {
         let mut basis = ObservationTimes::default();
-        for input in &analysis.context.description.inputs {
+        for input in &analysis.description().inputs {
             if input.role != DerivedInputRole::Observation {
                 continue;
             }
@@ -177,21 +163,18 @@ pub(super) fn place(
                 .or_else(|| assembly.metadata.get(&range).map(EvidenceCaptureMetadata::source));
             basis.push(
                 input.capture.clone(),
-                source
-                    .map(|source| assembly.session.projection().native_clock(source))
-                    .unwrap_or(WindowNativeClock::Unknown),
+                source.map(ArchiveSource::native_clock).unwrap_or(WindowNativeClock::Unknown),
             )?;
         }
         let native_clock = basis.single_clock();
         if !matches!(native_clock, WindowNativeClock::Unknown) {
-            for copy in &analysis.copies {
+            for copy in analysis.copies() {
                 placed.insert(copy.capture.observation_id.clone());
             }
         }
-        analysis.native_window_qualified = analysis.read_complete && native_clock.overlaps(window)? == Some(true);
-        analysis.native_clock = native_clock;
-        for row in &mut analysis.findings {
-            row.placement = basis.finding(&row.finding, row.placement.read_complete, window)?;
+        analysis.set_clock(native_clock, window)?;
+        for (finding, placement) in analysis.findings_mut() {
+            *placement = basis.finding(finding.references(), placement.read_complete, window)?;
         }
     }
     gaps.retain(|gap| {
@@ -201,9 +184,9 @@ pub(super) fn place(
     Ok(())
 }
 
-fn authenticate_rows<'a>(
-    assembly: &mut Assembly<'_>,
-    selected: &super::super::records::RecordLookup,
+fn authenticate_rows<'a, D: ArchiveDomain>(
+    assembly: &mut Assembly<'_, D>,
+    selected: &super::super::records::RecordLookup<D>,
     references: impl Iterator<Item = &'a DiagnosticEvidenceRef>,
 ) -> Result<bool> {
     let mut complete = true;
@@ -217,7 +200,7 @@ fn authenticate_rows<'a>(
     Ok(complete)
 }
 
-fn body_fingerprint(capture: &EvidenceCapture) -> Result<String> {
+fn body_fingerprint<D: ArchiveDomain>(capture: &EvidenceCapture<D>) -> Result<String> {
     let records = capture.records().iter().map(|row| &row.row().record).collect::<Vec<_>>();
     culprit_model::plan::json_size(&records, MAX_DERIVED_OUTPUT_BYTES).map_err(|error| match error {
         JsonSizeError::LimitExceeded => capacity(),
