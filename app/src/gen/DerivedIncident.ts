@@ -2,10 +2,15 @@
 import type { DerivedAttributionStatus } from "./DerivedAttributionStatus";
 import type { DerivedCaller } from "./DerivedCaller";
 import type { DerivedDisplayContext } from "./DerivedDisplayContext";
+import type { DerivedIncidentMessages } from "./DerivedIncidentMessages";
 import type { DerivedIncidentQuery } from "./DerivedIncidentQuery";
 import type { DiagnosticEvidenceRef } from "./DiagnosticEvidenceRef";
 import type { IncidentDatabaseSelector } from "./IncidentDatabaseSelector";
 import type { IncidentHistoryEntry } from "./IncidentHistoryEntry";
 import type { TelemetryInterval } from "./TelemetryInterval";
 
-export type DerivedIncident = { analysis_id: string, database: IncidentDatabaseSelector | null, display: DerivedDisplayContext, entry: IncidentHistoryEntry, original_interval: TelemetryInterval | null, revision_reference: DiagnosticEvidenceRef, victim_summary: string, affected_queries: Array<DerivedIncidentQuery>, culprit_queries: Array<DerivedIncidentQuery>, candidate_queries: Array<DerivedIncidentQuery>, attribution_status: DerivedAttributionStatus, mechanism: string | null, developer_action: string, verification: string, caller: DerivedCaller | null, };
+export type DerivedIncident = { analysis_id: string, database: IncidentDatabaseSelector | null, display: DerivedDisplayContext, entry: IncidentHistoryEntry, original_interval: TelemetryInterval | null, revision_reference: DiagnosticEvidenceRef, victim_summary: string, affected_queries: Array<DerivedIncidentQuery>, culprit_queries: Array<DerivedIncidentQuery>, candidate_queries: Array<DerivedIncidentQuery>, attribution_status: DerivedAttributionStatus, mechanism: string | null, developer_action: string, verification: string, caller: DerivedCaller | null, 
+/**
+ * Catalog messages whose render is the prose above. Absent on older rows; skipped when empty.
+ */
+messages?: DerivedIncidentMessages, };

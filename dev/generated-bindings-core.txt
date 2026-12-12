@@ -70,7 +70,7 @@ DerivedChange.ts
 DerivedDiagnosis.ts
 DerivedDiagnosisDescription.ts DerivedFinding.ts
 DerivedFindingAssessment.ts DerivedFindingEvaluations.ts DerivedFindingScope.ts
-DerivedIncident.ts DerivedIncidentQuery.ts
+DerivedIncident.ts DerivedIncidentMessages.ts DerivedIncidentQuery.ts
 DerivedQueryIdentity.ts
 DiagnosticAnalysisIssue.ts DiagnosticAnalysisStatus.ts DiagnosticAncestryRole.ts DiagnosticAttemptReceipt.ts
 DiagnosticCaptureDescription.ts DiagnosticCaptureRef.ts DiagnosticCheckpoint.ts DiagnosticCheckpointPart.ts

@@ -7,9 +7,8 @@ use crate::{
     Ability, Capability, CapabilityAction, CleanupEvidence, CloudProvider, Connect, ConnectionSecurityMode,
     ConnectionSecuritySpec, ConstraintValidation, EngineAbilities, EngineFacts, EvidencePresentation, FileKind, Fix,
     IndexState, MaintenanceKind, MeasurementScope, MissingCapability, PartitionTail, PlanningStep, Platform,
-    StatementMaintenance,
-    ProductFacts, ReadUnit, Refusal, ServerInfo, SessionAction, SessionIdFormat, SignalScope, StatementMetrics,
-    StatisticsFreshness, WaitSampling, WaitScope, WriteLog, WriteRows,
+    ProductFacts, ReadUnit, Refusal, ServerInfo, SessionAction, SessionIdFormat, SignalScope, StatementMaintenance,
+    StatementMetrics, StatisticsFreshness, WaitSampling, WaitScope, WriteLog, WriteRows,
 };
 
 use crate::{
@@ -281,6 +280,7 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::plan::RelationalInputProvenance::export(&config)?;
     crate::plan::PlanScanCompletion::export(&config)?;
     crate::plan::PlanScanThread::export(&config)?;
+    crate::plan::PlanStatementHints::export(&config)?;
     crate::plan::NodeRuntime::export(&config)?;
     crate::plan::ActualSummary::export(&config)?;
     crate::plan::TriggerTiming::export(&config)?;

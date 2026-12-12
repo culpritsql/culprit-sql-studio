@@ -4,10 +4,15 @@ import type { DerivedDisplayContext } from "./DerivedDisplayContext";
 import type { DerivedGuidance } from "./DerivedGuidance";
 import type { DerivedQuery } from "./DerivedQuery";
 import type { DiagnosticEvidenceRef } from "./DiagnosticEvidenceRef";
+import type { Engine } from "./Engine";
 import type { Finding } from "./Finding";
 import type { IncidentDatabaseSelector } from "./IncidentDatabaseSelector";
 
-export type DerivedFinding = { analysis_id: string, database: IncidentDatabaseSelector | null, display: DerivedDisplayContext, finding: Finding, inputs: Array<DiagnosticEvidenceRef>, 
+export type DerivedFinding = { analysis_id: string, database: IncidentDatabaseSelector | null, display: DerivedDisplayContext, 
+/**
+ * Only typed fix SQL needs a fragment registry when a retained row is read without its collection.
+ */
+advice_engine?: Engine, finding: Finding, inputs: Array<DiagnosticEvidenceRef>, 
 /**
  * Redacted SQL of a separately established original query, never a query inferred from a label.
  */

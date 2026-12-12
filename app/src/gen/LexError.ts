@@ -3,4 +3,4 @@
 /**
  * Why text can't be lexed with confidence.
  */
-export type LexError = "unclosed-quote" | "unclosed-comment" | "unclosed-dollar-quote" | "executable-comment" | "unusual-whitespace";
+export type LexError = "input-too-large" | "unclosed-quote" | "unclosed-comment" | "unclosed-dollar-quote" | "executable-comment" | "unusual-whitespace";

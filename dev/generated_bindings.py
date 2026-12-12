@@ -26,7 +26,7 @@ PLAN_MODEL = frozenset(name + ".ts" for name in """
     PlanMemoryGrantFeedbackIssue PlanMemoryGrantFeedbackState PlanNode PlanNodeFacts PlanOperatorView
     PlanPageServerIoView PlanParameter PlanParameterComparison PlanParameterContext PlanParameterIssue
     PlanParameterUse PlanParameterUseKind PlanParameterValueState PlanParentRelationship PlanSample PlanSampleSource
-    PlanScanCompletion PlanScanThread PlanView PlanWarning RelationalInput RelationalInputKind
+    PlanScanCompletion PlanScanThread PlanStatementHints PlanView PlanWarning RelationalInput RelationalInputKind
     RelationalInputProvenance TriggerTiming WorkerSkew
 """.split())
 PLANS = frozenset(name + ".ts" for name in """

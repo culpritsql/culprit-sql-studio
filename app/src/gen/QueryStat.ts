@@ -27,6 +27,11 @@ native_plan_identity?: NativePlanIdentity, requests: RequestEvidence | null,
  */
 resolved_write_target: string | null, id: string, query_hash: string | null, text: string, 
 /**
+ * Statement-level recompile recorded from the original text at ingress. Absent stays unknown;
+ * redaction never derives this from `text`.
+ */
+recompile_on_execution?: boolean, 
+/**
  * Parameter declarations sent with the statement, e.g. `@P1 nvarchar(4000)`; they explain implicit conversions.
  */
 parameters: string | null, object_name: string | null, executions: number, total_time_ms: number, mean_time_ms: number, max_time_ms: number | null, stddev_time_ms: number | null, cpu_time_ms: number | null, rows: number | null, logical_reads: number | null, physical_reads: number | null, 

@@ -6,6 +6,7 @@ import type { PlanConversion } from "./PlanConversion";
 import type { PlanMemoryGrantFeedback } from "./PlanMemoryGrantFeedback";
 import type { PlanParameterContext } from "./PlanParameterContext";
 import type { PlanSampleSource } from "./PlanSampleSource";
+import type { PlanStatementHints } from "./PlanStatementHints";
 import type { TriggerTiming } from "./TriggerTiming";
 import type { UtcInstant } from "./UtcInstant";
 
@@ -22,7 +23,11 @@ execution_protection?: ExecutionProtection, constants_redacted?: boolean, estima
 /**
  * Native feedback belongs to this selected plan; it establishes neither parameter causation nor current load.
  */
-memory_grant_feedback?: PlanMemoryGrantFeedback, udf_elapsed_ms?: number | null, udf_cpu_ms?: number | null, degree_of_parallelism?: number | null, used_threads?: number | null, cardinality_estimator?: number | null, cost_threshold_for_parallelism?: number | null, server_maxdop?: number | null, database_maxdop?: number | null, jit_time_ms?: number | null, trigger_timings: Array<TriggerTiming>, parallelism_blocker?: string | null, optimization_early_abort?: string | null, server_version?: string | null, flavor?: string | null, cost_basis?: string | null, generic_plan_reason?: string | null, statistics_maintenance?: string | null, compiled_parameters?: string | null, 
+memory_grant_feedback?: PlanMemoryGrantFeedback, udf_elapsed_ms?: number | null, udf_cpu_ms?: number | null, degree_of_parallelism?: number | null, used_threads?: number | null, cardinality_estimator?: number | null, cost_threshold_for_parallelism?: number | null, server_maxdop?: number | null, database_maxdop?: number | null, 
+/**
+ * Recorded before a redaction cut removes the option list from this statement.
+ */
+statement_hints?: PlanStatementHints, jit_time_ms?: number | null, trigger_timings: Array<TriggerTiming>, parallelism_blocker?: string | null, optimization_early_abort?: string | null, server_version?: string | null, flavor?: string | null, cost_basis?: string | null, generic_plan_reason?: string | null, statistics_maintenance?: string | null, compiled_parameters?: string | null, 
 /**
  * Native parameter metadata from this selected plan, with value availability and a pre-redaction comparison.
  * The plan's retained/execution provenance remains separate; this does not describe a workload population.
