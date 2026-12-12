@@ -1,5 +1,5 @@
 //! One dashboard projection for CLI and agent readers.
-use super::mask::{IdentityMasker, is_timestamp_scan_id, mask_finding_id, mask_finding_id_str};
+use super::mask::{IdentityMasker, is_timestamp, is_timestamp_scan_id, mask_finding_id, mask_finding_id_str};
 use culprit_core::{Dashboard, Finding, ItemKind, ResolvedEngine, Result, Tile, TileKey, TileMetric, TileStatus, t};
 use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
 use std::collections::BTreeMap;
@@ -60,6 +60,9 @@ pub fn project(
     let known_ref = (!known.is_empty()).then_some(&known);
     dashboard.product = super::disclosure::sanitize_product_label(&dashboard.product, engine);
     dashboard.database = masker.mask_if(policy, SensitiveKind::DatabaseName, &dashboard.database);
+    if !is_timestamp(&dashboard.taken_at) {
+        dashboard.taken_at = policy.opaque(&dashboard.taken_at).to_owned();
+    }
     if !is_timestamp_scan_id(&dashboard.report_id) {
         dashboard.report_id = masker.mask(SensitiveKind::ScanId, &dashboard.report_id);
     }
@@ -75,6 +78,7 @@ pub fn project(
         for item in &mut tile.items {
             item.label = policy.opaque(&item.label).into();
             item.value = None;
+            item.at = item.at.take().filter(|at| is_timestamp(at));
             if let Some(finding_id) = &mut item.finding_id {
                 *finding_id = mask_finding_id_str(finding_id, policy, masker, known_ref);
             }
@@ -130,12 +134,48 @@ mod tests {
     }
 
     #[test]
+    fn public_dashboard_accepts_only_valid_capture_and_event_clocks() {
+        let report =
+            analyze_fixture(serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap());
+        let mut dashboard = crate::dashboard_report_in(&admit_report(&report)).unwrap();
+        let owner = fixture_engine(&dashboard.engine);
+        let policy = SqlDisclosure::redacted(owner);
+        let masker = IdentityMasker::unstamped();
+        let captured = dashboard.taken_at.clone();
+        let cases = [
+            (TileKey::Deadlocks, ItemKind::Deadlock, "private_event_time", "2026-10-11 12:13:46.123"),
+            (TileKey::DbTime, ItemKind::PlanChange, "2026-02-31T12:13:46Z", "2026-10-11T12:13:46.235+02:00"),
+        ];
+        for (key, kind, rejected, valid) in cases {
+            let tile = dashboard.tiles.iter_mut().find(|tile| tile.key == key).unwrap();
+            tile.items = [rejected, valid]
+                .into_iter()
+                .map(|at| {
+                    let mut item = culprit_core::TileItem::new(kind, "1234", "");
+                    item.at = Some(at.into());
+                    item
+                })
+                .collect();
+        }
+
+        project(&mut dashboard, owner, policy, &masker, None).unwrap();
+        assert_eq!(dashboard.taken_at, captured);
+        for (key, _, _, valid) in cases {
+            let events = &dashboard.tile(key).unwrap().items;
+            assert_eq!(events[0].at, None);
+            assert_eq!(events[1].at.as_deref(), Some(valid));
+        }
+        assert!(!serde_json::to_string(&dashboard).unwrap().contains("private_event_time"));
+    }
+
+    #[test]
     fn only_a_producer_can_authorize_public_labels_and_numeric_formatting() {
         let report =
             analyze_fixture(serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap());
         let mut dashboard = crate::dashboard_report_in(&admit_report(&report)).unwrap();
         let owner = fixture_engine(&dashboard.engine);
         let marker = "PRIVATE_dashboard_subject";
+        dashboard.taken_at = marker.into();
         dashboard.coverage = Some(marker.into());
         dashboard.headline = marker.into();
         let tile = dashboard.tiles.iter_mut().find(|tile| tile.key == TileKey::Findings).unwrap();
@@ -144,6 +184,7 @@ mod tests {
         tile.detail = Some(marker.into());
         tile.next = Some(marker.into());
         let item = tile.items.first_mut().unwrap();
+        item.at = Some(marker.into());
         item.label = marker.into();
         item.value = Some(marker.into());
         let original = tile.metric("high").unwrap().clone();
@@ -180,6 +221,8 @@ mod tests {
         assert_eq!(original.label, t!("view.dashboard.findings.metric.high"));
         assert_eq!(original.text, original.value.unwrap().to_string());
         assert!(tile.takeaway.contains(&format!("{} {}", original.label, original.text)));
+        assert_eq!(dashboard.taken_at, "…");
+        assert_eq!(tile.items[0].at, None);
         assert_eq!(dashboard.coverage.as_deref(), Some("…"));
         assert!(!dashboard.headline.is_empty() && dashboard.headline != "…");
         assert!(!serde_json::to_string(&dashboard).unwrap().contains(marker));
