@@ -7,7 +7,7 @@ use culprit_protocol::CollectionStop;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::maintenance::iso_seconds as iso;
+use crate::family::iso_micros;
 
 type Columns = BTreeMap<String, u32>;
 
@@ -78,6 +78,7 @@ impl RunView {
 fn field(view: &Columns, alias: &str, column: &str) -> String {
     if view.contains_key(column) { format!("{alias}.{column}::text") } else { "NULL::text".into() }
 }
+// Whole seconds can place a row before the start of a native observation or run window.
 fn timestamp(view: &Columns, alias: &str, column: &str) -> String {
     if !view.contains_key(column) {
         return "NULL::text".into();
@@ -85,11 +86,11 @@ fn timestamp(view: &Columns, alias: &str, column: &str) -> String {
     let expression = format!("{alias}.{column}");
     format!(
         "CASE WHEN {expression}='infinity'::timestamptz THEN 'infinity' WHEN {expression}='-infinity'::timestamptz THEN '-infinity' ELSE {} END",
-        iso(&expression)
+        iso_micros(&expression)
     )
 }
 pub fn states(jobs: &Columns, statistics: Option<&Columns>, limit: u32) -> String {
-    let mut columns = vec![format!("{} AS observed_at", iso("stamp.at"))];
+    let mut columns = vec![format!("{} AS observed_at", iso_micros("stamp.at"))];
     for column in [
         "job_id",
         "proc_schema",
@@ -134,7 +135,7 @@ pub fn states(jobs: &Columns, statistics: Option<&Columns>, limit: u32) -> Strin
     )
 }
 pub fn runs(view: RunView, columns_in_view: &Columns, from: &UtcInstant, until: &UtcInstant, limit: u32) -> String {
-    let mut columns = vec![format!("{} AS observed_at", iso("stamp.at"))];
+    let mut columns = vec![format!("{} AS observed_at", iso_micros("stamp.at"))];
     columns.push(if view == RunView::History {
         "r.id::text AS native_run_id".into()
     } else {
@@ -154,8 +155,8 @@ pub fn runs(view: RunView, columns_in_view: &Columns, from: &UtcInstant, until: 
     ] {
         columns.push(format!("{} AS {output}", field(columns_in_view, "r", native)));
     }
-    columns.push(format!("{} AS started_at", iso("r.start_time")));
-    columns.push(format!("{} AS finished_at", iso("r.finish_time")));
+    columns.push(format!("{} AS started_at", iso_micros("r.start_time")));
+    columns.push(format!("{} AS finished_at", iso_micros("r.finish_time")));
     let order = if view == RunView::History { "r.start_time DESC,r.id DESC" } else { "r.start_time DESC,r.job_id" };
     format!(
         "WITH stamp AS (SELECT pg_catalog.clock_timestamp() AS at) SELECT {} FROM timescaledb_information.{} r CROSS JOIN stamp WHERE r.start_time>='{}'::timestamptz AND r.start_time<='{}'::timestamptz ORDER BY {order} LIMIT {limit}",
@@ -175,7 +176,7 @@ pub fn continuous_aggregate_sql(granular_refresh: bool, limit: u32) -> String {
          c.materialization_hypertable_schema::text,c.materialization_hypertable_name::text,\
          {granular} AS granular_refresh_enabled FROM timescaledb_information.continuous_aggregates c CROSS JOIN stamp \
          ORDER BY c.view_schema,c.view_name LIMIT {limit}",
-        iso("stamp.at"),
+        iso_micros("stamp.at"),
     )
 }
 
@@ -258,5 +259,29 @@ impl ContinuousAggregateRow {
             },
             materialization,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Columns, RunView, UtcInstant, continuous_aggregate_sql, runs, states};
+
+    #[test]
+    fn scheduler_evidence_keeps_the_precision_of_its_observation_and_run_windows() {
+        let from = UtcInstant::parse("2026-10-15T12:00:00.123456Z").unwrap();
+        let until = UtcInstant::parse("2026-10-16T12:00:00.123456Z").unwrap();
+        let columns = Columns::new();
+        let history = runs(RunView::History, &columns, &from, &until, 1);
+        let errors = runs(RunView::Errors, &columns, &from, &until, 1);
+        let schedules = states(&columns, None, 1);
+        let aggregates = continuous_aggregate_sql(false, 1);
+        let projection = |expression, name| format!("{} AS {name}", crate::family::iso_micros(expression));
+        for sql in [&schedules, &history, &errors, &aggregates] {
+            assert!(sql.contains(&projection("stamp.at", "observed_at")));
+        }
+        for sql in [&history, &errors] {
+            assert!(sql.contains(&projection("r.start_time", "started_at")));
+            assert!(sql.contains(&projection("r.finish_time", "finished_at")));
+        }
     }
 }

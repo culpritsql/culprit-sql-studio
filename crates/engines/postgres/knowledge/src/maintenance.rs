@@ -1,5 +1,6 @@
 //! Heap, freeze, WAL and job evidence. Each query keeps its original counter population.
 
+use crate::family::iso_seconds;
 use culprit_model::{Counter, UtcInstant};
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
@@ -134,10 +135,6 @@ pub fn wal_sql(version: u32) -> Option<&'static str> {
             CASE WHEN current_setting('track_wal_io_timing')='on' THEN wal_sync_time END AS sync_ms FROM pg_catalog.pg_stat_wal"),
         _ => None,
     }
-}
-
-pub(crate) fn iso_seconds(expression: &str) -> String {
-    format!("to_char(({expression}) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')")
 }
 
 /// Before PostgreSQL 18 the WAL flush counts and time are still in pg_stat_wal.
@@ -281,7 +278,7 @@ pub fn legacy_file_io_sql() -> String {
     format!(
         "SELECT blks_read, blk_read_time, {} AS stats_reset, current_setting('block_size')::float8 AS bs
            FROM pg_stat_database WHERE datname = current_database()",
-        crate::family::iso_seconds("stats_reset")
+        iso_seconds("stats_reset")
     )
 }
 
