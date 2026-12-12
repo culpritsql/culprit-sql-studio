@@ -37,14 +37,8 @@ pub(super) fn codebase<'a, P, C, V, W, T, Facts: PortableFacts>(
         statements.iter().copied().filter(|q| !culprit_model::sql::is_session_statement(&q.text)).collect();
     let reads_only =
         |statement: &str| input.owner.is_some_and(|owner| culprit_model::sql::reads_only_for_grammar(statement, owner));
-    let sql = FixSql::read(
-        finding,
-        fix_sql.unwrap_or_default(),
-        input.profile.grammar(),
-        input.owner_rules,
-        input.all_rules,
-        reads_only,
-    );
+    let sql =
+        FixSql::read(finding, fix_sql.unwrap_or_default(), input.profile.grammar(), input.owner_rules, reads_only);
     let waited = (!app.is_empty()).then(|| wait_investigation(input, finding, &app, &sql)).flatten();
     word_codebase(
         CodebaseInputs {
@@ -652,7 +646,6 @@ impl FixSql {
         sql: &str,
         grammar: &GrammarProfile,
         owner_rules: &BriefRules,
-        rules: &[&BriefRules],
         reads_only: impl Fn(&str) -> bool,
     ) -> FixSql {
         let facts = finding.facts.portable();
@@ -682,7 +675,7 @@ impl FixSql {
             out.fallback = facts.advice.application == ApplicationAdvice::Preferred;
             let word = |i: usize| words.get(i).map(String::as_str).unwrap_or_default();
             let has = |w: &str| words.iter().any(|x| x == w);
-            if let Some(class) = rules.iter().find_map(|rule| (rule.classify_fix_statement)(&words)) {
+            if let Some(class) = (owner_rules.classify_fix_statement)(&words) {
                 out.apply_class(class);
             } else if first == "SET" {
                 out.other = true;
