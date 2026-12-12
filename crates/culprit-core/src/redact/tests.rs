@@ -1387,6 +1387,77 @@ fn finding_prose_keeps_only_the_linked_projected_object_as_a_complete_name() {
 }
 
 #[test]
+fn report_display_and_prose_use_the_admitted_relations_qualifier_policy() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let (_, mut finding) = finding_with_current_plan();
+    finding.queries.clear();
+    finding.facts = Default::default();
+    for (fixture, schema, visible_schema) in [
+        (include_str!("../../../../fixtures/mysql-demo.json"), "tenant43", "…"),
+        (include_str!("../../../../fixtures/clickhouse-demo.json"), "tenant43", "…"),
+        (include_str!("../../../../fixtures/sqlite-demo.json"), "tenant43", "…"),
+        (include_str!("../../../../fixtures/sqlite-demo.json"), "main", "main"),
+        (include_str!("../../../../fixtures/sqlite-demo.json"), "temp", "temp"),
+        (include_str!("../../../../fixtures/mssql-demo.json"), "shop43", "shop43"),
+        (include_str!("../../../../fixtures/postgres-demo.json"), "shop43", "shop43"),
+        (include_str!("../../../../fixtures/yugabyte-demo.json"), "shop43", "shop43"),
+    ] {
+        let mut snapshot: SnapshotDraft = serde_json::from_str(fixture).unwrap();
+        snapshot.tables[0].schema = schema.into();
+        snapshot.tables[0].name = "orders82".into();
+        let table = format!("{schema}.orders82");
+        let visible = format!("{visible_schema}.orders82");
+        finding.subject = crate::Subject { kind: crate::SubjectKind::Table, name: table.clone() };
+        finding.facts.table = Some(table.clone());
+        finding.title = format!("Scan {table} for 535 rows");
+        finding.summary = format!("Check {table}.");
+        finding.verify = vec![format!("Verify {table}.")];
+        finding.fix =
+            Some(crate::Fix { summary: format!("Inspect {table}"), sql: None, cost: Some(format!("Read {table}")) });
+        let admitted = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+        let shared = redact_finding_in(&finding, &admitted).unwrap();
+        assert_eq!(shared.subject.name, visible);
+        assert_eq!(shared.facts.table.as_deref(), Some(visible.as_str()));
+        assert_eq!(shared.title, format!("Scan {visible} for ? rows"));
+        assert_eq!(shared.summary, format!("Check {visible}."));
+        assert_eq!(shared.verify, [format!("Verify {visible}.")]);
+        let fix = shared.fix.as_ref().unwrap();
+        assert_eq!(fix.summary, format!("Inspect {visible}"));
+        assert_eq!(fix.cost, Some(format!("Read {visible}")));
+        assert_eq!(finding.subject.name, table);
+        let replay = redact_finding_in(&shared, &admitted).unwrap();
+        assert_eq!(replay.subject, shared.subject);
+        assert_eq!(replay.title, shared.title);
+    }
+}
+
+#[test]
+fn a_qualified_index_subject_keeps_the_table_and_index_without_the_database() {
+    let mut snapshot: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../fixtures/mysql-demo.json")).unwrap();
+    let index = &mut snapshot.indexes[0];
+    index.schema = "tenant43".into();
+    index.table = "orders82".into();
+    index.name = "idx17".into();
+    snapshot.tables[0].schema = index.schema.clone();
+    snapshot.tables[0].name = index.table.clone();
+    let (_, mut finding) = finding_with_current_plan();
+    finding.queries.clear();
+    finding.facts = Default::default();
+    finding.subject = crate::Subject { kind: crate::SubjectKind::Index, name: "tenant43.orders82.idx17".into() };
+    finding.facts.table = Some("tenant43.orders82".into());
+    finding.title = "Index tenant43.orders82.idx17 on tenant43.orders82".into();
+    let roster = culprit_portable_roster::builtin_roster();
+    let admitted = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+    let shared = redact_finding_in(&finding, &admitted).unwrap();
+    assert_eq!(shared.subject.name, "….orders82.idx17");
+    assert_eq!(shared.title, "Index ….orders82.idx17 on ….orders82");
+    let replay = redact_finding_in(&shared, &admitted).unwrap();
+    assert_eq!(replay.subject, shared.subject);
+    assert_eq!(replay.title, shared.title);
+}
+
+#[test]
 fn finding_prose_keeps_only_the_scoped_deadlock_objects_and_no_adjacent_values() {
     let (mut snapshot, mut finding) = finding_with_current_plan();
     let report = snapshot.deadlocks.as_mut().unwrap();

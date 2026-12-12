@@ -795,7 +795,7 @@ fn redact_finding_with_grammars(
     let mut f = finding.clone();
     // A standalone finding has no shared snapshot against which to rebuild its private read/row reference.
     f.facts.statement_grant = None;
-    let evidence = snapshot.map(|snapshot| culprit_checks::finding_names::CatalogNameEvidence {
+    let mut evidence = snapshot.map(|snapshot| culprit_checks::finding_names::CatalogNameEvidence {
         database: &snapshot.server.database,
         prose_labels: profile.map(|owner| finding_prose_labels(finding, snapshot, owner)).unwrap_or_default(),
         query_ids: snapshot.queries().iter().map(|q| q.id.as_str()).collect(),
@@ -805,6 +805,9 @@ fn redact_finding_with_grammars(
         settings: snapshot.settings.iter().map(|s| s.name.as_str()).collect(),
         sequences: snapshot.sequences().map(|s| s.name.as_str()).collect(),
     });
+    if let (Some(catalog), Some(owner)) = (&mut evidence, profile) {
+        catalog.bind_display_names(&finding.subject, &finding.facts.base, owner.grammar());
+    }
     culprit_checks::finding_names::redact_finding_fields(
         &mut f.base,
         |facts| &mut facts.base,

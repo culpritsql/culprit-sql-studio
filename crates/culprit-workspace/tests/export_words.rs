@@ -461,10 +461,26 @@ fn digest_details_say_what_they_said() {
     ];
     for &(file, ids) in samples {
         let r = report(file);
+        let admitted = crate::fixture_admission::admit_report(&r);
+        let snapshot = admitted.snapshot();
         for f in finding_samples(&r, ids) {
-            let detail = export::finding_detail_in(&crate::fixture_admission::admit_report(&r), f).unwrap();
+            let detail = export::finding_detail_in(&admitted, f).unwrap();
+            // The public digest displays SQL text. Typed wire fragments stay on disk.
+            let rendered = culprit_model::present_json_pretty_with_map(
+                &detail,
+                culprit_model::AdvicePresentation::redacted_for(snapshot.engine()),
+                culprit_model::presentation_map_for_roster(
+                    snapshot.roster(),
+                    culprit_model::AdviceDisclosure::Redacted,
+                ),
+            )
+            .unwrap();
+            let document: serde_json::Value = serde_json::from_str(&rendered).unwrap();
+            if detail.fix.as_ref().is_some_and(|fix| fix.sql.is_some()) {
+                assert!(document["fix"]["sql"].is_string(), "{file}: {}", f.id);
+            }
             out.push(format!("=== {file} {}", f.id));
-            out.push(serde_json::to_string_pretty(&detail).unwrap());
+            out.push(rendered);
         }
     }
     pin("digest-details", &out.join("\n"));

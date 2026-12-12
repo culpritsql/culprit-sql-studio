@@ -62,8 +62,8 @@ fn plan_insights_say_the_same_english_word_for_word() {
     }
 }
 
-// Generated SQL retains a proved catalog and schema. An unqualified
-// relation can still be described, with the fix SQL withheld.
+// This is the granted view. Missing-index hints and their SQL retain the proved
+// catalog and schema. Unqualified relations can still be described without fix SQL.
 const EXPECTED: &str = r##"== tests/insights/mssql-cross.sqlplan
 note: Estimated plan: misestimates, spills, unused memory grants and uneven threads need an actual plan.
 [no-join-predicate] products and customers are joined without a condition: every row with every row
@@ -71,8 +71,8 @@ note: Estimated plan: misestimates, spills, unused memory grants and uneven thre
   fix: Add the missing join condition; if you really want every combination, write CROSS JOIN so the intent is clear.
   verify: Explain again: the join has a condition and its row count is reasonable.
 == tests/insights/mssql-grant.sqlplan
-[missing-index-hint] SQL Server estimates an index on shop.orders (customer_id) would make this 77% cheaper
-  detail: The optimizer noticed it had to read shop.orders without a fitting index (1.0M rows read by Clustered Index Scan). Its estimate is a guide, not a promise: check the columns against the other queries on orders.
+[missing-index-hint] SQL Server estimates an index on culprit_demo.shop.orders (customer_id) would make this 77% cheaper
+  detail: The optimizer noticed it had to read culprit_demo.shop.orders without a fitting index (1.0M rows read by Clustered Index Scan). Its estimate is a guide, not a promise: check the columns against the other queries on orders.
   fix: Create the index on customer_id and include total and created_at.
   sql: CREATE NONCLUSTERED INDEX [IX_orders_customer_id]
            ON [culprit_demo].[shop].[orders] ([customer_id])
@@ -105,8 +105,8 @@ note: Estimated plan: misestimates, spills, unused memory grants and uneven thre
   detail: The query forces a loop join, so the optimizer didn't weigh a hash or merge join.
   fix: The query forces a loop join (LOOP JOIN / OPTION (LOOP JOIN)); remove the hint and let the optimizer choose.
   verify: Explain again without the hint: a hash or merge join instead of the loop.
-[missing-index-hint] SQL Server estimates an index on shop.orders (status) would make this 21% cheaper
-  detail: The optimizer noticed it had to read shop.orders without a fitting index (33K rows read by Index Scan). Its estimate is a guide, not a promise: check the columns against the other queries on orders.
+[missing-index-hint] SQL Server estimates an index on culprit_demo.shop.orders (status) would make this 21% cheaper
+  detail: The optimizer noticed it had to read culprit_demo.shop.orders without a fitting index (33K rows read by Index Scan). Its estimate is a guide, not a promise: check the columns against the other queries on orders.
   fix: Create the index on status and include customer_id.
   sql: CREATE NONCLUSTERED INDEX [IX_orders_status]
            ON [culprit_demo].[shop].[orders] ([status])
@@ -125,8 +125,8 @@ note: Estimated plan: misestimates, spills, unused memory grants and uneven thre
   verify: Explain again: no NonParallelPlanReason, and Parallelism operators appear.
 == tests/insights/mssql-missing.sqlplan
 note: Estimated plan: misestimates, spills, unused memory grants and uneven threads need an actual plan.
-[missing-index-hint] SQL Server estimates an index on shop.orders (channel and shipped_at) would make this 75% cheaper
-  detail: The optimizer noticed it had to read shop.orders without a fitting index (1.0M rows read by Clustered Index Scan). Its estimate is a guide, not a promise: check the columns against the other queries on orders.
+[missing-index-hint] SQL Server estimates an index on culprit_demo.shop.orders (channel and shipped_at) would make this 75% cheaper
+  detail: The optimizer noticed it had to read culprit_demo.shop.orders without a fitting index (1.0M rows read by Clustered Index Scan). Its estimate is a guide, not a promise: check the columns against the other queries on orders.
   fix: Create the index on channel and shipped_at and include total.
   sql: CREATE NONCLUSTERED INDEX [IX_orders_channel_shipped_at]
            ON [culprit_demo].[shop].[orders] ([channel], [shipped_at])
@@ -145,16 +145,16 @@ note: Estimated plan: misestimates, spills, unused memory grants and uneven thre
   detail: The plan includes repeated work and a Row Count Spool under Nested Loops. NULL handling can require extra checks for NOT IN, but this shape alone does not establish which constraints or values apply. A rewrite must preserve the query's NULL semantics.
   fix: First establish the intended NULL behavior: NOT IN and NOT EXISTS are not interchangeable when either comparison value can be NULL (an empty subquery is another boundary case). If both compared expressions are guaranteed NOT NULL and the subquery's conditions and correlations stay the same, test an equivalent NOT EXISTS rewrite. Otherwise preserve the original three-valued logic explicitly; do not remove NULL handling or add a NOT NULL constraint merely to change the plan.
   verify: Compare original and rewritten results with NULLs on either side, an empty subquery, duplicates and representative values. Then compare repeated subquery executions, reads and execution time in a fresh measured plan. An anti-join is one possible improvement, not a required operator.
-[missing-index-hint] SQL Server estimates an index on shop.orders (shipped_at) would make this 26% cheaper
-  detail: The optimizer noticed it had to read shop.orders without a fitting index (1.0M rows read by Clustered Index Scan). Its estimate is a guide, not a promise: check the columns against the other queries on orders.
+[missing-index-hint] SQL Server estimates an index on culprit_demo.shop.orders (shipped_at) would make this 26% cheaper
+  detail: The optimizer noticed it had to read culprit_demo.shop.orders without a fitting index (1.0M rows read by Clustered Index Scan). Its estimate is a guide, not a promise: check the columns against the other queries on orders.
   fix: Create the index on shipped_at.
   sql: CREATE NONCLUSTERED INDEX [IX_orders_shipped_at]
            ON [culprit_demo].[shop].[orders] ([shipped_at]);
        -- Add WITH (ONLINE = ON) on Enterprise or Azure SQL to keep the table available while it builds.
   verify: Explain again: the suggestion is gone and the read of orders becomes a seek.
 == tests/insights/mssql-parallel.sqlplan
-[missing-index-hint] SQL Server estimates an index on shop.order_items (order_id) would make this 61% cheaper
-  detail: The optimizer noticed it had to read shop.order_items without a fitting index (1.5M rows read by Clustered Index Scan). Its estimate is a guide, not a promise: check the columns against the other queries on order_items.
+[missing-index-hint] SQL Server estimates an index on culprit_demo.shop.order_items (order_id) would make this 61% cheaper
+  detail: The optimizer noticed it had to read culprit_demo.shop.order_items without a fitting index (1.5M rows read by Clustered Index Scan). Its estimate is a guide, not a promise: check the columns against the other queries on order_items.
   fix: Create the index on order_id.
   sql: CREATE NONCLUSTERED INDEX [IX_order_items_order_id]
            ON [culprit_demo].[shop].[order_items] ([order_id]);
@@ -186,8 +186,8 @@ note: Estimated plan: misestimates, spills, unused memory grants and uneven thre
 note: Estimated plan: misestimates, spills, unused memory grants and uneven threads need an actual plan.
 == tests/insights/mssql-udf.sqlplan
 note: Estimated plan: misestimates, spills, unused memory grants and uneven threads need an actual plan.
-[missing-index-hint] SQL Server estimates an index on shop.orders (total) would make this 84% cheaper
-  detail: The optimizer noticed it had to read shop.orders without a fitting index (1.0M rows read by Clustered Index Scan). Its estimate is a guide, not a promise: check the columns against the other queries on orders.
+[missing-index-hint] SQL Server estimates an index on culprit_demo.shop.orders (total) would make this 84% cheaper
+  detail: The optimizer noticed it had to read culprit_demo.shop.orders without a fitting index (1.0M rows read by Clustered Index Scan). Its estimate is a guide, not a promise: check the columns against the other queries on orders.
   fix: Create the index on total and include created_at.
   sql: CREATE NONCLUSTERED INDEX [IX_orders_total]
            ON [culprit_demo].[shop].[orders] ([total])

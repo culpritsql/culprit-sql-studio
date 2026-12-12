@@ -274,6 +274,43 @@ pub struct CatalogNameEvidence<'a> {
     pub sequences: Vec<&'a str>,
 }
 
+impl CatalogNameEvidence<'_> {
+    /// A finding can name its affected table directly or through an index. Match the complete
+    /// stored spelling against the catalog before granting any visible portion of a name.
+    pub fn bind_display_names(&mut self, subject: &Subject, facts: &FindingFacts, grammar: &GrammarProfile) {
+        let evidence = NameEvidence {
+            catalog: self,
+            refs: &facts.catalog_refs,
+            table_name: facts
+                .table
+                .as_deref()
+                .or((subject.kind == SubjectKind::Table).then_some(subject.name.as_str())),
+            index_name: (subject.kind == SubjectKind::Index).then_some(subject.name.as_str()),
+        };
+        let table = evidence.table_name.and_then(|name| {
+            self.tables.iter().copied().find(|&(schema, table)| {
+                name.strip_prefix(schema).and_then(|tail| tail.strip_prefix('.')) == Some(table)
+                    || name.strip_prefix("….") == Some(table)
+            })
+        });
+        let index = evidence.index_name.and_then(|name| {
+            self.indexes.iter().copied().find(|&(schema, table, index)| {
+                if name == index {
+                    return false;
+                }
+                let raw = format!("{schema}.{table}.{index}");
+                (name == raw || name == format!("….{table}.{index}")) && evidence.index(&raw)
+            })
+        });
+        if let Some((schema, table)) = table {
+            self.prose_labels.include_catalog_object(schema, table, None, grammar);
+        }
+        if let Some((schema, table, index)) = index {
+            self.prose_labels.include_catalog_object(schema, table, Some(index), grammar);
+        }
+    }
+}
+
 /// Redact every portable text field, display name, and storage-file label on a finding.
 pub fn redact_finding_fields<F>(
     finding: &mut Finding<F>,
@@ -316,7 +353,7 @@ pub fn redact_finding_fields<F>(
     } else {
         finding.summary = finding_prose(&finding.summary);
     }
-    finding.caveats = finding.caveats.iter().map(|c| user_prose(c)).collect();
+    finding.caveats = finding.caveats.iter().map(|c| finding_prose(c)).collect();
     facts.messages.verify.truncate(finding.verify.len());
     for (idx, v) in finding.verify.iter_mut().enumerate() {
         if let Some(recorded) = facts.messages.verify.get_mut(idx) {
@@ -353,7 +390,7 @@ pub fn redact_finding_fields<F>(
         } else {
             fix.summary = finding_prose(&fix.summary);
         }
-        fix.cost = fix.cost.as_deref().map(user_prose);
+        fix.cost = fix.cost.as_deref().map(finding_prose);
         fix.sql = fix.sql.as_ref().and_then(|sql| match sql {
             culprit_model::SuggestedSql::Advice(_) => {
                 let owner = profile?;
@@ -422,11 +459,18 @@ pub fn redact_display_names(
     let mask_table = facts.table.as_deref().is_some_and(|name| {
         needs_mask(name, grammars) && !evidence.as_ref().is_some_and(|evidence| evidence.table(name))
     });
-    if mask_subject {
-        subject.name = "…".into();
-    }
-    if mask_table {
-        facts.table = Some("…".into());
+    let project = |name: &mut String, corroborated: bool, mask: bool| {
+        if corroborated
+            && let Some(label) = catalog.and_then(|catalog| catalog.prose_labels.projected_display_name(name))
+        {
+            *name = label.to_owned();
+        } else if mask {
+            *name = "…".into();
+        }
+    };
+    project(&mut subject.name, matches!(kind, SubjectKind::Table | SubjectKind::Index), mask_subject);
+    if let Some(table) = &mut facts.table {
+        project(table, true, mask_table);
     }
 }
 
