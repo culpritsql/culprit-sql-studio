@@ -45,7 +45,7 @@ struct CollectorExtensions {
 }
 
 impl CollectorExtensions {
-    fn new() -> Box<dyn OutboxExtensions> {
+    fn boxed() -> Box<dyn OutboxExtensions> {
         Box::new(Self {
             qualification_leases: QualificationLeases::default(),
             synthesis_policy: SynthesisPolicyState::Unregistered,
@@ -160,7 +160,7 @@ impl crate::outbox::Files {
         path: &Path,
         limits: OutboxLimits,
     ) -> Result<Self> {
-        Self::create_with_extensions(capture_admission, path, limits, CollectorExtensions::new())
+        Self::create_with_extensions(capture_admission, path, limits, CollectorExtensions::boxed())
     }
 
     pub(crate) fn create_remote(
@@ -169,11 +169,11 @@ impl crate::outbox::Files {
         limits: OutboxLimits,
         store_id: &str,
     ) -> Result<Self> {
-        Self::create_remote_with_extensions(capture_admission, path, limits, store_id, CollectorExtensions::new())
+        Self::create_remote_with_extensions(capture_admission, path, limits, store_id, CollectorExtensions::boxed())
     }
 
     pub fn open(capture_admission: Arc<dyn CaptureAdmission<BuiltinCaptureFiles>>, path: &Path) -> Result<Self> {
-        Self::open_with_extensions(capture_admission, path, CollectorExtensions::new())
+        Self::open_with_extensions(capture_admission, path, CollectorExtensions::boxed())
     }
 
     pub fn inspect(path: &Path, limit: u32, cursor: Option<&str>) -> Result<OutboxStatus> {
@@ -187,7 +187,7 @@ impl Outbox {
         path: &Path,
         limits: OutboxLimits,
     ) -> Result<Self> {
-        Self::create_with_extensions(capture_admission, path, limits, CollectorExtensions::new())
+        Self::create_with_extensions(capture_admission, path, limits, CollectorExtensions::boxed())
     }
 
     pub fn create_remote(
@@ -196,11 +196,11 @@ impl Outbox {
         limits: OutboxLimits,
         store_id: &str,
     ) -> Result<Self> {
-        Self::create_remote_with_extensions(capture_admission, path, limits, store_id, CollectorExtensions::new())
+        Self::create_remote_with_extensions(capture_admission, path, limits, store_id, CollectorExtensions::boxed())
     }
 
     pub fn open(capture_admission: Arc<dyn CaptureAdmission<BuiltinCaptureFiles>>, path: &Path) -> Result<Self> {
-        Self::open_with_extensions(capture_admission, path, CollectorExtensions::new())
+        Self::open_with_extensions(capture_admission, path, CollectorExtensions::boxed())
     }
 
     pub async fn inspect(path: &Path, limit: u32, cursor: Option<&str>) -> Result<OutboxStatus> {
