@@ -806,3 +806,78 @@ fn shared_replication_counter_labels_require_a_matching_registered_pair() {
         }
     }
 }
+
+fn replication_with_rejected_ratio_input(declared_base: bool) -> ReplicationObservation {
+    let mut row = native_row("pg_replication_slots", "slot", &[]);
+    let sample = native_sample_mut(&mut row);
+    let base = &mut sample.measurements.counters[0];
+    if !declared_base {
+        base.key = format!("{PRIVATE}-base");
+        base.native_name = format!("{PRIVATE}-base-name");
+    }
+    let gap = CounterRatioGap {
+        key: format!("{PRIVATE}-numerator"),
+        raw_value: "-17".into(),
+        native_object: format!("{PRIVATE}-object"),
+        native_name: format!("{PRIVATE}-name"),
+        native_instance: Some(format!("{PRIVATE}-instance")),
+        native_type: "7".into(),
+    };
+    sample.measurements.ratios.push(NativeCounterRatio {
+        kind: CounterRatioKind::BufferCacheHit,
+        support: CounterRatioSupport::Unknown,
+        numerator: Some(gap.key.clone()),
+        base: Some(base.key.clone()),
+        observed_at: Some(FROM.into()),
+    });
+    sample.measurements.ratio_gaps.push(gap);
+    assert!(row.is_valid());
+    row
+}
+
+#[test]
+fn replication_ratio_gaps_keep_their_references_without_revealing_native_labels() {
+    let roster = culprit_portable_roster::builtin_roster();
+    for keyed in [false, true] {
+        for declared in [false, true] {
+            let row = replication_with_rejected_ratio_input(declared);
+            let context =
+                ObservationReadContext::Collector { observed_from: FROM.into(), observed_until: UNTIL.into() };
+            let mut original = snapshot(crate::engine_ids::POSTGRES, carrier(context, vec![row]));
+            if !keyed {
+                original.redaction_stamps = None;
+            }
+            let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
+            assert_private_and_idempotent(&original, &shared);
+            let read = shared_read(&shared);
+            assert!(read.is_valid());
+            let set = &native_sample(&read.observations[0]).measurements;
+            let ratio = &set.ratios[0];
+            let gap = &set.ratio_gaps[0];
+            let base = &set.counters[0];
+            assert_eq!(ratio.numerator.as_ref(), Some(&gap.key));
+            assert_eq!(ratio.base.as_ref(), Some(&base.key));
+            assert_eq!(base.key == "kept", declared);
+            assert_eq!(ratio.support, CounterRatioSupport::Unknown);
+            assert_eq!(ratio.observed_at.as_deref(), Some(FROM));
+            assert_eq!(gap.raw_value, "-17");
+            assert_eq!(gap.native_type, "7");
+            for label in [&gap.key, &gap.native_object, &gap.native_name, gap.native_instance.as_ref().unwrap()] {
+                assert_eq!(culprit_model::RedactionToken::parse(label).is_ok(), keyed);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_dangling_replication_ratio_reference_is_refused_before_rekeying() {
+    let mut row = replication_with_rejected_ratio_input(false);
+    let sample = native_sample_mut(&mut row);
+    sample.measurements.ratios[0].base = Some(culprit_model::REDACTED_PLACEHOLDER.into());
+    assert!(!sample.is_valid());
+    let original = sample.clone();
+    let result =
+        culprit_model::redact::redact_native_replication_sample(sample, &culprit_model::StampLookup::unstamped());
+    assert_eq!(result.unwrap_err().detail, CollectionStop::InvalidPage.error().detail);
+    assert_eq!(sample, &original);
+}
