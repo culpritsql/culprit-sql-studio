@@ -156,7 +156,13 @@ fn every_original_statement_unavailability_reason_survives_without_a_preview_or_
 #[test]
 fn recorded_statement_previews_bound_unicode_without_exporting_the_remaining_body() {
     for characters in [511_usize, 512, 513, 100_000] {
-        let text = format!("SELECT [{}]", "界🦀".chars().cycle().take(characters - 9).collect::<String>());
+        // The last bracketed name ends at the tested width, or just beyond the
+        // granted preview. Each identifier remains within the grammar's byte limit.
+        let prefix = format!("SELECT {}", "name, ".repeat(82));
+        let end = characters.min(513);
+        let name = "界🦀".chars().cycle().take(end - prefix.len() - 2).collect::<String>();
+        let tail = ",additional_field".chars().cycle().take(characters - end).collect::<String>();
+        let text = format!("{prefix}[{name}]{tail}");
         assert_eq!(text.chars().count(), characters);
         let original = incident(DefinitionPayload::sql_with_grammar(
             &text,
@@ -190,7 +196,7 @@ fn missing_original_context_does_not_become_a_current_request_or_an_invented_rec
 
 #[test]
 fn task_request_context_has_an_earlier_clock_and_bounded_sql_without_receipts_or_a_wait_resource() {
-    let text = format!("SELECT [{}] FROM private_tail", "界".repeat(600));
+    let text = format!("SELECT {}[最終列] FROM private_tail", "[界], ".repeat(120));
     let report = task_report(DefinitionPayload::sql_with_grammar(
         &text,
         culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
