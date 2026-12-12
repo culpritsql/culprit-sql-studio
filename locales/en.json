@@ -4272,6 +4272,7 @@
   "engine.cloud.span.until": "{length} up to {time}",
   "engine.cloud.timeout": "The cloud CLI didn't answer in time",
   "engine.cloud.timeout_hint": "Check the network and the CLI's sign-in, then try again",
+  "engine.cloud_cli.invalid_proxy": "A proxy setting is invalid. Check the proxy address and exclusions, and remove any embedded credentials.",
   "engine.cloud_cli.start_failed": "Could not start the cloud CLI",
   "engine.cloud_cli.stopped": "The cloud CLI stopped unexpectedly",
   "engine.cloud_cli.timeout": "The cloud CLI timed out",

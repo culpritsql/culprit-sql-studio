@@ -420,6 +420,7 @@
   "delivery.cli.replicated_requires_clickhouse": "Replicated tables require the ClickHouse telemetry store.",
   "delivery.cli.schema": "Print the telemetry store schema and canonical queries without connecting.",
   "delivery.cli.store": "Telemetry store to generate deployment assets for.",
+  "engine.cloud_cli.invalid_proxy": "A proxy setting is invalid. Check the proxy address and exclusions, and remove any embedded credentials.",
   "engine.cloud_cli.start_failed": "Could not start the cloud CLI",
   "engine.cloud_cli.stopped": "The cloud CLI stopped unexpectedly",
   "engine.cloud_cli.timeout": "The cloud CLI timed out",

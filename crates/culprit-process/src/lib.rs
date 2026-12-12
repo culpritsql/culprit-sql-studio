@@ -5,7 +5,7 @@
 //! leak into child processes. Stdout and stderr are bounded while streaming and never logged or
 //! placed into error messages.
 use culprit_auth::CommandRunner;
-use culprit_model::{Error, ErrorCode, Result, error_detail::DeliveryProblem, t};
+use culprit_model::{Error, ErrorCode, Result, t};
 #[cfg(windows)]
 use process_wrap::tokio::JobObject;
 #[cfg(unix)]
@@ -229,7 +229,7 @@ pub fn command_with_env_sets(program: impl AsRef<OsStr>, allow_inherited_env: &[
 }
 
 fn invalid_proxy_error() -> Error {
-    DeliveryProblem::InvalidContract.error()
+    Error::invalid(t!("engine.cloud_cli.invalid_proxy"))
 }
 
 fn is_valid_dns_host(host: &str) -> bool {
