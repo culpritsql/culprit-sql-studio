@@ -587,8 +587,8 @@ mod leak {
     }
 
     fn disclosure_outputs(hits: &mut Hits, engine: &EngineId, sql: &str, roster: &culprit_core::Roster) {
-        let grammar = crate::fixture_admission::fixture_engine(engine).grammar();
-        let policy = SqlDisclosure::redacted(grammar);
+        let owner = crate::fixture_admission::fixture_engine(engine);
+        let policy = SqlDisclosure::redacted(owner);
         let masker = IdentityMasker::unstamped();
         let label = engine.as_str();
 
@@ -843,11 +843,37 @@ mod leak {
                     assert_eq!(violation(&clipped), None);
                     let payload = DefinitionPayload::sql_with_grammar(&sql, grammar);
                     assert_eq!(violation(&statement::sql(Some(&payload))), None);
-                    let json = statement::public_json_with(&payload, SqlDisclosure::redacted(grammar));
+                    let json = statement::public_json_with(&payload, SqlDisclosure::redacted(owner));
                     assert_eq!(violation(&json.to_string()), None);
                     assert_eq!(violation(&story_json(&sql, &engine)), None);
                     #[cfg(feature = "notify")]
                     assert_eq!(violation(&alert_json(&engine, &sql, crate::fixture_admission::fixture_roster())), None);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn statement_previews_never_publish_the_prefix_of_a_kept_name() {
+        use culprit_core::telemetry::DefinitionPayload;
+        use culprit_workspace::presentation::statement;
+
+        for engine in engines() {
+            let owner = crate::fixture_admission::fixture_engine(&engine);
+            let policy = SqlDisclosure::redacted(owner);
+            for (limit, label) in [(100, "human"), (512, "json")] {
+                for offset in 1..TABLE.len() {
+                    let prefix = "SELECT ";
+                    let whitespace = " ".repeat(limit - offset - prefix.len());
+                    let sql = format!("{prefix}{whitespace}{TABLE} FROM orders");
+                    assert_eq!(sql.find(TABLE), Some(limit - offset));
+                    let payload = DefinitionPayload::sql_with_grammar(&sql, owner.grammar());
+                    let output = if label == "human" {
+                        statement::sql(Some(&payload))
+                    } else {
+                        statement::public_json_with(&payload, policy).to_string()
+                    };
+                    assert_eq!(violation(&output), None, "{} {label} offset {offset}", engine.as_str());
                 }
             }
         }

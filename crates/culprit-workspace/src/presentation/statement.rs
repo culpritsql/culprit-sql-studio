@@ -60,11 +60,8 @@ pub fn public_json(payload: &DefinitionPayload) -> Value {
 pub fn public_json_with(payload: &DefinitionPayload, policy: culprit_model::disclosure::SqlDisclosure) -> Value {
     match payload {
         DefinitionPayload::Available { text, .. } => {
-            let text = if policy.allows_original() {
-                std::borrow::Cow::Borrowed(text.as_str())
-            } else {
-                policy.sql(text)
-            };
+            let text =
+                if policy.allows_original() { std::borrow::Cow::Borrowed(text.as_str()) } else { policy.sql(text) };
             let preview = SqlPreview::new(&text);
             json!({"availability":"available", "preview":preview.text, "preview_truncated":preview.truncated})
         }
@@ -86,6 +83,18 @@ pub fn bounded_text(value: &str, limit: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_redacted_sql_preview_ends_between_complete_tokens() {
+        let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+        let policy = culprit_model::disclosure::SqlDisclosure::redacted(engine);
+        let prefix = format!("SELECT {} FROM", "order_id, ".repeat(48) + "customer_id");
+        let text = format!("{prefix} [customer table with a long private suffix] WHERE token='private'");
+        assert!(prefix.chars().count() < PUBLIC_PREVIEW_CHARS && text.chars().count() > PUBLIC_PREVIEW_CHARS);
+        let payload = DefinitionPayload::from_redacted_text(text);
+        let output = public_json_with(&payload, policy);
+        assert_eq!(output, json!({"availability":"available","preview":prefix,"preview_truncated":true}));
+    }
 
     #[test]
     fn unavailable_sql_keeps_its_reason_without_an_original_preview() {
