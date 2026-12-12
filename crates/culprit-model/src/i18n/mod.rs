@@ -27,9 +27,9 @@ pub use language_code::is_language_code;
 pub use localized_text::LocalizedText;
 #[cfg(test)]
 pub(crate) use message::parse;
-pub use message::{Arg, LabelPosition, argument_kinds, format_message, format_number};
+pub use message::{Arg, LabelPosition, argument_kinds, format_message, format_number, select_only_branches};
 pub use plural::PluralRule;
-pub use recorded::{Message, MessageValue};
+pub use recorded::{Message, MessageKeyword, MessageValue};
 pub(crate) use recorded::{MessageLeaf, MessageLeafMut};
 
 mod embedded_catalog {
@@ -147,6 +147,20 @@ fn all() -> &'static HashMap<String, Arc<Lang>> {
 /// English: the source of every message, and what any other language falls back to.
 pub fn english() -> Arc<Lang> {
     all().get("en").cloned().expect("locales/en.json is compiled in")
+}
+
+/// True when `key` is a compiled-in catalog message key.
+pub fn has_registered_catalog_key(key: &str) -> bool {
+    english().message_by_text(key).is_some()
+}
+
+/// Declared `select`-only branches for a registered catalog key, or `None` when `key` is unregistered.
+pub fn catalog_select_branches(
+    key: &str,
+) -> Option<std::collections::BTreeMap<String, std::collections::BTreeSet<String>>> {
+    let english = english();
+    let template = english.message_by_text(key)?;
+    message::select_only_branches(template).ok()
 }
 
 /// The language with `code`, if Culprit has its catalog.

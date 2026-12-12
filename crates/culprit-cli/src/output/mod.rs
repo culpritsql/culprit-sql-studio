@@ -1,5 +1,5 @@
 mod diff;
-mod disclosure;
+pub(crate) mod disclosure;
 pub(crate) mod sarif;
 #[cfg(test)]
 mod section_tests;

@@ -97,3 +97,25 @@ fn withdrawn_original_does_not_publish_a_known_zero_native_population_or_recover
     assert!(value["fields"].as_array().unwrap().is_empty());
     assert_eq!(value["source_state"], "unavailable");
 }
+
+#[test]
+fn pool_settings_masks_non_numeric_field_values_under_redacted_policy() {
+    let mut report = report(PoolSettingsCase::Exact);
+    assert!(report.fields.len() >= 2);
+    report.fields[0].native_value = Some("canary_pool_native_val".into());
+    report.fields[0].value = Some("canary_pool_display_val".into());
+    report.fields[1].native_value = Some("100".into());
+    report.fields[1].value = Some("100".into());
+
+    let granted = value(&report, granted_policy());
+    assert_eq!(granted["fields"][0]["native_value"], "canary_pool_native_val");
+    assert_eq!(granted["fields"][0]["value"], "canary_pool_display_val");
+
+    let redacted = value(&report, redacted_policy());
+    assert_eq!(redacted["fields"][0]["native_value"], "…");
+    assert_eq!(redacted["fields"][0]["value"], "…");
+    assert!(!redacted.to_string().contains("canary_pool_native_val"));
+    assert!(!redacted.to_string().contains("canary_pool_display_val"));
+    assert_eq!(redacted["fields"][1]["native_value"], "100");
+    assert_eq!(redacted["fields"][1]["value"], "100");
+}

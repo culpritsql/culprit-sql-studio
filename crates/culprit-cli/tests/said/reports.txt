@@ -1100,32 +1100,28 @@ mssql-demo (local, SQL Server 2022 16.0.4295.3)  vs  mssql-demo-staging (staging
 8 differences: 2 indexes, 2 tables, 1 column, 2 settings and 1 version. One index only differs by name.
 
 Indexes
-  ▶ shop.order_items.ix_order_items_order_id
+  ▶ shop.order_items.ix_order_items_order_id exists in mssql-demo-staging but not in mssql-demo.
       ix_order_items_order_id (order_id)
-  ◀ shop.support_tickets.ix_support_tickets_priority
+  ◀ shop.support_tickets.ix_support_tickets_priority exists in mssql-demo but not in mssql-demo-staging.
       ix_support_tickets_priority (priority)
-  ~ shop.orders.ix_orders_channel
+  ~ shop.orders has the same index under different names: ix_orders_channel in mssql-demo, ix_orders_by_channel in mssql-demo-staging.
       ix_orders_channel (channel) → ix_orders_by_channel (channel)
 
 Tables
-  ◀ archive.child
+  ◀ archive.child exists in mssql-demo but not in mssql-demo-staging.
       ? rows, ? index
-  ◀ archive.hot
+  ◀ archive.hot exists in mssql-demo but not in mssql-demo-staging.
       ?K rows, ? index
 
 Columns
-  ≠ shop.customers.email
-      ? → ?
+  ≠ shop.customers.email is ? in mssql-demo and ? in mssql-demo-staging.
 
 Settings
-  ≠ compatibility_level
-      ? → ?
-  ≠ is_read_committed_snapshot_on
-      ? → ?
+  ≠ compatibility_level is ? in mssql-demo and ? in mssql-demo-staging.
+  ≠ is_read_committed_snapshot_on is ? in mssql-demo and ? in mssql-demo-staging.
 
 Version
-  ≠ version
-      SQL Server 2022 16.0.4295.3 → SQL Server 2022 16.0.4175.1
+  ≠ mssql-demo runs 16.0.4295.3 and mssql-demo-staging runs 16.0.4175.1.
 
 $ culprit --format text drift <repo>/fixtures/pg-demo.report.json <repo>/fixtures/mysql-demo.report.json
 [stderr]

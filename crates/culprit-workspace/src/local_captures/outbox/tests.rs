@@ -528,3 +528,315 @@ async fn an_observed_revocation_survives_restoring_the_capture_owners_files() {
     let fresh = workspace.agent_read(name).unwrap();
     assert_ne!(fresh.local_capture_route().generation, route.generation);
 }
+
+#[tokio::test]
+async fn outbox_capture_reader_enforces_roster_and_route_engine_equality_across_all_nine_read_plans() {
+    use culprit_core::local_capture_analysis::MssqlCaptureAnalysis;
+
+    // Cover every one of the 9 `LocalCaptureReadPlan` arms plus MSSQL/Catalog/WaitCounters variants.
+    let kinds = [
+        LocalCaptureAnalysisKind::IncidentHistory,
+        LocalCaptureAnalysisKind::SourceOverhead,
+        LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::ManagedInstanceResources),
+        LocalCaptureAnalysisKind::Replication,
+        LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::PageServerReads),
+        LocalCaptureAnalysisKind::RuntimeFragments,
+        LocalCaptureAnalysisKind::QueryWaitFragments,
+        LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::WaitCounters),
+        LocalCaptureAnalysisKind::CatalogObjects,
+        LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::MemoryClerks),
+        LocalCaptureAnalysisKind::SessionCensus,
+        LocalCaptureAnalysisKind::Blocking,
+    ];
+    let mut covered_plans = std::collections::HashSet::new();
+    for kind in kinds {
+        covered_plans.insert(std::mem::discriminant(&kind.read_plan()));
+    }
+    assert_eq!(covered_plans.len(), 9, "test must cover all 9 LocalCaptureReadPlan variants");
+
+    let full_roster = Arc::new(culprit_portable_roster::builtin_roster());
+    for kind in kinds {
+        let fixture = settlement::fixture(kind).await;
+        let actual_engine = fixture
+            .manifest
+            .description
+            .as_ref()
+            .expect("complete fixture carries source description")
+            .target
+            .engine();
+        let other_engine = if actual_engine == culprit_core::engine_ids::POSTGRES {
+            culprit_core::engine_ids::MSSQL
+        } else {
+            culprit_core::engine_ids::POSTGRES
+        };
+        let subset_roster =
+            Arc::new(culprit_portable_roster::builtin_subset(std::slice::from_ref(&other_engine)).unwrap());
+        let id = fixture.manifest.capture.observation_id.as_str();
+        let delivery = fixture.outbox.as_ref().unwrap().delivery();
+        let reader = OutboxCaptureReader::delivery(delivery.clone(), Default::default(), full_roster.clone()).unwrap();
+
+        // 1. Positive control: matching route engine under full roster succeeds.
+        let guard = OperationGuard::new(reader.timeout()).unwrap();
+        let ok = reader
+            .analyze_authorized(AuthorizedLocalCaptureRequest {
+                authority: CaptureReadAuthority {
+                    alias: "local-evidence".into(),
+                    id: "local-evidence".into(),
+                    generation: culprit_collector_host::analytical::test_support::FIXTURE_ROUTE_GENERATION.into(),
+                    check: Arc::new(|| Ok(())),
+                    roster: full_roster.clone(),
+                    engine: actual_engine.clone(),
+                },
+                observation_id: id,
+                analysis: kind,
+                operation: guard.handle(),
+            })
+            .await;
+        assert!(ok.is_ok(), "matching route engine for {kind:?} ({actual_engine}) should succeed: {ok:?}");
+
+        // 2. Mismatched route engine: full roster admits both engines, but route engine != capture engine -> refused.
+        let guard = OperationGuard::new(reader.timeout()).unwrap();
+        let mismatched = reader
+            .analyze_authorized(AuthorizedLocalCaptureRequest {
+                authority: CaptureReadAuthority {
+                    alias: "local-evidence".into(),
+                    id: "local-evidence".into(),
+                    generation: culprit_collector_host::analytical::test_support::FIXTURE_ROUTE_GENERATION.into(),
+                    check: Arc::new(|| Ok(())),
+                    roster: full_roster.clone(),
+                    engine: other_engine.clone(),
+                },
+                observation_id: id,
+                analysis: kind,
+                operation: guard.handle(),
+            })
+            .await;
+        assert!(
+            mismatched.is_err(),
+            "OutboxCaptureReader must refuse mismatched route engine {other_engine} for {kind:?} ({actual_engine})"
+        );
+
+        // 3. Excluded engine in reader roster: scoped analyze and local-by-id analyze both refuse.
+        let restricted =
+            OutboxCaptureReader::delivery(delivery.clone(), Default::default(), subset_roster.clone()).unwrap();
+        let guard = OperationGuard::new(restricted.timeout()).unwrap();
+        let denied_scoped = restricted
+            .analyze(LocalCaptureRequest {
+                route: Some(fixture_route("local-evidence")),
+                connection: "local-evidence",
+                observation_id: id,
+                analysis: kind,
+                operation: guard.handle(),
+            })
+            .await;
+        assert!(
+            denied_scoped.is_err(),
+            "OutboxCaptureReader::analyze must refuse {kind:?} ({actual_engine}) when excluded from roster"
+        );
+
+        let restricted_local =
+            OutboxLocalCaptureReader::delivery(delivery, Default::default(), subset_roster).unwrap();
+        let guard = OperationGuard::new(restricted_local.timeout()).unwrap();
+        let denied_by_id = restricted_local
+            .analyze(LocalCaptureByIdRequest {
+                connection: "local-evidence",
+                connection_id: "local-evidence",
+                observation_id: id,
+                analysis: kind,
+                operation: guard.handle(),
+            })
+            .await;
+        assert!(
+            denied_by_id.is_err(),
+            "OutboxLocalCaptureReader::analyze must refuse {kind:?} ({actual_engine}) when excluded from roster"
+        );
+    }
+}
+
+#[tokio::test]
+async fn default_analyze_authorized_and_workspace_analyze_local_capture_enforce_roster_and_engine_admission() {
+    use culprit_core::local_capture_analysis::MssqlCaptureAnalysis;
+    use std::sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    // Custom reader relying on `LocalCaptureReader::analyze_authorized`'s default implementation.
+    struct DefaultAuthorizedReader {
+        calls: AtomicUsize,
+        next: Mutex<Option<LocalCapturedAnalysis>>,
+    }
+    impl LocalCaptureReader for DefaultAuthorizedReader {
+        fn timeout(&self) -> Duration {
+            Duration::from_secs(5)
+        }
+        fn analyze<'a>(&'a self, _: LocalCaptureRequest<'a>) -> LocalCaptureTask<'a> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            let value = self.next.lock().unwrap().take();
+            Box::pin(async move { value.ok_or_else(|| DeliveryProblem::Integrity.error()) })
+        }
+    }
+
+    let full_roster = Arc::new(culprit_portable_roster::builtin_roster());
+    // Variants whose `captured_engine()` previously returned `None` (R41-H8) plus Complete SourceOverhead.
+    let kinds = [
+        LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::WaitCounters),
+        LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::PageServerReads),
+        LocalCaptureAnalysisKind::IncidentHistory,
+        LocalCaptureAnalysisKind::QueryWaitFragments,
+        LocalCaptureAnalysisKind::RuntimeFragments,
+        LocalCaptureAnalysisKind::CatalogObjects,
+        LocalCaptureAnalysisKind::Blocking,
+        LocalCaptureAnalysisKind::SessionCensus,
+        LocalCaptureAnalysisKind::Replication,
+        LocalCaptureAnalysisKind::SourceOverhead,
+    ];
+
+    for kind in kinds {
+        let fixture = settlement::fixture(kind).await;
+        let actual_engine = fixture
+            .manifest
+            .description
+            .as_ref()
+            .expect("complete fixture carries description")
+            .target
+            .engine();
+        let other_engine = if actual_engine == culprit_core::engine_ids::POSTGRES {
+            culprit_core::engine_ids::MSSQL
+        } else {
+            culprit_core::engine_ids::POSTGRES
+        };
+        let subset_roster =
+            Arc::new(culprit_portable_roster::builtin_subset(std::slice::from_ref(&other_engine)).unwrap());
+        let outbox_reader = OutboxCaptureReader::delivery(
+            fixture.outbox.as_ref().unwrap().delivery(),
+            Default::default(),
+            full_roster.clone(),
+        )
+        .unwrap();
+        let read_once = || async {
+            let guard = OperationGuard::new(outbox_reader.timeout()).unwrap();
+            outbox_reader
+                .analyze(LocalCaptureRequest {
+                    route: Some(fixture_route("local-evidence")),
+                    connection: "local-evidence",
+                    observation_id: &fixture.manifest.capture.observation_id,
+                    analysis: kind,
+                    operation: guard.handle(),
+                })
+                .await
+                .unwrap()
+        };
+
+        // 1. Default `analyze_authorized` must refuse mismatched route engine.
+        let custom = DefaultAuthorizedReader { calls: AtomicUsize::new(0), next: Mutex::new(Some(read_once().await)) };
+        let guard = OperationGuard::new(custom.timeout()).unwrap();
+        let mismatched = custom
+            .analyze_authorized(AuthorizedLocalCaptureRequest {
+                authority: CaptureReadAuthority {
+                    alias: "local-evidence".into(),
+                    id: "local-evidence".into(),
+                    generation: culprit_collector_host::analytical::test_support::FIXTURE_ROUTE_GENERATION.into(),
+                    check: Arc::new(|| Ok(())),
+                    roster: full_roster.clone(),
+                    engine: other_engine.clone(),
+                },
+                observation_id: &fixture.manifest.capture.observation_id,
+                analysis: kind,
+                operation: guard.handle(),
+            })
+            .await;
+        assert!(
+            mismatched.is_err(),
+            "default analyze_authorized must refuse mismatched route engine {other_engine} for {kind:?} ({actual_engine})"
+        );
+
+        // 2. Default `analyze_authorized` must refuse unadmitted route engine before calling `analyze`.
+        let custom = DefaultAuthorizedReader { calls: AtomicUsize::new(0), next: Mutex::new(Some(read_once().await)) };
+        let guard = OperationGuard::new(custom.timeout()).unwrap();
+        let unadmitted = custom
+            .analyze_authorized(AuthorizedLocalCaptureRequest {
+                authority: CaptureReadAuthority {
+                    alias: "local-evidence".into(),
+                    id: "local-evidence".into(),
+                    generation: culprit_collector_host::analytical::test_support::FIXTURE_ROUTE_GENERATION.into(),
+                    check: Arc::new(|| Ok(())),
+                    roster: subset_roster.clone(),
+                    engine: actual_engine.clone(),
+                },
+                observation_id: &fixture.manifest.capture.observation_id,
+                analysis: kind,
+                operation: guard.handle(),
+            })
+            .await;
+        assert!(
+            unadmitted.is_err(),
+            "default analyze_authorized must refuse unadmitted route engine {actual_engine} for {kind:?}"
+        );
+        assert_eq!(custom.calls.load(Ordering::SeqCst), 0, "reader must not be invoked for unadmitted engine");
+
+        // 3. `Workspace::analyze_local_capture` must refuse mismatched engine on saved connection.
+        let home = tempfile::tempdir().unwrap();
+        let ws = crate::Workspace::open_in(home.path(), full_roster.clone());
+        let other_input = if other_engine == culprit_core::engine_ids::POSTGRES {
+            "postgres://reader@fixture.example.test/orders"
+        } else {
+            "mssql://reader@fixture.example.test/orders"
+        };
+        ws.add_connection_in(crate::NewConnection {
+            name: "other-conn".into(),
+            input: other_input.into(),
+            auth: Some(culprit_core::AuthKind::PASSWORD),
+            ..Default::default()
+        })
+        .unwrap();
+        let custom = DefaultAuthorizedReader { calls: AtomicUsize::new(0), next: Mutex::new(Some(read_once().await)) };
+        let guard = OperationGuard::new(custom.timeout()).unwrap();
+        let err = ws
+            .analyze_local_capture(
+                &custom,
+                LocalCaptureRequest {
+                    connection: "other-conn",
+                    route: None,
+                    observation_id: &fixture.manifest.capture.observation_id,
+                    analysis: kind,
+                    operation: guard.handle(),
+                },
+            )
+            .await;
+        assert!(
+            err.is_err(),
+            "Workspace::analyze_local_capture must refuse {kind:?} ({actual_engine}) on {other_engine} connection"
+        );
+    }
+
+    // 4. `Workspace::analyze_local_capture` must refuse before invoking reader when connection's engine is excluded.
+    let home = tempfile::tempdir().unwrap();
+    let ws_full = crate::Workspace::open_in(home.path(), full_roster.clone());
+    ws_full
+        .add_connection_in(crate::NewConnection {
+            name: "mssql-conn".into(),
+            input: "mssql://reader@fixture.example.test/orders".into(),
+            auth: Some(culprit_core::AuthKind::PASSWORD),
+            ..Default::default()
+        })
+        .unwrap();
+    let pg_only = Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap());
+    let ws_pg_only = crate::Workspace::open_in(home.path(), pg_only);
+    let custom = DefaultAuthorizedReader { calls: AtomicUsize::new(0), next: Mutex::new(None) };
+    let guard = OperationGuard::new(custom.timeout()).unwrap();
+    let err = ws_pg_only
+        .analyze_local_capture(
+            &custom,
+            LocalCaptureRequest {
+                connection: "mssql-conn",
+                route: None,
+                observation_id: &"a".repeat(32),
+                analysis: LocalCaptureAnalysisKind::SourceOverhead,
+                operation: guard.handle(),
+            },
+        )
+        .await;
+    assert!(err.is_err(), "Workspace::analyze_local_capture must refuse connection whose engine is excluded from roster");
+    assert_eq!(custom.calls.load(Ordering::SeqCst), 0, "reader must not be invoked when saved connection engine is unadmitted");
+}

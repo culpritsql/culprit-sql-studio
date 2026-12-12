@@ -155,3 +155,42 @@ fn selected_table_cdc_enrollment_keeps_unknown_and_partial_catalogs_distinct_fro
     report.snapshot.server.engine = culprit_core::engine_ids::POSTGRES;
     assert!(super::table(&report, &name).unwrap().get("change_data_capture").is_none());
 }
+
+#[test]
+fn table_full_text_withholds_engine_source_reason_on_stats_and_keeps_it_on_query() {
+    const CANARY: &str = "CANARY_SQL_SERVER_FT_REASON_9812";
+    let mut report: Report = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/mssql-demo.report.json"
+    )))
+    .unwrap();
+    let table = &mut report.snapshot.tables[0];
+    table.mssql_mut().full_text = Some(MssqlTableFullText {
+        availability: MssqlCatalogAvailability::Available,
+        index: Some(MssqlFullTextIndex {
+            unique_index_id: Some(1),
+            catalog_id: Some(2),
+            enabled: Some(true),
+            change_tracking: Some(MssqlFullTextChangeTracking::Automatic),
+            last_crawl_completed: Some(true),
+        }),
+    });
+    let name = format!("{}.{}", table.schema, table.name);
+    let source =
+        report.snapshot.sources.iter_mut().find(|source| source.source == culprit_core::source_id::TABLES).unwrap();
+    source.state = culprit_core::SourceState::Partial;
+    source.reason = Some(culprit_core::LocalizedText::raw(CANARY));
+
+    let owner = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let masker = IdentityMasker::unstamped();
+    let granted =
+        super::table_at_publication(&report, &name, owner, super::test_policy(owner, AgentAccess::Query), &masker)
+            .unwrap();
+    assert_eq!(granted["full_text"]["source_reason"], CANARY);
+
+    let stats =
+        super::table_at_publication(&report, &name, owner, super::test_policy(owner, AgentAccess::Stats), &masker)
+            .unwrap();
+    assert!(stats["full_text"]["source_reason"].is_null(), "Stats leaked source_reason: {stats}");
+    assert!(!stats.to_string().contains(CANARY), "Stats leaked full_text engine reason: {stats}");
+}

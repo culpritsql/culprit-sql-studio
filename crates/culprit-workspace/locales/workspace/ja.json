@@ -1,6 +1,7 @@
 {
   "_meta": {
     "source_hashes": {
+      "engine.agent.capture_requires_query": "9b117284f697045196f8b12c684aacd935ed225e7a35d3ed7969a51288a5865d",
       "engine.connection.password_cleanup_warning": "f3c3f50623d0c1186e05359c66b4291d87ca57302b1af49938860c0af2604169",
       "engine.connstr.bad_port": "64caac7ee0623f04531333bdeb6132078263e0dfbd80a7183d623f906395abfd",
       "engine.import.skipped.conflicting_auth_selector": "0df3f5977f9f1684b0abdb9fe99f30e2e2295251be9a22eb35b3ce36e51ff2fe",
@@ -16,6 +17,7 @@
       "engine.ssh.target_refused": "d8632867be928447a8f3c0a9cf2d29379d684fe81f74b21cf45079944c277ece"
     }
   },
+  "engine.agent.capture_requires_query": "このキャプチャ分析にはクエリレベルのアクセスが必要です。",
   "engine.connection.password_cleanup_warning": "OS のキーチェーンに、サービス {service}、アカウント {account} のパスワードが残っている可能性があります。",
   "engine.connstr.bad_port": "データベースのポートには 0 から 65535 までの数値を指定してください。",
   "engine.import.skipped.conflicting_auth_selector": "'{name}' をスキップしました: 接続文字列に矛盾する認証設定が含まれています。",

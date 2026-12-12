@@ -3,6 +3,7 @@ use culprit_core::{IncidentHistoryReport, telemetry::DiagnosticCaptureRef};
 #[derive(Debug)]
 pub struct LocalIncidentHistory {
     pub(super) connection: String,
+    pub(super) engine: culprit_core::EngineId,
     pub(super) original: DiagnosticCaptureRef,
     pub(super) report: Box<IncidentHistoryReport>,
     pub(super) collected_from: String,

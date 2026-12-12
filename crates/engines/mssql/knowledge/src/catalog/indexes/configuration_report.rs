@@ -297,11 +297,11 @@ pub fn partial_message() -> i18n::Message {
 pub fn source_error_message(code: ErrorCode) -> i18n::Message {
     message!(
         "view.index_configuration.source_error",
-        reason = match code {
+        reason = i18n::MessageValue::keyword(match code {
             ErrorCode::PermissionDenied => "permission",
             ErrorCode::Unsupported => "unsupported",
             _ => "read",
-        }
+        })
     )
 }
 
@@ -332,15 +332,15 @@ mod tests {
         assert_eq!(partial_message(), message!("view.index_configuration.partial"));
         assert_eq!(
             source_error_message(ErrorCode::PermissionDenied),
-            message!("view.index_configuration.source_error", reason = "permission")
+            message!("view.index_configuration.source_error", reason = i18n::MessageValue::keyword("permission"))
         );
         assert_eq!(
             source_error_message(ErrorCode::Unsupported),
-            message!("view.index_configuration.source_error", reason = "unsupported")
+            message!("view.index_configuration.source_error", reason = i18n::MessageValue::keyword("unsupported"))
         );
         assert_eq!(
             source_error_message(ErrorCode::QueryFailed),
-            message!("view.index_configuration.source_error", reason = "read")
+            message!("view.index_configuration.source_error", reason = i18n::MessageValue::keyword("read"))
         );
     }
 }

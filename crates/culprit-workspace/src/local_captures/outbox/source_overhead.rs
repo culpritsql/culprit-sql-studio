@@ -32,6 +32,7 @@ fn explain(label: String, capture: Option<InspectedCaptureManifest>) -> Result<L
             bytes_read: 0,
             original: RecordedSourceAcquisition::Unavailable { reason: reason.clone() },
             report: HistoricalSourceOverhead::Unavailable { reason: reason.render() },
+            route: None,
         });
     };
     let connection = capture.connection().to_owned();
@@ -46,5 +47,6 @@ fn explain(label: String, capture: Option<InspectedCaptureManifest>) -> Result<L
         bytes_read: capture.bytes_read(),
         report: HistoricalSourceOverhead::Available { manifest_sha256: original.manifest_sha256.clone(), report },
         original: RecordedSourceAcquisition::Captured { original },
+        route: capture.binding().cloned(),
     })
 }

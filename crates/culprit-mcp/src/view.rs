@@ -8,7 +8,10 @@ use culprit_core::{
     BlockNode, Category, Changes, Error, Finding, LiveState, Plan, PlanNode, QueryStat, Report, Result, ResultSet,
     Session, Severity, Workload, format,
 };
-use culprit_model::disclosure::{SqlDisclosure, SqlFragment};
+use culprit_model::{
+    SensitiveKind,
+    disclosure::{SqlDisclosure, SqlFragment},
+};
 #[cfg(test)]
 use culprit_workspace::AgentAccess;
 use culprit_workspace::presentation::{
@@ -49,14 +52,24 @@ fn window(w: &Workload) -> Value {
     })
 }
 
-fn scan_header(report: &Report, policy: SqlDisclosure) -> Value {
+fn scan_header(
+    report: &Report,
+    engine: culprit_core::ResolvedEngine,
+    policy: SqlDisclosure,
+    masker: &IdentityMasker<'_>,
+) -> Value {
     let s = &report.snapshot;
     json!({
         "connection": s.connection,
         "engine": s.server.engine,
         "environment": s.environment,
-        "server": format!("{} {}", s.server.product, s.server.version),
-        "database": s.server.database,
+        "server": culprit_workspace::presentation::disclosure::sanitized_server_header(
+            &s.server.product,
+            &s.server.version,
+            engine,
+            policy,
+        ),
+        "database": masker.mask_if(policy, SensitiveKind::DatabaseName, &s.server.database),
         "scanned_at": s.taken_at,
         "window": s.workload.as_ref().map(window),
         "headline": policy.opaque(&report.summary.headline),
@@ -65,6 +78,7 @@ fn scan_header(report: &Report, policy: SqlDisclosure) -> Value {
 
 pub fn findings(
     report: &Report,
+    engine: culprit_core::ResolvedEngine,
     category: Option<Category>,
     min: Severity,
     limit: usize,
@@ -94,7 +108,7 @@ pub fn findings(
         .map(|l| json!({ "check": l.check.title, "needs": l.missing.iter().copied().map(culprit_core::engines::recorded_capability_label).collect::<Vec<_>>() }))
         .collect();
     json!({
-        "scan": scan_header(report, policy),
+        "scan": scan_header(report, engine, policy, masker),
         "total": matching.len(),
         "findings": shown,
         "locked_checks": (!locked.is_empty()).then_some(locked),
@@ -104,10 +118,14 @@ pub fn findings(
 pub fn lint_sql(report: &Report, findings: &[Finding], policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> Value {
     let shown: Vec<Value> = findings
         .iter()
-        .map(|f| {
+        .enumerate()
+        .map(|(index, f)| {
+            // Never sign caller-supplied SQL identifiers with the workspace masking key.
+            let id =
+                if policy.allows_original() { f.id.to_string() } else { format!("lint:{}:{}", f.check, index + 1) };
             let fix_sql = unproven_fix_sql(f.fix.as_ref().and_then(|fix| fix.sql.as_deref()), policy);
             json!({
-                "id": mask_finding_id(f, policy, masker),
+                "id": id,
                 "severity": f.severity,
                 "confidence": f.confidence,
                 "category": f.category,
@@ -127,7 +145,7 @@ pub fn lint_sql(report: &Report, findings: &[Finding], policy: SqlDisclosure, ma
     json!({
         "connection": report.snapshot.connection,
         "engine": report.snapshot.server.engine,
-        "database": report.snapshot.server.database,
+        "database": masker.mask_if(policy, culprit_model::SensitiveKind::DatabaseName, &report.snapshot.server.database),
         "total": findings.len(),
         "findings": shown,
     })
@@ -186,7 +204,14 @@ fn query_row(w: &Workload, q: &QueryStat, policy: SqlDisclosure) -> Value {
     })
 }
 
-pub fn top_queries(report: &Report, by: QueryOrder, limit: usize, policy: SqlDisclosure) -> Value {
+pub fn top_queries(
+    report: &Report,
+    engine: culprit_core::ResolvedEngine,
+    by: QueryOrder,
+    limit: usize,
+    policy: SqlDisclosure,
+    masker: &IdentityMasker<'_>,
+) -> Value {
     let Some(w) = report.snapshot.workload.as_ref() else {
         let note = report
             .summary
@@ -194,10 +219,10 @@ pub fn top_queries(report: &Report, by: QueryOrder, limit: usize, policy: SqlDis
             .as_deref()
             .map(|text| policy.opaque(text).to_owned())
             .unwrap_or_else(|| "This scan has no query history.".into());
-        return json!({ "scan": scan_header(report, policy), "queries": [], "note": note });
+        return json!({ "scan": scan_header(report, engine, policy, masker), "queries": [], "note": note });
     };
     json!({
-        "scan": scan_header(report, policy),
+        "scan": scan_header(report, engine, policy, masker),
         "queries": by.ranked(w, limit).into_iter().map(|q| query_row(w, q, policy)).collect::<Vec<_>>(),
     })
 }
@@ -229,7 +254,7 @@ pub fn query_at_publication(
         id,
         || {
             let engine = culprit_workspace::resolve_report(report, roster)?.snapshot().engine();
-            Ok(policy.for_owner(&engine.id(), engine.grammar()))
+            Ok((engine, policy.for_owner(&engine.id(), engine.grammar())))
         },
         |plan| Ok(plan_summary_in(PlanView::resolve(plan, roster)?, policy)),
         masker,
@@ -239,12 +264,12 @@ pub fn query_at_publication(
 fn query_with(
     report: &Report,
     id: &str,
-    policy: impl FnOnce() -> Result<SqlDisclosure>,
+    policy: impl FnOnce() -> Result<(culprit_core::ResolvedEngine, SqlDisclosure)>,
     summarize: impl FnOnce(&Plan) -> Result<Value>,
     masker: &IdentityMasker<'_>,
 ) -> Result<Value> {
     let (w, q) = select_query(report, id)?;
-    let policy = policy()?;
+    let (engine, policy) = policy()?;
     let mut row = query_row(w, q, policy);
     row["text"] = json!(clip(&policy.sql(&q.text), TEXT_FULL));
     row["parameters"] = json!(q.parameters.as_deref().map(|text| policy.project(SqlFragment::Literal(text))));
@@ -284,7 +309,7 @@ fn query_with(
             .map(|f| json!({ "id": mask_finding_id(f, policy, masker), "title": policy.opaque(&f.title), "severity": f.severity }))
             .collect::<Vec<_>>()
     );
-    Ok(json!({ "scan": scan_header(report, policy), "query": row }))
+    Ok(json!({ "scan": scan_header(report, engine, policy, masker), "query": row }))
 }
 
 fn plan_summary_in(view: PlanView<'_>, policy: SqlDisclosure) -> Value {
@@ -438,7 +463,9 @@ pub fn progress_at_publication(
     progress: &culprit_core::QueryProgress,
     plan: Option<PlanView<'_>>,
     policy: SqlDisclosure,
-) -> Value {
+    masker: &IdentityMasker<'_>,
+    roster: &culprit_core::Roster,
+) -> Result<Value> {
     let tree = plan.map(|view| plan_tree_in(view, policy));
     let label = |id: u32| {
         plan.and_then(|view| {
@@ -449,28 +476,34 @@ pub fn progress_at_publication(
                 .map(|node| node_label(node, plan_disclosure(view, policy)))
         })
     };
-    json!({
-        "session": progress.session,
-        "running": progress.running,
-        "state": progress.state,
-        "wait": progress.wait,
-        "elapsed_ms": progress.elapsed_ms,
-        "cpu_ms": progress.cpu_ms,
-        "logical_reads": progress.logical_reads,
-        "page_server_reads": progress.page_server_reads,
-        "page_server_reads_report": progress.page_server_reads_report.as_deref().map(|report| culprit_workspace::presentation::waits::wire::page_server_reads::explanation(report, policy)),
-        "rows_examined": progress.rows_examined,
-        "percent": progress.percent.map(|p| round(p * 100.0, 1)),
-        "percent_basis": progress.percent_basis,
-        "phase": progress.phase,
-        "phase_percent": progress.phase_percent.map(|p| round(p * 100.0, 1)),
-        "phase_percent_basis": progress.phase_percent_basis,
-        "request_key": progress.request_key,
-        "session_context": progress.session_context,
-        "current_work": progress.current_work.as_ref().filter(|_| policy.allows_original()),
-        "current_work_report": progress.current_work_report.as_ref().filter(|_| policy.allows_original()),
-        "busiest_operator": progress.hot_node.and_then(label),
-        "operators": progress.nodes.iter().map(|n| json!({
+    let page_server_reads_report = progress
+        .page_server_reads_report
+        .as_deref()
+        .map(|report| culprit_workspace::presentation::waits::wire::page_server_reads::explanation(report, policy));
+    let mut disclosed = progress.clone();
+    culprit_workspace::presentation::disclosure::query_progress(&mut disclosed, policy, masker, roster)?;
+    Ok(json!({
+        "session": disclosed.session,
+        "running": disclosed.running,
+        "state": disclosed.state,
+        "wait": disclosed.wait,
+        "elapsed_ms": disclosed.elapsed_ms,
+        "cpu_ms": disclosed.cpu_ms,
+        "logical_reads": disclosed.logical_reads,
+        "page_server_reads": disclosed.page_server_reads,
+        "page_server_reads_report": page_server_reads_report,
+        "rows_examined": disclosed.rows_examined,
+        "percent": disclosed.percent.map(|p| round(p * 100.0, 1)),
+        "percent_basis": disclosed.percent_basis,
+        "phase": disclosed.phase,
+        "phase_percent": disclosed.phase_percent.map(|p| round(p * 100.0, 1)),
+        "phase_percent_basis": disclosed.phase_percent_basis,
+        "request_key": disclosed.request_key,
+        "session_context": disclosed.session_context,
+        "current_work": disclosed.current_work,
+        "current_work_report": disclosed.current_work_report,
+        "busiest_operator": disclosed.hot_node.and_then(label),
+        "operators": disclosed.nodes.iter().map(|n| json!({
             "id": n.node_id,
             "operator": label(n.node_id),
             "state": n.state,
@@ -478,9 +511,9 @@ pub fn progress_at_publication(
             "estimated_rows": n.est_rows.map(|rows| round(rows, 0)),
         })).collect::<Vec<_>>(),
         "plan": tree,
-        "note": progress.note.as_deref().map(|text| policy.opaque(text)),
-        "statement": progress.statement.as_deref().map(|sql| clip(&policy.sql(sql), 2000)),
-    })
+        "note": disclosed.note,
+        "statement": disclosed.statement.as_deref().map(|sql| clip(sql, 2000)),
+    }))
 }
 
 fn plan_value(view: PlanView<'_>, found: &culprit_core::PlanInsights, policy: SqlDisclosure) -> Value {
@@ -539,7 +572,7 @@ pub(super) fn redact_live_statements(live: &mut LiveState, policy: SqlDisclosure
     }
 }
 
-pub fn live(live: &LiveState) -> Value {
+pub fn live(live: &LiveState, policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> Value {
     let mut sessions: Vec<_> = live.sessions.iter().collect();
     sessions.sort_by(|a, b| {
         b.blocked_by
@@ -553,17 +586,17 @@ pub fn live(live: &LiveState) -> Value {
         "sessions_total": live.sessions.len(),
         "blocked": live.sessions.iter().filter(|s| s.blocked_by.is_some()).count(),
         "sessions": sessions.into_iter().take(50).map(|s| json!({
-            "id": s.id,
+            "id": masker.mask_if(policy, SensitiveKind::SessionId, &s.id),
             "state": s.state,
-            "user": s.user,
-            "application": s.application,
+            "user": masker.mask_opt(policy, SensitiveKind::LoginName, s.user.as_deref()),
+            "application": masker.mask_opt(policy, SensitiveKind::NativeIdentity, s.application.as_deref()),
             "elapsed_ms": s.elapsed_ms.map(|v| round(v, 0)),
             "wait": s.wait,
             "wait_ms": s.wait_ms.map(|v| round(v, 0)),
-            "blocked_by": s.blocked_by,
+            "blocked_by": masker.mask_opt(policy, SensitiveKind::SessionId, s.blocked_by.as_deref()),
             "blocking_others": blocking.contains(&s.id.as_str()).then_some(true),
             "transaction_ms": s.transaction_ms.map(|v| round(v, 0)),
-            "sql": s.sql.as_deref().map(|t| clip(t, TEXT_SHORT)),
+            "sql": s.sql.as_deref().map(|t| clip(&policy.sql(t), TEXT_SHORT)),
         })).collect::<Vec<_>>(),
         "waits": live.waits.iter().take(10).map(|w| json!({ "category": w.category, "type": w.wait_type, "ms": w.measured_wait_ms().map(|ms| round(ms, 0)) })).collect::<Vec<_>>(),
     })
@@ -574,7 +607,12 @@ fn bare(name: &str) -> String {
     name.chars().filter(|c| !matches!(c, '[' | ']' | '"' | '`')).collect::<String>().to_lowercase()
 }
 
-pub fn tables(report: &Report, policy: SqlDisclosure) -> Value {
+pub fn tables(
+    report: &Report,
+    engine: culprit_core::ResolvedEngine,
+    policy: SqlDisclosure,
+    masker: &IdentityMasker<'_>,
+) -> Value {
     let s = &report.snapshot;
     let mut indexes: BTreeMap<(String, String), usize> = BTreeMap::new();
     for i in &s.indexes {
@@ -583,7 +621,7 @@ pub fn tables(report: &Report, policy: SqlDisclosure) -> Value {
     let mut tables: Vec<_> = s.tables.iter().collect();
     tables.sort_by(|a, b| b.total_bytes.unwrap_or(0.0).total_cmp(&a.total_bytes.unwrap_or(0.0)));
     json!({
-        "scan": scan_header(report, policy),
+        "scan": scan_header(report, engine, policy, masker),
         "tables": tables.into_iter().take(300).map(|t| json!({
             "table": format!("{}.{}", t.schema, t.name),
             "rows": t.rows,
@@ -704,7 +742,7 @@ pub fn table_at_publication(
     let partition_bounds: Vec<&str> = t.storage.as_ref().map(|st| st.partition_bounds()).unwrap_or_default();
     let planned = s.workload.as_ref().map(|w| w.queries.iter().filter(|q| q.plan.is_some()).count()).unwrap_or(0);
     let mut out = json!({
-        "scan": scan_header(report, policy),
+        "scan": scan_header(report, owner, policy, masker),
         "table": format!("{}.{}", t.schema, t.name),
         "rows": t.rows,
         "size": t.total_bytes.map(format::bytes),
@@ -727,10 +765,10 @@ pub fn table_at_publication(
             masker,
         );
     }
-    if let Some(temporal) = culprit_workspace::presentation::catalog::table_temporal(s, t)? {
+    if let Some(temporal) = culprit_workspace::presentation::catalog::table_temporal(s, t, policy)? {
         out["temporal_configuration"] = temporal;
     }
-    if let Some(full_text) = culprit_workspace::presentation::catalog::table_full_text(s, t)? {
+    if let Some(full_text) = culprit_workspace::presentation::catalog::table_full_text(s, t, policy)? {
         out["full_text"] = full_text;
     }
     if !referenced_by.is_empty() {
@@ -797,7 +835,14 @@ pub fn result_set(rs: &ResultSet) -> Value {
 }
 
 /// What changed between two periods, compact: statuses, runs and time per run on both sides, plan switches.
-pub fn changes(c: &Changes, policy: SqlDisclosure) -> Value {
+pub fn changes(
+    c: &Changes,
+    policy: SqlDisclosure,
+    masker: &IdentityMasker<'_>,
+    roster: &culprit_core::Roster,
+) -> Result<Value> {
+    let mut disclosed = c.clone();
+    culprit_workspace::presentation::disclosure::changes(&mut disclosed, policy, masker, roster)?;
     let side = |s: &Option<culprit_core::PeriodStats>| {
         s.as_ref().map(|s| {
             json!({
@@ -807,25 +852,25 @@ pub fn changes(c: &Changes, policy: SqlDisclosure) -> Value {
             })
         })
     };
-    json!({
-        "connection": c.connection,
-        "source": c.source,
-        "population": c.population,
-        "recent": c.recent,
-        "baseline": c.baseline,
-        "baseline_coverage": round(c.baseline_coverage, 2),
-        "summary": c.summary,
-        "min_runs": c.min_executions,
-        "threshold": c.threshold,
-        "notes": c.periods_from_scans.iter().chain(&c.notes).collect::<Vec<_>>(),
-        "unchanged": c.unchanged,
-        "queries": c
+    Ok(json!({
+        "connection": disclosed.connection,
+        "source": disclosed.source,
+        "population": disclosed.population,
+        "recent": disclosed.recent,
+        "baseline": disclosed.baseline,
+        "baseline_coverage": round(disclosed.baseline_coverage, 2),
+        "summary": disclosed.summary,
+        "min_runs": disclosed.min_executions,
+        "threshold": disclosed.threshold,
+        "notes": disclosed.periods_from_scans.iter().chain(&disclosed.notes).collect::<Vec<_>>(),
+        "unchanged": disclosed.unchanged,
+        "queries": disclosed
             .queries
             .iter()
             .map(|q| json!({
                 "query_id": q.query_id,
                 "status": q.status,
-                "headline": policy.opaque(&q.headline),
+                "headline": q.headline,
                 "ratio": q.ratio.map(|r| round(r, 2)),
                 "impact_ms": round(q.impact_ms, 1),
                 "recent_db_time_pct": pct(q.recent_share),
@@ -834,43 +879,46 @@ pub fn changes(c: &Changes, policy: SqlDisclosure) -> Value {
                 "plan_switch": q.plan_switch.as_ref().map(|plan| json!({
                     "from": plan.from,
                     "to": plan.to,
-                    "from_label": plan.from_label.as_deref().map(|text| policy.opaque(text)),
-                    "to_label": plan.to_label.as_deref().map(|text| policy.opaque(text)),
+                    "from_label": plan.from_label,
+                    "to_label": plan.to_label,
                     "at": plan.at,
-                    "what": plan.what.as_deref().map(|text| policy.opaque(text)),
+                    "what": plan.what,
                 })),
-                "reason": q.reason.as_deref().map(|text| policy.opaque(text)),
+                "reason": q.reason,
                 "may_be_explained_by": q.context.iter().map(|link| json!({
                     "event": link.event,
-                    "why": policy.opaque(&link.why),
+                    "why": link.why,
                     "strong": link.strong,
                 })).collect::<Vec<_>>(),
-                "text": clip(&policy.sql(&q.text), 400),
+                "text": clip(&q.text, 400),
             }))
             .collect::<Vec<_>>(),
-        "events": c.events.iter().map(|e| event(e, policy)).collect::<Vec<_>>(),
-    })
+        "events": disclosed.events.iter().map(event_value).collect::<Vec<_>>(),
+    }))
 }
 
 /// One timeline event, compact: exact `at`, or `after`..`at` when Culprit noticed it between two scans.
-fn event(e: &culprit_core::ChangeEvent, policy: SqlDisclosure) -> Value {
+fn event_value(e: &culprit_core::ChangeEvent) -> Value {
     let mut v = json!({
         "id": e.id,
         "kind": e.kind,
-        "title": clip(policy.opaque(e.title.text()), 300),
+        "title": clip(e.title.text(), 300),
         "at": e.at,
         "source": e.source,
     });
     let map = v.as_object_mut().expect("object");
-    for (key, value) in
-        [("after", &e.after), ("until", &e.until), ("table", &e.table), ("object", &e.object), ("by", &e.by)]
-    {
+    for (key, value) in [("after", &e.after), ("until", &e.until)] {
+        if let Some(value) = value {
+            map.insert(key.into(), json!(clip(value, 200)));
+        }
+    }
+    for (key, value) in [("table", &e.table), ("object", &e.object), ("by", &e.by)] {
         if let Some(value) = value {
             map.insert(key.into(), json!(clip(value, 200)));
         }
     }
     if let Some(detail) = &e.detail {
-        map.insert("detail".into(), json!(clip(policy.opaque(detail.text()), 400)));
+        map.insert("detail".into(), json!(clip(detail.text(), 400)));
     }
     if e.action.is_some() {
         map.insert("action".into(), json!(e.action));
@@ -881,18 +929,24 @@ fn event(e: &culprit_core::ChangeEvent, policy: SqlDisclosure) -> Value {
     v
 }
 
-pub fn events(log: &culprit_workspace::EventLog, policy: SqlDisclosure) -> Value {
+fn event(e: &culprit_core::ChangeEvent, policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> Value {
+    let mut disclosed = e.clone();
+    culprit_workspace::presentation::disclosure::change_event(&mut disclosed, policy, masker);
+    event_value(&disclosed)
+}
+
+pub fn events(log: &culprit_workspace::EventLog, policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> Value {
     json!({
         "connection": log.connection,
         "start": log.start,
         "end": log.end,
-        "events": log.events.iter().map(|e| event(e, policy)).collect::<Vec<_>>(),
-        "notes": log.notes,
+        "events": log.events.iter().map(|e| event(e, policy, masker)).collect::<Vec<_>>(),
+        "notes": log.notes.iter().map(|note| policy.opaque(note)).collect::<Vec<_>>(),
     })
 }
 
 /// Each metric as average, worst and limit rather than every point; the episodes carry the times.
-pub fn cloud(s: &culprit_core::CloudSignals) -> Value {
+pub fn cloud(s: &culprit_core::CloudSignals, policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> Value {
     let metrics: Vec<Value> = s
         .series
         .iter()
@@ -908,28 +962,42 @@ pub fn cloud(s: &culprit_core::CloudSignals) -> Value {
             let latest = m.points.last().map(|p| round(p.value, 2));
             json!({
                 "metric": m.metric,
-                "label": m.label,
+                "label": policy.opaque(&m.label),
                 "unit": m.unit,
                 "avg": round(mean, 2),
                 if m.floor { "min" } else { "max" }: round(worst, 2),
                 "latest": latest,
                 "limit": m.limit.map(|l| round(l, 2)),
-                "limit_label": m.limit_label,
+                "limit_label": m.limit_label.as_deref().map(|label| policy.opaque(label)),
             })
+        })
+        .collect();
+    let episodes: Vec<Value> = s
+        .episodes
+        .iter()
+        .map(|ep| {
+            if policy.allows_original() {
+                json!(ep)
+            } else {
+                let mut redacted = ep.clone();
+                redacted.title = policy.opaque(&redacted.title).to_owned();
+                redacted.detail = policy.opaque(&redacted.detail).to_owned();
+                json!(redacted)
+            }
         })
         .collect();
     json!({
         "provider": s.provider,
         "service": s.service,
-        "resource": s.resource,
-        "tier": s.tier,
+        "resource": masker.mask_if(policy, SensitiveKind::HostEndpoint, &s.resource),
+        "tier": s.tier.as_deref().map(|tier| policy.opaque(tier)),
         "start": s.start,
         "end": s.end,
         "period_seconds": s.period_seconds,
-        "summary": s.summary,
-        "episodes": s.episodes,
+        "summary": policy.opaque(&s.summary),
+        "episodes": episodes,
         "metrics": metrics,
-        "notes": s.notes,
+        "notes": s.notes.iter().map(|note| policy.opaque(note)).collect::<Vec<_>>(),
     })
 }
 
@@ -1005,7 +1073,9 @@ mod tests {
                 investigate: "Separate native observations".into(),
                 verify: "Unknown without request identity".into(),
             }));
-        let value = progress_at_publication(&observed, None, SqlDisclosure::redacted(grammar));
+        let masker = IdentityMasker::unstamped();
+        let value =
+            progress_at_publication(&observed, None, SqlDisclosure::redacted(grammar), &masker, &roster).unwrap();
         assert_eq!(value["page_server_reads"], "9007199254740993");
         assert_eq!(
             value["page_server_reads_report"],
@@ -1019,8 +1089,32 @@ mod tests {
         assert!(value["page_server_reads_report"].get("scope").is_none());
         observed.page_server_reads = None;
         observed.page_server_reads_report = None;
-        let value = progress_at_publication(&observed, None, SqlDisclosure::redacted(grammar));
+        let value =
+            progress_at_publication(&observed, None, SqlDisclosure::redacted(grammar), &masker, &roster).unwrap();
         assert!(value["page_server_reads"].is_null() && value["page_server_reads_report"].is_null());
+    }
+
+    #[test]
+    fn mcp_query_progress_follows_the_shared_page_server_read_rule() {
+        let mut observed = culprit_core::QueryProgress::unobserved(
+            "42",
+            culprit_core::engine_ids::MSSQL,
+            "2020-01-01T12:00:00Z".into(),
+        );
+        observed.page_server_reads = Some("12 pages".into());
+        let roster = culprit_portable_roster::builtin_roster();
+        let grammar = roster.require(&observed.engine).unwrap().grammar();
+        let masker = IdentityMasker::unstamped();
+        let policy = SqlDisclosure::redacted(grammar);
+        let value = progress_at_publication(&observed, None, policy, &masker, &roster).unwrap();
+        let mut disclosed = observed.clone();
+        culprit_workspace::presentation::disclosure::query_progress(&mut disclosed, policy, &masker, &roster).unwrap();
+        assert_eq!(
+            value["page_server_reads"],
+            json!(disclosed.page_server_reads),
+            "MCP query_progress must publish the shared disclosure count, not a second copy of the rule"
+        );
+        assert_ne!(value["page_server_reads"], "12 pages");
     }
 
     #[test]
@@ -1031,12 +1125,19 @@ mod tests {
         progress.statement = Some("SELECT 'fixture-value'".into());
         progress.elapsed_ms = Some(42.0);
 
-        let mut query = progress_at_publication(&progress, None, test_policy(engine, AgentAccess::Query));
-        let stats = progress_at_publication(&progress, None, test_policy(engine, AgentAccess::Stats));
+        let masker = IdentityMasker::unstamped();
+        let mut query =
+            progress_at_publication(&progress, None, test_policy(engine, AgentAccess::Query), &masker, &roster)
+                .unwrap();
+        let stats = progress_at_publication(&progress, None, test_policy(engine, AgentAccess::Stats), &masker, &roster)
+            .unwrap();
+        assert_eq!(query["session"], "42");
+        assert_eq!(stats["session"], culprit_model::REDACTED_PLACEHOLDER);
         assert_eq!(query["statement"], "SELECT 'fixture-value'");
         assert_eq!(stats["statement"], "SELECT '?'");
         assert_eq!(stats["elapsed_ms"], 42.0);
-        query["statement"] = stats["statement"].clone();
+        query["session"] = json!(culprit_model::REDACTED_PLACEHOLDER);
+        query["statement"] = json!("SELECT '?'");
         assert_eq!(stats, query);
     }
 
@@ -1082,7 +1183,7 @@ mod tests {
         });
         let roster = culprit_portable_roster::builtin_roster();
         let engine = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
-        let value = event(&recorded, test_policy(engine, AgentAccess::Query));
+        let value = event(&recorded, test_policy(engine, AgentAccess::Query), &IdentityMasker::unstamped());
         assert_eq!(value["id"], recorded.id);
         assert_eq!(value["at"], recorded.at);
         assert_eq!(value["source"], "database");
@@ -1151,6 +1252,50 @@ mod tests {
                 expected
             );
         }
+    }
+
+    #[test]
+    fn cloud_view_masks_resource_summary_episodes_and_notes_on_stats() {
+        use culprit_core::cloud::{CloudProvider, CloudSignals, ThrottleEpisode, ThrottleKind};
+        let roster = culprit_portable_roster::builtin_roster();
+        let engine = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
+        let signals = CloudSignals {
+            provider: CloudProvider::Aws,
+            service: "Amazon RDS for PostgreSQL".into(),
+            resource: "prod-billing-canary.cluster-xyz.us-east-1.rds.amazonaws.com".into(),
+            tier: Some("db.r6g.large (secret-tier)".into()),
+            start: "2026-10-11T10:00:00Z".into(),
+            end: "2026-10-11T12:00:00Z".into(),
+            period_seconds: 300,
+            series: vec![],
+            episodes: vec![ThrottleEpisode {
+                kind: ThrottleKind::CpuCredits,
+                start: "2026-10-11T11:00:00Z".into(),
+                end: "2026-10-11T11:30:00Z".into(),
+                metric: "CPUCreditBalance".into(),
+                worst: 0.0,
+                title: "CPU credits ran out on prod-billing-canary".into(),
+                said: "CPU credits".into(),
+                detail: "Host prod-billing-canary was throttled".into(),
+                ongoing: false,
+                status: culprit_core::SignalStatus::Bad,
+            }],
+            summary: "prod-billing-canary ran out of CPU credits".into(),
+            notes: vec!["Read from prod-billing-canary".into()],
+            fetched_at: "2026-10-11T12:00:00Z".into(),
+        };
+        let masker = IdentityMasker::unstamped();
+        let granted = cloud(&signals, test_policy(engine, AgentAccess::Query), &masker);
+        assert_eq!(granted["resource"], signals.resource);
+        assert_eq!(granted["summary"], signals.summary);
+        let stats = cloud(&signals, test_policy(engine, AgentAccess::Stats), &masker);
+        assert!(!stats.to_string().contains("prod-billing-canary"), "cloud leaked resource on Stats: {stats}");
+        assert!(!stats.to_string().contains("secret-tier"), "cloud leaked tier on Stats: {stats}");
+        assert_eq!(stats["resource"], culprit_model::REDACTED_PLACEHOLDER);
+        assert_eq!(stats["summary"], "…");
+        assert_eq!(stats["notes"], json!(["…"]));
+        assert_eq!(stats["episodes"][0]["title"], "…");
+        assert_eq!(stats["episodes"][0]["detail"], "…");
     }
 }
 

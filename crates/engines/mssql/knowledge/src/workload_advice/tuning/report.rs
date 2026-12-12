@@ -165,7 +165,7 @@ fn render(case: ValidatedCase<'_>) -> TuningExplanation {
                 "view.tuning.option.explanation",
                 desired = &value.desired,
                 actual = &value.actual,
-                has_reason = if value.reason.is_some() { "yes" } else { "no" },
+                has_reason = MessageValue::keyword(if value.reason.is_some() { "yes" } else { "no" }),
                 reason = value
                     .reason
                     .as_deref()
@@ -178,7 +178,7 @@ fn render(case: ValidatedCase<'_>) -> TuningExplanation {
             let mut explanation = vec![message!(
                 "view.tuning.recommendation.explanation",
                 kind = &value.kind,
-                has_state = if value.state.is_some() { "yes" } else { "no" },
+                has_state = MessageValue::keyword(if value.state.is_some() { "yes" } else { "no" }),
                 state = value.state.as_deref().unwrap_or_default()
             )];
             if let Some(reduction) = value.estimated_cpu_reduction().filter(|value| *value > 0.0) {
@@ -202,7 +202,7 @@ fn render(case: ValidatedCase<'_>) -> TuningExplanation {
                 query = &native.query_id,
                 plan = &native.plan_id,
                 count = MessageValue::Digits(native.failures.clone()),
-                has_reason = if native.last_failure_reason.is_some() { "yes" } else { "no" },
+                has_reason = MessageValue::keyword(if native.last_failure_reason.is_some() { "yes" } else { "no" }),
                 reason = native
                     .last_failure_reason
                     .as_deref()
@@ -219,7 +219,7 @@ fn render(case: ValidatedCase<'_>) -> TuningExplanation {
                 query = &native.query_id,
                 hint = &native.hint_id,
                 count = MessageValue::Digits(native.failures.clone()),
-                has_reason = if native.last_failure_reason.is_some() { "yes" } else { "no" },
+                has_reason = MessageValue::keyword(if native.last_failure_reason.is_some() { "yes" } else { "no" }),
                 reason = native
                     .last_failure_reason
                     .as_deref()

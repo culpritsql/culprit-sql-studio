@@ -10,6 +10,7 @@ pub use completed_capture::{
     CaptureLookup, CaptureReadAuthority, CaptureRoute, CompletedCaptureBudget, CompletedCaptureLookup,
     ScopedCaptureLookup,
 };
+pub use culprit_collector::capture_binding::CaptureBinding;
 pub use completed_qualification::CompletedQualificationOriginal;
 mod completed_query_history;
 pub use completed_query_history::{CompletedQueryHistory, QueryHistoryReadKind};

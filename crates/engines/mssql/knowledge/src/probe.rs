@@ -23,12 +23,31 @@ impl QueryStoreState {
         QueryStoreReadMode::from_native(&self.actual).is_some()
     }
 
+    fn state_keyword(&self) -> &'static str {
+        match self.actual.as_str() {
+            "OFF" => "OFF",
+            "READ_ONLY" => "READ_ONLY",
+            "READ_WRITE" => "READ_WRITE",
+            "READ_CAPTURE_SECONDARY" => "READ_CAPTURE_SECONDARY",
+            "ERROR" => "ERROR",
+            _ => "other",
+        }
+    }
+
     pub fn unavailable_message(&self) -> Message {
-        message!("provider.mssql.capability.query_store_state", state = &self.actual, native = &self.actual)
+        message!(
+            "provider.mssql.capability.query_store_state",
+            state = culprit_model::i18n::MessageValue::keyword(self.state_keyword()),
+            native = &self.actual
+        )
     }
 
     pub fn limited_history_message(&self) -> Message {
-        message!("provider.mssql.capability.query_store_off", state = &self.actual, native = &self.actual)
+        message!(
+            "provider.mssql.capability.query_store_off",
+            state = culprit_model::i18n::MessageValue::keyword(self.state_keyword()),
+            native = &self.actual
+        )
     }
 }
 
@@ -43,14 +62,22 @@ pub enum QueryStoreProbe {
 pub fn query_store_read_error(error: Error) -> Error {
     let reason = match (error.code, error.detail) {
         (ErrorCode::PermissionDenied, _) => message!("provider.mssql.capability.query_store_unreadable"),
-        (ErrorCode::Timeout, _) => message!("provider.mssql.capability.query_store_interrupted", cause = "timeout"),
-        (ErrorCode::ConnectionFailed, _) => {
-            message!("provider.mssql.capability.query_store_interrupted", cause = "connection")
-        }
-        (ErrorCode::AuthFailed, _) => message!("provider.mssql.capability.query_store_interrupted", cause = "login"),
-        (_, Some(ErrorDetail::CollectionStopped(CollectionStop::Cancelled))) => {
-            message!("provider.mssql.capability.query_store_interrupted", cause = "cancelled")
-        }
+        (ErrorCode::Timeout, _) => message!(
+            "provider.mssql.capability.query_store_interrupted",
+            cause = culprit_model::i18n::MessageValue::keyword("timeout")
+        ),
+        (ErrorCode::ConnectionFailed, _) => message!(
+            "provider.mssql.capability.query_store_interrupted",
+            cause = culprit_model::i18n::MessageValue::keyword("connection")
+        ),
+        (ErrorCode::AuthFailed, _) => message!(
+            "provider.mssql.capability.query_store_interrupted",
+            cause = culprit_model::i18n::MessageValue::keyword("login")
+        ),
+        (_, Some(ErrorDetail::CollectionStopped(CollectionStop::Cancelled))) => message!(
+            "provider.mssql.capability.query_store_interrupted",
+            cause = culprit_model::i18n::MessageValue::keyword("cancelled")
+        ),
         (_, Some(ErrorDetail::CollectionStopped(CollectionStop::CancellationUnconfirmed))) => {
             message!("collection.cancellation_unconfirmed")
         }

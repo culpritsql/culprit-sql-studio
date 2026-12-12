@@ -923,7 +923,7 @@ async fn session_and_connection_replies_admit_owners_after_grants() {
         ..Default::default()
     })
     .unwrap();
-    full.set_agent_access("shop", AgentAccess::Stats).unwrap();
+    full.set_agent_access("shop", AgentAccess::Query).unwrap();
 
     let args = json!({"connection":"shop","session":"invalid session"}).as_object().unwrap().clone();
     let legacy = validate_argument(
@@ -937,6 +937,11 @@ async fn session_and_connection_replies_admit_owners_after_grants() {
     .into_error();
     let reply = full_server.handle("contract", "query_progress", args.clone()).await;
     assert_eq!(body(&reply)["error"], json!(legacy));
+
+    // A malformed session is the engine's invalid-input refusal on Stats as well. It never starts a token lookup.
+    full.set_agent_access("shop", AgentAccess::Stats).unwrap();
+    let stats_reply = full_server.handle("contract", "query_progress", args.clone()).await;
+    assert_eq!(body(&stats_reply)["error"], json!(legacy));
 
     let excluded = Arc::new(Workspace::open_in(
         full.paths().config.clone(),
@@ -1090,20 +1095,25 @@ fn progress_without_a_plan_rejects_an_excluded_typed_context_before_projection()
 async fn oversized_list_connections_is_refused_at_the_call_entry_point() {
     let host = Host::new();
     let server = host.standard_server_with_warehouse();
-    server
-        .ws
-        .add_connection(NewConnection {
-            name: "shop".into(),
-            input: format!("Server=localhost;Database={}", "x".repeat(response::MAX_OUTPUT_BYTES)).into(),
-            engine: Some(culprit_core::engine_ids::MSSQL),
-            auth: Some(culprit_core::AuthKind::PASSWORD),
-            ..Default::default()
-        })
-        .unwrap();
-    assert!(
-        server.list_connections(&server.ws.agent_connection_snapshot().unwrap()).unwrap().to_string().len()
-            > response::MAX_OUTPUT_BYTES
-    );
+    let mut added = 0u32;
+    loop {
+        added += 1;
+        server
+            .ws
+            .add_connection(NewConnection {
+                name: format!("shop{added:04}"),
+                input: "Server=localhost;Database=shop".into(),
+                engine: Some(culprit_core::engine_ids::MSSQL),
+                auth: Some(culprit_core::AuthKind::PASSWORD),
+                ..Default::default()
+            })
+            .unwrap();
+        let published = server.list_connections(&server.ws.agent_connection_snapshot().unwrap()).unwrap();
+        if published.to_string().len() > response::MAX_OUTPUT_BYTES {
+            break;
+        }
+        assert!(added < 4_000, "redacted connection rows stayed under the output cap");
+    }
     let result = server.handle("contract", "list_connections", JsonObject::new()).await;
     assert_capacity(&result);
     assert_eq!(server.ws.audit_log(1).unwrap()[0].message, Some("The response was not delivered.".into()));
@@ -1521,6 +1531,7 @@ async fn scan_and_progress_publish_the_same_plain_refusal_for_late_store_damage(
                 .unwrap();
         let mut server = CulpritMcp::new(Arc::new(ws), Default::default());
         add_shop(&server);
+        server.ws.set_agent_access("shop", AgentAccess::Query).unwrap();
         let healthy = std::fs::read(&path).unwrap();
         let arguments =
             if tool == "scan" { json!({"connection":"shop"}) } else { json!({"connection":"shop","session":"41"}) };
@@ -1944,4 +1955,83 @@ async fn live_waits_rejects_out_of_range_seconds_without_clamping_or_opening_pro
             }
         }
     }
+}
+
+#[tokio::test]
+async fn lint_sql_recomputes_on_redacted_snapshot_when_grant_downgrades_from_query_to_stats() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let host = Host::new();
+    let mut server = host.standard_server_with_warehouse();
+    let roster = culprit_portable_roster::builtin_roster();
+    let pg = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
+
+    let mut snap: culprit_core::SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
+    let hex_canary = "deadbeef01234567";
+    let query = snap.workload.as_mut().and_then(|w| w.queries.first_mut()).expect("demo workload query");
+    query.text = format!("SELECT {hex_canary}, note FROM orders WHERE id = 1");
+    query.plan = None;
+    let analyzed = culprit_core::analysis::analyze_admitted(snap, &[], &roster, pg).unwrap();
+
+    server
+        .ws
+        .add_connection(NewConnection {
+            name: "pg-toctou".into(),
+            input: "postgres://reader@localhost/demo".into(),
+            engine: Some(culprit_core::engine_ids::POSTGRES),
+            ..Default::default()
+        })
+        .unwrap();
+    culprit_workspace::reports::save_for_connection(&server.ws, "pg-toctou", &analyzed).unwrap();
+
+    let probe_sql = format!("ALTER TABLE public.orders DROP COLUMN {hex_canary};");
+    let args = json!({ "connection": "pg-toctou", "sql": probe_sql });
+
+    // 1. Positive control on Query: unredacted workload query triggers a workload-break finding.
+    server.ws.set_agent_access("pg-toctou", AgentAccess::Query).unwrap();
+    let on_query = server.handle("contract", "lint_sql", args.as_object().unwrap().clone()).await;
+    assert_ne!(on_query.is_error, Some(true), "{}", body(&on_query));
+    let query_findings = body(&on_query)["findings"].as_array().expect("query findings").clone();
+    assert!(
+        query_findings.iter().any(|f| {
+            f["id"].as_str().is_some_and(|id| id.contains("workload-break")) && f["category"] == "queries"
+        }),
+        "Query lint_sql must report workload-break (category queries) for unredacted workload query: {}",
+        body(&on_query)
+    );
+
+    // 2. Clean Stats baseline: redacted snapshot masks the hex token, so no workload-break finding is emitted.
+    server.ws.set_agent_access("pg-toctou", AgentAccess::Stats).unwrap();
+    let clean_stats = server.handle("contract", "lint_sql", args.as_object().unwrap().clone()).await;
+    assert_ne!(clean_stats.is_error, Some(true), "{}", body(&clean_stats));
+    let clean_stats_body = body(&clean_stats);
+    let clean_stats_findings = clean_stats_body["findings"].as_array().expect("stats findings");
+    assert!(
+        clean_stats_findings.len() < query_findings.len(),
+        "Clean Stats lint_sql must drop the workload-break finding compared to Query: {clean_stats_body}"
+    );
+    assert!(
+        !clean_stats_findings.iter().any(|f| f["category"] == "queries"),
+        "Clean Stats lint_sql must not report any category=queries (workload-break) finding for redacted token: {clean_stats_body}"
+    );
+
+    // 3. TOCTOU downgrade: start at Query, downgrade to Stats via saved_report_probe before publication.
+    server.ws.set_agent_access("pg-toctou", AgentAccess::Query).unwrap();
+    let downgraded = Arc::new(AtomicBool::new(false));
+    let downgraded_flag = downgraded.clone();
+    let ws = server.ws.clone();
+    server.saved_report_probe = Some(Arc::new(move || {
+        downgraded_flag.store(true, Ordering::SeqCst);
+        ws.set_agent_access("pg-toctou", AgentAccess::Stats).unwrap();
+    }));
+    let after_downgrade = server.handle("contract", "lint_sql", args.as_object().unwrap().clone()).await;
+    assert!(downgraded.load(Ordering::SeqCst), "lint_sql must execute saved_report_probe before publication");
+    assert_ne!(after_downgrade.is_error, Some(true), "{}", body(&after_downgrade));
+    assert_eq!(
+        body(&after_downgrade)["findings"],
+        clean_stats_body["findings"],
+        "lint_sql downgraded Query -> Stats must recompute on redacted snapshot and match clean Stats"
+    );
 }
