@@ -872,7 +872,8 @@ impl CulpritMcp {
                         let source = self.start_agent_read(&connections, &connection)?;
                         let plan = source.query_plan_for_display(&id, plan.as_deref()).await;
                         let plan = self.authorized_result(&source, &connection, plan)?;
-                        return Ok(view::prepared_plan_insights(&plan, self.publication_sql(&source, &connection)?));
+                        return view::prepared_plan_insights(&plan, self.publication_sql(&source, &connection)?)
+                            .map_err(ToolFailure::from);
                     }
                     PlanSelector::Sql(text) => {
                         let source = self.start_agent_read(&connections, &connection)?;

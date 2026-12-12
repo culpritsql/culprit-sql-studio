@@ -894,11 +894,13 @@ fn query_json_in(admitted: &culprit_core::ResolvedReport<'_>, q: &QueryStat) -> 
     let hot = view.and_then(|view| {
         use culprit_plans::view::{StepShare, hottest_step_in};
         let (n, share) = hottest_step_in(culprit_core::analysis::plan_presentation::PlanInput::from_view(view).portable())?;
+        let plan_policy = policy.for_owner(view.policy());
+        let (object, index) = plan_policy.plan_labels(n);
         let mut operator = json!({
             "op": format!("{:?}", n.kind),
-            "object": n.object,
-            "index": n.index,
-            "predicate": n.predicate.as_deref().map(|sql| SqlDisclosure::redacted(view.policy()).sql(sql)),
+            "object": object,
+            "index": index,
+            "predicate": n.predicate.as_deref().map(|sql| plan_policy.expression(sql)),
             "cost_share": match share {
                 StepShare::EstimatedCost(cost) => Some(cost),
                 StepShare::MeasuredTime { .. } => culprit_core::analysis::plan_presentation::PlanInput::from_view(view).step_share(n),
