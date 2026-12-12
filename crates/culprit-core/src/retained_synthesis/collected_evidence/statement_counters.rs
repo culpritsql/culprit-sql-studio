@@ -2,13 +2,14 @@
 //! Counter-only captures and unqualified scopes remain explicitly limited without inventing intervals or origins.
 use super::{
     AnalysisOrigin, AnalysisPolicy, CollectedAnalysisLimit, CollectedAnalysisLimitation, Result, RetainedAccess,
-    Roster, catalogs, finish_retained_report, groups, invalid, limit, validation,
+    Roster, catalogs, finish_retained_report, invalid,
 };
 use crate::evidence::NativeProjection;
-use crate::{DatabaseIdentity, QueryStat, WaitStat, Workload, WorkloadKind, locate_error, telemetry::*};
+use crate::{WorkloadNative, locate_error, telemetry::*};
 use culprit_evidence::original_projection::OriginalProjection;
 use culprit_postgres_knowledge::synthesis::statement_counters::{
-    difference_sample, entry_is_guarded, exact_calls, is_top_level, non_zero_executions, postgres_sample_metrics,
+    Companion, CompanionSelection, CounterPoint, CounterRow, Definition, Definitions, Population, QueryEvidence,
+    StatementWindows, project_population,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -67,38 +68,38 @@ pub fn analyze_statement_counters_in(
     let Some(primary_ctx) = primary.source().observation.snapshot_acquisition_context() else {
         return Ok(StatementCounterOutcome::CounterOnly { limitations: counter_only });
     };
-    if engine.id() != crate::engine_ids::POSTGRES
-        || !primary_ctx.has_qualified_local_owner()
-        || primary_ctx.database_writable.is_none()
-        || !primary.is_read_complete()
-        || !primary_snapshot.coverage.complete_scope
-        || !all_entries_guarded(&primary_rows)
-    {
+    if !primary.is_read_complete() || !primary_snapshot.coverage.complete_scope {
         return Ok(StatementCounterOutcome::CounterOnly { limitations: counter_only });
     }
-    let Some((defs, defs_map)) = select_definitions(primary, primary_ctx, originals)? else {
+    let Some(point) = CounterPoint::guarded(primary_ctx, &primary_rows) else {
         return Ok(StatementCounterOutcome::CounterOnly { limitations: counter_only });
     };
-    let windows = StatementWindows::select(primary, primary_ctx, &primary_rows, &defs_map, originals)?;
-    evaluate_population(
-        primary,
-        primary_ctx,
-        database.clone(),
-        &primary_rows,
-        defs,
-        &defs_map,
-        windows,
+    let Some((defs, definitions)) = select_definitions(primary, primary_ctx, originals)? else {
+        return Ok(StatementCounterOutcome::CounterOnly { limitations: counter_only });
+    };
+    let windows = select_windows(primary, point, &definitions, originals)?;
+    let Population { workload, mut limitations, partial, evidence } =
+        project_population(point, &definitions, windows, |identity| {
+            primary.source().scoped_id("collected-statement-entry-v1", identity)
+        })?;
+    let query_evidence = bind_evidence(primary, defs, evidence)?;
+    let workload = WorkloadNative::default().join(workload)?;
+    let analysis_key = primary.original().key()?;
+    let policy = AnalysisPolicy {
+        analysis_key: &analysis_key,
         pipeline,
+        origin: crate::AnalysisOrigin::RetainedInput,
         catalogs,
-        engine,
-    )
-    .map(|evaluated| StatementCounterOutcome::Evaluated(Box::new(evaluated)))
-}
+    };
+    let mut snapshot = super::snapshot(primary, database.clone(), workload, partial, &policy, engine)?;
+    catalogs.apply(&mut snapshot);
+    if catalogs.settings_complete() {
+        limitations.retain(|limitation| limitation.reason != CollectedAnalysisLimit::MissingSettings);
+    }
+    let report =
+        finish_retained_report(engine.run(pipeline, snapshot)?, AnalysisOrigin::RetainedInput, &mut limitations);
 
-struct CounterRow<'a> {
-    position: usize,
-    record_id: Option<String>,
-    sample: &'a StatementCounterSample,
+    Ok(StatementCounterOutcome::Evaluated(Box::new(EvaluatedStatementCounters { report, limitations, query_evidence })))
 }
 
 fn counter_snapshot(
@@ -158,373 +159,135 @@ fn counter_only_limitations(
     Ok(limitations)
 }
 
-fn all_entries_guarded(rows: &[CounterRow<'_>]) -> bool {
-    rows.iter().all(|row| entry_is_guarded(row.sample))
+fn companion<'a>(
+    primary: &dyn OriginalProjection<NativeProjection>,
+    context: &NativeReadContext,
+    originals: &[&'a dyn OriginalProjection<NativeProjection>],
+    kind: Companion,
+) -> Result<Option<&'a dyn OriginalProjection<NativeProjection>>> {
+    let dataset = match kind {
+        Companion::Definitions => SnapshotDataset::StatementDefinitions,
+        Companion::PrecedingCounters => SnapshotDataset::StatementCounters,
+    };
+    let mut candidates = CompanionSelection::new(context, kind)?;
+    for (position, &candidate) in originals.iter().enumerate().skip(1) {
+        let source = candidate.source();
+        if candidate.capture() == primary.capture()
+            || source.target != primary.source().target
+            || source.partition != primary.source().partition
+            || !source.partition_is_consistent()
+            || kind == Companion::PrecedingCounters && source.source != primary.source().source
+            || !candidate.is_read_complete()
+        {
+            continue;
+        }
+        let Some(header) = source.observation.snapshot() else {
+            continue;
+        };
+        if header.dataset != dataset || header.sources.len() != 1 || !header.sources[0].complete_scope {
+            continue;
+        }
+        let Some(ctx) = source.observation.snapshot_acquisition_context() else {
+            continue;
+        };
+        candidates.offer(position, ctx)?;
+    }
+    Ok(candidates.selected().map(|position| originals[position]))
 }
-
-type EntryKey = (String, BTreeMap<String, String>);
-
-fn entry_key(identity: &NativeQueryIdentity) -> EntryKey {
-    (identity.query_id.clone(), identity.qualifiers.clone())
-}
-
-type DefinitionMap<'a> = BTreeMap<EntryKey, (usize, &'a QueryDefinition)>;
 
 fn select_definitions<'a>(
     primary: &dyn OriginalProjection<NativeProjection>,
     primary_ctx: &NativeReadContext,
     originals: &[&'a dyn OriginalProjection<NativeProjection>],
-) -> Result<Option<(&'a dyn OriginalProjection<NativeProjection>, DefinitionMap<'a>)>> {
-    let primary_until = validation::time(&primary_ctx.observed_until)?;
-    let mut before: Option<(
-        chrono::DateTime<chrono::FixedOffset>,
-        &'a dyn OriginalProjection<NativeProjection>,
-        bool,
-    )> = None;
-    let mut after: Option<(chrono::DateTime<chrono::FixedOffset>, &'a dyn OriginalProjection<NativeProjection>, bool)> =
-        None;
-    for &candidate in originals.iter().skip(1) {
-        if candidate.capture() == primary.capture() {
-            continue;
-        }
-        let Some(header) = candidate.source().observation.snapshot() else { continue };
-        if header.dataset != SnapshotDataset::StatementDefinitions {
-            continue;
-        }
-        let Some(ctx) = candidate.source().observation.snapshot_acquisition_context() else { continue };
-        if !ctx.same_local_database_owner(primary_ctx)
-            || ctx.database_writable != primary_ctx.database_writable
-            || !candidate.is_read_complete()
-            || header.sources.len() != 1
-            || !header.sources[0].complete_scope
-        {
-            continue;
-        }
-        let until = validation::time(&ctx.observed_until)?;
-        if until <= primary_until {
-            match &mut before {
-                Some((best, _, tied)) if until == *best => *tied = true,
-                Some((best, _, _)) if until > *best => before = Some((until, candidate, false)),
-                Some(_) => (),
-                None => before = Some((until, candidate, false)),
-            }
-        } else {
-            let from = validation::time(&ctx.observed_from)?;
-            match &mut after {
-                Some((best, _, tied)) if from == *best => *tied = true,
-                Some((best, _, _)) if from < *best => after = Some((from, candidate, false)),
-                Some(_) => (),
-                None => after = Some((from, candidate, false)),
-            }
-        }
-    }
-    let selected = match before {
-        Some((_, _, true)) => return Ok(None),
-        Some((_, selected, false)) => selected,
-        None => match after {
-            Some((_, selected, false)) => selected,
-            _ => return Ok(None),
-        },
+) -> Result<Option<(&'a dyn OriginalProjection<NativeProjection>, Definitions<'a>)>> {
+    let Some(selected) = companion(primary, primary_ctx, originals, Companion::Definitions)? else {
+        return Ok(None);
     };
-    let mut map = BTreeMap::new();
+    let mut definitions = Definitions::default();
     for (position, row) in selected.records().iter().enumerate() {
         let TelemetryRecord::ObjectDefinition(record) = &row.row().record else { return Err(locate_error!(invalid())) };
         let ObjectDefinitionFact::Statement(definition) = &record.fact else { return Err(locate_error!(invalid())) };
         if !definition.is_valid() || definition.id != definition.identity.definition_id(selected.source())? {
             return Err(locate_error!(invalid()));
         }
-        if map.insert(entry_key(&definition.identity), (position, definition.as_ref())).is_some() {
-            return Err(locate_error!(invalid()));
-        }
+        definitions.record(Definition {
+            position,
+            identity: &definition.identity,
+            origin: definition.origin,
+            sql: &definition.sql,
+        })?;
     }
-    Ok(Some((selected, map)))
+    Ok(Some((selected, definitions)))
 }
 
-struct DeltaWindow {
-    from: String,
-    until: String,
-    hours: f64,
-    samples: BTreeMap<EntryKey, (StatementCounterSample, Option<DiagnosticEvidenceRef>)>,
-}
-
-const MAX_COST_COMPARISON_HOURS: f64 = 1.0;
-
-#[derive(Default)]
-struct StatementWindows {
-    current: Option<DeltaWindow>,
-    previous: Option<DeltaWindow>,
-}
-
-impl StatementWindows {
-    fn select(
-        primary: &dyn OriginalProjection<NativeProjection>,
-        context: &NativeReadContext,
-        rows: &[CounterRow<'_>],
-        definitions: &DefinitionMap<'_>,
-        originals: &[&dyn OriginalProjection<NativeProjection>],
-    ) -> Result<Self> {
-        let Some(middle) = preceding_roster(primary, context, originals)? else { return Ok(Self::default()) };
-        let Some(current) = middle.interval_until(context, rows, definitions)? else { return Ok(Self::default()) };
-        let previous = if current.hours <= MAX_COST_COMPARISON_HOURS {
-            preceding_roster(middle.original, middle.context, originals)?
-                .map(|earlier| earlier.interval_until(middle.context, &middle.rows, definitions))
-                .transpose()?
-                .flatten()
-                .filter(|window| window.hours <= MAX_COST_COMPARISON_HOURS)
-        } else {
-            None
-        };
-        Ok(Self { current: Some(current), previous })
-    }
-}
-
+/// The original projection alone can issue a receipt for a selected counter row.
 struct CounterRoster<'a> {
     original: &'a dyn OriginalProjection<NativeProjection>,
     context: &'a NativeReadContext,
     rows: Vec<CounterRow<'a>>,
 }
 
+impl CounterRoster<'_> {
+    fn point(&self) -> Option<CounterPoint<'_>> {
+        CounterPoint::guarded(self.context, &self.rows)
+    }
+}
+
 fn preceding_roster<'a>(
     primary: &dyn OriginalProjection<NativeProjection>,
-    primary_ctx: &NativeReadContext,
+    context: &NativeReadContext,
     originals: &[&'a dyn OriginalProjection<NativeProjection>],
 ) -> Result<Option<CounterRoster<'a>>> {
-    let primary_from = validation::time(&primary_ctx.observed_from)?;
-    let mut best: Option<(chrono::DateTime<chrono::FixedOffset>, &'a dyn OriginalProjection<NativeProjection>, bool)> =
-        None;
-    for &candidate in originals.iter().skip(1) {
-        if candidate.capture() == primary.capture()
-            || candidate.source().target != primary.source().target
-            || candidate.source().source != primary.source().source
-            || candidate.source().partition != primary.source().partition
-        {
-            continue;
-        }
-        let Some(header) = candidate.source().observation.snapshot() else { continue };
-        if header.dataset != SnapshotDataset::StatementCounters {
-            continue;
-        }
-        let Some(ctx) = candidate.source().observation.snapshot_acquisition_context() else { continue };
-        if !ctx.same_local_database_owner(primary_ctx)
-            || ctx.database_writable != primary_ctx.database_writable
-            || !candidate.is_read_complete()
-            || header.sources.len() != 1
-            || !header.sources[0].complete_scope
-        {
-            continue;
-        }
-        let Ok(until) = validation::time(&ctx.observed_until) else { continue };
-        if until > primary_from {
-            continue;
-        }
-        match &mut best {
-            Some((current, _, tied)) if until == *current => *tied = true,
-            Some((current, _, _)) if until > *current => best = Some((until, candidate, false)),
-            Some(_) => (),
-            None => best = Some((until, candidate, false)),
-        }
-    }
-    let Some((_, earlier, false)) = best else { return Ok(None) };
-    let Some(earlier_ctx) = earlier.source().observation.snapshot_acquisition_context() else { return Ok(None) };
-    let (earlier_snapshot, earlier_rows) = counter_snapshot(earlier)?;
-    if !earlier_snapshot.coverage.complete_scope || !all_entries_guarded(&earlier_rows) {
+    let Some(original) = companion(primary, context, originals, Companion::PrecedingCounters)? else {
         return Ok(None);
-    }
-    Ok(Some(CounterRoster { original: earlier, context: earlier_ctx, rows: earlier_rows }))
+    };
+    let Some(context) = original.source().observation.snapshot_acquisition_context() else {
+        return Ok(None);
+    };
+    let (snapshot, rows) = counter_snapshot(original)?;
+    Ok(snapshot.coverage.complete_scope.then_some(CounterRoster { original, context, rows }))
 }
 
-impl CounterRoster<'_> {
-    fn interval_until(
-        &self,
-        primary_ctx: &NativeReadContext,
-        primary_rows: &[CounterRow<'_>],
-        defs_map: &DefinitionMap<'_>,
-    ) -> Result<Option<DeltaWindow>> {
-        let earlier_ctx = self.context;
-        let Ok(hours) = validation::hours(&earlier_ctx.observed_from, &primary_ctx.observed_until) else {
-            return Ok(None);
-        };
-        let mut earlier_top = BTreeMap::new();
-        for row in &self.rows {
-            if is_top_level(row.sample) {
-                earlier_top.insert(entry_key(&row.sample.identity), (row.position, row.sample));
-            }
-        }
-        let primary_top: BTreeMap<EntryKey, &StatementCounterSample> = primary_rows
-            .iter()
-            .filter(|row| is_top_level(row.sample))
-            .map(|row| (entry_key(&row.sample.identity), row.sample))
-            .collect();
-
-        // Every non-excluded top-level entry from the earlier point must survive with its identical reset marker;
-        // otherwise eviction or reset lost an unknown share of the interval denominator.
-        for (id, (_, sample)) in &earlier_top {
-            let excluded = defs_map.get(id).is_some_and(|(_, def)| {
-                matches!(
-                    def.origin,
-                    StatementOrigin::Culprit | StatementOrigin::CulpritMonitoring | StatementOrigin::EngineInternal
-                )
-            });
-            if excluded {
-                continue;
-            }
-            if !primary_top.contains_key(id) && non_zero_executions(sample) {
-                return Ok(None);
-            }
-        }
-        let earlier_from = validation::time(&earlier_ctx.observed_from)?;
-        let mut samples = BTreeMap::new();
-        for row in primary_rows.iter().filter(|row| is_top_level(row.sample)) {
-            let key = entry_key(&row.sample.identity);
-            if let Some(&(earlier_pos, before)) = earlier_top.get(&key) {
-                let Some(differenced) = difference_sample(before, row.sample) else {
-                    return Ok(None);
-                };
-                samples.insert(key, (differenced, Some(self.original.reference(earlier_pos)?)));
-            } else {
-                let Some(since) = row.sample.identity.qualifiers.get("stats_since") else { return Ok(None) };
-                if validation::time(since)? < earlier_from {
-                    return Ok(None);
-                }
-                samples.insert(key, (row.sample.clone(), None));
-            }
-        }
-        Ok(Some(DeltaWindow {
-            from: canonical_time(&earlier_ctx.observed_from)?,
-            until: canonical_time(&primary_ctx.observed_until)?,
-            hours,
-            samples,
-        }))
-    }
-}
-
-impl DeltaWindow {
-    fn attach_baseline(&self, key: &EntryKey, query: &mut QueryStat) -> Result<Option<DiagnosticEvidenceRef>> {
-        let Some((prior, Some(reference))) = self.samples.get(key) else { return Ok(None) };
-        let Some(metrics) = StatementQueryMetrics::from_sample(prior)? else { return Ok(None) };
-        let temporary_work = statement_temporary_work(prior, "pg_stat_statements")?.into_iter().next();
-        let parallel_workers =
-            culprit_postgres_knowledge::parallel_workers::ParallelWorkerCounts::from_postgres_counters(&prior.totals);
-        if temporary_work.is_none() && parallel_workers.is_none() {
-            return Ok(None);
-        }
-        query.costs.get_or_insert_with(Default::default).preceding_work =
-            Some(Box::new(crate::signals::StatementWorkBaseline {
-                from: self.from.clone(),
-                until: self.until.clone(),
-                executions: metrics.executions,
-                mean_time_ms: metrics.mean_time_ms,
-                temporary_work,
-                parallel_workers,
-            }));
-        Ok(Some(reference.clone()))
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn evaluate_population<'a>(
+fn select_windows(
     primary: &dyn OriginalProjection<NativeProjection>,
-    primary_ctx: &NativeReadContext,
-    database: DatabaseIdentity,
-    primary_rows: &[CounterRow<'_>],
-    defs: &dyn OriginalProjection<NativeProjection>,
-    defs_map: &DefinitionMap<'a>,
-    windows: StatementWindows,
-    pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
-    catalogs: &catalogs::CatalogContext,
-    engine: RetainedAccess<'_>,
-) -> Result<EvaluatedStatementCounters> {
-    let mut limitations = vec![
-        limit(None, CollectedAnalysisLimit::MissingCurrentServerMetadata),
-        limit(None, CollectedAnalysisLimit::MissingSchema),
-        limit(None, CollectedAnalysisLimit::MissingSettings),
-        limit(None, CollectedAnalysisLimit::MissingResourceMeasurements),
-    ];
-    let mut partial = false;
-    let mut total_executions = 0u128;
-    let mut total_time_ms = Some(0.0f64);
-    let mut denominator_ok = true;
-    let mut active_identities = 0usize;
-    let mut queries = Vec::new();
-    let mut query_evidence = BTreeMap::new();
+    point: CounterPoint<'_>,
+    definitions: &Definitions<'_>,
+    originals: &[&dyn OriginalProjection<NativeProjection>],
+) -> Result<StatementWindows> {
+    let Some(middle) = preceding_roster(primary, point.context(), originals)? else {
+        return Ok(StatementWindows::default());
+    };
+    let Some(middle_point) = middle.point() else {
+        return Ok(StatementWindows::default());
+    };
+    let Some(current) =
+        middle_point.interval_until(point, definitions, |position| middle.original.reference(position))?
+    else {
+        return Ok(StatementWindows::default());
+    };
+    StatementWindows::from_current(current, || {
+        let Some(earlier) = preceding_roster(middle.original, middle.context, originals)? else {
+            return Ok(None);
+        };
+        let Some(earlier_point) = earlier.point() else {
+            return Ok(None);
+        };
+        earlier_point.interval_until(middle_point, definitions, |position| earlier.original.reference(position))
+    })
+}
 
-    for row in primary_rows.iter().filter(|row| is_top_level(row.sample)) {
-        let key = entry_key(&row.sample.identity);
-        let joined = defs_map.get(&key);
-        if joined.is_some_and(|(_, def)| {
-            matches!(
-                def.origin,
-                StatementOrigin::Culprit | StatementOrigin::CulpritMonitoring | StatementOrigin::EngineInternal
-            )
-        }) {
-            continue;
-        }
-        let (effective_sample, earlier_ref) = match &windows.current {
-            Some(window) => {
-                let (sample, earlier_ref) = window.samples.get(&key).ok_or_else(|| locate_error!(invalid()))?;
-                (sample, earlier_ref.clone())
-            }
-            None => (row.sample, None),
-        };
-        let Some(metrics) = StatementQueryMetrics::from_sample(effective_sample)? else {
-            limitations.push(limit(row.record_id.clone(), StatementQueryMetrics::unavailable_reason(effective_sample)));
-            denominator_ok = false;
-            partial = true;
-            record_definition_gap(&mut limitations, row.record_id.clone(), joined.map(|(_, def)| *def));
-            continue;
-        };
-        let Some(calls) = exact_calls(effective_sample) else {
-            limitations.push(limit(row.record_id.clone(), CollectedAnalysisLimit::CounterPrecision));
-            denominator_ok = false;
-            partial = true;
-            continue;
-        };
-        if let Some(sum) = total_executions.checked_add(u128::from(calls)) {
-            total_executions = sum;
-        } else {
-            denominator_ok = false;
-        }
-        total_time_ms = total_time_ms.and_then(|acc| {
-            let next = acc + metrics.total_time_ms;
-            next.is_finite().then_some(next)
-        });
-        if calls > 0 {
-            active_identities += 1;
-        }
-        let Some((def_pos, def)) = joined else {
-            limitations.push(limit(row.record_id.clone(), CollectedAnalysisLimit::MissingQueryDefinition));
-            limitations.push(limit(row.record_id.clone(), CollectedAnalysisLimit::UnknownStatementOrigin));
-            partial = true;
-            continue;
-        };
-        if def.origin != StatementOrigin::Application {
-            limitations.push(limit(row.record_id.clone(), CollectedAnalysisLimit::UnknownStatementOrigin));
-            if !def.sql.is_available() {
-                limitations.push(limit(row.record_id.clone(), CollectedAnalysisLimit::QueryTextUnavailable));
-            }
-            partial = true;
-            continue;
-        }
-        let DefinitionPayload::Available { text, .. } = &def.sql else {
-            limitations.push(limit(row.record_id.clone(), CollectedAnalysisLimit::QueryTextUnavailable));
-            partial = true;
-            continue;
-        };
-        if calls == 0 {
-            continue;
-        }
-        let id = primary.source().scoped_id("collected-statement-entry-v1", &effective_sample.identity)?;
-        let mut query = build_query_stat(id.clone(), text.clone(), metrics, effective_sample)?;
-        let baseline_ref = if earlier_ref.is_some() {
-            windows.previous.as_ref().map(|window| window.attach_baseline(&key, &mut query)).transpose()?.flatten()
-        } else {
-            None
-        };
-        let definition_ref = defs.reference(*def_pos)?;
+fn bind_evidence(
+    primary: &dyn OriginalProjection<NativeProjection>,
+    defs: &dyn OriginalProjection<NativeProjection>,
+    evidence: Vec<QueryEvidence<'_>>,
+) -> Result<BTreeMap<String, StatementFindingEvidence>> {
+    let mut query_evidence = BTreeMap::new();
+    for row in evidence {
+        let definition_ref = defs.reference(row.definition.position)?;
         let mut inputs = Vec::new();
         let mut seen = BTreeSet::new();
         for reference in
-            [Some(primary.reference(row.position)?), Some(definition_ref.clone()), earlier_ref, baseline_ref]
+            [Some(primary.reference(row.counter)?), Some(definition_ref.clone()), row.earlier, row.baseline]
                 .into_iter()
                 .flatten()
         {
@@ -532,111 +295,15 @@ fn evaluate_population<'a>(
                 inputs.push(reference);
             }
         }
-        query_evidence.insert(
-            id,
-            StatementFindingEvidence { identity: def.identity.clone(), definition_ref, sql: def.sql.clone(), inputs },
-        );
-        queries.push(query);
-    }
-
-    let workload = if queries.is_empty() {
-        None
-    } else if !denominator_ok
-        || total_executions > u128::from(groups::MAX_EXACT_COUNT)
-        || total_time_ms.is_none_or(|ms| ms <= 0.0)
-    {
-        limitations.push(limit(None, CollectedAnalysisLimit::RuntimeDenominatorUnavailable));
-        None
-    } else {
-        let total_time_ms = total_time_ms.unwrap_or(0.0);
-        let (windowed, window_start, window_end, window_hours) = match &windows.current {
-            Some(window) => (true, Some(window.from.clone()), Some(window.until.clone()), Some(window.hours)),
-            None => (false, None, Some(canonical_time(&primary_ctx.observed_until)?), None),
+        let proof = StatementFindingEvidence {
+            identity: row.definition.identity.clone(),
+            sql: row.definition.sql.clone(),
+            definition_ref,
+            inputs,
         };
-        Some(Workload {
-            population: None,
-            population_catalog: None,
-            source: "pg_stat_statements".into(),
-            kind: Some(WorkloadKind::StatementStats),
-            windowed,
-            log: None,
-            window_start,
-            window_end,
-            window_hours,
-            total_time_ms,
-            total_cpu_ms: None,
-            total_executions: total_executions as f64,
-            query_count: active_identities as f64,
-            queries,
-            timeline: None,
-            untracked_time_ms: None,
-            hourly_time_ms: None,
-            min_logged_ms: None,
-            history_inputs: vec![],
-            counter_set: None,
-            source_label: None,
-        })
-    };
-
-    let analysis_key = primary.original().key()?;
-    let policy = AnalysisPolicy {
-        analysis_key: &analysis_key,
-        pipeline,
-        origin: crate::AnalysisOrigin::RetainedInput,
-        catalogs,
-    };
-    let mut snapshot = super::snapshot(primary, database, workload, partial, &policy, engine)?;
-    catalogs.apply(&mut snapshot);
-    if catalogs.settings_complete() {
-        limitations.retain(|limitation| limitation.reason != CollectedAnalysisLimit::MissingSettings);
-    }
-    let report =
-        finish_retained_report(engine.run(pipeline, snapshot)?, AnalysisOrigin::RetainedInput, &mut limitations);
-    Ok(EvaluatedStatementCounters { report, limitations, query_evidence })
-}
-
-fn record_definition_gap(
-    limitations: &mut Vec<CollectedAnalysisLimitation>,
-    record_id: Option<String>,
-    def: Option<&QueryDefinition>,
-) {
-    match def {
-        None => {
-            limitations.push(limit(record_id.clone(), CollectedAnalysisLimit::MissingQueryDefinition));
-            limitations.push(limit(record_id, CollectedAnalysisLimit::UnknownStatementOrigin));
-        }
-        Some(def) => {
-            if def.origin == StatementOrigin::Unknown {
-                limitations.push(limit(record_id.clone(), CollectedAnalysisLimit::UnknownStatementOrigin));
-            }
-            if !def.sql.is_available() {
-                limitations.push(limit(record_id, CollectedAnalysisLimit::QueryTextUnavailable));
-            }
+        if query_evidence.insert(row.id, proof).is_some() {
+            return Err(locate_error!(invalid()));
         }
     }
-}
-
-fn build_query_stat(
-    id: String,
-    text: String,
-    metrics: StatementQueryMetrics,
-    sample: &StatementCounterSample,
-) -> Result<QueryStat> {
-    let costs = culprit_postgres_knowledge::statements::parallel_workers(&sample.totals).map(Into::into);
-    let mut query = metrics.into_query(id, text, costs);
-    query.native_identity = Some(sample.identity.clone());
-    query.temporary_work = statement_temporary_work(sample, "pg_stat_statements")?.into_iter().next();
-    let pg = postgres_sample_metrics(sample);
-    query.physical_reads = pg.physical_reads;
-    query.logical_reads = pg.logical_reads;
-    if let Some(wait_ms) = pg.io_wait_ms {
-        query.waits.push(WaitStat {
-            mechanism: None,
-            category: "IO".into(),
-            wait_type: pg.io_wait_type,
-            wait_ms: Some(wait_ms),
-            tasks: None,
-        });
-    }
-    Ok(query)
+    Ok(query_evidence)
 }

@@ -1,4 +1,11 @@
 //! PostgreSQL `pg_stat_statements` retained counter guards, deltas, and page/I/O projections.
+mod projection;
+mod selection;
+pub use selection::{Companion, CompanionSelection};
+mod window;
+pub use projection::{Population, QueryEvidence, project_population};
+pub use window::{CounterPoint, CounterRow, Definition, Definitions, DeltaWindow, StatementWindows};
+
 use std::collections::BTreeMap;
 
 use culprit_model::{
@@ -162,71 +169,4 @@ fn io_wait_ms(sample: &StatementCounterSample) -> Option<f64> {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::collections::BTreeMap;
-
-    use super::{difference_sample, entry_is_guarded, exact_calls, is_top_level, postgres_sample_metrics};
-    use culprit_model::{
-        MeasurementScope, NativeQueryIdentity, ResetMarker,
-        runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit, StatementCounter},
-    };
-    use culprit_protocol::StatementCounterSample;
-
-    fn sample(calls: &str, observed_at: &str) -> StatementCounterSample {
-        let mut qualifiers = BTreeMap::new();
-        qualifiers.insert("stats_since".into(), "2026-10-01T00:00:00.000000000Z".into());
-        qualifiers.insert("postmaster_started_at".into(), "2026-10-01T00:00:00.000000000Z".into());
-        qualifiers.insert("dbid".into(), "16384".into());
-        qualifiers.insert("userid".into(), "10".into());
-        qualifiers.insert("toplevel".into(), "true".into());
-        StatementCounterSample {
-            member: None,
-            scope: MeasurementScope::Database,
-            identity: NativeQueryIdentity { query_id: "42".into(), qualifiers },
-            observed_at: observed_at.into(),
-            reset: ResetMarker::At("2026-10-01T00:00:00.000000000Z".into()),
-            totals: vec![
-                StatementCounter {
-                    key: RuntimeMetricKey::Executions,
-                    unit: RuntimeMetricUnit::Count,
-                    total: MeasurementValue::Integer(calls.into()),
-                },
-                StatementCounter {
-                    key: RuntimeMetricKey::Native("postgres.shared-block-hits".into()),
-                    unit: RuntimeMetricUnit::Pages { bytes_per_page: 8192 },
-                    total: MeasurementValue::Integer("70".into()),
-                },
-                StatementCounter {
-                    key: RuntimeMetricKey::Native("postgres.shared-block-reads".into()),
-                    unit: RuntimeMetricUnit::Pages { bytes_per_page: 8192 },
-                    total: MeasurementValue::Integer("30".into()),
-                },
-                StatementCounter {
-                    key: RuntimeMetricKey::Native("postgres.shared-io-read-time".into()),
-                    unit: RuntimeMetricUnit::Milliseconds,
-                    total: MeasurementValue::Real(12.5),
-                },
-            ],
-            distributions: vec![],
-        }
-    }
-
-    #[test]
-    fn guards_differences_and_projects_postgres_statement_counters() {
-        let before = sample("10", "2026-10-01T01:00:00.000000000Z");
-        let after = sample("25", "2026-10-01T02:00:00.000000000Z");
-        assert!(entry_is_guarded(&before));
-        assert!(is_top_level(&before));
-        assert_eq!(exact_calls(&before), Some(10));
-
-        let delta = difference_sample(&before, &after).unwrap();
-        assert_eq!(exact_calls(&delta), Some(15));
-        assert!(difference_sample(&after, &before).is_none());
-
-        let metrics = postgres_sample_metrics(&before);
-        assert_eq!(metrics.physical_reads, Some(30.0));
-        assert_eq!(metrics.logical_reads, Some(100.0));
-        assert_eq!(metrics.io_wait_ms, Some(12.5));
-        assert!(metrics.io_wait_type.is_some());
-    }
-}
+mod tests;
