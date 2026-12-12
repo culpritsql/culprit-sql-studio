@@ -1055,6 +1055,21 @@ class FinalArchitectureTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "culprit-read.*culprit-core"):
             BOUNDARIES.verify_final_manifest_graphs(workspace, {"culprit-read"}, [])
 
+    def test_synthesis_cannot_acquire_a_second_check_pipeline(self):
+        reader = "culprit-synthesis"
+        for package in ("culprit-checks", "culprit-check-kit"):
+            with self.subTest(package=package):
+                self.assertIn(package, BOUNDARIES.default_rules()[reader])
+                workspace = self.fixture()
+                workspace.packages[reader] = {
+                    "dependencies": {"bridge": {"package": "culprit-relay"}},
+                }
+                workspace.packages["culprit-relay"] = {
+                    "target": {'cfg(windows)': {"build-dependencies": {"pipeline": {"package": package}}}},
+                }
+                with self.assertRaisesRegex(RuntimeError, rf"{reader} .*forbidden manifest dependencies {package}"):
+                    BOUNDARIES.verify_final_manifest_graphs(workspace, {reader}, [])
+
     def test_warehouse_rejects_concrete_adapters_in_normal_build_and_optional_features(self):
         self.assertTrue(BOUNDARIES.WAREHOUSE_FORBIDDEN_ADAPTERS <= BOUNDARIES.default_rules()["culprit-warehouse"])
         for adapter in sorted(BOUNDARIES.WAREHOUSE_FORBIDDEN_ADAPTERS):
@@ -4705,6 +4720,8 @@ class SemanticBoundaryTests(unittest.TestCase):
     def test_url_before_forbidden_code_does_not_hide_the_violation(self):
         examples = (
             ("crates/culprit-workspace/src/execution.rs",
+             'let url = r#"https://example.test/a"#; e == Engine::Mssql', "Engine:: branch forbidden"),
+            ("crates/culprit-core/src/retained_synthesis/collected_evidence/catalogs/selection.rs",
              'let url = r#"https://example.test/a"#; e == Engine::Mssql', "Engine:: branch forbidden"),
             ("app/src/views/Live.tsx",
              "const url = 'https://example.test/a'; return engine === 'postgres';", "engine === switch"),
