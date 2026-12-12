@@ -58,10 +58,41 @@ culprit_model::declare_advice_fragments! {
         DDL_ON => " ON ",
         DDL_INCLUDE_OPEN => " INCLUDE (",
         DDL_WHERE => " WHERE ",
+        SET_PERSIST => "SET PERSIST ",
+        SET_GLOBAL => "SET GLOBAL ",
+        SETTING_EQUALS => " = ",
+        SETTING_ON => "ON",
+        TENTH_SECOND => "0.1",
+        ENABLE_DIGESTS => "UPDATE performance_schema.setup_consumers SET ENABLED = 'YES' WHERE NAME = 'statements_digest';",
+        NOW_GUIDANCE => "-- Now, no restart (connections opened earlier keep the old threshold):\n",
+        RESTART_GUIDANCE => "-- In the server configuration (my.cnf), then restart:\n[mysqld]\n",
+        RESET_DIGESTS => "TRUNCATE TABLE performance_schema.events_statements_summary_by_digest;",
+        RESET_GUIDANCE => "-- Start over now:\n",
+        ALTERNATE_RESET_GUIDANCE => "\n-- or start over now:\n",
+        TABLE_OUTPUT => "TABLE",
+        FILE_TABLE_OUTPUT => "FILE,TABLE",
     };
 }
 
-pub const ADVICE_FRAGMENTS: AdviceFragmentSet = AdviceFragmentSet::new(&[ENGINE_FRAGMENTS]);
+culprit_model::declare_advice_fragments! {
+    pub const SETTING_NAMES: &[AdviceFragment] = {
+        SLOW_QUERY_LOG => "slow_query_log",
+        LONG_QUERY_TIME => "long_query_time",
+        LOG_OUTPUT => "log_output",
+        USERSTAT => "userstat",
+        PERFORMANCE_SCHEMA => "performance_schema",
+        PERFORMANCE_SCHEMA_DIGESTS_SIZE => "performance_schema_digests_size",
+        MAX_DIGEST_LENGTH => "max_digest_length",
+        PERFORMANCE_SCHEMA_MAX_DIGEST_LENGTH => "performance_schema_max_digest_length",
+        PERFORMANCE_SCHEMA_MAX_SQL_TEXT_LENGTH => "performance_schema_max_sql_text_length",
+        SORT_BUFFER_SIZE => "sort_buffer_size",
+        THREAD_CACHE_SIZE => "thread_cache_size",
+        WORK_MEM => "work_mem",
+        MAX_CONNECTIONS => "max_connections",
+    };
+}
+
+pub const ADVICE_FRAGMENTS: AdviceFragmentSet = AdviceFragmentSet::new(&[ENGINE_FRAGMENTS, SETTING_NAMES]);
 
 pub static TABLE_DDL_SYNTAX: TableDdlSyntax = TableDdlSyntax {
     create_table: CREATE_TABLE,

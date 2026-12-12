@@ -1534,6 +1534,15 @@ impl AdviceSqlBuilder {
         self
     }
 
+    /// Use the engine's exact registered option spelling. An extension option remains
+    /// an identifier and must pass through the engine's quoter at both levels.
+    pub fn setting_name(&mut self, name: &str, known: &[AdviceFragment]) -> &mut Self {
+        match known.iter().find(|fragment| fragment.as_str() == name) {
+            Some(fragment) => self.fragment(*fragment),
+            None => self.schema_object(name, AdviceIdentifierQuote::Engine),
+        }
+    }
+
     /// Push a typed [`SettingValue`] formatted with standard engine setting literal rules
     /// (unsigned decimals unquoted, product text/sizes single-quoted, user values masked to `?`).
     pub fn setting_value_literal(&mut self, value: &SettingValue<'_>, syntax: &AdviceSyntax) -> &mut Self {

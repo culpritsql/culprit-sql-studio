@@ -459,10 +459,18 @@ fn unused_index_advice(_server: ServerPolicyInput<'_>, _table_kind: Option<&str>
     t!("core.engines.sqlite.unused_index")
 }
 
-fn change_setting(_server: ServerPolicyInput<'_>, name: &str, value: &str) -> SettingChange {
+fn change_setting(_: ServerPolicyInput<'_>, name: &str, value: &culprit_model::SettingValue<'_>) -> SettingChange {
+    use crate::advice_fragments as frag;
+
+    let mut sql = culprit_model::AdviceSql::builder();
+    sql.fragment(frag::PRAGMA)
+        .setting_name(name, frag::SETTING_NAMES)
+        .fragment(frag::SETTING_EQUALS)
+        .setting_value_pragma(value)
+        .fragment(frag::SEMICOLON);
     SettingChange {
-        how: t!("core.engines.sqlite.change_setting", name = name, value = value),
-        sql: Some(format!("PRAGMA {name} = {value};")),
+        how: t!("core.engines.sqlite.change_setting", name = name, value = value.display_text()),
+        sql: Some(sql.build()),
     }
 }
 

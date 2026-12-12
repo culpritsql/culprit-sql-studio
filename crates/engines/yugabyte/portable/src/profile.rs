@@ -534,12 +534,16 @@ fn connection_churn_spec(_: ServerPolicyInput<'_>) -> Option<ConnectionChurnSpec
     })
 }
 
-fn change_setting(server: ServerPolicyInput<'_>, name: &str, value: &str) -> SettingChange {
+fn change_setting(server: ServerPolicyInput<'_>, name: &str, value: &culprit_model::SettingValue<'_>) -> SettingChange {
     database_setting(server, name, value)
         .unwrap_or_else(|| SettingChange { how: t!("core.engines.yugabyte.change_setting", name = name), sql: None })
 }
 
-fn database_setting(server: ServerPolicyInput<'_>, name: &str, value: &str) -> Option<SettingChange> {
+fn database_setting(
+    server: ServerPolicyInput<'_>,
+    name: &str,
+    value: &culprit_model::SettingValue<'_>,
+) -> Option<SettingChange> {
     let name = [
         "work_mem",
         "statement_timeout",
@@ -549,13 +553,10 @@ fn database_setting(server: ServerPolicyInput<'_>, name: &str, value: &str) -> O
     ]
     .into_iter()
     .find(|n| n.eq_ignore_ascii_case(name))?;
-    Some(SettingChange {
-        how: t!("core.engines.yugabyte.database_setting", name = name),
-        sql: Yugabyte
-            .quote(server.database)
-            .ok()
-            .map(|database| format!("ALTER DATABASE {database} SET {name} = '{}';", value.replace('\'', "''"))),
-    })
+    use crate::advice_fragments as frag;
+    let mut sql = frag::family::database_setting(server.database, name);
+    sql.setting_value_quoted(value, &frag::ADVICE_SYNTAX).fragment(frag::family::SEMICOLON);
+    Some(SettingChange { how: t!("core.engines.yugabyte.database_setting", name = name), sql: Some(sql.build()) })
 }
 
 fn refresh_statistics(dialect: &dyn Dialect, target: culprit_model::AdviceRelation<'_>) -> Fix {

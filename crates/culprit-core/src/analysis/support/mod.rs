@@ -434,7 +434,7 @@ pub fn counter_rate_per_day_since(snapshot: &Snapshot, total: f64, reset: &crate
 
 #[cfg(test)]
 fn setting_change(server: &crate::ServerInfo, name: &str, value: &str) -> crate::SettingChange {
-    setting_change_in(server, name, value, {
+    setting_change_in(server, name, &culprit_model::SettingValue::user(value), {
         let engine_id = server.engine.clone();
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();

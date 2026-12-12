@@ -612,21 +612,30 @@ fn hide_index(server: ServerPolicyInput<'_>, schema: &str, table: &str, index: &
     Some(format!("ALTER TABLE {table} ALTER INDEX {index} {state};"))
 }
 
-fn change_setting(server: ServerPolicyInput<'_>, name: &str, value: &str) -> SettingChange {
-    let literal = GRAMMAR.setting_literal(value);
-    if mysql_product(server.product).allows_set_persist && culprit_model::version_at_least(server.version, [8, 0, 0]) {
-        return SettingChange {
-            how: t!("core.engines.mysql.change_setting.persist", name = name, value = value),
-            sql: literal.map(|literal| format!("SET PERSIST {name} = {literal};")),
-        };
-    }
-    SettingChange {
-        how: t!("core.engines.mysql.change_setting.global", name = name, value = value),
-        sql: literal.map(|literal| format!("SET GLOBAL {name} = {literal};")),
-    }
+fn change_setting(server: ServerPolicyInput<'_>, name: &str, value: &culprit_model::SettingValue<'_>) -> SettingChange {
+    use crate::advice_fragments as frag;
+
+    let (prefix, how) = if mysql_product(server.product).allows_set_persist
+        && culprit_model::version_at_least(server.version, [8, 0, 0])
+    {
+        (frag::SET_PERSIST, t!("core.engines.mysql.change_setting.persist", name = name, value = value.display_text()))
+    } else {
+        (frag::SET_GLOBAL, t!("core.engines.mysql.change_setting.global", name = name, value = value.display_text()))
+    };
+    let mut sql = culprit_model::AdviceSql::builder();
+    sql.fragment(prefix)
+        .setting_name(name, frag::SETTING_NAMES)
+        .fragment(frag::SETTING_EQUALS)
+        .setting_value_literal(value, &frag::ADVICE_SYNTAX)
+        .fragment(frag::SEMICOLON);
+    SettingChange { how, sql: Some(sql.build()) }
 }
 
-fn no_database_setting(_: ServerPolicyInput<'_>, _: &str, _: &str) -> Option<SettingChange> {
+fn no_database_setting(
+    _: ServerPolicyInput<'_>,
+    _: &str,
+    _: &culprit_model::SettingValue<'_>,
+) -> Option<SettingChange> {
     None
 }
 

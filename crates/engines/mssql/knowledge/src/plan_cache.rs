@@ -147,18 +147,20 @@ fn single_use_words(wording: &Wording<'_>, plans: &SingleUsePlans) -> Words {
     } else if wording.server().on(culprit_model::Platform::AzureSqlDatabase) {
         Fix {
             summary: t!("check.query_family.plan_cache.fix.stub"),
-            sql: Some("ALTER DATABASE SCOPED CONFIGURATION SET OPTIMIZE_FOR_AD_HOC_WORKLOADS = ON;".to_string()),
+            sql: Some(culprit_model::SuggestedSql::from_fragment(
+                culprit_mssql_portable::advice_fragments::OPTIMIZE_AD_HOC,
+            )),
             cost: None,
         }
     } else {
-        let mut change = wording.setting_change(AD_HOC_SETTING, "1");
-        change.sql =
-            change.sql.map(|sql| format!("EXEC sp_configure 'show advanced options', 1;\nRECONFIGURE;\n{sql}"));
+        let change = crate::config_check::advanced_option(
+            wording.setting_change(AD_HOC_SETTING, &culprit_model::SettingValue::number(1)),
+        );
         let mut summary = vec![t!("check.query_family.plan_cache.fix.stub")];
         if change.sql.is_none() {
             summary.push(change.how);
         }
-        Fix { summary: summary.join(" "), sql: change.sql, cost: None }
+        Fix { summary: summary.join(" "), sql: change.sql.map(culprit_model::SuggestedSql::advice), cost: None }
     };
 
     Words {

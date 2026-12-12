@@ -39,10 +39,25 @@ culprit_model::declare_advice_fragments! {
         DDL_ON => " ON ",
         DDL_INCLUDE_OPEN => " INCLUDE (",
         DDL_WHERE => " WHERE ",
+        PRAGMA => "PRAGMA ",
+        SETTING_EQUALS => " = ",
     };
 }
 
-pub const ADVICE_FRAGMENTS: AdviceFragmentSet = AdviceFragmentSet::new(&[ENGINE_FRAGMENTS]);
+culprit_model::declare_advice_fragments! {
+    pub const SETTING_NAMES: &[AdviceFragment] = {
+        FOREIGN_KEYS => "foreign_keys",
+        JOURNAL_MODE => "journal_mode",
+        SYNCHRONOUS => "synchronous",
+        BUSY_TIMEOUT => "busy_timeout",
+        CACHE_SIZE => "cache_size",
+        MMAP_SIZE => "mmap_size",
+        WORK_MEM => "work_mem",
+        MAX_CONNECTIONS => "max_connections",
+    };
+}
+
+pub const ADVICE_FRAGMENTS: AdviceFragmentSet = AdviceFragmentSet::new(&[ENGINE_FRAGMENTS, SETTING_NAMES]);
 
 pub static TABLE_DDL_SYNTAX: TableDdlSyntax = TableDdlSyntax {
     create_table: CREATE_TABLE,

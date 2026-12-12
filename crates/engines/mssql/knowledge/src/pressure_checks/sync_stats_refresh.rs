@@ -49,8 +49,8 @@ impl Diagnosis for SyncStatsRefreshDiagnosis {
         verdict(case)
     }
 
-    fn word(&self, wording: &Wording<'_>, case: &SyncStatsCase<'_>) -> Words {
-        words(wording, case)
+    fn word(&self, _: &Wording<'_>, case: &SyncStatsCase<'_>) -> Words {
+        words(case)
     }
 }
 
@@ -158,7 +158,7 @@ fn decision(case: SyncStatsCase<'_>) -> Decision<SyncStatsCase<'_>> {
     decided
 }
 
-fn words(wording: &Wording<'_>, case: &SyncStatsCase<'_>) -> Words {
+fn words(case: &SyncStatsCase<'_>) -> Words {
     let mut f = Words {
         metric_labels: super::metric_labels(&metrics(case)),
         query_notes: case.queries.iter().map(|(_, ms)| Some(format::duration(*ms))).collect(),
@@ -176,11 +176,13 @@ fn words(wording: &Wording<'_>, case: &SyncStatsCase<'_>) -> Words {
         t!("check.sync_stats_refresh.summary.async_on", waited = &waited)
     };
     f.impact_label = t!("check.sync_stats_refresh.impact", waited = &waited);
-    let db = wording.quote_identifier(case.database);
     f.fix = Some(if case.async_off {
         Fix {
             summary: t!("check.sync_stats_refresh.fix.async_off"),
-            sql: Some(format!("ALTER DATABASE {db} SET AUTO_UPDATE_STATISTICS_ASYNC ON;")),
+            sql: Some(crate::config_check::database_option(
+                case.database,
+                culprit_mssql_portable::advice_fragments::SET_AUTO_UPDATE_STATS_ASYNC,
+            )),
             cost: Some(t!("check.sync_stats_refresh.fix_cost")),
         }
     } else {

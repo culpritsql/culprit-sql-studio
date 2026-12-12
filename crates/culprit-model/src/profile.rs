@@ -362,9 +362,9 @@ pub struct CatalogProfile {
     pub inactive_index_state: fn(ServerPolicyInput<'_>) -> crate::IndexState,
     pub hide_index: fn(ServerPolicyInput<'_>, &str, &str, &str) -> Option<String>,
     pub unused_index_advice: fn(ServerPolicyInput<'_>, Option<&str>) -> String,
-    pub change_setting: fn(ServerPolicyInput<'_>, &str, &str) -> SettingChange,
+    pub change_setting: fn(ServerPolicyInput<'_>, &str, &crate::SettingValue<'_>) -> SettingChange,
     pub default_setting_values: &'static [(&'static str, &'static str)],
-    pub database_setting: fn(ServerPolicyInput<'_>, &str, &str) -> Option<SettingChange>,
+    pub database_setting: fn(ServerPolicyInput<'_>, &str, &crate::SettingValue<'_>) -> Option<SettingChange>,
     pub supports_online_rebuild: fn(ServerPolicyInput<'_>) -> bool,
     pub refresh_statistics: fn(&dyn Dialect, crate::AdviceRelation<'_>) -> Fix,
     pub index_advice_sources: fn(ServerPolicyInput<'_>, bool) -> Option<String>,
@@ -1050,6 +1050,15 @@ impl Profile {
     }
 
     pub fn change_setting(&self, server: ServerPolicyInput<'_>, name: &str, value: &str) -> SettingChange {
+        self.change_setting_value(server, name, &crate::SettingValue::user(value))
+    }
+
+    pub fn change_setting_value(
+        &self,
+        server: ServerPolicyInput<'_>,
+        name: &str,
+        value: &crate::SettingValue<'_>,
+    ) -> SettingChange {
         (self.catalog.change_setting)(server, name, value)
     }
 
@@ -1058,6 +1067,15 @@ impl Profile {
     }
 
     pub fn database_setting(&self, server: ServerPolicyInput<'_>, name: &str, value: &str) -> Option<SettingChange> {
+        self.database_setting_value(server, name, &crate::SettingValue::user(value))
+    }
+
+    pub fn database_setting_value(
+        &self,
+        server: ServerPolicyInput<'_>,
+        name: &str,
+        value: &crate::SettingValue<'_>,
+    ) -> Option<SettingChange> {
         (self.catalog.database_setting)(server, name, value)
     }
 

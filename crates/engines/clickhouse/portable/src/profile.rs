@@ -603,8 +603,8 @@ fn unused_index_advice(_: ServerPolicyInput<'_>, _: Option<&str>) -> String {
     t!("core.engines.clickhouse.sort_key")
 }
 
-fn change_setting(_: ServerPolicyInput<'_>, name: &str, value: &str) -> SettingChange {
-    SettingChange { how: t!("core.engines.clickhouse.setting", name = name, value = value), sql: None }
+fn change_setting(_: ServerPolicyInput<'_>, name: &str, value: &culprit_model::SettingValue<'_>) -> SettingChange {
+    SettingChange { how: t!("core.engines.clickhouse.setting", name = name, value = value.display_text()), sql: None }
 }
 
 fn refresh_statistics(_: &dyn Dialect, _: culprit_model::AdviceRelation<'_>) -> Fix {

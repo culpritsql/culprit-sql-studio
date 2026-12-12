@@ -11,12 +11,14 @@ pub fn sample_split(text: &str) -> SampleSplit {
     }
 }
 
-pub fn parameterize_database(wording: &Wording<'_>) -> Option<String> {
+pub fn parameterize_database(wording: &Wording<'_>) -> Option<culprit_model::SuggestedSql> {
+    use culprit_model::{AdviceSql, SuggestedSql};
+    use culprit_mssql_portable::advice_fragments as frag;
+
     (wording.server().engine == culprit_mssql_portable::ID).then(|| {
-        format!(
-            "-- Prefer fixing the app. As a database-wide fallback:\nALTER DATABASE {} SET PARAMETERIZATION FORCED;",
-            wording.quote_identifier(&wording.server().database),
-        )
+        let mut sql = crate::config_check::alter_database(&wording.server().database);
+        sql.fragment(frag::FORCE_PARAMETERIZATION);
+        SuggestedSql::advice(AdviceSql::from_fragment(frag::PARAMETERIZATION_GUIDANCE).concat(sql.build()))
     })
 }
 

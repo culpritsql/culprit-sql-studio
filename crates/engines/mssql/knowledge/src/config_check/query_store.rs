@@ -118,6 +118,8 @@ pub fn evidence(case: CaptureCase<'_>) -> Decision<CaptureCase<'_>> {
     decision
 }
 
+use super::{database_limit, database_option, frag};
+
 pub fn words(case: &CaptureCase<'_>, db: &str) -> Words {
     let mut words = match case.kind {
         ConfigCase::WorkloadCaptureOff => setting_words(
@@ -125,9 +127,7 @@ pub fn words(case: &CaptureCase<'_>, db: &str) -> Words {
             t!("check.config.query_store.summary"),
             Fix {
                 summary: t!("check.config.query_store.fix"),
-                sql: Some(format!(
-                    "ALTER DATABASE {db} SET QUERY_STORE = ON (OPERATION_MODE = READ_WRITE, QUERY_CAPTURE_MODE = AUTO);"
-                )),
+                sql: Some(database_option(db, frag::ENABLE_QUERY_STORE)),
                 cost: Some(t!("check.config.query_store.fix_cost")),
             },
         ),
@@ -144,9 +144,11 @@ pub fn words(case: &CaptureCase<'_>, db: &str) -> Words {
                 ),
                 Fix {
                     summary: t!("check.config.query_store_size.fix"),
-                    sql: Some(format!(
-                        "ALTER DATABASE {db} SET QUERY_STORE (MAX_STORAGE_SIZE_MB = {}, SIZE_BASED_CLEANUP_MODE = AUTO);",
-                        ((max * 2.0) / 1024.0).ceil() * 1024.0
+                    sql: Some(database_limit(
+                        db,
+                        frag::SET_QUERY_STORE_SIZE,
+                        (((max * 2.0) / 1024.0).ceil() * 1024.0) as i64,
+                        frag::SET_QUERY_STORE_CLEANUP,
                     )),
                     cost: Some(t!("check.config.query_store_size.fix_cost")),
                 },
@@ -173,7 +175,7 @@ pub fn words(case: &CaptureCase<'_>, db: &str) -> Words {
                 summary,
                 Fix {
                     summary: t!("check.config.query_store_capture.fix"),
-                    sql: Some(format!("ALTER DATABASE {db} SET QUERY_STORE (QUERY_CAPTURE_MODE = AUTO);")),
+                    sql: Some(database_option(db, frag::AUTO_CAPTURE)),
                     cost: None,
                 },
             )
@@ -183,7 +185,7 @@ pub fn words(case: &CaptureCase<'_>, db: &str) -> Words {
             t!("check.config.query_store_waits.summary"),
             Fix {
                 summary: t!("check.config.query_store_waits.fix"),
-                sql: Some(format!("ALTER DATABASE {db} SET QUERY_STORE (WAIT_STATS_CAPTURE_MODE = ON);")),
+                sql: Some(database_option(db, frag::CAPTURE_WAITS)),
                 cost: None,
             },
         ),
@@ -218,23 +220,23 @@ fn read_only_words(db: &str, reason: u64, fix: CaptureModeRemedy, max: Option<f6
             let room = max.map_or(2048.0, |m| (m * 2.0).max(2048.0));
             (
                 t!("check.config.query_store_read_only.fix.room"),
-                format!(
-                    "ALTER DATABASE {db} SET QUERY_STORE (MAX_STORAGE_SIZE_MB = {room:.0}, SIZE_BASED_CLEANUP_MODE = AUTO, OPERATION_MODE = READ_WRITE);"
+                database_limit(
+                    db,
+                    frag::SET_QUERY_STORE_SIZE,
+                    room.round_ties_even() as i64,
+                    frag::RESUME_QUERY_STORE_CLEANUP,
                 ),
             )
         }
-        CaptureModeRemedy::AutomaticCapture => (
-            t!("check.config.query_store_read_only.fix.capture"),
-            format!("ALTER DATABASE {db} SET QUERY_STORE (QUERY_CAPTURE_MODE = AUTO, OPERATION_MODE = READ_WRITE);"),
-        ),
-        CaptureModeRemedy::Disk => (
-            t!("check.config.query_store_read_only.fix.disk"),
-            format!("ALTER DATABASE {db} SET QUERY_STORE (OPERATION_MODE = READ_WRITE);"),
-        ),
-        CaptureModeRemedy::Wait => (
-            t!("check.config.query_store_read_only.fix.wait"),
-            format!("ALTER DATABASE {db} SET QUERY_STORE (OPERATION_MODE = READ_WRITE);"),
-        ),
+        CaptureModeRemedy::AutomaticCapture => {
+            (t!("check.config.query_store_read_only.fix.capture"), database_option(db, frag::RESUME_AUTO_CAPTURE))
+        }
+        CaptureModeRemedy::Disk => {
+            (t!("check.config.query_store_read_only.fix.disk"), database_option(db, frag::RESUME_QUERY_STORE))
+        }
+        CaptureModeRemedy::Wait => {
+            (t!("check.config.query_store_read_only.fix.wait"), database_option(db, frag::RESUME_QUERY_STORE))
+        }
     };
     setting_words(
         t!("check.config.query_store_read_only.title"),

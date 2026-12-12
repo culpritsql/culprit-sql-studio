@@ -3,7 +3,6 @@ use std::borrow::Cow;
 use culprit_model::{
     Engine, Environment, IndexKeys, NewIndex, Online, ServerInfo, SettingChange, UtcInstant,
     sql::scanner::{RawSpan, ScanOptions, scan_spans},
-    t,
 };
 
 use crate::{Scan, Tense, evidence::RateBasis};
@@ -136,23 +135,8 @@ impl<'s> Wording<'s> {
         dialect.create_index_with_keys(&index, key_source)
     }
 
-    pub fn setting_change(&self, name: &str, value: &str) -> SettingChange {
-        let profile = self.engine.spec();
-        let Ok(policy) = profile.server_policy(self.server) else {
-            return SettingChange { how: String::new(), sql: None };
-        };
-        let Some(control) = self.server.platform().and_then(|platform| platform.settings_control()) else {
-            return profile.change_setting(policy, name, value);
-        };
-        if let Some(mut database) = profile.database_setting(policy, name, value) {
-            database.how.push(' ');
-            database.how.push_str(&t!("support.setting.every_database", control = control));
-            return database;
-        }
-        SettingChange {
-            how: t!("support.setting.in_control", name = name, value = value, control = control),
-            sql: None,
-        }
+    pub fn setting_change(&self, name: &str, value: &culprit_model::SettingValue<'_>) -> SettingChange {
+        crate::settings::setting_change(self.server, name, value, self.profile())
     }
 }
 
