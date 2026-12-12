@@ -24,6 +24,7 @@ pub(crate) mod mysql;
 mod page_server_reads;
 mod plan;
 pub(crate) mod postgres;
+mod pressure;
 mod replication;
 mod resource_counters;
 mod resources;
@@ -35,6 +36,7 @@ mod wait_counters;
 pub use plan::is_showplan_xml_document;
 pub(crate) use plan::redact_native_for_profile;
 pub use plan::{redact_native_in, redact_parameter_context_in, redact_plan_in};
+pub use pressure::redact_pressure_signal;
 pub use sql::{MAX_REDACT_TOKENS, ProseSource, RedactLimit, redact_prose_for_grammar};
 pub use sql::{
     redact_expression_checked, redact_expression_for_grammar, redact_prose_checked, redact_prose_in_mode_for_grammar,
@@ -544,9 +546,7 @@ fn redact_snapshot_with<E>(
         }
     }
     if let Some(p) = &mut s.pressure {
-        if let Some(transaction) = &mut p.oldest_transaction {
-            transaction.program = None;
-        }
+        pressure::redact(&mut p.base, &snapshot.server.database, profile, &lookup);
         if let Some(retention) = &mut p.native.retention {
             for holder in &mut retention.holders {
                 holder.redact_context();
@@ -570,19 +570,6 @@ fn redact_snapshot_with<E>(
             for row in &mut read.observations {
                 row.statement.redact_for_grammar(grammar);
             }
-        }
-        for file in &mut p.files {
-            file.name = if let Some(token) = &file.name_token {
-                token.as_str().to_owned()
-            } else {
-                lookup.mask(SensitiveKind::FilePath, &file.name)
-            };
-        }
-        for replica in &mut p.replicas {
-            replica.name = lookup.mask(SensitiveKind::Replica, &replica.name);
-            replica.error = replica.error.as_deref().map(|e| {
-                if e.is_empty() { "".into() } else { crate::t!("core.redact.replication_omitted") }
-            });
         }
         // A failed re-key cannot leave a raw native identity in the shared snapshot.
         p.native.replication = p.native.replication.take().and_then(|read| replication::redact(read, &lookup).ok());
@@ -616,11 +603,8 @@ fn redact_snapshot_with<E>(
             crate::deadlock::redact_in(d, profile);
         }
         if report.note.is_some() {
-            report.note = Some(
-                profile
-                    .deadlock_limitation()
-                    .unwrap_or_else(|| crate::t!("core.redact.deadlock_omitted")),
-            );
+            report.note =
+                Some(profile.deadlock_limitation().unwrap_or_else(|| crate::t!("core.redact.deadlock_omitted")));
         }
     }
     catalog::redact_namespaces(&mut s, grammar, &lookup);

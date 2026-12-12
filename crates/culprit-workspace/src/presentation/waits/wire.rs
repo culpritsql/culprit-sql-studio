@@ -11,9 +11,7 @@ use crate::presentation::{
 };
 #[cfg(test)]
 use culprit_core::Report;
-use culprit_core::{
-    FileIo, Replica, ResolvedReport, ResolvedSnapshot, Signal, SnapshotDraft, WaitSample, WaitsReport, format,
-};
+use culprit_core::{FileIo, ResolvedReport, ResolvedSnapshot, Signal, SnapshotDraft, WaitSample, WaitsReport, format};
 use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
 use serde_json::{Value, json};
 
@@ -181,36 +179,20 @@ pub fn collected_section(context: &culprit_core::collected_analysis::CollectedEv
     json!({"context": collected_context(context), "report": report})
 }
 
-fn signal_with(s: &Signal, policy: Option<SqlDisclosure>) -> Value {
-    let (label, healthy) = match policy {
-        Some(policy) if !policy.allows_original() => {
-            let label = if s.label_message.is_translatable() {
-                let mut msg = s.label_message.clone();
-                culprit_model::redact::redact_message_with(&mut msg, &mut |_, _| {
-                    culprit_model::REDACTED_PLACEHOLDER.to_owned()
-                });
-                msg.render()
-            } else {
-                policy.opaque(&s.label).to_owned()
-            };
-            let healthy = s.healthy.as_deref().map(|h| policy.opaque(h).to_owned());
-            (label, healthy)
-        }
-        _ => (s.label.clone(), s.healthy.clone()),
-    };
+fn signal(s: &Signal) -> Value {
     json!({
         "key": s.key,
-        "label": label,
+        "label": s.label,
         "value": s.value,
         "unit": s.unit,
         "scope": s.scope,
         "status": s.status,
-        "healthy": healthy,
+        "healthy": s.healthy,
     })
 }
 
 /// One file's average latency since startup, in words an agent can quote.
-fn file(f: &FileIo, policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> Value {
+fn file(f: &FileIo) -> Value {
     let valid = f.context.is_valid();
     let avg = |ms: Option<f64>, n: f64| {
         ms.filter(|ms| valid && n.is_finite() && n > 0.0 && ms.is_finite() && *ms >= 0.0)
@@ -218,9 +200,9 @@ fn file(f: &FileIo, policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> Value
             .map(format::storage_latency)
     };
     json!({
-        "file": masker.mask_if(policy, SensitiveKind::FilePath, &f.name),
+        "file": f.name,
         "kind": f.kind,
-        "database": f.database.as_deref().map(|db| masker.mask_if(policy, SensitiveKind::DatabaseName, db)),
+        "database": f.database,
         "scope": f.scope,
         "read_accounting": f.context.read,
         "write_accounting": f.context.write,
@@ -229,17 +211,6 @@ fn file(f: &FileIo, policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> Value
         "writes": f.writes,
         "avg_write": avg(f.write_ms, f.writes),
     })
-}
-
-fn replica(r: &Replica, policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> Replica {
-    if policy.allows_original() {
-        return r.clone();
-    }
-    let mut masked = r.clone();
-    masked.name = masker.mask(SensitiveKind::Replica, &r.name);
-    masked.error = None;
-    masked.database = r.database.as_deref().map(|db| masker.mask(SensitiveKind::DatabaseName, db));
-    masked
 }
 
 /// Keep the original display preview for Query. For Stats, project the complete
@@ -404,6 +375,7 @@ fn compact_report(view: RetainedWaits<'_>, masker: &IdentityMasker<'_>) -> culpr
                 .collect()
         })
         .unwrap_or_default();
+    let pressure = view.snapshot().pressure.as_ref();
     let mut response = json!({
         "connection": snapshot.connection,
         "source": waits.as_ref().map(|w| w.source.clone()),
@@ -413,15 +385,15 @@ fn compact_report(view: RetainedWaits<'_>, masker: &IdentityMasker<'_>) -> culpr
             notes.extend(overview.activity_unavailable().map(str::to_owned));
             notes
         }),
-        "signals": snapshot.pressure.as_ref().map(|p| p.signals.iter().map(|sig| signal_with(sig, Some(policy))).collect::<Vec<_>>()).unwrap_or_default(),
-        "storage": snapshot.pressure.as_ref().map(|p| p.files.iter().take(12).map(|f| file(f, policy, masker)).collect::<Vec<_>>()).unwrap_or_default(),
-        "replication": snapshot.pressure.as_ref().map(|p| p.replicas.iter().map(|r| replica(r, policy, masker)).collect::<Vec<_>>()).unwrap_or_default(),
+        "signals": pressure.map(|p| p.signals.iter().map(signal).collect::<Vec<_>>()).unwrap_or_default(),
+        "storage": pressure.map(|p| p.files.iter().take(12).map(file).collect::<Vec<_>>()).unwrap_or_default(),
+        "replication": pressure.map(|p| p.replicas.as_slice()).unwrap_or_default(),
         "operations": overview.operations(),
-        "oldest_open_transaction": snapshot.pressure.as_ref().and_then(|p| p.oldest_transaction.as_ref()).map(|t| json!({
-            "session": masker.mask_if(policy, SensitiveKind::SessionId, &t.session),
+        "oldest_open_transaction": pressure.and_then(|p| p.oldest_transaction.as_ref()).map(|t| json!({
+            "session": t.session,
             "open_for": format::duration(t.seconds * 1000.0),
             "state": t.state_words(),
-            "program": t.program.as_deref().map(|p| masker.mask_if(policy, SensitiveKind::NativeIdentity, p)),
+            "program": t.program,
         })),
     });
     view.write_json(&mut response, masker)?;
@@ -817,7 +789,7 @@ impl<'a> LiveSample<'a> {
     }
 
     pub fn compact_json_with(&self, policy: SqlDisclosure) -> Value {
-        self.compact_json_inner(Some(policy))
+        self.compact_json_inner(Some(policy.for_owner(self.owner)))
     }
 
     fn compact_json_inner(&self, policy: Option<SqlDisclosure>) -> Value {
@@ -842,7 +814,15 @@ impl<'a> LiveSample<'a> {
             })).collect::<Vec<_>>(),
             // An empty sum is -0.0; a count of sessions is never negative.
             "busy_sessions_on_average": s.active_sessions.map(|v| v.max(0.0)),
-            "signals": s.signals.iter().map(|sig| signal_with(sig, policy)).collect::<Vec<_>>(),
+            "signals": s.signals.iter().map(|sig| {
+                if policy.is_some_and(|p| !p.allows_original()) {
+                    let mut shared = sig.clone();
+                    culprit_core::redact::redact_pressure_signal(&mut shared, &culprit_model::StampLookup::unstamped());
+                    signal(&shared)
+                } else {
+                    signal(sig)
+                }
+            }).collect::<Vec<_>>(),
             "notes": notes,
         })
     }
@@ -910,7 +890,7 @@ mod tests {
             total_ms: 20.0,
             categories: vec![],
             signals: vec![culprit_core::Signal {
-                key: "cpu".into(),
+                key: "raw-signal-key-canary".into(),
                 label: "raw-signal-label-canary".into(),
                 value: 42.0,
                 unit: SignalUnit::Percent,
@@ -927,6 +907,7 @@ mod tests {
         let granted = live.compact_json_with(granted_policy_for(owner));
         assert_eq!(granted["method"], "raw-method-canary");
         assert_eq!(granted["notes"][0], "raw-note-canary");
+        assert_eq!(granted["signals"][0]["key"], "raw-signal-key-canary");
         assert_eq!(granted["signals"][0]["label"], "raw-signal-label-canary");
         assert_eq!(granted["signals"][0]["healthy"], "raw-healthy-canary");
 
@@ -936,6 +917,7 @@ mod tests {
         }
         assert_eq!(redacted["method"], "…");
         assert_eq!(redacted["notes"][0], "…");
+        assert_eq!(redacted["signals"][0]["key"], culprit_model::REDACTED_PLACEHOLDER);
         assert_eq!(redacted["signals"][0]["label"], "…");
         assert_eq!(redacted["signals"][0]["healthy"], "…");
         assert_eq!(redacted["signals"][0]["value"], 42.0);
@@ -996,8 +978,10 @@ mod tests {
             .as_array()
             .unwrap()
             .iter()
-            .find(|s| s["key"] == "custom-canary")
-            .expect("redacted saved waits includes canary signal");
+            .find(|s| s["value"] == 73.5)
+            .expect("redacted saved waits includes the original measurement");
+        assert_eq!(redacted_sig["key"], culprit_model::REDACTED_PLACEHOLDER);
+        assert!(!redacted.to_string().contains("custom-canary"));
         assert!(
             !redacted.to_string().contains("raw-saved-signal-label-canary"),
             "saved waits leaked label: {redacted}"
@@ -1006,6 +990,53 @@ mod tests {
         assert_eq!(redacted_sig["label"], "…");
         assert_eq!(redacted_sig["healthy"], "…");
         assert_eq!(redacted_sig["value"], 73.5);
+    }
+
+    #[test]
+    fn saved_waits_use_typed_statuses_and_measured_lag_without_opaque_labels() {
+        use culprit_core::{OpenTransaction, Replica, ReplicaRole};
+        let marker = "private-pressure-marker";
+        let mut saved: Report = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/mssql-demo.report.json"
+        )))
+        .unwrap();
+        let pressure = saved.snapshot.pressure.as_mut().unwrap();
+        pressure.oldest_transaction = Some(OpenTransaction {
+            session: marker.into(),
+            state: Some(marker.into()),
+            database: Some(marker.into()),
+            program: Some(marker.into()),
+            seconds: 45.0,
+            ..Default::default()
+        });
+        let private = Replica {
+            state: Some(marker.into()),
+            database: Some(marker.into()),
+            sync: Some(marker.into()),
+            wal_status: Some(marker.into()),
+            error: Some(marker.into()),
+            lag_bytes: Some(128.0),
+            ..Replica::new(marker, ReplicaRole::Replica)
+        };
+        let public = Replica {
+            state: Some("SYNCHRONIZED".into()),
+            sync: Some("SYNCHRONOUS_COMMIT".into()),
+            lag_seconds: Some(17.0),
+            ..Replica::new("secondary", ReplicaRole::Replica)
+        };
+        pressure.replicas = vec![private, public];
+        let granted = render_granted_fixture_report(&saved).unwrap();
+        assert_eq!(granted["oldest_open_transaction"]["state"], marker);
+        assert_eq!(granted["replication"][0]["sync"], marker);
+        assert_eq!(granted["replication"][0]["error"], marker);
+        let redacted = render_redacted_fixture_report(&saved).unwrap();
+        assert!(!redacted.to_string().contains(marker));
+        assert_eq!(redacted["oldest_open_transaction"]["open_for"], format::duration(45_000.0));
+        assert_eq!(redacted["replication"][0]["lag_bytes"], 128.0);
+        assert_eq!(redacted["replication"][1]["state"], "SYNCHRONIZED");
+        assert_eq!(redacted["replication"][1]["sync"], "SYNCHRONOUS_COMMIT");
+        assert_eq!(redacted["replication"][1]["lag_seconds"], 17.0);
     }
 
     #[test]
@@ -1609,30 +1640,29 @@ mod tests {
 
     #[test]
     fn file_averages_share_storage_precision_and_leave_untimed_operations_unknown() {
-        let report: Report = serde_json::from_str(include_str!(concat!(
+        let mut report: Report = serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../fixtures/mssql-demo.report.json"
         )))
         .unwrap();
-        let mut source = report.snapshot.pressure.unwrap().files[0].clone();
+        let source = &mut report.snapshot.pressure.as_mut().unwrap().files[0];
+        source.name = "private-storage-name".into();
         source.reads = 100.0;
         source.read_ms = Some(50.0);
         source.writes = 100.0;
         source.write_ms = Some(0.0);
-        let roster = culprit_portable_roster::builtin_roster();
-        let engine = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
-        let granted = granted_policy_for(engine);
-        let masker = IdentityMasker::unstamped();
-        let rendered = file(&source, granted, &masker);
+        let rendered = file(source);
         assert_eq!(rendered["avg_read"], "500 µs");
         assert_eq!(rendered["avg_write"], "0 ms");
-        let redacted = file(&source, SqlDisclosure::redacted(engine), &masker);
+        assert_eq!(rendered["file"], "private-storage-name");
+        let redacted = &render_redacted_fixture_report(&report).unwrap()["storage"][0];
         assert_eq!(redacted["avg_read"], "500 µs");
         assert_eq!(redacted["avg_write"], "0 ms");
         assert_eq!(redacted["file"], culprit_model::REDACTED_PLACEHOLDER);
+        let source = &mut report.snapshot.pressure.as_mut().unwrap().files[0];
         source.read_ms = None;
         source.writes = 0.0;
-        let rendered = file(&source, granted, &masker);
+        let rendered = file(source);
         assert!(rendered["avg_read"].is_null());
         assert!(rendered["avg_write"].is_null());
     }
