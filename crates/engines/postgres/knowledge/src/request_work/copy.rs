@@ -5,7 +5,9 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CollectionStop, NativeRow,
-    request_work::{redact_request_statement, request_work_key, valid_request_work_fields},
+    request_work::{
+        RequestWorkEvidence, RequestWorkPoint, redact_request_statement, request_work_key, valid_request_work_fields,
+    },
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -54,6 +56,19 @@ pub struct PostgresCopyWorkObservation {
     pub statement_identity: NativeIdentity,
     pub statement: DefinitionPayload,
     pub progress: Box<PostgresCopyProgress>,
+}
+
+impl RequestWorkEvidence for PostgresCopyWorkObservation {
+    const ENGINE: culprit_model::EngineId = crate::ID;
+
+    fn point_in(&self, _context: &culprit_protocol::NativeReadContext) -> Option<RequestWorkPoint<'_>> {
+        self.is_valid().then_some(RequestWorkPoint {
+            database: &self.database,
+            actor: &self.actor,
+            statement_identity: &self.statement_identity,
+            observed_at: &self.observed_at,
+        })
+    }
 }
 
 impl PostgresCopyWorkObservation {

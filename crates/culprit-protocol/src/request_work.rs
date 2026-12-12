@@ -129,6 +129,21 @@ impl RequestOrigin<'_> {
     }
 }
 
+/// Native work validated by its producer for this acquisition. Its coordinates are borrowed
+/// from the original point, independent of presentation text and of the enclosing wire variant.
+pub struct RequestWorkPoint<'a> {
+    pub database: &'a str,
+    pub actor: &'a ActivityKey,
+    pub statement_identity: &'a NativeIdentity,
+    pub observed_at: &'a str,
+}
+
+pub trait RequestWorkEvidence {
+    const ENGINE: culprit_model::EngineId;
+
+    fn point_in(&self, context: &NativeReadContext) -> Option<RequestWorkPoint<'_>>;
+}
+
 /// Native request work before the host attaches the original receipt and a wire record.
 #[derive(Clone)]
 pub struct FocusedRequestRead<Row> {
@@ -179,6 +194,21 @@ impl FocusedRequestOutcome {
                     && matches!(state, SourceState::Partial | SourceState::Unavailable | SourceState::NotApplicable)
             }
         }
+    }
+
+    pub fn matches_work<W: RequestWorkEvidence>(
+        self,
+        original: Option<RequestOrigin<'_>>,
+        context: &NativeReadContext,
+        work: &W,
+    ) -> bool {
+        let Some(database) = context.target.database() else { return false };
+        if database.engine != W::ENGINE {
+            return false;
+        }
+        let Some(point) = work.point_in(context) else { return false };
+        database.database == point.database
+            && self.matches_point(original, context, point.actor, Some(point.statement_identity), point.observed_at)
     }
 
     pub fn matches_point(

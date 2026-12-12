@@ -10,7 +10,8 @@ use culprit_model::{
     time::canonical_time,
 };
 use culprit_protocol::request_work::{
-    FocusedRequestRead, RequestOrigin, redact_request_statement, request_work_key, valid_request_work_fields,
+    FocusedRequestRead, RequestOrigin, RequestWorkEvidence, RequestWorkPoint, redact_request_statement,
+    request_work_key, valid_request_work_fields,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -282,6 +283,19 @@ pub struct MysqlCurrentRequestWorkObservation {
     pub work: Box<MysqlCurrentRequestWork>,
 }
 
+impl RequestWorkEvidence for MysqlCurrentRequestWorkObservation {
+    const ENGINE: culprit_model::EngineId = crate::ID;
+
+    fn point_in(&self, _context: &culprit_protocol::NativeReadContext) -> Option<RequestWorkPoint<'_>> {
+        self.is_valid().then_some(RequestWorkPoint {
+            database: &self.database,
+            actor: &self.actor,
+            statement_identity: &self.statement_identity,
+            observed_at: &self.observed_at,
+        })
+    }
+}
+
 impl MysqlCurrentRequestWorkObservation {
     pub fn is_valid(&self) -> bool {
         valid_request_work_fields(&self.observed_at, &self.actor, &self.database, self.scope, &self.statement)
@@ -338,17 +352,7 @@ pub fn valid_current_request_read(read: &MysqlCurrentRequestRead, origin: Option
         && read.outcome.fits_coverage(read.coverage.records, read.coverage.state)
         && (read.context.has_qualified_local_owner() || !read.coverage.complete_scope)
         && read.observations.len() == read.coverage.records as usize
-        && read.observations.iter().all(|point| {
-            point.is_valid()
-                && read.context.target.database().is_some_and(|db| db.database == point.database)
-                && read.outcome.matches_point(
-                    origin,
-                    &read.context,
-                    &point.actor,
-                    Some(&point.statement_identity),
-                    &point.observed_at,
-                )
-        })
+        && read.observations.iter().all(|point| read.outcome.matches_work(origin, &read.context, point))
 }
 
 pub fn statement_query() -> String {

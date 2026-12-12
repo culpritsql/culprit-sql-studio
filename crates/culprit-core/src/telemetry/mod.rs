@@ -404,6 +404,7 @@ pub use culprit_protocol::{
 };
 pub use culprit_read::ReadProgress;
 pub use culprit_read::{ReadMetricsRecorder, ReadTaskOutcome};
+pub(crate) use current_request_work::request_work_fits_source;
 pub use current_request_work::{
     CurrentRequestWorkProfile, CurrentRequestWorkSnapshot, MAX_CURRENT_REQUEST_WORK_PLAN_BYTES,
     MssqlCurrentPlanUnavailable, MssqlCurrentRequestPlan, MssqlCurrentRequestWork, MssqlCurrentRequestWorkObservation,
@@ -412,10 +413,6 @@ pub use current_request_work::{
     mssql_request_work_fits_source, mssql_request_work_observation, mysql_request_work_fits_source,
     postgres_copy_fits_source,
 };
-pub(crate) use current_request_work::{
-    mssql_request_work_matches_result, mysql_request_work_matches_result, postgres_copy_matches_result,
-};
-pub(crate) use current_request_work::{request_work_fits_source, request_work_matches_result};
 pub(crate) use definitions::plan_for_profile;
 pub use definitions::{
     DefinitionCoverage, DefinitionPayload, NativePlanIdentity, NativePlanIdentityExt, NativeQueryIdentity,

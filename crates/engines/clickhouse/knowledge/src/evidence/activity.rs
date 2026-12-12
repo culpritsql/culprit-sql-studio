@@ -2,8 +2,10 @@
 use super::*;
 use crate::reads::{Activity, DeclaredRead, Identity, ProcessRow};
 use culprit_model::{
-    ActivityKey, ActivityScopeBasis, Counter, EngineId, NativeActivityIdentity, parse_utc_instant,
-    plan::PayloadUnavailable,
+    ActivityKey, ActivityScopeBasis, Counter, EngineId, NativeActivityIdentity, plan::PayloadUnavailable,
+};
+use culprit_protocol::request_work::{
+    RequestWorkEvidence, RequestWorkPoint, request_work_key, valid_request_work_fields,
 };
 
 /// Scope, source and statement identity of the declared current-process read.
@@ -17,7 +19,7 @@ pub const CURRENT_REQUEST_WORK: RequestWorkDeclaration =
 
 impl RequestWorkDeclaration {
     pub fn owner(&self) -> EngineId {
-        culprit_clickhouse_portable::ID
+        CurrentRequestWork::ENGINE
     }
 
     pub const fn source(&self) -> &'static str {
@@ -241,18 +243,22 @@ pub struct CurrentRequestWork {
     pub interval: ClickHouseProcessInterval,
 }
 
+impl RequestWorkEvidence for CurrentRequestWork {
+    const ENGINE: culprit_model::EngineId = culprit_clickhouse_portable::ID;
+
+    fn point_in(&self, _context: &culprit_protocol::NativeReadContext) -> Option<RequestWorkPoint<'_>> {
+        self.is_valid().then_some(RequestWorkPoint {
+            database: &self.database,
+            actor: &self.actor,
+            statement_identity: &self.statement_identity,
+            observed_at: &self.observed_at,
+        })
+    }
+}
+
 impl CurrentRequestWork {
     pub fn is_valid(&self) -> bool {
-        self.observed_at.len() <= 64
-            && parse_utc_instant(&self.observed_at).is_ok()
-            && !self.database.is_empty()
-            && self.database.len() <= 1024
-            && !self.database.chars().any(char::is_control)
-            && self.statement.is_valid()
-            && match &self.statement {
-                DefinitionPayload::Available { text, .. } => text.len() <= 16 * 1024,
-                DefinitionPayload::Unavailable { .. } => true,
-            }
+        valid_request_work_fields(&self.observed_at, &self.actor, &self.database, self.scope.into(), &self.statement)
             && CURRENT_REQUEST_WORK.matches_identity(&self.actor, self.scope.into(), &self.statement_identity)
             && self.actor.request.as_ref().is_some_and(|request| {
                 i64::try_from(self.work.elapsed_us.get()).is_ok_and(|elapsed| {
@@ -262,12 +268,7 @@ impl CurrentRequestWork {
     }
 
     pub fn key(&self) -> Result<String> {
-        if !self.is_valid() {
-            return Err(CollectionStop::InvalidPage.error());
-        }
-        serde_json::to_vec(&(&self.actor, &self.statement_identity, &self.database, self.scope))
-            .map(|bytes| digest(&bytes))
-            .map_err(|_| CollectionStop::InvalidPage.error())
+        request_work_key(self.is_valid(), &self.actor, &self.statement_identity, &self.database, self.scope.into())
     }
 
     pub(super) fn redact_statement(&mut self) {

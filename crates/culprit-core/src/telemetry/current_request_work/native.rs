@@ -1,8 +1,11 @@
 //! Closed source-owned request details keep native identity and counter meanings independent.
 use super::{ActivityKey, Deserialize, EngineId, NativeIdentity, Serialize, TS};
+use super::{MssqlCurrentRequestWorkObservation, MysqlCurrentRequestWorkObservation};
 use crate::telemetry::ActivityRequestFocus;
 use crate::telemetry::ActivityScopeBasis;
 use culprit_clickhouse_knowledge::evidence::CURRENT_REQUEST_WORK;
+use culprit_postgres_knowledge::request_work::copy::PostgresCopyWorkObservation;
+use culprit_protocol::request_work::RequestWorkEvidence;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -27,9 +30,9 @@ impl CurrentRequestWorkProfile {
     pub fn engine(self) -> EngineId {
         match self {
             Self::ClickHouseProcess => CURRENT_REQUEST_WORK.owner(),
-            Self::MysqlStatementEvent => super::mysql::ENGINE,
-            Self::MssqlRequest => super::mssql::ENGINE,
-            Self::PostgresCopy => super::postgres::ENGINE,
+            Self::MysqlStatementEvent => MysqlCurrentRequestWorkObservation::ENGINE,
+            Self::MssqlRequest => MssqlCurrentRequestWorkObservation::ENGINE,
+            Self::PostgresCopy => PostgresCopyWorkObservation::ENGINE,
         }
     }
 

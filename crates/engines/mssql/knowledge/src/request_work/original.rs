@@ -8,7 +8,9 @@ use culprit_model::{
 use culprit_mssql_portable::plan::showplan::{is_showplan_xml_document, redact_showplan};
 use culprit_protocol::{
     NativeReadContext,
-    request_work::{redact_request_statement, request_work_key, valid_request_work_fields},
+    request_work::{
+        RequestWorkEvidence, RequestWorkPoint, redact_request_statement, request_work_key, valid_request_work_fields,
+    },
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -171,6 +173,19 @@ pub struct MssqlCurrentRequestWorkObservation {
     pub statement_identity: NativeIdentity,
     pub statement: DefinitionPayload,
     pub work: Box<MssqlCurrentRequestWork>,
+}
+
+impl RequestWorkEvidence for MssqlCurrentRequestWorkObservation {
+    const ENGINE: culprit_model::EngineId = crate::ID;
+
+    fn point_in(&self, context: &NativeReadContext) -> Option<RequestWorkPoint<'_>> {
+        (self.is_valid() && self.work.fits_context(context)).then_some(RequestWorkPoint {
+            database: &self.database,
+            actor: &self.actor,
+            statement_identity: &self.statement_identity,
+            observed_at: &self.observed_at,
+        })
+    }
 }
 
 impl MssqlCurrentRequestWorkObservation {

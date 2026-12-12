@@ -337,8 +337,7 @@ impl PostgresRecords for PostgresFact {
     ) -> bool {
         match self {
             PostgresFact::CurrentRequestWork(point) => {
-                profile == CurrentRequestWorkProfile::PostgresCopy
-                    && postgres_copy_matches_result(point, context, result)
+                profile == CurrentRequestWorkProfile::PostgresCopy && result.matches_work(context, point.as_ref())
             }
             _ => false,
         }

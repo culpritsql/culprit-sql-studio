@@ -295,7 +295,7 @@ impl MysqlRecords for MysqlFact {
         match self {
             Self::CurrentRequestWork(point) => {
                 profile == CurrentRequestWorkProfile::MysqlStatementEvent
-                    && mysql_request_work_matches_result(point, context, result)
+                    && result.matches_work(context, point.as_ref())
             }
             _ => false,
         }

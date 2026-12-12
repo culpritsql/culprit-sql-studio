@@ -6,17 +6,16 @@ use super::{
 };
 use crate::EngineId;
 use crate::telemetry::valid_key;
+use culprit_protocol::request_work::RequestWorkEvidence;
 
 mod mssql;
 mod mysql;
 mod native;
-pub(crate) use mssql::mssql_request_work_matches_result;
 pub use mssql::{
     MAX_CURRENT_REQUEST_WORK_PLAN_BYTES, MssqlCurrentPlanUnavailable, MssqlCurrentRequestPlan, MssqlCurrentRequestWork,
     MssqlCurrentRequestWorkObservation, mssql_request_statement_identity, mssql_request_work_fits_source,
     mssql_request_work_observation,
 };
-pub(crate) use mysql::mysql_request_work_matches_result;
 pub use mysql::{
     MysqlCurrentRequestWork, MysqlCurrentRequestWorkObservation, MysqlStageEvent, MysqlStageObservation,
     MysqlStageUnavailable, bind_mysql_request_work, mysql_request_work_fits_source,
@@ -25,36 +24,18 @@ mod postgres;
 pub use native::CurrentRequestWorkProfile;
 pub use postgres::bind_postgres_copy;
 pub use postgres::postgres_copy_fits_source;
-pub(crate) use postgres::postgres_copy_matches_result;
 
 pub(crate) fn request_work_fits_source(
     expected_profile: CurrentRequestWorkProfile,
     source: &CollectionDescription,
-    matches_result: impl FnOnce(&NativeReadContext, &FocusedRequestResult) -> bool,
+    point: &impl RequestWorkEvidence,
 ) -> bool {
     let Some((profile, snapshot, result)) = source.observation.current_request_work_result() else {
         return false;
     };
     expected_profile == profile
         && result.is_valid_source(source, snapshot)
-        && matches_result(&result.read_context(source, snapshot), result)
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn request_work_matches_result(
-    valid: bool,
-    engine: EngineId,
-    database: &str,
-    actor: &ActivityKey,
-    statement_identity: &NativeIdentity,
-    observed_at: &str,
-    context: &NativeReadContext,
-    result: &FocusedRequestResult,
-) -> bool {
-    valid
-        && context.target.engine() == engine
-        && context.target.database().is_some_and(|db| db.database == database)
-        && result.matches_point(context, actor, Some(statement_identity), observed_at)
+        && result.matches_work(&result.read_context(source, snapshot), point)
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
