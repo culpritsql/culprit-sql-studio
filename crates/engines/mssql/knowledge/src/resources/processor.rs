@@ -24,6 +24,11 @@ pub struct Topology {
 }
 impl Topology {
     const GAUGE_COUNT: usize = 3;
+    const GAUGES: [(&str, &str, &str); Self::GAUGE_COUNT] = [
+        ("host-logical-processors", MSSQL_PROCESS_CPU_OBJECT, "cpu_count"),
+        ("visible-online-user-schedulers", super::MSSQL_SCHEDULER_OBJECT, "online_schedulers"),
+        ("visible-online-numa-nodes", super::MSSQL_SCHEDULER_OBJECT, "numa_nodes"),
+    ];
     pub fn record_count(&self) -> usize {
         Self::GAUGE_COUNT + usize::from(self.cpu.is_some())
     }
@@ -45,15 +50,28 @@ impl Topology {
         )
     }
     pub fn gauges(&self) -> [NativeCounterSample; Self::GAUGE_COUNT] {
-        [
-            ("host-logical-processors", "sys.dm_os_sys_info", "cpu_count", self.host_processors),
-            ("visible-online-user-schedulers", "sys.dm_os_schedulers", "online_schedulers", self.online_schedulers),
-            ("visible-online-numa-nodes", "sys.dm_os_schedulers", "numa_nodes", self.numa_nodes),
-        ]
-        .map(|(key, object, name, value)| {
-            NativeCounterSample::gauge(key, value, CounterUnit::Count, MeasurementScope::Server, object, name)
+        let values = [self.host_processors, self.online_schedulers, self.numa_nodes];
+        std::array::from_fn(|index| {
+            let (key, object, name) = Self::GAUGES[index];
+            NativeCounterSample::gauge(key, values[index], CounterUnit::Count, MeasurementScope::Server, object, name)
         })
     }
+
+    /// The original row must name the same gauge as its native descriptor.
+    pub fn accepts_gauge(source: &str, key: &str, sample: &NativeCounterSample) -> bool {
+        source == PROCESSOR_TOPOLOGY_SOURCE
+            && sample.key == key
+            && Self::GAUGES.iter().any(|&(gauge, object, name)| {
+                gauge == key && object == sample.native_object && name == sample.native_name
+            })
+            && sample.native_instance.is_none()
+            && sample.native_type.is_none()
+            && sample.unit == CounterUnit::Count
+            && sample.nature == CounterNature::Gauge
+            && sample.scope == MeasurementScope::Server
+            && sample.reset == ResetMarker::Unknown
+    }
+
     pub fn cpu_counters(&self) -> Option<&NativeCounterSet> {
         self.cpu.as_ref()
     }
@@ -183,6 +201,18 @@ pub fn cpu_pool_candidate(sample: &NativeCounterSet) -> bool {
 pub fn cpu_history_candidate(sample: &NativeCounterSet) -> bool {
     candidate(sample, MSSQL_CPU_HISTORY_KIND, MSSQL_CPU_HISTORY_OBJECT)
 }
+
+/// Bind CPU totals, history and pools to the specific source and original process that produced them.
+pub fn cpu_profile_point_fits(source: &str, sample: &NativeCounterSet, context: &NativeReadContext) -> bool {
+    if cpu_pool_candidate(sample) {
+        source == MSSQL_CPU_POOLS_SOURCE && MssqlCpuPoolPoint::from_original(sample, context).is_ok()
+    } else if cpu_history_candidate(sample) {
+        source == MSSQL_CPU_HISTORY_SOURCE && MssqlCpuHistoryPoint::from_original(sample, context).is_ok()
+    } else {
+        source == PROCESSOR_TOPOLOGY_SOURCE && MssqlProcessCpuPoint::from_original(sample, context).is_ok()
+    }
+}
+
 fn candidate(sample: &NativeCounterSet, kind: &str, object: &str) -> bool {
     sample.identity.qualifiers.get("kind").is_some_and(|value| value == kind)
         || sample.identity.qualifiers.get("native_object").is_some_and(|value| value == object)
