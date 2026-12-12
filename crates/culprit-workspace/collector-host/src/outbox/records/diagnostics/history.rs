@@ -1,0 +1,64 @@
+//! Only exact original associations can transfer their retention pins.
+use super::*;
+
+const ORIGINAL_INDEX_CHARGE: u32 = 128;
+
+pub(crate) fn original_group(conn: &Connection, key: &str) -> Result<Option<(String, u32)>> {
+    conn.query_row(
+        "SELECT observation_id,row_ordinal FROM diagnostic_original_groups WHERE group_key=?1",
+        [key],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
+    .optional()
+    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+}
+pub(crate) fn original_history(conn: &Connection, observation: &str) -> Result<Option<String>> {
+    conn.query_row(
+        "SELECT original_history_json FROM diagnostic_inputs WHERE observation_id=?1",
+        [observation],
+        |row| row.get(0),
+    )
+    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+}
+pub(crate) fn attach_history(tx: &Transaction<'_>, observation: &str, json: &str) -> Result<()> {
+    let charged_bytes = u32::try_from(json.len()).map_err(|_| locate_error!(problem(OutboxProblem::Capacity)))?;
+
+    let attached = tx
+        .execute(
+            "UPDATE diagnostic_inputs SET original_history_json=?1,charged_bytes=charged_bytes+?2
+             WHERE observation_id=?3 AND original_history_json IS NULL",
+            params![json, charged_bytes, observation],
+        )
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+    if attached != 1 {
+        return Err(locate_error!(DeliveryProblem::Conflict.error()));
+    }
+    Ok(())
+}
+pub(crate) fn replace_original_group(
+    tx: &Transaction<'_>,
+    capture: &CaptureIdentity,
+    key: &str,
+    ordinal: usize,
+) -> Result<()> {
+    let ordinal = u32::try_from(ordinal).map_err(|_| locate_error!(integrity()))?;
+    let pin_owner = format!("original-group:{key}");
+    capture_journal::unpin_owner(tx, &pin_owner)?;
+    tx.execute("INSERT INTO diagnostic_original_groups VALUES(?1,?2,?3,?4) ON CONFLICT(group_key) DO UPDATE SET observation_id=excluded.observation_id,row_ordinal=excluded.row_ordinal",
+            params![key,capture.observation_id,ordinal,ORIGINAL_INDEX_CHARGE]).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+    capture_journal::pin(tx, &pin_owner, &capture.observation_id)?;
+    Ok(())
+}
+pub(crate) fn consumed_parents(conn: &Connection, version: u32, encoded: &str) -> Result<Vec<String>> {
+    let mut query = conn
+        .prepare(
+            "SELECT parent_json FROM diagnostic_inputs WHERE controller_version=?1 AND acknowledged=1
+             AND evidence_only=0 AND lineage_json=?2 LIMIT 2",
+        )
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+    query
+        .query_map(params![version, encoded], |row| row.get::<_, String>(0))
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+}

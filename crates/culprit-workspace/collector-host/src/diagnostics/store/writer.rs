@@ -1,5 +1,4 @@
 use super::*;
-use crate::failure::journal_failure;
 use culprit_model::locate_error;
 mod originals;
 use originals::CommitOriginals;
@@ -9,46 +8,6 @@ const DIAGNOSTIC_PAGE_BYTES: u32 = 512 * 1024;
 
 #[cfg(test)]
 mod limits;
-
-struct StoredDiagnosticStep {
-    id: String,
-    update_digest: String,
-    result: Option<String>,
-}
-
-fn enroll_step(
-    tx: &Transaction<'_>,
-    retry: Option<String>,
-    identity: &CaptureIdentity,
-    input: &DiagnosticInput,
-    update: &DiagnosticUpdate,
-    encoded_update: &str,
-    replay_digest: &str,
-) -> Result<()> {
-    if let Some(id) = retry {
-        let removed = tx
-            .execute("DELETE FROM diagnostic_steps WHERE observation_id=?1 AND result_json IS NULL", [id])
-            .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
-        if removed != 1 {
-            return Err(locate_error!(integrity()));
-        }
-    }
-    tx.execute(
-        "INSERT INTO diagnostic_steps(observation_id,input_id,controller_key,expected_head,step_id,update_json,update_digest,result_json,archived)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,NULL,0)",
-        params![
-            identity.observation_id,
-            input.parent.capture.observation_id,
-            update.checkpoint.key()?,
-            input.expected_head,
-            update.step_id,
-            encoded_update,
-            replay_digest
-        ],
-    )
-    .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
-    Ok(())
-}
 
 fn local_budget() -> CollectionBudget {
     CollectionBudget {
@@ -124,15 +83,9 @@ impl Files {
         if !self.lifecycle.is_recovered() || !self.journal.unfinished()?.is_empty() {
             self.recover()?;
         }
-        let existing: Option<StoredDiagnosticStep> = self.journal.with_conn(|conn| {
-            conn.query_row(
-                "SELECT observation_id,update_digest,result_json FROM diagnostic_steps WHERE input_id=?1 AND step_id=?2",
-                params![input.parent.capture.observation_id, update.step_id],
-                |row| Ok(StoredDiagnosticStep { id: row.get(0)?, update_digest: row.get(1)?, result: row.get(2)? }),
-            )
-            .optional()
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
-        })?;
+        let existing = self
+            .journal
+            .with_conn(|conn| stored::existing_step(conn, &input.parent.capture.observation_id, &update.step_id))?;
         let replay_digest = update.replay_digest()?;
         let retry = if let Some(stored) = existing {
             if !valid_digest(&stored.update_digest) || stored.update_digest != replay_digest {
@@ -190,7 +143,19 @@ impl Files {
         };
         let encoded_update = encode(&update)?;
         let reservation = self.reserve_local_bound(&input.connection, &request, binding.as_ref(), |tx, identity| {
-            enroll_step(tx, retry, identity, &input, &update, &encoded_update, &replay_digest)
+            stored::enroll_step(
+                tx,
+                retry,
+                identity,
+                stored::NewStep {
+                    input_id: &input.parent.capture.observation_id,
+                    scope: &update.checkpoint.key()?,
+                    expected_head: input.expected_head.as_deref(),
+                    step_id: &update.step_id,
+                    encoded_update: &encoded_update,
+                    replay_digest: &replay_digest,
+                },
+            )
         })?;
         let identity = reservation.entry.identity.clone();
         let mut files = crate::record_verification::create_bound(
@@ -240,13 +205,8 @@ impl Files {
         {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
-        let acknowledged: bool = self.journal.with_conn(|conn| {
-            conn.query_row(
-                "SELECT acknowledged FROM diagnostic_inputs WHERE observation_id=?1 AND controller_version=?2",
-                params![input.parent.capture.observation_id, input.controller_version],
-                |row| row.get(0),
-            )
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+        let acknowledged = self.journal.with_conn(|conn| {
+            stored::acknowledged(conn, &input.parent.capture.observation_id, input.controller_version)
         })?;
         // A later investigation advances one episode from an acknowledged baseline. Closed siblings from that
         // same baseline still authenticate its input, but only the episodes being revised belong to this commit.
