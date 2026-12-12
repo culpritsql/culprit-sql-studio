@@ -5,7 +5,8 @@ use culprit_core::{
 };
 
 use culprit_model::disclosure::SqlDisclosure;
-use culprit_model::sql::scanner::{ScanOptions, scan_spanned};
+pub use culprit_model::sql::scanner::bounded_template;
+use culprit_model::sql::scanner::template_prefix;
 use serde_json::{Value, json};
 
 const HUMAN_PREVIEW_CHARS: usize = 100;
@@ -55,35 +56,9 @@ impl SqlPreview {
 
     fn redacted(raw: &str, policy: SqlDisclosure) -> Self {
         let template = policy.sql(raw);
-        let prefix = template_prefix(&template, policy, PUBLIC_PREVIEW_CHARS);
+        let prefix = template_prefix(&template, policy.grammar(), PUBLIC_PREVIEW_CHARS);
         Self { truncated: prefix.len() < template.len(), text: prefix.to_owned() }
     }
-}
-
-/// A redacted template can only be shortened between tokens of its admitted grammar.
-fn template_prefix(template: &str, policy: SqlDisclosure, max_chars: usize) -> &str {
-    let Some((limit, _)) = template.char_indices().nth(max_chars) else { return template };
-    let mut cut = 0;
-    scan_spanned(template, ScanOptions::for_editor(policy.grammar()), |_, end, _| {
-        if end > limit {
-            return false;
-        }
-        cut = end;
-        true
-    });
-    template[..cut].trim_end()
-}
-
-/// Shorten a projected statement only between complete SQL tokens. The marker counts toward the limit.
-pub fn bounded_template(template: &str, policy: SqlDisclosure, max_chars: usize) -> String {
-    if max_chars == 0 {
-        return String::new();
-    }
-    if template.chars().nth(max_chars).is_none() {
-        return template.to_owned();
-    }
-    let complete = template_prefix(template, policy, max_chars - 1);
-    format!("{complete}…")
 }
 
 pub fn public_json(payload: &DefinitionPayload) -> Value {
