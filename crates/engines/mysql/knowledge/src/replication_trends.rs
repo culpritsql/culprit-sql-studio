@@ -1,7 +1,10 @@
 //! Native replication gauges and their original measurement bindings.
 use culprit_model::native_counters::{CounterNature, CounterUnit, NativeCounterSet};
-use culprit_model::{EngineId, MeasurementScope, NativeIdentity, StateSourceCoverage, i18n::Message};
-use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity};
+use culprit_model::{EngineId, MeasurementScope, NativeIdentity, SourceContinuity, StateSourceCoverage, i18n::Message};
+use culprit_protocol::{
+    CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, SourcePartition,
+    StateSnapshotDescription,
+};
 
 use crate::{
     galera::{MARIADB_GALERA_SOURCE, MariadbGaleraMetadata, MariadbGaleraPoint},
@@ -176,6 +179,41 @@ pub enum ReplicationMemberFailure<'a> {
 }
 
 impl ReplicationCaptureScope<'_> {
+    /// One member's qualified acquisition and native availability, including zero and partial coverage.
+    pub fn bind<D>(
+        &self,
+        target: &CollectionTarget,
+        partition: &SourcePartition,
+        source: &str,
+        continuity: &SourceContinuity,
+        snapshot: &StateSnapshotDescription<D>,
+    ) -> Option<NativeReadContext> {
+        if *continuity != SourceContinuity::Unverified || !snapshot.is_valid() {
+            return None;
+        }
+        let context = NativeReadContext {
+            target: target.clone(),
+            partition: partition.clone(),
+            observed_from: snapshot.observed_from.clone(),
+            observed_until: snapshot.observed_until.clone(),
+            database_writable: None,
+        };
+        let matching = match self {
+            Self::Group(metadata) => {
+                source == crate::group_replication::MYSQL_GROUP_REPLICATION_SOURCE
+                    && crate::group_replication::describes_population(snapshot.records, &snapshot.sources)
+                    && metadata.admits_context(&context, &snapshot.sources)
+            }
+            Self::Galera(metadata, coverage) => {
+                source == MARIADB_GALERA_SOURCE
+                    && crate::galera::describes_population(snapshot.records, &snapshot.sources)
+                    && snapshot.sources.first() == Some(*coverage)
+                    && metadata.admits(&context, coverage)
+            }
+        };
+        matching.then_some(context)
+    }
+
     pub fn group<'a>(
         &self,
         context: &NativeReadContext,

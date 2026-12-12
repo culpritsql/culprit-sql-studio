@@ -16,7 +16,6 @@ pub use group_replication::{
     MysqlGroupMember, MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint, MysqlGroupStatistics,
     group_point_fits_source, group_replication_context, group_replication_header_is_valid,
 };
-pub(crate) use mariadb_thread_pool::recorded_thread_group;
 pub use mariadb_thread_pool::{MARIADB_THREAD_POOL_GROUPS, MariadbThreadGroup, bind_mariadb_thread_group};
 pub use metadata_lock_context::MetadataLockContextDescription;
 pub use metadata_lock_context::MetadataLockContextReceipt;

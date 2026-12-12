@@ -1,6 +1,5 @@
 //! A native interval, retained samples and event/counter semantics are different contracts.
 use crate::telemetry::MetadataLockContextReceipt;
-use crate::telemetry::valid_key;
 pub use culprit_protocol::TelemetryRange;
 
 use super::{
