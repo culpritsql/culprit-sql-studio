@@ -1,5 +1,8 @@
 //! Credentials are resolved by the embedding runtime; adapters never discover credentials or log token contents.
+mod assertion;
 pub mod profiles;
+
+pub use assertion::{AssertionUnavailable, read_workload_assertion};
 
 use async_trait::async_trait;
 use culprit_model::Result;

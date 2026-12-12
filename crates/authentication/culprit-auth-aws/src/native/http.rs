@@ -8,7 +8,6 @@ use culprit_model::{
 };
 use serde::Deserialize;
 use std::{
-    fs::OpenOptions,
     io::Read,
     path::{Path, PathBuf},
     time::Duration,
@@ -19,7 +18,6 @@ use zeroize::Zeroizing;
 const STS_TIMEOUT: Duration = Duration::from_secs(10);
 const METADATA_TIMEOUT: Duration = Duration::from_secs(1);
 const MAX_REPLY_BYTES: usize = 64 * 1024;
-const MAX_ASSERTION_BYTES: usize = 32 * 1024;
 const METADATA_ROLE_PATH: &str = "/latest/meta-data/iam/security-credentials/";
 const METADATA_TOKEN_HEADER: &str = "x-aws-ec2-metadata-token";
 
@@ -108,10 +106,7 @@ fn web_identity(
     let assertion = read_assertion(token_file)?;
     let (agent, url) = endpoints.sts(origin);
     // Borrow the encoded form for the send so the only owned form buffer is wiped on drop.
-    let assertion = assertion.expose_secret().trim();
-    if assertion.is_empty() || !assertion.bytes().all(|byte| byte.is_ascii_graphic()) {
-        return Err(assertion_unavailable());
-    }
+    let assertion = assertion.expose_secret();
     let mut form = Zeroizing::new(String::with_capacity(3 * (assertion.len() + role.len() + session_name.len()) + 128));
     form_urlencoded::Serializer::new(&mut *form)
         .append_pair("Action", "AssumeRoleWithWebIdentity")
@@ -129,20 +124,7 @@ fn web_identity(
 }
 
 fn read_assertion(path: &Path) -> Result<Secret> {
-    let mut options = OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        // A projected token can be a symlink. Nonblocking open keeps a replacement FIFO from holding the worker.
-        options.custom_flags(libc::O_NONBLOCK);
-    }
-    let file = options.open(path).map_err(|_| assertion_unavailable())?;
-    if !file.metadata().is_ok_and(|metadata| metadata.is_file()) {
-        return Err(assertion_unavailable());
-    }
-    let body = read_bounded(file, MAX_ASSERTION_BYTES).ok_or_else(assertion_unavailable)?;
-    std::str::from_utf8(&body).map(Secret::from).map_err(|_| assertion_unavailable())
+    culprit_auth::read_workload_assertion(path).map_err(|_| assertion_unavailable())
 }
 
 fn metadata(origin: &str) -> Result<AccessKeyCredential> {
