@@ -12,7 +12,7 @@ pub(crate) struct LintSqlArgs {
     /// A connection name or a saved report/snapshot .json file.
     pub(crate) connection: String,
     /// Inline SQL or migration script to check.
-    #[arg(long, conflicts_with = "files")]
+    #[arg(long, allow_hyphen_values = true, conflicts_with = "files")]
     pub(crate) sql: Option<String>,
     /// Path to one or more .sql migration files or directories of .sql files to check.
     #[arg(long = "file", value_name = "PATH")]

@@ -1,6 +1,7 @@
 mod activity_cmd;
 mod admission_cmd;
 mod agents;
+mod arguments;
 mod bounded_output;
 mod collect_cmd;
 mod collection_shutdown;
@@ -37,6 +38,7 @@ use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use arguments::{parse_hours, parse_window_arg, parse_window_days_arg, parse_workload_population};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use culprit_auth::SignInEvent;
 use culprit_core::analysis::QueryOrder;
@@ -47,6 +49,7 @@ use output::{Format, Out};
 #[derive(Parser)]
 #[command(
     name = "culprit",
+    bin_name = "culprit",
     version,
     about = "Find what is slowing your database down.",
     long_about = "Find what is slowing your database down.\n\nCulprit reads statistics views only (safe on production), ranks what it finds by share of database time, and gives each finding a stable id, a fix and a way to verify it. Output is JSON when stdout is not a terminal.",
@@ -61,7 +64,7 @@ struct Cli {
     json: bool,
     /// The language to write findings and notes in (`es`, `fr`, `de`; English by default). JSON output, read by
     /// scripts and coding agents, stays in English.
-    #[arg(long, global = true, env = "CULPRIT_LANG", value_name = "CODE")]
+    #[arg(long, global = true, env = "CULPRIT_LANG", hide_env_values = true, value_name = "CODE")]
     lang: Option<String>,
     #[command(subcommand)]
     command: Command,
@@ -103,21 +106,6 @@ impl ChangesArgs {
     }
 }
 
-/// `--window`: `6h`, `90m`, `2d` or `1d12h`, in minutes (1m to 90d).
-pub(crate) fn parse_window_arg(text: &str) -> Result<u32, String> {
-    culprit_workspace::window::WindowMinutes::parse(text).map(culprit_workspace::window::WindowMinutes::minutes)
-}
-
-/// `--window-days`: whole days (`1..=90`), rejecting zero, negative, non-numeric, or above 90 days.
-pub(crate) fn parse_window_days_arg(text: &str) -> Result<u32, String> {
-    let trimmed = text.trim();
-    let days = trimmed
-        .parse::<u32>()
-        .map_err(|_| culprit_workspace::window::WindowMinutes::parse(&format!("{trimmed}d")).unwrap_err())?;
-    culprit_workspace::window::WindowMinutes::from_days(days)?;
-    Ok(days)
-}
-
 /// The window a command reads, in minutes: `--window`, else `--window-days` (1..=90 days), else none.
 pub(crate) fn resolve_window_minutes(
     window: Option<u32>,
@@ -136,19 +124,6 @@ pub(crate) fn resolve_window_minutes(
 #[cfg(test)]
 pub(crate) fn window_minutes(window: Option<u32>, window_days: Option<u32>) -> Option<u32> {
     resolve_window_minutes(window, window_days).expect("CLI validated window")
-}
-
-fn parse_workload_population(value: &str) -> std::result::Result<culprit_core::telemetry::NativeIdentity, String> {
-    let identity = culprit_core::telemetry::NativeIdentity::new(value);
-    if identity.is_valid() { Ok(identity) } else { Err(t!("cli.scan.workload_population_invalid")) }
-}
-
-/// `6h`, `90m`, `2d`, or a bare number of hours, bounded to 90 days.
-pub(crate) fn parse_hours(text: &str) -> Result<f64, String> {
-    locks::parse_since(text).map_err(|error| match error.hint {
-        Some(hint) => format!("{}. {hint}", error.message),
-        None => error.message,
-    })
 }
 
 #[derive(Subcommand)]
@@ -370,7 +345,7 @@ struct TopArgs {
 #[derive(Args)]
 struct ExplainArgs {
     connection: String,
-    #[arg(long, conflicts_with_all = ["file", "query_id"])]
+    #[arg(long, allow_hyphen_values = true, conflicts_with_all = ["file", "query_id"])]
     sql: Option<String>,
     #[arg(long, conflicts_with = "query_id")]
     file: Option<PathBuf>,
@@ -389,7 +364,7 @@ struct ExplainArgs {
     #[arg(long, requires = "query_id")]
     last_actual: bool,
     /// Test virtual indexes in planner memory without building them (PostgreSQL or YugabyteDB `hypopg`).
-    #[arg(long = "with-index", value_name = "CREATE_INDEX_SQL", conflicts_with_all = ["analyze", "last_actual"])]
+    #[arg(long = "with-index", allow_hyphen_values = true, value_name = "CREATE_INDEX_SQL", conflicts_with_all = ["analyze", "last_actual"])]
     with_index: Vec<String>,
     #[arg(long)]
     yes_execute_on_production: bool,
@@ -404,7 +379,7 @@ enum SavedCommand {
     /// Save (or overwrite) a query under a name.
     Add {
         name: String,
-        #[arg(long, conflicts_with = "file")]
+        #[arg(long, allow_hyphen_values = true, conflicts_with = "file")]
         sql: Option<String>,
         #[arg(long)]
         file: Option<PathBuf>,
@@ -452,7 +427,7 @@ struct LiveArgs {
 #[derive(Args)]
 struct RunArgs {
     connection: String,
-    #[arg(long)]
+    #[arg(long, allow_hyphen_values = true)]
     sql: String,
     #[arg(long, default_value_t = 100)]
     limit: usize,
@@ -516,7 +491,7 @@ fn main() -> ExitCode {
     run_on_cli_stack(|| {
         update_cmd::remove_stale_old();
         let roster = std::sync::Arc::new(culprit_portable_roster::builtin_roster());
-        entrypoint(Cli::parse(), roster)
+        entrypoint(Cli::try_parse().unwrap_or_else(|error| arguments::public_error(error).exit()), roster)
     })
 }
 
@@ -546,7 +521,10 @@ fn entrypoint(cli: Cli, roster: std::sync::Arc<culprit_core::Roster>) -> ExitCod
             None => {
                 // A language Culprit doesn't have: English, with a word on stderr (the output itself stays clean).
                 let known: Vec<String> = culprit_core::i18n::languages().iter().map(|l| l.code.clone()).collect();
-                eprintln!("{}", t!("cli.no_language", code = format!("{code:?}"), known = known.join(", ")));
+                eprintln!(
+                    "{}",
+                    t!("cli.no_language", code = culprit_model::REDACTED_PLACEHOLDER, known = known.join(", "))
+                );
                 culprit_core::i18n::LanguageContext::english()
             }
         },

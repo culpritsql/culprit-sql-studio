@@ -29,7 +29,7 @@ impl WindowMinutes {
         if (MIN_WINDOW_MINUTES..=MAX_WINDOW_MINUTES).contains(&minutes) {
             return Ok(Self(minutes));
         }
-        Err(culprit_core::parse_window(&format!("{minutes}m")).unwrap_err())
+        culprit_model::window::parse_window_redacted(&format!("{minutes}m")).map(Self)
     }
 
     /// Validate a raw whole-day count in `1..=MAX_WINDOW_DAYS`, returning the same localized error as text input.
@@ -37,12 +37,12 @@ impl WindowMinutes {
         if (1..=MAX_WINDOW_DAYS).contains(&days) {
             return Ok(Self(days * MINUTES_PER_DAY));
         }
-        Err(culprit_core::parse_window(&format!("{days}d")).unwrap_err())
+        culprit_model::window::parse_window_redacted(&format!("{days}d")).map(Self)
     }
 
     /// Parse a human window string (`6h`, `90m`, `2d`, `1d12h`), rejecting `0` and `> 90d`.
     pub fn parse(text: &str) -> Result<Self, String> {
-        culprit_core::parse_window(text).map(Self)
+        culprit_model::window::parse_window_redacted(text).map(Self)
     }
 
     /// The bounded window in minutes (`1..=129_600`).
