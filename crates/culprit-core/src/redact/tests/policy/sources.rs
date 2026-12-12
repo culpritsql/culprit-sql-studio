@@ -1,7 +1,7 @@
 //! ProseSource failing-first corpus: Engine withholds whole; User masks all numbers; Product applies P5.
 
 use super::{all_engines, assert_prose_clean, grammar_of};
-use crate::redact::{ProseSource, redact_prose_for_grammar};
+use culprit_model::sql::{ProseSource, redact_prose_for_grammar};
 
 #[test]
 fn prose_sources_enforce_strict_engine_user_and_product_rules() {

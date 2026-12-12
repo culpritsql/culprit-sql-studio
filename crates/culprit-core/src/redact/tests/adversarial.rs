@@ -1,6 +1,8 @@
 //! Adversarial six-engine negative tests for SQL, prose, partition-bound, and plan-line redaction.
 
-use crate::redact::{ProseSource, redact_prose_for_grammar, redact_sql_for_grammar};
+use culprit_model::sql::{
+    ProseSource, redact_expression_for_grammar, redact_prose_for_grammar, redact_sql_for_grammar,
+};
 
 fn assert_redacted_and_idempotent(
     engine: &crate::EngineId,
@@ -204,18 +206,18 @@ fn prose_code_span_masking_closes_all_five_scanner_divergences_across_all_six_en
             ("`SELECT \"a`b\", 987654321`", "987654321"),
             (r"`col = E'C:\' AND tok = 'CANARY_PROSE_E_QUOTE'`", "CANARY_PROSE_E_QUOTE"),
         ] {
-            let once = crate::redact::redact_prose_for_grammar(prose, grammar, ProseSource::Product);
+            let once = redact_prose_for_grammar(prose, grammar, ProseSource::Product);
             assert!(!once.contains(canary), "{id:?} prose redaction leaked {canary} in {once:?} (from {prose:?})");
-            let twice = crate::redact::redact_prose_for_grammar(&once, grammar, ProseSource::Product);
+            let twice = redact_prose_for_grammar(&once, grammar, ProseSource::Product);
             assert_eq!(once, twice, "{id:?} prose redaction must be idempotent for {prose:?}");
         }
         // `[a`b]` is a bracket-quoted identifier only on dialects that support bracket identifiers; on other
         // dialects the second backtick closes the Markdown code span before `987654321`.
         if grammar.accept_bracket_identifiers {
             let prose = "`SELECT [a`b], 987654321`";
-            let once = crate::redact::redact_prose_for_grammar(prose, grammar, ProseSource::Product);
+            let once = redact_prose_for_grammar(prose, grammar, ProseSource::Product);
             assert!(!once.contains("987654321"), "{id:?} prose redaction leaked 987654321 in {once:?}");
-            let twice = crate::redact::redact_prose_for_grammar(&once, grammar, ProseSource::Product);
+            let twice = redact_prose_for_grammar(&once, grammar, ProseSource::Product);
             assert_eq!(once, twice, "{id:?} prose redaction must be idempotent for {prose:?}");
         }
     }
@@ -259,7 +261,7 @@ fn numeric_separators_octal_hex_floats_money_and_glued_suffixes_redact_across_al
             assert_redacted_and_idempotent(&id, grammar, sql, canary);
         }
         if grammar.dollar_quote != culprit_model::dialect::DollarQuote::Disabled {
-            let params = crate::redact::redact_sql_for_grammar("SELECT $1 FROM t WHERE a = $2", grammar);
+            let params = redact_sql_for_grammar("SELECT $1 FROM t WHERE a = $2", grammar);
             assert_eq!(params, "SELECT $1 FROM t WHERE a = $2", "{id:?} must keep positional dollar markers");
         }
     }
@@ -287,12 +289,12 @@ fn stale_hint_and_sized_type_state_never_leaks_numbers_across_all_six_engines() 
             assert_redacted_and_idempotent(&id, grammar, sql, canary);
         }
         assert_eq!(
-            crate::redact::redact_expression_for_grammar("CAST(a AS decimal(12,2))", grammar),
+            redact_expression_for_grammar("CAST(a AS decimal(12,2))", grammar),
             "CAST(a AS decimal(?,?))",
             "{id:?} expression entry masks a sized type"
         );
         assert_eq!(
-            crate::redact::redact_sql_for_grammar("CAST(a AS decimal(12,2))", grammar),
+            redact_sql_for_grammar("CAST(a AS decimal(12,2))", grammar),
             "…",
             "{id:?} a bare sized cast is not a statement"
         );
@@ -306,7 +308,7 @@ fn stale_hint_and_sized_type_state_never_leaks_numbers_across_all_six_engines() 
             "SELECT * FROM t OPTION (LOOP JOIN, MAXDOP ?)"
         };
         assert_eq!(
-            crate::redact::redact_sql_for_grammar("SELECT * FROM t OPTION (LOOP JOIN, MAXDOP 1)", grammar),
+            redact_sql_for_grammar("SELECT * FROM t OPTION (LOOP JOIN, MAXDOP 1)", grammar),
             option,
             "{id:?} OPTION cut follows the grammar"
         );
@@ -329,7 +331,7 @@ fn optimizer_hint_comments_redact_values_and_require_exact_prefix_across_all_six
             assert_redacted_and_idempotent(&id, grammar, sql, canary);
         }
         assert_eq!(
-            crate::redact::redact_sql_for_grammar("SELECT /*+ NO_INDEX(o) */ 1", grammar),
+            redact_sql_for_grammar("SELECT /*+ NO_INDEX(o) */ 1", grammar),
             "SELECT /* … */ ?",
             "{id:?} comments are masked"
         );
@@ -367,7 +369,7 @@ fn copy_stdin_and_setting_rhs_values_redact_across_all_six_engines() {
         );
         assert_eq!(redact_sql_for_grammar(&unknown_owner, grammar), unknown_owner);
         assert_eq!(
-            crate::redact::redact_sql_for_grammar("SELECT * FROM settings WHERE id = 1", grammar),
+            redact_sql_for_grammar("SELECT * FROM settings WHERE id = 1", grammar),
             "SELECT * FROM settings WHERE id = ?",
             "{id:?} must keep a table named settings"
         );
@@ -399,7 +401,7 @@ fn unquoted_uuids_hex_tokens_booleans_and_nulls_redact_with_disclosure_parity_ac
         ] {
             assert_eq!(
                 disclosure.sql(sample).as_ref(),
-                crate::redact::redact_sql_for_grammar(sample, grammar),
+                redact_sql_for_grammar(sample, grammar),
                 "{id:?} SqlDisclosure::sql must match redact_sql_for_grammar on {sample:?}"
             );
         }
@@ -412,8 +414,8 @@ fn yugabyte_escape_string_continuation_matches_postgres_vertical_tab() {
     let pg = roster.require(&crate::engine_ids::POSTGRES).unwrap().grammar();
     let yb = roster.require(&crate::engine_ids::YUGABYTE).unwrap().grammar();
     let sql = "SELECT E'a'\n\x0b'b\\' CANARY_YB_VTAB \\' '";
-    let pg_out = crate::redact::redact_sql_for_grammar(sql, pg);
-    let yb_out = crate::redact::redact_sql_for_grammar(sql, yb);
+    let pg_out = redact_sql_for_grammar(sql, pg);
+    let yb_out = redact_sql_for_grammar(sql, yb);
     assert!(!pg_out.contains("CANARY_YB_VTAB"), "postgres leaked: {pg_out:?}");
     assert!(!yb_out.contains("CANARY_YB_VTAB"), "yugabyte leaked: {yb_out:?}");
     assert_eq!(yb_out, pg_out);
@@ -476,9 +478,9 @@ fn untrusted_sql_utf8_nul_deep_nesting_size_cap_and_missing_literal_families_fai
         if grammar.modes.iter().any(|mode| mode.double_quote == culprit_model::dialect::DoubleQuote::String) {
             assert_redacted_and_idempotent(&id, grammar, r#"ATTACH "CANARY_ATTACH.db" AS s"#, "CANARY_ATTACH");
         }
-        assert_eq!(crate::redact::redact_sql_for_grammar(&oversize, grammar), "…", "{id:?} oversize SQL cap");
+        assert_eq!(redact_sql_for_grammar(&oversize, grammar), "…", "{id:?} oversize SQL cap");
         assert_eq!(
-            crate::redact::redact_prose_for_grammar(&oversize, grammar, ProseSource::Product),
+            redact_prose_for_grammar(&oversize, grammar, ProseSource::Product),
             "…",
             "{id:?} oversize prose cap"
         );
@@ -506,8 +508,8 @@ fn prose_fences_outer_double_quotes_charset_prefixes_and_ansi_mode_never_leak() 
             "Check ``SELECT `id` FROM `orders` WHERE pin = 987654321`` done",
             "Check ``SELECT * FROM t WHERE pin = 987654321 AND hex = 0xDEADBEEF",
         ] {
-            let out = crate::redact::redact_prose_for_grammar(fenced, grammar, ProseSource::Product);
-            let twice = crate::redact::redact_prose_for_grammar(&out, grammar, ProseSource::Product);
+            let out = redact_prose_for_grammar(fenced, grammar, ProseSource::Product);
+            let twice = redact_prose_for_grammar(&out, grammar, ProseSource::Product);
             assert_eq!(out, twice, "{id:?} prose fence must be idempotent: {fenced:?}");
             assert!(!out.contains("987654321"), "{id:?} prose fence leaked pin: {out:?}");
             assert!(!out.contains("DEADBEEF"), "{id:?} prose fence leaked hex: {out:?}");
@@ -521,18 +523,18 @@ fn prose_fences_outer_double_quotes_charset_prefixes_and_ansi_mode_never_leak() 
 
         // Backtick inside block comment inside single-backtick code span.
         let comment_bt = "Failed on `SELECT /* ` */ x FROM t WHERE ssn = 987654321` done";
-        let comment_bt_out = crate::redact::redact_prose_for_grammar(comment_bt, grammar, ProseSource::Product);
+        let comment_bt_out = redact_prose_for_grammar(comment_bt, grammar, ProseSource::Product);
         assert!(!comment_bt_out.contains("987654321"), "{id:?} comment backtick leaked: {comment_bt_out:?}");
 
         // 2. Outer prose double-quoted strings on engines modeling DoubleQuote::String.
         if models_dq_string {
             for input in [r#"Deadlock on "SECRET_CANARY""#, r#"Deadlock on "SECRET_UNCLOSED"#] {
-                let prose = crate::redact::redact_prose_for_grammar(input, grammar, ProseSource::Product);
+                let prose = redact_prose_for_grammar(input, grammar, ProseSource::Product);
                 let label = culprit_model::sql::redact_finding_label_for_grammar(input, grammar, ProseSource::Product);
                 assert!(!prose.contains("SECRET_"), "{id:?} outer prose leaked double-quoted literal: {prose:?}");
                 assert!(!label.contains("SECRET_"), "{id:?} finding label leaked double-quoted literal: {label:?}");
                 assert_eq!(
-                    crate::redact::redact_prose_for_grammar(&prose, grammar, ProseSource::Product),
+                    redact_prose_for_grammar(&prose, grammar, ProseSource::Product),
                     prose,
                     "{id:?} outer prose double-quote must be idempotent"
                 );
@@ -548,29 +550,29 @@ fn prose_fences_outer_double_quotes_charset_prefixes_and_ansi_mode_never_leak() 
             ("Error near E'SECRET_E'", "SECRET_E"),
             ("Error near X'DEADBEEF'", "DEADBEEF"),
         ] {
-            let prose = crate::redact::redact_prose_for_grammar(input, grammar, ProseSource::Product);
+            let prose = redact_prose_for_grammar(input, grammar, ProseSource::Product);
             let label = culprit_model::sql::redact_finding_label_for_grammar(input, grammar, ProseSource::Product);
             assert!(!prose.contains(canary), "{id:?} outer prose leaked {canary}: {prose:?}");
             assert!(!label.contains(canary), "{id:?} finding label leaked {canary}: {label:?}");
             assert_eq!(
-                crate::redact::redact_prose_for_grammar(&prose, grammar, ProseSource::Product),
+                redact_prose_for_grammar(&prose, grammar, ProseSource::Product),
                 prose,
                 "{id:?} outer prose prefix must be idempotent"
             );
         }
         // Ordinary English apostrophes in outer prose stay untouched.
         let english = "Plan 7 isn't the table's fault; don't rebuild yet";
-        assert_eq!(crate::redact::redact_prose_for_grammar(english, grammar, ProseSource::Product), english, "{id:?}");
+        assert_eq!(redact_prose_for_grammar(english, grammar, ProseSource::Product), english, "{id:?}");
 
         // 4. Public ansi_quotes = true override must never weaken DoubleQuote::String masking.
         if models_dq_string {
             let sql_override =
-                crate::redact::redact_sql_in_mode_for_grammar(r#"SELECT "SECRET_CANARY" FROM t"#, grammar, true);
+                culprit_model::sql::redact_sql_in_mode_for_grammar(r#"SELECT "SECRET_CANARY" FROM t"#, grammar, true);
             assert!(
                 !sql_override.contains("SECRET_CANARY"),
                 "{id:?} ansi_quotes=true override leaked double-quoted string: {sql_override:?}"
             );
-            let prose_override = crate::redact::redact_prose_in_mode_for_grammar(
+            let prose_override = culprit_model::sql::redact_prose_in_mode_for_grammar(
                 r#"Deadlock on "SECRET_CANARY""#,
                 grammar,
                 true,
@@ -610,7 +612,7 @@ fn statement_state_machine_hints_ddl_option_dollars_settings_and_copy_never_leak
             assert_redacted_and_idempotent(&id, grammar, sql, "SECRET_CANARY");
         }
         assert_eq!(
-            crate::redact::redact_sql_for_grammar("SELECT /*+ NO_INDEX(o) */ 1", grammar),
+            redact_sql_for_grammar("SELECT /*+ NO_INDEX(o) */ 1", grammar),
             "SELECT /* … */ ?",
             "{id:?} comments are masked"
         );
@@ -625,7 +627,7 @@ fn statement_state_machine_hints_ddl_option_dollars_settings_and_copy_never_leak
             }
         }
         assert_eq!(
-            crate::redact::redact_sql_for_grammar("CREATE TABLE t (a varchar(50), b decimal(12,2))", grammar),
+            redact_sql_for_grammar("CREATE TABLE t (a varchar(50), b decimal(12,2))", grammar),
             "CREATE TABLE t (a varchar(?), b decimal(?,?))",
             "{id:?} sized types are masked"
         );
@@ -649,7 +651,7 @@ fn statement_state_machine_hints_ddl_option_dollars_settings_and_copy_never_leak
             "SELECT * FROM t WHERE id = ? OPTION (MAXDOP ?, FAST ?)"
         };
         assert_eq!(
-            crate::redact::redact_sql_for_grammar("SELECT * FROM t WHERE id = 5 OPTION (MAXDOP 1, FAST 10)", grammar),
+            redact_sql_for_grammar("SELECT * FROM t WHERE id = 5 OPTION (MAXDOP 1, FAST 10)", grammar),
             option,
             "{id:?} OPTION cut follows the grammar"
         );
@@ -666,7 +668,7 @@ fn statement_state_machine_hints_ddl_option_dollars_settings_and_copy_never_leak
         }
         if grammar.dollar_quote != culprit_model::dialect::DollarQuote::Disabled {
             assert_eq!(
-                crate::redact::redact_sql_for_grammar("SELECT $1, $2 FROM t WHERE a = $12", grammar),
+                redact_sql_for_grammar("SELECT $1, $2 FROM t WHERE a = $12", grammar),
                 "SELECT $1, $2 FROM t WHERE a = $12",
                 "{id:?} must keep bounded positional dollar markers"
             );
@@ -685,12 +687,12 @@ fn statement_state_machine_hints_ddl_option_dollars_settings_and_copy_never_leak
         {
             assert_redacted_and_idempotent(&id, grammar, settings, "SECRET_CANARY");
         }
-        let unknown_owner = crate::redact::redact_sql_for_grammar(settings, grammar);
+        let unknown_owner = redact_sql_for_grammar(settings, grammar);
         assert!(
             !unknown_owner.contains("SECRET_CANARY"),
             "{id:?} settings canary on every admitted grammar: {unknown_owner:?}"
         );
-        assert_eq!(crate::redact::redact_sql_for_grammar(&unknown_owner, grammar), unknown_owner);
+        assert_eq!(redact_sql_for_grammar(&unknown_owner, grammar), unknown_owner);
 
         // 6. COPY ... FROM STDIN without semicolon cuts off at newline.
         let copy_no_semi = "COPY t FROM STDIN\nSECRET_ROW\t987654321\n\\.";
@@ -709,11 +711,11 @@ fn resource_bounds_depth_cap_strip_cap_and_unambiguous_escape_prefix_hold() {
         let id = owner.id();
         let grammar = owner.grammar();
         assert_eq!(
-            crate::redact::redact_sql_for_grammar(&deep_sql, grammar),
+            redact_sql_for_grammar(&deep_sql, grammar),
             "…",
             "{id:?} must fail closed when parenthesis nesting exceeds the cap"
         );
-        let prose_out = crate::redact::redact_prose_for_grammar(&deep_prose, grammar, ProseSource::Product);
+        let prose_out = redact_prose_for_grammar(&deep_prose, grammar, ProseSource::Product);
         assert_eq!(
             prose_out, "Query `…` done",
             "{id:?} prose code span must fail closed past depth cap: {prose_out:?}"
@@ -723,13 +725,13 @@ fn resource_bounds_depth_cap_strip_cap_and_unambiguous_escape_prefix_hold() {
     let oversize_parts = "[db].[dbo].[orders].[col] ".repeat((culprit_model::sql::MAX_REDACT_INPUT_BYTES / 26) + 2);
     assert!(oversize_parts.len() > culprit_model::sql::MAX_REDACT_INPUT_BYTES);
     let mssql_grammar = roster.require(&crate::engine_ids::MSSQL).unwrap().grammar();
-    assert_eq!(culprit_model::sql::redact_expression_for_grammar(&oversize_parts, mssql_grammar), "…");
+    assert_eq!(redact_expression_for_grammar(&oversize_parts, mssql_grammar), "…");
 
     // Unambiguous E'...' must not roll back fail-closed truncation across earlier unambiguous identifiers.
     for id in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE] {
         let grammar = roster.require(&id).unwrap().grammar();
         let sql = r#"SELECT "orders"."esc" = E'can\'ary-pg-esc' AND "secret_dq_ident_pg'" = 987654321 AND "orders"."dir" = 'C:\' AND "orders"."tok" = 'CANARY_AFTER_DIR'"#;
-        let out = crate::redact::redact_sql_for_grammar(sql, grammar);
+        let out = redact_sql_for_grammar(sql, grammar);
         assert!(
             out.contains("secret_dq_ident_pg"),
             "{id:?} must keep unambiguous quoted identifier before 'C:\\': {out:?}"

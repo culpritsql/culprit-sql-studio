@@ -412,7 +412,7 @@ fn finding_exports_never_name_the_connection_and_redact_query_text() {
             assert!(markdown.starts_with(&format!("## {}\n", text(&public.title))), "{file}: {}", finding.id);
             assert!(html.contains(&format!("<h1>{}</h1>", escape(&public.title))), "{file}: {}", finding.id);
             for query in public.queries.iter().filter_map(|r| report.snapshot.workload.as_ref()?.query(&r.id)).take(3) {
-                let template = culprit_core::redact::redact_sql_for_grammar(query.text.trim(), owner.grammar());
+                let template = culprit_model::sql::redact_sql_for_grammar(query.text.trim(), owner.grammar());
                 assert!(markdown.contains(&format!("sql\n{}\n", template.trim_end())), "{file}: {}", finding.id);
                 assert!(html.contains(&format!("<pre>{}</pre>", escape(&template))), "{file}: {}", finding.id);
             }

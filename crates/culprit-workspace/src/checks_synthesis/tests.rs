@@ -399,10 +399,10 @@ fn real_saved_check_shapes_share_state_and_bound_large_multi_population_details_
         let original = assessments.iter().find(|assessment| assessment.check == lock.check.id.as_str()).unwrap();
         assert_eq!(
             state.reason,
-            original.reason.as_ref().map(|reason| culprit_core::redact::redact_prose_for_grammar(
+            original.reason.as_ref().map(|reason| culprit_model::sql::redact_prose_for_grammar(
                 reason,
                 crate::fixture_admission::fixture_engine(engine_ids::MSSQL).grammar(),
-                culprit_core::redact::ProseSource::Engine,
+                culprit_model::sql::ProseSource::Engine,
             ))
         );
     }

@@ -1,7 +1,7 @@
 //! Rule S7 failing-first corpus: cut clauses at paren depth 0 and external relation functions at any depth.
 
 use super::{all_engines, assert_sql_clean, grammar_of};
-use crate::redact::redact_sql_for_grammar;
+use culprit_model::sql::redact_sql_for_grammar;
 
 #[test]
 fn s7_cut_clauses_and_external_relation_functions() {

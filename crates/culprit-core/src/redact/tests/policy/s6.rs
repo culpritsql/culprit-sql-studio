@@ -1,7 +1,7 @@
 //! Rule S6 failing-first corpus: per-statement state reset at `;` / `GO` and T-SQL implicit boundaries.
 
 use super::{all_engines, assert_sql_clean, grammar_of};
-use crate::redact::redact_sql_for_grammar;
+use culprit_model::sql::redact_sql_for_grammar;
 
 #[test]
 fn s6_resets_state_at_semicolon_across_all_engines() {

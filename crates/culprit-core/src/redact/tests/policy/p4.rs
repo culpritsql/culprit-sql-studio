@@ -1,7 +1,7 @@
 //! Rule P4 failing-first corpus: ambiguous spans withhold the entire remainder from the opener.
 
 use super::{all_engines, assert_prose_clean, grammar_of};
-use crate::redact::{ProseSource, redact_prose_for_grammar};
+use culprit_model::sql::{ProseSource, redact_prose_for_grammar};
 
 #[test]
 fn p4_ambiguous_spans_withhold_the_rest_of_the_text_from_the_opener() {

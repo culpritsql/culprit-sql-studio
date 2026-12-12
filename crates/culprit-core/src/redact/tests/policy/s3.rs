@@ -1,7 +1,7 @@
 //! Rule S3 failing-first corpus: comments and optimizer hints are never kept.
 
 use super::{all_engines, assert_sql_clean, grammar_of};
-use crate::redact::redact_sql_for_grammar;
+use culprit_model::sql::redact_sql_for_grammar;
 
 #[test]
 fn s3_masks_all_comments_hints_and_culprit_marker() {

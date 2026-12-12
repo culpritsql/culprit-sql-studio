@@ -1,12 +1,12 @@
 //! Failing-first redaction policy v2 corpus (rounds 38 & 39) and deterministic property tests.
 
 use crate::dialect::GrammarProfile;
-use crate::redact::{
+use culprit_model::EngineId;
+use culprit_model::sql::{MAX_REDACT_INPUT_BYTES, MAX_REDACT_PAREN_DEPTH, MAX_REDACT_TOKENS};
+use culprit_model::sql::{
     ProseSource, RedactLimit, redact_expression_checked, redact_expression_for_grammar, redact_prose_checked,
     redact_prose_for_grammar, redact_sql_checked, redact_sql_for_grammar,
 };
-use culprit_model::EngineId;
-use culprit_model::sql::{MAX_REDACT_INPUT_BYTES, MAX_REDACT_PAREN_DEPTH, MAX_REDACT_TOKENS};
 
 mod n1;
 mod n2;

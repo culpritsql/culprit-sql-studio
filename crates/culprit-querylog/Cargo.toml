@@ -12,6 +12,7 @@ doctest = false
 
 [dependencies]
 culprit-core.workspace = true
+culprit-model = { path = "../culprit-model", default-features = false }
 serde_json.workspace = true
 
 [dev-dependencies]
