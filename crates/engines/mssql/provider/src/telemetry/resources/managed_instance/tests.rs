@@ -102,8 +102,7 @@ fn native_reader(
 
 #[tokio::test]
 async fn frozen_frame_keeps_the_original_history_and_one_reader_until_exact_final_verification() {
-    let mut budget = CollectionBudget::default();
-    budget.page_rows = 1;
+    let budget = CollectionBudget { page_rows: 1, ..CollectionBudget::default() };
     let reader = ObservedRead::new(replies(vec![first(), frame("2020-01-01T06:00:15Z", "2020-01-01T06:00:30Z")]));
     let calls = reader.calls.clone();
     let mut source = native_reader(reader, default_bounds(), &budget).unwrap();
@@ -121,8 +120,7 @@ async fn frozen_frame_keeps_the_original_history_and_one_reader_until_exact_fina
 
 #[tokio::test]
 async fn native_lookahead_yields_a_retained_partial_prefix_without_extra_population_reads() {
-    let mut budget = CollectionBudget::default();
-    budget.max_snapshot_rows = 1;
+    let budget = CollectionBudget { max_snapshot_rows: 1, ..CollectionBudget::default() };
     let reader = ObservedRead::new(replies(vec![first(), frame("2020-01-01T06:00:15Z", "2020-01-01T06:00:30Z")]));
     let mut source = native_reader(reader, default_bounds(), &budget).unwrap();
     let captured = source.observe().await.unwrap();

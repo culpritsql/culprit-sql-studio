@@ -138,8 +138,9 @@ async fn point_id_role_native_clock_socket_or_final_database_change_refuses_orig
             assert!(!confirmed, "{change}: changed database generation must refuse completion");
             assert_eq!(source.query_count(), 11, "{change}: the same original owner must perform the final recheck");
         } else {
-            let error =
-                source.observe().await.err().expect(&format!("{change}: changed point owner must fence observation"));
+            let Err(error) = source.observe().await else {
+                panic!("{change}: changed point owner must fence observation")
+            };
             assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged, "{change}");
             assert!(source.verify().await.is_err(), "{change}: a fenced source cannot verify");
             assert_eq!(source.query_count(), 7, "{change}: refusal must not dispatch a later clock or recheck");

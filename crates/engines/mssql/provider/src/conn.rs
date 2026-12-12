@@ -1054,7 +1054,7 @@ mod tests {
             for (k, v) in entries {
                 s.options.insert(k.into(), v.into());
             }
-            let err = build_config(&s).err().expect(&format!("MSSQL connector must refuse {label}"));
+            let Err(err) = build_config(&s) else { panic!("MSSQL connector must refuse {label}") };
             assert_eq!(err.code, ErrorCode::InvalidInput, "{label}");
         }
 
@@ -1068,7 +1068,7 @@ mod tests {
 
         let mut undeclared = base();
         undeclared.options.insert("ColumnEncryptionSetting".into(), "CANARY_MS_CE".into());
-        let err = build_config(&undeclared).err().expect("MSSQL connector must refuse undeclared option");
+        let Err(err) = build_config(&undeclared) else { panic!("MSSQL connector must refuse undeclared option") };
         assert_eq!(err.code, ErrorCode::InvalidInput);
         let serialized = serde_json::to_string(&err).unwrap();
         assert!(serialized.contains("ColumnEncryptionSetting"), "{serialized}");

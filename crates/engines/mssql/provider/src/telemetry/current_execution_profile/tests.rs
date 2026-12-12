@@ -30,8 +30,7 @@ async fn exact_frozen_original_verify_reuses_completed_final_proof_without_extra
 
 #[tokio::test]
 async fn stricter_total_caller_cannot_spend_setup_allowance_on_final_identity_or_expand_declared_profile() {
-    let mut budget = CollectionBudget::default();
-    budget.max_queries = 15;
+    let budget = CollectionBudget { max_queries: 15, ..CollectionBudget::default() };
     let reader_limit = ReadSession::budget_after_setup(budget.clone()).unwrap().max_queries;
     let mut io = current::io(native::replies());
     io.inner = FakeRead::new(native::replies()).with_query_limit(reader_limit);
