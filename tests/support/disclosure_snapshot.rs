@@ -1,6 +1,9 @@
 //! One set of populated, engine-owned snapshots for both library and process boundary checks.
 use super::disclosure_probe::*;
-use culprit_core::{DatabaseIdentity, EngineId, LocalizedText, SnapshotDraft, engine_ids};
+use culprit_core::{
+    DatabaseIdentity, EngineId, LocalizedText, Observation, ObservationBody, RecordedSourceAcquisition, SnapshotDraft,
+    SourceOutcome, SourceState, engine_ids,
+};
 
 pub fn engines() -> [EngineId; 6] {
     [
@@ -60,14 +63,31 @@ pub fn marked_snapshot_with_sql(engine: &EngineId, sql: String) -> SnapshotDraft
     query.parameters = Some(VALUE.into());
     let qualified = format!("{SERVER}.{DATABASE}.{SCHEMA}.{TABLE}");
     query.object_name = Some(qualified.clone());
-    query.resolved_write_target = Some(qualified);
+    query.resolved_write_target = Some(qualified.clone());
     if let Some(family) = snapshot.query_families.first_mut() {
         family.sample = sql;
     }
     snapshot.notes.push(culprit_core::CollectorNote {
-        collector: "leak-harness".into(),
+        collector: COLLECTOR.into(),
         message: LocalizedText::raw(markup_probe()),
-        table: Some(format!("{SCHEMA}.{TABLE}")),
+        table: Some(qualified),
     });
+    plant_source_coverage(&mut snapshot);
     snapshot
+}
+
+// A plugin can describe one read both on the snapshot and inside the observation it supplied.
+fn plant_source_coverage(snapshot: &mut SnapshotDraft) {
+    let outcome = SourceOutcome {
+        source: culprit_core::coverage::SourceId::parse(SOURCE).unwrap(),
+        state: SourceState::Partial,
+        reason: Some(LocalizedText::raw(markup_probe())),
+    };
+    let mut observation = Observation::database(
+        SOURCE,
+        ObservationBody::SourceAcquisition(RecordedSourceAcquisition::Unavailable { reason: VALUE.into() }),
+    );
+    observation.coverage = Some(outcome.clone());
+    snapshot.sources.push(outcome);
+    snapshot.observations.push(observation);
 }
