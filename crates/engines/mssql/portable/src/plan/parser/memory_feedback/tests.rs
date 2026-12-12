@@ -45,6 +45,20 @@ fn native(xml: &str, hash: &str) -> culprit_model::Result<Plan> {
 }
 
 #[test]
+fn retained_feedback_distinguishes_declared_unknown_and_malformed_states_without_disclosing_text() {
+    let oversized = "z".repeat(crate::plan::redaction::MAX_FEEDBACK_STATE_BYTES + 1);
+    for value in ["Yes: Percentile Adjusting", "private-state-734", "", "  ", oversized.as_str()] {
+        let attributes = format!(r#"IsMemoryGrantFeedbackAdjusted="{value}""#);
+        let xml = document(&statement(HASH, &format!("<MemoryGrantInfo {attributes}/>"), RUNTIME));
+        let retained = crate::plan::showplan::try_redact_showplan(&xml, &crate::GRAMMAR).unwrap();
+        assert!(!retained.contains("private-state-734") && !retained.contains("zzzz"));
+        let parsed = crate::plan::test_support::parse(&retained).unwrap();
+        assert_eq!(parsed.facts().memory_grant_feedback.as_ref(), Some(&feedback(&attributes)));
+        assert_eq!(crate::plan::showplan::try_redact_showplan(&retained, &crate::GRAMMAR).unwrap(), retained);
+    }
+}
+
+#[test]
 fn all_native_feedback_states_have_distinct_typed_meaning_without_a_version_guess() {
     for (native, expected) in [
         ("No: First Execution", State::FirstExecution),
@@ -97,7 +111,7 @@ fn absent_unknown_and_malformed_attributes_are_not_interchangeable_or_retained_a
     assert_eq!(unknown.state, State::Unrecognized);
     assert!(unknown.issues.is_empty());
     assert!(!serde_json::to_string(&unknown).unwrap().contains("canary"));
-    for value in [String::new(), " ".into(), "x".repeat(MAX_NATIVE_STATE_BYTES + 1)] {
+    for value in [String::new(), " ".into(), "x".repeat(crate::plan::redaction::MAX_FEEDBACK_STATE_BYTES + 1)] {
         let parsed = feedback(&format!("IsMemoryGrantFeedbackAdjusted=\"{value}\""));
         assert_eq!(parsed.state, State::Unrecognized);
         assert_eq!(parsed.issues, [Issue::InvalidState]);

@@ -5,8 +5,6 @@ use culprit_model::plan_facts::{
 };
 use roxmltree::Node;
 
-const MAX_NATIVE_STATE_BYTES: usize = 128;
-
 pub(super) fn read(query_plan: Node<'_, '_>) -> Option<PlanMemoryGrantFeedback> {
     let mut grants = children(query_plan, "MemoryGrantInfo");
     let grant = grants.next()?;
@@ -26,18 +24,10 @@ pub(super) fn read(query_plan: Node<'_, '_>) -> Option<PlanMemoryGrantFeedback> 
     let mut issues = Vec::new();
     let state = match native_state {
         None => State::NotRecorded,
-        Some("No: First Execution") => State::FirstExecution,
-        Some("No: Accurate Grant") => State::AccurateGrant,
-        Some("No: Feedback disabled") => State::DisabledUnstable,
-        Some("Yes: Adjusting") => State::Adjusting,
-        Some("Yes: Percentile Adjusting") => State::PercentileAdjusting,
-        Some("Yes: Stable") => State::Stable,
-        Some(value) => {
-            if value.trim().is_empty() || value.len() > MAX_NATIVE_STATE_BYTES || value.chars().any(char::is_control) {
-                issues.push(Issue::InvalidState);
-            }
+        Some(value) => crate::plan::redaction::memory_feedback_state(value).unwrap_or_else(|| {
+            issues.push(Issue::InvalidState);
             State::Unrecognized
-        }
+        }),
     };
     let previous_grant_kb = previous.and_then(|value| {
         let number = (value.len() <= 20 && value.bytes().all(|byte| byte.is_ascii_digit()))
