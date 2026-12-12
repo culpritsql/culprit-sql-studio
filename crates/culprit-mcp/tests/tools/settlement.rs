@@ -153,11 +153,11 @@ async fn dropped_query_withdraws_approval_and_records_cleanup_failure() {
         assert_eq!(row.outcome, AuditOutcome::Error);
         assert_eq!(row.sql.as_deref(), Some("SELECT ?"));
         assert_eq!(row.sql_len, Some("SELECT 1".len()));
-        let cancelled = culprit_core::telemetry::CollectionStop::Cancelled.error().message;
         if obstruct {
             assert_eq!(row.message.as_deref(), Some("The operation was interrupted. A pending approval may remain."));
         } else {
-            assert_eq!(row.message, Some(cancelled));
+            // The worker settles this cancellation while the runtime is still running.
+            assert_eq!(row.message.as_deref(), Some("query_failed"));
         }
     }
 }
