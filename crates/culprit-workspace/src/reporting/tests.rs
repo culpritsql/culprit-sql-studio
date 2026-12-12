@@ -164,11 +164,20 @@ fn public_digest_replays_only_scoped_selectors_and_never_renders_imported_fields
     let wire = serde_json::to_value(service.digest(None, Some(&scan), None, 100, 5).unwrap()).unwrap();
     assert!(wire["top"].as_array().unwrap().iter().any(|row| row["detail"]["fix"]["sql"].is_object()));
     assert!(current["top"].as_array().unwrap().iter().any(|row| row["detail"]["fix"]["sql"].is_string()));
+    // A counter source cannot compare an observation to itself. Replay both forms of the
+    // earlier digest against the next measurement from the same database and reset epoch.
+    assert!(compare(&current).unwrap()["since"].is_null());
+    let mut next = reports::load_analysis_input_in(&scan, Some(&roster)).unwrap().snapshot;
+    let observed = chrono::DateTime::parse_from_rfc3339(&next.taken_at).unwrap() + chrono::TimeDelta::seconds(1);
+    next.id = observed.format("%Y%m%dT%H%M%SZ").to_string();
+    next.taken_at = observed.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    std::fs::write(&scan, serde_json::to_vec(&next).unwrap()).unwrap();
+    let expected = service.digest_json(None, Some(&scan), None, 100, 5).unwrap();
     for prior in [&current, &wire] {
         let replay = compare(prior).unwrap();
         assert_eq!(replay["since"]["taken_at"], current["taken_at"]);
-        assert_eq!(replay["top"], current["top"]);
-        assert_eq!(replay["index_advice"], current["index_advice"]);
+        assert_eq!(replay["top"], expected["top"]);
+        assert_eq!(replay["index_advice"], expected["index_advice"]);
         for group in ["new", "fixed", "worse", "again"] {
             assert_eq!(replay["since"][group], serde_json::json!([]), "{group}");
         }
