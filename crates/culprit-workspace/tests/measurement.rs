@@ -287,12 +287,12 @@ fn persisted_growth_and_reread_baselines_skip_another_endpoint() {
     .unwrap();
     let mut current = snapshot("second.example", "2026-10-11T00:00:00Z", 200.0, 20.0);
     current.indexes = indexes;
-    assert!(history::growth_baseline(&dir, &current).is_none());
+    assert!(history::growth_baseline(&dir, &current, &roster).is_none());
     culprit_workspace::reports::rebase_on_scans_for_roster(&dir, &mut current, &roster).unwrap();
     assert!(current.contention_before.is_none());
     assert!(current.escalations_before.is_none());
     current.bind_identity(DatabaseIdentity::server(engine_ids::POSTGRES, "shop", "first.example", 5432, None));
-    assert!(history::growth_baseline(&dir, &current).is_some());
+    assert!(history::growth_baseline(&dir, &current, &roster).is_some());
     culprit_workspace::reports::rebase_on_scans_for_roster(&dir, &mut current, &roster).unwrap();
     assert!(current.contention_before.is_some());
     assert!(current.escalations_before.is_some());

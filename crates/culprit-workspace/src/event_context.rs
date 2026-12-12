@@ -136,8 +136,8 @@ impl Events<'_> {
         let history_dir = directory.clone();
         let mut out = self
             .reports
-            .background(move |_| {
-                let history: Vec<trends::Counters> = reports::counters_history(&history_dir, &at)
+            .background(move |reports| {
+                let history: Vec<trends::Counters> = reports::counters_history(&history_dir, &at, reports.roster)
                     .into_iter()
                     .filter(|c| match &latest_counters {
                         Some(latest) => latest.same_series(c),
@@ -205,7 +205,7 @@ impl Events<'_> {
         let mut events = match crate::run_blocking(move || {
             let mut events: Vec<culprit_core::ChangeEvent> =
                 marks::list(&saved_dir).iter().map(marks::Mark::event).collect();
-            events.extend(history::events(&saved_dir, start, end, &roster));
+            events.extend(history::events(&saved_dir, start, end, &roster)?);
             Ok(events)
         })
         .await

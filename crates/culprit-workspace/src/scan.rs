@@ -382,14 +382,14 @@ impl CollectedScan {
         let checked = culprit_core::Snapshot::try_from(snapshot)?;
         let mut snapshot = checked.into_draft()?;
         let recorded_evidence = recorded.clone();
-        let previous = previous.filter(|p| p.id != snapshot.id).and_then(|p| {
-            reports::load_snapshot_for_history(&reports::report_path(&dir, &p.id).ok()?, Some(&roster)).ok()
-        });
+        let previous = previous
+            .filter(|p| p.id != snapshot.id)
+            .and_then(|p| reports::load_snapshot_for_history(&reports::report_path(&dir, &p.id).ok()?, &roster).ok());
         // A replica's usage counters are its own reads: set them aside before anything compares or judges them.
         history::set_aside_replica_usage_in(&mut snapshot, engine);
         let same_database = previous.as_ref().filter(|p| history::same_database(p, &snapshot));
         trends::WorkloadPreparation::Scan { previous: same_database }
-            .apply(&mut snapshot, |at| reports::counters_history(&dir, at));
+            .apply(&mut snapshot, |at| reports::counters_history(&dir, at, &roster));
         // This scan's changes come before the checks: an index the scans saw appear this week isn't unused yet, nor
         // one whose usage counters started over.
         let changes = culprit_core::analysis::history_diff::diff_in(
@@ -401,18 +401,18 @@ impl CollectedScan {
         let mut age_inputs = history::date_new_indexes_admitted(&dir, &mut snapshot, &changes, engine, &roster)?;
         // Lock escalations, index contention and operational counters are counted since startup with no time for each:
         // compare against the earliest compatible scan covering the selected window.
-        reports::apply_counter_baselines_in(&dir, &mut snapshot, previous.as_ref(), engine);
-        reports::apply_compilation_baseline(&dir, &mut snapshot, previous.as_ref());
+        reports::apply_counter_baselines_in(&dir, &mut snapshot, previous.as_ref(), engine, &roster);
+        reports::apply_compilation_baseline(&dir, &mut snapshot, previous.as_ref(), &roster);
         // pg_stat_statements' evictions are counted since its last reset: the oldest of Culprit's scans a day or more
         // back tells the rate they go at now, else the previous scan's count tells new ones.
-        snapshot.evictions_before = reports::evictions_baseline(&dir, &snapshot).or_else(|| {
+        snapshot.evictions_before = reports::evictions_baseline(&dir, &snapshot, &roster).or_else(|| {
             previous
                 .as_ref()
                 .filter(|p| history::same_database(p, &snapshot))
                 .and_then(|p| culprit_core::CountBaseline::from_setting(p, &snapshot, trends::EVICTIONS_SETTING))
         });
         // How big each table was a day or more ago tells how fast it grows.
-        snapshot.sizes_before = history::growth_baseline(&dir, &snapshot);
+        snapshot.sizes_before = history::growth_baseline(&dir, &snapshot, &roster);
         // Refresh stamps after history baselines and age references are attached so every baseline carries
         // tokens from the same workspace key.
         crate::redaction_ingress::stamp_snapshot_with(&mut snapshot, &ingress);

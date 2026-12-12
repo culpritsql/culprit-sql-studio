@@ -7,8 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use culprit_core::{
-    EngineId, EngineOwners, EngineRefusal, Error, MINUTES_PER_DAY, OwnerVisitor, OwnerWalkError, Report, Result,
-    Roster, window_label,
+    EngineId, EngineOwners, EngineRefusal, Error, MINUTES_PER_DAY, Report, Result, Roster, window_label,
 };
 
 use crate::private_fs;
@@ -290,21 +289,32 @@ fn is_report_file(path: &Path) -> bool {
 
 /// Snapshot ids of every saved report, oldest first.
 pub(crate) fn report_ids(dir: &Path) -> Vec<String> {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return Vec::new();
+    try_report_ids(dir).unwrap_or_default()
+}
+
+/// A missing directory is normal before the first scan. A failed enumeration
+/// cannot establish that a requested timeline is empty.
+pub(crate) fn try_report_ids(dir: &Path) -> Result<Vec<String>> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(private_fs::io_error(dir, error)),
     };
-    let mut ids: Vec<String> = entries
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .filter(|p| is_report_file(p))
-        .filter_map(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned()))
-        .collect();
+    let mut ids = Vec::new();
+    for entry in entries {
+        let path = entry.map_err(|error| private_fs::io_error(dir, error))?.path();
+        if is_report_file(&path)
+            && let Some(id) = path.file_stem().and_then(|stem| stem.to_str())
+        {
+            ids.push(id.to_owned());
+        }
+    }
     ids.sort();
-    ids
+    Ok(ids)
 }
 
 /// Running totals of every saved scan in the last [`trends::HISTORY_DAYS`] days, oldest first, from their counters files.
-pub fn counters_history(dir: &Path, now: &str) -> Vec<Counters> {
+pub fn counters_history(dir: &Path, now: &str, roster: &Roster) -> Vec<Counters> {
     let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -318,7 +328,7 @@ pub fn counters_history(dir: &Path, now: &str) -> Vec<Counters> {
         if id_epoch(&id).is_some_and(|t| t < oldest) {
             continue;
         }
-        if let Some(c) = read_counters_scoped(dir, &id, None) {
+        if let Some(c) = read_counters(dir, &id, roster) {
             out.push(c);
         }
     }
@@ -344,7 +354,7 @@ pub(crate) fn rebase_on_scans_in(
     roster: &Roster,
     engine: culprit_core::ResolvedEngine,
 ) {
-    rebase_on_scans_with(dir, snapshot, Some(roster), |before, current| {
+    rebase_on_scans_with(dir, snapshot, roster, |before, current| {
         culprit_core::operations::compare_in(before, current, engine);
     });
 }
@@ -357,17 +367,17 @@ thread_local! {
 fn rebase_on_scans_with(
     dir: &Path,
     snapshot: &mut culprit_core::SnapshotDraft,
-    roster: Option<&Roster>,
+    roster: &Roster,
     compare: impl FnOnce(&culprit_core::SnapshotDraft, &mut culprit_core::SnapshotDraft),
 ) {
     #[cfg(test)]
     REPLAY_REBASES.with(|count| count.set(count.get() + 1));
-    compilation::apply_scoped(dir, snapshot, None, roster);
-    if let Some(baseline) = evictions_baseline_scoped(dir, snapshot, roster) {
+    compilation::apply(dir, snapshot, None, roster);
+    if let Some(baseline) = evictions_baseline(dir, snapshot, roster) {
         snapshot.evictions_before = Some(baseline);
     }
     apply_counter_baselines_with(dir, snapshot, None, roster, compare);
-    rebuild_timeline_scoped(dir, snapshot, roster);
+    rebuild_timeline(dir, snapshot, roster);
 }
 
 /// Compare lock escalations, index lock contention and operational counters against saved scans in `dir`.
@@ -380,7 +390,13 @@ fn apply_counter_baselines(
     snapshot: &mut culprit_core::SnapshotDraft,
     immediate: Option<&culprit_core::SnapshotDraft>,
 ) {
-    apply_counter_baselines_with(dir, snapshot, immediate, None, culprit_core::operations::compare);
+    apply_counter_baselines_with(
+        dir,
+        snapshot,
+        immediate,
+        crate::fixture_admission::fixture_roster(),
+        culprit_core::operations::compare,
+    );
 }
 
 pub(crate) fn apply_counter_baselines_in(
@@ -388,8 +404,9 @@ pub(crate) fn apply_counter_baselines_in(
     snapshot: &mut culprit_core::SnapshotDraft,
     immediate: Option<&culprit_core::SnapshotDraft>,
     engine: culprit_core::ResolvedEngine,
+    roster: &Roster,
 ) {
-    apply_counter_baselines_with(dir, snapshot, immediate, None, |before, current| {
+    apply_counter_baselines_with(dir, snapshot, immediate, roster, |before, current| {
         culprit_core::operations::compare_in(before, current, engine);
     });
 }
@@ -398,7 +415,7 @@ fn apply_counter_baselines_with(
     dir: &Path,
     snapshot: &mut culprit_core::SnapshotDraft,
     immediate: Option<&culprit_core::SnapshotDraft>,
-    roster: Option<&Roster>,
+    roster: &Roster,
     compare: impl FnOnce(&culprit_core::SnapshotDraft, &mut culprit_core::SnapshotDraft),
 ) {
     if !culprit_core::operations::has_baseline_inputs(snapshot) {
@@ -522,32 +539,24 @@ fn apply_counter_baselines_with(
 /// that outran the whole database, everything since a reset in one bucket) reads as the counters say, and a step they
 /// can't account for in full stays marked so. The saved timeline stays where no earlier counters are kept, and only
 /// counters files already saved are read: nothing is written.
-pub fn rebuild_timeline(dir: &Path, snapshot: &mut culprit_core::SnapshotDraft) {
-    rebuild_timeline_scoped(dir, snapshot, None);
-}
-
-fn rebuild_timeline_scoped(dir: &Path, snapshot: &mut culprit_core::SnapshotDraft, roster: Option<&Roster>) {
+pub fn rebuild_timeline(dir: &Path, snapshot: &mut culprit_core::SnapshotDraft, roster: &Roster) {
     trends::WorkloadPreparation::Replay.apply(snapshot, |taken_at| {
         let Some(now) = trends::epoch(taken_at) else { return vec![] };
         let oldest = now - trends::HISTORY_DAYS * 86_400.0;
         report_ids(dir)
             .into_iter()
             .filter(|id| id_epoch(id).is_some_and(|at| at >= oldest - 1.0 && at < now))
-            .filter_map(|id| read_counters_scoped(dir, &id, roster))
+            .filter_map(|id| read_counters(dir, &id, roster))
             .collect()
     });
 }
 
 /// [`trends::evictions_baseline`] over the scans saved in `dir` (the last [`trends::HISTORY_DAYS`] days, a day or more
 /// before `snapshot`), oldest first, stopping at the first the count continues: the oldest. Writes nothing.
-pub fn evictions_baseline(dir: &Path, snapshot: &culprit_core::SnapshotDraft) -> Option<culprit_core::CountBaseline> {
-    evictions_baseline_scoped(dir, snapshot, None)
-}
-
-fn evictions_baseline_scoped(
+pub fn evictions_baseline(
     dir: &Path,
     snapshot: &culprit_core::SnapshotDraft,
-    roster: Option<&Roster>,
+    roster: &Roster,
 ) -> Option<culprit_core::CountBaseline> {
     trends::evictions(snapshot)?;
     let at = trends::epoch(&snapshot.taken_at)?;
@@ -560,7 +569,7 @@ fn evictions_baseline_scoped(
             continue;
         }
         // A report without a counters file has none to give.
-        let Some(counters) = read_counters_scoped(dir, &id, roster) else { continue };
+        let Some(counters) = read_counters(dir, &id, roster) else { continue };
         history.push(counters);
         if let Some(baseline) = trends::evictions_baseline(&history, snapshot) {
             return Some(baseline);
@@ -569,7 +578,7 @@ fn evictions_baseline_scoped(
     None
 }
 
-fn read_counters_scoped(dir: &Path, id: &str, roster: Option<&Roster>) -> Option<Counters> {
+fn read_counters(dir: &Path, id: &str, roster: &Roster) -> Option<Counters> {
     let bytes = read_file(&report_path(dir, id).ok()?.with_extension("counters.json")).ok()?;
     let counters = serde_json::from_slice::<Counters>(&bytes).ok()?;
     admit_history(&counters, roster).ok()?;
@@ -778,30 +787,20 @@ fn read_saved_snapshot(
     let bytes = read_report_bytes(path)?;
     if let Some(roster) = roster {
         storage::preflight_history_plans(path, &bytes, roster, comparison)?;
+        return culprit_model::with_roster_advice_fragments(roster, None, || decode_snapshot_bytes(path, &bytes));
     }
     decode_snapshot_bytes(path, &bytes)
 }
 
-pub(crate) fn load_snapshot_for_history(path: &Path, roster: Option<&Roster>) -> Result<culprit_core::SnapshotDraft> {
-    let mut snapshot = decode_snapshot_in(path, roster)?;
+pub(crate) fn load_snapshot_for_history(path: &Path, roster: &Roster) -> Result<culprit_core::SnapshotDraft> {
+    let mut snapshot = decode_snapshot_in(path, Some(roster))?;
     admit_history(&snapshot, roster)?;
     snapshot.render_recorded_messages();
     Ok(snapshot)
 }
 
-pub(crate) fn admit_history(value: &(impl EngineOwners<EngineId> + ?Sized), roster: Option<&Roster>) -> Result<()> {
-    match roster {
-        Some(roster) => roster.admit_value(value).map_err(Into::into),
-        None => OwnerVisitor::walk(value, &mut |_| true).map_err(|error| {
-            match error {
-                OwnerWalkError::DepthLimit => EngineRefusal::DepthLimit,
-                OwnerWalkError::Refused | OwnerWalkError::InvalidContext | OwnerWalkError::ClaimLimit => {
-                    EngineRefusal::InvalidSource
-                }
-            }
-            .into()
-        }),
-    }
+pub(crate) fn admit_history(value: &(impl EngineOwners<EngineId> + ?Sized), roster: &Roster) -> Result<()> {
+    roster.admit_value(value).map_err(Into::into)
 }
 
 fn decode_snapshot_bytes(path: &Path, bytes: &[u8]) -> Result<culprit_core::SnapshotDraft> {
@@ -916,13 +915,15 @@ thread_local! {
 /// Historical wording can use a prepared scan after its retained native receipts have been checked.
 pub(crate) fn load_timeline_scan(
     path: &Path,
-    roster: Option<&Roster>,
+    roster: &Roster,
 ) -> Result<(culprit_core::SnapshotDraft, crate::analysis::Input, Vec<culprit_core::ChangeEvent>)> {
     let bytes = read_report_bytes(path)?;
-    let scan = decode_snapshot_bytes(path, &bytes)?;
+    storage::preflight_history_plans(path, &bytes, roster, None)?;
+    let scan = culprit_model::with_roster_advice_fragments(roster, None, || decode_snapshot_bytes(path, &bytes))?;
     #[cfg(test)]
     HISTORY_FULL_DECODES.with(|count| count.set(count.get() + 1));
-    let mut input = decode_analysis_input(path, analysis_json(path, &bytes)?, roster, storage::ReplayPurpose::Analyze)?;
+    let mut input =
+        decode_analysis_input(path, analysis_json(path, &bytes)?, Some(roster), storage::ReplayPurpose::Analyze)?;
     admit_history(&scan, roster)?;
     input.admit_history_inputs(roster)?;
     input.validate_retained_binding()?;

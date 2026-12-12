@@ -7,15 +7,7 @@ pub(crate) fn apply(
     dir: &Path,
     snapshot: &mut culprit_core::SnapshotDraft,
     immediate: Option<&culprit_core::SnapshotDraft>,
-) {
-    apply_scoped(dir, snapshot, immediate, None);
-}
-
-pub(super) fn apply_scoped(
-    dir: &Path,
-    snapshot: &mut culprit_core::SnapshotDraft,
-    immediate: Option<&culprit_core::SnapshotDraft>,
-    roster: Option<&Roster>,
+    roster: &Roster,
 ) {
     if culprit_core::facts::mssql::query_compilation(snapshot).is_none() {
         return;

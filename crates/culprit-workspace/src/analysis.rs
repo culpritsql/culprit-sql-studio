@@ -237,7 +237,7 @@ impl Input {
         self.retained.validate_binding(&self.snapshot)
     }
 
-    pub(crate) fn admit_history_inputs(&self, roster: Option<&culprit_core::Roster>) -> culprit_core::Result<()> {
+    pub(crate) fn admit_history_inputs(&self, roster: &culprit_core::Roster) -> culprit_core::Result<()> {
         crate::reports::admit_history(
             &(&self.snapshot, &self.retained.collected, &self.retained.recorded_changes),
             roster,

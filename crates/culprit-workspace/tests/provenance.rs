@@ -328,11 +328,11 @@ fn replay_builds_an_initial_scan_timeline_and_replaces_only_the_history_it_used(
     reports::save(&home, &culprit_core::analysis::analyze_admitted(old.clone(), &[], &roster, engine).unwrap())
         .unwrap();
     assert!(current.workload.as_ref().unwrap().timeline.is_none());
-    reports::rebuild_timeline(&home, &mut current);
+    reports::rebuild_timeline(&home, &mut current, &roster);
     let w = current.workload.as_ref().unwrap();
     assert_eq!(w.timeline.as_ref().unwrap().time_ms.iter().flatten().sum::<f64>(), 100.0);
     let refs = w.history_inputs.clone();
-    reports::rebuild_timeline(&home, &mut current);
+    reports::rebuild_timeline(&home, &mut current, &roster);
     assert_eq!(current.workload.as_ref().unwrap().history_inputs, refs);
     assert_eq!(refs.iter().filter(|r| r.purpose == BaselinePurpose::WorkloadTrend).count(), 1);
     // Pruning the old artifact does not erase measurements already retained with a historical scan.
