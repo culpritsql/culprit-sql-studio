@@ -30,8 +30,8 @@ pub(super) fn is_usage_reset(e: &ChangeEvent) -> bool {
     e.kind == EventKind::StatsReset && e.object.as_deref() == Some(USAGE)
 }
 
-fn path(dir: &Path, id: &str) -> PathBuf {
-    dir.join(format!("{id}{EVENTS_SUFFIX}"))
+fn path(dir: &Path, id: &str) -> Option<PathBuf> {
+    Some(reports::report_path(dir, id).ok()?.with_extension(EVENTS_SUFFIX.trim_start_matches('.')))
 }
 
 #[derive(Serialize, Deserialize)]
@@ -42,7 +42,7 @@ pub(super) struct EventRecord {
 
 fn read_record(dir: &Path, id: &str) -> Option<EventRecord> {
     const MAX_EVENT_BYTES: u64 = 16 * 1024 * 1024;
-    let bytes = crate::private_fs::read_regular_bounded(&path(dir, id), MAX_EVENT_BYTES).ok()?;
+    let bytes = crate::private_fs::read_regular_bounded(&path(dir, id)?, MAX_EVENT_BYTES).ok()?;
     serde_json::from_slice(&bytes).ok()
 }
 
@@ -88,13 +88,14 @@ fn event_inputs(current: &Snapshot, previous: Option<&Snapshot>) -> Vec<culprit_
 /// Keep a scan's changes ([`diff`]) next to its report. Never fails a scan: problems leave no file, and the scan is
 /// compared again the first time it is read.
 pub(crate) fn keep_scan(dir: &Path, current: &Snapshot, previous: Option<&Snapshot>, events: &[ChangeEvent]) {
+    let Some(destination) = path(dir, &current.id) else { return };
     let mut events = events.to_vec();
     for event in &mut events {
         event.clear_rendered_text();
     }
     let record = EventRecord { inputs: event_inputs(current, previous), events };
     if let Ok(json) = serde_json::to_vec(&record) {
-        let _ = private_fs::write_atomic(&path(dir, &current.id), &json);
+        let _ = private_fs::write_atomic(&destination, &json);
     }
 }
 
@@ -136,7 +137,8 @@ pub(super) fn events_traced(
             continue;
         }
         full_reads += 1;
-        let Ok((scan, input, mut recorded)) = reports::load_timeline_scan(&dir.join(format!("{id}.json")), roster)
+        let Ok((scan, input, mut recorded)) =
+            reports::report_path(dir, id).and_then(|file| reports::load_timeline_scan(&file, roster))
         else {
             previous = None;
             continue;
@@ -151,7 +153,7 @@ pub(super) fn events_traced(
         render_events(&mut recorded);
         let before = previous.take().or_else(|| {
             let prior = ids.get(i.checked_sub(1)?)?;
-            reports::load_snapshot_for_history(&dir.join(format!("{prior}.json")), roster).ok()
+            reports::load_snapshot_for_history(&reports::report_path(dir, prior).ok()?, roster).ok()
         });
         let Some(engine) = roster.and_then(|roster| roster.resolve(&scan.server.engine).ok()) else {
             previous = None;

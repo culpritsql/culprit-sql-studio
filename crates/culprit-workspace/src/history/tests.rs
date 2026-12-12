@@ -101,7 +101,8 @@ fn saved_events_render_for_the_reader_without_changing_their_evidence() {
     .object("native-object");
     events.push(raw.clone());
     keep_scan(&dir, &current, Some(&previous), &events);
-    let stored: serde_json::Value = serde_json::from_slice(&std::fs::read(path(&dir, &current.id)).unwrap()).unwrap();
+    let stored: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(path(&dir, &current.id).unwrap()).unwrap()).unwrap();
     assert!(
         stored["events"]
             .as_array()
