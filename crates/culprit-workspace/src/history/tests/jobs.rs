@@ -86,23 +86,22 @@ fn history_checks_the_native_run_receipt_in_the_report_and_cached_sidecar() {
         if cached {
             keep_scan(dir.path(), &scan, None, std::slice::from_ref(&job));
         }
-        let valid = read_timeline(dir.path());
+        let valid = read_timeline(dir.path()).unwrap();
         assert!(valid.contains(&job), "authentic receipt with cached={cached}");
 
         if cached {
             keep_scan(dir.path(), &scan, None, std::slice::from_ref(&false_job));
-            let events = read_timeline(dir.path());
+            let events = read_timeline(dir.path()).unwrap();
             assert!(events.contains(&job));
             assert!(!events.iter().any(|change| change.id == false_job.id));
         }
 
-        std::fs::remove_file(path(dir.path(), &scan.id)).unwrap();
+        std::fs::remove_file(path(dir.path(), &scan.id).unwrap()).unwrap();
         report.evidence.as_mut().unwrap().recorded_changes = vec![false_job.clone()];
         reports::save(dir.path(), &report).unwrap();
         if cached {
             keep_scan(dir.path(), &scan, None, std::slice::from_ref(&false_job));
         }
-        let events = read_timeline(dir.path());
-        assert!(!events.iter().any(|change| change.id == false_job.id), "substituted receipt with cached={cached}");
+        assert!(read_timeline(dir.path()).is_err(), "substituted receipt with cached={cached}");
     }
 }

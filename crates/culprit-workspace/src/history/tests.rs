@@ -266,6 +266,20 @@ fn index_age_uses_its_database_and_past_scans() {
 }
 
 #[test]
+fn an_unreadable_saved_scan_is_not_a_clean_timeline() {
+    let dir = tempfile::tempdir().unwrap();
+    let roster = crate::fixture_admission::fixture_roster();
+    let start = epoch("2026-10-10T00:00:00Z").unwrap();
+    let end = epoch("2026-10-12T08:00:00Z").unwrap();
+    assert!(events(dir.path(), start, end, roster).unwrap().is_empty());
+    let file = dir.path().join("20261011T080000.000Z.json");
+    for invalid in [r#"{"snapshot":null}"#, r#"{"snapshot":{"server":false}}"#, "{"] {
+        std::fs::write(&file, invalid).unwrap();
+        assert!(events(dir.path(), start, end, roster).is_err());
+    }
+}
+
+#[test]
 fn missing_event_sidecar_recovers_database_recorded_changes_from_the_report() {
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
     let owner = roster.require(&engine_ids::POSTGRES).unwrap();
