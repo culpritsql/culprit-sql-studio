@@ -150,6 +150,12 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     read_safety: &READ_SAFETY,
 };
 
+fn keeps_deadlock_collection_sentence(line: &str) -> bool {
+    line == t!("provider.mssql.deadlocks.configured_file_unavailable")
+        || line == t!("provider.mssql.deadlocks.configured_file_recent")
+        || line == t!("provider.mssql.deadlocks.database_session_recent")
+}
+
 pub(crate) static PLAN: PlanProfile = PlanProfile {
     system_relation: |catalog, schema, _| {
         catalog.is_some_and(|name| name.eq_ignore_ascii_case("mssqlsystemresource"))
@@ -183,6 +189,7 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
         args: &[("error", "1205")],
     }),
     deadlock_limitation: None,
+    keeps_deadlock_collection_sentence,
     dialect: &Mssql,
     parent_advice_kinds: &[],
     table_dialects: &[],

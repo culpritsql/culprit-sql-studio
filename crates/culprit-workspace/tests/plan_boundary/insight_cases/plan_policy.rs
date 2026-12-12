@@ -510,6 +510,7 @@ fn fixture_policy(
         unsupported_format: base.plan.unsupported_format,
         deadlock_retry_detail: base.plan.deadlock_retry_detail,
         deadlock_limitation: base.plan.deadlock_limitation,
+        keeps_deadlock_collection_sentence: base.plan.keeps_deadlock_collection_sentence,
         dialect: base.plan.dialect,
         parent_advice_kinds: base.plan.parent_advice_kinds,
         table_dialects: base.plan.table_dialects,

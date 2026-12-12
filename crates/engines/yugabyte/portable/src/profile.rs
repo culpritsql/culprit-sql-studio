@@ -111,6 +111,7 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
     unsupported_format: Some(family::unsupported_explain_format),
     deadlock_retry_detail: Some(family::DEADLOCK_RETRY_DETAIL),
     deadlock_limitation: Some(TextSpec { key: catalog_key!("core.engines.yugabyte.deadlocks"), args: &[] }),
+    keeps_deadlock_collection_sentence: |_| false,
     dialect: &Yugabyte,
     parent_advice_kinds: &[],
     table_dialects: &[],
