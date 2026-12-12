@@ -157,8 +157,7 @@ PerformanceCounterPopulation.ts PerformanceCounterReport.ts PlanBaseline.ts
 PlanDefinition.ts PlanHistory.ts PlanIndexUse.ts PlanVariant.ts
 PoolSettingField.ts PoolSettingsReport.ts PopulationSnapshots.ts PostgresAnswer.ts
 PostgresCleanupPin.ts
-PostgresCopyWorkObservation.ts PostgresErrorInterval.ts
-PostgresErrorReading.ts
+PostgresCopyWorkObservation.ts
 PostgresPrerequisite.ts
 PostgresSessionContext.ts
 

@@ -9,6 +9,8 @@ fn export_engine_declarations() {
     crate::facts::PostgresFact::<(), (), (), (), (), (), ()>::export(&config).unwrap();
     crate::timescale::HypertableStorage::export(&config).unwrap();
     crate::timescale::HypertableChunk::export(&config).unwrap();
+    crate::replication_errors::PostgresErrorInterval::export(&config).unwrap();
+    crate::replication_errors::PostgresErrorReading::export(&config).unwrap();
     crate::replication_errors::PostgresReplicationError::export(&config).unwrap();
     crate::replication_errors::PostgresSubscriptionConflict::export(&config).unwrap();
     use crate::settings::cohort::*;

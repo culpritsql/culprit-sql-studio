@@ -10,7 +10,6 @@ use super::{PostgresReplicationError, PostgresSubscriptionConflict};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
 pub struct PostgresErrorReading {
@@ -23,6 +22,41 @@ pub struct PostgresErrorReading {
 impl PostgresErrorReading {
     fn endpoint(&self) -> CounterEndpoint<'_> {
         CounterEndpoint { reference: &self.reference, at: &self.observed_at, value: &self.value }
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct PostgresErrorInterval {
+    pub error: PostgresReplicationError,
+    pub member: String,
+    pub subject: String,
+    pub reset_at: String,
+    pub before: PostgresErrorReading,
+    pub after: PostgresErrorReading,
+}
+
+impl PostgresErrorInterval {
+    pub fn increase(&self) -> Option<u64> {
+        increase(self.error, &self.member, &self.subject, &self.reset_at, &self.before, &self.after)
+    }
+
+    pub fn title(&self) -> String {
+        title(self.error, &self.subject, self.increase())
+    }
+
+    pub fn guidance(&self) -> String {
+        guidance(self.error, &self.before.observed_at, &self.after.observed_at)
+    }
+
+    pub fn subscription_conflict_changes(&self) -> impl Iterator<Item = (PostgresSubscriptionConflict, u64)> + '_ {
+        subscription_conflict_changes(&self.before, &self.after)
+    }
+
+    pub fn conflict_details(&self) -> Vec<String> {
+        conflict_details(&self.before, &self.after)
     }
 }
 
@@ -142,6 +176,81 @@ mod tests {
             value: value.into(),
             subscription_conflicts: conflicts.iter().map(|&(k, v)| (k, v.into())).collect(),
         }
+    }
+
+    #[test]
+    fn replay_binds_the_original_subscription_key_even_when_the_name_and_counts_match() {
+        use crate::replication_errors::{PostgresErrorReadings, PostgresErrorRow};
+        use culprit_model::{
+            DatabaseIdentity, MeasurementScope, NativeIdentity, ResetMarker, StateSourceCoverage,
+            native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
+        };
+        use culprit_protocol::{ObservedSample, ObservedSourceId, StateSnapshotDescription};
+
+        let error = PostgresReplicationError::Apply;
+        let native = error.native_source();
+        let name = error.native_counter();
+        let observed_at = "2026-01-01T02:00:00Z";
+        let reset_at = "2026-01-01T00:00:00Z";
+        let member = digest(b"member");
+        let database = DatabaseIdentity::server(crate::ID, "shop", "route.invalid", 5432, None);
+        let header = StateSnapshotDescription {
+            dataset: (),
+            observed_from: observed_at.into(),
+            observed_until: observed_at.into(),
+            records: 1,
+            sources: vec![StateSourceCoverage::collected(native.into(), 1)],
+        };
+        let scope = MeasurementScope::Database;
+        let mut sample = NativeCounterSample::gauge(name, 7, CounterUnit::Count, scope, native, name);
+        sample.nature = CounterNature::Cumulative;
+        sample.reset = ResetMarker::At(reset_at.into());
+        let counters = NativeCounterSet {
+            identity: NativeIdentity::new(native)
+                .qualified("dbid", "16384")
+                .qualified("postmaster_started_at", reset_at)
+                .qualified("subid", "42"),
+            scope,
+            counters: vec![sample],
+            ratios: vec![],
+            ratio_gaps: vec![],
+            properties: BTreeMap::from([
+                ("counter_member".into(), member.clone()),
+                ("counter_observed_at".into(), observed_at.into()),
+                ("in_recovery".into(), "false".into()),
+                ("subname".into(), "orders_sub".into()),
+            ]),
+        };
+        let native_key = NativeRecordIdentity::Operational { source: native.into(), key: counters.key().unwrap() };
+        let mut before = reading("obs-1", "2026-01-01T01:00:00Z", "4", &[]);
+        let mut after = reading("obs-2", observed_at, "7", &[]);
+        before.reference.native_key = native_key.clone();
+        after.reference.native_key = native_key;
+        let interval = PostgresErrorInterval {
+            error,
+            member,
+            subject: "orders_sub".into(),
+            reset_at: reset_at.into(),
+            before,
+            after,
+        };
+        let source = ObservedSourceId::new(native);
+        let key = counters.key().unwrap();
+        let row = || PostgresErrorRow {
+            sample: ObservedSample { source: &source, key: &key, identity: None, window: None },
+            counters: &counters,
+            reference: &interval.after.reference,
+        };
+        assert_eq!(interval.increase(), Some(3));
+        assert!(interval.matches_sample(&database, &header, &row()));
+        assert!(PostgresErrorReadings::from_samples(&database, &header, [row(), row()]).is_err());
+        let mut replaced = counters.clone();
+        replaced.identity = replaced.identity.qualified("subid", "43");
+        let replacement_key = replaced.key().unwrap();
+        let mut different = row();
+        different.counters = &replaced;
+        different.sample.key = &replacement_key;
+        assert!(!interval.matches_sample(&database, &header, &different));
     }
 
     #[test]
