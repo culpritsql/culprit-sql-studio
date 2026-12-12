@@ -22,6 +22,13 @@ pub use proof::{
 pub use domain::{CaptureDomain, RecordBinding};
 pub(crate) use domain::{ExportCapture, authenticate_row};
 
+/// Borrow journal and warehouse proofs without rematerializing their rows or changing caller order.
+pub fn borrow_originals<D: OriginalProjectionTypes>(
+    proofs: &[impl OriginalProjection<D>],
+) -> Vec<&dyn OriginalProjection<D>> {
+    proofs.iter().map(|proof| proof as &dyn OriginalProjection<D>).collect()
+}
+
 /// Admit the selected rows after the reader has authenticated their receipt and membership.
 pub fn admit_records_in<'a, Row: culprit_protocol::RetainedRecord + 'a>(
     source: &Row::Source,

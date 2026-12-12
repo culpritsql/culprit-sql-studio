@@ -82,8 +82,7 @@ impl ChecksSynthesizer {
             MAX_DERIVED_CAPTURES,
             EvidenceCapture::verified_original,
         )?;
-        let borrowed =
-            originals.iter().map(|original| original as &dyn OriginalProjection<NativeProjection>).collect::<Vec<_>>();
+        let borrowed = culprit_evidence::original_projection::borrow_originals(&originals);
         self.analyze_originals_in(&borrowed, recorded_at, display, vec![], roster)
     }
     pub fn analyzer(&self) -> ComponentVersion {
