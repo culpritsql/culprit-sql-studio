@@ -919,7 +919,10 @@ fn an_explicit_recompile_hint_is_the_planning_time_fix() {
     let id = "planning-time:249";
     // Only an entry whose recorded compiles all fall within the period can support this comparison: the collector
     // then reports them as the query's planning.
-    let c = s.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == "249").unwrap().costs.as_mut().unwrap();
+    let query = s.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == "249").unwrap();
+    super::record_compilation_policy(&s.server.engine, query);
+    assert_eq!(query.recompile_on_execution, Some(true));
+    let c = query.costs.as_mut().unwrap();
     c.compile_history = Some(culprit_core::signals::CompileHistory {
         count: 300.0,
         total_ms: 6900.0,
@@ -942,6 +945,8 @@ fn an_explicit_recompile_hint_is_the_planning_time_fix() {
     // Hint text in a comment/literal is not evidence of a compile request. Aggregate counts authorize no policy SQL.
     let q = s.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == "249").unwrap();
     q.text = q.text.replace("OPTION (RECOMPILE)", "/* OPTION (RECOMPILE) */ AND N'OPTION (RECOMPILE)' <> N''");
+    super::record_compilation_policy(&s.server.engine, q);
+    assert_eq!(q.recompile_on_execution, Some(false));
     let r = {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();

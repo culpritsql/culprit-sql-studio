@@ -78,11 +78,14 @@ pub struct StatementEvidence<'a> {
 impl StatementEvidence<'_> {
     pub fn explanation(self, explanation: String) -> QueryStoreStatementExplanation {
         let (preview, preview_truncated, unavailable) = match self.payload {
-            DefinitionPayload::Available { text, .. } => (
-                Some(text.chars().take(STATEMENT_PREVIEW_CHARACTERS).collect()),
-                text.chars().count() > STATEMENT_PREVIEW_CHARACTERS,
-                None,
-            ),
+            DefinitionPayload::Available { text, .. } => {
+                let prefix = culprit_model::sql::scanner::template_prefix(
+                    text,
+                    culprit_mssql_portable::PROFILE.grammar(),
+                    STATEMENT_PREVIEW_CHARACTERS,
+                );
+                (Some(prefix.to_owned()), prefix.len() < text.len(), None)
+            }
             DefinitionPayload::Unavailable { reason } => (None, false, Some(*reason)),
         };
         QueryStoreStatementExplanation {
@@ -118,7 +121,9 @@ mod tests {
 
     #[test]
     fn truncates_long_preview_and_explains_unavailable_payload() {
-        let long = "a".repeat(STATEMENT_PREVIEW_CHARACTERS + 10);
+        let prefix = format!("SELECT {} FROM", "order_id, ".repeat(48) + "customer_id");
+        let long = format!("{prefix} [customer table with a long private suffix]");
+        assert!(prefix.len() < STATEMENT_PREVIEW_CHARACTERS && long.len() > STATEMENT_PREVIEW_CHARACTERS);
         let available = DefinitionPayload::from_redacted_text(long);
         let rendered = StatementEvidence {
             binding: QueryStoreStatementBinding::Captured,
@@ -129,7 +134,7 @@ mod tests {
         }
         .explanation("captured".into());
         assert!(rendered.preview_truncated);
-        assert_eq!(rendered.preview.as_deref().map(str::len), Some(STATEMENT_PREVIEW_CHARACTERS));
+        assert_eq!(rendered.preview.as_deref(), Some(prefix.as_str()));
         assert!(rendered.unavailable.is_none());
 
         let restricted = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted };
@@ -147,16 +152,26 @@ mod tests {
     }
 
     #[test]
+    fn an_oversized_unicode_identifier_is_withheld_before_preview_selection() {
+        let payload = DefinitionPayload::sql_with_grammar(
+            &format!("SELECT [{}] FROM dbo.orders", "界".repeat(600)),
+            culprit_mssql_portable::PROFILE.grammar(),
+        );
+        let DefinitionPayload::Available { text, .. } = payload else { panic!("expected masked statement") };
+        assert_eq!(text, "SELECT … FROM dbo.orders");
+    }
+
+    #[test]
     fn captured_origin_and_unicode_preview_use_the_existing_payload_and_character_limit() {
         for origin in
             [StatementOrigin::Application, StatementOrigin::CulpritMonitoring, StatementOrigin::EngineInternal]
         {
             let expected_template = (origin == StatementOrigin::CulpritMonitoring)
                 .then(|| culprit_model::plan::digest(b"original-capture-monitoring-template"));
+            let columns = (0..44).map(|i| format!("[界{i:07}],")).collect::<String>();
             let payload = DefinitionPayload::sql_with_grammar(
                 &format!(
-                    "SELECT 'private-captured-canary' AS secret, [{}] FROM dbo.orders OPTION(RECOMPILE)",
-                    "界".repeat(600)
+                    "SELECT 'private-captured-canary' AS secret, {columns}amount FROM dbo.orders OPTION(RECOMPILE)"
                 ),
                 culprit_mssql_portable::PROFILE.grammar(),
             );
@@ -173,6 +188,7 @@ mod tests {
             assert_eq!(statement.monitoring_template_id, expected_template);
             assert!(statement.preview_truncated);
             let preview = statement.preview.as_deref().unwrap();
+            assert_eq!(preview, format!("SELECT '?' AS secret, {columns}amount"));
             assert_eq!(preview.chars().count(), STATEMENT_PREVIEW_CHARACTERS);
             assert!(preview.len() > STATEMENT_PREVIEW_CHARACTERS);
             assert!(!preview.contains("private-captured-canary"));

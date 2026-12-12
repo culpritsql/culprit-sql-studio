@@ -54,6 +54,13 @@ fn granted_fix(engine: &culprit_model::EngineId, finding: &culprit_core::Finding
     granted_suggested(engine, finding.fix.as_ref()?.sql.as_ref())
 }
 
+/// Capture the original statement's policy fact before any SQL projection cuts its hints.
+fn record_compilation_policy(engine: &culprit_model::EngineId, query: &mut culprit_core::QueryStat) {
+    let owner = culprit_portable_roster::builtin_roster().require(engine).unwrap();
+    query.recompile_on_execution =
+        culprit_model::plan::DefinitionPayload::detect_recompile_on_execution(&query.text, owner.grammar());
+}
+
 /// Stand in for a file identity already stamped by the workspace on live intake.
 fn fixture_file_token(name: &str) -> culprit_model::RedactionToken {
     let digest = culprit_core::telemetry::digest(name.as_bytes());
@@ -108,8 +115,16 @@ pub fn words(engine: &culprit_model::EngineId, f: &culprit_core::Finding) -> Str
 /// What the built-in check `id` finds in `s` on its own, before the report refines its findings.
 pub fn run(id: &str, s: &culprit_core::SnapshotDraft) -> Vec<culprit_core::Finding> {
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&s.server.engine)).unwrap();
+    run_with_roster(id, s, &roster)
+}
+
+fn run_with_roster(
+    id: &str,
+    s: &culprit_core::SnapshotDraft,
+    roster: &culprit_model::Roster,
+) -> Vec<culprit_core::Finding> {
     let owner = roster.require(&s.server.engine).unwrap();
-    let engines = culprit_core::CheckEngines::Admitted(&roster);
+    let engines = culprit_core::CheckEngines::Admitted(roster);
     culprit_core::analysis::all()
         .into_iter()
         .find(|check| check.info_in(engines).id == id)

@@ -111,7 +111,8 @@ fn workspace(path: &std::path::Path, roster: Roster, provider: PlanSource, input
         .add_connection(NewConnection {
             name: "sample".into(),
             input: input.into(),
-            auth: Some(culprit_core::AuthKind::NONE),
+            auth: Some(culprit_core::AuthKind::PASSWORD),
+            password: Some("plan-source-fixture".into()),
             environment: culprit_core::Environment::Development,
             ..Default::default()
         })

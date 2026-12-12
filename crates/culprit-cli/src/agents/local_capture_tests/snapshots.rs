@@ -313,7 +313,8 @@ async fn compilation_retains_verified_bounded_sql_and_historical_incarnation_wit
         native.statement = if payload == "restricted" {
             DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted }
         } else {
-            let columns = (0..80).map(|index| format!("column_{index}")).collect::<Vec<_>>().join(",");
+            // End the first 512 characters exactly at a complete column name.
+            let columns = (0..80).map(|index| format!("column_{index:03}")).collect::<Vec<_>>().join(",");
             DefinitionPayload::sql_with_grammar(
                 &format!("SELECT {columns} FROM dbo.original_compile_input WHERE private_value='raw-literal-canary'"),
                 culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
@@ -348,6 +349,7 @@ async fn compilation_retains_verified_bounded_sql_and_historical_incarnation_wit
             assert!(entry["statement"]["unavailable_explanation"].is_string());
         } else {
             assert!(entry["statement"]["preview"].as_str().unwrap().starts_with("SELECT"));
+            assert!(entry["statement"]["preview"].as_str().unwrap().ends_with("column_045"));
             assert_eq!(entry["statement"]["preview"].as_str().unwrap().chars().count(), 512);
             assert_eq!(entry["statement"]["preview_truncated"], true);
             assert!(entry["statement"]["unavailable"].is_null());

@@ -125,12 +125,13 @@ fn absent_authenticated_originals_do_not_create_recorded_context_or_sql() {
 #[test]
 fn recorded_excerpt_and_client_values_are_bounded_and_terminal_control_text_is_escaped() {
     let mut report = report(DefinitionPayload::sql_with_grammar(
-        &format!("SELECT {} FROM dbo.hidden_tail", "列".repeat(1000)),
+        &format!("SELECT {}[最終列] FROM dbo.hidden_tail", "[列], ".repeat(200)),
         culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
     ));
     report.recorded_incident.as_mut().unwrap().client.as_mut().unwrap().application =
         Some(format!("label\n\x1b[31m{}", "x".repeat(500)));
     let output = page_waits(&report);
+    assert!(output.contains(culprit_model::REDACTED_PLACEHOLDER));
     assert!(!output.contains("dbo.hidden_tail"));
     assert!(output.contains("label\\n\\u{1b}[31m"));
     assert!(!output.contains('\x1b'));
@@ -182,7 +183,7 @@ fn earlier_task_unavailability_is_preserved_without_a_fallback_statement() {
 #[test]
 fn task_request_output_preserves_common_count_and_unicode_detail_limits() {
     let mut report = task_report(DefinitionPayload::sql_with_grammar(
-        &format!("SELECT {} FROM hidden_sql_tail", "列".repeat(1000)),
+        &format!("SELECT {}[最終列] FROM hidden_sql_tail", "[列], ".repeat(200)),
         culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
     ));
     let mut entry = report.entries.remove(0);

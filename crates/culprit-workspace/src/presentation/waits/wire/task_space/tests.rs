@@ -37,18 +37,23 @@ fn redacted_policy() -> SqlDisclosure {
     SqlDisclosure::redacted(engine)
 }
 
+fn long_current_request() -> (TaskSpaceCurrentRequest, String) {
+    let prefix = format!("SELECT {}col FROM", "[列], ".repeat(98));
+    assert_eq!(prefix.chars().count(), 505);
+    let raw = format!("{prefix} [orders_archive] WHERE note=N'current-mcp-secret-canary'");
+    let payload = DefinitionPayload::sql_with_grammar(&raw, granted_policy().grammar());
+    (current(payload), prefix)
+}
+
 #[test]
 fn compact_current_request_keeps_its_interval_and_bounded_redacted_sql_without_private_payload_metadata() {
-    let raw = format!("SELECT {} FROM dbo.orders WHERE note=N'current-mcp-secret-canary'", "列".repeat(700));
-    let context = current(DefinitionPayload::sql_with_grammar(
-        &raw,
-        culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
-    ));
+    let (context, prefix) = long_current_request();
     let value = entry(&explanation(Some(context.clone())), granted_policy());
     let current = &value["current_request"];
     assert_eq!(current["request"], json!(context.request));
     assert_eq!(current["request_check_bounds"], json!({"from":context.observed_from,"until":context.observed_until}));
     assert_eq!(current["client"], json!(context.client));
+    assert_eq!(current["statement"]["preview"], format!("{prefix} [order"));
     assert_eq!(current["statement"]["preview"].as_str().unwrap().chars().count(), 512);
     assert_eq!(current["statement"]["preview_truncated"], true);
     assert_eq!(current["qualification"], culprit_core::t!("view.task_space.current_request.qualification"));
@@ -73,16 +78,12 @@ fn compact_current_request_keeps_its_interval_and_bounded_redacted_sql_without_p
 
 #[test]
 fn redacted_task_space_withholds_client_and_masks_identities_while_keeping_bounds_and_statement_shape() {
-    let raw = format!("SELECT {} FROM dbo.orders WHERE note=N'current-mcp-secret-canary'", "列".repeat(700));
-    let context = current(DefinitionPayload::sql_with_grammar(
-        &raw,
-        culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
-    ));
+    let (context, prefix) = long_current_request();
     let value = entry(&explanation(Some(context.clone())), redacted_policy());
     let current = &value["current_request"];
     assert!(current["client"].is_null());
     assert_eq!(current["request_check_bounds"], json!({"from":context.observed_from,"until":context.observed_until}));
-    assert_eq!(current["statement"]["preview"], "SELECT");
+    assert_eq!(current["statement"]["preview"], prefix);
     assert_eq!(current["statement"]["preview_truncated"], true);
     let encoded = value.to_string();
     for secret in [
