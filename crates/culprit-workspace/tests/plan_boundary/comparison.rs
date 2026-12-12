@@ -206,6 +206,7 @@ mod tests {
         let mut cheap = seek_plan();
         crate::plan_boundary::fixture::edit(&mut cheap, |cheap| {
             cheap.root.children[1].self_cost = 0.0;
+            // The kind remains a seek, but the unregistered operator label cannot be published.
             cheap.root.children[0].op = "Index Seek (minor)".into();
         });
         let pg = plan(ids::POSTGRES, node("Seq Scan", NodeKind::Scan, Some("public.orders"), None, 50.0, vec![]));
@@ -381,7 +382,7 @@ plan B runs the same steps as plan A.
   ? Estimates: plan B: estimated 10 rows from orders, got 4.0K. | Estimates this far off lead to the wrong join type, too little memory or a needless scan.
 ## minor
 plan B seeks ix_orders_customer where plan A seeks ix_orders_customer.
-  Access: orders: Index Seek (ix_orders_customer) → Index Seek (minor) (ix_orders_customer) | 33% of the plan's cost in A, 33% in B
+  Access: orders: Index Seek (ix_orders_customer) → … (ix_orders_customer) | 33% of the plan's cost in A, 33% in B
   Cost: Key Lookup on orders: 50% → 0% of the plan's cost | -
 ## engines
 These plans come from different engines (SQL Server and PostgreSQL), so their costs aren't comparable.
