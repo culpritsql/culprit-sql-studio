@@ -36,19 +36,31 @@ pub fn markup_probe() -> String {
 }
 
 pub fn marked_snapshot(engine: &EngineId) -> SnapshotDraft {
+    marked_snapshot_with_sql(engine, planted_sql())
+}
+
+pub fn marked_snapshot_with_sql(engine: &EngineId, sql: String) -> SnapshotDraft {
     let mut snapshot: SnapshotDraft = serde_json::from_str(demo(engine)).expect("demo snapshot");
-    let sql = planted_sql();
+    assert_eq!(&snapshot.server.engine, engine, "wrong fixture owner");
+    assert_eq!(snapshot.identity.as_ref().map(|identity| &identity.engine), Some(engine));
+    assert!(violation(&sql).is_some(), "the test statement must contain private input");
     snapshot.server.database = DATABASE.into();
-    snapshot.bind_identity(DatabaseIdentity::server(engine.clone(), DATABASE, HOST, 1, Some(TENANT.into())));
-    if let Some(workload) = snapshot.workload.as_mut()
-        && let Some(query) = workload.queries.first_mut()
-    {
-        query.text = sql.clone();
-        query.parameters = Some(VALUE.into());
-        let qualified = format!("{SERVER}.{DATABASE}.{SCHEMA}.{TABLE}");
-        query.object_name = Some(qualified.clone());
-        query.resolved_write_target = Some(qualified);
-    }
+    let identity = if engine == &engine_ids::SQLITE {
+        DatabaseIdentity::file(engine.clone(), DATABASE, format!("/{TENANT}/{HOST}/{DATABASE}.db"))
+    } else {
+        DatabaseIdentity::server(engine.clone(), DATABASE, HOST, 1, Some(TENANT.into()))
+    };
+    snapshot.bind_identity(identity);
+    let query = snapshot
+        .workload
+        .as_mut()
+        .and_then(|workload| workload.queries.first_mut())
+        .expect("each engine fixture must exercise the statement publisher");
+    query.text = sql.clone();
+    query.parameters = Some(VALUE.into());
+    let qualified = format!("{SERVER}.{DATABASE}.{SCHEMA}.{TABLE}");
+    query.object_name = Some(qualified.clone());
+    query.resolved_write_target = Some(qualified);
     if let Some(family) = snapshot.query_families.first_mut() {
         family.sample = sql;
     }
