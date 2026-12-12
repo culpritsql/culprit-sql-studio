@@ -26,6 +26,7 @@ pub(crate) mod qualification_types;
 pub use metadata::InspectedCaptureManifest;
 mod eviction;
 mod file_feeds;
+pub(crate) mod records;
 pub(crate) mod repository;
 #[cfg(test)]
 pub(crate) use culprit_core::telemetry::diagnostic_custody::eligible_source as diagnostic_source_eligible;
