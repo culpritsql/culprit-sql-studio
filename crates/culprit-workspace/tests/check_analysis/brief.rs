@@ -1359,17 +1359,16 @@ fn a_statement_that_waited_is_not_rewritten() {
     }
     assert!(demo.findings.iter().any(|f| f.check == "lock-time"), "the demo's lock-time finding");
     // Settings-only SQL catches the next wait; it doesn't turn the fix into a rewrite of the waiting statement.
-    let mut f = demo.findings.iter().find(|f| f.check == "lock-time").unwrap().clone();
-    for sql in ["ALTER SYSTEM SET log_lock_waits = 'on';\nSELECT pg_reload_conf();", "SET GLOBAL slow_query_log = ON;"]
-    {
-        f.fix.as_mut().unwrap().sql = Some(culprit_model::SuggestedSql::user_statement(sql));
-        let section = codebase(&{
-            let report: &culprit_core::Report = &demo;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-            culprit_core::analysis::agent_brief_in(&admitted, &f).unwrap()
-        });
+    let mut pg_wait = about_query(&postgres, "lock");
+    pg_wait.facts.refine_role = Some(culprit_core::FindingRole::LockTime);
+    let mysql_wait = demo.findings.iter().find(|f| f.check == "lock-time").unwrap().clone();
+    for (report, mut finding, sql) in [
+        (&postgres, pg_wait, "ALTER SYSTEM SET log_lock_waits = 'on';\nSELECT pg_reload_conf();"),
+        (&demo, mysql_wait, "SET GLOBAL slow_query_log = ON;"),
+    ] {
+        finding.fix.as_mut().unwrap().sql = Some(culprit_model::SuggestedSql::user_statement(sql));
+        let admitted = crate::fixture_admission::admit_report(report);
+        let section = codebase(&culprit_core::analysis::agent_brief_in(&admitted, &finding).unwrap());
         assert!(section.contains("Capture the native lock resource"), "{section}");
         assert!(!section.contains("an ORM change or a query rewrite"), "{section}");
         assert!(section.contains("setting in the fix's SQL belongs to the database server"), "{section}");

@@ -1752,13 +1752,19 @@ verify: Re-scan after migrating shop.ticket_events.event_guid to `binary(16)`: t
         ),
     ];
     for (engine, expected) in natively {
-        s.server.engine = engine.clone();
+        // A catalog can be reproduced on each engine. Its scan identity and
+        // engine-specific observations always come from the target collector.
+        let mut target = snapshot(&format!("{engine}-demo.json"));
+        target.tables.clone_from(&s.tables);
+        target.columns.clone_from(&s.columns);
+        target.indexes.clone_from(&s.indexes);
+        target.foreign_keys.clone_from(&s.foreign_keys);
         // YSQL's indexes say how DocDB shards them, or nothing is judged.
-        for i in &mut s.indexes {
+        for i in &mut target.indexes {
             i.docdb = (engine == culprit_core::engine_ids::YUGABYTE)
                 .then(|| culprit_core::signals::DocdbIndex { hash_columns: Vec::new(), tablets: Some(1) });
         }
-        pin("unindexed-fk", &s, "unindexed-fk:uuid-text:shop.ticket_events(event_guid)", expected);
+        pin("unindexed-fk", &target, "unindexed-fk:uuid-text:shop.ticket_events(event_guid)", expected);
     }
 }
 
