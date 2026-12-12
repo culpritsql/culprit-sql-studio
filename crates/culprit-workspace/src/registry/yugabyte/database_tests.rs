@@ -1073,6 +1073,10 @@ async fn live_relocated_statement_extension_keeps_native_statistics_and_planning
     for sql in [format!("CREATE SCHEMA {schema}"), format!("ALTER EXTENSION pg_stat_statements SET SCHEMA {schema}")] {
         admin.batch_execute(&tagged(&sql)).await.unwrap();
     }
+    // Check discovery and the session value while the extension is still relocated.
+    // Keep the outcomes until the fixture has restored the original schema.
+    let relocated = native::read_probe(&admin).await;
+    let planning = query_one(&admin, "SELECT current_setting('pg_stat_statements.track_planning') AS enabled").await;
     let observed = provider
         .acquire_snapshot("yugabyte-relocated-test", &SnapshotOptions::default())
         .await
@@ -1086,13 +1090,15 @@ async fn live_relocated_statement_extension_keeps_native_statistics_and_planning
     ] {
         admin.batch_execute(&tagged(&sql)).await.unwrap();
     }
+    assert_eq!(relocated.unwrap().statement_schema.as_deref(), Some(schema.as_str()));
+    assert!(matches!(planning.unwrap().unwrap().string("enabled").as_str(), "on" | "off"));
     let snapshot = observed.unwrap();
-    assert!(
-        snapshot
-            .settings
-            .iter()
-            .any(|s| s.name == "pg_stat_statements.track_planning" && matches!(s.value.as_str(), "on" | "off"))
-    );
+    assert!(snapshot.settings.iter().any(|setting| {
+        setting.name == "max_connections"
+            && setting.scope == "node"
+            && setting.value.parse::<u32>().is_ok_and(|value| value > 0)
+    }));
+    assert!(!snapshot.settings.iter().any(|setting| setting.name == "pg_stat_statements.track_planning"));
     let workload = snapshot.workload.unwrap();
     assert!(!workload.queries.is_empty());
     assert!(workload.counter_set.unwrap().epochs_known());

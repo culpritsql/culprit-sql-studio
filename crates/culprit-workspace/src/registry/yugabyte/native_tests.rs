@@ -44,6 +44,19 @@ fn construction_is_offline_and_does_not_advertise_unimplemented_native_sources()
         assert_eq!(provider.telemetry_source(&unsupported).err().unwrap().code, ErrorCode::Unsupported);
     }
 }
+fn assert_session_planning_scope(rows: &[TelemetryRecord]) {
+    let planning = rows
+        .iter()
+        .find_map(|row| match row {
+            TelemetryRecord::Setting(setting) if setting.name == "pg_stat_statements.track_planning" => Some(setting),
+            _ => None,
+        })
+        .expect("planning is observed on the collector session");
+    assert!(matches!(planning.value_in_use.as_deref(), Some("on" | "off")));
+    assert_eq!(planning.scope, MeasurementScope::Session);
+    assert!(planning.to_yugabyte_setting().is_none());
+}
+
 #[tokio::test]
 #[ignore = "requires the owned YugabyteDB fixture"]
 async fn node_snapshots_preserve_native_scope_and_export_no_postgres_heap_counters() {
@@ -98,6 +111,9 @@ async fn node_snapshots_preserve_native_scope_and_export_no_postgres_heap_counte
                 | SnapshotDataset::Columns
         ) {
             assert!(!rows.is_empty(), "{dataset:?}");
+        }
+        if dataset == SnapshotDataset::Settings {
+            assert_session_planning_scope(&rows);
         }
         for row in rows {
             if let TelemetryRecord::Operational(culprit_core::Observation {
