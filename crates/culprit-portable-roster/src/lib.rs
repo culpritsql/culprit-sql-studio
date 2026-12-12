@@ -33,6 +33,15 @@ pub fn profile_for_tag(tag: &str) -> Option<&'static culprit_model::Profile> {
 }
 
 /// All shipped portable profiles in presentation order, regardless of installed drivers.
+/// Resolve an installed engine before inspecting SQL with its grammar and read policy.
+///
+/// ```
+/// use culprit_model::sql;
+/// let engine = culprit_portable_roster::builtin_roster().require(&culprit_postgres_portable::ID).unwrap();
+/// assert!(sql::reads_only_for_grammar("SELECT 1", engine));
+/// assert_eq!(sql::read_only_statement_for_grammar("SELECT 1", engine).unwrap(), "SELECT 1");
+/// assert!(sql::check_for_grammar("SELECT 1", engine).reads_only);
+/// ```
 pub fn builtin_roster() -> Roster {
     Roster::new(BUILTIN_PROFILES.iter().copied(), COMPARISON_ORDER)
         .expect("generated built-in profile registration must be valid")
