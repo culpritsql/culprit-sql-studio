@@ -2130,10 +2130,15 @@ async fn native_query_counters_without_plans_or_replica_dimensions_complete() {
     assert_eq!(manifest.references.queries.required, 1);
     assert_eq!(manifest.references.plans.required, 0);
     let rows = std::fs::read_to_string(dir.output().join("runtime.ndjson")).unwrap();
-    let first: Value = serde_json::from_str(rows.lines().next().unwrap()).unwrap();
-    assert!(first["record_id"].is_string());
-    assert!(first["record"]["data"]["key"]["references"]["plan"].is_null());
-    assert_eq!(first["record"]["data"]["sample"]["metrics"].as_array().unwrap().len(), 1);
+    let first: culprit_core::telemetry::ExportedRecord = serde_json::from_str(rows.lines().next().unwrap()).unwrap();
+    assert!(first.record_id.is_some());
+    assert_eq!(first.capture, manifest.capture);
+    let TelemetryRecord::QueryRuntime(row) = first.record else { panic!("native query counters") };
+    assert!(row.key.references.query.is_some());
+    assert!(row.key.references.plan.is_none());
+    assert!(row.key.native.qualifiers.is_empty());
+    assert_eq!(row.metrics.len(), 1);
+    assert_eq!(row.metrics[0].key, RuntimeMetricKey::Duration);
 }
 #[tokio::test]
 async fn cumulative_statement_counters_survive_durable_outbox_restart_and_replay() {

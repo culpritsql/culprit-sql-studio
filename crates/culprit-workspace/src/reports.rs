@@ -1170,12 +1170,19 @@ mod tests {
         assert_eq!(report_error.message, syntax_only);
         assert_eq!(replay_error.message, syntax_only);
         assert_eq!(snapshot_error.message, history_error.message);
-        assert!(snapshot_error.message.contains("invalid data at line "), "{snapshot_error}");
+        // The typed plan reader reports a data failure without inventing a source position after buffering.
+        let invalid_snapshot = not_a_snapshot(&path, culprit_core::message!("plans.parse.data"));
+        assert_eq!(snapshot_error.message, invalid_snapshot.message);
 
         fs::write(&path, serde_json::to_vec_pretty(&report["snapshot"]).unwrap()).unwrap();
         let bare = load_snapshot(&path).unwrap_err();
-        assert!(bare.message.contains("invalid data at line "), "{bare}");
-        for error in [report_error, replay_error, snapshot_error, history_error, bare] {
+        assert_eq!(bare.message, invalid_snapshot.message);
+
+        // A syntax error from the original stream still carries its real parser coordinates.
+        fs::write(&path, b"{\n\"snapshot\":]reader-plan-marker}").unwrap();
+        let syntax = load_snapshot(&path).unwrap_err();
+        assert!(syntax.message.contains("invalid syntax at line 2, column "), "{syntax}");
+        for error in [report_error, replay_error, snapshot_error, history_error, bare, syntax] {
             assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
             assert!(!format!("{error:?}").contains("reader-plan-marker"), "{error:?}");
             assert!(!serde_json::to_string(&error).unwrap().contains("reader-plan-marker"), "{error:?}");

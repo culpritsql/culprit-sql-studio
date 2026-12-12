@@ -125,6 +125,8 @@ async fn each_scan_keeps_the_sizes_a_scan_a_day_before_read() {
         r.snapshot.id = at.format("%Y%m%dT%H%M%S%.3fZ").to_string();
         r.snapshot.taken_at = at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         r.snapshot.server.database = database.to_string();
+        r.snapshot.identity.as_mut().expect("native scan identity").database = database.to_string();
+        assert!(r.snapshot.identity_names_this_database());
         culprit_workspace::reports::save(&dir, &r).expect("save a backdated scan");
         r.snapshot.taken_at
     };

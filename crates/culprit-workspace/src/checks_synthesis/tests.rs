@@ -416,7 +416,7 @@ fn assessment_and_lock_are_one_unavailable_check_while_repeated_or_contradictory
     use culprit_core::collected_analysis::{CollectedQueryAnalysisResult, CollectedQueryPopulation};
     let report: serde_json::Value =
         serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
-    let assessment: CheckAssessment = serde_json::from_value(
+    let mut assessment: CheckAssessment = serde_json::from_value(
         report["assessments"]
             .as_array()
             .unwrap()
@@ -428,6 +428,7 @@ fn assessment_and_lock_are_one_unavailable_check_while_repeated_or_contradictory
     .unwrap();
     let lock: LockedCheck = serde_json::from_value(report["locked"][0].clone()).unwrap();
     assert_eq!(assessment.check, lock.check.id.as_str());
+    assessment.reason = Some("private-assessment-reason-4891".into());
     let mut analysis = CollectedQueryAnalysisResult {
         runtime_totals: None,
         population: CollectedQueryPopulation::Unknown,
@@ -444,7 +445,8 @@ fn assessment_and_lock_are_one_unavailable_check_while_repeated_or_contradictory
     let compact = inventory.finish();
     assert_eq!(compact.checks.len(), 1);
     assert_eq!(compact.assessments[0].checks.len(), 1);
-    assert_eq!(compact.checks[0].reason, assessment.reason);
+    assert_eq!(compact.checks[0].reason.as_deref(), Some("…"));
+    assert!(!serde_json::to_string(&compact).unwrap().contains(assessment.reason.as_deref().unwrap()));
     assert_eq!(compact.checks[0].missing, lock.missing);
     assert_eq!(compact.checks[0].status, CheckStatus::Unavailable);
     analysis.assessments[0].status = CheckStatus::Assessed;
