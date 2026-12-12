@@ -114,7 +114,8 @@ async fn dropped_scan_and_verify_audit_the_actual_report_commit() {
                 assert_eq!(row.outcome, AuditOutcome::Ok, "{name}: {:?}", row.message);
                 assert_eq!(row.message.as_deref(), Some("The report was saved. The response was not delivered."));
             } else {
-                assert_eq!(row.message, Some(culprit_core::telemetry::CollectionStop::Cancelled.error().message));
+                assert_eq!(row.outcome, AuditOutcome::Error);
+                assert_eq!(row.message.as_deref(), Some("query_failed"));
             }
         }
     }
@@ -150,7 +151,8 @@ async fn dropped_query_withdraws_approval_and_records_cleanup_failure() {
         let row = audit_row(&f.ws).await;
         assert!(f.ws.pending_approvals().unwrap().is_empty());
         assert_eq!(row.outcome, AuditOutcome::Error);
-        assert_eq!(row.sql.as_deref(), Some("SELECT 1"));
+        assert_eq!(row.sql.as_deref(), Some("SELECT ?"));
+        assert_eq!(row.sql_len, Some("SELECT 1".len()));
         let cancelled = culprit_core::telemetry::CollectionStop::Cancelled.error().message;
         if obstruct {
             assert_eq!(row.message.as_deref(), Some("The operation was interrupted. A pending approval may remain."));
@@ -675,6 +677,9 @@ async fn round_four_oversized_saved_reports_record_success() {
     let factory: culprit_workspace::ProviderFactory =
         Arc::new(move |_, _| Ok(Box::new(Replay { report: source.clone() })));
     let f = fixture_with_factory("oversized-effects", Some(factory));
+    // Stats withholds both the original banner and caller ids. Exercise the output cap after
+    // persistence on the grant that actually publishes these intentionally large fields.
+    f.ws.set_agent_access("replay-demo", AgentAccess::Query).unwrap();
     let server = server(&f, Options::default());
     let dir = f.ws.connection_reports_dir("replay-demo");
     let mut wrong = Vec::new();

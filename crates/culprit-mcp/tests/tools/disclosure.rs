@@ -4,7 +4,7 @@ use std::sync::{Mutex, mpsc};
 const CONNECTION: &str = "replay-demo";
 const QUERY_ID: &str = "263";
 const SQL: &str = "SELECT total FROM shop.orders WHERE label = N'private-order' AND id = 84621";
-const MASKED: &str = "SELECT total FROM shop.orders WHERE label = N'?' AND id = ?";
+const MASKED: &str = "SELECT total FROM shop.orders WHERE label = '?' AND id = ?";
 const PARAMETERS: &str = "@p int = 84621";
 const COMPILED: &str = "@p = N'private-compiled'";
 const FIX_CONNECTION: &str = "local-orders";
@@ -177,6 +177,16 @@ impl culprit_core::Check for UnboundFix {
     }
 }
 
+fn expected_plugin_finding_id(
+    masker: &culprit_workspace::presentation::mask::IdentityMasker<'_>,
+    raw_id: &str,
+) -> String {
+    // Only built-in prefixes are public. A plug-in identity must cover both the check and its subject.
+    let token = masker.mask(culprit_model::SensitiveKind::NativeIdentity, raw_id);
+    assert!(culprit_model::RedactionToken::parse(&token).is_ok());
+    format!("finding:{token}")
+}
+
 fn unbound_fix_fixture(tag: &str) -> (Fixture, culprit_core::Finding) {
     let f = fixture_configured(tag, None, |ws| ws.with_check(Arc::new(UnboundFix)));
     f.ws.add_connection(NewConnection {
@@ -232,13 +242,13 @@ async fn finding_list_detail_and_export_disclose_fix_sql_by_current_grant() {
     }
     let stats_list = success(&server, "findings", list_args).await;
     assert!(!stats_list.to_string().contains("orders"), "redacted findings list leaked table name: {stats_list}");
+    let tokenized_id = expected_plugin_finding_id(&f.ws.agent_read(FIX_CONNECTION).unwrap().identity_masker(), id);
     let stats_entry = stats_list["findings"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|entry| entry["id"].as_str().is_some_and(|s| s.starts_with("test.unbound-fix:redacted-")))
-        .expect("redacted findings list must carry tokenized finding id");
-    let tokenized_id = stats_entry["id"].as_str().unwrap().to_owned();
+        .find(|entry| entry["id"] == tokenized_id)
+        .expect("redacted findings list must carry the route-specific plug-in token");
     assert_ne!(tokenized_id, id);
     let orig_entry = original_list["findings"].as_array().unwrap().iter().find(|entry| entry["id"] == id).unwrap();
     for field in ["severity", "confidence", "category", "title", "impact", "db_time_pct", "inactive"] {
@@ -288,10 +298,8 @@ async fn dashboard_statistics_withholds_the_same_finding_fix_on_stats() {
     assert_eq!(full["items"][0]["finding_id"], finding.id.as_str());
     assert_eq!(full["fix_sql"], UNBOUND_FIX_SQL);
     let tokenized_id = stats["items"][0]["finding_id"].as_str().unwrap();
-    assert!(
-        tokenized_id.starts_with("test.unbound-fix:redacted-"),
-        "expected tokenized finding_id, got {tokenized_id}"
-    );
+    let masker = f.ws.agent_read(FIX_CONNECTION).unwrap().identity_masker();
+    assert_eq!(tokenized_id, expected_plugin_finding_id(&masker, finding.id.as_str()));
     assert_ne!(tokenized_id, finding.id.as_str());
     assert_eq!(stats["items"][0]["status"], full["items"][0]["status"]);
     assert_eq!(stats.get("fix_sql"), Some(&Value::Null));
@@ -372,7 +380,16 @@ async fn no_workload_note_is_masked_on_stats_and_disclosed_on_query() {
     let f = fixture("no-workload-disclosure");
     let mut saved = report();
     saved.snapshot.workload = None;
-    saved.summary.no_workload = Some(CANARY.into());
+    saved.snapshot.server.capabilities.retain(|capability| !capability.is_workload_source());
+    saved.snapshot.server.missing.retain(|missing| !missing.capability.is_workload_source());
+    saved
+        .snapshot
+        .server
+        .missing
+        .push(culprit_core::MissingCapability::new(culprit_core::Capability::IntervalHistory, CANARY));
+    saved.summary.no_workload = saved.snapshot.no_workload_reason();
+    saved.summary.no_workload_message = saved.snapshot.no_workload_message();
+    assert_eq!(saved.summary.no_workload.as_deref(), Some(CANARY));
     reports::save_for_connection(&f.ws, "replay-demo", &saved).unwrap();
     let s = server(&f, Options::default());
 
@@ -579,7 +596,7 @@ fn masked_live_response(
         assert_eq!(child["session"], "42");
         child["session"] = json!(&t42);
         assert_eq!(child["sql"], "SELECT N'private-tree'");
-        child["sql"] = json!("SELECT N'?'");
+        child["sql"] = json!("SELECT '?'");
         let leaf = &mut child["blocks"][0];
         assert_eq!(leaf["session"], "43");
         leaf["session"] = json!(&t43);
@@ -855,7 +872,7 @@ const HYPOTHETICAL_INDEXES: [&str; 2] = [
     "CREATE INDEX  by_status ON shop.orders (status) WHERE code = 99412",
 ];
 const MASKED_HYPOTHETICAL_INDEXES: [&str; 2] = [
-    "CREATE INDEX by_total\n  ON shop.orders (total) WHERE label = N'?'",
+    "CREATE INDEX by_total\n  ON shop.orders (total) WHERE label = '?'",
     "CREATE INDEX  by_status ON shop.orders (status) WHERE code = ?",
 ];
 
@@ -1000,7 +1017,7 @@ async fn verify_never_signs_unknown_caller_ids_on_stats() {
     for entry in &findings[1..] {
         assert_eq!(entry["status"], "unknown", "{entry}");
         assert_eq!(entry["id"], "[unknown]", "{entry}");
-        assert_eq!(entry["title"], "…", "{entry}");
+        assert_eq!(entry["title"], culprit_model::REDACTED_PLACEHOLDER, "{entry}");
         assert!(entry["before"].is_null(), "{entry}");
         assert!(entry["after"].is_null(), "{entry}");
     }
@@ -2397,10 +2414,8 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
     let expected_blocker_token = masker.mask(culprit_model::SensitiveKind::SessionId, BLOCKER_SESSION);
     let expected_report_id_token = masker.mask(culprit_model::SensitiveKind::ScanId, &base.snapshot.id);
     let raw_finding_id = format!("test.canary-table:shop.{FINDING_ID_CANARY}");
-    let expected_finding_token = format!(
-        "test.canary-table:{}",
-        masker.mask(culprit_model::SensitiveKind::NativeIdentity, &format!("shop.{FINDING_ID_CANARY}"))
-    );
+    let expected_finding_token = expected_plugin_finding_id(&masker, &raw_finding_id);
+    assert_ne!(expected_finding_token, expected_plugin_finding_id(&staging_masker, &raw_finding_id));
 
     let xml_payload = format!(
         "<events><event name=\"attention\" package=\"sqlserver\" timestamp=\"2020-01-01T12:00:00Z\"><action name=\"sql_text\" package=\"sqlserver\"><value>SELECT '{DATABASE_CANARY}' WHERE login = '{LOGIN_CANARY}'</value></action></event></events>"

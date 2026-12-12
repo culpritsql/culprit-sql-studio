@@ -439,7 +439,7 @@ async fn audit_records_every_call_and_sql_only_where_sent() {
         rows,
         [
             ("findings", AuditOutcome::Ok, None),
-            ("explain", AuditOutcome::Ok, Some("SELECT total FROM shop.orders WHERE label = N'?' AND id = ?")),
+            ("explain", AuditOutcome::Ok, Some("SELECT total FROM shop.orders WHERE label = '?' AND id = ?")),
             ("finding", AuditOutcome::Error, None)
         ]
     );
@@ -553,7 +553,8 @@ async fn provider_invalid_input_keeps_the_operational_diagnostic_and_statement_a
     assert_eq!(result["error"], json!(culprit_core::Error::invalid("replay provider diagnostic")));
     let entry = f.ws.audit_log(1).unwrap().pop().unwrap();
     assert_eq!(entry.connection.as_deref(), Some("replay-demo"));
-    assert_eq!(entry.sql.as_deref(), Some("SELECT 1"));
+    assert_eq!(entry.sql.as_deref(), Some("SELECT ?"));
+    assert_eq!(entry.sql_len, Some("SELECT 1".len()));
 }
 
 #[tokio::test]
@@ -575,7 +576,8 @@ async fn capped_denial_keeps_its_operational_audit_row() {
     assert_eq!(row.outcome, AuditOutcome::Denied);
     assert_eq!(row.message.as_deref(), Some("permission_denied"));
     assert!(!row.message.as_deref().unwrap_or("").contains("access refused"));
-    assert_eq!(row.sql.as_deref(), Some("SELECT 1"));
+    assert_eq!(row.sql.as_deref(), Some("SELECT ?"));
+    assert_eq!(row.sql_len, Some("SELECT 1".len()));
 }
 
 #[tokio::test]
