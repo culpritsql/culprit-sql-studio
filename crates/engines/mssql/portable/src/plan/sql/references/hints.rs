@@ -8,7 +8,11 @@ pub(crate) fn statement_hints(plan: &PortablePlan) -> Option<PlanStatementHints>
     let text = plan.statement.as_deref()?;
     let mut hints = if text.trim_end_matches([';', ' ', '\r', '\n', '\t']).ends_with('…') {
         // A cut clause cannot establish the presence or absence of a hint.
-        plan.facts.statement_hints?
+        let saved = plan.facts.statement_hints?;
+        if !canonical_cut(text) {
+            return None;
+        }
+        saved
     } else {
         inspect(text)?
     };
@@ -22,6 +26,27 @@ pub(crate) fn statement_hints(plan: &PortablePlan) -> Option<PlanStatementHints>
     Some(hints)
 }
 
+fn canonical_cut(text: &str) -> bool {
+    let grammar = crate::filter_grammar();
+    if culprit_model::sql::redact_sql_checked(text, grammar).as_deref() != Ok(text) {
+        return false;
+    }
+    let text = text.trim_end_matches([';', ' ', '\r', '\n', '\t']);
+    let Ok(readings) = readings_for_grammar(text, grammar) else { return false };
+    !readings.is_empty()
+        && readings.iter().all(|tokens| tokens.len() >= 3 && word(tokens.last(), "…") && single_statement(tokens))
+}
+
+fn single_statement(tokens: &[Token<'_>]) -> bool {
+    let grammar = crate::filter_grammar();
+    grammar.redact_template_leads.iter().any(|lead| word(tokens.first(), lead))
+        && !tokens.iter().any(|token| matches!(token, Token::Semicolon(_)))
+        && grammar
+            .implicit_statement_boundary
+            .as_ref()
+            .is_some_and(|boundary| (boundary.second_statement)(tokens).is_none())
+}
+
 fn inspect(text: &str) -> Option<PlanStatementHints> {
     let text = culprit_model::sql::without_parameter_list(text);
     let readings = readings_for_grammar(text, crate::filter_grammar()).ok()?;
@@ -33,7 +58,7 @@ fn inspect(text: &str) -> Option<PlanStatementHints> {
 fn hints_for_reading(text: &str, tokens: &[Token<'_>]) -> Option<PlanStatementHints> {
     let scope = options::statement(text, tokens, options::TextForm::ExecutionHints)?;
     let tokens = scope.tokens;
-    if tokens.iter().any(|token| matches!(token, Token::Semicolon(_))) {
+    if !single_statement(tokens) {
         return None;
     }
     let mut hints = scope.hints;
@@ -56,6 +81,16 @@ fn hints_for_reading(text: &str, tokens: &[Token<'_>]) -> Option<PlanStatementHi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_canonical_statement_cut_can_carry_saved_evidence() {
+        for text in ["SELECT ? …", "SELECT id FROM orders …;"] {
+            assert!(canonical_cut(text), "{text}");
+        }
+        for text in ["SELECT ? -- …", "SELECT ?; SELECT ? …", "SELECT ?\nSELECT ? …", "…", "SELECT id…"] {
+            assert!(!canonical_cut(text), "{text}");
+        }
+    }
 
     #[test]
     fn only_a_complete_unquoted_option_list_proves_the_selected_execution_choices() {
@@ -81,6 +116,7 @@ mod tests {
         }
         for statement in [
             "SELECT 1; SELECT 2 OPTION (MAXDOP 1)",
+            "SELECT 1\nSELECT 2 OPTION (MAXDOP 1)",
             "SELECT 1 OPTION (MAXDOP 1, MAXDOP 2)",
             "SELECT 1 OPTION (MAXDOP '1')",
             "SELECT 1 OPTION (MAXDOP 1",

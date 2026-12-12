@@ -223,6 +223,8 @@ fn captured_statement_hints_need_their_showplan_owner_and_corroborating_plan() {
     invalid.statement = Some("SELECT * FROM orders …".into());
     assert!(Plan::new(invalid.clone()).is_err(), "a hint cannot supply a missing native blocker");
     invalid.facts.parallelism_blocker = Some("MaxDOPSetToOne".into());
+    invalid.statement = Some("SELECT ? -- …".into());
+    assert!(Plan::new(invalid.clone()).is_err(), "a comment cannot masquerade as a recorded cut");
     invalid.statement = Some("SELECT * FROM orders OPTION (MAXDOP 2)".into());
     assert!(Plan::new(invalid).is_err(), "a typed hint cannot override the recorded statement");
 }
