@@ -940,8 +940,7 @@ impl CulpritMcp {
                     admitted.session_in(engine.spec(), &resolved)?;
                     resolved
                 } else {
-                    let engine = self.roster().require(&source.engine())?;
-                    admitted.session_in(engine.spec(), &a.session)?;
+                    // A Stats selector is only a token. Never expose the native session grammar or probe a raw id.
                     return Err(session_not_found(&a.connection).into());
                 };
                 Ok(self.probe_progress(&source, &a.connection, &resolved_session).await?)

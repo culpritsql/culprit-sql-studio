@@ -459,9 +459,10 @@ async fn dashboard_capability_action_sql_is_query_only() {
     culprit_workspace::reports::save_for_connection(&server.ws, "shop", &saved).unwrap();
     let args = json!({"connection": "shop", "live": false}).as_object().unwrap().clone();
 
-    for (access, expected) in
-        [(AgentAccess::Query, json!("ALTER DATABASE CURRENT SET QUERY_STORE = ON (OPERATION_MODE = READ_WRITE);")), (AgentAccess::Stats, Value::Null)]
-    {
+    for (access, expected) in [
+        (AgentAccess::Query, json!("ALTER DATABASE CURRENT SET QUERY_STORE = ON (OPERATION_MODE = READ_WRITE);")),
+        (AgentAccess::Stats, Value::Null),
+    ] {
         server.ws.set_agent_access("shop", access).unwrap();
         let reply = server.handle("contract", "dashboard", args.clone()).await;
         assert_ne!(reply.is_error, Some(true), "{}", body(&reply));
@@ -949,7 +950,11 @@ async fn dialect_checks_only_admit_sql_for_the_actual_visible_engine() {
                 input["connection"] = json!(connection);
                 let reply = server.handle("contract", name, input.as_object().unwrap().clone()).await;
                 let visible = access != AgentAccess::Off && connection == "shop";
-                assert_eq!(body(&reply)["error"]["code"], if visible { "invalid_input" } else { "not_found" });
+                if visible && name == "query_progress" {
+                    assert_eq!(body(&reply)["error"], json!(session_not_found("shop")));
+                } else {
+                    assert_eq!(body(&reply)["error"]["code"], if visible { "invalid_input" } else { "not_found" });
+                }
                 let row = server.ws.audit_log(1).unwrap().pop().unwrap();
                 assert_eq!(row.connection.as_deref(), Some(connection));
                 assert!(row.sql.is_none() && row.with_indexes.is_none(), "{name}");
@@ -1019,10 +1024,14 @@ async fn session_and_connection_replies_admit_owners_after_grants() {
     let reply = full_server.handle("contract", "query_progress", args.clone()).await;
     assert_eq!(body(&reply)["error"], json!(legacy));
 
-    // A malformed session is the engine's invalid-input refusal on Stats as well. It never starts a token lookup.
+    // Stats accepts only workspace tokens. Native syntax and malformed text have the same refusal.
     full.set_agent_access("shop", AgentAccess::Stats).unwrap();
-    let stats_reply = full_server.handle("contract", "query_progress", args.clone()).await;
-    assert_eq!(body(&stats_reply)["error"], json!(legacy));
+    for session in ["invalid session", "42"] {
+        let input = json!({"connection":"shop","session":session}).as_object().unwrap().clone();
+        let reply = full_server.handle("contract", "query_progress", input).await;
+        assert_eq!(body(&reply)["error"], json!(session_not_found("shop")));
+    }
+    host.assert_source_free();
 
     let excluded = Arc::new(Workspace::open_in(
         full.paths().config.clone(),
@@ -1692,7 +1701,7 @@ async fn round_three_mark_owner_settles_after_cancel_or_drop() {
             add_shop(&server);
             let dir = server.ws.connection_reports_dir("shop");
             std::fs::create_dir_all(&dir).unwrap();
-            let lock = std::fs::File::create(dir.join("marks.json.lock")).unwrap();
+            let lock = culprit_admission::durable_fs::create_file(&dir.join("marks.json.lock")).unwrap();
             if !committed {
                 lock.lock().unwrap();
             }
@@ -1888,6 +1897,8 @@ async fn contract_violations(host: &Host, tool: &Tool) -> Vec<String> {
 async fn every_advertised_field_and_engine_specific_argument_survives_registry_mutations() {
     let host = Host::new();
     add_shop(&host.server);
+    // Native session syntax is validated only for grants that can supply native session ids.
+    host.server.ws.set_agent_access("shop", AgentAccess::Query).unwrap();
     let mut roster = definitions(crate::ToolMode::Standard, true, true, &culprit_portable_roster::builtin_roster());
     roster.push(broken_definition());
     let mut failures = std::collections::BTreeMap::new();

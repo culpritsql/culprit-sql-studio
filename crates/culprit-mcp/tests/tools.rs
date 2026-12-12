@@ -214,14 +214,17 @@ async fn missing_saved_finding_and_query_win_over_an_unused_excluded_collection(
     let opened = Arc::new(AtomicUsize::new(0));
     let count = opened.clone();
     let roster = Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap());
+    // Registration requires an admitted owner. Instrument the actual saved connection so any
+    // unintended fallback to a live scan is observed, while the nested plan owner remains excluded.
+    assert!(roster.require(&culprit_core::engine_ids::POSTGRES).is_err());
     let restricted = Workspace::open_in(&full.dir, roster)
         .with_provider(
-            culprit_core::engine_ids::POSTGRES,
+            culprit_core::engine_ids::MSSQL,
             culprit_workspace::ProviderRegistration::new(
-                culprit_core::engine_ids::POSTGRES,
+                culprit_core::engine_ids::MSSQL,
                 Arc::new(move |_, _| {
                     count.fetch_add(1, Ordering::SeqCst);
-                    Err(culprit_core::Error::internal("excluded provider ran"))
+                    Err(culprit_core::Error::internal("saved lookup opened a live provider"))
                 }),
                 culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
                 Vec::new(),
