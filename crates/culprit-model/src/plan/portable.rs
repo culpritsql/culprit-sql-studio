@@ -656,7 +656,8 @@ pub struct PlanInsight {
     /// What to change.
     pub fix: String,
     /// Copy-ready SQL for the fix, when there is a statement to run. Culprit never runs it.
-    pub fix_sql: Option<String>,
+    #[ts(as = "Option<String>")]
+    pub fix_sql: Option<crate::AdviceSql>,
     /// How to tell the fix worked.
     pub verify: String,
     // The exact optimizer request: several requests can share a table/operator. Never infer keys from the node

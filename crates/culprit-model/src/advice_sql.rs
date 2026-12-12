@@ -1658,6 +1658,12 @@ impl Serialize for SuggestedSql {
     }
 }
 
+impl From<AdviceSql> for SuggestedSql {
+    fn from(sql: AdviceSql) -> Self {
+        Self::Advice(sql)
+    }
+}
+
 impl SuggestedSql {
     pub fn advice(sql: AdviceSql) -> Self {
         Self::Advice(sql)

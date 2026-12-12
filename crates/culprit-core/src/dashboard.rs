@@ -131,7 +131,8 @@ pub struct Tile {
     /// The rows behind the takeaway, biggest first.
     pub items: Vec<TileItem>,
     /// Copy-ready SQL that unlocks this tile. Culprit never runs it.
-    pub fix_sql: Option<String>,
+    #[ts(as = "Option<String>")]
+    pub fix_sql: Option<culprit_model::SuggestedSql>,
     /// Where an agent looks next, e.g. `culprit top <connection>`.
     pub next: Option<String>,
 }

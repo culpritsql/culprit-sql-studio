@@ -27,7 +27,7 @@ pub struct InsightDraft {
     pub title: String,
     pub detail: String,
     pub fix: String,
-    pub fix_sql: Option<String>,
+    pub fix_sql: Option<crate::AdviceSql>,
     pub verify: String,
 }
 

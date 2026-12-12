@@ -112,7 +112,8 @@ pub struct DigestIndexCreate {
     /// Share of database time behind the queries that would use it, 0–1.
     pub db_time_share: Option<f64>,
     /// The CREATE statement, to copy: Culprit never runs it.
-    pub sql: Option<String>,
+    #[ts(as = "Option<String>")]
+    pub sql: Option<culprit_model::SuggestedSql>,
     /// The finding about it, when there is one.
     pub finding: Option<String>,
 }
@@ -132,7 +133,8 @@ pub struct DigestIndexDrop {
     pub size_bytes: Option<f64>,
     pub reason: String,
     /// The statement that drops or disables it, to copy.
-    pub sql: Option<String>,
+    #[ts(as = "Option<String>")]
+    pub sql: Option<culprit_model::SuggestedSql>,
     pub finding: Option<String>,
 }
 

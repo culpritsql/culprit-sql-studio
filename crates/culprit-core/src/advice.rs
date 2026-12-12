@@ -60,7 +60,8 @@ pub struct IndexCandidate {
     /// One plain sentence: why this index.
     pub reason: String,
     /// Copy-only DDL; Culprit never runs it.
-    pub sql: Option<String>,
+    #[ts(as = "Option<String>")]
+    pub sql: Option<culprit_model::SuggestedSql>,
     /// Filter predicate when this candidate creates or widens a filtered/partial index.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -133,7 +134,8 @@ pub struct IndexCleanup {
     pub reads: Option<f64>,
     pub writes: Option<f64>,
     pub reason: String,
-    pub sql: Option<String>,
+    #[ts(as = "Option<String>")]
+    pub sql: Option<culprit_model::SuggestedSql>,
     pub caveats: Vec<String>,
     pub finding_id: Option<String>,
 }
@@ -165,7 +167,8 @@ pub struct TableAdvice {
     pub full_scans_per_day: Option<f64>,
     pub rows_scanned_per_day: Option<f64>,
     pub forwarded_per_day: Option<f64>,
-    pub sql: Option<String>,
+    #[ts(as = "Option<String>")]
+    pub sql: Option<culprit_model::SuggestedSql>,
     pub queries: Vec<AdviceQuery>,
     pub finding_id: Option<String>,
 }

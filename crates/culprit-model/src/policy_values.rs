@@ -164,7 +164,8 @@ pub struct SettingChange {
     /// One sentence: where and how to set it.
     pub how: String,
     /// The statements, on servers where they work.
-    pub sql: Option<String>,
+    #[ts(as = "Option<String>")]
+    pub sql: Option<crate::AdviceSql>,
 }
 
 /// Whether a finite last boundary establishes a finite overall partition range.

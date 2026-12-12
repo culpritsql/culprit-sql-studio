@@ -190,7 +190,8 @@ pub struct MissingCapability {
 #[derive(crate::EngineOwners)]
 #[engine_owners(api = crate, generic_id)]
 pub struct CapabilityAction {
-    pub sql: String,
+    #[ts(as = "String")]
+    pub sql: crate::AdviceSql,
     pub detail: Option<crate::LocalizedText>,
 }
 

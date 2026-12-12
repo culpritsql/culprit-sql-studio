@@ -215,7 +215,7 @@ pub fn project_insights(insights: &mut crate::plan::PlanInsights, policy: SqlDis
         item.detail = policy.opaque(&item.detail).into();
         item.fix = policy.opaque(&item.fix).into();
         item.verify = policy.opaque(&item.verify).into();
-        item.fix_sql = item.fix_sql.as_deref().map(|sql| policy.sql(sql).into_owned());
+        item.fix_sql = item.fix_sql.as_ref().and_then(|sql| policy.redact_advice(sql).ok());
     }
 }
 

@@ -502,7 +502,7 @@ struct Draft {
     title: String,
     detail: String,
     fix: String,
-    fix_sql: Option<String>,
+    fix_sql: Option<culprit_model::AdviceSql>,
     verify: String,
 }
 
