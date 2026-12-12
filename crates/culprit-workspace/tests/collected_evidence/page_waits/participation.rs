@@ -331,7 +331,9 @@ async fn authenticated_primary_cannot_replace_original_capture_manifest_scope_ro
             "scope" => original.parent.source_scope_id = digest(b"wrong parent scope"),
             "role" => original.database_writable = Some(false),
             "generation" => {
-                original.original.key.session.generation = "reused-session-login".into();
+                let replacement_login = "2020-01-01T07:05:00.1533333";
+                assert_ne!(original.original.key.session.generation, replacement_login);
+                original.original.key.session.generation = replacement_login.into();
                 original.parent.native_key = NativeRecordIdentity::Activity(original.original.key.clone());
                 let TelemetryRecord::Operational(record) = &mut rows[0] else { unreachable!() };
                 let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(

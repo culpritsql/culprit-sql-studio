@@ -75,7 +75,9 @@ mod compilation_intervals;
 pub use activity::{
     activity_evidence_cases, activity_observation, assert_activity_capture, scalar_blocking_activity_evidence,
 };
-pub use compilation_definitions::{CompilationDefinitionCase, compilation_definition_evidence_cases};
+pub use compilation_definitions::{
+    CompilationDefinitionCase, compilation_definition_evidence_cases, short_unicode_select,
+};
 mod metadata_queue;
 mod mssql_metadata_queue;
 mod mysql_metadata_context;
