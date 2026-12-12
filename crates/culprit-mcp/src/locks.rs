@@ -165,7 +165,7 @@ pub fn deadlocks(
         },
         "database_scope_note": (!database_scope).then(|| culprit_core::t!("evidence.deadlocks.database_scope")),
         "note": report.note.as_deref().map(|note| {
-            if policy.allows_original() { note.as_str() }
+            if policy.allows_original() { note }
             else { graph::collection_note(note, engine.spec().plan).unwrap_or_else(|| policy.opaque(note)) }
         }),
         "deadlocks": graphs,

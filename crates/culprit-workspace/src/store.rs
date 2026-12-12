@@ -4,7 +4,7 @@ use crate::private_fs::io_error;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use culprit_core::{AuthKind, ConnectionSpec, EngineId, Environment, Error, Result};
 use serde::{Deserialize, Serialize};
@@ -1088,6 +1088,8 @@ mod concurrent_tests {
 mod generation_tests {
     use super::*;
     use crate::{AgentAccess, NewConnection, Workspace};
+    #[cfg(unix)]
+    use std::path::Path;
     use std::sync::Arc;
 
     fn workspace() -> (tempfile::TempDir, Workspace) {

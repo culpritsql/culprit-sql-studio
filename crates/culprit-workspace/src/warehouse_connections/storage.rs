@@ -3,7 +3,7 @@ use super::*;
 use crate::private_fs;
 use culprit_core::telemetry::{digest, valid_digest};
 use serde::{Deserialize, Serialize};
-use std::{fs, io::Read};
+use std::io::Read;
 
 const FORMAT: u32 = 1;
 const MAX_CONNECTIONS: usize = 64;

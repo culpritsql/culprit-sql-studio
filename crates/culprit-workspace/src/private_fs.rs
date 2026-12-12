@@ -21,11 +21,6 @@ pub fn tighten_checked(path: &Path) -> io::Result<()> {
     culprit_admission::durable_fs::tighten_private_dir(path)
 }
 
-/// Best-effort wrapper around `tighten_checked` that still never follows symlinks.
-pub fn tighten(path: &Path) {
-    let _ = tighten_checked(path);
-}
-
 #[cfg(all(test, unix))]
 mod tests {
     use std::os::unix::fs::PermissionsExt;
@@ -40,7 +35,7 @@ mod tests {
             assert_eq!(mode, 0o700, "{}", dir.display());
         }
         std::fs::set_permissions(root.join("reports"), std::fs::Permissions::from_mode(0o755)).unwrap();
-        super::tighten(&root.join("reports"));
+        super::tighten_checked(&root.join("reports")).unwrap();
         assert_eq!(std::fs::metadata(root.join("reports")).unwrap().permissions().mode() & 0o777, 0o700);
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -56,7 +51,7 @@ mod tests {
         let dir_link = dir.path().join("reports-link");
         symlink(&victim_dir, &dir_link).unwrap();
 
-        super::tighten(&dir_link);
+        assert!(super::tighten_checked(&dir_link).is_err());
         assert_eq!(
             std::fs::metadata(&victim_dir).unwrap().permissions().mode() & 0o777,
             0o755,
