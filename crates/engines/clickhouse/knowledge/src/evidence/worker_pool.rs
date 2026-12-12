@@ -47,12 +47,17 @@ impl ClickHouseWorkerPoolWindow {
             .is_ok_and(|at| at.timestamp().div_euclid(60) * 60 == self.until_minute)
     }
     pub fn summary(&self) -> String {
+        self.summary_message().render()
+    }
+
+    pub(super) fn summary_message(&self) -> culprit_model::i18n::Message {
+        use culprit_model::i18n::MessageValue;
         let minimum = self.minutes.iter().map(|minute| minute.wait_us).min().unwrap_or_default();
-        culprit_model::t!(
+        culprit_model::message!(
             "provider.clickhouse.pressure.worker_queue.summary",
-            node = &self.node,
-            minutes = culprit_model::format::count(self.minutes.len() as f64),
-            wait = culprit_model::format::duration(minimum as f64 / 1000.)
+            node = MessageValue::private_engine_text(&self.node),
+            minutes = MessageValue::Count(self.minutes.len() as f64),
+            wait = MessageValue::Duration(minimum as f64 / 1000.)
         )
     }
 }

@@ -222,7 +222,7 @@ pub(crate) fn words(case: &Case) -> Words {
         fix: Some(Fix { summary: case.incident.followup(), sql: None, cost: None }),
         verify: vec![verify.render()],
         messages: culprit_model::finding::FindingMessages {
-            summary: summary.is_translatable().then_some(summary),
+            summary: Some(summary),
             verify: vec![verify],
             ..Default::default()
         },
