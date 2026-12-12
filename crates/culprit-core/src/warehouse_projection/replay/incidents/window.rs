@@ -14,7 +14,7 @@ use culprit_protocol::WarehouseProjection;
 pub(in crate::warehouse_projection) mod operational;
 mod published;
 mod selection;
-pub(in crate::warehouse_projection::replay) mod telemetry;
+pub(in crate::warehouse_projection) mod telemetry;
 
 impl EvidenceService {
     pub async fn window(

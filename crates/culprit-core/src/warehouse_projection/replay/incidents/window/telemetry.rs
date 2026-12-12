@@ -17,9 +17,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_WAIT_DELTAS_PER_INTERVAL: usize = 32;
 
-pub(in crate::warehouse_projection::replay) type OperationalWindows = BTreeMap<String, QualifiedWindowProjection>;
+pub(in crate::warehouse_projection) type OperationalWindows = BTreeMap<String, QualifiedWindowProjection>;
 
-pub(in crate::warehouse_projection::replay) fn qualify_operational_windows(
+pub(in crate::warehouse_projection) fn qualify_operational_windows(
     captures: &[&EvidenceCapture],
     check_cancelled: &dyn Fn() -> Result<()>,
 ) -> Result<OperationalWindows> {
@@ -36,7 +36,7 @@ pub(in crate::warehouse_projection::replay) fn qualify_operational_windows(
     Ok(windows)
 }
 
-pub(in crate::warehouse_projection::replay) fn project(
+pub(in crate::warehouse_projection) fn project(
     captures: &[&EvidenceCapture],
     mut operational: OperationalWindows,
     roster: &culprit_model::Roster,

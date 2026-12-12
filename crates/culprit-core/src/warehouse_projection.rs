@@ -5,8 +5,10 @@ use crate::{
 };
 use culprit_protocol::{OperationalWindowRead, WarehouseIncidentReplies, WarehouseProjection};
 
+mod archive;
 mod mssql;
 mod mysql;
+mod published;
 pub mod replay;
 
 pub struct BuiltinWarehouseReplies;
