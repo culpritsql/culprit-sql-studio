@@ -50,6 +50,7 @@ pub mod plan_redaction_codes {
     pub const JSON_BOOL: u8 = 7;
     pub const JSON_DESCRIPTION: u8 = 8;
     pub const JSON_PRODUCT_IDS: u8 = 9;
+    pub const JSON_STATEMENT: u8 = 10;
 
     // Plan / PlanNode display property key roles.
     pub const PROP_IDENT: u8 = 2;
@@ -72,8 +73,7 @@ pub mod plan_redaction_codes {
 
 use plan_redaction_codes as codes;
 
-/// Maximum JSON container nesting accepted before parsing an untrusted native JSON plan.
-const MAX_JSON_PLAN_DEPTH: usize = 256;
+use super::buffer::MAX_JSON_PLAN_DEPTH;
 
 /// Maximum byte length of a full dotted identifier accepted by [`sanitize_scanner_identifier`].
 const MAX_IDENTIFIER_BYTES: usize = 1024;
@@ -280,10 +280,7 @@ fn redact_json_plan_with(raw: &str, grammar: &GrammarProfile, vocab: &PlanVocab<
     if !trimmed.starts_with(['{', '[']) {
         return None;
     }
-    if !json_depth_within(trimmed.as_bytes(), MAX_JSON_PLAN_DEPTH) {
-        return None;
-    }
-    let mut value: serde_json::Value = serde_json::from_str(trimmed).ok()?;
+    let mut value = super::buffer::explain(trimmed).ok()?;
     redact_json_root(&mut value, grammar, vocab, 0);
     if pretty { serde_json::to_string_pretty(&value).ok() } else { serde_json::to_string(&value).ok() }
 }
@@ -1275,39 +1272,6 @@ fn is_known_operator(op: &str, operators: &[&str]) -> bool {
     operators.iter().any(|known| known.eq_ignore_ascii_case(candidate))
 }
 
-fn json_depth_within(bytes: &[u8], max_depth: usize) -> bool {
-    let mut depth = 0usize;
-    let mut in_string = false;
-    let mut escaped = false;
-    for &byte in bytes {
-        if in_string {
-            if escaped {
-                escaped = false;
-            } else if byte == b'\\' {
-                escaped = true;
-            } else if byte == b'"' {
-                in_string = false;
-            }
-        } else {
-            match byte {
-                b'"' => in_string = true,
-                b'{' | b'[' => {
-                    depth += 1;
-                    if depth > max_depth {
-                        return false;
-                    }
-                }
-                b'}' | b']' => {
-                    let Some(next) = depth.checked_sub(1) else { return false };
-                    depth = next;
-                }
-                _ => {}
-            }
-        }
-    }
-    !in_string && depth == 0
-}
-
 fn redact_json_root(value: &mut serde_json::Value, grammar: &GrammarProfile, vocab: &PlanVocab<'_>, depth: usize) {
     if depth > MAX_JSON_PLAN_DEPTH {
         *value = serde_json::Value::String("…".into());
@@ -1443,6 +1407,11 @@ fn redact_json_value_by_role(
                     }
                 }
             }
+            _ => *val = serde_json::Value::String("…".into()),
+        },
+        codes::JSON_STATEMENT => match val {
+            serde_json::Value::String(text) => *text = crate::sql::redact_sql_for_grammar(text, grammar),
+            serde_json::Value::Null => {}
             _ => *val = serde_json::Value::String("…".into()),
         },
         codes::JSON_EXPR => match val {

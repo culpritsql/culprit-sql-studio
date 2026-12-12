@@ -111,10 +111,7 @@ fn check_xml_limits(
             depth = depth.saturating_sub(1);
             i = skip_to(i + 2, b">");
         } else if rest.starts_with(b"<!") {
-            if rest.starts_with(b"<!DOCTYPE") || rest.starts_with(b"<!ENTITY") {
-                return Err(XmlFailure::xml_dtd());
-            }
-            i = skip_to(i + 2, b">");
+            return Err(XmlFailure::xml_dtd());
         } else {
             let mut j = i + 1;
             let mut quote = None;
@@ -204,21 +201,30 @@ pub(super) const ENCODINGS: [(&str, &str); 2] =
 
 #[cfg(feature = "plan-codecs")]
 pub(super) fn decode_input(input: &[u8]) -> Option<String> {
-    let decode = |units: Vec<u16>| {
-        String::from_utf16(&units)
-            .map(|text| ENCODINGS.iter().fold(text, |text, &(old, new)| text.replacen(old, new, 1)))
-            .ok()
+    use culprit_model::plan::MAX_PLAN_BYTES;
+    let (bytes, unit): (&[u8], fn([u8; 2]) -> u16) = match input {
+        [0xFF, 0xFE, rest @ ..] => (rest, u16::from_le_bytes),
+        [0xFE, 0xFF, rest @ ..] => (rest, u16::from_be_bytes),
+        _ => {
+            let utf8 = input.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(input);
+            if utf8.len() > MAX_PLAN_BYTES {
+                return None;
+            }
+            return std::str::from_utf8(utf8).ok().map(str::to_owned);
+        }
     };
-    match input {
-        [0xFF, 0xFE, rest @ ..] => {
-            decode(rest.as_chunks::<2>().0.iter().map(|bytes| u16::from_le_bytes(*bytes)).collect())
-        }
-        [0xFE, 0xFF, rest @ ..] => {
-            decode(rest.as_chunks::<2>().0.iter().map(|bytes| u16::from_be_bytes(*bytes)).collect())
-        }
-        [0xEF, 0xBB, 0xBF, rest @ ..] => std::str::from_utf8(rest).ok().map(str::to_owned),
-        _ => std::str::from_utf8(input).ok().map(str::to_owned),
+    if input.len() > MAX_PLAN_BYTES * 2 || !bytes.len().is_multiple_of(2) {
+        return None;
     }
+    let mut text = String::new();
+    for decoded in char::decode_utf16(bytes.as_chunks::<2>().0.iter().copied().map(unit)) {
+        let c = decoded.ok()?;
+        if text.len() + c.len_utf8() > MAX_PLAN_BYTES {
+            return None;
+        }
+        text.push(c);
+    }
+    Some(ENCODINGS.iter().fold(text, |text, &(old, new)| text.replacen(old, new, 1)))
 }
 
 #[cfg(test)]
@@ -258,10 +264,36 @@ mod tests {
 
     #[cfg(feature = "plan-codecs")]
     #[test]
+    fn input_decoding_keeps_complete_utf16_units_and_checks_size_before_allocation() {
+        let xml = "<ShowPlanXML>é🦀</ShowPlanXML>";
+        for little in [true, false] {
+            let mut input = vec![];
+            for unit in std::iter::once(0xfeff).chain(xml.encode_utf16()) {
+                input.extend(if little { unit.to_le_bytes() } else { unit.to_be_bytes() });
+            }
+            assert_eq!(decode_input(&input).as_deref(), Some(xml));
+            input.pop();
+            assert!(decode_input(&input).is_none());
+        }
+        let mut oversized = vec![0; culprit_model::plan::MAX_PLAN_BYTES * 2 + 2];
+        oversized[..2].copy_from_slice(&[0xff, 0xfe]);
+        assert!(decode_input(&oversized).is_none());
+    }
+
+    #[cfg(feature = "plan-codecs")]
+    #[test]
     fn xml_read_refuses_dtd_oversized_input_and_excessive_attribute_counts_before_parsing() {
         let dtd = r#"<!DOCTYPE ShowPlanXML [<!ENTITY ext SYSTEM "file:///etc/passwd">]><ShowPlanXML/>"#;
         let err = read(dtd, |doc| doc.map(|_| ())).unwrap_err();
-        assert!(err.to_string().to_ascii_lowercase().contains("dtd") || err != XmlFailure::xml_depth());
+        assert_eq!(err, XmlFailure::xml_dtd());
+        for declaration in
+            ["<!ELEMENT node ANY>", "<!ATTLIST node x CDATA #IMPLIED>", "<!NOTATION image SYSTEM 'private'>"]
+        {
+            assert_eq!(
+                check_xml_limits(declaration, MAX_DEPTH, MAX_XML_ATTRS_PER_ELEMENT, MAX_XML_TOTAL_ATTRS),
+                Err(XmlFailure::xml_dtd())
+            );
+        }
 
         let mut many_attrs = String::from("<ShowPlanXML");
         for i in 0..300 {

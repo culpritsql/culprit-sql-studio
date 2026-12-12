@@ -6,6 +6,7 @@ const DECODE_STACK_BYTES: usize = include!("decode_stack_mib.txt") * 1024 * 1024
 mod activity;
 pub mod actual;
 mod assessment;
+mod buffer;
 mod catalog;
 mod codec;
 pub mod deadlock;

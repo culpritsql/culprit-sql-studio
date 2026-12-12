@@ -81,6 +81,7 @@ fn unresolved_private_type_syntax_is_explicitly_withheld_in_both_formats() {
         "[private_database_canary.dbo.CustomerType",
         "private_database_canary.dbo.CustomerType COLLATE other",
         "nvarchar(private_database_canary)",
+        "dbo.[private_database_canary\u{202e}]",
     ]
     .map(str::to_owned)
     .to_vec();
@@ -96,7 +97,7 @@ fn unresolved_private_type_syntax_is_explicitly_withheld_in_both_formats() {
         assert!(!shared_xml.contains("private_database_canary"));
         let retained =
             super::super::plan::test_xml_attribute(&shared_xml, "ColumnReference", "ParameterDataType").unwrap();
-        assert!(retained.is_empty());
+        assert_eq!(retained, "…");
         assert_eq!(crate::redact::redact_native_in(&shared_xml, mssql_plan_policy), shared_xml);
     }
 }

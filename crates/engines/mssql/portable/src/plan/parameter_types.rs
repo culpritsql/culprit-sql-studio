@@ -12,6 +12,9 @@ pub fn redact(data_type: &str) -> Option<String> {
     let name_end = name_end(data_type)?;
     let name = data_type[..name_end].trim();
     let parts = identifier_parts(name)?;
+    if !parts.iter().all(|part| culprit_model::plan::is_valid_decoded_plan_ident(part)) {
+        return None;
+    }
     let modifiers = data_type[name_end..].trim();
     if !modifiers.is_empty() && (parts.len() != 1 || !valid_modifiers(&parts[0], modifiers)) {
         return None;

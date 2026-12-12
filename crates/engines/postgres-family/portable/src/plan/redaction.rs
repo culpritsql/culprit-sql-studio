@@ -223,7 +223,7 @@ pub const JSON_KEYS: &[(&str, u8)] = &[
     ("Presorted Key", c::JSON_EXPR),
     ("QUERY PLAN", c::JSON_CONTAINER),
     ("Query Identifier", c::JSON_PRODUCT_ID),
-    ("Query Text", c::JSON_EXPR),
+    ("Query Text", c::JSON_STATEMENT),
     ("Recheck Cond", c::JSON_EXPR),
     ("Relation", c::JSON_IDENT),
     ("Relation Name", c::JSON_IDENT),
@@ -279,7 +279,7 @@ pub const JSON_KEYS: &[(&str, u8)] = &[
     ("Workers Launched", c::METRIC_UINT),
     ("Workers Planned", c::METRIC_UINT),
     ("explain", c::JSON_CONTAINER),
-    ("query", c::JSON_EXPR),
+    ("query", c::JSON_STATEMENT),
 ];
 
 pub const JSON_ENUMS: &[(&str, &[&str])] = &[

@@ -760,6 +760,11 @@ impl<'a> XmlScanner<'a> {
                         parent.saw_child_or_comment = true;
                     }
                     if stack.is_empty() {
+                        // Captures also contain standalone statements and operator fragments.
+                        // Validate every sibling before admitting it as a Showplan root.
+                        if grammar.is_some() && !is_showplan_root(local_xml_name(tag)) {
+                            return Err(ShowplanRedactionError::MalformedXml);
+                        }
                         self.root_count += 1;
                         if self.strict_document && self.root_count > 1 {
                             return Err(ShowplanRedactionError::MalformedXml);
@@ -931,12 +936,37 @@ fn split_xml_qname(name: &str) -> Option<(&str, &str)> {
     name.split_once(':')
 }
 
+fn is_showplan_root(tag: &str) -> bool {
+    matches!(
+        tag,
+        "ShowPlanXML"
+            | "BatchSequence"
+            | "Batch"
+            | "Statements"
+            | "StmtSimple"
+            | "StmtCond"
+            | "StmtUseDb"
+            | "StmtReceive"
+            | "StmtCursor"
+            | "QueryPlan"
+            | "RelOp"
+            | "ScalarOperator"
+            | "Object"
+            | "ColumnReference"
+            | "ParameterList"
+            | "UDF"
+            | "StoredProc"
+            | "MissingIndex"
+            | "StatisticsInfo"
+    )
+}
+
 fn redact_attr_value(element: &str, attr: &str, decoded: &str, grammar: &GrammarProfile) -> Option<String> {
     match classify_showplan_attr(element, attr) {
         AttrClass::Database => Some(culprit_model::SensitiveKind::DatabaseName.sql_placeholder().to_string()),
         AttrClass::Server => Some(culprit_model::SensitiveKind::HostEndpoint.sql_placeholder().to_string()),
         AttrClass::Boundary => Some("?".to_string()),
-        AttrClass::ParameterType => Some(xml_escape(&parameter_types::redact(decoded).unwrap_or_default())),
+        AttrClass::ParameterType => Some(xml_escape(parameter_types::redact(decoded).as_deref().unwrap_or("…"))),
         AttrClass::TextSql => Some(xml_escape(&redact_sql_for_grammar(decoded, grammar))),
         AttrClass::TextExpr => Some(xml_escape(&redact_expression_for_grammar(decoded, grammar))),
         AttrClass::SqlIdent => {
@@ -963,7 +993,9 @@ fn redact_attr_value(element: &str, attr: &str, decoded: &str, grammar: &Grammar
             None => Some("…".to_string()),
         },
         AttrClass::Number => (!is_nonnegative_number(decoded)).then(|| "…".to_string()),
-        AttrClass::SignedInt => decoded.trim().parse::<i64>().is_err().then(|| "…".to_string()),
+        AttrClass::SignedInt => {
+            decoded.parse::<i64>().ok().is_none_or(|n| n.to_string() != decoded).then(|| "…".to_string())
+        }
         AttrClass::Bool => {
             (!matches!(decoded.trim(), "0" | "1" | "true" | "false" | "TRUE" | "FALSE")).then(|| "…".to_string())
         }
@@ -987,7 +1019,7 @@ fn is_valid_showplan_ident(decoded: &str, grammar: &GrammarProfile) -> bool {
     if grammar.is_valid_quoted_identifier_token(decoded) {
         return true;
     }
-    is_scanner_identifier(decoded, grammar, 2, true)
+    is_scanner_identifier(decoded, grammar, 1, true)
 }
 
 fn is_nonnegative_number(s: &str) -> bool {
@@ -1027,7 +1059,7 @@ fn is_nonnegative_number(s: &str) -> bool {
             return false;
         }
     }
-    i == b.len()
+    i == b.len() && v.parse::<f64>().is_ok_and(f64::is_finite)
 }
 
 fn is_showplan_hex(s: &str) -> bool {

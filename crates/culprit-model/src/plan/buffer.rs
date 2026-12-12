@@ -1,4 +1,4 @@
-//! Bounded JSON used only to defer a native decoder until its owner is known.
+//! Duplicate-free, bounded JSON for native plan facts and EXPLAIN redaction.
 
 use std::fmt;
 
@@ -9,9 +9,20 @@ use serde::{
 use serde_json::{Map, Value};
 
 const MAX_NATIVE_BYTES: usize = 8 * 1024 * 1024;
-const MAX_NATIVE_DEPTH: u8 = 64;
+const MAX_NATIVE_DEPTH: usize = 64;
+pub(super) const MAX_JSON_PLAN_DEPTH: usize = 128;
 // Bound structural entries as well as decoded text with the same budget on every target.
 const NODE_BUDGET_BYTES: usize = 32;
+
+/// Refuse duplicate keys before conversion to a JSON object can erase their meaning.
+/// Reserve a separate structural allowance so dense arrays cannot expand without bound.
+pub(super) fn explain(text: &str) -> serde_json::Result<Value> {
+    let mut budget = 2 * super::MAX_PLAN_BYTES;
+    let mut parser = serde_json::Deserializer::from_str(text);
+    let value = BoundedJson { budget: &mut budget, remaining_depth: MAX_JSON_PLAN_DEPTH }.deserialize(&mut parser)?;
+    parser.end()?;
+    Ok(value)
+}
 
 pub(super) struct NativeFacts(Value);
 
@@ -24,13 +35,13 @@ impl NativeFacts {
 impl<'de> Deserialize<'de> for NativeFacts {
     fn deserialize<D: Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
         let mut budget = MAX_NATIVE_BYTES;
-        BoundedJson { budget: &mut budget, depth: 0 }.deserialize(input).map(Self)
+        BoundedJson { budget: &mut budget, remaining_depth: MAX_NATIVE_DEPTH }.deserialize(input).map(Self)
     }
 }
 
 struct BoundedJson<'a> {
     budget: &'a mut usize,
-    depth: u8,
+    remaining_depth: usize,
 }
 
 impl BoundedJson<'_> {
@@ -40,7 +51,7 @@ impl BoundedJson<'_> {
     }
 
     fn member(&mut self) -> BoundedJson<'_> {
-        BoundedJson { budget: self.budget, depth: self.depth + 1 }
+        BoundedJson { budget: self.budget, remaining_depth: self.remaining_depth - 1 }
     }
 }
 
@@ -48,7 +59,7 @@ impl<'de> DeserializeSeed<'de> for BoundedJson<'_> {
     type Value = Value;
 
     fn deserialize<D: Deserializer<'de>>(mut self, input: D) -> Result<Value, D::Error> {
-        if self.depth == MAX_NATIVE_DEPTH {
+        if self.remaining_depth == 0 {
             return Err(de::Error::custom("native facts exceed their depth"));
         }
         self.charge::<D::Error>(NODE_BUDGET_BYTES)?;

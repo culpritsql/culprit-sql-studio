@@ -120,7 +120,8 @@ fn parameter(native: Node<'_, '_>, runtime: bool, issues: &mut BTreeSet<Issue>) 
     if name.is_none() {
         issues.insert(Issue::InvalidMetadata);
     }
-    let data_type = metadata(native.attribute("ParameterDataType"), parameter_type_is_valid, issues);
+    let data_type =
+        metadata(native.attribute("ParameterDataType"), |value| value != "…" && parameter_type_is_valid(value), issues);
     let compiled_value = native.attribute("ParameterCompiledValue");
     let runtime_value = native.attribute("ParameterRuntimeValue");
     let compiled = value_state(compiled_value);
