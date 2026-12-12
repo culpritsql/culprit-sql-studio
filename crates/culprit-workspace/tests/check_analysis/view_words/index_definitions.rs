@@ -265,6 +265,20 @@ fn missing_sharding_on_another_index_cannot_hide_a_known_redefinition() {
 #[test]
 fn redacted_predicates_keep_each_views_legacy_display_comparison() {
     let mut before = index_fixture("sqlite");
+    // Shared history compares only a stamped file and database. Two unstamped
+    // placeholders must not establish a match.
+    let identity = before.database_identity();
+    let culprit_model::DatabaseLocation::File { path } = identity.location else { panic!("expected a file") };
+    before.redaction_stamps = Some(culprit_model::RedactionStamps::from_entries(
+        [
+            ((culprit_model::SensitiveKind::FilePath, path.clone()), crate::check_analysis::fixture_file_token(&path)),
+            (
+                (culprit_model::SensitiveKind::DatabaseName, identity.database.clone()),
+                crate::check_analysis::fixture_file_token(&identity.database),
+            ),
+        ]
+        .into(),
+    ));
     before.taken_at = "2026-10-12T10:00:00Z".into();
     let mut after = before.clone();
     after.taken_at = "2026-10-12T12:00:00Z".into();
@@ -275,6 +289,7 @@ fn redacted_predicates_keep_each_views_legacy_display_comparison() {
         let admitted = culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
         culprit_core::redact::redact_snapshot_in(&admitted).unwrap()
     });
+    assert!(shared_before.same_database(&shared_after));
     let (drift, history) = index_changes(&shared_before, &shared_after);
     assert!(drift.is_empty(), "{drift:?}");
     assert_eq!(history.len(), 1);
