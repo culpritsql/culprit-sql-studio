@@ -48,20 +48,7 @@ mod tuning_words;
 mod view_words;
 mod waits_words;
 
-/// Render the fixture's private fix using its admitted engine and the same presentation as the front doors.
-fn granted_suggested(engine: &culprit_model::EngineId, sql: Option<&culprit_model::SuggestedSql>) -> Option<String> {
-    let sql = sql?;
-    let owner = culprit_portable_roster::builtin_roster().require(engine).expect("admitted fixture engine");
-    Some(
-        culprit_model::present_suggested(
-            sql,
-            culprit_model::AdviceDisclosure::Granted,
-            owner.dialect(),
-            owner.grammar(),
-        )
-        .expect("fixture SQL must render under its owner"),
-    )
-}
+use crate::fixture_admission::granted_suggested;
 
 fn granted_fix(engine: &culprit_model::EngineId, finding: &culprit_core::Finding) -> Option<String> {
     granted_suggested(engine, finding.fix.as_ref()?.sql.as_ref())
