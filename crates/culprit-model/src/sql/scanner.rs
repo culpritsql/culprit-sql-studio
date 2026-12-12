@@ -38,6 +38,55 @@ pub fn bounded_template_for_grammar(template: &str, grammar: &GrammarProfile, ma
     format!("{complete}…")
 }
 
+/// Collapse whitespace between SQL tokens for a one-line display. Never split a quoted name,
+/// comment, literal or redaction placeholder. The cut marker counts toward the limit.
+pub fn one_line_template(redacted: &str, grammar: &GrammarProfile, max_chars: usize) -> String {
+    if max_chars == 0 {
+        return String::new();
+    }
+    let options = ScanOptions::for_redact(grammar, crate::sql::redact::double_quote_for(grammar, false));
+    let mut flat = String::new();
+    let mut flat_chars = 0usize;
+    // `flat`'s byte length and character count after each whole span that is not whitespace.
+    let mut cuts: Vec<(usize, usize)> = Vec::new();
+    let mut gap = false;
+    let mut scanned = 0usize;
+    scan_spanned(redacted, options, |start, end, span| {
+        scanned = end;
+        if matches!(span, RawSpan::Whitespace(_)) {
+            gap = !flat.is_empty();
+            return true;
+        }
+        if gap {
+            flat.push(' ');
+            flat_chars += 1;
+            gap = false;
+        }
+        let raw = &redacted[start..end];
+        flat.push_str(raw);
+        flat_chars += raw.chars().count();
+        cuts.push((flat.len(), flat_chars));
+        true
+    });
+    if scanned == redacted.len() && flat_chars <= max_chars {
+        return flat;
+    }
+    let placeholders: Vec<(usize, usize)> =
+        flat.match_indices(crate::REDACTED_PLACEHOLDER).map(|(at, placeholder)| (at, at + placeholder.len())).collect();
+    let cut = cuts
+        .iter()
+        .rev()
+        .find(|&&(bytes, chars)| {
+            chars < max_chars && !placeholders.iter().any(|&(from, to)| from < bytes && bytes < to)
+        })
+        .map_or(0, |&(bytes, _)| bytes);
+    let mut clipped = flat[..cut].to_owned();
+    if !clipped.ends_with('…') {
+        clipped.push('…');
+    }
+    clipped
+}
+
 /// Maximum 1-based `$N` positional parameter index preserved verbatim in redact mode; larger values are treated as numbers.
 const MAX_DOLLAR_PARAM_INDEX: u32 = 65_535;
 

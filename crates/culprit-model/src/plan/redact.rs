@@ -2129,7 +2129,10 @@ fn expression_contains_disallowed_colon(expr: &str, grammar: &GrammarProfile) ->
                     disallowed = true;
                     return false;
                 }
-                RawSpan::OpaqueText(raw) => {
+                // Strict parameter scanning classifies an undeclared, glued or digit-led
+                // colon marker as a masked number. Its raw colon still starts an untrusted
+                // plan label and cannot be treated as an ordinary expression value.
+                RawSpan::OpaqueText(raw) | RawSpan::Number(raw) => {
                     if raw.contains(':') {
                         disallowed = true;
                         return false;
