@@ -17,6 +17,5 @@ test-support = []
 [dependencies]
 culprit-model = { path = "../culprit-model", default-features = false, features = ["native-profile"] }
 culprit-protocol = { path = "../culprit-protocol", default-features = false }
-culprit-check-kit = { path = "../culprit-check-kit", default-features = false }
 culprit-evidence.workspace = true
 chrono.workspace = true
