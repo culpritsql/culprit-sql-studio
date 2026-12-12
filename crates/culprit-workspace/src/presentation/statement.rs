@@ -55,21 +55,35 @@ impl SqlPreview {
 
     fn redacted(raw: &str, policy: SqlDisclosure) -> Self {
         let template = policy.sql(raw);
-        let Some((limit, _)) = template.char_indices().nth(PUBLIC_PREVIEW_CHARS) else {
-            return Self { text: template.into_owned(), truncated: false };
-        };
-        // Redact the complete statement first. Only the admitted scanner can tell whether a space inside a
-        // quoted identifier is a valid cut. JSON carries its own truncation flag, so no ellipsis is appended.
-        let mut cut = 0;
-        scan_spanned(&template, ScanOptions::for_editor(policy.grammar()), |_, end, _| {
-            if end > limit {
-                return false;
-            }
-            cut = end;
-            true
-        });
-        Self { text: template[..cut].trim_end().to_owned(), truncated: true }
+        let prefix = template_prefix(&template, policy, PUBLIC_PREVIEW_CHARS);
+        Self { truncated: prefix.len() < template.len(), text: prefix.to_owned() }
     }
+}
+
+/// A redacted template can only be shortened between tokens of its admitted grammar.
+fn template_prefix(template: &str, policy: SqlDisclosure, max_chars: usize) -> &str {
+    let Some((limit, _)) = template.char_indices().nth(max_chars) else { return template };
+    let mut cut = 0;
+    scan_spanned(template, ScanOptions::for_editor(policy.grammar()), |_, end, _| {
+        if end > limit {
+            return false;
+        }
+        cut = end;
+        true
+    });
+    template[..cut].trim_end()
+}
+
+/// Audit lines have no separate truncation flag. Include the marker in the character budget.
+pub(crate) fn bounded_template(template: &str, policy: SqlDisclosure, max_chars: usize) -> String {
+    if max_chars == 0 {
+        return String::new();
+    }
+    if template.chars().nth(max_chars).is_none() {
+        return template.to_owned();
+    }
+    let complete = template_prefix(template, policy, max_chars - 1);
+    format!("{complete}…")
 }
 
 pub fn public_json(payload: &DefinitionPayload) -> Value {

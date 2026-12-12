@@ -140,22 +140,19 @@ impl RequestAudit {
                 sql_fingerprint: None,
                 with_indexes: None,
             };
-            let mut pre_redacted = false;
+            let mut statement = None;
             if admitted {
                 while let Ok(update) = staged.try_recv() {
                     match update {
                         AuditFields::Connection(name) => entry.connection = Some(name),
-                        AuditFields::Statement { sql, sql_len, sql_fingerprint, indexes } => {
-                            entry.sql = Some(sql);
-                            entry.sql_len = Some(sql_len);
-                            entry.sql_fingerprint = sql_fingerprint;
-                            entry.with_indexes = indexes;
-                            pre_redacted = true;
-                        }
+                        AuditFields::Statement(admitted) => statement = Some(admitted),
                     }
                 }
             }
-            let write = if pre_redacted { ws.audit_redacted(&entry) } else { ws.audit(&entry) };
+            let write = match statement {
+                Some(statement) => ws.audit_with_statement(&entry, statement),
+                None => ws.audit(&entry),
+            };
             if write.is_err() {
                 warn_audit_unavailable();
             }
