@@ -52,6 +52,20 @@ fn s2_always_masks_numbers_booleans_hex_uuids_and_typed_strings() {
 }
 
 #[test]
+fn unicode_identifier_tokens_follow_the_owning_grammar_and_shared_content_bounds() {
+    let owner = crate::engine_ids::CLICKHOUSE;
+    let grammar = grammar_of(&owner);
+    let query = "SELECT “orders”.“status” FROM “private_db”.“orders”";
+    assert_eq!(assert_sql_clean(&owner, query, &["private_db"]), "SELECT “orders”.“status” FROM ….“orders”");
+    assert!(grammar.is_valid_quoted_identifier_token("“col_name”"));
+    assert!(!grammar_of(&crate::engine_ids::POSTGRES).is_valid_quoted_identifier_token("“col_name”"));
+    for token in ["‘private’", "“”", "“unterminated", "“a””tail”", "“a\u{202e}tail”", &format!("“{}”", "a".repeat(129))]
+    {
+        assert!(!grammar.is_valid_quoted_identifier_token(token), "{token:?}");
+    }
+}
+
+#[test]
 fn s2_multi_mode_double_quotes_and_native_identifiers() {
     for engine in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE, crate::engine_ids::CLICKHOUSE] {
         let out = redact_sql_for_grammar(r#"SELECT "orders"."id" FROM "public"."orders""#, grammar_of(&engine));
