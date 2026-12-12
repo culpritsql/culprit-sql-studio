@@ -1138,13 +1138,22 @@ The desktop, CLI JSON and generated browser demo omit `evidence` from their view
 MCP returns its focused views. Shared exports and digests analyze only redacted input and never copy unredacted
 collection or recorded events into their replay body.
 
-Sharing masks SQL literals, physical paths and endpoint details, including retained measurement and baseline
-identities. Database, schema and logical catalog labels remain available for diagnosis. Before masking index predicates,
-typed `IndexFilterFacts` retain their opaque equivalence fingerprint and the query ids whose original text established
-coverage. Different literal predicates must not become equivalent merely because both now display placeholders;
-parameterized or unsupported predicates stay unproven.
-Fix SQL rebuilt from redacted evidence keeps generated constants and valid syntax. A finding that cannot be reproduced
-by that recheck, including an unavailable external check, gets fallback literal redaction in its SQL as well as prose.
+Sharing masks SQL literals, database names, physical paths, endpoint details and retained measurement and baseline
+identities. Redaction version 2 uses the admitted engine's grammar to scan statements. A schema, relation, index or
+column name can survive in an identifier position. The engine's qualification rules decide how much of a name is safe
+to keep. A database occupying a schema slot is still private. Unsupported or incomplete input must fail closed.
+
+Capture typed facts before masking. For example, `IndexFilterFacts` keeps an opaque equivalence fingerprint and the
+query ids whose original text established coverage. Different predicates can display the same placeholders without
+being equivalent. Parameterized or unsupported predicates stay unproven. Plan hints and recorded messages also carry
+the facts needed for replay. Consumers never need to infer these facts from rendered text.
+
+`culprit_model::AdviceSql` stores registered product fragments and typed arguments. The admitted engine owns the
+fragment registry, grammar and quoting rules. `SuggestedSql` distinguishes advice from user and engine statements.
+A private report stores these typed values so a later consumer can still apply the right disclosure policy. At the
+presentation boundary, render advice for that owner and access level, preserving product constants and masking
+private arguments. Use the statement scanner for user and engine SQL. Refuse an unavailable owner or an invalid
+fragment instead of rendering unchecked text.
 Public deadlock collection limits come from the admitted owner when private collector notes are removed, so sharing still
 explains the latest-only report or the counter without graphs.
 
@@ -1545,9 +1554,10 @@ for the current source and manifest measurements.
   every plan's insights) is one plain text (`culprit_workspace::reading`) compared with `fixtures/golden/<name>.txt` by
   `crates/culprit-workspace/tests/golden.rs`, so a fix that changes other findings' wording shows up as a diff; accept
   an intended change with `CULPRIT_UPDATE_GOLDEN=1 cargo test -p culprit-workspace --test all golden::`.
-- `dev/postgres` and `dev/mssql` are Docker databases with planted problems; regenerate a UI fixture with
-  `culprit analyze <snapshot.json> --connection <name> --json > fixtures/<name>.report.json`.
-  After changing findings or plan advice, `python3 dev/refresh-demo.py` refreshes the browser's saved reports and all
-  their derived findings, dashboard, index advice, check metadata, plan insights and share samples together. A test
-  compares the browser's saved output with today's analysis, so golden readings cannot hide stale demo data.
+- `dev/postgres` and `dev/mssql` are Docker databases with planted problems. After changing findings or plan advice,
+  run `python3 dev/refresh-demo.py`. It replays the saved reports in `fixtures/*.report.json`, updates their typed
+  archives and writes the browser projections in `fixtures/demo/`. It also projects the curated inputs in
+  `fixtures/report-sections/` without rewriting them. The browser reads the same SQL strings as the desktop.
+  The CLI's JSON output is also a presentation and cannot replace a typed archive. Review the refreshed reports,
+  dashboard, index advice, check metadata, plan insights and share samples together.
 - `cargo test --workspace`, `cargo clippy --workspace --all-targets`, `cargo fmt --all`.
