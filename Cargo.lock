@@ -1908,6 +1908,7 @@ dependencies = [
  "culprit-store-registry",
  "culprit-synthesis",
  "culprit-warehouse",
+ "culprit-workspace",
  "culprit-yugabyte-knowledge",
  "culprit-yugabyte-provider",
  "dirs",
