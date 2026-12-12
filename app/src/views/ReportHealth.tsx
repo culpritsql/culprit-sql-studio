@@ -1,3 +1,4 @@
+import { sectionBody } from "../lib/report-sections";
 import { HealthTab as HealthFrame, type HealthTabProps } from "../components/Health";
 import {
   engineViews, extractNativeCleanupReads, extractNativeFailures, extractNativeSessionMemory,
@@ -13,6 +14,7 @@ export function HealthTab(props: HealthTabProps) {
   const extras = owner === undefined ? undefined : engineViews(owner);
   const Lead = healthLeadPanelFor(engine ?? owner);
   const failures = extractNativeFailures(snapshot);
+  const nativeReport = sectionBody(report, "shared", "native-failures");
   const cleanupReads = extractNativeCleanupReads(snapshot);
   return <HealthFrame {...props} presentation={{
     lead: Lead && <Lead key={snapshot.id} snapshot={snapshot} />,
@@ -20,8 +22,8 @@ export function HealthTab(props: HealthTabProps) {
     hasEvidence: hasNativeHealthEvidence(report),
     hasReadIssue: hasNativeHealthReadIssue(report),
     failures,
-    failurePanel: failures && report.native_failures && <RetainedNativeFailures
-      key={`retained-native-failures:${failures.observed_until}`} evidence={failures} report={report.native_failures}
+    failurePanel: failures && nativeReport && <RetainedNativeFailures
+      key={`retained-native-failures:${failures.observed_until}`} evidence={failures} report={nativeReport}
     />,
     sessions: extractNativeSessionMemory(snapshot),
     cleanupReads,

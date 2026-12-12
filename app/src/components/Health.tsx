@@ -1,3 +1,4 @@
+import { sectionBody } from "../lib/report-sections";
 import { useState, type MouseEvent } from "react";
 import type { Engine } from "../gen/Engine";
 import type { OpenTransaction } from "../gen/OpenTransaction";
@@ -17,7 +18,7 @@ import { SIGNAL_SCOPE, isHistoricalSignalScope, signalValue } from "../lib/waits
 import type { ReactNode } from "react";
 import type { CleanupSnapshot } from "../gen/CleanupSnapshot";
 import type { SessionMemorySnapshot } from "../gen/SessionMemorySnapshot";
-import { QueryHistoryFragments } from "./QueryHistoryFragments";
+import { QueryWaitFragments, RuntimeFragments } from "./QueryHistoryFragments";
 import { ReportSections } from "./ReportSections";
 import type { NativeFailureViewEvidence } from "./RetainedNativeFailures";
 import { Replication, StorageLatency } from "./BeyondTime";
@@ -111,27 +112,29 @@ export function HealthTab({ pressure, resources, report, engineLabel, engine, pr
   const historicalSignals = signals.filter((s) => isHistoricalSignalScope(s.scope));
   const sources = report.snapshot.sources ?? [];
   const nativeFailures = presentation.failures;
-  const nativeReport = report.native_failures;
-  const jobsAssessed = report.job_section != null;
+  const jobsAssessed = report.sections.some((section) => section.kind === "jobs");
   const explicitNativeFailureSource = sources.some((outcome) => outcome.source === (nativeFailures?.source ?? SOURCE_IDS.NATIVE_FAILURES));
   const nativeIssue = nativeFailureReadIssue(nativeFailures?.source, sources, report.snapshot.scan_request?.collect_native_failures === true && (!jobsAssessed || explicitNativeFailureSource));
   const requests = report.snapshot.pressure?.request_memory;
-  const requestReport = report.request_memory;
+  const requestReport = sectionBody(report, "native", "request-memory");
   const requestIssue = observationReadIssue(requests?.source ?? SOURCE_IDS.CURRENT_REQUEST_MEMORY, sources, report.snapshot.scan_request?.collect_request_memory === true);
   const sessions = presentation.sessions;
-  const sessionReport = report.session_memory;
+  const sessionReport = sectionBody(report, "native", "session-memory");
   const sessionIssue = observationReadIssue(sessions?.source ?? SOURCE_IDS.SESSION_MEMORY, sources, report.snapshot.scan_request?.collect_session_memory === true);
   const statementWork = statementWorkOf(report.snapshot);
-  const statementWorkReport = report.statement_work;
+  const statementWorkReport = sectionBody(report, "shared", "statement-work");
   const statementWorkUnexplained = Boolean(statementWork && !statementWorkReport);
-  const waitCounters = report.wait_counters;
+  const waitCounters = sectionBody(report, "shared", "wait-counters");
   const waitCounterRead = pressure?.wait_counters;
   const waitCounterIssue = observationReadIssue(SOURCE_IDS.WAITS, sources);
-  const sourceAcquisitions = report.source_acquisitions ?? [];
-  const connectionOutcomes = report.connection_outcomes;
+  const providerAcquisition = sectionBody(report, "shared", "provider-acquisition");
+  const runtime = sectionBody(report, "native", "runtime-fragments");
+  const waits = sectionBody(report, "native", "query-wait-fragments");
+  const sourceAcquisitions = sectionBody(report, "shared", "source-acquisitions") ?? [];
+  const connectionOutcomes = sectionBody(report, "shared", "connection-outcomes");
   const connectionOutcomesRead = report.snapshot.pressure?.connection_outcomes;
   const connectionOutcomesIssue = observationReadIssue(SOURCE_IDS.SESSIONS, sources);
-  const cleanup = report.cleanup;
+  const cleanup = sectionBody(report, "shared", "cleanup");
   const cleanupReads = presentation.cleanupReads;
   const retention = pressure?.retention ?? null;
   const cleanupSources = new Set([SOURCE_IDS.PERSISTENT_VERSION_STORE, SOURCE_IDS.OPEN_TRANSACTIONS, ...cleanupReads.map((read) => read.source), ...(retention?.sources.map((source) => source.source) ?? [])]);
@@ -143,9 +146,9 @@ export function HealthTab({ pressure, resources, report, engineLabel, engine, pr
   const instanceEvidence = presentation.instance;
   const hasDetailedEvidence = [
     presentation.lead,
-    report.provider_acquisition,
+    providerAcquisition,
     sourceAcquisitions.length > 0,
-    nativeFailures && nativeReport,
+    presentation.failurePanel,
     requests && requestReport,
     sessions && sessionReport,
     statementWork,
@@ -156,12 +159,12 @@ export function HealthTab({ pressure, resources, report, engineLabel, engine, pr
     connectionOutcomes,
     connectionOutcomesRead,
     jobsAssessed,
-    (report.sections?.length ?? 0) > 0,
-    report.runtime_fragments,
-    report.query_wait_fragments,
+    report.sections.some((section) => section.kind === "generic"),
+    runtime,
+    waits,
     cleanup,
     cleanupUnexplained,
-    report.replication,
+    sectionBody(report, "shared", "replication"),
     presentation.hasEvidence,
   ].some(Boolean);
   const hasReadIssue = [
@@ -216,16 +219,17 @@ export function HealthTab({ pressure, resources, report, engineLabel, engine, pr
       <Replication replicas={pressure?.replicas ?? []} report={report} />
       <OperationalHealth report={report} panels={presentation.operational} />
       {presentation.lead}
-      <ProviderAcquisition key={`provider-acquisition:${report.snapshot.id}`} report={report.provider_acquisition}/>
+      <ProviderAcquisition key={`provider-acquisition:${report.snapshot.id}`} report={providerAcquisition} />
       <SourceAcquisitions reports={sourceAcquisitions} />
       {presentation.failurePanel}
-      {!(nativeFailures && nativeReport) && nativeIssue && <NativeFailureSourceIssue source={nativeIssue} />}
+      {!presentation.failurePanel && nativeIssue && <NativeFailureSourceIssue source={nativeIssue} />}
       {requests && requestReport && <RequestMemoryParticipants key={`request-memory-participants:${requests.observed_at}`} evidence={requests} report={requestReport} />}
       {!(requests && requestReport) && requestIssue && <ObservationSourceIssue source={requestIssue} title={t("view.request_memory.title")} />}
       {sessions && sessionReport && <SessionMemoryParticipants key={`session-memory-participants:${sessions.observed_until}`} evidence={sessions} report={sessionReport} />}
       {!(sessions && sessionReport) && sessionIssue && <ObservationSourceIssue source={sessionIssue} title={t("view.session_memory.title")} />}
       <ReportSections report={report} />
-      <QueryHistoryFragments report={report} />
+      {runtime && <RuntimeFragments key={`runtime:${report.snapshot.id}`} report={runtime} />}
+      {waits && <QueryWaitFragments key={`query-waits:${report.snapshot.id}`} report={waits} />}
       {statementWork && statementWorkReport && <StatementWork key={`statement-work:${report.snapshot.id}`} evidence={statementWork} report={statementWorkReport} />}
       {statementWorkUnexplained && <ObservationExplanationIssue title={t("view.statement_work.title")} reason={t("view.statement_work.invalid")} />}
       {configuredLogRateEvidence?.content}

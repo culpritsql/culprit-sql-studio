@@ -14,7 +14,7 @@ test("inline key details keep their position and only the owner renders the plac
     include: ["total"], filter: "active", docdb: { hash_columns: ["customer_id"], tablets: 0 },
   });
   const keys = (engine: Engine) => {
-    const report = partial<Report>({ snapshot: { server: { engine } }, summary: { index_notes: [] } });
+    const report = partial<Report>({ sections: [], snapshot: { server: { engine } }, summary: { index_notes: [] } });
     return renderToStaticMarkup(<Indexes report={report} table={table} indexes={[index]} />)
       .match(/<td class="ix-keys mono">(.*?)<\/td>/s)?.[1];
   };

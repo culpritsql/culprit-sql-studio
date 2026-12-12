@@ -1,3 +1,4 @@
+import { sectionBody } from "../lib/report-sections";
 import type { Engine } from "../gen/Engine";
 import type { CompilationMemory } from "../gen/CompilationMemory";
 import type { FileIo } from "../gen/FileIo";
@@ -364,7 +365,8 @@ function roleLabel(role: Replica["role"]): string {
 
 /** Replicas, this server's own lag when it is one, and replication slots. */
 export function Replication({ replicas, report }: { replicas: Replica[]; report: Report }) {
-  if (replicas.length === 0) return report.replication ? <ReplicationEvidence key={report.snapshot.id} report={report.replication} /> : null;
+  const evidence = sectionBody(report, "shared", "replication");
+  if (replicas.length === 0) return evidence ? <ReplicationEvidence key={report.snapshot.id} report={evidence} /> : null;
   const worst = [...replicas].sort((a, b) => RANK[replicaStatus(report, a)] - RANK[replicaStatus(report, b)])[0]!;
   const ws = replicaStatus(report, worst);
   const finding = worstFinding(report, (f) => f.facts?.signal_slot === "replica-lag");
@@ -399,7 +401,7 @@ export function Replication({ replicas, report }: { replicas: Replica[]; report:
           </IoRow>
         ))}
       </div>
-      {report.replication && <ReplicationEvidence key={report.snapshot.id} report={report.replication} />}
+      {evidence && <ReplicationEvidence key={report.snapshot.id} report={evidence} />}
     </section>
   );
 }
@@ -441,7 +443,7 @@ export function SignalEvidence({ report, finding, nativeEvidence }: FindingEvide
         </section>
       ) : null;
     case "replica-lag":
-      return p?.replicas?.length || report.replication ? (
+      return p?.replicas?.length || sectionBody(report, "shared", "replication") ? (
         <section>
           <h3>{t("ui.beyond_time.evidence")}</h3>
           <Replication replicas={p?.replicas ?? []} report={report} />

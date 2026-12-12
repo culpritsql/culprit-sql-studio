@@ -51,7 +51,7 @@ fn selected_index_and_heap_share_canonical_values_without_borrowing_saved_prose(
         IndexConfigurationCase::Heap,
     ] {
         let mut report = scan(case);
-        report.index_configuration.clear();
+        report.set_index_configuration(Vec::new());
         let selected = &report.snapshot.tables[0];
         let name = format!("{}.{}", selected.schema, selected.name);
         let output = super::table(&report, &name).unwrap();

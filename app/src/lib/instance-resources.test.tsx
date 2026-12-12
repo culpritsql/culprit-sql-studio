@@ -1,3 +1,5 @@
+import { sectionBody } from "./report-sections";
+import { removeDetail } from "../test/health-report";
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { InstanceResources } from "../views/mssql/InstanceResources";
@@ -31,7 +33,7 @@ test("the actual Health path shows shared evidence or a withheld-analysis gap wi
   const render = () => renderToStaticMarkup(<HealthTab report={data} pressure={data.snapshot.pressure} resources={[]} engineLabel="PostgreSQL" />);
   expect(render()).toContain(t("view.instance_resources.title"));
   expect(render()).not.toContain(t("ui.health.empty"));
-  data.instance_resources = undefined;
+  removeDetail(data, "instance-resources");
   expect(render()).toContain(t("view.instance_resources.invalid"));
   expect(render()).not.toContain(t("ui.health.empty"));
 });
@@ -99,7 +101,7 @@ test("scheduler renderer bounds malformed extra rows and fields and renders nati
 
 test("Health withholds a healthy empty state when an original scheduler source has no admitted explanation", () => {
   const report = instanceResourceHealthReport();
-  report.instance_resources = undefined;
+  removeDetail(report, "instance-resources");
   report.snapshot.pressure = null;
   report.snapshot.sources = [{ source: "schedulers", state: "collected", reason: null }];
   const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="PostgreSQL" />);
@@ -149,11 +151,11 @@ test("Linux and unknown-platform idle remain unavailable while raw native values
 });
 test("missing or reset original CPU evidence never becomes healthy empty or measured interval", () => {
   const data = instanceResourceHealthReport("cpu_profile_reset");
-  expect(data.instance_resources!.process_cpu_interval!.available).toBe(false);
+  expect(sectionBody(data, "native", "instance-resources")!.process_cpu_interval!.available).toBe(false);
   data.snapshot.observations = [{ source: "test", scope: "server", body: { kind: "engine", data: { engine: "mssql", fact: { kind: "process-cpu-original", data: { kind: "unavailable", reason: { kind: "catalog", key: "view.process_cpu.invalid", arguments: {} } } } } } }];
   data.snapshot.pressure = null;
   data.snapshot.sources = [];
-  data.instance_resources = undefined;
+  removeDetail(data, "instance-resources");
   const html = renderToStaticMarkup(<HealthTab report={data} pressure={data.snapshot.pressure} resources={[]} engineLabel="PostgreSQL" />);
   expect(html).not.toContain(t("ui.health.empty"));
   expect(html).toContain(t("view.instance_resources.invalid"));

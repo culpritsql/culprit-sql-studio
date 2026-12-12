@@ -677,6 +677,7 @@ async fn check_job_history(access: AgentAccess) {
     )))
     .unwrap();
     report.snapshot.identity = None;
+    report.rebind_section_provenance();
     report
         .snapshot
         .set_jobs_fact(Some(culprit_core::facts::EngineFact::jobs_from_source(&source, rows, true).unwrap()));

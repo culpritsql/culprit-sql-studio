@@ -1,3 +1,4 @@
+import { nativeSection } from "../test/health-report";
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { RuntimeFragments } from "../components/QueryHistoryFragments";
@@ -15,11 +16,19 @@ test("runtime fragment pages preserve exact original counters unknown mean and u
   expect(html.match(/<article/g)).toHaveLength(10); expect(html).toContain("9007199254740993 µs"); expect(html).toContain(t("view.runtime_fragments.unknown")); expect(html).not.toMatch(/<details[^>]*\bopen(?:=|\s|>)/); for (const limit of view.limitations) expect(html).toContain(limit);
 });
 test("Health renders runtime and wait historical disclosures together and retains unavailable runtime context", () => {
-  const saved = pageServerReadHealthReport(null); const view = runtimeFragmentReport(0); view.source_state = "unavailable"; view.selected_rows = null; view.summary = t("view.runtime_fragments.unavailable"); saved.runtime_fragments = view;
-  saved.query_wait_fragments = queryWaitFragmentReport(0);
+  const saved = pageServerReadHealthReport(null);
+  const view = runtimeFragmentReport(0);
+  view.source_state = "unavailable";
+  view.selected_rows = null;
+  view.summary = t("view.runtime_fragments.unavailable");
+  const waits = queryWaitFragmentReport(0);
   saved.snapshot.server.engine = "postgres";
-  saved.query_wait_fragments.collected_from = "2026-11-15T12:00:00.123456Z";
-  saved.query_wait_fragments.collected_until = "2026-11-15T12:00:01.123456Z";
+  waits.collected_from = "2026-11-15T12:00:00.123456Z";
+  waits.collected_until = "2026-11-15T12:00:01.123456Z";
+  saved.sections.push(
+    nativeSection({ kind: "runtime-fragments", body: view }),
+    nativeSection({ kind: "query-wait-fragments", body: waits }),
+  );
   const html = renderToStaticMarkup(<HealthTab report={saved} pressure={null} resources={[]} engineLabel="PostgreSQL" />); expect(html).toContain(view.title); expect(html).toContain(t("view.query_wait_fragments.title")); expect(html).toContain(view.summary); expect(html).not.toContain(t("ui.health.empty"));
   expect(html).toContain("2026-11-15T12:00:01.123456Z");
   expect(html.split(`aria-label="${view.title}"`)).toHaveLength(2);

@@ -193,9 +193,9 @@ async fn actual_cli_scan_attachment_saves_original_shared_capture_for_offline_de
     assert_eq!(original.description, source);
     assert_eq!(original.observations.len(), 3, "unrelated source body is retained too");
     assert_eq!(original.origin.capture.capture, fixture.manifest.capture);
-    assert_eq!(report.memory_clerks.as_ref().unwrap().native_rows, Some(2));
+    assert_eq!(report.sections.memory_clerks().unwrap().native_rows, Some(2));
     assert_eq!(
-        report.memory_clerks.as_ref().unwrap().entries[0]
+        report.sections.memory_clerks().unwrap().entries[0]
             .fields
             .iter()
             .find(|field| field.key == "pages_kb")
@@ -223,8 +223,8 @@ async fn actual_cli_scan_attachment_saves_original_shared_capture_for_offline_de
     let reopened = no_source.analyze_file(&path).unwrap();
     assert_eq!(culprit_core::facts::mssql::memory_clerks(&reopened.snapshot), Some(original));
     assert_eq!(
-        serde_json::to_value(&reopened.memory_clerks).unwrap(),
-        serde_json::to_value(&report.memory_clerks).unwrap()
+        serde_json::to_value(reopened.sections.memory_clerks()).unwrap(),
+        serde_json::to_value(report.sections.memory_clerks()).unwrap()
     );
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 }

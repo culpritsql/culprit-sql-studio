@@ -5,7 +5,7 @@ import { HealthTab } from "../views/ReportHealth";
 import type { Report } from "../gen/Report";
 import { statementEvidence, statementPoint, statementReport } from "../test/statement-work";
 import { t } from "./i18n";
-import { healthReportFixture, observationFixture } from "../test/health-report";
+import { healthReportFixture, observationFixture, removeDetail, sharedSection } from "../test/health-report";
 
 test("statement points stay folded and paged with exact backend counts and complete native identities", () => {
   const rows = Array.from({ length: 12 }, (_, index) => statementPoint(index));
@@ -84,7 +84,7 @@ function health(report: Report): string {
 function healthReport(evidence = statementEvidence()): Report {
   return healthReportFixture({ snapshot: { id: "counter-snapshot", server: { engine: "mysql" }, sources: [],
     observations: [observationFixture({ kind: "statement-work", data: evidence }, evidence.source)] },
-    statement_work: statementReport(),
+    sections: [sharedSection({ kind: "statement-work", body: statementReport() })],
   });
 }
 
@@ -107,7 +107,7 @@ test("Health never hides retained native counters when their explanation was wit
       evidence.coverage.error_code = "permission_denied";
     }
     const report = healthReport(evidence);
-    delete report.statement_work;
+    removeDetail(report, "statement-work");
     const html = health(report);
     expect(html).toContain(t("view.statement_work.title"));
     expect(html).toContain(t("view.statement_work.invalid"));
@@ -122,9 +122,10 @@ test("Health preserves an unavailable native report without fabricating healthy 
   evidence.coverage.state = "unavailable";
   evidence.coverage.error_code = "permission_denied";
   const report = healthReport(evidence);
-  report.statement_work = statementReport([]);
-  report.statement_work.source_state = "unavailable";
-  report.statement_work.source_reason = "The native counters were not readable.";
+  const unavailable = statementReport([]);
+  unavailable.source_state = "unavailable";
+  unavailable.source_reason = "The native counters were not readable.";
+  report.sections = [sharedSection({ kind: "statement-work", body: unavailable })];
   const html = health(report);
   expect(html).toContain("The native counters were not readable.");
   expect(html).not.toContain(t("ui.health.empty"));

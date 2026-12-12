@@ -14,16 +14,18 @@ const productIds = new Set<string>(Object.values(engines).flatMap(({ products })
 const formats = new Set(
   Array.from(readFileSync(join(root, "app/src/gen/PlanFormat.ts"), "utf8").matchAll(/"([^"]+)"/g), (match) => match[1]),
 );
-const sharedReports = new Set([
-  "CleanupReport", "ConnectionOutcomeReport", "CounterRatioReport", "GenericSection", "HistoricalSourceOverhead", "JobEntryRow", "JobsReport", "JobsSection",
-  "MaintenanceProgressReport", "MemoryParticipantsReport", "ProviderAcquisitionReport", "ReplicationReport",
-  "RetainedFailureReport", "StatementWorkReport", "WaitCounterReport",
-]);
-const nativeReports = new Set(["CdcReport", "ChangeFeedReport"]);
-const operationalReports = readFileSync(join(root, "app/src/gen/OperationalReports.ts"), "utf8");
-for (const [, report] of operationalReports.matchAll(/^import type { (\w+) }/gm)) {
-  if (report && !sharedReports.has(report)) nativeReports.add(report);
+// A native-only payload belongs in an owner module. The same row type may also
+// be published in a shared family (for example, retained native failures).
+function detailImports(file: "NativeDetail" | "SharedDetail") {
+  const declaration = readFileSync(join(root, `app/src/gen/${file}.ts`), "utf8");
+  const names = new Set<string>();
+  for (const [, name] of declaration.matchAll(/^import type { (\w+) }/gm)) {
+    if (name) names.add(name);
+  }
+  return names;
 }
+const nativeReports = detailImports("NativeDetail");
+for (const name of detailImports("SharedDetail")) nativeReports.delete(name);
 const aliases = new Set(["sql server", "postgresql", "timescaledb", "yugabytedb", "azure sql", "mariasql", "tsql", "ysql", "docdb", "showplanxml", "sqlplan"]);
 const nativeSources = new Set(["docdb-activity-history", "query-store", "performance-schema"]);
 const languages = new Set(["StandardSQL", "MSSQL", "PostgreSQL", "MySQL", "MariaSQL", "SQLite"]);

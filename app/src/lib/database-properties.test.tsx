@@ -1,3 +1,4 @@
+import { removeDetail } from "../test/health-report";
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { DatabaseProperties, DatabasePropertyFields } from "../views/mssql/DatabaseProperties";
@@ -28,7 +29,7 @@ test("Health shows property-only partial evidence or an explicit missing explana
   const data = databasePropertiesHealthReport();
   const render = () => renderToStaticMarkup(<HealthTab report={data} pressure={null} resources={[]} engineLabel="PostgreSQL" />);
   expect(render()).toContain(t("view.database_properties.title"));
-  data.database_properties = undefined;
+  removeDetail(data, "database-properties");
   expect(render()).toContain(t("ui.common.read_partial"));
   data.snapshot.sources = [{ source: "database-properties", state: "collected", reason: null }];
   expect(render()).toContain(t("view.database_properties.invalid"));

@@ -48,8 +48,8 @@ export function suspectPageHistoryReport(unavailable = false): GenericSection {
 }
 
 export function suspectPageHealthReport(unavailable = false): Report {
-  return Object.assign(healthReportFixture({
+  return healthReportFixture({
     snapshot: { id: "suspect-history", server: { engine: "mssql" }, resources: [], pressure: null, sources: [] },
-    performance_counters: [],
-  }), { sections: [suspectPageHistoryReport(unavailable)] });
+    sections: [{ kind: "generic", ...suspectPageHistoryReport(unavailable) }],
+  });
 }

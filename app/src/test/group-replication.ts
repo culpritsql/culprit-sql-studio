@@ -1,3 +1,4 @@
+import { nativeSection } from "./health-report";
 import type { GroupReplicationReport } from "../gen/GroupReplicationReport";
 import { t } from "../lib/i18n";
 import { tableMemoryHealthReport } from "./table-memory";
@@ -21,5 +22,7 @@ export function groupReplicationReport(index = 0): GroupReplicationReport {
   };
 }
 export function groupReplicationHealthReport(reports: GroupReplicationReport[]) {
-  const report = tableMemoryHealthReport([]); report.group_replication = reports; return report;
+  const report = tableMemoryHealthReport([]);
+  report.sections.push(nativeSection({ kind: "group-replication", body: reports }));
+  return report;
 }

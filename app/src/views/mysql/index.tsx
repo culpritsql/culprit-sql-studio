@@ -1,3 +1,4 @@
+import { sectionBody } from "../../lib/report-sections";
 import { NativeValue } from "../../components/NativeObservationFields";
 import type { ClusterHealth } from "../../gen/ClusterHealth";
 import type { EngineFact } from "../../gen/EngineFact";
@@ -69,8 +70,8 @@ function MysqlOperationalHealthCards({ report }: { report: Report }) {
 }
 
 function MysqlHealthPanels({ report }: { report: Report }) {
-  const groupReplication = report.group_replication ?? [];
-  const galera = report.galera ?? [];
+  const groupReplication = sectionBody(report, "native", "group-replication") ?? [];
+  const galera = sectionBody(report, "native", "galera") ?? [];
   return <>
     {groupReplication.length > 0 && <GroupReplication key={`group-replication:${report.snapshot.id}`} reports={groupReplication} />}
     {galera.length > 0 && <Galera key={`galera:${report.snapshot.id}`} reports={galera} />}
@@ -99,7 +100,7 @@ export const mysqlViews: NativeEngineViews = {
   SchemaColumnStatistics: ColumnStatistics,
   hasOperationalHealth: (report: Report) => Boolean(mysqlClusterHealth(report.snapshot)),
   OperationalHealthCards: MysqlOperationalHealthCards,
-  hasHealthEvidence: (report: Report) => (report.group_replication?.length ?? 0) > 0 || (report.galera?.length ?? 0) > 0,
+  hasHealthEvidence: (report: Report) => (sectionBody(report, "native", "group-replication")?.length ?? 0) > 0 || (sectionBody(report, "native", "galera")?.length ?? 0) > 0,
   HealthPanels: MysqlHealthPanels,
   extractSessionMemory: (snapshot): SessionMemorySnapshot | null => {
     for (const obs of snapshot.observations ?? []) {

@@ -36,7 +36,7 @@ function render(index = configured(), engine: Engine = "mssql"): string {
 
 test("schema index details disclose captured configuration folded without a query or health verdict", () => {
   const index = configured();
-  const report = partial<Report>({ snapshot: { server: { engine: "mssql" }, sources: [] }, summary: { index_notes: [], index_counting: "" } });
+  const report = partial<Report>({ sections: [], snapshot: { server: { engine: "mssql" }, sources: [] }, summary: { index_notes: [], index_counting: "" } });
   const table = partial<TableStat>({ schema: index.schema, name: index.table });
   const html = renderToStaticMarkup(<Indexes report={report} table={table} indexes={[index]} />);
   expect(html).toContain('<details class="td-chunks index-columnstore">');
@@ -53,6 +53,7 @@ test("schema index details withhold unavailable source facts and preserve partia
   const table = partial<TableStat>({ schema: index.schema, name: index.table });
   for (const state of ["collected", "partial", "unavailable", null, undefined] as const) {
     const report = partial<Report>({
+      sections: [],
       snapshot: { server: { engine: "mssql" }, sources: state === undefined ? undefined : state === null ? [] : [{ source: "indexes", state }] },
       summary: { index_notes: [], index_counting: "" },
     });

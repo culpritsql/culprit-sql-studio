@@ -57,7 +57,7 @@ async fn real_cli_component_attachment_saves_exact_originals_and_reloads_without
     assert_eq!(read.origin.capture.capture, fixture.manifest.capture);
     assert_eq!(read.captured_references().unwrap().len(), 2);
     assert!(read.read_complete);
-    let view = report.hyperscale_log_components.as_ref().unwrap();
+    let view = report.sections.hyperscale_log_components().unwrap();
     assert_eq!(view.entries[0].current_max_log_rate_bps, "9007199254740993");
     assert_eq!(view.entries[0].last_reported_time_without_offset.as_deref(), Some("2026-11-18T12:00:00.003"));
     let path = workspace.connection_reports_dir("local-evidence").join(format!("{}.json", report.snapshot.id));
@@ -79,8 +79,8 @@ async fn real_cli_component_attachment_saves_exact_originals_and_reloads_without
     let reopened = offline.analyze_file(&path).unwrap();
     assert_eq!(culprit_core::facts::mssql::hyperscale_log_components(&reopened.snapshot), Some(read));
     assert_eq!(
-        serde_json::to_value(&reopened.hyperscale_log_components).unwrap(),
-        serde_json::to_value(&report.hyperscale_log_components).unwrap()
+        serde_json::to_value(reopened.sections.hyperscale_log_components()).unwrap(),
+        serde_json::to_value(report.sections.hyperscale_log_components()).unwrap()
     );
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 }

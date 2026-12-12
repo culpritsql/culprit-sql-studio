@@ -20,6 +20,7 @@ const index = partial<IndexStat>({
 
 function reportFor(engine: Engine, product?: string): Report {
   return partial<Report>({
+    sections: [],
     findings: [],
     snapshot: {
       server: { engine, product },

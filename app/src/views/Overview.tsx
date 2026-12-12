@@ -1,3 +1,4 @@
+import { sectionBody } from "../lib/report-sections";
 import { extractNativeActivityHistory, extractNativeJobs, resolveNativeNodeHealthSummary, workloadReadNote } from "./engine-registry";
 import { JobComparisonContext } from "./report-evidence";
 import { GitCompareArrows, Search } from "lucide-react";
@@ -191,7 +192,7 @@ export function Overview({ report }: { report: Report }) {
       {changes ? (
         <Suspense fallback={<div className="wc" />}>
           <WhatChanged report={report} request={changes} onClose={() => setState({ changes: null })}
-            jobComparison={<JobComparisonContext evidence={extractNativeJobs(report.snapshot)} report={report.jobs} />} />
+            jobComparison={<JobComparisonContext evidence={extractNativeJobs(report.snapshot)} report={sectionBody(report, "shared", "job-history")} />} />
         </Suspense>
       ) : current ? (
         <EngineBoundary key={JSON.stringify([report.snapshot.connection, report.snapshot.id, current.id, language])}><FindingDetail report={report} finding={current} /></EngineBoundary>
