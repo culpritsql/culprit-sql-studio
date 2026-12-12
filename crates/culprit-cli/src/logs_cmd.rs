@@ -56,8 +56,8 @@ pub(crate) async fn run(args: LogsArgs, out: &Out, roster: std::sync::Arc<culpri
     let limits = args.limits(out.format())?;
     let output_limit = args.max_output_bytes;
     let analysis = culprit_workspace::native_logs::open_selected_file(args.file, args.input_format, limits).await?;
-    let target = culprit_workspace::native_logs::presentation_target(
-        &analysis,
+    let (analysis, target) = culprit_workspace::native_logs::prepare_presentation(
+        analysis,
         &roster,
         culprit_model::AdviceDisclosure::Redacted,
     )?;

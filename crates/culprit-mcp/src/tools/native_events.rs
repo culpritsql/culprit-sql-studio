@@ -96,8 +96,8 @@ impl CulpritMcp {
         })
         .await?;
         check_local_operation(&after)?;
-        let target = culprit_workspace::native_logs::presentation_target(
-            &analysis,
+        let (analysis, target) = culprit_workspace::native_logs::prepare_presentation(
+            analysis,
             self.roster(),
             culprit_model::AdviceDisclosure::Redacted,
         )?;

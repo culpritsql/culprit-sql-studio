@@ -64,6 +64,47 @@ fn supplied_native_records_use_the_same_pure_view_and_omit_private_values_withou
 }
 
 #[test]
+fn log_publication_keeps_native_edges_and_numeric_context_but_never_native_diagnostics_or_database_labels() {
+    use culprit_model::AdviceDisclosure;
+    let mut row = record("40P01");
+    row["timestamp"] = json!("private-timestamp");
+    row["session_start"] = json!("private-start");
+    row["error_severity"] = json!("private-severity");
+    row["backend_type"] = json!("private-engine");
+    row["detail"] = json!(
+        "Process 539 waits for ShareLock on private-resource; blocked by process 545.\nProcess 545 waits for ShareLock on transaction 2; blocked by process 539."
+    );
+    row["context"] = json!(r#"while updating tuple (0,1) in relation "private_database.public.orders""#);
+    let analysis = analyze(&input(&[row]));
+    let roster = culprit_portable_roster::builtin_roster();
+    let (original, _) = prepare_presentation(analysis.clone(), &roster, AdviceDisclosure::Granted).unwrap();
+    assert_eq!(original, analysis);
+    let native = &pg(&original).observations[0];
+    assert_eq!(native.database.as_deref(), Some("foreign-db"));
+    let raw = &native.deadlock.as_ref().unwrap().resources[0];
+    assert_eq!(raw.native_id, "private-resource");
+    assert_eq!(raw.relation.as_deref(), Some("private_database.public.orders"));
+
+    let (shared, _) = prepare_presentation(analysis, &roster, AdviceDisclosure::Redacted).unwrap();
+    assert_eq!(shared.input, original.input);
+    assert_eq!(shared.report, original.report);
+    assert!(shared.evidence.is_valid_native_failures_read());
+    let row = &pg(&shared).observations[0];
+    assert_eq!(row.query_id, native.query_id);
+    assert_eq!(row.timestamp_utc, None);
+    assert_eq!(row.database, None);
+    let edges = &row.deadlock.as_ref().unwrap().resources;
+    assert_eq!(edges.len(), 2);
+    assert_eq!((&edges[0].waiter, &edges[0].holder), (&raw.waiter, &raw.holder));
+    assert_eq!(edges[0].relation.as_deref(), Some("….public.orders"));
+    assert_eq!(edges[1].kind, "transaction");
+    let wire = serde_json::to_string(&shared).unwrap();
+    assert!(!wire.contains("private-") && !wire.contains("foreign-db"), "{wire}");
+    let (replay, _) = prepare_presentation(shared.clone(), &roster, AdviceDisclosure::Redacted).unwrap();
+    assert_eq!(replay, shared);
+}
+
+#[test]
 fn malformed_records_keep_prior_and_later_conditions_with_explicit_source_partial() {
     let first = record("53200").to_string();
     let mut recycled = record("57014");

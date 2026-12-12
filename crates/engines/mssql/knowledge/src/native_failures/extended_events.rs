@@ -110,6 +110,7 @@ impl MssqlExtendedEventsSnapshot {
         self.redact();
         for row in &mut self.observations {
             row.client = None;
+            row.database = None;
         }
     }
 }
