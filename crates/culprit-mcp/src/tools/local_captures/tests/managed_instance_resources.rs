@@ -33,6 +33,8 @@ async fn selected_local_history_uses_canonical_values_and_preserves_all_three_cl
         let token = host
             .server
             .ws
+            .agent_read("local-evidence")
+            .unwrap()
             .identity_masker()
             .mask(culprit_model::SensitiveKind::ObservationId, &fixture.manifest.capture.observation_id);
         let args =

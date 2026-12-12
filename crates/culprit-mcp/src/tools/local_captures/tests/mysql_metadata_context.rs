@@ -32,6 +32,8 @@ async fn authenticated_ticket_context_uses_the_existing_local_tool_and_preserves
         let token = host
             .server
             .ws
+            .agent_read("local-evidence")
+            .unwrap()
             .identity_masker()
             .mask(culprit_model::SensitiveKind::ObservationId, &fixture.manifest.capture.observation_id);
         let args = json!({"connection":"local-evidence","observation_id":token,"analysis":"blocking"});

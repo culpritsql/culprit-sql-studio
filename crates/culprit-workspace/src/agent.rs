@@ -436,8 +436,13 @@ impl AgentRead<'_> {
         self.admission.route().stored.environment
     }
 
+    /// Fingerprint on the admitted route, before a queued audit write can outlive that route.
+    pub fn audit_sql_fingerprint(&self, sql: &str) -> Option<String> {
+        self.workspace.audit_sql_fingerprint(Some(&self.admission.route().stored), None, sql)
+    }
+
     pub fn identity_masker(&self) -> crate::presentation::mask::IdentityMasker<'static> {
-        self.workspace.identity_masker()
+        self.workspace.identity_masker_for_route(self.admission.route())
     }
 
     pub fn local_capture_route(&self) -> crate::LocalCaptureRoute<'_> {
@@ -1080,12 +1085,21 @@ impl Workspace {
         Ok(())
     }
 
-    /// Stamp a statement with the workspace's keyed ingress redaction key when provisioned.
-    /// Returns `None` rather than an unsalted hash when no redaction key is available.
-    pub fn audit_sql_fingerprint(&self, raw_sql: &str) -> Option<String> {
-        let ingress =
-            crate::redaction_ingress::RedactionIngress::load(&self.paths.config, self.secrets.as_ref()).ok()?;
-        Some(ingress.stamp_kind(culprit_model::SensitiveKind::QueryId, raw_sql).as_str().to_owned())
+    fn audit_sql_fingerprint(
+        &self,
+        row: Option<&crate::store::StoredConnection>,
+        alias: Option<&str>,
+        sql: &str,
+    ) -> Option<String> {
+        use crate::redaction_ingress::RedactionIngress;
+        let config = &self.paths.config;
+        let store = self.secrets.as_ref();
+        let ingress = match row {
+            Some(row) => RedactionIngress::for_connection(config, store, row),
+            None => RedactionIngress::for_unresolved_audit(config, store, alias),
+        }
+        .ok()?;
+        Some(ingress.audit_sql_fingerprint(sql))
     }
 
     fn sanitize_audit_entry(&self, entry: &AuditEntry, already_redacted: bool) -> AuditEntry {
@@ -1108,17 +1122,15 @@ impl Workspace {
 
         if !already_redacted && (sanitized.sql.is_some() || sanitized.with_indexes.is_some()) {
             // Never fall back to another engine's grammar when the connection cannot be resolved.
-            let engine = sanitized
-                .connection
-                .as_deref()
-                .and_then(|name| self.store.get(name).ok())
-                .and_then(|conn| self.roster.resolve(&conn.engine).ok());
+            let alias = entry.connection.as_deref();
+            let saved = alias.and_then(|name| self.store.get(name).ok());
+            let engine = saved.as_ref().and_then(|conn| self.roster.resolve(&conn.engine).ok());
             if let Some(raw) = sanitized.sql.as_deref() {
                 if sanitized.sql_len.is_none() {
                     sanitized.sql_len = Some(raw.len());
                 }
                 if sanitized.sql_fingerprint.is_none() {
-                    sanitized.sql_fingerprint = self.audit_sql_fingerprint(raw);
+                    sanitized.sql_fingerprint = self.audit_sql_fingerprint(saved.as_ref(), alias, raw);
                 }
                 sanitized.sql = Some(match engine {
                     Some(engine) => culprit_model::disclosure::SqlDisclosure::redacted(engine).sql(raw).into_owned(),

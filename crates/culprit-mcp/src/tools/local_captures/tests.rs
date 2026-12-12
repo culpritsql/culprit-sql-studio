@@ -59,7 +59,11 @@ fn arguments() -> Value {
     json!({"connection":"local-evidence", "observation_id":"a".repeat(32), "analysis":"page_server_reads"})
 }
 fn tokenized_arguments(ws: &Workspace) -> Value {
-    let token = ws.identity_masker().mask(culprit_model::SensitiveKind::ObservationId, &"a".repeat(32));
+    let token = ws
+        .agent_read("local-evidence")
+        .unwrap()
+        .identity_masker()
+        .mask(culprit_model::SensitiveKind::ObservationId, &"a".repeat(32));
     json!({"connection":"local-evidence", "observation_id":token, "analysis":"page_server_reads"})
 }
 fn body(result: &rmcp::model::CallToolResult) -> Value {
@@ -317,7 +321,7 @@ async fn excluded_local_capture_routes_have_the_same_complete_reply_as_a_hidden_
             .unwrap(),
         ));
         let id = &fixture.manifest.capture.observation_id;
-        let masker = host.server.ws.identity_masker();
+        let masker = host.server.ws.agent_read(ALIAS).unwrap().identity_masker();
         let token = masker.mask(culprit_model::SensitiveKind::ObservationId, id);
         let missing_token = masker.mask(culprit_model::SensitiveKind::ObservationId, &"f".repeat(32));
         let arguments = |id: &str| {
@@ -491,6 +495,8 @@ async fn analyze_capture_on_stats_redacts_blocking_sql_and_identities_and_refuse
     let blocking_token = host
         .server
         .ws
+        .agent_read("local-evidence")
+        .unwrap()
         .identity_masker()
         .mask(culprit_model::SensitiveKind::ObservationId, &blocking_fixture.manifest.capture.observation_id);
     let raw_args = json!({
@@ -573,8 +579,7 @@ async fn analyze_capture_on_stats_redacts_blocking_sql_and_identities_and_refuse
         "observation_id": census_fixture.manifest.capture.observation_id,
         "analysis": "session_census",
     });
-    let query_census =
-        host.server.handle("fixture", LOCAL_CAPTURE_TOOL, query_args.as_object().unwrap().clone()).await;
+    let query_census = host.server.handle("fixture", LOCAL_CAPTURE_TOOL, query_args.as_object().unwrap().clone()).await;
     assert_ne!(query_census.is_error, Some(true), "{}", body(&query_census));
 }
 

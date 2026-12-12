@@ -15,12 +15,20 @@ use culprit_model::{RedactionStamps, RedactionToken, SensitiveKind, redaction_to
 use ring::rand::{SecureRandom, SystemRandom};
 use sha2::{Digest, Sha256};
 
-use crate::{private_fs, secrets::SecretStore, store::Paths};
+use crate::{
+    private_fs,
+    secrets::SecretStore,
+    store::{Paths, StoredConnection},
+};
 
 const KEY_BYTES: usize = 32;
 const HMAC_BLOCK_BYTES: usize = 64;
 const KEY_ID_BYTES: usize = 12;
 const KEY_ID_DOMAIN: &[u8] = b"culprit:redaction:key-id\0";
+const CONNECTION_DOMAIN: &[u8] = b"culprit:redaction:connection\0";
+const DETACHED_DIGEST_DOMAIN: &[u8] = b"culprit:redaction:detached-digest\0";
+const UNRESOLVED_AUDIT_DOMAIN: &[u8] = b"culprit:redaction:unresolved-audit\0";
+const AUDIT_SQL_DOMAIN: &[u8] = b"culprit:redaction:audit-sql\0";
 const TOKEN_DOMAIN: &[u8] = b"culprit:redaction:token\0";
 
 /// No usable key is bound to this workspace. The caller must refuse intake.
@@ -35,29 +43,18 @@ impl From<RedactionKeyUnavailable> for Error {
     }
 }
 
-/// Load the workspace redaction key (failing closed when missing or mismatched) and stamp every
-/// sensitive identity in `snapshot` with domain-separated HMAC-SHA-256 tokens.
-pub(crate) fn load_and_stamp_snapshot(
-    snapshot: &mut SnapshotDraft,
-    config: &Path,
-    store: &dyn SecretStore,
-) -> culprit_core::Result<RedactionIngress> {
-    let ingress = RedactionIngress::load(config, store)?;
-    stamp_snapshot_with(snapshot, &ingress);
-    Ok(ingress)
-}
-
 #[cfg(test)]
 pub(crate) fn stamp_snapshot(
     snapshot: &mut SnapshotDraft,
     config: &Path,
     store: &dyn SecretStore,
 ) -> culprit_core::Result<()> {
-    let _ = load_and_stamp_snapshot(snapshot, config, store)?;
+    let ingress = RedactionIngress::for_detached_digest(config, store, config)?;
+    stamp_snapshot_with(snapshot, &ingress);
     Ok(())
 }
 
-/// Stamp every sensitive identity in `snapshot` using an already-loaded workspace `RedactionIngress`.
+/// Stamp every sensitive identity in `snapshot` using an already-scoped `RedactionIngress`.
 pub(crate) fn stamp_snapshot_with(snapshot: &mut SnapshotDraft, ingress: &RedactionIngress) {
     if snapshot.redaction_stamps.as_ref().is_some_and(RedactionStamps::is_already_shared) {
         return;
@@ -101,7 +98,7 @@ pub(crate) fn stamp_snapshot_with(snapshot: &mut SnapshotDraft, ingress: &Redact
     snapshot.redaction_stamps = Some(RedactionStamps::from_entries(entries));
 }
 
-/// Stamp every sensitive identity in `reference` using an already-loaded workspace `RedactionIngress`.
+/// Stamp every sensitive identity in `reference` using an already-scoped `RedactionIngress`.
 pub(crate) fn stamp_baseline_with(reference: &mut BaselineReference, ingress: &RedactionIngress) {
     if reference.redaction_stamps.as_ref().is_some_and(RedactionStamps::is_already_shared) {
         return;
@@ -183,7 +180,7 @@ impl RedactionIngress {
     }
 
     /// Loading does not create files or secrets. Both the marker and the corresponding key must exist.
-    pub(crate) fn load(config: &Path, store: &dyn SecretStore) -> KeyResult<Self> {
+    fn load(config: &Path, store: &dyn SecretStore) -> KeyResult<Self> {
         let (marker, account) = location(config)?;
         let file = private_fs::open_private_regular(&marker).map_err(|_| RedactionKeyUnavailable)?;
         let mut recorded = Vec::new();
@@ -195,6 +192,39 @@ impl RedactionIngress {
             return Err(RedactionKeyUnavailable);
         }
         Ok(ingress)
+    }
+
+    /// Use the same identity as saved report ownership. It follows a rename and changes when
+    /// a declarative alias points to another endpoint. Snapshot labels cannot select a saved key.
+    pub(crate) fn for_connection(config: &Path, store: &dyn SecretStore, row: &StoredConnection) -> KeyResult<Self> {
+        if row.id.is_empty() {
+            return Err(RedactionKeyUnavailable);
+        }
+        let identity = crate::reports::report_route(row).map_err(|_| RedactionKeyUnavailable)?;
+        Self::derive(config, store, CONNECTION_DOMAIN, identity.as_bytes())
+    }
+
+    /// Explicit files and unclaimed history have no saved route. Keep the two sides of one digest
+    /// comparable without granting an imported connection name access to any saved token domain.
+    pub(crate) fn for_detached_digest(config: &Path, store: &dyn SecretStore, source: &Path) -> KeyResult<Self> {
+        Self::derive(config, store, DETACHED_DIGEST_DOMAIN, source.as_os_str().as_encoded_bytes())
+    }
+
+    /// Keep a fingerprint for denied operations whose supplied alias has no saved row, without
+    /// ever producing a fingerprint from a saved connection's key.
+    pub(crate) fn for_unresolved_audit(config: &Path, store: &dyn SecretStore, alias: Option<&str>) -> KeyResult<Self> {
+        Self::derive(config, store, UNRESOLVED_AUDIT_DOMAIN, alias.unwrap_or_default().as_bytes())
+    }
+
+    pub(crate) fn audit_sql_fingerprint(&self, sql: &str) -> String {
+        let mac = self.hmac_sha256(&[AUDIT_SQL_DOMAIN, sql.as_bytes()]);
+        format!("redacted-{}", hex(&mac))
+    }
+
+    fn derive(config: &Path, store: &dyn SecretStore, domain: &[u8], identity: &[u8]) -> KeyResult<Self> {
+        let workspace = Self::load(config, store)?;
+        let key = workspace.hmac_sha256(&[domain, identity]);
+        Ok(Self::from_key_bytes(&key))
     }
 
     /// Compute the domain-separated HMAC-SHA-256 redaction token for a raw label of `kind`.
@@ -224,7 +254,11 @@ impl RedactionIngress {
         {
             return Err(RedactionKeyUnavailable);
         }
-        // RFC 2104 HMAC-SHA-256 pads over the 64-byte hex key (exact SHA-256 block size).
+        Ok(Self::from_key_bytes(bytes))
+    }
+
+    fn from_key_bytes(bytes: &[u8]) -> Self {
+        // RFC 2104 pads over the 64-byte hex workspace key or a 32-byte derived key.
         // Heap-boxed slices never reallocate and never copy key bytes across stack frames on move.
         let mut ipad = Secret::new(vec![0x36u8; HMAC_BLOCK_BYTES].into_boxed_slice());
         let mut opad = Secret::new(vec![0x5cu8; HMAC_BLOCK_BYTES].into_boxed_slice());
@@ -232,7 +266,7 @@ impl RedactionIngress {
             ipad.expose_value_mut()[i] ^= byte;
             opad.expose_value_mut()[i] ^= byte;
         }
-        Ok(Self { ipad, opad })
+        Self { ipad, opad }
     }
 
     fn key_id(&self) -> String {
