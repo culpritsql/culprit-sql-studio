@@ -570,6 +570,11 @@ impl<'de, F: NativePlanFacts> Deserialize<'de> for PlanInputWire<F> {
     }
 }
 
+// The native envelope may be absent. An explicit null must still go through its decoder.
+fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(input: D) -> std::result::Result<Option<T>, D::Error> {
+    T::deserialize(input).map(Some)
+}
+
 impl<'de, F: NativePlanFacts> Deserialize<'de> for PlanWire<F> {
     fn deserialize<D: Deserializer<'de>>(input: D) -> std::result::Result<Self, D::Error> {
         with_plan_decode_stack(|| {
