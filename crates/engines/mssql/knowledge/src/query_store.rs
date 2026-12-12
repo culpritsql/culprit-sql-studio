@@ -64,6 +64,12 @@ pub const fn verify_window_state(retained: bool, wait_capture_changed: bool) -> 
     }
 }
 
+pub const QUERY_STORE: culprit_model::Source = culprit_model::Source {
+    name: crate::read_sources::query_store::QUERY_STORE.id,
+    reads: crate::read_sources::query_store::QUERY_STORE.reads,
+    delivers: &[culprit_model::Capability::IntervalHistory],
+};
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -82,9 +88,3 @@ mod tests {
         assert!(read("on").is_err());
     }
 }
-
-pub const QUERY_STORE: culprit_model::Source = culprit_model::Source {
-    name: crate::read_sources::query_store::QUERY_STORE.id,
-    reads: crate::read_sources::query_store::QUERY_STORE.reads,
-    delivers: &[culprit_model::Capability::IntervalHistory],
-};

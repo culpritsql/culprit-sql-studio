@@ -314,7 +314,7 @@ mod tests {
             state: SourceState::Collected,
             reason: None,
         };
-        let report = explain(&[&obs], Some(&outcome), &grammar).unwrap();
+        let report = explain(&[&obs], Some(&outcome), grammar).unwrap();
         assert_eq!(report.entries[0].activity, TaskAllocationActivity::Mixed);
         assert!(report.limitations.contains(&t!("view.task_space.limit.incomplete_counters")));
 
@@ -322,7 +322,7 @@ mod tests {
         zero.user_allocated_pages = Some("0".into());
         zero.internal_allocated_pages = Some("0".into());
         zero.internal_deallocated_pages = Some("0".into());
-        let zero_report = explain(&[&zero], None, &grammar).unwrap();
+        let zero_report = explain(&[&zero], None, grammar).unwrap();
         assert_eq!(zero_report.entries[0].activity, TaskAllocationActivity::NoRecordedActivity);
         assert!(zero_report.limitations.contains(&t!("view.task_space.limit.source_unknown")));
     }

@@ -295,8 +295,7 @@ async fn paged_readable_history_keeps_native_lookahead_and_one_cursor_owner_acro
             Ok(vec![authority("2020-01-01T06:02:03Z")]),
         ],
     );
-    let mut budget = CollectionBudget::default();
-    budget.page_rows = 1;
+    let budget = CollectionBudget { page_rows: 1, ..CollectionBudget::default() };
     let mut source = configured(data, budget, |io| io);
     source.observe().await.unwrap();
     let ResourceHistoryPage::Page { records: first, next_cursor: Some(cursor) } =

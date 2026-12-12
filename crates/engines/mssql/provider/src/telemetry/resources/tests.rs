@@ -18,8 +18,7 @@ fn reader(replies: Vec<crate::read::ReadResult<Vec<Rec>>>) -> fixtures::Reader {
 }
 
 fn single_row_pages(replies: Vec<crate::read::ReadResult<Vec<Rec>>>) -> fixtures::Reader {
-    let mut budget = CollectionBudget::default();
-    budget.page_rows = 1;
+    let budget = CollectionBudget { page_rows: 1, ..CollectionBudget::default() };
     fixtures::database(FakeRead::new(replies), budget)
 }
 

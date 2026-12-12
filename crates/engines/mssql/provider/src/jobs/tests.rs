@@ -410,7 +410,7 @@ async fn collection_setup_keeps_all_thirteen_native_checks_and_refuses_the_stric
         let result = reader.observe().await;
         if maximum == MAX_SOURCE_QUERIES {
             assert_eq!(
-                CollectionStop::from_error(&result.err().expect("the stricter caller cannot fund the final check")),
+                CollectionStop::from_error(&result.expect_err("the stricter caller cannot fund the final check")),
                 CollectionStop::QueryLimit
             );
             assert_eq!(reader.io.queries(), MAX_SOURCE_QUERIES - ReadSession::SESSION_SETUP_QUERIES);

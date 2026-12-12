@@ -25,8 +25,8 @@ pub struct RecordedRow<'a> {
 }
 
 pub enum CatalogRow {
-    Table(TableStat),
-    Index(IndexStat),
+    Table(Box<TableStat>),
+    Index(Box<IndexStat>),
     Column(ColumnInfo),
     ForeignKey(ForeignKey),
 }
@@ -163,8 +163,8 @@ pub fn project<'a>(
     for (position, row) in rows.into_iter().enumerate() {
         let row = row.filter(|row| row.matches(dataset)).ok_or_else(invalid)?;
         let value = match dataset {
-            FileDataset::Tables => row.table()?.map(CatalogRow::Table),
-            FileDataset::Indexes => row.index()?.map(CatalogRow::Index),
+            FileDataset::Tables => row.table()?.map(Box::new).map(CatalogRow::Table),
+            FileDataset::Indexes => row.index()?.map(Box::new).map(CatalogRow::Index),
             FileDataset::Columns => {
                 if let Some(column) = row.column()? {
                     projection.rows.push((vec![position], CatalogRow::Column(column)));

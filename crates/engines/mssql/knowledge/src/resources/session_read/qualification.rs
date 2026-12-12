@@ -611,7 +611,8 @@ mod tests {
     fn covers_source_window_enforces_every_interval_settlement_budget_and_owner_branch() {
         assert!(WindowFixture::valid().check(), "exact boundary baseline must pass");
 
-        let cases: Vec<(&str, fn(&mut WindowFixture))> = vec![
+        type WindowMutation = fn(&mut WindowFixture);
+        let cases: Vec<(&str, WindowMutation)> = vec![
             ("missing_src_interval", |f| f.src_interval = None),
             ("missing_prep_interval", |f| f.prep_interval = None),
             ("missing_obs_interval", |f| f.obs_interval = None),

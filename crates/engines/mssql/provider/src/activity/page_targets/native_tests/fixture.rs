@@ -190,9 +190,7 @@ impl Fixture {
     }
 
     fn has_workers(&self) -> bool {
-        let workers = !self.workers.is_empty();
-        let workers = workers || !self.writer_workers.is_empty();
-        workers
+        !self.workers.is_empty() || !self.writer_workers.is_empty()
     }
 
     pub async fn release_holder_gate(&mut self) -> Result<()> {

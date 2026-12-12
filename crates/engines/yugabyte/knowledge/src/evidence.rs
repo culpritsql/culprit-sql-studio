@@ -12,6 +12,8 @@ use crate::{docdb::TerminationReason, maintenance_progress::YsqlMaintenanceProgr
 
 pub mod incidents;
 
+type SensitiveVisitor<'a> = dyn FnMut(culprit_model::SensitiveKind, &str) + 'a;
+
 /// Shared node measurements, separate from the selected database's pressure signals and workload period.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -423,11 +425,10 @@ impl<Read> YugabyteFact<Read> {
     /// Visit every sensitive node and message scope so workspace ingress stamps the exact set.
     pub fn visit_sensitive(
         &self,
-        visit_message: &dyn Fn(&culprit_model::i18n::Message, &mut dyn FnMut(culprit_model::SensitiveKind, &str)),
-        visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str),
+        visit_message: &dyn Fn(&culprit_model::i18n::Message, &mut SensitiveVisitor<'_>),
+        visit: &mut SensitiveVisitor<'_>,
     ) {
-        let visit_text = |text: &culprit_model::LocalizedText,
-                          visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str)| {
+        let visit_text = |text: &culprit_model::LocalizedText, visit: &mut SensitiveVisitor<'_>| {
             if let Some(source) = text.source() {
                 visit_message(source, visit);
             } else {

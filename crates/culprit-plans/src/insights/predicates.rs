@@ -707,9 +707,7 @@ fn parse_column_reference_parts_for(expression: &str, syntax: ColumnReferenceSyn
             None => return Some(parts),
             Some('.') => {
                 chars.next();
-                if chars.peek().is_none() {
-                    return None;
-                }
+                chars.peek()?;
             }
             Some(_) => return None,
         }

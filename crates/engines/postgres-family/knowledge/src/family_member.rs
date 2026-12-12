@@ -17,7 +17,7 @@ pub fn classify_build(build: &str) -> (FamilyMember, Option<&str>) {
 }
 
 /// Require `build` to identify `expected`, refusing another family member with the existing localized error and hint.
-pub fn require_member<'a>(expected: FamilyMember, build: &'a str) -> Result<Option<&'a str>> {
+pub fn require_member(expected: FamilyMember, build: &str) -> Result<Option<&str>> {
     match (expected, classify_build(build)) {
         (FamilyMember::Postgres, (FamilyMember::Postgres, _)) => Ok(None),
         (FamilyMember::Postgres, (FamilyMember::Yugabyte, _)) => {

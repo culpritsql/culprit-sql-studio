@@ -25,11 +25,11 @@ async fn native_file_identity_and_integer_costs_survive_export_and_application_p
     assert_eq!(app[0].stats_reset, None);
     assert_eq!(
         serde_json::to_value(app[0].queued_read_ms).unwrap(),
-        serde_json::to_value(&counters[0].queued_read_ms).unwrap()
+        serde_json::to_value(counters[0].queued_read_ms).unwrap()
     );
     assert_eq!(
         serde_json::to_value(app[0].queued_write_ms).unwrap(),
-        serde_json::to_value(&counters[0].queued_write_ms).unwrap()
+        serde_json::to_value(counters[0].queued_write_ms).unwrap()
     );
     assert_eq!(
         serde_json::to_value(&app[0].logical_size).unwrap(),
@@ -149,7 +149,7 @@ async fn unavailable_governance_fields_remain_unknown_and_native_zero_is_preserv
             assert_eq!(counters[0].queued_write_ms, Some(Counter::new(0)));
             assert_eq!(
                 serde_json::to_value(display(&counters)[0].queued_read_ms).unwrap(),
-                serde_json::to_value(&counters[0].queued_read_ms).unwrap()
+                serde_json::to_value(counters[0].queued_read_ms).unwrap()
             );
             assert_eq!(display(&counters)[0].read_ms, Some(40.0));
             assert_eq!(reader.calls.len(), 1);

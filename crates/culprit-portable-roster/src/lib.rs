@@ -189,7 +189,8 @@ mod tests {
     #[test]
     fn builtin_profiles_pin_monitoring_markers_and_prefixes() {
         let roster = builtin_roster();
-        let expected: &[(&str, &[&str], &[&str], Option<&str>, &[&str])] = &[
+        type MonitoringMarkers<'a> = (&'a str, &'a [&'a str], &'a [&'a str], Option<&'a str>, &'a [&'a str]);
+        let expected: &[MonitoringMarkers<'_>] = &[
             (
                 "mssql",
                 &["sys.dm_", "sys.query_store", "query_store_", "sys.objects", "sys.columns", " sys.", "(sys."],

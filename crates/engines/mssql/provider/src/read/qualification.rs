@@ -424,7 +424,7 @@ impl<R: QualificationSession> NativeRead for QualificationRead<R> {
         } else {
             crate::SourceReadMetrics::unqualified(empty_client_metrics(), None)
         };
-        let work = metrics.session.get_or_insert_with(|| MssqlSessionReadWork {
+        let work = metrics.session.get_or_insert(MssqlSessionReadWork {
             qualification_work: None,
             settlement: NativeReadSettlement::Pending,
             issue: Some(NativeReadWorkIssue::MissingSession),

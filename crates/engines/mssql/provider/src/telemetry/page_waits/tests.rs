@@ -180,8 +180,7 @@ fn public_page_factory_clamps_both_native_and_frozen_budgets_before_any_native_w
         assert_eq!(source.query_count(), 0);
         assert_eq!(requested.total_timeout_ms, if strict { 500 } else { 60_000 });
     }
-    let mut invalid = CollectionBudget::default();
-    invalid.page_rows = 0;
+    let invalid = CollectionBudget { page_rows: 0, ..CollectionBudget::default() };
     assert!(
         page_population::open(
             Arc::new(Pool::new(tiberius::Config::new(), None)),

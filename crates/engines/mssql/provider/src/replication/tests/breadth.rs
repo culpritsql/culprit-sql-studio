@@ -184,7 +184,7 @@ async fn scan_retains_the_same_raw_read_with_actual_family_visibility_but_no_bor
     let _coverage = collect_from(&mut reader, 3, "controlled permission guidance", &mut settings, &mut pressure).await;
     let pressure = pressure.as_ref().unwrap();
     let raw = pressure.replication.as_ref().unwrap();
-    assert!(matches!(ObservationReadContext::from(raw.context.clone()), ObservationReadContext::Collector { .. }));
+    assert!(matches!(&raw.context, ObservationReadContext::Collector { .. }));
     assert!(raw.context.native().is_none());
     assert_eq!(raw.sources[0].state, SourceState::Collected);
     assert!(raw.sources[0].complete_scope, "native query visibility is independent of process identity authority");

@@ -753,8 +753,8 @@ mod tests {
         let partial = StateSourceCoverage::observed("page_wait_targets".into(), 1, false);
         let complete = StateSourceCoverage::observed("page_wait_targets".into(), 1, true);
         assert!(validates_target_coverage(&[]));
-        assert!(validates_target_coverage(&[partial.clone()]));
-        assert!(!validates_target_coverage(&[complete.clone()]));
+        assert!(validates_target_coverage(std::slice::from_ref(&partial)));
+        assert!(!validates_target_coverage(std::slice::from_ref(&complete)));
         assert!(!validates_target_coverage(&[partial, complete]));
     }
 }

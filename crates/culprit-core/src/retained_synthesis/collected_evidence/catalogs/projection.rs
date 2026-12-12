@@ -142,7 +142,7 @@ pub(crate) fn project_sqlite_catalog(
         let key = match row {
             CatalogRow::Table(table) => {
                 let key = CatalogObjectRef::Table { schema: table.schema.clone(), table: table.name.clone() };
-                context.tables.push(table.into());
+                context.tables.push((*table).into());
                 key
             }
             CatalogRow::Index(index) => {
@@ -151,7 +151,7 @@ pub(crate) fn project_sqlite_catalog(
                     table: index.table.clone(),
                     index: index.name.clone(),
                 };
-                context.indexes.push(index.into());
+                context.indexes.push((*index).into());
                 key
             }
             CatalogRow::Column(column) => {
