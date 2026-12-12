@@ -148,7 +148,7 @@ fn granted_dialect_and_deadlock_sql_pins_across_all_six_engines() {
     let pg = owner(&engine_ids::POSTGRES);
     let pg_d = pg.dialect();
     let pg_idx = NewIndex {
-        target: &pg_d.qualified(&["public", "orders"]),
+        target: &pg_d.qualified(&["public", "orders"]).unwrap(),
         unique: false,
         name: "ix_orders_status",
         keys: &keys,
@@ -169,7 +169,7 @@ fn granted_dialect_and_deadlock_sql_pins_across_all_six_engines() {
     // YugabyteDB
     let yb = owner(&engine_ids::YUGABYTE);
     let yb_d = yb.dialect();
-    let yb_idx = NewIndex { target: &yb_d.qualified(&["public", "orders"]), ..pg_idx };
+    let yb_idx = NewIndex { target: &yb_d.qualified(&["public", "orders"]).unwrap(), ..pg_idx };
     assert_eq!(
         yb_d.create_index(&yb_idx).as_deref(),
         Some(
@@ -183,7 +183,7 @@ fn granted_dialect_and_deadlock_sql_pins_across_all_six_engines() {
     let my = owner(&engine_ids::MYSQL);
     let my_d = my.dialect();
     let my_idx = NewIndex {
-        target: &my_d.qualified(&["shop", "orders"]),
+        target: &my_d.qualified(&["shop", "orders"]).unwrap(),
         unique: false,
         name: "ix_orders_status",
         keys: &keys[..1],
@@ -205,7 +205,7 @@ fn granted_dialect_and_deadlock_sql_pins_across_all_six_engines() {
     // SQL Server
     let ms = owner(&engine_ids::MSSQL);
     let ms_d = ms.dialect();
-    let ms_idx = NewIndex { target: &ms_d.qualified(&["dbo", "orders"]), ..pg_idx };
+    let ms_idx = NewIndex { target: &ms_d.qualified(&["dbo", "orders"]).unwrap(), ..pg_idx };
     assert_eq!(
         ms_d.create_index(&ms_idx).as_deref(),
         Some(
@@ -220,7 +220,7 @@ fn granted_dialect_and_deadlock_sql_pins_across_all_six_engines() {
     let sq = owner(&engine_ids::SQLITE);
     let sq_d = sq.dialect();
     let sq_idx = NewIndex {
-        target: &sq_d.qualified(&["main", "orders"]),
+        target: &sq_d.qualified(&["main", "orders"]).unwrap(),
         unique: false,
         name: "ix_orders_status",
         keys: &keys[..1],
@@ -343,7 +343,11 @@ fn redacted_advice_preserves_product_sql_and_withholds_database_and_value_canari
     let rcsi =
         ms_report.findings.iter().find(|f| f.id == "config:read-committed-snapshot").expect("mssql RCSI finding");
     assert_eq!(
-        rcsi.fix.as_ref().and_then(|fix| fix.sql.as_deref()),
+        crate::fixture_admission::granted_suggested(
+            &engine_ids::MSSQL,
+            rcsi.fix.as_ref().and_then(|fix| fix.sql.as_ref())
+        )
+        .as_deref(),
         Some("ALTER DATABASE [canary_mssql_db] SET READ_COMMITTED_SNAPSHOT ON WITH NO_WAIT;")
     );
     let ms_roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
@@ -354,13 +358,18 @@ fn redacted_advice_preserves_product_sql_and_withholds_database_and_value_canari
         .iter()
         .find(|f| {
             f.check == "config"
-                && f.fix
-                    .as_ref()
-                    .and_then(|fix| fix.sql.as_deref())
-                    .is_some_and(|s| s.contains("READ_COMMITTED_SNAPSHOT"))
+                && crate::fixture_admission::granted_suggested(
+                    &engine_ids::MSSQL,
+                    f.fix.as_ref().and_then(|fix| fix.sql.as_ref()),
+                )
+                .is_some_and(|s| s.contains("READ_COMMITTED_SNAPSHOT"))
         })
         .expect("redacted RCSI finding");
-    let rcsi_redacted_sql = rcsi_redacted.fix.as_ref().unwrap().sql.as_deref().unwrap();
+    let rcsi_redacted_sql = crate::fixture_admission::granted_suggested(
+        &engine_ids::MSSQL,
+        rcsi_redacted.fix.as_ref().unwrap().sql.as_ref(),
+    )
+    .unwrap();
     assert_eq!(
         rcsi_redacted_sql, "ALTER DATABASE [database] SET READ_COMMITTED_SNAPSHOT ON WITH NO_WAIT;",
         "redacted RCSI advice must replace database canary with [database] while keeping product SQL"
@@ -374,7 +383,11 @@ fn redacted_advice_preserves_product_sql_and_withholds_database_and_value_canari
     let my_report = analyze(my);
     let slow_log = my_report.findings.iter().find(|f| f.id == "config:slow_query_log").expect("mysql slow_query_log");
     assert_eq!(
-        slow_log.fix.as_ref().and_then(|fix| fix.sql.as_deref()),
+        crate::fixture_admission::granted_suggested(
+            &engine_ids::MYSQL,
+            slow_log.fix.as_ref().and_then(|fix| fix.sql.as_ref())
+        )
+        .as_deref(),
         Some(
             "SET PERSIST slow_query_log = 'ON';\nSET PERSIST long_query_time = 1;\nSET PERSIST log_output = 'CANARY_LOG_TARGET,TABLE';"
         )
@@ -385,7 +398,13 @@ fn redacted_advice_preserves_product_sql_and_withholds_database_and_value_canari
     let slow_redacted_sql = my_redacted
         .findings
         .iter()
-        .find_map(|f| f.fix.as_ref().and_then(|fix| fix.sql.as_deref()).filter(|s| s.contains("slow_query_log")))
+        .find_map(|f| {
+            crate::fixture_admission::granted_suggested(
+                &engine_ids::MYSQL,
+                f.fix.as_ref().and_then(|fix| fix.sql.as_ref()),
+            )
+            .filter(|s| s.contains("slow_query_log"))
+        })
         .expect("redacted slow_query_log SQL");
     assert_eq!(
         slow_redacted_sql,
@@ -2794,8 +2813,8 @@ fn real_engines_relation_advice_follows_one_chain_rule_with_collapsed_database_p
         );
 
         let is_sqlite = engine_id == SQLITE;
-        let q = |ident: &str| dialect.quote(ident);
-        let q_strict = |ident: &str| grammar.quote_strict(ident);
+        let q = |ident: &str| dialect.quote(ident).unwrap();
+        let q_strict = |ident: &str| grammar.quote_strict(ident).unwrap();
 
         let two_parts = [two_part_lead, "orders"];
         let three_parts = if expected_keep == 1 {

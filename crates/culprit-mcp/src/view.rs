@@ -1119,9 +1119,9 @@ mod tests {
         );
         observed.page_server_reads = Some("12 pages".into());
         let roster = culprit_portable_roster::builtin_roster();
-        let grammar = roster.require(&observed.engine).unwrap().grammar();
+        let owner = roster.require(&observed.engine).unwrap();
         let masker = IdentityMasker::unstamped();
-        let policy = SqlDisclosure::redacted(grammar);
+        let policy = SqlDisclosure::redacted(owner);
         let value = progress_at_publication(&observed, None, policy, &masker, &roster).unwrap();
         let mut disclosed = observed.clone();
         culprit_workspace::presentation::disclosure::query_progress(&mut disclosed, policy, &masker, &roster).unwrap();

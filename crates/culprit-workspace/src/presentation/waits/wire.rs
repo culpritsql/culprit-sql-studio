@@ -881,7 +881,7 @@ mod tests {
         assert_eq!(granted["signals"][0]["label"], "raw-signal-label-canary");
         assert_eq!(granted["signals"][0]["healthy"], "raw-healthy-canary");
 
-        let redacted = live.compact_json_with(SqlDisclosure::redacted(owner.grammar()));
+        let redacted = live.compact_json_with(SqlDisclosure::redacted(owner));
         for canary in ["raw-method-canary", "raw-note-canary", "raw-signal-label-canary", "raw-healthy-canary"] {
             assert!(!redacted.to_string().contains(canary), "redacted LiveSample leaked `{canary}`: {redacted}");
         }
@@ -944,14 +944,17 @@ mod tests {
         assert_eq!(granted_sig["label"], "raw-saved-signal-label-canary");
         assert_eq!(granted_sig["healthy"], "raw-saved-healthy-canary");
 
-        let redacted = report_in(&admitted, Some(waits), SqlDisclosure::redacted(owner.grammar())).unwrap();
+        let redacted = report_in(&admitted, Some(waits), SqlDisclosure::redacted(owner)).unwrap();
         let redacted_sig = redacted["signals"]
             .as_array()
             .unwrap()
             .iter()
             .find(|s| s["key"] == "custom-canary")
             .expect("redacted saved waits includes canary signal");
-        assert!(!redacted.to_string().contains("raw-saved-signal-label-canary"), "saved waits leaked label: {redacted}");
+        assert!(
+            !redacted.to_string().contains("raw-saved-signal-label-canary"),
+            "saved waits leaked label: {redacted}"
+        );
         assert!(!redacted.to_string().contains("raw-saved-healthy-canary"), "saved waits leaked healthy: {redacted}");
         assert_eq!(redacted_sig["label"], "…");
         assert_eq!(redacted_sig["healthy"], "…");

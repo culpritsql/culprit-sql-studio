@@ -282,7 +282,7 @@ mod tests {
     fn tampered_orphaned_recorded_messages_are_cleared_on_projection_r44b_h9() {
         let roster = culprit_portable_roster::builtin_roster();
         let engine = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
-        let policy = SqlDisclosure::redacted(engine.spec().grammar());
+        let policy = SqlDisclosure::redacted(engine);
         let masker = IdentityMasker::unstamped();
 
         let mut tampered = Finding::from(culprit_model::finding::Finding {
@@ -375,7 +375,7 @@ mod tests {
 
         let roster = culprit_portable_roster::builtin_roster();
         let engine = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
-        let policy = SqlDisclosure::redacted(engine.spec().grammar());
+        let policy = SqlDisclosure::redacted(engine);
         let masker = IdentityMasker::unstamped();
 
         let msg = Message::catalog(

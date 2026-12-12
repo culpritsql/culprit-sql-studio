@@ -1363,8 +1363,8 @@ mod tests {
     #[test]
     fn disclosure_bounds_timestamps_counts_and_closed_progress_text() {
         let roster = culprit_portable_roster::builtin_roster();
-        let grammar = roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar();
-        let policy = SqlDisclosure::redacted(grammar);
+        let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
+        let policy = SqlDisclosure::redacted(owner);
         let masker = IdentityMasker::unstamped();
         let kept_at = "2026-10-11T12:00:00Z";
         let rows_basis = "Rows each operator has produced against the optimizer's estimate, weighted by cost";
@@ -1479,7 +1479,7 @@ mod tests {
                 include: Vec::new(),
                 source: culprit_core::CandidateSource::Optimizer,
                 reason: String::new(),
-                sql: Some("SELECT 'CANARY_SQL'".into()),
+                sql: Some(culprit_model::SuggestedSql::user_statement("SELECT 'CANARY_SQL'")),
                 filter: None,
                 widens: None,
                 queries: Vec::new(),
@@ -1498,7 +1498,11 @@ mod tests {
         let masker = IdentityMasker::unstamped();
         index_advice(&mut advice, policy, &masker, None, &roster).unwrap();
         assert_ne!(
-            advice.candidates[0].sql.as_deref(),
+            crate::fixture_admission::granted_suggested(
+                advice.engine.as_ref().unwrap(),
+                advice.candidates[0].sql.as_ref()
+            )
+            .as_deref(),
             Some("SELECT 'CANARY_SQL'"),
             "a grant for another engine must not keep the advice owner's SQL"
         );
@@ -1727,7 +1731,7 @@ mod tests {
             summary: String::new(),
             items: vec![],
         };
-        let pg_policy = SqlDisclosure::redacted(pg.grammar());
+        let pg_policy = SqlDisclosure::redacted(pg);
         super::drift(&mut pg_drift, pg_policy, pg_policy, &masker, &masker, &roster).unwrap();
         assert_eq!(pg_drift.a.product, "TimescaleDB 2.15");
         assert_eq!(pg_drift.b.product, "PostgreSQL");
@@ -1740,7 +1744,7 @@ mod tests {
             summary: String::new(),
             items: vec![],
         };
-        let mysql_policy = SqlDisclosure::redacted(mysql.grammar());
+        let mysql_policy = SqlDisclosure::redacted(mysql);
         super::drift(&mut mysql_drift, mysql_policy, mysql_policy, &masker, &masker, &roster).unwrap();
         assert_eq!(mysql_drift.a.product, "MariaDB 11.4");
         assert_eq!(mysql_drift.b.product, "MySQL");
@@ -1752,8 +1756,8 @@ mod tests {
         let roster = culprit_portable_roster::builtin_roster();
         let pg = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
         let mssql = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
-        let pg_policy = SqlDisclosure::redacted(pg.grammar());
-        let mssql_policy = SqlDisclosure::redacted(mssql.grammar());
+        let pg_policy = SqlDisclosure::redacted(pg);
+        let mssql_policy = SqlDisclosure::redacted(mssql);
 
         // Accepted: 1..=4 digit dotless major/year, and 2..=4 dotted parts of 1..=6 digits each.
         assert_eq!(sanitized_server_header("PostgreSQL", "16", pg, pg_policy), "PostgreSQL 16");

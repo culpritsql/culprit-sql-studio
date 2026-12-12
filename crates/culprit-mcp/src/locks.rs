@@ -410,13 +410,8 @@ mod tests {
             ..Default::default()
         };
         let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
-        let response = deadlocks(
-            &report,
-            engine.clone(),
-            SqlDisclosure::redacted(engine.grammar()),
-            &IdentityMasker::unstamped(),
-            None,
-        );
+        let response =
+            deadlocks(&report, engine.clone(), SqlDisclosure::redacted(engine), &IdentityMasker::unstamped(), None);
         assert_eq!(response["note"], sentence);
         assert!(!response.to_string().contains("marker-plan"));
     }
@@ -436,17 +431,12 @@ mod tests {
                 source: "system_health event files".into(),
                 ..Default::default()
             };
-            let kept = deadlocks(
-                &report,
-                mssql.clone(),
-                SqlDisclosure::redacted(mssql.grammar()),
-                &IdentityMasker::unstamped(),
-                None,
-            );
+            let kept =
+                deadlocks(&report, mssql.clone(), SqlDisclosure::redacted(mssql), &IdentityMasker::unstamped(), None);
             let withheld = deadlocks(
                 &report,
                 postgres.clone(),
-                SqlDisclosure::redacted(postgres.grammar()),
+                SqlDisclosure::redacted(postgres),
                 &IdentityMasker::unstamped(),
                 None,
             );
@@ -611,7 +601,7 @@ mod tests {
             (culprit_core::engine_ids::MYSQL, "secret_prod_db.ix_orders"),
         ] {
             let engine = roster.require(&engine_id).unwrap();
-            let policy = SqlDisclosure::redacted(engine.grammar());
+            let policy = SqlDisclosure::redacted(engine);
             let mut d = Deadlock::new(
                 "system_health",
                 Some("2026-10-11T12:00:00Z".into()),
@@ -643,7 +633,7 @@ mod tests {
 
         // 2. R44b-M2: unknown source/isolation/kind/mode are withheld on Stats while closed known engine tokens survive.
         let engine = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
-        let redacted_policy = SqlDisclosure::redacted(engine.grammar());
+        let redacted_policy = SqlDisclosure::redacted(engine);
         let granted = SqlDisclosure::at_publication(engine, &Granted);
         let hostile = DeadlockReport {
             scope: Some(MeasurementScope::Database),
@@ -738,7 +728,7 @@ mod tests {
 
         let roster = culprit_portable_roster::builtin_roster();
         let engine = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
-        let redacted = SqlDisclosure::redacted(engine.grammar());
+        let redacted = SqlDisclosure::redacted(engine);
         let masker = IdentityMasker::unstamped();
 
         let padded = DeadlockReport {

@@ -157,7 +157,8 @@ fn shared_fixes_keep_generated_sql_constants_and_mask_unrechecked_plugin_values(
     let shared = shared_report(&report);
     let checked = shared.findings.iter().find(|f| f.id == finding.id).unwrap();
     let expected = checked.fix.as_ref().unwrap().sql.as_ref().unwrap();
-    assert!(expected.contains("severity >= 11") && expected.contains("SELECT 1"));
+    let text = crate::fixture_admission::granted_suggested(&shared.snapshot.server.engine, Some(expected)).unwrap();
+    assert!(text.contains("severity >= 11") && text.contains("SELECT 1"));
     let exported = shareable(&report, &shared, finding);
     assert_eq!(exported.fix.as_ref().unwrap().sql.as_ref(), Some(expected));
     assert_eq!(finding_detail(&report, finding).fix.unwrap().sql.as_ref(), Some(expected));
@@ -175,7 +176,8 @@ fn shared_fixes_keep_generated_sql_constants_and_mask_unrechecked_plugin_values(
     let mut plugin = finding.clone();
     plugin.check = culprit_core::CheckId::parse("external-check").expect("fixture check ID");
     plugin.id = culprit_core::FindingId::new(&plugin.check, "orders").expect("fixture finding ID");
-    plugin.fix.as_mut().unwrap().sql = Some("SELECT 'private-plugin-value', 424242".into());
+    plugin.fix.as_mut().unwrap().sql =
+        Some(culprit_model::SuggestedSql::user_statement("SELECT 'private-plugin-value', 424242"));
     for output in [
         serde_json::to_string(&shareable(&report, &shared, &plugin)).unwrap(),
         serde_json::to_string(&finding_detail(&report, &plugin)).unwrap(),
@@ -466,8 +468,11 @@ fn scoped_report_exports_mask_literals_in_a_referenced_foreign_plan_grammar() {
         finding.id = culprit_core::FindingId::new(&finding.check, "orders").expect("fixture finding ID");
         let sql = "SELECT $body$foreign-finding-marker$body$, 'snapshot-finding-marker'";
         finding.summary = format!("Observed `{sql}`");
-        finding.fix =
-            Some(culprit_core::Fix { summary: "Review the statement".into(), sql: Some(sql.into()), cost: None });
+        finding.fix = Some(culprit_core::Fix {
+            summary: "Review the statement".into(),
+            sql: Some(culprit_model::SuggestedSql::user_statement(sql)),
+            cost: None,
+        });
         let plan = crate::fixture_admission::parse_plan_fixture(
             r#"[{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders","Total Cost":12.5,"Plan Rows":100}}]"#,
         )
@@ -653,7 +658,7 @@ fn redacted_disclosure_uses_expression_entry_for_predicates_defaults_and_index_f
         Ok(())
     })
     .unwrap();
-    let policy = culprit_model::disclosure::SqlDisclosure::redacted(owner.grammar());
+    let policy = culprit_model::disclosure::SqlDisclosure::redacted(owner);
     let published = culprit_model::disclosure::publish_plan(plan, policy).unwrap();
     assert_eq!(
         published.portable().root.predicate.as_deref(),

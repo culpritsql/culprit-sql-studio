@@ -548,7 +548,7 @@ mod tests {
     fn redacted_pg() -> SqlDisclosure {
         let roster = culprit_portable_roster::builtin_roster();
         let engine = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
-        SqlDisclosure::redacted(engine.grammar())
+        SqlDisclosure::redacted(engine)
     }
 
     #[test]
@@ -648,7 +648,7 @@ mod tests {
         costs.top_error = Some("DETAIL: Key (email)=(alice@secret.invalid) already exists".into());
         let roster = culprit_portable_roster::builtin_roster();
         let owner = roster.require(&culprit_core::engine_ids::MYSQL).unwrap();
-        let mysql_policy = SqlDisclosure::redacted(owner.grammar());
+        let mysql_policy = SqlDisclosure::redacted(owner);
         let report = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
         let mut failing = report
             .findings

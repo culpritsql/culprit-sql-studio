@@ -265,8 +265,9 @@ fn briefs_keep_lock_holders_as_the_fix_when_their_sql_only_logs_waits() {
         for f in report.findings.iter().filter(|f| !f.inactive && f.check == "lock-time") {
             seen += 1;
             let mut diagnostic = f.clone();
-            diagnostic.fix.as_mut().unwrap().sql =
-                Some("ALTER SYSTEM SET log_lock_waits = 'on';\nSELECT pg_reload_conf();".into());
+            diagnostic.fix.as_mut().unwrap().sql = Some(culprit_model::SuggestedSql::user_statement(
+                "ALTER SYSTEM SET log_lock_waits = 'on';\nSELECT pg_reload_conf();",
+            ));
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let admitted = resolve_report(&report, &roster).unwrap();
@@ -356,7 +357,12 @@ fn an_event_session_is_one_session_created_once_and_stopped() {
     for (name, report) in demo_reports() {
         let mut defined: std::collections::HashMap<String, (String, String)> = std::collections::HashMap::new();
         for f in &report.findings {
-            let Some(sql) = f.fix.as_ref().and_then(|x| x.sql.as_deref()) else { continue };
+            let Some(sql) = crate::fixture_admission::granted_suggested(
+                &report.snapshot.server.engine,
+                f.fix.as_ref().and_then(|x| x.sql.as_ref()),
+            ) else {
+                continue;
+            };
             for (at, _) in sql.match_indices("CREATE EVENT SESSION ") {
                 seen += 1;
                 let session = sql[at + "CREATE EVENT SESSION ".len()..].split_whitespace().next().unwrap_or_default();
@@ -395,7 +401,10 @@ fn this_index_is_said_only_beside_sql_that_creates_it() {
         for f in &report.findings {
             let Some(fix) = &f.fix else { continue };
             if fix.cost.as_deref().is_some_and(|c| c.contains("this index")) {
-                let sql = fix.sql.as_deref().unwrap_or_default().to_ascii_uppercase();
+                let sql = crate::fixture_admission::granted_suggested(&report.snapshot.server.engine, fix.sql.as_ref())
+                    .as_deref()
+                    .unwrap_or_default()
+                    .to_ascii_uppercase();
                 assert!(
                     sql.contains("INDEX") && (sql.contains("CREATE") || sql.contains("ADD")),
                     "{name} {}: \"this index\" with no SQL that creates one: {:?}",
@@ -496,7 +505,8 @@ fn index_findings_list_and_verify_what_the_index_serves() {
             for i in plan.insights.iter().flat_map(|i| &i.items) {
                 let Some((_, after)) = i.fix.split_once("the SQL below takes the filter's (") else { continue };
                 let first = after.split(' ').next().unwrap_or_default();
-                let sql = i.fix_sql.as_deref().unwrap_or_default();
+                let sql =
+                    crate::fixture_admission::granted_advice(&plan.engine, i.fix_sql.as_ref()).unwrap_or_default();
                 let keys = sql.rsplit_once('(').map(|(_, k)| k).unwrap_or_default();
                 assert!(keys.trim_start().starts_with(first), "{name} {}: {} vs {sql}", q.id, i.fix);
             }
@@ -779,7 +789,12 @@ fn history_holds(name: &str, report: &Report, problems: &mut Vec<String>) {
         if let Some(verb) = present_tense(&f.title) {
             problem(format!("stopped, yet its title says \"{verb}\": {}", f.title));
         }
-        if let Some(sql) = f.fix.as_ref().and_then(|x| x.sql.as_deref()).filter(|sql| creates_something(sql)) {
+        if let Some(sql) = crate::fixture_admission::granted_suggested(
+            &report.snapshot.server.engine,
+            f.fix.as_ref().and_then(|x| x.sql.as_ref()),
+        )
+        .filter(|sql| creates_something(sql))
+        {
             problem(format!("stopped, yet its fix creates something:\n{sql}"));
         }
     }
@@ -1800,13 +1815,13 @@ fn listed<'a>(report: &'a Report, f: &culprit_core::Finding) -> Vec<&'a culprit_
 }
 
 /// Every text a person reads of a finding: title, summary, fix, its SQL and cost, verify steps and caveats.
-fn finding_text(f: &culprit_core::Finding) -> String {
+fn finding_text(report: &Report, f: &culprit_core::Finding) -> String {
     let fix = f.fix.as_ref();
     [
         Some(f.title.clone()),
         Some(f.summary.clone()),
         fix.map(|x| x.summary.clone()),
-        fix.and_then(|x| x.sql.clone()),
+        crate::fixture_admission::granted_suggested(&report.snapshot.server.engine, fix.and_then(|x| x.sql.as_ref())),
         fix.and_then(|x| x.cost.clone()),
         Some(f.verify.join(" ")),
         Some(f.caveats.join(" ")),
@@ -1883,7 +1898,11 @@ fn lock_observations_keep_their_native_query_without_inventing_a_shared_holder()
             assert!(!finding.title.contains('%'), "{name}: {}", finding.title);
             assert_eq!(finding.impact.db_time_share, None);
             assert!(
-                finding.fix.as_ref().unwrap().sql.as_deref().is_none_or(|sql| !sql.contains("READ_COMMITTED_SNAPSHOT"))
+                crate::fixture_admission::granted_suggested(
+                    &report.snapshot.server.engine,
+                    finding.fix.as_ref().unwrap().sql.as_ref()
+                )
+                .is_none_or(|sql| !sql.contains("READ_COMMITTED_SNAPSHOT"))
             );
         }
         assert!(
@@ -1909,9 +1928,11 @@ fn a_plan_forced_by_hand_says_what_automatic_correction_does() {
         });
         for f in &report.findings {
             let Some(fix) = f.fix.as_ref() else { continue };
-            let forces = fix.sql.as_deref().is_some_and(|sql| {
-                sql.lines().any(|l| !l.trim_start().starts_with("--") && l.contains("sp_query_store_force_plan"))
-            });
+            let forces = crate::fixture_admission::granted_suggested(&report.snapshot.server.engine, fix.sql.as_ref())
+                .as_deref()
+                .is_some_and(|sql| {
+                    sql.lines().any(|l| !l.trim_start().starts_with("--") && l.contains("sp_query_store_force_plan"))
+                });
             if !forces {
                 continue;
             }
@@ -1973,7 +1994,7 @@ fn stale_statistics_say_what_uses_them_and_count_changes() {
         let Some(w) = report.snapshot.workload.as_ref() else { continue };
         for f in report.findings.iter().filter(|f| f.check == "stale-stats") {
             seen += 1;
-            let text = finding_text(f);
+            let text = finding_text(&report, f);
             assert!(
                 !text.contains("no query has used it") && !text.contains("rows changed"),
                 "{name} {}: {text}",
@@ -2026,11 +2047,11 @@ fn unstable_queries_read_the_waits_and_rank_recompile_by_its_cost() {
                 }
                 let extra = f.metrics.iter().find(|m| m.label.starts_with("Slow runs' extra time")).map(|m| m.value);
                 let compile = q.costs.as_ref().and_then(|c| Some(c.plan_ms? / c.plans.filter(|n| *n > 0.0)?));
-                let first = f
-                    .fix
-                    .as_ref()
-                    .and_then(|x| x.sql.as_deref())
-                    .is_some_and(|sql| sql.contains("-- 1. Plan each call for its own values"));
+                let first = crate::fixture_admission::granted_suggested(
+                    &report.snapshot.server.engine,
+                    f.fix.as_ref().and_then(|x| x.sql.as_ref()),
+                )
+                .is_some_and(|sql| sql.contains("-- 1. Plan each call for its own values"));
                 if let (Some(extra), Some(compile), true) = (extra, compile, first) {
                     assert!(
                         compile * q.executions < extra,
@@ -2053,7 +2074,7 @@ fn chatty_findings_say_what_was_counted() {
     let mut seen = 0;
     for (name, report) in demo_reports() {
         for f in &report.findings {
-            let text = finding_text(f);
+            let text = finding_text(&report, f);
             assert!(!text.contains("of every statement the database executes"), "{name} {}: {text}", f.id);
             if f.check != "chatty-query" {
                 continue;
@@ -2083,12 +2104,16 @@ fn chatty_findings_say_what_was_counted() {
 fn a_hint_names_its_index_and_a_fallback_in_the_code_is_briefed_as_one() {
     for (name, report) in demo_reports() {
         for f in &report.findings {
-            let text = finding_text(f);
+            let text = finding_text(&report, f);
             for (at, _) in text.match_indices("FORCESEEK") {
                 let rest = text[at + "FORCESEEK".len()..].trim_start();
                 assert!(rest.starts_with('(') && rest[1..].contains(" ("), "{name} {}: a bare FORCESEEK: {text}", f.id);
             }
-            let offers_code = f.fix.as_ref().and_then(|x| x.sql.as_deref()).is_some_and(|sql| {
+            let offers_code = crate::fixture_admission::granted_suggested(
+                &report.snapshot.server.engine,
+                f.fix.as_ref().and_then(|x| x.sql.as_ref()),
+            )
+            .is_some_and(|sql| {
                 sql.lines()
                     .any(|l| l.trim_start().starts_with("--") && l.to_ascii_lowercase().contains("in the application"))
             });
@@ -2135,10 +2160,14 @@ fn a_mariadb_slow_log_in_a_table_says_what_it_does_to_lock_time() {
         }
         for f in &report.findings {
             let Some(fix) = f.fix.as_ref() else { continue };
-            let to_table = fix.sql.as_deref().is_some_and(|sql| {
-                let sql = sql.to_ascii_uppercase();
-                sql.contains("SLOW_QUERY_LOG") && sql.contains("LOG_OUTPUT") && sql.contains("TABLE")
-            }) || (fix.summary.contains("slow_query_log") && fix.summary.contains("TABLE"));
+            let to_table =
+                crate::fixture_admission::granted_suggested(&report.snapshot.server.engine, fix.sql.as_ref())
+                    .as_deref()
+                    .is_some_and(|sql| {
+                        let sql = sql.to_ascii_uppercase();
+                        sql.contains("SLOW_QUERY_LOG") && sql.contains("LOG_OUTPUT") && sql.contains("TABLE")
+                    })
+                    || (fix.summary.contains("slow_query_log") && fix.summary.contains("TABLE"));
             if to_table {
                 let text = format!("{} {}", fix.summary, fix.cost.as_deref().unwrap_or_default());
                 assert!(text.contains("lock time"), "{name} {}: {text}", f.id);
@@ -2218,7 +2247,7 @@ fn no_surface_contains_nan_inf_or_broken_placeholders() {
             for m in &f.metrics {
                 assert!(m.value.is_finite(), "{name} {} metric {}: non-finite value", f.id, m.label);
             }
-            check_text(&f.id, &finding_text(f));
+            check_text(&f.id, &finding_text(&report, f));
             let brief = culprit_workspace::agent_brief_in(&admitted, f).unwrap();
             check_text(&format!("brief:{}", f.id), &brief);
         }
@@ -2326,7 +2355,11 @@ fn applying_recommended_index_or_drop_resolves_the_finding() {
                 );
                 verified_adds += 1;
             } else if matches!(f.check.as_str(), "unused-index" | "duplicate-index")
-                && f.fix.as_ref().and_then(|x| x.sql.as_deref()).is_some_and(|sql| sql.contains("DROP INDEX"))
+                && crate::fixture_admission::granted_suggested(
+                    &report.snapshot.server.engine,
+                    f.fix.as_ref().and_then(|x| x.sql.as_ref()),
+                )
+                .is_some_and(|sql| sql.contains("DROP INDEX"))
             {
                 let mut after = report.snapshot.clone();
                 let idx_leaf = f.subject.name.rsplit('.').next().unwrap_or(&f.subject.name);

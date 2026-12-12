@@ -1826,7 +1826,7 @@ fn drift_disclosure_sanitizes_identifiers_renders_catalog_messages_and_withholds
                 title: "raw title canary_secret_db_a".into(),
                 a: Some("ix_orders_cust (customer_id)".into()),
                 b: None,
-                sql: Some("CREATE INDEX ix_orders_cust ON canary_secret_db_a.shop.orders (customer_id)".into()),
+                sql: Some(culprit_model::SuggestedSql::engine_statement("CREATE INDEX ix_orders_cust ON canary_secret_db_a.shop.orders (customer_id)")),
                 sql_for: Some("staging".into()),
             },
             DriftItem {
@@ -2168,10 +2168,9 @@ fn cli_index_advice_json_redacts_sql_identifiers_prose_and_finding_ids() {
             include: vec!["total".into()],
             source: CandidateSource::Optimizer,
             reason: "CANARY_CANDIDATE_REASON".into(),
-            sql: Some(
-                "CREATE INDEX [ix_orders] ON [shop].[orders] ([customer_id]) WHERE [note] = N'CANARY_DDL_SECRET'"
-                    .into(),
-            ),
+            sql: Some(culprit_model::SuggestedSql::engine_statement(
+                "CREATE INDEX [ix_orders] ON [shop].[orders] ([customer_id]) WHERE [note] = N'CANARY_DDL_SECRET'",
+            )),
             filter: Some("[note] = N'CANARY_FILTER_SECRET'".into()),
             widens: Some("canary_db.ix_old".into()),
             queries: vec![AdviceQuery {
@@ -2208,7 +2207,9 @@ fn cli_index_advice_json_redacts_sql_identifiers_prose_and_finding_ids() {
             reads: Some(0.0),
             writes: Some(100.0),
             reason: "CANARY_CLEANUP_REASON".into(),
-            sql: Some("DROP INDEX [ix_unused] ON [shop].[orders] -- CANARY_CLEANUP_SQL".into()),
+            sql: Some(culprit_model::SuggestedSql::engine_statement(
+                "DROP INDEX [ix_unused] ON [shop].[orders] -- CANARY_CLEANUP_SQL",
+            )),
             caveats: vec!["CANARY_CLEANUP_CAVEAT".into()],
             finding_id: Some("unused-index:canary_secret_cleanup_target".into()),
         }],
@@ -2223,7 +2224,9 @@ fn cli_index_advice_json_redacts_sql_identifiers_prose_and_finding_ids() {
             full_scans_per_day: Some(400.0),
             rows_scanned_per_day: Some(20_000_000.0),
             forwarded_per_day: None,
-            sql: Some("SELECT 1 WHERE secret = N'CANARY_TABLE_SQL_SECRET'".into()),
+            sql: Some(culprit_model::SuggestedSql::engine_statement(
+                "SELECT 1 WHERE secret = N'CANARY_TABLE_SQL_SECRET'",
+            )),
             queries: vec![AdviceQuery {
                 id: "q-10".into(),
                 text: "SELECT * FROM shop.orders WHERE secret = N'CANARY_TABLE_QUERY_SECRET'".into(),
