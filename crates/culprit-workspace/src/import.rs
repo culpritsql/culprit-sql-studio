@@ -659,7 +659,14 @@ fn ads_profile(
         }
     };
     spec.auth = auth;
-    candidate(source, file, origin, spec, None, tls, (options_not_imported, unnamed_options_not_imported), roster)
+    candidate(
+        ImportLocation { source, file, origin },
+        spec,
+        None,
+        tls,
+        (options_not_imported, unnamed_options_not_imported),
+        roster,
+    )
 }
 
 /// `tcp:host,1433`, `host,1433` or `host\instance` (named instances need their port).
@@ -874,9 +881,7 @@ fn parse_dbeaver(text: &str, file: &str, roster: &Roster) -> Result<ParsedCandid
             _ => None,
         };
         if let Some(found) = candidate(
-            ImportSource::Dbeaver,
-            file,
-            str_at(c, "name"),
+            ImportLocation { source: ImportSource::Dbeaver, file, origin: str_at(c, "name") },
             spec,
             environment,
             tls,
@@ -1023,9 +1028,7 @@ fn datagrip_sources(
         spec.auth = auth;
         spec.engine = Some(engine);
         if let Some(found) = candidate(
-            ImportSource::Datagrip,
-            file,
-            ds.attribute("name"),
+            ImportLocation { source: ImportSource::Datagrip, file, origin: ds.attribute("name") },
             spec,
             None,
             tls,
@@ -1125,10 +1128,14 @@ impl SourceCandidate {
 }
 
 /// Turn a parsed spec into a candidate: keep only honoured options, refuse Entra outside Azure, infer the environment and alias.
-fn candidate(
+struct ImportLocation<'a> {
     source: ImportSource,
-    file: &str,
-    origin: Option<&str>,
+    file: &'a str,
+    origin: Option<&'a str>,
+}
+
+fn candidate(
+    ImportLocation { source, file, origin }: ImportLocation<'_>,
     spec: ConnectionSpec,
     environment: Option<Environment>,
     tls: SourceTls,

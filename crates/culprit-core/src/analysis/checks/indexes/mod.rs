@@ -15,6 +15,7 @@ pub(crate) mod diagnosis;
 mod duplicate_index;
 mod filtered_scan;
 pub(crate) mod optimizer_catalog;
+#[cfg(test)]
 pub(crate) mod wording;
 #[cfg(test)]
 pub(crate) use crate::analysis::checks::mssql::parent::permits_table_index_advice;

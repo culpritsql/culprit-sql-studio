@@ -12,9 +12,9 @@ use culprit_mssql_provider::native_test_support::scripted::{
 };
 use std::sync::Arc;
 
-pub(self) type Replies = Vec<std::result::Result<Vec<NativeRow>, ScriptError>>;
+type Replies = Vec<std::result::Result<Vec<NativeRow>, ScriptError>>;
 
-pub(self) fn authority(at: &str, role: Option<&str>) -> NativeRow {
+fn authority(at: &str, role: Option<&str>) -> NativeRow {
     replace(
         &database_context(3),
         &[
@@ -24,7 +24,7 @@ pub(self) fn authority(at: &str, role: Option<&str>) -> NativeRow {
     )
 }
 
-pub(self) fn open_source(
+fn open_source(
     replies: Replies,
     request: &CollectionRequest,
     generation: Option<u64>,
@@ -33,7 +33,7 @@ pub(self) fn open_source(
     (MssqlBinding(driver).telemetry_source(request).unwrap(), trace)
 }
 
-pub(self) async fn drain(source: &mut dyn TelemetrySource, stream: TelemetryStream) -> Vec<TelemetryRecord> {
+async fn drain(source: &mut dyn TelemetrySource, stream: TelemetryStream) -> Vec<TelemetryRecord> {
     let mut cursor = None;
     let mut output = Vec::new();
     loop {
@@ -94,7 +94,7 @@ fn active_census_row(writable: bool, begin: u32, wait_type: Option<&str>) -> Nat
 }
 
 /// Capture a genuine parent activity census through `MssqlBinding` and derive an `ActivityRequestFocus`.
-pub(self) async fn census_request_focus(
+async fn census_request_focus(
     writable: bool,
     begin: u32,
     wait_type: Option<&str>,

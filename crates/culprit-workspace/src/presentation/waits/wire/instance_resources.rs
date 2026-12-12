@@ -40,7 +40,7 @@ pub(crate) fn local_operator_value(report: &culprit_core::InstanceResourceReport
 fn disclosed_value(raw: &str, policy: Option<SqlDisclosure>) -> String {
     match policy {
         Some(policy) if !policy.allows_original() && !is_exact_measurement(raw) && !is_timestamp(raw) => {
-            bounded(&policy.opaque(raw))
+            bounded(policy.opaque(raw))
         }
         _ => bounded(raw),
     }

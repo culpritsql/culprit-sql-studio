@@ -14,7 +14,7 @@ fn text(value: &str) -> String {
 fn disclosed_measurement(value: &str, policy: Option<SqlDisclosure>) -> String {
     match policy {
         Some(policy) if !policy.allows_original() && !is_exact_measurement(value) && !is_timestamp(value) => {
-            text(&policy.opaque(value))
+            text(policy.opaque(value))
         }
         _ => text(value),
     }

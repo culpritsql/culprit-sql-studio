@@ -107,8 +107,7 @@ fn database_and_pool_jobs_on_one_connection_keep_independent_health() {
             kind: culprit_model::SharedResourceKind::Pool,
             namespace: culprit_model::NativeIdentity::new("fixture-server"),
             native: culprit_model::NativeIdentity::new("fixture-pool"),
-        }
-        .into(),
+        },
     };
     let health = CollectorHealth::new(&FleetInventory { targets: vec![database, pool] }, "alpha").unwrap();
     let mut event = FleetCollectionEvent {

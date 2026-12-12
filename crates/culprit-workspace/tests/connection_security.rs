@@ -1223,7 +1223,7 @@ fn with_provider_rejects_engine_mismatch_and_excluded_roster_engines() {
     assert_eq!(excluded.code, ErrorCode::InvalidInput);
     assert_eq!(excluded.hint.as_deref(), Some("postgres"));
 
-    #[cfg(feature = "collector")]
+    #[cfg(feature = "analytical-delivery")]
     {
         let rt_mismatch = culprit_workspace::collector_service::CollectorRuntime::new(full_roster)
             .with_provider(engine_ids::POSTGRES, mssql_reg)
@@ -1260,7 +1260,7 @@ fn with_provider_rejects_duplicate_engine_registration() {
         .expect("Workspace::with_provider must refuse duplicate registration for the same engine");
     assert_eq!(dup.code, ErrorCode::InvalidInput);
 
-    #[cfg(feature = "collector")]
+    #[cfg(feature = "analytical-delivery")]
     {
         let rt_dup = culprit_workspace::collector_service::CollectorRuntime::new(roster)
             .with_provider(engine_ids::POSTGRES, make_reg())

@@ -702,7 +702,7 @@ async fn task_investigation() -> Investigation {
             original_activity: Some(reference(&investigation.parent, &investigation.parent.records()[0]).capture_ref()),
         })),
     };
-    assert!(culprit_core::telemetry::page_wait_fits_source(&page, &investigation.page_source));
+    assert!(culprit_core::telemetry::page_wait_fits_source(page, &investigation.page_source));
     investigation
 }
 

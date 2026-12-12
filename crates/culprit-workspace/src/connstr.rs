@@ -190,7 +190,7 @@ pub(crate) struct ImportedConnection {
 }
 
 pub(crate) enum ImportUrlParse {
-    Parsed(ImportedConnection),
+    Parsed(Box<ImportedConnection>),
     ConflictingEngine { host: String, url_engine: EngineId },
 }
 
@@ -286,7 +286,7 @@ pub(crate) fn parse_for_import_as(input: &str, picked: Option<EngineId>, roster:
     };
     draft.spec.engine = final_engine;
     let engine = draft.spec.engine.as_ref().map(|id| roster.require(id)).transpose()?;
-    Ok(ImportUrlParse::Parsed(draft.complete_for_import(engine.map(|owner| owner.spec()))))
+    Ok(ImportUrlParse::Parsed(Box::new(draft.complete_for_import(engine.map(|owner| owner.spec())))))
 }
 
 /// Parse a jTDS SQL Server JDBC URL (`jdbc:jtds:sqlserver://host:port/db;k=v;...`) for bulk import,
@@ -353,7 +353,7 @@ pub(crate) fn parse_jtds_for_import_as(
             }
         }
     }
-    Ok(ImportUrlParse::Parsed(ImportedConnection { spec, classifier }))
+    Ok(ImportUrlParse::Parsed(Box::new(ImportedConnection { spec, classifier })))
 }
 
 /// Parse credential-bearing input at the point where its connection and owner are resolved.
