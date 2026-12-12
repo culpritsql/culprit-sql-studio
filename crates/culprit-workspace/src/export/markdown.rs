@@ -121,7 +121,7 @@ pub fn finding_markdown_in(
 pub(super) fn finding_document(export: ReportExport<'_>, finding: &Finding) -> culprit_core::Result<String> {
     let mut out = String::new();
     finding_section(&mut out, &export, finding, "##")?;
-    footer(&mut out, Some(&finding.id), &exported_at());
+    footer(&mut out, Some(&export.finding_id(finding)), &exported_at());
     Ok(out)
 }
 
@@ -135,6 +135,7 @@ fn finding_section(
     let report = export.report;
     let s = &report.snapshot;
     let options = export.options;
+    let public_id = export.finding_id(finding);
     let finding = &*export.finding(finding)?;
     let _ = writeln!(out, "{level} {}\n", text(&finding.title));
     let impact = if finding.impact.label.is_empty() { String::new() } else { format!("**{}**", finding.impact.label) };
@@ -209,7 +210,7 @@ fn finding_section(
         }
         // Only where a re-scan can show it gone: not for statements that stopped, nor on running totals.
         if culprit_core::analysis::gone_after_rescan(export.shared.as_ref().unwrap_or(report), finding) {
-            let command = format!("`culprit verify <connection> {}`", finding.id);
+            let command = format!("`culprit verify <connection> {public_id}`");
             let _ = writeln!(
                 out,
                 "{}. {}",

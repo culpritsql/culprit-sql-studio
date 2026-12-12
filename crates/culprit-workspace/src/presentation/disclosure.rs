@@ -602,7 +602,7 @@ fn project_refinement(
 /// Project an admitted report using the grammar-aware [`SqlDisclosure::redacted`] policy.
 pub fn report(source: &ResolvedReport<'_>) -> Result<Report> {
     let policy = SqlDisclosure::redacted(source.snapshot().engine());
-    let masker = IdentityMasker::from_snapshot(source.snapshot().wire());
+    let masker = IdentityMasker::for_report(source.wire());
     let mut report = source.wire().clone();
     let Report { operational, snapshot, findings, locked, summary, assessments, refinement, provenance, evidence } =
         &mut report;

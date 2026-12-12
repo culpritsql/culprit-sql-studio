@@ -1,6 +1,7 @@
 //! Native sharing for findings/reports. Pure plan/diff formatting is owned by culprit-plans.
 mod html;
 mod markdown;
+use crate::presentation::mask::{IdentityMasker, mask_finding_id_for_redaction};
 pub use culprit_core::export::{ExportFile, ExportFormat, ExportNote, ExportOptions};
 use culprit_core::{
     Confidence, Environment, Finding, Plan, Report, ResolvedSnapshot, Result, Severity, engines::PlanView, t,
@@ -27,6 +28,7 @@ fn keep_rechecked_fix(mut redacted: Finding, rechecked: Option<&Finding>) -> Fin
 struct ReportExport<'a> {
     report: &'a Report,
     shared: Option<Report>,
+    identities: Option<IdentityMasker<'a>>,
     snapshot: ResolvedSnapshot<'a>,
     options: &'a ExportOptions,
 }
@@ -43,7 +45,15 @@ impl<'a> ReportExport<'a> {
         } else {
             None
         };
-        Ok(Self { report, shared, snapshot, options })
+        let identities = options.redact.then(|| IdentityMasker::for_report(report));
+        Ok(Self { report, shared, identities, snapshot, options })
+    }
+
+    fn finding_id(&self, finding: &Finding) -> String {
+        match &self.identities {
+            Some(masker) => mask_finding_id_for_redaction(finding, masker),
+            None => finding.id.to_string(),
+        }
     }
 
     fn finding<'f>(&self, finding: &'f Finding) -> Result<Cow<'f, Finding>> {

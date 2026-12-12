@@ -115,6 +115,31 @@ fn report_quoting_values() -> (Report, culprit_core::FindingId) {
 }
 
 #[test]
+fn masked_exports_identify_each_finding_without_disclosing_the_original_subject() {
+    let (mut report, _) = report_quoting_values();
+    let mut first = report.findings.iter().find(|f| f.check == "missing-index").unwrap().clone();
+    let mut second = first.clone();
+    first.id = culprit_core::FindingId::new(&first.check, "tenant_secret_501.orders").unwrap();
+    second.id = culprit_core::FindingId::new(&second.check, "tenant_secret_501.items").unwrap();
+    report.findings = vec![first, second];
+    let admitted = crate::fixture_admission::admit_report(&report);
+    let selection = crate::ReportSelection::new(&report);
+    assert_eq!(selection.finding_index_as_published("missing-index:[redacted]"), None);
+    for (index, finding) in report.findings.iter().enumerate() {
+        let public = format!("missing-index:[redacted]-{}", index + 1);
+        assert_eq!(selection.finding_index_as_published(&public), Some(index));
+        assert_eq!(selection.finding_index_as_published(finding.id.as_str()), None);
+        for render in [finding_html_in, finding_markdown_in] {
+            let masked = render(&admitted, finding, &ExportOptions { redact: true, ..Default::default() }).unwrap();
+            assert!(masked.contains(&public));
+            assert!(!masked.contains("tenant_secret_501"));
+            let raw = render(&admitted, finding, &ExportOptions { redact: false, ..Default::default() }).unwrap();
+            assert!(raw.contains(finding.id.as_str()));
+        }
+    }
+}
+
+#[test]
 fn redacted_exports_and_digest_details_drop_values_quoted_in_prose() {
     let (report, id) = report_quoting_values();
     let finding = report.findings.iter().find(|f| f.id == id).expect("finding");

@@ -32,6 +32,7 @@ fn finding_body(
     let report = export.report;
     let s = &report.snapshot;
     let options = export.options;
+    let public_id = export.finding_id(finding);
     let finding = &*export.finding(finding)?;
     let _ = write!(out, r#"<section class="finding"><{level}>{}</{level}>"#, escape(&finding.title));
     let _ = write!(
@@ -151,7 +152,7 @@ fn finding_body(
         }
         // Only where a re-scan can show it gone: not for statements that stopped, nor on running totals.
         if culprit_core::analysis::gone_after_rescan(export.shared.as_ref().unwrap_or(report), finding) {
-            let command = format!("<code>culprit verify &lt;connection&gt; {}</code>", escape(&finding.id));
+            let command = format!("<code>culprit verify &lt;connection&gt; {}</code>", escape(&public_id));
             let _ = write!(out, "<li>{}</li>", t!("engine.export.page.verify_after", command = command));
         }
         out.push_str("</ol>");
@@ -184,7 +185,7 @@ pub(super) fn finding_page(export: ReportExport<'_>, finding: &Finding) -> culpr
     let mut body = String::new();
     let title = export.finding(finding)?;
     finding_body(&mut body, &export, finding, "h1", 0)?;
-    let chip = t!("engine.export.page.finding_chip", id = finding.id.as_str());
+    let chip = t!("engine.export.page.finding_chip", id = export.finding_id(finding));
     Ok(page(&title.title, &[export.label().to_string(), chip], &body, export.options, &exported_at()))
 }
 
