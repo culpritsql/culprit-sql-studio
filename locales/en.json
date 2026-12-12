@@ -13971,6 +13971,7 @@
   "view.sql_lint.not_null_without_default.summary": "The statement `{sql}` adds `{column}` as `NOT NULL` without a `DEFAULT` clause to {table} ({size}). Because existing rows would receive `NULL` for `{column}`, the database rejects the statement immediately at runtime.",
   "view.sql_lint.not_null_without_default.title": "ADD COLUMN {column} NOT NULL without DEFAULT fails on non-empty table ({size})",
   "view.sql_lint.not_null_without_default.verify": "Re-run `culprit lint-sql` after adding a `DEFAULT` or making the initial column nullable.",
+  "view.sql_lint.opaque_identifier": "An identifier could not be decoded, so no edits were offered for this script.",
   "view.sql_lint.reindex.cost": "REINDEX CONCURRENTLY cannot run inside a transaction block.",
   "view.sql_lint.reindex_index.fix": "Use `REINDEX INDEX CONCURRENTLY` (outside a transaction block) so concurrent reads and writes can continue.",
   "view.sql_lint.reindex_index.summary": "The statement `{sql}` rebuilds `{index}` on {table} ({size}) without `CONCURRENTLY`. Standard `REINDEX INDEX` blocks writes on the parent table and reads of the index until the rebuild finishes.",

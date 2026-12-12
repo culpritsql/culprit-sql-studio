@@ -2425,6 +2425,7 @@ keys = [
   "view.source_overhead.sharing_withheld",
   "view.source_overhead.title",
   "view.sql_lint.create_index.verify",
+  "view.sql_lint.opaque_identifier",
   "view.sql_lint.reindex.cost",
   "view.sql_lint.verify.lock_timeout",
   "view.storage.field.observed_at",

@@ -78,7 +78,7 @@ pub(crate) fn azure_commands() -> Arc<dyn CommandRunner> {
     cloud_runner(Cli::Azure)
 }
 
-#[cfg(feature = "auth-aws")]
+#[cfg(all(feature = "auth-aws", any(test, feature = "evidence", feature = "notify")))]
 pub(crate) fn aws_commands() -> Arc<dyn CommandRunner> {
     cloud_runner(Cli::Aws)
 }
