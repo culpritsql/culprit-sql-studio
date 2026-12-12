@@ -107,6 +107,7 @@ fn public_evidence_issue(source: &str, message: Option<&crate::i18n::Message>) -
                 | (crate::telemetry::DATABASE_PROPERTIES_SOURCE, "view.database_properties.sharing_withheld")
                 | (crate::source_id::SUSPECT_PAGES, "view.suspect_pages.invalid")
                 | (crate::source_id::WAITS, "view.wait_counters.invalid")
+                | (crate::telemetry::RetentionCoverage::SOURCE, "view.cleanup.invalid")
                 | (crate::telemetry::TIMESCALE_JOBS_SOURCE, "view.jobs.invalid")
                 | (crate::telemetry::MSSQL_AGENT_JOBS_SOURCE, "view.jobs.invalid")
                 | (crate::telemetry::MSSQL_AGENT_JOBS_SOURCE, "view.mssql_agent_jobs.sharing_withheld")
@@ -553,12 +554,28 @@ fn redact_snapshot_with<E>(
         }
     }
     if let Some(p) = &mut s.pressure {
-        pressure::redact(&mut p.base, &snapshot.server.database, profile, &lookup);
-        if let Some(retention) = &mut p.native.retention {
-            for holder in &mut retention.holders {
-                holder.redact_context();
+        let mut labels = pressure::redact(&mut p.base, &snapshot.server.database, profile, &lookup);
+        if let Some(retention) = p.native.retention.take() {
+            let result = postgres::retention::redact(
+                retention,
+                &snapshot.server.database,
+                profile,
+                &mut s.sources,
+                &mut s.notes,
+                &mut labels,
+            );
+            let redacted = admit_shared_evidence(
+                &mut s,
+                crate::telemetry::RetentionCoverage::SOURCE,
+                crate::message!("view.cleanup.invalid"),
+                result,
+            );
+            if let Some(pressure) = &mut s.pressure {
+                pressure.native.retention = redacted;
             }
         }
+    }
+    if let Some(p) = &mut s.pressure {
         if let Some(grants) = &mut p.native.request_memory {
             redact_read_context(&mut grants.context, &lookup);
             for grant in &mut grants.observations {
