@@ -61,7 +61,7 @@ test("failed scan metadata belongs to its request and cannot become a successful
   }
   expect(observed).toBe(acquisition);
   observed = undefined;
-  const report = partial<Report>({ sections: [sharedSection({ kind: "provider-acquisition", body: acquisition })] });
+  const report = partial<Report>({ sections: [sharedSection({ kind: "provider_acquisition", body: acquisition })] });
   expect(
     requireScan({ attempt: { kind: "complete", report } }, (value) => {
       observed = value;
@@ -107,7 +107,7 @@ test("Health retains a current-only failed acquisition independently of native o
   acquisition.evidence.original_failure = { code: "connection_failed", stop: null };
   acquisition.settlement = t("view.provider_acquisition.native.unconfirmed");
   const report = healthReportFixture({
-    sections: [sharedSection({ kind: "provider-acquisition", body: acquisition })],
+    sections: [sharedSection({ kind: "provider_acquisition", body: acquisition })],
     snapshot: { server: { engine: "postgres" }, sources: [], resources: [], pressure: null },
   });
   const html = renderToStaticMarkup(

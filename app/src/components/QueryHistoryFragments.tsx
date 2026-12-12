@@ -4,8 +4,8 @@ import { t } from "../lib/i18n";
 import { NativeReference, NativeValue, nativeTextPreview, queryHistoryReadTimes } from "./NativeObservationFields";
 import { ObservationList } from "./ObservationList";
 
-type RuntimeReport = SectionBody<"runtime-fragments">;
-type WaitReport = SectionBody<"query-wait-fragments">;
+type RuntimeReport = SectionBody<"runtime_fragments">;
+type WaitReport = SectionBody<"query_wait_fragments">;
 type OriginalKey = RuntimeReport["entries"][number]["native"] | WaitReport["entries"][number]["native"];
 
 function OriginalIdentities({ original }: { original: OriginalKey }) {

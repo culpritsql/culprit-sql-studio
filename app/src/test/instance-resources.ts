@@ -13,7 +13,7 @@ export function instanceResourceCase(name: keyof typeof nativeCases = "exact") {
 export function instanceResourceHealthReport(name: keyof typeof nativeCases = "exact"): Report {
   const { read, report } = instanceResourceCase(name);
   return healthReportFixture({
-    sections: [nativeSection({ kind: "instance-resources", body: report })],
+    sections: [nativeSection({ kind: "instance_resources", body: report })],
     snapshot: {
       id: "instance-resource-display",
       server: { engine: "mssql" },

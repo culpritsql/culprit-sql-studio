@@ -11,7 +11,7 @@ test("original CPU and memory node sources fold and page independently with narr
     const current = getState().report;
     if (current.status !== "ready") throw new Error("A settled report is required");
     const report = structuredClone(current.report);
-    setNative(report, { kind: "numa-nodes", body: [numaNodeReport("numa_limited")] });
+    setNative(report, { kind: "numa_nodes", body: [numaNodeReport("numa_limited")] });
     setState({ report: { ...current, report } });
   }, { storePath: "/e2e/report-store.ts", fixturePath: "/src/test/numa-nodes.ts" });
   await page.locator('[data-tile="health"]').click();

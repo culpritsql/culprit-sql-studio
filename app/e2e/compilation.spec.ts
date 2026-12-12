@@ -23,8 +23,8 @@ async function inject(page: Page, evidence: CompilationSnapshot | null, view: Co
     report.snapshot.resources = [];
     report.snapshot.observations = evidence ? [{ source: evidence.source, scope: "database", body: { kind: "engine", data: { engine: "mssql", fact: { kind: "query-compilation", data: evidence } } } }] : [];
     report.snapshot.sources = [source];
-    removeDetail(report, "memory-failures", "native-failures", "request-memory", "session-memory", "page-waits", "task-space", "query-compilation");
-    if (view) setNative(report, { kind: "query-compilation", body: view });
+    removeDetail(report, "memory_failures", "native_failures", "request_memory", "session_memory", "page_waits", "task_space", "query_compilation");
+    if (view) setNative(report, { kind: "query_compilation", body: view });
     setState({ report: { ...state.report, report } });
   }, { path: "/e2e/report-store.ts", evidence, view, source });
 }

@@ -18,7 +18,7 @@ async function inject(page: Page, view: ConnectionOutcomeReport | null) {
     const fixture = connectionOutcomeHealthReport(view);
     report.snapshot.pressure = fixture.snapshot.pressure;
     report.snapshot.resources = [];
-    copyDetail(report, fixture, "connection-outcomes");
+    copyDetail(report, fixture, "connection_outcomes");
     setState({ report: { ...state.report, report } });
   }, { storePath: "/e2e/report-store.ts", fixturePath: "/src/test/connection-outcomes.ts", view });
 }
@@ -108,7 +108,7 @@ test("a language reread replaces derived connection meanings and UI captions whi
       }
       const { connectionOutcomeReport } = await import(fixturePath);
       const refreshed = { ...report, snapshot: { ...report.snapshot, pressure: null, resources: [] } };
-      setShared(refreshed, { kind: "connection-outcomes", body: connectionOutcomeReport() });
+      setShared(refreshed, { kind: "connection_outcomes", body: connectionOutcomeReport() });
       return refreshed;
     };
   }, { apiPath: "/src/lib/api.ts", storePath: "/e2e/report-store.ts", fixturePath: "/src/test/connection-outcomes.ts" });

@@ -8,7 +8,7 @@ test("historical Group Replication captures page and disclose canonical native f
     const { getState, setState, setNative } = await import(storePath) as typeof import("./report-store");
     const { groupReplicationReport } = await import(fixturePath) as typeof import("../src/test/group-replication");
     const current = getState().report; if (current.status !== "ready") throw new Error("owned demo report required");
-    const report = structuredClone(current.report); setNative(report, { kind: "group-replication", body: Array.from({ length: 12 }, (_, i) => groupReplicationReport(i)) });
+    const report = structuredClone(current.report); setNative(report, { kind: "group_replication", body: Array.from({ length: 12 }, (_, i) => groupReplicationReport(i)) });
     setState({ report: { ...current, report } });
   }, { storePath: "/e2e/report-store.ts", fixturePath: "/src/test/group-replication.ts" });
   await page.locator('[data-tile="health"]').click();

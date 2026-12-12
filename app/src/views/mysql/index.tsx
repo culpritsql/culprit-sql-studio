@@ -70,7 +70,7 @@ function MysqlOperationalHealthCards({ report }: { report: Report }) {
 }
 
 function MysqlHealthPanels({ report }: { report: Report }) {
-  const groupReplication = sectionBody(report, "native", "group-replication") ?? [];
+  const groupReplication = sectionBody(report, "native", "group_replication") ?? [];
   const galera = sectionBody(report, "native", "galera") ?? [];
   return <>
     {groupReplication.length > 0 && <GroupReplication key={`group-replication:${report.snapshot.id}`} reports={groupReplication} />}
@@ -100,7 +100,7 @@ export const mysqlViews: NativeEngineViews = {
   SchemaColumnStatistics: ColumnStatistics,
   hasOperationalHealth: (report: Report) => Boolean(mysqlClusterHealth(report.snapshot)),
   OperationalHealthCards: MysqlOperationalHealthCards,
-  hasHealthEvidence: (report: Report) => (sectionBody(report, "native", "group-replication")?.length ?? 0) > 0 || (sectionBody(report, "native", "galera")?.length ?? 0) > 0,
+  hasHealthEvidence: (report: Report) => (sectionBody(report, "native", "group_replication")?.length ?? 0) > 0 || (sectionBody(report, "native", "galera")?.length ?? 0) > 0,
   HealthPanels: MysqlHealthPanels,
   extractSessionMemory: (snapshot): SessionMemorySnapshot | null => {
     for (const obs of snapshot.observations ?? []) {

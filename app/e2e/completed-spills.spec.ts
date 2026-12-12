@@ -19,8 +19,8 @@ async function inject(page: Page, read: CachedRuntimeRead | null, view: Complete
       ...(report.snapshot.observations ?? []).filter((o) => !(o.body.kind === "engine" && o.body.data.engine === "mssql" && o.body.data.fact.kind === "cached-runtime")),
       ...(read ? [{ source: "statement-runtime-cache", scope: "database" as const, body: { kind: "engine" as const, data: { engine: "mssql" as const, fact: { kind: "cached-runtime" as const, data: read } } } }] : []),
     ];
-    removeDetail(report, "completed-spills");
-    if (view) setNative(report, { kind: "completed-spills", body: view });
+    removeDetail(report, "completed_spills");
+    if (view) setNative(report, { kind: "completed_spills", body: view });
     report.snapshot.sources = source ? [source] : [];
     setState({ report: { ...state.report, report } });
   }, { read, view, source, path: "/e2e/report-store.ts" });

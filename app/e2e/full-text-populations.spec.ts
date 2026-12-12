@@ -12,7 +12,7 @@ async function inject(page: Page, unavailable = false) {
     const report = structuredClone(current.report);
     setScanId(report, `full-text-presentation-${unavailable ? "withdrawn" : "recorded"}`);
     const original = fullTextPopulationReport();
-    setNative(report, { kind: "full-text-populations", body: [unavailable ? { ...original, original: null, native_rows: null, observed_rows: 0,
+    setNative(report, { kind: "full_text_populations", body: [unavailable ? { ...original, original: null, native_rows: null, observed_rows: 0,
       read_complete: false, entries: [], summary: words["view.full_text_populations.sharing_withheld"],
       source: { source: original.source.source, state: "unavailable" as const, reason: { text: words["view.full_text_populations.sharing_withheld"] } } } : original] });
     setState({ report: { ...current, report } });

@@ -23,6 +23,6 @@ export function groupReplicationReport(index = 0): GroupReplicationReport {
 }
 export function groupReplicationHealthReport(reports: GroupReplicationReport[]) {
   const report = tableMemoryHealthReport([]);
-  report.sections.push(nativeSection({ kind: "group-replication", body: reports }));
+  report.sections.push(nativeSection({ kind: "group_replication", body: reports }));
   return report;
 }

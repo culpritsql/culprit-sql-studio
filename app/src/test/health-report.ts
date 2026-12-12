@@ -14,7 +14,7 @@ export function observationFixture(body: ObservationBody, source = "test"): Obse
 /** Detail renderers consume the typed body. Do not invent a successful read in the header. */
 function detailHeader(kind: NativeDetail["kind"] | SharedDetail["kind"]) {
   return partial<SectionHeader>({
-    id: kind.replaceAll("-", "_"),
+    id: kind,
     status: "unknown",
     observed_rows: null,
     sources: [],

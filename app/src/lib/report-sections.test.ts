@@ -43,6 +43,9 @@ test("Agent and Event Scheduler rows retain their own source and observation key
   ];
   for (const { report, engine, source, key } of receipts) {
     const { snapshot } = report;
+    for (const section of report.sections) {
+      if ("detail" in section) expect(section.detail.kind).toBe(section.header.id);
+    }
     const jobs = report.sections.filter((section) => section.kind === "jobs");
     expect(jobs).toHaveLength(1);
     const section = jobs[0]!;
@@ -76,11 +79,11 @@ test("measured-empty scheduler coverage carries zero while unavailable coverage 
 test("section lookup keeps measured empty details separate from missing and generic sections", () => {
   const report = healthReportFixture({ sections: [
     nativeSection({ kind: "cdc", body: [] }),
-    sharedSection({ kind: "source-acquisitions", body: [] }),
+    sharedSection({ kind: "source_acquisitions", body: [] }),
     { kind: "generic", header: { id: "change_feed" } },
   ] });
   expect(sectionBody(report, "native", "cdc")).toEqual([]);
-  expect(sectionBody(report, "shared", "source-acquisitions")).toEqual([]);
-  expect(sectionBody(report, "native", "change-feed")).toBeUndefined();
-  expect(sectionBody(report, "shared", "provider-acquisition")).toBeUndefined();
+  expect(sectionBody(report, "shared", "source_acquisitions")).toEqual([]);
+  expect(sectionBody(report, "native", "change_feed")).toBeUndefined();
+  expect(sectionBody(report, "shared", "provider_acquisition")).toBeUndefined();
 });

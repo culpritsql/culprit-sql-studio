@@ -42,6 +42,6 @@ export function databasePropertiesReport(): DatabasePropertiesReport {
 export function databasePropertiesHealthReport(view: DatabasePropertiesReport | null = databasePropertiesReport()): Report {
   return healthReportFixture({ snapshot: { id: "database-properties-test", server: { engine: "mssql" }, resources: [], pressure: null,
     sources: [{ source: "database-properties", state: view ? "partial" : "unavailable", reason: null }] },
-    sections: view ? [nativeSection({ kind: "database-properties", body: view })] : [],
+    sections: view ? [nativeSection({ kind: "database_properties", body: view })] : [],
   });
 }

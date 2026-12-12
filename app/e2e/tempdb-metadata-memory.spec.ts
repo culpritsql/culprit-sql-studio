@@ -11,7 +11,7 @@ async function inject(page: Page, mode: "usage" | "unknown", id: string) {
     const report = structuredClone(state.report.report);
     const fixture = tempdbMetadataHealthReport(tempdbMetadataReport(mode));
     setScanId(report, id);
-    copyDetail(report, fixture, "tempdb-metadata-memory");
+    copyDetail(report, fixture, "tempdb_metadata_memory");
     report.snapshot.sources = fixture.snapshot.sources;
     setState({ report: { ...state.report, report } });
   }, { mode, id, storePath: "/e2e/report-store.ts", fixturePath: "/src/test/tempdb-metadata-memory.ts" });

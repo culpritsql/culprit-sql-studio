@@ -18,7 +18,7 @@ test("original instance history folds, pages and resets on immutable saved repor
     history.until = "2020-01-01T06:03:15Z";
     history.native_rows = 12; history.recorded_rows = 12; history.observed_rows = 12;
     history.native_source!.records = 12;
-    setNative(report, { kind: "managed-instance-resources", body: history });
+    setNative(report, { kind: "managed_instance_resources", body: history });
     setState({ report: { ...current, report } });
   }, { storePath: "/e2e/report-store.ts", fixturePath: "/src/test/managed-instance-resources.ts", i18nPath: "/src/lib/i18n.ts" });
   await page.locator('[data-tile="health"]').click();
@@ -35,7 +35,7 @@ test("original instance history folds, pages and resets on immutable saved repor
     if (current.status !== "ready") throw new Error("owned demo report required");
     const report = structuredClone(current.report);
     setScanId(report, `${report.snapshot.id}-other-original`);
-    const history = sectionBody(report, "native", "managed-instance-resources")!;
+    const history = sectionBody(report, "native", "managed_instance_resources")!;
     history.source_state = "unavailable"; history.intervals = []; history.observed_at = null; history.native_source = null; history.native_rows = null; history.recorded_rows = null; history.observed_rows = 0; history.read_complete = false; history.from = null; history.until = null;
     setState({ report: { ...current, report } });
   }, "/e2e/report-store.ts");

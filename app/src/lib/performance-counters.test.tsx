@@ -115,7 +115,7 @@ test("Health renders shared and selected counter populations independently with 
   selected.entries[0]!.scope = "database";
   selected.limitations = [t("view.performance_counters.limit.historical")];
   const report = performanceCounterHealthReport(shared);
-  report.sections = [nativeSection({ kind: "performance-counters", body: [shared, selected] })];
+  report.sections = [nativeSection({ kind: "performance_counters", body: [shared, selected] })];
   const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="SQL Server" />);
   expect(html.match(/class="operational-health observation-list"/g)).toHaveLength(2);
   expect(html).toContain(t("view.performance_counters.scope"));
@@ -137,7 +137,7 @@ test("withdrawn selected counters stay an unavailable selected population alongs
   selected.native_observations = null;
   selected.context = null;
   const report = performanceCounterHealthReport(shared);
-  report.sections = [nativeSection({ kind: "performance-counters", body: [shared, selected] })];
+  report.sections = [nativeSection({ kind: "performance_counters", body: [shared, selected] })];
   const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="SQL Server" />);
   expect(html).toContain(selected.summary);
   expect(html).toContain(t("view.performance_counters.selected_scope"));

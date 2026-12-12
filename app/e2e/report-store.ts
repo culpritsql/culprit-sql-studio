@@ -52,7 +52,7 @@ export function copyDetail(report: Report, fixture: Report, kind: NativeDetail["
 /** The scan carries assessed Jobs rows for Health and independent execution history
  * for comparisons. The browser cases supply explicitly partial sources. */
 export function setPartialJobs(report: Report, history: JobsReport) {
-  setShared(report, { kind: "job-history", body: history });
+  setShared(report, { kind: "job_history", body: history });
   replaceSection(report, {
     kind: "jobs",
     header: {

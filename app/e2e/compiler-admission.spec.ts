@@ -20,8 +20,8 @@ async function inject(page: Page, evidence: CompilerAdmissionSnapshot | null, vi
       ...(evidence ? [{ source: evidence.source, scope: "database" as const, body: { kind: "engine" as const, data: { engine: "mssql" as const, fact: { kind: "compiler-admission" as const, data: evidence } } } }] : []),
     ];
     report.snapshot.sources = [source];
-    removeDetail(report, "compiler-admission");
-    if (view) setNative(report, { kind: "compiler-admission", body: view });
+    removeDetail(report, "compiler_admission");
+    if (view) setNative(report, { kind: "compiler_admission", body: view });
     setState({ report: { ...state.report, report } });
   }, { path: "/e2e/report-store.ts", evidence, view, source });
 }

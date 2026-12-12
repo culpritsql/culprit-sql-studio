@@ -19,7 +19,7 @@ export function hyperscaleLogComponentsReport(count = 11): HyperscaleLogComponen
 }
 export function hyperscaleLogHealthReport(): Report {
   return healthReportFixture({
-    sections: [nativeSection({ kind: "hyperscale-log-components", body: hyperscaleLogComponentsReport() })],
+    sections: [nativeSection({ kind: "hyperscale_log_components", body: hyperscaleLogComponentsReport() })],
     snapshot: partial<Report["snapshot"]>({ id: "native-hs-components", server: partial({ engine: "mssql" }), sources: [] }),
   });
 }

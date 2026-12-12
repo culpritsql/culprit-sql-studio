@@ -18,7 +18,7 @@ test("folded configuration keeps exact large IDs and each partition encoding wit
 });
 test("schema disclosure refuses stale generation, ambiguous entries and original-only matches", () => {
   const { report, index } = selectedIndexConfiguration();
-  const configuration = sectionBody(report, "native", "index-configuration")![0]!;
+  const configuration = sectionBody(report, "native", "index_configuration")![0]!;
   const shown = renderToStaticMarkup(<IndexConfiguration report={report} index={index} />);
   expect(shown).toContain("80");
   expect(shown).toContain(configuration.qualification);

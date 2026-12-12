@@ -9,8 +9,8 @@ test("properties stay compact until disclosed and preserve partial unknown nativ
     const { databasePropertiesHealthReport } = await import(fixturePath);
     const state = getState(); if (state.report.status !== "ready") throw new Error("A settled report is required");
     const report = structuredClone(state.report.report); const fixture = databasePropertiesHealthReport();
-    copyDetail(report, fixture, "database-properties"); report.snapshot.sources = fixture.snapshot.sources;
-    const properties = sectionBody(report, "native", "database-properties")!;
+    copyDetail(report, fixture, "database_properties"); report.snapshot.sources = fixture.snapshot.sources;
+    const properties = sectionBody(report, "native", "database_properties")!;
     properties.fields[0]!.native_description = "<img src=x onerror=alert(1)>";
     setState({ report: { ...state.report, report } });
     return properties.fields.length;

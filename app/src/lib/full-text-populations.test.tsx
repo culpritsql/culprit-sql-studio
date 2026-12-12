@@ -27,11 +27,11 @@ test("unavailable original preserves its reason without a target or manufactured
 });
 test("native descriptions are bounded plain Unicode text and Health consumes the canonical optional reports", () => {
   const report = fullTextPopulationReport(); report.entries[0]!.metrics[0]!.text = `<script>\n\u001b[31m${"界".repeat(1000)}`;
-  const snapshot = tableMemoryHealthReport([]); snapshot.sections.push(nativeSection({ kind: "full-text-populations", body: [report] }));
+  const snapshot = tableMemoryHealthReport([]); snapshot.sections.push(nativeSection({ kind: "full_text_populations", body: [report] }));
   const html = renderToStaticMarkup(<HealthTab report={snapshot} pressure={null} resources={[]} engineLabel="SQL Server" />);
   expect(html).toContain("&lt;script&gt;"); expect(html).not.toContain("<script>"); expect(html).not.toContain("\u001b");
   expect(html).not.toContain("界".repeat(257));
   expect(html).toContain(t("view.full_text_populations.saved_summary"));
-  removeDetail(snapshot, "full-text-populations");
+  removeDetail(snapshot, "full_text_populations");
   expect(renderToStaticMarkup(<HealthTab report={snapshot} pressure={null} resources={[]} engineLabel="SQL Server" />)).not.toContain(t("view.full_text_populations.title"));
 });

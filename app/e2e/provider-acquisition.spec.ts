@@ -13,7 +13,7 @@ test("current acquisition disclosure is folded and paged separately from histori
       const current = getState().report;
       if (current.status !== "ready") throw new Error("ready demo report");
       const report = structuredClone(current.report);
-      setShared(report, { kind: "provider-acquisition", body: currentAcquisition(12) });
+      setShared(report, { kind: "provider_acquisition", body: currentAcquisition(12) });
       setState({ report: { ...current, report } });
     },
     { storePath: "/e2e/report-store.ts", fixturePath: "/src/test/provider-acquisition.ts" },
