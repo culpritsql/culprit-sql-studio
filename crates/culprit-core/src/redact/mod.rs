@@ -477,10 +477,12 @@ fn redact_snapshot_with<E>(
                 if let Some(resources) = costs.clickhouse.as_mut() {
                     resources.redact_examples(&lookup);
                 }
-                costs.top_error = costs
-                    .top_error
-                    .as_deref()
-                    .map(|e| if e.is_empty() { String::new() } else { culprit_model::REDACTED_PLACEHOLDER.into() });
+                if let Some(error) = &mut costs.top_error
+                    && !error.is_empty()
+                {
+                    *error = culprit_mysql_knowledge::failure_advice::shared_error_label(profile, error)
+                        .unwrap_or_else(|| culprit_model::REDACTED_PLACEHOLDER.into());
+                }
             }
             q.native_identity = None;
             q.native_plan_identity = None;

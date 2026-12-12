@@ -90,6 +90,43 @@ fn query_mut(snapshot: &mut Snapshot) -> &mut QueryStat {
 }
 
 #[test]
+fn shared_digest_errors_keep_one_timeout_diagnosis_and_do_not_turn_nowait_into_a_failure() {
+    use crate::analysis::checks::{signals::FailingQueryCheck, test_kit_run};
+    use crate::engine_ids::{MSSQL, MYSQL};
+
+    let roster = culprit_portable_roster::builtin_roster();
+    for (engine, error, expected, failures, locks) in [
+        (MYSQL, "1205 private-canary", "1205 lock wait timeout", 1, 0),
+        (MYSQL, "3572 private-canary", "3572 lock not available (NOWAIT)", 0, 1),
+        (MYSQL, "12050 private-canary", culprit_model::REDACTED_PLACEHOLDER, 1, 1),
+        (MSSQL, "1205 private-canary", culprit_model::REDACTED_PLACEHOLDER, 1, 1),
+        (MSSQL, "3572 private-canary", culprit_model::REDACTED_PLACEHOLDER, 1, 1),
+    ] {
+        let mut snapshot = capture_for(engine, 40_000.0);
+        snapshot.workload.as_mut().unwrap().total_executions = 100.0;
+        let query = query_mut(&mut snapshot);
+        query.executions = 100.0;
+        query.mean_time_ms = query.total_time_ms / query.executions;
+        query.costs =
+            Some(crate::QueryCosts { failed: Some(30.0), top_error: Some(error.into()), ..Default::default() });
+
+        let share =
+            |source| crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, source)).unwrap();
+        let shared = share(&snapshot);
+        let again = share(&shared);
+        for source in [&snapshot, &shared, &again] {
+            assert_eq!(test_kit_run(&FailingQueryCheck, source).len(), failures, "{error}");
+            assert_eq!(lock_waits(source).len(), locks, "{error}");
+        }
+        for source in [&shared, &again] {
+            let costs = source.queries()[0].costs.as_ref().unwrap();
+            assert_eq!(costs.top_error.as_deref(), Some(expected));
+            assert!(!serde_json::to_string(source).unwrap().contains("private-canary"));
+        }
+    }
+}
+
+#[test]
 fn invalid_and_overflowing_lock_totals_are_not_reported() {
     for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0, 0.0] {
         let snapshot = capture(invalid);
