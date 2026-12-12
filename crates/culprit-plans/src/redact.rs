@@ -96,13 +96,7 @@ fn is_sample_sentence(value: &str) -> bool {
 fn redact_prop_value(key: &str, value: &str, policy: PlanRedaction) -> Option<String> {
     if let Some((_, role)) = policy.plan.plan_prop_keys.iter().find(|(k, _)| *k == key) {
         return Some(match *role {
-            codes::PROP_METRIC => {
-                if is_measurement(value) {
-                    value.to_owned()
-                } else {
-                    "…".into()
-                }
-            }
+            role if culprit_model::plan::matches_plan_metric(role, value) => value.to_owned(),
             codes::PROP_IDENT => {
                 sanitize_scanner_identifier_keep(value, policy.grammar, 4, policy.ident_keep_parts, true)
                     .unwrap_or_else(|| "…".into())
@@ -625,7 +619,7 @@ mod tests {
         plan_json_keys: &[],
         plan_json_enums: &[],
         plan_prop_keys: &[
-            ("Rows", culprit_model::plan::plan_redaction_codes::PROP_METRIC),
+            ("Rows", culprit_model::plan::plan_redaction_codes::METRIC_UINT),
             ("Filter", culprit_model::plan::plan_redaction_codes::PROP_EXPR),
         ],
         plan_prop_enums: &[],

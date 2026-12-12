@@ -33,9 +33,16 @@ pub mod plan_redaction_codes {
     pub const MEASURE_STORAGE_TIME: u8 = 15;
     pub const MEASURE_EMPTY: u8 = 16;
 
+    // JSON and display properties use the same value grammars. Codes are distinct from
+    // both tables' structural roles so a key cannot change type by changing its carrier.
+    pub const METRIC_UINT: u8 = 17;
+    pub const METRIC_DECIMAL: u8 = 18;
+    pub const METRIC_SIZE: u8 = 19;
+    pub const METRIC_PERCENT: u8 = 20;
+    pub const METRIC_DURATION: u8 = 21;
+
     // EXPLAIN JSON key roles.
     pub const JSON_CONTAINER: u8 = 1;
-    pub const JSON_METRIC: u8 = 2;
     pub const JSON_IDENT: u8 = 3;
     pub const JSON_PRODUCT_ID: u8 = 4;
     pub const JSON_EXPR: u8 = 5;
@@ -45,7 +52,6 @@ pub mod plan_redaction_codes {
     pub const JSON_PRODUCT_IDS: u8 = 9;
 
     // Plan / PlanNode display property key roles.
-    pub const PROP_METRIC: u8 = 1;
     pub const PROP_IDENT: u8 = 2;
     pub const PROP_TIMESTAMP: u8 = 3;
     pub const PROP_EXPR: u8 = 4;
@@ -71,12 +77,6 @@ const MAX_JSON_PLAN_DEPTH: usize = 256;
 
 /// Maximum byte length of a full dotted identifier accepted by [`sanitize_scanner_identifier`].
 const MAX_IDENTIFIER_BYTES: usize = 1024;
-
-/// Units a plan writes after a measured number: sizes ("106M", "1G", "8kB", "4MB"),
-/// times ("0.5ms") and shares ("10%").
-const MEASUREMENT_UNITS: &[&str] = &[
-    "K", "M", "G", "T", "P", "E", "B", "KB", "kB", "MB", "GB", "TB", "KiB", "MiB", "GiB", "TiB", "ms", "us", "s", "%",
-];
 
 const SIZE_UNITS: &[&str] = &["B", "kB", "KB", "MB", "GB", "TB", "K", "M", "G", "T", "KiB", "MiB", "GiB", "TiB"];
 
@@ -205,7 +205,7 @@ const DEFAULT_TEXT_MEASURES: &[(&str, u8)] = &[
 ];
 
 const DEFAULT_JSON_KEYS: &[(&str, u8)] = &[
-    ("Cost", codes::JSON_METRIC),
+    ("Cost", codes::METRIC_DECIMAL),
     ("Filter", codes::JSON_EXPR),
     ("Hash Cond", codes::JSON_EXPR),
     ("Index Cond", codes::JSON_EXPR),
@@ -214,28 +214,41 @@ const DEFAULT_JSON_KEYS: &[(&str, u8)] = &[
     ("Node Type", codes::JSON_ENUM_OP),
     ("Output", codes::JSON_EXPR),
     ("Plan", codes::JSON_CONTAINER),
-    ("Plan Rows", codes::JSON_METRIC),
+    ("Plan Rows", codes::METRIC_UINT),
     ("Plans", codes::JSON_CONTAINER),
-    ("Rows", codes::JSON_METRIC),
-    ("Time", codes::JSON_METRIC),
+    ("Rows", codes::METRIC_UINT),
+    ("Time", codes::METRIC_DURATION),
 ];
 
-/// A value whose syntax is a measurement (finite number, number with a measurement unit, or boolean).
-/// Callers must check the field's declared role before calling this; an arbitrary field holding a
-/// number is not automatically a measurement.
+/// Recognition for existing consumers. An individual plan field must also match its role.
 pub fn is_measurement(value: &str) -> bool {
-    let v = value.trim();
-    if v.is_empty() {
-        return false;
+    [codes::METRIC_SIZE, codes::METRIC_PERCENT, codes::METRIC_DURATION]
+        .into_iter()
+        .any(|role| matches_plan_metric(role, value))
+}
+
+/// Apply the grammar declared by the producing engine to a plan display value.
+pub fn matches_plan_metric(role: u8, value: &str) -> bool {
+    match role {
+        codes::METRIC_UINT => is_unsigned_int(value) && value.parse::<u64>().is_ok(),
+        codes::METRIC_DECIMAL => is_plain_decimal(value),
+        codes::METRIC_SIZE => is_size_value(value),
+        codes::METRIC_PERCENT => {
+            let percent = value.strip_suffix('%').map_or(value, |n| n.strip_suffix(' ').unwrap_or(n));
+            is_plain_decimal(percent) && percent.parse::<f64>().is_ok_and(|n| n <= 100.0)
+        }
+        codes::METRIC_DURATION => is_decimal_with_unit(value, &["ms", "us", "s"]),
+        _ => false,
     }
-    let unit_at = v.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(v.len());
-    let (number, unit) = v.split_at(unit_at);
-    let plain_number = is_plain_decimal(v);
-    let with_unit = is_plain_decimal(number) && {
-        let rest = unit.trim_start_matches(' ');
-        !rest.is_empty() && unit.len() - rest.len() <= 1 && MEASUREMENT_UNITS.contains(&rest)
-    };
-    plain_number || with_unit || matches!(v.to_ascii_lowercase().as_str(), "true" | "false" | "yes" | "no")
+}
+
+fn matches_json_metric(role: u8, value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::Number(n) => matches_plan_metric(role, &n.to_string()),
+        serde_json::Value::String(s) => matches_plan_metric(role, s),
+        serde_json::Value::Null => true,
+        _ => false,
+    }
 }
 
 /// Mask literal text in a valid JSON plan using the engine's declared plan vocabulary.
@@ -1381,12 +1394,15 @@ fn redact_json_value_by_role(
             serde_json::Value::Null => {}
             _ => *val = serde_json::Value::String("…".into()),
         },
-        codes::JSON_METRIC => match val {
-            serde_json::Value::Number(n) if n.as_f64().is_some_and(f64::is_finite) => {}
-            serde_json::Value::Bool(_) | serde_json::Value::Null => {}
-            serde_json::Value::String(s) if is_measurement(s) => {}
-            _ => *val = serde_json::Value::String("…".into()),
-        },
+        codes::METRIC_UINT
+        | codes::METRIC_DECIMAL
+        | codes::METRIC_SIZE
+        | codes::METRIC_PERCENT
+        | codes::METRIC_DURATION => {
+            if !matches_json_metric(role, val) {
+                *val = serde_json::Value::String("…".into());
+            }
+        }
         codes::JSON_BOOL => match val {
             serde_json::Value::Bool(_) | serde_json::Value::Null => {}
             serde_json::Value::String(s) if matches!(s.to_ascii_lowercase().as_str(), "true" | "false") => {}
@@ -2995,13 +3011,17 @@ fn matches_measure_grammar(value: &str, code: u8) -> bool {
 }
 
 fn is_size_value(v: &str) -> bool {
+    is_decimal_with_unit(v, SIZE_UNITS)
+}
+
+fn is_decimal_with_unit(v: &str, units: &[&str]) -> bool {
     if is_plain_decimal(v) {
         return true;
     }
     let unit_at = v.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(v.len());
     let (number, unit) = v.split_at(unit_at);
     let rest = unit.trim_start_matches(' ');
-    is_plain_decimal(number) && unit.len() - rest.len() <= 1 && SIZE_UNITS.contains(&rest)
+    is_plain_decimal(number) && unit.len() - rest.len() <= 1 && units.contains(&rest)
 }
 
 fn is_key_uint_pairs(v: &str, allowed_keys: &[&str]) -> bool {

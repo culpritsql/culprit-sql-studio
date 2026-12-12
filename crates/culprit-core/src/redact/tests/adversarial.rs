@@ -2643,6 +2643,46 @@ fn round43b_h6_h7_position_decides_digit_leading_plan_names_and_masks_numbers_in
 }
 
 #[test]
+fn metric_keys_use_only_their_native_value_grammar() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let pg = roster.require(&crate::engine_ids::POSTGRES).unwrap().plan_policy();
+    let original = serde_json::json!({"Plan":{
+        "Plan Rows": -987654321,
+        "Total Cost": "8kB",
+        "Actual Rows": true,
+        "Startup Cost": "yes",
+        "Plan Width": 4.5,
+        "Actual Loops": 9,
+        "Actual Startup Time": "2.5 ms",
+        "Peak Memory Usage": "8kB",
+        "Actual Total Time": "1GB",
+        "Plans": [{"Plan Rows":123,"Total Cost":1.25}]
+    }});
+    let public = crate::redact::redact_native_in(&original.to_string(), pg);
+    let parsed = serde_json::from_str::<serde_json::Value>(&public).unwrap();
+    let plan = &parsed["Plan"];
+    for field in ["Plan Rows", "Total Cost", "Actual Rows", "Startup Cost", "Plan Width", "Actual Total Time"] {
+        assert_eq!(plan[field], "…", "{field}");
+    }
+    assert_eq!(plan["Actual Loops"], 9);
+    assert_eq!(plan["Actual Startup Time"], "2.5 ms");
+    assert_eq!(plan["Peak Memory Usage"], "8kB");
+    assert_eq!(plan["Plans"][0]["Plan Rows"], 123);
+    assert_eq!(plan["Plans"][0]["Total Cost"], 1.25);
+    assert_eq!(crate::redact::redact_native_in(&public, pg), public);
+
+    let mysql = roster.require(&crate::engine_ids::MYSQL).unwrap().plan_policy();
+    let original = r#"{"filtered":"70%","r_filtered":"900%","data_read_per_join":"106M","read_cost":"100%"}"#;
+    let public = crate::redact::redact_native_in(original, mysql);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&public).unwrap(),
+        serde_json::json!({
+            "filtered":"70%","r_filtered":"…","data_read_per_join":"106M","read_cost":"…"
+        })
+    );
+}
+
+#[test]
 fn operator_descriptions_require_known_owners_and_product_ids_require_known_operators() {
     let roster = culprit_portable_roster::builtin_roster();
     let policy = roster.require(&crate::engine_ids::CLICKHOUSE).unwrap().plan_policy();
