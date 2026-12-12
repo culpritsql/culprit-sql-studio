@@ -8,9 +8,9 @@ fn snapshot() -> Snapshot {
 fn absent_originals_do_not_create_history_or_healthy_zero() {
     let mut snapshot = snapshot();
     let access = crate::analysis::test_engine_access(&snapshot);
-    let reports = operational_reports::explain(&mut snapshot, access).change_capture;
-    assert!(reports.cdc.is_none());
-    assert!(reports.change_feed.is_none());
+    let reports = operational_reports::explain(&mut snapshot, access).unwrap();
+    assert!(reports.cdc().is_none());
+    assert!(reports.change_feed().is_none());
 }
 #[test]
 fn explicit_withdrawals_preserve_each_raw_family_without_fabricated_native_context() {
@@ -23,9 +23,9 @@ fn explicit_withdrawals_preserve_each_raw_family_without_fabricated_native_conte
         serde_json::from_value(serde_json::json!({"cdc":[original.clone()],"change_feed":[original.clone()]})).unwrap(),
     );
     let access = crate::analysis::test_engine_access(&snapshot);
-    let reports = operational_reports::explain(&mut snapshot, access).change_capture;
-    let cdc = reports.cdc.unwrap();
-    let feed = reports.change_feed.unwrap();
+    let reports = operational_reports::explain(&mut snapshot, access).unwrap();
+    let cdc = reports.cdc().unwrap();
+    let feed = reports.change_feed().unwrap();
     for (state, complete, context, entries) in [
         (cdc[0].source_state, cdc[0].read_complete, cdc[0].context.as_ref(), cdc[0].entries.len()),
         (feed[0].source_state, feed[0].read_complete, feed[0].context.as_ref(), feed[0].entries.len()),
@@ -61,7 +61,7 @@ fn a_foreign_snapshot_does_not_publish_withdrawn_sql_server_change_history() {
         serde_json::from_value(serde_json::json!({"cdc":[original.clone()],"change_feed":[original]})).unwrap(),
     );
     let access = crate::analysis::test_engine_access(&snapshot);
-    let reports = operational_reports::explain(&mut snapshot, access).change_capture;
-    assert!(reports.cdc.is_none());
-    assert!(reports.change_feed.is_none());
+    let reports = operational_reports::explain(&mut snapshot, access).unwrap();
+    assert!(reports.cdc().is_none());
+    assert!(reports.change_feed().is_none());
 }

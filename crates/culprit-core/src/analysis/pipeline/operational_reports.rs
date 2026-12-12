@@ -20,8 +20,8 @@ impl ReportPreparation<'_> {
 
     pub(super) fn project<R: EngineOwners<EngineId>>(
         &mut self,
-        bind: impl FnOnce(R, SectionProvenance) -> Option<Result<ReportSection>>,
         interpret: impl FnOnce(&mut Snapshot, EngineAccess) -> R,
+        bind: impl FnOnce(R, SectionProvenance) -> Option<Result<ReportSection>>,
     ) {
         if self.accepts::<R>() {
             let value = interpret(self.snapshot, self.access);
@@ -40,72 +40,71 @@ impl ReportPreparation<'_> {
 
     fn native_failures(&mut self) {
         self.project(
-            |reports, origin| reports.map(|value| SharedDetail::NativeFailures(Box::new(value)).bind(origin)),
             |snapshot, _access| super::explained_native_failures(snapshot),
+            |reports, origin| reports.map(|value| SharedDetail::NativeFailures(Box::new(value)).bind(origin)),
         );
     }
 
     fn source_acquisitions(&mut self) {
         self.project(
-            |values, origin| (!values.is_empty()).then(|| SharedDetail::SourceAcquisitions(values).bind(origin)),
             |snapshot, _access| crate::analysis::source_overhead::explain_snapshot(snapshot),
+            |values, origin| (!values.is_empty()).then(|| SharedDetail::SourceAcquisitions(values).bind(origin)),
         );
     }
 
     fn provider_acquisition(&mut self) {
         self.project(
-            |reports, origin| reports.map(|value| SharedDetail::ProviderAcquisition(value).bind(origin)),
             |snapshot, _access| crate::analysis::provider_acquisition::explain_snapshot(snapshot),
+            |reports, origin| reports.map(|value| SharedDetail::ProviderAcquisition(value).bind(origin)),
         );
     }
 
     fn counter_ratios(&mut self) {
         self.project(
-            |reports, origin| reports.map(|value| SharedDetail::CounterRatios(value).bind(origin)),
             |snapshot, _access| super::counter_ratios::explain(snapshot),
+            |reports, origin| reports.map(|value| SharedDetail::CounterRatios(value).bind(origin)),
         );
     }
 
     fn wait_counters(&mut self) {
         self.project(
-            |reports, origin| reports.map(|value| SharedDetail::WaitCounters(value).bind(origin)),
             |snapshot, _access| super::wait_counters::explain(snapshot),
+            |reports, origin| reports.map(|value| SharedDetail::WaitCounters(value).bind(origin)),
         );
     }
 
     fn maintenance_progress(&mut self) {
         self.project(
-            |reports, origin| reports.map(|value| SharedDetail::MaintenanceProgress(Box::new(value)).bind(origin)),
             |snapshot, _access| super::maintenance_progress::explain(snapshot),
+            |reports, origin| reports.map(|value| SharedDetail::MaintenanceProgress(Box::new(value)).bind(origin)),
         );
     }
 
     fn replication(&mut self) {
         self.project(
-            |reports, origin| reports.map(|value| SharedDetail::Replication(value).bind(origin)),
             |snapshot, _access| super::replication::explain(snapshot),
+            |reports, origin| reports.map(|value| SharedDetail::Replication(value).bind(origin)),
         );
     }
 
     fn connection_outcomes(&mut self) {
         self.project(
-            |reports, origin| reports.map(|value| SharedDetail::ConnectionOutcomes(value).bind(origin)),
             |snapshot, _access| super::connection_outcomes::explain(snapshot),
+            |reports, origin| reports.map(|value| SharedDetail::ConnectionOutcomes(value).bind(origin)),
         );
     }
 
     fn configured_log_rates(&mut self) {
         self.project(
-            |reports, origin| reports.map(|value| SharedDetail::ConfiguredLogRates(value).bind(origin)),
             |snapshot, _access| super::configured_log_rates::explain(snapshot),
+            |reports, origin| reports.map(|value| SharedDetail::ConfiguredLogRates(value).bind(origin)),
         );
     }
 
     fn statement_work(&mut self) {
-        self.project(
-            |reports, origin| reports.map(|value| SharedDetail::StatementWork(value).bind(origin)),
-            super::statement_work::explain,
-        );
+        self.project(super::statement_work::explain, |reports, origin| {
+            reports.map(|value| SharedDetail::StatementWork(value).bind(origin))
+        });
     }
 }
 

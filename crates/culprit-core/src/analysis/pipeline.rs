@@ -960,7 +960,7 @@ mod tests {
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
-        assert!(valid.request_memory.is_some() && valid.page_waits.is_some());
+        assert!(valid.sections.request_memory().is_some() && valid.sections.page_waits().is_some());
 
         let mut foreign = snapshot.clone();
         foreign.pressure.as_mut().unwrap().native.request_memory.as_mut().unwrap().observations[0]
@@ -977,7 +977,7 @@ mod tests {
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
-        assert!(rejected.request_memory.is_none() && rejected.page_waits.is_none());
+        assert!(rejected.sections.request_memory().is_none() && rejected.sections.page_waits().is_none());
         for source in [&grant.source, &page.source] {
             assert_eq!(
                 rejected.snapshot.sources.iter().find(|outcome| *outcome.source == **source).unwrap().state,
@@ -1008,7 +1008,7 @@ mod tests {
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
-        assert!(unowned.request_memory.is_some() && unowned.page_waits.is_some());
-        assert_eq!(unowned.page_waits.as_ref().unwrap().entries.len(), 1);
+        assert!(unowned.sections.request_memory().is_some() && unowned.sections.page_waits().is_some());
+        assert_eq!(unowned.sections.page_waits().unwrap().entries.len(), 1);
     }
 }

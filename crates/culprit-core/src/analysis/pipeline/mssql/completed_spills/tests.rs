@@ -44,7 +44,8 @@ fn ordinary_aggregate_snapshots_do_not_manufacture_entry_evidence() {
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }
-        .completed_spills
+        .sections
+        .completed_spills()
         .is_none()
     );
 }

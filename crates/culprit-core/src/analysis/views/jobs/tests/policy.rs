@@ -194,7 +194,7 @@ fn live_timescale_coverage_distinguishes_denied_empty_missing_and_foreign_source
     snapshot.sources.clear();
     let outcome = |name, state, reason| crate::SourceOutcome { source: SourceId::parse(name).unwrap(), state, reason };
     snapshot.sources.push(outcome(MYSQL_SCHEDULED_EVENTS_SOURCE, SourceState::Empty, None));
-    assert!(analyze((*snapshot).clone()).job_section.is_none());
+    assert!(analyze((*snapshot).clone()).sections.jobs().is_none());
 
     for (state, expected, rows) in [
         (SourceState::Unavailable, SectionStatus::Unavailable, None),
@@ -269,7 +269,7 @@ fn a_supplied_jobs_slot_must_agree_with_the_qualified_rows_and_receipt() {
 
     let snapshot = *snapshot();
     let baseline = analyze(snapshot.clone());
-    let section = baseline.job_section.as_deref().unwrap().clone();
+    let section = baseline.sections.jobs().unwrap().clone();
     let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
     let owner = roster.require(&snapshot.server.engine).unwrap();
     let pipeline = crate::analysis::Pipeline::builtin();

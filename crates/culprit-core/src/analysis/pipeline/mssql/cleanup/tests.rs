@@ -403,7 +403,8 @@ fn explicit_zero_row_custom_source_keeps_its_failure_but_unrelated_sources_do_no
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }
-        .cleanup
+        .sections
+        .cleanup()
         .is_none()
     );
 }
@@ -426,7 +427,8 @@ fn source_outcomes_and_legacy_display_values_alone_never_become_a_typed_empty_cl
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
             }
-            .cleanup
+            .sections
+            .cleanup()
             .is_none()
         );
     }
