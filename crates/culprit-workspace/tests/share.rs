@@ -389,44 +389,48 @@ fn finding_exports_never_name_the_connection_and_redact_query_text() {
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
         let owner = roster.require(&engine).unwrap();
         let report = culprit_core::analysis::analyze_admitted(report(file).snapshot, &[], &roster, owner).unwrap();
+        let admitted = crate::fixture_admission::admit_report(&report);
+        let shared_input = culprit_core::redact::redact_snapshot_in(admitted.snapshot()).unwrap();
+        let shared = crate::fixture_admission::analyze_fixture(shared_input);
+        let masker = culprit_workspace::presentation::mask::IdentityMasker::for_report(&report);
         for finding in &report.findings {
-            for out in [
-                culprit_workspace::export::finding_markdown_in(
-                    &crate::fixture_admission::admit_report(&report),
-                    finding,
-                    &ExportOptions::default(),
-                )
-                .unwrap(),
-                culprit_workspace::export::finding_html_in(
-                    &crate::fixture_admission::admit_report(&report),
-                    finding,
-                    &ExportOptions::default(),
-                )
-                .unwrap(),
-            ] {
+            use culprit_plans::export::{markdown::text, svg::escape};
+            use culprit_workspace::presentation::mask::mask_finding_id_for_redaction;
+
+            let checked = shared.findings.iter().find(|f| f.id == finding.id).unwrap_or(finding);
+            let public = culprit_core::redact::redact_finding_in(checked, admitted.snapshot()).unwrap();
+            let public_id = mask_finding_id_for_redaction(finding, &masker);
+            let options = ExportOptions::default();
+            let markdown = export::finding_markdown_in(&admitted, finding, &options).unwrap();
+            let html = export::finding_html_in(&admitted, finding, &options).unwrap();
+            for out in [&markdown, &html] {
                 assert!(!out.contains(&report.snapshot.connection), "{file}: {} names the connection", finding.id);
-                // Markdown escapes `_`, `*`, `[`…; what renders (backslashes removed) is the title.
-                let rendered = out.replace('\\', "");
-                // HTML escapes quotes too (`doesn't` → `doesn&#39;t`).
-                let escaped = finding
-                    .title
-                    .replace('&', "&amp;")
-                    .replace('<', "&lt;")
-                    .replace('>', "&gt;")
-                    .replace('"', "&quot;")
-                    .replace('\'', "&#39;");
-                assert!(rendered.contains(&escaped) || rendered.contains(&finding.title), "{file}: {}", finding.title);
-                // A re-scan shows it gone, except for statements that stopped or one counted in running totals (its
-                // own steps compare two scans): no `culprit verify` step promises it then.
-                let verify_step = out.contains(&format!("culprit verify &lt;connection&gt; {}", finding.id))
-                    || out.contains(&format!("`culprit verify <connection> {}`", finding.id));
-                assert_eq!(
-                    verify_step,
-                    !finding.verify.is_empty() && culprit_core::analysis::gone_after_rescan(&report, finding),
-                    "{file}: {}",
-                    finding.id
-                );
             }
+
+            // The heading must show the complete, published diagnosis in both formats.
+            assert!(!public.title.is_empty() && public.title != "…", "{file}: {}", finding.id);
+            assert!(markdown.starts_with(&format!("## {}\n", text(&public.title))), "{file}: {}", finding.id);
+            assert!(html.contains(&format!("<h1>{}</h1>", escape(&public.title))), "{file}: {}", finding.id);
+            for query in public.queries.iter().filter_map(|r| report.snapshot.workload.as_ref()?.query(&r.id)).take(3) {
+                let template = culprit_core::redact::redact_sql_for_grammar(query.text.trim(), owner.grammar());
+                assert!(markdown.contains(&format!("sql\n{}\n", template.trim_end())), "{file}: {}", finding.id);
+                assert!(html.contains(&format!("<pre>{}</pre>", escape(&template))), "{file}: {}", finding.id);
+            }
+
+            // Only a subsequent scan that can establish resolution gets a verification command.
+            let expected = !public.verify.is_empty() && culprit_core::analysis::gone_after_rescan(&shared, &public);
+            assert_eq!(
+                markdown.contains(&format!("`culprit verify <connection> {public_id}`")),
+                expected,
+                "{file}: {}",
+                finding.id
+            );
+            assert_eq!(
+                html.contains(&format!("culprit verify &lt;connection&gt; {}</code>", escape(&public_id))),
+                expected,
+                "{file}: {}",
+                finding.id
+            );
         }
         let md = culprit_workspace::export::report_markdown_in(
             &crate::fixture_admission::admit_report(&report),
@@ -571,7 +575,9 @@ fn sentence_count(text: &str) -> usize {
     let bytes = trimmed.as_bytes();
     let mut count = 0usize;
     for (idx, &b) in bytes.iter().enumerate() {
-        if matches!(b, b'.' | b'!' | b'?') && bytes.get(idx + 1).is_none_or(u8::is_ascii_whitespace) {
+        // The redactor's standalone literal placeholder is not a sentence boundary.
+        let question = b == b'?' && idx > 0 && !bytes[idx - 1].is_ascii_whitespace();
+        if (matches!(b, b'.' | b'!') || question) && bytes.get(idx + 1).is_none_or(u8::is_ascii_whitespace) {
             count += 1;
         }
     }
@@ -582,8 +588,8 @@ fn sentence_count(text: &str) -> usize {
 fn demo_findings_redacted_recorded_messages_match_granted_sentences_and_ids() {
     let roster = culprit_portable_roster::builtin_roster();
     let demos = [
-        ("postgres-demo.json", include_str!("../../../fixtures/postgres-demo.json")),
         ("mysql-demo.json", include_str!("../../../fixtures/mysql-demo.json")),
+        ("postgres-demo.json", include_str!("../../../fixtures/postgres-demo.json")),
         ("mssql-demo.json", include_str!("../../../fixtures/mssql-demo.json")),
         ("sqlite-demo.json", include_str!("../../../fixtures/sqlite-demo.json")),
         ("clickhouse-demo.json", include_str!("../../../fixtures/clickhouse-demo.json")),
@@ -591,8 +597,13 @@ fn demo_findings_redacted_recorded_messages_match_granted_sentences_and_ids() {
     ];
 
     let mut saw_mysql_failing_query = false;
-    for (fixture_name, raw) in demos {
-        let snapshot: culprit_core::SnapshotDraft = serde_json::from_str(raw).unwrap();
+    // The enriched demo report carries the captured lock timeout. The bare MySQL
+    // snapshot does not contain this evidence, so it cannot produce that diagnosis.
+    let snapshots = demos
+        .into_iter()
+        .map(|(name, raw)| (name, serde_json::from_str::<culprit_core::SnapshotDraft>(raw).unwrap()))
+        .chain([("mysql-demo.report.json", report("mysql-demo.report.json").snapshot)]);
+    for (fixture_name, snapshot) in snapshots {
         let owner = roster.require(&snapshot.server.engine).unwrap();
         let report = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
         let resolved = culprit_core::ResolvedSnapshot::resolve(&report.snapshot, &roster).unwrap();
@@ -631,8 +642,11 @@ fn demo_findings_redacted_recorded_messages_match_granted_sentences_and_ids() {
                     redacted.summary
                 );
 
-                if fixture_name == "mysql-demo.json" && finding.check.as_str() == "failing-query" {
+                if fixture_name == "mysql-demo.report.json" && finding.check.as_str() == "failing-query" {
                     saw_mysql_failing_query = true;
+                    assert!(finding.summary.contains("1205 lock wait timeout"));
+                    assert_eq!(redacted.title, "An update of orders fails 28% of the time ([redacted])");
+                    assert_eq!(sentence_count(&redacted.summary), 4);
                     let ids = message_ids(redacted_summary);
                     assert!(
                         ids.starts_with(&[
@@ -685,7 +699,10 @@ fn demo_findings_redacted_recorded_messages_match_granted_sentences_and_ids() {
         }
     }
 
-    assert!(saw_mysql_failing_query, "expected mysql-demo.json to emit a failing-query finding with recorded summary");
+    assert!(
+        saw_mysql_failing_query,
+        "expected the enriched MySQL snapshot to emit a failing-query finding with recorded summary"
+    );
 }
 
 #[test]
