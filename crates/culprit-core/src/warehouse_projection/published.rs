@@ -126,8 +126,11 @@ impl PublishedAnswers for WindowPublishedAnalysis {
     fn description(&self) -> &DerivedDiagnosisDescription {
         &self.context.description
     }
-    fn copies(&mut self) -> &mut Vec<DiagnosticCaptureRef> {
-        &mut self.copies
+    fn copies(&self) -> &[DiagnosticCaptureRef] {
+        &self.copies
+    }
+    fn add_copy(&mut self, copy: DiagnosticCaptureRef) {
+        self.copies.push(copy);
     }
     fn native_clock(&self) -> &WindowNativeClock {
         &self.native_clock

@@ -102,7 +102,8 @@ pub trait PublishedAnswers: Serialize + EngineOwners<EngineId> + Send + Sync {
         read_complete: bool,
     ) -> Self;
     fn description(&self) -> &DerivedDiagnosisDescription;
-    fn copies(&mut self) -> &mut Vec<DiagnosticCaptureRef>;
+    fn copies(&self) -> &[DiagnosticCaptureRef];
+    fn add_copy(&mut self, copy: DiagnosticCaptureRef);
     fn native_clock(&self) -> &WindowNativeClock;
     fn set_clock(&mut self, clock: WindowNativeClock, window: &PublishedResourceWindow) -> Result<()>;
     fn findings_mut(&mut self) -> impl Iterator<Item = (&Self::Finding, &mut WindowRowPlacement)>;

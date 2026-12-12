@@ -116,7 +116,7 @@ pub(super) async fn read<D: ArchiveDomain>(
             }
             if body.is_some() {
                 let previous: &mut D::Publication = &mut output[*index];
-                previous.copies().push(analysis);
+                previous.add_copy(analysis);
                 continue;
             }
         }

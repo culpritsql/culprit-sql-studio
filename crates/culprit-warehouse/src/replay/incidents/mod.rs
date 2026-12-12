@@ -411,11 +411,7 @@ impl<'a, D: ArchiveDomain> Assembly<'a, D> {
             return Err(invalid());
         }
         let original = incident.revision_reference().clone();
-        let analysis_capture = DiagnosticCaptureRef {
-            capture: analysis.capture().clone(),
-            manifest_sha256: analysis.capture_manifest_sha256().into(),
-            source_scope_id: D::captured_range(analysis.source())?.scope_id,
-        };
+        let analysis_capture = references::from_capture(analysis)?;
         let analysis_key = analysis_capture.key()?;
         let context = AnalysisContext { capture: analysis_capture, description: description.clone() };
         if let Some(previous) = self.analyses.get(&analysis_key) {
