@@ -99,6 +99,44 @@ impl Fixture {
 }
 
 #[tokio::test]
+async fn replay_checkpoint_and_episode_copies_are_counted_until_their_own_retirement() {
+    let mut fixture = Fixture::new().await;
+    let (input, _) = fixture.native(vec![activity("42")], 0).await;
+    let update = start(&input);
+    assert_eq!(update.checkpoint.episodes.len(), 1);
+    let committed = fixture.derive(input, update.clone(), false).await;
+    let receipt = capture_reference(committed.manifest()).unwrap();
+    let receipt_bytes = serde_json::to_vec(&receipt).unwrap().len() as u64;
+    let checkpoint = serde_json::to_vec(&update.checkpoint).unwrap().len() as u64
+        + serde_json::to_vec(&update.checkpoint.episodes[0]).unwrap().len() as u64
+        + receipt_bytes;
+    let replay = serde_json::to_vec(&update).unwrap().len() as u64;
+    let retained = |files: &Files| {
+        let status = files.status(10, None).unwrap();
+        status.charged_bytes
+            - status.entries.iter().map(|entry| entry.charged_bytes).sum::<u64>()
+            - super::super::journal::input_bytes(files.journal.test_conn()).unwrap()
+    };
+    assert_eq!(retained(&fixture.files), checkpoint + replay + receipt_bytes);
+    fixture.files.mark_archived(&committed).unwrap();
+    assert_eq!(retained(&fixture.files), checkpoint + receipt_bytes);
+
+    let head = fixture.store.diagnostic_heads(None, 1).await.unwrap().heads.remove(0);
+    let mut cold = Files::create_remote(
+        crate::capture::test_capture_admission(),
+        &fixture.root.path().join("checkpoint-only"),
+        OutboxLimits::default(),
+        fixture.store.id(),
+    )
+    .unwrap();
+    cold.recover().unwrap();
+    for _ in 0..2 {
+        cold.restore_diagnostic_checkpoint(load_diagnostic_checkpoint(&fixture.store, &head).await.unwrap()).unwrap();
+        assert_eq!(cold.status(1, None).unwrap().charged_bytes, checkpoint);
+    }
+}
+
+#[tokio::test]
 async fn archived_metadata_stays_bounded_across_restarts_without_closing_an_unknown_older_input() {
     let mut fixture = Fixture::new().await;
     let (older, older_commit) = fixture.native(vec![], 0).await;
@@ -344,7 +382,7 @@ async fn resolved_but_deferred_work_keeps_original_metadata_until_its_terminal_r
     fixture.files.mark_archived(&terminal).unwrap();
     assert_eq!(fixture.metadata_charge(&input.parent.capture.observation_id), None);
     assert_eq!(fixture.metadata_charge(&empty.parent.capture.observation_id), Some(current_charge));
-    assert_eq!(super::super::journal::charged_bytes(fixture.files.journal.test_conn()).unwrap(), current_charge);
+    assert_eq!(super::super::journal::input_bytes(fixture.files.journal.test_conn()).unwrap(), current_charge);
     assert!(
         fixture.files.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 1).unwrap().checkpoints[0]
             .episodes
@@ -379,7 +417,7 @@ async fn interruption_of_archive_retirement_rolls_back_acknowledgement_and_retri
     let before = fixture.files.status(1, None).unwrap().charged_bytes;
     let retired_charge = fixture.metadata_charge(&first.parent.capture.observation_id).unwrap();
     let retained_charge = fixture.metadata_charge(&next.parent.capture.observation_id).unwrap();
-    let metadata_before = super::super::journal::charged_bytes(fixture.files.journal.test_conn()).unwrap();
+    let metadata_before = super::super::journal::input_bytes(fixture.files.journal.test_conn()).unwrap();
     assert_eq!(metadata_before, retired_charge + retained_charge);
     let generation = super::super::retirement::generation(fixture.files.journal.test_conn()).unwrap();
     fixture.files.journal.test_conn().execute_batch("CREATE TRIGGER stop_retirement BEFORE DELETE ON diagnostic_inputs BEGIN SELECT RAISE(ABORT,'test-stop'); END").unwrap();
@@ -395,7 +433,7 @@ async fn interruption_of_archive_retirement_rolls_back_acknowledgement_and_retri
     assert_eq!(fixture.metadata_charge(&first.parent.capture.observation_id), None);
     assert_eq!(fixture.metadata_charge(&next.parent.capture.observation_id), Some(retained_charge));
     assert_eq!(
-        super::super::journal::charged_bytes(fixture.files.journal.test_conn()).unwrap(),
+        super::super::journal::input_bytes(fixture.files.journal.test_conn()).unwrap(),
         metadata_before - retired_charge
     );
 }

@@ -823,8 +823,8 @@ impl Files {
         validated: &artifacts::ValidatedCapture,
     ) -> Result<repository::PreparedCommit<'a>> {
         let extensions = self.extensions.as_ref();
-        self.store.journal.prepare_capture_commit(capture, validated, |tx, current, extension_metadata_bytes| {
-            extensions.on_capture_committed(tx.raw(), capture, validated, extension_metadata_bytes)?;
+        self.store.journal.prepare_capture_commit(capture, validated, |tx, current| {
+            extensions.on_capture_committed(tx.raw(), capture, validated)?;
             repository::Journal::accept_file_feed(tx, &validated.manifest)?;
             connection_control::seal(
                 tx,

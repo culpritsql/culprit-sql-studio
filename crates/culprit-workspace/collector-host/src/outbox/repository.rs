@@ -564,16 +564,6 @@ impl Journal {
         Ok((tx, current))
     }
 
-    pub(crate) fn check_stored_capacity(
-        tx: &Transaction<'_>,
-        extension_metadata_bytes: super::extensions::MetadataBytesFn,
-    ) -> Result<()> {
-        let limits = tx
-            .query_row("SELECT limits_json FROM metadata", [], |row| row.get::<_, String>(0))
-            .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
-        Self::check_commit_capacity(tx, decode::<OutboxLimits>(&limits)?.max_bytes, extension_metadata_bytes)
-    }
-
     fn check_commit_capacity(
         tx: &Transaction<'_>,
         max_bytes: u64,
@@ -1010,14 +1000,21 @@ impl Journal {
         &'a mut self,
         capture: &Capture,
         validated: &ValidatedCapture,
-        f: impl FnOnce(&CaptureTx<'_>, &Capture, super::extensions::MetadataBytesFn) -> Result<()>,
+        f: impl FnOnce(&CaptureTx<'_>, &Capture) -> Result<()>,
     ) -> Result<PreparedCommit<'a>> {
-        let max_bytes = self.limits.max_bytes;
+        let limits = self.limits.clone();
         let extension_metadata_bytes = self.extension_metadata_bytes;
         let (tx, current) = self.prepare_commit(capture, validated)?;
         let capture_tx = CaptureTx(&tx);
-        f(&capture_tx, &current, extension_metadata_bytes)?;
-        Self::check_commit_capacity(&tx, max_bytes, extension_metadata_bytes)?;
+        f(&capture_tx, &current)?;
+        // Validate the final state after every store has compacted and enrolled its own payloads.
+        let stored: String = tx
+            .query_row("SELECT limits_json FROM metadata", [], |row| row.get(0))
+            .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+        if decode::<OutboxLimits>(&stored)? != limits {
+            return Err(locate_error!(problem(OutboxProblem::Integrity)));
+        }
+        Self::check_commit_capacity(&tx, limits.max_bytes, extension_metadata_bytes)?;
         Ok(PreparedCommit(tx))
     }
 

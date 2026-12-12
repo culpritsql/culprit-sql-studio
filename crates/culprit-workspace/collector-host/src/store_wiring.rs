@@ -112,10 +112,9 @@ impl OutboxExtensions for CollectorExtensions {
         tx: &Transaction<'_>,
         capture: &Capture,
         validated: &ValidatedCapture,
-        total_metadata_bytes: MetadataBytesFn,
     ) -> Result<()> {
         synthesis::store::pin_diagnostic_history_for_commit(tx, capture, validated)?;
-        diagnostics::store::journal::prepare_commit(tx, capture, validated, total_metadata_bytes)?;
+        diagnostics::store::journal::prepare_commit(tx, capture, validated)?;
         synthesis::store::output::complete_output(tx, validated)?;
         synthesis::store::automatic::committed(tx, capture, validated)?;
         Ok(())

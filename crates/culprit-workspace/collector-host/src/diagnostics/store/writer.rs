@@ -62,6 +62,29 @@ fn local_budget() -> CollectionBudget {
     }
 }
 
+pub(super) fn diagnostic_request(
+    input: &DiagnosticInput,
+    update: &DiagnosticUpdate,
+    target: &CollectionTarget,
+) -> Result<CollectionRequest> {
+    let subject = match target {
+        CollectionTarget::Database(_) => CollectionSubject::Database,
+        CollectionTarget::ConfiguredConnection(_) => {
+            return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()));
+        }
+        CollectionTarget::Shared(resource) => CollectionSubject::Shared { resource: resource.clone() },
+    };
+    Ok(CollectionRequest {
+        subject,
+        selection: CollectionSelection::Diagnostics {
+            parent: input.parent.clone(),
+            controller_version: input.controller_version,
+            step_id: update.step_id.clone(),
+        },
+        budget: local_budget(),
+    })
+}
+
 fn diagnostic_attempts(update: &DiagnosticUpdate) -> impl Iterator<Item = &DiagnosticAttemptReceipt> {
     update.revisions.iter().filter_map(|revision| revision.investigation.as_ref()?.attempt.as_ref())
 }
@@ -137,23 +160,8 @@ impl Files {
         };
         self.validate_diagnostic_update(&input, &update)?;
         let controller_target = input.controller_target()?.clone();
-        let budget = local_budget();
-        let parts = checkpoint_parts(&update.checkpoint, &budget)?;
-        let request = CollectionRequest {
-            subject: match &controller_target {
-                CollectionTarget::Database(_) => CollectionSubject::Database,
-                CollectionTarget::ConfiguredConnection(_) => {
-                    return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()));
-                }
-                CollectionTarget::Shared(resource) => CollectionSubject::Shared { resource: resource.clone() },
-            },
-            selection: CollectionSelection::Diagnostics {
-                parent: input.parent.clone(),
-                controller_version: input.controller_version,
-                step_id: update.step_id.clone(),
-            },
-            budget,
-        };
+        let request = diagnostic_request(&input, &update, &controller_target)?;
+        let parts = checkpoint_parts(&update.checkpoint, &request.budget)?;
         let binding = self
             .inherited_binding(diagnostic_originals(&input, &update))?
             // An allocation-only attempt is useful in trusted history but cannot convey saved-route authority.

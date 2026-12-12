@@ -829,23 +829,7 @@ impl CaptureStore {
                 std::cmp::Ordering::Greater => {}
             }
         }
-        self.journal.with_tx(|tx| {
-            tx.execute(
-                "INSERT INTO diagnostic_heads VALUES(?1,?2,?3,?4,?5) ON CONFLICT(controller_key) DO UPDATE SET controller_version=excluded.controller_version,observation_id=excluded.observation_id,checkpoint_json=excluded.checkpoint_json,capture_json=excluded.capture_json",
-                params![key, checkpoint.controller_version, reference.capture.observation_id, encode(&checkpoint)?, encode(&reference)?],
-            )
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-            tx.execute("DELETE FROM diagnostic_episodes WHERE controller_key=?1", [&key])
-                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-            for episode in &checkpoint.episodes {
-                tx.execute(
-                    "INSERT INTO diagnostic_episodes VALUES(?1,?2,?3,?4)",
-                    params![key, episode.id, episode.revision, encode(episode)?],
-                )
-                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-            }
-            Ok(())
-        })
+        self.journal.with_accounted_tx(|tx| super::journal::replace_checkpoint(tx, &key, &checkpoint, &reference))
     }
 }
 
