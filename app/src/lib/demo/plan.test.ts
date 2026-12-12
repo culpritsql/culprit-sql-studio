@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test";
+import yugabyte from "../../../../fixtures/demo/yugabyte-demo.report.json";
+import type { Report } from "../../gen/Report";
+import { fromRust } from "../../test/fixtures";
 import { progressPlan } from "../../test/query-progress";
 import { UnsupportedEngineError } from "../engines";
 import { planForFile } from "../plan-file";
@@ -33,6 +36,18 @@ test("a saved comparison sample recovers the bundled view only if all its eviden
   expect(JSON.stringify(file)).not.toContain("untrusted text");
   const changed = { ...saved, root: { ...saved.root, op: "Different operator" } };
   expect(await parseDemoPlan(JSON.stringify(changed))).not.toHaveProperty("view");
+});
+
+test("resaving a captured scan in the demo cannot restore previously withheld SQL", async () => {
+  const report = fromRust<Report>(yugabyte);
+  const plans = report.snapshot.workload!.queries.map((query) => query.plan);
+  const captured = plans.find((plan) => plan?.insights?.items.some((item) => item.rule === "scan-filter" && item.scan_context));
+  expect(captured?.insights?.scan_context).toBe(true);
+  const file = planForFile(captured!);
+  expect(file.insights?.items.some((item) => item.rule === "scan-filter" && item.fix_sql === null)).toBe(true);
+  const loaded = await parseDemoPlan(JSON.stringify(file));
+  expect(loaded?.root).toEqual(captured!.root);
+  expect(planForFile(loaded!).insights).toEqual({ scan_context: true, items: [], note: null });
 });
 
 test("malformed plans return no result and unregistered engines retain the normal refusal", async () => {
