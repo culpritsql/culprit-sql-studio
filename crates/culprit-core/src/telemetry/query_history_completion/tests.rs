@@ -1,6 +1,6 @@
-use super::QueryHistoryDescription;
 use crate::Result;
 use crate::telemetry::NativeQueryIdentityExt;
+use crate::telemetry::QueryHistoryDescription;
 use crate::telemetry::{
     CollectionDescription, ExportedRecord, NativeDefinitionReference, NativeMeasurementKey, NativeSourceReadScope,
     NativeWaitMeaning, QueryDefinition, QueryHistoryPopulationBinding, QueryWaitSemantics, RuntimeMeasurement,

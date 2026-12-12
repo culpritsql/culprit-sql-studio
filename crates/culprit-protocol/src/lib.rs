@@ -63,6 +63,11 @@ pub mod redact;
 pub use recorded_statement::RecordedStatement;
 mod retained_plan;
 pub use retained_plan::RetainedActualPlanRequest;
+mod query_history;
+pub use query_history::{
+    QueryExecutionPopulation, QueryHistoryDescription, QueryHistoryPopulationBinding,
+    QueryHistoryPopulationBindingEntry,
+};
 mod request;
 pub mod request_work;
 mod session;

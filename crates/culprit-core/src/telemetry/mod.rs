@@ -287,13 +287,19 @@ pub use postgres::{
     postgres_error_history_source, postgres_error_predecessor, transaction_metadata_fits_source,
 };
 pub(crate) use postgres::{oldest_retention_holders, redact_transaction_metadata};
-mod query_history_completion;
+#[cfg(test)]
+mod query_history_completion {
+    mod tests;
+}
 mod query_history_read;
 pub use query_history_read::{
     CapturedQueryHistoryRead, CapturedQueryHistoryRow, MAX_CAPTURED_QUERY_HISTORY_ROWS, QueryHistoryFragment,
     RecordedQueryHistoryRead,
 };
-mod query_populations;
+#[cfg(test)]
+mod query_populations {
+    mod tests;
+}
 mod read_metrics;
 mod readable_secondary_recovery;
 use readable_secondary_recovery::supports_readable_secondary_recovery;
@@ -407,6 +413,9 @@ pub use culprit_protocol::{
     MAX_READ_TEMPLATE_PREVIEW_BYTES, MAX_READ_TEMPLATE_TEXT_BYTES, MAX_READ_TEMPLATES, ReadQueryMetrics, ReadStopCount,
 };
 pub use culprit_protocol::{NativeReadContext, ObservationReadContext};
+pub use culprit_protocol::{
+    QueryExecutionPopulation, QueryHistoryPopulationBinding, QueryHistoryPopulationBindingEntry,
+};
 pub use culprit_read::ReadProgress;
 pub use culprit_read::{ReadMetricsRecorder, ReadTaskOutcome};
 pub use current_request_work::{
@@ -535,9 +544,6 @@ pub use outbox::{
     OutboxReplay, OutboxStatus, RecoveredQuarantine, SourceWorkState,
 };
 pub use payloads::DefinitionReference;
-pub use query_populations::{
-    QueryExecutionPopulation, QueryHistoryPopulationBinding, QueryHistoryPopulationBindingEntry,
-};
 pub use read_metrics::{
     MssqlQualificationReadWork, MssqlSessionReadInterval, MssqlSessionReadPoint, MssqlSessionReadWork,
     NativeReadOwnerBinding, NativeReadSettlement, NativeReadWorkIssue, NativeReadWorkState,

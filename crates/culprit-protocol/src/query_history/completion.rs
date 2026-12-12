@@ -1,10 +1,10 @@
 //! Final history metadata can confirm its original owner and add only bounded observed membership.
 use super::{QueryHistoryDescription, QueryHistoryPopulationBinding};
-use crate::RuntimePopulationMembership;
+use culprit_model::workload::RuntimePopulationMembership;
 use std::collections::{BTreeMap, BTreeSet};
 
 impl QueryHistoryDescription {
-    pub(super) fn accepts_completion(&self, completed: &Self) -> bool {
+    pub fn accepts_completion(&self, completed: &Self) -> bool {
         self.is_valid()
             && completed.is_valid()
             && self.interval == completed.interval
@@ -56,6 +56,3 @@ impl QueryHistoryDescription {
             })
     }
 }
-
-#[cfg(test)]
-mod tests;

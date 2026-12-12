@@ -307,6 +307,9 @@ fn export_protocol_declarations() {
     CollectionDescriptionFields::<()>::export(&config).unwrap();
     Sample::<()>::export(&config).unwrap();
     ObservationFrame::export(&config).unwrap();
+    QueryHistoryDescription::export(&config).unwrap();
+    QueryHistoryPopulationBinding::export(&config).unwrap();
+    QueryHistoryPopulationBindingEntry::export(&config).unwrap();
     SampleHistoryDescription::export(&config).unwrap();
     crate::runtime_population::NativeRuntimePopulation::export(&config).unwrap();
     crate::runtime_population::NativeRuntimePopulationCatalog::export(&config).unwrap();
