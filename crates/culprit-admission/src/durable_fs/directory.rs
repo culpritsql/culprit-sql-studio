@@ -1,6 +1,5 @@
 //! Directory-scoped user files. Open every project-owned component without following a link.
 //! Keep the parent pinned from preflight through publication, even if an ancestor is renamed.
-#[cfg(any(unix, windows))]
 use std::fs::File;
 use std::io;
 use std::path::{Component, Path};
@@ -151,6 +150,58 @@ impl UserDirectory {
     }
 }
 
+/// The parent that grants access must be the one used for the open. On Unix both
+/// operations use a single descriptor. Windows holds its no-reparse guard throughout.
+pub(super) enum PrivateEntry {
+    Read,
+    Lock,
+}
+
+impl PrivateEntry {
+    pub(super) fn open(self, path: &Path) -> io::Result<File> {
+        let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+        let parent = UserDirectory::open(super::parent_of(path))?;
+        self.open_in(&parent, Path::new(name))
+    }
+
+    #[cfg(unix)]
+    fn open_in(self, parent: &UserDirectory, name: &Path) -> io::Result<File> {
+        let check_parent = || super::verify_private_metadata(&parent.handle.metadata()?);
+        let (flags, mode) = match self {
+            Self::Read => (OFlags::RDONLY, Mode::empty()),
+            Self::Lock => {
+                // A lock may create an entry, so authenticate the directory first.
+                check_parent()?;
+                (OFlags::RDWR | OFlags::CREATE, Mode::from_raw_mode(0o600))
+            }
+        };
+        let file = parent.open_entry(name, flags, mode)?;
+        // A missing file stays NotFound during initial workspace setup.
+        if matches!(self, Self::Read) {
+            check_parent()?;
+        }
+        let metadata = super::verify_regular_descriptor(&file)?;
+        super::verify_private_metadata(&metadata)?;
+        Ok(file)
+    }
+
+    #[cfg(not(unix))]
+    fn open_in(self, parent: &UserDirectory, name: &Path) -> io::Result<File> {
+        let path = parent.path.join(name);
+        match self {
+            Self::Read => super::open_regular(&path),
+            Self::Lock => {
+                let mut options = std::fs::OpenOptions::new();
+                options.read(true).write(true).create(true).truncate(false);
+                super::apply_no_follow(&mut options);
+                let file = options.open(path)?;
+                super::verify_regular_descriptor(&file)?;
+                Ok(file)
+            }
+        }
+    }
+}
+
 fn leaf(name: &str) -> io::Result<&Path> {
     let path = Path::new(name);
     if path.file_name().is_none_or(|leaf| leaf != path.as_os_str()) {
@@ -183,6 +234,37 @@ mod tests {
         assert_eq!(fs::read(held.join("file")).unwrap(), b"new");
         assert_eq!(fs::read(outside.path().join("file")).unwrap(), b"private");
         assert_eq!(fs::read_dir(held).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn private_file_and_lock_use_the_directory_that_granted_access() {
+        use crate::durable_fs::{create_private_dir, open_private_lock, open_private_regular, publish};
+        use std::io::Read;
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().unwrap();
+        let private = home.path().join("private");
+        let held = home.path().join("held");
+        let outside = home.path().join("other");
+        for (dir, value) in [(&private, b"saved"), (&outside, b"other")] {
+            create_private_dir(dir).unwrap();
+            publish(&dir.join("accounts"), value).unwrap();
+        }
+        let parent = UserDirectory::open(&private).unwrap();
+        fs::rename(&private, &held).unwrap();
+        symlink(&outside, &private).unwrap();
+
+        let mut bytes = Vec::new();
+        PrivateEntry::Read.open_in(&parent, Path::new("accounts")).unwrap().read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes, b"saved");
+        PrivateEntry::Lock.open_in(&parent, Path::new("accounts.lock")).unwrap();
+        assert!(held.join("accounts.lock").is_file());
+        assert!(open_private_regular(&private.join("accounts")).is_err());
+        assert!(open_private_lock(&private.join("accounts.lock")).is_err());
+
+        fs::set_permissions(&outside, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(open_private_regular(&outside.join("accounts")).is_err());
+        assert!(open_private_lock(&outside.join("accounts.lock")).is_err());
+        assert!(!outside.join("accounts.lock").exists());
     }
 
     #[test]

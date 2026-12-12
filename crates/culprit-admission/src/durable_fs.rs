@@ -147,42 +147,12 @@ pub fn open_regular(path: &Path) -> io::Result<File> {
 
 /// Open a private (`0o600`, current-user-owned) regular file inside a private non-symlinked parent directory.
 pub fn open_private_regular(path: &Path) -> io::Result<File> {
-    let file = open_regular(path)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        verify_private_metadata(&file.metadata()?)?;
-        let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
-        let parent_dir = OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
-            .open(parent)?;
-        let parent_meta = parent_dir.metadata()?;
-        if !parent_meta.is_dir() {
-            return Err(io::ErrorKind::InvalidInput.into());
-        }
-        verify_private_metadata(&parent_meta)?;
-    }
-    Ok(file)
+    directory::PrivateEntry::Read.open(path)
 }
 
-/// Open or create a private (`0o600`, current-user-owned) regular lock file without following symlinks or blocking on FIFOs.
+/// Open or create a private regular lock file under a pinned directory.
 pub fn open_private_lock(path: &Path) -> io::Result<File> {
-    let mut options = OpenOptions::new();
-    options.read(true).write(true).create(true).truncate(false);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    apply_no_follow(&mut options);
-    let file = options.open(path)?;
-    let meta = verify_regular_descriptor(&file)?;
-    #[cfg(unix)]
-    verify_private_metadata(&meta)?;
-    #[cfg(not(unix))]
-    let _ = meta;
-    Ok(file)
+    directory::PrivateEntry::Lock.open(path)
 }
 
 /// Read a regular file (refusing symlinks and FIFOs) up to `max_bytes`.
