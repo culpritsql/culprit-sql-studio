@@ -737,6 +737,17 @@ pub(crate) fn redact_finding_for_grammar(finding: &Finding, grammar: &GrammarPro
     redact_finding_with_grammars(finding, &[grammar], &[grammar], None, None)
 }
 
+/// A label in prose may only denote the one query that this finding and the admitted scan agree on.
+fn referenced_query_object<'a>(finding: &Finding, snapshot: &'a Snapshot) -> Option<&'a str> {
+    let id = &finding.queries.first()?.id;
+    if finding.queries.iter().any(|reference| &reference.id != id) {
+        return None;
+    }
+    let mut matches = snapshot.queries().iter().filter(|query| &query.id == id);
+    let name = matches.next()?.object_name.as_deref()?;
+    matches.next().is_none().then_some(name)
+}
+
 fn redact_finding_with_grammars(
     finding: &Finding,
     grammars: &[&GrammarProfile],
@@ -749,6 +760,7 @@ fn redact_finding_with_grammars(
     f.facts.statement_grant = None;
     let evidence = snapshot.map(|snapshot| culprit_checks::finding_names::CatalogNameEvidence {
         database: &snapshot.server.database,
+        query_object: referenced_query_object(finding, snapshot),
         query_ids: snapshot.queries().iter().map(|q| q.id.as_str()).collect(),
         tables: snapshot.tables.iter().map(|t| (t.schema.as_str(), t.name.as_str())).collect(),
         columns: snapshot.columns.iter().map(|c| (c.schema.as_str(), c.table.as_str(), c.name.as_str())).collect(),
