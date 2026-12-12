@@ -28,7 +28,8 @@ fn validate_connection_name(name: &str) -> Result<()> {
     {
         return Ok(());
     }
-    Err(Error::invalid(t!("engine.store.bad_name", name = name)).with_hint(t!("engine.store.bad_name_hint")))
+    Err(Error::invalid(t!("engine.store.bad_name", name = crate::REDACTED_PLACEHOLDER))
+        .with_hint(t!("engine.store.bad_name_hint")))
 }
 
 macro_rules! string_id {
@@ -159,6 +160,18 @@ mod tests {
         let check = CheckId::parse("custom-check").unwrap();
         assert_eq!(FindingId::new(&check, "schema:table").unwrap().as_str(), "custom-check:schema:table");
         assert!(FindingId::new(&check, "").is_err());
+    }
+
+    #[cfg(not(culprit_browser_catalog))]
+    #[test]
+    fn rejected_connection_alias_is_absent_from_every_error_representation() {
+        let marker = "private-alias-7ef7";
+        let error = ConnectionName::parse(format!("{marker}/invalid")).unwrap_err();
+        assert_eq!(error.code, crate::ErrorCode::InvalidInput);
+        assert!(error.hint.as_deref().is_some_and(|hint| !hint.is_empty()));
+        for output in [format!("{error}"), format!("{error:?}"), serde_json::to_string(&error).unwrap()] {
+            assert!(!output.contains(marker));
+        }
     }
 
     #[cfg(not(culprit_browser_catalog))]
