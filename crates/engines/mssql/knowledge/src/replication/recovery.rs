@@ -97,6 +97,75 @@ impl MssqlRecoveryEndpoint {
     }
 }
 
+/// Native redo evidence requires two endpoints on the selected database and the same replica.
+/// A participant absent at the first check has no endpoints and can never identify a blocker.
+pub struct RecoveryEndpoints<'a> {
+    pair: Option<(&'a MssqlRecoveryEndpoint, &'a MssqlRecoveryEndpoint)>,
+}
+
+impl<'a> RecoveryEndpoints<'a> {
+    pub fn bind(
+        target: &culprit_protocol::CollectionTarget,
+        statement: &culprit_model::NativeIdentity,
+        observed: bool,
+        checked: &ObservationBounds,
+        before: Option<&'a MssqlRecoveryEndpoint>,
+        after: Option<&'a MssqlRecoveryEndpoint>,
+    ) -> Option<Self> {
+        if target.engine() != crate::ID {
+            return None;
+        }
+        let database = crate::request_work::decode_statement_identity(statement)?.database;
+        let fits = |endpoint: &MssqlRecoveryEndpoint| {
+            endpoint.is_valid()
+                && endpoint.database_id == database
+                && checked.contains(&endpoint.replica_observed_at)
+                && checked.contains(&endpoint.observed_at)
+        };
+        match (observed, before, after) {
+            (false, None, None) => Some(Self { pair: None }),
+            (true, Some(first), Some(last))
+                if fits(first)
+                    && fits(last)
+                    && first.replica.group_id == last.replica.group_id
+                    && first.replica.group_database_id == last.replica.group_database_id
+                    && first.replica.replica_id == last.replica.replica_id
+                    && ObservationBounds::new(&first.observed_at, &last.observed_at).is_some() =>
+            {
+                Some(Self { pair: Some((first, last)) })
+            }
+            _ => None,
+        }
+    }
+
+    /// The focused reader can appear against several redo tasks. Its identity and role remain
+    /// the same. A matching native edge must be present at both checks of one task generation.
+    pub fn native_blocking_window(
+        &self,
+        reader: &NativeActivityIdentity,
+        request_end: BlockingRequestState,
+    ) -> Option<(&'a str, &'a str)> {
+        let (before, after) = self.pair?;
+        if request_end != BlockingRequestState::SameStatement || before.requests_limited || after.requests_limited {
+            return None;
+        }
+        before
+            .requests
+            .iter()
+            .any(|first| {
+                first.reader_is_native_blocker(reader)
+                    && after.requests.iter().any(|last| {
+                        last.session_id == first.session_id
+                            && last.session_generation_without_offset == first.session_generation_without_offset
+                            && last.request_id == first.request_id
+                            && last.started_without_offset == first.started_without_offset
+                            && last.reader_is_native_blocker(reader)
+                    })
+            })
+            .then_some((before.observed_at.as_str(), after.observed_at.as_str()))
+    }
+}
+
 pub struct RecoveryRead {
     pub context: NativeReadContext,
     pub observed_at: String,
