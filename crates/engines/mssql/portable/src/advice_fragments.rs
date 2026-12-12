@@ -56,7 +56,6 @@ culprit_model::declare_advice_fragments! {
         REPLICA_GROUP_ID => ", @replica_group_id = ",
         FORCED_PLAN_GUIDANCE => "-- One at a time, comparing the query's duration before and after\n",
         COMMENT => "-- ",
-        QUERY_STORE_WRITABLE => " SET QUERY_STORE (OPERATION_MODE = READ_WRITE);",
         AUTO_FORCE_GOOD_PLAN => " SET AUTOMATIC_TUNING (FORCE_LAST_GOOD_PLAN = ON);",
         GRANT_SHOWPLAN => "GRANT SHOWPLAN TO ",
         ENABLE_CURRENT_QUERY_STORE => "ALTER DATABASE CURRENT SET QUERY_STORE = ON (OPERATION_MODE = READ_WRITE);",

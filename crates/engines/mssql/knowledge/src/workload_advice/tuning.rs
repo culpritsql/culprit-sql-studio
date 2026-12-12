@@ -701,7 +701,7 @@ fn correction_not_running_words(plan: &AutomaticTuningOption, database: &str, au
     }
     f.fix = Some(Fix {
         summary: t!("check.tuning_advice.correction_not_running.fix"),
-        sql: authorized.then(|| database_action(database, sql::QUERY_STORE_WRITABLE)),
+        sql: authorized.then(|| database_action(database, sql::RESUME_QUERY_STORE)),
         cost: None,
     });
     f.verify = vec![t!("check.tuning_advice.correction_not_running.verify")];

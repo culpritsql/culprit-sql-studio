@@ -58,7 +58,9 @@ fn histogram_coverage_needs_an_actionable_leading_key() {
     let mut index = finding("missing-index", "shop.orders(unrelated)", &[&id]);
     index.fix = Some(Fix {
         summary: "Suggested index".into(),
-        sql: Some("CREATE INDEX ix_orders ON shop.orders (state, region)".into()),
+        sql: Some(culprit_model::SuggestedSql::engine_statement(
+            "CREATE INDEX ix_orders ON shop.orders (state, region)",
+        )),
         cost: None,
     });
     index.facts.index_keys = vec!["state".into(), "region".into()];
@@ -69,15 +71,19 @@ fn histogram_coverage_needs_an_actionable_leading_key() {
         matches!(&trace[0].outcome,RefinementOutcome::ColumnsCovered {columns,..} if columns==&vec!["state".to_string()])
     );
     histogram.facts.histogram_columns = vec!["state".into()];
-    for sql in
-        [None, Some("CREATE INDEX ix_orders ON shop.orders (state)\n/* filter */ WHERE state IS NOT NULL".into())]
-    {
+    for sql in [
+        None,
+        Some(culprit_model::SuggestedSql::engine_statement(
+            "CREATE INDEX ix_orders ON shop.orders (state)\n/* filter */ WHERE state IS NOT NULL",
+        )),
+    ] {
         index.fix.as_mut().unwrap().sql = sql;
         let mut findings = vec![histogram.clone(), index.clone()];
         assert!(indexes::Rule(indexes::Policy::Histogram).refine_fixture_traced(&s, &mut findings).is_empty());
         assert_eq!(findings.len(), 2);
     }
-    index.fix.as_mut().unwrap().sql = Some("CREATE INDEX ix_orders ON shop.orders (state)".into());
+    index.fix.as_mut().unwrap().sql =
+        Some(culprit_model::SuggestedSql::engine_statement("CREATE INDEX ix_orders ON shop.orders (state)"));
     for q in &mut s.workload.as_mut().unwrap().queries {
         q.mean_time_ms = 0.001;
         q.total_time_ms = 0.1;
@@ -146,7 +152,7 @@ fn native_recommendations_remain_independent_from_observed_plan_population_diffe
     recommendation.actionability = crate::Actionability::NeedsAttention;
     recommendation.fix = Some(crate::Fix {
         summary: "native recommendation".into(),
-        sql: Some("native authorized fix".into()),
+        sql: Some(culprit_model::SuggestedSql::engine_statement("native authorized fix")),
         cost: None,
     });
     let mut observation = finding("parameter-sensitive", id, &[id]);
@@ -161,7 +167,10 @@ fn native_recommendations_remain_independent_from_observed_plan_population_diffe
     assert_eq!(findings.len(), 3);
     assert_eq!(findings[0].severity, Severity::Medium);
     assert_eq!(findings[0].actionability, crate::Actionability::NeedsAttention);
-    assert_eq!(findings[0].fix.as_ref().unwrap().sql.as_deref(), Some("native authorized fix"));
+    assert_eq!(
+        crate::test_support::granted_fix(&s, findings[0].fix.as_ref().unwrap()).as_deref(),
+        Some("native authorized fix")
+    );
     assert_eq!(findings[0].impact.db_time_share, Some(0.8));
     assert_eq!(findings[1].impact.db_time_share, Some(0.1));
     assert_eq!(findings[1].actionability, crate::Actionability::Information);
