@@ -192,7 +192,10 @@ fn plan_warnings_say_what_the_plan_warned_in_english() {
         Implicit conversions, spills, missing join predicates and missing statistics in the plans of heavy queries."
     );
     let said = |s: Snapshot| {
-        crate::check_analysis::run("plan-warnings", &s).iter().map(crate::check_analysis::words).collect::<Vec<_>>()
+        crate::check_analysis::run("plan-warnings", &s)
+            .iter()
+            .map(|f| crate::check_analysis::words(&s.server.engine, f))
+            .collect::<Vec<_>>()
     };
     let estimate =
         || with_converts("Cardinality Estimate: CONVERT_IMPLICIT(nvarchar(200),[shop].[customers].[email],0)");

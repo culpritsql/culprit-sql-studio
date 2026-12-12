@@ -48,8 +48,13 @@ fn plan_insights_say_what_the_plans_show_in_english() {
         "Plan insights\n\
         Key lookups, functions on filtered columns, leading wildcards, NOT IN, scalar functions, eager spools, misestimates and repeated loops in the plans of queries that matter."
     );
-    let said =
-        |name: &str| plan_insights(&twice(report(name))).iter().map(crate::check_analysis::words).collect::<Vec<_>>();
+    let said = |name: &str| {
+        let s = twice(report(name));
+        plan_insights(&s)
+            .iter()
+            .map(|finding| crate::check_analysis::words(&s.server.engine, finding))
+            .collect::<Vec<_>>()
+    };
     assert_eq!(
         said("mssql-demo.report.json"),
         [

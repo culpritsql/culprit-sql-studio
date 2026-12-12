@@ -107,6 +107,7 @@ description: Deadlocks in the last day, grouped by pattern (key lookup, opposite
     let s = with(fixture("mssql-demo.json"), list, 24.0, None);
     pin(
         "deadlocks_key_lookup_day",
+        &s.server.engine,
         &run("deadlocks", &s),
         r#"id: deadlocks:key-lookup:shop.customers · Medium · High · score 28 · share None
 title: Two queries deadlocked 6 times in the last day, and 1 more at an unknown time (key-lookup deadlock on shop.customers)
@@ -134,6 +135,7 @@ verify: Live › Deadlocks shows the graph of each one, with both statements."#,
     let s = with(fixture("mssql-demo.json"), vec![d], 72.0, None);
     pin(
         "deadlocks_once_in_three_days",
+        &s.server.engine,
         &run("deadlocks", &s),
         r#"id: deadlocks:opposite-order:shop.customers+shop.orders · Low · High · score 9 · share None
 title: Two queries deadlocked once in the last 3 days (opposite access order on shop.customers and shop.orders)
@@ -172,6 +174,7 @@ verify: Live › Deadlocks shows the graph of each one, with both statements."#,
     let s = with(fixture("mssql-demo.json"), vec![three, four, unnamed, first, second], 24.0, None);
     pin(
         "deadlocks_many_transactions",
+        &s.server.engine,
         &run("deadlocks", &s),
         r#"id: deadlocks:key-lookup:shop.payments · Low · High · score 9 · share None
 title: Two queries deadlocked once in the last day (key-lookup deadlock on shop.payments)
@@ -222,6 +225,7 @@ verify: Live › Deadlocks shows the graph of each one, with both statements."#,
     let s = with(fixture("mssql-demo.json"), vec![key_lookup(None)], 24.0, None);
     pin(
         "deadlocks_undated",
+        &s.server.engine,
         &run("deadlocks", &s),
         r#"id: deadlocks:key-lookup:shop.customers · Low · Medium · score 8 · share None
 title: Two queries deadlocked at an unknown time (key-lookup deadlock on shop.customers): the server's latest deadlock report doesn't say when
@@ -258,6 +262,7 @@ fn innodb_says_its_latest_deadlock_is_a_floor() {
     s.deadlocks.as_mut().unwrap().recent_only = true;
     pin(
         "deadlocks_innodb_latest",
+        &s.server.engine,
         &run("deadlocks", &s),
         r#"id: deadlocks:key-lookup:shop.customers · Low · Medium · score 8 · share None
 title: Two queries deadlocked at an unknown time (key-lookup deadlock on shop.customers): the server's latest deadlock report doesn't say when
@@ -300,6 +305,7 @@ fn postgres_counts_deadlocks_it_does_not_keep() {
     });
     pin(
         "deadlocks_counter_since_reset",
+        &s.server.engine,
         &run("deadlocks", &s),
         r#"id: deadlocks:counter · Medium · Medium · score 22 · share None
 title: PostgreSQL resolved 400 deadlocks since Oct 1
@@ -316,6 +322,7 @@ verify: Re-scan later: the counter stops growing."#,
     });
     pin(
         "deadlocks_counter_one_no_reset",
+        &s.server.engine,
         &run("deadlocks", &s),
         r#"id: deadlocks:counter · Low · Medium · score 8 · share None
 title: PostgreSQL resolved 1 deadlock since its statistics began (no reset on record, so it doesn't say when)

@@ -29,6 +29,7 @@ description: Database and server settings that commonly hurt performance or hide
     // The demo as it is: capture mode ALL, the 1990s cost threshold, read committed snapshot off.
     pin(
         "config_mssql_demo",
+        &culprit_core::engine_ids::MSSQL,
         &config(&fixture("mssql-demo.json")),
         r#"id: config:read-committed-snapshot · Low · Medium · score 6.4 · share None
 title: READ_COMMITTED_SNAPSHOT is off; review row versioning for ordinary reads
@@ -73,6 +74,7 @@ verify: Re-scan once the change has taken effect: this finding is gone."#,
     });
     pin(
         "config_mssql_off",
+        &s.server.engine,
         &config(&s),
         r#"id: config:query-store · Medium · Medium · score 17.6 · share None
 title: Query Store is off, so query history is lost on every restart
@@ -160,6 +162,7 @@ verify: Re-scan once the change has taken effect: this finding is gone."#,
     });
     pin(
         "config_mssql_query_store",
+        &s.server.engine,
         &config(&s),
         r#"id: config:read-committed-snapshot · Low · Medium · score 6.4 · share None
 title: READ_COMMITTED_SNAPSHOT is off; review row versioning for ordinary reads
@@ -235,6 +238,7 @@ verify: Re-scan once the change has taken effect: this finding is gone."#,
     all.extend(only(&s, "config:query-store-capture"));
     pin(
         "config_mssql_azure",
+        &s.server.engine,
         &all,
         r#"id: config:compatibility-level · Low · Low · score 6.4 · share None
 title: The database runs at compatibility level 130
@@ -286,6 +290,7 @@ verify: Re-scan once the change has taken effect: this finding is gone."#,
     all.extend(only(&s, "config:maxdop"));
     pin(
         "config_mssql_server_options",
+        &s.server.engine,
         &all,
         r#"id: config:cost-threshold-for-parallelism · Low · Medium · score 6.4 · share None
 title: Cost threshold for parallelism is still the 1990s default of 5
@@ -337,6 +342,7 @@ fn a_read_only_query_store_says_why() {
     }
     pin(
         "config_mssql_query_store_read_only",
+        &s.server.engine,
         &all,
         r#"id: config:query-store · Medium · Medium · score 17.6 · share None
 title: Query Store stopped recording
@@ -481,13 +487,14 @@ fn read_committed_snapshot_says_what_reads_waited() {
     (read.first_seen, read.last_seen, read.trend) = (None, None, None);
     w.total_time_ms = 335_668.0;
     all.extend(rcsi(&s));
-    let optional_change = all[0].fix.as_ref().unwrap().sql.as_deref().expect("optional setting advice");
+    let optional_change = super::granted_fix(&s.server.engine, &all[0]).expect("optional setting advice");
     assert!(optional_change.contains("WITH NO_WAIT") && !optional_change.contains("ROLLBACK"));
     for finding in &all[1..] {
         assert_lock_investigation(finding);
     }
     pin(
         "config_rcsi_low",
+        &s.server.engine,
         &all,
         r#"id: config:read-committed-snapshot · Low · Medium · score 6.4 · share None
 title: READ_COMMITTED_SNAPSHOT is off; review row versioning for ordinary reads
@@ -601,6 +608,7 @@ fn read_committed_snapshot_separates_aggregate_wait_candidates_from_advice_links
     assert!(all[2].summary.contains("does not establish how long reads waited for locks"));
     pin(
         "config_rcsi_blocking",
+        &s.server.engine,
         &all,
         r#"id: config:read-committed-snapshot · Medium · Medium · score 17.6 · share None
 title: Captured reads have lock waits; investigate the blocking resource
@@ -644,6 +652,7 @@ fn postgres_settings_say_what_they_cost() {
     record_settings_acquisition(&mut s, true);
     pin(
         "config_postgres_off",
+        &s.server.engine,
         &config(&s),
         r#"id: config:track_io_timing · Low · Medium · score 4 · share None
 title: I/O timing isn't tracked
@@ -681,6 +690,7 @@ verify: Re-scan once the change has taken effect: this finding is gone."#,
     };
     pin(
         "config_postgres_off_managed",
+        &s.server.engine,
         &config(&s),
         r#"id: config:track_io_timing · Low · Medium · score 4 · share None
 title: I/O timing isn't tracked
@@ -726,6 +736,7 @@ fn autovacuum_scale_names_the_biggest_table() {
     }
     pin(
         "config_postgres_autovacuum_scale",
+        &s.server.engine,
         &all,
         r#"id: config:autovacuum-scale · Low · Medium · score 6.4 · share None
 title: Autovacuum waits for 20% of orders to change before cleaning it
@@ -787,6 +798,7 @@ fn postgres_memory_settings_say_what_they_hold() {
     all.extend(only(&s, "config:wal_buffers"));
     pin(
         "config_postgres_memory",
+        &s.server.engine,
         &all,
         r#"id: config:shared_buffers · Low · Medium · score 6.4 · share None
 title: shared_buffers is still the 128 MB default
@@ -885,6 +897,7 @@ fn pg_stat_statements_evictions_say_how_many_and_whose() {
     all.extend(evictions(&s));
     pin(
         "config_postgres_evictions",
+        &s.server.engine,
         &all,
         r#"id: config:pg_stat_statements.max · Low · High · score 6.4 · share None
 title: pg_stat_statements ran out of room 15K times, evicting about 3.8M entries
@@ -1027,6 +1040,7 @@ fn pg_stat_statements_evictions_since_the_previous_scan() {
     all.extend(evictions(&with_before(&s, "2026-10-10T11:54:21Z", "15000")));
     pin(
         "config_postgres_evictions_since_scan",
+        &s.server.engine,
         &all,
         r#"id: config:pg_stat_statements.max · Medium · High · score 17.6 · share None
 title: pg_stat_statements ran out of room 20 times since Culprit's scan on Oct 9 at 11:54 UTC, evicting about 5.0K entries
@@ -1125,6 +1139,7 @@ fn buffer_pool(hit: f64, reads: Option<f64>, platform: Option<Platform>) -> Snap
 fn mysql_settings_say_what_they_cost() {
     pin(
         "config_mysql_demo",
+        &culprit_core::engine_ids::MYSQL,
         &config(&fixture("mysql-demo.json")),
         r#"id: config:slow_query_log · Low · Medium · score 4 · share None
 title: The slow query log is off
@@ -1159,6 +1174,7 @@ verify: Re-scan once the change has taken effect: this finding is gone."#,
     all.extend(only(&s, "config:slow_query_log"));
     pin(
         "config_mysql_settings",
+        &s.server.engine,
         &all,
         r#"id: config:innodb_buffer_pool_size · Low · Medium · score 6.4 · share None
 title: The server's InnoDB buffer pool records 10% of reads missing memory
@@ -1243,6 +1259,7 @@ fn mysql_performance_schema_says_what_is_missing() {
     assert!(retained.summary.contains("does not establish complete statement or wait statistics"));
     pin(
         "config_mysql_performance_schema",
+        &s.server.engine,
         &all,
         r#"id: config:performance_schema · High · High · score 36 · share None
 title: performance_schema is off
@@ -1326,6 +1343,7 @@ fn mysql_digests_say_what_they_lose() {
     all.extend(only(&s, "config:max_digest_length"));
     pin(
         "config_mysql_digests",
+        &s.server.engine,
         &all,
         r#"id: config:slow_query_log · Low · Medium · score 4 · share None
 title: The slow query log is off
@@ -1406,6 +1424,7 @@ verify: Re-scan after the server has restarted with the change and the statement
 fn sqlite_files_say_what_they_hold() {
     pin(
         "config_sqlite_demo",
+        &culprit_core::engine_ids::SQLITE,
         &config(&fixture("sqlite-demo.json")),
         r#"id: config:sqlite-statistics · Low · High · score 8 · share None
 title: SQLite has no statistics to choose between this file's indexes
@@ -1452,6 +1471,7 @@ verify: Scan again: free pages are a small part of the file."#,
     all.extend(only(&s, "config:sqlite-free-pages"));
     pin(
         "config_sqlite",
+        &s.server.engine,
         &all,
         r#"id: config:sqlite-foreign-keys · Low · High · score 8 · share None
 title: Foreign key constraints are declared, but PRAGMA foreign_keys is OFF
@@ -1508,6 +1528,7 @@ fn sqlite_tables_say_which_indexes_lack_statistics() {
     let found: Vec<_> = config(&s).into_iter().filter(|f| f.id.starts_with("config:sqlite-statistics:")).collect();
     pin(
         "config_sqlite_index_statistics",
+        &s.server.engine,
         &found,
         r#"id: config:sqlite-statistics:main.customers · Low · High · score 8 · share None
 title: customers has 1 index without planner statistics

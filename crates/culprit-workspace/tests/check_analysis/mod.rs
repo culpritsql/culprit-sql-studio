@@ -48,6 +48,25 @@ mod tuning_words;
 mod view_words;
 mod waits_words;
 
+/// Render the fixture's private fix using its admitted engine and the same presentation as the front doors.
+fn granted_suggested(engine: &culprit_model::EngineId, sql: Option<&culprit_model::SuggestedSql>) -> Option<String> {
+    let sql = sql?;
+    let owner = culprit_portable_roster::builtin_roster().require(engine).expect("admitted fixture engine");
+    Some(
+        culprit_model::present_suggested(
+            sql,
+            culprit_model::AdviceDisclosure::Granted,
+            owner.dialect(),
+            owner.grammar(),
+        )
+        .expect("fixture SQL must render under its owner"),
+    )
+}
+
+fn granted_fix(engine: &culprit_model::EngineId, finding: &culprit_core::Finding) -> Option<String> {
+    granted_suggested(engine, finding.fix.as_ref()?.sql.as_ref())
+}
+
 /// Stand in for a file identity already stamped by the workspace on live intake.
 fn fixture_file_token(name: &str) -> culprit_model::RedactionToken {
     let digest = culprit_core::telemetry::digest(name.as_bytes());
@@ -79,7 +98,7 @@ pub fn last_hours(w: &mut culprit_core::Workload, hours: f64) {
 
 /// Everything a finding says, one line each (title with its grade, summary, impact, metrics, query notes, fix, verify,
 /// caveats): what a test pins word for word, so a check's English can't change when its words move to the catalog.
-pub fn words(f: &culprit_core::Finding) -> String {
+pub fn words(engine: &culprit_model::EngineId, f: &culprit_core::Finding) -> String {
     let mut out = vec![format!("{} · {:?} · {:?}", f.title, f.severity, f.confidence), f.summary.clone()];
     out.push(format!("impact: {}", f.impact.label));
     for m in &f.metrics {
@@ -91,7 +110,7 @@ pub fn words(f: &culprit_core::Finding) -> String {
     out.extend(f.queries.iter().filter_map(|q| q.note.as_ref().map(|n| format!("note: {n}"))));
     if let Some(fix) = &f.fix {
         out.push(format!("fix: {}", fix.summary));
-        out.extend(fix.sql.as_ref().map(|s| format!("sql: {s}")));
+        out.extend(granted_suggested(engine, fix.sql.as_ref()).map(|s| format!("sql: {s}")));
         out.extend(fix.cost.as_ref().map(|c| format!("cost: {c}")));
     }
     out.extend(f.verify.iter().map(|v| format!("verify: {v}")));

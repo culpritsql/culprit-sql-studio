@@ -29,7 +29,7 @@ fn unused_index_fix(s: Snapshot) -> (String, String) {
     };
     let f = report.findings.iter().find(|f| f.id.starts_with("unused-index:")).expect("unused index finding");
     let fix = f.fix.as_ref().expect("fix");
-    (fix.summary.clone(), fix.sql.clone().unwrap_or_default())
+    (fix.summary.clone(), super::granted_fix(&report.snapshot.server.engine, f).unwrap_or_default())
 }
 
 #[test]

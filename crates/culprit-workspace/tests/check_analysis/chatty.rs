@@ -374,6 +374,7 @@ fn said(
     workload.total_executions = workload.queries.iter().map(|q| q.executions).sum();
     let found = crate::check_analysis::run("chatty-query", &s);
     crate::check_analysis::words(
+        &s.server.engine,
         found.iter().find(|f| f.id.as_str() == format!("chatty-query:{id}")).expect("a chatty statement"),
     )
 }
@@ -638,7 +639,10 @@ fn chatty_statements_say_what_their_round_trips_do_in_english() {
         q.trend = Some(culprit_core::QueryTrend { time_ms: vec![Some(400.0); 3], executions: vec![Some(20_000.0); 3] });
         w.total_executions = w.queries.iter().map(|q| q.executions).sum();
         let found = crate::check_analysis::run("chatty-query", &scanned);
-        found.iter().find(|f| f.id == "chatty-query:3432126458605143571").map(crate::check_analysis::words)
+        found
+            .iter()
+            .find(|f| f.id == "chatty-query:3432126458605143571")
+            .map(|f| crate::check_analysis::words(&scanned.server.engine, f))
     };
     let scanned = |others: f64| scanned_as(others, None, 400_000.0);
     let scanned_alone = scanned(0.0);

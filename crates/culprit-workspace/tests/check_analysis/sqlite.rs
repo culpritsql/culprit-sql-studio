@@ -299,7 +299,9 @@ fn repeated_requests_say_what_the_log_shows_in_english() {
             sample_truncated,
         });
         let id = format!("repeated-request:{}", q.id);
+        let engine = s.server.engine.clone();
         crate::check_analysis::words(
+            &engine,
             {
                 let snapshot = s;
                 let roster =

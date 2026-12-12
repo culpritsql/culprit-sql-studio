@@ -75,7 +75,9 @@ fn extension(detector: &str, subject: &str, references: Vec<CatalogObjectRef>, s
     finding.id = culprit_model::FindingId::new(&finding.check, subject).unwrap();
     finding.subject.name = subject.into();
     finding.facts.catalog_refs = references;
-    finding.fix.as_mut().unwrap().sql = Some(sql.into());
+    // This extension supplies a new statement. No built-in fix action was authorized for it.
+    finding.facts.fix_kind = None;
+    finding.fix.as_mut().unwrap().sql = Some(culprit_model::SuggestedSql::user_statement(sql));
     Arc::new(MaintenanceExtension(finding))
 }
 
@@ -121,9 +123,9 @@ fn maintenance_identity_keeps_a_statistics_owner_absent_from_the_catalog() {
             .unwrap()
         };
         let cleanup = find(&report.findings, "extension.dead-rows:shop.eu.orders").unwrap();
-        assert_eq!(cleanup.fix.as_ref().unwrap().sql.as_deref(), Some(vacuum));
+        assert_eq!(super::granted_fix(&report.snapshot.server.engine, cleanup).as_deref(), Some(vacuum));
         let stats = find(&report.findings, "extension.stale-stats:shop.eu.orders").unwrap();
-        assert_eq!(stats.fix.as_ref().unwrap().sql.as_deref(), Some(refresh));
+        assert_eq!(super::granted_fix(&report.snapshot.server.engine, stats).as_deref(), Some(refresh));
         assert!(!report.refinement.iter().any(|d| d.rule == "dead-rows-carry-statistics"));
     }
 
@@ -150,7 +152,7 @@ fn maintenance_identity_keeps_a_statistics_owner_absent_from_the_catalog() {
     };
     let cleanup = find(&report.findings, "extension.dead-rows:shop.eu.orders").unwrap();
     assert_eq!(
-        cleanup.fix.as_ref().unwrap().sql.as_deref(),
+        super::granted_fix(&report.snapshot.server.engine, cleanup).as_deref(),
         Some("VACUUM \"shop.eu\".orders;\nANALYZE \"shop.eu\".orders;")
     );
     assert!(find(&report.findings, "extension.stale-stats:shop.eu.orders").is_none());
@@ -167,8 +169,55 @@ fn assert_cleanup_absorbs_statistics(references: Vec<CatalogObjectRef>) {
         culprit_core::analysis::analyze_admitted(snapshot, &[cleanup], &roster, owner).unwrap()
     };
     let merged = find(&report.findings, "extension.dead-rows:archive.wide").unwrap();
-    assert_eq!(merged.fix.as_ref().unwrap().sql.as_deref(), Some("VACUUM archive.wide;\nANALYZE archive.wide;"));
+    assert_eq!(
+        super::granted_fix(&report.snapshot.server.engine, merged).as_deref(),
+        Some("VACUUM archive.wide;\nANALYZE archive.wide;")
+    );
     assert!(find(&report.findings, "stale-stats:archive.wide").is_none());
+}
+
+#[test]
+fn maintenance_keeps_a_plugin_statement_and_the_generated_follow_up_separate() {
+    use culprit_model::{AdviceDisclosure, StatementSqlSource, SuggestedSql};
+    let mut snapshot = report_snapshot("pg-demo");
+    snapshot.tables.iter_mut().find(|table| table.name == "wide").unwrap().dead_rows = Some(0.0);
+    let submitted = "VACUUM archive.wide; -- CANARY_PLUGIN_NOTE";
+    let plugin = extension("dead-rows", "archive.wide", vec![table_reference("archive", "wide")], submitted);
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = roster.require(&snapshot.server.engine).unwrap();
+    let report = culprit_core::analysis::analyze_admitted(snapshot, &[plugin], &roster, owner).unwrap();
+    let finding = find(&report.findings, "extension.dead-rows:archive.wide").unwrap();
+    let sql = finding.fix.as_ref().unwrap().sql.as_ref().unwrap();
+    let SuggestedSql::Statement { text, source: StatementSqlSource::User, follow_up: Some(step) } = sql else {
+        panic!("Refinement must retain plugin provenance and a typed statistics step");
+    };
+    assert_eq!(text, submitted);
+    let follow_up = "\nANALYZE archive.wide;";
+    assert_eq!(step.render(AdviceDisclosure::Granted, owner.dialect(), owner.grammar()).unwrap(), follow_up);
+    assert_eq!(super::granted_fix(&report.snapshot.server.engine, finding).unwrap(), format!("{submitted}{follow_up}"));
+    let scrubbed = sql.redact(AdviceDisclosure::Redacted, owner.dialect(), owner.grammar()).unwrap();
+    assert!(!serde_json::to_string(&scrubbed).unwrap().contains("CANARY_PLUGIN_NOTE"));
+    let public = scrubbed.render(AdviceDisclosure::Redacted, owner.dialect(), owner.grammar()).unwrap();
+    assert!(!public.contains("CANARY_PLUGIN_NOTE") && public.ends_with(follow_up));
+
+    let decode =
+        |wire| culprit_model::with_engine_advice_fragments(owner, || serde_json::from_value::<SuggestedSql>(wire));
+    let mut wire = serde_json::to_value(sql).unwrap();
+    assert_eq!(&decode(wire.clone()).unwrap(), sql);
+    assert!(serde_json::from_value::<SuggestedSql>(wire.clone()).is_err());
+    let engine_only = serde_json::json!({"kind":"statement", "source":"engine", "text":"VACUUM archive.wide;"});
+    let engine = decode(engine_only.clone()).unwrap();
+    assert_eq!(engine, SuggestedSql::engine_statement("VACUUM archive.wide;"));
+    assert_eq!(serde_json::to_value(&engine).unwrap(), engine_only);
+    assert!(decode(serde_json::json!("ANALYZE archive.wide;")).is_err());
+    for forged in [
+        serde_json::json!("ANALYZE archive.wide;"),
+        serde_json::json!({"parts":[{"kind":"product","text":"UNREGISTERED_PRODUCT_SQL"}]}),
+        engine_only,
+    ] {
+        wire["follow_up"] = forged;
+        assert!(decode(wire.clone()).is_err());
+    }
 }
 
 #[test]
@@ -244,7 +293,7 @@ fn dead_rows_wait_for_the_tables_own_trigger_and_absorb_stale_statistics() {
     assert!(wide.summary.contains("Its statistics are behind too"), "{}", wide.summary);
     assert!(find(&report.findings, "stale-stats:archive.wide").is_none(), "absorbed by dead-rows");
     assert_eq!(
-        wide.fix.as_ref().unwrap().sql.as_deref(),
+        super::granted_fix(&report.snapshot.server.engine, wide).as_deref(),
         Some("VACUUM (ANALYZE) archive.wide;\nALTER TABLE archive.wide SET (autovacuum_vacuum_scale_factor = 0.02);")
     );
     let verify = wide.verify.join(" ");
@@ -1067,7 +1116,7 @@ fn fix_sql_keeps_a_snapshot_log_output_value_in_one_mysql_literal() {
     };
     let finding = find(&report.findings, "config:slow_query_log").unwrap();
     assert_eq!(
-        finding.fix.as_ref().unwrap().sql.as_deref(),
+        super::granted_fix(&report.snapshot.server.engine, finding).as_deref(),
         Some(
             "SET PERSIST slow_query_log = 'ON';\nSET PERSIST long_query_time = 1;\nSET PERSIST log_output = 'FILE''S,TABLE';"
         )

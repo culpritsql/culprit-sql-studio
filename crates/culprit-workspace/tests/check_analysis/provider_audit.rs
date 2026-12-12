@@ -741,7 +741,10 @@ fn logged_errors_say_what_each_code_means_in_english() {
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
-        crate::check_analysis::words(r.findings.iter().find(|f| f.check == "logged-errors").expect("a logged error"))
+        crate::check_analysis::words(
+            &r.snapshot.server.engine,
+            r.findings.iter().find(|f| f.check == "logged-errors").expect("a logged error"),
+        )
     };
     let (recent, old) = (Some("2026-10-20T11:59:00Z"), Some("2026-10-01T08:00:00Z"));
     let codes = [

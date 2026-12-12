@@ -348,7 +348,9 @@ fn a_plan_regression_says_what_changed_in_english() {
         ..Default::default()
     });
     let said = |s: Snapshot| {
+        let engine = s.server.engine.clone();
         crate::check_analysis::words(
+            &engine,
             find(
                 &{
                     let snapshot = s;
@@ -483,7 +485,10 @@ fn a_regression_says_when_and_how_much_in_english() {
     assert_eq!(with_logging_floor.workload.as_ref().unwrap().kind, Some(culprit_core::WorkloadKind::IntervalHistory));
     let said = |s: Snapshot| {
         let found = crate::check_analysis::run("regression", &s);
-        crate::check_analysis::words(found.iter().find(|f| f.id == "regression:8").expect("query 8 got slower"))
+        crate::check_analysis::words(
+            &s.server.engine,
+            found.iter().find(|f| f.id == "regression:8").expect("query 8 got slower"),
+        )
     };
     assert_eq!(
         [
@@ -1083,14 +1088,14 @@ fn unstable_queries_say_what_their_slow_runs_waited_for_in_english() {
             .find(|f| f.id.as_str() == format!("unstable-query:{id}"))
             .expect("recorded unstable runtimes");
         assert_eq!(finding.queries[0].id, id);
-        if let Some(sql) = &finding.fix.as_ref().unwrap().sql {
+        if let Some(sql) = super::granted_fix(&s.server.engine, finding) {
             assert_eq!(
                 sql,
                 "ALTER SYSTEM SET log_lock_waits = 'on';\nSELECT pg_reload_conf();\nALTER SYSTEM SET log_min_duration_statement = '2s';\nSELECT pg_reload_conf();",
                 "only the existing rare-event logging setup is authorized in these cases"
             );
         }
-        crate::check_analysis::words(finding)
+        crate::check_analysis::words(&s.server.engine, finding)
     };
     let pg = || swinging(snapshot("postgres-demo.json"), PG, (9_900.0, 2.0), (100.0, 5_000.0));
     let mut undated = pg();
@@ -3221,7 +3226,7 @@ fn recorded_runtime_variation_words_preserve_populations_and_keep_causes_unresol
         let fix = finding.fix.as_ref().expect("bounded investigation");
         assert!(fix.sql.is_none(), "{id}: a population difference is not mutation authority");
         assert!(fix.cost.is_none(), "{id}: compile counters do not price a hypothetical remedy");
-        crate::check_analysis::words(finding)
+        crate::check_analysis::words(&s.server.engine, finding)
     };
     let side_by_side = || {
         with_plans(vec![

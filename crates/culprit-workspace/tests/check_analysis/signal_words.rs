@@ -8,24 +8,15 @@ fn fixture(name: &str) -> Snapshot {
     serde_json::from_str(&std::fs::read_to_string(path).expect("fixture")).expect("snapshot")
 }
 
-/// What one check finds on `s`, on its own.
-fn run(check: &str, s: &Snapshot) -> Vec<Finding> {
-    let c = culprit_core::analysis::all().into_iter().find(|c| { let roster = culprit_portable_roster::builtin_roster(); c.info_in(culprit_core::CheckEngines::Admitted(&roster)) }.id == check).expect("a check");
-    {
-        let snapshot: &culprit_core::SnapshotDraft = s;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        c.run_in(
-            snapshot,
-            culprit_core::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
-        )
-        .unwrap()
-    }
+// A single pin can include diagnostics from several engines.
+type OwnedFinding = (culprit_model::EngineId, Finding);
+
+fn run(check: &str, s: &Snapshot) -> Vec<OwnedFinding> {
+    super::run(check, s).into_iter().map(|finding| (s.server.engine.clone(), finding)).collect()
 }
 
 /// Everything a finding says, a field a line.
-fn words(f: &Finding) -> String {
+fn words((engine, f): &OwnedFinding) -> String {
     let mut out = vec![
         format!("id: {}", f.id),
         format!("title: {}", f.title),
@@ -45,7 +36,7 @@ fn words(f: &Finding) -> String {
         if let Some(cost) = &fix.cost {
             out.push(format!("cost: {cost}"));
         }
-        if let Some(sql) = &fix.sql {
+        if let Some(sql) = super::granted_suggested(engine, fix.sql.as_ref()) {
             out.push(format!("sql: {sql}"));
         }
     }
@@ -66,7 +57,7 @@ fn pinned(actual: String, expected: &str) {
 
 /// The findings say `expected`, word for word.
 #[track_caller]
-fn says(findings: &[Finding], expected: &str) {
+fn says(findings: &[OwnedFinding], expected: &str) {
     pinned(findings.iter().map(words).collect::<Vec<_>>().join("\n\n"), expected);
 }
 
@@ -179,7 +170,7 @@ fn space(kind: FileKind, scope: FileScope, total_gb: f64, used_gb: f64) -> culpr
     }
 }
 
-fn storage_capacity(spaces: Vec<culprit_core::operations::SpaceUsage>) -> Vec<Finding> {
+fn storage_capacity(spaces: Vec<culprit_core::operations::SpaceUsage>) -> Vec<OwnedFinding> {
     let mut s = fixture("mssql-demo");
     s.set_spaces(spaces);
     run("storage-capacity", &s)
@@ -262,7 +253,7 @@ verify: Compare used/free allocation, growth settings and any log reuse reason i
 
 // ── sqlite-wal ─────────────────────────────────────────────────────────────────────────────────────
 
-fn sqlite_wal(wal_mb: f64, before_mb: Option<f64>) -> Vec<Finding> {
+fn sqlite_wal(wal_mb: f64, before_mb: Option<f64>) -> Vec<OwnedFinding> {
     let mut s = fixture("sqlite-demo");
     culprit_core::facts::sqlite::set_file_health(
         &mut s,
@@ -720,7 +711,7 @@ caveat: This Query Store entry's first compile falls within the selected period,
 // ── last-page-insert ───────────────────────────────────────────────────────────────────────────────
 
 /// Synthetic native counters with an explicitly declared lifetime, independent of server uptime.
-fn latched(uptime_hours: Option<f64>, mut c: culprit_core::IndexContention) -> Vec<Finding> {
+fn latched(uptime_hours: Option<f64>, mut c: culprit_core::IndexContention) -> Vec<OwnedFinding> {
     let mut s = fixture("mssql-demo");
     s.indexes.iter_mut().for_each(|i| i.contention = None);
     c.reset = uptime_hours.map_or(culprit_core::ResetMarker::Unknown, |hours| {
@@ -824,7 +815,7 @@ fn sharing_keeps_a_builtin_findings_quoted_catalog_identifier() {
     snapshot.constraints = vec![constraint(name, "positive_total", Check)];
 
     let findings = run("untrusted-constraint", &snapshot);
-    let [finding] = findings.as_slice() else { panic!("expected one constraint finding") };
+    let [(_, finding)] = findings.as_slice() else { panic!("expected one constraint finding") };
     let catalog_link = CatalogObjectRef::Table { schema: "shop".into(), table: name.into() };
     assert!(finding.facts.catalog_refs.contains(&catalog_link));
     let CatalogObjectRef::Table { schema, table } = &catalog_link else { unreachable!() };
@@ -1086,7 +1077,7 @@ caveat: How long these counts have run isn't known (PostgreSQL 15+ records no st
 
 // ── connection-churn ───────────────────────────────────────────────────────────────────────────────
 
-fn churn(name: &str, signals: &[(&str, f64)], settings: &[(&str, &str)]) -> Vec<Finding> {
+fn churn(name: &str, signals: &[(&str, f64)], settings: &[(&str, &str)]) -> Vec<OwnedFinding> {
     use culprit_core::{Signal, SignalScope, SignalUnit};
     let mut s = fixture(name);
     let p = s.pressure.get_or_insert_with(Default::default);
@@ -1337,8 +1328,8 @@ fn lock_time_of_reads_treats_row_versioning_as_a_candidate() {
     let mut findings = run("lock-time", &read(1.0, 10_500.0, 10_400.0, None));
     findings.extend(run("lock-time", &read(2.0, 21_000.0, 15_000.0, Some(20_000.0))));
     findings.extend(run("lock-time", &read(2_000.0, 100_000.0, 60_000.0, None)));
-    assert!(findings.iter().all(|finding| {
-        finding.fix.as_ref().unwrap().sql.as_deref().is_none_or(|sql| !sql.contains("READ_COMMITTED_SNAPSHOT"))
+    assert!(findings.iter().all(|(engine, finding)| {
+        super::granted_fix(engine, finding).is_none_or(|sql| !sql.contains("READ_COMMITTED_SNAPSHOT"))
     }));
     says(
         &findings,
@@ -1733,7 +1724,7 @@ caveat: MySQL counts errors from when each statement's entry began counting, so 
 type IndexWaits = (usize, (f64, f64), (f64, f64), f64);
 
 /// The SQL Server demo with lock waits on its indexes, the earlier scan `before_hours` ago.
-fn hot(before_hours: Option<f64>, rcsi: &str, counts: &[IndexWaits]) -> Vec<Finding> {
+fn hot(before_hours: Option<f64>, rcsi: &str, counts: &[IndexWaits]) -> Vec<OwnedFinding> {
     use culprit_core::format::{epoch_seconds, iso_from_epoch};
     let mut s = fixture("mssql-demo");
     s.indexes.iter_mut().for_each(|i| i.contention = None);
@@ -1803,7 +1794,7 @@ fn hot_rows_since_an_earlier_scan() {
     findings.extend(hot(Some(30.0), "1", &[(0, (10.0, 20_000.0), (10.0, 35_000.0), 0.0)]));
     findings.extend(hot(Some(300.0), "1", &[(0, (10.0, 5_000.0), (20.0, 25_000.0), 0.0)]));
     findings.extend(hot(Some(0.5), "1", &[(0, (10.0, 5_000.0), (20.0, 25_000.0), 0.0)]));
-    assert!(findings.iter().all(|finding| finding.fix.as_ref().unwrap().sql.is_none()));
+    assert!(findings.iter().all(|(_, finding)| finding.fix.as_ref().unwrap().sql.is_none()));
     says(
         &findings,
         r#"id: hot-rows:shop.customers
@@ -1900,7 +1891,7 @@ caveat: The comparison covers less than an hour: only its measured total is grad
 // ── missing-histogram ──────────────────────────────────────────────────────────────────────────────
 
 /// The MySQL demo's statements with plans made to filter `table` on `flavor` with the optimizer's fixed guess.
-fn guessed(product: &str, filtered: f64, statements: usize) -> Vec<Finding> {
+fn guessed(product: &str, filtered: f64, statements: usize) -> Vec<OwnedFinding> {
     let mut s = fixture("mysql-demo");
     s.server.product = product.into();
     let table = s.tables.iter().find(|t| t.rows.unwrap_or(0.0) >= 1_000.0).expect("a table").clone();
@@ -1924,7 +1915,10 @@ fn guessed(product: &str, filtered: f64, statements: usize) -> Vec<Finding> {
         planted += 1;
     }
     s.histograms = Some(vec![]);
-    run("missing-histogram", &s).into_iter().filter(|f| f.subject.name.ends_with(&format!(".{}", table.name))).collect()
+    run("missing-histogram", &s)
+        .into_iter()
+        .filter(|(_, f)| f.subject.name.ends_with(&format!(".{}", table.name)))
+        .collect()
 }
 
 #[test]
@@ -2312,7 +2306,7 @@ caveat: Historical file statistics do not establish that this database's queries
 
 // ── replica-lag ────────────────────────────────────────────────────────────────────────────────────
 
-fn lagging(name: &str, version: Option<&str>, replicas: Vec<culprit_core::Replica>) -> Vec<Finding> {
+fn lagging(name: &str, version: Option<&str>, replicas: Vec<culprit_core::Replica>) -> Vec<OwnedFinding> {
     let mut s = fixture(name);
     if let Some(v) = version {
         s.server.version = v.into();
@@ -3167,7 +3161,7 @@ fn sharing_keeps_a_builtin_findings_recorded_sequence_name() {
         allocated: false,
     }]);
     let findings = run("sequence-capacity", &snapshot);
-    let [finding] = findings.as_slice() else { panic!("expected one sequence finding") };
+    let [(_, finding)] = findings.as_slice() else { panic!("expected one sequence finding") };
     let identity = r#"sequence-capacity:public.order_numbers "quoted-identifier""#;
     let link = CatalogObjectRef::Sequence { name: name.into() };
     assert_eq!(finding.subject.kind, SubjectKind::Database);

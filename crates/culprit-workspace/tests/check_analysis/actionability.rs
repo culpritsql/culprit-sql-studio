@@ -90,7 +90,9 @@ fn candidate(s: &Snapshot) -> Finding {
     f.severity = Severity::Low;
     f.fix = Some(Fix {
         summary: "Evaluate an index.".into(),
-        sql: Some("CREATE INDEX ix_orders_customer ON shop.orders(customer_id);".into()),
+        sql: Some(culprit_model::SuggestedSql::user_statement(
+            "CREATE INDEX ix_orders_customer ON shop.orders(customer_id);",
+        )),
         cost: None,
     });
     f

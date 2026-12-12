@@ -54,6 +54,7 @@ description: The same statement sent many times with different literal values (o
     s.query_families = vec![declared, one_declared, inferred];
     pin(
         "query_family_mssql_declarations",
+        &s.server.engine,
         &run("query-family", &s),
         r#"id: query-family:0x8A1F · Low · High · score 17.885557044199842 · share Some(0.1227096640020427)
 title: The app sends 300 versions of a read from customers that differ only in how their parameters are declared
@@ -104,6 +105,7 @@ SELECT [id] FROM [shop].[orders] WHERE [status] = 'paid'"#,
         vec![family("SELECT [id] FROM [shop].[customers] WHERE [email] = N'a@b.c'", 25.0, &["7", "7002"])];
     pin(
         "query_family_mssql_literals",
+        &s.server.engine,
         &run("query-family", &s),
         r#"id: query-family:0x8A1F · Low · High · score 14.648013306056967 · share Some(0.1227096640020427)
 title: The app sends 25 versions of a read from customers that differ only in literal values
@@ -129,6 +131,7 @@ SELECT [id] FROM [shop].[customers] WHERE [email] = N'a@b.c'"#,
     s.query_families = vec![family("", 30.0, &["7", "7001"]), family("", 30.0, &["7", "7002"])];
     pin(
         "query_family_mssql_no_sample",
+        &s.server.engine,
         &run("query-family", &s),
         r#"id: query-family:0x8A1F · Low · High · score 14.885557044199842 · share Some(0.1227096640020427)
 title: The app sends 30 versions of a query that differ only in how their parameters are declared
@@ -163,6 +166,7 @@ fn postgres_families_differ_in_their_value_lists() {
     s.query_families = vec![family("SELECT id FROM public.orders WHERE id IN ($1, $2)", 12.0, &[])];
     pin(
         "query_family_postgres_value_lists",
+        &s.server.engine,
         &run("query-family", &s),
         r#"id: query-family:0x8A1F · Low · High · score 11.873872809325404 · share Some(0.03181645355912639)
 title: A read from orders is tracked as 12 separate statements
@@ -184,6 +188,7 @@ SELECT id FROM public.orders WHERE id IN ($1, $2)"#,
     s.query_families = vec![family("", 8.0, &[first.as_str(), "90001"])];
     pin(
         "query_family_postgres_no_sample",
+        &s.server.engine,
         &run("query-family", &s),
         r#"id: query-family:0x8A1F · Low · High · score 10.709269960975831 · share None
 title: A query is tracked as 8 separate statements
@@ -237,6 +242,7 @@ fn single_use_plans_say_where_the_setting_is_kept() {
     }
     pin(
         "query_family_plan_cache",
+        &culprit_core::engine_ids::MSSQL,
         &all,
         r#"id: query-family:plan-cache · Medium · High · score 28.666666666666664 · share None
 title: Ad hoc plans with one lookup fill 67% of the cache (2.0 GB)
@@ -343,10 +349,7 @@ fn query_hint_failures_keep_replica_scopes_and_clear_the_observed_replica() {
     for group in ["1", "2"] {
         let finding = hints.iter().find(|finding| finding.id.ends_with(&format!("replica:{group}"))).unwrap();
         assert!(
-            finding
-                .fix
-                .as_ref()
-                .and_then(|fix| fix.sql.as_ref())
+            super::granted_fix(&culprit_core::engine_ids::MSSQL, finding)
                 .unwrap()
                 .contains(&format!("@replica_group_id = {group};"))
         );
@@ -392,6 +395,7 @@ description: Plan-forcing and index recommendations from automatic tuning, force
     });
     pin(
         "tuning_advice_force_with_correction_off",
+        &s.server.engine,
         &advice(&s),
         r#"id: tuning-advice:force:7 · Medium · High · score 73.75477290129452 · share Some(0.5439766525721529)
 title: SQL Server suggests forcing plan 815 for a read from customers (estimated 73% less CPU per run)
@@ -427,6 +431,7 @@ verify: Re-scan: recommendations move from Active to Verifying and then Success.
     });
     pin(
         "tuning_advice_force_gone_with_correction_on",
+        &s.server.engine,
         &advice(&s),
         r#"id: tuning-advice:force:123456 · Low · High · score 2 · share None · inactive
 title: SQL Server suggests forcing plan 12 for query 123456
@@ -465,6 +470,7 @@ verify: If it gets worse, undo with EXEC sp_query_store_unforce_plan @query_id =
     }
     pin(
         "tuning_advice_correction",
+        &s.server.engine,
         &all,
         r#"id: tuning-advice:automatic-plan-correction · Medium · High · score 22 · share None
 title: Automatic plan correction is turned on but isn't running
@@ -533,6 +539,7 @@ fn forced_plans_and_hints_that_stopped_applying_say_why() {
     });
     pin(
         "tuning_advice_failing",
+        &s.server.engine,
         &advice(&s),
         r#"id: tuning-advice:forced-failing:7 · Low · High · score 9.531478917042255 · share None
 title: A forced plan for a read from customers stopped applying 34 times (NO_INDEX)
@@ -647,6 +654,7 @@ fn forced_plans_are_listed_with_who_forced_them() {
     }
     pin(
         "tuning_advice_forced_plans",
+        &s.server.engine,
         &all,
         r#"id: tuning-advice:forced-plans · Low · High · score 8.2 · share None
 title: Automatic tuning forced a plan in Query Store
@@ -800,6 +808,7 @@ fn a_forced_plan_that_scans_past_an_index_says_so() {
     }
     pin(
         "tuning_advice_forced_scan",
+        &s.server.engine,
         &all,
         r#"id: tuning-advice:forced-scan:9 · Low · Medium · score 40.678776880387865 · share Some(0.16547628884843782)
 title: A forced plan makes a read from order_items scan order_items though ix_order_items_order_id could seek it
@@ -920,6 +929,7 @@ fn azure_index_recommendations_say_what_they_would_add() {
     priority.reads = None;
     pin(
         "tuning_advice_azure_indexes",
+        &s.server.engine,
         &advice(&s),
         r#"id: tuning-advice:create-index:shop.orders(channel,created_at) · Medium · Medium · score 28.4 · share None
 title: Azure SQL recommends an index on orders (channel and created_at)
@@ -1006,6 +1016,7 @@ fn azure_index_recommendations_are_weighed_against_the_indexes_there() {
     });
     pin(
         "tuning_advice_weighed",
+        &s.server.engine,
         &advice(&s),
         r#"id: tuning-advice:create-index:shop.support_tickets(priority,customer_id) · Low · Medium · score 8.2 · share None
 title: Azure SQL recommends an index on support_tickets (priority and customer_id)
@@ -1096,6 +1107,7 @@ fn a_low_score_beside_fast_statements_is_nothing_to_create() {
     all.extend(advice(&s));
     pin(
         "tuning_advice_fast_statements",
+        &s.server.engine,
         &all,
         r#"id: tuning-advice:create-index:shop.support_tickets(is_deleted) · Low · Medium · score 8.3 · share None
 title: Azure SQL recommends an index on support_tickets (is_deleted)
@@ -1161,6 +1173,7 @@ fn a_low_azure_score_gives_way_to_a_heavy_statement() {
     all.extend(advice(&recommended(vec![recommend("support_tickets", &["customer_id", "status"], &[], 3.0)])));
     pin(
         "tuning_advice_heavy_statement",
+        &s.server.engine,
         &all,
         r#"id: tuning-advice:create-index:shop.support_tickets(customer_id,status) · Low · Medium · score 8.3 · share None
 title: Azure SQL recommends an index on support_tickets (customer_id and status)
@@ -1301,6 +1314,7 @@ fn a_recommendation_counts_the_statements_on_its_columns() {
     all.extend(advice(&s));
     pin(
         "tuning_advice_statement_counts",
+        &s.server.engine,
         &all,
         r#"id: tuning-advice:create-index:shop.support_tickets(status) · Low · Medium · score 11 · share None
 title: Azure SQL recommends an index on support_tickets (status)
