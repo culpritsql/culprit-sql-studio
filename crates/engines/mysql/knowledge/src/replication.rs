@@ -189,6 +189,12 @@ const TOTALS: &[(&str, &str)] = &[
     ("received-heartbeats", "slave_received_heartbeats"),
 ];
 
+/// Only a native field that supplies this specific portable counter may accompany its key.
+pub fn declares_counter(key: &str, native_name: &str) -> bool {
+    GAUGES.iter().any(|(name, columns, _)| *name == key && columns.contains(&native_name))
+        || TOTALS.contains(&(key, native_name))
+}
+
 fn known_property(name: &str) -> bool {
     REQUIRED_PROPERTIES.iter().chain(OPTIONAL_PROPERTIES).any(|(key, _)| *key == name)
         || CLOCKS.iter().any(|(key, _, _)| *key == name)

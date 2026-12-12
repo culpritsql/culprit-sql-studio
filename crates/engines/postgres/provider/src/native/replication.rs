@@ -2,7 +2,6 @@
 use super::*;
 use culprit_model::{
     MeasurementScope, NativeActivityIdentity, NativeIdentity,
-    measurement::CounterUnit,
     native_counters::{CounterNature, MeasurementValue, NativeCounterSample, NativeCounterSet},
     replication::NativeReplicationSample,
     resources::{Replica, ReplicaCondition, ReplicaRole},

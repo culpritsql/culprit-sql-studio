@@ -98,6 +98,10 @@ impl NativeEngineSpec for Mysql {
         &sql_lint::CONTRIBUTION
     }
 
+    fn declares_replication_counter(&self, key: &str, native_name: &str) -> bool {
+        culprit_mysql_knowledge::replication::declares_counter(key, native_name)
+    }
+
     fn declares_native_source(&self, source: &str) -> bool {
         source == culprit_mysql_knowledge::replication_trends::CHANNEL_SOURCE
     }

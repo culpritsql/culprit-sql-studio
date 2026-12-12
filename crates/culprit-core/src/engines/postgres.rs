@@ -110,6 +110,10 @@ impl NativeEngineSpec for Postgres {
         ]
     }
 
+    fn declares_replication_counter(&self, key: &str, native_name: &str) -> bool {
+        culprit_postgres_knowledge::replication::declares_counter(key, native_name)
+    }
+
     fn replica_statuses(&self, role: crate::ReplicaRole) -> super::ReplicaStatuses {
         match role {
             crate::ReplicaRole::Slot => super::ReplicaStatuses {

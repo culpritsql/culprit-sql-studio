@@ -31,6 +31,11 @@ pub trait NativeEngineSpec: Send + Sync {
         false
     }
 
+    /// Only the registered counter schema establishes which key and native name may be shown together.
+    fn declares_replication_counter(&self, _key: &str, _native_name: &str) -> bool {
+        false
+    }
+
     fn transaction_states(&self) -> &'static [&'static str] {
         &[]
     }

@@ -714,7 +714,12 @@ fn private_replication_sources_cannot_escape_through_coverage_rows_or_their_nati
     let roster = culprit_portable_roster::builtin_roster();
     let source = "REPLICATION-PRIVATE-channel";
     for keyed in [false, true] {
-        let row = native_row(source, "sender", &[("kind", "sender"), ("state", "streaming")]);
+        let mut row = native_row(source, "sender", &[("kind", "sender"), ("state", "streaming")]);
+        let sample = native_sample_mut(&mut row);
+        for id in ["private", "other"] {
+            sample.measurements.identity.qualifiers.insert(format!("{PRIVATE}-{id}"), format!("{PRIVATE}-{id}-value"));
+        }
+        sample.key = sample.measurements.key().unwrap();
         let context = ObservationReadContext::Collector { observed_from: FROM.into(), observed_until: UNTIL.into() };
         let mut read = carrier(context, vec![row]);
         read.sources.push(StateSourceCoverage::collected("REPLICATION-PRIVATE-no-rows".into(), 0));
@@ -742,6 +747,62 @@ fn private_replication_sources_cannot_escape_through_coverage_rows_or_their_nati
         let sample = native_sample(&read.observations[0]);
         assert_eq!(&read.observations[0].source, label);
         assert_eq!(&sample.measurements.counters[0].native_object, label);
+        assert_eq!(sample.measurements.identity.qualifiers.len(), 4);
+        assert!(sample.measurements.identity.qualifiers.contains_key("native_id"));
+        assert!(sample.measurements.identity.qualifiers.contains_key("backend_start"));
         assert_eq!(sample.measurements.counters[0].value, MeasurementValue::Integer("9007199254740993".into()));
+    }
+}
+
+#[test]
+fn shared_replication_counter_labels_require_a_matching_registered_pair() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let pg = ("kept", "kept");
+    let mysql = ("relay-log-bytes", "relay_log_space");
+    for (engine, source, known, foreign) in [
+        (crate::engine_ids::POSTGRES, "pg_replication_slots", pg, mysql),
+        (crate::engine_ids::MYSQL, "replication-channels", mysql, pg),
+    ] {
+        for keyed in [false, true] {
+            let mut row = native_row(source, "REPLICATION-PRIVATE-slot", &[]);
+            let counters = &mut native_sample_mut(&mut row).measurements.counters;
+            let template = counters.pop().unwrap();
+            for (key, name) in [
+                known,
+                foreign,
+                ("REPLICATION-PRIVATE-key", known.1),
+                ("REPLICATION-PRIVATE-other", "REPLICATION-PRIVATE-name"),
+            ] {
+                counters.push(NativeCounterSample { key: key.into(), native_name: name.into(), ..template.clone() });
+            }
+            let context =
+                ObservationReadContext::Collector { observed_from: FROM.into(), observed_until: UNTIL.into() };
+            let mut original = snapshot(engine.clone(), carrier(context, vec![row]));
+            if !keyed {
+                original.redaction_stamps = None;
+            }
+            let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
+            assert_private_and_idempotent(&original, &shared);
+            let read = shared_read(&shared);
+            assert!(read.is_valid());
+            let counters = &native_sample(&read.observations[0]).measurements.counters;
+            assert_eq!(counters.len(), 4);
+            for (index, counter) in counters.iter().enumerate() {
+                let mut expected = template.clone();
+                if index == 0 {
+                    expected.key = known.0.into();
+                    expected.native_name = known.1.into();
+                } else {
+                    assert_ne!(counter.key, foreign.0);
+                    assert_ne!(counter.native_name, foreign.1);
+                    assert_ne!(counter.native_name, known.1);
+                    assert_eq!(culprit_model::RedactionToken::parse(&counter.key).is_ok(), keyed);
+                    assert_eq!(culprit_model::RedactionToken::parse(&counter.native_name).is_ok(), keyed);
+                    expected.key.clone_from(&counter.key);
+                    expected.native_name.clone_from(&counter.native_name);
+                }
+                assert_eq!(counter, &expected);
+            }
+        }
     }
 }

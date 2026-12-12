@@ -26,15 +26,27 @@ impl<'a, 's> SourceLabels<'a, 's> {
         result
     }
 
+    pub(super) fn native_owner(&self) -> &'static dyn crate::engines::NativeEngineSpec {
+        crate::engines::native_spec_for_id(self.owner)
+    }
+
     pub(super) fn name(&mut self, source: &str) -> String {
         if source == self.owner.as_str()
             || matches!(source, crate::observation::SOURCE_ACQUISITION | crate::observation::PROVIDER_ACQUISITION)
             || crate::source_id::ALL.iter().any(|id| crate::same_source(id, source))
-            || crate::engines::native_spec_for_id(self.owner).declares_native_source(source)
+            || self.native_owner().declares_native_source(source)
         {
             return source.to_owned();
         }
         self.detached.distinct(SensitiveKind::SourceName, source, self.lookup)
+    }
+
+    /// A native sample can hold both registered source names and open provider keys.
+    pub(super) fn project(&mut self, kind: SensitiveKind, value: &str) -> String {
+        match kind {
+            SensitiveKind::SourceName => self.name(value),
+            _ => self.detached.distinct(kind, value, self.lookup),
+        }
     }
 
     pub(super) fn note(&mut self, note: &mut CollectorNote, grammar: &crate::dialect::GrammarProfile) {
@@ -67,7 +79,7 @@ impl<'a, 's> SourceLabels<'a, 's> {
             observation.key.clear();
             observation.window = None;
         } else if observation.body.has_provider_sample_key() {
-            observation.key = self.detached.distinct(SensitiveKind::ObservationId, &observation.key, self.lookup);
+            observation.key = self.project(SensitiveKind::ObservationId, &observation.key);
         }
         observation.identity = None;
         observation.source = self.name(&observation.source).into();
