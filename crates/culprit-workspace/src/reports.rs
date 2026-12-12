@@ -965,10 +965,7 @@ fn load_saved_input_for(
 ) -> Result<(crate::analysis::Input, bool)> {
     let bytes = read_report_bytes(path)?;
     let value = analysis_json(path, &bytes)?;
-    let owned = match (row, value.get(storage::OWNER_KEY).and_then(serde_json::Value::as_str)) {
-        (Some(row), Some(owner)) if culprit_core::telemetry::valid_digest(owner) => owner == report_route(row)?,
-        _ => false,
-    };
+    let owned = check_report_owner(value.get(storage::OWNER_KEY), row, || EngineRefusal::InvalidSource.into())?;
     let input = decode_analysis_input(path, value, roster, purpose)?;
     require_saved_owner(&input.snapshot, row)?;
     Ok((input, owned))
@@ -1009,33 +1006,32 @@ pub(crate) fn load_route_input(
     let bytes = read_report_bytes(path)?;
     let mut value = analysis_json(path, &bytes)?;
     let owner = value.as_object_mut().and_then(|object| object.remove(storage::OWNER_KEY));
-    if purpose == ReplayPurpose::SelectRoute {
-        check_report_route(owner.as_ref(), route)?;
-    }
+    let owned =
+        check_report_owner(owner.as_ref(), Some(&route.stored), || crate::reporting::report_route_denied(&route.name))?;
     let (input, collected) = decode_replay_input(path, value, Some(roster), purpose)?;
     if input.snapshot.id != selected_id || !input.snapshot.identity_names_this_database() {
         return Err(culprit_core::EngineRefusal::InvalidSource.into());
     }
     input.validate_retained_binding()?;
-    if purpose != ReplayPurpose::SelectRoute {
-        check_report_route(owner.as_ref(), route)?;
-    }
-    Ok((input, collected, owner.is_some()))
+    Ok((input, collected, owned))
 }
 
-fn check_report_route(owner: Option<&serde_json::Value>, route: &crate::connection::SavedRoute) -> Result<()> {
-    // A report from the public path-based writer uses the selected saved directory as its association.
-    // A report carrying explicit provenance must match it even when read by the owner.
-    if let Some(owner) = owner {
-        let owner = owner
-            .as_str()
-            .filter(|value| culprit_core::telemetry::valid_digest(value))
-            .ok_or(culprit_core::EngineRefusal::InvalidSource)?;
-        if owner != report_route(&route.stored)? {
-            return Err(crate::reporting::report_route_denied(&route.name));
-        }
+/// Explicit provenance binds every saved reader before replay. A path-based report can be
+/// associated with a directory without acquiring that route's token authority.
+fn check_report_owner(
+    owner: Option<&serde_json::Value>,
+    row: Option<&crate::store::StoredConnection>,
+    denied: impl FnOnce() -> Error,
+) -> Result<bool> {
+    let (Some(owner), Some(row)) = (owner, row) else { return Ok(false) };
+    let owner = owner
+        .as_str()
+        .filter(|value| culprit_core::telemetry::valid_digest(value))
+        .ok_or(EngineRefusal::InvalidSource)?;
+    if owner != report_route(row)? {
+        return Err(denied());
     }
-    Ok(())
+    Ok(true)
 }
 
 pub(crate) fn attach_selected_collection(
@@ -1045,8 +1041,11 @@ pub(crate) fn attach_selected_collection(
     roster: &Roster,
 ) -> Result<()> {
     let evidence = report.evidence.as_mut().ok_or(EngineRefusal::InvalidSource)?;
-    evidence.collected =
-        Some(collected.admit(&evidence.input, roster).map_err(|error| saved_report_error(path, error))?);
+    let mut original = collected.admit(&evidence.input, roster).map_err(|error| saved_report_error(path, error))?;
+    // Only the prepared analysis copy gets route stamps. Deferred evidence follows the same
+    // rule as an eagerly admitted original even when the file claimed it was already shared.
+    crate::redaction_ingress::detach_snapshot(&mut original);
+    evidence.collected = Some(original);
     storage::share_native_text(report);
     Ok(())
 }

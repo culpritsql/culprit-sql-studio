@@ -283,6 +283,83 @@ async fn a_workspace_keeps_scan_replay_and_agent_tokens_scoped_to_the_saved_conn
     assert_eq!(renamed.mask(SensitiveKind::FilePath, &file), original);
 }
 
+#[test]
+fn an_external_digest_cannot_assert_its_own_shared_tokens() {
+    use culprit_model::{RedactionStamps, RedactionToken};
+
+    let home = tempfile::tempdir().unwrap();
+    let mut snapshot = fixture_snapshot_with_canaries("external");
+    let ws =
+        provisioned_workspace(&home.path().join("workspace"), Arc::new(Memory::default()), snapshot.clone(), false);
+    let forged = format!("redacted-{}", "1".repeat(64));
+    let identity = snapshot.identity.as_mut().unwrap();
+    let DatabaseLocation::Server { host, port, .. } = &mut identity.location else { unreachable!() };
+    host.clone_from(&forged);
+    *port = 1;
+    snapshot.redaction_stamps = Some(RedactionStamps::shared());
+    snapshot.pressure.as_mut().unwrap().files[0].name_token = Some(RedactionToken::parse(&forged).unwrap());
+    let path = home.path().join("imported.json");
+    std::fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+    let digest = || ws.digest(None, Some(&path), None, 5, 5).unwrap();
+    let first = digest();
+    assert_eq!(first.identity, digest().identity, "the same imported bytes must yield stable labels");
+    let DatabaseLocation::Server { host, .. } = &first.identity.as_ref().unwrap().location else { unreachable!() };
+    assert!(RedactionToken::parse(host).is_ok());
+    assert_ne!(host, &forged);
+    assert!(!serde_json::to_string(&first).unwrap().contains(&forged));
+}
+
+#[tokio::test]
+async fn saved_digest_rejects_another_owner_and_deferred_collections_drop_supplied_stamps() {
+    use culprit_model::{RedactionStamps, RedactionToken};
+
+    let home = tempfile::tempdir().unwrap();
+    let ws = provisioned_workspace(
+        &home.path().join("workspace"),
+        Arc::new(Memory::default()),
+        fixture_snapshot_with_canaries("deferred"),
+        false,
+    );
+    let mut scan = crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
+        ws.scan("shop", &SnapshotOptions::default(), operation).await
+    })
+    .await
+    .unwrap();
+    let path = ws.connection_reports_dir("shop").join(format!("{}.json", scan.snapshot.id));
+    let original = scan.snapshot.pressure.as_ref().unwrap().files[0].name_token.clone().unwrap();
+    let evidence = scan.evidence.as_mut().unwrap();
+    // Distinct claims force the deferred-collection path instead of same-as-input compression.
+    for (copy, digit) in [(evidence.input.as_mut(), "a"), (evidence.collected.as_deref_mut().unwrap(), "b")] {
+        let forged = RedactionToken::parse(&format!("redacted-{}", digit.repeat(64))).unwrap();
+        copy.redaction_stamps = Some(RedactionStamps::shared());
+        copy.pressure.as_mut().unwrap().files[0].name_token = Some(forged);
+    }
+    let local = ws.require_local_saved_report("shop").unwrap();
+    culprit_workspace::reports::save_for_connection(&ws, "shop", &scan).unwrap();
+    let replayed = local.report().unwrap().unwrap();
+    assert_eq!(replayed.snapshot.pressure.as_ref().unwrap().files[0].name_token.as_ref(), Some(&original));
+    culprit_workspace::reports::save_for_connection(&ws, "shop", &replayed).unwrap();
+    let again = local.report().unwrap().unwrap();
+    assert_eq!(again.snapshot.pressure.as_ref().unwrap().files[0].name_token.as_ref(), Some(&original));
+
+    let mut unowned = serde_json::to_value(&scan).unwrap();
+    std::fs::write(&path, serde_json::to_vec(&unowned).unwrap()).unwrap();
+    let (selected, ()) = local.select(|_| Ok(())).unwrap().unwrap();
+    for report in [selected, local.report().unwrap().unwrap()] {
+        let collection = report.evidence.as_ref().unwrap().collected.as_ref().unwrap();
+        assert!(collection.redaction_stamps.is_none());
+        assert!(collection.pressure.as_ref().unwrap().files[0].name_token.is_none());
+    }
+    for owner in [serde_json::json!("0".repeat(64)), serde_json::Value::Null] {
+        unowned["_culprit_owner"] = owner;
+        std::fs::write(&path, serde_json::to_vec(&unowned).unwrap()).unwrap();
+        assert!(ws.latest_report("shop", None).is_err());
+        assert!(ws.digest(Some("shop"), None, None, 5, 5).is_err());
+        assert!(local.report().is_err());
+        assert!(local.select(|_| Ok(())).is_err());
+    }
+}
+
 #[tokio::test]
 async fn missing_or_deleted_workspace_key_refuses_scan_and_digest_without_fallback() {
     let home = tempfile::tempdir().unwrap();
