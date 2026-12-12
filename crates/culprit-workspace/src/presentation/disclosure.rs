@@ -908,6 +908,19 @@ pub(crate) fn advice_query_previews(
     }
 }
 
+/// The first field of a qualified table name can be a database. Ask the same relation
+/// projection used by query handles before treating it as a publishable schema.
+fn project_advice_relation(schema: &mut String, table: &mut String, policy: SqlDisclosure) {
+    let full = format!("{schema}.{table}");
+    let grammar = policy.grammar();
+    *schema = if policy.object_name(&full).as_deref() == Some(full.as_str()) {
+        sanitize_relation_identifier(schema, grammar, 1, 1)
+    } else {
+        culprit_model::REDACTED_PLACEHOLDER.into()
+    };
+    *table = sanitize_relation_identifier(table, grammar, 1, 1);
+}
+
 /// One shared disclosure projection for [`culprit_core::IndexAdvice`] across MCP and CLI JSON outputs.
 pub fn index_advice(
     advice: &mut culprit_core::IndexAdvice,
@@ -960,8 +973,7 @@ pub fn index_advice(
             verify,
             finding_id,
         } = candidate;
-        sanitize_ident(schema);
-        sanitize_ident(table);
+        project_advice_relation(schema, table, policy);
         for key in keys {
             sanitize_ident(key);
         }
@@ -971,7 +983,7 @@ pub fn index_advice(
         sanitize_opt_ident(widens);
         mask_string(reason, policy);
         *sql = sql.as_ref().map(|text| policy.redact_suggested(text)).transpose()?;
-        *filter = filter.as_deref().map(|text| policy.sql(text).into_owned());
+        *filter = filter.as_deref().map(|text| policy.expression(text).into_owned());
         mask_opt_string(write_cost, policy);
         for request in requests {
             let culprit_core::MergedRequest { equality, inequality, include, lookups: _, improvement: _ } = request;
@@ -1007,8 +1019,7 @@ pub fn index_advice(
             caveats,
             finding_id,
         } = cleanup;
-        sanitize_ident(schema);
-        sanitize_ident(table);
+        project_advice_relation(schema, table, policy);
         sanitize_ident(index);
         for key in keys {
             sanitize_ident(key);
@@ -1040,8 +1051,7 @@ pub fn index_advice(
             queries: _,
             finding_id,
         } = table;
-        sanitize_ident(schema);
-        sanitize_ident(table);
+        project_advice_relation(schema, table, policy);
         mask_string(reason, policy);
         *sql = sql.as_ref().map(|text| policy.redact_suggested(text)).transpose()?;
         if let Some(finding_id) = finding_id {
@@ -1495,6 +1505,31 @@ mod tests {
         assert_eq!(granted.matches("[private_").count(), 1, "{granted}");
         assert!(granted.ends_with('…'), "{granted}");
         assert!(redacted.chars().count() <= 240 && granted.chars().count() <= 240);
+    }
+
+    #[test]
+    fn advisor_relation_projection_keeps_schemas_and_builtin_namespaces_without_database_labels() {
+        use culprit_core::engine_ids;
+        let roster = culprit_portable_roster::builtin_roster();
+        for (engine, raw, expected) in [
+            (engine_ids::MYSQL, "tenant43", culprit_model::REDACTED_PLACEHOLDER),
+            (engine_ids::CLICKHOUSE, "tenant43", culprit_model::REDACTED_PLACEHOLDER),
+            (engine_ids::SQLITE, "tenant43", culprit_model::REDACTED_PLACEHOLDER),
+            (engine_ids::SQLITE, "main", "main"),
+            (engine_ids::SQLITE, "temp", "temp"),
+            (engine_ids::MSSQL, "shop43", "shop43"),
+            (engine_ids::POSTGRES, "shop43", "shop43"),
+            (engine_ids::YUGABYTE, "shop43", "shop43"),
+        ] {
+            let policy = SqlDisclosure::redacted(roster.require(&engine).unwrap());
+            let mut schema = raw.to_owned();
+            let mut table = "orders82".to_owned();
+            for _ in 0..2 {
+                super::project_advice_relation(&mut schema, &mut table, policy);
+                assert_eq!(schema, expected, "{engine:?}");
+                assert_eq!(table, "orders82");
+            }
+        }
     }
 
     #[test]
