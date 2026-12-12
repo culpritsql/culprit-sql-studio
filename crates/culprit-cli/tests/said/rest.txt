@@ -369,12 +369,12 @@ error: Name a connection, or pass --file with a saved deadlock
 [exit 1]
 $ culprit --format text deadlocks x --since soon
 [stderr]
-error: Can't read `soon` as a time span
+error: Can't read `[redacted]` as a time span
 hint: Use 90m, 24h or 7d.
 [exit 1]
 $ culprit --format text deadlocks x --since 3w
 [stderr]
-error: Unknown time unit `w`
+error: Unknown time unit `[redacted]`
 hint: Use 90m, 24h or 7d.
 [exit 1]
 $ culprit --format text deadlocks x --since 0h
@@ -422,10 +422,42 @@ $ culprit --format text explain x
 error: Pass --sql, --file or --query-id
 [exit 1]
 $ culprit --format md waits --file <repo>/fixtures/pg-demo.report.json
-[stderr]
-error: This command has no Markdown output
-hint: Markdown is available for scan, findings, show, dashboard, analyze, verify, export, plan export and lint-sql; use --format text or json here.
-[exit 1]
+```text
+Where pg-demo's database time goes · Statement timing from pg_stat_statements, the 5 hours since statistics were reset
+
+ 100%  ████████████████████  Disk reads                12.6 s   data file reads and writes
+                             An update of wide recorded 23 ms in this category, with 11K native page reads per execution. Compare file-read latency under comparable work before choosing a change.
+                             23 ms recorded  query -463560455567765064 UPDATE archive.wide SET touched = touched + $1 WHERE id % $2 = $3
+                             0.40 ms recorded  query -967240904657798800 SELECT o12.status FROM orders o1 JOIN orders o2 ON o2.id = o1.id JOIN…
+                             0.14 ms recorded  query 6425265648074738764 SELECT count(*), sum(price * $1), max(length(name)) FROM products…
+
+Note: Recorded totals may accumulate across parallel workers; their per-execution averages are not elapsed run durations.
+
+Note: Category totals and per-query totals may cover different populations; they are not compared as percentages.
+
+Note: Query attribution includes observed totals; missing categories are not measured zeroes.
+
+Note: PostgreSQL records per-statement I/O totals, which can overlap across parallel workers. CPU and lock waits remain unknown; use Right now to sample current sessions.
+
+Health ("since start" covers 6 h 59 min)
+    Reads served from shared_buffers         55.29%  since start Reads served by PostgreSQL's shared_buffers; misses may be served by the operating system cache. The ratio alone does not establish slow storage or a memory shortage.
+    Temporary files written since reset      661 MB  since start Temporary data written by this database over its statistics period. This amount alone does not establish a performance problem; the findings identify costly spills.
+    Commits                                   0.7/s  since start
+    Transactions rolled back                  0.25%  since start Rollbacks can be deliberate application behavior. This historical share alone does not establish failed requests.
+    Deadlocks                                     1  since start A count over the statistics period, not deadlocks happening now. The deadlock finding uses the amount and period recorded.
+    Checkpoints (whole server)                   32  since start
+    Checkpoints forced early (whole server)     15.62%  since start Requested checkpoints include WAL-triggered checkpoints, manual CHECKPOINT, backups and CREATE DATABASE. This shared historical ratio does not identify their cause or establish current write pressure.
+    Connections in use (whole server)         6.19%  when scanned …
+    Oldest transaction holding cleanup        4.2 s  when scanned …
+
+Storage (average per operation, since start)
+  [redacted]                         reads   untimed × 11      writes   untimed × 1.4K  
+  [redacted]                         reads      3 µs × 16.5M   writes      4 µs × 359K  
+
+Replication
+  slot        [replica]#00000002           inactive · physical · 1.1 GB kept
+
+```
 $ culprit --format sarif top x --report <repo>/fixtures/pg-demo.report.json
 [stderr]
 error: This command has no SARIF output
@@ -433,13 +465,13 @@ hint: SARIF is available for lint-sql, drift, scan, findings and analyze; use --
 [exit 1]
 $ culprit --format text --lang xx plan show nowhere
 [stderr]
-culprit: no language "xx" (known: en, de, es, fr, pt-BR, ru, ja, zh-Hans, ko); writing English
+culprit: no language [redacted] (known: en, de, es, fr, pt-BR, ru, ja, zh-Hans, ko); writing English
 error: No file 'nowhere'
 hint: Pass a plan file, `-` for stdin, or <connection>:<query_id>[:<plan_id>]
 [exit 1]
 $ culprit --format text changes x --recent soon
 [stderr]
-error: invalid value 'soon' for '--recent <RECENT>': Can't read `soon` as a time span. Use 90m, 24h or 7d.
+error: invalid value '[redacted]' for '--recent <RECENT>': Can't read `[redacted]` as a time span. Use 90m, 24h or 7d.
 
 For more information, try '--help'.
 [exit 2]
@@ -511,7 +543,7 @@ $ culprit --format sarif drift <repo>/fixtures/mssql-demo.report.json <repo>/fix
             }
           ],
           "message": {
-            "text": "shop.orders has the same index under different names: ix_orders_channel in mssql-demo, ix_orders_by_channel in mssql-demo-staging."
+            "text": "shop.orders has the same index under different names: ix_orders_channel in mssql-demo, [redacted] in mssql-demo-staging."
           },
           "ruleId": "drift:index"
         },

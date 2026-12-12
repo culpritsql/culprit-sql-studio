@@ -20,25 +20,25 @@ $ culprit --format text findings x --report <repo>/fixtures/mssql-demo.report.js
   9  ●  …  · …
        chatty-query:6
  10  ●  …  · …
-       plan-warnings:implicit-conversion:customers.email
+       plan-warnings:[redacted]
  11  ●  …  · …
-       missing-index:shop.order_items(order_id)
+       missing-index:[redacted]-1
  12  ●  …  · …
        config:read-committed-snapshot
  13  ●  …  · …
        regression:8
  14  ●  …  · …
-       unindexed-fk:shop.ticket_events(ticket_id)
+       unindexed-fk:[redacted]
  15  ●  …  · …
-       missing-index:shop.orders(shipped_at)
+       missing-index:[redacted]-2
  16  ●  …  · …
-       duplicate-index:shop.orders.ix_orders_status
+       duplicate-index:[redacted]-1
  17  ●  …  · …
-       duplicate-index:shop.products.ix_products_sku
+       duplicate-index:[redacted]-2
  18  ●  …  · …
        big-result:264
  19  ●  …  · …
-       untrusted-constraint:archive.child
+       untrusted-constraint:[redacted]
  20  ●  …  · …
        config:cost-threshold-for-parallelism
  21  ●  …  · …
@@ -50,11 +50,11 @@ Information and history (5)
  23  ○  …
        temp-spill:263
  24  ○  …
-       hot-rows:shop.orders
+       hot-rows:[redacted]
  25  ○  …
-       lock-escalations:shop.support_tickets
+       lock-escalations:[redacted]
  26  ○  …
-       last-page-insert:archive.hot.pk_hot
+       last-page-insert:[redacted]
  27  ○  …
        log-volume:255
 
@@ -65,140 +65,111 @@ Check coverage: 5 assessed without a finding; 39 limited by missing or incomplet
 Next: culprit show mssql-demo 'heavy-query:138'
 $ culprit --format text top x --report <repo>/fixtures/mssql-demo.report.json
 Query Store · the last 5 hours · share of DB time · runs · avg
-  34%         4     28.7 s  138       UPDATE [shop].[orders] set [status] = [status] WHERE [id]=@1
-  27%         6     15.0 s  263       SELECT COUNT_BIG(*) FROM shop.order_items a JOIN shop.order_items b ON a.id % ? = b.id % ?
-  21%         3     23.9 s  143       SELECT [status] FROM [shop].[orders] WHERE [id]=@1
+  34%         4     28.7 s  138       UPDATE [shop].[orders] set [status] = [status] WHERE [id]=?
+  27%         6     15.0 s  263       SELECT COUNT_BIG(*) FROM shop.order_items a JOIN shop.order_items b ON a.id % ? = b.id %…
+  21%         3     23.9 s  143       SELECT [status] FROM [shop].[orders] WHERE [id]=?
    7%      1.2K      18 ms  7         SELECT [id], [name], [segment] FROM [shop].[customers] WHERE [email] = @P1
-   4%       300      45 ms  249       SELECT COUNT(*) FROM shop.orders o1 JOIN shop.customers c1 ON c1.id = o1.customer_id JOIN 
-   2%       600      11 ms  9         SELECT [product_id], [quantity], [unit_price] FROM [shop].[order_items] WHERE [order_id] =
-   2%      4.0K     1.4 ms  10        SELECT [id], [subject], [opened_at], [status] FROM [shop].[support_tickets] WHERE [priorit
-   1%       300      17 ms  8         SELECT [id], [total] FROM [shop].[orders] WHERE [shipped_at] >= DATEADD(day, @P1, '?') AND
+   4%       300      45 ms  249       SELECT COUNT(*) FROM shop.orders o1 JOIN shop.customers c1 ON c1.id = o1.customer_id JOIN…
+   2%       600      11 ms  9         SELECT [product_id], [quantity], [unit_price] FROM [shop].[order_items] WHERE [order_id]…
+   2%      4.0K     1.4 ms  10        SELECT [id], [subject], [opened_at], [status] FROM [shop].[support_tickets] WHERE…
+   1%       300      17 ms  8         SELECT [id], [total] FROM [shop].[orders] WHERE [shipped_at] >= DATEADD(day, @P1, '?')…
   <1%       771     3.4 ms  146       SELECT @c = COUNT(*) FROM telemetry.events WHERE tenant = @t AND payload <> '?'
-  <1%         4     601 ms  161       UPDATE [shop].[orders] set [total] = [total]+@1 WHERE [id]=@2
+  <1%         4     601 ms  161       UPDATE [shop].[orders] set [total] = [total]+? WHERE [id]=?
   <1%       60K    0.01 ms  6         SELECT [id], [name], [price] FROM [shop].[products] WHERE [id] = @P1
   <1%         1     528 ms  255       UPDATE archive.wide SET pad = REPLICATE('?', ?)
   <1%        25      13 ms  264       SELECT id, order_id, product_id, quantity FROM shop.order_items WHERE id <= @n
-  <1%      4.0K    0.06 ms  5         SELECT TOP (?) [id], [status], [total], [created_at] FROM [shop].[orders] WHERE [customer_
+  <1%      4.0K    0.06 ms  5         SELECT TOP (?) [id], [status], [total], [created_at] FROM [shop].[orders] WHERE…
   <1%       200    0.05 ms  246       SELECT TOP (?) total / @d AS share FROM shop.orders WHERE id = ?
 $ culprit --format text indexes <repo>/fixtures/mssql-demo.report.json
-Index advisor · mssql-demo  usage counted in the recorded counters
+Index advisor · mssql-demo  usage counted during the recorded period
 
 Add (3)
    1  shop.order_items (order_id)  6% of DB time · 2 queries
-      SQL Server's optimizer asked for it 300 times in the recorded counters and estimates those lookups would be about 99% cheaper. The 2 queries behind it account for 6% of database time.
+      The optimizer recorded a request for an index on these columns.
       CREATE NONCLUSTERED INDEX [IX_order_items_order_id]
           ON [shop].[order_items] ([order_id])
           WITH (ONLINE = ON);
    2  shop.orders (shipped_at) include (total)  1% of DB time · 1 query
-      SQL Server's optimizer asked for it 150 times in the recorded counters and estimates those lookups would be about 81% cheaper. The query behind it accounts for 1% of database time.
+      The optimizer recorded a request for an index on these columns.
       CREATE NONCLUSTERED INDEX [IX_orders_shipped_at]
           ON [shop].[orders] ([shipped_at])
           INCLUDE ([total])
           WITH (ONLINE = ON);
    3  shop.ticket_events (ticket_id)  
-      ticket_id is the foreign key to support_tickets. Without an index, deleting or re-keying a row in support_tickets reads all 800K rows of shop.ticket_events looking for matches, and joins from support_tickets can't seek.
+      An index starting with these foreign key columns can avoid a scan when a parent row changes.
       CREATE NONCLUSTERED INDEX [IX_ticket_events_ticket_id]
           ON [shop].[ticket_events] ([ticket_id])
           WITH (ONLINE = ON);
 
 Clean up (2)
   covered    shop.orders.ix_orders_status  26.5 MB
-             Its keys are the start of ix_orders_status_created's, so any seek it serves ix_orders_status_created serves too.
+             These keys form the start of a wider index. Check whether any query benefits from the narrower index.
              DROP INDEX [ix_orders_status] ON [shop].[orders];
   duplicate  shop.products.ix_products_sku  648 KB
-             Same keys as uq_products_sku: the same index twice, both maintained on every write.
+             Another index has the same keys. Compare their definitions and constraints before keeping just one.
              DROP INDEX [ix_products_sku] ON [shop].[products];
 
-Index usage counters have counted for an unknown time; an index has to go unread for a week before it's listed to clean up.
+Check the original report for limits on the available index evidence.
 $ culprit --format text dashboard <repo>/fixtures/mssql-demo.report.json
-mssql-demo · SQL Server 2022 · culprit_demo
-Query Store, the last 5 hours · local · scanned <age>
+mssql-demo · SQL Server 2022 · [redacted]
+5 hours · local · scanned <age>
 
-Needs a look: 22 opportunities; the top ones touch 3 min of database time over the last 5 hours (61%).
+Needs a look: Findings · High 3 · Medium 9 · Low 10 · Information and history 5
 
-● Database time     Database time is steady: 6 min over the last 5 hours.
-                    Database time 6 min · Runs 71K · On CPU 27% · Covers 5 hours
+● Database time     Database time 6 min · Runs 71K · On CPU 27% · Covers 5 hours
                     → culprit changes mssql-demo
 
-● Findings          22 opportunities; the top ones touch 3 min of database time over the last 5 hours (61%).
-                    High 3 · Medium 9 · Low 10 · Information and history 5
-                    ● An update of orders takes 2 min of database time over the last 5 hours (34%), with at least 2 min of recorded waiting (Lock)  2 min of database time over the last 5 hours (34%)
-                    ● A read from order_items times out on every run, at about 15 s  100% of runs fail
-                    ● A read from orders fails 25% of the time  25% of runs fail
+● Findings          High 3 · Medium 9 · Low 10 · Information and history 5
                     → culprit findings mssql-demo
 
-○ Top queries       One query is 34% of database time: an update of orders.
-                    16 queries tracked over the last 5 hours.
-                    Top query 34% · Top five 93% · Queries 16
-                    · an update of orders  34%  id 138
-                    · a read from order_items  27%  id 263
-                    · a read from orders  21%  id 143
+○ Top queries       Top query 34% · Top five 93% · Queries 16
+                    · id 138
+                    · id 263
+                    · id 143
                     → culprit top mssql-demo
 
-● Where time goes   Largest recorded categories: in-memory contention (77%), then parallel queries (17%).
-                    A read from orders recorded 1 min in this category.
-                    Recorded category time 2 min
-                    · In-memory contention  77%  id 249
-                    · Parallel queries  17%  id 249
-                    · Memory  6%  id 9
+● Where time goes   Recorded category time 2 min
+                    · id 249
+                    · id 249
+                    · id 9
                     → culprit waits mssql-demo
 
-○ Right now         Sessions weren't read for this dashboard.
-                    The app reads them every few seconds; `culprit live` reads them once.
+○ Right now         For context
                     → culprit live mssql-demo
 
-● Health            The one graded signal looks healthy.
-                    Each signal states the period it measures.
-                    Bad 0 · Watch 0 · Healthy 1
-                    ● Waiting for memory  0
-                    ○ Plans compiled (whole server)  45.89%
-                    ○ Page life expectancy (whole server)  1 h 7 min
+● Health            Bad 0 · Watch 0 · Healthy 1
                     → culprit waits mssql-demo
 
-○ Deadlocks         The source does not establish deadlock counts for this database. Recorded incidents remain available in deadlock history.
+○ Deadlocks         Not available here
                     → culprit deadlocks mssql-demo
 
-○ Indexes           3 new indexes would help queries that take 8% of database time; 2 indexes can go (27.1 MB).
-                    Index usage counters have counted for an unknown time; an index has to go unread for a week before it's listed to clean up.
-                    To add 3 · To clean up 2 · Space back 27.1 MB · Tables to look at 0
-                    · order_items (order_id)  6%  id 9
-                    · orders (shipped_at)  1%  id 8
-                    · ticket_events (ticket_id)
+○ Indexes           To add 3 · To clean up 2 · Space back 27.1 MB · Tables to look at 0
+                    · id 9
+                    · id 8
                     → culprit indexes mssql-demo
 
-● Plans             5 of 12 current query plans have something to fix; a missing index shows up in 3 plans (8% of database time).
-                    12 current queries have plans. 1 past or one-off query is excluded.
-                    Current plans 12 · With problems 5
-                    ● A missing index  3 plans  id 249
-                    ● An implicit conversion  1 plan  id 7
-                    ● A nested loop repeating thousands of times  1 plan  id 263
+● Plans             Current plans 12 · With problems 5
+                    · id 249
+                    · id 7
+                    · id 263
                     → culprit explain mssql-demo --query-id 249
 
-○ Storage           Native I/O timings are recorded; their accounting does not establish physical storage speed.
-                    tempdb log: tempdb, over an unknown statistics period Native accounting: reads count storage operations; writes count non-durable log work.; culprit_demo log: this database, over an unknown statistics period Native accounting: reads count storage operations; writes count storage operations.; culprit_demo: this database, over an unknown statistics period Native accounting: reads count storage operations; writes count storage operations.; tempdb: tempdb, over an unknown statistics period Native accounting: reads count storage operations; writes count storage operations.
-                    ○ tempdb log  Native average: 2.2 ms (non-durable log work).
-                    ○ culprit_demo log (this database)  632 µs per write
-                    ○ culprit_demo (this database)  40 µs per read
+○ Storage           For context
                     → culprit waits mssql-demo
 
-○ Connections       This scan has no connection counters.
+○ Connections       Not available here
                     → culprit waits mssql-demo
 
-● Replication       No availability group or geo-replica: nothing can fall behind.
+● Replication       Fine
                     → culprit waits mssql-demo
 
-● Failing queries   A read from order_items times out on every run, at about 15 s.
-                    Statements 3 · Unfinished runs 57
-                    ● a read from orders  25% of runs  id 246
-                    ● a read from order_items  every run  id 263
-                    ○ an update of orders  1 of 4 runs  id 161
+● Failing queries   Statements 3 · Unfinished runs 57
+                    · id 246
+                    · id 263
+                    · id 161
                     → culprit findings mssql-demo
 
-○ Query statistics  Query Store covers the last 5 hours: 16 queries, 13 with plans.
-                    1 check is locked: Repeated statements within logged requests needs Application query log.
-                    Queries 16 · All queries with plans 13 · Covers 5 hours · Locked checks 1
-                    ○ Query Store records every statement, including one-off ones
-                    ALTER DATABASE [culprit_demo] SET QUERY_STORE (QUERY_CAPTURE_MODE = AUTO);
+○ Query statistics  Queries 16 · All queries with plans 13 · Covers 5 hours · Locked checks 1
                     → culprit doctor mssql-demo
 $ culprit --format text waits --file <repo>/fixtures/mssql-demo.report.json
 Where mssql-demo's database time goes · Query Store, last 5 hours
@@ -206,27 +177,27 @@ Where mssql-demo's database time goes · Query Store, last 5 hours
   77%  ███████████████·····  In-memory contention       1 min   Latch
                              A read from orders recorded 1 min in this category.
                              1 min recorded  query 249      SELECT COUNT(*) FROM shop.orders o1 JOIN shop.customers c1 ON c1.id =…
-                             47.1 s recorded  query 9        SELECT [product_id], [quantity], [unit_price] FROM [shop].[order_item…
-                             35.2 s recorded  query 8        SELECT [id], [total] FROM [shop].[orders] WHERE [shipped_at] >= DATEA…
+                             47.1 s recorded  query 9        SELECT [product_id], [quantity], [unit_price] FROM [shop].…
+                             35.2 s recorded  query 8        SELECT [id], [total] FROM [shop].[orders] WHERE [shipped_at] >=…
   17%  ███·················  Parallel queries          17.7 s   Parallelism
                              A read from orders recorded 2 min in this category. Inspect measured worker activity and the actual plan before attributing the delay or changing indexes.
                              2 min recorded  query 249      SELECT COUNT(*) FROM shop.orders o1 JOIN shop.customers c1 ON c1.id =…
-                             8.6 s recorded  query 9        SELECT [product_id], [quantity], [unit_price] FROM [shop].[order_item…
-                             5.8 s recorded  query 8        SELECT [id], [total] FROM [shop].[orders] WHERE [shipped_at] >= DATEA…
+                             8.6 s recorded  query 9        SELECT [product_id], [quantity], [unit_price] FROM [shop].…
+                             5.8 s recorded  query 8        SELECT [id], [total] FROM [shop].[orders] WHERE [shipped_at] >=…
    6%  █···················  Memory                     5.9 s   Memory
                              A read from order_items recorded 1.6 s in this category.
-                             1.6 s recorded  query 9        SELECT [product_id], [quantity], [unit_price] FROM [shop].[order_item…
+                             1.6 s recorded  query 9        SELECT [product_id], [quantity], [unit_price] FROM [shop].…
                              539 ms recorded  query 249      SELECT COUNT(*) FROM shop.orders o1 JOIN shop.customers c1 ON c1.id =…
-                             22 ms recorded  query 5        SELECT TOP (20) [id], [status], [total], [created_at] FROM [shop].[or…
+                             22 ms recorded  query 5        SELECT TOP (?) [id], [status], [total], [created_at] FROM [shop].…
   <1%  ····················  CPU                       423 ms   CPU
                              A read from order_items recorded 15.2 s in this category.
-                             15.2 s recorded  query 263      SELECT COUNT_BIG(*) FROM shop.order_items a JOIN shop.order_items b O…
+                             15.2 s recorded  query 263      SELECT COUNT_BIG(*) FROM shop.order_items a JOIN shop.order_items b…
                              190 ms recorded  query 249      SELECT COUNT(*) FROM shop.orders o1 JOIN shop.customers c1 ON c1.id =…
   <1%  ····················  Locks                      15 ms   Lock
                              An update of orders recorded 2 min of lock waiting. Use Live to capture the blocked request, native resource and holder before choosing a change.
-                             2 min recorded  query 138      UPDATE [shop].[orders] set [status] = [status] WHERE [id]=@1
-                             1 min recorded  query 143      SELECT [status] FROM [shop].[orders] WHERE [id]=@1
-                             2.4 s recorded  query 161      UPDATE [shop].[orders] set [total] = [total]+@1 WHERE [id]=@2
+                             2 min recorded  query 138      UPDATE [shop].[orders] set [status] = [status] WHERE [id]=?
+                             1 min recorded  query 143      SELECT [status] FROM [shop].[orders] WHERE [id]=?
+                             2.4 s recorded  query 161      UPDATE [shop].[orders] set [total] = [total]+? WHERE [id]=?
 
 Note: Recorded totals may accumulate across parallel workers; their per-execution averages are not elapsed run durations.
 
@@ -237,58 +208,58 @@ Note: Query attribution includes observed totals; missing categories are not mea
 Health
     Plans compiled (whole server)            45.89%  recorded counters New plan compilations compared with batches across the server. Compilation is normal; the ratio alone does not establish pressure in this database.
     Page life expectancy (whole server)   1 h 7 min  when scanned A server cache counter at the scan's instant. There is no universal healthy number of seconds; cache size, workload and measured I/O matter.
-  ○ Waiting for memory                            0  when scanned No requests in this queue when the scan ran. Historical waits are reported separately.
+  ○ Waiting for memory                            0  when scanned …
     Scheduling share of recorded waits (whole server)      1.76%  recorded counters The share of recorded waiting spent ready to run, before a worker was scheduled. This is not CPU utilization and alone does not establish CPU pressure.
     Recorded worker wait time (whole instance)      1.1 s  recorded counters
     Version store (tempdb)                      0 B  when scanned Space occupied by row versions now. Keeping versions is normal; the amount alone does not establish a problem. Long transactions and storage pressure need their own evidence.
 
 Storage (average per operation, since start)
-  culprit_demo_log                   reads     29 µs × 104     writes    632 µs × 26K   
-  culprit_demo                       reads     40 µs × 3.1K    writes    220 µs × 1.2K  
-  tempdb · templog                   reads      0 ms × 8       writes    2.2 ms × 148   
-  tempdb · tempdev                   reads     31 µs × 96      writes     60 µs × 84    
-  tempdb · tempdev2                  reads     15 µs × 66      writes     48 µs × 63    
-  tempdb · tempdev3                  reads     15 µs × 65      writes     48 µs × 62    
-  tempdb · tempdev5                  reads     15 µs × 67      writes     48 µs × 63    
-  tempdb · tempdev6                  reads     15 µs × 65      writes     48 µs × 63    
-  tempdb · tempdev4                  reads     15 µs × 66      writes     32 µs × 63    
-  tempdb · tempdev7                  reads     16 µs × 63      writes     33 µs × 60    
-  tempdb · tempdev8                  reads     16 µs × 63      writes     33 µs × 60    
+  [redacted]                         reads     29 µs × 104     writes    632 µs × 26K   
+  [redacted]                         reads     40 µs × 3.1K    writes    220 µs × 1.2K  
+  [database]#00000001 · [redacted]   reads      0 ms × 8       writes    2.2 ms × 148   
+  [database]#00000001 · [redacted]   reads     31 µs × 96      writes     60 µs × 84    
+  [database]#00000001 · [redacted]   reads     15 µs × 66      writes     48 µs × 63    
+  [database]#00000001 · [redacted]   reads     15 µs × 65      writes     48 µs × 62    
+  [database]#00000001 · [redacted]   reads     15 µs × 67      writes     48 µs × 63    
+  [database]#00000001 · [redacted]   reads     15 µs × 65      writes     48 µs × 63    
+  [database]#00000001 · [redacted]   reads     15 µs × 66      writes     32 µs × 63    
+  [database]#00000001 · [redacted]   reads     16 µs × 63      writes     33 µs × 60    
+  [database]#00000001 · [redacted]   reads     16 µs × 63      writes     33 µs × 60    
 $ culprit --format text findings x --report <repo>/fixtures/pg-demo.report.json
 …
 
   1  ●  …  · …
        big-result:9065391607317686058
   2  ●  …  · …
-       filtered-scan:public.orders(customer_id)
+       filtered-scan:[redacted]-1
   3  ●  …  · …
        planning-time:-967240904657798800
   4  ●  …  · …
-       hot-updates:archive.wide
+       hot-updates:[redacted]
   5  ●  …  · …
        chatty-query:3432126458605143571
   6  ●  …  · …
-       filtered-scan:public.order_items(product_id)
+       filtered-scan:[redacted]-2
   7  ●  …  · …
        jit-overhead:6425265648074738764
   8  ●  …  · …
-       dead-rows:archive.wide
+       dead-rows:[redacted]
   9  ●  …  · …
-       unindexed-fk:public.order_items(order_id)
+       unindexed-fk:[redacted]
  10  ●  …  · …
-       duplicate-index:public.orders.orders_status_idx
+       duplicate-index:[redacted]-1
  11  ●  …  · …
-       duplicate-index:public.products.products_sku_idx
+       duplicate-index:[redacted]-2
  12  ●  …  · …
-       deadlocks:counter
+       deadlocks:[redacted]
  13  ●  …  · …
-       untrusted-constraint:archive.wide
+       untrusted-constraint:[redacted]
 
 Information and history (4)
  14  ○  …
        temp-spill:9065391607317686058
  15  ○  …
-       replica-lag:analytics_slot
+       replica-lag:[redacted]
  16  ○  …
        heavy-query:4911431806993420100
  17  ○  …
@@ -302,133 +273,102 @@ Next: culprit show pg-demo 'big-result:9065391607317686058'
 $ culprit --format text top x --report <repo>/fixtures/pg-demo.report.json
 pg_stat_statements · the 5 hours since statistics were reset · share of DB time · runs · avg
   44%       214     332 ms  9065391607317686058  SELECT id, note FROM orders WHERE created_at > now() - interval $1 ORDER BY note
-  23%       852      44 ms  5308963031944094559  SELECT id, status, total, created_at FROM orders WHERE customer_id = $1 ORDER BY created_a
+  23%       852      44 ms  5308963031944094559  SELECT id, status, total, created_at FROM orders WHERE customer_id = $1 ORDER BY…
   12%         —     20.0 s  -8886085649470066503  SELECT pg_sleep($1)  (1 run, sometime between 10:12 and 10:57 UTC on Oct 11)
   12%         —     19.0 s  4911431806993420100  UPDATE products SET name = name WHERE id = $1  (1 run, sometime between 08:41 and 09:28 UTC on Oct 11)
    4%       397      17 ms  -3722457391793582113  SELECT count(*), sum(quantity * price) FROM order_items WHERE product_id = $1
    2%       120      32 ms  6425265648074738764  SELECT count(*), sum(price * $1), max(length(name)) FROM products WHERE price > $2
-   1%       204      12 ms  2004611025554862962  SELECT status, count(*), sum(total) FROM orders WHERE created_at > now() - interval $1 GRO
+   1%       204      12 ms  2004611025554862962  SELECT status, count(*), sum(total) FROM orders WHERE created_at > now() - interval $1…
   <1%         1     327 ms  -463560455567765064  UPDATE archive.wide SET touched = touched + $1 WHERE id % $2 = $3
   <1%      1.7K    0.07 ms  2885972271926804069  SELECT kind, count(*) FROM events WHERE customer_id = $1 GROUP BY kind
   <1%      8.2K    0.02 ms  3432126458605143571  SELECT name, email FROM customers WHERE id = $1
-  <1%         —      49 ms  4237762245898133153  CREATE DATABASE bare  (1 run, sometime between 07:20 and 08:05 UTC on Oct 11)
-  <1%       300    0.05 ms  -967240904657798800  SELECT o12.status FROM orders o1 JOIN orders o2 ON o2.id = o1.id JOIN orders o3 ON o3.id =
+  <1%         —      49 ms  4237762245898133153  CREATE DATABASE …  (1 run, sometime between 07:20 and 08:05 UTC on Oct 11)
+  <1%       300    0.05 ms  -967240904657798800  SELECT o12.status FROM orders o1 JOIN orders o2 ON o2.id = o1.id JOIN orders o3 ON o3.id…
   <1%         1    0.31 ms  8465053948014496855  UPDATE products SET price = price WHERE id = $1
   <1%         —    0.07 ms  -6576252161252119529  SELECT pg_stat_statements_reset()  (1 run, sometime between 09:28 and 10:12 UTC on Oct 11)
   <1%         —    0.06 ms  5306524445554315840  select count(*), sum(calls) from pg_stat_statements where query like $1  (1 run, sometime between 10:12 and 10:57 UTC on Oct 11)
 $ culprit --format text indexes <repo>/fixtures/pg-demo.report.json
-Index advisor · pg-demo  usage counted in the 7 hours since the server last restarted
+Index advisor · pg-demo  usage counted during the recorded period
 
 Add (3)
    1  public.orders (customer_id)  23% of DB time · 1 query
-      One captured query plan scans public.orders and keeps only those matching (orders.customer_id = $1); no enabled index starts with customer_id. The captured scan uses 2.0M rows as its size basis; this scan's catalog reports 2.0M rows in the table. Captured estimates can predate the current table size.
+      A captured plan scans the table and filters on these columns.
       CREATE INDEX CONCURRENTLY ix_orders_customer_id
           ON public.orders (customer_id);
-      public.orders had no writes in the 6 h 59 min its counters cover, too short to say it gets none (a weekly job may not have run yet); each write it gets will also update this index.
+      Measure the extra storage and write time before keeping the index.
    2  public.order_items (product_id)  4% of DB time · 1 query
-      One captured query plan scans public.order_items and keeps only those matching (order_items.product_id = $1); no enabled index starts with product_id. The captured scan uses 1.0M rows as its size basis; this scan's catalog reports 1.0M rows in the table. Captured estimates can predate the current table size.
+      A captured plan scans the table and filters on these columns.
       CREATE INDEX CONCURRENTLY ix_order_items_product_id
           ON public.order_items (product_id);
-      public.order_items had no writes in the 6 h 59 min its counters cover, too short to say it gets none (a weekly job may not have run yet); each write it gets will also update this index.
+      Measure the extra storage and write time before keeping the index.
    3  public.order_items (order_id)  
-      order_id is the foreign key to orders. Without an index, deleting or re-keying a row in orders reads all 1.0M rows of public.order_items looking for matches, and joins from orders can't seek.
+      An index starting with these foreign key columns can avoid a scan when a parent row changes.
       CREATE INDEX CONCURRENTLY ix_order_items_order_id
           ON public.order_items (order_id);
-      public.order_items had no writes in the 6 h 59 min its counters cover, too short to say it gets none (a weekly job may not have run yet); each write it gets will also update this index.
+      Measure the extra storage and write time before keeping the index.
 
 Clean up (2)
   covered    public.orders.orders_status_idx  13.3 MB
-             Its keys are the start of orders_status_created_idx's, so any seek it serves orders_status_created_idx serves too.
+             These keys form the start of a wider index. Check whether any query benefits from the narrower index.
              DROP INDEX CONCURRENTLY public.orders_status_idx;
   duplicate  public.products.products_sku_idx  328 KB
-             Same keys as products_sku_key: the same index twice, both maintained on every write.
+             Another index has the same keys. Compare their definitions and constraints before keeping just one.
              DROP INDEX CONCURRENTLY public.products_sku_idx;
 
-PostgreSQL doesn't record missing-index requests. Candidates come from captured plans that read whole tables, foreign keys, and the table scan counters.
-
-Index usage counters have counted for 6 h 59 min; an index has to go unread for a week before it's listed to clean up.
+Check the original report for limits on the available index evidence.
 $ culprit --format text dashboard <repo>/fixtures/pg-demo.report.json
-pg-demo · PostgreSQL 18.6 · demo
-pg_stat_statements, the 5 hours since statistics were reset · local · scanned <age>
+pg-demo · PostgreSQL 18.6 · [redacted]
+5 hours · local · scanned <age>
 
-Needs a look: 13 opportunities; the top ones touch 2 min of database time over the 5 hours since statistics were reset (67%).
+Needs a look: Findings · High 0 · Medium 3 · Low 10 · Information and history 4
 
-● Database time     Database time is steady: 3 min over the 5 hours since statistics were reset.
-                    Database time 3 min · Runs 12K · Covers 5 hours
+● Database time     Database time 3 min · Runs 12K · Covers 5 hours
                     → culprit changes pg-demo
 
-● Findings          13 opportunities; the top ones touch 2 min of database time over the 5 hours since statistics were reset (67%).
-                    High 0 · Medium 3 · Low 10 · Information and history 4
-                    ● A read from orders returns 247K rows (≈ 17.4 MB) per run  247K rows per run
-                    ● orders is read in full to find rows by customer_id  37.7 s of database time over the 5 hours since statistics were reset (23%)
-                    ● Planning takes almost all of the time of a read from orders  100% planning
+● Findings          High 0 · Medium 3 · Low 10 · Information and history 4
                     → culprit findings pg-demo
 
-○ Top queries       One query is 44% of database time: a read from orders.
-                    19 queries tracked over the 5 hours since statistics were reset.
-                    Top query 44% · Top five 75% · Queries 19
-                    · a read from orders  44%  id 9065391607317686058
-                    · a read from orders  23%  id 5308963031944094559
-                    · a read from order_items  4%  id -3722457391793582113
+○ Top queries       Top query 44% · Top five 75% · Queries 19
+                    · id 9065391607317686058
+                    · id 5308963031944094559
+                    · id -3722457391793582113
                     → culprit top pg-demo
 
-○ Where time goes   Largest recorded category: disk reads (100% of recorded totals).
-                    An update of wide recorded 23 ms in this category, with 11K native page reads per execution. Compare file-read latency under comparable work before choosing a change.
-                    Recorded category time 12.6 s
-                    · Disk reads  100%  id -463560455567765064
+○ Where time goes   Recorded category time 12.6 s
+                    · id -463560455567765064
                     → culprit waits pg-demo
 
-○ Right now         Sessions weren't read for this dashboard.
-                    The app reads them every few seconds; `culprit live` reads them once.
+○ Right now         For context
                     → culprit live pg-demo
 
-○ Health            9 signals recorded; none has a threshold to grade.
-                    Each signal states the period it measures.
-                    Bad 0 · Watch 0 · Healthy 0
-                    ○ Oldest open transaction  4.2 s · idle in transaction
-                    ○ Reads served from shared_buffers  55.29%
-                    ○ Temporary files written since reset  661 MB
+○ Health            Bad 0 · Watch 0 · Healthy 0
                     → culprit waits pg-demo
 
-○ Deadlocks         PostgreSQL counted 1 deadlock in the 4 h 53 min since its statistics were reset; it keeps no details to explain them.
-                    PostgreSQL counted 1 deadlock in this database since statistics were reset on Oct 11. It writes the details (who waited for whom, and the statements) only to the server log, which SQL can't read: paste those log lines here to have them explained. Turning on log_lock_waits also logs any lock wait longer than deadlock_timeout.
-                    Counted 1
+○ Deadlocks         Counted 1
                     → culprit deadlocks pg-demo
 
-● Indexes           3 new indexes would help queries that take 28% of database time; 2 indexes can go (13.6 MB).
-                    PostgreSQL doesn't record missing-index requests. Candidates come from captured plans that read whole tables, foreign keys, and the table scan counters.
-                    To add 3 · To clean up 2 · Space back 13.6 MB · Tables to look at 0
-                    · orders (customer_id)  23%  id 5308963031944094559
-                    · order_items (product_id)  4%  id -3722457391793582113
-                    · order_items (order_id)
+● Indexes           To add 3 · To clean up 2 · Space back 13.6 MB · Tables to look at 0
+                    · id 5308963031944094559
+                    · id -3722457391793582113
                     → culprit indexes pg-demo
 
-● Plans             2 of 8 current query plans have something to fix; a scan reading far more rows than it keeps shows up in 2 plans (28% of database time).
-                    8 current queries have plans. 4 past or one-off queries are excluded.
-                    Current plans 8 · With problems 2
-                    ● A scan reading far more rows than it keeps  2 plans  id 5308963031944094559
+● Plans             Current plans 8 · With problems 2
+                    · id 5308963031944094559
                     → culprit explain pg-demo --query-id 5308963031944094559
 
-○ Storage           Recorded storage averages: reads average 3 µs.
-                    tables and indexes: whole server, over an unknown statistics period Native accounting: reads count storage operations; writes count storage operations.
-                    Avg read 3 µs
-                    ○ tables and indexes (whole server)  3 µs per read
+○ Storage           Avg read 3 µs
                     → culprit waits pg-demo
 
-○ Connections       This scan has no count of new connections; the ones in use are below.
-                    ○ Connections in use (whole server)  6.19%
+○ Connections       For context
                     → culprit waits pg-demo
 
-○ Replication       Replication state recorded for 1 copy.
-                    ○ analytics_slot (slot)  1.1 GB of log
+○ Replication       For context
                     → culprit waits pg-demo
 
-○ Failing queries   PostgreSQL doesn't count failed runs per statement; its log does (log_min_error_statement).
+○ Failing queries   Not available here
                     → culprit findings pg-demo
 
-● Query statistics  pg_stat_statements covers the 5 hours since statistics were reset: 19 queries, 12 with plans.
-                    1 check is locked: Repeated statements within logged requests needs Application query log.
-                    Queries 19 · All queries with plans 12 · Covers 5 hours · Locked checks 1
+● Query statistics  Queries 19 · All queries with plans 12 · Covers 5 hours · Locked checks 1
                     → culprit doctor pg-demo
 $ culprit --format text waits --file <repo>/fixtures/pg-demo.report.json
 Where pg-demo's database time goes · Statement timing from pg_stat_statements, the 5 hours since statistics were reset
@@ -437,7 +377,7 @@ Where pg-demo's database time goes · Statement timing from pg_stat_statements, 
                              An update of wide recorded 23 ms in this category, with 11K native page reads per execution. Compare file-read latency under comparable work before choosing a change.
                              23 ms recorded  query -463560455567765064 UPDATE archive.wide SET touched = touched + $1 WHERE id % $2 = $3
                              0.40 ms recorded  query -967240904657798800 SELECT o12.status FROM orders o1 JOIN orders o2 ON o2.id = o1.id JOIN…
-                             0.14 ms recorded  query 6425265648074738764 SELECT count(*), sum(price * $1), max(length(name)) FROM products WHE…
+                             0.14 ms recorded  query 6425265648074738764 SELECT count(*), sum(price * $1), max(length(name)) FROM products…
 
 Note: Recorded totals may accumulate across parallel workers; their per-execution averages are not elapsed run durations.
 
@@ -455,19 +395,19 @@ Health ("since start" covers 6 h 59 min)
     Deadlocks                                     1  since start A count over the statistics period, not deadlocks happening now. The deadlock finding uses the amount and period recorded.
     Checkpoints (whole server)                   32  since start
     Checkpoints forced early (whole server)     15.62%  since start Requested checkpoints include WAL-triggered checkpoints, manual CHECKPOINT, backups and CREATE DATABASE. This shared historical ratio does not identify their cause or establish current write pressure.
-    Connections in use (whole server)         6.19%  when scanned under 80% of max_connections is healthy
-    Oldest transaction holding cleanup        4.2 s  when scanned A cleanup holder observed at the scan's instant; no long-held-cleanup finding is supported by this scan.
+    Connections in use (whole server)         6.19%  when scanned …
+    Oldest transaction holding cleanup        4.2 s  when scanned …
 
 Storage (average per operation, since start)
-  WAL                                reads   untimed × 11      writes   untimed × 1.4K  
-  Tables and indexes                 reads      3 µs × 16.5M   writes      4 µs × 359K  
+  [redacted]                         reads   untimed × 11      writes   untimed × 1.4K  
+  [redacted]                         reads      3 µs × 16.5M   writes      4 µs × 359K  
 
 Replication
-  slot        analytics_slot               inactive · physical · 1.1 GB kept
+  slot        [replica]#00000002           inactive · physical · 1.1 GB kept
 $ culprit --format text findings x --report <repo>/fixtures/mysql-demo.report.json
 …
 
-  1  ●  …  · …
+  1  ●  … fails 28% of the time ([redacted])  · …
        failing-query:4515abd524a46f37
   2  ●  …  · …
        heavy-query:4167fe7f2c20deb7
@@ -482,13 +422,13 @@ $ culprit --format text findings x --report <repo>/fixtures/mysql-demo.report.js
   7  ●  …  · …
        heavy-query:04cd7be9c366fadc
   8  ●  …  · …
-       scan-heavy:shop.orders
+       scan-heavy:[redacted]
   9  ●  …  · …
-       duplicate-index:shop.orders.ix_orders_status
+       duplicate-index:[redacted]-1
  10  ●  …  · …
-       duplicate-index:shop.products.ix_products_sku
+       duplicate-index:[redacted]-2
  11  ●  …  · …
-       row-lock-waits:server
+       row-lock-waits:[redacted]
  12  ●  …  · …
        big-result:7f47c8550af0c644
  13  ●  …  · …
@@ -507,116 +447,80 @@ $ culprit --format text top x --report <repo>/fixtures/mysql-demo.report.json
 performance_schema · the 2 minutes since statistics were reset · share of DB time · runs · avg
   40%         4     28.8 s  4167fe7f2c20deb7  SELECT `id` FROM `orders` WHERE `id` = ? FOR UPDATE
   40%         8     14.4 s  fc709554a9248878  UPDATE `orders` SET `id` = `id` WHERE `id` = ?
-  12%        20      1.7 s  04cd7be9c366fadc  SELECT `customer_id` , CHANNEL , SUM ( `total` ) AS `spent` , COUNT ( * ) AS `orders` FROM
+  12%        20      1.7 s  04cd7be9c366fadc  SELECT `customer_id` , CHANNEL , SUM ( `total` ) AS `spent` , COUNT ( * ) AS `orders`…
    4%        43     280 ms  4515abd524a46f37  UPDATE `orders` SET STATUS = STATUS WHERE `id` = ?
-   1%        60      71 ms  19bd4ff468839ea3  SELECT `o` . `id` , `o` . `customer_id` , `o` . `total` FROM `orders` `o` WHERE `o` . `pro
+   1%        60      71 ms  19bd4ff468839ea3  SELECT `o` . `id` , `o` . `customer_id` , `o` . `total` FROM `orders` `o` WHERE `o` .…
    1%      2.0K     2.1 ms  c7b5ac9bb4bcecfe  SELECT COUNT ( * ) FROM `orders` WHERE STATUS = ? AND `created_at` >= ?
   <1%       30K    0.04 ms  9b30e6ad79d940fe  SELECT `id` , NAME , `price` FROM `products` WHERE `id` = ?
-  <1%      4.0K    0.12 ms  17f97e6ec7a22e0a  SELECT `id` , STATUS , `total` , `created_at` FROM `orders` WHERE `customer_id` = ? ORDER 
-  <1%      4.0K    0.12 ms  b4c0f3861e32013e  SELECT `oi` . `quantity` , `oi` . `price` , `p` . `name` FROM `order_items` `oi` JOIN `pro
+  <1%      4.0K    0.12 ms  17f97e6ec7a22e0a  SELECT `id` , STATUS , `total` , `created_at` FROM `orders` WHERE `customer_id` = ? ORDER…
+  <1%      4.0K    0.12 ms  b4c0f3861e32013e  SELECT `oi` . `quantity` , `oi` . `price` , `p` . `name` FROM `order_items` `oi` JOIN…
   <1%        25     3.3 ms  7f47c8550af0c644  SELECT `id` , `order_id` , `product_id` , `quantity` FROM `order_items` WHERE `id` <= ?
 $ culprit --format text indexes <repo>/fixtures/mysql-demo.report.json
-Index advisor · mysql-demo  usage counted since the server started or its performance_schema counters were last reset
+Index advisor · mysql-demo  usage counted during the recorded period
 
 Clean up (2)
-  covered    shop.orders.ix_orders_status  10.5 MB
-             Its keys are the start of ix_orders_status_created's, so any seek it serves ix_orders_status_created serves too.
-             ALTER TABLE `shop`.`orders` DROP INDEX `ix_orders_status`, ALGORITHM=INPLACE, LOCK=NONE;
-  duplicate  shop.products.ix_products_sku  432 KB
-             Same keys as uq_products_sku: the same index twice, both maintained on every write.
-             ALTER TABLE `shop`.`products` DROP INDEX `ix_products_sku`, ALGORITHM=INPLACE, LOCK=NONE;
+  covered    [redacted].orders.ix_orders_status  10.5 MB
+             These keys form the start of a wider index. Check whether any query benefits from the narrower index.
+             ALTER TABLE [database].`orders` DROP INDEX `ix_orders_status`, ALGORITHM=INPLACE, LOCK=NONE;
+  duplicate  [redacted].products.ix_products_sku  432 KB
+             Another index has the same keys. Compare their definitions and constraints before keeping just one.
+             ALTER TABLE [database].`products` DROP INDEX `ix_products_sku`, ALGORITHM=INPLACE, LOCK=NONE;
 
 Tables (1)
-  shop.orders  Read in full 81 times since the server started or its performance_schema counters were last reset (40.5M rows without an index). Explain the statement listed with it to check its access path, then measure rows kept in representative runs.
+  [redacted].orders  Repeated full scans read this table. Compare the rows read with the rows the queries keep.
 
-MySQL doesn't record missing-index requests. Candidates come from captured plans, foreign keys, and rows read without an index (performance_schema).
-
-Index usage counters may have started over with performance_schema's statements, which have counted for 2 min; an index has to go unread for a week of them before it's listed to clean up.
+Check the original report for limits on the available index evidence.
 $ culprit --format text dashboard <repo>/fixtures/mysql-demo.report.json
-mysql-demo · MySQL 8.4.11 · shop
-performance_schema, the 2 minutes since statistics were reset · local · scanned <age>
+mysql-demo · MySQL 8.4.11 · [redacted]
+2 minutes · local · scanned <age>
 
-Needs a look: 13 opportunities; the top ones touch 4 min of database time over the 2 minutes since statistics were reset (84%).
+Needs a look: Findings · High 1 · Medium 2 · Low 10 · Information and history 1
 
-○ Database time     5 min of database time over the 2 minutes since statistics were reset.
-                    performance_schema keeps running totals only, so the trend comes from Culprit's own scans; it appears after the next scan.
-                    Database time 5 min · Runs 40K · Covers 2 minutes
+○ Database time     Database time 5 min · Runs 40K · Covers 2 minutes
                     → culprit changes mysql-demo
 
-● Findings          13 opportunities; the top ones touch 4 min of database time over the 2 minutes since statistics were reset (84%).
-                    High 1 · Medium 2 · Low 10 · Information and history 1
-                    ● An update of orders fails 28% of the time (1205 lock wait timeout)  28% of runs fail
-                    ● A read from orders takes 2 min of database time over the 2 minutes since statistics were reset (40%), with at least 2 min of recorded waiting (Locks)  2 min of database time over the 2 minutes since statistics were reset (40%)
-                    ● An update of orders takes 2 min of database time over the 2 minutes since statistics were reset (40%), with at least 2 min of recorded waiting (Locks)  2 min of database time over the 2 minutes since statistics were reset (40%)
+● Findings          High 1 · Medium 2 · Low 10 · Information and history 1
                     → culprit findings mysql-demo
 
-○ Top queries       One query is 40% of database time: a read from orders.
-                    10 queries tracked over the 2 minutes since statistics were reset.
-                    Top query 40% · Top five 98% · Queries 10
-                    · a read from orders  40%  id 4167fe7f2c20deb7
-                    · an update of orders  40%  id fc709554a9248878
-                    · a read from orders  12%  id 04cd7be9c366fadc
+○ Top queries       Top query 40% · Top five 98% · Queries 10
+                    · id 4167fe7f2c20deb7
+                    · id fc709554a9248878
+                    · id 04cd7be9c366fadc
                     → culprit top mysql-demo
 
-○ Where time goes   Largest recorded categories: row access (61%), then disk reads (39%).
-                    performance_schema totals since MySQL started 80 minutes ago.
-                    Recorded time since start 1 min
-                    · Row access  61%
-                    · Disk reads  39%
-                    · Locks  <1%  id 4167fe7f2c20deb7
+○ Where time goes   Recorded time since start 1 min
+                    · id 4167fe7f2c20deb7
                     → culprit waits mysql-demo
 
-○ Right now         Sessions weren't read for this dashboard.
-                    The app reads them every few seconds; `culprit live` reads them once.
+○ Right now         For context
                     → culprit live mysql-demo
 
-○ Health            11 signals recorded; none has a threshold to grade.
-                    Each signal states the period it measures.
-                    Bad 0 · Watch 0 · Healthy 0
-                    ○ Oldest open transaction  5.0 s · idle in transaction
-                    ○ Reads served from memory (whole server)  98.14%
-                    ○ Temporary tables on disk (whole server)  67.95%
+○ Health            Bad 0 · Watch 0 · Healthy 0
                     → culprit waits mysql-demo
 
-○ Deadlocks         The source does not establish deadlock counts for this database. Recorded incidents remain available in deadlock history.
-                    InnoDB keeps only its most recent deadlock. Turn on innodb_print_all_deadlocks to write every one to the error log.
+○ Deadlocks         Not available here
                     → culprit deadlocks mysql-demo
 
-○ Indexes           No new indexes needed; 2 existing indexes can go (10.9 MB).
-                    MySQL doesn't record missing-index requests. Candidates come from captured plans, foreign keys, and rows read without an index (performance_schema).
-                    To add 0 · To clean up 2 · Space back 10.9 MB · Tables to look at 1
-                    · ix_orders_status on orders  10.5 MB
-                    · ix_products_sku on products  432 KB
+○ Indexes           To add 0 · To clean up 2 · Space back 10.9 MB · Tables to look at 1
                     → culprit indexes mysql-demo
 
-○ Plans             1 plan has suggestions to review.
-                    8 current queries have plans.
-                    Current plans 8 · With problems 0
+○ Plans             Current plans 8 · With problems 0
 
-○ Storage           Recorded storage averages: log writes 5 µs.
-                    mysql/#ib_16384_1.dblwr: whole server, over an unknown statistics period Native accounting: reads count storage operations; writes count storage operations.; mysql/#ib_16384_0.dblwr: whole server, over an unknown statistics period Native accounting: reads count storage operations; writes count storage operations.; sys/sys_config.ibd: whole server, over an unknown statistics period Native accounting: reads count storage operations; writes count storage operations.; english/errmsg.sys: whole server, over an unknown statistics period Native accounting: reads count storage operations; writes count storage operations.
-                    Avg log write 5 µs
-                    ○ mysql/#ib_16384_1.dblwr (whole server)  5.1 ms per read
-                    ○ mysql/#ib_16384_0.dblwr (whole server)  1.8 ms per read
-                    ○ sys/sys_config.ibd (whole server)  225 µs per read
+○ Storage           Avg log write 5 µs
                     → culprit waits mysql-demo
 
-○ Connections       This scan has no count of new connections; the ones in use are below.
-                    ○ Connections in use (whole server)  4.64%
+○ Connections       For context
                     → culprit waits mysql-demo
 
-● Replication       MySQL isn't a replica here and reports none: nothing can fall behind.
+● Replication       Fine
                     → culprit waits mysql-demo
 
-● Failing queries   An update of orders fails 28% of the time (1205 lock wait timeout).
-                    Statements 2 · Unfinished runs 13
-                    ● an update of orders  28% of runs  id 4515abd524a46f37
-                    ○ an update of orders  1 of 8 runs  id fc709554a9248878
+● Failing queries   Statements 2 · Unfinished runs 13
+                    · id 4515abd524a46f37
+                    · id fc709554a9248878
                     → culprit findings mysql-demo
 
-● Query statistics  performance_schema covers only the 2 minutes since statistics were reset, so the numbers are thin until it has seen more.
-                    1 check is locked: Repeated statements within logged requests needs Application query log.
-                    Queries 10 · All queries with plans 8 · Covers 2 minutes · Locked checks 1
+● Query statistics  Queries 10 · All queries with plans 8 · Covers 2 minutes · Locked checks 1
                     → culprit doctor mysql-demo
 $ culprit --format text waits --file <repo>/fixtures/mysql-demo.report.json
 Where mysql-demo's database time goes · performance_schema totals since MySQL started 80 minutes ago
@@ -645,129 +549,110 @@ Health ("since start" covers 1 h 20 min)
     Row-lock waits (whole server)             4.5/h  since start
     Time waiting for row locks since start (whole server)      1 min  since start
     Average row-lock wait (whole server)     14.5 s  since start An average across the whole server's recorded row-lock waits, not a current wait. The lock findings use the amount of waiting too.
-    Connections in use (whole server)         4.64%  when scanned under 80% of max_connections is healthy
+    Connections in use (whole server)         4.64%  when scanned …
     Busiest moment (whole server)             4.64%  since start The busiest moment since these counters started, compared with today's limit. This does not establish a connection shortage now.
     Undo logs not yet purged (whole server)          0  when scanned Committed undo logs awaiting purge across the whole server. This is not a count of rows, and a large value alone does not establish a purge problem in this database.
-    Oldest transaction to inspect for locks or a retained read view      5.0 s  when scanned A cleanup holder observed at the scan's instant; no long-held-cleanup finding is supported by this scan.
+    Oldest transaction to inspect for locks or a retained read view      5.0 s  when scanned …
 
 Storage (average per operation, since start)
-  #innodb_temp/temp_10.ibt           reads      5 µs × 1.0M    writes     16 µs × 1.0M  
-  shop/orders.ibd                    reads      5 µs × 286K    writes                   
-  shop/products.ibd                  reads      8 µs × 13K     writes                   
-  shop/order_items.ibd               reads      7 µs × 13K     writes                   
-  mysql/mysql.ibd                    reads     20 µs × 650     writes     65 µs × 321   
-  mysql/#ib_16384_0.dblwr            reads    1.8 ms × 1       writes    431 µs × 44    
-  mysql/binlog.000002                reads      3 µs × 6.5K    writes                   
-  mysql/undo_001                     reads      7 µs × 678     writes     42 µs × 240   
-  mysql/ibtmp1                       reads      7 µs × 261     writes     81 µs × 143   
-  mysql/undo_002                     reads      8 µs × 718     writes     78 µs × 57    
-  shop/customers.ibd                 reads      9 µs × 729     writes                   
-  mysql/ibdata1                      reads     19 µs × 17      writes    199 µs × 31    
+  [redacted]                         reads      5 µs × 1.0M    writes     16 µs × 1.0M  
+  [redacted]                         reads      5 µs × 286K    writes                   
+  [redacted]                         reads      8 µs × 13K     writes                   
+  [redacted]                         reads      7 µs × 13K     writes                   
+  [redacted]                         reads     20 µs × 650     writes     65 µs × 321   
+  [redacted]                         reads    1.8 ms × 1       writes    431 µs × 44    
+  [redacted]                         reads      3 µs × 6.5K    writes                   
+  [redacted]                         reads      7 µs × 678     writes     42 µs × 240   
+  [redacted]                         reads      7 µs × 261     writes     81 µs × 143   
+  [redacted]                         reads      8 µs × 718     writes     78 µs × 57    
+  [redacted]                         reads      9 µs × 729     writes                   
+  [redacted]                         reads     19 µs × 17      writes    199 µs × 31    
 $ culprit --format text findings x --report <repo>/fixtures/sqlite-demo.report.json
 …
 
   1  ●  …  · …
-       unindexed-fk:main.orders(customer_id)
+       unindexed-fk:[redacted]-1
   2  ●  …  · …
-       unindexed-fk:main.order_items(product_id)
+       unindexed-fk:[redacted]-2
   3  ●  …  · …
-       duplicate-index:main.orders.ix_orders_status_again
+       duplicate-index:[redacted]
   4  ●  …  · …
-       config:sqlite-statistics
+       config:[redacted]-1
   5  ●  …  · …
-       config:sqlite-free-pages
+       config:[redacted]-2
 
 Check coverage: 1 assessed without a finding; 10 limited by missing or incomplete evidence. JSON includes each check's reason.
 
-Next: culprit show sqlite-demo 'unindexed-fk:main.orders(customer_id)'
+Next: culprit show sqlite-demo 'unindexed-fk:[redacted]-1'
 $ culprit --format text top x --report <repo>/fixtures/sqlite-demo.report.json
 Rails log · the 90 minutes the Rails log covers · share of DB time · runs · avg
-  50%      1.1K      20 ms  c1b0de997fac4faa  SELECT ?.* FROM ? WHERE ?.? = ? ORDER BY ?.? DESC LIMIT ?
-  30%       558      24 ms  3c81e035bd6f73fa  SELECT ?.* FROM ? WHERE ?.? = ? AND ?.? = ? ORDER BY ?.? DESC LIMIT ?
-  19%        90      93 ms  500217f7b40055be  SELECT ?.?, COUNT(?.?) AS ? FROM ? LEFT OUTER JOIN ? ON ?.? = ?.? WHERE ?.? = ? GROUP BY ?
-  <1%      1.7K    0.20 ms  4971a2de8aecdcc6  SELECT ?.* FROM ? WHERE ?.? = ? LIMIT ?
-  <1%        36    0.57 ms  84456a5661cab4aa  INSERT INTO ? (?, ?, ?, ?) VALUES (?, ?, ?, ?) RETURNING ?
+  50%      1.1K      20 ms  c1b0de997fac4faa  SELECT "?".* FROM "?" WHERE "?"."?" = ? ORDER BY "?"."?" DESC LIMIT ?
+  30%       558      24 ms  3c81e035bd6f73fa  SELECT "?".* FROM "?" WHERE "?"."?" = ? AND "?"."?" = ? ORDER BY "?"."?" DESC LIMIT ?
+  19%        90      93 ms  500217f7b40055be  SELECT "?"."?", COUNT("?"."?") AS "?" FROM "?" LEFT OUTER JOIN "?" ON "?"."?" = "?"."?"…
+  <1%      1.7K    0.20 ms  4971a2de8aecdcc6  SELECT "?".* FROM "?" WHERE "?"."?" = ? LIMIT ?
+  <1%        36    0.57 ms  84456a5661cab4aa  INSERT INTO "?" ("?", "?", "?", "?") VALUES (?, ?, ?, ?) RETURNING "?"
 $ culprit --format text indexes <repo>/fixtures/sqlite-demo.report.json
 Index advisor · sqlite-demo  index usage counters unavailable
 
 Add (2)
    1  main.orders (customer_id)  99% of DB time · 3 queries
-      SQLite builds an index on customer_id of main.orders for itself every time one query runs, because none fits, and drops it after. Created once, it saves that work on every run. It takes 19% of database time. It is also the foreign key to customers, which 2 more queries filter or join on: together they take 99% of database time.
+      The engine builds a temporary index for this query each time it runs.
       CREATE INDEX IF NOT EXISTS "main"."ix_orders_customer_id"
           ON "orders" ("customer_id");
       -- SQLite builds an index under the database's write lock: writers wait until it finishes.
    2  main.order_items (product_id)  
-      product_id is the foreign key to products. Without an index, deleting or re-keying a row in products reads all 200K rows of main.order_items looking for matches, and joins from products can't seek.
+      An index starting with these foreign key columns can avoid a scan when a parent row changes.
       CREATE INDEX IF NOT EXISTS "main"."ix_order_items_product_id"
           ON "order_items" ("product_id");
       -- SQLite builds an index under the database's write lock: writers wait until it finishes.
 
 Clean up (1)
   duplicate  main.orders.ix_orders_status_again  3.5 MB
-             Same keys as ix_orders_status: the same index twice, both maintained on every write.
+             Another index has the same keys. Compare their definitions and constraints before keeping just one.
              DROP INDEX IF EXISTS "main"."ix_orders_status_again";
 
-SQLite doesn't record missing-index requests. Candidates come from the indexes it builds for itself on every run of the logged statements, and foreign keys.
-
-Index usage counters aren't readable: unused indexes and the runtime impact of overlaps are unknown. Duplicate and prefix coverage checks use the recorded definitions.
+Check the original report for limits on the available index evidence.
 $ culprit --format text dashboard <repo>/fixtures/sqlite-demo.report.json
-sqlite-demo · SQLite · demo.db
-Rails log, the 90 minutes the Rails log covers · development · scanned <age>
+sqlite-demo · SQLite · [redacted]
+90 minutes · development · scanned <age>
 
-Needs a look: 5 opportunities; the top ones touch 43.9 s of database time over the 90 minutes the Rails log covers (99%).
+Needs a look: Findings · High 1 · Medium 0 · Low 4
 
-○ Database time     44.4 s of database time over the 90 minutes the Rails log covers.
-                    Database time 44.4 s · Runs 3.5K · Covers 90 minutes
+○ Database time     Database time 44.4 s · Runs 3.5K · Covers 90 minutes
 
-● Findings          5 opportunities; the top ones touch 43.9 s of database time over the 90 minutes the Rails log covers (99%).
-                    High 1 · Medium 0 · Low 4
-                    ● orders has no index on customer_id, its foreign key to customers  99% of DB time
-                    ○ order_items has no index on product_id, its foreign key to products  200K rows unindexed
-                    ○ ix_orders_status_again duplicates ix_orders_status on orders  3.5 MB redundant
+● Findings          High 1 · Medium 0 · Low 4
                     → culprit findings sqlite-demo
 
-○ Top queries       One query is 50% of database time: a read from orders.
-                    7 queries tracked over the 90 minutes the Rails log covers.
-                    Top query 50% · Top five 100% · Queries 7
-                    · a read from orders  50%  id c1b0de997fac4faa
-                    · a read from orders  30%  id 3c81e035bd6f73fa
-                    · a read from customers  19%  id 500217f7b40055be
+○ Top queries       Top query 50% · Top five 100% · Queries 7
+                    · id c1b0de997fac4faa
+                    · id 3c81e035bd6f73fa
+                    · id 500217f7b40055be
                     → culprit top sqlite-demo
 
-○ Where time goes   SQLite keeps no record of waits: it has no server, and a writer that has to wait gets SQLITE_BUSY in the application.
+○ Where time goes   Not available here
 
-○ Right now         SQLite has no server, so there are no sessions to show.
-                    A writer that has to wait for the lock gets SQLITE_BUSY in the application: its logs say when.
+○ Right now         Not available here
 
-○ Health            SQLite has no server counters.
-                    SQLite has no server, so there are no compiles, memory, cache or connection counters to read.
+○ Health            Not available here
 
-○ Deadlocks         SQLite has no deadlocks to read.
-                    SQLite records no deadlocks: one writer at a time holds the file.
+○ Deadlocks         Not available here
 
-● Indexes           2 new indexes would help queries that take 99% of database time; 1 index can go (3.5 MB).
-                    SQLite doesn't record missing-index requests. Candidates come from the indexes it builds for itself on every run of the logged statements, and foreign keys.
-                    To add 2 · To clean up 1 · Space back 3.5 MB · Tables to look at 0
-                    · orders (customer_id)  99%  id 500217f7b40055be
-                    · order_items (product_id)
-                    · ix_orders_status_again on orders  3.5 MB
+● Indexes           To add 2 · To clean up 1 · Space back 3.5 MB · Tables to look at 0
+                    · id 500217f7b40055be
                     → culprit indexes sqlite-demo
 
-○ Plans             1 plan has suggestions to review.
-                    5 current queries have plans.
-                    Current plans 5 · With problems 0
+○ Plans             Current plans 5 · With problems 0
 
-○ Storage           This scan has no storage timings.
+○ Storage           Not available here
 
-○ Connections       SQLite has no server, so no connections to count.
+○ Connections       Not available here
 
-● Replication       A SQLite file has no replicas: nothing can fall behind.
+● Replication       Fine
 
-○ Failing queries   The Rails log records how long statements took, not whether they failed.
+○ Failing queries   Not available here
                     → culprit findings sqlite-demo
 
-● Query statistics  Over the 90 minutes the Rails log covers: 7 queries, 5 with plans.
-                    Queries 7 · All queries with plans 5 · Covers 90 minutes · Locked checks 0
+● Query statistics  Queries 7 · All queries with plans 5 · Covers 90 minutes · Locked checks 0
 $ culprit --format text waits --file <repo>/fixtures/sqlite-demo.report.json
 sqlite-demo's latest scan recorded no waits.
 Sample what it waits on right now: culprit waits sqlite-demo --now
@@ -777,7 +662,7 @@ $ culprit --format text findings x --report <repo>/fixtures/yugabyte-demo.report
   1  ●  …  · …
        heavy-query:8345917977273313509
   2  ●  …  · …
-       unindexed-fk:public.orders(customer_id)
+       unindexed-fk:[redacted]
   3  ●  …  · …
        heavy-query:4357247400045295631
   4  ●  …  · …
@@ -785,7 +670,7 @@ $ culprit --format text findings x --report <repo>/fixtures/yugabyte-demo.report
 
 Information and history (1)
   5  ○  …
-       filtered-scan:public.orders(customer_id)
+       filtered-scan:[redacted]
 
 Check coverage: 5 assessed without a finding; 16 limited by missing or incomplete evidence. JSON includes each check's reason.
 
@@ -794,192 +679,160 @@ Check coverage: 5 assessed without a finding; 16 limited by missing or incomplet
 Next: culprit show yugabyte-demo 'heavy-query:8345917977273313509'
 $ culprit --format text top x --report <repo>/fixtures/yugabyte-demo.report.json
 YSQL pg_stat_statements (node 3d2d9e10555b4ae2a683a8402505e416) · the 1 minute since statistics were reset · share of DB time · runs · avg
-  47%        30     8.4 ms  8345917977273313509  SELECT id,total FROM public.orders WHERE created_at >= $1::timestamptz ORDER BY created_at
+  47%        30     8.4 ms  8345917977273313509  SELECT id,total FROM public.orders WHERE created_at >= $1::timestamptz ORDER BY…
   21%        30     3.8 ms  466454478821061062  SELECT id,status,total FROM public.orders WHERE customer_id = $1 LIMIT $2
   20%        30     3.6 ms  4357247400045295631  SELECT count(*) FROM public.orders WHERE status = $1
-  10%        10     5.2 ms  -71879613880347319  SELECT o.id,c.name FROM public.orders o JOIN public.customers c ON c.id=o.customer_id WHER
+  10%        10     5.2 ms  -71879613880347319  SELECT o.id,c.name FROM public.orders o JOIN public.customers c ON c.id=o.customer_id…
    2%        30    0.36 ms  -1395695495724611761  SELECT name FROM public.customers WHERE id = $1
 $ culprit --format text indexes <repo>/fixtures/yugabyte-demo.report.json
 Index advisor · yugabyte-demo  index usage counters unavailable
 
 Nothing to add or clean up.
 
-Candidates come from YSQL plans, the index catalog and foreign keys; DocDB does not publish missing-index requests.
-
-Index usage counters aren't readable: unused indexes and the runtime impact of overlaps are unknown. Duplicate and prefix coverage checks use the recorded definitions.
-
-Left out 1 candidate without sufficient current measured workload, or for a table that is gone or queries that are history.
+Check the original report for limits on the available index evidence.
 $ culprit --format text dashboard <repo>/fixtures/yugabyte-demo.report.json
-yugabyte-demo · YugabyteDB 2026.1.2.0-b0 (YSQL PostgreSQL 15.12) · culprit_yugabyte
-YSQL pg_stat_statements (node 3d2d9e10555b4ae2a683a8402505e416), the 1 minute since statistics were reset · local · scanned <age>
+yugabyte-demo · YugabyteDB 2026.1.2.0-b0 (YSQL PostgreSQL 15.12) · [redacted]
+1 minute · local · scanned <age>
 
-Needs a look: YSQL pg_stat_statements (node 3d2d9e10555b4ae2a683a8402505e416) covers only the 1 minute since statistics were reset, so the numbers are thin until it has seen more.
+Needs a look: Query statistics · Queries 5 · All queries with plans 5 · Covers 1 minute · Locked checks 3
 
-○ Database time     537 ms of database time over the 1 minute since statistics were reset.
-                    YSQL pg_stat_statements (node 3d2d9e10555b4ae2a683a8402505e416) keeps running totals only, so the trend comes from Culprit's own scans; it appears after the next scan.
-                    Database time 537 ms · Runs 130 · Covers 1 minute
+○ Database time     Database time 537 ms · Runs 130 · Covers 1 minute
                     → culprit changes yugabyte-demo
 
-○ Findings          4 opportunities; the top ones touch 474 ms of database time over the 1 minute since statistics were reset (88%).
-                    High 0 · Medium 0 · Low 4 · Information and history 1
-                    ○ A read from orders takes 253 ms of database time over the 1 minute since statistics were reset (47%)  253 ms of database time over the 1 minute since statistics were reset (47%)
-                    ○ orders has no index on customer_id, its foreign key to customers  21% of DB time
-                    ○ A read from orders takes 107 ms of database time over the 1 minute since statistics were reset (20%)  107 ms of database time over the 1 minute since statistics were reset (20%)
+○ Findings          High 0 · Medium 0 · Low 4 · Information and history 1
                     → culprit findings yugabyte-demo
 
-○ Top queries       One query is 47% of database time: a read from orders.
-                    5 queries tracked over the 1 minute since statistics were reset.
-                    Top query 47% · Top five 100% · Queries 5
-                    · a read from orders  47%  id 8345917977273313509
-                    · a read from orders  21%  id 466454478821061062
-                    · a read from orders  20%  id 4357247400045295631
+○ Top queries       Top query 47% · Top five 100% · Queries 5
+                    · id 8345917977273313509
+                    · id 466454478821061062
+                    · id 4357247400045295631
                     → culprit top yugabyte-demo
 
-○ Recorded activity Distributed RPCs account for 55% of retained active-task sample weight.
-                    yb_active_session_history (node 3d2d9e10555b4ae2a683a8402505e416) · observations 2026-10-23T21:02:32.797443Z to 2026-10-24T06:47:07.261143Z. Sampling describes active tasks, not elapsed query time or CPU utilization.
-                    Retained observations 720 · Sample weight 720
-                    · Distributed RPCs  55% of sample weight
-                    · CPU  17% of sample weight
-                    · Everything else  14% of sample weight
+○ Where time goes   Retained observations 720 · Sample weight 720
                     → culprit waits yugabyte-demo
 
-○ Right now         Sessions weren't read for this dashboard.
-                    The app reads them every few seconds; `culprit live` reads them once.
+○ Right now         For context
                     → culprit live yugabyte-demo
 
-○ Health            Shared resource measurements from 1 node. They do not grade this database's pressure.
-                    yb_servers_metrics · shared YB-TServer nodes · observed 2026-10-24T06:52:49.406861Z to 2026-10-24T06:52:49.917691Z. Host CPU and memory include other databases and processes; tracked allocations keep their native process scope.
-                    Nodes with measurements 1 · Nodes expected 1
+○ Health            Nodes with measurements 1 · Nodes expected 1
                     → culprit waits yugabyte-demo
 
-○ Deadlocks         Deadlock history is unavailable.
-                    DocDB's distributed deadlock detection is not PostgreSQL's heap lock accounting. A PostgreSQL deadlock counter does not establish this database's distributed deadlocks. Correlate YSQL errors and the YB-TServer logs for the affected transaction.
+○ Deadlocks         Not available here
 
-● Indexes           No index changes stand out.
-                    Candidates come from YSQL plans, the index catalog and foreign keys; DocDB does not publish missing-index requests.
-                    To add 0 · To clean up 0 · Space back 0 B · Tables to look at 0
+● Indexes           To add 0 · To clean up 0 · Space back 0 B · Tables to look at 0
                     → culprit indexes yugabyte-demo
 
-○ Plans             1 plan has suggestions to review.
-                    5 current queries have plans.
-                    Current plans 5 · With problems 0
+○ Plans             Current plans 5 · With problems 0
 
-○ Storage           This scan has no storage timings.
+○ Storage           Not available here
                     → culprit waits yugabyte-demo
 
-○ Connections       This scan has no connection counters.
+○ Connections       Not available here
                     → culprit waits yugabyte-demo
 
-○ Replication       Raft replica lag was not measured; an empty PostgreSQL replication view cannot establish DocDB replication health.
+○ Replication       Not available here
                     → culprit waits yugabyte-demo
 
-○ Recorded terminations25 unexpected termination records remain in the native buffer; this is not a failure rate.
-                    yb_terminated_queries (node 3d2d9e10555b4ae2a683a8402505e416) · 2026-10-17T06:52:49.190547Z to 2026-10-24T06:52:49.190547Z · Complete monitoring privilege for this database. The evictable buffer is independent of statement statistics and does not include all SQL errors, cancellations or deadlocks.
-                    Retained records 25
-                    · Temporary-file limit exceeded  2026-10-24T06:47:02.747149Z
-                    · Temporary-file limit exceeded  2026-10-24T06:47:02.326536Z
-                    · Temporary-file limit exceeded  2026-10-24T06:47:02.325410Z
+○ Failing queries   Retained records 25
                     → culprit findings yugabyte-demo
 
-● Query statistics  YSQL pg_stat_statements (node 3d2d9e10555b4ae2a683a8402505e416) covers only the 1 minute since statistics were reset, so the numbers are thin until it has seen more.
-                    3 checks are locked: Unused indexes, Overlapping indexes and Repeated statements within logged requests need Application query log and Index usage statistics.
-                    Queries 5 · All queries with plans 5 · Covers 1 minute · Locked checks 3
+● Query statistics  Queries 5 · All queries with plans 5 · Covers 1 minute · Locked checks 3
                     → culprit doctor yugabyte-demo
 $ culprit --format text waits --file <repo>/fixtures/yugabyte-demo.report.json
-yugabyte-demo's retained active-task samples · yb_active_session_history (node 3d2d9e10555b4ae2a683a8402505e416); retained observations 2026-10-23T21:02:32.797443Z to 2026-10-24T06:47:07.261143Z
+yugabyte-demo's retained active-task samples · [redacted]; retained observations 2026-10-23T21:02:32.797443Z to 2026-10-24T06:47:07.261143Z
 
 720 retained observations; 720 weighted observations. 
   55%  ███████████·········  Distributed RPCs       weight 398
-                             YSQL · CatalogRead · node 3d2d9e10555b4ae2a683a8402505e416 · weight 94
-                             YSQL · StorageFlush · node 3d2d9e10555b4ae2a683a8402505e416 · query -7152432444458441206 · weight 32
-                             YSQL · StorageFlush · node 3d2d9e10555b4ae2a683a8402505e416 · query -5603783198124391966 · weight 29
-                             YSQL · WaitingOnTServer · node 3d2d9e10555b4ae2a683a8402505e416 · weight 18
-                             YSQL · WaitingOnTServer · node 3d2d9e10555b4ae2a683a8402505e416 · query 3271918854569934339 · weight 17
+                             YSQL · CatalogRead · node [redacted] · weight 94
+                             YSQL · StorageFlush · node [redacted] · query -7152432444458441206 · weight 32
+                             YSQL · StorageFlush · node [redacted] · query -5603783198124391966 · weight 29
+                             YSQL · WaitingOnTServer · node [redacted] · weight 18
+                             YSQL · WaitingOnTServer · node [redacted] · query 3271918854569934339 · weight 17
                              8% of this category's sample weight · query -7152432444458441206 
                              7% of this category's sample weight · query -5603783198124391966 
                              4% of this category's sample weight · query 3271918854569934339 
   17%  ███·················  CPU                    weight 121
-                             TServer · OnCpu_Passive · node 3d2d9e10555b4ae2a683a8402505e416 · query 3271918854569934339 · weight 17
-                             YSQL · OnCpu_Active · node 3d2d9e10555b4ae2a683a8402505e416 · weight 15
-                             TServer · OnCpu_Active · node 3d2d9e10555b4ae2a683a8402505e416 · weight 8
-                             TServer · OnCpu_Active · node 3d2d9e10555b4ae2a683a8402505e416 · query -713168459184540613 · weight 5
-                             TServer · OnCpu_Active · node 3d2d9e10555b4ae2a683a8402505e416 · query 5921151122338638923 · weight 4
+                             TServer · OnCpu_Passive · node [redacted] · query 3271918854569934339 · weight 17
+                             YSQL · OnCpu_Active · node [redacted] · weight 15
+                             TServer · OnCpu_Active · node [redacted] · weight 8
+                             TServer · OnCpu_Active · node [redacted] · query -713168459184540613 · weight 5
+                             TServer · OnCpu_Active · node [redacted] · query 5921151122338638923 · weight 4
                              14% of this category's sample weight · query 3271918854569934339 
                              4% of this category's sample weight · query -5007079708436876482 
                              4% of this category's sample weight · query -713168459184540613 
   14%  ███·················  Everything else        weight 104
-                             YSQL · PgSleep · node 3d2d9e10555b4ae2a683a8402505e416 · query -7611524858906631594 · weight 71
-                             YSQL · PgSleep · node 3d2d9e10555b4ae2a683a8402505e416 · query -7325742767792124762 · weight 19
-                             YSQL · PgSleep · node 3d2d9e10555b4ae2a683a8402505e416 · query 4722964161584367629 · weight 13
-                             TServer · BackfillIndex_WaitToBackfillTablet · node 3d2d9e10555b4ae2a683a8402505e416 · query 596898573015391586 · weight 1
+                             YSQL · PgSleep · node [redacted] · query -7611524858906631594 · weight 71
+                             YSQL · PgSleep · node [redacted] · query -7325742767792124762 · weight 19
+                             YSQL · PgSleep · node [redacted] · query 4722964161584367629 · weight 13
+                             TServer · BackfillIndex_WaitToBackfillTablet · node [redacted] · query 596898573015391586 · weight 1
                              68% of this category's sample weight · query -7611524858906631594 
                              18% of this category's sample weight · query -7325742767792124762 
                              12% of this category's sample weight · query 4722964161584367629 
    9%  ██··················  Log writes             weight 67
-                             TServer · Raft_WaitingForReplication · node 3d2d9e10555b4ae2a683a8402505e416 · query 3271918854569934339 · weight 20
-                             TServer · Raft_WaitingForReplication · node 3d2d9e10555b4ae2a683a8402505e416 · query -7152432444458441206 · weight 10
-                             TServer · Raft_WaitingForReplication · node 3d2d9e10555b4ae2a683a8402505e416 · query -1373375161034666496 · weight 2
-                             TServer · Raft_WaitingForReplication · node 3d2d9e10555b4ae2a683a8402505e416 · query -3192186016408867343 · weight 2
-                             TServer · Raft_WaitingForReplication · node 3d2d9e10555b4ae2a683a8402505e416 · query -753680036036179657 · weight 2
+                             TServer · Raft_WaitingForReplication · node [redacted] · query 3271918854569934339 · weight 20
+                             TServer · Raft_WaitingForReplication · node [redacted] · query -7152432444458441206 · weight 10
+                             TServer · Raft_WaitingForReplication · node [redacted] · query -1373375161034666496 · weight 2
+                             TServer · Raft_WaitingForReplication · node [redacted] · query -3192186016408867343 · weight 2
+                             TServer · Raft_WaitingForReplication · node [redacted] · query -753680036036179657 · weight 2
                              30% of this category's sample weight · query 3271918854569934339 
                              15% of this category's sample weight · query -7152432444458441206 
                              3% of this category's sample weight · query -1373375161034666496 
    4%  █···················  Locks                  weight 30
-                             TServer · ConflictResolution_WaitOnConflictingTxns · node 3d2d9e10555b4ae2a683a8402505e416 · query -7152432444458441206 · weight 30
+                             TServer · ConflictResolution_WaitOnConflictingTxns · node [redacted] · query -7152432444458441206 · weight 30
                              100% of this category's sample weight · query -7152432444458441206 
 
-Note: Weights describe sampled active tasks, not query elapsed time, exclusive wait time, or CPU utilization. YSQL and DocDB components can execute concurrently.
+Note: [redacted]
 
-Note: The circular buffer can evict observations, short tasks can fall between samples, and sampling cadence can change. First/last samples do not prove continuous coverage of the requested period.
+Note: [redacted]
 
-Note: Database-scoped activity can include administrative and monitoring work. Background records without this database's identity are excluded.
+Note: [redacted]
 
-Retained unexpected terminations · yb_terminated_queries (node 3d2d9e10555b4ae2a683a8402505e416) · 25 records
-Requested 2026-10-17T06:52:49.190547Z to 2026-10-24T06:52:49.190547Z. Complete monitoring privilege for this database. 
-  2026-10-24T06:47:02.747149Z · Temporary-file limit exceeded · node 3d2d9e10555b4ae2a683a8402505e416 · query -1021371266374328930
-  2026-10-24T06:47:02.326536Z · Temporary-file limit exceeded · node 3d2d9e10555b4ae2a683a8402505e416 · query -1021371266374328930
-  2026-10-24T06:47:02.325410Z · Temporary-file limit exceeded · node 3d2d9e10555b4ae2a683a8402505e416 · query -1021371266374328930
-  2026-10-24T06:15:49.507993Z · Temporary-file limit exceeded · node 3d2d9e10555b4ae2a683a8402505e416 · query -1021371266374328930
-  2026-10-24T06:15:49.083520Z · Temporary-file limit exceeded · node 3d2d9e10555b4ae2a683a8402505e416 · query -1021371266374328930
-  2026-10-24T06:15:49.082566Z · Temporary-file limit exceeded · node 3d2d9e10555b4ae2a683a8402505e416 · query -1021371266374328930
-  2026-10-24T06:14:15.609605Z · Temporary-file limit exceeded · node 3d2d9e10555b4ae2a683a8402505e416 · query -1021371266374328930
-  2026-10-24T06:14:15.608122Z · Temporary-file limit exceeded · node 3d2d9e10555b4ae2a683a8402505e416 · query -1021371266374328930
-  2026-10-24T05:56:32.802524Z · Temporary-file limit exceeded · node 3d2d9e10555b4ae2a683a8402505e416 · query -1021371266374328930
-  2026-10-24T05:56:32.337487Z · Temporary-file limit exceeded · node 3d2d9e10555b4ae2a683a8402505e416 · query -1021371266374328930
-  2026-10-24T05:56:32.335738Z · Temporary-file limit exceeded · node 3d2d9e10555b4ae2a683a8402505e416 · query -1021371266374328930
-  2026-10-24T05:54:37.771173Z · Temporary-file limit exceeded · node 3d2d9e10555b4ae2a683a8402505e416 · query -1021371266374328930
+Retained unexpected terminations · [redacted] · 25 records
+Requested 2026-10-17T06:52:49.190547Z to 2026-10-24T06:52:49.190547Z. [redacted]. 
+  2026-10-24T06:47:02.747149Z · Temporary-file limit exceeded · node [redacted] · query -1021371266374328930
+  2026-10-24T06:47:02.326536Z · Temporary-file limit exceeded · node [redacted] · query -1021371266374328930
+  2026-10-24T06:47:02.325410Z · Temporary-file limit exceeded · node [redacted] · query -1021371266374328930
+  2026-10-24T06:15:49.507993Z · Temporary-file limit exceeded · node [redacted] · query -1021371266374328930
+  2026-10-24T06:15:49.083520Z · Temporary-file limit exceeded · node [redacted] · query -1021371266374328930
+  2026-10-24T06:15:49.082566Z · Temporary-file limit exceeded · node [redacted] · query -1021371266374328930
+  2026-10-24T06:14:15.609605Z · Temporary-file limit exceeded · node [redacted] · query -1021371266374328930
+  2026-10-24T06:14:15.608122Z · Temporary-file limit exceeded · node [redacted] · query -1021371266374328930
+  2026-10-24T05:56:32.802524Z · Temporary-file limit exceeded · node [redacted] · query -1021371266374328930
+  2026-10-24T05:56:32.337487Z · Temporary-file limit exceeded · node [redacted] · query -1021371266374328930
+  2026-10-24T05:56:32.335738Z · Temporary-file limit exceeded · node [redacted] · query -1021371266374328930
+  2026-10-24T05:54:37.771173Z · Temporary-file limit exceeded · node [redacted] · query -1021371266374328930
   Showing the first 12 retained records; use --json for the full retained set.
-  This evictable buffer records unexpected backend terminations and temporary-file-limit failures, not all SQL errors, timeouts, cancellations or deadlocks. Empty history does not prove that no queries failed.
-  Records have their own dates and retention, independent of statement-statistics resets. They do not establish a failure rate, failed business requests, or an ongoing incident.
-  SIGKILL alone does not prove an out-of-memory kill; inspect the node's logs. Raw SQL and free-form termination messages were not collected.
+  [redacted]
+  [redacted]
+  [redacted]
 
-Shared node resources · yb_servers_metrics · shared YB-TServer nodes · observed 2026-10-24T06:52:49.406861Z to 2026-10-24T06:52:49.917691Z
-  3d2d9e10555b4ae2a683a8402505e416: host CPU user <1%, system <1%; host memory available 13.7 GB of 15.7 GB
-    YB-TServer root memory tracker: tracked 173 MB; soft limit 1.7 GB; hard limit 2.0 GB
-  Host CPU and memory are shared with other databases and processes; these measurements do not grade the selected database's pressure or identify which queries caused load.
-  CPU fields are user/system fractions from a short native sample. Exact per-node sample timestamps and duration are not returned; the observation interval bounds this read, not a workload history.
-  Host memory can describe the VM or host rather than a container's allocation. The TServer root tracker is neither process RSS nor total YSQL-backend memory; its own limits stay separate from host capacity.
+Shared node resources · [redacted] · observed 2026-10-24T06:52:49.406861Z to 2026-10-24T06:52:49.917691Z
+  [redacted]: host CPU user <1%, system <1%; host memory available 13.7 GB of 15.7 GB
+    [redacted]: tracked 173 MB; soft limit 1.7 GB; hard limit 2.0 GB
+  [redacted]
+  [redacted]
+  [redacted]
 $ culprit --format text top x --report <repo>/fixtures/mssql-demo.report.json --by cpu
 Query Store · the last 5 hours · share of DB time · runs · avg
-  27%         6     15.0 s  263       SELECT COUNT_BIG(*) FROM shop.order_items a JOIN shop.order_items b ON a.id % ? = b.id % ?
-   4%       300      45 ms  249       SELECT COUNT(*) FROM shop.orders o1 JOIN shop.customers c1 ON c1.id = o1.customer_id JOIN 
-   2%       600      11 ms  9         SELECT [product_id], [quantity], [unit_price] FROM [shop].[order_items] WHERE [order_id] =
-   1%       300      17 ms  8         SELECT [id], [total] FROM [shop].[orders] WHERE [shipped_at] >= DATEADD(day, @P1, '?') AND
+  27%         6     15.0 s  263       SELECT COUNT_BIG(*) FROM shop.order_items a JOIN shop.order_items b ON a.id % ? = b.id %…
+   4%       300      45 ms  249       SELECT COUNT(*) FROM shop.orders o1 JOIN shop.customers c1 ON c1.id = o1.customer_id JOIN…
+   2%       600      11 ms  9         SELECT [product_id], [quantity], [unit_price] FROM [shop].[order_items] WHERE [order_id]…
+   1%       300      17 ms  8         SELECT [id], [total] FROM [shop].[orders] WHERE [shipped_at] >= DATEADD(day, @P1, '?')…
    7%      1.2K      18 ms  7         SELECT [id], [name], [segment] FROM [shop].[customers] WHERE [email] = @P1
-   2%      4.0K     1.4 ms  10        SELECT [id], [subject], [opened_at], [status] FROM [shop].[support_tickets] WHERE [priorit
+   2%      4.0K     1.4 ms  10        SELECT [id], [subject], [opened_at], [status] FROM [shop].[support_tickets] WHERE…
   <1%       771     3.4 ms  146       SELECT @c = COUNT(*) FROM telemetry.events WHERE tenant = @t AND payload <> '?'
   <1%       60K    0.01 ms  6         SELECT [id], [name], [price] FROM [shop].[products] WHERE [id] = @P1
   <1%         1     528 ms  255       UPDATE archive.wide SET pad = REPLICATE('?', ?)
-  <1%      4.0K    0.06 ms  5         SELECT TOP (?) [id], [status], [total], [created_at] FROM [shop].[orders] WHERE [customer_
+  <1%      4.0K    0.06 ms  5         SELECT TOP (?) [id], [status], [total], [created_at] FROM [shop].[orders] WHERE…
   <1%        25      13 ms  264       SELECT id, order_id, product_id, quantity FROM shop.order_items WHERE id <= @n
   <1%       200    0.05 ms  246       SELECT TOP (?) total / @d AS share FROM shop.orders WHERE id = ?
-  21%         3     23.9 s  143       SELECT [status] FROM [shop].[orders] WHERE [id]=@1
-  <1%         4     601 ms  161       UPDATE [shop].[orders] set [total] = [total]+@1 WHERE [id]=@2
-  34%         4     28.7 s  138       UPDATE [shop].[orders] set [status] = [status] WHERE [id]=@1
+  21%         3     23.9 s  143       SELECT [status] FROM [shop].[orders] WHERE [id]=?
+  <1%         4     601 ms  161       UPDATE [shop].[orders] set [total] = [total]+? WHERE [id]=?
+  34%         4     28.7 s  138       UPDATE [shop].[orders] set [status] = [status] WHERE [id]=?
 $ culprit --format md findings x --report <repo>/fixtures/mssql-demo.report.json
 # Culprit report: mssql-demo
 
-SQL Server 2022 · database `culprit_demo` · Sun Oct 11 12:13 UTC
+SQL Server 2022 · database `[redacted]` · Sun Oct 11 12:13 UTC
 
 **…**
 
@@ -994,16 +847,16 @@ SQL Server 2022 · database `culprit_demo` · Sun Oct 11 12:13 UTC
 | 7 | Needs attention | … | … | `heavy-query:143` |
 | 8 | Needs attention | … | … | `lock-time:143` |
 | 9 | Needs attention | … | … | `chatty-query:6` |
-| 10 | Needs attention | … | … | `plan-warnings:implicit-conversion:customers.email` |
-| 11 | Needs attention | … | … | `missing-index:shop.order_items(order_id)` |
+| 10 | Needs attention | … | … | `plan-warnings:[redacted]` |
+| 11 | Needs attention | … | … | `missing-index:[redacted]-1` |
 | 12 | Needs attention | … | … | `config:read-committed-snapshot` |
 | 13 | Optional improvement | … | … | `regression:8` |
-| 14 | Optional improvement | … | … | `unindexed-fk:shop.ticket_events(ticket_id)` |
-| 15 | Optional improvement | … | … | `missing-index:shop.orders(shipped_at)` |
-| 16 | Optional improvement | … | … | `duplicate-index:shop.orders.ix_orders_status` |
-| 17 | Optional improvement | … | … | `duplicate-index:shop.products.ix_products_sku` |
+| 14 | Optional improvement | … | … | `unindexed-fk:[redacted]` |
+| 15 | Optional improvement | … | … | `missing-index:[redacted]-2` |
+| 16 | Optional improvement | … | … | `duplicate-index:[redacted]-1` |
+| 17 | Optional improvement | … | … | `duplicate-index:[redacted]-2` |
 | 18 | Optional improvement | … | … | `big-result:264` |
-| 19 | Optional improvement | … | … | `untrusted-constraint:archive.child` |
+| 19 | Optional improvement | … | … | `untrusted-constraint:[redacted]` |
 | 20 | Optional improvement | … | … | `config:cost-threshold-for-parallelism` |
 | 21 | Optional improvement | … | … | `config:query-store-capture` |
 | 22 | Optional improvement | … | … | `last-actual-plans:last-query-plan-stats` |
@@ -1013,105 +866,79 @@ SQL Server 2022 · database `culprit_demo` · Sun Oct 11 12:13 UTC
 | # | Status | Finding | Impact | Id |
 |---|---|---|---|---|
 | 23 | Information | … |  | `temp-spill:263` |
-| 24 | Information | … | … | `hot-rows:shop.orders` |
-| 25 | Information | … | … | `lock-escalations:shop.support_tickets` |
-| 26 | Information | … | … | `last-page-insert:archive.hot.pk_hot` |
+| 24 | Information | … | … | `hot-rows:[redacted]` |
+| 25 | Information | … | … | `lock-escalations:[redacted]` |
+| 26 | Information | … | … | `last-page-insert:[redacted]` |
 | 27 | History | … | … | `log-volume:255` |
 $ culprit --format md analyze <repo>/fixtures/pg-demo.report.json
 # Culprit report: pg-demo
 
-PostgreSQL 18.6 · database `demo` · Sun Oct 11 11:54 UTC
+PostgreSQL 18.6 · database `[redacted]` · Sun Oct 11 11:54 UTC
 
 **…**
 
 | # | Status | Finding | Impact | Id |
 |---|---|---|---|---|
 | 1 | Needs attention | … | … | `big-result:9065391607317686058` |
-| 2 | Needs attention | … | … | `filtered-scan:public.orders(customer_id)` |
+| 2 | Needs attention | … | … | `filtered-scan:[redacted]-1` |
 | 3 | Needs attention | … | … | `planning-time:-967240904657798800` |
-| 4 | Optional improvement | … | … | `hot-updates:archive.wide` |
+| 4 | Optional improvement | … | … | `hot-updates:[redacted]` |
 | 5 | Optional improvement | … | … | `chatty-query:3432126458605143571` |
-| 6 | Optional improvement | … | … | `filtered-scan:public.order_items(product_id)` |
+| 6 | Optional improvement | … | … | `filtered-scan:[redacted]-2` |
 | 7 | Optional improvement | … | … | `jit-overhead:6425265648074738764` |
-| 8 | Optional improvement | … | … | `dead-rows:archive.wide` |
-| 9 | Optional improvement | … | … | `unindexed-fk:public.order_items(order_id)` |
-| 10 | Optional improvement | … | … | `duplicate-index:public.orders.orders_status_idx` |
-| 11 | Optional improvement | … | … | `duplicate-index:public.products.products_sku_idx` |
-| 12 | Optional improvement | … | … | `deadlocks:counter` |
-| 13 | Optional improvement | … | … | `untrusted-constraint:archive.wide` |
+| 8 | Optional improvement | … | … | `dead-rows:[redacted]` |
+| 9 | Optional improvement | … | … | `unindexed-fk:[redacted]` |
+| 10 | Optional improvement | … | … | `duplicate-index:[redacted]-1` |
+| 11 | Optional improvement | … | … | `duplicate-index:[redacted]-2` |
+| 12 | Optional improvement | … | … | `deadlocks:[redacted]` |
+| 13 | Optional improvement | … | … | `untrusted-constraint:[redacted]` |
 
 ## Information and history (4)
 
 | # | Status | Finding | Impact | Id |
 |---|---|---|---|---|
 | 14 | Information | … |  | `temp-spill:9065391607317686058` |
-| 15 | Information | … | … | `replica-lag:analytics_slot` |
+| 15 | Information | … | … | `replica-lag:[redacted]` |
 | 16 | History | … | … | `heavy-query:4911431806993420100` |
 | 17 | History | … | … | `heavy-query:-8886085649470066503` |
 $ culprit --format md dashboard <repo>/fixtures/pg-demo.report.json
 ## pg-demo · PostgreSQL 18.6
 
-_pg_stat_statements, the 5 hours since statistics were reset; scanned Sun Oct 11 11:54 UTC_
+_5 hours; scanned Sun Oct 11 11:54 UTC_
 
-**Needs a look:** 13 opportunities; the top ones touch 2 min of database time over the 5 hours since statistics were reset (67%).
+**Needs a look:** Findings · High 0 · Medium 3 · Low 10 · Information and history 4
 
-- **Database time** (fine): Database time is steady: 3 min over the 5 hours since statistics were reset.
-- **Findings** (worth a look): 13 opportunities; the top ones touch 2 min of database time over the 5 hours since statistics were reset (67%).
-  - A read from orders returns 247K rows (≈ 17.4 MB) per run — 247K rows per run
-  - orders is read in full to find rows by customer_id — 37.7 s of database time over the 5 hours since statistics were reset (23%)
-  - Planning takes almost all of the time of a read from orders — 100% planning
-- **Top queries** (for context): One query is 44% of database time: a read from orders.
-  19 queries tracked over the 5 hours since statistics were reset.
-  - a read from orders — 44%
-  - a read from orders — 23%
-  - a read from order_items — 4%
-- **Where time goes** (for context): Largest recorded category: disk reads (100% of recorded totals).
-  An update of wide recorded 23 ms in this category, with 11K native page reads per execution. Compare file-read latency under comparable work before choosing a change.
-  - Disk reads — 100%
-- **Right now** (for context): Sessions weren't read for this dashboard.
-  The app reads them every few seconds; `culprit live` reads them once.
-- **Health** (for context): 9 signals recorded; none has a threshold to grade.
-  Each signal states the period it measures.
-  - Oldest open transaction — 4.2 s · idle in transaction
-  - Reads served from shared_buffers — 55.29%
-  - Temporary files written since reset — 661 MB
-- **Deadlocks** (for context): PostgreSQL counted 1 deadlock in the 4 h 53 min since its statistics were reset; it keeps no details to explain them.
-  PostgreSQL counted 1 deadlock in this database since statistics were reset on Oct 11. It writes the details (who waited for whom, and the statements) only to the server log, which SQL can't read: paste those log lines here to have them explained. Turning on log_lock_waits also logs any lock wait longer than deadlock_timeout.
-- **Indexes** (worth a look): 3 new indexes would help queries that take 28% of database time; 2 indexes can go (13.6 MB).
-  PostgreSQL doesn't record missing-index requests. Candidates come from captured plans that read whole tables, foreign keys, and the table scan counters.
-  - orders (customer_id) — 23%
-  - order_items (product_id) — 4%
-  - order_items (order_id)
-- **Plans** (worth a look): 2 of 8 current query plans have something to fix; a scan reading far more rows than it keeps shows up in 2 plans (28% of database time).
-  8 current queries have plans. 4 past or one-off queries are excluded.
-  - A scan reading far more rows than it keeps — 2 plans
-- **Storage** (for context): Recorded storage averages: reads average 3 µs.
-  tables and indexes: whole server, over an unknown statistics period Native accounting: reads count storage operations; writes count storage operations.
-  - tables and indexes (whole server) — 3 µs per read
-- **Connections** (for context): This scan has no count of new connections; the ones in use are below.
-  - Connections in use (whole server) — 6.19%
-- **Replication** (for context): Replication state recorded for 1 copy.
-  - analytics_slot (slot) — 1.1 GB of log
-- **Failing queries** (not available here): PostgreSQL doesn't count failed runs per statement; its log does (log_min_error_statement).
-- **Query statistics** (fine): pg_stat_statements covers the 5 hours since statistics were reset: 19 queries, 12 with plans.
-  1 check is locked: Repeated statements within logged requests needs Application query log.
+- **Database time** (fine) — Database time 3 min · Runs 12K · Covers 5 hours
+- **Findings** (worth a look) — High 0 · Medium 3 · Low 10 · Information and history 4
+- **Top queries** (for context) — Top query 44% · Top five 75% · Queries 19
+- **Where time goes** (for context) — Recorded category time 12.6 s
+- **Right now** — For context
+- **Health** (for context) — Bad 0 · Watch 0 · Healthy 0
+- **Deadlocks** (for context) — Counted 1
+- **Indexes** (worth a look) — To add 3 · To clean up 2 · Space back 13.6 MB · Tables to look at 0
+- **Plans** (worth a look) — Current plans 8 · With problems 2
+- **Storage** (for context) — Avg read 3 µs
+- **Connections** — For context
+- **Replication** — For context
+- **Failing queries** — Not available here
+- **Query statistics** (fine) — Queries 19 · All queries with plans 12 · Covers 5 hours · Locked checks 1
 $ culprit --format text drift <repo>/fixtures/mssql-demo.report.json <repo>/fixtures/mssql-demo-staging.report.json
 mssql-demo (local, SQL Server 2022 16.0.4295.3)  vs  mssql-demo-staging (staging, SQL Server 2022 16.0.4175.1)
 8 differences: 2 indexes, 2 tables, 1 column, 2 settings and 1 version. One index only differs by name.
 
 Indexes
   ▶ shop.order_items.ix_order_items_order_id exists in mssql-demo-staging but not in mssql-demo.
-      ix_order_items_order_id (order_id)
+      …
   ◀ shop.support_tickets.ix_support_tickets_priority exists in mssql-demo but not in mssql-demo-staging.
-      ix_support_tickets_priority (priority)
-  ~ shop.orders has the same index under different names: ix_orders_channel in mssql-demo, ix_orders_by_channel in mssql-demo-staging.
-      ix_orders_channel (channel) → ix_orders_by_channel (channel)
+      …
+  ~ shop.orders has the same index under different names: ix_orders_channel in mssql-demo, [redacted] in mssql-demo-staging.
+      … → …
 
 Tables
   ◀ archive.child exists in mssql-demo but not in mssql-demo-staging.
-      ? rows, ? index
+      …
   ◀ archive.hot exists in mssql-demo but not in mssql-demo-staging.
-      ?K rows, ? index
+      …
 
 Columns
   ≠ shop.customers.email is ? in mssql-demo and ? in mssql-demo-staging.
@@ -1130,29 +957,23 @@ error: 'pg-demo' is PostgreSQL and 'mysql-demo' is MySQL; drift compares databas
 $ culprit --format text lint-sql x --report <repo>/fixtures/pg-demo.report.json --sql CREATE INDEX ix_orders_status ON orders (status); ALTER TABLE orders ADD COLUMN note text NOT NULL DEFAULT '';
 1 migration DDL issue found.
 
-  1  ●  CREATE INDEX on orders (2.0M rows, 380 MB) without CONCURRENTLY blocks writes until the build finishes  · 2.0M rows, 380 MB
-       sql-lint:blocking-index:public.orders
-       The statement `CREATE INDEX ix_orders_status ON orders (status)` builds an index on public.orders (2.0M rows, 380 MB) without `CONCURRENTLY`. Standard `CREATE INDEX` in PostgreSQL acquires a `SHARE` lock on the table for the entire index build, blocking all `INSERT`, `UPDATE` and `DELETE` statements.
-       Fix: Use `CREATE INDEX CONCURRENTLY` (outside a transaction block) so writes continue while the index builds.
+  1  ●  CREATE INDEX on orders (?M rows, ? MB) without CONCURRENTLY blocks writes until the build finishes  · 2.0M rows, 380 MB
+       lint:sql-lint:blocking-index:1  migration.sql:1
+       The statement `…` builds an index on public.orders (?M rows, ? MB) without `…`. Standard `…` in PostgreSQL acquires a `…` lock on the table for the entire index build, blocking all `…`, `…` and `…` statements.
+       Fix: Use `…` (outside a transaction block) so writes continue while the index builds.
            CREATE INDEX CONCURRENTLY ix_orders_status ON orders (status);
 $ culprit --format text lint-sql x --report <repo>/fixtures/pg-demo.report.json --sql SELECT 1
 No migration or DDL issues found.
 $ culprit --format md lint-sql x --report <repo>/fixtures/pg-demo.report.json --sql CREATE INDEX ix_orders_status ON orders (status); ALTER TABLE orders ADD COLUMN note text NOT NULL DEFAULT '';
-# Culprit report: pg-demo
-
-PostgreSQL 18.6 · database `demo` · Sun Oct 11 11:54 UTC
-
 **1 migration DDL issue found.**
 
-| # | Status | Finding | Impact | Id |
-|---|---|---|---|---|
-| 1 | Needs attention | CREATE INDEX on orders (2.0M rows, 380 MB) without CONCURRENTLY blocks writes until the build finishes | 2.0M rows, 380 MB | `sql-lint:blocking-index:public.orders` |
+### 1. CREATE INDEX on orders (?M rows, ? MB) without CONCURRENTLY blocks writes until the build finishes
 
-### 1. CREATE INDEX on orders (2.0M rows, 380 MB) without CONCURRENTLY blocks writes until the build finishes
+`migration.sql:1`
 
-The statement `CREATE INDEX ix_orders_status ON orders (status)` builds an index on public.orders (2.0M rows, 380 MB) without `CONCURRENTLY`. Standard `CREATE INDEX` in PostgreSQL acquires a `SHARE` lock on the table for the entire index build, blocking all `INSERT`, `UPDATE` and `DELETE` statements.
+The statement `…` builds an index on public.orders (?M rows, ? MB) without `…`. Standard `…` in PostgreSQL acquires a `…` lock on the table for the entire index build, blocking all `…`, `…` and `…` statements.
 
-**Fix:** Use `CREATE INDEX CONCURRENTLY` (outside a transaction block) so writes continue while the index builds.
+**Fix:** Use `…` (outside a transaction block) so writes continue while the index builds.
 
 ```sql
 CREATE INDEX CONCURRENTLY ix_orders_status ON orders (status);

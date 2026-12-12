@@ -1,7 +1,7 @@
 === mssql-demo.report.json failing-query:263
 {
   "confidence": "high",
-  "summary": "The associated statements used 2 min of database time over the last 5 hours (27%). None of its 6 runs in the last 5 hours finished. 6 were cancelled by the client after 15.0 s on average, which is what a command timeout looks like. A run that doesn't finish still costs the time it ran, and the application retries it or shows an error.",
+  "summary": "The associated statements used ? min of database time over the last ? hours (?%). None of its ? runs in the last ? hours finished. ? were cancelled by the client after ? s on average, which is what a command timeout looks like. A run that doesn't finish still costs the time it ran, and the application retries it or shows an error.",
   "metrics": [
     {
       "label": "Runs",
@@ -23,13 +23,13 @@
   "queries": [
     {
       "stats": "27% of database time · 6 runs over the last 5 hours · 15.0 s on average",
-      "sql": "SELECT COUNT_BIG(*) FROM shop.order_items a JOIN shop.order_items b ON a.id % ? = b.id % ? OPTION (LOOP JOIN, MAXDOP 1)",
+      "sql": "SELECT COUNT_BIG(*) FROM shop.order_items a JOIN shop.order_items b ON a.id % ? = b.id % ? …",
       "plan": null,
       "note": null
     }
   ],
   "fix": {
-    "summary": "Cancelled runs are almost always the application's command timeout (here about 15 s; 30 s is the default in ADO.NET and most drivers). Make the statement faster first: open its plan. If it legitimately runs long, raise the timeout for this call only.",
+    "summary": "Cancelled runs are almost always the application's command timeout (here about ? s; ? s is the default in ADO.NET and most drivers). Make the statement faster first: open its plan. If it legitimately runs long, raise the timeout for this call only.",
     "sql": null,
     "cost": null
   },
@@ -41,7 +41,7 @@
 === mssql-demo.report.json failing-query:246
 {
   "confidence": "high",
-  "summary": "The associated statements used 9.1 ms of database time over the last 5 hours (<1%). 50 of its 200 runs in the last 5 hours didn't finish. 50 ended in an error. A run that doesn't finish still costs the time it ran, and the application retries it or shows an error.",
+  "summary": "The associated statements used ? ms of database time over the last ? hours (<?%). ? of its ? runs in the last ? hours didn't finish. ? ended in an error. A run that doesn't finish still costs the time it ran, and the application retries it or shows an error.",
   "metrics": [
     {
       "label": "Runs",
@@ -66,7 +66,7 @@
   ],
   "fix": {
     "summary": "Query Store counts the errors but doesn't keep them. Capture them for a while with an Extended Events session on error_reported for this database, read the ring buffer, then drop the session.",
-    "sql": "-- Capture errors raised in this database (one session for every failing statement: once is enough)\nIF NOT EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name = N'culprit_errors')\n    CREATE EVENT SESSION culprit_errors ON SERVER\n    ADD EVENT sqlserver.error_reported (\n      ACTION (sqlserver.client_app_name, sqlserver.sql_text)\n      WHERE severity >= 11 AND sqlserver.database_name = N'culprit_demo')\n    ADD TARGET package0.ring_buffer;\nIF NOT EXISTS (SELECT 1 FROM sys.dm_xe_sessions WHERE name = N'culprit_errors')\n    ALTER EVENT SESSION culprit_errors ON SERVER STATE = START;\n-- Once it has caught what you need, stop and remove it: DROP EVENT SESSION culprit_errors ON SERVER;",
+    "sql": "-- Capture errors raised in this database (one session for every failing statement: once is enough)\nIF NOT EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name = N'culprit_errors')\n    CREATE EVENT SESSION [culprit_errors] ON SERVER\n    ADD EVENT sqlserver.error_reported (\n      ACTION (sqlserver.client_app_name, sqlserver.sql_text)\n      WHERE severity >= 11 AND sqlserver.database_name = [database])\n    ADD TARGET package0.ring_buffer;\nIF NOT EXISTS (SELECT 1 FROM sys.dm_xe_sessions WHERE name = N'culprit_errors')\n    ALTER EVENT SESSION [culprit_errors] ON SERVER STATE = START;\n-- Once it has caught what you need, stop and remove it: DROP EVENT SESSION [culprit_errors] ON SERVER;",
     "cost": null
   },
   "verify": [
@@ -77,7 +77,7 @@
 === mssql-demo.report.json hot-rows:shop.orders
 {
   "confidence": "high",
-  "summary": "Since its index pk_orders was loaded into memory, sessions waited 5 times for locks on the rows and pages of orders, 3 min 7 s in all, 37.3 s each on average. These counters identify lock waiting on the table, but do not identify the blocked request, blocker or SQL responsible. No comparable earlier counters place these waits in the selected window or establish that contention continues.",
+  "summary": "Since its index pk_orders was loaded into memory, sessions waited ? times for locks on the rows and pages of orders, ? min ? s in all, ? s each on average. These counters identify lock waiting on the table, but do not identify the blocked request, blocker or SQL responsible. No comparable earlier counters place these waits in the selected window or establish that contention continues.",
   "metrics": [
     {
       "label": "Historical lock waits",
@@ -95,15 +95,15 @@
   "queries": [
     {
       "stats": "34% of database time · 4 runs over the last 5 hours · 28.7 s on average",
-      "sql": "UPDATE [shop].[orders] set [status] = [status]  WHERE [id]=@1",
+      "sql": "UPDATE [shop].[orders] set [status] = [status]  WHERE [id]=?",
       "plan": null,
-      "note": "Recorded 2 min of lock waiting and references orders; this capture does not identify the lock resource or its owner."
+      "note": "Recorded ? min of lock waiting and references orders; this capture does not identify the lock resource or its owner."
     },
     {
       "stats": "21% of database time · 3 runs over the last 5 hours · 23.9 s on average",
-      "sql": "SELECT [status] FROM [shop].[orders] WHERE [id]=@1",
+      "sql": "SELECT [status] FROM [shop].[orders] WHERE [id]=?",
       "plan": null,
-      "note": "Recorded 1 min of lock waiting and references orders; this capture does not identify the lock resource or its owner."
+      "note": "Recorded ? min of lock waiting and references orders; this capture does not identify the lock resource or its owner."
     }
   ],
   "fix": {
@@ -121,7 +121,7 @@
 === mssql-demo.report.json plan-insights:nested-loops:query-263
 {
   "confidence": "medium",
-  "summary": "The associated statements used 2 min of database time over the last 5 hours (27%). The Table Spool reads order_items once and replays its 999 rows for each row of order_items; the join then checks `Expr1003 = Expr1004` on every pair. 100% of this plan's work. The query forces a loop join, so the optimizer didn't weigh a hash or merge join. Seen in a read from order_items.",
+  "summary": "The associated statements used ? min of database time over the last ? hours (?%). The Table Spool reads order_items once and replays its ? rows for each row of order_items; the join then checks `…` on every pair. ?% of this plan's work. The query forces a loop join, so the optimizer didn't weigh a hash or merge join. Seen in a read from order_items.",
   "metrics": [
     {
       "label": "Share of DB time",
@@ -139,7 +139,7 @@
   "queries": [
     {
       "stats": "27% of database time · 6 runs over the last 5 hours · 15.0 s on average",
-      "sql": "SELECT COUNT_BIG(*) FROM shop.order_items a JOIN shop.order_items b ON a.id % ? = b.id % ? OPTION (LOOP JOIN, MAXDOP 1)",
+      "sql": "SELECT COUNT_BIG(*) FROM shop.order_items a JOIN shop.order_items b ON a.id % ? = b.id % ? …",
       "plan": "Nested Loops: 94% of the plan's cost, 1.5M rows, on `Expr1003 = Expr1004`",
       "note": "A nested loop rereading its inner side thousands of times"
     }
@@ -160,7 +160,7 @@
 === mssql-demo.report.json heavy-query:138
 {
   "confidence": "high",
-  "summary": "2 min of database time over the last 5 hours (34%). It ran 4 times in 5 hours at 28.7 s on average: 34% of all database time in the last 5 hours. Query Store recorded at least 2 min of waiting (Lock); measured CPU time is 4.5 ms.",
+  "summary": "? min of database time over the last ? hours (?%). It ran ? times in ? hours at ? s on average: ?% of all database time in the last ? hours. Query Store recorded at least ? min of waiting (Lock); measured CPU time is ? ms.",
   "metrics": [
     {
       "label": "Share of DB time",
@@ -186,13 +186,13 @@
   "queries": [
     {
       "stats": "34% of database time · 4 runs over the last 5 hours · 28.7 s on average",
-      "sql": "UPDATE [shop].[orders] set [status] = [status]  WHERE [id]=@1",
+      "sql": "UPDATE [shop].[orders] set [status] = [status]  WHERE [id]=?",
       "plan": null,
       "note": null
     }
   ],
   "fix": {
-    "summary": "It ran 4 times in 5 hours, too seldom to count on catching it while it waits. Have the next ones reported instead: SQL Server's blocked process report names the session holding the lock, with its statement, for each wait longer than the server's blocked process threshold (s) (0, off, by default; sp_configure sets it). Capture sqlserver.blocked_process_report in an event session to keep them. After identifying the holder and lock resource, inspect transaction duration and access paths; shorter transactions, an index or a rewrite may reduce contention.",
+    "summary": "It ran ? times in ? hours, too seldom to count on catching it while it waits. Have the next ones reported instead: SQL Server's blocked process report names the session holding the lock, with its statement, for each wait longer than the server's blocked process threshold (s) (?, off, by default; sp_configure sets it). Capture sqlserver.blocked_process_report in an event session to keep them. After identifying the holder and lock resource, inspect transaction duration and access paths; shorter transactions, an index or a rewrite may reduce contention.",
     "sql": null,
     "cost": null
   },
@@ -204,7 +204,7 @@
 === mssql-demo.report.json lock-time:138
 {
   "confidence": "high",
-  "summary": "At least 2 min of lock waits were recorded over the last 5 hours. Accumulated waits can overlap across workers and do not identify the lock resource or blocker.",
+  "summary": "At least ? min of lock waits were recorded over the last ? hours. Accumulated waits can overlap across workers and do not identify the lock resource or blocker.",
   "metrics": [
     {
       "label": "Recorded lock waits",
@@ -218,13 +218,13 @@
   "queries": [
     {
       "stats": "34% of database time · 4 runs over the last 5 hours · 28.7 s on average",
-      "sql": "UPDATE [shop].[orders] set [status] = [status]  WHERE [id]=@1",
+      "sql": "UPDATE [shop].[orders] set [status] = [status]  WHERE [id]=?",
       "plan": null,
       "note": null
     }
   ],
   "fix": {
-    "summary": "It ran 4 times in 5 hours, too seldom to count on catching it while it waits. Have the next ones reported instead: SQL Server's blocked process report names the session holding the lock, with its statement, for each wait longer than the server's blocked process threshold (s) (0, off, by default; sp_configure sets it). Capture sqlserver.blocked_process_report in an event session to keep them. Identify the lock resource, mode and blocking request before choosing a change. Then inspect transaction duration, access paths and locking requirements; these totals alone do not establish which change will help.",
+    "summary": "It ran ? times in ? hours, too seldom to count on catching it while it waits. Have the next ones reported instead: SQL Server's blocked process report names the session holding the lock, with its statement, for each wait longer than the server's blocked process threshold (s) (?, off, by default; sp_configure sets it). Capture sqlserver.blocked_process_report in an event session to keep them. Identify the lock resource, mode and blocking request before choosing a change. Then inspect transaction duration, access paths and locking requirements; these totals alone do not establish which change will help.",
     "sql": null,
     "cost": null
   },
@@ -238,7 +238,7 @@
 === mssql-demo.report.json lock-time:143
 {
   "confidence": "high",
-  "summary": "At least 1 min of lock waits were recorded over the last 5 hours. Accumulated waits can overlap across workers and do not identify the lock resource or blocker.",
+  "summary": "At least ? min of lock waits were recorded over the last ? hours. Accumulated waits can overlap across workers and do not identify the lock resource or blocker.",
   "metrics": [
     {
       "label": "Recorded lock waits",
@@ -252,13 +252,13 @@
   "queries": [
     {
       "stats": "21% of database time · 3 runs over the last 5 hours · 23.9 s on average",
-      "sql": "SELECT [status] FROM [shop].[orders] WHERE [id]=@1",
+      "sql": "SELECT [status] FROM [shop].[orders] WHERE [id]=?",
       "plan": null,
       "note": null
     }
   ],
   "fix": {
-    "summary": "It ran 3 times in 5 hours, too seldom to count on catching it while it waits. Have the next ones reported instead: SQL Server's blocked process report names the session holding the lock, with its statement, for each wait longer than the server's blocked process threshold (s) (0, off, by default; sp_configure sets it). Capture sqlserver.blocked_process_report in an event session to keep them. Row versioning is a candidate because this read recorded lock waits while READ_COMMITTED_SNAPSHOT is off. It can avoid read-committed data-lock waits, but not schema locks or explicit locking. Confirm the lock resource and the application's isolation requirements before changing this setting.",
+    "summary": "It ran ? times in ? hours, too seldom to count on catching it while it waits. Have the next ones reported instead: SQL Server's blocked process report names the session holding the lock, with its statement, for each wait longer than the server's blocked process threshold (s) (?, off, by default; sp_configure sets it). Capture sqlserver.blocked_process_report in an event session to keep them. Row versioning is a candidate because this read recorded lock waits while READ_COMMITTED_SNAPSHOT is off. It can avoid read-committed data-lock waits, but not schema locks or explicit locking. Confirm the lock resource and the application's isolation requirements before changing this setting.",
     "sql": null,
     "cost": null
   },
@@ -276,7 +276,7 @@
   "metrics": [
     {
       "label": "Native temporary blocks written",
-      "value": "543988"
+      "value": "?"
     }
   ],
   "queries": [
@@ -303,7 +303,7 @@
 === pg-demo.report.json filtered-scan:public.orders(customer_id)
 {
   "confidence": "high",
-  "summary": "37.7 s of database time over the 5 hours since statistics were reset (23%). One query plans to read public.orders and keep only those matching `(orders.customer_id = $?)`. The captured scan uses 2.0M rows as its size basis; this scan's catalog reports 2.0M rows in the table. Captured estimates can predate the current table size. No index starts with customer_id, so the database has no faster way in. It accounts for 23% of database time. customer_id is also the foreign key to customers, so deletes there scan this table too.",
+  "summary": "? s of database time over the ? hours since statistics were reset (?%). One query plans to read public.orders and keep only those matching `…`. The captured scan uses ?M rows as its size basis; this scan's catalog reports ?M rows in the table. Captured estimates can predate the current table size. No index starts with customer_id, so the database has no faster way in. It accounts for ?% of database time. customer_id is also the foreign key to customers, so deletes there scan this table too.",
   "metrics": [
     {
       "label": "Share of DB time",
@@ -329,18 +329,18 @@
   "fix": {
     "summary": "Test an index on customer_id as a way for the query to find matching rows without a full scan.",
     "sql": "CREATE INDEX CONCURRENTLY ix_orders_customer_id\n    ON public.orders (customer_id);",
-    "cost": "public.orders had no writes in the 6 h 59 min its counters cover, too short to say it gets none (a weekly job may not have run yet); each write it gets will also update this index."
+    "cost": "public.orders had no writes in the ? h ? min its counters cover, too short to say it gets none (a weekly job may not have run yet); each write it gets will also update this index."
   },
   "verify": [
     "Obtain a newly compiled plan for the query and check whether orders uses the new index to read fewer rows. A scan can remain appropriate for some parameter values.",
-    "pg_stat_statements keeps running totals, so a later scan's runs, share and averages for the query still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes <connection> -- …`): there compare its time per run under equivalent load. Use the scans' read-counter changes to compare reads per new run, accounting for resets; include index storage and write cost."
+    "pg_stat_statements keeps running totals, so a later scan's runs, share and averages for the query still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`…`): there compare its time per run under equivalent load. Use the …"
   ],
   "caveats": []
 }
 === pg-demo.report.json planning-time:-967240904657798800
 {
   "confidence": "high",
-  "summary": "The associated statements used 16 ms of database time over the 5 hours since statistics were reset (<1%). Planning accounts for almost all of this statement's measured planning and execution time: 27.0 s since its statistics began 5 hours ago. Executions average 0.05 ms. The recorded planning events average 90 ms each.",
+  "summary": "The associated statements used ? ms of database time over the ? hours since statistics were reset (<?%). Planning accounts for almost all of this statement's measured planning and execution time: ? s since its statistics began ? hours ago. Executions average ? ms. The recorded planning events average ? ms each.",
   "metrics": [
     {
       "label": "Planning share",
@@ -373,7 +373,7 @@
     "cost": null
   },
   "verify": [
-    "This source retains running totals: compare planning work and executions between scans taken after the tested change, rather than treating all retained history as new work (pg_stat_statements; 27.0 s over 300 runs).",
+    "This source retains running totals: compare planning work and executions between scans taken after the tested change, rather than treating all retained history as new work (pg_stat_statements; ? s over ? runs).",
     "Compare the same statement, execution group, time window and representative inputs before and after the test. Check compilation or planning cost together with execution time and CPU; retain the change only if the combined cost improves."
   ],
   "caveats": [
@@ -393,7 +393,7 @@
   "queries": [],
   "fix": {
     "summary": "Identify the standby or backup client that uses this exact slot and confirm its expected activity with its operator. Inspect the slot and WAL retention before planning any change; inactivity does not establish abandonment.",
-    "sql": "SELECT slot_name,slot_type,active,active_pid,restart_lsn,confirmed_flush_lsn ,pg_catalog.to_jsonb(s)->>'wal_status' AS wal_status ,pg_catalog.to_jsonb(s)->>'invalidation_reason' AS invalidation_reason FROM pg_catalog.pg_replication_slots s WHERE slot_name='analytics_slot';",
+    "sql": "SELECT slot_name,slot_type,active,active_pid,restart_lsn,confirmed_flush_lsn ,pg_catalog.to_jsonb(s)->>'wal_status' AS wal_status ,pg_catalog.to_jsonb(s)->>'invalidation_reason' AS invalidation_reason FROM pg_catalog.pg_replication_slots s WHERE slot_name=?;",
     "cost": null
   },
   "verify": [
@@ -404,7 +404,7 @@
 === mysql-demo.report.json failing-query:4515abd524a46f37
 {
   "confidence": "high",
-  "summary": "The associated statements used 12.0 s of database time over the 2 minutes since statistics were reset (4%). 12 of its 43 runs since its statistics began 2 minutes ago didn't finish. 12 ended in an error; the recent ones were 1205 lock wait timeout. A run that doesn't finish still costs the time it ran, and the application retries it or shows an error.",
+  "summary": "The associated statements used 12.0 s of database time over the 2 minutes since statistics were reset (4%). 12 of its 43 runs since its statistics began ? minutes ago didn't finish. 12 ended in an error; the recent ones were [redacted]. A run that doesn't finish still costs the time it ran, and the application retries it or shows an error.",
   "metrics": [
     {
       "label": "Runs",
@@ -420,7 +420,7 @@
     },
     {
       "label": "Recent error",
-      "value": "1205 lock wait timeout"
+      "value": "[redacted]"
     }
   ],
   "queries": [
@@ -433,11 +433,11 @@
   ],
   "fix": {
     "summary": "Another transaction holds the rows it needs for longer than innodb_lock_wait_timeout. Find what holds the locks while it waits (Live shows the blocking chain). Keep transactions short. The recent errors and their messages are in performance_schema.",
-    "sql": "SELECT MYSQL_ERRNO, RETURNED_SQLSTATE, MESSAGE_TEXT\n  FROM performance_schema.events_statements_history\n WHERE DIGEST = '4515abd524a46f378b048f32e532cb1befdfd6c88178caeab12746b1f6c2b9c6' AND MYSQL_ERRNO <> 0;",
+    "sql": "SELECT MYSQL_ERRNO, RETURNED_SQLSTATE, MESSAGE_TEXT\n  FROM performance_schema.events_statements_history\n WHERE DIGEST = [query-id] AND MYSQL_ERRNO <> 0;",
     "cost": null
   },
   "verify": [
-    "Between two scans, runs that fail or are cancelled should drop to near zero: performance_schema keeps running totals, so compare its failed runs and runs in a scan taken once the change is live and one a day or more later (12 of 43 runs in this scan)."
+    "Between two scans, runs that fail or are cancelled should drop to near zero: performance_schema keeps running totals, so compare its failed runs and runs in a scan taken once the change is live and one a day or more later (? of ? runs in this scan)."
   ],
   "caveats": [
     "MySQL counts errors from when each statement's entry began counting, so old failures stay in its total until the counters are reset or the server restarts."
@@ -446,7 +446,7 @@
 === mysql-demo.report.json lock-time:4167fe7f2c20deb7
 {
   "confidence": "high",
-  "summary": "At least 2 min of lock waits were recorded over the 2 minutes since statistics were reset. Accumulated waits can overlap across workers and do not identify the lock resource or blocker.",
+  "summary": "At least ? min of lock waits were recorded over the ? minutes since statistics were reset. Accumulated waits can overlap across workers and do not identify the lock resource or blocker.",
   "metrics": [
     {
       "label": "Recorded lock waits",
@@ -471,7 +471,7 @@
     "cost": null
   },
   "verify": [
-    "Compare two captures after the justified change using equivalent useful work, parameters and load. performance_schema keeps running totals, so compare compatible counter deltas and execution counts rather than lifetime totals (at least 2 min of recorded lock waits in this capture)."
+    "Compare two captures after the justified change using equivalent useful work, parameters and load. performance_schema keeps running totals, so compare compatible counter deltas and execution counts rather than lifetime totals (at least ? min of recorded lock waits in this capture)."
   ],
   "caveats": [
     "The capture period does not establish a native wait rate over an hour or more, so this total is not raised on relative size alone.",
@@ -481,7 +481,7 @@
 === mysql-demo.report.json chatty-query:9b30e6ad79d940fe
 {
   "confidence": "medium",
-  "summary": "1.1 s of database time over the 2 minutes since statistics were reset (<1%). Its runs are 75% of all statement runs, and each run returns about 1 row. Repeated lookups can be per-request checks or a loop in application code (N+1). Each run is cheap (<1% of database time in all), but each call can add a network round trip.",
+  "summary": "? s of database time over the ? minutes since statistics were reset (<?%). Its runs are ?% of all statement runs, and each run returns about ? row. Repeated lookups can be per-request checks or a loop in application code (N+?). Each run is cheap (<?% of database time in all), but each call can add a network round trip.",
   "metrics": [
     {
       "label": "Share of executions",
@@ -506,7 +506,7 @@
     "cost": null
   },
   "verify": [
-    "It ran 30K times in 2 minutes. performance_schema keeps running totals, so a later scan's runs, share and averages for this query still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes <connection> -- …`): there it should run fewer times and take less time in all. A rewritten statement is a new entry with an id of its own, and this one then shows as stopped running."
+    "It ran ?K times in ? minutes. performance_schema keeps running totals, so a later scan's runs, share and averages for this query still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`…`): there it should run fewer times and take less time in all. A rewritten statement is a new entry with an id of its own, and this one then shows as stopped running."
   ],
   "caveats": [
     "Some high-frequency single-row lookups are legitimate (for example, by primary key on a hot path). Check the calling code before batching."
@@ -519,7 +519,7 @@
   "metrics": [
     {
       "label": "Native internal disk tables created",
-      "value": "20"
+      "value": "?"
     }
   ],
   "queries": [
@@ -546,7 +546,7 @@
 === mysql-demo.report.json heavy-query:4167fe7f2c20deb7
 {
   "confidence": "high",
-  "summary": "2 min of database time over the 2 minutes since statistics were reset (40%). It ran 4 times in 2 minutes at 28.8 s on average: 40% of all database time in the 2 minutes since statistics were reset. performance_schema recorded at least 2 min of waiting (Locks) for this statement.",
+  "summary": "? min of database time over the ? minutes since statistics were reset (?%). It ran ? times in ? minutes at ? s on average: ?% of all database time in the ? minutes since statistics were reset. performance_schema recorded at least ? min of waiting (Locks) for this statement.",
   "metrics": [
     {
       "label": "Share of DB time",
@@ -579,7 +579,7 @@
     "cost": null
   },
   "verify": [
-    "performance_schema keeps running totals, so a later scan's runs, share and averages for this query still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes <connection> -- …`): there recorded wait totals and execution time should improve under equivalent useful work, parameters and load. A rewritten statement is a new entry with an id of its own, and this one then shows as stopped running."
+    "performance_schema keeps running totals, so a later scan's runs, share and averages for this query still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`…`): there recorded wait totals and execution time should improve under equivalent useful work, parameters and load. A rewritten statement is a new entry with an id of its own, and this one then shows as stopped running."
   ],
   "caveats": []
 }
