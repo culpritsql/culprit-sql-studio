@@ -6,8 +6,12 @@ use culprit_core::telemetry::DeliveryProblem;
 use culprit_workspace::{AuditOutcome, NewConnection};
 use rmcp::model::{CallToolResult, JsonObject};
 
+#[path = "../../../../tests/support/disclosure_event.rs"]
+mod disclosure_event;
 #[path = "../../../../tests/support/disclosure.rs"]
 mod disclosure_probe;
+#[path = "../../../../tests/support/disclosure_snapshot.rs"]
+mod disclosure_snapshot;
 
 pub(super) const BROKEN_TOOL: &str = "test_broken_statement";
 fn broken_definition() -> Tool {
@@ -68,6 +72,8 @@ async fn every_registered_tool_rejects_private_unknown_arguments_and_caps_public
         Ok(value)
     }
 
+    let names = tools.iter().map(|tool| tool.name.as_ref()).collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(names, CulpritMcp::registered_tool_names().into_iter().collect());
     for tool in tools {
         let name = tool.name.as_ref();
         assert_eq!(tool.input_schema.get("additionalProperties"), Some(&json!(false)), "{name}");
@@ -79,6 +85,7 @@ async fn every_registered_tool_rejects_private_unknown_arguments_and_caps_public
         assert_eq!(disclosure_probe::violation(&serde_json::to_string(&control).unwrap()), None, "{name}");
         assert!(serde_json::to_vec(&control).unwrap().len() <= response::MAX_OUTPUT_BYTES, "{name}");
         let control_row = server.ws.audit_log(1).unwrap().pop().unwrap();
+        assert_eq!(disclosure_probe::violation(&serde_json::to_string(&control_row).unwrap()), None, "{name} audit");
         assert_eq!(control_row.connection.as_deref(), input.get("connection").and_then(Value::as_str), "{name}");
         assert!(control_row.sql.is_none() && control_row.with_indexes.is_none(), "unresolved engine for {name}");
         assert!(tool.input_schema.get("properties").is_none_or(|fields| fields.get(PRIVATE).is_none()));
@@ -474,6 +481,103 @@ async fn dashboard_capability_action_sql_is_query_only() {
         assert_eq!(tile.get("fix_sql"), Some(&expected));
     }
     host.assert_source_free();
+}
+
+async fn marked_reply(server: &CulpritMcp, tool: ToolId, arguments: Value) -> Value {
+    let name = tool.name();
+    let reply = server.handle("contract", name, arguments.as_object().unwrap().clone()).await;
+    assert_eq!(disclosure_probe::violation(&serde_json::to_string(&reply).unwrap()), None, "{name}");
+    let result = body(&reply);
+    assert_ne!(reply.is_error, Some(true), "{name}: {result}");
+    assert!(!result.is_null(), "{name}");
+    let entry = server.ws.audit_log(1).unwrap().pop().unwrap();
+    assert_eq!(entry.tool, name);
+    assert_eq!(entry.outcome, AuditOutcome::Ok, "{name}");
+    assert_eq!(disclosure_probe::violation(&serde_json::to_string(&entry).unwrap()), None, "{name} audit");
+    result
+}
+
+#[tokio::test]
+async fn supplied_event_tool_withholds_native_context_and_statement_values() {
+    let host = Host::new();
+    let result =
+        marked_reply(&host.server, ToolId::NativeEvents, json!({"xml": disclosure_event::marked_event_xml()})).await;
+    assert!(result["native_events"]["timeline"].as_array().is_some_and(|events| !events.is_empty()));
+    host.assert_source_free();
+}
+
+fn save_marked_report(server: &CulpritMcp, engine: &culprit_core::EngineId) -> Report {
+    use culprit_core::{AuthKind, engine_ids};
+    let (input, auth) = if engine == &engine_ids::SQLITE {
+        ("sqlite:///offline/fixture.sqlite".to_owned(), AuthKind::NONE)
+    } else {
+        (format!("{}://reader@fixture.invalid/shop", engine.as_str()), AuthKind::PASSWORD)
+    };
+    server
+        .ws
+        .add_connection(NewConnection {
+            name: "shop".into(),
+            input: input.into(),
+            engine: Some(engine.clone()),
+            auth: Some(auth),
+            ..Default::default()
+        })
+        .unwrap();
+    server.ws.set_agent_access("shop", AgentAccess::Stats).unwrap();
+    let mut snapshot = disclosure_snapshot::marked_snapshot(engine);
+    snapshot.connection = "shop".into();
+    let roster = server.roster();
+    let owner = roster.require(engine).unwrap();
+    let report = culprit_core::analysis::analyze_admitted(snapshot, &[], roster, owner).unwrap();
+    culprit_workspace::reports::save_for_connection(&server.ws, "shop", &report).unwrap();
+    report
+}
+
+#[tokio::test]
+async fn saved_tool_outputs_are_checked_with_admitted_reports_from_every_engine() {
+    let mut exports = 0;
+    for engine in disclosure_snapshot::engines() {
+        let host = Host::new();
+        let server = host.standard_server_with_warehouse();
+        let report = save_marked_report(&server, &engine);
+        let query = &report.snapshot.workload.as_ref().unwrap().queries[0];
+        assert_eq!(query.text, disclosure_probe::planted_sql());
+        let connection = json!({"connection":"shop"});
+        for (tool, arguments) in [
+            (ToolId::ListConnections, json!({})),
+            (ToolId::Dashboard, json!({"connection":"shop","live":false})),
+            (ToolId::TopQueries, connection.clone()),
+            (ToolId::Waits, json!({"connection":"shop", "report_id": report.snapshot.id})),
+            (ToolId::Query, json!({"connection":"shop", "query_id":query.id})),
+            (ToolId::Schema, connection.clone()),
+            (ToolId::IndexAdvice, connection.clone()),
+            (ToolId::Drift, json!({"a":"shop","b":"shop"})),
+            (
+                ToolId::LintSql,
+                json!({"connection":"shop","sql":format!("ALTER TABLE orders ADD COLUMN token varchar(80) NOT NULL DEFAULT '{}'", disclosure_probe::VALUE)}),
+            ),
+        ] {
+            marked_reply(&server, tool, arguments).await;
+        }
+        let findings = marked_reply(&server, ToolId::Findings, connection).await;
+        if let Some(id) = findings["findings"][0]["id"].as_str() {
+            marked_reply(&server, ToolId::Finding, json!({"connection":"shop","id":id})).await;
+            let file = marked_reply(
+                &server,
+                ToolId::ExportFinding,
+                json!({"connection":"shop", "finding_id":id, "redact":true}),
+            )
+            .await;
+            assert_eq!(file["redacted"], true);
+            assert!(file["markdown"].as_str().is_some_and(|body| !body.trim().is_empty()));
+            exports += 1;
+        }
+        host.assert_source_free();
+    }
+    assert!(
+        exports * 2 >= disclosure_snapshot::engines().len(),
+        "too few reports reached the single-finding publisher"
+    );
 }
 
 #[tokio::test]
