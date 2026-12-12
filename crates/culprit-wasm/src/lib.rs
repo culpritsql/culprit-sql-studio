@@ -15,9 +15,13 @@ fn plan_scope(registrations: &Registrations) -> PlanScope<'_, AnyNativePlan, Ext
 /// The optional hint selects the strict native parser; it is not source authority.
 #[wasm_bindgen(js_name = parsePlanJson)]
 pub fn parse_plan(input: &str, engine_json: &str) -> std::result::Result<String, String> {
-    encode(
-        parse_with_registrations(input, engine_json, PLAN_REGISTRATIONS, |_, _| {}).map_err(PlanReadError::into_error),
-    )
+    let run = || {
+        let plan = parse_with_registrations(input, engine_json, PLAN_REGISTRATIONS, |_, _| {})
+            .map_err(PlanReadError::into_error)?;
+        let policy = plan_scope(PLAN_REGISTRATIONS).open(&plan)?.policy();
+        Ok((plan, policy))
+    };
+    encode_presented(run())
 }
 
 fn parse_with_registrations(
@@ -56,21 +60,18 @@ fn diff_with_registrations(
     let _: CompareContext = decode(context_json)?;
     a.check_companion()?;
     b.check_companion()?;
-    let a: BuiltinPlan = a.decode_in(&plan_scope(registrations), None)?;
-    let b: BuiltinPlan = b.decode_in(&plan_scope(registrations), None)?;
-    culprit_plans::compare_in((&a, name_a), (&b, name_b), CompareCatalogs::default(), plan_scope(registrations))
+    let scope = plan_scope(registrations);
+    let a = a.decode_input_in(&scope, None)?;
+    let b = b.decode_input_in(&scope, None)?;
+    let a = culprit_plans::finish_in(a, scope)?;
+    let b = culprit_plans::finish_in(b, scope)?;
+    culprit_plans::compare_in((&a, name_a), (&b, name_b), CompareCatalogs::default(), scope)
 }
 
 #[wasm_bindgen(js_name = parseDeadlockJson)]
 pub fn parse_deadlock(input: &str) -> std::result::Result<String, String> {
     let parsed = culprit_plans::deadlocks::parse_in_with_policy(input, None, plan_scope(PLAN_REGISTRATIONS));
-    match parsed {
-        Ok((deadlocks, policy)) => {
-            let presentation = culprit_model::AdvicePresentation::granted_for(*policy);
-            encode(culprit_model::present_json_value(&deadlocks, presentation))
-        }
-        Err(err) => encode::<serde_json::Value>(Err(err)),
-    }
+    encode_presented(parsed.map(|(batch, policy)| (batch, *policy)))
 }
 
 #[derive(serde::Deserialize)]
@@ -99,22 +100,24 @@ fn decode_event_limits(limits_json: &str) -> Result<NativeLogLimits> {
 /// XML text is refused on this route so binary session-clock framing stays distinct from XML exports.
 #[wasm_bindgen(js_name = parseXelJson)]
 pub fn parse_xel(input: &[u8], limits_json: &str) -> std::result::Result<String, String> {
-    let run = || {
-        let limits = decode_event_limits(limits_json)?;
-        culprit_plans::events::parse_in("xel", input, &limits, plan_scope(PLAN_REGISTRATIONS))
-    };
-    encode(run())
+    parse_events("xel", input, limits_json)
 }
 
 /// Decode exported SQL Server Extended Events XML (`<events>`, `<RingBufferTarget>`, or `<event>`) within bounds.
 /// Binary .xel files are refused on this route.
 #[wasm_bindgen(js_name = parseExtendedEventsXmlJson)]
 pub fn parse_extended_events_xml(input: &[u8], limits_json: &str) -> std::result::Result<String, String> {
+    parse_events("xml", input, limits_json)
+}
+
+fn parse_events(tag: &str, input: &[u8], limits_json: &str) -> std::result::Result<String, String> {
     let run = || {
         let limits = decode_event_limits(limits_json)?;
-        culprit_plans::events::parse_in("xml", input, &limits, plan_scope(PLAN_REGISTRATIONS))
+        let (batch, policy) =
+            culprit_plans::events::parse_in_with_policy(tag, input, &limits, plan_scope(PLAN_REGISTRATIONS))?;
+        Ok((batch, *policy))
     };
-    encode(run())
+    encode_presented(run())
 }
 
 #[wasm_bindgen(js_name = exportPlanJson)]
@@ -139,8 +142,9 @@ fn export_with_registrations(
     let plan = saved_shape(plan_json)?;
     let format = decode(format_json)?;
     let options = decode(options_json)?;
-    let plan: BuiltinPlan = plan.decode_in(&plan_scope(registrations), None)?;
-    culprit_plans::export_plan_in(&plan, title, format, &options, exported_at, plan_scope(registrations))
+    let scope = plan_scope(registrations);
+    let plan = culprit_plans::finish_in(plan.decode_input_in(&scope, None)?, scope)?;
+    culprit_plans::export_plan_in(&plan, title, format, &options, exported_at, scope)
 }
 
 fn saved_shape(input: &str) -> Result<WireShape<'_>> {
@@ -153,6 +157,18 @@ fn decode<T: DeserializeOwned>(input: &str) -> Result<T> {
     }
     // The browser wrapper serializes typed arguments. Those coordinates describe generated JSON.
     serde_json::from_str(input).map_err(|error| Error::invalid(culprit_plans::json_parse_message(&error, None)))
+}
+
+/// Serialize the complete Result directly so the browser ABI retains the model's field order.
+fn encode_presented<T: Serialize>(result: Result<(T, PlanPolicy)>) -> std::result::Result<String, String> {
+    let presented = result.and_then(|(value, policy)| {
+        let target = culprit_model::AdvicePresentation::granted_for(policy);
+        culprit_model::present_json_string(&Ok::<_, Error>(value), target)
+    });
+    match presented {
+        Ok(json) => Ok(json),
+        Err(error) => encode::<()>(Err(error)),
+    }
 }
 
 // Serde's existing Result representation preserves the complete model Error, including code/hint/detail.
