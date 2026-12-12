@@ -5,6 +5,31 @@ use crate::test_support::engine as fixture_engine;
 use culprit_model::error_detail::StatementProblem;
 
 #[test]
+fn lexical_limits_are_in_bytes_and_apply_before_any_mode_yields_a_token() {
+    use culprit_model::sql::lexer::{MAX_SQL_BYTES, lex_with_spans, readings_for_grammar};
+
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+    let engine = fixture_engine(&roster, &crate::engine_ids::POSTGRES);
+    let grammar = engine.grammar();
+    let prefix = "SELECT '界'";
+    let mut statement = format!("{prefix}{}", " ".repeat(MAX_SQL_BYTES - prefix.len()));
+    assert_eq!(single_statement_for_grammar(&statement, grammar).unwrap(), prefix);
+    statement.push(' ');
+    assert!(matches!(readings_for_grammar(&statement, grammar), Err(LexError::InputTooLarge)));
+    let check = check_for_grammar(&statement, engine);
+    assert!(!check.reads_only);
+    assert_eq!(check.problem_kind, Some(StatementProblem::Lexical(LexError::InputTooLarge)));
+    let mut tokens = Vec::new();
+    let mut observed = false;
+    let result =
+        lex_with_spans(&statement, grammar, grammar.modes[0], &mut tokens, &mut |_| {}, &mut |_| {}, &mut |_| {
+            observed = true
+        });
+    assert_eq!(result, Err(LexError::InputTooLarge));
+    assert!(tokens.is_empty() && !observed);
+}
+
+#[test]
 fn statement_problem_facts_do_not_depend_on_the_language() {
     let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
     let postgres = fixture_engine(&roster, &crate::engine_ids::POSTGRES);
@@ -1522,10 +1547,7 @@ fn hash_comments_follow_the_engine_grammar() {
     }
     assert_eq!(f60_statement_texts("SELECT 1 #", crate::engine_ids::CLICKHOUSE), [vec!["SELECT 1 #"]]);
     assert_eq!(f60_statement_texts("SELECT 1 #", crate::engine_ids::MYSQL), vec![vec!["SELECT 1"]; 4]);
-    assert_eq!(
-        crate::redact::redact_sql_for_grammar("SELECT 1 #sample data\n+ 2", clickhouse.grammar()),
-        "SELECT ? …"
-    );
+    assert_eq!(crate::redact::redact_sql_for_grammar("SELECT 1 #sample data\n+ 2", clickhouse.grammar()), "SELECT ? …");
     assert_eq!(
         crate::redact::redact_sql_for_grammar("SELECT @sample# note\n+ 2", mysql.grammar()),
         "SELECT @sample# …\n+ ?"
@@ -1564,10 +1586,7 @@ fn block_comment_ends_at_the_first_close_on_sqlite() {
         executable.detail,
         Some(crate::ErrorDetail::Statement(StatementProblem::Lexical(LexError::ExecutableComment)))
     );
-    assert_eq!(
-        crate::redact::redact_sql_for_grammar(first, fixture_engine(&roster, &engine).grammar()),
-        "SELECT ? …"
-    );
+    assert_eq!(crate::redact::redact_sql_for_grammar(first, fixture_engine(&roster, &engine).grammar()), "SELECT ? …");
     assert_eq!(
         crate::redact::redact_prose_for_grammar(
             &format!("Query `{first}` done"),
