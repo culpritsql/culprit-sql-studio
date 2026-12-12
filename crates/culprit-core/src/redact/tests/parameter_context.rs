@@ -23,6 +23,24 @@ fn with_parameter(name: &str, data_type: &str) -> crate::Plan {
     plan
 }
 
+#[test]
+fn parameter_context_requires_one_declared_parameter_before_retaining_a_comparison() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let policy = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).plan_policy();
+    for name in ["private_untrusted_name", "@@global", "@3bad", "@customer"] {
+        let mut context = with_parameter(name, "int").facts().parameter_context.clone().unwrap();
+        crate::redact::redact_parameter_context_in(&mut context, policy);
+        let parameter = &context.parameters[0];
+        if name == "@customer" {
+            assert_eq!(parameter.name.as_deref(), Some(name));
+            assert_eq!(parameter.comparison, Comparison::DifferentRepresentation);
+        } else {
+            assert_eq!(parameter.name, None);
+            assert_eq!(parameter.comparison, Comparison::Unavailable);
+        }
+    }
+}
+
 const TYPES: &[(&str, &str)] = &[
     ("private_database_canary.dbo.CustomerType", "[dbo].[CustomerType]"),
     ("[private_database_canary].dbo.[CustomerType]", "[dbo].[CustomerType]"),

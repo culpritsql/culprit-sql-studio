@@ -191,12 +191,17 @@ mod tests;
 /// Sanitize the names and types before retaining comparisons or references to a parameter.
 pub fn redact_parameter_context(
     context: &mut PlanParameterContext,
-    mut redact_name: impl FnMut(&str) -> String,
+    grammar: &crate::dialect::GrammarProfile,
     mut redact_type: impl FnMut(&str) -> Option<String>,
 ) {
     for parameter in &mut context.parameters {
-        let name = parameter.name.as_deref().map(&mut redact_name).filter(|name| parameter_name_is_valid(name));
-        if name.is_none() || name != parameter.name {
+        let name = parameter.name.take().filter(|name| {
+            parameter_name_is_valid(name)
+                && name.starts_with('@')
+                && !name.starts_with("@@")
+                && crate::plan::is_scanner_identifier(name, grammar, 1, true)
+        });
+        if name.is_none() {
             parameter.comparison = PlanParameterComparison::Unavailable;
             parameter.integer_values_equal = None;
         }

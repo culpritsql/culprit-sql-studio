@@ -6,6 +6,7 @@ use ts_rs::TS;
 mod access_rows;
 pub use access_rows::PlanAccessRows;
 mod execution_count;
+pub use execution_count::valid_serial_execution_count;
 mod memory_feedback;
 pub use memory_feedback::{PlanMemoryGrantFeedback, PlanMemoryGrantFeedbackIssue, PlanMemoryGrantFeedbackState};
 mod parameters;
