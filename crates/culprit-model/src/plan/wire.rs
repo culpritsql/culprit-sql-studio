@@ -89,7 +89,13 @@ impl<F: NativePlanFacts> PlanWire<F> {
     }
 
     pub fn from_parts(portable: PortablePlan, native: Option<F>) -> Result<Self> {
+        Self::from_tree(portable, || Ok(native))
+    }
+
+    /// Reject ambiguous node references before invoking a native companion decoder.
+    fn from_tree(portable: PortablePlan, decode_native: impl FnOnce() -> Result<Option<F>>) -> Result<Self> {
         node_ids(&portable.root)?;
+        let native = decode_native()?;
         F::validate_portable(&portable)?;
         let native = validate_native(&portable, native)?;
         Ok(Self { plan_version: PLAN_WIRE_VERSION, portable, native })
@@ -452,7 +458,7 @@ fn decode_json<T: serde::de::DeserializeOwned>(bytes: &[u8], depth: WireDepth, p
     })
 }
 
-/// The fields checked without running any payload decoder. The full portable body is decoded in `WirePlan`.
+/// The fields checked without running any payload decoder. The body is decoded only after admission.
 #[derive(Deserialize)]
 #[allow(dead_code, reason = "Serde validates the required neutral plan fields before admission")]
 struct HeaderShape {
@@ -511,59 +517,73 @@ struct NativeEnvelope<T> {
     facts: T,
 }
 
-#[derive(Deserialize)]
-struct WirePlan {
-    plan_version: u32,
-    #[serde(flatten)]
+/// Both readers decode the same node tree directly. A flattened PortablePlan would buffer
+/// every node and instantiate a second set of decoders for that intermediate representation.
+/// Saved files allow future top-level fields. A viewer may return only the documented fields
+/// and its presentation data cannot authorize stored advice.
+macro_rules! plan_document {
+    ($(#[$policy:meta])* $name:ident, $insights:ty, $retain:expr) => {
+        #[derive(Deserialize)]
+        $(#[$policy])*
+        struct $name {
+            plan_version: u32,
+            engine: EngineId,
+            kind: PlanKind,
+            statement: Option<String>,
+            total_cost: f64,
+            root: PlanNode,
+            warnings: Vec<PlanWarning>,
+            index_hints: Vec<PlanIndexHint>,
+            props: crate::Properties,
+            facts: PlanFacts,
+            raw: Option<std::sync::Arc<str>>,
+            insights: Option<$insights>,
+            #[serde(rename = "view")]
+            _view: Option<IgnoredAny>,
+            #[serde(default, deserialize_with = "present")]
+            native: Option<NativeEnvelope<buffer::NativeFacts>>,
+        }
+
+        impl $name {
+            fn into_plan<F: NativePlanFacts>(self) -> Result<PlanWire<F>> {
+                let plan = PortablePlan {
+                    engine: self.engine,
+                    kind: self.kind,
+                    statement: self.statement,
+                    total_cost: self.total_cost,
+                    root: self.root,
+                    warnings: self.warnings,
+                    index_hints: self.index_hints,
+                    props: self.props,
+                    facts: self.facts,
+                    raw: self.raw,
+                    insights: ($retain)(self.insights),
+                    view: None,
+                };
+                admit_document(self.plan_version, plan, self.native)
+            }
+        }
+    };
+}
+
+plan_document!(SavedPlan, super::PlanInsights, std::convert::identity);
+plan_document!(
+    #[serde(deny_unknown_fields)]
+    WirePlanInput,
+    IgnoredAny,
+    |_| None
+);
+
+fn admit_document<F: NativePlanFacts>(
+    version: u32,
     portable: PortablePlan,
-    #[serde(default, deserialize_with = "present")]
     native: Option<NativeEnvelope<buffer::NativeFacts>>,
-}
-
-/// A flat reader lets Serde skip presentation fields directly in the stream. Flattening
-/// the portable fields would buffer the entire display tree before IgnoredAny can run.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct WirePlanInput {
-    plan_version: u32,
-    engine: EngineId,
-    kind: PlanKind,
-    statement: Option<String>,
-    total_cost: f64,
-    root: PlanNode,
-    warnings: Vec<PlanWarning>,
-    index_hints: Vec<PlanIndexHint>,
-    props: crate::Properties,
-    facts: PlanFacts,
-    raw: Option<std::sync::Arc<str>>,
-    #[serde(default, rename = "insights")]
-    _insights: Option<IgnoredAny>,
-    #[serde(default, rename = "view")]
-    _view: Option<IgnoredAny>,
-    #[serde(default, deserialize_with = "present")]
-    native: Option<NativeEnvelope<buffer::NativeFacts>>,
-}
-
-impl WirePlanInput {
-    fn into_plan<F: NativePlanFacts>(self) -> Result<PlanWire<F>> {
-        validate_header(self.plan_version, &self.engine, self.native.as_ref().map(|facts| &facts.engine))?;
-        let portable = PortablePlan {
-            engine: self.engine,
-            kind: self.kind,
-            statement: self.statement,
-            total_cost: self.total_cost,
-            root: self.root,
-            warnings: self.warnings,
-            index_hints: self.index_hints,
-            props: self.props,
-            facts: self.facts,
-            raw: self.raw,
-            insights: None,
-            view: None,
-        };
-        let native = self.native.map(NativeEnvelope::decode).transpose()?;
-        PlanWire::from_parts(portable, native)
+) -> Result<PlanWire<F>> {
+    validate_header(version, &portable.engine, native.as_ref().map(|facts| &facts.engine))?;
+    if portable.depth() > WireDepth::Saved.limit() {
+        return Err(crate::EngineRefusal::DepthLimit.into());
     }
+    PlanWire::from_tree(portable, || native.map(NativeEnvelope::decode).transpose())
 }
 
 impl<'de, F: NativePlanFacts> Deserialize<'de> for PlanInputWire<F> {
@@ -584,15 +604,8 @@ fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(input: D) -> std::res
 impl<'de, F: NativePlanFacts> Deserialize<'de> for PlanWire<F> {
     fn deserialize<D: Deserializer<'de>>(input: D) -> std::result::Result<Self, D::Error> {
         with_plan_decode_stack(|| {
-            let wire = WirePlan::deserialize(input)?;
-            validate_header(wire.plan_version, &wire.portable.engine, wire.native.as_ref().map(|facts| &facts.engine))
-                .map_err(de::Error::custom)?;
-            if wire.portable.depth() > WireDepth::Saved.limit() {
-                return Err(de::Error::custom(crate::Error::from(crate::EngineRefusal::DepthLimit)));
-            }
-            node_ids(&wire.portable.root).map_err(de::Error::custom)?;
-            let native = wire.native.map(NativeEnvelope::decode).transpose().map_err(de::Error::custom)?;
-            Self::from_parts(wire.portable, native).map_err(de::Error::custom)
+            let wire: SavedPlan = crate::named_fields::object(input, "a saved plan object")?;
+            wire.into_plan().map_err(de::Error::custom)
         })
     }
 }
