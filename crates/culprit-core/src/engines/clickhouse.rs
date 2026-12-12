@@ -1,7 +1,5 @@
 //! ClickHouse describes logged executions and MergeTree parts. Conventional B-tree index advice does not apply.
-use super::{
-    EditorCatalogQueries, ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence, NativeEngineSpec, Profile,
-};
+use super::{ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence, NativeEngineSpec, Profile};
 use crate::analysis::DeclaredScanCheck;
 use crate::facts::clickhouse::{retained::Projection, validation};
 use crate::retained_synthesis::collected_evidence::native_operations::{CaptureRegistration, ReadProjection};
@@ -28,12 +26,6 @@ pub(crate) const CLICKHOUSE_OPERATIONAL_READ: CaptureRegistration = CaptureRegis
     check_description: validation::check_header,
     check_record: validation::check_record,
     plain_records: false,
-};
-
-const EDITOR_CATALOG: EditorCatalogQueries = EditorCatalogQueries {
-    columns: reads::EDITOR_COLUMNS_SQL,
-    databases: reads::EDITOR_DATABASES_SQL,
-    supplemental: None,
 };
 
 static SQL_LINT_CONTRIBUTION: culprit_checks::sql_lint::SqlLintContribution =
@@ -75,8 +67,8 @@ impl NativeEngineSpec for ClickHouse {
         reads::SNAPSHOT_OPT_IN_SATISFYING_SOURCES
     }
 
-    fn editor_catalog_queries(&self) -> Option<EditorCatalogQueries> {
-        Some(EDITOR_CATALOG)
+    fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
+        Some(culprit_clickhouse_knowledge::reads::EDITOR_CATALOG)
     }
 
     fn native_operational_tiles(

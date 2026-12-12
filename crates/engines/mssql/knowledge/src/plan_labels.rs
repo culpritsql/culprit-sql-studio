@@ -1,0 +1,52 @@
+//! Short labels for the native plan rules shown on the dashboard.
+
+pub const SHORT_PLAN_RULE_LABELS: &[culprit_check_kit::plan_rule_labels::RuleLabel] = &[
+    (
+        culprit_model::plan::PlanRuleId::from_static("key-lookups"),
+        culprit_model::catalog_key!("view.dashboard.plans.rule.key_lookups"),
+    ),
+    (
+        culprit_model::plan::PlanRuleId::from_static("missing-index-hint"),
+        culprit_model::catalog_key!("view.dashboard.plans.rule.missing_index_hint"),
+    ),
+    (
+        culprit_model::plan::PlanRuleId::from_static("implicit-conversion"),
+        culprit_model::catalog_key!("view.dashboard.plans.rule.implicit_conversion"),
+    ),
+    (
+        culprit_model::plan::PlanRuleId::from_static("scalar-udf"),
+        culprit_model::catalog_key!("view.dashboard.plans.rule.scalar_udf"),
+    ),
+    (
+        culprit_model::plan::PlanRuleId::from_static("parallelism-blocked"),
+        culprit_model::catalog_key!("view.dashboard.plans.rule.parallelism_blocked"),
+    ),
+    (
+        culprit_model::plan::PlanRuleId::from_static("eager-spool"),
+        culprit_model::catalog_key!("view.dashboard.plans.rule.eager_spool"),
+    ),
+    (
+        culprit_model::plan::PlanRuleId::from_static("memory-grant"),
+        culprit_model::catalog_key!("view.dashboard.plans.rule.memory_grant"),
+    ),
+    (
+        culprit_model::plan::PlanRuleId::from_static("missing-statistics"),
+        culprit_model::catalog_key!("view.dashboard.plans.rule.missing_statistics"),
+    ),
+    (
+        culprit_model::plan::PlanRuleId::from_static("optimizer-timeout"),
+        culprit_model::catalog_key!("view.dashboard.plans.rule.optimizer_timeout"),
+    ),
+    (
+        culprit_model::plan::PlanRuleId::from_static("legacy-ce"),
+        culprit_model::catalog_key!("view.dashboard.plans.rule.legacy_ce"),
+    ),
+    (
+        culprit_model::plan::PlanRuleId::from_static("many-to-many"),
+        culprit_model::catalog_key!("view.dashboard.plans.rule.many_to_many"),
+    ),
+    (
+        culprit_model::plan::PlanRuleId::from_static("remote-query"),
+        culprit_model::catalog_key!("view.dashboard.plans.rule.remote_query"),
+    ),
+];

@@ -99,6 +99,7 @@ mod warehouse_window;
 pub mod blocking;
 pub mod collector_fleet;
 pub mod derived_diagnosis;
+pub mod editor;
 pub mod monitor;
 pub mod reports;
 

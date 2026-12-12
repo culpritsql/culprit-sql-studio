@@ -1,10 +1,7 @@
 //! SQLite: a file the application opens itself, which Culprit opens read-only. No server to hold sessions, waits or
 //! deadlocks; EXPLAIN QUERY PLAN has the access path only; a query log is one period, with none to compare.
 
-use super::{
-    EditorCatalogQueries, ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence, NativeEngineSpec,
-    OperationalDashboard, SupplementalCatalogQueries,
-};
+use super::{ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence, NativeEngineSpec, OperationalDashboard};
 
 use crate::analysis::DeclaredScanCheck;
 use crate::facts::sqlite::selected;
@@ -57,15 +54,6 @@ pub(crate) const SQLITE_WAL_READ: CaptureRegistration = CaptureRegistration {
     claims: selected::claims_operational,
     meaning: ReadProjection::Operational(&selected::WalProjection),
     ..SQLITE_FILE_READ
-};
-
-const EDITOR_CATALOG: EditorCatalogQueries = EditorCatalogQueries {
-    columns: culprit_sqlite_knowledge::catalog::EDITOR_COLUMNS,
-    databases: culprit_sqlite_knowledge::catalog::EDITOR_DATABASES,
-    supplemental: Some(SupplementalCatalogQueries {
-        list_tables: culprit_sqlite_knowledge::catalog::EDITOR_VIRTUAL_TABLES,
-        columns_for: culprit_sqlite_knowledge::catalog::editor_virtual_columns,
-    }),
 };
 
 const ARCHIVE_PLACEHOLDERS: &[&str] = &crate::source_id::ordered_archive_sources::<
@@ -148,8 +136,8 @@ impl NativeEngineSpec for Sqlite {
         }
     }
 
-    fn editor_catalog_queries(&self) -> Option<EditorCatalogQueries> {
-        Some(EDITOR_CATALOG)
+    fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
+        Some(culprit_sqlite_knowledge::catalog::EDITOR_CATALOG)
     }
 
     fn operational_dashboard(&self) -> OperationalDashboard {

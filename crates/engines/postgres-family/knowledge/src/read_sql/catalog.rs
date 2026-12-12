@@ -433,6 +433,13 @@ pub const EDITOR_COLUMNS: &str =
 pub const EDITOR_DATABASES: &str =
     "/* culprit */ SELECT datname FROM pg_database WHERE NOT datistemplate ORDER BY datname";
 
+pub const EDITOR_CATALOG: culprit_protocol::editor::EditorCatalogQueries =
+    culprit_protocol::editor::EditorCatalogQueries {
+        columns: EDITOR_COLUMNS,
+        databases: EDITOR_DATABASES,
+        supplemental: None,
+    };
+
 #[cfg(test)]
 mod tests {
     use super::*;

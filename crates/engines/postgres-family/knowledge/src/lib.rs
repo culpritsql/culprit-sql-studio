@@ -5,6 +5,7 @@ mod bindings;
 
 pub mod activity_point;
 pub mod family_member;
+pub mod plan_labels;
 mod read_sql;
 pub use family_member::{FamilyMember, classify_build, require_member, yugabyte_product_label};
 pub use read_sql::{

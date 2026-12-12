@@ -1,8 +1,8 @@
 //! MySQL and MariaDB, told apart by the server's product where they differ.
 
 use super::{
-    EditorCatalogQueries, ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence, NativeEngineSpec,
-    OperationalDashboard, SettingChange, key,
+    ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence, NativeEngineSpec, OperationalDashboard,
+    SettingChange, key,
 };
 use crate::retained_synthesis::collected_evidence::catalogs;
 
@@ -11,17 +11,6 @@ mod connection_outcome_tests;
 mod sql_lint;
 
 pub(super) struct Mysql;
-
-const EDITOR_CATALOG: EditorCatalogQueries = EditorCatalogQueries {
-    columns: "/* culprit */ SELECT c.TABLE_SCHEMA, c.TABLE_NAME, t.TABLE_TYPE, c.COLUMN_NAME, c.COLUMN_TYPE
-               FROM information_schema.COLUMNS c
-               JOIN information_schema.TABLES t ON t.TABLE_SCHEMA = c.TABLE_SCHEMA AND t.TABLE_NAME = c.TABLE_NAME
-              WHERE c.TABLE_SCHEMA = DATABASE()
-              ORDER BY c.TABLE_SCHEMA, c.TABLE_NAME, c.ORDINAL_POSITION",
-    databases: "/* culprit */ SELECT SCHEMA_NAME FROM information_schema.SCHEMATA
-              WHERE SCHEMA_NAME NOT IN ('mysql', 'sys', 'performance_schema', 'information_schema') ORDER BY SCHEMA_NAME",
-    supplemental: None,
-};
 
 const ARCHIVE_PLACEHOLDERS: &[&str] = &{
     const SOURCES: &[crate::Source] = culprit_mysql_knowledge::reads::sources::ALL;
@@ -64,28 +53,13 @@ static PLAN_ANALYSIS_POLICY: culprit_check_kit::engine_policy::PlanAnalysisPolic
         ..culprit_check_kit::engine_policy::PlanAnalysisPolicy::DEFAULT
     };
 
-const SHORT_PLAN_RULE_LABELS: &[culprit_check_kit::plan_rule_labels::RuleLabel] = &[
-    (
-        culprit_model::plan::PlanRuleId::from_static("join-buffer"),
-        culprit_model::catalog_key!("view.dashboard.plans.rule.join_buffer"),
-    ),
-    (
-        culprit_model::plan::PlanRuleId::from_static("temp-table-sort"),
-        culprit_model::catalog_key!("view.dashboard.plans.rule.temp_table_sort"),
-    ),
-    (
-        culprit_model::plan::PlanRuleId::from_static("index-ignored"),
-        culprit_model::catalog_key!("view.dashboard.plans.rule.index_ignored"),
-    ),
-];
-
 pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnalysisPolicy =
     culprit_check_kit::engine_policy::EngineAnalysisPolicy {
         id: &culprit_mysql_portable::ID,
         plan: &PLAN_ANALYSIS_POLICY,
         brief_rules: &culprit_mysql_portable::BRIEF_RULES,
         non_config_settings: &["performance_schema_digest_lost"],
-        short_plan_rule_labels: SHORT_PLAN_RULE_LABELS,
+        short_plan_rule_labels: culprit_mysql_knowledge::plan_labels::SHORT_PLAN_RULE_LABELS,
         connection_detail_signals: &[
             crate::signal_id::SESSION_LENGTH,
             crate::signal_id::THREAD_CACHE_MISSES,
@@ -218,8 +192,8 @@ impl NativeEngineSpec for Mysql {
         }
     }
 
-    fn editor_catalog_queries(&self) -> Option<EditorCatalogQueries> {
-        Some(EDITOR_CATALOG)
+    fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
+        Some(culprit_mysql_knowledge::catalog::EDITOR_CATALOG)
     }
 
     fn commit_counter_kind(

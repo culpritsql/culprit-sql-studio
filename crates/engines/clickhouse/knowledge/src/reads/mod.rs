@@ -311,5 +311,12 @@ fn invalid_response() -> culprit_model::Error {
     )
 }
 
+pub const EDITOR_CATALOG: culprit_protocol::editor::EditorCatalogQueries =
+    culprit_protocol::editor::EditorCatalogQueries {
+        columns: EDITOR_COLUMNS_SQL,
+        databases: EDITOR_DATABASES_SQL,
+        supplemental: None,
+    };
+
 #[cfg(test)]
 mod tests;

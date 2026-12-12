@@ -190,8 +190,8 @@ impl Provider for Replay {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
 
-    fn editor_catalog_queries(&self) -> Option<culprit_core::engines::EditorCatalogQueries> {
-        use culprit_core::engines::{EditorCatalogQueries, SupplementalCatalogQueries};
+    fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
+        use culprit_protocol::editor::{EditorCatalogQueries, SupplementalCatalogQueries};
         Some(EditorCatalogQueries {
             columns: "/* culprit */ replay catalog columns",
             databases: "/* culprit */ replay catalog databases",
