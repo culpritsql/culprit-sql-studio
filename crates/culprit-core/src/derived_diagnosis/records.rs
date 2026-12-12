@@ -46,8 +46,9 @@ pub struct DerivedIncidentMessages {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub developer_action: Option<crate::i18n::Message>,
+    /// Empty when no reason is recorded, otherwise one slot per incident reason.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub reasons: Vec<crate::i18n::Message>,
+    pub reasons: Vec<Option<crate::i18n::Message>>,
 }
 
 impl DerivedIncidentMessages {

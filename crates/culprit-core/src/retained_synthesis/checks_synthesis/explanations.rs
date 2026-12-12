@@ -32,7 +32,7 @@ pub struct Explanation {
     pub mechanism_message: Option<crate::i18n::Message>,
     /// Catalog message whose render is `action`.
     pub action_message: Option<crate::i18n::Message>,
-    /// Catalog messages whose renders are entries of `limitations`, in the same order when both were recorded together.
+    /// Recorded limitations are rendered only when attached to their reason slots.
     pub limitation_messages: Vec<crate::i18n::Message>,
     pub affected: Vec<DerivedIncidentQuery>,
     pub candidates: Vec<DerivedIncidentQuery>,

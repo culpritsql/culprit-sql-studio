@@ -184,6 +184,19 @@ fn capture_membership_does_not_claim_row_authentication_and_exact_manifest_chang
     assert!(!header.is_valid(), "one original capture cannot claim two manifest bodies");
 }
 #[test]
+fn recorded_limitation_messages_are_bound_to_their_own_reason() {
+    let mut row = incident();
+    let message = crate::message!("view.transaction_metadata.continuation.unavailable");
+    row.entry.reasons = vec!["Unrecorded reason".into(), message.render()];
+    row.messages.reasons = vec![None, Some(message.clone())];
+    assert!(row.is_valid());
+    row.messages.reasons.swap(0, 1);
+    assert!(!row.is_valid(), "a message cannot claim a different reason");
+    row.messages.reasons = vec![None, Some(message.clone()), Some(message)];
+    assert!(!row.is_valid(), "a dangling message must not be accepted");
+}
+
+#[test]
 fn utc_description_and_original_interval_are_independent_of_native_offset_free_labels() {
     let mut row = incident();
     assert!(row.is_valid());

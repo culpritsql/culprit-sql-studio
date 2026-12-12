@@ -41,22 +41,9 @@ impl DerivedIncident {
             words(&mut evidence.label, grammar, ProseSource::Product);
             words(&mut evidence.availability, grammar, ProseSource::Product);
         }
-        let mut covered = vec![false; self.entry.reasons.len()];
-        for message in &mut self.messages.reasons {
-            let before = message.render();
-            redact_event_message(message, grammar, ProseSource::User);
-            let after = message.render();
-            for (reason, flag) in self.entry.reasons.iter_mut().zip(covered.iter_mut()) {
-                if !*flag && reason == &before {
-                    *reason = after.clone();
-                    *flag = true;
-                }
-            }
-        }
-        for (reason, flag) in self.entry.reasons.iter_mut().zip(&covered) {
-            if !flag {
-                words(reason, grammar, ProseSource::Product);
-            }
+        self.messages.reasons.truncate(self.entry.reasons.len());
+        for (index, reason) in self.entry.reasons.iter_mut().enumerate() {
+            rerender(reason, self.messages.reasons.get_mut(index).and_then(Option::as_mut), grammar);
         }
         for query in
             self.affected_queries.iter_mut().chain(&mut self.culprit_queries).chain(&mut self.candidate_queries)
