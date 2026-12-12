@@ -117,17 +117,18 @@ fn admitted_replay_of_retained_input_matches_saved_serialization_with_all_engine
     assert_eq!(analyzer.component, "culprit-checks");
     assert_eq!(analyzer.version.as_deref(), Some(env!("CARGO_PKG_VERSION")));
     assert_eq!(analyzer.revision.as_deref(), revision.filter(|value| !value.trim().is_empty()));
-    // The current replay oracle includes the retained input and omits the build revision.
+    // Format 72 replaces the five empty operational fields with an empty section list in this fixture.
+    // Pin both the retained input and the prepared snapshot, omitting only the build revision.
     analyzer.revision = None;
     assert_eq!(
         crate::telemetry::digest(&serde_json::to_vec(&admitted).unwrap()),
-        "8e5e247badbe731d750097c4f535d4e145d27605459fddb64d7c3cec65f7b5e6"
+        "f6f640ff09227293f3caf11a7e698bd2567e1ef63cf6b8befd2f06a5d21030fa"
     );
     // Pin presentation independently from the storage layout of the advice parts.
     let target = culprit_model::AdvicePresentation::granted_for(owner);
     let presented = culprit_model::present_json_string(&admitted, target).unwrap();
     assert_eq!(
         crate::telemetry::digest(presented.as_bytes()),
-        "44c0aaa48092cad0c80fd32fb82c2f9c1cda52fc1528c470af168e0fe38e2cee"
+        "de5c6fc75ceac6bad9e78d1bfee03cb3018ce48ae4451f67a35566029ede1fea"
     );
 }
