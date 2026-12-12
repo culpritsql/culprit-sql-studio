@@ -121,3 +121,25 @@ impl DefinitionPayload {
         matches!(self, Self::Available { .. })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{DefinitionPayload, REDACTION_VERSION};
+    use serde_json::json;
+
+    #[test]
+    fn only_the_current_redactor_can_author_a_saved_definition() {
+        assert_eq!(REDACTION_VERSION, 2);
+        let payload = DefinitionPayload::from_redacted_text("SELECT ?".into());
+        let mut wire = serde_json::to_value(&payload).unwrap();
+        assert_eq!(wire["redaction_version"], 2);
+        assert_eq!(serde_json::from_value::<DefinitionPayload>(wire.clone()).unwrap(), payload);
+        for version in [0, 1, 3, u32::MAX] {
+            wire["redaction_version"] = json!(version);
+            let error = serde_json::from_value::<DefinitionPayload>(wire.clone()).unwrap_err();
+            assert!(!error.to_string().contains("SELECT"));
+        }
+        wire.as_object_mut().unwrap().remove("redaction_version");
+        assert!(serde_json::from_value::<DefinitionPayload>(wire).is_err());
+    }
+}

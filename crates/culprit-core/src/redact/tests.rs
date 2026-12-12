@@ -843,6 +843,7 @@ fn shared_snapshots_scrub_catalog_literals_and_all_retained_endpoint_references(
     use crate::{BaselinePurpose, BaselineReference, CountBaseline, ScanReference};
     let mut snapshot: SnapshotDraft =
         serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
+    snapshot.server.database = "private-database-canary".into();
     snapshot.bind_identity(crate::DatabaseIdentity::server(
         crate::engine_ids::POSTGRES,
         &snapshot.server.database.clone(),
@@ -896,7 +897,8 @@ fn shared_snapshots_scrub_catalog_literals_and_all_retained_endpoint_references(
     assert!(!output.contains("literal-value-canary"));
     assert!(!output.contains("'2026-10-01'") && !output.contains("'2026-11-01'"), "{output}");
     assert!(output.contains("partition_bound=FOR VALUES FROM ('?', '?') TO ('?', '?')"), "{output}");
-    assert_eq!(shared.server.database, snapshot.server.database, "database labels are intentional digest metadata");
+    assert_eq!(shared.server.database, culprit_model::REDACTED_PLACEHOLDER);
+    assert!(!output.contains("private-database-canary"));
     assert_eq!(shared.evictions_before.as_ref().unwrap().count, snapshot.evictions_before.as_ref().unwrap().count);
     assert_eq!(
         serde_json::to_value(&shared).unwrap(),

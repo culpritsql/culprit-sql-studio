@@ -61,3 +61,33 @@ fn n1_three_plus_part_names_keep_last_two_and_empty_parts_keep_only_last() {
         }
     }
 }
+
+#[test]
+fn columns_and_relation_targets_keep_their_own_qualifiers() {
+    for engine in super::all_engines() {
+        let grammar = grammar_of(&engine);
+        let (relation, column) = if grammar.two_part_relation_leads_with_database {
+            ("orders", "orders.id")
+        } else {
+            ("public.orders", "public.orders.id")
+        };
+        let sql = format!("SELECT {column}, canary_db.{column} FROM canary_db.{relation}");
+        let expected = format!("SELECT {column}, ….{column} FROM ….{relation}");
+        assert_eq!(assert_sql_clean(&engine, &sql, &["canary_db"]), expected, "{engine:?}");
+        let expression = format!("{column} = canary_db.{column}");
+        assert_eq!(super::assert_expr_clean(&engine, &expression, &["canary_db"]), format!("{column} = ….{column}"));
+    }
+}
+
+#[test]
+fn invalid_name_parts_are_withheld_without_losing_the_rest_of_the_statement() {
+    for engine in super::all_engines() {
+        let grammar = grammar_of(&engine);
+        for invalid in ["\u{202e}", "\u{200b}", "\u{7f}", "\u{2028}", &"a".repeat(129)] {
+            let quoted = grammar.quote_strict(&format!("orders{invalid}CANARY")).unwrap();
+            let sql = format!("SELECT {quoted} FROM t");
+            assert_eq!(assert_sql_clean(&engine, &sql, &["CANARY"]), "SELECT … FROM t", "{engine:?}");
+            assert!(culprit_model::sql::redact_identifier_chain_for_grammar(&quoted, grammar).is_none());
+        }
+    }
+}
