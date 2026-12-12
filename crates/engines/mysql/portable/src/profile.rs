@@ -65,7 +65,8 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     display: culprit_model::profile::ConnectionDisplay {
         check_family: Some("MySQL/MariaDB"),
         saved_product: Some(|recorded| recorded.contains(MARIADB_PRODUCT.label).then_some(MARIADB_PRODUCT.label)),
-        external_history_hint: None,
+        public_editions: &["MySQL Community Server - GPL", "MySQL Enterprise Server - Commercial", "MariaDB Server"],
+        ..culprit_model::profile::ConnectionDisplay::STANDARD
     },
     selection_aliases: &[],
     connection_options: &[],

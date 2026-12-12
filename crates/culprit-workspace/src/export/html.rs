@@ -39,7 +39,7 @@ fn finding_body(
         out,
         r#"<p class="sub"><span class="sev {}"></span>{}</p>"#,
         severity(finding),
-        escape(&finding_line(report, finding, finding.impact.label.clone()))
+        escape(&finding_line(export, finding, finding.impact.label.clone()))
     );
     let _ = write!(out, "<p>{}</p>", escape(&finding.summary));
     if !finding.metrics.is_empty() {
@@ -151,7 +151,7 @@ fn finding_body(
             let _ = write!(out, "<li>{}</li>", escape(step));
         }
         // Only where a re-scan can show it gone: not for statements that stopped, nor on running totals.
-        if culprit_core::analysis::gone_after_rescan(export.shared.as_ref().unwrap_or(report), finding) {
+        if culprit_core::analysis::gone_after_rescan(export.published_report(), finding) {
             let command = format!("<code>culprit verify &lt;connection&gt; {}</code>", escape(&public_id));
             let _ = write!(out, "<li>{}</li>", t!("engine.export.page.verify_after", command = command));
         }
@@ -201,16 +201,16 @@ fn report_page(
     snapshot: culprit_core::ResolvedSnapshot<'_>,
     options: &ExportOptions,
 ) -> culprit_core::Result<String> {
+    let export = ReportExport::new(report, snapshot, options)?;
     let n = report.findings.len();
     let mut body = format!(
         r#"<h1>{}</h1><p class="sub">{}</p>"#,
         escape(&t!("engine.export.page.opportunities", n = n, count = n.to_string())),
-        escape(&t!("engine.export.page.report_sub", server = server_line(report), when = &report.snapshot.taken_at))
+        escape(&t!("engine.export.page.report_sub", server = server_line(&export), when = &report.snapshot.taken_at))
     );
     if n == 0 {
         let _ = write!(body, "<p>{}</p>", escape(&t!("engine.export.nothing_stands_out")));
     } else {
-        let export = ReportExport::new(report, snapshot, options)?;
         body.push_str(r#"<ul class="scen" style="margin-top:18px">"#);
         for f in &report.findings {
             let finding = export.finding(f)?;

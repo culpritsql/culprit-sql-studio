@@ -44,7 +44,10 @@ const PRESERVES_INDEX_NAME_CASE: bool = false;
 const REQUIRES_SHARDING_FOR_INDEX_CATALOG: bool = true;
 
 pub(crate) static CONNECTION: ConnectionProfile = ConnectionProfile {
-    display: culprit_model::profile::ConnectionDisplay::STANDARD,
+    display: culprit_model::profile::ConnectionDisplay {
+        compatibility_label: Some("YSQL PostgreSQL"),
+        ..culprit_model::profile::ConnectionDisplay::STANDARD
+    },
     selection_aliases: crate::ALIASES,
     connection_options: &[],
     ignored_connection_options: family::IGNORED_CONNECTION_OPTIONS,

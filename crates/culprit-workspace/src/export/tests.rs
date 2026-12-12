@@ -115,6 +115,53 @@ fn report_quoting_values() -> (Report, culprit_core::FindingId) {
 }
 
 #[test]
+fn shared_server_banners_retain_only_owner_labels_and_numeric_versions() {
+    let (mut report, id) = report_quoting_values();
+    let server = &mut report.snapshot.server;
+    server.product = "SQL Server privatebanner".into();
+    server.version = "16.0.4295.3-privatebanner".into();
+    server.edition = Some("Developer Edition privatebanner".into());
+    server.cloud = Some("privatebanner".into());
+    server.platform = None;
+    let admitted = crate::fixture_admission::admit_report(&report);
+    let public = crate::presentation::disclosure::report(&admitted).unwrap();
+    let server = &public.snapshot.server;
+    assert_eq!(server.product, "SQL Server");
+    assert_eq!(server.version, "16.0.4295.3");
+    assert_eq!(server.edition, None);
+    assert_eq!(server.cloud, None);
+    let finding = report.findings.iter().find(|f| f.id == id).unwrap();
+    for redact in [true, false] {
+        let options = ExportOptions { redact, ..Default::default() };
+        for page in [
+            finding_html_in(&admitted, finding, &options).unwrap(),
+            finding_markdown_in(&admitted, finding, &options).unwrap(),
+            report_html_in(&admitted, &options).unwrap(),
+            report_markdown_in(&admitted, &options).unwrap(),
+        ] {
+            assert_eq!(page.contains("privatebanner"), !redact);
+            assert!(page.contains("SQL Server"));
+        }
+    }
+}
+
+#[test]
+fn shared_server_labels_preserve_native_edition_and_derive_cloud_from_platform() {
+    let (mut report, _) = report_quoting_values();
+    let server = &mut report.snapshot.server;
+    server.product = "Azure SQL Managed Instance".into();
+    server.edition = Some("Developer Edition (64-bit)".into());
+    server.cloud = Some("privatebanner".into());
+    server.platform = Some(culprit_model::Platform::AzureSqlManagedInstance);
+    let admitted = crate::fixture_admission::admit_report(&report);
+    let public = crate::presentation::disclosure::report(&admitted).unwrap();
+    let server = &public.snapshot.server;
+    assert_eq!(server.product, "Azure SQL Managed Instance");
+    assert_eq!(server.cloud.as_deref(), Some("Azure SQL Managed Instance"));
+    assert_eq!(server.edition.as_deref(), Some("Developer Edition (64-bit)"));
+}
+
+#[test]
 fn masked_exports_identify_each_finding_without_disclosing_the_original_subject() {
     let (mut report, _) = report_quoting_values();
     let mut first = report.findings.iter().find(|f| f.check == "missing-index").unwrap().clone();

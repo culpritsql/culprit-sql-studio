@@ -54,12 +54,11 @@ static DATABASE_FILE: culprit_model::profile::FileConnection = culprit_model::pr
 
 static CONNECTION: ConnectionProfile = ConnectionProfile {
     display: culprit_model::profile::ConnectionDisplay {
-        check_family: None,
-        saved_product: None,
         #[cfg(feature = "native-profile")]
         external_history_hint: Some(key!("cli.connections.sqlite_history")),
         #[cfg(not(feature = "native-profile"))]
         external_history_hint: None,
+        ..culprit_model::profile::ConnectionDisplay::STANDARD
     },
     selection_aliases: &[],
     connection_options: &[],
