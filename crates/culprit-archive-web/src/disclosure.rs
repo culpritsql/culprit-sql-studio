@@ -2,7 +2,7 @@
 
 use culprit_core::{EngineId, EngineRefusal, Error, Plan, Result, Roster, WarehouseDefinitionArtifact, t};
 use culprit_model::disclosure::{SqlDisclosure, publish_plan};
-use culprit_model::plan::{WireDepth, WireShape};
+use culprit_model::plan::WireShape;
 use culprit_plans::{CompareCatalogs, PlanDiff, compare_in, export_plan_in};
 
 use crate::{ExportDiffBody, ExportFormat, ExportOptions, ExportPlanBody, decode_plan_pair, exported_at, plan_scope};
@@ -63,8 +63,7 @@ fn projected_options(mut options: ExportOptions, policy: SqlDisclosure) -> Expor
 
 pub(crate) fn export_plan(request: ExportPlanBody, roster: &Roster) -> Result<crate::ExportFile> {
     let scope = plan_scope(roster);
-    let input = WireShape::new(request.plan.get().as_bytes(), WireDepth::Saved)?.decode_input_in(&scope, None)?;
-    let plan = culprit_plans::finish_in(input, scope)?;
+    let plan = scope.rebuild_returned(WireShape::returned(request.plan.get())?)?;
     let admitted = scope.open(&plan)?;
     if request.format == ExportFormat::Native {
         return Err(Error::invalid(t!("engine.share.no_native")).with_hint(t!("engine.share.no_native_hint")));

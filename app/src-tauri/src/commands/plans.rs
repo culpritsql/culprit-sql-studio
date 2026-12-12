@@ -5,7 +5,9 @@ use super::presentation::granted;
 use super::workspace::{LocalizedWorkspace, Ws, blocking_workspace};
 use culprit_core::{ExplainMode, Plan, PlanPolicy, Result};
 use culprit_model::PresentedJson;
-use culprit_model::plan::{WireDepth, WireShape};
+#[cfg(test)]
+use culprit_model::plan::WireDepth;
+use culprit_model::plan::WireShape;
 use culprit_plans::PlanDiff;
 use culprit_plans::{PlanReadError, PlanReadStep, PlanScope, PlanSource};
 use culprit_workspace::export::{ExportFile, ExportFormat, ExportOptions};
@@ -16,20 +18,8 @@ use std::sync::Arc;
 /// Plans round-trip through the desktop with rendered SQL. Treat returned insights and views as display only.
 type ReturnedPlan = Box<RawValue>;
 
-fn returned_shape(plan: &RawValue) -> Result<WireShape<'_>> {
-    WireShape::structure(plan.get().as_bytes(), WireDepth::Saved, false)
-}
-
 fn rebuild_pair(roster: &culprit_core::Roster, a: ReturnedPlan, b: ReturnedPlan) -> Result<[Plan; 2]> {
-    let a = returned_shape(&a)?;
-    let b = returned_shape(&b)?;
-    a.check_companion()?;
-    b.check_companion()?;
-    let scope = plan_io::scope(roster);
-    let a = a.decode_input_in(&scope, None)?;
-    let b = b.decode_input_in(&scope, None)?;
-    scope.open_pair(&a, &b)?;
-    Ok([culprit_plans::finish_in(a, scope)?, culprit_plans::finish_in(b, scope)?])
+    plan_io::scope(roster).rebuild_returned_pair(WireShape::returned(a.get())?, WireShape::returned(b.get())?)
 }
 
 #[tauri::command]
@@ -183,7 +173,7 @@ pub(crate) async fn export_plan(
     culprit_workspace::run_blocking(move || {
         lang.current().run(|| {
             let scope = plan_io::scope(ws.roster());
-            let plan = culprit_plans::finish_in(returned_shape(&plan)?.decode_input_in(&scope, None)?, scope)?;
+            let plan = scope.rebuild_returned(WireShape::returned(plan.get())?)?;
             let plan = ws.plan_view(&plan)?;
             ws.export_plan_in(plan, &title, format, &options)
         })

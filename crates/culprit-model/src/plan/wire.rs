@@ -320,6 +320,12 @@ impl<'a> WireShape<'a> {
         Ok(wire)
     }
 
+    /// Check a plan returned by a viewer. The transport generated the JSON, so its
+    /// coordinates do not refer to the original input. Companion checks follow both shapes.
+    pub fn returned(input: &'a str) -> Result<Self> {
+        Self::structure(input.as_bytes(), WireDepth::Saved, false)
+    }
+
     /// Check the wire fields before considering how the plan's owner and companion are related.
     /// For a multi-operand request, every operand can be checked before either owner is resolved.
     pub fn structure(bytes: &'a [u8], depth: WireDepth, positioned: bool) -> Result<Self> {

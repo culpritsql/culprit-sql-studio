@@ -20,7 +20,9 @@ use culprit_core::{
     telemetry::digest,
 };
 use culprit_evidence::reader_contract::FleetReadFailure;
-use culprit_model::plan::{WireDepth, WireShape};
+#[cfg(test)]
+use culprit_model::plan::WireDepth;
+use culprit_model::plan::WireShape;
 use culprit_plans::PlanDiff;
 use culprit_plans::{PlanReadError, PlanScope, PlanSource};
 use culprit_portable_roster::{AnyNativePlan, ExtendedEventsBatch, PLAN_REGISTRATIONS};
@@ -609,16 +611,7 @@ fn decode_plan_pair(
     before: &serde_json::value::RawValue,
     after: &serde_json::value::RawValue,
 ) -> Result<[Plan; 2]> {
-    // Validate both envelopes and owners before deriving advice. Browser-supplied
-    // insights and views are presentation data, even when they resemble saved wire.
-    let before = WireShape::structure(before.get().as_bytes(), WireDepth::Saved, false)?;
-    let after = WireShape::structure(after.get().as_bytes(), WireDepth::Saved, false)?;
-    before.check_companion()?;
-    after.check_companion()?;
-    let before = before.decode_input_in(plans, None)?;
-    let after = after.decode_input_in(plans, None)?;
-    plans.open_pair(&before, &after)?;
-    Ok([culprit_plans::finish_in(before, *plans)?, culprit_plans::finish_in(after, *plans)?])
+    plans.rebuild_returned_pair(WireShape::returned(before.get())?, WireShape::returned(after.get())?)
 }
 
 fn exported_at() -> String {
