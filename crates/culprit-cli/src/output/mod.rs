@@ -1,5 +1,6 @@
 mod diff;
 pub(crate) mod disclosure;
+pub(crate) mod lint;
 pub(crate) mod sarif;
 #[cfg(test)]
 mod section_tests;
@@ -642,65 +643,6 @@ impl Out {
         }
         println!();
         println!("{}", self.paint(DIM, &t!("cli.scan.saved", path = path.display().to_string())));
-    }
-
-    pub fn lint_sql(
-        &self,
-        report: &Report,
-        batches: &[(Option<String>, String, Vec<Finding>)],
-        engine: ResolvedEngine,
-    ) -> culprit_core::Result<()> {
-        // The local lint command returns edits to the exact script supplied by its caller.
-        let target = culprit_model::AdvicePresentation::granted_for(engine);
-        if self.format == Format::Sarif {
-            let refs: Vec<(Option<&str>, Option<&str>, &[Finding])> =
-                batches.iter().map(|(uri, sql, fs)| (uri.as_deref(), Some(sql.as_str()), fs.as_slice())).collect();
-            self.json(&sarif::findings_sarif_batches(target, &refs)?);
-            return Ok(());
-        }
-        if self.format == Format::Json {
-            let summary = culprit_model::present_json_value(&report.summary, target)?;
-            let findings = culprit_model::present_json_value(&report.findings, target)?;
-            self.json(&json!({ "summary": summary, "findings": findings }));
-            return Ok(());
-        }
-        if self.format == Format::Md {
-            let mut md = markdown_report(report);
-            for (i, f) in report.findings.iter().enumerate() {
-                md.push_str(&format!("\n### {}. {}\n\n{}\n", i + 1, f.title, f.summary));
-                if let Some(fix) = &f.fix {
-                    md.push_str(&format!("\n**{}** {}\n", t!("cli.fix"), fix.summary));
-                    if let Some(sql) = &fix.sql {
-                        let sql = target.present_suggested(sql)?;
-                        md.push_str(&format!("\n```sql\n{}\n```\n", sql.trim()));
-                    }
-                }
-            }
-            print!("{md}");
-            return Ok(());
-        }
-        println!("{}", self.paint(BOLD, &report.summary.headline));
-        for (i, f) in report.findings.iter().enumerate() {
-            println!();
-            println!(
-                "{:>3}  {}  {}  {}",
-                i + 1,
-                self.severity_mark(f.severity),
-                self.paint(BOLD, &f.title),
-                self.paint(DIM, &format!("· {}", f.impact.label))
-            );
-            println!("       {}", self.paint(DIM, &f.id));
-            println!("       {}", f.summary);
-            if let Some(fix) = &f.fix {
-                println!("       {} {}", self.paint(BOLD, &t!("cli.fix")), fix.summary);
-                if let Some(sql) = &fix.sql {
-                    for line in target.present_suggested(sql)?.lines() {
-                        println!("           {}", self.paint(BLUE, line));
-                    }
-                }
-            }
-        }
-        Ok(())
     }
 
     pub fn findings(&self, report: &culprit_core::ResolvedReport<'_>, min: Severity) -> culprit_core::Result<()> {

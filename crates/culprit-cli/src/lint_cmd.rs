@@ -4,7 +4,7 @@ use clap::Args;
 use culprit_core::{Error, Severity};
 use culprit_workspace::Workspace;
 
-use crate::output::Out;
+use crate::output::{Out, lint::LintPublication};
 use crate::{SeverityArg, fail_code, load};
 
 #[derive(Args)]
@@ -34,20 +34,13 @@ pub(crate) fn run(ws: &Workspace, args: LintSqlArgs, out: &Out) -> culprit_core:
         return Err(Error::invalid(culprit_core::t!("cli.lint.write_needs_file")));
     }
     let mut base_report = load(ws, &connection, report.as_ref())?;
-    let mut batches: Vec<(Option<String>, String, Vec<culprit_core::Finding>)> = Vec::new();
-    let mut all_findings = Vec::new();
-
+    let snapshot = culprit_workspace::resolve_snapshot(&base_report.snapshot, ws.roster())?;
+    let owner = snapshot.engine();
+    let mut publication = LintPublication::default();
     if let Some(s) = sql {
-        let snapshot = culprit_workspace::resolve_snapshot(&base_report.snapshot, ws.roster())?;
-        let findings = culprit_workspace::lint_sql_in(&snapshot, &s)?;
-        all_findings.extend(findings.clone());
-        batches.push((None, s, findings));
+        publication.check(&snapshot, &s, None)?;
     } else if !files.is_empty() {
-        let resolved = collect_sql_files(&files)?;
-        let multi = resolved.len() > 1;
-        let snapshot = culprit_workspace::resolve_snapshot(&base_report.snapshot, ws.roster())?;
-        for path in resolved {
-            let uri = path.to_string_lossy().into_owned();
+        for path in collect_sql_files(&files)? {
             let raw = crate::input::sql(&path)?;
             let sql_text = if write {
                 let (rewritten, applied) = culprit_workspace::apply_sql_fixes_in(&snapshot, &raw)?;
@@ -60,19 +53,13 @@ pub(crate) fn run(ws: &Workspace, args: LintSqlArgs, out: &Out) -> culprit_core:
             } else {
                 raw
             };
-            let findings = culprit_workspace::lint_sql_in(&snapshot, &sql_text)?;
-            for mut f in findings.clone() {
-                if multi {
-                    f.title = format!("[{uri}] {}", f.title);
-                }
-                all_findings.push(f);
-            }
-            batches.push((Some(uri), sql_text, findings));
+            publication.check(&snapshot, &sql_text, Some(&path))?;
         }
     } else {
         return Err(Error::invalid(culprit_core::t!("cli.lint.pass_sql")));
     }
 
+    let (all_findings, annotations) = publication.into_parts();
     let opportunities = all_findings.iter().filter(|f| f.is_actionable()).count() as u32;
     let mut by_category = Vec::new();
     for cat in [
@@ -123,7 +110,7 @@ pub(crate) fn run(ws: &Workspace, args: LintSqlArgs, out: &Out) -> culprit_core:
     base_report.findings = all_findings;
     base_report.locked.clear();
     base_report.assessments.clear();
-    out.lint_sql(&base_report, &batches, ws.roster().require(&base_report.snapshot.server.engine)?)?;
+    out.lint_sql(&base_report, &annotations, owner)?;
     Ok(fail_code(&base_report, fail_on))
 }
 

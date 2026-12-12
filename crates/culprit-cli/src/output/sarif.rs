@@ -18,45 +18,61 @@ pub(crate) fn findings_sarif_batches(
     target: culprit_model::AdvicePresentation,
     batches: &[(Option<&str>, Option<&str>, &[Finding])],
 ) -> culprit_core::Result<Value> {
-    let mut rules_by_id: BTreeMap<String, Value> = BTreeMap::new();
-    let total_len: usize = batches.iter().map(|(_, _, fs)| fs.len()).sum();
-    let mut results = Vec::with_capacity(total_len);
-
-    for (file_uri, sql_text, findings) in batches {
+    let diagnostics = batches.iter().flat_map(|(file_uri, sql_text, findings)| {
         let uri = file_uri.unwrap_or(if sql_text.is_some() { "migration.sql" } else { "database" });
-        for f in *findings {
-            let rule_id = rule_id_for(f);
-            rules_by_id.entry(rule_id.clone()).or_insert_with(|| {
-                json!({
-                    "id": rule_id,
-                    "shortDescription": { "text": f.title },
-                    "defaultConfiguration": { "level": sarif_level(f.severity) }
-                })
-            });
+        findings.iter().map(move |finding| Diagnostic {
+            finding,
+            rule_id: rule_id_for(finding),
+            uri,
+            start_line: sql_text.and_then(|sql| locate_finding_line(sql, finding)).unwrap_or(1),
+        })
+    });
+    diagnostics_sarif(target, diagnostics)
+}
 
-            let mut text = format!("{}\n\n{}", f.title, f.summary);
-            if let Some(fix) = &f.fix {
-                text.push_str(&format!("\n\nFix: {}", fix.summary));
-                if let Some(sql) = &fix.sql {
-                    let sql = target.present_suggested(sql)?;
-                    text.push_str(&format!("\n```sql\n{sql}\n```"));
-                }
+pub(super) struct Diagnostic<'a> {
+    pub finding: &'a Finding,
+    pub rule_id: String,
+    pub uri: &'a str,
+    pub start_line: usize,
+}
+
+pub(super) fn diagnostics_sarif<'a>(
+    target: culprit_model::AdvicePresentation,
+    diagnostics: impl IntoIterator<Item = Diagnostic<'a>>,
+) -> culprit_core::Result<Value> {
+    let mut rules_by_id: BTreeMap<String, Value> = BTreeMap::new();
+    let mut results = Vec::new();
+    for Diagnostic { finding: f, rule_id, uri, start_line } in diagnostics {
+        rules_by_id.entry(rule_id.clone()).or_insert_with(|| {
+            json!({
+                "id": rule_id,
+                "shortDescription": { "text": f.title },
+                "defaultConfiguration": { "level": sarif_level(f.severity) }
+            })
+        });
+
+        let mut text = format!("{}\n\n{}", f.title, f.summary);
+        if let Some(fix) = &f.fix {
+            text.push_str(&format!("\n\n{} {}", culprit_core::t!("cli.fix"), fix.summary));
+            if let Some(sql) = &fix.sql {
+                let sql = target.present_suggested(sql)?;
+                text.push_str(&format!("\n```sql\n{sql}\n```"));
             }
-
-            let start_line = sql_text.and_then(|sql| locate_finding_line(sql, f)).unwrap_or(1);
-            results.push(json!({
-                "ruleId": rule_id,
-                "level": sarif_level(f.severity),
-                "fingerprints": { "culpritFindingId": f.id },
-                "message": { "text": text },
-                "locations": [{
-                    "physicalLocation": {
-                        "artifactLocation": { "uri": uri },
-                        "region": { "startLine": start_line }
-                    }
-                }]
-            }));
         }
+
+        results.push(json!({
+            "ruleId": rule_id,
+            "level": sarif_level(f.severity),
+            "fingerprints": { "culpritFindingId": f.id },
+            "message": { "text": text },
+            "locations": [{
+                "physicalLocation": {
+                    "artifactLocation": { "uri": uri },
+                    "region": { "startLine": start_line }
+                }
+            }]
+        }));
     }
 
     Ok(sarif_envelope(rules_by_id.into_values().collect(), results))
@@ -128,7 +144,7 @@ fn sarif_envelope(rules: Vec<Value>, results: Vec<Value>) -> Value {
     })
 }
 
-fn rule_id_for(f: &Finding) -> String {
+pub(super) fn rule_id_for(f: &Finding) -> String {
     if let Some(rest) = f.id.strip_prefix("sql-lint:")
         && let Some((kind, _)) = rest.split_once(':')
     {
