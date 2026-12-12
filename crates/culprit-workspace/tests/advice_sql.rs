@@ -3031,7 +3031,8 @@ fn real_engines_relation_advice_follows_one_chain_rule_with_collapsed_database_p
                     _ => None,
                 })
                 .collect();
-            let expected_ddl_count = if profile.requires_native_index_definition() { 1 } else { 2 };
+            // An index without its captured definition is never synthesized by SQLite.
+            let expected_ddl_count = if is_sqlite || profile.requires_native_index_definition() { 1 } else { 2 };
             assert_eq!(
                 advice_ddls.len(),
                 expected_ddl_count,
