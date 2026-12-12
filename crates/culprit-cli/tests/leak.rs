@@ -210,11 +210,14 @@ fn an_offline_file_digest_cannot_take_a_saved_connections_identity() {
 fn dashboard_text_and_markdown_show_the_same_public_measurements_as_json() {
     let h = home("dashboard-publication");
     let path = h.0.join("scan.json");
-    let snapshot = marked_snapshot(&culprit_core::engine_ids::POSTGRES);
+    let mut snapshot = marked_snapshot(&culprit_core::engine_ids::POSTGRES);
+    let pressure = snapshot.pressure.get_or_insert_with(Default::default);
+    pressure.replicas = vec![culprit_core::Replica::new(VALUE, culprit_core::ReplicaRole::Slot)];
     fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
     let file = path.to_str().unwrap();
     let dashboard = json(&h, &["dashboard", file]);
     let tile = |key| dashboard["tiles"].as_array().unwrap().iter().find(|tile| tile["key"] == key).unwrap();
+    assert_eq!(tile("replication")["items"].as_array().unwrap().len(), 1);
     let findings = tile("findings");
     let high = findings["metrics"].as_array().unwrap().iter().find(|metric| metric["key"] == "high").unwrap();
     assert_eq!(high["label"], culprit_core::t!("view.dashboard.findings.metric.high"));

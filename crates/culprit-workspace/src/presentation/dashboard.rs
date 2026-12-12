@@ -24,6 +24,24 @@ fn summarize_tile(tile: &mut Tile) {
     };
 }
 
+/// Signal rows can be keyed by a measurement, a file reference, a replica, or a row number.
+/// Only product-defined keys and structural row references are safe to publish as-is.
+fn project_signal(key: TileKey, id: &mut String, masker: &IdentityMasker<'_>) {
+    let kind = match key {
+        TileKey::Replication => SensitiveKind::Replica,
+        TileKey::Health | TileKey::Connections if culprit_model::resources::signal_id::is_declared(id) => return,
+        TileKey::Storage
+            if culprit_model::valid_digest(id)
+                || id.strip_prefix("file-row-").is_some_and(|ordinal| ordinal.parse::<usize>().is_ok()) =>
+        {
+            return;
+        }
+        TileKey::Failures if id.parse::<usize>().is_ok() => return,
+        _ => SensitiveKind::MetricName,
+    };
+    *id = masker.mask(kind, id);
+}
+
 pub fn project(
     dashboard: &mut Dashboard,
     engine: ResolvedEngine,
@@ -70,12 +88,8 @@ pub fn project(
                 ItemKind::IndexAdd | ItemKind::IndexCleanup | ItemKind::Deadlock => {
                     item.id = masker.mask(SensitiveKind::NativeIdentity, &item.id);
                 }
-                ItemKind::Query
-                | ItemKind::Wait
-                | ItemKind::Signal
-                | ItemKind::Rule
-                | ItemKind::PlanChange
-                | ItemKind::Capability => {}
+                ItemKind::Signal => project_signal(tile.key, &mut item.id, masker),
+                ItemKind::Query | ItemKind::Wait | ItemKind::Rule | ItemKind::PlanChange | ItemKind::Capability => {}
             }
         }
     }
@@ -90,6 +104,30 @@ pub fn project(
 mod tests {
     use super::*;
     use crate::fixture_admission::{admit_report, analyze_fixture, fixture_engine};
+
+    #[test]
+    fn signal_rows_distinguish_public_metrics_from_private_replica_names_and_plugin_keys() {
+        use culprit_model::resources::signal_id::CONNECTIONS;
+        let ingress =
+            crate::redaction_ingress::RedactionIngress::from_test_secret(&culprit_core::Secret::from("75".repeat(32)))
+                .unwrap();
+        let masker = IdentityMasker::keyed(ingress);
+        let id = |tile, value: &str| {
+            let mut id = value.to_owned();
+            project_signal(tile, &mut id, &masker);
+            id
+        };
+        assert_eq!(id(TileKey::Health, CONNECTIONS), CONNECTIONS);
+        assert_eq!(id(TileKey::Connections, CONNECTIONS), CONNECTIONS);
+        assert_eq!(id(TileKey::Replication, CONNECTIONS), masker.mask(SensitiveKind::Replica, CONNECTIONS));
+        let unknown = "private_provider_key";
+        for key in [TileKey::Connections, TileKey::Health, TileKey::Storage, TileKey::Failures] {
+            assert_eq!(id(key, unknown), masker.mask(SensitiveKind::MetricName, unknown));
+        }
+        assert_eq!(id(TileKey::Storage, "file-row-1"), "file-row-1");
+        assert_eq!(id(TileKey::Storage, &"1".repeat(64)), "1".repeat(64));
+        assert_eq!(id(TileKey::Failures, "1"), "1");
+    }
 
     #[test]
     fn only_a_producer_can_authorize_public_labels_and_numeric_formatting() {

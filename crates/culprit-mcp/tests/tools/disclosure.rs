@@ -3242,6 +3242,9 @@ async fn server_banner_and_dashboard_deadlock_id_are_sanitized_on_stats() {
     let raw_product = "PostgreSQL on prod-billing-01.corp.internal";
     let raw_version = "16.4 (Ubuntu prod-billing-01.corp.internal)";
     let raw_deadlock_id = "deadlock:prod_billing_db:42";
+    let raw_replica = "private_replica_6612";
+    snap.pressure.get_or_insert_with(Default::default).replicas =
+        vec![culprit_core::Replica::new(raw_replica, culprit_core::ReplicaRole::Slot)];
     snap.server.product = raw_product.into();
     snap.server.version = raw_version.into();
     let mut dl = Deadlock::new(
@@ -3300,6 +3303,12 @@ async fn server_banner_and_dashboard_deadlock_id_are_sanitized_on_stats() {
     assert_eq!(dash["product"], "PostgreSQL", "dashboard leaked server banner: {dash}");
     assert!(!dash.to_string().contains("prod-billing-01"), "dashboard leaked hostname: {dash}");
     assert!(!dash.to_string().contains("prod_billing_db"), "dashboard leaked deadlock id: {dash}");
+    let replication_id = |dash: &Value| {
+        let tile = dash["tiles"].as_array().unwrap().iter().find(|t| t["key"] == "replication").unwrap();
+        tile["items"][0]["id"].as_str().unwrap().to_owned()
+    };
+    assert!(!dash.to_string().contains(raw_replica));
+    assert_eq!(replication_id(&dash), masker.mask(culprit_model::SensitiveKind::Replica, raw_replica));
     let dl_tile = dash["tiles"].as_array().unwrap().iter().find(|t| t["key"] == "deadlocks").expect("deadlocks tile");
     let dl_items = dl_tile["items"].as_array().expect("deadlocks tile items");
     assert!(!dl_items.is_empty(), "expected deadlock item in dashboard tile: {dl_tile}");
@@ -3322,6 +3331,7 @@ async fn server_banner_and_dashboard_deadlock_id_are_sanitized_on_stats() {
     f.ws.set_agent_access("pg-banner", AgentAccess::Query).unwrap();
     let dash_query = success(&s, "dashboard", json!({ "connection": "pg-banner", "live": false })).await;
     assert_eq!(dash_query["product"], raw_product);
+    assert_eq!(replication_id(&dash_query), raw_replica);
     let dl_tile_q = dash_query["tiles"].as_array().unwrap().iter().find(|t| t["key"] == "deadlocks").unwrap();
     assert_eq!(dl_tile_q["items"][0]["id"], raw_deadlock_id);
 }
