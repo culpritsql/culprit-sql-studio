@@ -155,6 +155,18 @@ impl std::fmt::Debug for NativeErrorDetail {
     }
 }
 
+impl IoFailure {
+    fn message(self) -> Message {
+        match self {
+            Self::NotFound => crate::message!("common.error.file.not_found"),
+            Self::Permission => crate::message!("common.error.file.permission"),
+            Self::Full => crate::message!("common.error.file.full"),
+            Self::Corrupt => crate::message!("common.error.file.invalid"),
+            Self::Other => crate::message!("common.error.file.other"),
+        }
+    }
+}
+
 impl Error {
     pub fn new(code: ErrorCode, message: impl Into<Message>) -> Self {
         Self { code, message: String::new(), hint: None, detail: None, diagnostic: None, localization: None }
@@ -239,14 +251,9 @@ impl Error {
     /// Report a file operation with a portable class. The path never enters the shared message.
     pub fn file(code: ErrorCode, path: &Path, cause: &std::io::Error) -> Self {
         let kind = IoFailure::from(cause.kind());
-        let message = match kind {
-            IoFailure::NotFound => crate::message!("common.error.file.not_found"),
-            IoFailure::Permission => crate::message!("common.error.file.permission"),
-            IoFailure::Full => crate::message!("common.error.file.full"),
-            IoFailure::Corrupt => crate::message!("common.error.file.invalid"),
-            IoFailure::Other => crate::message!("common.error.file.other"),
-        };
-        Self::new(code, message).with_class(FailureClass::Io { kind, code: None }).with_os_error(cause, Some(path))
+        Self::new(code, kind.message())
+            .with_class(FailureClass::Io { kind, code: None })
+            .with_os_error(cause, Some(path))
     }
 
     /// Native OS errors may add local detail. A synthetic error might contain arbitrary input.
@@ -390,8 +397,17 @@ pub fn mcp_operation_error(failure: Result<&AdmittedQueryFailure, &Error>) -> se
         Ok(admitted) => &admitted.0,
         Err(error) => error,
     };
+    let class = error.diagnostic().and_then(|d| d.class);
+    if let Some(class @ FailureClass::Io { kind, .. }) = class {
+        // A trusted file caller can receive the path in a localized message or hint.
+        let mut public = Error::new(error.code, kind.message());
+        public.detail = error.detail;
+        let mut response = json!(public);
+        response["class"] = json!(class.label());
+        return response;
+    }
     let mut response = json!(error);
-    if let Some(class @ FailureClass::Database { code, .. }) = error.diagnostic().and_then(|d| d.class) {
+    if let Some(class @ FailureClass::Database { code, .. }) = class {
         response["class"] = json!(class.label());
         if let Some(code) = code {
             response["native_code"] = json!(code);

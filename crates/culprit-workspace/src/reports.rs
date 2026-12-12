@@ -643,8 +643,8 @@ pub fn load(path: &Path) -> Result<Report> {
     storage::decode(&bytes).map_err(|e| {
         // `latest.json` is the one-line summary of the newest scan, not the scan itself.
         if serde_json::from_slice::<ReportSummary>(&bytes).is_ok() {
-            return Error::invalid(culprit_core::t!("engine.reports.summary", file = path.display().to_string()))
-                .with_hint(culprit_core::t!("engine.reports.summary_hint"));
+            return invalid_file(culprit_core::message!("engine.reports.summary", file = path.display().to_string()))
+                .with_hint(culprit_core::message!("engine.reports.summary_hint"));
         }
         not_a_report(path, e)
     })
@@ -866,16 +866,18 @@ fn snapshot_format_problem(format: u32) -> Option<culprit_core::i18n::Message> {
     (format != culprit_core::SNAPSHOT_FORMAT).then(|| snapshot_version_message(format))
 }
 
+fn invalid_file(message: culprit_core::i18n::Message) -> Error {
+    use culprit_core::error::{FailureClass, IoFailure};
+
+    Error::invalid(message).with_class(FailureClass::Io { kind: IoFailure::Corrupt, code: None })
+}
+
 fn not_a_report(path: &Path, why: culprit_core::i18n::Message) -> Error {
-    Error::invalid(culprit_core::message!("engine.reports.not_a_report", file = path.display().to_string(), why = why))
+    invalid_file(culprit_core::message!("engine.reports.not_a_report", file = path.display().to_string(), why = why))
 }
 
 fn not_a_snapshot(path: &Path, why: culprit_core::i18n::Message) -> Error {
-    Error::invalid(culprit_core::message!(
-        "engine.reports.not_a_snapshot",
-        file = path.display().to_string(),
-        why = why
-    ))
+    invalid_file(culprit_core::message!("engine.reports.not_a_snapshot", file = path.display().to_string(), why = why))
 }
 
 pub(crate) fn malformed_report(path: &Path, bytes: &[u8], error: &serde_json::Error) -> Error {

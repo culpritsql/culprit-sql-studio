@@ -415,7 +415,7 @@ impl CompletedTool {
         match self.response() {
             Ok(response) => (response, true),
             Err(error) => {
-                let body = json!({"error": &error});
+                let body = json!({"error": culprit_core::error::mcp_operation_error(Err(&error))});
                 (CallToolResult::error(vec![ContentBlock::text(body.to_string())]), false)
             }
         }
@@ -433,7 +433,7 @@ impl CompletedTool {
                 };
                 let mut value = json!({"error": culprit_core::error::mcp_operation_error(failure)});
                 if let Some(original) = self.original_failure {
-                    value["original_error"] = tools::response::wire_value(original)?;
+                    value["original_error"] = culprit_core::error::mcp_operation_error(Err(&original));
                 }
                 value
             }
