@@ -3422,4 +3422,24 @@ mod tests {
         let json_op = redact_sql_for_grammar("SELECT a #> b FROM t", &grammar);
         assert!(json_op.contains(" b "), "{json_op}");
     }
+
+    /// A `$tag$…$tag$` opener on a grammar that does not declare dollar quotes withholds the rest.
+    #[test]
+    fn a_dollar_quote_on_a_grammar_without_dollar_quotes_does_not_keep_its_body() {
+        let grammar = dual_mode_grammar();
+        let sql = "SELECT c FROM t WHERE d = $secret_tag$ZzqVal9mX4qR$secret_tag$";
+        let out = redact_sql_for_grammar(sql, &grammar);
+        assert_eq!(out, "SELECT c FROM t WHERE d = …");
+        assert_eq!(redact_sql_for_grammar(&out, &grammar), out);
+    }
+
+    /// An unrecognized first token emits bare `…` and none of the following UUID bytes.
+    #[test]
+    fn an_unrecognized_lead_does_not_keep_a_following_uuid() {
+        let grammar = dual_mode_grammar();
+        let sql = format!("{}deadbeef-1234-5678-9abc-def012345678", "x".repeat(53));
+        let out = redact_sql_for_grammar(&sql, &grammar);
+        assert_eq!(out, "…");
+        assert_eq!(redact_sql_for_grammar(&out, &grammar), out);
+    }
 }
