@@ -15,6 +15,25 @@ use std::{io::Read, path::Path};
 
 pub const LOG_IMPORT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// The selected importer determines the native evidence owner. A nested graph cannot choose another dialect.
+pub fn presentation_target(
+    analysis: &NativeLogAnalysis,
+    roster: &culprit_core::Roster,
+    disclosure: culprit_model::AdviceDisclosure,
+) -> Result<culprit_model::AdvicePresentation> {
+    let invalid = || Error::invalid(t!("native_logs.invalid_capture"));
+    let input = formats::INPUTS.iter().find(|entry| entry.format == analysis.input.format).ok_or_else(invalid)?;
+    let owner = roster.require(input.engine)?;
+    if &analysis.evidence.engine() != input.engine
+        || analysis.native_events.as_ref().is_some_and(|events| {
+            events.deadlocks.iter().any(|entry| entry.graph.advice_engine().is_some_and(|id| id != input.engine))
+        })
+    {
+        return Err(invalid());
+    }
+    Ok(culprit_model::AdvicePresentation::for_owner(disclosure, owner))
+}
+
 /// The existing blocking-work owner retains the file/permit while a dropped caller cancels the bounded intake.
 pub async fn open_selected_file(
     path: std::path::PathBuf,

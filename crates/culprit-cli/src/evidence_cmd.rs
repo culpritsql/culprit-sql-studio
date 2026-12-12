@@ -286,7 +286,8 @@ fn present_captures(
     captures: ReadCaptures,
     output: &mut EvidenceOutput<'_>,
 ) -> Result<u8> {
-    let complete = archive::present_captures(service, plan, captures, output)?;
+    let mut display = output.for_source(service.roster(), captures.capture.source());
+    let complete = archive::present_captures(service, plan, captures, &mut display)?;
     output.finish(complete)
 }
 
@@ -309,7 +310,8 @@ fn present_source_overhead(
     roster: &culprit_core::Roster,
     output: &mut EvidenceOutput<'_>,
 ) -> Result<u8> {
-    let complete = archive::present_source_overhead(metadata, roster, output)?;
+    let mut display = output.for_source(roster, metadata.source());
+    let complete = archive::present_source_overhead(metadata, roster, &mut display)?;
     output.finish(complete)
 }
 
@@ -319,21 +321,40 @@ struct EvidenceOutput<'a> {
     writer: &'a mut dyn Write,
 }
 
-impl EvidencePresenter for EvidenceOutput<'_> {
+/// The archive verifier hashes the saved representation before handing its selected value to this sink.
+struct EvidenceDisplay<'a, 'writer> {
+    output: &'a mut EvidenceOutput<'writer>,
+    roster: &'a culprit_core::Roster,
+    engine: culprit_core::EngineId,
+}
+
+impl<'writer> EvidenceOutput<'writer> {
+    fn for_source<'a>(
+        &'a mut self,
+        roster: &'a culprit_core::Roster,
+        source: &culprit_core::telemetry::CollectionDescription,
+    ) -> EvidenceDisplay<'a, 'writer> {
+        EvidenceDisplay { output: self, roster, engine: source.target.engine() }
+    }
+}
+
+impl EvidencePresenter for EvidenceDisplay<'_, '_> {
     fn emit_projected(
         &mut self,
         project: impl FnOnce() -> Result<serde_json::Value>,
         human: impl FnOnce() -> String,
     ) -> Result<()> {
-        if self.format == Format::Json { self.emit(&project()?, human) } else { self.line(&human()) }
+        if self.output.format == Format::Json { self.emit(&project()?, human) } else { self.output.line(&human()) }
     }
 
     fn emit(&mut self, value: &impl Serialize, human: impl FnOnce() -> String) -> Result<()> {
-        if self.format == Format::Json {
-            let bytes = bounded_output::json(value, self.limit)?;
-            self.writer.write_all(&bytes).map_err(|_| output_failed())
+        if self.output.format == Format::Json {
+            let owner = self.roster.require(&self.engine)?;
+            let target = culprit_model::AdvicePresentation::redacted_for(owner);
+            let bytes = bounded_output::presented_json(value, self.output.limit, target)?;
+            self.output.writer.write_all(&bytes).map_err(|_| output_failed())
         } else {
-            self.line(&human())
+            self.output.line(&human())
         }
     }
 }

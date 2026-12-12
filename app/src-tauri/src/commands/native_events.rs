@@ -79,14 +79,13 @@ pub(crate) async fn open_native_events(
                         )
                     })
                     .await?;
-                    let engine = ws.roster().require(&analysis.evidence.engine())?;
-                    culprit_model::present_json_for_engine(
+                    let target = culprit_workspace::native_logs::presentation_target(
                         &analysis,
-                        engine,
                         ws.roster(),
                         culprit_model::AdviceDisclosure::Granted,
-                    )
-                    .map(|value| Some(culprit_model::PresentedJson(value)))
+                    )?;
+                    culprit_model::present_json_value(&analysis, target)
+                        .map(|value| Some(culprit_model::PresentedJson(value)))
                 })
                 .await
         })
