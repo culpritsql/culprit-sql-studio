@@ -80,6 +80,69 @@ fn columns_and_relation_targets_keep_their_own_qualifiers() {
 }
 
 #[test]
+fn schema_ddl_keeps_target_position_through_modifiers_lists_and_index_owners() {
+    use crate::engine_ids::{CLICKHOUSE, MSSQL, MYSQL, POSTGRES, SQLITE, YUGABYTE};
+    for engine in [MYSQL, CLICKHOUSE, SQLITE] {
+        let sql = "CREATE VIEW IF NOT EXISTS private_db.today AS SELECT a.id FROM private_db.orders a JOIN private_db.lines b ON a.id = b.id";
+        let expected = "CREATE VIEW IF NOT EXISTS ….today AS SELECT a.id FROM ….orders a JOIN ….lines b ON a.id = b.id";
+        assert_eq!(assert_sql_clean(&engine, sql, &["private_db"]), expected, "{engine:?}");
+    }
+    for engine in [POSTGRES, YUGABYTE, MSSQL] {
+        let sql = "DROP TABLE IF EXISTS private_db.shop.orders, private_db.shop.lines";
+        let expected = "DROP TABLE IF EXISTS ….shop.orders, ….shop.lines";
+        assert_eq!(assert_sql_clean(&engine, sql, &["private_db"]), expected, "{engine:?}");
+    }
+    for (engine, sql, expected) in [
+        (
+            SQLITE,
+            "CREATE INDEX IF NOT EXISTS private_db.by_status ON orders (status)",
+            "CREATE INDEX IF NOT EXISTS ….by_status ON orders (status)",
+        ),
+        (MYSQL, "DROP INDEX by_status ON private_db.orders", "DROP INDEX by_status ON ….orders"),
+        (
+            POSTGRES,
+            "CREATE TABLE copy (LIKE private_db.shop.orders INCLUDING ALL)",
+            "CREATE TABLE copy (LIKE ….shop.orders INCLUDING ALL)",
+        ),
+        (MYSQL, "CREATE TABLE private_db.copy LIKE private_db.orders", "CREATE TABLE ….copy LIKE ….orders"),
+        (
+            MYSQL,
+            "ALTER TABLE private_db.orders RENAME TO private_db.old_orders",
+            "ALTER TABLE ….orders RENAME TO ….old_orders",
+        ),
+        (
+            POSTGRES,
+            "ALTER SEQUENCE IF EXISTS private_db.shop.ids RESTART",
+            "ALTER SEQUENCE IF EXISTS ….shop.ids RESTART",
+        ),
+    ] {
+        assert_eq!(assert_sql_clean(&engine, sql, &["private_db"]), expected, "{engine:?}");
+    }
+}
+
+#[test]
+fn dml_keeps_the_target_when_the_introducing_preposition_is_optional() {
+    use crate::engine_ids::{MSSQL, MYSQL};
+    for (engine, sql, expected) in [
+        (
+            MYSQL,
+            "INSERT LOW_PRIORITY IGNORE private_db.orders VALUES (1)",
+            "INSERT LOW_PRIORITY IGNORE ….orders VALUES (?)",
+        ),
+        (MYSQL, "REPLACE private_db.orders VALUES (1)", "REPLACE ….orders VALUES (?)"),
+        (
+            MYSQL,
+            "UPDATE LOW_PRIORITY IGNORE private_db.orders SET active = 1",
+            "UPDATE LOW_PRIORITY IGNORE ….orders SET active = ?",
+        ),
+        (MSSQL, "DELETE TOP (10) private_db.dbo.orders WHERE id = 1", "DELETE TOP (?) ….dbo.orders WHERE id = ?"),
+        (MSSQL, "UPDATE TOP (10) private_db.dbo.orders SET active = 1", "UPDATE TOP (?) ….dbo.orders SET active = ?"),
+    ] {
+        assert_eq!(assert_sql_clean(&engine, sql, &["private_db"]), expected, "{engine:?}");
+    }
+}
+
+#[test]
 fn invalid_name_parts_are_withheld_without_losing_the_rest_of_the_statement() {
     for engine in super::all_engines() {
         let grammar = grammar_of(&engine);

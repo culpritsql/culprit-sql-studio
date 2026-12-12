@@ -4,8 +4,35 @@
 use crate::GrammarProfile;
 
 const RELATION_MODIFIERS: &[&str] = &[
-    "ONLY", "LATERAL", "NATURAL", "LEFT", "RIGHT", "FULL", "INNER", "OUTER", "CROSS", "SEMI", "ANTI", "ANY", "ALL",
-    "ASOF", "GLOBAL",
+    "ONLY",
+    "LATERAL",
+    "NATURAL",
+    "LEFT",
+    "RIGHT",
+    "FULL",
+    "INNER",
+    "OUTER",
+    "CROSS",
+    "SEMI",
+    "ANTI",
+    "ANY",
+    "ALL",
+    "ASOF",
+    "GLOBAL",
+    "CONCURRENTLY",
+    "IF",
+    "NOT",
+    "EXISTS",
+    "LOW_PRIORITY",
+    "HIGH_PRIORITY",
+    "DELAYED",
+    "IGNORE",
+    "OR",
+    "ROLLBACK",
+    "ABORT",
+    "FAIL",
+    "TOP",
+    "PERCENT",
 ];
 pub(crate) const CLAUSE_TERMINATORS: &[&str] = &[
     "WHERE",
@@ -31,8 +58,34 @@ pub(crate) const CLAUSE_TERMINATORS: &[&str] = &[
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DefinitionKind {
+    Table,
+    Index,
+    View,
+    MaterializedView,
+    Sequence,
+}
+
+impl DefinitionKind {
+    fn introduces_source(self, word: &str) -> bool {
+        let keywords: &[&str] = match self {
+            Self::Table => &["LIKE", "AS", "OF", "TO", "RENAME"],
+            Self::MaterializedView => &["TO"],
+            Self::Index => &["ON"],
+            Self::View | Self::Sequence => &[],
+        };
+        keywords.iter().any(|kw| word.eq_ignore_ascii_case(kw))
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TokKind<'a> {
     Word(&'a str),
+    /// The statement classifier has already admitted a schema object definition.
+    Definition {
+        kind: DefinitionKind,
+        drop_list: bool,
+    },
     ChainPart,
     NumberPart,
     EllipsisPart,
@@ -173,18 +226,20 @@ pub(crate) fn qualifier_edits(
         }
     };
 
-    #[derive(Clone, Copy, PartialEq, Eq)]
+    #[derive(Clone, Copy, PartialEq, Eq, Default)]
     enum ParenKind {
+        #[default]
         Normal,
         FromGroup,
         CastBeforeAs,
         CastAfterAs,
     }
-    #[derive(Clone, Copy)]
+    #[derive(Clone, Copy, Default)]
     struct ParenFrame {
         kind: ParenKind,
-        in_from_clause: bool,
+        in_relation_list: bool,
         expect_relation: bool,
+        definition: Option<DefinitionKind>,
     }
 
     let is_chain_tok = |kind: TokKind<'_>| {
@@ -198,11 +253,7 @@ pub(crate) fn qualifier_edits(
         )
     };
 
-    let mut stack = vec![ParenFrame {
-        kind: ParenKind::Normal,
-        in_from_clause: false,
-        expect_relation: position == Position::Relation,
-    }];
+    let mut stack = vec![ParenFrame { expect_relation: position == Position::Relation, ..Default::default() }];
     let mut expect_cast_lparen = false;
     let mut expect_type = false;
     let mut edits: Vec<(usize, usize, &'static str)> = Vec::new();
@@ -211,6 +262,15 @@ pub(crate) fn qualifier_edits(
     while i < tokens.len() {
         let tok = tokens[i];
         match tok.kind {
+            TokKind::Definition { kind, drop_list } => {
+                let frame = stack.last_mut().expect("non-empty stack");
+                frame.definition = Some(kind);
+                frame.in_relation_list = drop_list;
+                frame.expect_relation = true;
+                expect_type = false;
+                expect_cast_lparen = false;
+                i += 1;
+            }
             TokKind::Unclassifiable => {
                 let adj_dot = (i > 0 && matches!(tokens[i - 1].kind, TokKind::Dot))
                     || tokens.get(i + 1).is_some_and(|t| matches!(t.kind, TokKind::Dot));
@@ -281,14 +341,25 @@ pub(crate) fn qualifier_edits(
                     || w.eq_ignore_ascii_case("STRAIGHT_JOIN")
                     || w.eq_ignore_ascii_case("UPDATE")
                 {
-                    frame.in_from_clause = true;
+                    frame.in_relation_list = true;
                     frame.expect_relation = true;
                     expect_type = false;
                     expect_cast_lparen = false;
                     i += 1;
                     continue;
                 }
-                if w.eq_ignore_ascii_case("INTO") || w.eq_ignore_ascii_case("TABLE") {
+                let next_is_lparen = tokens.get(i + 1).is_some_and(|t| matches!(t.kind, TokKind::LParen));
+                let optional_preposition = position == Position::Statement
+                    && !next_is_lparen
+                    && ["INSERT", "REPLACE", "DELETE", "MERGE"].iter().any(|lead| w.eq_ignore_ascii_case(lead));
+                // ON introduces a table in an index definition, and a predicate in a JOIN.
+                let definition_source = frame.definition.is_some_and(|kind| kind.introduces_source(w));
+                if optional_preposition
+                    || definition_source
+                    || w.eq_ignore_ascii_case("INTO")
+                    || w.eq_ignore_ascii_case("TABLE")
+                    || w.eq_ignore_ascii_case("REFERENCES")
+                {
                     frame.expect_relation = true;
                     expect_type = false;
                     expect_cast_lparen = false;
@@ -301,20 +372,13 @@ pub(crate) fn qualifier_edits(
                     i += 1;
                     continue;
                 }
-                if w.eq_ignore_ascii_case("ON") {
-                    frame.expect_relation = false;
-                    expect_type = false;
-                    expect_cast_lparen = false;
-                    i += 1;
-                    continue;
-                }
                 if w.eq_ignore_ascii_case("USING") {
                     // `USING (` is a join column list; `USING` followed by anything else is a
                     // relation position (`DELETE ... USING rel`, `MERGE ... USING rel`) (R46b-M1).
-                    if tokens.get(i + 1).is_some_and(|t| matches!(t.kind, TokKind::LParen)) {
+                    if next_is_lparen {
                         frame.expect_relation = false;
                     } else {
-                        frame.in_from_clause = true;
+                        frame.in_relation_list = true;
                         frame.expect_relation = true;
                     }
                     expect_type = false;
@@ -323,7 +387,8 @@ pub(crate) fn qualifier_edits(
                     continue;
                 }
                 if CLAUSE_TERMINATORS.iter().any(|kw| w.eq_ignore_ascii_case(kw)) {
-                    frame.in_from_clause = false;
+                    frame.definition = None;
+                    frame.in_relation_list = false;
                     frame.expect_relation = false;
                     expect_type = false;
                     expect_cast_lparen = false;
@@ -419,13 +484,24 @@ pub(crate) fn qualifier_edits(
                     return None;
                 }
                 let frame = stack.last_mut().expect("non-empty stack");
+                // A DML TOP expression is separate from the target following its closing parenthesis.
+                let top = i > 0 && matches!(tokens[i - 1].kind, TokKind::Word(w) if w.eq_ignore_ascii_case("TOP"));
                 let next_frame = if expect_cast_lparen {
-                    ParenFrame { kind: ParenKind::CastBeforeAs, in_from_clause: false, expect_relation: false }
-                } else if frame.expect_relation {
+                    ParenFrame { kind: ParenKind::CastBeforeAs, ..Default::default() }
+                } else if frame.expect_relation && !top {
                     frame.expect_relation = false;
-                    ParenFrame { kind: ParenKind::FromGroup, in_from_clause: true, expect_relation: true }
+                    ParenFrame {
+                        kind: ParenKind::FromGroup,
+                        in_relation_list: true,
+                        expect_relation: true,
+                        ..Default::default()
+                    }
                 } else {
-                    ParenFrame { kind: ParenKind::Normal, in_from_clause: false, expect_relation: false }
+                    // CREATE TABLE t (LIKE other INCLUDING ALL) introduces a table, not a pattern.
+                    ParenFrame {
+                        definition: frame.definition.filter(|kind| *kind == DefinitionKind::Table),
+                        ..Default::default()
+                    }
                 };
                 stack.push(next_frame);
                 expect_cast_lparen = false;
@@ -442,14 +518,15 @@ pub(crate) fn qualifier_edits(
             }
             TokKind::Comma => {
                 let frame = stack.last_mut().expect("non-empty stack");
-                frame.expect_relation = frame.in_from_clause;
+                frame.expect_relation = frame.in_relation_list;
                 expect_cast_lparen = false;
                 expect_type = false;
                 i += 1;
             }
             TokKind::Semicolon => {
                 let frame = stack.last_mut().expect("non-empty stack");
-                frame.in_from_clause = false;
+                frame.definition = None;
+                frame.in_relation_list = false;
                 frame.expect_relation = false;
                 expect_cast_lparen = false;
                 expect_type = false;

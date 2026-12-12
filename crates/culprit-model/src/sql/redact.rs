@@ -4,7 +4,9 @@
 //! lexical class across all modeled modes in `grammar.modes`, the statement class, and data declared by the grammar
 //! and the position of names in the SQL token stream.
 
-use super::qualifiers::{Position, Tok, TokKind, apply_qualifier_edits, qualifier_edits, relation_parts};
+use super::qualifiers::{
+    DefinitionKind, Position, Tok, TokKind, apply_qualifier_edits, qualifier_edits, relation_parts,
+};
 use std::collections::VecDeque;
 
 use super::scanner::{RawSpan, ScanOptions, Scanner, has_apparent_inner_block_opener, is_guid};
@@ -421,6 +423,7 @@ enum StmtItem<'a> {
     Ellipsis,
     Word(&'a str),
     QuotedIdent(&'a str),
+    Definition { spelling: &'a str, kind: DefinitionKind, drop_list: bool },
     AmbiguousDq,
 }
 
@@ -428,6 +431,7 @@ impl<'a> StmtItem<'a> {
     fn text(self) -> &'a str {
         match self {
             Self::Trivia(s) | Self::Raw(s) | Self::Dot(s) | Self::Word(s) | Self::QuotedIdent(s) => s,
+            Self::Definition { spelling, .. } => spelling,
             Self::Ellipsis => "…",
             Self::AmbiguousDq => "\"?\"",
         }
@@ -447,6 +451,7 @@ fn render_items(items: &[StmtItem<'_>], grammar: &GrammarProfile, position: Posi
             StmtItem::Trivia(_) => continue,
             StmtItem::Word(w) if !crate::dialect::is_valid_quoted_identifier_content(w) => TokKind::InvalidQuotedIdent,
             StmtItem::Word(w) => TokKind::Word(w),
+            StmtItem::Definition { kind, drop_list, .. } => TokKind::Definition { kind, drop_list },
             StmtItem::QuotedIdent(raw) if !grammar.is_valid_quoted_identifier_token(raw) => TokKind::InvalidQuotedIdent,
             StmtItem::QuotedIdent(_) | StmtItem::AmbiguousDq | StmtItem::Raw("?") => TokKind::ChainPart,
             StmtItem::Ellipsis => TokKind::EllipsisPart,
@@ -560,12 +565,13 @@ impl ActiveStmtState {
         s
     }
 
-    fn from_ddl(verb_upper: &str, kind_upper: &str) -> Self {
+    fn from_ddl(verb_upper: &str, kind: DefinitionKind) -> Self {
         let mut s = Self::default();
-        s.is_alter_table = verb_upper == "ALTER" && kind_upper == "TABLE";
+        s.is_alter_table = verb_upper == "ALTER" && kind == DefinitionKind::Table;
         s.alter_table_awaits_action = s.is_alter_table;
         s.drop_awaits_if = verb_upper == "DROP";
-        s.create_view_awaits_as_select = verb_upper == "CREATE" && matches!(kind_upper, "VIEW" | "MATERIALIZED VIEW");
+        s.create_view_awaits_as_select =
+            verb_upper == "CREATE" && matches!(kind, DefinitionKind::View | DefinitionKind::MaterializedView);
         s
     }
 }
@@ -1211,26 +1217,32 @@ fn classify_ddl<'a>(
 
     // Check the next non-trivia token(s) against the closed set of template DDL object kinds.
     let kind_match = if let Some(after) = match_token_sequence(scanner, cur, &["MATERIALIZED", "VIEW"])? {
-        Some(("MATERIALIZED VIEW", after))
+        Some((DefinitionKind::MaterializedView, after))
     } else if let Some(after) = match_token_sequence(scanner, cur, &["TABLE"])? {
-        Some(("TABLE", after))
+        Some((DefinitionKind::Table, after))
     } else if let Some(after) = match_token_sequence(scanner, cur, &["INDEX"])? {
-        Some(("INDEX", after))
+        Some((DefinitionKind::Index, after))
     } else if let Some(after) = match_token_sequence(scanner, cur, &["VIEW"])? {
-        Some(("VIEW", after))
+        Some((DefinitionKind::View, after))
     } else if let Some(after) = match_token_sequence(scanner, cur, &["SEQUENCE"])? {
-        Some(("SEQUENCE", after))
+        Some((DefinitionKind::Sequence, after))
     } else {
         None
     };
 
-    if let Some((kind_upper, after_kind)) = kind_match {
-        for _ in 0..after_kind {
+    if let Some((kind, after_kind)) = kind_match {
+        for offset in 0..after_kind {
             let RawStep::Token(tok) = scanner.pop()? else { unreachable!() };
             update_line_start(tok.kind, prev_was_line_start);
-            push_value_token(tok.kind, false, false, items);
+            if offset + 1 == after_kind
+                && let TokenKind::Word(spelling) = tok.kind
+            {
+                items.push(StmtItem::Definition { spelling, kind, drop_list: verb_upper == "DROP" });
+            } else {
+                push_value_token(tok.kind, false, false, items);
+            }
         }
-        return Ok(StmtClass::Template(ActiveStmtState::from_ddl(&verb_upper, kind_upper)));
+        return Ok(StmtClass::Template(ActiveStmtState::from_ddl(&verb_upper, kind)));
     }
 
     // Non-template DDL (e.g. CREATE DEFINER, CREATE FOREIGN TABLE, CREATE LOGIN, ALTER SYSTEM): cut class.
