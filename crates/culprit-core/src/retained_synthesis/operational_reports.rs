@@ -9,6 +9,7 @@ use crate::{
 };
 use culprit_core::analysis::compilation::CompilationEvidence;
 use culprit_model::{Result, Roster, error_detail::DeliveryProblem};
+pub(super) use mssql::{execution_grants, task_allocations};
 
 pub fn explain_in(
     kind: LocalCaptureAnalysisKind,

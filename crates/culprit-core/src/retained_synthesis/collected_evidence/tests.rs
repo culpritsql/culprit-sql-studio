@@ -310,6 +310,47 @@ async fn original_observation_checks_native_dataset_and_siblings_before_admissio
 }
 
 #[tokio::test]
+async fn request_and_task_replay_match_across_the_original_and_operational_views() {
+    use crate::local_capture_analysis::{MssqlCaptureAnalysis as Kind, MssqlSnapshotReport as Report};
+    use crate::retained_synthesis::collected_resources::{explain_operational_in, request_memory_in, task_space_in};
+    let roster = culprit_portable_roster::builtin_roster();
+    let cases = test_support::task_space_evidence_cases()
+        .into_iter()
+        .map(|point| (Kind::TaskSpace, point))
+        .chain(test_support::request_memory_evidence_cases().into_iter().map(|point| (Kind::RequestMemory, point)));
+    for (index, (kind, (source, rows))) in cases.enumerate() {
+        let captured = capture_selected(
+            source,
+            rows,
+            800 + index as u64,
+            "2020-01-01T12:00:00Z",
+            &[EvidenceFamily::OperationalSamples],
+        )
+        .await;
+        let (context, report) = explain_operational_in(
+            &captured,
+            crate::LocalCaptureAnalysisKind::Mssql(kind),
+            &roster,
+            &Default::default(),
+        )
+        .unwrap();
+        assert_eq!(context.capture_manifest_sha256, captured.capture_manifest_sha256());
+        assert_eq!(context.records.len(), captured.records().len());
+        match (kind, report) {
+            (Kind::TaskSpace, crate::LocalSnapshotReport::Mssql(Report::TaskSpace(report))) => {
+                let archived = task_space_in(&captured, &roster).unwrap();
+                assert_eq!(archived.report, *report);
+            }
+            (Kind::RequestMemory, crate::LocalSnapshotReport::Mssql(Report::RequestMemory(report))) => {
+                let archived = request_memory_in(&captured, &roster).unwrap();
+                assert_eq!(archived.report, *report);
+            }
+            _ => panic!("unexpected retained report"),
+        }
+    }
+}
+
+#[tokio::test]
 async fn standalone_empty_failure_and_memory_reports_are_bound_to_the_original_source() {
     use crate::local_capture_analysis::MssqlCaptureAnalysis;
     use crate::retained_synthesis::collected_resources::{memory_failures_in, native_failures_in, request_memory_in};
