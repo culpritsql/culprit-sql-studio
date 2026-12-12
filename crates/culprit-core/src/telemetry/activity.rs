@@ -24,8 +24,6 @@ pub use culprit_protocol::collector_fleet::ActivityPolicy;
 
 pub use culprit_model::{ActivityKey, NativeActivityIdentity};
 
-use culprit_protocol::activity::MAX_ACTIVITY_LOCK_RESOURCES;
-
 pub type ActivityWait = culprit_protocol::activity::ActivityWait<crate::blocking::NativeLockEvidence>;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

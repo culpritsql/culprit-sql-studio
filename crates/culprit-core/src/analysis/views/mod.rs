@@ -21,7 +21,6 @@ pub mod jobs;
 pub mod maintenance;
 pub mod maintenance_blocking;
 pub mod maintenance_progress;
-pub(crate) mod memory_participants;
 pub(crate) mod mssql;
 pub(crate) mod mysql;
 pub mod native_failures;

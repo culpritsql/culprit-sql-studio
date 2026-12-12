@@ -17,9 +17,9 @@ pub(crate) use crate::analysis::checks::postgres::dead_rows::DeadRowsCheck;
 #[cfg(test)]
 pub(crate) use crate::analysis::checks::postgres::dead_rows::dead_rows;
 pub(crate) use crate::analysis::checks::postgres::xid_age::XidAgeCheck;
+pub(crate) use stale_stats::StaleStatsCheck;
 #[cfg(test)]
 pub(crate) use stale_stats::stale_stats;
-pub(crate) use stale_stats::{CHANGES_SINCE_UPDATE, StaleStatsCheck};
 
 /// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
 pub(crate) const CHECKS: &[super::BuiltinCheck] = &[

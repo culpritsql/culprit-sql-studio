@@ -1,13 +1,12 @@
 use super::{
-    Confidence, Finding, MINUTE_MS, Pressure, Severity, Snapshot, WaitClass, checkpoint_pressure, compile_pressure,
-    format, held_cleanup, memory_grant, memory_queue, network_wait, row_lock_waits, tier_limit, waits_window,
-    worker_pressure,
+    Confidence, Finding, MINUTE_MS, Pressure, Snapshot, WaitClass, checkpoint_pressure, compile_pressure, format,
+    held_cleanup, memory_grant, memory_queue, network_wait, row_lock_waits, tier_limit, waits_window, worker_pressure,
 };
 use crate::analysis::waits::snapshot_with;
 use crate::{CleanupHolder, TransactionActivity};
 use crate::{OpenTransaction, ResourceSample, Signal, SignalUnit, WaitStat};
-use culprit_model::SignalScope;
 use culprit_model::finding::Actionability;
+use culprit_model::{Severity, SignalScope};
 
 fn with_signals(engine: crate::EngineId, signals: Vec<Signal>) -> Snapshot {
     let mut s = snapshot_with(engine);

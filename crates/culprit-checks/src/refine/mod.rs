@@ -1271,16 +1271,6 @@ pub(crate) fn leaf(table: &str) -> &str {
 
 /// Whether a table the statements behind a finding read is absent from the catalog and every linked statement is history.
 /// Schema-qualified targets match `(schema, table)` directly; unparseable targets fail cautiously (`false`).
-pub(crate) fn table_gone<P: RefinePlan, C, V, W, T, Tb: RefineTable>(
-    snapshot: &RefineSnapshot<'_, P, C, V, W, T, Tb>,
-    table: &str,
-    grammar: &GrammarProfile,
-    statements: &[&QueryStat<P, C, V, W, T>],
-) -> bool {
-    let index = TableCatalogIndex::build(snapshot.tables, grammar);
-    try_table_gone_indexed(snapshot, &index, table, grammar, statements).unwrap_or(false)
-}
-
 pub(crate) fn try_table_gone_indexed<P: RefinePlan, C, V, W, T, Tb: RefineTable>(
     snapshot: &RefineSnapshot<'_, P, C, V, W, T, Tb>,
     table_index: &TableCatalogIndex,
@@ -1314,8 +1304,8 @@ mod tests {
     use culprit_model::{CheckId, EngineId, FindingId, Fix, ServerInfo, Severity};
 
     use super::{
-        MAX_REFINE_SQL_BYTES, RefineSnapshot, creates_something, missing_index_serves_scan, names_table_for_grammar,
-        table_gone, table_leaf_for_grammar, without_database,
+        MAX_REFINE_SQL_BYTES, RefineSnapshot, TableCatalogIndex, creates_something, missing_index_serves_scan,
+        names_table_for_grammar, table_leaf_for_grammar, try_table_gone_indexed, without_database,
     };
 
     const fn test_grammar(
@@ -1554,15 +1544,19 @@ mod tests {
             workload: Some(&workload),
             workload_absence_problem: false,
         };
-        assert!(!table_gone(&snap, "public.orders", &DOUBLE_GRAMMAR, &[&query]));
+        let index = TableCatalogIndex::build(snap.tables, &DOUBLE_GRAMMAR);
+        let gone = |table| try_table_gone_indexed(&snap, &index, table, &DOUBLE_GRAMMAR, &[&query]).unwrap();
+        assert!(!gone("public.orders"));
         assert!(
-            table_gone(&snap, "archive.orders", &DOUBLE_GRAMMAR, &[&query]),
+            gone("archive.orders"),
             "schema-qualified absent table must not be masked by a same-named table in another schema"
         );
-        assert!(!table_gone(&snap, "orders", &DOUBLE_GRAMMAR, &[&query]));
-        assert!(!table_gone(&snap, r#""unclosed"#, &DOUBLE_GRAMMAR, &[&query]));
+        assert!(!gone("orders"));
+        assert!(!gone(r#""unclosed"#));
+    }
 
-        // Keep unused imports check clean if needed: verify oversized Finding doesn't trigger creates_something_for.
+    #[test]
+    fn oversized_create_statement_cannot_establish_a_creation() {
         let check_id = CheckId::parse("sample-check").unwrap();
         let finding = Finding {
             id: FindingId::new(&check_id, "s").unwrap(),

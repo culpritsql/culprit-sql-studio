@@ -5,10 +5,7 @@ use crate::{
     PageWaitActivityEvidence, PageWaitBlockingParticipation, PageWaitReport, SourceOutcome,
     page_wait_blocking_participation,
     page_wait_report::{PageWaitRecordedIncident, PageWaitRecordedRequest},
-    telemetry::{
-        ActivityEvidence, ActivityFrameEvidence, ActivityFrameRow, DefinitionPayload, PageWaitObservation,
-        SourceObservation,
-    },
+    telemetry::{ActivityEvidence, ActivityFrameEvidence, ActivityFrameRow, PageWaitObservation, SourceObservation},
 };
 use culprit_model::{Result, locate_error};
 use culprit_mssql::request_work::page_waits::report::{self as owner, explain_observations};

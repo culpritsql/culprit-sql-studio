@@ -1,9 +1,7 @@
 //! One output budget and strict original/projected duplicate policy serves every retained finding input.
 #[cfg(test)]
 use super::SubjectKind;
-use super::{
-    DefinitionPayload, DerivedFinding, Finding, OutputBudget, ResolvedSnapshot, Result, RetainedAccess, invalid,
-};
+use super::{DerivedFinding, Finding, OutputBudget, ResolvedSnapshot, Result, RetainedAccess, invalid};
 use crate::SnapshotDraft as Snapshot;
 #[cfg(test)]
 use crate::{CatalogObjectRef, Subject};

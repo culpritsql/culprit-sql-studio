@@ -27,8 +27,6 @@ pub use postgres::bind_postgres_copy;
 pub use postgres::postgres_copy_fits_source;
 pub(crate) use postgres::postgres_copy_matches_result;
 
-use culprit_protocol::request_work::MAX_CURRENT_REQUEST_WORK_SQL_BYTES;
-
 pub(crate) fn request_work_fits_source(
     expected_profile: CurrentRequestWorkProfile,
     source: &CollectionDescription,

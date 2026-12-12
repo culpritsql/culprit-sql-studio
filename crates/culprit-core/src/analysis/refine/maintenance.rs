@@ -185,7 +185,7 @@ mod tests {
             let mut stats = support::finding("stale-stats", "public.orders", Category::Maintenance, table.clone());
             stats.facts.cause = Some(FindingCause::TableStatistics);
             stats.metrics =
-                vec![Metric::said(crate::analysis::checks::maintenance::CHANGES_SINCE_UPDATE, 1234.0, Unit::Count)];
+                vec![Metric::said(culprit_checks::stale_statistics::CHANGES_SINCE_UPDATE, 1234.0, Unit::Count)];
             let mut dead = support::finding("dead-rows", "public.orders", Category::Maintenance, table);
             dead.facts.cause = Some(FindingCause::DeadRows);
             let decided = decide(Policy::Statistics, &s.tables, &[], &[stats, dead], {

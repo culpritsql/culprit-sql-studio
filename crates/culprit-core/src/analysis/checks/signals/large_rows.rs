@@ -1,10 +1,13 @@
 //! Supply admitted statement-to-table links and optional owner advice to the large-row check.
 
-use super::{Category, CheckInfo, Finding, QueryStat, check_monitoring_query, check_queries_touching, first_verb, t};
-use crate::SnapshotDraft as Snapshot;
+use super::{Category, CheckInfo, Finding, check_monitoring_query, check_queries_touching, first_verb, t};
 use crate::analysis::evidence::Requirement as Evidence;
+#[cfg(test)]
+use crate::{QueryStat, SnapshotDraft as Snapshot};
 use culprit_check_kit::{Contributed, Scan};
-use culprit_checks::large_rows::{LargeRowsDiagnosis, StatementLink, StatementUse, TableContext};
+use culprit_checks::large_rows::{LargeRowsDiagnosis, StatementLink};
+#[cfg(test)]
+use culprit_checks::large_rows::{StatementUse, TableContext};
 
 const ID: &str = "large-rows";
 

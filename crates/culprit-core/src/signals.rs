@@ -106,7 +106,6 @@ mod telemetry_signals {
     }
 
     pub use culprit_model::resources::{FileIo, FileReference, FileScope, FileWriteOperation, merged_from};
-    use culprit_model::resources::{FileSize as PortableFileSize, FileSizeLimit as PortableFileSizeLimit};
     // bridge(core-cut): removed by the Core re-export sweep
     pub use culprit_model::signals::{file_reference_key, merge_logs};
 

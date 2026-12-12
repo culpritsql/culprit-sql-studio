@@ -44,7 +44,7 @@ pub(crate) use failing_query::FailingQueryCheck;
 pub(crate) use large_rows::LargeRowsCheck;
 #[cfg(test)]
 pub(crate) use large_rows::restate_large_rows;
-pub(crate) use lock_time::{LockTimeCheck, lock_time_counts_the_run_in};
+pub(crate) use lock_time::LockTimeCheck;
 pub(crate) use log_volume::LogVolumeCheck;
 pub(crate) use planning_time::{PlanningTimeCheck, comparable_planning_time};
 pub(crate) use replica_lag::ReplicaLagCheck;
@@ -145,8 +145,6 @@ pub(crate) fn is_write(q: &QueryStat) -> bool {
 pub(crate) fn lock_ms(q: &QueryStat) -> f64 {
     q.observed_wait_ms(crate::telemetry::WaitClass::Lock).unwrap_or(0.0)
 }
-
-pub(crate) use culprit_check_kit::workload_finding::total_wait;
 
 /// The metric `lock-escalations` (and `hot-rows`) report escalations under; the digest reads it back.
 pub(crate) const ESCALATIONS_METRIC: &str = crate::key!("check.lock_escalations.metric.escalations");
