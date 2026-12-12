@@ -12,6 +12,7 @@ use crate::telemetry::{
     WaitMechanism,
 };
 use culprit_model::ObservationBounds;
+use culprit_mssql::request_work::memory::focus::GrantPoint;
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, TelemetryStream};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -122,81 +123,48 @@ impl OutputGrantRetentionAnswer {
         {
             return Err(crate::locate_error!(invalid()));
         }
-        let mut subjects = vec![];
-        let mut grants = vec![];
-        let mut references = BTreeSet::new();
-        for (reference, row) in rows {
-            reference.validate_canonical_record(source, &row.record)?;
-            if reference.capture_ref() != *capture
-                || reference.capture != row.capture
-                || reference.batch_id != row.batch_id
-                || reference.payload_sha256 != row.payload_sha256()?
-                || !references.insert(reference.key()?)
-            {
+        let point = GrantPoint::new(
+            request.request_origin(),
+            &header.execution.observed_from,
+            &header.execution.observed_until,
+            None,
+        )
+        .ok_or_else(|| crate::locate_error!(invalid()))?;
+        let mut grants = Vec::with_capacity(rows.len());
+        for (ordinal, (receipt, row)) in rows.iter().enumerate() {
+            if receipt.capture_ref() != *capture || receipt.row_ordinal as usize != ordinal {
                 return Err(crate::locate_error!(invalid()));
             }
-            let TelemetryRecord::Operational(crate::Observation {
-                body:
-                    crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-                        crate::facts::MssqlFact::ExecutionGrant(grant),
-                    )),
-                ..
-            }) = &row.record
+            let original = super::original_point(source, receipt, row)?;
+            let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                crate::facts::MssqlFact::ExecutionGrant(grant),
+            )) = &original.body
             else {
                 return Err(crate::locate_error!(invalid()));
             };
-            if !crate::telemetry::request_grant_fits_source(grant, source)
-                || !grant.is_admission_participant(
-                    &request.target.database().ok_or_else(|| crate::locate_error!(invalid()))?.database,
-                )
-                || !ObservationBounds::new(&header.execution.observed_from, &header.execution.observed_until)
-                    .is_some_and(|bounds| bounds.contains(&grant.observed_at))
-            {
+            if !crate::telemetry::request_grant_fits_source(grant, source) {
                 return Err(crate::locate_error!(invalid()));
             }
-            if grant.request.as_ref().is_some_and(|actor| {
-                actor.key == request.original.key
-                    && actor.statement_identity.as_ref() == Some(&request.statement_identity)
-            }) {
-                subjects.push((*reference, grant.as_ref()));
-            }
-            grants.push((*reference, grant.as_ref()));
+            grants.push(grant.as_ref());
         }
-        if subjects.len() > 1 {
-            return Err(crate::locate_error!(invalid()));
-        }
-        let subject = subjects.first().copied();
-        let peers = if let Some((_, subject)) = subject {
-            grants
-                .iter()
-                .filter(|(_, grant)| grant.identity != subject.identity)
-                .map(|(reference, grant)| {
-                    if !subject.shares_admission_resource(
-                        grant,
-                        &request.target.database().ok_or_else(|| crate::locate_error!(invalid()))?.database,
-                    ) {
-                        return Err(crate::locate_error!(invalid()));
-                    }
-                    Ok((*reference).clone())
-                })
-                .collect::<Result<Vec<_>>>()?
-        } else {
-            if !grants.is_empty() {
-                return Err(crate::locate_error!(invalid()));
-            }
-            vec![]
-        };
+        let subject = point.subject_index(grants.iter().copied())?;
+        let peers = rows
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| Some(*index) != subject)
+            .map(|(_, (receipt, _))| (*receipt).clone())
+            .collect();
         let answer = Self {
             basis: focus.basis.as_ref().clone(),
             basis_context: focus.original_context(original_source)?,
             result: capture.clone(),
             result_context: header.execution.as_ref().clone(),
             source_state: snapshot.coverage_state()?,
-            subject: subject.map(|(reference, _)| reference.clone()),
+            subject: subject.map(|index| rows[index].0.clone()),
             peers,
             original_wait_ms: request.original.wait.as_ref().and_then(|wait| wait.elapsed_ms.clone()),
             observed_output_wait_ms: subject
-                .and_then(|(_, grant)| output_wait_ms(grant, source.target.engine()))
+                .and_then(|index| output_wait_ms(grants[index], source.target.engine()))
                 .map(str::to_owned),
         };
         if !answer.is_valid() {
@@ -206,7 +174,9 @@ impl OutputGrantRetentionAnswer {
     }
     pub fn is_valid(&self) -> bool {
         let Ok(scope) = LocalResourceReadScope::from_context(&self.result_context) else { return false };
-        let mut references = BTreeSet::new();
+        let records = self.peers.len() + usize::from(self.subject.is_some());
+        let mut ordinals = BTreeSet::new();
+        let mut record_ids = BTreeSet::new();
         self.basis.is_valid()
             && self.basis.stream == TelemetryStream::ActivityObservations
             && self.result.is_valid()
@@ -220,7 +190,9 @@ impl OutputGrantRetentionAnswer {
                 reference.is_valid()
                     && reference.stream == TelemetryStream::OperationalSamples
                     && reference.capture_ref() == self.result
-                    && reference.key().is_ok_and(|key| references.insert(key))
+                    && (reference.row_ordinal as usize) < records
+                    && ordinals.insert(reference.row_ordinal)
+                    && record_ids.insert(&reference.record_id)
             })
             && [&self.original_wait_ms, &self.observed_output_wait_ms]
                 .into_iter()
@@ -314,4 +286,67 @@ pub struct OutputGrantRetentionReport {
     pub investigation: String,
     pub verify: String,
     pub limitations: Vec<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DiagnosticEvidenceRef, ExportedRecord, OutputGrantRetentionAnswer, TelemetryRecord};
+    use crate::evidence::test_support::{OutputGrantCase, output_grant_original, output_grant_result};
+    use crate::facts::{EngineFact, MssqlFact};
+    use crate::telemetry::digest;
+
+    #[test]
+    fn output_grants_require_each_original_ordinal_and_one_distinct_native_identity_per_reservation() {
+        let input = output_grant_original();
+        let (source, mut rows) = output_grant_result(&input.focus, &input.execution, OutputGrantCase::Peer);
+        let mut capture = input.original.capture.clone();
+        capture.observation_id = "focused-output-grants".into();
+        capture.revision.as_mut().unwrap().sequence = "91".into();
+        let roster = culprit_portable_roster::builtin_roster();
+        let owner = roster.require(&source.target.engine()).unwrap();
+        let manifest = digest(b"output-grant-result-manifest");
+        let export = |row: &TelemetryRecord, ordinal| {
+            let row = ExportedRecord::new_in(&source, &capture, row.clone(), owner).unwrap();
+            let receipt = DiagnosticEvidenceRef::from_export(&source, &manifest, &row, ordinal).unwrap();
+            (receipt, row)
+        };
+        let (subject, reservation) = export(&rows[0], 0);
+        let (peer, companion) = export(&rows[1], 1);
+        let answer = |receipt: &DiagnosticEvidenceRef, row: &ExportedRecord| {
+            OutputGrantRetentionAnswer::from_originals(
+                &input.focus,
+                &input.source,
+                &input.original,
+                &source,
+                &subject.capture_ref(),
+                &[(&subject, &reservation), (receipt, row)],
+            )
+        };
+        let mut selected = answer(&peer, &companion).unwrap();
+        assert_eq!(selected.subject.as_ref(), Some(&subject));
+        assert_eq!(selected.peers.as_slice(), std::slice::from_ref(&peer));
+        let mut reused = peer;
+        reused.row_ordinal = 0;
+        assert!(answer(&reused, &companion).is_err());
+        selected.peers[0] = reused;
+        assert!(!selected.is_valid());
+
+        // Distinct row receipts cannot turn a second actor into the same native reservation.
+        let (first, rest) = rows.split_first_mut().unwrap();
+        let [TelemetryRecord::Operational(point)] = rest else { panic!() };
+        let TelemetryRecord::Operational(first) = first else { panic!() };
+        let crate::ObservationBody::Engine(EngineFact::Mssql(MssqlFact::ExecutionGrant(original))) = &first.body else {
+            panic!()
+        };
+        let crate::ObservationBody::Engine(EngineFact::Mssql(MssqlFact::ExecutionGrant(grant))) = &mut point.body
+        else {
+            panic!()
+        };
+        grant.identity = original.identity.clone();
+        point.key = grant.key().unwrap();
+        let (duplicate, other) = export(&rows[1], 1);
+        assert!(answer(&duplicate, &other).is_err());
+        selected.peers[0] = duplicate;
+        assert!(!selected.is_valid());
+    }
 }
