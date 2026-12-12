@@ -120,7 +120,7 @@ fn foreign_indexed_views_leave_the_root_coverage_unchanged() {
     let pipeline = crate::analysis::pipeline::Pipeline::builtin();
     let owner = roster.require(&crate::engine_ids::MSSQL).unwrap();
     let report = pipeline.run_admitted(native, &roster, owner).unwrap();
-    assert_eq!(report.sections.indexed_views[0].observed_view_indexes, 1);
+    assert_eq!(report.sections.indexed_views().unwrap()[0].observed_view_indexes, 1);
 
     let mut foreign = crate::analysis::waits::snapshot_with(crate::engine_ids::POSTGRES);
     foreign.sources.retain(|source| source.source != source_id::INDEXES);
@@ -132,7 +132,7 @@ fn foreign_indexed_views_leave_the_root_coverage_unchanged() {
     crate::facts::mssql::set_indexed_views(&mut foreign, Some(Box::new(catalog)));
     let from_input = pipeline.run_admitted(foreign, &roster, owner).unwrap();
     for report in [from_input, from_prepare] {
-        assert!(report.sections.indexed_views.is_empty());
+        assert!(report.sections.indexed_views().is_none());
         assert_eq!(
             serde_json::to_value(&report.snapshot.sources).unwrap(),
             serde_json::to_value(&expected.snapshot.sources).unwrap()

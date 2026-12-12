@@ -6,8 +6,8 @@ use crate::analysis::pipeline::operational_reports::ReportPreparation;
 impl culprit_mysql_knowledge::operational_sections::OperationalSections for ReportPreparation<'_> {
     fn session_memory(&mut self) {
         self.project(
-            |reports, origin| reports.map(|value| NativeDetail::SessionMemory(Box::new(value)).bind(origin)),
             |snapshot, _access| super::explained_session_memory(snapshot),
+            |reports, origin| reports.map(|value| NativeDetail::SessionMemory(Box::new(value)).bind(origin)),
         );
     }
 

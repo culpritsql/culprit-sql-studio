@@ -112,7 +112,7 @@ fn a_valid_independent_captured_read_cannot_borrow_an_enclosing_scans_known_name
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
-    assert!(unavailable.completed_spills.is_none());
+    assert!(unavailable.sections.completed_spills().is_none());
     assert!(
         unavailable
             .snapshot

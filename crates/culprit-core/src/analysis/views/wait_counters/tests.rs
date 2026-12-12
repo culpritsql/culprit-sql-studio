@@ -153,7 +153,7 @@ fn saved_scan_pipeline_reuses_the_exact_view_without_borrowing_a_later_probe_or_
     baseline.pressure.as_mut().unwrap().native.wait_counters = None;
     let baseline = crate::analysis::analyze_admitted(baseline, &[], &full_roster, full_owner).unwrap();
     let foreign_denied = crate::analysis::analyze_admitted(snapshot.clone(), &[], &full_roster, full_owner).unwrap();
-    assert!(foreign_denied.wait_counters.is_none());
+    assert!(foreign_denied.sections.wait_counters().is_none());
     assert_eq!(
         serde_json::to_value((&foreign_denied.snapshot.sources, &foreign_denied.snapshot.notes)).unwrap(),
         serde_json::to_value((&baseline.snapshot.sources, &baseline.snapshot.notes)).unwrap(),
@@ -164,7 +164,7 @@ fn saved_scan_pipeline_reuses_the_exact_view_without_borrowing_a_later_probe_or_
     context.target =
         crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "foreign", "owned.invalid", 1433, None).into();
     let denied = crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
-    assert!(denied.wait_counters.is_none());
+    assert!(denied.sections.wait_counters().is_none());
     assert!(
         denied
             .snapshot
