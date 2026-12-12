@@ -1,5 +1,5 @@
 use super::fixture::Fixture;
-use culprit_core::evidence::test_support::compilation_definition_evidence_cases;
+use culprit_core::evidence::test_support::{compilation_definition_evidence_cases, short_unicode_select};
 use culprit_core::{query_store_statement_report::QueryStoreStatementBinding, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
@@ -186,13 +186,7 @@ async fn short_unicode_previews_cannot_supply_policy_before_exact_native_definit
     .unwrap();
     let TelemetryRecord::QueryDefinition(hydrated_def) = &hydrated.records()[0].row().record else { panic!() };
     assert_eq!(hydrated_def.sql.recompile_on_execution(), Some(true));
-    let expected_preview = format!(
-        "SELECT [{}] AS a,[{}] AS b,[{}] AS c,[{}] AS d FROM dbo.orders …",
-        "界".repeat(100),
-        "界".repeat(100),
-        "界".repeat(100),
-        "界".repeat(100),
-    );
+    let expected_preview = format!("{} …", short_unicode_select());
     let statement = result.report.entries[0].statement.as_ref().unwrap();
     assert_eq!(statement.binding, QueryStoreStatementBinding::Matched);
     assert!(!statement.preview_truncated);

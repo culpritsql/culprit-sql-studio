@@ -94,13 +94,7 @@ pub fn completed_spill_evidence_cases() -> Vec<CompletedSpillCase> {
                 snapshot.dataset = SnapshotDataset::RetainedPlans;
             }
             "short_unicode_sql" => {
-                let raw = format!(
-                    "SELECT [{}] AS a,[{}] AS b,[{}] AS c,[{}] AS d FROM dbo.orders",
-                    "界".repeat(100),
-                    "界".repeat(100),
-                    "界".repeat(100),
-                    "界".repeat(100)
-                );
+                let raw = super::short_unicode_select();
                 assert!(raw.chars().count() < 512 && raw.len() > 1024);
                 let TelemetryRecord::ObjectDefinition(record) = &definitions.1[0] else { panic!() };
                 let mut fact = record.fact.clone();

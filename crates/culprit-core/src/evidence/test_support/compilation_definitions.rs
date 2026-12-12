@@ -15,6 +15,14 @@ pub struct CompilationDefinitionCase {
     pub expensive_directive: bool,
 }
 
+/// Below the report's 512 characters, over the warehouse's 1024 bytes.
+/// Each distinct column still fits the 128-byte decoded identifier bound.
+pub fn short_unicode_select() -> String {
+    let stem = "界".repeat(39);
+    let columns = ('a'..='i').map(|suffix| format!("[{stem}_{suffix}] AS {suffix}")).collect::<Vec<_>>().join(",");
+    format!("SELECT {columns} FROM dbo.orders")
+}
+
 pub fn compilation_definition_evidence_cases() -> Vec<CompilationDefinitionCase> {
     [
         "matched",
@@ -121,13 +129,7 @@ fn case(name: &'static str) -> CompilationDefinitionCase {
             expensive_directive = false;
         }
         "short_unicode_sql" => {
-            let sql = format!(
-                "SELECT [{}] AS a,[{}] AS b,[{}] AS c,[{}] AS d FROM dbo.orders OPTION(RECOMPILE)",
-                "界".repeat(100),
-                "界".repeat(100),
-                "界".repeat(100),
-                "界".repeat(100),
-            );
+            let sql = format!("{} OPTION(RECOMPILE)", short_unicode_select());
             assert!(sql.chars().count() < 512 && sql.len() > 1024);
             let value = definition(&mut definitions.1[0]);
             value.source_text_bytes = Some((sql.encode_utf16().count() * 2).to_string());

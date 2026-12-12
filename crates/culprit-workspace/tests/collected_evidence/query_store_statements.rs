@@ -1,5 +1,5 @@
 use super::fixture::Fixture;
-use culprit_core::evidence::test_support::query_store_statement_evidence_cases;
+use culprit_core::evidence::test_support::{query_store_statement_evidence_cases, short_unicode_select};
 use culprit_core::{query_store_statement_report::QueryStoreStatementBinding, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
@@ -168,13 +168,7 @@ async fn a_short_unicode_preview_requires_explicit_bounded_hydration_before_sql_
         .await;
     let TelemetryRecord::QueryDefinition(hydrated_def) = &hydrated.records()[0].row().record else { panic!() };
     assert_eq!(hydrated_def.sql.recompile_on_execution(), Some(true));
-    let expected_preview = format!(
-        "SELECT [{}] AS a,[{}] AS b,[{}] AS c,[{}] AS d FROM dbo.orders …",
-        "界".repeat(100),
-        "界".repeat(100),
-        "界".repeat(100),
-        "界".repeat(100),
-    );
+    let expected_preview = format!("{} …", short_unicode_select());
     let analysis = collected_resources::page_server_reads(&current, Some(&hydrated)).unwrap();
     let statement = analysis.report.entries[0].statement.as_ref().unwrap();
     assert_eq!(statement.binding, QueryStoreStatementBinding::Matched);
@@ -229,13 +223,7 @@ async fn same_capture_binding_does_not_turn_a_unicode_warehouse_prefix_into_a_co
         .await;
     let TelemetryRecord::QueryDefinition(hydrated_def) = &definitions.records()[0].row().record else { panic!() };
     assert_eq!(hydrated_def.sql.recompile_on_execution(), Some(true));
-    let expected_preview = format!(
-        "SELECT [{}] AS a,[{}] AS b,[{}] AS c,[{}] AS d FROM dbo.orders …",
-        "界".repeat(100),
-        "界".repeat(100),
-        "界".repeat(100),
-        "界".repeat(100),
-    );
+    let expected_preview = format!("{} …", short_unicode_select());
     let analysis = collected_resources::page_server_reads(&runtime, Some(&definitions)).unwrap();
     let statement = analysis.report.entries[0].statement.as_ref().unwrap();
     assert_eq!(statement.binding, QueryStoreStatementBinding::Captured);
