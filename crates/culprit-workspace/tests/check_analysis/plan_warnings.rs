@@ -129,7 +129,7 @@ fn a_saved_statistics_warning_keeps_current_catalog_facts_separate() {
         f.summary
     );
     assert!(!f.summary.contains("read like this"), "{}", f.summary);
-    assert!(!f.fix.as_ref().and_then(|x| x.sql.as_deref()).unwrap_or_default().contains("UPDATE STATISTICS"));
+    assert!(!super::granted_fix(&report.snapshot.server.engine, f).unwrap_or_default().contains("UPDATE STATISTICS"));
     assert!(f.verify[0].contains("newly compiled plan") && f.verify[0].contains("original XML"));
 }
 

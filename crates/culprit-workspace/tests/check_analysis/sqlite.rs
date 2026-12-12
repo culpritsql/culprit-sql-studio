@@ -69,7 +69,12 @@ fn an_index_sqlite_builds_on_every_run_is_advice() {
         .find(|c| c.table == "orders" && c.keys == ["customer_id"])
         .expect("orders(customer_id): SQLite builds it for the region report");
     assert_eq!(c.source, CandidateSource::EngineBuilt);
-    assert!(c.sql.as_deref().is_some_and(|s| s.contains("CREATE INDEX")), "{:?}", c.sql);
+    assert!(
+        super::granted_suggested(&report.snapshot.server.engine, c.sql.as_ref())
+            .is_some_and(|s| s.contains("CREATE INDEX")),
+        "{:?}",
+        c.sql
+    );
     // The listing whose plan reads every order to filter by customer needs the same index (it's also the foreign key):
     // its statement and share are the candidate's too, so it outweighs the report alone. So does the listing SQLite
     // searches through the index on status (MY-7): it reads every order of that status and checks customer_id on each.

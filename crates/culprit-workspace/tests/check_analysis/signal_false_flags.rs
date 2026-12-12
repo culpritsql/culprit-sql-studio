@@ -198,7 +198,7 @@ fn an_inactive_slot_retains_context_without_authorizing_a_mutation_or_proving_di
     assert_eq!(f.actionability, culprit_core::Actionability::Information);
     assert!(f.summary.contains("max_slot_wal_keep_size is -1"));
     assert_eq!(
-        f.fix.as_ref().unwrap().sql.as_deref(),
+        super::granted_fix(&r.snapshot.server.engine, f).as_deref(),
         Some(
             "SELECT slot_name,slot_type,active,active_pid,restart_lsn,confirmed_flush_lsn ,pg_catalog.to_jsonb(s)->>'wal_status' AS wal_status ,pg_catalog.to_jsonb(s)->>'invalidation_reason' AS invalidation_reason FROM pg_catalog.pg_replication_slots s WHERE slot_name='fivetran_slot';"
         )
@@ -211,7 +211,7 @@ fn an_inactive_slot_retains_context_without_authorizing_a_mutation_or_proving_di
     assert_eq!(f.actionability, culprit_core::Actionability::Information);
     assert!(!f.summary.contains("the disk is safe") && !f.summary.contains("until the disk fills"), "{}", f.summary);
     assert_eq!(
-        f.fix.as_ref().unwrap().sql.as_deref(),
+        super::granted_fix(&r.snapshot.server.engine, f).as_deref(),
         Some(
             "SELECT slot_name,slot_type,active,active_pid,restart_lsn,confirmed_flush_lsn ,pg_catalog.to_jsonb(s)->>'wal_status' AS wal_status ,pg_catalog.to_jsonb(s)->>'invalidation_reason' AS invalidation_reason FROM pg_catalog.pg_replication_slots s WHERE slot_name='fivetran_slot';"
         )
@@ -221,7 +221,7 @@ fn an_inactive_slot_retains_context_without_authorizing_a_mutation_or_proving_di
         let report = replicas("postgres-demo", vec![slot("consumer's_slot", kind, 2.0 * GB)]);
         let finding = of(&report, "replica-lag")[0];
         assert_eq!(
-            finding.fix.as_ref().unwrap().sql.as_deref(),
+            super::granted_fix(&report.snapshot.server.engine, finding).as_deref(),
             Some(
                 "SELECT slot_name,slot_type,active,active_pid,restart_lsn,confirmed_flush_lsn ,pg_catalog.to_jsonb(s)->>'wal_status' AS wal_status ,pg_catalog.to_jsonb(s)->>'invalidation_reason' AS invalidation_reason FROM pg_catalog.pg_replication_slots s WHERE slot_name='consumer''s_slot';"
             )
@@ -238,7 +238,7 @@ fn an_inactive_slot_retains_context_without_authorizing_a_mutation_or_proving_di
     let finding = of(&report, "replica-lag")[0];
     assert_eq!(finding.severity, Severity::Medium);
     assert_eq!(finding.actionability, culprit_core::Actionability::NeedsAttention);
-    assert!(finding.fix.as_ref().unwrap().sql.as_ref().unwrap().starts_with("SELECT "));
+    assert!(super::granted_fix(&report.snapshot.server.engine, finding).unwrap().starts_with("SELECT "));
 }
 
 #[test]
@@ -273,7 +273,7 @@ fn a_native_lost_slot_remains_unusable_with_unknown_activity_and_without_a_large
                 "missing or small position distance is not replaced by an invented value"
             );
             let fix = finding.fix.as_ref().unwrap();
-            let sql = fix.sql.as_deref().unwrap();
+            let sql = super::granted_suggested(&report.snapshot.server.engine, fix.sql.as_ref()).unwrap();
             assert!(sql.starts_with("SELECT ") && sql.ends_with("WHERE slot_name='lost-slot';"), "{sql}");
             for mutation in ["pg_drop_replication_slot", "ALTER SYSTEM", "pg_reload_conf", "RESET "] {
                 assert!(!sql.contains(mutation), "{sql}");
@@ -429,7 +429,10 @@ fn bloat_made_of_dead_rows_is_vacuumed_not_rewritten() {
     // Too few dead rows for dead-rows to speak (under 10K), but 90% of the versions: the space is theirs.
     let r = bloated(1_000.0, 9_000.0);
     let fix = of(&r, "table-bloat")[0].fix.clone().unwrap();
-    assert_eq!(fix.sql.as_deref(), Some("VACUUM (ANALYZE) public.orders;"));
+    assert_eq!(
+        super::granted_suggested(&r.snapshot.server.engine, fix.sql.as_ref()).as_deref(),
+        Some("VACUUM (ANALYZE) public.orders;")
+    );
     // With dead-rows: one finding, with what the estimate saw.
     let r = bloated(1_000_000.0, 1_500_000.0);
     assert!(of(&r, "table-bloat").is_empty());
@@ -437,7 +440,7 @@ fn bloat_made_of_dead_rows_is_vacuumed_not_rewritten() {
     assert!(dead.caveats.iter().any(|c| c.contains("2.4 GB of orders (60%) as empty space")), "{:?}", dead.caveats);
     // Few dead rows: the space is something else, and a rewrite gives it back.
     let r = bloated(1_000_000.0, 1_000.0);
-    assert!(of(&r, "table-bloat")[0].fix.clone().unwrap().sql.unwrap().contains("pgstattuple"));
+    assert!(super::granted_fix(&r.snapshot.server.engine, of(&r, "table-bloat")[0]).unwrap().contains("pgstattuple"));
 }
 
 // Index counters and statements that reference the table do not identify a native blocking chain.
@@ -1156,7 +1159,9 @@ fn aggregate_read_lock_waits_require_resource_proof_before_row_versioning() {
         };
         let f = r.findings.iter().find(|f| f.id.as_str() == id).expect("the measured lock wait remains a finding");
         let fix = f.fix.as_ref().expect("investigation guidance");
-        assert!(fix.sql.as_deref().is_none_or(|sql| !sql.contains("READ_COMMITTED_SNAPSHOT")));
+        assert!(
+            super::granted_fix(&r.snapshot.server.engine, f).is_none_or(|sql| !sql.contains("READ_COMMITTED_SNAPSHOT"))
+        );
         fix.summary.clone()
     };
     let read = "SELECT id, status FROM dbo.orders WHERE customer_id = @p0";
@@ -1248,7 +1253,8 @@ fn overlapping_lock_totals_keep_each_query_without_a_native_episode() {
         assert_eq!(finding.facts.lock_wait.as_ref().unwrap().ms, ms);
         assert!(finding.metrics.iter().all(|metric| metric.unit != culprit_core::Unit::Ratio));
         assert!(
-            finding.fix.as_ref().unwrap().sql.as_deref().is_none_or(|sql| !sql.contains("READ_COMMITTED_SNAPSHOT"))
+            super::granted_fix(&report.snapshot.server.engine, finding)
+                .is_none_or(|sql| !sql.contains("READ_COMMITTED_SNAPSHOT"))
         );
     }
     let read = locks.iter().find(|f| f.id == "lock-time:9").unwrap();
@@ -1286,16 +1292,19 @@ fn jit(setup: impl FnOnce(&mut Snapshot)) -> culprit_core::Fix {
 
 #[test]
 fn jit_advice_raises_the_current_threshold_where_the_server_is_configured() {
+    let statement = |fix: &culprit_core::Fix| {
+        super::granted_suggested(&culprit_core::engine_ids::POSTGRES, fix.sql.as_ref()).unwrap()
+    };
     // With no captured threshold, a default is no evidence of the application's current setting.
     let unknown = jit(|_| {});
-    let sql = unknown.sql.unwrap();
+    let sql = statement(&unknown);
     assert!(sql.contains("ALTER ROLE <app_role> SET jit = off;") && !sql.contains("ALTER SYSTEM"), "{sql}");
     assert!(unknown.summary.contains("does not establish that threshold"), "{}", unknown.summary);
     assert!(!unknown.summary.contains("100K today"), "{}", unknown.summary);
     let default = jit(|s| set(s, "jit_above_cost", "100000"));
-    assert!(default.sql.unwrap().contains("ALTER SYSTEM SET jit_above_cost = 1000000;"));
+    assert!(statement(&default).contains("ALTER SYSTEM SET jit_above_cost = 1000000;"));
     // Already above the threshold the old advice set: ten times higher, never lower.
-    let raised = jit(|s| set(s, "jit_above_cost", "5000000")).sql.unwrap();
+    let raised = statement(&jit(|s| set(s, "jit_above_cost", "5000000")));
     assert!(raised.contains("jit_above_cost = 50000000;"), "{raised}");
     // RDS refuses ALTER SYSTEM: the parameter group.
     let rds = jit(|s| {
@@ -1307,9 +1316,9 @@ fn jit_advice_raises_the_current_threshold_where_the_server_is_configured() {
         };
         set(s, "jit_above_cost", "100000");
     });
-    assert!(!rds.sql.unwrap().contains("ALTER SYSTEM") && rds.summary.contains("DB parameter group"));
+    assert!(!statement(&rds).contains("ALTER SYSTEM") && rds.summary.contains("DB parameter group"));
     // A captured -1 disables threshold-driven JIT: raising it would enable something the scan found disabled.
-    assert!(!jit(|s| set(s, "jit_above_cost", "-1")).sql.unwrap().contains("ALTER SYSTEM"));
+    assert!(!statement(&jit(|s| set(s, "jit_above_cost", "-1"))).contains("ALTER SYSTEM"));
 }
 
 #[test]
@@ -1693,7 +1702,7 @@ fn an_escalation_lists_the_writes_to_its_own_table() {
     let listed: Vec<(&str, Option<&str>)> = f.queries.iter().map(|q| (q.id.as_str(), q.note.as_deref())).collect();
     assert_eq!(listed, vec![("5", Some("Changes about 1 row a run."))]);
     let fix = f.fix.clone().unwrap();
-    let sql = fix.sql.unwrap_or_default();
+    let sql = super::granted_suggested(&r.snapshot.server.engine, fix.sql.as_ref()).unwrap_or_default();
     assert!(!sql.contains("DELETE TOP") && sql.contains("CREATE EVENT SESSION [culprit_lock_escalation]"), "{sql}");
     assert!(
         fix.summary.starts_with(
@@ -1757,7 +1766,11 @@ fn an_escalation_with_no_write_names_the_read_that_keeps_its_locks() {
         "Without locking hints, READ_COMMITTED_SNAPSHOT lets ordinary reads under read committed avoid row locks"
     ));
     assert!(!fix.summary.contains("UPDATE loop"), "{}", fix.summary);
-    assert!(fix.sql.unwrap().starts_with("-- SQL Server doesn't record which statement escalated"));
+    assert!(
+        super::granted_suggested(&r.snapshot.server.engine, fix.sql.as_ref())
+            .unwrap()
+            .starts_with("-- SQL Server doesn't record which statement escalated")
+    );
 }
 
 // ── 22. totals of waiting ──────────────────────────────────────────────────────────────────────────
