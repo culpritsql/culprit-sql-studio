@@ -10,7 +10,6 @@ use culprit_mysql_knowledge::{
 };
 
 mod mysql_digest;
-pub(super) use mysql_digest::digest_frame;
 
 #[derive(Clone, Debug)]
 pub struct MysqlOperationalFrame {

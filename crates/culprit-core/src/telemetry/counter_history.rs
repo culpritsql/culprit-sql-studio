@@ -69,7 +69,7 @@ impl CounterHistorySource {
         rows: &[DiagnosticOriginalRow<'_>],
     ) -> Result<Option<CounterIncidentFrame>> {
         match self {
-            Self::MysqlDigests => Ok(mysql::digest_frame(source, rows)?.map(CounterIncidentFrame::MysqlDigests)),
+            Self::MysqlDigests => CounterIncidentFrame::from_digest_capture(source, rows),
             Self::PostgresStatistics => {
                 Ok(PostgresErrorFrame::from_verified(source, rows)?.map(CounterIncidentFrame::Postgres))
             }
