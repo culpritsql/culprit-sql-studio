@@ -320,6 +320,23 @@ impl<'a, 'grammar> Scanner<'a, 'grammar> {
             return Some((i, end, RawSpan::OpaqueText(clipped)));
         }
 
+        // A `#` at the start of a line is a comment body even when the grammar does not declare hash
+        // comments. Mid-line `#` stays an operator (`a # b`, `a #> b`).
+        if options.strict_redaction
+            && b == b'#'
+            && grammar.hash_line_comment == HashLineComment::Disabled
+            && hash_starts_a_line(text, i)
+            && !text[i..].starts_with("#>")
+        {
+            let len = grammar.line_comment_body_end(&text[i..]);
+            let raw = &text[i..i + len];
+            let clipped = clip_at_backtick_run(raw, options.stop_at_backtick_run);
+            let end = i + clipped.len();
+            self.prev_word_is_e = false;
+            self.i = end;
+            return Some((i, end, RawSpan::LineComment { raw: clipped, kind: LineCommentKind::Hash }));
+        }
+
         // Block comments (`/* ... */`).
         if b == b'/' && next == Some(b'*') {
             let (end, closed) = scan_block_comment_end(grammar, text, i, default_backslash, options.double_quote);
@@ -896,6 +913,15 @@ fn scan_block_comment_end(
         }
     }
     plain
+}
+
+fn hash_starts_a_line(text: &str, byte_idx: usize) -> bool {
+    let bytes = text.as_bytes();
+    let mut j = byte_idx;
+    while j > 0 && matches!(bytes[j - 1], b' ' | b'\t') {
+        j -= 1;
+    }
+    j == 0 || matches!(bytes[j - 1], b'\n' | b'\r')
 }
 
 fn word_before(text: &str, byte_idx: usize) -> bool {
