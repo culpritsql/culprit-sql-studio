@@ -15,6 +15,7 @@ use culprit_model::sql::{redact_expression_for_grammar, redact_sql_for_grammar};
 
 #[derive(Clone, Copy)]
 struct PlanRedaction {
+    disclosure: culprit_model::disclosure::SqlDisclosure,
     grammar: &'static GrammarProfile,
     plan: &'static PlanProfile,
     preserve_subplan_references: bool,
@@ -26,6 +27,7 @@ struct PlanRedaction {
 impl PlanRedaction {
     fn from_policy(policy: PlanPolicy, redact_parameter_type: Option<fn(&str) -> Option<String>>) -> Self {
         Self {
+            disclosure: culprit_model::disclosure::SqlDisclosure::redacted(policy),
             grammar: policy.grammar(),
             plan: policy.plan_profile(),
             preserve_subplan_references: policy.preserve_subplan_references(),
@@ -38,7 +40,7 @@ impl PlanRedaction {
     /// Index and trigger name strings admit at most one qualifier. Only owners with a
     /// separate schema component may retain that qualifier.
     fn schema_object(self, value: &str) -> Option<String> {
-        sanitize_scanner_identifier_keep(value, self.grammar, 2, self.ident_keep_parts, false)
+        self.disclosure.plan_schema_object(value)
     }
 }
 
