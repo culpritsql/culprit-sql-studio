@@ -2,7 +2,7 @@
 //! in AGENTS.md, a Claude Code skill and an `.mcp.json` entry. Never writes findings, host names or secrets; connection
 //! names appear only when passed explicitly.
 
-use culprit_admission::durable_fs::UserDirectory;
+use culprit_admission::durable_fs::{UserDirectory, json_bytes};
 use std::path::{Path, PathBuf};
 
 use culprit_core::{Error, Result};
@@ -173,6 +173,10 @@ impl ProjectEdit {
             None => None,
         };
         let content = render(existing.as_deref())?;
+        // Never publish an edit this same reader could not admit on the next run.
+        if content.len() as u64 > MAX_INIT_FILE_BYTES {
+            return Err(Error::invalid(project_file_rejected()));
+        }
         Ok(Self { name, existing, content })
     }
 
@@ -225,7 +229,9 @@ fn mcp_json(existing: Option<&str>, connections: &[String]) -> Result<String> {
         args.push(json!(c));
     }
     servers.insert("culprit".into(), json!({ "command": "culprit", "args": args }));
-    Ok(serde_json::to_string_pretty(&config).map_err(|_| Error::internal(project_file_rejected()))? + "\n")
+    let output =
+        json_bytes(&config, MAX_INIT_FILE_BYTES as usize).map_err(|_| Error::invalid(project_file_rejected()))?;
+    String::from_utf8(output).map_err(|_| Error::internal(project_file_rejected()))
 }
 
 #[cfg(test)]
@@ -268,6 +274,34 @@ mod tests {
         let agents = fs::read_to_string(dir.join("AGENTS.md")).unwrap();
         assert_eq!(agents.matches(START).count(), 1);
         assert!(agents.contains("culprit conn list --json") && !agents.contains("shop-staging"));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn init_rejects_growth_past_the_project_file_limit_before_publishing() {
+        let dir = temp("oversized-edit");
+        let options = InitOptions { dir: dir.clone(), connections: vec![], mcp: true };
+        let limit = MAX_INIT_FILE_BYTES as usize;
+        let config = dir.join(".mcp.json");
+        let original = json!({ "kept": "x".repeat(limit - 16) }).to_string();
+        assert!(original.len() < limit);
+        fs::write(&config, &original).unwrap();
+        let error = init(&options).unwrap_err();
+        assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+        assert_eq!(error.message, REJECTED);
+        assert_nothing_new(&dir);
+        assert_eq!(fs::read_to_string(&config).unwrap(), original);
+        fs::remove_file(config).unwrap();
+
+        let agents = dir.join("AGENTS.md");
+        let original = "x".repeat(limit);
+        fs::write(&agents, &original).unwrap();
+        let error = init(&options).unwrap_err();
+        assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+        assert_eq!(error.message, REJECTED);
+        assert!(!dir.join(".claude").exists());
+        assert!(!dir.join(".mcp.json").exists());
+        assert_eq!(fs::read_to_string(agents).unwrap(), original);
         let _ = fs::remove_dir_all(dir);
     }
 
