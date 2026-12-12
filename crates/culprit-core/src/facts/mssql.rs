@@ -214,7 +214,7 @@ pub(crate) trait MssqlHostFact {
         &mut self,
         grammar: &crate::dialect::GrammarProfile,
         obs_source: &mut crate::SourceId,
-        sources: &mut [crate::SourceOutcome],
+        sources: &mut crate::redact::SourceLabels<'_, '_>,
         lookup: &culprit_model::StampLookup<'_>,
     ) -> crate::redact::FactShareDisposition;
     fn is_withheld_replication_fact(&self) -> bool;
@@ -565,7 +565,7 @@ impl MssqlHostFact for MssqlFact {
         &mut self,
         grammar: &crate::dialect::GrammarProfile,
         obs_source: &mut crate::SourceId,
-        sources: &mut [crate::SourceOutcome],
+        sources: &mut crate::redact::SourceLabels<'_, '_>,
         lookup: &culprit_model::StampLookup<'_>,
     ) -> crate::redact::FactShareDisposition {
         crate::redact::mssql::snapshot::redact_for_sharing(self, grammar, obs_source, sources, lookup)
@@ -635,7 +635,7 @@ impl MssqlHostFact for MssqlFact {
                     }
                 }
                 for row in &read.observations {
-                    visit(SensitiveKind::SourceName, row.source.as_str());
+                    crate::redact::visit::visit_observation(row, visit);
                     if let crate::ObservationBody::Engine(EngineFact::Mssql(Self::MssqlCachedRuntime(runtime))) =
                         &row.body
                         && let crate::ResetMarker::Generation(generation) = &runtime.reset

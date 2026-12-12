@@ -1,8 +1,8 @@
 //! A portable pressure reading may mix measurements, native status words and arbitrary
 //! labels. Only the admitted source's vocabulary can make a status word public.
+use super::labels::DetachedLabels;
 use culprit_model::resources::{CleanupHolder, FileIo, Pressure, Replica, Signal, signal_id};
 use culprit_model::{Profile, REDACTED_PLACEHOLDER, SensitiveKind, StampLookup};
-use std::collections::BTreeMap;
 
 pub(super) fn holder_kind(holder: CleanupHolder) -> SensitiveKind {
     match holder {
@@ -97,19 +97,12 @@ fn replica_status(replica: &mut Replica, profile: &Profile) {
 pub(super) struct PressureLabels<'a, 's> {
     selected: &'a str,
     lookup: &'a StampLookup<'s>,
-    detached: BTreeMap<(SensitiveKind, String), usize>,
+    detached: DetachedLabels,
 }
 
 impl PressureLabels<'_, '_> {
     pub(super) fn distinct(&mut self, kind: SensitiveKind, label: &str) -> String {
-        let masked = self.lookup.mask(kind, label);
-        if masked != REDACTED_PLACEHOLDER {
-            return masked;
-        }
-        let next = self.detached.len() + 1;
-        let ordinal = self.detached.entry((kind, label.to_owned())).or_insert(next);
-        // Native qualifier keys are sorted. Lexical and traversal order must still agree past #9.
-        format!("{}#{ordinal:08}", kind.sql_placeholder())
+        self.detached.distinct(kind, label, self.lookup)
     }
 
     pub(super) fn database(&mut self, label: &mut Option<String>) {
@@ -147,7 +140,7 @@ pub(super) fn redact<'a, 's>(
     profile: &Profile,
     lookup: &'a StampLookup<'s>,
 ) -> PressureLabels<'a, 's> {
-    let mut labels = PressureLabels { selected, lookup, detached: BTreeMap::new() };
+    let mut labels = PressureLabels { selected, lookup, detached: DetachedLabels::default() };
     if let Some(transaction) = &mut p.oldest_transaction {
         transaction.program = None;
         transaction.session = labels.distinct(holder_kind(transaction.holder), &transaction.session);

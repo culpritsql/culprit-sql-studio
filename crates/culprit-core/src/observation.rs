@@ -139,6 +139,9 @@ fn default_observation_scope() -> MeasurementScope {
     MeasurementScope::Database
 }
 
+pub(crate) const SOURCE_ACQUISITION: &str = "source-acquisition";
+pub(crate) const PROVIDER_ACQUISITION: &str = "provider-acquisition";
+
 /// One source-qualified observation recorded in [`crate::SnapshotDraft::observations`],
 /// [`crate::telemetry::TelemetryRecord::Operational`], and [`crate::telemetry::CapturedOperationalRead`].
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
@@ -430,6 +433,11 @@ impl ObservationBody {
         }
     }
 
+    /// These samples use a provider-supplied key rather than a key derived from their payload.
+    pub(crate) fn has_provider_sample_key(&self) -> bool {
+        matches!(self, Self::OperationalSpace(_) | Self::Sequence(_) | Self::CounterSample(_))
+    }
+
     pub(crate) fn matches_sample_key(&self, key: &str) -> bool {
         let expected = match self {
             Self::Engine(fact) => return fact.matches_sample_key(key),
@@ -438,8 +446,7 @@ impl ObservationBody {
             Self::StatementCounters(counters) => counters.key(),
             Self::RuntimeDistribution(obs) => obs.key(),
             Self::DiagnosticRevision(revision) => Ok(revision.id.clone()),
-            Self::OperationalSpace(_) | Self::Sequence(_) | Self::CounterSample(_) => return true,
-            _ => return false,
+            _ => return self.has_provider_sample_key(),
         };
         expected.is_ok_and(|expected| expected == key)
     }
@@ -684,7 +691,7 @@ impl crate::SnapshotDraft {
     }
 
     pub fn push_source_acquisition(&mut self, value: RecordedSourceAcquisition) {
-        self.observations.push(Observation::database("source-acquisition", ObservationBody::SourceAcquisition(value)));
+        self.observations.push(Observation::database(SOURCE_ACQUISITION, ObservationBody::SourceAcquisition(value)));
     }
 
     pub fn append_source_acquisition(&mut self, original: Box<crate::CapturedSourceAcquisition>) -> Result<()> {
@@ -715,7 +722,7 @@ impl crate::SnapshotDraft {
     pub fn set_provider_acquisition(&mut self, value: Option<Box<RecordedProviderAcquisition>>) {
         set_portable_singleton(
             self,
-            "provider-acquisition",
+            PROVIDER_ACQUISITION,
             MeasurementScope::Database,
             |b| matches!(b, ObservationBody::ProviderAcquisition(_)),
             value.map(ObservationBody::ProviderAcquisition),

@@ -1,16 +1,22 @@
 //! A cleanup population preserves measured ages, horizon order and ties. Native identities,
 //! session generations and free-form source text are private, including on an embedded read.
+use super::super::SourceLabels;
 use super::super::pressure::{PressureLabels, holder_kind, transaction_state};
+use crate::Profile;
 use crate::telemetry::{CollectionStop, RetentionHorizon, RetentionObservation, RetentionSnapshot};
-use crate::{CollectorNote, Profile, SourceOutcome};
-use culprit_model::{SensitiveKind as Kind, SourceId};
+use culprit_model::SensitiveKind as Kind;
 use culprit_postgres_knowledge::retention::read::Kind as Reader;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 type Qualifiers = BTreeMap<String, String>;
 
-fn known_source(name: &str) -> bool {
-    Reader::ALL.into_iter().any(|reader| reader.source() == name) || crate::analysis::cleanup::is_cleanup_source(name)
+pub(in crate::redact) fn known_source(name: &str) -> bool {
+    Reader::ALL.into_iter().any(|reader| reader.source() == name)
+        || crate::analysis::cleanup::is_cleanup_source(name)
+        || matches!(
+            name,
+            crate::telemetry::POSTGRES_TRANSACTION_METADATA_SOURCE | crate::telemetry::POSTGRES_CLEANUP_SOURCE
+        )
 }
 
 fn known_horizon(horizon: &RetentionHorizon) -> bool {
@@ -118,30 +124,18 @@ fn redact_holder(
     Ok(())
 }
 
-fn redact_sources(
-    read: &mut RetentionSnapshot,
-    sources: &mut [SourceOutcome],
-    notes: &mut [CollectorNote],
+pub(in crate::redact) fn redact(
+    mut read: RetentionSnapshot,
+    selected: &str,
+    profile: &Profile,
+    sources: &mut SourceLabels<'_, '_>,
     labels: &mut PressureLabels<'_, '_>,
-) -> crate::Result<()> {
-    let names = read
-        .sources
-        .iter()
-        .map(|s| &s.source)
-        .chain(&read.coverage.native_sources)
-        .chain(read.holders.iter().map(|h| &h.source))
-        .filter(|s| !known_source(s))
-        .cloned()
-        .collect::<BTreeSet<_>>();
-    for source in sources {
-        if names.contains(source.source.as_str()) {
-            source.source = SourceId::try_from(labels.distinct(Kind::SourceName, source.source.as_str()))?;
-        }
+) -> crate::Result<RetentionSnapshot> {
+    if !read.is_valid() || !read.holders.iter().all(|holder| holder.fits_database_capture(selected)) {
+        return Err(CollectionStop::InvalidPage.error());
     }
-    for note in notes {
-        if names.contains(&note.collector) {
-            note.collector = labels.distinct(Kind::SourceName, &note.collector);
-        }
+    for holder in &mut read.holders {
+        redact_holder(holder, profile, labels)?;
     }
     for source in read
         .sources
@@ -150,29 +144,7 @@ fn redact_sources(
         .chain(&mut read.coverage.native_sources)
         .chain(read.holders.iter_mut().map(|h| &mut h.source))
     {
-        if names.contains(source) {
-            *source = labels.distinct(Kind::SourceName, source);
-        }
-    }
-    Ok(())
-}
-
-pub(in crate::redact) fn redact(
-    mut read: RetentionSnapshot,
-    selected: &str,
-    profile: &Profile,
-    sources: &mut [SourceOutcome],
-    notes: &mut [CollectorNote],
-    labels: &mut PressureLabels<'_, '_>,
-) -> crate::Result<RetentionSnapshot> {
-    let valid = read.is_valid() && read.holders.iter().all(|holder| holder.fits_database_capture(selected));
-    // The source also occurs on the enclosing snapshot. Protect its labels even when the read is rejected.
-    redact_sources(&mut read, sources, notes, labels)?;
-    if !valid {
-        return Err(CollectionStop::InvalidPage.error());
-    }
-    for holder in &mut read.holders {
-        redact_holder(holder, profile, labels)?;
+        *source = sources.name(source);
     }
     if !read.is_valid() {
         return Err(CollectionStop::InvalidPage.error());

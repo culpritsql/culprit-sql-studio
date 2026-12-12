@@ -35,6 +35,9 @@ pub fn visit_snapshot_sensitive(snapshot: &Snapshot, visit: &mut dyn FnMut(Sensi
     for source in &snapshot.sources {
         visit(SensitiveKind::SourceName, source.source.as_str());
     }
+    for note in &snapshot.notes {
+        visit(SensitiveKind::SourceName, &note.collector);
+    }
     if let Some(pressure) = &snapshot.pressure {
         super::pressure::visit(&pressure.base, visit);
         if let Some(retention) = &pressure.native.retention {
@@ -70,6 +73,7 @@ pub fn visit_snapshot_sensitive(snapshot: &Snapshot, visit: &mut dyn FnMut(Sensi
         }
     }
     for obs in &snapshot.observations {
+        visit_observation(obs, visit);
         if let crate::ObservationBody::Engine(fact) = &obs.body {
             fact.visit_sensitive(visit);
         }
@@ -167,6 +171,16 @@ pub fn visit_snapshot_sensitive(snapshot: &Snapshot, visit: &mut dyn FnMut(Sensi
     }
 }
 
+pub(crate) fn visit_observation(observation: &crate::Observation, visit: &mut dyn FnMut(SensitiveKind, &str)) {
+    visit(SensitiveKind::SourceName, &observation.source);
+    if observation.body.has_provider_sample_key() && !observation.key.is_empty() {
+        visit(SensitiveKind::ObservationId, &observation.key);
+    }
+    if let Some(coverage) = &observation.coverage {
+        visit(SensitiveKind::SourceName, &coverage.source);
+    }
+}
+
 fn visit_wait_counters(read: &WaitCounterSnapshot, visit: &mut dyn FnMut(SensitiveKind, &str)) {
     if let Some(ObservationReadContext::Native { context }) = &read.context {
         visit_read_context(context, visit);
@@ -199,6 +213,7 @@ pub(crate) fn visit_statement_work(read: &StatementCounterSnapshot, visit: &mut 
         visit_read_context(context, visit);
     }
     for row in &read.observations {
+        visit_observation(row, visit);
         if let crate::ObservationBody::StatementCounters(sample) = &row.body {
             visit_statement_counter_sample(sample, visit);
         }

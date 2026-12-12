@@ -1,0 +1,160 @@
+use super::SourceLabels;
+use crate::{
+    CollectorNote, LocalizedText, Observation, ObservationBody, RecordedSourceAcquisition, SnapshotDraft,
+    SourceOutcome, SourceState,
+    redact::{redact_snapshot_in, stamp_snapshot_for_test},
+};
+use culprit_model::{NativeIdentity, RedactionToken, SourceId, StampLookup};
+
+const PRIVATE: &str = "private_provider_92a3";
+
+fn snapshot() -> SnapshotDraft {
+    serde_json::from_str(include_str!("../../../../../fixtures/postgres-demo.json")).unwrap()
+}
+
+fn outcome(name: &str) -> SourceOutcome {
+    SourceOutcome {
+        source: SourceId::parse(name).unwrap(),
+        state: SourceState::Partial,
+        reason: Some(LocalizedText::raw(PRIVATE)),
+    }
+}
+
+fn observation(name: &str) -> Observation {
+    let source = RecordedSourceAcquisition::Unavailable { reason: crate::message!("view.cleanup.invalid") };
+    let mut observation = Observation::database(name, ObservationBody::SourceAcquisition(source))
+        .with_coverage(outcome(name))
+        .with_identity(NativeIdentity::new(PRIVATE).qualified(PRIVATE, PRIVATE));
+    observation.key = PRIVATE.into();
+    observation
+}
+
+fn shared(input: &SnapshotDraft) -> SnapshotDraft {
+    let roster = culprit_portable_roster::builtin_roster();
+    redact_snapshot_in(&crate::ResolvedSnapshot::resolve(input, &roster).unwrap()).unwrap()
+}
+
+#[test]
+fn public_coverage_keeps_source_joins_states_and_only_the_authorized_table_suffix() {
+    for keyed in [false, true] {
+        let mut input = snapshot();
+        let spoof = format!("redacted-{}", "f".repeat(64));
+        let base = input.sources.len();
+        let first = input.notes.len();
+        input.sources.extend([outcome(PRIVATE), outcome(&spoof)]);
+        input.notes.push(CollectorNote {
+            collector: PRIVATE.into(),
+            table: Some(format!("{PRIVATE}.private_db.public.orders")),
+            message: LocalizedText::raw(PRIVATE),
+        });
+        input.notes.push(CollectorNote {
+            collector: spoof.clone(),
+            table: Some(format!("public.orders; select '{PRIVATE}'")),
+            message: LocalizedText::raw(PRIVATE),
+        });
+        input.observations.push(observation(PRIVATE));
+        if keyed {
+            stamp_snapshot_for_test(&mut input);
+        }
+        let public = shared(&input);
+        let wire = serde_json::to_string(&public).unwrap();
+        assert!(!wire.contains(PRIVATE));
+        assert!(!wire.contains("private_db"));
+        assert!(!wire.contains(&spoof));
+        assert_eq!(input.notes[first].collector, PRIVATE);
+        let source = &public.sources[base];
+        assert_eq!(source.state, SourceState::Partial);
+        assert!(source.reason.is_some());
+        assert_eq!(RedactionToken::parse(source.source.as_str()).is_ok(), keyed);
+        assert_ne!(source.source, public.sources[base + 1].source);
+        assert_eq!(source.source.as_str(), public.notes[first].collector);
+        assert_eq!(public.notes[first].table.as_deref(), Some("….public.orders"));
+        assert_eq!(public.sources[base + 1].source.as_str(), public.notes[first + 1].collector);
+        assert!(public.notes[first + 1].table.is_none());
+        let row = public.observations.iter().find(|row| row.source.as_str() == source.source.as_str()).unwrap();
+        assert_eq!(row.coverage.as_ref(), Some(source));
+        assert!(row.key.is_empty() && row.identity.is_none() && row.window.is_none());
+        let again = shared(&public);
+        assert_eq!(public.sources, again.sources);
+        assert_eq!(serde_json::to_value(&public.notes).unwrap(), serde_json::to_value(&again.notes).unwrap());
+        assert_eq!(public.observations, again.observations);
+    }
+}
+
+#[test]
+fn registered_sources_and_their_coverage_spellings_remain_readable() {
+    let owner = crate::engine_ids::POSTGRES;
+    let lookup = StampLookup::unstamped();
+    let mut labels = SourceLabels::new(&owner, &lookup);
+    for id in crate::source_id::ALL {
+        assert_eq!(labels.name(id), *id);
+    }
+    for id in [
+        owner.as_str(),
+        crate::observation::PROVIDER_ACQUISITION,
+        crate::observation::SOURCE_ACQUISITION,
+        crate::telemetry::POSTGRES_CLEANUP_SOURCE,
+        crate::telemetry::POSTGRES_TRANSACTION_METADATA_SOURCE,
+        "Foreign Keys",
+    ] {
+        assert_eq!(labels.name(id), id);
+    }
+    let private = ["sensitive_name", "sensitive_name_2", "[source-name]#00000001"];
+    let labels: std::collections::BTreeSet<_> = private.iter().map(|name| labels.name(name)).collect();
+    assert_eq!(labels.len(), private.len());
+}
+
+#[test]
+fn two_part_relation_owners_remove_the_database_from_a_collector_note() {
+    let lookup = StampLookup::unstamped();
+    let roster = culprit_portable_roster::builtin_roster();
+    for owner in roster.engines() {
+        let profile = owner.spec();
+        let mut labels = SourceLabels::new(profile.id, &lookup);
+        let mut note = CollectorNote {
+            collector: crate::source_id::TABLES.into(),
+            table: Some("commerce.orders".into()),
+            message: LocalizedText::raw(PRIVATE),
+        };
+        labels.note(&mut note, profile.grammar());
+        let expected =
+            if profile.grammar().two_part_relation_leads_with_database { "….orders" } else { "commerce.orders" };
+        assert_eq!(note.table.as_deref(), Some(expected), "{}", profile.id);
+        assert_eq!(note.collector, crate::source_id::TABLES);
+    }
+}
+
+#[test]
+fn shared_envelopes_keep_valid_sample_coordinates_without_accepting_arbitrary_slot_metadata() {
+    use crate::operations::{IndexUsageScope, SequenceCapacity};
+    let mut slot = observation(PRIVATE);
+    slot.body = ObservationBody::IndexUsageScope(IndexUsageScope::AllReadMembers);
+    let mut sample = observation(PRIVATE);
+    sample.body = ObservationBody::Sequence(SequenceCapacity {
+        name: "order_sequence".into(),
+        table: Some("public.orders".into()),
+        current: "23".into(),
+        increment: "1".into(),
+        minimum: "1".into(),
+        maximum: "9223372036854775807".into(),
+        cycles: false,
+        allocated: false,
+    });
+    let mut invalid = sample.clone();
+    invalid.identity = Some(NativeIdentity::new(""));
+    assert!(!slot.is_valid_sample());
+    assert!(!invalid.is_valid_sample());
+    assert!(sample.is_valid_sample());
+    let owner = crate::engine_ids::POSTGRES;
+    let lookup = StampLookup::unstamped();
+    let mut labels = SourceLabels::new(&owner, &lookup);
+    for row in [&mut slot, &mut sample, &mut invalid] {
+        labels.observation(row);
+        assert!(!serde_json::to_string(row).unwrap().contains(PRIVATE));
+    }
+    assert!(slot.key.is_empty());
+    assert!(!slot.is_valid_sample());
+    assert!(sample.is_valid_sample());
+    assert!(!invalid.is_valid_sample());
+    assert_eq!(sample.source, invalid.source);
+}
