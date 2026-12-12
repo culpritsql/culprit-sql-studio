@@ -3,111 +3,11 @@
 use super::super::{SourceLabels, redact_activity_context_for_sharing, redact_native_qualifiers, redact_read_context};
 use crate::facts::{EngineFact, MssqlFact};
 use crate::telemetry::{
-    CACHED_RUNTIME_READ_SOURCE, DATABASE_PROPERTIES_SOURCE, HYPERSCALE_LOG_COMPONENTS_SOURCE, MSSQL_AGENT_JOBS_SOURCE,
-    PageIndexOperationRelation, PageIndexOperations, PageWaitResolution, RecordedManagedInstanceResourceRead,
-    RecordedOperationalRead, RecordedPerformanceCounters, RecordedPoolSettingsRead, RecordedQueryHistoryRead,
+    CACHED_RUNTIME_READ_SOURCE, MSSQL_AGENT_JOBS_SOURCE, PageIndexOperationRelation, PageIndexOperations,
+    PageWaitResolution,
 };
-use crate::{ObservationBody, SourceId, dialect::GrammarProfile, source_id};
+use crate::{ObservationBody, SourceId, dialect::GrammarProfile};
 use culprit_protocol::redact::FactShareDisposition;
-
-pub(crate) fn withdraw_for_sharing(fact: &mut MssqlFact) -> FactShareDisposition {
-    match fact {
-        MssqlFact::ManagedInstanceResources(recorded) => {
-            **recorded = RecordedManagedInstanceResourceRead::Unavailable {
-                reason: crate::message!("view.mi_resources.sharing_withheld"),
-            };
-            FactShareDisposition::Keep
-        }
-        MssqlFact::PoolSettings(recorded) => {
-            **recorded = RecordedPoolSettingsRead::Unavailable {
-                reason: crate::message!("view.pool_settings.sharing_withheld"),
-            };
-            FactShareDisposition::Keep
-        }
-        MssqlFact::RuntimeFragments(recorded) => {
-            **recorded = RecordedQueryHistoryRead::Unavailable {
-                reason: crate::message!("view.runtime_fragments.sharing_withheld"),
-            };
-            FactShareDisposition::Keep
-        }
-        MssqlFact::QueryWaitFragments(recorded) => {
-            **recorded = RecordedQueryHistoryRead::Unavailable {
-                reason: crate::message!("view.query_wait_fragments.sharing_withheld"),
-            };
-            FactShareDisposition::Keep
-        }
-        MssqlFact::IndexedViewOriginal(recorded) => {
-            *recorded =
-                RecordedOperationalRead::Unavailable { reason: crate::message!("view.indexed_views.sharing_withheld") };
-            FactShareDisposition::Keep
-        }
-        MssqlFact::IndexConfiguration(recorded) => {
-            *recorded = RecordedOperationalRead::Unavailable {
-                reason: crate::message!("view.index_configuration.sharing_withheld"),
-            };
-            FactShareDisposition::Keep
-        }
-        MssqlFact::TableMemory(recorded) => {
-            *recorded =
-                RecordedOperationalRead::Unavailable { reason: crate::message!("view.table_memory.sharing_withheld") };
-            FactShareDisposition::Keep
-        }
-        MssqlFact::ChangeCapture(histories) => {
-            histories.withdraw_for_sharing();
-            FactShareDisposition::Keep
-        }
-        MssqlFact::ProcessCpuOriginal(recorded) => {
-            *recorded =
-                RecordedOperationalRead::Unavailable { reason: crate::message!("view.process_cpu.sharing_withheld") };
-            FactShareDisposition::Keep
-        }
-        MssqlFact::NumaNodes(recorded) => {
-            *recorded =
-                RecordedOperationalRead::Unavailable { reason: crate::message!("view.numa_nodes.sharing_withheld") };
-            FactShareDisposition::Keep
-        }
-        MssqlFact::FullTextPopulation(recorded) => {
-            *recorded = RecordedOperationalRead::Unavailable {
-                reason: crate::message!("view.full_text_populations.sharing_withheld"),
-            };
-            FactShareDisposition::Keep
-        }
-        MssqlFact::DatabasePerformanceCounters(recorded) => {
-            **recorded = RecordedPerformanceCounters::Unavailable {
-                reason: crate::message!("view.performance_counters.sharing_withheld"),
-            };
-            FactShareDisposition::Keep
-        }
-        MssqlFact::HyperscaleLogComponents(_) => FactShareDisposition::DropAndRecordUnavailable {
-            order: 0,
-            source: HYPERSCALE_LOG_COMPONENTS_SOURCE,
-            message: crate::message!("view.hyperscale_log_components.sharing_withheld"),
-        },
-        MssqlFact::Storage(_) => FactShareDisposition::DropAndRecordUnavailable {
-            order: 1,
-            source: source_id::FILE_CAPACITY,
-            message: crate::message!("view.storage.sharing_withheld"),
-        },
-        MssqlFact::TempdbMetadataMemory(_) => FactShareDisposition::DropAndRecordUnavailable {
-            // The exact receipt/body is indivisible; masking cannot grant a new signature or source incarnation.
-            order: 2,
-            source: source_id::TEMPDB_METADATA_MEMORY,
-            message: crate::message!("view.tempdb_metadata_memory.sharing_withheld"),
-        },
-        MssqlFact::MemoryClerks(_) => FactShareDisposition::DropAndRecordUnavailable {
-            // Original receipt inputs are indivisible: withholding cannot repair or re-sign a masked body.
-            order: 3,
-            source: source_id::MEMORY_CLERKS,
-            message: crate::message!("collected.memory_clerks.sharing_withheld"),
-        },
-        MssqlFact::DatabasePropertiesRead(_) => FactShareDisposition::DropAndRecordUnavailable {
-            order: 5,
-            source: DATABASE_PROPERTIES_SOURCE,
-            message: crate::message!("view.database_properties.sharing_withheld"),
-        },
-        _ => FactShareDisposition::Keep,
-    }
-}
 
 pub(crate) fn redact_for_sharing(
     fact: &mut MssqlFact,

@@ -232,11 +232,12 @@ impl EngineFact {
     }
 
     pub(crate) fn redact_sample(&mut self, profile: &crate::Profile) {
+        let grammar = profile.grammar();
         match self {
-            Self::Mssql(fact) => fact.redact_sample(profile),
+            Self::Mssql(fact) => fact.redact_sample(grammar, |point| point.redact_for_grammar(grammar)),
             Self::Postgres(fact) => fact.redact_sample(
-                |actor| actor.redact_for_grammar(profile.grammar()),
-                |request| request.original.redact_for_grammar(profile.grammar()),
+                |actor| actor.redact_for_grammar(grammar),
+                |request| request.original.redact_for_grammar(grammar),
             ),
             Self::Mysql(fact) => fact.redact_sample(),
             Self::Yugabyte(_) => {}
@@ -874,7 +875,9 @@ impl EngineFact {
 
     pub(crate) fn withdraw_for_sharing(&mut self, lookup: &culprit_model::StampLookup<'_>) -> FactShareDisposition {
         match self {
-            Self::Mssql(fact) => fact.withdraw_for_sharing(),
+            Self::Mssql(fact) => {
+                fact.withdraw_for_sharing(crate::telemetry::RecordedChangeCaptureHistories::withdraw_for_sharing)
+            }
             Self::Postgres(fact) => fact.withdraw_for_sharing(),
             Self::Mysql(fact) => fact.withdraw_for_sharing(),
             Self::Yugabyte(_) => FactShareDisposition::Keep,
@@ -998,11 +1001,9 @@ impl EngineFact {
 
     pub(crate) fn redact_maintenance_statement(&mut self, redact_fn: &dyn Fn(&mut crate::telemetry::NativeIdentity)) {
         match self {
-            Self::Mssql(fact) => fact.redact_maintenance_statement(redact_fn),
             Self::Postgres(fact) => fact.redact_maintenance_statement(redact_fn),
             Self::Yugabyte(fact) => fact.redact_maintenance_statement(redact_fn),
-            Self::Clickhouse(_) => {}
-            Self::Mysql(_) | Self::Sqlite(_) => (),
+            Self::Mssql(_) | Self::Clickhouse(_) | Self::Mysql(_) | Self::Sqlite(_) => {}
         }
     }
 
