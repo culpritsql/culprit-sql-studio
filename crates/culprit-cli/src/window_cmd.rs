@@ -31,7 +31,7 @@ pub(crate) struct WindowArgs {
         value_parser=clap::value_parser!(u32).range(1..=i64::from(culprit_core::MAX_WAREHOUSE_WINDOW_PAGE_ROWS)),
         help=culprit_core::t!("window.cli.page_rows"))]
     page_rows: u32,
-    #[arg(long,value_name="JSON",requires="as_of",value_parser=parse_cursor,help=culprit_core::t!("window.cli.cursor"))]
+    #[arg(long,value_name="JSON",requires="as_of",value_parser=crate::arguments::parse_cursor,help=culprit_core::t!("window.cli.cursor"))]
     cursor: Option<PublishedResourceCursor>,
     #[arg(long,default_value_t=bounded_output::DEFAULT_JSON_BYTES,help=culprit_core::t!("evidence.cli.max_output_bytes"))]
     max_output_bytes: usize,
@@ -39,9 +39,6 @@ pub(crate) struct WindowArgs {
     detail: Option<usize>,
     #[arg(long,requires="detail",help=culprit_core::t!("artifact.cli.full_payloads"))]
     full_payloads: bool,
-}
-fn parse_cursor(value: &str) -> std::result::Result<PublishedResourceCursor, String> {
-    super::resources_cmd::parse_cursor(value)
 }
 pub(crate) async fn run(args: WindowArgs, out: &Out, roster: std::sync::Arc<culprit_core::Roster>) -> Result<u8> {
     if !matches!(out.format(), Format::Text | Format::Json) {

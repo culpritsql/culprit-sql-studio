@@ -12,8 +12,17 @@ pub const MAX_WINDOW_MINUTES: u32 = MAX_WINDOW_DAYS * MINUTES_PER_DAY;
 /// Reads a window written as days, hours and minutes, each at most once and in that order: `6h`, `90m`, `2d`, `1d12h`.
 /// Returns the window in minutes, or a sentence saying what's wrong with it.
 pub fn parse_window(text: &str) -> Result<u32, String> {
+    parse_window_with_label(text, text.trim())
+}
+
+/// Shared diagnostics retain the same validation categories without quoting a private argument.
+pub fn parse_window_redacted(text: &str) -> Result<u32, String> {
+    parse_window_with_label(text, crate::REDACTED_PLACEHOLDER)
+}
+
+fn parse_window_with_label(text: &str, label: &str) -> Result<u32, String> {
     let given = text.trim().to_ascii_lowercase();
-    let invalid = || crate::t!("model.window_input.invalid", text = text.trim());
+    let invalid = || crate::t!("model.window_input.invalid", text = label);
     if given.is_empty() {
         return Err(invalid());
     }
@@ -46,10 +55,10 @@ pub fn parse_window(text: &str) -> Result<u32, String> {
         return Err(invalid());
     }
     if total == 0 {
-        return Err(crate::t!("model.window_input.empty", text = text.trim()));
+        return Err(crate::t!("model.window_input.empty", text = label));
     }
     if total > u64::from(MAX_WINDOW_MINUTES) {
-        return Err(crate::t!("model.window_input.too_long", text = text.trim()));
+        return Err(crate::t!("model.window_input.too_long", text = label));
     }
     Ok(total as u32)
 }

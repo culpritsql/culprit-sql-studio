@@ -1,5 +1,6 @@
 //! Source-free archive discovery is dispatched before opening any workspace or source provider.
 use crate::{
+    arguments::parse_cursor,
     bounded_output,
     output::{Format, Out},
 };
@@ -73,17 +74,6 @@ pub(crate) async fn run(args: ResourcesArgs, out: &Out, roster: std::sync::Arc<c
     };
     std::io::stdout().lock().write_all(&bytes).map_err(|_| culprit_core::Error::internal(t!("cli.output_failed")))?;
     Ok(if report.discovery_complete { 0 } else { 2 })
-}
-pub(crate) fn parse_cursor(value: &str) -> std::result::Result<PublishedResourceCursor, String> {
-    if value.len() > 4096 {
-        return Err(t!("resources.cli.invalid_cursor"));
-    }
-    let cursor: PublishedResourceCursor =
-        serde_json::from_str(value).map_err(|_| t!("resources.cli.invalid_cursor"))?;
-    if !culprit_core::telemetry::valid_digest(&cursor.selection_key) || !cursor.position.is_valid() {
-        return Err(t!("resources.cli.invalid_cursor"));
-    }
-    Ok(cursor)
 }
 fn admit_resources(
     report: &PublishedResources,
