@@ -9,6 +9,8 @@ use culprit_core::{
 use std::sync::Arc;
 
 mod digest_baseline;
+mod digest_publication;
+use crate::presentation::mask::IdentityMasker;
 use digest_baseline::{PriorInput, read_digest};
 
 /// A trusted owner's selection of a saved row, regardless of its agent access.
@@ -584,7 +586,7 @@ impl Reports<'_> {
                 error
             })?;
         }
-        let previous_rebased =
+        let mut previous_rebased =
             previous_input.map(|(path, input)| rebase_digest_input(&path, input, self.roster)).transpose()?;
         // Compare both sides under one key. An imported baseline never gets to mint a saved
         // connection's tokens, even if its own provenance claims that connection.
@@ -603,25 +605,26 @@ impl Reports<'_> {
             })
             .transpose()?;
 
-        let finish = |report: &Report, digest| {
-            with_details_in(report, digest, self.roster, current_engine).map(|digest| (digest, current_engine))
-        };
         current.bind_redaction_tokens(ingress.as_ref());
-        if let Some(previous) = previous_digest {
+        if let Some((input, _)) = &mut previous_rebased {
+            input.bind_redaction_tokens(ingress.as_ref());
+        }
+        let masker = ingress.map(IdentityMasker::keyed);
+        let finish = |report: &Report, digest, previous: Option<&Report>| {
+            with_details_in(report, digest, self.roster, current_engine, masker.as_ref(), previous)
+                .map(|digest| (digest, current_engine))
+        };
+        if let Some(mut previous) = previous_digest {
             // A digest has no per-index native owner/reset proof and must not borrow a saved scan's baseline.
             current.snapshot.escalations_before = None;
             let current = recheck((current, current_engine))?;
+            digest_publication::resolve_prior_ids(&mut previous, &current, masker.as_ref())?;
             let mut digest =
                 culprit_core::analysis::digest_since_in(&current, &previous, top, top_queries, engine, plans)?;
             digest_baseline::publish_fixed(&mut digest, self.roster);
-            return finish(&current, digest);
+            return finish(&current, digest, None);
         }
-        let previous = previous_rebased
-            .map(|(mut input, engine)| {
-                input.bind_redaction_tokens(ingress.as_ref());
-                recheck((input, engine))
-            })
-            .transpose()?;
+        let previous = previous_rebased.map(recheck).transpose()?;
         if let Some(previous) = &previous {
             // `previous` has been through the redaction: its location only equals this scan's redacted one.
             current.validate_retained_baselines()?;
@@ -642,11 +645,11 @@ impl Reports<'_> {
             }
             let current = analysis::admitted_shared(current, redacted, self.checks, self.roster, current_engine)?;
             let digest = culprit_core::analysis::digest_in(&current, Some(previous), top, top_queries, engine, plans)?;
-            return finish(&current, digest);
+            return finish(&current, digest, Some(previous));
         }
         let current = recheck((current, current_engine))?;
         let digest = culprit_core::analysis::digest_in(&current, None, top, top_queries, engine, plans)?;
-        finish(&current, digest)
+        finish(&current, digest, None)
     }
 
     /// The index advisor's plan for a connection, from its latest saved report re-checked with the current checks (so
@@ -848,6 +851,8 @@ fn with_details_in(
     mut digest: culprit_core::Digest,
     roster: &Roster,
     engine: culprit_core::ResolvedEngine,
+    masker: Option<&IdentityMasker<'_>>,
+    previous: Option<&Report>,
 ) -> Result<culprit_core::Digest> {
     let snapshot = ResolvedSnapshot::open(&report.snapshot, roster, engine)?;
     for item in &mut digest.top {
@@ -858,6 +863,7 @@ fn with_details_in(
             .map(|finding| export::finding_detail_shared_in(report, finding, &snapshot))
             .transpose()?;
     }
+    digest_publication::project(&mut digest, report, engine, masker, previous)?;
     Ok(digest)
 }
 
