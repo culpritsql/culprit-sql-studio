@@ -1147,9 +1147,8 @@ mod tests {
     #[test]
     fn report_and_snapshot_readers_discard_wrong_typed_values_in_saved_plans() {
         use super::*;
-        let dir = std::env::temp_dir().join(format!("culprit-malformed-saved-plan-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("report.json");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("report.json");
         let mut report: serde_json::Value =
             serde_json::from_str(include_str!("../../../fixtures/mssql-demo.report.json")).unwrap();
         report.as_object_mut().unwrap().remove("_culprit_store");
@@ -1161,22 +1160,36 @@ mod tests {
             .find(|query| query["plan"]["root"]["id"].is_number())
             .unwrap();
         query["plan"]["root"]["id"] = serde_json::json!("reader-plan-marker");
-        fs::write(&path, serde_json::to_vec_pretty(&report).unwrap()).unwrap();
+        let wrapped = serde_json::to_vec_pretty(&report).unwrap();
+        fs::write(&path, &wrapped).unwrap();
         let report_error = load(&path).unwrap_err();
         let replay_error = load_analysis_input(&path).err().unwrap();
         let snapshot_error = load_snapshot(&path).unwrap_err();
         let history_error = load_snapshot_and_recorded_changes(&path).unwrap_err();
-        let syntax_only = format!("{} is not a Culprit report: invalid data", path.display());
-        assert_eq!(report_error.message, syntax_only);
-        assert_eq!(replay_error.message, syntax_only);
-        assert_eq!(snapshot_error.message, history_error.message);
-        // The typed plan reader reports a data failure without inventing a source position after buffering.
-        let invalid_snapshot = not_a_snapshot(&path, culprit_core::message!("plans.parse.data"));
-        assert_eq!(snapshot_error.message, invalid_snapshot.message);
+        let category = culprit_core::message!("plans.parse.data");
+        let report_failure = not_a_report(&path, category.clone());
+        assert_eq!(report_error.message, report_failure.message);
+        assert_eq!(replay_error.message, report_failure.message);
 
+        // A wrapped scan retains the position where the outer JSON parser rejected its snapshot field.
+        let position = serde_json::from_slice::<WrappedSnapshot>(&wrapped).err().unwrap();
+        assert!(position.is_data() && position.line() > 0 && position.column() > 0);
+        let wrapped_failure = not_a_snapshot(
+            &path,
+            culprit_core::message!(
+                "plans.parse.position",
+                category = category.clone(),
+                line = position.line(),
+                column = position.column()
+            ),
+        );
+        assert_eq!(snapshot_error.message, wrapped_failure.message);
+        assert_eq!(history_error.message, wrapped_failure.message);
+
+        // A bare snapshot is decoded from a buffered value without outer stream coordinates.
         fs::write(&path, serde_json::to_vec_pretty(&report["snapshot"]).unwrap()).unwrap();
         let bare = load_snapshot(&path).unwrap_err();
-        assert_eq!(bare.message, invalid_snapshot.message);
+        assert_eq!(bare.message, not_a_snapshot(&path, category).message);
 
         // A syntax error from the original stream still carries its real parser coordinates.
         fs::write(&path, b"{\n\"snapshot\":]reader-plan-marker}").unwrap();
@@ -1187,7 +1200,6 @@ mod tests {
             assert!(!format!("{error:?}").contains("reader-plan-marker"), "{error:?}");
             assert!(!serde_json::to_string(&error).unwrap().contains("reader-plan-marker"), "{error:?}");
         }
-        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
