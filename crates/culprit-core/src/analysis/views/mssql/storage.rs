@@ -1,7 +1,7 @@
 //! Bind storage observations to the owner's pure storage interpreter.
 use crate::{SnapshotDraft as Snapshot, StorageReport, telemetry::*};
 use culprit_model::{Result, locate_error};
-use culprit_mssql::resources::space::report::{self as owner, StorageObservationRow, StorageRow};
+use culprit_mssql::resources::space::report as owner;
 
 mod allocations;
 #[cfg(test)]
@@ -32,17 +32,9 @@ pub fn explain(read: &StorageRead) -> Result<StorageReport> {
     let rows = read
         .observations
         .iter()
-        .map(|row| {
-            let typed = match &row.body {
-                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-                    crate::facts::MssqlFact::MssqlDatabaseFile(file),
-                )) => StorageRow::DatabaseFile(file.as_ref()),
-                crate::ObservationBody::OperationalSpace(space) => StorageRow::OperationalSpace(space),
-                _ => return Err(locate_error!(CollectionStop::InvalidPage.error())),
-            };
-            Ok(StorageObservationRow { source: &row.source, key: &row.key, row: typed })
-        })
-        .collect::<Result<Vec<_>>>()?;
+        .map(crate::Observation::storage_row)
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;
     let file_summary = crate::analysis::views::mssql::file_summary::explain(read);
     owner::render(read.target.clone(), read.context.clone(), &read.sources, &rows, read.read_complete, file_summary)
 }

@@ -1,8 +1,6 @@
 //! Decide storage capacity from exact native measurements or independently supported chart data.
 
-use super::allocation::{
-    Allocation, AllocationReading, FILE_CAPACITY_SOURCE, LOG_CAPACITY_SOURCE, TEMP_CAPACITY_SOURCE,
-};
+use super::allocation::{Allocation, AllocationReading, CAPACITY_SOURCES};
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, Tense,
     Verdict, Wording, Words, evidence::Requirement, workload_finding::number,
@@ -27,7 +25,7 @@ impl StorageCapacityDiagnosis {
         declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
         declaration.requires = &[Requirement::Observed(|scan| {
             let sources = &scan.base().fields().sources;
-            [LOG_CAPACITY_SOURCE, FILE_CAPACITY_SOURCE, TEMP_CAPACITY_SOURCE].iter().all(|name| {
+            CAPACITY_SOURCES.iter().all(|name| {
                 culprit_model::coverage::source_outcome(sources, name)
                     .is_some_and(|source| matches!(source.state, SourceState::Collected | SourceState::Empty))
             })

@@ -8,7 +8,7 @@ use crate::{
 use culprit_model::{Coverage, MeasurementScope, StateSourceCoverage};
 use culprit_mssql::{
     operations::storage::{FILE_CAPACITY, OperationalRows, OperationalScan},
-    resources::space::SpaceReading,
+    resources::space::{ProjectedSpace, SpaceReading},
 };
 
 pub fn bind_operational_rows(source: &str, rows: OperationalRows) -> Result<Vec<Observation>> {
@@ -38,9 +38,8 @@ pub fn bind_operational_rows(source: &str, rows: OperationalRows) -> Result<Vec<
     })
 }
 
-fn space(database: &str, reading: SpaceReading, source: &str) -> Option<SpaceUsage> {
-    let projected = reading.project(database)?;
-    Some(SpaceUsage {
+fn space(projected: ProjectedSpace, source: &str) -> SpaceUsage {
+    SpaceUsage {
         origin: Some(crate::telemetry::StoragePointRef { source: source.into(), key: projected.key }),
         name: projected.name,
         name_token: None,
@@ -56,13 +55,32 @@ fn space(database: &str, reading: SpaceReading, source: &str) -> Option<SpaceUsa
         growth_enabled: projected.growth_enabled,
         limit_bytes: projected.limit_bytes,
         reuse_wait: projected.reuse_wait,
-    })
+    }
 }
+
+impl StorageRead {
+    /// Project a validated database read. Keep native file census rows out of allocations.
+    pub(crate) fn projected_spaces(&self) -> Vec<SpaceUsage> {
+        let Some(database) = self.target.database() else { return Vec::new() };
+        self.observations
+            .iter()
+            .filter_map(|row| {
+                let ObservationBody::OperationalSpace(native) = &row.body else { return None };
+                let projected = native.project(row.key.clone(), &database.database)?;
+                Some(space(projected, &row.source))
+            })
+            .collect()
+    }
+}
+
 fn append_observations(observations: &mut Vec<Observation>, database: &str, facts: OperationalRows, source: &str) {
     match facts {
         OperationalRows::Spaces(facts) | OperationalRows::Files { spaces: facts, .. } => {
             observations.extend(
-                facts.into_iter().filter_map(|fact| space(database, fact, source)).map(Observation::from_space),
+                facts
+                    .into_iter()
+                    .filter_map(|fact| fact.project(database))
+                    .map(|projected| Observation::from_space(space(projected, source))),
             );
         }
         OperationalRows::Sequences(sequences) => {

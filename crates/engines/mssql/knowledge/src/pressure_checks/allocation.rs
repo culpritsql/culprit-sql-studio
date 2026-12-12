@@ -7,6 +7,7 @@ use culprit_model::resources::FileScope;
 pub const LOG_CAPACITY_SOURCE: &str = "log_capacity";
 pub const FILE_CAPACITY_SOURCE: &str = "file_capacity";
 pub const TEMP_CAPACITY_SOURCE: &str = "temp_capacity";
+pub const CAPACITY_SOURCES: [&str; 3] = [LOG_CAPACITY_SOURCE, FILE_CAPACITY_SOURCE, TEMP_CAPACITY_SOURCE];
 
 #[derive(Clone, EngineOwners)]
 #[engine_owners(api = culprit_model, fixed = crate::ID)]

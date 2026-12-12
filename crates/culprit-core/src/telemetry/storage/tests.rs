@@ -98,6 +98,69 @@ fn paged_storage_accepts_native_points_after_its_start_but_does_not_claim_closed
 }
 
 #[test]
+fn filegroups_cannot_be_rebranded_as_log_or_temp_capacity_even_with_matching_coverage() {
+    for source in [crate::source_id::LOG_CAPACITY, crate::source_id::TEMP_CAPACITY] {
+        let mut read = read();
+        read.observations[0].source = source.into();
+        read.sources = vec![
+            StateSourceCoverage::collected(source.into(), 1),
+            StateSourceCoverage::collected(crate::source_id::FILE_CAPACITY.into(), 1),
+        ];
+        assert!(!read.observations[0].is_valid());
+        assert!(!read.is_valid());
+    }
+    let mut point = rows().remove(0);
+    point.source = "plugin-filegroup".into();
+    assert!(point.is_valid(), "custom sample sources remain valid outside a built-in read");
+}
+
+#[test]
+fn retained_charts_use_native_filegroup_names_and_do_not_invent_missing_evidence() {
+    let mut read = StorageRead::from_source(&snapshot_source(), rows(), true).unwrap();
+    let projected = read.projected_spaces();
+    let [usage] = projected.as_slice() else { panic!("native files do not add a second allocation") };
+    assert_eq!(usage.name, culprit_mssql::resources::space::filegroup_name("sample", "PRIMARY"));
+    assert_eq!(usage.used_bytes, 0.0);
+    let origin = usage.origin.as_ref().unwrap();
+    assert_eq!(origin.source, crate::source_id::FILE_CAPACITY);
+    assert_eq!(origin.key, "filegroup:1");
+    let crate::ObservationBody::OperationalSpace(space) = &mut read.observations[0].body else { panic!() };
+    space.native_name = None;
+    assert!(read.is_valid());
+    assert!(read.projected_spaces().is_empty());
+    assert!(read.space(origin).is_some());
+}
+
+#[test]
+fn retained_tempdb_charts_keep_allocation_labels_and_zero_but_skip_unmeasured_parts() {
+    let mut source = snapshot_source();
+    let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { panic!() };
+    header.records = 1;
+    header.sources = vec![StateSourceCoverage::collected(crate::source_id::TEMP_CAPACITY.into(), 1)];
+    let mut row = rows().remove(0);
+    row.source = crate::source_id::TEMP_CAPACITY.into();
+    row.key = "shared-tempdb".into();
+    let crate::ObservationBody::OperationalSpace(space) = &mut row.body else { panic!() };
+    space.kind = FileKind::Temp;
+    space.scope = culprit_model::resources::FileScope::Server;
+    space.population = StoragePopulation::SharedTempdbDataFiles;
+    space.database = None;
+    space.native_name = None;
+    space.growth_enabled = None;
+    space.parts = vec![
+        SpaceAllocation { kind: SpaceAllocationKind::UserObjects, bytes: Some("0".into()) },
+        SpaceAllocation { kind: SpaceAllocationKind::VersionStore, bytes: None },
+    ];
+    let read = StorageRead::from_source(&source, vec![row], true).unwrap();
+    let projected = read.projected_spaces();
+    let [usage] = projected.as_slice() else { panic!() };
+    assert_eq!(usage.name, culprit_mssql::resources::space::tempdb_name());
+    let [measured] = usage.parts.as_slice() else { panic!() };
+    assert_eq!(measured.name, SpaceAllocationKind::UserObjects.label());
+    assert_eq!(measured.bytes, 0.0);
+}
+
+#[test]
 fn a_retained_native_file_stays_bound_to_the_database_that_exposed_it() {
     let source = snapshot_source();
     let original = StorageRead::from_source(&source, rows(), true).unwrap();
