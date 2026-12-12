@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { progressPlan } from "../../test/query-progress";
 import { UnsupportedEngineError } from "../engines";
+import { planForFile } from "../plan-file";
 import { planSamples } from "../plan-samples";
 import { parseDemoPlan } from "./plan";
 
@@ -11,7 +12,7 @@ test("the browser demo admits the plan tree without treating imported SQL or vie
       ...saved, insights: { items: [{ fix_sql: sql }] }, view: { kind: "untrusted" },
     }));
     expect(imported?.root).toEqual(saved.root);
-    expect(imported).not.toHaveProperty("insights");
+    expect(imported?.insights).toEqual({ scan_context: true, items: [], note: null });
     expect(imported).not.toHaveProperty("view");
   }
 });
@@ -19,10 +20,17 @@ test("the browser demo admits the plan tree without treating imported SQL or vie
 test("a saved comparison sample recovers the bundled view only if all its evidence still matches", async () => {
   const [sample] = await planSamples();
   const original = sample!.plans[0];
+  for (const saved of [original, planForFile(original)]) {
+    const imported = await parseDemoPlan(JSON.stringify(saved));
+    expect(imported).toEqual(original);
+    expect(imported).not.toBe(original);
+  }
   const saved = { ...original, view: {}, insights: { items: [{ fix_sql: "untrusted text" }] } };
   const imported = await parseDemoPlan(JSON.stringify(saved));
-  expect(imported).toEqual(original);
-  expect(imported).not.toBe(original);
+  expect(imported).not.toHaveProperty("view");
+  const file = planForFile(imported!);
+  expect(file.insights).toEqual({ scan_context: true, items: [], note: null });
+  expect(JSON.stringify(file)).not.toContain("untrusted text");
   const changed = { ...saved, root: { ...saved.root, op: "Different operator" } };
   expect(await parseDemoPlan(JSON.stringify(changed))).not.toHaveProperty("view");
 });
