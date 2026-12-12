@@ -202,7 +202,8 @@ pub(super) const ENCODINGS: [(&str, &str); 2] =
 #[cfg(feature = "plan-codecs")]
 pub(super) fn decode_input(input: &[u8]) -> Option<String> {
     use culprit_model::plan::MAX_PLAN_BYTES;
-    let (bytes, unit): (&[u8], fn([u8; 2]) -> u16) = match input {
+    type DecodeUnit = fn([u8; 2]) -> u16;
+    let (bytes, unit): (&[u8], DecodeUnit) = match input {
         [0xFF, 0xFE, rest @ ..] => (rest, u16::from_le_bytes),
         [0xFE, 0xFF, rest @ ..] => (rest, u16::from_be_bytes),
         _ => {

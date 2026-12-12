@@ -212,7 +212,7 @@ async fn postgres_and_yugabyte_plan_parse_errors_are_safe_with_stats_access() {
 async fn postgres_query_progress_withholds_the_unstructured_parser_note_from_stats() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    let f = fixture_with_native_source("postgres-progress", culprit_core::engine_ids::POSTGRES, |_| {
+    let f = fixture_with_live_sessions("postgres-progress", culprit_core::engine_ids::POSTGRES, |_| {
         format!("postgres://fixture@127.0.0.1:{port}/db?sslmode=disable")
     });
     let peer = tokio::spawn(async move {
@@ -513,11 +513,13 @@ async fn mysql_plan_parse_error_is_safe_with_stats_access() {
         }
     });
     assert_stats_plan_read(&f, MYSQL_PARSE_ERROR).await;
-    let mut saved = report();
-    saved.snapshot.connection = "native-demo".into();
-    saved.snapshot.server.engine = culprit_core::engine_ids::MYSQL;
-    saved.snapshot.identity = None;
-    let workload = saved.snapshot.workload.as_mut().unwrap();
+    // A saved statement must have a genuine MySQL owner throughout the report,
+    // including its recommendations and any sibling native plans.
+    let mut snapshot: culprit_core::SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../fixtures/mysql-demo.json")).unwrap();
+    snapshot.connection = "native-demo".into();
+    snapshot.identity = None;
+    let workload = snapshot.workload.as_mut().unwrap();
     workload.kind = Some(culprit_core::WorkloadKind::QueryLog);
     let query = &mut workload.queries[0];
     query.text = "SELECT 1".into();
@@ -526,6 +528,8 @@ async fn mysql_plan_parse_error_is_safe_with_stats_access() {
     query.plan_history = None;
     query.plans.clear();
     let id = query.id.clone();
+    let owner = f.ws.roster().require(&culprit_core::engine_ids::MYSQL).unwrap();
+    let saved = culprit_core::analysis::analyze_admitted(snapshot, &[], f.ws.roster(), owner).unwrap();
     reports::save_for_connection(&f.ws, "native-demo", &saved).unwrap();
     let s = server(&f, Options::default());
     for tool in ["query_plan", "plan_insights"] {
