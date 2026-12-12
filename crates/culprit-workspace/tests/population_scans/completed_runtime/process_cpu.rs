@@ -180,7 +180,7 @@ async fn exact_repeated_originals_remain_idempotent_without_an_invented_two_poin
     .await
     .unwrap();
     assert_eq!(culprit_core::facts::mssql::process_cpu_originals(&result.snapshot).len(), 1);
-    assert!(!result.instance_resources.as_ref().unwrap().process_cpu_interval.as_ref().unwrap().available);
+    assert!(!result.sections.instance_resources().unwrap().process_cpu_interval.as_ref().unwrap().available);
     assert_eq!(state.factories.load(Ordering::SeqCst), 1);
     assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1);
 }

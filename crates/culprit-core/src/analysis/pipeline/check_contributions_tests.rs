@@ -191,7 +191,7 @@ fn live_pipeline_coalesces_identical_sections_and_refuses_conflicts() {
     let mut supplied = Contributions { sections: vec![section.clone(), section.clone()], ..Default::default() };
     let report = pipeline.run_with_contributions(snapshot.clone(), &roster, owner, &supplied).unwrap();
     let projected: Vec<_> =
-        report.operational.sections.iter().flatten().filter(|section| section.header.id == "fixture-reading").collect();
+        report.sections.generic().filter(|section| section.header.id == "fixture-reading").collect();
     assert_eq!(projected, [&section]);
 
     supplied.sections[1].header.observed_rows = None;

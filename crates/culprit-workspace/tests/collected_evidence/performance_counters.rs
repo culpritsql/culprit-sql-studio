@@ -253,11 +253,11 @@ async fn public_report_display_keeps_a_counter_collection_and_present_exact_text
     let (source, records) = test_support::performance_counter_evidence(PerformanceCounterCase::Exact);
     let fixture = Fixture::new(source, records).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-    report.performance_counters = vec![
+    report.set_performance_counters(vec![
         *collected_resources::performance_counters_in(&capture, &culprit_portable_roster::builtin_roster())
             .unwrap()
             .report,
-    ];
+    ]);
     let display = serde_json::to_value(culprit_workspace::reports::display(&report)).unwrap();
     assert_eq!(display["performance_counters"][0]["entries"][0]["raw_value"], "9007199254740993");
 }

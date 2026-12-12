@@ -2098,14 +2098,19 @@ class ArchitectureCeilingTests(unittest.TestCase):
                     BOUNDARIES.verify_front_door_window_boundary(self.root, BOUNDARIES.RustSources(self.root))
 
     def test_report_disclosure_exit_requires_exhaustive_projection_and_cli_gate(self):
-        projector = self.write(
-            "crates/culprit-workspace/src/presentation/disclosure.rs",
+        projection = (
             "pub fn report(r: &mut Report) {\n"
-            "    let Report { operational, snapshot } = r;\n"
-            "    let OperationalReports { sections } = operational;\n"
-            "    let _ = (snapshot, sections);\n"
-            "}\n",
+            "    let Report { sections, snapshot } = r;\n"
+            "    project_sections(sections);\n"
+            "}\n"
+            "fn project_sections(sections: &mut SectionSet) {\n"
+            "    sections.retain_mut(|section| match section {\n"
+            "        ReportSection::Shared { header: _, detail } => match detail { SharedDetail::First(_) => false },\n"
+            "        ReportSection::Native { header: _, detail } => match detail { NativeDetail::Second(_) => false },\n"
+            "    });\n"
+            "}\n"
         )
+        projector = self.write("crates/culprit-workspace/src/presentation/disclosure.rs", projection)
         cli_disclosure = self.write(
             "crates/culprit-cli/src/output/disclosure.rs",
             "pub fn report(r: &ResolvedReport) { culprit_workspace::presentation::disclosure::report(r) }\n",
@@ -2125,44 +2130,20 @@ class ArchitectureCeilingTests(unittest.TestCase):
         mcp = self.write("crates/culprit-mcp/src/lib.rs", "pub fn ok() {}\n")
         BOUNDARIES.verify_report_disclosure_exit(self.root, BOUNDARIES.RustSources(self.root))
 
-        projector.write_text(
-            "pub fn report(r: &mut Report) {\n"
-            "    let Report { operational, .. } = r;\n"
-            "    let OperationalReports { sections } = operational;\n"
-            "    let _ = sections;\n"
-            "}\n"
-        )
-        with self.assertRaisesRegex(RuntimeError, r"Report disclosure destructuring cannot use '\.\.'"):
-            BOUNDARIES.verify_report_disclosure_exit(self.root, BOUNDARIES.RustSources(self.root))
-
-        projector.write_text(
-            "pub fn report(r: &mut Report) {\n"
-            "    let Report { operational, snapshot } = r;\n"
-            "    let OperationalReports { sections, .. } = operational;\n"
-            "    let _ = (snapshot, sections);\n"
-            "}\n"
-        )
-        with self.assertRaisesRegex(RuntimeError, r"OperationalReports disclosure destructuring cannot use '\.\.'"):
-            BOUNDARIES.verify_report_disclosure_exit(self.root, BOUNDARIES.RustSources(self.root))
-
-        projector.write_text(
-            "pub fn report(r: &mut Report) {\n"
-            "    let Report { operational, snapshot } = r;\n"
-            "    let OperationalReports { sections } = operational;\n"
-            "    let Summary { headline, .. } = snapshot;\n"
-            "    let _ = (headline, sections);\n"
-            "}\n"
-        )
-        with self.assertRaisesRegex(RuntimeError, r"disclosure destructuring cannot use '\.\.'"):
-            BOUNDARIES.verify_report_disclosure_exit(self.root, BOUNDARIES.RustSources(self.root))
-
-        projector.write_text(
-            "pub fn report(r: &mut Report) {\n"
-            "    let Report { operational, snapshot } = r;\n"
-            "    let OperationalReports { sections } = operational;\n"
-            "    let _ = (snapshot, sections);\n"
-            "}\n"
-        )
+        for before, after, error in (
+            ("sections, snapshot", "sections, ..", "Report disclosure destructuring"),
+            ("header: _, detail", "detail, ..", "disclosure destructuring"),
+            ("project_sections(sections);", "", "must project its section set"),
+            ("NativeDetail::Second(_)", "Other::Second(_)", "missing exhaustive NativeDetail"),
+            ("SharedDetail::First(_)", "Other::First(_)", "missing exhaustive SharedDetail"),
+            ("NativeDetail::Second(_)", "NativeDetail::Second(_) => true, _", "catch-all"),
+            ("SharedDetail::First(_)", "SharedDetail::First(_) => true, other", "catch-all"),
+        ):
+            with self.subTest(after=after):
+                projector.write_text(projection.replace(before, after))
+                with self.assertRaisesRegex(RuntimeError, error):
+                    BOUNDARIES.verify_report_disclosure_exit(self.root, BOUNDARIES.RustSources(self.root))
+        projector.write_text(projection)
         cli_disclosure.write_text("pub fn report(r: &ResolvedReport) -> Report { r.wire().clone() }\n")
         with self.assertRaisesRegex(RuntimeError, r"must delegate to culprit_workspace::presentation::disclosure::report"):
             BOUNDARIES.verify_report_disclosure_exit(self.root, BOUNDARIES.RustSources(self.root))

@@ -465,7 +465,7 @@ pub fn mask_section_cell(key: &str, cell: &mut SectionCell, policy: SqlDisclosur
     }
 }
 
-fn project_section_header(header: &mut SectionHeader, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
+pub(super) fn project_section_header(header: &mut SectionHeader, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
     let SectionHeader {
         id: _,
         title,

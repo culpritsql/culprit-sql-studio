@@ -146,8 +146,8 @@ fn the_scan_pipeline_retains_conflicting_raw_facts_but_emits_an_unavailable_sour
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
-    assert!(report.jobs.is_none());
-    let section = report.job_section.as_ref().unwrap();
+    assert!(report.sections.job_history().is_none());
+    let section = report.sections.jobs().unwrap();
     assert_eq!(section.header.status, culprit_model::SectionStatus::Unavailable);
     assert!(section.rows.is_empty());
     assert_eq!(serde_json::to_value(report.snapshot.jobs_fact()).unwrap(), original);
@@ -163,7 +163,7 @@ fn shared_jobs_only_place_a_run_with_both_clock_and_namespace_proof() {
     let mut snapshot = snapshot();
     let project = |snapshot: &crate::SnapshotDraft| {
         let report = analyze(snapshot.clone());
-        *report.operational.job_section.expect("the built-in PostgreSQL slot publishes Jobs")
+        report.sections.jobs().expect("the built-in PostgreSQL slot publishes Jobs").clone()
     };
 
     let placed = project(&snapshot);
@@ -209,8 +209,8 @@ fn live_timescale_coverage_distinguishes_denied_empty_missing_and_foreign_source
             outcome(TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, state, None),
         ]);
         let report = analyze(snapshot);
-        assert!(report.jobs.is_none());
-        let section = report.job_section.as_ref().unwrap();
+        assert!(report.sections.job_history().is_none());
+        let section = report.sections.jobs().unwrap();
         assert_eq!((section.header.status, section.header.observed_rows), (expected, rows));
         assert!(section.rows.is_empty());
         assert_eq!(
@@ -275,8 +275,8 @@ fn a_supplied_jobs_slot_must_agree_with_the_qualified_rows_and_receipt() {
     let pipeline = crate::analysis::Pipeline::builtin();
     let mut supplied = Contributions { jobs: Some(section.clone()), ..Default::default() };
     let projected = pipeline.run_with_contributions(snapshot.clone(), &roster, owner, &supplied).unwrap();
-    assert_eq!(projected.job_section.as_deref(), Some(&section));
-    assert_eq!(projected.job_section.as_ref().unwrap().rows.len(), 1);
+    assert_eq!(projected.sections.jobs(), Some(&section));
+    assert_eq!(projected.sections.jobs().unwrap().rows.len(), 1);
     for malformed in [
         {
             let mut section = section.clone();

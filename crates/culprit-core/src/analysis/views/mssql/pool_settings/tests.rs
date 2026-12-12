@@ -185,9 +185,10 @@ fn original_receipts_reject_tampering_and_sharing_withdraws_membership_without_a
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     }
-    .operational
-    .pool_settings
-    .unwrap();
+    .sections
+    .pool_settings()
+    .unwrap()
+    .clone();
     assert_eq!(rendered.source_state, SourceState::Unavailable);
     assert!(rendered.target.is_none() && rendered.fields.is_empty() && rendered.context.is_none());
     let serialized = serde_json::to_string(&snapshot).unwrap();

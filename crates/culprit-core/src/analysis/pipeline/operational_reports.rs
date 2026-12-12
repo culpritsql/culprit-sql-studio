@@ -1,14 +1,16 @@
 //! Assemble concrete sections in admitted evidence order, before checks read the snapshot.
 
-use crate::{EngineAccess, OperationalReports, SnapshotDraft as Snapshot};
+use crate::{EngineAccess, ReportSection, SectionSet, SharedDetail, SnapshotDraft as Snapshot};
 use culprit_check_kit::preparation::{PreparationStep, prepare};
 use culprit_model::{EngineId, EngineOwners};
+use culprit_model::{Result, SectionProvenance};
 
 pub(super) struct ReportPreparation<'a> {
     pub(super) snapshot: &'a mut Snapshot,
     pub(super) engine: EngineId,
     access: EngineAccess,
-    pub(super) reports: OperationalReports,
+    origin: SectionProvenance,
+    sections: Vec<Result<ReportSection>>,
 }
 
 impl ReportPreparation<'_> {
@@ -18,73 +20,92 @@ impl ReportPreparation<'_> {
 
     pub(super) fn project<R: EngineOwners<EngineId>>(
         &mut self,
-        field: impl FnOnce(&mut OperationalReports) -> &mut R,
+        bind: impl FnOnce(R, SectionProvenance) -> Option<Result<ReportSection>>,
         interpret: impl FnOnce(&mut Snapshot, EngineAccess) -> R,
     ) {
         if self.accepts::<R>() {
-            *field(&mut self.reports) = interpret(self.snapshot, self.access);
+            let value = interpret(self.snapshot, self.access);
+            self.sections.extend(bind(value, self.origin.clone()));
         }
+    }
+
+    pub(super) fn generic(&mut self, section: culprit_model::GenericSection) {
+        self.sections.push(Ok(ReportSection::Generic(Box::new(section))));
+    }
+
+    /// The original owns its engine independently of the current scan.
+    pub(super) fn retained(&mut self, detail: crate::NativeDetail) {
+        self.sections.push(detail.bind(self.origin.clone()));
     }
 
     fn native_failures(&mut self) {
         self.project(
-            |reports| &mut reports.native_failures,
+            |reports, origin| reports.map(|value| SharedDetail::NativeFailures(Box::new(value)).bind(origin)),
             |snapshot, _access| super::explained_native_failures(snapshot),
         );
     }
 
     fn source_acquisitions(&mut self) {
         self.project(
-            |reports| &mut reports.source_acquisitions,
+            |values, origin| (!values.is_empty()).then(|| SharedDetail::SourceAcquisitions(values).bind(origin)),
             |snapshot, _access| crate::analysis::source_overhead::explain_snapshot(snapshot),
         );
     }
 
     fn provider_acquisition(&mut self) {
         self.project(
-            |reports| &mut reports.provider_acquisition,
+            |reports, origin| reports.map(|value| SharedDetail::ProviderAcquisition(value).bind(origin)),
             |snapshot, _access| crate::analysis::provider_acquisition::explain_snapshot(snapshot),
         );
     }
 
     fn counter_ratios(&mut self) {
         self.project(
-            |reports| &mut reports.counter_ratios,
+            |reports, origin| reports.map(|value| SharedDetail::CounterRatios(value).bind(origin)),
             |snapshot, _access| super::counter_ratios::explain(snapshot),
         );
     }
 
     fn wait_counters(&mut self) {
-        self.project(|reports| &mut reports.wait_counters, |snapshot, _access| super::wait_counters::explain(snapshot));
+        self.project(
+            |reports, origin| reports.map(|value| SharedDetail::WaitCounters(value).bind(origin)),
+            |snapshot, _access| super::wait_counters::explain(snapshot),
+        );
     }
 
     fn maintenance_progress(&mut self) {
         self.project(
-            |reports| &mut reports.maintenance_progress,
+            |reports, origin| reports.map(|value| SharedDetail::MaintenanceProgress(Box::new(value)).bind(origin)),
             |snapshot, _access| super::maintenance_progress::explain(snapshot),
         );
     }
 
     fn replication(&mut self) {
-        self.project(|reports| &mut reports.replication, |snapshot, _access| super::replication::explain(snapshot));
+        self.project(
+            |reports, origin| reports.map(|value| SharedDetail::Replication(value).bind(origin)),
+            |snapshot, _access| super::replication::explain(snapshot),
+        );
     }
 
     fn connection_outcomes(&mut self) {
         self.project(
-            |reports| &mut reports.connection_outcomes,
+            |reports, origin| reports.map(|value| SharedDetail::ConnectionOutcomes(value).bind(origin)),
             |snapshot, _access| super::connection_outcomes::explain(snapshot),
         );
     }
 
     fn configured_log_rates(&mut self) {
         self.project(
-            |reports| &mut reports.configured_log_rates,
+            |reports, origin| reports.map(|value| SharedDetail::ConfiguredLogRates(value).bind(origin)),
             |snapshot, _access| super::configured_log_rates::explain(snapshot),
         );
     }
 
     fn statement_work(&mut self) {
-        self.project(|reports| &mut reports.statement_work, super::statement_work::explain);
+        self.project(
+            |reports, origin| reports.map(|value| SharedDetail::StatementWork(value).bind(origin)),
+            super::statement_work::explain,
+        );
     }
 }
 
@@ -103,9 +124,10 @@ fn common_steps<'a>() -> [PreparationStep<fn(&mut ReportPreparation<'a>)>; 10] {
     ]
 }
 
-pub(super) fn explain(snapshot: &mut Snapshot, access: EngineAccess) -> OperationalReports {
+pub(super) fn explain(snapshot: &mut Snapshot, access: EngineAccess) -> Result<SectionSet> {
     let engine = snapshot.server.engine.clone();
-    let mut preparation = ReportPreparation { snapshot, engine, access, reports: OperationalReports::default() };
+    let origin = snapshot.section_origin()?;
+    let mut preparation = ReportPreparation { snapshot, engine, access, origin, sections: Vec::new() };
     prepare(
         &mut preparation,
         common_steps()
@@ -113,7 +135,7 @@ pub(super) fn explain(snapshot: &mut Snapshot, access: EngineAccess) -> Operatio
             .chain(culprit_mssql::operational_sections::steps::<ReportPreparation<'_>>())
             .chain(culprit_mysql_knowledge::operational_sections::steps::<ReportPreparation<'_>>()),
     );
-    preparation.reports
+    SectionSet::collect(preparation.sections)
 }
 
 #[cfg(test)]
@@ -152,11 +174,11 @@ mod tests {
         for roster in [&full, &narrow] {
             let owner = roster.require(&crate::engine_ids::POSTGRES).unwrap();
             let report = super::super::Pipeline::builtin().run_admitted(snapshot.clone(), roster, owner).unwrap();
-            let reports = report.operational;
-            assert!(reports.instance_resources.is_none());
-            assert!(reports.performance_counters.is_empty());
-            assert!(reports.memory_clerks.is_none());
-            assert!(reports.database_properties.is_none());
+            let reports = report.sections;
+            assert!(reports.instance_resources().is_none());
+            assert!(reports.performance_counters().unwrap_or_default().is_empty());
+            assert!(reports.memory_clerks().is_none());
+            assert!(reports.database_properties().is_none());
             assert!(reports.section(culprit_mssql::suspect_pages::SOURCE).is_none());
         }
     }
@@ -182,8 +204,8 @@ mod tests {
         let report = pipeline
             .run_admitted(snapshot.clone(), &both, both.require(&crate::engine_ids::POSTGRES).unwrap())
             .unwrap();
-        assert_eq!(report.galera.as_ref().unwrap()[0].sources[0].state, SourceState::Unavailable);
-        assert_eq!(report.group_replication.as_ref().unwrap()[0].sources[0].state, SourceState::Unavailable);
+        assert_eq!(report.sections.galera().unwrap()[0].sources[0].state, SourceState::Unavailable);
+        assert_eq!(report.sections.group_replication().unwrap()[0].sources[0].state, SourceState::Unavailable);
 
         let narrow = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
         let error = pipeline
@@ -219,13 +241,13 @@ mod tests {
         for roster in [&full, &narrow] {
             let owner = roster.require(&engine).unwrap();
             let report = super::super::Pipeline::builtin().run_admitted(snapshot.clone(), roster, owner).unwrap();
-            let reports = report.operational;
+            let reports = report.sections;
             let section = reports.section(culprit_mssql::suspect_pages::SOURCE).unwrap().clone();
             let actual = (
-                reports.instance_resources.unwrap(),
-                reports.performance_counters,
-                reports.memory_clerks.unwrap(),
-                reports.database_properties.unwrap(),
+                reports.instance_resources().unwrap(),
+                reports.performance_counters().unwrap_or_default(),
+                reports.memory_clerks().unwrap(),
+                reports.database_properties().unwrap(),
                 section,
             );
             assert_eq!(serde_json::to_vec(&actual).unwrap(), expected);

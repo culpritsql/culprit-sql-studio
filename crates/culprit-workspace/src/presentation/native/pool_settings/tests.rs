@@ -60,7 +60,7 @@ async fn original(case: PoolSettingsCase) -> Box<LocalPoolSettings> {
 async fn markdown_scan_includes_the_pool_settings_and_their_qualifications() {
     let pool = original(PoolSettingsCase::Exact).await.report().clone();
     crate::presentation::native::assert_markdown_scan_section(pool_settings(&pool), "```", |scan| {
-        scan.pool_settings = Some(Box::new(pool));
+        scan.set_pool_settings(Some(Box::new(pool)));
     });
 }
 

@@ -42,7 +42,7 @@ pub(super) fn attach(response: &mut Value, report: &Report, policy: SqlDisclosur
     };
     let mut compact = compact(&view, Origin::Scan(&report.snapshot.id), Some(policy))?;
     compact["definition_evidence_unavailable"] = json!(
-        report.page_server_reads.as_ref().is_some_and(|previous| previous.definition_read.is_some())
+        report.sections.page_server_reads().is_some_and(|previous| previous.definition_read.is_some())
             && view.definition_read.is_none()
     );
     response["page_server_reads"] = compact;
@@ -152,7 +152,7 @@ fn unavailable(response: &mut Value, report: &Report) {
             && matches!(source.reason.as_ref().and_then(culprit_core::LocalizedText::source), Some(Message::Catalog { key, arguments })
                 if key == "view.page_server_reads.invalid" && arguments.is_empty())
     });
-    if raw || marker || report.page_server_reads.is_some() {
+    if raw || marker || report.sections.page_server_reads().is_some() {
         response["page_server_reads_unavailable"] = json!({
             "reason": culprit_core::t!("view.page_server_reads.invalid"), "read_complete": false, "raw_evidence_present": raw,
         });

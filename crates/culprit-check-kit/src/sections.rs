@@ -164,43 +164,71 @@ impl<'a> SectionDecl<'a> {
         provenance: SectionProvenance,
         outcomes: &[SourceOutcome],
         observed_rows: Option<u32>,
-        mut limitations: Vec<LocalizedText>,
+        limitations: Vec<LocalizedText>,
     ) -> SectionInput<'a> {
-        let mut sources = Vec::with_capacity(self.sources.len());
-        let mut unavailable_reasons = Vec::new();
+        let mut coverage = SectionCoverage::default();
         for source in self.sources {
             let outcome = source_outcome(outcomes, source.as_str());
-            let state = outcome.map(|o| o.state);
-            sources.push(SectionSource { source: source.clone(), state });
-            if let Some(reason) = outcome.and_then(|outcome| outcome.reason.as_ref()) {
-                match state {
-                    Some(SourceState::Unavailable | SourceState::NotApplicable) => {
-                        unavailable_reasons.push(SectionReason { source: source.clone(), message: reason.clone() });
-                    }
-                    Some(SourceState::Partial) => limitations.push(reason.clone()),
-                    _ => {}
+            coverage.record(source, outcome.map(|o| o.state), outcome.and_then(|o| o.reason.as_ref()));
+        }
+        SectionInput {
+            header: coverage.header(self.id, title, provenance, observed_rows, limitations),
+            public_fields: self.public_fields,
+        }
+    }
+}
+
+/// A declaration can select the current scan's source outcomes. A retained
+/// section instead records each original outcome, even when a source repeats.
+#[derive(Default)]
+pub struct SectionCoverage {
+    sources: Vec<SectionSource>,
+    unavailable_reasons: Vec<SectionReason>,
+    limitations: Vec<LocalizedText>,
+}
+
+impl SectionCoverage {
+    pub fn record(&mut self, source: &SourceId, state: Option<SourceState>, reason: Option<&LocalizedText>) {
+        self.sources.push(SectionSource { source: source.clone(), state });
+        if let Some(reason) = reason {
+            match state {
+                Some(SourceState::Unavailable | SourceState::NotApplicable) => {
+                    self.unavailable_reasons.push(SectionReason { source: source.clone(), message: reason.clone() });
                 }
+                Some(SourceState::Partial) => self.limitations.push(reason.clone()),
+                _ => {}
             }
         }
+    }
 
-        let status = section_status(&sources);
+    pub fn outcome(&mut self, outcome: &SourceOutcome) {
+        self.record(&outcome.source, Some(outcome.state), outcome.reason.as_ref());
+    }
+
+    pub fn header(
+        self,
+        id: &str,
+        title: LocalizedText,
+        provenance: SectionProvenance,
+        observed_rows: Option<u32>,
+        mut limitations: Vec<LocalizedText>,
+    ) -> SectionHeader {
+        let status = section_status(&self.sources);
         let observed_rows = match status {
             SectionStatus::Collected | SectionStatus::Partial => observed_rows,
             SectionStatus::Empty => Some(0),
             SectionStatus::Unknown | SectionStatus::Unavailable | SectionStatus::NotApplicable => None,
         };
-        SectionInput {
-            header: SectionHeader {
-                id: self.id.to_owned(),
-                title,
-                provenance,
-                status,
-                sources,
-                observed_rows,
-                unavailable_reasons,
-                limitations,
-            },
-            public_fields: self.public_fields,
+        limitations.extend(self.limitations);
+        SectionHeader {
+            id: id.to_owned(),
+            title,
+            provenance,
+            status,
+            sources: self.sources,
+            observed_rows,
+            unavailable_reasons: self.unavailable_reasons,
+            limitations,
         }
     }
 }

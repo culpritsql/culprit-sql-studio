@@ -26,7 +26,7 @@ fn cached() -> HistoricalSourceOverhead {
 #[test]
 fn saved_metadata_projection_reinterprets_original_markers_without_trusting_cached_prose_or_current_scan_identity() {
     let mut report = report();
-    report.source_acquisitions = vec![cached()];
+    report.set_source_acquisitions(vec![cached()]);
     report.snapshot.set_source_acquisitions(vec![RecordedSourceAcquisition::Unavailable {
         reason: culprit_core::message!("view.source_overhead.initial_missing"),
     }]);
@@ -40,12 +40,12 @@ fn saved_metadata_projection_reinterprets_original_markers_without_trusting_cach
 fn cached_available_metadata_without_original_cannot_supply_measurements_and_unrequested_history_is_absent() {
     let mut report = report();
     report.snapshot.clear_source_acquisitions();
-    report.source_acquisitions = vec![cached()];
+    report.set_source_acquisitions(vec![cached()]);
     let value = render_granted_fixture_report(&report).unwrap();
     assert_eq!(value["source_acquisitions"][0]["kind"], "unavailable");
     assert_eq!(value["source_acquisitions"][0]["reason"], culprit_core::t!("view.source_overhead.invalid_saved"));
     assert!(!value.to_string().contains("cached-opaque"));
-    report.source_acquisitions.clear();
+    report.set_source_acquisitions(Vec::new());
     let value = render_granted_fixture_report(&report).unwrap();
     assert!(value.get("source_acquisitions").is_none());
 }

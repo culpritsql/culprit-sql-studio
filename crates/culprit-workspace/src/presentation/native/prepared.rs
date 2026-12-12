@@ -5,8 +5,8 @@ use crate::presentation::query_history::{self, Fragment};
 use culprit_core::reports::mssql::{CdcReport, ChangeFeedReport, TableMemoryReport};
 use culprit_core::{
     GaleraReport, GroupReplicationReport, HistoricalSourceOverhead, IndexConfigurationReport, IndexedViewsReport,
-    InstanceResourceReport, ManagedInstanceResourceReport, OperationalReports, PerformanceCounterReport,
-    PoolSettingsReport, ProviderAcquisitionReport,
+    InstanceResourceReport, ManagedInstanceResourceReport, PerformanceCounterReport, PoolSettingsReport,
+    ProviderAcquisitionReport, SectionSet,
 };
 use culprit_model::presentation::section::markdown_text_block;
 
@@ -27,30 +27,27 @@ pub(crate) enum PreparedSection<'a> {
     PerformanceCounters(&'a [PerformanceCounterReport]),
 }
 
-pub(crate) fn prepared_sections(report: &OperationalReports) -> impl Iterator<Item = PreparedSection<'_>> {
+pub(crate) fn prepared_sections(report: &SectionSet) -> impl Iterator<Item = PreparedSection<'_>> {
     [
-        report.managed_instance_resources.as_deref().map(PreparedSection::ManagedInstance),
-        report.pool_settings.as_deref().map(PreparedSection::Pool),
-        report.numa_nodes.as_deref().map(PreparedSection::Numa),
-        report.change_capture.cdc.as_deref().map(PreparedSection::Cdc),
-        report.change_capture.change_feed.as_deref().map(PreparedSection::ChangeFeed),
-        report.group_replication.as_deref().map(PreparedSection::GroupReplication),
-        report.galera.as_deref().map(PreparedSection::Galera),
+        report.managed_instance_resources().map(PreparedSection::ManagedInstance),
+        report.pool_settings().map(PreparedSection::Pool),
+        report.numa_nodes().map(PreparedSection::Numa),
+        report.cdc().map(PreparedSection::Cdc),
+        report.change_feed().map(PreparedSection::ChangeFeed),
+        report.group_replication().map(PreparedSection::GroupReplication),
+        report.galera().map(PreparedSection::Galera),
     ]
     .into_iter()
     .flatten()
     .chain(query_history::prepared(report).map(PreparedSection::QueryHistory))
     .chain(
         [
-            report.table_memory.as_deref().map(PreparedSection::TableMemory),
-            report.provider_acquisition.as_deref().map(PreparedSection::ProviderAcquisition),
-            (!report.source_acquisitions.is_empty())
-                .then_some(PreparedSection::HistoricalAcquisition(&report.source_acquisitions)),
-            (!report.indexed_views.is_empty()).then_some(PreparedSection::IndexedViews(&report.indexed_views)),
-            (!report.index_configuration.is_empty())
-                .then_some(PreparedSection::IndexConfiguration(&report.index_configuration)),
-            (!report.performance_counters.is_empty())
-                .then_some(PreparedSection::PerformanceCounters(&report.performance_counters)),
+            report.table_memory().map(PreparedSection::TableMemory),
+            report.provider_acquisition().map(PreparedSection::ProviderAcquisition),
+            report.source_acquisitions().filter(|items| !items.is_empty()).map(PreparedSection::HistoricalAcquisition),
+            report.indexed_views().filter(|items| !items.is_empty()).map(PreparedSection::IndexedViews),
+            report.index_configuration().filter(|items| !items.is_empty()).map(PreparedSection::IndexConfiguration),
+            report.performance_counters().filter(|items| !items.is_empty()).map(PreparedSection::PerformanceCounters),
         ]
         .into_iter()
         .flatten(),
@@ -58,7 +55,7 @@ pub(crate) fn prepared_sections(report: &OperationalReports) -> impl Iterator<It
 }
 
 /// Use only the prepared section views, never the originals or receipt documents.
-pub fn scan_text(report: &OperationalReports, full: bool) -> Vec<String> {
+pub fn scan_text(report: &SectionSet, full: bool) -> Vec<String> {
     let mut sections = Vec::new();
     for section in prepared_sections(report) {
         match section {
@@ -86,6 +83,6 @@ pub fn scan_text(report: &OperationalReports, full: bool) -> Vec<String> {
     sections
 }
 
-pub fn scan_markdown(report: &OperationalReports) -> String {
+pub fn scan_markdown(report: &SectionSet) -> String {
     scan_text(report, true).iter().map(|text| markdown_text_block(text)).collect()
 }

@@ -90,7 +90,7 @@ fn report_admission_applies_identity_rule_to_each_snapshot_root() {
 fn report_admission_checks_snapshot_and_section_identity_before_policy() {
     let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
     let mut report = sqlite_report_with_evidence();
-    report.operational.sections = Some(vec![culprit_model::GenericSection {
+    report.set_generic(vec![culprit_model::GenericSection {
         header: culprit_model::SectionHeader {
             id: culprit_mssql::suspect_pages::SOURCE.into(),
             title: crate::LocalizedText::raw(""),

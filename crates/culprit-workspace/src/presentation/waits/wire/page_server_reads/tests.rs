@@ -7,7 +7,7 @@ fn data(count: usize) -> Box<Report> {
         "/../../fixtures/mssql-demo.report.json"
     )))
     .unwrap();
-    data.page_server_reads = None;
+    data.set_page_server_reads(None);
     let workload = data.snapshot.workload.as_mut().unwrap();
     workload.source = "private-source-password-canary".into();
     workload.queries.truncate(1);
@@ -153,7 +153,7 @@ fn stale_derived_report_cannot_replace_missing_or_invalid_native_facts() {
     let mut data = data(1);
     let mut stale = crate::explain_page_server_reads(&data.snapshot).unwrap().unwrap();
     stale.summary = "STALE-PRIVATE-DERIVED-CANARY".into();
-    data.page_server_reads = Some(Box::new(stale));
+    data.set_page_server_reads(Some(Box::new(stale)));
     let PageServerReadSummary::NativeFragment { statistics, .. } =
         data.snapshot.workload.as_mut().unwrap().queries[0].plans[0].page_server_reads.as_mut().unwrap().as_mut()
     else {
@@ -188,7 +188,7 @@ fn sharing_then_reanalysis_preserves_exact_facts_and_an_invalid_body_marker_with
     let roster = culprit_portable_roster::builtin_roster();
     let admitted = crate::resolve_snapshot(&data.snapshot, &roster).unwrap();
     data.snapshot = culprit_core::redact::redact_snapshot_in(&admitted).unwrap();
-    data.page_server_reads = None;
+    data.set_page_server_reads(None);
     let value = compact(&data);
     assert!(value.get("page_server_reads").is_none());
     assert_eq!(value["page_server_reads_unavailable"]["raw_evidence_present"], false);
@@ -224,7 +224,7 @@ fn an_absent_original_definition_carrier_is_a_gap_and_never_stale_derived_sql_au
         unavailable_explanation: None,
         explanation: "private-stale-binding-canary".into(),
     }));
-    data.page_server_reads = Some(Box::new(stale));
+    data.set_page_server_reads(Some(Box::new(stale)));
     let value = compact(&data);
     let view = &value["page_server_reads"];
     assert_eq!(view["definition_evidence_unavailable"], true);

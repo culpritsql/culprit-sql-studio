@@ -28,7 +28,7 @@ fn assert_original(report: &culprit_core::Report, source: &CollectionDescription
     assert_eq!(&read.description, source);
     assert_eq!(read.context().unwrap(), source.snapshot_read_context().unwrap());
     let native = &source.observation.snapshot().unwrap().sources[0];
-    let view = report.hyperscale_log_components.as_deref().unwrap();
+    let view = report.sections.hyperscale_log_components().unwrap();
     assert_eq!(view.native_source, *native);
     assert_eq!(view.native_rows, native.records);
     assert_eq!(view.observed_rows, native.records);
@@ -69,7 +69,7 @@ async fn one_completed_component_capture_attaches_once_after_shutdown_and_replay
         assert_original(&reports.requested, &source);
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
         assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1);
-        assert!(reports.populations.iter().all(|report| report.hyperscale_log_components.is_none()
+        assert!(reports.populations.iter().all(|report| report.sections.hyperscale_log_components().is_none()
             && culprit_core::facts::mssql::hyperscale_log_components(&report.snapshot).is_none()));
         let read = culprit_core::facts::mssql::hyperscale_log_components(&reports.requested.snapshot).unwrap();
         let references = read.captured_references().unwrap();

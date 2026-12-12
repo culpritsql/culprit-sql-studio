@@ -65,11 +65,11 @@ fn missing_wait_explanation_retains_unavailable_marker_in_normal_mcp_waits_inste
         "/../../fixtures/mssql-demo.report.json"
     )))
     .unwrap();
-    report.wait_counters = Some(Box::new(wait_report()));
+    report.set_wait_counters(Some(Box::new(wait_report())));
     let mut response = json!({});
     attach(&mut response, &report);
     assert!(response["wait_counters"].is_object());
-    report.wait_counters = None;
+    report.set_wait_counters(None);
     report.snapshot.record_unavailable_evidence(
         culprit_core::source_id::WAITS,
         culprit_core::message!("view.wait_counters.invalid"),

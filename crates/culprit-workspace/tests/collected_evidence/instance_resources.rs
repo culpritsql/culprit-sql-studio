@@ -559,8 +559,8 @@ fn replay_cpu_originals(
     roster: &culprit_core::Roster,
     owner: culprit_core::ResolvedEngine,
 ) -> Box<culprit_core::InstanceResourceReport> {
-    let mut report = culprit_core::analysis::analyze_admitted(snapshot.clone(), &[], roster, owner).unwrap();
-    report.instance_resources.take().unwrap()
+    let report = culprit_core::analysis::analyze_admitted(snapshot.clone(), &[], roster, owner).unwrap();
+    Box::new(report.sections.instance_resources().unwrap().clone())
 }
 
 #[tokio::test]

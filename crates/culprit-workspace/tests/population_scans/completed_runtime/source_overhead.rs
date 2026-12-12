@@ -52,7 +52,9 @@ async fn sealed_success_and_failure_history_attach_after_shutdown_and_reread_off
         let acquisitions = report.snapshot.source_acquisitions_vec();
         let [RecordedSourceAcquisition::Captured { original }] = acquisitions.as_slice() else { panic!() };
         assert_eq!(original.as_ref(), &expected);
-        let [HistoricalSourceOverhead::Available { report: view, .. }] = report.source_acquisitions.as_slice() else {
+        let [HistoricalSourceOverhead::Available { report: view, .. }] =
+            report.sections.source_acquisitions().unwrap_or_default()
+        else {
             panic!()
         };
         assert_eq!(view.evidence, expected.summary);
@@ -60,7 +62,7 @@ async fn sealed_success_and_failure_history_attach_after_shutdown_and_reread_off
             assert!(view.evidence.engine.is_none());
         }
         let id = report.snapshot.id.clone();
-        let expected_view = serde_json::to_value(&report.source_acquisitions).unwrap();
+        let expected_view = serde_json::to_value(&report.sections.source_acquisitions().unwrap_or_default()).unwrap();
         drop(fixture);
         let reopened = workspace.report_at("shop", &id).unwrap();
         assert_eq!(serde_json::to_value(&reopened.source_acquisitions).unwrap(), expected_view);
@@ -131,7 +133,9 @@ async fn by_id_attach_admits_a_sealed_failed_capture_only_on_the_saved_route_and
     .await
     .unwrap();
     assert_eq!(state.factories.load(Ordering::SeqCst), 1);
-    let [HistoricalSourceOverhead::Available { report: view, .. }] = report.source_acquisitions.as_slice() else {
+    let [HistoricalSourceOverhead::Available { report: view, .. }] =
+        report.sections.source_acquisitions().unwrap_or_default()
+    else {
         panic!()
     };
     assert!(view.evidence.engine.is_none());

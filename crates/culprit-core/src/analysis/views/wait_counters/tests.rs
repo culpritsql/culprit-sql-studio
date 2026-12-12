@@ -118,7 +118,7 @@ fn saved_scan_pipeline_reuses_the_exact_view_without_borrowing_a_later_probe_or_
         crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     assert_eq!(
-        serde_json::to_value(&report.wait_counters.as_ref().unwrap().entries).unwrap(),
+        serde_json::to_value(&report.sections.wait_counters().unwrap().entries).unwrap(),
         serde_json::to_value(explain(&read, crate::engine_ids::MSSQL).unwrap().entries).unwrap()
     );
     let target = crate::DatabaseIdentity::server(crate::engine_ids::POSTGRES, "foreign", "owned.invalid", 5432, None);

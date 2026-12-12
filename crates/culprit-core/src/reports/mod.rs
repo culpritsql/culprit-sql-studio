@@ -27,6 +27,7 @@ pub mod query_wait_report;
 pub mod replication_report;
 pub mod retained_failure_report;
 pub mod runtime_distribution_report;
+pub mod sections;
 pub mod source_overhead_report;
 pub mod statement_grant_report;
 pub mod statement_work_report;

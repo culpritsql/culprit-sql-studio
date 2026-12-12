@@ -14,7 +14,7 @@ fn scan() -> Report {
 #[test]
 fn withdrawn_history_retains_unknown_scope_without_fabricated_bounds_or_references() {
     let mut scan = scan();
-    scan.change_capture.change_feed = Some(vec![ChangeFeedReport {
+    scan.set_change_feed(Some(vec![ChangeFeedReport {
         title: "History".into(),
         summary: "Unavailable".into(),
         source_state: SourceState::Unavailable,
@@ -23,7 +23,7 @@ fn withdrawn_history_retains_unknown_scope_without_fabricated_bounds_or_referenc
         limitations: vec!["Original withheld".into()],
         entries: vec![],
         sources: vec![],
-    }]);
+    }]));
     let response = crate::presentation::waits::wire::render_granted_fixture_report(&scan).unwrap();
     let value = &response["change_capture"]["change_feed"][0];
     assert!(value["original_read_bounds"].is_null());
@@ -48,7 +48,7 @@ fn compact_fields_remain_nullable_bounded_and_independent_of_private_observation
     };
     let (source, _) = cdc_evidence(CdcCase::ErrorAndProgress);
     let mut scan = scan();
-    scan.change_capture.cdc = Some(vec![CdcReport {
+    scan.set_cdc(Some(vec![CdcReport {
         title: "History".into(),
         summary: "Recorded".into(),
         source_state: SourceState::Partial,
@@ -62,7 +62,7 @@ fn compact_fields_remain_nullable_bounded_and_independent_of_private_observation
             culprit_core::ErrorCode::PermissionDenied,
             None,
         )],
-    }]);
+    }]));
     let response = crate::presentation::waits::wire::render_granted_fixture_report(&scan).unwrap();
     let value = &response["change_capture"]["cdc"][0];
     assert_eq!(value["sources"][0]["error_code"], json!(culprit_core::ErrorCode::PermissionDenied));
@@ -96,10 +96,11 @@ fn the_explicit_family_group_preserves_absent_and_empty_children_without_legacy_
     let roster = culprit_portable_roster::builtin_roster();
     let engine = roster.require(&snapshot.server.engine).unwrap();
     let mut report = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, engine).unwrap();
-    report.change_capture = culprit_core::reports::mssql::ChangeCaptureReports { cdc: Some(vec![]), change_feed: None };
+    report.set_cdc(Some(vec![]));
+    report.set_change_feed(None);
     let mut response = json!({});
     let engine = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
-    super::super::write_prepared(&mut response, &report.operational, SqlDisclosure::redacted(engine));
+    super::super::write_prepared(&mut response, &report.sections, SqlDisclosure::redacted(engine));
     assert_eq!(response, json!({"change_capture":{"cdc":[]}}));
     assert!(response.get("cdc").is_none() && response.get("change_feed").is_none());
     assert!(response["change_capture"].get("change_feed").is_none());
@@ -123,7 +124,7 @@ fn redacted_change_capture_masks_identities_and_withholds_free_text_while_keepin
     };
     let (source, _) = cdc_evidence(CdcCase::ErrorAndProgress);
     let mut scan = scan();
-    scan.change_capture.cdc = Some(vec![CdcReport {
+    scan.set_cdc(Some(vec![CdcReport {
         title: "History".into(),
         summary: "Recorded".into(),
         source_state: SourceState::Partial,
@@ -137,7 +138,7 @@ fn redacted_change_capture_masks_identities_and_withholds_free_text_while_keepin
             culprit_core::ErrorCode::PermissionDenied,
             None,
         )],
-    }]);
+    }]));
     let response = crate::presentation::waits::wire::render_redacted_fixture_report(&scan).unwrap();
     let value = &response["change_capture"]["cdc"][0];
     assert_eq!(value["sources"][0]["error_code"], json!(culprit_core::ErrorCode::PermissionDenied));

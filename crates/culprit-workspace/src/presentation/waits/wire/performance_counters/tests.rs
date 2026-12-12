@@ -10,7 +10,7 @@ fn saved_report() -> Report {
         "/../../fixtures/mssql-demo.report.json"
     )))
     .unwrap();
-    report.performance_counters = vec![PerformanceCounterReport {
+    report.set_performance_counters(vec![PerformanceCounterReport {
         population: culprit_core::PerformanceCounterPopulation::SharedServer,
         native_database_id: None,
         database: None,
@@ -54,7 +54,7 @@ fn saved_report() -> Report {
                 explanation: "not pressure".into(),
             })
             .collect(),
-    }];
+    }]);
     report
 }
 
@@ -74,7 +74,7 @@ fn compact_output_keeps_counts_and_exact_display_text_without_native_labels_or_r
     assert!(text.contains("9007199254740993 KiB"));
     assert!(!text.contains("private-native"));
     assert!(!text.contains("native_type"));
-    report.performance_counters.clear();
+    report.set_performance_counters(Vec::new());
     report.snapshot.record_unavailable_evidence(
         culprit_core::source_id::PERFORMANCE_COUNTERS,
         culprit_core::message!("view.performance_counters.invalid"),
@@ -88,7 +88,7 @@ fn compact_output_keeps_counts_and_exact_display_text_without_native_labels_or_r
 #[test]
 fn saved_counter_collection_keeps_independent_qualifications_and_withdrawn_selected_scope() {
     let mut report = saved_report();
-    let mut selected = report.performance_counters[0].clone();
+    let mut selected = report.sections.performance_counters().unwrap_or_default()[0].clone();
     selected.population = culprit_core::PerformanceCounterPopulation::SelectedDatabase;
     selected.source_state = Some(SourceState::Unavailable);
     selected.summary = culprit_core::t!("view.performance_counters.sharing_withheld");
@@ -99,7 +99,9 @@ fn saved_counter_collection_keeps_independent_qualifications_and_withdrawn_selec
     selected.observed_counter_rows = 0;
     selected.presented_counter_rows = 0;
     selected.entries.clear();
-    report.performance_counters.push(selected);
+    let mut both = report.sections.performance_counters().unwrap_or_default().to_vec();
+    both.push(selected);
+    report.set_performance_counters(both);
     let mut response = json!({});
     attach(&mut response, &report);
     let populations = response["performance_counters"].as_array().unwrap();
@@ -119,7 +121,7 @@ fn saved_counter_collection_keeps_independent_qualifications_and_withdrawn_selec
 #[test]
 fn selected_report_read_bounds_survive_compact_projection_without_native_owner_proof() {
     let mut report = saved_report();
-    let counters = &mut report.performance_counters[0];
+    let counters = &mut report.sections.performance_counters_mut().unwrap()[0];
     counters.population = culprit_core::PerformanceCounterPopulation::SelectedDatabase;
     counters.database = Some("original-database".into());
     counters.native_database_id = Some("7".into());

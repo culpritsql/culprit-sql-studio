@@ -128,11 +128,11 @@ async fn independent_saved_pool_original_is_idempotent_never_rebound_to_current_
         analyze(&reader, "local-evidence", &other.manifest.capture.observation_id).await.unwrap().into_read();
     assert!(crate::scan::CapturedScanEvidence::pool_settings(replacement).unwrap().attach(&mut snapshot).is_err());
     let report = culprit_core::analysis::analyze_admitted(snapshot.clone(), &[], &roster, owner).unwrap();
-    assert_eq!(report.pool_settings.as_ref().unwrap().fields.len(), 6);
+    assert_eq!(report.sections.pool_settings().unwrap().fields.len(), 6);
     let checked = culprit_core::ResolvedSnapshot::open(&snapshot, &roster, owner).unwrap();
     let shared = culprit_core::redact::redact_snapshot_in(&checked).unwrap();
     let report = culprit_core::analysis::analyze_admitted(shared, &[], &roster, owner).unwrap();
-    let pool = report.pool_settings.as_ref().unwrap();
+    let pool = report.sections.pool_settings().unwrap();
     assert_eq!(pool.source_state, culprit_core::SourceState::Unavailable);
     assert!(pool.fields.is_empty() && pool.target.is_none());
 }

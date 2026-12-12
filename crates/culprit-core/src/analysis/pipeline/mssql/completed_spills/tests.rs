@@ -21,7 +21,7 @@ fn pipeline_explains_exact_entries_without_replacing_or_lending_the_aggregate_po
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
-    let explained = report.completed_spills.as_ref().unwrap();
+    let explained = report.sections.completed_spills().unwrap();
     assert_eq!(explained.entries[0].identity, expected.entries[0].identity);
     assert_eq!(
         serde_json::to_value(&explained.entries[0].metrics).unwrap(),

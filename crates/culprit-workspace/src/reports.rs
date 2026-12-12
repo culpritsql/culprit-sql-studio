@@ -19,26 +19,8 @@ mod compilation;
 mod storage;
 pub(crate) use compilation::apply as apply_compilation_baseline;
 
-/// The prepared report for clients. Retained replay/collection copies stay in the report store.
-pub fn display(report: &Report) -> impl Serialize + '_ {
-    #[derive(Serialize)]
-    struct View<'a> {
-        #[serde(flatten)]
-        operational: &'a culprit_core::OperationalReports,
-        snapshot: &'a culprit_core::SnapshotDraft,
-        findings: &'a [culprit_core::Finding],
-        locked: &'a [culprit_core::LockedCheck],
-        summary: &'a culprit_core::Summary,
-        assessments: &'a [culprit_core::CheckAssessment],
-        #[serde(skip_serializing_if = "<[culprit_core::RefinementDecision]>::is_empty")]
-        refinement: &'a [culprit_core::RefinementDecision],
-        #[serde(skip_serializing_if = "Option::is_none")]
-        provenance: &'a Option<culprit_core::AnalysisProvenance>,
-    }
-    let Report { operational, snapshot, findings, locked, summary, assessments, refinement, provenance, evidence: _ } =
-        report;
-    View { operational, snapshot, findings, locked, summary, assessments, refinement, provenance }
-}
+mod display;
+pub use display::{DisplayReport, display};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 pub struct ReportSummary {
@@ -1688,7 +1670,7 @@ mod tests {
             observations: vec![],
         }));
         let report = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, engine).unwrap();
-        let explanation = report.replication.as_ref().expect("native source unavailability remains visible");
+        let explanation = report.sections.replication().expect("native source unavailability remains visible");
         assert!(explanation.entries.is_empty());
         assert_eq!(explanation.sources[0].state, culprit_core::SourceState::Unavailable);
         let client = serde_json::to_value(display(&report)).unwrap();

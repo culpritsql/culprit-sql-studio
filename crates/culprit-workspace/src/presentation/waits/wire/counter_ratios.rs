@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 const ENTRY_LIMIT: usize = 16;
 
 pub(super) fn attach(response: &mut Value, report: &Report) {
-    if let Some(ratios) = &report.counter_ratios {
+    if let Some(ratios) = report.sections.counter_ratios() {
         response["counter_ratios"] = value(ratios);
     } else if report
         .snapshot

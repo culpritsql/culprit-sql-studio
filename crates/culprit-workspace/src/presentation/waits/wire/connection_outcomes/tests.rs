@@ -65,7 +65,7 @@ fn compact_output_rewords_current_raw_facts_and_keeps_exact_counts_coverage_and_
     let mut stale = crate::explain_connection_outcomes(&data.snapshot).unwrap().unwrap();
     stale.title = "stale-language-canary".into();
     stale.entries[0].metrics[0].display_value = Some("wrong-rounded-value".into());
-    data.connection_outcomes = Some(Box::new(stale));
+    data.set_connection_outcomes(Some(Box::new(stale)));
     let mut response = json!({});
     attach(&mut response, &data).unwrap();
     let explained = &response["connection_outcomes"];

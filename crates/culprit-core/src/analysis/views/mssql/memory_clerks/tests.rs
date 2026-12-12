@@ -167,7 +167,7 @@ fn snapshot_context_stays_unknown_and_bad_raw_input_produces_an_explicit_pipelin
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
-    assert!(report.memory_clerks.is_none());
+    assert!(report.sections.memory_clerks().is_none());
     assert!(
         report
             .snapshot
