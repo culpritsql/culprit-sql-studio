@@ -2949,20 +2949,36 @@ fn round44a_h3_h4_qualifier_cutting_matrix_across_all_positions_quotes_comments_
                             && !pred_once.contains("cat_b"),
                         "{id:?} portable {pos} ({quote_mode}, comment={comment_mode}) leaked DB qualifier in {pred_once:?} (from {expr:?})"
                     );
+                    // The qualifier pass runs before S9. Parenthesized non-query
+                    // statements still exercise that pass, then lose the entire body.
+                    let lead = expr.trim_start_matches('(').split_whitespace().next().unwrap();
+                    let qualifier_output = if matches!(lead, "INSERT" | "UPDATE" | "DELETE" | "MERGE" | "TABLE")
+                        && grammar.redact_template_leads.contains(&lead)
+                    {
+                        assert_eq!(pred_once, "(…", "{id:?} parenthesized {pos} must be withheld");
+                        culprit_model::plan::strip_expression_db_qualifiers(&expr, grammar, keep).unwrap()
+                    } else {
+                        pred_once.to_owned()
+                    };
                     assert!(
-                        pred_once.contains("…."),
-                        "{id:?} portable {pos} ({quote_mode}, comment={comment_mode}) must replace dropped prefix with ONE `….`: {pred_once:?}"
+                        !qualifier_output.contains("canary_db")
+                            && !qualifier_output.contains("srv_a")
+                            && !qualifier_output.contains("cat_b")
                     );
                     assert!(
-                        !pred_once.contains("….…."),
-                        "{id:?} portable {pos} ({quote_mode}, comment={comment_mode}) emitted multiple leading ellipses: {pred_once:?}"
+                        qualifier_output.contains("…."),
+                        "{id:?} portable {pos} ({quote_mode}, comment={comment_mode}) must replace dropped prefix with ONE `….`: {qualifier_output:?}"
+                    );
+                    assert!(
+                        !qualifier_output.contains("….…."),
+                        "{id:?} portable {pos} ({quote_mode}, comment={comment_mode}) emitted multiple leading ellipses: {qualifier_output:?}"
                     );
                     if quote_mode == "bare"
                         && let Some(leaf) = expected_kept_leaf
                     {
                         assert!(
-                            pred_once.contains(leaf),
-                            "{id:?} portable {pos} ({quote_mode}, comment={comment_mode}) withheld instead of preserving {leaf:?}: {pred_once:?}"
+                            qualifier_output.contains(leaf),
+                            "{id:?} portable {pos} ({quote_mode}, comment={comment_mode}) withheld instead of preserving {leaf:?}: {qualifier_output:?}"
                         );
                     }
                     let twice = culprit_plans::redact::redact_portable_plan(&once, policy, None);
@@ -4413,17 +4429,29 @@ fn round47a_h2_m1_l1_and_round46b_m1_m2_r46a_m4_predicate_qualifiers_and_backsla
     //    parts, idempotency, `?` adjacent to `.`), R46b-M2 item 3 (multiple `)` before `.`), and
     //    Coordinator condition 2 (PG & YB jsonb `?`, `?|`, `?&` operators).
     for (name, policy) in [("postgres", pg), ("yugabyte", yb)] {
-        assert_eq!(
-            crate::redact::redact_native_in(
-                "Filter: (DELETE FROM a USING canary_db.public.orders WHERE id = 1)",
-                policy
+        for (expr, qualified) in [
+            (
+                "(DELETE FROM a USING canary_db.public.orders WHERE id = 1)",
+                "(DELETE FROM a USING ….public.orders WHERE id = 1)",
             ),
-            "Filter: (DELETE FROM a USING ….public.orders WHERE id = ?)"
-        );
-        assert_eq!(
-            crate::redact::redact_native_in("Filter: (MERGE INTO a USING canary_db.public.orders ON a.id = 1)", policy),
-            "Filter: (MERGE INTO a USING ….public.orders ON a.id = ?)"
-        );
+            (
+                "(MERGE INTO a USING canary_db.public.orders ON a.id = 1)",
+                "(MERGE INTO a USING ….public.orders ON a.id = 1)",
+            ),
+        ] {
+            assert_eq!(
+                culprit_model::plan::strip_expression_db_qualifiers(
+                    expr,
+                    policy.grammar(),
+                    policy.plan_ident_keep_parts()
+                )
+                .as_deref(),
+                Some(qualified)
+            );
+            let out = crate::redact::redact_native_in(&format!("Filter: {expr}"), policy);
+            assert_eq!(out, "Filter: (…");
+            assert_eq!(crate::redact::redact_native_in(&out, policy), out);
+        }
         assert_eq!(
             crate::redact::redact_native_in("Filter: (SELECT 1 FROM a JOIN b USING (id))", policy),
             "Filter: (SELECT ? FROM a JOIN b USING (id))"
@@ -4474,10 +4502,15 @@ fn round47a_h2_m1_l1_and_round46b_m1_m2_r46a_m4_predicate_qualifiers_and_backsla
     }
 
     // MySQL 1-part keep_parts: USING, multi-paren, `?.prod_db.orders`, and `prod_db.2026orders.k` idempotency.
+    let delete = "(DELETE FROM a USING canary_db.orders WHERE id = 1)";
     assert_eq!(
-        crate::redact::redact_native_in("-> Filter: (DELETE FROM a USING canary_db.orders WHERE id = 1)", mysql),
-        "-> Filter: (DELETE FROM a USING ….orders WHERE id = ?)"
+        culprit_model::plan::strip_expression_db_qualifiers(delete, mysql.grammar(), mysql.plan_ident_keep_parts())
+            .as_deref(),
+        Some("(DELETE FROM a USING ….orders WHERE id = 1)")
     );
+    let out = crate::redact::redact_native_in(&format!("-> Filter: {delete}"), mysql);
+    assert_eq!(out, "-> Filter: (…");
+    assert_eq!(crate::redact::redact_native_in(&out, mysql), out);
     assert_eq!(
         crate::redact::redact_native_in("-> Filter: (EXISTS (SELECT 1 FROM ?.prod_db.orders))", mysql),
         "-> Filter: (EXISTS (SELECT ? FROM ….orders))"

@@ -125,13 +125,15 @@ mod tests {
 
     #[tokio::test]
     async fn sample_refuses_zero_and_above_ceiling_seconds_without_clamping() {
+        let owner = crate::fixture_owner();
         let spec = culprit_protocol::connection::ConnectionSpec {
+            engine: Some(owner.id()),
             host: "127.0.0.1".into(),
             port: Some(1),
             database: Some("app".into()),
             ..Default::default()
         };
-        let connector = crate::wire::connector(&spec, crate::fixture_owner()).unwrap();
+        let connector = crate::wire::connector(&spec, owner).unwrap();
         for invalid_seconds in [0, 61, u32::MAX] {
             let err = sample(&connector, invalid_seconds)
                 .await

@@ -1018,17 +1018,14 @@ fn sigil_attached_to_prev(text: &str, byte_idx: usize) -> bool {
 /// Consume a contiguous `[A-Za-z0-9_.,]` value run after a sigil, stopping before any trailing `,` or `.`
 /// that is not immediately followed by an ASCII word/digit byte (so SQL list separators stay intact).
 fn sigil_value_run_end(bytes: &[u8], from: usize) -> usize {
+    let word_byte = |b: &u8| b.is_ascii_alphanumeric() || *b == b'_';
     let mut i = from;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if b.is_ascii_alphanumeric() || b == b'_' {
-            i += 1;
-        } else if matches!(b, b'.' | b',') && bytes.get(i + 1).is_some_and(|n| n.is_ascii_alphanumeric() || *n == b'_')
-        {
-            i += 1;
-        } else {
+    while let Some(b) = bytes.get(i) {
+        let inner_separator = matches!(b, b'.' | b',') && bytes.get(i + 1).is_some_and(word_byte);
+        if !word_byte(b) && !inner_separator {
             break;
         }
+        i += 1;
     }
     i
 }

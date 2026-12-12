@@ -97,6 +97,8 @@ async fn reset_capability_uses_native_extension_ownership_and_access_in_the_exis
         assert_eq!(reader.calls, 2, "reset discovery adds no roundtrip");
         let sql = &reader.sql[0];
         for guard in [
+            "c.relname='pg_stat_statements_info' AND c.relkind='v'",
+            "p.proname='pg_stat_statements_info'",
             "cd.refobjid=e.oid AND cd.deptype='e'",
             "pd.refobjid=e.oid AND pd.deptype='e'",
             "rd.refclassid='pg_catalog.pg_proc'::regclass AND rd.refobjid=p.oid",
@@ -110,7 +112,10 @@ async fn reset_capability_uses_native_extension_ownership_and_access_in_the_exis
         ] {
             assert!(sql.contains(guard), "missing native reset capability guard {guard}");
         }
-        assert!(!reader.sql.iter().any(|sql| sql.contains("pg_stat_statements_info")));
+        // The two catalog comparisons above are the only mentions. Neither a view read
+        // nor a function call is allowed during capability discovery.
+        assert_eq!(sql.matches("pg_stat_statements_info").count(), 2);
+        assert!(reader.sql[1..].iter().all(|sql| !sql.contains("pg_stat_statements_info")));
     }
 }
 

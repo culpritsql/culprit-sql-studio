@@ -2328,13 +2328,14 @@ mod tests {
         let redacted = advice.render(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &TEST_GRAMMAR).unwrap();
         assert_eq!(
             redacted,
-            format!(
-                "-- keep guidance comment\nALTER DATABASE [database] SET fillfactor = 85, memory = '4GB';\nCREATE INDEX \"ix_orders_status\" ON \"public\".\"orders\" (\"status\") WHERE {} AND log_output = ?;",
-                crate::REDACTED_PLACEHOLDER
-            )
+            "-- keep guidance comment\nALTER DATABASE [database] SET fillfactor = 85, memory = '4GB';\nCREATE INDEX \"ix_orders_status\" ON \"public\".\"orders\" (\"status\") WHERE tenant = '?' AND log_output = ?;"
         );
+        let shared = advice.redact(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &TEST_GRAMMAR).unwrap();
+        assert_eq!(shared.render(AdviceDisclosure::Granted, &QuoteDoubleDialect, &TEST_GRAMMAR).unwrap(), redacted);
+        let wire = serde_json::to_string(&shared).unwrap();
         for canary in ["canary_prod_db", "canary_expr_secret", "canary_val_secret"] {
             assert!(!redacted.contains(canary), "redacted advice leaked {canary}: {redacted}");
+            assert!(!wire.contains(canary), "shared advice wire leaked {canary}: {wire}");
         }
     }
 
