@@ -198,12 +198,25 @@ fn assert_no_reflected_identifier(value: &impl serde::Serialize) {
     assert!(!body.contains(marker), "{body}");
 }
 
-fn assert_audit_clean(ws: &Workspace, expected: usize) {
+fn admitted_audit_template(ws: &Workspace) -> (&'static str, String) {
+    let route = ws.agent_read("native-demo").unwrap();
+    let owner = ws.roster().require(&route.engine()).unwrap();
+    let identifier =
+        owner.grammar().modes.iter().all(|mode| mode.double_quote == culprit_model::DoubleQuote::Identifier);
+    let template = if identifier { FAILED_SQL } else { r#"SELECT * FROM "?""# };
+    (template, route.audit_sql_fingerprint(FAILED_SQL).unwrap())
+}
+
+fn assert_audit_clean(ws: &Workspace, expected: usize, (template, fingerprint): (&str, String)) {
     let rows = ws.audit_log(20).unwrap();
     assert_eq!(rows.len(), expected);
     for row in rows {
-        if let Some(sql) = &row.sql {
-            assert_eq!(sql, FAILED_SQL, "the submitted SQL is still audited");
+        if matches!(row.tool.as_str(), "run_query" | "explain" | "plan_insights") {
+            assert_eq!(row.sql.as_deref(), Some(template));
+            assert_eq!(row.sql_len, Some(FAILED_SQL.len()));
+            assert_eq!(row.sql_fingerprint.as_deref(), Some(fingerprint.as_str()));
+        } else {
+            assert!(row.sql.is_none() && row.sql_fingerprint.is_none() && row.sql_len.is_none());
         }
         assert_no_reflected_identifier(&row);
         assert!(!row.message.as_deref().unwrap_or("").contains(IDENTIFIER), "{row:?}");
@@ -212,6 +225,7 @@ fn assert_audit_clean(ws: &Workspace, expected: usize) {
 
 async fn assert_disclosure(fixture: &Fixture, code: Value, class: &str, releases: bool) {
     let s = server(fixture, Options::default());
+    let audit = admitted_audit_template(&fixture.ws);
     for (access, expected) in [(AgentAccess::Stats, false), (AgentAccess::Query, releases)] {
         fixture.ws.set_agent_access("native-demo", access).unwrap();
         for (tool, args) in [
@@ -246,7 +260,7 @@ async fn assert_disclosure(fixture: &Fixture, code: Value, class: &str, releases
     let text = saved.snapshot.source_outcome("query log").unwrap().reason_text().unwrap();
     assert!(text.contains(&code.as_str().map_or_else(|| code.to_string(), str::to_owned)), "{text}");
     assert_no_reflected_identifier(&saved);
-    assert_audit_clean(&fixture.ws, FAILING_READS);
+    assert_audit_clean(&fixture.ws, FAILING_READS, audit);
 }
 
 #[tokio::test]
@@ -267,6 +281,7 @@ async fn approved_read_publishes_native_detail_and_stops_if_its_alias_moves() {
     f.ws.set_agent_access("native-demo", AgentAccess::Query).unwrap();
     assert!(f.ws.pending_approvals().unwrap().is_empty());
     let s = server(&f, Options::default());
+    let audit = admitted_audit_template(&f.ws);
     for move_alias in [false, true] {
         let approve = tokio::time::timeout(Duration::from_secs(2), async {
             loop {
@@ -294,7 +309,7 @@ async fn approved_read_publishes_native_detail_and_stops_if_its_alias_moves() {
             assert_eq!(body["error"]["code"], "not_found");
         }
     }
-    assert_audit_clean(&f.ws, 2);
+    assert_audit_clean(&f.ws, 2, audit);
 }
 
 #[tokio::test]

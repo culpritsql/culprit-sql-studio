@@ -17,8 +17,12 @@ impl<P, C, V, W, T> Workload<P, C, V, W, T> {
         self,
         mut map: impl FnMut(usize, QueryStat<P, C, V, W, T>) -> Result<QueryStat<Plan, Costs, Variant, Wait, Temporary>>,
     ) -> Result<Workload<Plan, Costs, Variant, Wait, Temporary>> {
-        let queries =
-            self.queries.into_iter().enumerate().map(|(position, row)| map(position, row)).collect::<Result<_>>()?;
+        // Each row can carry two plans. Keep the by-value conversion out of nested iterator
+        // adapters so a provider scan on a bounded executor stack only moves one row at a time.
+        let mut queries = Vec::with_capacity(self.queries.len());
+        for (position, row) in self.queries.into_iter().enumerate() {
+            queries.push(map(position, row)?);
+        }
         Ok(Workload {
             population: self.population,
             population_catalog: self.population_catalog,
@@ -67,7 +71,6 @@ impl<P, C, V, W, T> QueryStat<P, C, V, W, T> {
             },
         )?;
         Ok(QueryStat {
-            recompile_on_execution: None,
             native_identity: self.native_identity,
             native_plan_identity: self.native_plan_identity,
             requests: self.requests,
@@ -75,6 +78,7 @@ impl<P, C, V, W, T> QueryStat<P, C, V, W, T> {
             id: self.id,
             query_hash: self.query_hash,
             text: self.text,
+            recompile_on_execution: self.recompile_on_execution,
             parameters: self.parameters,
             object_name: self.object_name,
             executions: self.executions,

@@ -548,6 +548,25 @@ mod tests {
     }
 
     #[test]
+    fn split_and_join_preserve_ingress_recompile_facts_in_query_order() {
+        let mut draft: SnapshotDraft =
+            serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
+        let facts = [Some(true), None, Some(false)];
+        let rows = &mut draft.workload.as_mut().unwrap().queries;
+        for (row, fact) in rows[..facts.len()].iter_mut().zip(facts) {
+            // The retained statement alone cannot distinguish a cut directive from an unknown fact.
+            row.text = "SELECT ? …".into();
+            row.recompile_on_execution = fact;
+        }
+        let expected = serde_json::to_value(rows).unwrap();
+        let checked = Snapshot::try_from(draft).unwrap();
+        let portable = &checked.base().fields().workload.as_ref().unwrap().queries;
+        assert!(portable.iter().take(facts.len()).map(|row| row.recompile_on_execution).eq(facts));
+        let rejoined = checked.into_draft().unwrap();
+        assert_eq!(serde_json::to_value(rejoined.workload.unwrap().queries).unwrap(), expected);
+    }
+
+    #[test]
     fn stale_format_and_wrong_snapshot_or_companion_owner_are_refused() {
         let draft = demo();
         let mut wire = serde_json::to_value(&draft).unwrap();
