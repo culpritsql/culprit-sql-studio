@@ -6,12 +6,14 @@ use serde_json::Value;
 use std::fs;
 use std::sync::Arc;
 
+#[path = "../../../tests/support/disclosure_event.rs"]
+mod disclosure_event;
 #[path = "../../../tests/support/disclosure.rs"]
 mod disclosure_probe;
 #[path = "../../../tests/support/disclosure_snapshot.rs"]
 mod disclosure_snapshot;
 
-use disclosure_probe::{DATABASE, VALUE, violation};
+use disclosure_probe::{DATABASE, HOST, LOGIN, VALUE, violation};
 use disclosure_snapshot::{engines, marked_snapshot};
 
 fn published(home: &Home, args: &[&str]) -> String {
@@ -28,6 +30,107 @@ fn published(home: &Home, args: &[&str]) -> String {
 fn json(home: &Home, args: &[&str]) -> Value {
     let stdout = published(home, &[&["--json"][..], args].concat());
     serde_json::from_str(&stdout).unwrap_or_else(|error| panic!("{args:?}: {error}"))
+}
+
+fn denied_json(home: &Home, args: &[&str]) {
+    let output = cli(home).arg("--json").args(args).env_remove("CULPRIT_LANG").output().unwrap();
+    assert_eq!(output.status.code(), Some(1), "{args:?}");
+    assert!(output.stdout.is_empty(), "{args:?}: refusal published data");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(violation(&stderr), None, "{args:?} stderr");
+    let refusal: Value = serde_json::from_str(&stderr).unwrap_or_else(|error| panic!("{args:?}: {error}"));
+    assert!(refusal["error"]["code"].is_string(), "{args:?}: expected a typed refusal");
+}
+
+#[test]
+fn native_log_json_and_event_xml_withhold_context_in_the_cli_publication() {
+    let h = home("disclosure-logs");
+    let log = h.0.join("postgres.jsonl");
+    let entry = serde_json::json!({
+        "timestamp":"2020-01-01 01:02:03.123 UTC", "state_code":"53200", "error_severity":"ERROR",
+        "dbname":DATABASE, "user":LOGIN, "remote_host":HOST, "pid":539, "session_id":"5e0bf100.21b",
+        "session_start":"2020-01-01 01:00:00 UTC", "line_num":1, "query_id":-9007199254740993_i64,
+        "message":VALUE, "statement":format!("SELECT '{VALUE}' FROM items WHERE id=42")
+    });
+    fs::write(&log, entry.to_string()).unwrap();
+    let result = json(&h, &["logs", log.to_str().unwrap(), "--input-format", "json"]);
+    assert_eq!(result["report"]["entries"].as_array().unwrap().len(), 1);
+    let events = h.0.join("events.xml");
+    fs::write(&events, disclosure_event::marked_event_xml()).unwrap();
+    let result = json(&h, &["logs", events.to_str().unwrap(), "--input-format", "mssql-xe-xml"]);
+    assert_eq!(result["native_events"]["timeline"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn a_local_scan_reaches_the_real_query_log_and_publishes_no_original_sql() {
+    let h = home("disclosure-scan");
+    let database = h.0.join("empty.sqlite");
+    fs::write(&database, []).unwrap();
+    let sql = format!("SELECT name FROM sqlite_schema WHERE name = '{VALUE}'");
+    let path = h.0.join("queries.jsonl");
+    fs::write(&path, format!("{}\n", serde_json::json!({"sql":sql, "ms":12}))).unwrap();
+    let ws = Workspace::open_in(&h.0, Arc::new(culprit_portable_roster::builtin_roster()));
+    ws.add_connection(NewConnection {
+        name: "local".into(),
+        input: format!("sqlite://{}", database.display()).into(),
+        auth: Some(culprit_core::AuthKind::NONE),
+        ..Default::default()
+    })
+    .unwrap();
+    ws.set_agent_access("local", AgentAccess::Stats).unwrap();
+    let project = h.0.join("project");
+    fs::create_dir(&project).unwrap();
+    let log = path.to_str().unwrap();
+    let full = json(&h, &["scan", "local", "--query-log", log, "--full"]);
+    assert_eq!(full["snapshot"]["workload"]["queries"].as_array().unwrap().len(), 1);
+    let ranked = json(&h, &["top", "local"]);
+    assert_eq!(ranked["queries"].as_array().unwrap().len(), 1);
+    for args in [
+        &["scan", "local", "--query-log", log][..],
+        &["explain", "local", "--sql", &sql],
+        &["doctor", "local"],
+        &["verify", "local"],
+        &["collect", "collections", "local"],
+        &["mark", "local", "--list"],
+        &["conn", "list"],
+        &["saved", "list"],
+        &["agent", "init", "--dir", project.to_str().unwrap(), "--no-mcp"],
+        &["audit"],
+        &["checks"],
+        &["sources"],
+    ] {
+        assert!(!json(&h, args).is_null(), "{args:?}");
+    }
+}
+
+#[test]
+fn missing_sources_and_malformed_evidence_refuse_without_reprinting_arguments() {
+    let h = home("disclosure-refusals");
+    let config = h.0.join("evidence.json");
+    fs::write(&config, serde_json::json!({"private": VALUE, "database": DATABASE}).to_string()).unwrap();
+    let file = config.to_str().unwrap();
+    let start = "2026-01-01T00:00:00Z";
+    let end = "2026-01-01T01:00:00Z";
+    let sql = format!("SELECT '{VALUE}'");
+    for args in [
+        &["live", "absent"][..],
+        &["live", "absent", "--progress", "41"],
+        &["blocking", "absent"],
+        &["changes", "absent", "--no-cloud"],
+        &["events", "absent", "--no-cloud"],
+        &["cloud", "absent"],
+        &["catalog", "absent"],
+        &["run", "absent", "--sql", &sql],
+        &["explain", "absent", "--sql", &sql],
+        &["mark", "absent", VALUE],
+        &["conn", "test", "absent"],
+        &["resources", "--config", file],
+        &["agent", "triage-warehouse", "--warehouse-evidence", file],
+        &["incident", "fixture", "--config", file, "--around", start],
+        &["window", "fixture", "--config", file, "--from", start, "--until", end],
+    ] {
+        denied_json(&h, args);
+    }
 }
 
 #[test]
