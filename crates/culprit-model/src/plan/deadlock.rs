@@ -888,7 +888,7 @@ fn story_participants(processes: &[DeadlockProcess]) -> Option<[&DeadlockProcess
 /// "Each transaction had already changed rows the other one wanted next: session 539 was running “UPDATE customers …”
 /// and session 545 “UPDATE orders …”", as the granted level tells it: the statement as the engine recorded it, its
 /// whitespace collapsed, cut to the story's length. A redacted level never redacts this clip; it takes its own from the
-/// whole redacted statement ([`clip_redacted_statement`]).
+/// whole redacted statement ([`crate::sql::scanner::one_line_template`]).
 fn clip_statement(sql: &str) -> String {
     let flat = sql.split_whitespace().collect::<Vec<_>>().join(" ");
     if flat.chars().count() > STORY_SQL_MAX_CHARS {
@@ -896,54 +896,6 @@ fn clip_statement(sql: &str) -> String {
     } else {
         flat
     }
-}
-
-/// The story's clip at a redacted level, taken from a statement the one SQL entry has already redacted in full: runs
-/// of whitespace collapse to one space and a cut falls only between spans of the one scanner, so a quoted name, a
-/// masked literal, a comment or a placeholder is never split; a cut is marked with `…`.
-fn clip_redacted_statement(redacted: &str, grammar: &crate::dialect::GrammarProfile) -> String {
-    use crate::sql::scanner::{RawSpan, ScanOptions, scan_spanned};
-    let options = ScanOptions::for_redact(grammar, crate::sql::redact::double_quote_for(grammar, false));
-    let mut flat = String::new();
-    let mut flat_chars = 0usize;
-    // `flat`'s byte length and character count after each whole span that is not whitespace.
-    let mut cuts: Vec<(usize, usize)> = Vec::new();
-    let mut gap = false;
-    let mut scanned = 0usize;
-    scan_spanned(redacted, options, |start, end, span| {
-        scanned = end;
-        if matches!(span, RawSpan::Whitespace(_)) {
-            gap = !flat.is_empty();
-            return true;
-        }
-        if gap {
-            flat.push(' ');
-            flat_chars += 1;
-            gap = false;
-        }
-        let raw = &redacted[start..end];
-        flat.push_str(raw);
-        flat_chars += raw.chars().count();
-        cuts.push((flat.len(), flat_chars));
-        true
-    });
-    if scanned == redacted.len() && flat_chars <= STORY_SQL_MAX_CHARS {
-        return flat;
-    }
-    let placeholders: Vec<(usize, usize)> =
-        flat.match_indices(crate::REDACTED_PLACEHOLDER).map(|(at, placeholder)| (at, at + placeholder.len())).collect();
-    let cut = cuts
-        .iter()
-        .rev()
-        .find(|&&(bytes, chars)| {
-            chars < STORY_SQL_MAX_CHARS && !placeholders.iter().any(|&(from, to)| from < bytes && bytes < to)
-        })
-        .map_or(0, |&(bytes, _)| bytes);
-    let mut clipped = flat[..cut].to_owned();
-    if !clipped.ends_with('…') {
-        clipped.push('…');
-    }
-    clipped
 }
 
 fn who_ran_what_message(d: &Deadlock) -> Option<Message> {
@@ -1023,7 +975,11 @@ impl<'a> MessageRedaction<'a> {
         keep_parts: usize,
     ) -> Self {
         let story_sql = story_participants(processes).map_or([None, None], |participants| {
-            participants.map(|p| p.statement.as_deref().map(|sql| clip_redacted_statement(sql, grammar)))
+            participants.map(|p| {
+                p.statement
+                    .as_deref()
+                    .map(|sql| crate::sql::scanner::one_line_template(sql, grammar, STORY_SQL_MAX_CHARS))
+            })
         });
         Self { grammar, keep_parts, story_sql, participants, plan }
     }
