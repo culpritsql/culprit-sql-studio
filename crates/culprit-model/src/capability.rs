@@ -205,13 +205,13 @@ impl MissingCapability {
         self
     }
 
-    pub fn sql(capability: Capability, reason: impl Into<crate::i18n::Message>, sql: impl Into<String>) -> Self {
-        let sql = sql.into();
-        Self::new(capability, reason).with_fix(sql.clone()).with_action(sql, None)
+    /// Keep a SQL-only repair in the action. Duplicating it as prose would bypass disclosure policy.
+    pub fn sql(capability: Capability, reason: impl Into<crate::i18n::Message>, sql: crate::AdviceSql) -> Self {
+        Self::new(capability, reason).with_action(sql, None)
     }
 
-    pub fn with_action(mut self, sql: impl Into<String>, detail: Option<crate::i18n::Message>) -> Self {
-        self.action = Some(CapabilityAction { sql: sql.into(), detail: detail.map(crate::LocalizedText::new) });
+    pub fn with_action(mut self, sql: crate::AdviceSql, detail: Option<crate::i18n::Message>) -> Self {
+        self.action = Some(CapabilityAction { sql, detail: detail.map(crate::LocalizedText::new) });
         self
     }
 
