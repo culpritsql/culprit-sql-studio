@@ -2,10 +2,9 @@ use super::{
     ActivityClient, ActivityWaitOwner, BTreeSet, DIAGNOSTICS_SOURCE, DefinitionPayload, DerivedAttributionStatus,
     DerivedCaller, DerivedCausalRoleKind, DerivedChange, DerivedChangeEvaluation, DerivedDiagnosis,
     DerivedDiagnosisCounts, DerivedDiagnosisDescription, DerivedDisplayContext, DerivedFinding, DerivedIncident,
-    DerivedIncidentQuery, DerivedQueryIdentity, DiagnosticEvidenceRef, Finding, IncidentDatabaseSelector,
-    MAX_DERIVED_QUERIES, MAX_DERIVED_RECORD_BYTES, MAX_DERIVED_REFERENCES, MAX_DERIVED_SQL_BYTES, NativeIdentity,
-    NativeRecordIdentity, ObservationBounds, Result, Serialize, SharedResourceKind, TelemetryStream, invalid, label,
-    utc, valid_digest,
+    DerivedIncidentQuery, DerivedQueryIdentity, DiagnosticEvidenceRef, IncidentDatabaseSelector, MAX_DERIVED_QUERIES,
+    MAX_DERIVED_RECORD_BYTES, MAX_DERIVED_REFERENCES, MAX_DERIVED_SQL_BYTES, NativeIdentity, NativeRecordIdentity,
+    ObservationBounds, Result, Serialize, SharedResourceKind, TelemetryStream, invalid, label, utc, valid_digest,
 };
 
 fn references(references: &[DiagnosticEvidenceRef]) -> bool {
@@ -232,10 +231,7 @@ impl DerivedFinding {
             && label(&self.finding.check)
             && capture_level_or_rows(&self.inputs)
             && self.finding.metrics.iter().all(|metric| metric.value.is_finite())
-            && serde_json::to_vec(&self.finding)
-                .ok()
-                .and_then(|bytes| serde_json::from_slice::<Finding>(&bytes).ok())
-                .is_some_and(|canonical| canonical == self.finding)
+            && self.has_canonical_finding()
             && self.finding.impact.score.is_finite()
             && self.finding.impact.db_time_share.is_none_or(f64::is_finite)
             && self.finding.impact.time_ms_per_day.is_none_or(f64::is_finite)

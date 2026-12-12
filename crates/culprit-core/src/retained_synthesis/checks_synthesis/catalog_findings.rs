@@ -46,6 +46,7 @@ pub(super) fn project(
     for finding in &analysis.report.findings {
         let inputs = references(originals, &analysis.provenance, finding, default_schema)?;
         let derived = DerivedFinding {
+            advice_engine: None,
             analysis_id: description.analysis_id.clone(),
             database: database.clone(),
             display: description.display.clone(),

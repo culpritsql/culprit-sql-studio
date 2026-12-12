@@ -36,6 +36,7 @@ fn normalization_defenses_require_the_source_for_activity_checkpoint_and_derived
     };
     let check = crate::CheckId::parse("fixture").unwrap();
     let finding = DerivedFinding {
+        advice_engine: None,
         analysis_id: incident.analysis_id.clone(),
         database: incident.database.clone(),
         display: incident.display.clone(),
@@ -100,5 +101,62 @@ fn normalization_defenses_require_the_source_for_activity_checkpoint_and_derived
             .normalize_for_source(&source, crate::test_support::engine(&roster, &source.target.engine()).spec())
             .unwrap_err();
         assert_eq!(error.diagnostic().unwrap().locator(), Some(expected));
+    }
+}
+
+#[test]
+fn retained_typed_fixes_require_the_collection_owner_on_export_and_replay() {
+    use culprit_model::{AdviceIdentifierQuote, AdvicePart, AdviceSql, StatementSqlSource, SuggestedSql};
+    let (source, mut output) = crate::evidence::test_support::derived_diagnosis_output(false, false);
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = roster.require(&source.target.engine()).unwrap();
+    let foreign = roster.require(&crate::engine_ids::POSTGRES).unwrap();
+    let foreign_id = foreign.id();
+    let restricted = culprit_portable_roster::builtin_subset(std::slice::from_ref(&foreign_id)).unwrap();
+    let prefix = owner.dialect().advice_fragments().intern("UPDATE STATISTICS ").unwrap();
+    let advice = AdviceSql::from_parts(vec![
+        AdvicePart::fragment(prefix),
+        AdvicePart::schema_object("orders82", AdviceIdentifierQuote::Strict),
+    ]);
+    let original = output.findings.remove(0);
+    let untyped = serde_json::to_value(&original).unwrap();
+    assert!(untyped.get("advice_engine").is_none());
+    assert_eq!(serde_json::from_value::<DerivedFinding>(untyped).unwrap(), original);
+    for sql in [
+        SuggestedSql::Advice(advice.clone()),
+        SuggestedSql::Statement {
+            text: "SELECT 'private-value';\n".into(),
+            source: StatementSqlSource::User,
+            follow_up: Some(advice.clone()),
+        },
+    ] {
+        let mut row = original.clone();
+        row.finding.fix = Some(crate::Fix { summary: "Review statistics".into(), sql: Some(sql), cost: None });
+        row.project_links(owner.spec());
+        let capture = row.inputs[0].capture.clone();
+        let exported =
+            TelemetryRecord::reconstruct_export(&source, &capture, TelemetryRecord::DerivedFinding(Box::new(row)))
+                .unwrap();
+        let bytes = serde_json::to_vec(&exported).unwrap();
+        assert!(!String::from_utf8_lossy(&bytes).contains("private-value"));
+        let replay = crate::telemetry::ExportedRecord::decode_current(&bytes).unwrap();
+        assert_eq!(replay, exported);
+        let TelemetryRecord::DerivedFinding(retained) = replay.record else { panic!("missing finding") };
+        assert_eq!(retained.advice_engine.as_ref(), Some(&owner.id()));
+        let wire = serde_json::to_value(&retained).unwrap();
+        let decode = || serde_json::from_value::<DerivedFinding>(wire.clone());
+        assert_eq!(culprit_model::with_engine_advice_fragments(owner, decode).unwrap(), *retained);
+        assert!(culprit_model::with_engine_advice_fragments(foreign, decode).is_err());
+        assert!(culprit_model::with_roster_advice_fragments(&restricted, None, decode).is_err());
+        for tag in [None, Some("unregistered-engine"), Some(foreign_id.as_str())] {
+            let mut forged = wire.clone();
+            forged["advice_engine"] = serde_json::json!(tag);
+            assert!(serde_json::from_value::<DerivedFinding>(forged).is_err());
+        }
+        let mut foreign_row = *retained;
+        foreign_row.advice_engine = Some(foreign.id());
+        let foreign_record = TelemetryRecord::DerivedFinding(Box::new(foreign_row));
+        assert!(foreign_record.validate_retained_native_row(&source).is_err());
+        assert!(TelemetryRecord::reconstruct_export(&source, &capture, foreign_record).is_err());
     }
 }

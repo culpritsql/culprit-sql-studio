@@ -98,6 +98,7 @@ impl Synthesizer for ControlledAnalysis {
         };
         let diagnosis = DerivedDiagnosis {
             findings: vec![DerivedFinding {
+                advice_engine: None,
                 analysis_id: description.analysis_id.clone(),
                 database: input
                     .primary()

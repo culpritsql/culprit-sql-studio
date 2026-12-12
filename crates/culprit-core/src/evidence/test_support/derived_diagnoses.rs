@@ -246,6 +246,7 @@ fn from_history(
         },
     };
     let finding = DerivedFinding {
+        advice_engine: None,
         analysis_id: description.analysis_id.clone(),
         database: database.clone(),
         display: display.clone(),

@@ -60,6 +60,9 @@ pub fn decode_record(
                 "stream": stream, "data": values.get("Details").ok_or_else(|| locate_error!(invalid()))?
             }))
             .map_err(|_| locate_error!(invalid()))?;
+            if let TelemetryRecord::DerivedFinding(row) = &record {
+                row.require_advice_owner(&source.target.engine()).map_err(|_| locate_error!(invalid()))?;
+            }
             Decoded::Record(Box::new(record))
         }
         TelemetryStream::CollectorConnections => {
