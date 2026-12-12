@@ -47,8 +47,9 @@ pub fn one_line_template(redacted: &str, grammar: &GrammarProfile, max_chars: us
     let options = ScanOptions::for_redact(grammar, crate::sql::redact::double_quote_for(grammar, false));
     let mut flat = String::new();
     let mut flat_chars = 0usize;
-    // `flat`'s byte length and character count after each whole span that is not whitespace.
-    let mut cuts: Vec<(usize, usize)> = Vec::new();
+    let mut cut = 0;
+    let mut placeholder_end = 0;
+    let mut truncated = false;
     let mut gap = false;
     let mut scanned = 0usize;
     scan_spanned(redacted, options, |start, end, span| {
@@ -57,34 +58,34 @@ pub fn one_line_template(redacted: &str, grammar: &GrammarProfile, max_chars: us
             gap = !flat.is_empty();
             return true;
         }
+        let raw = &redacted[start..end];
+        let width = usize::from(gap) + raw.chars().count();
+        if width > max_chars - flat_chars {
+            truncated = true;
+            return false;
+        }
         if gap {
             flat.push(' ');
-            flat_chars += 1;
             gap = false;
         }
-        let raw = &redacted[start..end];
         flat.push_str(raw);
-        flat_chars += raw.chars().count();
-        cuts.push((flat.len(), flat_chars));
+        flat_chars += width;
+        // Outside bracket-quoting dialects a placeholder spans several tokens.
+        if redacted[start..].starts_with(crate::REDACTED_PLACEHOLDER) {
+            placeholder_end = start + crate::REDACTED_PLACEHOLDER.len();
+        }
+        if flat_chars < max_chars && end >= placeholder_end {
+            cut = flat.len();
+        }
         true
     });
-    if scanned == redacted.len() && flat_chars <= max_chars {
-        return flat;
+    if truncated || scanned != redacted.len() {
+        flat.truncate(cut);
+        if !flat.ends_with('…') {
+            flat.push('…');
+        }
     }
-    let placeholders: Vec<(usize, usize)> =
-        flat.match_indices(crate::REDACTED_PLACEHOLDER).map(|(at, placeholder)| (at, at + placeholder.len())).collect();
-    let cut = cuts
-        .iter()
-        .rev()
-        .find(|&&(bytes, chars)| {
-            chars < max_chars && !placeholders.iter().any(|&(from, to)| from < bytes && bytes < to)
-        })
-        .map_or(0, |&(bytes, _)| bytes);
-    let mut clipped = flat[..cut].to_owned();
-    if !clipped.ends_with('…') {
-        clipped.push('…');
-    }
-    clipped
+    flat
 }
 
 /// Maximum 1-based `$N` positional parameter index preserved verbatim in redact mode; larger values are treated as numbers.
@@ -1427,6 +1428,16 @@ pub fn number_end_bytes(bytes: &[u8], from: usize) -> usize {
 mod tests {
     use super::*;
     use crate::dialect::{IdentifierQuote, LineCommentEnd, PredicateCase, PreviewLimit, SettingTextLiteral};
+
+    #[test]
+    fn one_line_template_protects_whole_placeholders_and_stops_at_the_display_budget() {
+        let grammar = dual_backslash_grammar();
+        let sql = format!("  SELECT\n  {}", "[redacted] ".repeat(20_000));
+        assert_eq!(one_line_template(&sql, &grammar, 0), "");
+        assert_eq!(one_line_template(&sql, &grammar, 17), "SELECT…");
+        assert_eq!(one_line_template(&sql, &grammar, 18), "SELECT [redacted]…");
+        assert_eq!(one_line_template(" SELECT  [redacted]  ", &grammar, 17), "SELECT [redacted]");
+    }
 
     fn dual_backslash_grammar() -> GrammarProfile {
         GrammarProfile {
