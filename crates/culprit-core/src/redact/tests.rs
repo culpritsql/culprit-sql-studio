@@ -1354,6 +1354,33 @@ fn finding_with_current_plan() -> (SnapshotDraft, Finding) {
 }
 
 #[test]
+fn finding_prose_keeps_only_the_linked_projected_object_as_a_complete_name() {
+    let (mut snapshot, mut finding) = finding_with_current_plan();
+    let id = finding.queries[0].id.clone();
+    let query = snapshot.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == id).unwrap();
+    query.object_name = Some("private42.private99.shop73.orders82".into());
+    let roster = culprit_portable_roster::builtin_roster();
+    let admitted = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+    finding.facts.messages.title = None;
+    finding.facts.messages.summary = None;
+    finding.title = "A statement in ….shop73.orders82 has 948 rows and ticket123456".into();
+    finding.summary = "….shop73.orders82=7654 and '….shop73.orders82'".into();
+    let shared = redact_finding_in(&finding, &admitted).unwrap();
+    assert_eq!(shared.title, "A statement in ….shop73.orders82 has ? rows and ticket?");
+    assert!(shared.summary.starts_with("….shop73.orders82=?"));
+    assert_eq!(shared.summary.matches("orders82").count(), 1);
+    assert!(!shared.summary.contains("7654"));
+    for unproven in ["….shop73.orders821", "extra….shop73.orders82", "….shop73.orders82.other", "shop73.orders82"]
+    {
+        finding.title = unproven.into();
+        assert!(!redact_finding_in(&finding, &admitted).unwrap().title.contains("orders82"), "{unproven}");
+    }
+    finding.title = "A statement in ….shop73.orders82".into();
+    finding.queries.clear();
+    assert!(!redact_finding_in(&finding, &admitted).unwrap().title.contains("orders82"));
+}
+
+#[test]
 fn f67_explicit_plan_references_resolve_independently() {
     let (snapshot, mut original) = finding_with_current_plan();
     let roster = culprit_portable_roster::builtin_roster();

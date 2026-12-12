@@ -87,7 +87,7 @@ pub fn redact_prose_for_grammar(text: &str, grammar: &GrammarProfile, source: Pr
 
 /// Redact prose under the grammar according to its declared source, returning a typed limit error on overflow.
 pub fn redact_prose_checked(text: &str, _grammar: &GrammarProfile, source: ProseSource) -> Result<String, RedactLimit> {
-    redact_prose_checked_inner(text, source, false)
+    redact_prose_checked_inner(text, source, false, None)
 }
 
 pub fn redact_prose_in_mode_for_grammar(
@@ -101,7 +101,7 @@ pub fn redact_prose_in_mode_for_grammar(
 
 /// Keep existing clean labels. Any quoted literal span or source-disallowed token makes the whole label unfit to share.
 pub fn redact_finding_label_for_grammar(text: &str, _grammar: &GrammarProfile, source: ProseSource) -> String {
-    redact_prose_checked_inner(text, source, true).unwrap_or_else(|_| "…".to_owned())
+    redact_prose_checked_inner(text, source, true, None).unwrap_or_else(|_| "…".to_owned())
 }
 
 // ---------------------------------------------------------------------------
@@ -2232,7 +2232,42 @@ pub(crate) fn redact_backslash_modes(grammar: &GrammarProfile) -> [Option<Backsl
 // Prose Redactor v2 (P1–P5 + ProseSource; 10:37 Amendment)
 // ---------------------------------------------------------------------------
 
-fn redact_prose_checked_inner(text: &str, source: ProseSource, withhold_on_span: bool) -> Result<String, RedactLimit> {
+/// A complete bare object name projected through the query owner's relation policy. Quoted labels
+/// still follow the prose scanner's normal treatment of quoted spans.
+pub struct QueryObjectName(String);
+
+impl QueryObjectName {
+    pub fn project(name: &str, grammar: &GrammarProfile) -> Option<Self> {
+        let projected = redact_identifier_chain_for_grammar(name, grammar)?;
+        let bare = projected.strip_prefix("….").unwrap_or(&projected);
+        if !bare.split('.').all(|part| grammar.is_regular_identifier(part)) {
+            return None;
+        }
+        Some(Self(projected))
+    }
+
+    /// Keep a corroborated handle in finding prose, never prefixes or quoted occurrences.
+    pub fn redact_prose(&self, text: &str) -> String {
+        redact_prose_checked_inner(text, ProseSource::User, false, Some(self)).unwrap_or_else(|_| "…".into())
+    }
+
+    fn stands_alone(&self, before: &str, tail: &str) -> bool {
+        let Some(after) = tail.strip_prefix(self.0.as_str()) else {
+            return false;
+        };
+        let boundary = |c: char| c.is_whitespace() || matches!(c, '(' | ')' | ',' | ';' | ':' | '=' | '!' | '?');
+        before.chars().next_back().is_none_or(boundary)
+            && (after.chars().next().is_none_or(boundary)
+                || after.strip_prefix('.').is_some_and(|rest| rest.chars().next().is_none_or(char::is_whitespace)))
+    }
+}
+
+fn redact_prose_checked_inner(
+    text: &str,
+    source: ProseSource,
+    withhold_on_span: bool,
+    query_object: Option<&QueryObjectName>,
+) -> Result<String, RedactLimit> {
     if text.len() > MAX_REDACT_INPUT_BYTES {
         return Err(RedactLimit::InputTooLarge);
     }
@@ -2255,7 +2290,7 @@ fn redact_prose_checked_inner(text: &str, source: ProseSource, withhold_on_span:
             if withhold_on_span {
                 return Ok("…".to_owned());
             }
-            emit_plain_prose(&text[plain_start..cut_at], source, out, tokens_seen)?;
+            emit_plain_prose(&text[plain_start..cut_at], source, out, tokens_seen, query_object)?;
             push_withhold_ellipsis(out);
             Ok(std::mem::take(out))
         };
@@ -2274,7 +2309,7 @@ fn redact_prose_checked_inner(text: &str, source: ProseSource, withhold_on_span:
             push_withhold_ellipsis(out);
             return Ok(std::mem::take(out));
         }
-        emit_plain_prose(&text[plain_start..cut_at], source, out, tokens_seen)?;
+        emit_plain_prose(&text[plain_start..cut_at], source, out, tokens_seen, query_object)?;
         push_withhold_ellipsis(out);
         Ok(std::mem::take(out))
     };
@@ -2293,7 +2328,7 @@ fn redact_prose_checked_inner(text: &str, source: ProseSource, withhold_on_span:
             if withhold_on_span {
                 return Ok("…".to_owned());
             }
-            emit_plain_prose(&text[plain_start..i], source, &mut out, &mut tokens_seen)?;
+            emit_plain_prose(&text[plain_start..i], source, &mut out, &mut tokens_seen, query_object)?;
             bump_prose_token(&mut tokens_seen)?;
             let fence = &text[i..run_end];
             out.push_str(fence);
@@ -2352,7 +2387,7 @@ fn redact_prose_checked_inner(text: &str, source: ProseSource, withhold_on_span:
             if withhold_on_span {
                 return Ok("…".to_owned());
             }
-            emit_plain_prose(&text[plain_start..prefix_start], source, &mut out, &mut tokens_seen)?;
+            emit_plain_prose(&text[plain_start..prefix_start], source, &mut out, &mut tokens_seen, query_object)?;
             bump_prose_token(&mut tokens_seen)?;
             out.push_str("'?'");
             i = end;
@@ -2369,7 +2404,7 @@ fn redact_prose_checked_inner(text: &str, source: ProseSource, withhold_on_span:
             if withhold_on_span {
                 return Ok("…".to_owned());
             }
-            emit_plain_prose(&text[plain_start..prefix_start], source, &mut out, &mut tokens_seen)?;
+            emit_plain_prose(&text[plain_start..prefix_start], source, &mut out, &mut tokens_seen, query_object)?;
             bump_prose_token(&mut tokens_seen)?;
             out.push_str("\"?\"");
             i = end;
@@ -2385,7 +2420,7 @@ fn redact_prose_checked_inner(text: &str, source: ProseSource, withhold_on_span:
             if withhold_on_span {
                 return Ok("…".to_owned());
             }
-            emit_plain_prose(&text[plain_start..i], source, &mut out, &mut tokens_seen)?;
+            emit_plain_prose(&text[plain_start..i], source, &mut out, &mut tokens_seen, query_object)?;
             bump_prose_token(&mut tokens_seen)?;
             out.push_str("[…]");
             i = end;
@@ -2405,7 +2440,7 @@ fn redact_prose_checked_inner(text: &str, source: ProseSource, withhold_on_span:
             if withhold_on_span {
                 return Ok("…".to_owned());
             }
-            emit_plain_prose(&text[plain_start..span_start], source, &mut out, &mut tokens_seen)?;
+            emit_plain_prose(&text[plain_start..span_start], source, &mut out, &mut tokens_seen, query_object)?;
             if closer != ch && unicode_quote_closers(closer).is_some() {
                 ambiguous_closer_opener_out_len = Some(out.len());
             }
@@ -2431,7 +2466,7 @@ fn redact_prose_checked_inner(text: &str, source: ProseSource, withhold_on_span:
             if withhold_on_span {
                 return Ok("…".to_owned());
             }
-            emit_plain_prose(&text[plain_start..prefix_start], source, &mut out, &mut tokens_seen)?;
+            emit_plain_prose(&text[plain_start..prefix_start], source, &mut out, &mut tokens_seen, query_object)?;
             bump_prose_token(&mut tokens_seen)?;
             out.push_str("'?'");
             i = end;
@@ -2442,7 +2477,7 @@ fn redact_prose_checked_inner(text: &str, source: ProseSource, withhold_on_span:
         i += ch.len_utf8();
     }
 
-    emit_plain_prose(&text[plain_start..], source, &mut out, &mut tokens_seen)?;
+    emit_plain_prose(&text[plain_start..], source, &mut out, &mut tokens_seen, query_object)?;
     Ok(out)
 }
 
@@ -2749,6 +2784,7 @@ fn emit_plain_prose(
     source: ProseSource,
     out: &mut String,
     tokens_seen: &mut usize,
+    query_object: Option<&QueryObjectName>,
 ) -> Result<(), RedactLimit> {
     let bytes = chunk.as_bytes();
     let mut i = 0usize;
@@ -2759,6 +2795,15 @@ fn emit_plain_prose(
         let tail = &chunk[i..];
 
         if !prev_is_word {
+            if let Some(object) = query_object
+                && object.stands_alone(&chunk[..i], tail)
+            {
+                bump_prose_token(tokens_seen)?;
+                out.push_str(&object.0);
+                i += object.0.len();
+                prev_is_word = true;
+                continue;
+            }
             if is_guid(tail) {
                 bump_prose_token(tokens_seen)?;
                 out.push('?');

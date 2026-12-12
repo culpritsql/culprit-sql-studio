@@ -264,6 +264,8 @@ fn metric_label_source(check_id: &str, metric_key: &str) -> ProseSource {
 /// Borrowed catalog names from an admitted scan used to corroborate display names on a shared finding.
 pub struct CatalogNameEvidence<'a> {
     pub database: &'a str,
+    /// The object of an unambiguously referenced query, before projection by the current owner.
+    pub query_object: Option<&'a str>,
     pub query_ids: Vec<&'a str>,
     pub tables: Vec<(&'a str, &'a str)>,
     pub columns: Vec<(&'a str, &'a str, &'a str)>,
@@ -285,6 +287,14 @@ pub fn redact_finding_fields<F>(
         mask_finding_text(text, grammars, |text, grammar| redact_prose_for_grammar(text, grammar, ProseSource::User))
             .unwrap_or_else(|| "…".into())
     };
+    let query_object = evidence
+        .and_then(|catalog| catalog.query_object)
+        .zip(profile)
+        .and_then(|(name, owner)| culprit_model::sql::QueryObjectName::project(name, owner.grammar()));
+    let finding_prose = |text: &str| match &query_object {
+        Some(name) => name.redact_prose(text),
+        None => user_prose(text),
+    };
     let redact_label = |text: &mut String, source: ProseSource| {
         if display_grammars.iter().any(|grammar| redact_finding_label_for_grammar(text, grammar, source) != *text) {
             *text = "…".into();
@@ -299,16 +309,16 @@ pub fn redact_finding_fields<F>(
             file.name_token.as_ref().map_or_else(|| REDACTED_PLACEHOLDER.to_owned(), |token| token.as_str().to_owned());
     }
     if let Some(title) = &mut facts.messages.title {
-        culprit_model::redact::redact_recorded_message(title, &user_prose);
+        culprit_model::redact::redact_recorded_message(title, &finding_prose);
         finding.title = title.render();
     } else {
-        finding.title = user_prose(&finding.title);
+        finding.title = finding_prose(&finding.title);
     }
     if let Some(summary) = &mut facts.messages.summary {
-        culprit_model::redact::redact_recorded_message(summary, &user_prose);
+        culprit_model::redact::redact_recorded_message(summary, &finding_prose);
         finding.summary = summary.render();
     } else {
-        finding.summary = user_prose(&finding.summary);
+        finding.summary = finding_prose(&finding.summary);
     }
     finding.caveats = finding.caveats.iter().map(|c| user_prose(c)).collect();
     facts.messages.verify.truncate(finding.verify.len());
@@ -640,6 +650,7 @@ mod tests {
 
         let catalog = CatalogNameEvidence {
             database: "shop",
+            query_object: None,
             query_ids: vec![],
             tables: vec![("app", "'real_table'")],
             columns: vec![],
