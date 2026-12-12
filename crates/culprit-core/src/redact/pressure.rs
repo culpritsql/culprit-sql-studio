@@ -171,7 +171,7 @@ pub(super) fn redact<'a, 's>(
 #[cfg(test)]
 mod tests {
     use super::{redact, visit};
-    use crate::{OpenTransaction, SignalScope, SignalUnit, SnapshotDraft};
+    use crate::{FileIo, FileIoContext, FileKind, FileScope, OpenTransaction, SignalScope, SignalUnit};
     use culprit_model::resources::{Pressure, Replica, ReplicaRole, Signal, signal_id};
     use culprit_model::{REDACTED_PLACEHOLDER, SensitiveKind, StampLookup};
 
@@ -199,14 +199,26 @@ mod tests {
     #[test]
     fn pressure_masks_context_without_merging_log_sources_or_changing_known_categories() {
         let marker = "private-pressure-marker";
-        let snapshot: SnapshotDraft =
-            serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
-        let mut file = snapshot.pressure.unwrap().files[0].clone();
-        file.kind = culprit_model::FileKind::Log;
-        file.name = marker.into();
-        file.database = Some(marker.into());
-        file.context.replica_id = Some(marker.into());
-        file.stats_reset = Some("2026-03-01T10:00:00Z".into());
+        let file = FileIo {
+            name: marker.into(),
+            name_token: None,
+            kind: FileKind::Log,
+            context: FileIoContext { replica_id: Some(marker.into()), ..FileIoContext::STORAGE },
+            database: Some(marker.into()),
+            reads: 0.0,
+            read_ms: None,
+            queued_read_ms: None,
+            read_bytes: None,
+            writes: 4_000.0,
+            write_ms: Some(120_000.0),
+            queued_write_ms: None,
+            write_bytes: None,
+            logical_size: None,
+            maximum_size: None,
+            scope: Some(FileScope::Database),
+            stats_reset: Some("2026-03-01T10:00:00Z".into()),
+            write_operation: Some(crate::FileWriteOperation::Write),
+        };
         let mut other = file.clone();
         other.database = Some(format!("{marker}-other"));
         let mut invalid = file.clone();
