@@ -275,6 +275,57 @@ fn reservation_quota_includes_exact_serialized_request_bytes_before_allocating_a
     }
 }
 
+#[test]
+fn source_enrollment_and_revision_commit_only_when_the_final_charge_fits() {
+    let request = request();
+    let charge =
+        u64::from(request.budget.total_bytes) + CAPTURE_ALLOWANCE + serde_json::to_vec(&request).unwrap().len() as u64;
+    let registration =
+        connection_control::registration(&"a".repeat(32), &digest(b"route"), "fixture", engine_ids::MSSQL).unwrap();
+    let pending = connection_control::enrolled(&registration).unwrap();
+    let total = charge + pending.len() as u64;
+    for admitted in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let mut journal = journal_with_quota(&root, total - u64::from(!admitted));
+        let result = journal.commit_reservation(
+            "fixture",
+            &request,
+            None,
+            None,
+            |_, space, _| {
+                assert_eq!((space.used, space.count, space.charge), (0, 0, charge));
+                Ok(())
+            },
+            |tx, identity| {
+                repository::Journal::set_connection_enrollment(tx, &identity.observation_id, &pending)?;
+                connection_control::pin(tx, &identity.observation_id)
+            },
+        );
+        match result {
+            Ok((capture, epoch)) => {
+                assert!(admitted);
+                assert_eq!(epoch, 1);
+                assert_eq!(journal.status(10, None).unwrap().charged_bytes, total);
+                assert_eq!(journal.capture(&capture.identity.observation_id).unwrap().request, request);
+                assert_eq!(
+                    journal.pending_connection_control(&capture.identity.observation_id).unwrap().as_deref(),
+                    Some(pending.as_str())
+                );
+            }
+            Err(error) => {
+                assert!(!admitted);
+                assert_eq!(kind(&error), OutboxProblem::Capacity);
+                assert_no_allocation(&journal);
+                let pins: u32 = journal
+                    .test_conn()
+                    .query_row("SELECT count(*) FROM diagnostic_pins", [], |row| row.get(0))
+                    .unwrap();
+                assert_eq!(pins, 0);
+            }
+        }
+    }
+}
+
 fn request_with_size(bytes: usize) -> CollectionRequest {
     let mut fixture = compiler_admission_investigation_fixture();
     set_original_statement(&mut fixture, statement(ORIGINAL_SQL_BYTES));
