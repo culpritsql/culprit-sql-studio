@@ -12,6 +12,25 @@ fn temp_home(tag: &str) -> std::path::PathBuf {
 }
 
 #[test]
+fn only_an_unconfigured_in_memory_workspace_can_choose_its_secret_store() {
+    let dir = tempfile::tempdir().unwrap();
+    let roster = Arc::new(culprit_portable_roster::builtin_roster());
+    let store = || Arc::new(secrets::Memory::default());
+    let home = dir.path().to_owned();
+    // Exercise the same opening path as Workspace::open without touching the OS keychain.
+    let opened =
+        Workspace::open_existing(Paths { config: home.clone(), data: home.clone() }, store(), roster.clone()).unwrap();
+    let created = Workspace::create_in(home.join("created"), roster.clone(), store()).unwrap();
+    let installed = Workspace::open_in(&home, roster).with_secrets(store()).unwrap();
+    for workspace in [opened, created, installed] {
+        let Err(error) = workspace.with_secrets(store()) else {
+            panic!("a configured secret store was replaced");
+        };
+        assert_eq!(error.code, ErrorCode::InvalidInput);
+    }
+}
+
+#[test]
 fn passwords_live_in_the_workspace_secret_store_not_the_keychain_or_the_file() {
     let home = temp_home("secrets");
     let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));

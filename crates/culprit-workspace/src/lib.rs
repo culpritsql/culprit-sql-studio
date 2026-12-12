@@ -262,7 +262,11 @@ impl Workspace {
     /// (never the OS keychain) unless `with_secrets` says otherwise.
     pub fn open_in(dir: impl Into<std::path::PathBuf>, roster: Arc<culprit_core::Roster>) -> Workspace {
         let dir = dir.into();
-        Workspace::with_paths(Paths { config: dir.clone(), data: dir }, Arc::new(secrets::Memory::default()), roster)
+        let paths = Paths { config: dir.clone(), data: dir };
+        let mut workspace = Workspace::with_paths(paths, Arc::new(secrets::Memory::default()), roster);
+        // Only this constructor supplies an unbound, replaceable placeholder.
+        workspace.secrets_configured = false;
+        workspace
     }
 
     /// Create a new workspace whose secret store can retain its redaction key.
@@ -274,9 +278,7 @@ impl Workspace {
         let config = dir.into();
         let paths = Paths { data: config.clone(), config };
         redaction_ingress::RedactionIngress::initialize_new(&paths, secrets.as_ref())?;
-        let mut workspace = Workspace::with_paths(paths, secrets, roster);
-        workspace.secrets_configured = true;
-        Ok(workspace)
+        Ok(Workspace::with_paths(paths, secrets, roster))
     }
 
     fn with_paths(paths: Paths, secrets: Arc<dyn SecretStore>, roster: Arc<culprit_core::Roster>) -> Workspace {
@@ -294,7 +296,7 @@ impl Workspace {
             pending_imports: Default::default(),
             pending_discoveries: Default::default(),
             secrets,
-            secrets_configured: false,
+            secrets_configured: true,
             authentication: credentials::authentication(),
             cloud: cloud::services(),
             connection_tokens: Default::default(),
@@ -416,7 +418,7 @@ impl Workspace {
     }
 
     /// Keep passwords and sign-in tokens somewhere else (a vault, a test double).
-    /// Set-once: a second call (or calling after `create_in`) is refused.
+    /// Only the placeholder from [`Self::open_in`] may be replaced, once.
     pub fn with_secrets(mut self, secrets: Arc<dyn SecretStore>) -> Result<Workspace> {
         if self.secrets_configured {
             return Err(Error::invalid(culprit_core::t!("engine.credentials.invalid_profile")));
