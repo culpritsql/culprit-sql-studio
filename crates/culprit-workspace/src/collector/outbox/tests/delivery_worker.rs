@@ -326,18 +326,33 @@ async fn destination_outage_does_not_prevent_remote_commit_eviction_or_more_sour
         Some(chrono::DateTime::parse_from_rfc3339(first.finished_at.as_ref().unwrap()).unwrap().timestamp_millis())
     );
     let second = outbox.reserve("fixture", &request()).await.unwrap();
+    // The failed transport schedules its next turn after elapsed I/O plus backoff.
+    // Before then the worker must report the unchanged range without dispatching it.
     let mut errors = 0;
-    worker
-        .work_once(now, &culprit_read::cancellation::CollectionCancellation::default(), |_, result| {
-            assert_eq!(
-                result.err().unwrap().detail,
-                Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Transport))
-            );
-            errors += 1;
-            Ok(())
-        })
-        .await
-        .unwrap();
+    for _ in 0..2 {
+        let mut due = None;
+        worker
+            .work_once(now, &culprit_read::cancellation::CollectionCancellation::default(), |before, result| {
+                let before = before.expect("a pending range owns the destination attempt");
+                assert_eq!(before.range_id, first_id);
+                let retry_at = before.retry_at_ms.parse::<i64>().unwrap();
+                if retry_at > now {
+                    assert_eq!(&result.unwrap(), before);
+                    due = Some(retry_at);
+                } else {
+                    assert_eq!(
+                        result.unwrap_err().detail,
+                        Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Transport))
+                    );
+                    errors += 1;
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let Some(retry_at) = due else { break };
+        now = retry_at;
+    }
     assert_eq!(errors, 1);
     let mut second = second;
     sealed(&mut second).await;
