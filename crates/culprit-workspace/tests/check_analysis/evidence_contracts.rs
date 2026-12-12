@@ -1162,7 +1162,12 @@ fn detached_report_entry_points_clear_tokens_from_both_replay_copies() {
 
     let home = tempfile::tempdir().unwrap();
     let path = home.path().join("detached.json");
-    let ws = Workspace::open_in(home.path().join("workspace"), roster);
+    let ws = Workspace::create_in(
+        home.path().join("workspace"),
+        roster,
+        Arc::new(culprit_workspace::secrets::Memory::default()),
+    )
+    .unwrap();
     std::fs::write(&path, serde_json::to_vec(&report).unwrap()).unwrap();
 
     let (selected_report, linked) =
@@ -1176,7 +1181,8 @@ fn detached_report_entry_points_clear_tokens_from_both_replay_copies() {
         }
     }
 
-    // The trusted publisher can retain file tokens in a report bound to a saved route.
+    // A trusted publication can mint route tokens on the analysis input. It cannot confer
+    // authority on the token carried by the imported file, even when both copies agree.
     let evidence = report.evidence.as_mut().unwrap();
     let mut collected = evidence.input.clone();
     collected.pressure.as_mut().unwrap().files[0].reads += 1.0;
@@ -1192,17 +1198,34 @@ fn detached_report_entry_points_clear_tokens_from_both_replay_copies() {
     reports::save_for_connection(&ws, name, &report).unwrap();
     ws.set_agent_access(name, AgentAccess::Stats).unwrap();
     let route = ws.agent_read(name).unwrap();
+    let owned = route.report(None, None).unwrap().unwrap();
+    let finding = owned.findings.iter().find(|f| f.check == "slow-storage").unwrap();
+    let masker = route.identity_masker();
+    let published_id = culprit_workspace::presentation::mask::mask_finding_id_for_redaction(finding, &masker);
+    let path_name = &owned.snapshot.pressure.as_ref().unwrap().files[0].name;
+    let route_token = masker.stamp(culprit_model::SensitiveKind::FilePath, path_name).unwrap();
+    assert_ne!(route_token, token);
+    assert_ne!(finding.id, finding_id);
+    assert!(
+        route
+            .select_report_finding(None, None, finding_id.as_str(), culprit_core::Error::not_found("stale finding"))
+            .is_err()
+    );
     let (selected, index) = route
-        .select_report_finding(None, None, finding_id.as_str(), culprit_core::Error::not_found("fixture finding"))
+        .select_report_finding(None, None, &published_id, culprit_core::Error::not_found("fixture finding"))
         .unwrap()
         .unwrap();
-    assert_eq!(selected.findings[index].id, finding_id);
-    for scoped in [route.report(None, None).unwrap().unwrap(), selected] {
-        assert!(scoped.findings.iter().any(|finding| finding.id == finding_id));
+    assert_eq!(selected.findings[index].id, finding.id);
+    let active_id = finding.id.clone();
+    for scoped in [owned, selected] {
+        assert!(scoped.findings.iter().any(|finding| finding.id == active_id));
         let evidence = scoped.evidence.unwrap();
-        for snapshot in [&evidence.input, evidence.collected.as_ref().unwrap()] {
-            assert_eq!(snapshot.pressure.as_ref().unwrap().files[0].name_token.as_ref(), Some(&token));
+        for snapshot in [&scoped.snapshot, &*evidence.input] {
+            assert_eq!(snapshot.pressure.as_ref().unwrap().files[0].name_token.as_ref(), Some(&route_token));
         }
+        let collected = evidence.collected.unwrap();
+        assert!(collected.redaction_stamps.is_none());
+        assert!(collected.pressure.as_ref().unwrap().files[0].name_token.is_none());
     }
 }
 
