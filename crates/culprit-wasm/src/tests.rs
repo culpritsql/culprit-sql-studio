@@ -273,6 +273,9 @@ fn xel_and_extended_events_xml_abis_keep_routes_distinct_redact_literals_and_hon
     assert_eq!(batch["deadlocks"].as_array().unwrap().len(), 1);
     assert_eq!(batch["deadlocks"][0]["position"], 5);
     assert_eq!(batch["deadlocks"][0]["graph"]["processes"].as_array().unwrap().len(), 2);
+    for fix in batch["deadlocks"][0]["graph"]["fixes"].as_array().unwrap() {
+        assert!(fix["sql"].is_null() || fix["sql"].is_string());
+    }
     assert_eq!(batch["locations"][0]["buffer_offset"], 0x5000);
     assert_eq!(batch["records_examined"], 6);
 
@@ -1209,6 +1212,7 @@ fn presented_plan_round_trips_through_diff_and_export_without_trusting_advice_te
     let items = plan_value["insights"]["items"].as_array_mut().expect("presented plan has insights");
     let scan = items.iter_mut().find(|item| item["rule"] == "scan-filter").expect("scan-filter insight");
     scan["fix_sql"] = serde_json::Value::String("TAMPERED_ADVICE_CANARY".into());
+    plan_value["view"] = json!({"forged": "TAMPERED_VIEW_CANARY"});
     let tampered_json = serde_json::to_string(&plan_value).unwrap();
 
     let diff = response(diff_plans(&tampered_json, "before", &tampered_json, "after", "{}"));
@@ -1224,4 +1228,9 @@ fn presented_plan_round_trips_through_diff_and_export_without_trusting_advice_te
     ));
     assert!(exported.get("Ok").is_some(), "exportPlanJson must accept presented plan input: {exported}");
     assert!(!exported.to_string().contains("TAMPERED_ADVICE_CANARY"));
+    assert!(!exported.to_string().contains("TAMPERED_VIEW_CANARY"));
+    let trusted = parse_with_registrations(raw, r#""postgres""#, PLAN_REGISTRATIONS, |_, _| {}).unwrap();
+    let expected =
+        export_fixture(&trusted, "Plan", ExportFormat::Markdown, &ExportOptions::default(), "2026-12-01 00:00 UTC");
+    assert_eq!(exported["Ok"], serde_json::to_value(expected).unwrap());
 }

@@ -10,6 +10,16 @@ pub fn parse_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
     limits: &NativeLogLimits,
     scope: PlanScope<'_, F, E>,
 ) -> Result<E> {
+    parse_in_with_policy(tag, bytes, limits, scope).map(|(batch, _)| batch)
+}
+
+/// Keep the admitted event codec's policy with its result for presentation of embedded deadlocks.
+pub fn parse_in_with_policy<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
+    tag: &str,
+    bytes: &[u8],
+    limits: &NativeLogLimits,
+    scope: PlanScope<'_, F, E>,
+) -> Result<(E, &'static culprit_model::PlanPolicy)> {
     if !limits.is_valid() {
         return Err(Error::invalid(t!("engine.events.invalid_limits")));
     }
@@ -25,5 +35,5 @@ pub fn parse_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
     let codec = registration.codec.ok_or_else(|| EngineRefusal::ParserNotInstalled { id: owner.id.clone() })?;
     let batch = codec.parse(bytes, limits)?;
     scope.admit_value(&batch)?;
-    Ok(batch)
+    Ok((batch, owner.policy))
 }
